@@ -315,6 +315,7 @@
   "viewer.text.lockFailed": "151d1dea83781d857183c129523e87839cc351c1390243deaebdd58f3d5cb20a",
   "viewer.text.lockFailedReason": "b2bac6009ff3c9d242e361f9f49565bb3c7b8bc78fd9aa8d2f613ccb2e844be8",
   "viewer.text.saveFailed": "bfd7e6eb213a1e41140091803b5306605184c2825865f608877503a8946678b9",
+  "viewer.text.saveFailedLockExpired": "d8df9ddc1ffc66b3d4de8fe5491f2b69d86312d85560c59fa983a3091cfec20c",
   "viewer.text.editorLabel": "8f6bb41f7cce166b714ae7e53763b110b79efc6b4d1b2d9b6906fc3ccb02f585",
   "viewer.text.editorCrashTitle": "aed4a7e2ee886018f0f01613f29b9fd45f98369176fa6e79b3f4ac43a638edf3",
   "viewer.text.editorCrashMessage": "44fee5ee66f3da2dcd9db28ca882fad6a738c3782c89dfa73b4509d941e15baa",

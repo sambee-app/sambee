@@ -125,6 +125,7 @@
       "lockFailed": "Abierto en modo de solo lectura. {{message}}",
       "lockFailedReason": "No se pudo obtener el bloqueo de edición.",
       "saveFailed": "No se pudieron guardar los cambios en el archivo de texto.",
+      "saveFailedLockExpired": "El bloqueo de edición ha caducado. No se pudo guardar. Tu borrador sigue abierto.",
       "editorLabel": "Editor de texto",
       "editorCrashTitle": "Editor de texto no disponible",
       "editorCrashMessage": "Se produjo un error interno en el editor de texto. Tu borrador sigue en memoria. Vuelve a intentar abrir el editor o cierra el archivo.",

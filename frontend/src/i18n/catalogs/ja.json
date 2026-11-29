@@ -125,6 +125,7 @@
       "lockFailed": "読み取り専用で開きました。{{message}}",
       "lockFailedReason": "編集ロックを取得できませんでした。",
       "saveFailed": "テキストファイルの変更を保存できませんでした。",
+      "saveFailedLockExpired": "編集ロックの有効期限が切れました。保存できませんでした。下書きは開いたままです。",
       "editorLabel": "テキストエディター",
       "editorCrashTitle": "テキストエディターを利用できません",
       "editorCrashMessage": "テキストエディターで内部エラーが発生しました。下書きはメモリに残っています。エディターを開き直すか、ファイルを閉じてください。",

@@ -125,6 +125,7 @@
       "lockFailed": "Filen öppnades skrivskyddad. {{message}}",
       "lockFailedReason": "Det gick inte att ta redigeringslåset.",
       "saveFailed": "Det gick inte att spara ändringarna i textfilen.",
+      "saveFailedLockExpired": "Redigeringslåset har upphört att gälla. Det gick inte att spara. Utkastet är fortfarande öppet.",
       "editorLabel": "Textredigerare",
       "editorCrashTitle": "Textredigeraren är inte tillgänglig",
       "editorCrashMessage": "Ett internt fel uppstod i textredigeraren. Utkastet finns kvar i minnet. Försök öppna redigeraren igen eller stäng filen.",

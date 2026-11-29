@@ -773,21 +773,23 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
         return !hasNewerEdits;
       } catch (err) {
         const failure = classifyFileFailure(err, path);
+        const lockExpired = err instanceof ExpiredEditLockError;
         snapshotDraft();
         if (failure.kind === "missing") {
           publishMissingPhysicalFile({ connectionId, path });
           await invalidateEditSession(editSession, "unavailable");
-        } else if (err instanceof ExpiredEditLockError || (isApiError(err) && [403, 409].includes(err.response?.status ?? 0))) {
-          await invalidateEditSession(
-            editSession,
-            err instanceof ExpiredEditLockError ? "lost" : err.response?.status === 403 ? "permission-denied" : "locked"
+        } else if (lockExpired || (isApiError(err) && [403, 409].includes(err.response?.status ?? 0))) {
+          await invalidateEditSession(editSession, lockExpired ? "lost" : err.response?.status === 403 ? "permission-denied" : "locked");
+        }
+        if (lockExpired) {
+          setEditError(t("viewer.text.saveFailedLockExpired"));
+        } else {
+          setEditError(
+            writingTarget
+              ? `${t("viewer.text.saveFailed")} ${failure.message}`
+              : getApiErrorMessage(err, t("viewer.text.saveFailed"), { includeOriginalMessage: true })
           );
         }
-        setEditError(
-          writingTarget
-            ? `${t("viewer.text.saveFailed")} ${failure.message}`
-            : getApiErrorMessage(err, t("viewer.text.saveFailed"), { includeOriginalMessage: true })
-        );
         logError("Failed to save text file", { error: err, path, connectionId });
         return false;
       } finally {

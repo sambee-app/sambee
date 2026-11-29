@@ -190,6 +190,7 @@
       "lockFailed": "已以只读方式打开。{{message}}",
       "lockFailedReason": "无法获取编辑锁。",
       "saveFailed": "无法保存文本文件的更改。",
+      "saveFailedLockExpired": "编辑锁已过期。保存失败。草稿仍处于打开状态。",
       "editorLabel": "文本编辑器",
       "editorCrashTitle": "文本编辑器不可用",
       "editorCrashMessage": "文本编辑器发生内部错误。草稿仍保留在内存中。请重试打开编辑器，或关闭文件。",

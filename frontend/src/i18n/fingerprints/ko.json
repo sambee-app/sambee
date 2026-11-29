@@ -1418,6 +1418,7 @@
   "viewer.text.readOnlyReasons.unsupported": "8f415b15d006e75c5cf781efa7f01efe57eed123d8ca8e17cc68e28fa6376108",
   "viewer.text.retryEditing": "9340c6b2ec6321425bcfa9f99f423743b56f04543b8176c6a2328125d6e56637",
   "viewer.text.saveFailed": "bfd7e6eb213a1e41140091803b5306605184c2825865f608877503a8946678b9",
+  "viewer.text.saveFailedLockExpired": "d8df9ddc1ffc66b3d4de8fe5491f2b69d86312d85560c59fa983a3091cfec20c",
   "viewer.text.useSavedFile": "4977e8792e7c674bab92c06d2212b06dab9b7627fa533cb6a6ec0ae480ebe51d",
   "settings.appearancePage.themeScopes.personal": "8dde7642a1673ecb9eccc62aeef8a81431187b8cc446c8d2411976bc6dfa8324",
   "settings.appearancePage.themeScopes.site": "35d5298e37cf5367ca63e75680b3ab2c3b4d07d30824057af58d6f687f171b72",

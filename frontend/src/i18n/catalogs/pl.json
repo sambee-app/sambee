@@ -125,6 +125,7 @@
       "lockFailed": "Otwarto tylko do odczytu. {{message}}",
       "lockFailedReason": "Nie udało się uzyskać blokady edycji.",
       "saveFailed": "Nie udało się zapisać zmian w pliku tekstowym.",
+      "saveFailedLockExpired": "Blokada edycji wygasła. Nie udało się zapisać zmian. Wersja robocza nadal jest otwarta.",
       "editorLabel": "Edytor tekstu",
       "editorCrashTitle": "Edytor tekstu niedostępny",
       "editorCrashMessage": "W edytorze tekstu wystąpił błąd wewnętrzny. Wersja robocza nadal jest w pamięci. Spróbuj ponownie uruchomić edytor lub zamknij plik.",

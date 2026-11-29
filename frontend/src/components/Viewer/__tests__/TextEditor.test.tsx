@@ -1051,7 +1051,12 @@ describe("TextEditor", () => {
     expect(screen.getByRole("textbox", { name: "Text editor" })).toHaveValue(
       choice === "Keep my draft" ? "my unsaved draft" : "another user's revision"
     );
+    expect(screen.getByText("The edit lock expired. Save failed. Your draft is still open.")).toBeInTheDocument();
     expect(apiService.writeTextWithEditLock).toHaveBeenCalledTimes(1);
+    if (choice === "Keep my draft") {
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(apiService.writeTextWithEditLock).toHaveBeenCalledTimes(2));
+    }
   });
 
   it.each([

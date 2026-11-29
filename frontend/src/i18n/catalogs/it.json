@@ -125,6 +125,7 @@
       "lockFailed": "Aperto in sola lettura. {{message}}",
       "lockFailedReason": "Impossibile acquisire il blocco di modifica.",
       "saveFailed": "Impossibile salvare le modifiche al file di testo.",
+      "saveFailedLockExpired": "Il blocco di modifica è scaduto. Il salvataggio non è riuscito. La bozza è ancora aperta.",
       "editorLabel": "Editor di testo",
       "editorCrashTitle": "Editor di testo non disponibile",
       "editorCrashMessage": "Si è verificato un errore interno nell’editor di testo. La bozza resta in memoria. Riprova ad aprire l’editor o chiudi il file.",

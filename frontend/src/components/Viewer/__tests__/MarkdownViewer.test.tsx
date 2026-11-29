@@ -2073,8 +2073,10 @@ describe("MarkdownViewer", () => {
     });
     expect(editor).toHaveValue("# Retained draft\n");
     expect(editor).not.toHaveAttribute("readonly");
-    expect(screen.getByText(/Failed to save/i)).toBeInTheDocument();
+    expect(screen.getByText("The edit lock expired. Save failed. Your draft is still open.")).toBeInTheDocument();
     expect(write).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(write).toHaveBeenCalledTimes(2));
   });
 
   it("clears the recovery draft when the reacquired Markdown file already matches it", async () => {

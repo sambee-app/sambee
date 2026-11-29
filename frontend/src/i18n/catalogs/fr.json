@@ -124,6 +124,7 @@
       "lockFailed": "Ouvert en lecture seule. {{message}}",
       "lockFailedReason": "Impossible d’obtenir le verrou de modification.",
       "saveFailed": "Impossible d’enregistrer les modifications du fichier texte.",
+      "saveFailedLockExpired": "Le verrou de modification a expiré. L’enregistrement a échoué. Votre brouillon est toujours ouvert.",
       "editorLabel": "Éditeur de texte",
       "editorCrashTitle": "Éditeur de texte indisponible",
       "editorCrashMessage": "Une erreur interne est survenue dans l’éditeur de texte. Votre brouillon reste en mémoire. Réessayez d’ouvrir l’éditeur ou fermez le fichier.",

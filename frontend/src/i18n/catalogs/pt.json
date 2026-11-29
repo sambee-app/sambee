@@ -144,6 +144,7 @@
       "loadFailed": "Não foi possível carregar o arquivo.",
       "lockFailed": "Aberto em modo somente de leitura. {{message}}",
       "saveFailed": "Não foi possível salvar as alterações no arquivo de texto.",
+      "saveFailedLockExpired": "O bloqueio de edição expirou. Não foi possível salvar. O rascunho continua aberto.",
       "editorLabel": "Editor de texto",
       "editorCrashTitle": "Editor de texto indisponível",
       "editorCrashMessage": "Ocorreu um erro interno no editor de texto. O rascunho continua na memória. Tente abrir o editor novamente ou feche o arquivo.",

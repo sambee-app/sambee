@@ -143,6 +143,7 @@
       "lockFailed": "Schreibgeschützt geöffnet. {{message}}",
       "lockFailedReason": "Die Bearbeitungssperre konnte nicht gesetzt werden.",
       "saveFailed": "Die Änderungen an der Textdatei konnten nicht gespeichert werden.",
+      "saveFailedLockExpired": "Die Bearbeitungssperre ist abgelaufen. Das Speichern ist fehlgeschlagen. Ihr Entwurf ist weiterhin geöffnet.",
       "editorLabel": "Texteditor",
       "editorCrashTitle": "Texteditor nicht verfügbar",
       "editorCrashMessage": "Im Texteditor ist ein interner Fehler aufgetreten. Ihr Entwurf bleibt im Arbeitsspeicher erhalten. Starten Sie den Editor erneut oder schließen Sie die Datei.",

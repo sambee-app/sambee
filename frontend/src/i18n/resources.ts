@@ -1958,6 +1958,7 @@ export const EN_TRANSLATIONS = {
       lockFailed: "Opened read-only. {{message}}",
       lockFailedReason: "Failed to acquire edit lock.",
       saveFailed: "Failed to save text file changes.",
+      saveFailedLockExpired: "The edit lock expired. Save failed. Your draft is still open.",
       editorLabel: "Text editor",
       editorCrashTitle: "Text editor unavailable",
       editorCrashMessage:

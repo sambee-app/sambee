@@ -144,6 +144,7 @@
       "loadFailed": "Het bestand kon niet worden geladen.",
       "lockFailed": "Geopend als alleen-lezen. {{message}}",
       "saveFailed": "De wijzigingen in het tekstbestand konden niet worden opgeslagen.",
+      "saveFailedLockExpired": "De bewerkingsvergrendeling is verlopen. Opslaan is mislukt. Je concept is nog open.",
       "editorLabel": "Teksteditor",
       "editorCrashTitle": "Teksteditor niet beschikbaar",
       "editorCrashMessage": "Er is een interne fout opgetreden in de teksteditor. Je concept staat nog in het geheugen. Probeer de editor opnieuw te openen of sluit het bestand.",
