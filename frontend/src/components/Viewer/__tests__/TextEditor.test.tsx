@@ -1117,7 +1117,7 @@ describe("TextEditor", () => {
     expect(apiService.acquireEditLock).toHaveBeenCalledTimes(1);
   });
 
-  it("freezes mutations and preserves a draft when heartbeat confirms lock loss", async () => {
+  it("freezes mutations on heartbeat lock loss and preserves the draft through retry", async () => {
     const interval = vi.spyOn(window, "setInterval");
     vi.spyOn(apiService, "heartbeatEditLock").mockRejectedValueOnce(new ExpiredEditLockError());
     renderViewer();
@@ -1128,12 +1128,20 @@ describe("TextEditor", () => {
     const heartbeat = interval.mock.calls.find(([, delay]) => delay === 30_000)?.[0];
     if (typeof heartbeat !== "function") throw new Error("Expected heartbeat interval");
     await act(async () => heartbeat());
-    await screen.findByRole("button", { name: "Retry editing" });
+    const retry = await screen.findByRole("button", { name: "Retry editing" });
     expect(editor).toHaveValue("retained after heartbeat loss");
     expect(editor).toHaveAttribute("readonly");
     expect(screen.queryByRole("textbox", { name: "Replace" })).not.toBeInTheDocument();
     expect(screen.getByRole("textbox", { name: "Find" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(apiService.acquireEditLock).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(retry);
+
+    await waitFor(() => expect(screen.getByRole("textbox", { name: "Text editor" })).not.toHaveAttribute("readonly"));
+    expect(screen.getByRole("textbox", { name: "Text editor" })).toHaveValue("retained after heartbeat loss");
+    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+    expect(apiService.acquireEditLock).toHaveBeenCalledTimes(2);
   });
 
   it("silently retries transient heartbeats and warns only after consecutive failures", async () => {

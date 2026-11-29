@@ -55,6 +55,7 @@ Files opened in the image, Markdown, or PDF viewer can now be deleted (<kbd>Del<
 ## Text and Markdown Editors
 
 - Find and replace now save recent search and replacement terms consistently.
+- If an editor loses its file lock on a local drive, it keeps your draft. Use **Retry editing** to try to reaquire the lock.
 
 ## File Browser
 

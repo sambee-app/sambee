@@ -2615,7 +2615,8 @@ class ApiService {
         }
       );
     } catch (error) {
-      if (axios.isAxiosError(error) && error.response?.status === 404 && isExpiredEditLockResponse(JSON.stringify(error.response.data))) {
+      const response = axios.isAxiosError(error) ? error.response : undefined;
+      if ((response?.status === 404 || response?.status === 403) && isExpiredEditLockResponse(JSON.stringify(response.data))) {
         throw new ExpiredEditLockError();
       }
       throw error;

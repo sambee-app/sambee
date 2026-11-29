@@ -2101,14 +2101,19 @@ describe("API Service", () => {
       );
     });
 
-    it.each(["nested", "top-level"])("classifies a lost heartbeat lock with a %s code", async (shape) => {
+    it.each([
+      { status: 404, shape: "nested", connectionId: "conn1" },
+      { status: 404, shape: "top-level", connectionId: "conn1" },
+      { status: 403, shape: "top-level", connectionId: "local-drive:c" },
+    ])("classifies a $status heartbeat response with a $shape lock-loss code", async ({ status, shape, connectionId }) => {
+      localStorage.setItem("companion_secret", "test-companion-secret");
       const detail = { code: "edit_lock_lost" };
       mockAxiosInstance.post.mockRejectedValueOnce({
         isAxiosError: true,
-        response: { status: 404, data: shape === "nested" ? { detail } : detail },
+        response: { status, data: shape === "nested" ? { detail } : detail },
       });
       await expect(
-        apiService.heartbeatEditLock("conn1", "/docs/readme.md", {
+        apiService.heartbeatEditLock(connectionId, "/docs/readme.md", {
           lock_id: "lock-1",
           lock_capability: "cap-1",
           operation_id: "op-1",
@@ -2134,7 +2139,7 @@ describe("API Service", () => {
           locked_by: "alice",
           locked_at: "2026-10-19T12:00:00Z",
         })
-      ).rejects.toEqual(error);
+      ).rejects.toBe(error);
     });
 
     it("releaseEditLock() releases the server-side lock", async () => {
