@@ -1061,8 +1061,14 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
     }
   }, [editorSearchState.currentMatch, editorSearchState.isSearchable, editorSearchState.searchMatches, isEditing, searchPanelOpen]);
 
+  const cancelEditAcquisition = useCallback(() => {
+    editActivation.current += 1;
+    acquisitionAbort.current?.abort();
+  }, []);
+
   const exitEditMode = useCallback(
     async (nextContent = content) => {
+      cancelEditAcquisition();
       clearPendingBaselineSync();
       clearBaselineSyncWindow();
       await releaseEditSession();
@@ -1087,6 +1093,7 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
     },
     [
       clearBaselineSyncWindow,
+      cancelEditAcquisition,
       clearPendingBaselineSync,
       content,
       editorSearchText,
@@ -1125,6 +1132,19 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
       try {
         await releasePromise.current;
         if (activation !== editActivation.current) return false;
+        const editor = isEditing ? editorRef.current : null;
+        let retainedDraft = isEditing ? draftContent : (initialDraft ?? content);
+        if (editor) {
+          try {
+            retainedDraft = (await editor.captureSnapshot(abortController.signal)).serialize();
+          } catch (error) {
+            if (activation !== editActivation.current) return false;
+            setLockNoticeOccurrence((previous) => previous + 1);
+            logError("Could not prepare the Markdown draft for edit lock recovery; retry editing", { error, connectionId, path });
+            return false;
+          }
+          if (activation !== editActivation.current) return false;
+        }
         const editResult = await beginViewerTextEdit(connectionId, path, contentProviders);
         if (activation !== editActivation.current) {
           if (editResult.kind === "acquired") await editResult.session.release();
@@ -1156,9 +1176,6 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
         editSessionRef.current = editResult.session;
         setEditSession(editResult.session);
 
-        const retainedDraft = isEditing
-          ? (editorRef.current?.captureSnapshotSync().serialize() ?? draftContent)
-          : (initialDraft ?? content);
         const savedFileChanged = freshContent !== content;
         const draftChanged = retainedDraft !== editBaselineContentRef.current;
         const needsConflictDecision = isEditing && savedFileChanged && draftChanged && retainedDraft !== freshContent;
@@ -1264,10 +1281,7 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
     dirty: hasUnsavedChanges,
     enterEdit: handleEnterEditMode,
     exitEdit: exitEditMode,
-    cancelAcquisition: () => {
-      editActivation.current += 1;
-      acquisitionAbort.current?.abort();
-    },
+    cancelAcquisition: cancelEditAcquisition,
     requestUnsavedChanges: () => {
       preserveMarkdownEditorSelection(editorRef);
       setPendingUnsavedChangesAction("navigate");

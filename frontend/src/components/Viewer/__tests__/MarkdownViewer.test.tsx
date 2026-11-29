@@ -92,6 +92,7 @@ const mockMarkdownEditorBehavior = {
   focusResetsScrollPosition: false,
   flushRejectError: null as Error | null,
   pendingSnapshot: null as Promise<void> | null,
+  syncSnapshotError: null as Error | null,
   initialNormalizedMarkdown: null as string | null,
   lastSearchAutoNavigate: true,
   lastSearchOpen: false,
@@ -345,12 +346,13 @@ const MockMarkdownRichEditor = forwardRef<
 
         return restored;
       },
-      captureSnapshot: async () => {
+      captureSnapshot: async (signal?: AbortSignal) => {
         if (mockMarkdownEditorBehavior.flushRejectError) throw mockMarkdownEditorBehavior.flushRejectError;
         const content = normalizeMarkdownTableCellLineBreaks(
           mockMarkdownEditorBehavior.canonicalMarkdownOverride ?? latestMarkdownRef.current
         );
         await mockMarkdownEditorBehavior.pendingSnapshot;
+        signal?.throwIfAborted();
         return {
           revision: 0,
           serialize: () => {
@@ -360,6 +362,7 @@ const MockMarkdownRichEditor = forwardRef<
         };
       },
       captureSnapshotSync: () => {
+        if (mockMarkdownEditorBehavior.syncSnapshotError) throw mockMarkdownEditorBehavior.syncSnapshotError;
         if (mockMarkdownEditorBehavior.flushRejectError) throw mockMarkdownEditorBehavior.flushRejectError;
         const content = mockMarkdownEditorBehavior.canonicalMarkdownOverride ?? textareaRef.current?.value ?? latestMarkdownRef.current;
         return {
@@ -749,6 +752,7 @@ describe("MarkdownViewer", () => {
     mockMarkdownEditorBehavior.focusResetsScrollPosition = false;
     mockMarkdownEditorBehavior.flushRejectError = null;
     mockMarkdownEditorBehavior.pendingSnapshot = null;
+    mockMarkdownEditorBehavior.syncSnapshotError = null;
     mockMarkdownEditorBehavior.initialNormalizedMarkdown = null;
     mockMarkdownEditorBehavior.lastSearchAutoNavigate = true;
     mockMarkdownEditorBehavior.lastSearchOpen = false;
@@ -2071,6 +2075,58 @@ describe("MarkdownViewer", () => {
     expect(editor).not.toHaveAttribute("readonly");
     expect(screen.getByText(/Failed to save/i)).toBeInTheDocument();
     expect(write).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([false, true])("waits for the Markdown draft before reacquiring the lock (discard: %s)", async (discard) => {
+    const read = vi.spyOn(apiService, "getFileContent").mockResolvedValue("# Readme\n");
+    vi.spyOn(apiService, "supportsEditLocks").mockReturnValue(true);
+    vi.spyOn(apiService, "heartbeatEditLock").mockRejectedValueOnce(new ExpiredEditLockError());
+    const release = vi.spyOn(apiService, "releaseEditLock").mockResolvedValue();
+    const interval = vi.spyOn(window, "setInterval");
+    renderViewer();
+    await screen.findByText("Readme");
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    const editor = await screen.findByRole("textbox", { name: "Markdown editor" });
+    fireEvent.change(editor, { target: { value: "# Retained draft\n" } });
+    const heartbeat = interval.mock.calls.find(([, delay]) => delay === 30_000)?.[0];
+    if (typeof heartbeat !== "function") throw new Error("Expected heartbeat interval");
+    let finishSnapshot!: () => void;
+    mockMarkdownEditorBehavior.pendingSnapshot = new Promise<void>((resolve) => {
+      finishSnapshot = resolve;
+    });
+    mockMarkdownEditorBehavior.syncSnapshotError = new DOMException("Normalization pending", "InvalidStateError");
+    read.mockResolvedValue("# External change\n");
+
+    await act(async () => heartbeat());
+    expect(editor).toHaveAttribute("readonly");
+    expect(editor).toHaveValue("# Retained draft\n");
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(apiService.acquireEditLock).toHaveBeenCalledTimes(1);
+    expect(release).toHaveBeenCalledTimes(1);
+
+    if (discard) {
+      fireEvent.click(screen.getByTitle("Close (Esc)"));
+      const dialog = await screen.findByRole("dialog", { name: "Unsaved changes" });
+      fireEvent.click(within(dialog).getByRole("button", { name: "Discard" }));
+      await waitFor(() => expect(editor).not.toBeInTheDocument());
+    }
+
+    await act(async () => {
+      mockMarkdownEditorBehavior.syncSnapshotError = null;
+      finishSnapshot();
+    });
+
+    if (discard) {
+      expect(apiService.acquireEditLock).toHaveBeenCalledTimes(1);
+    } else {
+      const dialog = await screen.findByRole("dialog", { name: "File changed" });
+      fireEvent.click(within(dialog).getByRole("button", { name: "Keep my draft" }));
+      await waitFor(() => expect(editor).not.toHaveAttribute("readonly"));
+      expect(editor).toHaveValue("# Retained draft\n");
+      expect(apiService.acquireEditLock).toHaveBeenCalledTimes(2);
+      expect(release).toHaveBeenCalledTimes(1);
+    }
+    expect(apiService.writeTextWithEditLock).not.toHaveBeenCalled();
   });
 
   it("loads the current local Markdown file on recovery when there is no draft", async () => {
