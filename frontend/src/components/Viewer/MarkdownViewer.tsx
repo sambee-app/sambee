@@ -872,6 +872,16 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
     return pending;
   }, [connectionId, path]);
 
+  const invalidateEditSession = useCallback(
+    (session: ContentEditSession | null, reason: "lost" | "permission-denied" | "locked" | "unavailable"): Promise<void> | undefined => {
+      if (!session || editSessionRef.current !== session) return;
+      if (reason === "lost") expiredEditActivation.current = editActivation.current;
+      setReadOnlyReason(reason);
+      return releaseEditSession();
+    },
+    [releaseEditSession]
+  );
+
   useEffect(() => {
     if (!isEditing || !editSession) {
       return;
@@ -893,9 +903,7 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
           if (!active || editSessionRef.current !== editSession) return;
           if (err instanceof ExpiredEditLockError || (isApiError(err) && err.response?.status === 403)) {
             snapshotDraft();
-            if (err instanceof ExpiredEditLockError) expiredEditActivation.current = editActivation.current;
-            setReadOnlyReason(err instanceof ExpiredEditLockError ? "lost" : "permission-denied");
-            void releaseEditSession();
+            void invalidateEditSession(editSession, err instanceof ExpiredEditLockError ? "lost" : "permission-denied");
           } else {
             consecutiveFailures += 1;
             setHeartbeatWarning(consecutiveFailures >= VIEWER_EDIT_HEARTBEAT_FAILURE_THRESHOLD);
@@ -911,7 +919,7 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
       active = false;
       window.clearInterval(intervalId);
     };
-  }, [connectionId, editSession, isEditing, path, releaseEditSession, snapshotDraft]);
+  }, [connectionId, editSession, invalidateEditSession, isEditing, path, snapshotDraft]);
 
   useEffect(() => {
     return () => {
@@ -1099,13 +1107,13 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
   }, [clearBaselineSyncWindow, clearPendingBaselineSync, onClose, releaseEditSession]);
 
   const handleEnterEditMode = useCallback(
-    async (initialDraft?: string): Promise<boolean> => {
+    async (initialDraft?: string, { preserveEditError = false } = {}): Promise<boolean> => {
       if (editSessionRef.current || acquisitionPending.current) return Boolean(editSessionRef.current);
       if (deletePending || isReadOnly || loading || (!isEditing && !previewReady) || error || isTransitioning) {
         return false;
       }
 
-      setEditError(null);
+      if (!preserveEditError) setEditError(null);
       setEditorLoadError(null);
       const activation = ++editActivation.current;
       acquisitionPending.current = true;
@@ -1267,12 +1275,12 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
   });
 
   useEffect(() => {
-    if (editSession || expiredEditActivation.current === null) return;
+    if (editSession || isSaving || expiredEditActivation.current === null) return;
     const activation = expiredEditActivation.current;
     expiredEditActivation.current = null;
     if (activation !== editActivation.current || !isEditing || readOnlyReason !== "lost") return;
-    if (isSaving || conflict || pendingUnsavedChangesAction || routedEditing.isExiting || navigation?.mode === "view") return;
-    void handleEnterEditMode();
+    if (conflict || pendingUnsavedChangesAction || routedEditing.isExiting || navigation?.mode === "view") return;
+    void handleEnterEditMode(undefined, { preserveEditError: true });
   }, [
     conflict,
     editSession,
@@ -1396,12 +1404,12 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
         snapshotDraft();
         if (failure.kind === "missing") {
           publishMissingPhysicalFile({ connectionId, path });
-          setReadOnlyReason("unavailable");
-          await releaseEditSession();
-        }
-        if (err instanceof ExpiredEditLockError || (isApiError(err) && [403, 409].includes(err.response?.status ?? 0))) {
-          setReadOnlyReason(err instanceof ExpiredEditLockError ? "lost" : err.response?.status === 403 ? "permission-denied" : "locked");
-          await releaseEditSession();
+          await invalidateEditSession(editSession, "unavailable");
+        } else if (err instanceof ExpiredEditLockError || (isApiError(err) && [403, 409].includes(err.response?.status ?? 0))) {
+          await invalidateEditSession(
+            editSession,
+            err instanceof ExpiredEditLockError ? "lost" : err.response?.status === 403 ? "permission-denied" : "locked"
+          );
         }
         setEditError(
           writingTarget
@@ -1441,7 +1449,7 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
       setEditBaselineContent,
       t,
       readOnlyReason,
-      releaseEditSession,
+      invalidateEditSession,
       snapshotDraft,
       setEditError,
       isAcquiring,

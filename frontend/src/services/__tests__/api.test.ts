@@ -2025,8 +2025,8 @@ describe("API Service", () => {
       ).rejects.toBeInstanceOf(ExpiredEditLockError);
     });
 
-    it("classifies an expired edit lock upload response with a top-level error code", async () => {
-      fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ code: "edit_lock_lost" }), { status: 404 }));
+    it.each([404, 403])("classifies an expired edit lock upload response with a top-level error code on %s", async (status) => {
+      fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ code: "edit_lock_lost" }), { status }));
 
       await expect(
         apiService.writeTextWithEditLock("conn1", "/notes/readme.md", "# Updated\n", {

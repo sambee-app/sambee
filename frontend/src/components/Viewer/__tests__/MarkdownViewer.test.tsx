@@ -2053,6 +2053,26 @@ describe("MarkdownViewer", () => {
     }
   );
 
+  it("resumes local Markdown editing after Save detects an expired lock without writing again", async () => {
+    vi.spyOn(apiService, "getFileContent").mockResolvedValue("# Readme\n");
+    vi.spyOn(apiService, "supportsEditLocks").mockReturnValue(true);
+    const write = vi.spyOn(apiService, "writeTextWithEditLock").mockRejectedValueOnce(new ExpiredEditLockError());
+    renderViewerWithProps({ connectionId: "local-drive:c" });
+    await screen.findByText("Readme");
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    const editor = await screen.findByRole("textbox", { name: "Markdown editor" });
+    fireEvent.change(editor, { target: { value: "# Retained draft\n" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => {
+      expect(apiService.acquireEditLock).toHaveBeenCalledTimes(2);
+      expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+    });
+    expect(editor).toHaveValue("# Retained draft\n");
+    expect(editor).not.toHaveAttribute("readonly");
+    expect(screen.getByText(/Failed to save/i)).toBeInTheDocument();
+    expect(write).toHaveBeenCalledTimes(1);
+  });
+
   it("loads the current local Markdown file on recovery when there is no draft", async () => {
     const read = vi.spyOn(apiService, "getFileContent").mockResolvedValue("# Readme\n");
     vi.spyOn(apiService, "supportsEditLocks").mockReturnValue(true);

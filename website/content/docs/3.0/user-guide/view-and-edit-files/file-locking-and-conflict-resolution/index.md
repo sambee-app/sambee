@@ -19,7 +19,7 @@ If another session already holds the lock, the file stays read-only. Use **Retry
 
 While you're editing, Sambee renews the lock every 30 seconds. Short interruptions retry silently without interrupting your work. After three consecutive renewal failures, a warning appears. It clears when renewal succeeds, and saving still checks the lock.
 
-If the editor detects that the lock is lost, it becomes read-only and keeps your draft. It tries to get a new lock once after reconnecting. If editing stays read-only, use **Retry editing** when it is available. If you have a draft and the saved file changed, Sambee asks which version to use before you continue. Neither choice saves the file.
+If the editor detects that the lock is lost during renewal or Save, it becomes read-only and keeps your draft. Sambee can try once to get a new lock. If the editor stays read-only, use **Retry editing** when it is available. If the saved file and your draft both changed, Sambee asks which version to use unless they already match. Sambee does not repeat a failed Save. To write your draft, select **Save** after editing resumes.
 
 If you no longer have write permission, the editor stays read-only and keeps your draft.
 

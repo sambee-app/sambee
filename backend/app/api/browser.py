@@ -1301,14 +1301,14 @@ def _raise_browser_edit_lock_lost() -> NoReturn:
 def _validate_browser_lock_control(lock: EditLock, body: BrowserEditLockControlRequest) -> None:
     """Require a browser edit-lock control request to match the active lock."""
 
+    if str(lock.id) != body.lock_id:
+        _raise_browser_edit_lock_lost()
+
     if lock.operation_id != body.operation_id or lock.lock_capability != body.lock_capability:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Edit lock context mismatch",
         )
-
-    if str(lock.id) != body.lock_id:
-        _raise_browser_edit_lock_lost()
 
 
 @router.post("/{connection_id}/lock", response_model=BrowserEditLockResponse)
