@@ -160,6 +160,7 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
   const [conflict, setConflict] = useState<{ serverContent: string; draftContent: string } | null>(null);
   const acquisitionPending = useRef(false);
   const editActivation = useRef(0);
+  const expiredEditActivation = useRef<number | null>(null);
   const hasActivatedEditorRef = useRef(false);
   const [editSession, setEditSession] = useState<ContentEditSession | null>(null);
   const [searchCaseSensitive, setSearchCaseSensitive] = useState(false);
@@ -426,9 +427,10 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
           if (active) setHeartbeatWarning(false);
         })
         .catch((err) => {
-          if (!active) return;
+          if (!active || editSessionRef.current !== editSession) return;
           if (err instanceof ExpiredEditLockError || (isApiError(err) && err.response?.status === 403)) {
             snapshotDraft();
+            if (err instanceof ExpiredEditLockError) expiredEditActivation.current = editActivation.current;
             setReadOnlyReason(err instanceof ExpiredEditLockError ? "lost" : "permission-denied");
             void releaseEditSession();
           } else {
@@ -653,6 +655,24 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
       setPendingUnsavedChangesAction("navigate");
     },
   });
+
+  useEffect(() => {
+    if (editSession || expiredEditActivation.current === null) return;
+    const activation = expiredEditActivation.current;
+    expiredEditActivation.current = null;
+    if (activation !== editActivation.current || !isEditing || readOnlyReason !== "lost") return;
+    if (isSaving || conflict || pendingUnsavedChangesAction || routedEditing.isExiting) return;
+    void handleEnterEditMode();
+  }, [
+    conflict,
+    editSession,
+    handleEnterEditMode,
+    isEditing,
+    isSaving,
+    pendingUnsavedChangesAction,
+    readOnlyReason,
+    routedEditing.isExiting,
+  ]);
 
   const handleResumeRecoveryDraft = useCallback(() => {
     const recoveredDraft = recoveryDraft;

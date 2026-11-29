@@ -781,14 +781,16 @@ describe("MarkdownViewer", () => {
     onClose = () => {},
     isReadOnly = false,
     path = "/docs/readme.md",
+    connectionId = "conn1",
   }: {
     onClose?: () => void;
     isReadOnly?: boolean;
     path?: string;
+    connectionId?: string;
   } = {}) {
     return render(
       <SambeeThemeProvider>
-        <MarkdownViewer connectionId="conn1" path={path} onClose={onClose} isReadOnly={isReadOnly} />
+        <MarkdownViewer connectionId={connectionId} path={path} onClose={onClose} isReadOnly={isReadOnly} />
       </SambeeThemeProvider>
     );
   }
@@ -2004,26 +2006,27 @@ describe("MarkdownViewer", () => {
       fireEvent.click(screen.getByRole("button", { name: "Edit" }));
       const editor = await screen.findByRole("textbox", { name: "Markdown editor" });
       fireEvent.change(editor, { target: { value: "# Retained draft\n" } });
+      const save = screen.getByRole("button", { name: "Save" });
       const heartbeat = interval.mock.calls.find(([, delay]) => delay === 30_000)?.[0];
       if (typeof heartbeat !== "function") throw new Error("Expected heartbeat interval");
+      read.mockResolvedValue("# External change\n");
       await act(async () => heartbeat());
       expect(editor).toHaveAttribute("readonly");
       expect(editor).toHaveValue("# Retained draft\n");
-      expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+      expect(save).toBeDisabled();
       expect(release).toHaveBeenCalledTimes(1);
-      read.mockResolvedValue("# External change\n");
-      fireEvent.click(screen.getByRole("button", { name: "Retry editing" }));
       const dialog = await screen.findByRole("dialog", { name: "File changed" });
       expect(editor).toHaveAttribute("readonly");
       fireEvent.click(within(dialog).getByRole("button", { name: choice }));
       await waitFor(() => expect(editor).not.toHaveAttribute("readonly"));
       expect(editor).toHaveValue(choice === "Keep my draft" ? "# Retained draft\n" : "# External change\n");
       expect(screen.queryByText("Read only")).not.toBeInTheDocument();
+      expect(apiService.writeTextWithEditLock).not.toHaveBeenCalled();
     }
   );
 
   it.each([false, true])(
-    "compares the normalized saved source on lock retry without inventing a conflict (editor normalization: %s)",
+    "automatically restores editing without inventing a normalization conflict (editor normalization: %s)",
     async (editorNormalization) => {
       vi.spyOn(apiService, "getFileContent").mockResolvedValue("# Readme\n");
       vi.spyOn(markdownCodePreparation, "normalizeMarkdownSource").mockResolvedValue("# Readme\n\n");
@@ -2042,15 +2045,34 @@ describe("MarkdownViewer", () => {
       const heartbeat = interval.mock.calls.find(([, delay]) => delay === 30_000)?.[0];
       if (typeof heartbeat !== "function") throw new Error("Expected heartbeat interval");
       await act(async () => heartbeat());
-      expect(editor).toHaveAttribute("readonly");
       expect(editor).toHaveValue("# Retained draft\n");
-      fireEvent.click(screen.getByRole("button", { name: "Retry editing" }));
       await waitFor(() => expect(editor).not.toHaveAttribute("readonly"));
       expect(screen.queryByRole("dialog", { name: "File changed" })).not.toBeInTheDocument();
       expect(editor).toHaveValue("# Retained draft\n");
       expect(markdownCodePreparation.normalizeMarkdownSource).toHaveBeenCalledTimes(2);
     }
   );
+
+  it("loads the current local Markdown file on recovery when there is no draft", async () => {
+    const read = vi.spyOn(apiService, "getFileContent").mockResolvedValue("# Readme\n");
+    vi.spyOn(apiService, "supportsEditLocks").mockReturnValue(true);
+    vi.spyOn(apiService, "heartbeatEditLock").mockRejectedValueOnce(new ExpiredEditLockError());
+    const interval = vi.spyOn(window, "setInterval");
+    renderViewerWithProps({ connectionId: "local-drive:c" });
+    await screen.findByText("Readme");
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    const editor = await screen.findByRole("textbox", { name: "Markdown editor" });
+    const heartbeat = interval.mock.calls.find(([, delay]) => delay === 30_000)?.[0];
+    if (typeof heartbeat !== "function") throw new Error("Expected heartbeat interval");
+    read.mockResolvedValue("# Current file\n");
+    await act(async () => heartbeat());
+    expect(apiService.acquireEditLock).toHaveBeenCalledTimes(2);
+    expect(apiService.acquireEditLock).toHaveBeenLastCalledWith("local-drive:c", "/docs/readme.md");
+    expect(editor).toHaveValue("# Current file\n");
+    expect(editor).not.toHaveAttribute("readonly");
+    expect(screen.queryByRole("dialog", { name: "File changed" })).not.toBeInTheDocument();
+    expect(apiService.writeTextWithEditLock).not.toHaveBeenCalled();
+  });
 
   it("keeps lock loss inside an active unsaved-changes dialog and restores the toast after Cancel", async () => {
     vi.spyOn(apiService, "getFileContent").mockResolvedValue("# Readme\n");

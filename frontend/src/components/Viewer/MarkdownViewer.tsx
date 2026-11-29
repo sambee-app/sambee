@@ -342,6 +342,7 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
   const acquisitionAbort = useRef<AbortController | null>(null);
   const releasePromise = useRef<Promise<void> | null>(null);
   const editActivation = useRef(0);
+  const expiredEditActivation = useRef<number | null>(null);
   const [editSession, setEditSession] = useState<ContentEditSession | null>(null);
   const [viewerSearchText, setViewerSearchText] = useState("");
   const [editorSearchCaseSensitive, setEditorSearchCaseSensitive] = useState(false);
@@ -889,9 +890,10 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
           if (active) setHeartbeatWarning(false);
         })
         .catch((err) => {
-          if (!active) return;
+          if (!active || editSessionRef.current !== editSession) return;
           if (err instanceof ExpiredEditLockError || (isApiError(err) && err.response?.status === 403)) {
             snapshotDraft();
+            if (err instanceof ExpiredEditLockError) expiredEditActivation.current = editActivation.current;
             setReadOnlyReason(err instanceof ExpiredEditLockError ? "lost" : "permission-denied");
             void releaseEditSession();
           } else {
@@ -1149,12 +1151,15 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
         const retainedDraft = isEditing
           ? (editorRef.current?.captureSnapshotSync().serialize() ?? draftContent)
           : (initialDraft ?? content);
-        const needsConflictDecision = isEditing && freshContent !== content && retainedDraft !== freshContent;
+        const savedFileChanged = freshContent !== content;
+        const draftChanged = retainedDraft !== editBaselineContentRef.current;
+        const needsConflictDecision = isEditing && savedFileChanged && draftChanged && retainedDraft !== freshContent;
         setReadOnlyReason(needsConflictDecision ? "conflict" : null);
         setHeartbeatWarning(false);
         setConflict(needsConflictDecision ? { serverContent: freshContent, draftContent: retainedDraft } : null);
         if (isEditing) {
           setContent(freshContent);
+          if (savedFileChanged && !draftChanged) setDraftContent(freshContent);
           if (!needsConflictDecision) setEditBaselineContent(freshContent);
           return true;
         }
@@ -1260,6 +1265,25 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
       setPendingUnsavedChangesAction("navigate");
     },
   });
+
+  useEffect(() => {
+    if (editSession || expiredEditActivation.current === null) return;
+    const activation = expiredEditActivation.current;
+    expiredEditActivation.current = null;
+    if (activation !== editActivation.current || !isEditing || readOnlyReason !== "lost") return;
+    if (isSaving || conflict || pendingUnsavedChangesAction || routedEditing.isExiting || navigation?.mode === "view") return;
+    void handleEnterEditMode();
+  }, [
+    conflict,
+    editSession,
+    handleEnterEditMode,
+    isEditing,
+    isSaving,
+    navigation?.mode,
+    pendingUnsavedChangesAction,
+    readOnlyReason,
+    routedEditing.isExiting,
+  ]);
 
   useEffect(() => {
     if (deletePending && navigation?.mode === "edit") navigation.onModeChange("view", true);

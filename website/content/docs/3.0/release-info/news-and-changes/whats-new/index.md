@@ -55,7 +55,7 @@ Files opened in the image, Markdown, or PDF viewer can now be deleted (<kbd>Del<
 ## Text and Markdown Editors
 
 - Find and replace now save recent search and replacement terms consistently.
-- If an editor loses its file lock on a local drive, it keeps your draft. Use **Retry editing** to try to reaquire the lock.
+- If an edit lock expires (e.g., while your computer sleeps), Sambee keeps your changes and tries to resume editing once network connectivity to the backend is available again. If that fails, editing stays read-only; use **Retry editing** to try again.
 
 ## File Browser
 
