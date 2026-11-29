@@ -1164,6 +1164,65 @@ describe("TextEditor", () => {
     expect(apiService.writeTextWithEditLock).not.toHaveBeenCalled();
   });
 
+  it("clears the recovery draft when the reacquired file already matches it", async () => {
+    vi.spyOn(authSession, "getUserId").mockReturnValue("test-user");
+    const interval = vi.spyOn(window, "setInterval");
+    vi.spyOn(apiService, "heartbeatEditLock").mockRejectedValueOnce(new ExpiredEditLockError());
+    renderViewer();
+    const editor = await enterEditMode();
+    const draft = "matching draft";
+    fireEvent.change(editor, { target: { value: draft } });
+    await waitFor(() => expect(loadDraft("conn1", "/docs/readme.txt", "text")?.content).toBe(draft));
+
+    vi.mocked(apiService.getFileContent).mockResolvedValue(draft);
+    const heartbeat = interval.mock.calls.find(([, delay]) => delay === 30_000)?.[0];
+    if (typeof heartbeat !== "function") throw new Error("Expected heartbeat interval");
+    await act(async () => heartbeat());
+
+    expect(apiService.acquireEditLock).toHaveBeenCalledTimes(2);
+    expect(editor).toHaveValue(draft);
+    expect(editor).not.toHaveAttribute("readonly");
+    expect(loadDraft("conn1", "/docs/readme.txt", "text")).toBeNull();
+  });
+
+  it.each([
+    { status: 403, data: undefined },
+    { status: 404, data: { detail: { code: "item_not_found" } } },
+  ])("does not recover an expired lock after Save returns $status", async ({ status, data }) => {
+    vi.spyOn(authSession, "getUserId").mockReturnValue("test-user");
+    const interval = vi.spyOn(window, "setInterval");
+    vi.spyOn(apiService, "heartbeatEditLock").mockRejectedValueOnce(new ExpiredEditLockError());
+    let rejectSave!: (error: unknown) => void;
+    const write = vi.mocked(apiService.writeTextWithEditLock).mockReturnValueOnce(
+      new Promise<void>((_resolve, reject) => {
+        rejectSave = reject;
+      })
+    );
+    renderViewer();
+    const editor = await enterEditMode();
+    const draft = "keep this draft";
+    fireEvent.change(editor, { target: { value: draft } });
+    const save = screen.getByRole("button", { name: "Save" });
+    fireEvent.click(save);
+    await waitFor(() => expect(write).toHaveBeenCalledTimes(1));
+
+    const heartbeat = interval.mock.calls.find(([, delay]) => delay === 30_000)?.[0];
+    if (typeof heartbeat !== "function") throw new Error("Expected heartbeat interval");
+    await act(async () => heartbeat());
+    expect(screen.getByRole("button", { name: "Retry editing" })).toBeDisabled();
+    await act(async () => rejectSave({ response: { status, data } }));
+
+    expect(apiService.acquireEditLock).toHaveBeenCalledTimes(1);
+    expect(apiService.releaseEditLock).toHaveBeenCalledTimes(1);
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(save).toBeDisabled();
+    expect(editor).toHaveAttribute("readonly");
+    expect(editor).toHaveValue(draft);
+    expect(loadDraft("conn1", "/docs/readme.txt", "text")?.content).toBe(draft);
+    if (status === 403) expect(screen.queryByRole("button", { name: "Retry editing" })).not.toBeInTheDocument();
+    else expect(screen.getByRole("button", { name: "Retry editing" })).toBeEnabled();
+  });
+
   it("keeps an existing draft visible when the saved file grows past the editing limit", async () => {
     const savedContent = "original";
     const draft = "my draft";

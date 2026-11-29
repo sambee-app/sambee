@@ -160,7 +160,7 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
   const [conflict, setConflict] = useState<{ serverContent: string; draftContent: string } | null>(null);
   const acquisitionPending = useRef(false);
   const editActivation = useRef(0);
-  const expiredEditActivation = useRef<number | null>(null);
+  const pendingEditRecovery = useRef<{ session: ContentEditSession; activation: number } | null>(null);
   const hasActivatedEditorRef = useRef(false);
   const [editSession, setEditSession] = useState<ContentEditSession | null>(null);
   const [searchCaseSensitive, setSearchCaseSensitive] = useState(false);
@@ -411,8 +411,14 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
 
   const invalidateEditSession = useCallback(
     (session: ContentEditSession | null, reason: "lost" | "permission-denied" | "locked" | "unavailable"): Promise<void> | undefined => {
-      if (!session || editSessionRef.current !== session) return;
-      if (reason === "lost") expiredEditActivation.current = editActivation.current;
+      if (!session) return;
+      const recovery = pendingEditRecovery.current;
+      const activation = editActivation.current;
+      if (editSessionRef.current !== session) {
+        // An in-flight Save can report a terminal failure after the heartbeat releases its session.
+        if (reason === "lost" || recovery?.session !== session || recovery.activation !== activation) return;
+      }
+      pendingEditRecovery.current = reason === "lost" ? { session, activation } : null;
       setReadOnlyReason(reason);
       return releaseEditSession();
     },
@@ -539,7 +545,7 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
   const handleEnterEditMode = useCallback(
     async (initialDraft?: string, { preserveEditError = false } = {}): Promise<boolean> => {
       if (editSessionRef.current || acquisitionPending.current) return Boolean(editSessionRef.current);
-      if (isReadOnly || loading || error || exceedsEditorLimit || isTransitioning) {
+      if (isReadOnly || loading || error || exceedsEditorLimit || isSaving || isTransitioning) {
         return false;
       }
 
@@ -599,6 +605,10 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
         setContent(freshContent);
         setDraftContent(nextDraft);
         setEditBaselineContent(needsConflictDecision ? previousBaseline : freshContent);
+        if (isEditing && nextDraft === freshContent) {
+          clearDraft(connectionId, path, "text");
+          setDraftStorageWarning(null);
+        }
         setReadOnlyReason(needsConflictDecision ? "conflict" : null);
         setHeartbeatWarning(false);
         setConflict(needsConflictDecision ? { serverContent: freshContent, draftContent: retainedDraft! } : null);
@@ -645,6 +655,7 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
       exceedsEditorLimit,
       isEditing,
       isReadOnly,
+      isSaving,
       isTransitioning,
       loading,
       markEditSessionPristine,
@@ -677,9 +688,10 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
   });
 
   useEffect(() => {
-    if (editSession || isSaving || expiredEditActivation.current === null) return;
-    const activation = expiredEditActivation.current;
-    expiredEditActivation.current = null;
+    const recovery = pendingEditRecovery.current;
+    if (editSession || isSaving || !recovery) return;
+    const { activation } = recovery;
+    pendingEditRecovery.current = null;
     if (activation !== editActivation.current || !isEditing || readOnlyReason !== "lost") return;
     if (conflict || pendingUnsavedChangesAction || routedEditing.isExiting) return;
     void handleEnterEditMode(undefined, { preserveEditError: true });
@@ -1003,6 +1015,7 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
         enabled:
           (readOnlyReason === "locked" || readOnlyReason === "unavailable" || readOnlyReason === "lost") &&
           !isAcquiring &&
+          !isSaving &&
           !isTransitioning,
       },
       { ...VIEWER_SHORTCUTS.FULLSCREEN, handler: handleToggleFullscreen },
@@ -1121,7 +1134,7 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
         icon: <Refresh fontSize={isMobile ? "small" : "medium"} />,
         label: t("viewer.text.retryEditing"),
         title: withShortcut(COMMON_SHORTCUTS.RETRY_EDITING),
-        disabled: isAcquiring || isTransitioning,
+        disabled: isAcquiring || isSaving || isTransitioning,
         onClick: () => void handleEnterEditMode(),
       });
     }
