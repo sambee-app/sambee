@@ -146,6 +146,7 @@
       "useSavedFile": "Użyj zapisanego pliku",
       "keepDraft": "Zachowaj moją wersję roboczą",
       "limitMessage": "Ten plik ma {{currentSizeMb}} MB, czyli przekracza limit edytora tekstu wynoszący {{maxSizeMb}} MB. Zamiast pełnego edytora CodeMirror Sambee otworzył plik w bezpieczniejszym trybie awaryjnym tylko do odczytu.",
+      "limitDraftMessage": "Zapisany plik jest za duży do edycji. Skopiuj wersję roboczą przed zamknięciem edytora lub spróbuj ponownie, gdy plik będzie mniejszy.",
       "limitSearchUnavailable": "Wyszukiwanie jest niedostępne w trybie awaryjnym dla dużych plików."
     },
     "share": {

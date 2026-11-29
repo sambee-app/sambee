@@ -145,6 +145,7 @@
       "conflictDescription": "El archivo guardado es distinto de la versión en la que se basa tu borrador. Elige qué contenido conservar en el editor. Si conservas tu borrador, no se guardará hasta que selecciones «Guardar».",
       "useSavedFile": "Usar archivo guardado",
       "keepDraft": "Conservar mi borrador",
+      "limitDraftMessage": "El archivo guardado es demasiado grande para editarlo. Copia tu borrador antes de cerrar el editor o vuelve a intentarlo cuando el archivo sea más pequeño.",
       "limitMessage": "Este archivo ocupa {{currentSizeMb}} MB, lo que supera el límite de {{maxSizeMb}} MB del editor de texto. Por seguridad, Sambee lo abrió en modo de solo lectura en lugar de usar el editor completo de CodeMirror.",
       "limitSearchUnavailable": "La búsqueda no está disponible en el modo de solo lectura para archivos grandes."
     },

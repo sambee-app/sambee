@@ -1304,6 +1304,7 @@
   "viewer.text.conflictDescription": "20d517efe3ddae465827e7efe20895b399708f9bf263e5e474af3f9de1aab42d",
   "viewer.text.useSavedFile": "4977e8792e7c674bab92c06d2212b06dab9b7627fa533cb6a6ec0ae480ebe51d",
   "viewer.text.keepDraft": "72d40a31e792907e35bfc3be10fdd5300f091046f6e78b008ecb77cb804f7b57",
+  "viewer.text.limitDraftMessage": "1b384ed12f766a3192327fbfb43db3f08755b5cfb72c795943b7ebea787b1f1c",
   "viewer.text.limitMessage": "b9359b9615f0917642479dd247da5ad86b26b89905785dce9c2d21cb29788c90",
   "viewer.text.limitSearchUnavailable": "a810ca7286b04af8b23c11134c95c9f8323f6af947ce9aa525386b2ecdc1c87b",
   "viewer.share.preparing": "e5027e13f88642a7df50a0c8d843c429274c62fa881c7d8d184486efa243ed0b",

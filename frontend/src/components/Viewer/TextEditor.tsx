@@ -578,7 +578,14 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
         if (new Blob([freshContent]).size > maxFileSizeBytes) {
           await acquiredSession.release();
           acquiredSession = null;
-          setContent(freshContent);
+          if (activation !== editActivation.current) return false;
+          if (hasUnsavedChanges) {
+            // Loading the oversized file would replace the editor and hide the draft.
+            setReadOnlyReason("unavailable");
+            setEditError(t("viewer.text.limitDraftMessage"));
+          } else {
+            setContent(freshContent);
+          }
           return false;
         }
         editSessionRef.current = editResult.session;
@@ -587,21 +594,25 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
         const retainedDraft = initialDraft ?? (hasUnsavedChanges ? draftContent : undefined);
         const previousBaseline = initialDraft === undefined ? editBaselineContentRef.current : (recoveryDraft?.baseline ?? content);
         const needsConflictDecision = retainedDraft !== undefined && freshContent !== previousBaseline && retainedDraft !== freshContent;
+        const nextDraft = retainedDraft ?? freshContent;
+        const keepEditor = isEditing && editorRef.current && !needsConflictDecision && nextDraft === draftContent;
         setContent(freshContent);
-        setDraftContent(retainedDraft ?? freshContent);
+        setDraftContent(nextDraft);
         setEditBaselineContent(needsConflictDecision ? previousBaseline : freshContent);
         setReadOnlyReason(needsConflictDecision ? "conflict" : null);
         setHeartbeatWarning(false);
         setConflict(needsConflictDecision ? { serverContent: freshContent, draftContent: retainedDraft! } : null);
-        clearPendingBaselineSync();
-        beginBaselineSyncWindow();
-        markEditSessionPristine();
-        setSearchAutoNavigate(true);
-        if (hasActivatedEditorRef.current || initialDraft !== undefined) {
-          setEditorBoundaryKey((previousKey) => previousKey + 1);
+        if (!keepEditor) {
+          clearPendingBaselineSync();
+          beginBaselineSyncWindow();
+          markEditSessionPristine();
+          setSearchAutoNavigate(true);
+          if (hasActivatedEditorRef.current || initialDraft !== undefined) {
+            setEditorBoundaryKey((previousKey) => previousKey + 1);
+          }
+          requestRestoreEditingFocus();
         }
         hasActivatedEditorRef.current = true;
-        requestRestoreEditingFocus();
         setIsEditing(true);
         return true;
       } catch (err) {
@@ -632,6 +643,7 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
       recoveryDraft,
       error,
       exceedsEditorLimit,
+      isEditing,
       isReadOnly,
       isTransitioning,
       loading,

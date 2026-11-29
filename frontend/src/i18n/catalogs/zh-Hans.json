@@ -211,6 +211,7 @@
       "useSavedFile": "使用已保存的文件",
       "keepDraft": "保留我的草稿",
       "limitMessage": "此文件大小为 {{currentSizeMb}} MB，超过了文本编辑器的 {{maxSizeMb}} MB 上限。为安全起见，Sambee 已改用只读模式打开文件，而未使用完整的 CodeMirror 编辑器。",
+      "limitDraftMessage": "已保存的文件太大，无法编辑。请在关闭编辑器前复制草稿，或在文件变小后重试。",
       "limitSearchUnavailable": "此文件以大文件只读模式显示时，无法搜索。"
     }
   },

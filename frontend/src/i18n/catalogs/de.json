@@ -163,6 +163,7 @@
       "conflictDescription": "Die gespeicherte Datei unterscheidet sich von der Version, auf der Ihr Entwurf beruht. Wählen Sie, welcher Inhalt im Editor bleiben soll. Wenn Sie den Entwurf behalten, wird er erst gespeichert, wenn Sie „Speichern“ wählen.",
       "useSavedFile": "Gespeicherte Datei verwenden",
       "keepDraft": "Meinen Entwurf behalten",
+      "limitDraftMessage": "Die gespeicherte Datei ist zu groß zum Bearbeiten. Kopiere deinen Entwurf, bevor du den Editor schließt, oder versuche es erneut, wenn die Datei kleiner ist.",
       "limitMessage": "Diese Datei ist {{currentSizeMb}} MB groß und überschreitet das Limit des Texteditors von {{maxSizeMb}} MB. Sambee öffnet sie deshalb in einer schreibgeschützten Ansicht statt im vollständigen CodeMirror-Editor.",
       "limitSearchUnavailable": "In der schreibgeschützten Ansicht für große Dateien ist die Suche nicht verfügbar."
     },

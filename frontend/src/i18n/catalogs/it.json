@@ -146,6 +146,7 @@
       "useSavedFile": "Usa file salvato",
       "keepDraft": "Mantieni la mia bozza",
       "limitMessage": "Il file occupa {{currentSizeMb}} MB e supera il limite di {{maxSizeMb}} MB dell’editor di testo. Sambee lo ha aperto in una vista in sola lettura più sicura, invece di usare l’editor CodeMirror completo.",
+      "limitDraftMessage": "Il file salvato è troppo grande per essere modificato. Copia la bozza prima di chiudere l’editor oppure riprova quando il file sarà più piccolo.",
       "limitSearchUnavailable": "La ricerca non è disponibile nella vista alternativa per i file di grandi dimensioni."
     },
     "share": {

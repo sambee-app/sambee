@@ -1983,6 +1983,8 @@ export const EN_TRANSLATIONS = {
       keepDraft: "Keep my draft",
       limitMessage:
         "This file is {{currentSizeMb}} MB, which exceeds your Text Editor limit of {{maxSizeMb}} MB. Sambee opened it in a safer read-only fallback instead of the full CodeMirror editor.",
+      limitDraftMessage:
+        "The saved file is too large to edit. Copy your draft before you close the editor, or retry after the file size decreases.",
       limitSearchUnavailable: "Search is unavailable while this file is shown in the large-file fallback.",
     },
     share: {

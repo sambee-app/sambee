@@ -155,6 +155,7 @@
       "conflictDescription": "O arquivo salvo é diferente da versão original do rascunho. Escolha que conteúdo manter no editor. Se mantiver o rascunho, ele só será salvo quando selecionar Salvar.",
       "useSavedFile": "Usar arquivo salvo",
       "keepDraft": "Manter o meu rascunho",
+      "limitDraftMessage": "O arquivo salvo é grande demais para editar. Copie seu rascunho antes de fechar o editor ou tente novamente quando o arquivo ficar menor.",
       "limitMessage": "Este arquivo tem {{currentSizeMb}} MB e excede o limite de {{maxSizeMb}} MB do editor de texto. Por segurança, o Sambee abriu-o num visualizador alternativo em modo somente de leitura, em vez de usar o editor CodeMirror completo.",
       "limitSearchUnavailable": "A pesquisa não está disponível no visualizador alternativo para arquivos grandes."
     },

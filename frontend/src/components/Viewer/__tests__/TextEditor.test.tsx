@@ -1089,8 +1089,8 @@ describe("TextEditor", () => {
 
       if (!permissionDenied) {
         fireEvent.click(screen.getByRole("button", { name: "Retry editing" }));
-        await waitFor(() => expect(currentEditor).not.toBeInTheDocument());
-        await waitFor(() => expect(screen.getByRole("textbox", { name: "Text editor" })).not.toHaveAttribute("readonly"));
+        await waitFor(() => expect(currentEditor).not.toHaveAttribute("readonly"));
+        expect(screen.getByRole("textbox", { name: "Text editor" })).toBe(currentEditor);
         expect(screen.getByRole("textbox", { name: "Text editor" })).toHaveValue(
           choice === "Keep my draft" ? "my unsaved draft" : "another user's revision"
         );
@@ -1152,6 +1152,7 @@ describe("TextEditor", () => {
     await act(async () => finishRelease?.());
 
     const resumedEditor = screen.getByRole("textbox", { name: "Text editor" });
+    expect(resumedEditor).toBe(editor);
     expect(resumedEditor).not.toHaveAttribute("readonly");
     expect(resumedEditor).toHaveValue("retained draft");
     expect(apiService.acquireEditLock).toHaveBeenCalledTimes(2);
@@ -1161,6 +1162,33 @@ describe("TextEditor", () => {
     await act(async () => resumedHeartbeat());
     expect(heartbeatRequest).toHaveBeenCalledTimes(3);
     expect(apiService.writeTextWithEditLock).not.toHaveBeenCalled();
+  });
+
+  it("keeps an existing draft visible when the saved file grows past the editing limit", async () => {
+    const savedContent = "original";
+    const draft = "my draft";
+    useTextEditorMaxFileSizeBytesPreferenceMock.mockReturnValue([savedContent.length, vi.fn()]);
+    vi.mocked(apiService.getFileContent).mockResolvedValue(savedContent);
+    renderViewer();
+    const editor = await enterEditMode();
+    fireEvent.change(editor, { target: { value: draft } });
+    vi.mocked(apiService.getFileContent).mockResolvedValue("The saved file has grown.");
+    vi.mocked(apiService.writeTextWithEditLock).mockRejectedValueOnce(new ExpiredEditLockError());
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(await screen.findByText(/The saved file is too large to edit/)).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Text editor" })).toBe(editor);
+    expect(editor).toHaveValue(draft);
+    expect(editor).toHaveAttribute("readonly");
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(apiService.releaseEditLock).toHaveBeenCalledTimes(2);
+
+    vi.mocked(apiService.getFileContent).mockResolvedValue(savedContent);
+    fireEvent.click(screen.getByRole("button", { name: "Retry editing" }));
+    await waitFor(() => expect(editor).not.toHaveAttribute("readonly"));
+    expect(editor).toHaveValue(draft);
+    expect(apiService.acquireEditLock).toHaveBeenCalledTimes(3);
+    expect(apiService.writeTextWithEditLock).toHaveBeenCalledTimes(1);
   });
 
   it("freezes mutations if another editor takes the lock and preserves the draft for manual retry", async () => {

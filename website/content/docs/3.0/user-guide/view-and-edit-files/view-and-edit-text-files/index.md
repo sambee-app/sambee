@@ -10,6 +10,8 @@ Files without write permission, files on read-only connections, ZIP members, and
 
 Editing requires a file lock. If Sambee cannot resume editing after a connection loss, use **Retry editing** when it is available. If the saved file changed while you had a draft, choose **Use saved file** or **Keep my draft**. Keeping the draft does not save it. See [File Locking and Conflict Resolution](../file-locking-and-conflict-resolution/).
 
+If the saved file grows past the editing limit, your draft stays visible in read-only mode. Copy it before you close the editor, or retry editing after the file size decreases.
+
 You can edit during an ordinary Save. Save writes the revision captured when it began; later edits remain unsaved. A failed save keeps your changes in the editor. Finish input-method composition before saving.
 
 ## Unsaved Changes and Recovery
