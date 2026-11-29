@@ -125,6 +125,7 @@
       "lockFailed": "Filen öppnades skrivskyddad. {{message}}",
       "lockFailedReason": "Det gick inte att ta redigeringslåset.",
       "saveFailed": "Det gick inte att spara ändringarna i textfilen.",
+      "saveFailedLockExpired": "Redigeringslåset har upphört att gälla. Det gick inte att spara. Utkastet är fortfarande öppet.",
       "editorLabel": "Textredigerare",
       "editorCrashTitle": "Textredigeraren är inte tillgänglig",
       "editorCrashMessage": "Ett internt fel uppstod i textredigeraren. Utkastet finns kvar i minnet. Försök öppna redigeraren igen eller stäng filen.",
@@ -146,6 +147,7 @@
       "useSavedFile": "Använd sparad fil",
       "keepDraft": "Behåll mitt utkast",
       "limitMessage": "Filen är {{currentSizeMb}} MB, vilket överskrider textredigerarens gräns på {{maxSizeMb}} MB. Sambee öppnade filen i ett säkrare skrivskyddat läge i stället för i den fullständiga CodeMirror-redigeraren.",
+      "limitDraftMessage": "Den sparade filen är för stor för att redigera. Kopiera utkastet innan du stänger redigeraren eller försök igen när filen är mindre.",
       "limitSearchUnavailable": "Sökning är inte tillgänglig när filen visas i det skrivskyddade läget för stora filer."
     },
     "share": {

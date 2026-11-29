@@ -144,6 +144,7 @@
       "loadFailed": "Het bestand kon niet worden geladen.",
       "lockFailed": "Geopend als alleen-lezen. {{message}}",
       "saveFailed": "De wijzigingen in het tekstbestand konden niet worden opgeslagen.",
+      "saveFailedLockExpired": "De bewerkingsvergrendeling is verlopen. Opslaan is mislukt. Je concept is nog open.",
       "editorLabel": "Teksteditor",
       "editorCrashTitle": "Teksteditor niet beschikbaar",
       "editorCrashMessage": "Er is een interne fout opgetreden in de teksteditor. Je concept staat nog in het geheugen. Probeer de editor opnieuw te openen of sluit het bestand.",
@@ -155,6 +156,7 @@
       "conflictDescription": "Het opgeslagen bestand wijkt af van de oorspronkelijke versie van je concept. Kies welke inhoud je in de editor wilt behouden. Als je je concept behoudt, wordt het pas opgeslagen nadat je Opslaan kiest.",
       "useSavedFile": "Opgeslagen bestand gebruiken",
       "keepDraft": "Mijn concept behouden",
+      "limitDraftMessage": "Het opgeslagen bestand is te groot om te bewerken. Kopieer je concept voordat je de editor sluit of probeer het opnieuw zodra het bestand kleiner is.",
       "limitMessage": "Dit bestand is {{currentSizeMb}} MB en overschrijdt de limiet van {{maxSizeMb}} MB voor de teksteditor. Sambee heeft het in een veiligere alleen-lezen weergave geopend in plaats van in de volledige CodeMirror-editor.",
       "limitSearchUnavailable": "Zoeken is niet beschikbaar zolang dit bestand in de weergave voor grote bestanden staat."
     },

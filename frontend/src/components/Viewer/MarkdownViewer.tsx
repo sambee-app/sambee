@@ -342,6 +342,7 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
   const acquisitionAbort = useRef<AbortController | null>(null);
   const releasePromise = useRef<Promise<void> | null>(null);
   const editActivation = useRef(0);
+  const pendingEditRecovery = useRef<{ session: ContentEditSession; activation: number } | null>(null);
   const [editSession, setEditSession] = useState<ContentEditSession | null>(null);
   const [viewerSearchText, setViewerSearchText] = useState("");
   const [editorSearchCaseSensitive, setEditorSearchCaseSensitive] = useState(false);
@@ -871,6 +872,22 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
     return pending;
   }, [connectionId, path]);
 
+  const invalidateEditSession = useCallback(
+    (session: ContentEditSession | null, reason: "lost" | "permission-denied" | "locked" | "unavailable"): Promise<void> | undefined => {
+      if (!session) return;
+      const recovery = pendingEditRecovery.current;
+      const activation = editActivation.current;
+      if (editSessionRef.current !== session) {
+        // An in-flight Save can report a terminal failure after the heartbeat releases its session.
+        if (reason === "lost" || recovery?.session !== session || recovery.activation !== activation) return;
+      }
+      pendingEditRecovery.current = reason === "lost" ? { session, activation } : null;
+      setReadOnlyReason(reason);
+      return releaseEditSession();
+    },
+    [releaseEditSession]
+  );
+
   useEffect(() => {
     if (!isEditing || !editSession) {
       return;
@@ -889,11 +906,10 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
           if (active) setHeartbeatWarning(false);
         })
         .catch((err) => {
-          if (!active) return;
+          if (!active || editSessionRef.current !== editSession) return;
           if (err instanceof ExpiredEditLockError || (isApiError(err) && err.response?.status === 403)) {
             snapshotDraft();
-            setReadOnlyReason(err instanceof ExpiredEditLockError ? "lost" : "permission-denied");
-            void releaseEditSession();
+            void invalidateEditSession(editSession, err instanceof ExpiredEditLockError ? "lost" : "permission-denied");
           } else {
             consecutiveFailures += 1;
             setHeartbeatWarning(consecutiveFailures >= VIEWER_EDIT_HEARTBEAT_FAILURE_THRESHOLD);
@@ -909,7 +925,7 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
       active = false;
       window.clearInterval(intervalId);
     };
-  }, [connectionId, editSession, isEditing, path, releaseEditSession, snapshotDraft]);
+  }, [connectionId, editSession, invalidateEditSession, isEditing, path, snapshotDraft]);
 
   useEffect(() => {
     return () => {
@@ -1051,8 +1067,14 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
     }
   }, [editorSearchState.currentMatch, editorSearchState.isSearchable, editorSearchState.searchMatches, isEditing, searchPanelOpen]);
 
+  const cancelEditAcquisition = useCallback(() => {
+    editActivation.current += 1;
+    acquisitionAbort.current?.abort();
+  }, []);
+
   const exitEditMode = useCallback(
     async (nextContent = content) => {
+      cancelEditAcquisition();
       clearPendingBaselineSync();
       clearBaselineSyncWindow();
       await releaseEditSession();
@@ -1077,6 +1099,7 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
     },
     [
       clearBaselineSyncWindow,
+      cancelEditAcquisition,
       clearPendingBaselineSync,
       content,
       editorSearchText,
@@ -1097,13 +1120,13 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
   }, [clearBaselineSyncWindow, clearPendingBaselineSync, onClose, releaseEditSession]);
 
   const handleEnterEditMode = useCallback(
-    async (initialDraft?: string): Promise<boolean> => {
+    async (initialDraft?: string, { preserveEditError = false } = {}): Promise<boolean> => {
       if (editSessionRef.current || acquisitionPending.current) return Boolean(editSessionRef.current);
-      if (deletePending || isReadOnly || loading || (!isEditing && !previewReady) || error || isTransitioning) {
+      if (deletePending || isReadOnly || loading || (!isEditing && !previewReady) || error || isSaving || isTransitioning) {
         return false;
       }
 
-      setEditError(null);
+      if (!preserveEditError) setEditError(null);
       setEditorLoadError(null);
       const activation = ++editActivation.current;
       acquisitionPending.current = true;
@@ -1115,6 +1138,19 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
       try {
         await releasePromise.current;
         if (activation !== editActivation.current) return false;
+        const editor = isEditing ? editorRef.current : null;
+        let retainedDraft = isEditing ? draftContent : (initialDraft ?? content);
+        if (editor) {
+          try {
+            retainedDraft = (await editor.captureSnapshot(abortController.signal)).serialize();
+          } catch (error) {
+            if (activation !== editActivation.current) return false;
+            setLockNoticeOccurrence((previous) => previous + 1);
+            logError("Could not prepare the Markdown draft for edit lock recovery; retry editing", { error, connectionId, path });
+            return false;
+          }
+          if (activation !== editActivation.current) return false;
+        }
         const editResult = await beginViewerTextEdit(connectionId, path, contentProviders);
         if (activation !== editActivation.current) {
           if (editResult.kind === "acquired") await editResult.session.release();
@@ -1146,16 +1182,20 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
         editSessionRef.current = editResult.session;
         setEditSession(editResult.session);
 
-        const retainedDraft = isEditing
-          ? (editorRef.current?.captureSnapshotSync().serialize() ?? draftContent)
-          : (initialDraft ?? content);
-        const needsConflictDecision = isEditing && freshContent !== content && retainedDraft !== freshContent;
+        const savedFileChanged = freshContent !== content;
+        const draftChanged = retainedDraft !== editBaselineContentRef.current;
+        const needsConflictDecision = isEditing && savedFileChanged && draftChanged && retainedDraft !== freshContent;
         setReadOnlyReason(needsConflictDecision ? "conflict" : null);
         setHeartbeatWarning(false);
         setConflict(needsConflictDecision ? { serverContent: freshContent, draftContent: retainedDraft } : null);
         if (isEditing) {
           setContent(freshContent);
+          if (savedFileChanged && !draftChanged) setDraftContent(freshContent);
           if (!needsConflictDecision) setEditBaselineContent(freshContent);
+          if (retainedDraft === freshContent) {
+            clearDraft(connectionId, path, "markdown");
+            setDraftStorageWarning(null);
+          }
           return true;
         }
         setDraftContent(normalizeMarkdownTableCellLineBreaks(retainedDraft));
@@ -1208,6 +1248,7 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
       deletePending,
       draftContent,
       isEditing,
+      isSaving,
       isTransitioning,
       EditorComponent,
       error,
@@ -1251,15 +1292,32 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
     dirty: hasUnsavedChanges,
     enterEdit: handleEnterEditMode,
     exitEdit: exitEditMode,
-    cancelAcquisition: () => {
-      editActivation.current += 1;
-      acquisitionAbort.current?.abort();
-    },
+    cancelAcquisition: cancelEditAcquisition,
     requestUnsavedChanges: () => {
       preserveMarkdownEditorSelection(editorRef);
       setPendingUnsavedChangesAction("navigate");
     },
   });
+
+  useEffect(() => {
+    const recovery = pendingEditRecovery.current;
+    if (editSession || isSaving || !recovery) return;
+    const { activation } = recovery;
+    pendingEditRecovery.current = null;
+    if (activation !== editActivation.current || !isEditing || readOnlyReason !== "lost") return;
+    if (conflict || pendingUnsavedChangesAction || routedEditing.isExiting || navigation?.mode === "view") return;
+    void handleEnterEditMode(undefined, { preserveEditError: true });
+  }, [
+    conflict,
+    editSession,
+    handleEnterEditMode,
+    isEditing,
+    isSaving,
+    navigation?.mode,
+    pendingUnsavedChangesAction,
+    readOnlyReason,
+    routedEditing.isExiting,
+  ]);
 
   useEffect(() => {
     if (deletePending && navigation?.mode === "edit") navigation.onModeChange("view", true);
@@ -1369,21 +1427,23 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
           message: err instanceof Error ? err.message : String(err),
         });
         const failure = classifyFileFailure(err, path);
+        const lockExpired = err instanceof ExpiredEditLockError;
         snapshotDraft();
         if (failure.kind === "missing") {
           publishMissingPhysicalFile({ connectionId, path });
-          setReadOnlyReason("unavailable");
-          await releaseEditSession();
+          await invalidateEditSession(editSession, "unavailable");
+        } else if (lockExpired || (isApiError(err) && [403, 409].includes(err.response?.status ?? 0))) {
+          await invalidateEditSession(editSession, lockExpired ? "lost" : err.response?.status === 403 ? "permission-denied" : "locked");
         }
-        if (err instanceof ExpiredEditLockError || (isApiError(err) && [403, 409].includes(err.response?.status ?? 0))) {
-          setReadOnlyReason(err instanceof ExpiredEditLockError ? "lost" : err.response?.status === 403 ? "permission-denied" : "locked");
-          await releaseEditSession();
+        if (lockExpired) {
+          setEditError(t("viewer.text.saveFailedLockExpired"));
+        } else {
+          setEditError(
+            writingTarget
+              ? `${t("viewer.edit.saveFailed")} ${failure.message}`
+              : getApiErrorMessage(err, t("viewer.edit.saveFailed"), { includeOriginalMessage: true })
+          );
         }
-        setEditError(
-          writingTarget
-            ? `${t("viewer.edit.saveFailed")} ${failure.message}`
-            : getApiErrorMessage(err, t("viewer.edit.saveFailed"), { includeOriginalMessage: true })
-        );
         logError("Failed to save markdown", { error: err, path, connectionId });
         return false;
       } finally {
@@ -1417,7 +1477,7 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
       setEditBaselineContent,
       t,
       readOnlyReason,
-      releaseEditSession,
+      invalidateEditSession,
       snapshotDraft,
       setEditError,
       isAcquiring,
@@ -2098,6 +2158,7 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
         enabled:
           (readOnlyReason === "locked" || readOnlyReason === "unavailable" || readOnlyReason === "lost") &&
           !isAcquiring &&
+          !isSaving &&
           !isTransitioning,
       },
     ],
@@ -2174,7 +2235,7 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
       icon: <Refresh fontSize={isMobile ? "small" : "medium"} />,
       label: t("viewer.text.retryEditing"),
       title: withShortcut(COMMON_SHORTCUTS.RETRY_EDITING),
-      disabled: isAcquiring || isTransitioning,
+      disabled: isAcquiring || isSaving || isTransitioning,
       onClick: () => void handleEnterEditMode(),
     });
   }

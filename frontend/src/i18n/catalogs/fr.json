@@ -124,6 +124,7 @@
       "lockFailed": "Ouvert en lecture seule. {{message}}",
       "lockFailedReason": "Impossible d’obtenir le verrou de modification.",
       "saveFailed": "Impossible d’enregistrer les modifications du fichier texte.",
+      "saveFailedLockExpired": "Le verrou de modification a expiré. L’enregistrement a échoué. Votre brouillon est toujours ouvert.",
       "editorLabel": "Éditeur de texte",
       "editorCrashTitle": "Éditeur de texte indisponible",
       "editorCrashMessage": "Une erreur interne est survenue dans l’éditeur de texte. Votre brouillon reste en mémoire. Réessayez d’ouvrir l’éditeur ou fermez le fichier.",
@@ -144,6 +145,7 @@
       "conflictDescription": "Le fichier enregistré diffère de la version sur laquelle repose votre brouillon. Choisissez le contenu à conserver dans l’éditeur. Si vous conservez le brouillon, il ne sera enregistré que lorsque vous choisirez « Enregistrer ».",
       "useSavedFile": "Utiliser le fichier enregistré",
       "keepDraft": "Conserver mon brouillon",
+      "limitDraftMessage": "Le fichier enregistré est trop volumineux pour être modifié. Copiez votre brouillon avant de fermer l’éditeur ou réessayez lorsque le fichier sera plus petit.",
       "limitMessage": "Ce fichier fait {{currentSizeMb}} Mo et dépasse la limite de {{maxSizeMb}} Mo de l’éditeur de texte. Par sécurité, Sambee l’a ouvert dans une vue en lecture seule plutôt que dans l’éditeur CodeMirror complet.",
       "limitSearchUnavailable": "La recherche n’est pas disponible dans la vue en lecture seule pour les gros fichiers."
     },

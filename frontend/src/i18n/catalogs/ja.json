@@ -125,6 +125,7 @@
       "lockFailed": "読み取り専用で開きました。{{message}}",
       "lockFailedReason": "編集ロックを取得できませんでした。",
       "saveFailed": "テキストファイルの変更を保存できませんでした。",
+      "saveFailedLockExpired": "編集ロックの有効期限が切れました。保存できませんでした。下書きは開いたままです。",
       "editorLabel": "テキストエディター",
       "editorCrashTitle": "テキストエディターを利用できません",
       "editorCrashMessage": "テキストエディターで内部エラーが発生しました。下書きはメモリに残っています。エディターを開き直すか、ファイルを閉じてください。",
@@ -146,6 +147,7 @@
       "useSavedFile": "保存済みファイルを使用",
       "keepDraft": "下書きを残す",
       "limitMessage": "このファイルは {{currentSizeMb}} MB で、テキストエディターの上限（{{maxSizeMb}} MB）を超えています。Sambee は高機能な CodeMirror エディターの代わりに、より安全な読み取り専用表示で開きました。",
+      "limitDraftMessage": "保存済みのファイルはサイズが大きすぎるため編集できません。エディターを閉じる前に下書きをコピーするか、ファイルが小さくなってから再試行してください。",
       "limitSearchUnavailable": "このファイルを大容量ファイル用の表示で開いている間は、検索を利用できません。"
     },
     "share": {

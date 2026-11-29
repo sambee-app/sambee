@@ -125,6 +125,7 @@
       "lockFailed": "Otwarto tylko do odczytu. {{message}}",
       "lockFailedReason": "Nie udało się uzyskać blokady edycji.",
       "saveFailed": "Nie udało się zapisać zmian w pliku tekstowym.",
+      "saveFailedLockExpired": "Blokada edycji wygasła. Nie udało się zapisać zmian. Wersja robocza nadal jest otwarta.",
       "editorLabel": "Edytor tekstu",
       "editorCrashTitle": "Edytor tekstu niedostępny",
       "editorCrashMessage": "W edytorze tekstu wystąpił błąd wewnętrzny. Wersja robocza nadal jest w pamięci. Spróbuj ponownie uruchomić edytor lub zamknij plik.",
@@ -146,6 +147,7 @@
       "useSavedFile": "Użyj zapisanego pliku",
       "keepDraft": "Zachowaj moją wersję roboczą",
       "limitMessage": "Ten plik ma {{currentSizeMb}} MB, czyli przekracza limit edytora tekstu wynoszący {{maxSizeMb}} MB. Zamiast pełnego edytora CodeMirror Sambee otworzył plik w bezpieczniejszym trybie awaryjnym tylko do odczytu.",
+      "limitDraftMessage": "Zapisany plik jest za duży do edycji. Skopiuj wersję roboczą przed zamknięciem edytora lub spróbuj ponownie, gdy plik będzie mniejszy.",
       "limitSearchUnavailable": "Wyszukiwanie jest niedostępne w trybie awaryjnym dla dużych plików."
     },
     "share": {

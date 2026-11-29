@@ -125,6 +125,7 @@
       "lockFailed": "Aperto in sola lettura. {{message}}",
       "lockFailedReason": "Impossibile acquisire il blocco di modifica.",
       "saveFailed": "Impossibile salvare le modifiche al file di testo.",
+      "saveFailedLockExpired": "Il blocco di modifica è scaduto. Il salvataggio non è riuscito. La bozza è ancora aperta.",
       "editorLabel": "Editor di testo",
       "editorCrashTitle": "Editor di testo non disponibile",
       "editorCrashMessage": "Si è verificato un errore interno nell’editor di testo. La bozza resta in memoria. Riprova ad aprire l’editor o chiudi il file.",
@@ -146,6 +147,7 @@
       "useSavedFile": "Usa file salvato",
       "keepDraft": "Mantieni la mia bozza",
       "limitMessage": "Il file occupa {{currentSizeMb}} MB e supera il limite di {{maxSizeMb}} MB dell’editor di testo. Sambee lo ha aperto in una vista in sola lettura più sicura, invece di usare l’editor CodeMirror completo.",
+      "limitDraftMessage": "Il file salvato è troppo grande per essere modificato. Copia la bozza prima di chiudere l’editor oppure riprova quando il file sarà più piccolo.",
       "limitSearchUnavailable": "La ricerca non è disponibile nella vista alternativa per i file di grandi dimensioni."
     },
     "share": {

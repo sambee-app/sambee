@@ -163,7 +163,8 @@ type ClientConfig = Pick<AxiosRequestConfig, "headers">;
 
 const EXPIRED_EDIT_LOCK_CODE = "edit_lock_lost";
 
-function isExpiredEditLockResponse(body: string): boolean {
+function isExpiredEditLockResponse(status: number | undefined, body: string): boolean {
+  if (status !== 404 && status !== 403) return false;
   try {
     const response = JSON.parse(body) as { code?: unknown; detail?: { code?: unknown } };
     return response.code === EXPIRED_EDIT_LOCK_CODE || response.detail?.code === EXPIRED_EDIT_LOCK_CODE;
@@ -2332,7 +2333,7 @@ class ApiService {
 
     if (!response.ok) {
       const text = await response.text().catch(() => response.statusText);
-      if (response.status === 404 && isExpiredEditLockResponse(text)) {
+      if (isExpiredEditLockResponse(response.status, text)) {
         throw new ExpiredEditLockError();
       }
       if (params?.["editor_operation_id"]) {
@@ -2615,7 +2616,8 @@ class ApiService {
         }
       );
     } catch (error) {
-      if (axios.isAxiosError(error) && error.response?.status === 404 && isExpiredEditLockResponse(JSON.stringify(error.response.data))) {
+      const response = axios.isAxiosError(error) ? error.response : undefined;
+      if (response && isExpiredEditLockResponse(response.status, JSON.stringify(response.data))) {
         throw new ExpiredEditLockError();
       }
       throw error;

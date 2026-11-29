@@ -160,6 +160,7 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
   const [conflict, setConflict] = useState<{ serverContent: string; draftContent: string } | null>(null);
   const acquisitionPending = useRef(false);
   const editActivation = useRef(0);
+  const pendingEditRecovery = useRef<{ session: ContentEditSession; activation: number } | null>(null);
   const hasActivatedEditorRef = useRef(false);
   const [editSession, setEditSession] = useState<ContentEditSession | null>(null);
   const [searchCaseSensitive, setSearchCaseSensitive] = useState(false);
@@ -408,6 +409,22 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
     return pending;
   }, [connectionId, path]);
 
+  const invalidateEditSession = useCallback(
+    (session: ContentEditSession | null, reason: "lost" | "permission-denied" | "locked" | "unavailable"): Promise<void> | undefined => {
+      if (!session) return;
+      const recovery = pendingEditRecovery.current;
+      const activation = editActivation.current;
+      if (editSessionRef.current !== session) {
+        // An in-flight Save can report a terminal failure after the heartbeat releases its session.
+        if (reason === "lost" || recovery?.session !== session || recovery.activation !== activation) return;
+      }
+      pendingEditRecovery.current = reason === "lost" ? { session, activation } : null;
+      setReadOnlyReason(reason);
+      return releaseEditSession();
+    },
+    [releaseEditSession]
+  );
+
   useEffect(() => {
     if (!isEditing || !editSession) {
       return;
@@ -426,11 +443,10 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
           if (active) setHeartbeatWarning(false);
         })
         .catch((err) => {
-          if (!active) return;
+          if (!active || editSessionRef.current !== editSession) return;
           if (err instanceof ExpiredEditLockError || (isApiError(err) && err.response?.status === 403)) {
             snapshotDraft();
-            setReadOnlyReason(err instanceof ExpiredEditLockError ? "lost" : "permission-denied");
-            void releaseEditSession();
+            void invalidateEditSession(editSession, err instanceof ExpiredEditLockError ? "lost" : "permission-denied");
           } else {
             consecutiveFailures += 1;
             setHeartbeatWarning(consecutiveFailures >= VIEWER_EDIT_HEARTBEAT_FAILURE_THRESHOLD);
@@ -446,7 +462,7 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
       active = false;
       window.clearInterval(intervalId);
     };
-  }, [connectionId, editSession, isEditing, path, releaseEditSession, snapshotDraft]);
+  }, [connectionId, editSession, invalidateEditSession, isEditing, path, snapshotDraft]);
 
   useEffect(() => {
     return () => {
@@ -527,13 +543,13 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
   }, [clearBaselineSyncWindow, clearPendingBaselineSync, onClose, releaseEditSession]);
 
   const handleEnterEditMode = useCallback(
-    async (initialDraft?: string): Promise<boolean> => {
+    async (initialDraft?: string, { preserveEditError = false } = {}): Promise<boolean> => {
       if (editSessionRef.current || acquisitionPending.current) return Boolean(editSessionRef.current);
-      if (isReadOnly || loading || error || exceedsEditorLimit || isTransitioning) {
+      if (isReadOnly || loading || error || exceedsEditorLimit || isSaving || isTransitioning) {
         return false;
       }
 
-      setEditError(null);
+      if (!preserveEditError) setEditError(null);
       const activation = ++editActivation.current;
       acquisitionPending.current = true;
       setIsAcquiring(true);
@@ -568,7 +584,14 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
         if (new Blob([freshContent]).size > maxFileSizeBytes) {
           await acquiredSession.release();
           acquiredSession = null;
-          setContent(freshContent);
+          if (activation !== editActivation.current) return false;
+          if (hasUnsavedChanges) {
+            // Loading the oversized file would replace the editor and hide the draft.
+            setReadOnlyReason("unavailable");
+            setEditError(t("viewer.text.limitDraftMessage"));
+          } else {
+            setContent(freshContent);
+          }
           return false;
         }
         editSessionRef.current = editResult.session;
@@ -577,21 +600,29 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
         const retainedDraft = initialDraft ?? (hasUnsavedChanges ? draftContent : undefined);
         const previousBaseline = initialDraft === undefined ? editBaselineContentRef.current : (recoveryDraft?.baseline ?? content);
         const needsConflictDecision = retainedDraft !== undefined && freshContent !== previousBaseline && retainedDraft !== freshContent;
+        const nextDraft = retainedDraft ?? freshContent;
+        const keepEditor = isEditing && editorRef.current && !needsConflictDecision && nextDraft === draftContent;
         setContent(freshContent);
-        setDraftContent(retainedDraft ?? freshContent);
+        setDraftContent(nextDraft);
         setEditBaselineContent(needsConflictDecision ? previousBaseline : freshContent);
+        if (isEditing && nextDraft === freshContent) {
+          clearDraft(connectionId, path, "text");
+          setDraftStorageWarning(null);
+        }
         setReadOnlyReason(needsConflictDecision ? "conflict" : null);
         setHeartbeatWarning(false);
         setConflict(needsConflictDecision ? { serverContent: freshContent, draftContent: retainedDraft! } : null);
-        clearPendingBaselineSync();
-        beginBaselineSyncWindow();
-        markEditSessionPristine();
-        setSearchAutoNavigate(true);
-        if (hasActivatedEditorRef.current || initialDraft !== undefined) {
-          setEditorBoundaryKey((previousKey) => previousKey + 1);
+        if (!keepEditor) {
+          clearPendingBaselineSync();
+          beginBaselineSyncWindow();
+          markEditSessionPristine();
+          setSearchAutoNavigate(true);
+          if (hasActivatedEditorRef.current || initialDraft !== undefined) {
+            setEditorBoundaryKey((previousKey) => previousKey + 1);
+          }
+          requestRestoreEditingFocus();
         }
         hasActivatedEditorRef.current = true;
-        requestRestoreEditingFocus();
         setIsEditing(true);
         return true;
       } catch (err) {
@@ -622,7 +653,9 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
       recoveryDraft,
       error,
       exceedsEditorLimit,
+      isEditing,
       isReadOnly,
+      isSaving,
       isTransitioning,
       loading,
       markEditSessionPristine,
@@ -653,6 +686,25 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
       setPendingUnsavedChangesAction("navigate");
     },
   });
+
+  useEffect(() => {
+    const recovery = pendingEditRecovery.current;
+    if (editSession || isSaving || !recovery) return;
+    const { activation } = recovery;
+    pendingEditRecovery.current = null;
+    if (activation !== editActivation.current || !isEditing || readOnlyReason !== "lost") return;
+    if (conflict || pendingUnsavedChangesAction || routedEditing.isExiting) return;
+    void handleEnterEditMode(undefined, { preserveEditError: true });
+  }, [
+    conflict,
+    editSession,
+    handleEnterEditMode,
+    isEditing,
+    isSaving,
+    pendingUnsavedChangesAction,
+    readOnlyReason,
+    routedEditing.isExiting,
+  ]);
 
   const handleResumeRecoveryDraft = useCallback(() => {
     const recoveredDraft = recoveryDraft;
@@ -721,21 +773,23 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
         return !hasNewerEdits;
       } catch (err) {
         const failure = classifyFileFailure(err, path);
+        const lockExpired = err instanceof ExpiredEditLockError;
         snapshotDraft();
         if (failure.kind === "missing") {
           publishMissingPhysicalFile({ connectionId, path });
-          setReadOnlyReason("unavailable");
-          await releaseEditSession();
+          await invalidateEditSession(editSession, "unavailable");
+        } else if (lockExpired || (isApiError(err) && [403, 409].includes(err.response?.status ?? 0))) {
+          await invalidateEditSession(editSession, lockExpired ? "lost" : err.response?.status === 403 ? "permission-denied" : "locked");
         }
-        if (err instanceof ExpiredEditLockError || (isApiError(err) && [403, 409].includes(err.response?.status ?? 0))) {
-          setReadOnlyReason(err instanceof ExpiredEditLockError ? "lost" : err.response?.status === 403 ? "permission-denied" : "locked");
-          await releaseEditSession();
+        if (lockExpired) {
+          setEditError(t("viewer.text.saveFailedLockExpired"));
+        } else {
+          setEditError(
+            writingTarget
+              ? `${t("viewer.text.saveFailed")} ${failure.message}`
+              : getApiErrorMessage(err, t("viewer.text.saveFailed"), { includeOriginalMessage: true })
+          );
         }
-        setEditError(
-          writingTarget
-            ? `${t("viewer.text.saveFailed")} ${failure.message}`
-            : getApiErrorMessage(err, t("viewer.text.saveFailed"), { includeOriginalMessage: true })
-        );
         logError("Failed to save text file", { error: err, path, connectionId });
         return false;
       } finally {
@@ -757,7 +811,7 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
       isReadOnly,
       isAcquiring,
       readOnlyReason,
-      releaseEditSession,
+      invalidateEditSession,
       snapshotDraft,
       markEditSessionPristine,
       path,
@@ -963,6 +1017,7 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
         enabled:
           (readOnlyReason === "locked" || readOnlyReason === "unavailable" || readOnlyReason === "lost") &&
           !isAcquiring &&
+          !isSaving &&
           !isTransitioning,
       },
       { ...VIEWER_SHORTCUTS.FULLSCREEN, handler: handleToggleFullscreen },
@@ -1081,7 +1136,7 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
         icon: <Refresh fontSize={isMobile ? "small" : "medium"} />,
         label: t("viewer.text.retryEditing"),
         title: withShortcut(COMMON_SHORTCUTS.RETRY_EDITING),
-        disabled: isAcquiring || isTransitioning,
+        disabled: isAcquiring || isSaving || isTransitioning,
         onClick: () => void handleEnterEditMode(),
       });
     }

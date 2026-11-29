@@ -190,10 +190,18 @@ function renderRoutedViewer(edit = false, fragment = false) {
   return router;
 }
 
-function renderViewer({ onClose = vi.fn(), isReadOnly = false }: { onClose?: () => void; isReadOnly?: boolean } = {}) {
+function renderViewer({
+  onClose = vi.fn(),
+  isReadOnly = false,
+  connectionId = "conn1",
+}: {
+  onClose?: () => void;
+  isReadOnly?: boolean;
+  connectionId?: string;
+} = {}) {
   return render(
     <SambeeThemeProvider>
-      <TextEditor connectionId="conn1" path="/docs/readme.txt" onClose={onClose} isReadOnly={isReadOnly} />
+      <TextEditor connectionId={connectionId} path="/docs/readme.txt" onClose={onClose} isReadOnly={isReadOnly} />
     </SambeeThemeProvider>
   );
 }
@@ -1030,21 +1038,25 @@ describe("TextEditor", () => {
     const editor = await enterEditMode();
     fireEvent.change(editor, { target: { value: "my unsaved draft" } });
     vi.mocked(apiService.writeTextWithEditLock).mockRejectedValueOnce(new ExpiredEditLockError());
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    const retry = await screen.findByRole("button", { name: "Retry editing" });
-    expect(editor).toHaveAttribute("readonly");
-    expect(editor).toHaveValue("my unsaved draft");
-    expect(apiService.acquireEditLock).toHaveBeenCalledTimes(1);
     vi.mocked(apiService.getFileContent).mockResolvedValue("another user's revision");
-    fireEvent.click(retry);
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
     const dialog = await screen.findByRole("dialog", { name: "File changed" });
+    const recoveringEditor = screen.getByLabelText("Text editor");
+    expect(recoveringEditor).toHaveAttribute("readonly");
+    expect(recoveringEditor).toHaveValue("my unsaved draft");
+    expect(apiService.acquireEditLock).toHaveBeenCalledTimes(2);
     expect(apiService.writeTextWithEditLock).toHaveBeenCalledTimes(1);
     fireEvent.click(within(dialog).getByRole("button", { name: choice }));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "File changed" })).not.toBeInTheDocument());
     expect(screen.getByRole("textbox", { name: "Text editor" })).toHaveValue(
       choice === "Keep my draft" ? "my unsaved draft" : "another user's revision"
     );
+    expect(screen.getByText("The edit lock expired. Save failed. Your draft is still open.")).toBeInTheDocument();
     expect(apiService.writeTextWithEditLock).toHaveBeenCalledTimes(1);
+    if (choice === "Keep my draft") {
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(apiService.writeTextWithEditLock).toHaveBeenCalledTimes(2));
+    }
   });
 
   it.each([
@@ -1061,10 +1073,8 @@ describe("TextEditor", () => {
       const editor = await enterEditMode();
       fireEvent.change(editor, { target: { value: "my unsaved draft" } });
       vi.mocked(apiService.writeTextWithEditLock).mockRejectedValueOnce(new ExpiredEditLockError());
-      fireEvent.click(screen.getByRole("button", { name: "Save" }));
-      const retry = await screen.findByRole("button", { name: "Retry editing" });
       vi.mocked(apiService.getFileContent).mockResolvedValue("another user's revision");
-      fireEvent.click(retry);
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
       const dialog = await screen.findByRole("dialog", { name: "File changed" });
       heartbeatRequest.mockRejectedValueOnce(permissionDenied ? { response: { status: 403 } } : new ExpiredEditLockError());
       const heartbeat = interval.mock.calls.filter(([, delay]) => delay === 30_000).at(-1)?.[0];
@@ -1084,8 +1094,8 @@ describe("TextEditor", () => {
 
       if (!permissionDenied) {
         fireEvent.click(screen.getByRole("button", { name: "Retry editing" }));
-        await waitFor(() => expect(currentEditor).not.toBeInTheDocument());
-        await waitFor(() => expect(screen.getByRole("textbox", { name: "Text editor" })).not.toHaveAttribute("readonly"));
+        await waitFor(() => expect(currentEditor).not.toHaveAttribute("readonly"));
+        expect(screen.getByRole("textbox", { name: "Text editor" })).toBe(currentEditor);
         expect(screen.getByRole("textbox", { name: "Text editor" })).toHaveValue(
           choice === "Keep my draft" ? "my unsaved draft" : "another user's revision"
         );
@@ -1117,23 +1127,162 @@ describe("TextEditor", () => {
     expect(apiService.acquireEditLock).toHaveBeenCalledTimes(1);
   });
 
-  it("freezes mutations and preserves a draft when heartbeat confirms lock loss", async () => {
+  it.each(["conn1", "local-drive:c"])("restores editing on %s after disconnection and lock expiry", async (connectionId) => {
+    const interval = vi.spyOn(window, "setInterval");
+    const heartbeatRequest = vi
+      .spyOn(apiService, "heartbeatEditLock")
+      .mockRejectedValueOnce(new Error("Connection interrupted"))
+      .mockRejectedValueOnce(new ExpiredEditLockError())
+      .mockResolvedValue(undefined);
+    let finishRelease: (() => void) | undefined;
+    vi.mocked(apiService.releaseEditLock).mockReturnValueOnce(
+      new Promise<void>((resolve) => {
+        finishRelease = resolve;
+      })
+    );
+    renderViewer({ connectionId });
+    const editor = await screen.findByRole("textbox", { name: "Text editor" });
+    await waitFor(() => expect(editor).not.toHaveAttribute("readonly"));
+    fireEvent.change(editor, { target: { value: "retained draft" } });
+    const heartbeat = interval.mock.calls.find(([, delay]) => delay === 30_000)?.[0];
+    if (typeof heartbeat !== "function") throw new Error("Expected heartbeat interval");
+
+    await act(async () => heartbeat());
+    expect(apiService.acquireEditLock).toHaveBeenCalledTimes(1);
+    expect(editor).not.toHaveAttribute("readonly");
+    await act(async () => heartbeat());
+    expect(editor).toHaveAttribute("readonly");
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(apiService.acquireEditLock).toHaveBeenCalledTimes(1);
+    await act(async () => finishRelease?.());
+
+    const resumedEditor = screen.getByRole("textbox", { name: "Text editor" });
+    expect(resumedEditor).toBe(editor);
+    expect(resumedEditor).not.toHaveAttribute("readonly");
+    expect(resumedEditor).toHaveValue("retained draft");
+    expect(apiService.acquireEditLock).toHaveBeenCalledTimes(2);
+    expect(apiService.acquireEditLock).toHaveBeenLastCalledWith(connectionId, "/docs/readme.txt");
+    const resumedHeartbeat = interval.mock.calls.findLast(([, delay]) => delay === 30_000)?.[0];
+    if (typeof resumedHeartbeat !== "function") throw new Error("Expected resumed heartbeat interval");
+    await act(async () => resumedHeartbeat());
+    expect(heartbeatRequest).toHaveBeenCalledTimes(3);
+    expect(apiService.writeTextWithEditLock).not.toHaveBeenCalled();
+  });
+
+  it("clears the recovery draft when the reacquired file already matches it", async () => {
+    vi.spyOn(authSession, "getUserId").mockReturnValue("test-user");
     const interval = vi.spyOn(window, "setInterval");
     vi.spyOn(apiService, "heartbeatEditLock").mockRejectedValueOnce(new ExpiredEditLockError());
     renderViewer();
     const editor = await enterEditMode();
+    const draft = "matching draft";
+    fireEvent.change(editor, { target: { value: draft } });
+    await waitFor(() => expect(loadDraft("conn1", "/docs/readme.txt", "text")?.content).toBe(draft));
+
+    vi.mocked(apiService.getFileContent).mockResolvedValue(draft);
+    const heartbeat = interval.mock.calls.find(([, delay]) => delay === 30_000)?.[0];
+    if (typeof heartbeat !== "function") throw new Error("Expected heartbeat interval");
+    await act(async () => heartbeat());
+
+    expect(apiService.acquireEditLock).toHaveBeenCalledTimes(2);
+    expect(editor).toHaveValue(draft);
+    expect(editor).not.toHaveAttribute("readonly");
+    expect(loadDraft("conn1", "/docs/readme.txt", "text")).toBeNull();
+  });
+
+  it.each([
+    { status: 403, data: undefined },
+    { status: 404, data: { detail: { code: "item_not_found" } } },
+  ])("does not recover an expired lock after Save returns $status", async ({ status, data }) => {
+    vi.spyOn(authSession, "getUserId").mockReturnValue("test-user");
+    const interval = vi.spyOn(window, "setInterval");
+    vi.spyOn(apiService, "heartbeatEditLock").mockRejectedValueOnce(new ExpiredEditLockError());
+    let rejectSave!: (error: unknown) => void;
+    const write = vi.mocked(apiService.writeTextWithEditLock).mockReturnValueOnce(
+      new Promise<void>((_resolve, reject) => {
+        rejectSave = reject;
+      })
+    );
+    renderViewer();
+    const editor = await enterEditMode();
+    const draft = "keep this draft";
+    fireEvent.change(editor, { target: { value: draft } });
+    const save = screen.getByRole("button", { name: "Save" });
+    fireEvent.click(save);
+    await waitFor(() => expect(write).toHaveBeenCalledTimes(1));
+
+    const heartbeat = interval.mock.calls.find(([, delay]) => delay === 30_000)?.[0];
+    if (typeof heartbeat !== "function") throw new Error("Expected heartbeat interval");
+    await act(async () => heartbeat());
+    expect(screen.getByRole("button", { name: "Retry editing" })).toBeDisabled();
+    await act(async () => rejectSave({ response: { status, data } }));
+
+    expect(apiService.acquireEditLock).toHaveBeenCalledTimes(1);
+    expect(apiService.releaseEditLock).toHaveBeenCalledTimes(1);
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(save).toBeDisabled();
+    expect(editor).toHaveAttribute("readonly");
+    expect(editor).toHaveValue(draft);
+    expect(loadDraft("conn1", "/docs/readme.txt", "text")?.content).toBe(draft);
+    if (status === 403) expect(screen.queryByRole("button", { name: "Retry editing" })).not.toBeInTheDocument();
+    else expect(screen.getByRole("button", { name: "Retry editing" })).toBeEnabled();
+  });
+
+  it("keeps an existing draft visible when the saved file grows past the editing limit", async () => {
+    const savedContent = "original";
+    const draft = "my draft";
+    useTextEditorMaxFileSizeBytesPreferenceMock.mockReturnValue([savedContent.length, vi.fn()]);
+    vi.mocked(apiService.getFileContent).mockResolvedValue(savedContent);
+    renderViewer();
+    const editor = await enterEditMode();
+    fireEvent.change(editor, { target: { value: draft } });
+    vi.mocked(apiService.getFileContent).mockResolvedValue("The saved file has grown.");
+    vi.mocked(apiService.writeTextWithEditLock).mockRejectedValueOnce(new ExpiredEditLockError());
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(await screen.findByText(/The saved file is too large to edit/)).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Text editor" })).toBe(editor);
+    expect(editor).toHaveValue(draft);
+    expect(editor).toHaveAttribute("readonly");
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(apiService.releaseEditLock).toHaveBeenCalledTimes(2);
+
+    vi.mocked(apiService.getFileContent).mockResolvedValue(savedContent);
+    fireEvent.click(screen.getByRole("button", { name: "Retry editing" }));
+    await waitFor(() => expect(editor).not.toHaveAttribute("readonly"));
+    expect(editor).toHaveValue(draft);
+    expect(apiService.acquireEditLock).toHaveBeenCalledTimes(3);
+    expect(apiService.writeTextWithEditLock).toHaveBeenCalledTimes(1);
+  });
+
+  it("freezes mutations if another editor takes the lock and preserves the draft for manual retry", async () => {
+    const interval = vi.spyOn(window, "setInterval");
+    vi.spyOn(apiService, "heartbeatEditLock").mockRejectedValueOnce(new ExpiredEditLockError());
+    renderViewer();
+    const editor = await enterEditMode();
+    vi.mocked(apiService.acquireEditLock).mockRejectedValueOnce({ response: { status: 409 } });
     fireEvent.change(editor, { target: { value: "retained after heartbeat loss" } });
     fireEvent.keyDown(editor, { ctrlKey: true, key: "h" });
     await screen.findByRole("textbox", { name: "Replace" });
     const heartbeat = interval.mock.calls.find(([, delay]) => delay === 30_000)?.[0];
     if (typeof heartbeat !== "function") throw new Error("Expected heartbeat interval");
     await act(async () => heartbeat());
-    await screen.findByRole("button", { name: "Retry editing" });
+    const retry = await screen.findByRole("button", { name: "Retry editing" });
     expect(editor).toHaveValue("retained after heartbeat loss");
     expect(editor).toHaveAttribute("readonly");
     expect(screen.queryByRole("textbox", { name: "Replace" })).not.toBeInTheDocument();
     expect(screen.getByRole("textbox", { name: "Find" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(apiService.acquireEditLock).toHaveBeenCalledTimes(2);
+    await act(async () => heartbeat());
+    expect(apiService.acquireEditLock).toHaveBeenCalledTimes(2);
+
+    fireEvent.click(retry);
+
+    await waitFor(() => expect(screen.getByRole("textbox", { name: "Text editor" })).not.toHaveAttribute("readonly"));
+    expect(screen.getByRole("textbox", { name: "Text editor" })).toHaveValue("retained after heartbeat loss");
+    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+    expect(apiService.acquireEditLock).toHaveBeenCalledTimes(3);
   });
 
   it("silently retries transient heartbeats and warns only after consecutive failures", async () => {

@@ -2289,27 +2289,49 @@ class TestBrowserEditLocks:
             "message": browser_api.EDIT_LOCK_LOST_MESSAGE,
         }
 
-    def test_browser_edit_lock_control_reports_lost_lock_code_for_unknown_lock_id(
+    def test_browser_edit_lock_control_rejects_replaced_lock_without_touching_current_lock(
         self,
         client: TestClient,
         auth_headers_user: dict,
         test_connection: Connection,
+        session: Session,
     ):
-        lock = client.post(
-            f"/api/browse/{test_connection.id}/lock",
-            headers=auth_headers_user,
-            params={"path": "/docs/readme.md"},
-        ).json()
+        url = f"/api/browse/{test_connection.id}"
+        params = {"path": "/docs/readme.md"}
+        old = client.post(f"{url}/lock", headers=auth_headers_user, params=params).json()
+        expired = session.get(EditLock, uuid.UUID(old["lock_id"]))
+        assert expired is not None
+        expired.last_heartbeat = datetime.now(timezone.utc) - timedelta(hours=1)
+        session.add(expired)
+        session.commit()
+        replacement = client.post(f"{url}/lock", headers=auth_headers_user, params=params).json()
+        assert replacement["lock_id"] != old["lock_id"]
+        current = session.get(EditLock, uuid.UUID(replacement["lock_id"]))
+        assert current is not None
+        heartbeat_before = current.last_heartbeat
 
-        response = client.post(
-            f"/api/browse/{test_connection.id}/lock/heartbeat",
-            headers=auth_headers_user,
-            params={"path": "/docs/readme.md"},
-            json={**lock, "lock_id": str(uuid.uuid4())},
-        )
+        for method, route in [("POST", "lock/heartbeat"), ("DELETE", "lock")]:
+            response = client.request(method, f"{url}/{route}", headers=auth_headers_user, params=params, json=old)
+            assert response.status_code == 404
+            assert response.json()["detail"]["code"] == browser_api.EDIT_LOCK_LOST_CODE
 
+        with patch("app.api.browser.SMBBackend") as backend:
+            response = client.post(
+                f"{url}/upload",
+                headers=auth_headers_user,
+                params={
+                    **params,
+                    "editor_operation_id": old["operation_id"],
+                    "editor_lock_id": old["lock_id"],
+                    "editor_lock_capability": old["lock_capability"],
+                },
+                files={"file": ("readme.md", b"updated", "text/markdown")},
+            )
+            backend.assert_not_called()
         assert response.status_code == 404
         assert response.json()["detail"]["code"] == browser_api.EDIT_LOCK_LOST_CODE
+        session.refresh(current)
+        assert current.last_heartbeat == heartbeat_before
 
     def test_get_browser_edit_lock_status_omits_secret_material(
         self,
