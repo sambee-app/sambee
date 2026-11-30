@@ -4,10 +4,10 @@ uvicorn[standard]==0.54.0
 python-multipart==0.0.34
 sqlmodel==0.0.50
 SQLAlchemy==2.0.58
-Authlib==1.9.9
+Authlib==1.9.10
 joserfc==1.8.0
 cryptography==50.0.2
-httpx==0.28.1
+httpx==0.29.0
 httpx2==2.16.2
 argon2-cffi==25.1.0
 smbprotocol==1.17.0
@@ -16,4 +16,4 @@ pydantic-settings==2.16.2
 python-magic==0.4.27
 aiofiles==25.1.0
 pyvips==3.2.0
-pypdf==7.1.1
+pypdf==7.2.0
