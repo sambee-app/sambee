@@ -16,6 +16,7 @@ interface FileListProps {
   showEmptyState?: boolean;
   useCompactLayout?: boolean;
   useTouchSelectionControls?: boolean;
+  stackSearchResults?: boolean;
   compactOverlay?: ReactNode;
   compactOverlayLayout?: CompactOverlayLayout;
   focusedIndex: number;
@@ -50,6 +51,7 @@ export const FileList = React.memo(
     showEmptyState = true,
     useCompactLayout = false,
     useTouchSelectionControls = useCompactLayout,
+    stackSearchResults = useCompactLayout,
     compactOverlay,
     compactOverlayLayout = "floating",
     focusedIndex,
@@ -171,6 +173,7 @@ export const FileList = React.memo(
                     file={file}
                     useCompactLayout={useCompactLayout}
                     useTouchSelectionControls={useTouchSelectionControls}
+                    stackSearchResults={stackSearchResults}
                     index={virtualItem.index}
                     isSelected={virtualItem.index === focusedIndex}
                     isMultiSelected={selectedFiles.has(getFileRowIdentity(file))}

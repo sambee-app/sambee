@@ -7,7 +7,7 @@ import CircleOutlinedIcon from "@mui/icons-material/CircleOutlined";
 import EditNoteIcon from "@mui/icons-material/EditNote";
 import MoreVertIcon from "@mui/icons-material/MoreVert";
 import ShortcutIcon from "@mui/icons-material/Shortcut";
-import { Box, IconButton, Tooltip, Typography, typographyClasses } from "@mui/material";
+import { Box, IconButton, Tooltip, Typography } from "@mui/material";
 import React, { useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { formatDate, formatFileSize } from "../../pages/FileBrowser/formatters";
@@ -23,12 +23,12 @@ import { FileRowButton } from "./FileRowButton";
 const LONG_PRESS_DURATION_MS = 450;
 const LONG_PRESS_MOVE_TOLERANCE_PX = 10;
 const LONG_PRESS_SUPPRESSION_DURATION_MS = 1000;
-const NARROW_SEARCH_PANE = "@container search-results (width < 640px)";
 
 interface FileRowProps {
   file: FileEntry;
   useCompactLayout?: boolean;
   useTouchSelectionControls?: boolean;
+  stackSearchResults?: boolean;
   index: number;
   isSelected: boolean;
   isMultiSelected: boolean;
@@ -86,6 +86,7 @@ export const FileRow = React.memo(
         file,
         useCompactLayout = false,
         useTouchSelectionControls = useCompactLayout,
+        stackSearchResults = useCompactLayout,
         index,
         isSelected,
         isMultiSelected,
@@ -316,19 +317,7 @@ export const FileRow = React.memo(
               })();
 
               if (isSearchResult) {
-                const showDetails = !useCompactLayout && !isListMode;
-                const stacked = {
-                  gridTemplateColumns: `${fileIconSize}px minmax(0, 1fr)`,
-                  gridTemplateAreas: file.search_location ? '"icon name" "icon location"' : '"icon name"',
-                  "& [data-search-metadata]": { display: "none" },
-                  ...(isDesktopDensity && {
-                    [`& [data-search-name] .${typographyClasses.root}`]: { lineHeight: 1.25 },
-                  }),
-                  "& [data-search-location]": {
-                    fontSize: `${COMPACT_LAYOUT_SIZE.FILE_ROW_METADATA_PX}px`,
-                    lineHeight: isDesktopDensity ? 1.125 : 1.2,
-                  },
-                };
+                const showDetails = !stackSearchResults && !isListMode;
                 return (
                   <Box
                     sx={{
@@ -336,9 +325,15 @@ export const FileRow = React.memo(
                       width: "100%",
                       columnGap: 1.5,
                       alignItems: "center",
-                      gridTemplateColumns: `${fileIconSize}px minmax(0, 3fr) minmax(0, 2fr)${showDetails ? " 5rem 11rem" : ""}`,
-                      gridTemplateAreas: showDetails ? '"icon name location size date"' : '"icon name location"',
-                      ...(useCompactLayout ? stacked : { [NARROW_SEARCH_PANE]: stacked }),
+                      ...(stackSearchResults
+                        ? {
+                            gridTemplateColumns: `${fileIconSize}px minmax(0, 1fr)`,
+                            gridTemplateAreas: file.search_location ? '"icon name" "icon location"' : '"icon name"',
+                          }
+                        : {
+                            gridTemplateColumns: `${fileIconSize}px minmax(0, 3fr) minmax(0, 2fr)${showDetails ? " 5rem 11rem" : ""}`,
+                            gridTemplateAreas: showDetails ? '"icon name location size date"' : '"icon name location"',
+                          }),
                     }}
                   >
                     <Box sx={{ ...fileRowStyles.iconBox, gridArea: "icon", visibility: desktopSelection ? "hidden" : undefined }}>
@@ -352,7 +347,12 @@ export const FileRow = React.memo(
                         variant="body2"
                         component="span"
                         data-search-location
-                        sx={{ gridArea: "location", color: "text.secondary", minWidth: 0 }}
+                        sx={{
+                          gridArea: "location",
+                          color: "text.secondary",
+                          minWidth: 0,
+                          ...(stackSearchResults && { fontSize: `${COMPACT_LAYOUT_SIZE.FILE_ROW_METADATA_PX}px`, lineHeight: 1.2 }),
+                        }}
                       >
                         <AbbreviatedPathLabel path={file.search_location} />
                       </Typography>
@@ -519,6 +519,7 @@ export const FileRow = React.memo(
     prev.file.link_target === next.file.link_target &&
     prev.virtualStart === next.virtualStart &&
     prev.virtualSize === next.virtualSize &&
+    prev.stackSearchResults === next.stackSearchResults &&
     prev.viewMode === next.viewMode &&
     prev.showCompactActions === next.showCompactActions &&
     prev.hasUnsavedLocalDraft === next.hasUnsavedLocalDraft &&

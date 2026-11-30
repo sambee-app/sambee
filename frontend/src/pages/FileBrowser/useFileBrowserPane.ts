@@ -35,6 +35,7 @@ import { publishRecentDirectoriesChanged } from "../../services/recentDirectorie
 import { publishRecentFilesChanged } from "../../services/recentFilesSync";
 import type { StorageBackendRegistry } from "../../services/storageContracts";
 import { useSambeeTheme } from "../../theme";
+import { FILE_BROWSER_ROW_HEIGHT, SEARCH_RESULTS_STACK_BELOW_PX } from "../../theme/constants";
 import type { FileEntry, RecentFileValidationError } from "../../types";
 import { FileType, isApiError } from "../../types";
 import { classifyFileFailure, type FileFailureKind, getApiErrorMessage, getStorageErrorCode } from "../../utils/apiErrors";
@@ -331,7 +332,7 @@ function recordRecentHistoryEntry({
 
 export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBrowserPaneReturn {
   const {
-    rowHeight,
+    rowHeight: baseRowHeight,
     initialTabViewMode,
     connections = [],
     contentProviders,
@@ -766,6 +767,12 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
   const searchInputRef = React.useRef<HTMLInputElement>(null);
 
   const [listContainerEl, setListContainerEl] = useState<HTMLDivElement | null>(null);
+  const [isNarrowPane, setIsNarrowPane] = useState(false);
+  const stackSearchResults = baseRowHeight === FILE_BROWSER_ROW_HEIGHT.MOBILE_PX || isNarrowPane;
+  const rowHeight =
+    activeSearchId && stackSearchResults && baseRowHeight === FILE_BROWSER_ROW_HEIGHT.DESKTOP_PX
+      ? FILE_BROWSER_ROW_HEIGHT.DESKTOP_STACKED_SEARCH_PX
+      : baseRowHeight;
   const listContainerRef = useCallback((node: HTMLDivElement | null) => {
     setListContainerEl((current) => (current === node ? current : node));
   }, []);
@@ -1851,16 +1858,42 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
     useFlushSync: false,
   });
 
-  const lastMeasuredRowHeightRef = React.useRef<number | null>(null);
+  const lastMeasuredLayoutRef = React.useRef<{ rowHeight: number; tabId: string } | null>(null);
+  const [searchResizeScroll, setSearchResizeScroll] = useState<{ offset: number; rowHeight: number; tabId: string } | null>(null);
 
   useLayoutEffect(() => {
-    if (lastMeasuredRowHeightRef.current === rowHeight) {
-      return;
+    const previous = lastMeasuredLayoutRef.current;
+    lastMeasuredLayoutRef.current = { rowHeight, tabId: selectedTabId };
+    if (previous?.rowHeight === rowHeight) return;
+
+    const element = parentRef.current;
+    if (element && activeSearchId && previous?.tabId === selectedTabId) {
+      const { scrollTop, clientHeight } = element;
+      const index = focusedIndexRef.current;
+      // Keep the top result unless that would hide the visible keyboard focus.
+      let offset = (scrollTop / previous.rowHeight) * rowHeight;
+      if (
+        index >= 0 &&
+        listContainerEl?.contains(document.activeElement) &&
+        index * previous.rowHeight >= scrollTop &&
+        (index + 1) * previous.rowHeight <= scrollTop + clientHeight
+      ) {
+        offset = Math.max(offset, (index + 1) * rowHeight - clientHeight);
+      }
+      if (offset !== scrollTop) setSearchResizeScroll({ offset, rowHeight, tabId: selectedTabId });
     }
 
-    lastMeasuredRowHeightRef.current = rowHeight;
     rowVirtualizer.measure();
-  }, [rowHeight, rowVirtualizer]);
+  }, [activeSearchId, listContainerEl, rowHeight, rowVirtualizer, selectedTabId]);
+
+  useLayoutEffect(() => {
+    if (!searchResizeScroll) return;
+    // Restore after React commits the new list height so the browser uses the new scroll range.
+    if (searchResizeScroll.rowHeight === rowHeight && searchResizeScroll.tabId === selectedTabId) {
+      rowVirtualizer.scrollToOffset(searchResizeScroll.offset);
+    }
+    setSearchResizeScroll(null);
+  }, [rowHeight, rowVirtualizer, searchResizeScroll, selectedTabId]);
 
   // ──────────────────────────────────────────────────────────────────────────
   // Focus-Restore / Scroll Effects
@@ -2099,14 +2132,15 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
     }
   }, [focusedIndex, sortedFiles.length, visibleRowCount, rowVirtualizer]);
 
-  // Resize observer for visible-row-count (used by PageUp/PageDown)
+  // Use the pane's list width for layout and its height for PageUp/PageDown.
   useLayoutEffect(() => {
     const element = listContainerEl;
     if (!element) return;
 
     const updateVisibleRows = () => {
-      const rect = element.getBoundingClientRect();
-      const visibleRows = Math.floor(rect.height / rowHeight);
+      const { width, height } = element.getBoundingClientRect();
+      if (width > 0) setIsNarrowPane(width < SEARCH_RESULTS_STACK_BELOW_PX);
+      const visibleRows = Math.floor(height / rowHeight);
       const newCount = visibleRows >= 5 ? visibleRows : 10;
       if (newCount !== visibleRowCountRef.current) {
         setVisibleRowCount(newCount);
@@ -5231,6 +5265,7 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
     tabs,
     selectedTabId,
     isSearchTab: Boolean(activeSearchId),
+    stackSearchResults,
     searchSession: activeSearch,
     startFilesystemSearch,
     selectedTabIdRef: activeTabIdRef,

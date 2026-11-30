@@ -53,7 +53,10 @@ export const FILE_BROWSER_ROW_HEIGHT = {
   MOBILE_PX: 72,
   TOUCH_PX: 48,
   DESKTOP_PX: 32,
+  DESKTOP_STACKED_SEARCH_PX: 44,
 } as const;
+
+export const SEARCH_RESULTS_STACK_BELOW_PX = 640;
 
 /** Geometry, spacing, and interaction targets for per-pane folder tab bars. */
 export const PANE_TAB_BAR = {
