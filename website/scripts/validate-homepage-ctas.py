@@ -18,11 +18,9 @@ EXPECTED_LINKS = frozenset(
 
 EXPECTED_FILESTASH_MARKETING_LINKS = frozenset(
     {
-        "hero-jump-matrix",
+        "hero-try-sambee",
         "subnav-fit",
-        "subnav-matrix",
         "subnav-pillars",
-        "subnav-architecture",
         "subnav-test-drive",
         "subnav-faq",
         "test-drive-deploy-guide",
