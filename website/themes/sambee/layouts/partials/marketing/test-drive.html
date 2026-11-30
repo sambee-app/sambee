@@ -1,4 +1,4 @@
-{{/* Purpose: Renders the balanced 7:5 zero-migration test-drive split with highlighted Docker Compose configuration. */}}
+{{/* Purpose: Renders the evaluation copy and highlighted Docker Compose example. */}}
 {{ $section := .section }}
 {{ if and $section $section.enabled }}
 <section{{ with $section.id }} id="{{ . }}"{{ end }} class="shell-section ledger-shell marketing-band marketing-band--low marketing-anchor-target">
@@ -31,14 +31,13 @@
       </div>
       {{ end }}
     </div>
-
     {{ with $section.code }}
     <div class="marketing-code-panel">
       <div class="marketing-code-header">
-        <span class="marketing-code-filename type-label-sm type-color-ink">{{ $section.code_filename | default "docker-compose.yml" }}</span>
+        <span class="marketing-code-filename type-label-sm type-color-ink">{{ $section.code_filename }}</span>
       </div>
       <div class="content marketing-code-surface">
-        {{ transform.Highlight (strings.TrimSpace .) ($section.code_lang | default "yaml") }}
+        {{ transform.Highlight (strings.TrimSpace .) $section.code_lang }}
       </div>
     </div>
     {{ end }}

@@ -11,6 +11,7 @@ import sys
 import tempfile
 import unittest
 import xml.etree.ElementTree as ET
+from html import unescape
 from html.parser import HTMLParser
 from pathlib import Path
 
@@ -75,10 +76,8 @@ class MarketingHTMLInspector(HTMLParser):
         self.marketing_links: dict[str, dict[str, str]] = {}
         self.stacked_type_elements: list[tuple[str, list[str]]] = []
         self.nav_labels: dict[str, str] = {}
-        self.has_marketing_code_surface = False
-        self.has_highlighted_yaml = False
         self.body_images: list[str] = []
-        self._inside_code_surface_depth = 0
+        self.section_ids: list[str] = []
 
     @property
     def title(self) -> str:
@@ -114,6 +113,9 @@ class MarketingHTMLInspector(HTMLParser):
         if tag == "img" and not self._in_head:
             self.body_images.append(attr_map.get("src", ""))
 
+        if tag == "section" and attr_map.get("id"):
+            self.section_ids.append(attr_map["id"])
+
         if "marketing-shell" in classes and "data-pagefind-body" in attr_map:
             self.has_marketing_pagefind_body = True
 
@@ -128,14 +130,6 @@ class MarketingHTMLInspector(HTMLParser):
                 "class": attr_map.get("class", ""),
             }
 
-        if self._inside_code_surface_depth > 0:
-            self._inside_code_surface_depth += 1
-            if "highlight" in classes:
-                self.has_highlighted_yaml = True
-        elif "marketing-code-surface" in classes and "content" in classes:
-            self.has_marketing_code_surface = True
-            self._inside_code_surface_depth = 1
-
     def handle_endtag(self, tag: str) -> None:
         if tag == "head":
             self._in_head = False
@@ -144,8 +138,6 @@ class MarketingHTMLInspector(HTMLParser):
         if tag == "script" and self._in_json_ld:
             self._in_json_ld = False
             self.json_ld_blocks.append("".join(self._current_json_ld).strip())
-        if self._inside_code_surface_depth > 0:
-            self._inside_code_surface_depth -= 1
 
     def handle_data(self, data: str) -> None:
         if self._in_title:
@@ -239,14 +231,21 @@ class FilestashAlternativeBuildTests(unittest.TestCase):
         }
         self.assertIn("https://sambee.net/filestash-alternative/", locs)
 
-    def test_faq_json_ld_is_valid_unquoted_schema_object(self) -> None:
+    def test_faq_json_ld_matches_visible_questions_and_answers(self) -> None:
         self.assertEqual(len(self.inspector.json_ld_blocks), 1)
         payload = json.loads(self.inspector.json_ld_blocks[0])
         self.assertIsInstance(payload, dict)
         self.assertEqual(payload["@context"], "https://schema.org")
         self.assertEqual(payload["@type"], "FAQPage")
         entities = payload["mainEntity"]
-        self.assertEqual(len(entities), 6)
+        visible_items = re.findall(
+            r'class="marketing-faq-question">([^<]+)</span>.*?'
+            r'class="marketing-faq-answer-inner [^"]*">(.*?)</div>',
+            self.page_html,
+            re.S,
+        )
+        self.assertTrue(visible_items)
+        self.assertEqual(len(entities), len(visible_items))
         for entity in entities:
             self.assertEqual(entity["@type"], "Question")
             self.assertTrue(entity["name"])
@@ -254,32 +253,74 @@ class FilestashAlternativeBuildTests(unittest.TestCase):
             self.assertEqual(answer["@type"], "Answer")
             self.assertTrue(answer["text"])
             self.assertIsNone(re.search(r"<[a-zA-Z][^>]*>", answer["text"]))
+        self.assertEqual(
+            [
+                (entity["name"], entity["acceptedAnswer"]["text"])
+                for entity in entities
+            ],
+            [
+                (unescape(question), unescape(re.sub(r"<[^>]+>", "", answer)).strip())
+                for question, answer in visible_items
+            ],
+        )
 
-    def test_cta_button_variants_and_code_highlight_surface(self) -> None:
-        self.assertNotIn("hero-deploy-docker", self.inspector.marketing_links)
-        self.assertIn(
-            "btn-outline-secondary",
-            self.inspector.marketing_links["hero-jump-matrix"]["class"],
+    def test_trial_and_section_links(self) -> None:
+        links = self.inspector.marketing_links
+        for marker, href in {
+            "hero-try-sambee": "#test-drive",
+            "subnav-pillars": "#pillars",
+            "subnav-faq": "#faq",
+            "test-drive-deploy-guide": (
+                "/docs/admin-guide/installation-and-deployment/deploy-sambee-with-docker/"
+            ),
+            "test-drive-github": "https://github.com/sambee-app/sambee",
+        }.items():
+            with self.subTest(marker=marker):
+                self.assertEqual(links[marker]["href"], href)
+        for marker in ("hero-try-sambee", "test-drive-deploy-guide"):
+            self.assertIn("btn-bg-secondary", links[marker]["class"].split())
+        self.assertIn("btn-outline-secondary", links["test-drive-github"]["class"].split())
+
+    def test_evaluation_renders_compose_example(self) -> None:
+        section = re.search(
+            r'<section id="test-drive" class="[^"]+">(.*?)</section>',
+            self.page_html,
+            re.S,
         )
-        self.assertIn(
-            "btn-bg-secondary",
-            self.inspector.marketing_links["test-drive-deploy-guide"]["class"],
+        self.assertIsNotNone(section)
+        body = section.group(1)
+        self.assertIn("5-MINUTE EVALUATION", body)
+        self.assertIn("docker-compose.yml", body)
+        self.assertIn('data-lang="yaml"', body)
+        self.assertIn("ghcr.io/sambee-app/sambee:stable", body)
+
+    def test_buyer_guide_replaces_matrix_and_topology(self) -> None:
+        sections = self.inspector.section_ids
+        self.assertEqual(
+            [section for section in sections if section in {"fit", "pillars", "test-drive", "faq"}],
+            ["fit", "pillars", "test-drive", "faq"],
         )
-        self.assertIn(
-            "btn-outline-secondary",
-            self.inspector.marketing_links["test-drive-github"]["class"],
-        )
-        self.assertTrue(self.inspector.has_marketing_code_surface)
-        self.assertTrue(self.inspector.has_highlighted_yaml)
-        self.assertIn("ghcr.io/sambee-app/sambee:stable", self.page_html)
+        self.assertTrue({"comparison", "architecture", "workflow"}.isdisjoint(sections))
+        self.assertNotIn("subnav-workflow", self.inspector.marketing_links)
         self.assertIn("marketing-band", self.page_html)
         self.assertIn("marketing-frame", self.page_html)
         self.assertEqual(self.inspector.body_images, [])
         self.assertIn("ledger-shell", self.page_html)
-        self.assertNotRegex(
+        for marker in ("marketing-scorecard", "marketing-matrix", "marketing-arch"):
+            self.assertNotIn(marker, self.page_html)
+        self.assertNotRegex(self.page_html, r'href="https?://[^"/]*filestash\.app[/"]')
+
+    def test_architectural_differences_renders_four_chapters_inside_the_shell(self) -> None:
+        section = re.search(
+            r'<section id="pillars" class="([^"]+)">(.*?)</section>',
             self.page_html,
-            r'class="marketing-matrix-text[^"]*"[^>]*>[\s\S]*?<ul>',
+            re.S,
         )
+        self.assertIsNotNone(section)
+        classes, body = section.groups()
+        self.assertIn("ledger-shell", classes.split())
+        self.assertIn("ARCHITECTURAL DIFFERENCES", body)
+        self.assertEqual(len(re.findall(r'<article class="marketing-pillar">', body)), 4)
 
     def test_single_semantic_type_utility_per_element_and_footer_nav(self) -> None:
         self.assertEqual(self.inspector.stacked_type_elements, [])
@@ -291,9 +332,8 @@ class FilestashAlternativeBuildTests(unittest.TestCase):
         )
 
     def test_cta_validator_passes_on_production_build(self) -> None:
-        errors, count = CTA_VALIDATOR.validate_site_ctas(self.build_dir)
+        errors, _ = CTA_VALIDATOR.validate_site_ctas(self.build_dir)
         self.assertEqual(errors, [])
-        self.assertGreaterEqual(count, 13)
 
 
 class MarketingCTAValidatorUnitTests(unittest.TestCase):

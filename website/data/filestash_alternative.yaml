@@ -1,35 +1,16 @@
-meta:
-  slug: filestash-alternative
-  competitor: Filestash
-
 hero:
   enabled: true
   kicker: SAMBEE VS. FILESTASH
   title: "Sambee: The Filestash Alternative for SMB Shares & Local Drives"
   lead: >-
-    Sambee replaces Filestash's 25-protocol cloud adapter and paywalled SSO with a fast, MIT-licensed workspace built for SMB shares and local drives—complete with free OIDC single sign-on, Kerberos security, dual-pane browsing, and native desktop app editing.
+    Instantly navigate to any file you need, preview or edit it without leaving your browser, and keep two folders open side by side. Sambee is your workspace for files on SMB shares and local drives. The full app is free and open source. There's no paid edition to unlock.
   ctas:
-    - id: hero-jump-matrix
-      label: "Comparison Matrix ↓"
-      kind: secondary
+    - id: hero-try-sambee
+      label: Try Sambee
+      kind: primary
       target:
         type: anchor
-        id: comparison
-  scorecard:
-    aria_label: Sambee vs. Filestash key differences
-    rows:
-      - label: LICENSE & COST
-        value: MIT Open Source
-        contrast: "$0 forever, unlimited users (vs. $50–$290/mo tiers)"
-      - label: SINGLE SIGN-ON
-        value: Free OIDC + Group Roles
-        contrast: "Included for all providers (vs. paywalled SSO & RBAC)"
-      - label: SMB SECURITY
-        value: Kerberos & SMB3 Encryption
-        contrast: "Plus mandatory signing (vs. NTLM/Guest only)"
-      - label: FOOTPRINT & EDITING
-        value: 1 Hardened Container
-        contrast: "Native desktop apps (vs. heavy Collabora sidecar)"
+        id: test-drive
 
 subnav:
   enabled: true
@@ -40,21 +21,11 @@ subnav:
       target:
         type: anchor
         id: fit
-    - id: subnav-matrix
-      label: Comparison Matrix
-      target:
-        type: anchor
-        id: comparison
     - id: subnav-pillars
       label: Why Teams Switch
       target:
         type: anchor
         id: pillars
-    - id: subnav-architecture
-      label: Architecture
-      target:
-        type: anchor
-        id: architecture
     - id: subnav-test-drive
       label: 5-Min Test Drive
       target:
@@ -72,7 +43,7 @@ fit:
   eyebrow: DECISION GUIDE
   title: Choose the Right Tool for Your Infrastructure
   intro: >-
-    Filestash and Sambee solve different problems. Check which tool matches your setup before you compare individual features.
+    Filestash and Sambee solve different problems. Check which tool matches your requirements best.
   sambee:
     title: Switch to Sambee if you want...
     items:
@@ -87,235 +58,41 @@ fit:
       - "**Outbound protocol gateways** that re-expose storage as SFTP, WebDAV, S3, or MCP endpoints."
       - "**Public anonymous share links** for external guests without accounts on your network."
 
-matrix:
-  enabled: true
-  id: comparison
-  eyebrow: CAPABILITY MATRIX
-  title: Sambee vs. Filestash at a Glance
-  caption: Capability comparison between Sambee and self-hosted Filestash
-  intro: >-
-    How a dedicated SMB and local-drive workspace compares to a general-purpose multi-protocol portal.
-  columns:
-    capability: Capability
-    sambee: Sambee
-    competitor: Filestash (Self-Hosted)
-  groups:
-    - title: Licensing & Identity
-      rows:
-        - capability: Open-source license
-          sambee:
-            icon: check_circle
-            tone: positive
-            verdict: MIT
-            detail: "— permissive, no paid tiers"
-          competitor:
-            icon: info
-            tone: limited
-            verdict: AGPLv3
-            detail: "— open-core + commercial plans"
-        - capability: OIDC SSO & IdP role mapping
-          sambee:
-            icon: check_circle
-            tone: positive
-            verdict: Included free
-            detail: "for unlimited users"
-          competitor:
-            icon: lock
-            tone: locked
-            verdict: Paid plans only
-            detail: "($50–$290+/mo)"
-
-    - title: Security & Supply Chain
-      rows:
-        - capability: Security patches & auth audit log
-          sambee:
-            icon: check_circle
-            tone: positive
-            verdict: Included free
-            detail: "with JSONL audit export"
-          competitor:
-            icon: lock
-            tone: locked
-            verdict: Paywalled
-            detail: "on commercial subscriptions"
-        - capability: SMB authentication & wire security
-          sambee:
-            icon: check_circle
-            tone: positive
-            verdict: Kerberos + NTLM
-            detail: ", mandatory signing, SMB3 encryption"
-          competitor:
-            icon: warning
-            tone: negative
-            verdict: NTLM / Guest only
-            detail: "(no signing or encryption policy)"
-        - capability: Session & proxy hygiene
-          sambee:
-            icon: check_circle
-            tone: positive
-            verdict: Revocable sessions
-            detail: ", CIDR-checked proxy headers"
-          competitor:
-            icon: warning
-            tone: negative
-            verdict: 1-week password cookie
-            detail: ", trusts any `X-Forwarded-For`"
-        - capability: Container supply chain
-          sambee:
-            icon: check_circle
-            tone: positive
-            verdict: Cosign-signed
-            detail: ", SBOM + weekly Trivy scans"
-          competitor:
-            icon: warning
-            tone: negative
-            verdict: "Floating `:latest`"
-            detail: ", no public SBOM or signing"
-
-    - title: SMB & Local Storage
-      rows:
-        - capability: Live SMB folder updates
-          sambee:
-            icon: check_circle
-            tone: positive
-            verdict: Real-time
-            detail: "via SMB `CHANGE_NOTIFY`"
-          competitor:
-            icon: cancel
-            tone: negative
-            verdict: Not supported
-        - capability: Instant navigation to any directory
-          sambee:
-            icon: check_circle
-            tone: positive
-            verdict: Instant folder jump
-            detail: "via SQLite directory index"
-          competitor:
-            icon: cancel
-            tone: negative
-            verdict: Not supported
-            detail: "— manual browsing or slow folder scan"
-        - capability: Local workstation drives
-          sambee:
-            icon: check_circle
-            tone: positive
-            verdict: Supported
-            detail: "via optional local Companion"
-          competitor:
-            icon: cancel
-            tone: negative
-            verdict: Not supported
-
-    - title: Workflows, Editing & Scope
-      rows:
-        - capability: Browser layout & file transfers
-          sambee:
-            icon: check_circle
-            tone: positive
-            verdict: Switchable single & dual-pane
-            detail: "layouts with cross-share copy & move"
-          competitor:
-            icon: do_not_disturb_on
-            tone: limited
-            verdict: Single-pane only
-            detail: "— drag-and-drop portal"
-        - capability: Graphics & PDF viewing
-          sambee:
-            icon: check_circle
-            tone: positive
-            verdict: Pro format viewers
-            detail: "(PSD, AI, HEIC, TIFF, CMYK PDF)"
-          competitor:
-            icon: do_not_disturb_on
-            tone: limited
-            verdict: Basic browser plugins
-        - capability: Text, code & Markdown editing
-          sambee:
-            icon: check_circle
-            tone: positive
-            verdict: Advanced text & Markdown
-            detail: "— syntax highlighting and user-friendly WYSIWYG table editing"
-          competitor:
-            icon: do_not_disturb_on
-            tone: limited
-            verdict: Basic editor plugins
-        - capability: Office & creative app editing
-          sambee:
-            icon: check_circle
-            tone: positive
-            verdict: Native desktop apps
-            detail: "with edit locks"
-          competitor:
-            icon: do_not_disturb_on
-            tone: limited
-            verdict: Browser Office only
-            detail: "via Collabora WOPI container"
-        - capability: S3, FTP, cloud drives & gateways
-          sambee:
-            icon: cancel
-            tone: negative
-            verdict: Not supported
-            detail: "(SMB & local drives only)"
-          competitor:
-            icon: check_circle
-            tone: positive
-            verdict: 25+ protocols
-            detail: "with SFTP, WebDAV & MCP gateways"
-
 pillars:
   enabled: true
   id: pillars
   eyebrow: ARCHITECTURAL DIFFERENCES
   title: Four Reasons Teams Switch to Sambee
-  intro: >-
-    How Sambee's open license, security model, and focus on SMB and local drives pay off in practice.
+  intro: How Sambee's open license, security model, and focus on SMB and local drives pay off in practice.
   chapters:
     - eyebrow: LICENSING & IDENTITY
-      title: 'Zero "SSO Tax." Permissive MIT Open Source.'
-      lead: >-
-        Authentication should never sit behind a monthly subscription. Filestash restricts OIDC, RBAC, proxy auth, and environment-variable config to paid plans.
+      title: MIT Open Source. Single Sign-On Included.
+      lead: Use the full app without a subscription or a paid feature tier.
       points:
-        - "**Free OIDC everywhere**: Connect Keycloak, Authentik, Authelia, Okta, or any standard OIDC provider at zero cost."
-        - "**Automatic group roles**: Map identity-provider groups directly to Administrator, Editor, and Viewer roles."
-        - "**Safe staged rollout**: Test OIDC beside local passwords, then switch to passwordless OIDC-only sign-in."
-
+        - "**OIDC single sign-on**: Connect Sambee to your identity provider at no extra software cost."
+        - "**Group-based roles**: Map identity provider groups to Administrator, Editor, and Viewer roles."
+        - "**Staged rollout**: Test OIDC alongside local passwords before you switch to OIDC-only sign-in."
     - eyebrow: DEFENSE-IN-DEPTH SECURITY
-      title: Hardened From Wire Protocol to Container Image.
-      lead: >-
-        A web file manager sits directly in front of sensitive shares. Sambee builds enterprise credential hygiene and supply-chain verification into every release.
+      title: Security From the Share to the Container Image
+      lead: Configure how Sambee connects to your shares and verify the image before you deploy it.
       points:
-        - "**Encrypted, authenticated SMB**: Enforce Kerberos-only sign-in, mandatory message signing, and SMB3 transport encryption."
-        - "**Revocable server sessions**: Keep credentials out of cookies and URLs, revoke sessions individually, and validate proxy CIDRs."
-        - "**Verified supply chain**: Deploy non-root images signed with Cosign, backed by SBOMs, `--require-hashes`, and weekly Trivy scans."
-
+        - "**SMB security**: Use Kerberos, require message signing, and enable SMB3 encryption."
+        - "**Server-side sessions**: Revoke sessions individually and configure which proxies Sambee trusts."
+        - "**Signed images**: Verify the container image with Cosign and inspect its software bill of materials."
     - eyebrow: SMB & LOCAL STORAGE DEPTH
-      title: Instantaneous Navigation Across NAS and PC Disks.
-      lead: >-
-        Funneling 25 cloud APIs through one minimal adapter reduces every backend to basic list and read calls. Focusing on SMB and local drives makes both fast.
+      title: Work With NAS Folders and Local Drives
+      lead: Sambee is built for file management on SMB shares and workstation drives.
       points:
-        - "**Live directory updates**: Subscribe to SMB2/SMB3 `CHANGE_NOTIFY` events so open folders refresh in real time."
-        - "**Millisecond folder jumps**: Press `Ctrl+K` to navigate instantly to the any folder."
-        - "**Local drives in one tab**: Pair the optional Companion app to transfer files straight between your PC and NAS."
-
+        - "**Live SMB folder updates**: Open folders refresh when the server reports a change."
+        - "**Quick navigation**: Press `Ctrl+K` to find and open a folder by name."
+        - "**Local drives in the browser**: Pair the optional Companion to copy files between your computer and your NAS."
     - eyebrow: WORKFLOWS & OPERATIONS
-      title: Native Desktop Apps in One Lightweight Container.
-      lead: >-
-        Running a multi-gigabyte Collabora server just to edit a document wastes resources and still cannot open Photoshop, Illustrator, or desktop tools.
+      title: Browser File Management. Desktop Apps When You Need Them.
+      lead: Manage files in your browser and open supported files in the desktop apps you already use.
       points:
-        - "**Commander ergonomics**: Use dual-pane mode, browse inside ZIP archives without extraction, and use touch bars on mobile."
-        - "**Real desktop editing**: Edit files in Word, Excel, LibreOffice, or Photoshop with server-side edit locks."
-        - "**Operational simplicity**: Single container with auto-saved settings and built-in CPU, RAM, and thermal health monitoring."
-
-architecture:
-  enabled: true
-  id: architecture
-  eyebrow: SYSTEM TOPOLOGY
-  title: One Hardened Container vs. Portal + WOPI Sidecar
-  intro: >-
-    Sambee keeps its server footprint small and auditable while letting desktop users open files in real installed applications.
-  diagram_aria_label: Architectural comparison between Sambee's single-container stack and Filestash's portal plus Collabora WOPI stack
-  sambee_stack_label: SAMBEE — 1 HARDENED CONTAINER
-  competitor_stack_label: TYPICAL FILESTASH — PORTAL + WOPI SIDECAR
+        - "**File management**: Use two panes on desktop, browse ZIP archives without extracting them, and use touch controls on mobile."
+        - "**Native desktop editing**: With Companion, open a supported file from an SMB share in an installed app and save changes back to the share."
+        - "**Single-container deployment**: Run Sambee in one Docker container and check system health from the admin interface."
 
 test_drive:
   enabled: true
@@ -323,11 +100,11 @@ test_drive:
   eyebrow: 5-MINUTE EVALUATION
   title: Test Sambee Beside Filestash
   body: >-
-    Sambee connects directly to the files already on your SMB server. Keep Filestash on port 8334, start Sambee on port 8000, and compare them against the same share.
+    Sambee connects directly to the files already on your SMB server. If Docker is ready, keep Filestash running, start Sambee on an available port such as 8000, and compare them on the same share.
   assurances:
-    - Leaves your existing files, folders, and share permissions untouched.
-    - Requires zero file import, syncing, or database migration.
-    - Stops cleanly at any time with zero changes left on your share.
+    - Use an existing SMB share without changing its permissions.
+    - No file import, sync setup, or database migration is required.
+    - Use read-only SMB credentials to browse and preview without changing files on the share.
   ctas:
     - id: test-drive-deploy-guide
       label: Deployment Guide
@@ -361,24 +138,24 @@ faq:
   items:
     - question: Is OIDC single sign-on really free in Sambee?
       answer: >-
-        Yes. Sambee uses the permissive MIT license with no paid tiers or seat limits. OIDC sign-in, group-based role assignment, and all SMB security features are free for personal and commercial use.
+        Yes. Sambee uses the MIT license and has no paid tiers or seat limits. OIDC sign-in, group-based role assignment, and SMB security features are included for personal and commercial use.
 
     - question: Do I have to migrate or import my files from Filestash?
       answer: >-
-        No. Sambee connects directly to your Windows File Server, NAS, or Samba shares over SMB2/SMB3. Your folders, filenames, and permissions stay untouched, and both tools can run side by side during evaluation.
+        No. Sambee connects directly to your existing Windows file server, NAS, or Samba shares over SMB2 or SMB3. You do not need to move files or change share permissions to run both tools side by side.
 
     - question: How do users edit Office documents without Collabora or OnlyOffice?
       answer: >-
-        Desktop users pair the optional Sambee Companion app and press `Ctrl+Enter` to open files in Microsoft Word, Excel, LibreOffice, Photoshop, or any installed application. Sambee locks the file on the share, checks for conflicts, and saves changes straight back. Built-in browser editors handle Markdown, code, and plain text.
+        On a desktop, pair the optional Sambee Companion and press `Ctrl+Enter` to open a supported file in an installed app such as Microsoft Word, Excel, or LibreOffice. Sambee locks the file on the share, checks for conflicts, and lets you save changes back to the share. Built-in browser editors handle Markdown, code, and plain text.
 
     - question: Do phones and tablets need the Companion app?
       answer: >-
-        No. Phones, tablets, and browser-only computers connect directly to Sambee over HTTPS with zero client installation. Companion is optional and used only on desktops that want local-drive browsing or native app launching.
+        No. Phones, tablets, and browser-only computers can browse SMB shares in Sambee without installing a client. Pair Companion on a desktop if you want to browse local drives or open files in installed apps.
 
-    - question: How does Sambee's security model differ from Filestash?
+    - question: What security controls does Sambee include?
       answer: >-
-        Sambee includes every security control in the free open-source release: Kerberos authentication, mandatory SMB signing, SMB3 encryption, revocable server-side sessions without credentials in cookies or URLs, CIDR-verified proxy headers, login rate limits, and Cosign-signed images with SBOMs and weekly Trivy scans.
+        The free release includes Kerberos authentication, SMB signing and SMB3 encryption, revocable server-side sessions, trusted proxy settings, and sign-in rate limits. Sambee publishes container images with Cosign signatures and software bills of materials.
 
     - question: Why doesn't Sambee support S3, FTP, or Google Drive?
       answer: >-
-        Focus. Supporting 25 cloud APIs limits every backend to basic file operations. Focusing exclusively on SMB2/SMB3 shares and local drives lets Sambee deliver Kerberos, SMB3 encryption, live `CHANGE_NOTIFY` updates, instant SQLite folder search, streaming ZIP folders, and native desktop save-back.
+        Sambee focuses on SMB shares and local drives. It is built for daily file work, with live SMB folder updates, quick folder navigation, ZIP browsing, and the option to edit files in installed apps and save them back to the share. If you need one portal for many kinds of storage, Filestash may be a better fit.
