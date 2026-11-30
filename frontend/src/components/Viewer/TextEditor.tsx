@@ -1355,7 +1355,7 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
 
           <Box
             ref={contentRef}
-            data-testid="text-viewer-content"
+            data-testid="text-editor-content"
             tabIndex={0}
             sx={{
               flex: 1,

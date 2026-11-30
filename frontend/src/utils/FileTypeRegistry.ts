@@ -123,7 +123,7 @@ const VIEWER_DEFINITIONS: Record<ViewerId, ViewerDefinition & { loader: () => Pr
 
 const ASSET_LOAD_FAILURE_PATTERN =
   /ChunkLoadError|Failed to fetch dynamically imported module|Importing a module script failed|Loading chunk .* failed|CSS_CHUNK_LOAD_FAILED/i;
-const GENERIC_TEXT_VIEWER_MIME_TYPES = new Set(["", "application/octet-stream", "text/plain"]);
+const MIME_TYPES_IGNORED_FOR_VIEWER_ROUTING = new Set(["", "application/octet-stream", "text/plain"]);
 
 function getErrorMessage(error: unknown): string | undefined {
   if (error instanceof Error && error.message.trim()) {
@@ -888,7 +888,9 @@ export const getAllViewerIds = (): ViewerId[] => Object.keys(VIEWER_DEFINITIONS)
 export const getCompatibleViewerIds = (filename: string, mimeType: string): ViewerId[] => {
   const extensionViewerId = getViewerIdForFileType(getFileTypeByExtension(filename));
   const normalizedMimeType = mimeType.trim().toLowerCase();
-  const mimeViewerId = GENERIC_TEXT_VIEWER_MIME_TYPES.has(normalizedMimeType) ? null : getViewerIdForFileType(getFileTypeByMime(mimeType));
+  const mimeViewerId = MIME_TYPES_IGNORED_FOR_VIEWER_ROUTING.has(normalizedMimeType)
+    ? null
+    : getViewerIdForFileType(getFileTypeByMime(mimeType));
   const viewerId = mimeViewerId ?? extensionViewerId;
   return viewerId ? [viewerId] : [];
 };
