@@ -7,7 +7,7 @@ SQLAlchemy==2.0.58
 Authlib==1.9.9
 joserfc==1.8.0
 cryptography==50.0.2
-httpx==0.28.1
+httpx==0.29.0
 httpx2==2.16.2
 argon2-cffi==25.1.0
 smbprotocol==1.17.0

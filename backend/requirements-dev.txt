@@ -6,9 +6,9 @@ jsonschema==4.26.0
 black==26.10.1
 ruff==0.17.6
 mypy==2.4.1
-httpx==0.28.1
+httpx==0.29.0
 httpx2==2.16.2
-faker==40.54.0
-ipython==9.18.1
+faker==40.63.0
+ipython==9.19.1
 rich==15.0.0
 types-Authlib==1.8.0.20261106
