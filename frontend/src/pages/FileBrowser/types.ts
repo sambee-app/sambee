@@ -152,7 +152,7 @@ export interface VirtualRouteLocation {
 
 /** Configuration for the useFileBrowserPane hook. */
 export interface UseFileBrowserPaneConfig {
-  /** Row height in pixels for the virtualizer (touch: 56, mouse: 40). */
+  /** Base row height in pixels for the current layout density. */
   rowHeight: number;
   initialTabViewMode?: ViewMode;
 
@@ -239,6 +239,7 @@ export interface UseFileBrowserPaneReturn {
   hydrateTabs: (collection: PaneTabCollection, options?: { focusList?: boolean }) => void;
   requestListFocus: () => void;
   isSearchTab?: boolean;
+  stackSearchResults?: boolean;
   searchSession?: FilesystemSearchSession | null;
   startFilesystemSearch?: (
     query: string,

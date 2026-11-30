@@ -6,6 +6,7 @@ import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { extname, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import filesystemSearchContract from "../../shared/filesystem-search/contract.json" with { type: "json" };
 import { CI_BROWSER_WIDTHS, CI_MARKDOWN_PRINT_MODES, CI_SOURCE_EDITORS, markdownPrintCaseTitle, sourceEditorScrollCaseTitle } from "../scripts/ci-test-policy.mjs";
 import type { StoredTheme } from "../src/services/api";
 import type { HealthMonitoringClientPolicy } from "../src/types/healthMonitoring";
@@ -110,6 +111,96 @@ async function mockMarkdownViewerApi(page: Page, options: MockMarkdownViewerApiO
     await handler(route);
   });
 }
+
+test("keeps stacked search rows and keyboard focus aligned when a desktop pane resizes", async ({ page }) => {
+  const wideViewport = { width: 1500, height: 800 };
+  const narrowViewport = { width: 1240, height: 800 };
+  const resultCount = 100;
+  const batchSize = filesystemSearchContract.limits.result_batch_items;
+  const results = Array.from({ length: resultCount }, (_, index) => {
+    const name = `report-${String(index).padStart(3, "0")}.txt`;
+    const path = index % 2 === 0 ? `Reports/${name}` : name;
+    return { entry: { name, path, type: "file", is_readable: true, is_hidden: false }, target: { kind: "physical", path } };
+  });
+  await page.setViewportSize(wideViewport);
+  await mockMarkdownViewerApi(page, { initialMarkdown: "# Preview\n" });
+  await page.route(`**/api/browse/${DEMO_CONNECTION_ID}/filesystem-search`, (route) =>
+    route.fulfill({
+      contentType: "application/x-ndjson",
+      body: [
+        { type: "start", version: 1, request_id: "f1b3d56d-6d3e-454d-9456-8c2683e51b69", limits: { max_seconds: 30, max_results: 500 } },
+        ...Array.from({ length: Math.ceil(resultCount / batchSize) }, (_, index) => ({
+          type: "batch",
+          results: results.slice(index * batchSize, (index + 1) * batchSize),
+        })),
+        { type: "terminal", reason: "complete", counts: { matches: resultCount, scanned_directories: 2, skipped: 0 }, skips: [] },
+      ].map((record) => `${JSON.stringify(record)}\n`).join(""),
+    })
+  );
+  await page.goto("/browse/smb/demo");
+  await page.getByRole("button", { name: "Toggle dual-pane view" }).click();
+  await page.getByRole("button", { name: "Switch quick bar mode" }).click();
+  await page.getByRole("menuitem", { name: "Live search" }).click();
+  const search = page.getByRole("textbox", { name: "Search files and folders" });
+  await search.fill("report");
+  await search.press("Enter");
+
+  const searchTab = page.getByRole("button", { name: /^Search results \d+$/, pressed: true });
+  const searchPane = page.locator("[data-pane-id]").filter({ has: searchTab });
+  const list = searchPane.getByTestId("file-list-container");
+  const scroller = list.getByTestId("virtual-list");
+  const rows = list.locator("[data-file-row]");
+  const focusedResult = list.locator('[data-file-row] [data-selected="true"]');
+  const folderRow = page.locator("[data-file-row]").filter({ has: page.getByRole("button", { name: "File: note.md", exact: true }) });
+  await expect(rows.first()).toHaveCSS("height", "32px");
+  await list.focus();
+  await list.press("PageDown");
+  await list.press("PageDown");
+  await expect.poll(() => scroller.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+  await expect(focusedResult).toBeInViewport({ ratio: 0.99 });
+  const focusedName = (await focusedResult.getAttribute("aria-label")) ?? "";
+
+  await page.setViewportSize(narrowViewport);
+  await expect(rows.first()).toHaveCSS("height", "44px");
+  await expect(folderRow).toHaveCSS("height", "32px");
+  await expect(list).toBeFocused();
+  await expect(focusedResult).toHaveAttribute("aria-label", focusedName);
+  await expect(focusedResult).toBeInViewport({ ratio: 0.99 });
+
+  const geometry = await rows.evaluateAll((rows) => {
+    const first = rows[0]?.getBoundingClientRect();
+    const second = rows[1]?.getBoundingClientRect();
+    const row = rows.find((element) => element.querySelector("[data-search-location]"));
+    const bounds = row?.getBoundingClientRect();
+    const name = row?.querySelector("[data-search-name]")?.getBoundingClientRect();
+    const path = row?.querySelector("[data-search-location]")?.getBoundingClientRect();
+    if (!first || !second || !bounds || !name || !path) throw new Error("Expected adjacent rows and a result with a path");
+    return {
+      adjacent: first.bottom === second.top,
+      stacked: path.top >= name.bottom,
+      top: name.top - bounds.top,
+      bottom: bounds.bottom - path.bottom,
+    };
+  });
+  expect(geometry).toMatchObject({ adjacent: true, stacked: true });
+  expect(geometry.top).toBeGreaterThanOrEqual(4);
+  expect(geometry.bottom).toBeGreaterThanOrEqual(4);
+
+  const focusedRow = rows.filter({ has: page.locator('[data-selected="true"]') });
+  const focusedIndex = Number(await focusedRow.getAttribute("data-index"));
+  const pageSize = await list.evaluate((element) => Math.floor(element.clientHeight / 44));
+  await list.press("PageDown");
+  await expect(focusedRow).toHaveAttribute("data-index", String(focusedIndex + pageSize));
+  await list.press("PageUp");
+  await expect(focusedRow).toHaveAttribute("data-index", String(focusedIndex));
+
+  const topResult = await scroller.evaluate((element) => element.scrollTop / 44);
+  await page.setViewportSize(wideViewport);
+  await expect(rows.first()).toHaveCSS("height", "32px");
+  await expect.poll(() => scroller.evaluate((element) => element.scrollTop / 32)).toBeCloseTo(topResult, 1);
+  await expect(focusedResult).toHaveAttribute("aria-label", focusedName);
+  await expect(list).toBeFocused();
+});
 
 function createMarkdownViewerApiHandler({ initialMarkdown, filePath = DEMO_PATH, additionalFilePaths = [], themeId = () => "sambee-light", wordWrapEnabled, userRole = "admin", accessMode = "read_write", includeDirectory, includeZip, existingFilePaths, onUploadBody }: MockMarkdownViewerApiOptions): (route: ViewerApiRoute) => Promise<void> {
   let currentMarkdown = initialMarkdown;

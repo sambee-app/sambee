@@ -907,7 +907,6 @@ export const FileBrowserPane: React.FC<FileBrowserPaneProps> = ({
             minHeight: 0,
             mb: 0,
             flexDirection: "column",
-            ...(pane.isSearchTab ? { containerType: "inline-size", containerName: "search-results" } : {}),
             position: "relative",
             outline: fileDragActive && !dropUnavailableReason ? `2px solid ${theme.palette.primary.main}` : undefined,
             outlineOffset: -2,
@@ -970,6 +969,7 @@ export const FileBrowserPane: React.FC<FileBrowserPaneProps> = ({
             showEmptyState={!pane.isSearchTab && error === null}
             useCompactLayout={useCompactLayout}
             useTouchSelectionControls={useTouchSelectionControls}
+            stackSearchResults={pane.stackSearchResults}
             compactOverlay={compactOverlay}
             compactOverlayLayout={compactOverlay ? compactOverlayLayout : undefined}
             focusedIndex={focusedIndex}

@@ -46,7 +46,7 @@ Visual state also matters:
 - the active pane gets the stronger emphasis treatment
 - the inactive pane is visually de-emphasized rather than treated as a separate route or different screen
 
-On desktop, folder listings and search results use 32 CSS pixel rows with no gap in List and Details views. The virtualizer and keyboard page navigation use the same height. Touch selection controls use 48 CSS pixel rows, and compact layouts use 72 CSS pixel rows.
+On desktop, folder listings and wide search results use 32 CSS pixel rows with no gap in List and Details views. Below a pane width of 640 CSS pixels, search results show the path below the name and use 44 CSS pixel rows, even when a result has no path. The row layout, virtualizer, and keyboard page navigation use the same pane layout. Touch selection controls still use 48 CSS pixel rows, and compact layouts use 72 CSS pixel rows.
 
 ## Real-Time Directory Refresh
 
