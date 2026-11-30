@@ -888,7 +888,9 @@ export const getAllViewerIds = (): ViewerId[] => Object.keys(VIEWER_DEFINITIONS)
 export const getCompatibleViewerIds = (filename: string, mimeType: string): ViewerId[] => {
   const extensionViewerId = getViewerIdForFileType(getFileTypeByExtension(filename));
   const normalizedMimeType = mimeType.trim().toLowerCase();
-  const mimeViewerId = MIME_TYPES_IGNORED_FOR_VIEWER_ROUTING.has(normalizedMimeType) ? null : getViewerIdForFileType(getFileTypeByMime(mimeType));
+  const mimeViewerId = MIME_TYPES_IGNORED_FOR_VIEWER_ROUTING.has(normalizedMimeType)
+    ? null
+    : getViewerIdForFileType(getFileTypeByMime(mimeType));
   const viewerId = mimeViewerId ?? extensionViewerId;
   return viewerId ? [viewerId] : [];
 };
