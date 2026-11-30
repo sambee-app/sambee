@@ -179,7 +179,7 @@ describe("Browser Component - Interactions", () => {
       { name: "image.png", mimeType: "image/png", viewerName: "image viewer" },
       { name: "notes.md", mimeType: "text/markdown", viewerName: "Markdown viewer" },
       { name: "report.pdf", mimeType: "application/pdf", viewerName: "PDF viewer" },
-      { name: "notes.txt", mimeType: "text/plain", viewerName: "text viewer" },
+      { name: "notes.txt", mimeType: "text/plain", viewerName: "Text Editor" },
     ])("does not show file-list feedback while the $viewerName is open", async ({ name, mimeType }) => {
       const user = userEvent.setup();
       vi.mocked(api.listDirectory).mockResolvedValue({

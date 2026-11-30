@@ -116,7 +116,7 @@ The Find and Replace panel shows the current match and the total number of match
 
 ## Text Editor
 
-Text files use the same CodeMirror find controls as the Markdown editor. Find is available while viewing or editing a supported text file; replace is available while editing.
+Find works even when the Text Editor is read-only, unless the file exceeds the editing size limit. Replace is available only while editing.
 
 | Shortcut | What it does |
 | --- | --- |

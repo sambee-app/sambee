@@ -494,7 +494,7 @@ File-type support is registry-driven. Dedicated formats need a coordinated backe
 |---|---|
 | `backend/app/utils/file_type_registry.py` | declare extensions, MIME types, category, description, and whether an image requires conversion |
 | `frontend/src/utils/fileLanguages.ts` | reuse shared language filename matching; maintain additional plain-text extensions here rather than duplicating language extensions |
-| `frontend/src/utils/FileTypeRegistry.ts` | declare dedicated viewers and optional MIME/presentation metadata; text-viewer assignments are derived automatically |
+| `frontend/src/utils/FileTypeRegistry.ts` | declare dedicated viewers and optional MIME/presentation metadata; Text Editor assignments are derived automatically |
 | `frontend/src/components/Viewer/` | add or reuse a viewer component when the type needs a dedicated preview surface |
 
 If a file type is user-visible, update the published support docs that describe what Sambee can preview.

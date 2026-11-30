@@ -675,7 +675,7 @@ test.describe("production unified text editor", () => {
       await page.goto("/browse/smb/demo");
       await page.getByRole("button", { name: "Later", exact: true }).click();
       await page.getByRole("button").filter({ has: page.getByText(filename, { exact: true }) }).click();
-      const content = page.getByTestId("text-viewer-content");
+      const content = page.getByTestId("text-editor-content");
       const editor = page.locator(".sambee-text-editor .cm-content");
       await expect(editor).toHaveAttribute("contenteditable", "false");
       const initialEditor = await editor.elementHandle();

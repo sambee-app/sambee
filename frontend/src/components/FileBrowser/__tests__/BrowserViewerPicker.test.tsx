@@ -146,7 +146,7 @@ describe("BrowserViewerPicker", () => {
     });
   });
 
-  it("renders the text viewer option when provided", () => {
+  it("renders the Text Editor option when provided", () => {
     render(
       <BrowserViewerPicker
         {...persistenceProps}

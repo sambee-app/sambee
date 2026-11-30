@@ -98,14 +98,14 @@ describe("getCompatibleViewerIds", () => {
     expect(getCompatibleViewerIds("notes.MD", "text/plain")).toEqual(["markdown"]);
   });
 
-  it("routes common text and code files to the text viewer", () => {
+  it("routes common text and code files to the Text Editor", () => {
     expect(getCompatibleViewerIds("notes.txt", "text/plain")).toEqual(["text"]);
     expect(getCompatibleViewerIds("app.ts", "application/octet-stream")).toEqual(["text"]);
     expect(getCompatibleViewerIds("index.html", "text/html")).toEqual(["text"]);
     expect(getCompatibleViewerIds("styles.css", "text/css")).toEqual(["text"]);
   });
 
-  it("does not route mp4 files to the text viewer", () => {
+  it("does not route mp4 files to the Text Editor", () => {
     expect(getCompatibleViewerIds("clip.mp4", "video/mp4")).toEqual([]);
   });
 
