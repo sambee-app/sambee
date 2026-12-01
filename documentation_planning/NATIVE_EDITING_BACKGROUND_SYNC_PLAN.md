@@ -12,7 +12,7 @@ Start on Windows. Do not add CFAPI, a virtual drive, an SMB tunnel, or an app al
 
 **Product contract:** Save writes to the local file. **Synced to SMB** means the server confirmed a specific local version. Companion does not promise to upload every intermediate save or to upload while another handle prevents safe capture. A filesystem event, a closed handle, and an unchanged hash do not prove that an arbitrary app has completed a multi-step save. If guaranteed publication of every completed save while any app holds the file open remains a requirement, this design is not sufficient.
 
-Automatic save-back uses the last successful replacement. It does not check for changes to the SMB original. A background save can overwrite changes made by another client or restore a file that another client deleted.
+During an active edit session, automatic save-back uses the last successful replacement without checking for changes to the SMB original. A background save can overwrite changes made by another client or restore a file that another client deleted. After lock loss, Companion checks the SMB file before it resumes uploading.
 
 The working folder starts with only the selected file. Apps can create siblings such as backups, lock files, or temporary files. They stay local. The worker does not infer a remote rename or deletion from a local rename, deletion, or Save As. Same-name replacement is eligible for sync. Remote backups and associated-file workflows are out of scope.
 
@@ -30,7 +30,7 @@ The working folder starts with only the selected file. Apps can create siblings 
 ### 1. Start and observe a session
 
 1. Negotiate server support and connection eligibility before launch. Persist the selected mode. Do not switch a pending automatic session to the legacy upload endpoint after an error.
-2. Keep the existing Sambee edit-session lock and scoped authorization. Download the file as today and compute a digest of the local copy. Do not fetch a remote revision for automatic save-back.
+2. Keep the existing Sambee edit-session lock and scoped authorization. Download the file as today. Use the digest of the downloaded bytes as the initial recovery baseline, and update it only when Companion confirms that a specific snapshot reached SMB or is already present there. Do not fetch a remote revision for normal automatic save-back.
 3. Before opening the app, persist the session identity, authorized remote target, and local baseline digest. Start one worker per canonical remote target. A duplicate open in Companion must reuse the working copy or point the user to the existing session. Key this check on normalized server, connection, and the backend's path identity rules, not on the raw deep-link text.
 4. Watch the parent directory for changes involving the selected name. Reopen by path when an editor replaces the file. Coalesce bursts of events to limit work. Reconcile on startup, after observer failure or overflow, and periodically while active. A temporarily missing path stays pending; it does not mean that the remote file should be deleted.
 
@@ -46,17 +46,35 @@ The working folder starts with only the selected file. Apps can create siblings 
 
 - Use the operation's authenticated target. Recheck user access, write permission, Sambee edit-session lock ownership, and capability at publication. Accept a save ID and content digest. Validate the received content and reject reuse of a save ID with different request data. Confirm the save ID and digest on success.
 - Write the complete snapshot to a uniquely named candidate in a `.sambee` subfolder of the original file's parent folder. For example, stage `docs/report.docx` in `docs/.sambee/`. Access to that folder is a deployment responsibility. Do not add special ACL or metadata preservation; the resulting file can have different permissions or metadata from the original.
-- Verify the complete candidate, then call `smbclient.replace` to rename it over the original in one operation. The rename consumes the candidate on success. On confirmed failure, keep the local edit, report the error, and clean up the abandoned candidate. Do not fall back to truncating the original. Do not hold an exclusive SMB handle on the original, check its revision, or coordinate publication with other writers.
+- Verify the complete candidate, then call `smbclient.replace` to rename it over the original in one operation. The rename consumes the candidate on success. On confirmed failure, keep the local edit, report the error, and clean up the abandoned candidate. Do not fall back to truncating the original. Normal publication does not hold an exclusive SMB handle on the original, check its revision, or coordinate with other writers.
 - Record a durable save intent and retain the result for at least the client's supported recovery window. SMB publication and the server receipt are not one transaction. If a timeout or crash leaves the result unknown, look up the save ID before any cleanup or retry. If necessary, compare the destination digest with the intended digest. A match can show that the desired bytes are present; it does not prove which actor wrote them. If the result is still ambiguous, pause, keep the snapshot, and require resolution. Do not blindly replay a replacement.
-- Distinguish retryable transport errors from access revoked, lock lost, sign-in required, and unknown publication. Retry with backoff only when safe under the save protocol. Do not reacquire a Sambee lock and overwrite by default. Keep the edited data available for recovery, including when authorization cannot be restored.
+- Distinguish retryable transport errors from access revoked, lock lost, sign-in required, and unknown publication. Retry with backoff only when safe under the save protocol. A recovered lock does not authorize publication until the recovery check below succeeds.
 
-### 4. Status, recovery, and end of session
+### 4. Recover the lock and resume background uploads
+
+Follow [PR #530](https://github.com/sambee-app/sambee/pull/530) and the [browser editor's recovery pattern](../website/content/docs/3.0/user-guide/view-and-edit-files/file-locking-and-conflict-resolution/index.md): preserve the draft, try once to reacquire the lock, and check the current file before using the draft. Unlike the browser editor, Companion resumes background upload without another Save click when the check passes.
+
+1. Keep the current heartbeat interval, lock timeout, and operation token lifetime. If Companion cannot reach Sambee, keep the working copy and queued snapshots. Retry on reconnect with backoff. If the lock and authorization are still valid, continue normally.
+2. If the server reports lock loss, persist that uploads are paused and make one automatic recovery attempt for that interruption. Use a dedicated endpoint that accepts a still-valid operation token scoped to the same user and target, checks current write access, and acquires a new lock only if no other session holds one. Return fresh lock credentials. Do not accept an expired token or take over another session's lock. Persist the new credentials for the existing working copy without clearing the pause. A restart during recovery must not bypass verification.
+3. If another session holds the lock, keep the copy and offer **Retry sync**. If the token expired, offer **Resume in Sambee**. Bind a fresh browser handoff to the same verified user, server, and canonical target, then attach it to the existing session and run the same recovery check. If a browser request refers to an active session, direct the user to its existing copy instead of acquiring a second lock or downloading a second copy. If write access was revoked, keep the local copy available for export and do not upload it.
+4. After acquiring a new lock, resolve any uncertain publication before sending another save. Then read and hash the current SMB file under the recovered Sambee lock. Use the content digest, not modification time. Reconcile against the specific pending snapshot and the last confirmed baseline:
+
+   | Current SMB content | Action |
+   |---|---|
+   | Matches the pending snapshot | Do not upload that snapshot again. Record its content as confirmed and leave any newer local changes pending. |
+   | Matches the recovery baseline | Resume automatic upload of the pending edit. |
+   | Differs from both, is missing, or cannot be verified | Keep the local copy and pause. Tell the user why. Do not automatically overwrite or recreate the file. |
+
+This comparison detects changes visible at recovery time. It does not prevent a direct SMB client from writing between the check and replacement. Do not add a remote revision check to each normal save.
+
+### 5. Status, recovery, and end of session
 
 | State | User experience |
 |---|---|
 | No work pending or latest version confirmed | Show session status in the tray. Do not open an overlay or notify on every save. |
 | Waiting for file, offline, or uploading | Show that changes are local and give the reason. Continue safe retries without requiring a second Save click. |
-| Publication failure, sign-in, lock loss, or unresolved publication | Notify once per problem. Offer the applicable action: sign in, retry after verification, open the edited copy, or save a separate copy. Never label the latest local version as synced while it is pending. |
+| Lock recovery in progress | Show **Saved locally · checking whether sync can resume**. Keep uploads paused until verification passes. |
+| Publication failure, blocked lock recovery, or unresolved publication | Notify once per problem. Offer the applicable action: **Retry sync**, **Resume in Sambee**, open the edited copy, or save a separate copy. If SMB content changed during the interruption, explain that Companion kept the local edit and did not publish it. Never label the latest local version as synced while it is pending. |
 
 Restore pending sessions and rescan their working copies on restart. Do not assume that the document closed because the launcher process exited, the file has been quiet, or Companion restarted. Keep lock renewal separate from upload and the tray. In the first release, offer **End session** to stop monitoring and release the lock; it is not required for saving. If a save is pending or uncertain, offer to keep the edit for recovery rather than deleting anything. End, retry, and quit must not race with publication. Keep the working copy if it may still be open. Apply cleanup only to confirmed-ended sessions that have no unresolved data, and do not silently delete local backups. Document the retention and disk-space policy before release.
 
@@ -65,8 +83,8 @@ Restore pending sessions and rescan their working copies on restart. Do not assu
 | Phase | Deliverable and exit criteria | Effort and risk |
 |---|---|---|
 | 1. Windows and SMB prototype | Test protected capture with ordinary NTFS files. Verify atomic replacement from the `.sambee` subfolder on Windows SMB and Samba, including a failed replacement. | 1–2 engineer-weeks. High uncertainty. |
-| 2. Save contract | Add version negotiation, staged replacement, save IDs, result lookup, and recovery of uncertain writes. Fault tests pass at upload, verification, publication, and receipt boundaries. | 2–4 engineer-weeks. High data-integrity risk. |
-| 3. Windows worker and recovery | Add observation, protected capture, durable queue, lifecycle control, tray status, and recovery actions. Reuse the current picker and manual path. | 3–5 engineer-weeks. High capture and lifecycle risk. |
+| 2. Save and lock recovery contract | Add version negotiation, staged replacement, save IDs, result lookup, and recovery of uncertain writes. Add scoped lock reacquisition and a way to attach fresh browser authorization to an existing session. Fault tests pass at upload, verification, publication, and receipt boundaries. | 2–4 engineer-weeks for publication. Estimate the additional lock and handoff work after the prototype. |
+| 3. Windows worker and recovery | Add observation, protected capture, durable queue, lifecycle control, tray status, and recovery actions. Verify the SMB digest after lock recovery before resuming the queue. Reuse the current picker and manual path. | 3–5 engineer-weeks. High capture and lifecycle risk. |
 | 4. Limited rollout | Start off by default. Enable only on Windows and eligible SMB deployments. Verify mixed client/server versions, rollback with pending edits, and usable support diagnostics. Update the user, admin, and developer guides for the release that introduces the feature. | 1–2 engineer-weeks. Medium rollout risk. |
 
 These are rough estimates, not delivery dates. The main uncertainties are when Companion can capture a local save and how it can recover when SMB does not confirm a replacement. Native edit support for other OSes is unchanged until their capture and recovery behavior has its own verification.
@@ -76,6 +94,7 @@ These are rough estimates, not delivery dates. The main uncertainties are when C
 - **Windows capture:** Use a native test harness for in-place writes, a deliberate pause mid-write, a writable handle held across multiple saves, mapped writes, deliberate empty saves, a rename-over replacement, and a writer that opens during capture. A blocked or interrupted capture must not publish. Test representative real apps as additional coverage, not as an allowlist.
 - **File scope:** Scratch and backup siblings, Save As, and local deletes must not create, rename, or delete remote files. Test symlinks, junctions, aliases, and replacement races. Verify the editor sees the intended file and no journal or credentials.
 - **Server integrity:** Fail or disconnect after staging, during publication, and after publication but before acknowledgement. Verify that success consumes the candidate, a confirmed failure leaves the local edit available, and no incomplete candidate replaces the original. Test lock loss, permission revocation, same-ID retry, and a newer local save during upload. Verify that changed remote content does not block a replacement and that an uncertain result does not trigger an unconditional retry.
+- **Lock recovery:** Test reconnect before expiry, reacquisition with a valid token, a competing lock, expired authorization with a fresh browser handoff, and revoked write access. Verify that recovery uses the same working copy and does not create a duplicate. Cover an unchanged SMB file, a match with the pending snapshot, different content, a missing or unreadable file, an unresolved save, and restart after reacquisition but before verification. Only a verified match may resume background uploads without user action.
 - **Recovery and UX:** Kill Companion before and after snapshot persistence, restart while the native app is still open, and fill the local disk. Pending data must survive or remain recoverable from the working copy. Verify that normal launch and save do not open a persistent window, failure messages name the action to take, and local-drive and legacy SMB editing still work.
 
 ## Decisions for review
@@ -85,20 +104,9 @@ These are rough estimates, not delivery dates. The main uncertainties are when C
 
 ## Plan review findings
 
-Finding numbers are retained for review references. The remaining findings record the proposal as reviewed; finding 4 is superseded by the decision not to compare remote revisions or coordinate with other writers.
+Finding numbers are retained for review references. Section references in the findings refer to the proposal as reviewed. Finding 4 is superseded: normal saves do not compare remote revisions or coordinate with other writers. The content check in lock recovery is separate.
 
 ### High-severity findings
-
-#### 2. Current lock and token lifetimes stop offline retries after 2 minutes, and no flow reconnects an existing working copy
-
-- **Plan reference:** Sections 1.2, 1.3, 3, and 4 ("Keep the existing server edit lock and scoped authorization", "Waiting for file, offline, or uploading... Continue safe retries without requiring a second Save click", "Offer the applicable action: sign in, retry after verification...", and "A duplicate open in Companion must reuse the working copy").
-- **Finding:**
-  1. `HEARTBEAT_TIMEOUT_SECONDS` in [edit lock model](../backend/app/models/edit_lock.py) is **120 seconds**, enforced every 30 seconds by [lock manager](../backend/app/services/lock_manager.py). `OPERATION_TOKEN_EXPIRE_MINUTES` in [Companion API](../backend/app/api/companion.py) is **15 minutes**. Once an operation token expires, the server returns `recovery_required`. Once a lock expires, `renew_operation_session` in [Companion API](../backend/app/api/companion.py) returns `lock_lost`. Any laptop sleep, VPN drop, or Companion restart longer than 2 minutes stops automatic retries even when the remote file has not changed.
-  2. Companion has **no standalone Sambee sign-in flow**. `authenticate_reverse_proxy` in [proxy auth](../companion/src-tauri/src/proxy_auth.rs) only refreshes reverse-proxy cookies; Sambee tokens come only from browser `sambee://` deep-links.
-  3. For duplicate opens (Section 1.3), Companion cannot evaluate backend path identity rules (case folding, share prefixes, aliases) locally before contacting the server, yet `acquire_lock` in [Companion API](../backend/app/api/companion.py) returns `409 Conflict` even when the same user already holds the lock.
-- **Recommendation:**
-  - Define the offline auto-retry window explicitly, or allow safe conditional re-locking on resume when the remote revision still matches the last confirmed revision.
-  - Define a server-assisted duplicate-open and reauthorization contract so reopening from Sambee either focuses an active session or attaches fresh authorization to an existing stalled working copy instead of returning `409` or downloading a second copy.
 
 #### 3. Reusing the current conflict "Save as Copy" path will overwrite the original file or fail authorization
 
