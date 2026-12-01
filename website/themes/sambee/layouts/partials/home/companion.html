@@ -7,7 +7,7 @@
 {{ $previewImage := $section.preview_image | default (dict) }}
 {{ $previewSrc := index $previewImage "src" | default "" }}
 {{ $previewAlt := index $previewImage "alt" | default "Sambee Companion screenshot" }}
-<section class="shell-section ledger-shell home-section home-companion">
+<section class="shell-section ledger-shell ledger-section home-companion">
   {{/* Left column: narrative, CTA, bullets, and note text from structured content. */}}
   <div class="site-gutter home-companion-copy">
     <div class="home-companion-intro">

@@ -6,7 +6,7 @@
 {{ $darkPreviewSrc := index $previewImage "dark_src" | default "" }}
 {{ $previewAlt := index $previewImage "alt" | default "Screenshot of the Sambee main web interface" }}
 {{ if $previewSrc }}
-<section class="shell-section ledger-shell home-section home-ui-screenshot" aria-label="Sambee interface preview">
+<section class="shell-section ledger-shell ledger-section home-ui-screenshot" aria-label="Sambee interface preview">
   {{ partial "components/theme-aware-image.html" (dict
     "Src" $previewSrc
     "DarkSrc" $darkPreviewSrc

@@ -6,15 +6,20 @@ Shell, Open Bands & Frames
 ==============================
 */
 
-.site-main:has(.marketing-shell) {
-  @apply pb-0;
-}
-
 .marketing-shell {
   --marketing-subnav-height: 3rem;
   --marketing-page-title-size-sm: 2.5rem;
   --marketing-page-title-size-md: 3.1rem;
   --marketing-page-title-size-lg: 3.5rem;
+  --marketing-band-pb: 2.5rem;
+
+  @media (min-width: theme(--breakpoint-md)) {
+    --marketing-band-pb: 3rem;
+  }
+
+  @media (min-width: theme(--breakpoint-lg)) {
+    --marketing-band-pb: 3.5rem;
+  }
 }
 
 /* html already sets scroll-padding-top: var(--header-height) in base.css, so add only the subnav height plus breathing room. */
@@ -23,7 +28,13 @@ Shell, Open Bands & Frames
 }
 
 .marketing-band {
-  @apply border-b border-clr-rule-soft py-14 dark:border-clr-darkmode-rule-soft md:py-20 lg:py-24;
+  padding-top: var(--ledger-section-pt);
+  padding-bottom: var(--marketing-band-pb);
+}
+
+/* When a band ends with a bordered context footer strip, keep bottom padding matched to the strip's top inset. */
+.marketing-band:has(> .marketing-frame > .marketing-context-strip) {
+  @apply pb-6 md:pb-7;
 }
 
 .marketing-band--low {
@@ -32,10 +43,6 @@ Shell, Open Bands & Frames
 
 .marketing-band--hero {
   @apply py-0;
-}
-
-.marketing-band--last {
-  @apply border-b-0;
 }
 
 .marketing-frame {
@@ -130,7 +137,8 @@ Open Editorial Hero
 }
 
 .marketing-hero-copy {
-  @apply pt-12 pb-10 md:pt-16 md:pb-14 lg:pt-20 lg:pb-16;
+  padding-top: var(--ledger-section-pt);
+  padding-bottom: var(--marketing-band-pb);
 }
 
 .marketing-hero-title {
@@ -155,6 +163,56 @@ Open Editorial Hero
   }
 }
 
+.marketing-symbol {
+  display: inline-block;
+  font-size: 1.35rem;
+  line-height: 1;
+  font-variation-settings: 'FILL' 0, 'wght' 425, 'GRAD' 0, 'opsz' 24;
+}
+
+.marketing-symbol-sm {
+  display: inline-block;
+  font-size: 1.1rem;
+  line-height: 1;
+  font-variation-settings: 'FILL' 0, 'wght' 425, 'GRAD' 0, 'opsz' 24;
+}
+
+.marketing-drivers-band {
+  @apply border-t border-clr-rule-soft bg-clr-surface-low dark:border-clr-darkmode-rule-soft dark:bg-clr-darkmode-surface-low;
+}
+
+.marketing-drivers-grid {
+  @apply grid grid-cols-1 md:grid-cols-3;
+}
+
+.marketing-driver-card {
+  @apply flex flex-col gap-2.5 border-b border-clr-rule-soft px-6 py-6 dark:border-clr-darkmode-rule-soft md:border-r md:border-b-0 md:px-10 md:py-7 lg:px-10 lg:py-8;
+}
+
+.marketing-driver-card:first-child {
+  @apply lg:pl-14;
+}
+
+.marketing-driver-card:last-child {
+  @apply border-b-0 md:border-r-0 lg:pr-14;
+}
+
+.marketing-driver-header {
+  @apply flex items-center justify-between gap-4;
+}
+
+.marketing-driver-icon {
+  @apply flex h-6 w-6 shrink-0 items-center justify-center opacity-75;
+}
+
+.marketing-driver-title {
+  @apply mt-1 mb-0;
+}
+
+.marketing-driver-body {
+  @apply m-0;
+}
+
 /*
 ==============================
 Minimal Sticky Wayfinding Bar
@@ -165,7 +223,7 @@ Minimal Sticky Wayfinding Bar
   position: sticky;
   top: var(--header-height);
   z-index: 20;
-  @apply border-b border-clr-rule-soft bg-clr-surface-page dark:border-clr-darkmode-rule-soft dark:bg-clr-darkmode-surface-page;
+  @apply bg-clr-surface-page dark:bg-clr-darkmode-surface-page;
 }
 
 .marketing-subnav-inner {
@@ -278,6 +336,294 @@ Architectural Differences
 
 /*
 ==============================
+Use Case Showcases & Non-Screenshot Schematics
+==============================
+*/
+
+.marketing-use-case-grid {
+  @apply grid grid-cols-1 gap-10 lg:grid-cols-12 lg:items-center lg:gap-12;
+}
+
+.marketing-use-case-copy {
+  @apply min-w-0 lg:col-span-7 lg:self-start;
+}
+
+.marketing-use-case-visual {
+  @apply min-w-0 lg:col-span-5;
+}
+
+.marketing-use-case-grid--reverse .marketing-use-case-visual {
+  @apply lg:order-1;
+}
+
+.marketing-use-case-grid--reverse .marketing-use-case-copy {
+  @apply lg:order-2;
+}
+
+.marketing-use-case-lead {
+  @apply mt-4 mb-0;
+}
+
+.marketing-use-case-points {
+  @apply mt-6;
+}
+
+.marketing-use-case-actions {
+  @apply mt-6 flex items-center;
+}
+
+.marketing-use-case-link {
+  @apply border-0 p-0 leading-snug;
+}
+
+.marketing-context-strip {
+  @apply mt-8 flex w-full flex-col gap-2.5 border-t border-clr-rule-soft pt-5 dark:border-clr-darkmode-rule-soft md:pt-6 lg:mt-10 lg:flex-row lg:items-center lg:gap-4;
+}
+
+.marketing-context-label {
+  @apply shrink-0 whitespace-nowrap;
+}
+
+.marketing-context-tags {
+  @apply m-0 flex w-full min-w-0 flex-1 list-none flex-wrap gap-2 p-0 lg:flex-nowrap;
+}
+
+.marketing-context-tag {
+  @apply m-0 flex-1 border border-clr-rule-soft bg-clr-surface-low px-2.5 py-1.5 text-center sm:whitespace-nowrap dark:border-clr-darkmode-rule-soft dark:bg-clr-darkmode-surface-low;
+}
+
+.marketing-band--low .marketing-context-tag {
+  @apply bg-clr-surface-page dark:bg-clr-darkmode-surface-page;
+}
+
+.marketing-diagram {
+  @apply m-0 border border-clr-rule-strong bg-clr-surface-page dark:border-clr-darkmode-rule-strong dark:bg-clr-darkmode-surface-page;
+}
+
+.marketing-diagram-header {
+  @apply flex items-center justify-between gap-3 border-b border-clr-rule-soft bg-clr-surface-mid px-4 py-2.5 dark:border-clr-darkmode-rule-soft dark:bg-clr-darkmode-surface-mid;
+}
+
+.marketing-diagram-ticks {
+  @apply inline-flex items-center gap-1;
+}
+
+.marketing-diagram-ticks > span {
+  @apply block h-1.5 w-1.5;
+  background-color: var(--color-clr-primary);
+
+  .dark & {
+    background-color: var(--color-clr-darkmode-primary);
+  }
+}
+
+.marketing-diagram-ticks > span:nth-child(1) {
+  opacity: 0.3;
+}
+
+.marketing-diagram-ticks > span:nth-child(2) {
+  opacity: 0.6;
+}
+
+.marketing-diagram-body {
+  @apply flex flex-col gap-3 p-4 md:p-5;
+}
+
+.marketing-diagram-node {
+  @apply flex min-w-0 flex-col gap-1.5 border border-clr-rule-soft bg-clr-surface-low p-3.5 dark:border-clr-darkmode-rule-soft dark:bg-clr-darkmode-surface-low;
+}
+
+.marketing-diagram-node--accent {
+  @apply bg-clr-surface-page dark:bg-clr-darkmode-surface-page;
+  box-shadow: inset 0 2px 0 var(--color-clr-primary);
+
+  .dark & {
+    box-shadow: inset 0 2px 0 var(--color-clr-darkmode-primary);
+  }
+}
+
+.marketing-diagram-node--mid {
+  @apply border-dashed bg-clr-surface-mid dark:bg-clr-darkmode-surface-mid;
+}
+
+.marketing-diagram-node-head {
+  @apply flex items-center gap-2;
+}
+
+.marketing-diagram-node-title {
+  @apply m-0;
+}
+
+.marketing-diagram-node-detail {
+  @apply m-0;
+}
+
+.marketing-diagram-chip-grid {
+  @apply m-0 mt-1.5 grid list-none grid-cols-2 gap-1.5 p-0;
+}
+
+.marketing-diagram-chip {
+  @apply m-0 border border-clr-rule-soft bg-clr-surface-low px-2 py-1.5 text-center dark:border-clr-darkmode-rule-soft dark:bg-clr-darkmode-surface-low;
+}
+
+.marketing-diagram-connector {
+  @apply flex items-center gap-3 px-2 py-0.5;
+}
+
+.marketing-diagram-rail-svg {
+  @apply h-10 w-7 shrink-0;
+}
+
+.marketing-diagram-bridge-pill {
+  @apply flex min-w-0 flex-1 flex-col gap-0.5 border-l-2 border-clr-primary pl-3 dark:border-clr-darkmode-primary;
+}
+
+.marketing-diagram-split {
+  @apply grid grid-cols-1 gap-2.5 sm:grid-cols-2;
+}
+
+.marketing-diagram-split .marketing-diagram-node {
+  @apply p-3;
+}
+
+.marketing-diagram-footnote {
+  @apply flex items-start gap-2 border-t border-clr-rule-soft pt-2.5 dark:border-clr-darkmode-rule-soft;
+}
+
+.marketing-diagram-file-row {
+  @apply m-0 mt-1.5 flex list-none flex-wrap gap-1.5 p-0;
+}
+
+.marketing-diagram-file-badge {
+  @apply m-0 border border-clr-rule-soft bg-clr-surface-page px-2 py-1 dark:border-clr-darkmode-rule-soft dark:bg-clr-darkmode-surface-page;
+  text-transform: none;
+  letter-spacing: 0.03em;
+}
+
+.marketing-diagram-arrow-row {
+  @apply flex justify-center py-0;
+}
+
+.marketing-diagram-arrow-svg {
+  @apply h-5 w-5;
+}
+
+.marketing-diagram-device {
+  @apply relative flex flex-col gap-2 border-2 border-clr-rule-strong bg-clr-surface-page px-3.5 pt-4 pb-3.5 dark:border-clr-darkmode-rule-strong dark:bg-clr-darkmode-surface-page;
+}
+
+.marketing-diagram-device-notch {
+  @apply mx-auto mb-1 h-1 w-10 bg-clr-rule-soft dark:bg-clr-darkmode-rule-soft;
+}
+
+.marketing-diagram-cap-grid {
+  @apply m-0 mt-1 grid list-none grid-cols-1 gap-1.5 p-0 sm:grid-cols-2;
+}
+
+.marketing-diagram-cap-tile {
+  @apply m-0 flex items-center gap-2 border border-clr-rule-soft bg-clr-surface-low px-2.5 py-2 dark:border-clr-darkmode-rule-soft dark:bg-clr-darkmode-surface-low;
+}
+
+.marketing-diagram-chrome {
+  @apply border border-clr-rule-soft bg-clr-surface-low dark:border-clr-darkmode-rule-soft dark:bg-clr-darkmode-surface-low;
+}
+
+.marketing-diagram-tabbar {
+  @apply flex flex-wrap items-center justify-between gap-2 border-b border-clr-rule-soft bg-clr-surface-mid px-2.5 py-2 dark:border-clr-darkmode-rule-soft dark:bg-clr-darkmode-surface-mid;
+}
+
+.marketing-diagram-tabs {
+  @apply flex flex-wrap items-center gap-1.5;
+}
+
+.marketing-diagram-tab {
+  @apply border border-clr-rule-soft bg-clr-surface-low px-2 py-1 dark:border-clr-darkmode-rule-soft dark:bg-clr-darkmode-surface-low;
+  text-transform: none;
+  letter-spacing: 0.02em;
+}
+
+.marketing-diagram-tab--active {
+  @apply bg-clr-surface-page dark:bg-clr-darkmode-surface-page;
+  box-shadow: inset 0 2px 0 var(--color-clr-primary);
+
+  .dark & {
+    box-shadow: inset 0 2px 0 var(--color-clr-darkmode-primary);
+  }
+}
+
+.marketing-diagram-shortcuts {
+  @apply flex flex-wrap items-center gap-1.5;
+}
+
+.marketing-diagram-key {
+  @apply border border-clr-rule-soft bg-clr-surface-page px-1.5 py-0.5 dark:border-clr-darkmode-rule-soft dark:bg-clr-darkmode-surface-page;
+  text-transform: none;
+  letter-spacing: 0.02em;
+}
+
+.marketing-diagram-panes {
+  @apply grid grid-cols-1 items-center gap-2 p-3 sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)];
+}
+
+.marketing-diagram-pane {
+  @apply flex min-w-0 flex-col gap-1 border border-clr-rule-soft bg-clr-surface-page p-2.5 dark:border-clr-darkmode-rule-soft dark:bg-clr-darkmode-surface-page;
+}
+
+.marketing-diagram-path {
+  @apply truncate font-tertiary;
+}
+
+.marketing-diagram-transfer {
+  @apply flex flex-col items-center justify-center gap-0.5 px-1 py-1;
+}
+
+.marketing-diagram-transfer-svg {
+  @apply h-4 w-8;
+}
+
+.marketing-diagram-fork {
+  @apply hidden px-4 sm:block;
+}
+
+.marketing-diagram-fork-svg {
+  @apply block h-6 w-full;
+}
+
+.marketing-diagram-perimeter {
+  @apply flex flex-col gap-3 border-2 border-dashed border-clr-rule-strong bg-clr-surface-low p-3.5 dark:border-clr-darkmode-rule-strong dark:bg-clr-darkmode-surface-low;
+}
+
+.marketing-diagram-perimeter-badge {
+  @apply flex items-center gap-2 border border-clr-rule-soft bg-clr-surface-page px-3 py-2 dark:border-clr-darkmode-rule-soft dark:bg-clr-darkmode-surface-page;
+  box-shadow: inset 2px 0 0 var(--color-clr-primary);
+
+  .dark & {
+    box-shadow: inset 2px 0 0 var(--color-clr-darkmode-primary);
+  }
+}
+
+.marketing-diagram-stack {
+  @apply m-0 flex list-none flex-col gap-2 p-0;
+}
+
+.marketing-diagram-layer {
+  @apply m-0 grid grid-cols-[auto_auto_minmax(0,1fr)] items-start gap-2.5 border border-clr-rule-soft bg-clr-surface-page p-3 dark:border-clr-darkmode-rule-soft dark:bg-clr-darkmode-surface-page;
+}
+
+.marketing-diagram-layer-index {
+  @apply pt-0.5;
+}
+
+.marketing-diagram-layer-copy {
+  @apply flex min-w-0 flex-col gap-0.5;
+}
+
+.marketing-diagram-layer-title {
+  @apply m-0;
+}
+
+/*
+==============================
 Evaluation and Compose Example
 ==============================
 */
@@ -287,7 +633,7 @@ Evaluation and Compose Example
 }
 
 .marketing-test-drive-copy {
-  @apply lg:col-span-7;
+  @apply lg:col-span-7 lg:self-start;
 }
 
 .marketing-test-drive-title {

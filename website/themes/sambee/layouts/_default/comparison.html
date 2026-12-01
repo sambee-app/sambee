@@ -1,31 +1,6 @@
 {{/* Purpose: Renders data-driven technical marketing and comparison pages outside the docs tree. */}}
 {{ define "head" }}
-{{- $dataKey := .Params.data_key | default "" -}}
-{{- $pageData := cond (ne $dataKey "") (index hugo.Data $dataKey) nil -}}
-{{- if $pageData -}}
-  {{- with $pageData.faq -}}
-    {{- if and .enabled .items -}}
-      {{- $entities := slice -}}
-      {{- range .items -}}
-        {{- $plainAnswer := .answer | markdownify | plainify | htmlUnescape | strings.TrimSpace -}}
-        {{- $entities = $entities | append (dict
-          "@type" "Question"
-          "name" .question
-          "acceptedAnswer" (dict
-            "@type" "Answer"
-            "text" $plainAnswer
-          )
-        ) -}}
-      {{- end -}}
-      {{- $schema := dict
-        "@context" "https://schema.org"
-        "@type" "FAQPage"
-        "mainEntity" $entities
-      -}}
-  <script type="application/ld+json">{{ $schema | jsonify | safeJS }}</script>
-    {{- end -}}
-  {{- end -}}
-{{- end -}}
+{{ partial "marketing/faq-jsonld.html" . }}
 {{ end }}
 
 {{ define "main" }}

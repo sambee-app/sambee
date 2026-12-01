@@ -146,65 +146,83 @@ class MarketingHTMLInspector(HTMLParser):
             self._current_json_ld.append(data)
 
 
+_SHARED_BUILD_TEMPDIR: tempfile.TemporaryDirectory[str] | None = None
+_SHARED_BUILD_DIR: Path | None = None
+
+
+def get_shared_production_build() -> Path:
+    """Build the Hugo site once per test module run and return the output directory."""
+    global _SHARED_BUILD_TEMPDIR, _SHARED_BUILD_DIR
+    if _SHARED_BUILD_DIR is not None:
+        return _SHARED_BUILD_DIR
+
+    tempdir = tempfile.TemporaryDirectory()
+    build_dir = Path(tempdir.name) / "public"
+    build_env = os.environ.copy()
+    node_bin = WEBSITE_DIR / "node_modules" / ".bin"
+    build_env["PATH"] = os.pathsep.join(
+        [str(node_bin), build_env.get("PATH", "")]
+    ).rstrip(os.pathsep)
+    commands = [
+        ["python3", "scripts/materialize-inherited-docs.py"],
+        [
+            "hugo",
+            "--source",
+            ".",
+            "--environment",
+            "production",
+            "--destination",
+            str(build_dir),
+            "--baseURL",
+            "https://sambee.net/",
+        ],
+    ]
+    for command in commands:
+        result = subprocess.run(
+            command,
+            cwd=WEBSITE_DIR,
+            capture_output=True,
+            text=True,
+            timeout=BUILD_TIMEOUT,
+            check=False,
+            env=build_env,
+        )
+        if result.returncode != 0:
+            tempdir.cleanup()
+            raise AssertionError(
+                f"Command {command!r} failed:\n{result.stdout}\n{result.stderr}"
+            )
+
+    _SHARED_BUILD_TEMPDIR = tempdir
+    _SHARED_BUILD_DIR = build_dir
+    return build_dir
+
+
+def tearDownModule() -> None:
+    global _SHARED_BUILD_TEMPDIR, _SHARED_BUILD_DIR
+    if _SHARED_BUILD_TEMPDIR is not None:
+        _SHARED_BUILD_TEMPDIR.cleanup()
+        _SHARED_BUILD_TEMPDIR = None
+        _SHARED_BUILD_DIR = None
+
+
 class FilestashAlternativeBuildTests(unittest.TestCase):
     """Verify the built /filestash-alternative/ page against architectural contracts."""
 
-    _tempdir: tempfile.TemporaryDirectory[str]
     build_dir: Path
     page_html: str
     inspector: MarketingHTMLInspector
 
     @classmethod
     def setUpClass(cls) -> None:
-        cls._tempdir = tempfile.TemporaryDirectory()
-        cls.build_dir = Path(cls._tempdir.name) / "public"
-        build_env = os.environ.copy()
-        node_bin = WEBSITE_DIR / "node_modules" / ".bin"
-        build_env["PATH"] = os.pathsep.join(
-            [str(node_bin), build_env.get("PATH", "")]
-        ).rstrip(os.pathsep)
-        commands = [
-            ["python3", "scripts/materialize-inherited-docs.py"],
-            [
-                "hugo",
-                "--source",
-                ".",
-                "--environment",
-                "production",
-                "--destination",
-                str(cls.build_dir),
-                "--baseURL",
-                "https://sambee.net/",
-            ],
-        ]
-        for command in commands:
-            result = subprocess.run(
-                command,
-                cwd=WEBSITE_DIR,
-                capture_output=True,
-                text=True,
-                timeout=BUILD_TIMEOUT,
-                check=False,
-                env=build_env,
-            )
-            if result.returncode != 0:
-                cls._tempdir.cleanup()
-                raise AssertionError(
-                    f"Command {command!r} failed:\n{result.stdout}\n{result.stderr}"
-                )
-
+        cls.build_dir = get_shared_production_build()
         page_path = cls.build_dir / "filestash-alternative" / "index.html"
         if not page_path.is_file():
-            cls._tempdir.cleanup()
             raise AssertionError(f"Expected built page at {page_path}")
 
         cls.page_html = page_path.read_text(encoding="utf-8")
         cls.inspector = MarketingHTMLInspector()
         cls.inspector.feed(cls.page_html)
-
-    @classmethod
-    def tearDownClass(cls) -> None:
-        cls._tempdir.cleanup()
 
     def test_title_and_canonical_metadata_have_no_duplicate_brand_suffix(self) -> None:
         self.assertEqual(
@@ -319,6 +337,7 @@ class FilestashAlternativeBuildTests(unittest.TestCase):
         self.assertIsNotNone(section)
         classes, body = section.groups()
         self.assertIn("ledger-shell", classes.split())
+        self.assertIn("ledger-section", classes.split())
         self.assertIn("ARCHITECTURAL DIFFERENCES", body)
         self.assertEqual(len(re.findall(r'<article class="marketing-pillar">', body)), 4)
 
@@ -334,6 +353,157 @@ class FilestashAlternativeBuildTests(unittest.TestCase):
     def test_cta_validator_passes_on_production_build(self) -> None:
         errors, _ = CTA_VALIDATOR.validate_site_ctas(self.build_dir)
         self.assertEqual(errors, [])
+
+
+class UseCasesPageBuildTests(unittest.TestCase):
+    """Verify the built /use-cases/ page, homepage summary section, and header link."""
+
+    build_dir: Path
+    page_html: str
+    home_html: str
+    inspector: MarketingHTMLInspector
+    home_inspector: MarketingHTMLInspector
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.build_dir = get_shared_production_build()
+        page_path = cls.build_dir / "use-cases" / "index.html"
+        home_path = cls.build_dir / "index.html"
+        if not page_path.is_file():
+            raise AssertionError(f"Expected built page at {page_path}")
+        if not home_path.is_file():
+            raise AssertionError(f"Expected built homepage at {home_path}")
+
+        cls.page_html = page_path.read_text(encoding="utf-8")
+        cls.home_html = home_path.read_text(encoding="utf-8")
+        cls.inspector = MarketingHTMLInspector()
+        cls.inspector.feed(cls.page_html)
+        cls.home_inspector = MarketingHTMLInspector()
+        cls.home_inspector.feed(cls.home_html)
+
+    def test_title_and_canonical_metadata(self) -> None:
+        self.assertEqual(
+            self.inspector.title,
+            "Use Cases: Modern Workplace & Digital Sovereignty for Your Storage | Sambee",
+        )
+        self.assertNotIn("| Sambee | Sambee", self.page_html)
+        self.assertEqual(
+            self.inspector.canonicals,
+            ["https://sambee.net/use-cases/"],
+        )
+
+    def test_sitemap_and_pagefind_indexing_include_use_cases_page(self) -> None:
+        self.assertFalse(self.inspector.body_ignored)
+        self.assertTrue(self.inspector.has_marketing_pagefind_body)
+        self.assertIn("page_kind:site", self.inspector.pagefind_filters)
+
+        sitemap = ET.parse(self.build_dir / "sitemap.xml")
+        locs = {
+            element.text
+            for element in sitemap.findall(
+                ".//{http://www.sitemaps.org/schemas/sitemap/0.9}loc"
+            )
+        }
+        self.assertIn("https://sambee.net/use-cases/", locs)
+
+    def test_faq_json_ld_matches_visible_questions_and_answers(self) -> None:
+        self.assertEqual(len(self.inspector.json_ld_blocks), 1)
+        payload = json.loads(self.inspector.json_ld_blocks[0])
+        self.assertEqual(payload["@context"], "https://schema.org")
+        self.assertEqual(payload["@type"], "FAQPage")
+        entities = payload["mainEntity"]
+        visible_items = re.findall(
+            r'class="marketing-faq-question">([^<]+)</span>.*?'
+            r'class="marketing-faq-answer-inner [^"]*">(.*?)</div>',
+            self.page_html,
+            re.S,
+        )
+        self.assertEqual(len(entities), 6)
+        self.assertEqual(len(entities), len(visible_items))
+        self.assertEqual(
+            [
+                (entity["name"], entity["acceptedAnswer"]["text"])
+                for entity in entities
+            ],
+            [
+                (unescape(question), unescape(re.sub(r"<[^>]+>", "", answer)).strip())
+                for question, answer in visible_items
+            ],
+        )
+
+    def test_renders_four_use_case_sections_and_schematics_without_screenshots(self) -> None:
+        self.assertEqual(self.inspector.body_images, [])
+        self.assertEqual(
+            self.inspector.section_ids,
+            [
+                "existing-storage",
+                "mobile-access",
+                "browser-workstyle",
+                "data-sovereignty",
+                "get-started",
+                "faq",
+            ],
+        )
+        self.assertEqual(
+            len(re.findall(r'<figure class="marketing-diagram"', self.page_html)),
+            4,
+        )
+        self.assertEqual(
+            len(re.findall(r'<article class="marketing-driver-card">', self.page_html)),
+            3,
+        )
+        for section_id in (
+            "existing-storage",
+            "mobile-access",
+            "browser-workstyle",
+            "data-sovereignty",
+        ):
+            match = re.search(
+                rf'<section id="{section_id}" class="([^"]+)">(.*?)</section>',
+                self.page_html,
+                re.S,
+            )
+            self.assertIsNotNone(match)
+            classes, section_body = match.groups()
+            self.assertIn("ledger-shell", classes.split())
+            self.assertIn("ledger-section", classes.split())
+            self.assertIn("marketing-band", classes.split())
+            self.assertNotIn("marketing-band--use-case", classes.split())
+            self.assertRegex(
+                section_body,
+                r'</div>\s*<div class="marketing-context-strip">',
+            )
+        self.assertIn("ledger-subnav", self.page_html)
+        self.assertIn("ledger-section", self.home_html)
+        self.assertNotIn("home-section\"", self.home_html)
+        self.assertNotIn("home-section ", self.home_html)
+
+    def test_single_semantic_type_utility_per_element_on_use_cases_and_home(self) -> None:
+        self.assertEqual(self.inspector.stacked_type_elements, [])
+        self.assertEqual(self.home_inspector.stacked_type_elements, [])
+
+    def test_header_nav_and_homepage_summary_link_to_use_cases(self) -> None:
+        self.assertRegex(
+            self.home_html,
+            r'<a class="nav-link" href="/use-cases/">Use Cases</a>',
+        )
+        self.assertRegex(
+            self.page_html,
+            r'<a class="nav-link active" href="/use-cases/">Use Cases</a>',
+        )
+        self.assertIn("See what you can do with Sambee", self.home_html)
+        for marker, expected_href in {
+            "use-cases-primary": "/use-cases/",
+            "use-cases-storage": "/use-cases/#existing-storage",
+            "use-cases-mobile": "/use-cases/#mobile-access",
+            "use-cases-workstyle": "/use-cases/#browser-workstyle",
+            "use-cases-sovereignty": "/use-cases/#data-sovereignty",
+        }.items():
+            with self.subTest(marker=marker):
+                self.assertIn(
+                    f'href="{expected_href}" data-homepage-link="{marker}"',
+                    self.home_html,
+                )
 
 
 class MarketingCTAValidatorUnitTests(unittest.TestCase):
@@ -374,6 +544,40 @@ class MarketingCTAValidatorUnitTests(unittest.TestCase):
             self.assertTrue(
                 any("missing in-page anchor #missing-section" in err for err in errors),
                 errors,
+            )
+
+    def test_validates_cross_page_anchor_targets(self) -> None:
+        with tempfile.TemporaryDirectory() as tempdir:
+            site_root = Path(tempdir)
+            (site_root / "index.html").write_text(
+                """<!DOCTYPE html>
+<html><body>
+  <a data-homepage-link="ok-anchor" href="/use-cases/#existing-storage">OK</a>
+  <a data-homepage-link="bad-anchor" href="/use-cases/#missing-anchor">Broken</a>
+</body></html>""",
+                encoding="utf-8",
+            )
+            use_cases_dir = site_root / "use-cases"
+            use_cases_dir.mkdir(parents=True)
+            (use_cases_dir / "index.html").write_text(
+                """<!DOCTYPE html>
+<html><body>
+  <section id="existing-storage"></section>
+</body></html>""",
+                encoding="utf-8",
+            )
+            spec = CTA_VALIDATOR.PageLinkSpec(
+                label="homepage",
+                relative_html_path="index.html",
+                marker_attribute="data-homepage-link",
+                expected_links=frozenset({"ok-anchor", "bad-anchor"}),
+            )
+            errors = CTA_VALIDATOR.validate_page_spec(site_root, spec)
+            self.assertEqual(
+                errors,
+                [
+                    "homepage: bad-anchor: missing target anchor #missing-anchor in /use-cases/#missing-anchor"
+                ],
             )
 
 

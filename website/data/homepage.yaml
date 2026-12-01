@@ -82,6 +82,44 @@ benefits:
       title: Fits existing infrastructure
       body: Deploy with Docker, place it behind your reverse proxy, and connect it to the SMB storage you already use.
 
+use_cases:
+  enabled: true
+  id: use-cases
+  eyebrow: Use Cases
+  title: See what you can do with Sambee
+  body: >-
+    Modernize existing file servers, support mobile teams, and move daily work to the browser—without giving up control of your data.
+  cta:
+    id: use-cases-primary
+    label: Explore Use Cases
+    kind: primary
+    href: /use-cases/
+  items:
+    - id: use-cases-storage
+      icon: dns
+      marker: 01 // STORAGE
+      title: Modernize existing storage
+      body: Put a fast web workspace on SMB shares and local drives without migration.
+      href: /use-cases/#existing-storage
+    - id: use-cases-mobile
+      icon: smartphone
+      marker: 02 // MOBILITY
+      title: Mobile NAS & share access
+      body: Preview PSDs, HEIC photos, PDFs, and ZIPs from phones and tablets.
+      href: /use-cases/#mobile-access
+    - id: use-cases-workstyle
+      icon: web
+      marker: 03 // WORKSPACE
+      title: Browser-based workstyle
+      body: Use tabs, dual panes, inline editors, and native desktop app handoff.
+      href: /use-cases/#browser-workstyle
+    - id: use-cases-sovereignty
+      icon: shield_lock
+      marker: 04 // SOVEREIGNTY
+      title: Stay in control of data
+      body: Self-host with OIDC SSO, Kerberos, SMB3 encryption, and MIT open source.
+      href: /use-cases/#data-sovereignty
+
 features:
   enabled: true
   id: features

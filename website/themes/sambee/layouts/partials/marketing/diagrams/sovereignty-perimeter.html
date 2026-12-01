@@ -1,0 +1,31 @@
+{{/* Purpose: Renders the non-screenshot Sovereignty Perimeter stack diagram for Use Case 04. */}}
+{{ $d := .diagram }}
+<figure class="marketing-diagram" aria-label="{{ $d.aria_label }}">
+  <div class="marketing-diagram-header">
+    <span class="type-label-xs type-color-accent">{{ $d.code }}</span>
+    <span class="marketing-diagram-ticks" aria-hidden="true"><span></span><span></span><span></span></span>
+  </div>
+
+  <div class="marketing-diagram-body">
+    <div class="marketing-diagram-perimeter">
+      <div class="marketing-diagram-perimeter-badge">
+        <span class="material-symbols-outlined marketing-symbol-sm ui-color-primary" aria-hidden="true">shield_lock</span>
+        <span class="type-label-xs type-color-accent">{{ $d.perimeter_badge }}</span>
+      </div>
+
+      <ol class="marketing-diagram-stack">
+        {{ range $d.layers }}
+        <li class="marketing-diagram-layer">
+          <span class="marketing-diagram-layer-index type-list-index type-color-accent">{{ .index }}</span>
+          <span class="material-symbols-outlined marketing-symbol ui-color-primary" aria-hidden="true">{{ .icon }}</span>
+          <div class="marketing-diagram-layer-copy">
+            <span class="type-label-xs type-color-accent">{{ .label }}</span>
+            <div class="marketing-diagram-layer-title type-list-item-title type-color-ink">{{ .title }}</div>
+            <p class="marketing-diagram-node-detail type-docs-nav type-color-muted">{{ .detail }}</p>
+          </div>
+        </li>
+        {{ end }}
+      </ol>
+    </div>
+  </div>
+</figure>

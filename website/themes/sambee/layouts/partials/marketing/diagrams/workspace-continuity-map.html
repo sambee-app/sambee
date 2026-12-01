@@ -1,0 +1,69 @@
+{{/* Purpose: Renders the non-screenshot Workspace Continuity Map schematic for Use Case 03. */}}
+{{ $d := .diagram }}
+<figure class="marketing-diagram" aria-label="{{ $d.aria_label }}">
+  <div class="marketing-diagram-header">
+    <span class="type-label-xs type-color-accent">{{ $d.code }}</span>
+    <span class="marketing-diagram-ticks" aria-hidden="true"><span></span><span></span><span></span></span>
+  </div>
+
+  <div class="marketing-diagram-body">
+    <div class="marketing-diagram-chrome">
+      <div class="marketing-diagram-tabbar">
+        <div class="marketing-diagram-tabs">
+          {{ range $d.tabs }}
+          <span class="marketing-diagram-tab{{ if .active }} marketing-diagram-tab--active{{ end }} type-label-xs {{ if .active }}type-color-ink{{ else }}type-color-muted{{ end }}">{{ .label }}</span>
+          {{ end }}
+        </div>
+        <div class="marketing-diagram-shortcuts">
+          {{ range $d.shortcuts }}
+          <span class="marketing-diagram-key type-label-xs type-color-accent">{{ . }}</span>
+          {{ end }}
+        </div>
+      </div>
+
+      <div class="marketing-diagram-panes">
+        <div class="marketing-diagram-pane">
+          <div class="marketing-diagram-node-head">
+            <span class="material-symbols-outlined marketing-symbol-sm ui-color-primary" aria-hidden="true">{{ $d.panes.left.icon }}</span>
+            <span class="type-label-xs type-color-accent">{{ $d.panes.left.label }}</span>
+          </div>
+          <span class="marketing-diagram-path type-docs-nav type-color-ink">{{ $d.panes.left.path }}</span>
+        </div>
+
+        <div class="marketing-diagram-transfer">
+          <svg class="marketing-diagram-transfer-svg ui-color-primary" viewBox="0 0 36 20" fill="none" aria-hidden="true">
+            <path d="M4 10H32M4 10L9 5M4 10L9 15M32 10L27 5M32 10L27 15" stroke="currentColor" stroke-width="1.75" stroke-linecap="square" />
+          </svg>
+          <span class="type-label-xs type-color-muted">{{ $d.panes.transfer_label }}</span>
+        </div>
+
+        <div class="marketing-diagram-pane">
+          <div class="marketing-diagram-node-head">
+            <span class="material-symbols-outlined marketing-symbol-sm ui-color-primary" aria-hidden="true">{{ $d.panes.right.icon }}</span>
+            <span class="type-label-xs type-color-accent">{{ $d.panes.right.label }}</span>
+          </div>
+          <span class="marketing-diagram-path type-docs-nav type-color-ink">{{ $d.panes.right.path }}</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="marketing-diagram-fork" aria-hidden="true">
+      <svg class="marketing-diagram-fork-svg ui-color-primary" viewBox="0 0 240 28" fill="none" preserveAspectRatio="none">
+        <path d="M120 0V12M60 12H180M60 12V26M180 12V26" stroke="currentColor" stroke-width="1.75" stroke-linecap="square" vector-effect="non-scaling-stroke" />
+      </svg>
+    </div>
+
+    <div class="marketing-diagram-split">
+      {{ range $d.tracks }}
+      <div class="marketing-diagram-node">
+        <div class="marketing-diagram-node-head">
+          <span class="material-symbols-outlined marketing-symbol ui-color-primary" aria-hidden="true">{{ .icon }}</span>
+          <span class="type-label-xs type-color-accent">{{ .label }}</span>
+        </div>
+        <div class="marketing-diagram-node-title type-list-item-title type-color-ink">{{ .title }}</div>
+        <p class="marketing-diagram-node-detail type-docs-nav type-color-muted">{{ .detail }}</p>
+      </div>
+      {{ end }}
+    </div>
+  </div>
+</figure>

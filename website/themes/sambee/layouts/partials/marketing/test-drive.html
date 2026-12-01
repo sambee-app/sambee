@@ -1,7 +1,7 @@
 {{/* Purpose: Renders the evaluation copy and highlighted Docker Compose example. */}}
 {{ $section := .section }}
 {{ if and $section $section.enabled }}
-<section{{ with $section.id }} id="{{ . }}"{{ end }} class="shell-section ledger-shell marketing-band marketing-band--low marketing-anchor-target">
+<section{{ with $section.id }} id="{{ . }}"{{ end }} class="shell-section ledger-shell ledger-section marketing-band marketing-band--low marketing-anchor-target">
   <div class="marketing-frame marketing-test-drive-grid">
     <div class="marketing-test-drive-copy">
       {{ with $section.eyebrow }}

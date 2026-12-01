@@ -1,10 +1,16 @@
 [[main]]
+name = "Use Cases"
+pageRef = "/use-cases"
+url = "/use-cases/"
+weight = 1
+
+[[main]]
 name = "Documentation"
 url = "/docs/"
-weight = 1
+weight = 2
 
 [[main]]
 name = "GitHub"
 identifier = "github"
-weight = 2
+weight = 3
 

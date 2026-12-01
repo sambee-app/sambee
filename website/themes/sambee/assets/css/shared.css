@@ -5,12 +5,25 @@
 Layout Shells
 ==============================
 */
+:root {
+  --ledger-section-divider-width: 2px;
+  --ledger-section-pt: 1.75rem;
+
+  @media (min-width: theme(--breakpoint-md)) {
+    --ledger-section-pt: 3rem;
+  }
+}
+
 .site-main {
   @apply flex-1 pb-12;
 
   @media (max-width: calc(theme(--breakpoint-md) - 0.02px)) {
     @apply pb-8;
   }
+}
+
+.site-main:has(> [data-pagefind-body] > .ledger-section) {
+  @apply pb-0;
 }
 
 .ledger-shell,
@@ -41,7 +54,6 @@ Layout Shells
 }
 
 .ledger-section {
-  --ledger-section-divider-width: 2px;
   border-top: var(--ledger-section-divider-width) solid var(--color-clr-rule-strong);
   border-bottom: var(--ledger-section-divider-width) solid var(--color-clr-rule-strong);
 
@@ -51,8 +63,18 @@ Layout Shells
   }
 }
 
+.ledger-subnav {
+  border-bottom: var(--ledger-section-divider-width) solid var(--color-clr-rule-strong);
+
+  .dark & {
+    border-bottom-color: var(--color-clr-darkmode-rule-strong);
+  }
+}
+
+/* Pull adjacent ledger sections together so double rules collapse into a single divider. */
 .site-main > [data-pagefind-body] > .ledger-section:first-child,
-.ledger-section + .ledger-section {
+.ledger-section + .ledger-section,
+.ledger-subnav + .ledger-section {
   margin-top: calc(var(--ledger-section-divider-width) * -1);
 }
 

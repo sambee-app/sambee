@@ -52,7 +52,7 @@
   {{/* Global chrome sits outside the page-specific main content block. */}}
   {{ partial "essentials/header.html" . }}
   {{ partial "search-modal.html" . }}
-  <main class="site-main{{ if .IsHome }} site-main--home{{ end }}">
+  <main class="site-main">
     {{/* Individual layouts fill this slot with page-specific sections. */}}
     {{ block "main" . }}{{ end }}
   </main>

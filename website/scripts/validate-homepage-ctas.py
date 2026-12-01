@@ -10,6 +10,11 @@ from pathlib import Path
 EXPECTED_LINKS = frozenset(
     {
         "hero-primary",
+        "use-cases-primary",
+        "use-cases-storage",
+        "use-cases-mobile",
+        "use-cases-workstyle",
+        "use-cases-sovereignty",
         "companion-primary",
         "deployment-primary",
         "preview-support",
@@ -25,6 +30,25 @@ EXPECTED_FILESTASH_MARKETING_LINKS = frozenset(
         "subnav-faq",
         "test-drive-deploy-guide",
         "test-drive-github",
+    }
+)
+
+EXPECTED_USE_CASES_MARKETING_LINKS = frozenset(
+    {
+        "hero-start-pilot",
+        "hero-architecture",
+        "subnav-existing-storage",
+        "subnav-mobile-access",
+        "subnav-browser-workstyle",
+        "subnav-data-sovereignty",
+        "subnav-get-started",
+        "subnav-faq",
+        "uc-storage-formats",
+        "uc-mobile-docs",
+        "uc-desktop-editing-docs",
+        "uc-auth-docs",
+        "pilot-deploy-guide",
+        "pilot-github",
     }
 )
 
@@ -53,6 +77,12 @@ PAGE_SPECS: tuple[PageLinkSpec, ...] = (
         relative_html_path="filestash-alternative/index.html",
         marker_attribute="data-marketing-link",
         expected_links=EXPECTED_FILESTASH_MARKETING_LINKS,
+    ),
+    PageLinkSpec(
+        label="use-cases",
+        relative_html_path="use-cases/index.html",
+        marker_attribute="data-marketing-link",
+        expected_links=EXPECTED_USE_CASES_MARKETING_LINKS,
     ),
 )
 
@@ -105,31 +135,55 @@ def resolve_site_root(argv: list[str]) -> Path:
     return Path(__file__).resolve().parents[1] / "public"
 
 
-def page_exists(site_root: Path, href_path: str) -> bool:
+def resolve_page_html_path(site_root: Path, href_path: str) -> Path | None:
+    """Resolve an internal route path to its built HTML file, if present."""
     normalized = href_path.rstrip("/") or "/"
     if normalized == "/":
-        return (site_root / "index.html").is_file()
+        index_file = site_root / "index.html"
+        return index_file if index_file.is_file() else None
 
     relative_path = normalized.lstrip("/")
     candidate = site_root / relative_path
 
     if candidate.is_file():
-        return True
+        return candidate
 
     if candidate.is_dir() and (candidate / "index.html").is_file():
-        return True
+        return candidate / "index.html"
 
     if not candidate.suffix and (site_root / relative_path / "index.html").is_file():
-        return True
+        return site_root / relative_path / "index.html"
 
     if not candidate.suffix and (site_root / f"{relative_path}.html").is_file():
-        return True
+        return site_root / f"{relative_path}.html"
 
-    return False
+    return None
+
+
+def page_exists(site_root: Path, href_path: str) -> bool:
+    return resolve_page_html_path(site_root, href_path) is not None
+
+
+def collect_file_anchor_ids(
+    html_path: Path, anchor_cache: dict[Path, set[str]]
+) -> set[str]:
+    """Parse and cache element IDs from a built HTML file."""
+    cached = anchor_cache.get(html_path)
+    if cached is not None:
+        return cached
+
+    parser = LinkMarkerParser()
+    parser.feed(html_path.read_text(encoding="utf-8"))
+    anchor_cache[html_path] = parser.anchor_ids
+    return parser.anchor_ids
 
 
 def validate_href(
-    link_name: str, href: str, anchor_ids: set[str], site_root: Path
+    link_name: str,
+    href: str,
+    anchor_ids: set[str],
+    site_root: Path,
+    anchor_cache: dict[Path, set[str]] | None = None,
 ) -> list[str]:
     errors: list[str] = []
 
@@ -148,20 +202,35 @@ def validate_href(
     if href.startswith(EXTERNAL_PREFIXES):
         return errors
 
-    path_only = href.split("#", 1)[0].split("?", 1)[0]
+    path_and_query, has_fragment, fragment = href.partition("#")
+    path_only = path_and_query.split("?", 1)[0]
     if not path_only.startswith("/"):
         errors.append(
             f"{link_name}: expected an absolute internal link or anchor, got: {href}"
         )
         return errors
 
-    if not page_exists(site_root, path_only):
+    target_html = resolve_page_html_path(site_root, path_only)
+    if target_html is None:
         errors.append(f"{link_name}: built page not found for {href}")
+        return errors
+
+    if has_fragment and fragment:
+        cache = anchor_cache if anchor_cache is not None else {}
+        target_anchors = collect_file_anchor_ids(target_html, cache)
+        if fragment not in target_anchors:
+            errors.append(
+                f"{link_name}: missing target anchor #{fragment} in {href}"
+            )
 
     return errors
 
 
-def validate_page_spec(site_root: Path, spec: PageLinkSpec) -> list[str]:
+def validate_page_spec(
+    site_root: Path,
+    spec: PageLinkSpec,
+    anchor_cache: dict[Path, set[str]] | None = None,
+) -> list[str]:
     """Validate all marked links on one built HTML page."""
     html_path = site_root / spec.relative_html_path
     if not html_path.is_file():
@@ -169,6 +238,8 @@ def validate_page_spec(site_root: Path, spec: PageLinkSpec) -> list[str]:
 
     parser = LinkMarkerParser(marker_attribute=spec.marker_attribute)
     parser.feed(html_path.read_text(encoding="utf-8"))
+    cache = anchor_cache if anchor_cache is not None else {}
+    cache[html_path] = parser.anchor_ids
 
     errors: list[str] = []
     for duplicate in sorted(parser.duplicates):
@@ -184,7 +255,7 @@ def validate_page_spec(site_root: Path, spec: PageLinkSpec) -> list[str]:
 
     for link_name in sorted(parser.links.keys()):
         for href_error in validate_href(
-            link_name, parser.links[link_name], parser.anchor_ids, site_root
+            link_name, parser.links[link_name], parser.anchor_ids, site_root, cache
         ):
             errors.append(f"{spec.label}: {href_error}")
 
@@ -197,8 +268,9 @@ def validate_site_ctas(
     """Validate all configured homepage and marketing page CTA specs."""
     errors: list[str] = []
     validated_count = 0
+    anchor_cache: dict[Path, set[str]] = {}
     for spec in specs:
-        errors.extend(validate_page_spec(site_root, spec))
+        errors.extend(validate_page_spec(site_root, spec, anchor_cache))
         validated_count += len(spec.expected_links)
     return errors, validated_count
 
