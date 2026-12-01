@@ -196,12 +196,17 @@ describe("Browser - Image View Integration", () => {
     fireEvent.click(await screen.findByRole("button", { name: /: one\.jpg$/ }, { timeout: FILE_LIST_READY_TIMEOUT_MS }));
     expect(await screen.findByTestId("image-view")).toHaveAttribute("data-path", "one.jpg");
     await waitFor(() => expect(loadImageBlob).toHaveBeenCalledTimes(2));
+    await waitFor(() => {
+      expect(recordFilename).toHaveBeenLastCalledWith("one.jpg");
+      expect(recordPending).toHaveBeenLastCalledWith(false);
+    });
     recordFilename.mockClear();
     recordPending.mockClear();
     recordPaneRender.mockClear();
     fireEvent.click(screen.getByRole("button", { name: "Next image" }));
     await waitFor(() => expect(new URLSearchParams(router.state.location.search).get("file")).toBe("smb/test-server-1/two.jpg"));
     await waitFor(() => expect(screen.getByTestId("image-view")).toHaveAttribute("data-path", "two.jpg"));
+    await waitFor(() => expect(recordFilename).toHaveBeenLastCalledWith("two.jpg"));
     expect(
       recordFilename.mock.calls
         .map(([filename]) => filename)
@@ -247,15 +252,17 @@ describe("Browser - Image View Integration", () => {
     const { router } = await renderBrowser();
     fireEvent.click(await screen.findByRole("button", { name: /: b\.jpg$/ }, { timeout: FILE_LIST_READY_TIMEOUT_MS }));
     expect(await screen.findByTestId("image-view")).toHaveAttribute("data-filename", "b.jpg");
-    const remove = async () => {
+    await waitFor(() => expect(recordFilename).toHaveBeenLastCalledWith("b.jpg"));
+    const remove = async (beforeConfirm?: () => void) => {
       fireEvent.click(await screen.findByRole("button", { name: "Delete viewed image" }));
       const dialog = within(await screen.findByRole("dialog", { name: "Delete file" }));
+      beforeConfirm?.();
       fireEvent.click(dialog.getByRole("button", { name: "Delete" }));
     };
     mockedApi.getFileInfo.mockClear();
-    recordFilename.mockClear();
-    await remove();
+    await remove(() => recordFilename.mockClear());
     await waitFor(() => expect(screen.getByTestId("image-view")).toHaveAttribute("data-filename", "c.jpg"));
+    await waitFor(() => expect(recordFilename).toHaveBeenLastCalledWith("c.jpg"));
     expect(recordFilename.mock.calls.flat()).not.toContain("b.jpg");
     expect(router.state.historyAction).toBe("REPLACE");
     await remove();
