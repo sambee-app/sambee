@@ -69,12 +69,42 @@ This comparison detects changes visible at recovery time. It does not prevent a 
 
 ### 5. Status, recovery, and end of session
 
+#### Companion status in the file browser
+
+Add an icon-only **Companion status** button immediately to the left of **System health** in the [desktop toolbar](../frontend/src/components/FileBrowser/DesktopToolbarActions.tsx). Show it only on desktop platforms for which Sambee ships Companion, whether or not System health is visible. Pairing enables browser status; it is not a new requirement for SMB native editing.
+
+Follow the [System health icon](../frontend/src/components/HealthMonitoring/HealthStatusIcon.tsx) pattern: use one recognizable Companion icon with a small status overlay. Use neutral styling for normal activity and the System health attention colors when the user needs to act. Use a tooltip and an accessible name that include the current status. Do not add visible text beside the icon or rely on color alone.
+
+| Toolbar status | Meaning |
+|---|---|
+| Not paired | There is no verified pairing. If Companion is also unreachable, show **Set up Companion** without guessing whether it is installed. |
+| Companion unreachable | A saved pairing exists but the browser cannot reach Companion. Do not assume Companion is stopped. |
+| Pairing or update required | A probe confirms that the saved pairing needs repair or the browser and Companion are incompatible. |
+| Checking or status unavailable | No current activity data is available. This includes a stale response or a Companion version without activity reporting. Do not show **Ready**. |
+| Ready | Companion reports no active edit sessions or pending sync work for this account and server. |
+| Native edit active | An edit session is active, with no pending upload. This does not imply that the editor window is still open. |
+| Syncing | At least one snapshot is uploading. Do not show this state for an upload that is waiting. |
+| Waiting to sync | Changes are saved locally but Companion is waiting for the app, the connection, or lock verification. |
+| Sync needs attention | At least one edit needs user action. Keep the attention overlay visible until the issue clears. |
+
+Use the connection state first if activity data is unavailable. With current activity data, show the highest-priority state: **Sync needs attention**, **Syncing**, **Waiting to sync**, **Native edit active**, then **Ready**.
+
+The button opens a read-only **Companion status** dialog, modeled on the [System health dialog](../frontend/src/components/HealthMonitoring/SystemHealthDialog.tsx). Use the shared dialog shell and restore focus to the toolbar button on close. Show:
+
+- The current connection and sync status, with a specific reason if attention is needed or status is unavailable.
+- Active edit sessions and a bounded list of recent ones. Show the file name, its current state, and when that state last changed. Examples: **Editing**, **Waiting to sync**, **Syncing**, **Sync complete**, and **Needs attention**. An active session can show that its last save completed without implying editing ended. Show **Sync complete** only for confirmed content with no newer local change pending.
+- A link to [Settings > Local Drives](../frontend/src/pages/LocalDrivesSettings.tsx) for Companion setup, pairing, connection, or update issues. Do not copy those controls into the dialog. For a file-specific problem, explain the next step and direct the user to Companion's existing recovery surface rather than adding a second recovery UI.
+
+Reuse [Companion detection and pairing](../frontend/src/hooks/useCompanion.ts) and use one authenticated localhost activity response from the same state that drives the tray. Limit file names and activity to the verified current Sambee server and signed-in account; an origin pairing alone does not establish account identity. Do not return local working paths or credentials. Refresh on window focus and poll only while the browser is visible. If activity is stale or the account changes, do not show it as current.
+
+#### Companion notifications and recovery
+
 | State | User experience |
 |---|---|
-| No work pending or latest version confirmed | Show session status in the tray. Do not open an overlay or notify on every save. |
+| No work pending or latest version confirmed | Keep status available in the tray and browser dialog. Do not open an overlay or notify on every save. |
 | Waiting for file, offline, or uploading | Show that changes are local and give the reason. Continue safe retries without requiring a second Save click. |
 | Lock recovery in progress | Show **Saved locally · checking whether sync can resume**. Keep uploads paused until verification passes. |
-| Publication failure, blocked lock recovery, or unresolved publication | Notify once per problem. Offer the applicable action: **Retry sync**, **Resume in Sambee**, open the edited copy, or save a separate copy. If SMB content changed during the interruption, explain that Companion kept the local edit and did not publish it. Never label the latest local version as synced while it is pending. |
+| Publication failure, blocked lock recovery, or unresolved publication | Notify once per problem when it first requires action. Keep the issue available from the tray even if the notification is suppressed or the browser is closed, unpaired, or unable to reach Companion. Offer the applicable action in Companion: **Retry sync**, **Resume in Sambee**, open the edited copy, or save a separate copy. If SMB content changed during the interruption, explain that Companion kept the local edit and did not publish it. |
 
 Restore pending sessions and rescan their working copies on restart. Do not assume that the document closed because the launcher process exited, the file has been quiet, or Companion restarted. Keep lock renewal separate from upload and the tray. In the first release, offer **End session** to stop monitoring and release the lock; it is not required for saving. If a save is pending or uncertain, offer to keep the edit for recovery rather than deleting anything. End, retry, and quit must not race with publication. Keep the working copy if it may still be open. Apply cleanup only to confirmed-ended sessions that have no unresolved data, and do not silently delete local backups. Document the retention and disk-space policy before release.
 
@@ -84,7 +114,7 @@ Restore pending sessions and rescan their working copies on restart. Do not assu
 |---|---|---|
 | 1. Windows and SMB prototype | Test protected capture with ordinary NTFS files. Verify atomic replacement from the `.sambee` subfolder on Windows SMB and Samba, including a failed replacement. | 1–2 engineer-weeks. High uncertainty. |
 | 2. Save and lock recovery contract | Add version negotiation, staged replacement, save IDs, result lookup, and recovery of uncertain writes. Add scoped lock reacquisition and a way to attach fresh browser authorization to an existing session. Fault tests pass at upload, verification, publication, and receipt boundaries. | 2–4 engineer-weeks for publication. Estimate the additional lock and handoff work after the prototype. |
-| 3. Windows worker and recovery | Add observation, protected capture, durable queue, lifecycle control, tray status, and recovery actions. Verify the SMB digest after lock recovery before resuming the queue. Reuse the current picker and manual path. | 3–5 engineer-weeks. High capture and lifecycle risk. |
+| 3. Windows worker and recovery | Add observation, protected capture, durable queue, lifecycle control, tray status, and recovery actions. Add the authenticated activity response, desktop icon, and status dialog. Verify the SMB digest after lock recovery before resuming the queue. Reuse the current picker and manual path. | 3–5 engineer-weeks for the worker and recovery; estimate browser status and account scoping separately. High capture and lifecycle risk. |
 | 4. Limited rollout | Start off by default. Enable only on Windows and eligible SMB deployments. Verify mixed client/server versions, rollback with pending edits, and usable support diagnostics. Update the user, admin, and developer guides for the release that introduces the feature. | 1–2 engineer-weeks. Medium rollout risk. |
 
 These are rough estimates, not delivery dates. The main uncertainties are when Companion can capture a local save and how it can recover when SMB does not confirm a replacement. Native edit support for other OSes is unchanged until their capture and recovery behavior has its own verification.
@@ -96,6 +126,7 @@ These are rough estimates, not delivery dates. The main uncertainties are when C
 - **Server integrity:** Fail or disconnect after staging, during publication, and after publication but before acknowledgement. Verify that success consumes the candidate, a confirmed failure leaves the local edit available, and no incomplete candidate replaces the original. Test lock loss, permission revocation, same-ID retry, and a newer local save during upload. Verify that changed remote content does not block a replacement and that an uncertain result does not trigger an unconditional retry.
 - **Lock recovery:** Test reconnect before expiry, reacquisition with a valid token, a competing lock, expired authorization with a fresh browser handoff, and revoked write access. Verify that recovery uses the same working copy and does not create a duplicate. Cover an unchanged SMB file, a match with the pending snapshot, different content, a missing or unreadable file, an unresolved save, and restart after reacquisition but before verification. Only a verified match may resume background uploads without user action.
 - **Recovery and UX:** Kill Companion before and after snapshot persistence, restart while the native app is still open, and fill the local disk. Pending data must survive or remain recoverable from the working copy. Verify that normal launch and save do not open a persistent window, failure messages name the action to take, and local-drive and legacy SMB editing still work.
+- **Browser status:** Verify icon placement and visibility on supported and unsupported platforms, including when System health is hidden. Test unpaired, unreachable, incompatible, and stale responses. Verify keyboard access, focus restoration, and that an edit needing attention takes priority over an upload in progress. Check that the dialog shows current and recent files for only the signed-in account and server, marks only confirmed saves complete, and links to **Settings > Local Drives** without duplicating its controls.
 
 ## Decisions for review
 
