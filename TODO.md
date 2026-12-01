@@ -1,5 +1,21 @@
 # TODO
 
+## Drag and drop from Sambee to the local desktop
+
+- This would also enable file upload from Sambee to any other website's upload form
+- Is this feasible?
+
+## Native editing UX improvement
+
+- Status quo
+   - We have a Companion window open all the time on top of the opened app: hides part of the app
+   - The user needs to actively click to sync back in addition to saving in the editing app
+- Do away with that clunky UX!
+- Idea:
+   - Provide a tunnel from the desktop to the SMB storage
+   - Let the editing app open the file natively
+   - This needs to include the ability for the app to create backup copies etc.
+
 ## Auditing
 
 - Add an auditing feature for changes (but not for read access), comprised of:

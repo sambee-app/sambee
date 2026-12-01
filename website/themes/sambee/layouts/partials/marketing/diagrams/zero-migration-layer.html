@@ -1,0 +1,51 @@
+{{/* Purpose: Renders the non-screenshot Zero-Migration Layer schematic for Use Case 01. */}}
+{{ $d := .diagram }}
+<figure class="marketing-diagram" aria-label="{{ $d.aria_label }}">
+  <div class="marketing-diagram-header">
+    <span class="type-label-xs type-color-accent">{{ $d.code }}</span>
+    <span class="marketing-diagram-ticks" aria-hidden="true"><span></span><span></span><span></span></span>
+  </div>
+
+  <div class="marketing-diagram-body">
+    <div class="marketing-diagram-node marketing-diagram-node--accent">
+      <div class="marketing-diagram-node-head">
+        <span class="material-symbols-outlined marketing-symbol ui-color-primary" aria-hidden="true">{{ $d.workspace.icon }}</span>
+        <span class="type-label-xs type-color-accent">{{ $d.workspace.label }}</span>
+      </div>
+      <div class="marketing-diagram-node-title type-title-sm-tight type-color-ink">{{ $d.workspace.title }}</div>
+      <ul class="marketing-diagram-chip-grid">
+        {{ range $d.workspace.chips }}
+        <li class="marketing-diagram-chip type-label-xs type-color-ink">{{ . }}</li>
+        {{ end }}
+      </ul>
+    </div>
+
+    <div class="marketing-diagram-connector">
+      <svg class="marketing-diagram-rail-svg ui-color-primary" viewBox="0 0 28 44" fill="none" aria-hidden="true">
+        <path d="M9 6V38M9 6L5 10M9 6L13 10M19 6V38M19 38L15 34M19 38L23 34" stroke="currentColor" stroke-width="1.75" stroke-linecap="square" />
+      </svg>
+      <div class="marketing-diagram-bridge-pill">
+        <span class="type-label-xs type-color-accent">{{ $d.bridge.label }}</span>
+        <span class="type-docs-nav type-color-muted">{{ $d.bridge.detail }}</span>
+      </div>
+    </div>
+
+    <div class="marketing-diagram-split">
+      {{ range $d.backends }}
+      <div class="marketing-diagram-node">
+        <div class="marketing-diagram-node-head">
+          <span class="material-symbols-outlined marketing-symbol ui-color-primary" aria-hidden="true">{{ .icon }}</span>
+          <span class="type-label-xs type-color-accent">{{ .label }}</span>
+        </div>
+        <div class="marketing-diagram-node-title type-list-item-title type-color-ink">{{ .title }}</div>
+        <p class="marketing-diagram-node-detail type-docs-nav type-color-muted">{{ .detail }}</p>
+      </div>
+      {{ end }}
+    </div>
+
+    <div class="marketing-diagram-footnote">
+      <span class="material-symbols-outlined marketing-symbol-sm type-color-accent" aria-hidden="true">layers_clear</span>
+      <span class="type-docs-nav type-color-muted">{{ $d.footnote }}</span>
+    </div>
+  </div>
+</figure>

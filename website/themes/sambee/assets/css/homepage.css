@@ -6,22 +6,8 @@ Section Chrome
 ==============================
 */
 
-.home-section {
-  --home-section-divider-width: 2px;
-  border-top: var(--home-section-divider-width) solid var(--color-clr-rule-strong);
-  border-bottom: 2px solid var(--color-clr-rule-strong);
-
-  .dark & {
-    border-color: var(--color-clr-darkmode-rule-strong);
-  }
-}
-
-.site-main--home {
-  @apply pb-0;
-}
-
 .home-section-header {
-  @apply py-7 md:py-12;
+  padding-block: var(--ledger-section-pt);
   border-bottom: 1px solid var(--color-clr-rule-soft);
 
   .dark & {
@@ -31,16 +17,6 @@ Section Chrome
 
 .home-section-title {
   margin: 0;
-}
-
-/* Pull adjacent sections together so the double rules collapse into a single divider. */
-.site-main > [data-pagefind-body] > .home-section:first-child,
-.home-section + .home-section {
-  margin-top: calc(var(--home-section-divider-width) * -1);
-}
-
-.site-main > [data-pagefind-body] > .home-section:last-child {
-  margin-bottom: calc(var(--home-section-divider-width) * -1);
 }
 
 /*
@@ -200,6 +176,107 @@ Benefits
 
 .home-benefit-trail-line--short {
   @apply w-2;
+}
+
+/*
+==============================
+Use Cases Summary
+==============================
+*/
+
+.home-use-cases {
+  @apply bg-clr-surface-low dark:bg-clr-darkmode-surface-low;
+}
+
+.home-use-cases-header {
+  @apply flex flex-col gap-6 md:flex-row md:items-end md:justify-between;
+}
+
+.home-use-cases-intro {
+  @apply max-w-2xl;
+}
+
+.home-use-cases-lead {
+  @apply mt-3 mb-0;
+}
+
+.home-use-cases-actions {
+  @apply shrink-0;
+}
+
+.home-use-cases-cta {
+  @apply w-full justify-center px-6 py-3.5 md:w-auto md:px-8;
+}
+
+.home-use-cases-grid {
+  @apply grid grid-cols-1 gap-0 sm:grid-cols-2 lg:grid-cols-4;
+}
+
+.home-use-case-card {
+  @apply flex min-h-0 flex-col justify-between gap-6 border-b border-clr-rule-soft bg-clr-surface-page px-5 py-6 no-underline transition-colors duration-200 hover:bg-clr-surface-low dark:border-clr-darkmode-rule-soft dark:bg-clr-darkmode-surface-page dark:hover:bg-clr-darkmode-surface-low sm:border-r md:px-6 md:py-7 lg:border-b-0;
+}
+
+.home-use-case-card:last-child {
+  @apply border-b-0;
+}
+
+.home-use-case-card:nth-child(2n) {
+  @media (min-width: theme(--breakpoint-sm)) and (max-width: calc(theme(--breakpoint-lg) - 0.02px)) {
+    border-right: 0;
+  }
+}
+
+.home-use-case-card:nth-last-child(-n + 2) {
+  @media (min-width: theme(--breakpoint-sm)) and (max-width: calc(theme(--breakpoint-lg) - 0.02px)) {
+    border-bottom: 0;
+  }
+}
+
+.home-use-case-card:nth-child(4n) {
+  @media (min-width: theme(--breakpoint-lg)) {
+    border-right: 0;
+  }
+}
+
+.home-use-case-card:focus-visible {
+  outline: 2px solid var(--color-clr-primary);
+  outline-offset: -2px;
+
+  .dark & {
+    outline-color: var(--color-clr-darkmode-primary);
+  }
+}
+
+.home-use-case-top {
+  @apply flex flex-col gap-3;
+}
+
+.home-use-case-title {
+  @apply mt-1 mb-0;
+}
+
+.home-use-case-footer {
+  @apply flex items-center justify-between gap-2 border-t border-clr-rule-soft pt-3 dark:border-clr-darkmode-rule-soft;
+}
+
+.home-use-case-arrow {
+  display: inline-block;
+  font-size: 1.1rem;
+  line-height: 1;
+  transition: transform 150ms ease;
+
+  @media (prefers-reduced-motion: reduce) {
+    transition: none;
+  }
+}
+
+.home-use-case-card:hover .home-use-case-arrow,
+.home-use-case-card:focus-visible .home-use-case-arrow {
+  transform: translateX(3px);
+
+  @media (prefers-reduced-motion: reduce) {
+    transform: none;
+  }
 }
 
 /*

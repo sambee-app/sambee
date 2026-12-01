@@ -1,7 +1,7 @@
 {{/* Purpose: Lists the major product feature groups on the homepage. */}}
 {{ $section := .section }}
 {{ if $section.enabled }}
-<section class="shell-section ledger-shell home-section" id="{{ $section.id }}">
+<section class="shell-section ledger-shell ledger-section" id="{{ $section.id }}">
   <div class="home-section-header site-gutter">
     <span class="type-label-eyebrow type-color-accent eyebrow-stack">{{ $section.eyebrow }}</span>
     <h2 class="home-section-title type-section-title type-color-ink">{{ $section.title }}</h2>

@@ -1,0 +1,355 @@
+hero:
+  enabled: true
+  kicker: SAMBEE FOR ORGANIZATIONS
+  title: "Modernize How Your Organization Works With Files—Keep Full Sovereignty Over Your Storage"
+  lead: >-
+    Give every team fast browser access, mobile previews, and native desktop editing on the SMB shares, NAS systems, and local drives you already run. Deliver a modern workplace today without cloud lock-in, data migration, or open-core paywalls.
+  ctas:
+    - id: hero-start-pilot
+      label: Run a 5-Minute Pilot
+      kind: primary
+      target:
+        type: anchor
+        id: get-started
+    - id: hero-architecture
+      label: Architecture Overview
+      kind: secondary
+      target:
+        type: docs
+        book: admin-guide
+        section: overview-and-planning
+        page: architecture-overview
+  drivers:
+    - marker: 01 // INNOVATION
+      icon: bolt
+      title: Upgrade the interface, keep the storage
+      body: Modernize daily file work in minutes instead of funding a multi-month cloud migration.
+    - marker: 02 // MODERN WORKPLACE
+      icon: devices
+      title: Browser speed, mobile reach, desktop power
+      body: Work from any browser on desktop or mobile, and open files in native desktop apps when needed.
+    - marker: 03 // DIGITAL SOVEREIGNTY
+      icon: shield_lock
+      title: Your network, your identity, MIT open source
+      body: Self-host in one Docker container with OIDC SSO, Kerberos, SMB3 encryption, and zero vendor lock-in.
+
+subnav:
+  enabled: true
+  aria_label: Use case sections
+  items:
+    - id: subnav-existing-storage
+      label: Existing Storage
+      target:
+        type: anchor
+        id: existing-storage
+    - id: subnav-mobile-access
+      label: Mobile Access
+      target:
+        type: anchor
+        id: mobile-access
+    - id: subnav-browser-workstyle
+      label: Browser Workstyle
+      target:
+        type: anchor
+        id: browser-workstyle
+    - id: subnav-data-sovereignty
+      label: Data Sovereignty
+      target:
+        type: anchor
+        id: data-sovereignty
+    - id: subnav-get-started
+      label: 5-Min Pilot
+      target:
+        type: anchor
+        id: get-started
+    - id: subnav-faq
+      label: FAQ
+      target:
+        type: anchor
+        id: faq
+
+use_cases:
+  - id: existing-storage
+    surface: low
+    reverse: false
+    eyebrow: 01 // PRAGMATIC INNOVATION
+    title: A Modern Frontend for Your Existing Storage
+    lead: >-
+      Your Windows file servers, enterprise NAS systems, Samba shares, and workstation drives already hold terabytes of structured work. Sambee turns them into a responsive workspace immediately—without moving data into a cloud silo or duplicating files into a sync database.
+    points:
+      - "**Zero migration, zero proprietary store**: Connect directly to live SMB2/SMB3 shares and local drives. Every file and folder stays in its native directory structure on your hardware."
+      - "**Existing permissions stay authoritative**: Sambee honors your Windows NTFS and Linux/POSIX share permissions as they stand, so you never rebuild access control lists in a second database."
+      - "**Instant search and rich in-browser viewing**: Navigate deep hierarchies with `Ctrl+K`, run live file searches across shares and ZIP archives with `/`, and inspect PDFs, Markdown, code, and professional graphics (`PSD`, `TIFF`, `HEIC`, `AI`) right in the browser."
+      - "**Unified SMB and local drive workspace**: Pair the optional Sambee Companion on desktops to browse local workstation drives right beside network shares."
+    contexts_label: WHERE TEAMS USE THIS
+    contexts:
+      - Windows File Server Modernization
+      - Enterprise NAS Portals
+      - Engineering & Research Shares
+    supporting_link:
+      id: uc-storage-formats
+      label: See supported file formats →
+      target:
+        type: docs
+        book: user-guide
+        section: reference
+        page: supported-file-formats
+    diagram:
+      kind: zero_migration_layer
+      aria_label: Zero-migration architecture diagram
+      code: ARCH_01 // ZERO-MIGRATION LAYER
+      workspace:
+        icon: web
+        label: INTERFACE LAYER
+        title: Sambee Browser Workspace
+        chips:
+          - Quick Jump (Ctrl+K)
+          - Live Search (/)
+          - Rich Viewers
+          - Dual-Pane
+      bridge:
+        label: DIRECT PROTOCOL ACCESS
+        detail: No data import · No blob database · Live folder updates
+      backends:
+        - icon: dns
+          label: NETWORK SHARE
+          title: SMB2 / SMB3 Shares
+          detail: Windows Server · NAS · Samba · Native ACLs
+        - icon: hard_drive
+          label: LOCAL VOLUME
+          title: Local Drives
+          detail: Desktop volumes via Sambee Companion
+      footnote: "Eliminates: Cloud upload delays, sync conflicts, and duplicate storage costs."
+
+  - id: mobile-access
+    surface: page
+    reverse: true
+    eyebrow: 02 // FIELD & EXECUTIVE MOBILITY
+    title: Mobile Access to NAS & File Server Data
+    lead: >-
+      Work does not stop when people step away from a desk. Give field engineers, creative reviewers, shop-floor teams, and traveling executives clean mobile access to internal SMB shares from any phone or tablet browser—with zero mobile app to deploy or manage.
+    points:
+      - "**No mobile client or MDM app rollout**: Users sign in through their mobile browser over your reverse proxy or VPN. Nothing is installed on iOS or Android devices."
+      - "**View heavy formats browsers cannot open alone**: Sambee converts `HEIC`, `PSD`, `TIFF`, `AVIF`, and `JXL` on the fly for fast touch swiping, and provides full-text search inside PDFs without downloading raw gigabyte files first."
+      - "**Peek inside ZIP archives on the go**: Open ZIP files like regular folders, preview single documents or photos inside, and download only the file you need over mobile connections."
+      - "**Touch-first controls and native mobile sharing**: Dedicated mobile navigation, multi-file touch selection, and native OS share-sheet integration make phone and tablet access feel purpose-built."
+    contexts_label: WHERE TEAMS USE THIS
+    contexts:
+      - Job-Site & Shop-Floor Reviews
+      - Creative Asset Sign-Off
+      - Executive Travel Access
+    supporting_link:
+      id: uc-mobile-docs
+      label: Learn about mobile navigation →
+      target:
+        type: docs
+        book: user-guide
+        section: find-and-browse-files
+        page: mobile-navigation
+    diagram:
+      kind: mobile_inspection_pipeline
+      aria_label: Mobile file inspection pipeline diagram
+      code: FLOW_02 // ZERO-CLIENT MOBILE PIPELINE
+      source:
+        icon: folder_managed
+        label: INTERNAL STORAGE
+        title: NAS & SMB File Server
+        formats:
+          - layout.psd
+          - site-photo.heic
+          - bundle.zip
+          - contract.pdf
+      processor:
+        icon: memory
+        label: ON-DEMAND STREAMING
+        title: Sambee Container
+        detail: Real-time format normalization & virtual ZIP reading
+      device:
+        icon: smartphone
+        label: PHONE & TABLET BROWSER
+        title: Touch-Ready Inspection
+        capabilities:
+          - icon: swipe
+            label: Fast Image Swiping
+          - icon: manage_search
+            label: In-PDF Text Search
+          - icon: folder_zip
+            label: Virtual ZIP Browse
+          - icon: ios_share
+            label: Native OS Share
+      footnote: 0 Apps to Install on Mobile · Raw Source Files Stay on the Share
+
+  - id: browser-workstyle
+    surface: low
+    reverse: false
+    eyebrow: 03 // MODERN WORKPLACE PRODUCTIVITY
+    title: Enables a Browser-Based Workstyle
+    lead: >-
+      Standardize daily file work in the browser across Windows, macOS, and Linux—without sacrificing power-user speed or installed desktop applications. Sambee combines keyboard-driven navigation, persistent tabs, inline editors, and native desktop app handoff in one workspace.
+    points:
+      - "**Multi-tab, dual-pane workspace**: Keep frequent project folders open in persistent tabs that survive browser restarts, and compare or move files side by side across SMB shares and local drives in dual-pane mode."
+      - "**Built-in Markdown and code editing**: Update documentation with WYSIWYG Markdown table editing, print rendered Markdown cleanly to PDF, and edit configuration or source files in CodeMirror with syntax highlighting."
+      - "**Keyboard-first speed**: Jump to recent files or indexed folders on SMB shares and local drives via `Ctrl+K`, switch views, select ranges, and use full browser back/forward history across folders and viewers."
+      - "**Native desktop editing when browser tools are not enough**: Press `Ctrl+Enter` with Sambee Companion to open Word documents, spreadsheets, CAD files, or Photoshop artwork in installed desktop apps—with file locking, conflict checks, and save-back to the original location."
+    contexts_label: WHERE TEAMS USE THIS
+    contexts:
+      - Cross-Platform Engineering Teams
+      - Hybrid & Hot-Desk Workplaces
+      - Technical Documentation & Operations
+    supporting_link:
+      id: uc-desktop-editing-docs
+      label: See how native desktop editing works →
+      target:
+        type: docs
+        book: user-guide
+        section: use-local-drives-and-desktop-apps
+        page: edit-files-in-desktop-apps
+    diagram:
+      kind: workspace_continuity_map
+      aria_label: Browser workspace and native app continuity diagram
+      code: WORK_03 // WORKSPACE CONTINUITY MAP
+      tabs:
+        - label: "\\\\nas\\projects"
+          active: true
+        - label: "Local D:\\work"
+          active: false
+      shortcuts:
+        - Ctrl+K Jump
+        - / Search
+      panes:
+        left:
+          icon: dns
+          label: SMB SHARE
+          path: "\\\\nas\\specs"
+        transfer_label: Copy / Move
+        right:
+          icon: hard_drive
+          label: LOCAL DRIVE
+          path: "D:\\drafts"
+      tracks:
+        - icon: edit_document
+          label: IN-BROWSER TRACK
+          title: Instant Web Viewers & Editors
+          detail: Markdown WYSIWYG · CodeMirror · PDF & Image Viewers
+        - icon: open_in_new
+          label: COMPANION TRACK (CTRL+ENTER)
+          title: Installed Desktop Apps
+          detail: Word · Excel · LibreOffice · Photoshop → Lock & Save Back
+
+  - id: data-sovereignty
+    surface: page
+    reverse: true
+    eyebrow: 04 // DIGITAL SOVEREIGNTY & GOVERNANCE
+    title: Stay in Control of Your Data
+    lead: >-
+      True digital sovereignty means owning where your files live, how identities are verified, and what code runs on your servers. Sambee runs entirely inside your infrastructure with enterprise authentication and supply-chain verification included in the free MIT release.
+    points:
+      - "**100% self-hosted data residency**: Deploy Sambee as a single Docker container behind your reverse proxy. Files remain on your on-premises servers and local drives—no external cloud relay, vendor telemetry, or third-party data processor."
+      - "**Enterprise identity without an SSO tax**: Integrate Keycloak, Authentik, Authelia, OneLogin, or Microsoft Entra via OpenID Connect (OIDC), map IdP groups to Administrator, Editor, and Viewer roles, and roll out passwordless sign-in at your own pace."
+      - "**End-to-end protocol and session security**: Authenticate to shares with Kerberos, enforce SMB signing and SMB3 encryption, manage revocable server-side sessions, and monitor container and storage status from the System Health view."
+      - "**Auditable MIT open source**: Inspect every line of code under the MIT license, verify container authenticity with Cosign signatures, and audit dependencies with published SBOMs—with zero paid tiers or license servers."
+    contexts_label: WHERE TEAMS USE THIS
+    contexts:
+      - Regulated Industries (NIS2 / GDPR)
+      - Public Sector & Education
+      - R&D & Intellectual Property Vaults
+    supporting_link:
+      id: uc-auth-docs
+      label: Explore authentication & OIDC setup →
+      target:
+        type: docs
+        book: admin-guide
+        section: authentication
+        page: authentication-overview
+    diagram:
+      kind: sovereignty_perimeter
+      aria_label: Digital sovereignty perimeter and security stack diagram
+      code: GOV_04 // SOVEREIGNTY STACK
+      perimeter_badge: YOUR NETWORK PERIMETER · ZERO EXTERNAL CLOUD
+      layers:
+        - index: "01"
+          icon: badge
+          label: IDENTITY & ROLES
+          title: Your OIDC Identity Provider
+          detail: Keycloak · Entra · Authentik · Group-to-Role Mapping
+        - index: "02"
+          icon: encrypted
+          label: PROTOCOL & ACCESS
+          title: Encrypted Transport & Native ACLs
+          detail: Reverse Proxy TLS · Kerberos · SMB3 Encryption · NTFS/POSIX
+        - index: "03"
+          icon: deployed_code
+          label: SELF-HOSTED RUNTIME
+          title: Single Docker Container
+          detail: Revocable Server Sessions · System Health Monitoring
+        - index: "04"
+          icon: verified
+          label: OPEN SUPPLY CHAIN
+          title: MIT License & Signed Releases
+          detail: Cosign Signatures · Published SBOM · Zero Open-Core Paywalls
+
+test_drive:
+  enabled: true
+  id: get-started
+  eyebrow: 5-MINUTE ORGANIZATIONAL PILOT
+  title: Validate Sambee on a Live Share Today
+  body: >-
+    You do not need a migration project or a storage freeze to evaluate Sambee. Start the single Docker container on an internal host, connect an existing SMB share, and test browser, mobile, and Companion workflows side by side with your current setup.
+  assurances:
+    - Connects to existing Windows file servers, NAS devices, and Samba shares without altering permissions.
+    - Start safely with read-only credentials to test navigation, live search, and browser viewers.
+    - Full MIT-licensed release—OIDC SSO, Kerberos, SMB3 encryption, and multi-language UI (12 languages) included.
+  ctas:
+    - id: pilot-deploy-guide
+      label: Deploy with Docker
+      kind: primary
+      target:
+        type: docs
+        book: admin-guide
+        section: installation-and-deployment
+        page: deploy-sambee-with-docker
+    - id: pilot-github
+      label: View on GitHub
+      kind: secondary
+      href: https://github.com/sambee-app/sambee
+  code_filename: docker-compose.yml
+  code_lang: yaml
+  code: |
+    services:
+      sambee:
+        image: ghcr.io/sambee-app/sambee:stable
+        restart: unless-stopped
+        volumes:
+          - ./data:/app/data
+        ports:
+          - 8000:8000
+
+faq:
+  enabled: true
+  id: faq
+  eyebrow: ORGANIZATIONAL & TECHNICAL FAQ
+  title: Common Questions From IT & Workplace Leaders
+  items:
+    - question: Can we roll out Sambee without migrating files or changing share permissions?
+      answer: >-
+        Yes. Sambee connects directly to your existing SMB2 and SMB3 shares—and to local workstation drives through Sambee Companion. Your folder trees, file formats, and Windows NTFS or Linux/POSIX permissions remain untouched.
+
+    - question: How does Sambee support digital sovereignty and compliance requirements?
+      answer: >-
+        Sambee runs as a single self-hosted Docker container inside your own network. It does not route files, metadata, or telemetry through external cloud services. The entire codebase uses the MIT open-source license, and official container releases include Cosign signatures and software bills of materials (SBOMs).
+
+    - question: Do employees need to install software on phones, tablets, or laptops?
+      answer: >-
+        No client installation is needed to browse, search, preview, or edit text and Markdown files on SMB shares from desktop or mobile browsers. Install the optional Sambee Companion on Windows desktops only when users want to browse local drives or open files in installed desktop applications.
+
+    - question: How does native desktop editing avoid Collabora or OnlyOffice server complexity?
+      answer: >-
+        Instead of running a separate document-rendering cluster, Sambee Companion hands the file to the application already installed on the user's desktop—such as Microsoft Word, Excel, LibreOffice, or Adobe Photoshop. Sambee locks the file on the share, checks for conflicts, and saves changes back to the original share.
+
+    - question: Can international teams use Sambee in their own language?
+      answer: >-
+        Yes. Both the Sambee web workspace and Sambee Companion include translations for 12 languages—including English, German, French, Spanish, Dutch, Italian, Polish, Portuguese, Swedish, Chinese (Simplified), Japanese, and Korean—with per-user language and regional locale settings.
+
+    - question: Are OIDC single sign-on, Kerberos, or role mapping paid enterprise add-ons?
+      answer: >-
+        No. Every capability in Sambee is free for commercial, public-sector, and personal use under the MIT license. OIDC authentication, identity-provider group mapping, Kerberos, and SMB3 encryption are included out of the box.

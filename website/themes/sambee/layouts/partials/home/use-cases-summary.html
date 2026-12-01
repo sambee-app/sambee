@@ -1,0 +1,43 @@
+{{/* Purpose: Summarizes the four organizational use cases on the homepage and links to /use-cases/. */}}
+{{ $section := .section }}
+{{ if and $section $section.enabled }}
+{{ $cta := $section.cta }}
+{{ $ctaClass := partial "components/button-kind-class.html" (dict "kind" $cta.kind) }}
+{{ $ctaHref := partial "home/link-href.html" (dict "link" $cta) }}
+<section class="shell-section ledger-shell ledger-section home-use-cases" id="{{ $section.id }}">
+  <div class="home-section-header site-gutter home-use-cases-header">
+    <div class="home-use-cases-intro">
+      <span class="type-label-eyebrow type-color-accent eyebrow-stack">{{ $section.eyebrow }}</span>
+      <h2 class="home-section-title type-section-title type-color-ink">{{ $section.title }}</h2>
+      {{ with $section.body }}
+      <p class="home-use-cases-lead type-copy type-color-muted">{{ . }}</p>
+      {{ end }}
+    </div>
+    {{ if $ctaHref }}
+    <div class="home-use-cases-actions">
+      <a class="btn home-use-cases-cta {{ $ctaClass }}" href="{{ $ctaHref }}"{{ with $cta.id }} data-homepage-link="{{ . }}"{{ end }}>{{ $cta.label }}</a>
+    </div>
+    {{ end }}
+  </div>
+
+  <div class="home-use-cases-grid">
+    {{ range $item := $section.items }}
+    {{ $itemHref := partial "home/link-href.html" (dict "link" $item) }}
+    <a class="home-use-case-card group" href="{{ $itemHref }}"{{ with $item.id }} data-homepage-link="{{ . }}"{{ end }}>
+      <div class="home-use-case-top">
+        <div class="home-benefit-header-row">
+          <span class="type-label-eyebrow-strong type-color-accent">{{ $item.marker }}</span>
+          <span class="home-benefit-icon ui-color-primary" aria-hidden="true"><span class="material-symbols-outlined home-benefit-symbol">{{ $item.icon | default "apps" }}</span></span>
+        </div>
+        <h3 class="home-use-case-title type-title-sm-tight type-color-ink">{{ $item.title }}</h3>
+        <p class="type-docs-nav type-color-muted">{{ $item.body }}</p>
+      </div>
+      <div class="home-use-case-footer">
+        <span class="type-label-xs type-color-accent">Read use case</span>
+        <span class="material-symbols-outlined home-use-case-arrow ui-color-primary" aria-hidden="true">arrow_forward</span>
+      </div>
+    </a>
+    {{ end }}
+  </div>
+</section>
+{{ end }}

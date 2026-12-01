@@ -1,0 +1,65 @@
+{{/* Purpose: Renders one alternating 12-column Use Case showcase with narrative copy and a non-screenshot schematic. */}}
+{{ $section := .section }}
+{{ if $section }}
+<section{{ with $section.id }} id="{{ . }}"{{ end }} class="shell-section ledger-shell ledger-section marketing-band{{ if eq $section.surface "low" }} marketing-band--low{{ end }} marketing-anchor-target">
+  <div class="marketing-frame">
+    <div class="marketing-use-case-grid{{ if $section.reverse }} marketing-use-case-grid--reverse{{ end }}">
+      <div class="marketing-use-case-copy">
+        {{ with $section.eyebrow }}
+        <span class="type-label-eyebrow type-color-accent eyebrow-stack">{{ . }}</span>
+        {{ end }}
+        <h2 class="marketing-section-title type-section-title type-color-ink">{{ $section.title }}</h2>
+        {{ with $section.lead }}
+        <p class="marketing-use-case-lead marketing-prose type-copy type-color-muted">{{ . | markdownify }}</p>
+        {{ end }}
+
+        {{ with $section.points }}
+        <ul class="marketing-list marketing-use-case-points">
+          {{ range . }}
+          <li class="ui-list-dot-item ui-color-primary type-copy"><span class="marketing-prose type-color-ink">{{ . | markdownify }}</span></li>
+          {{ end }}
+        </ul>
+        {{ end }}
+
+        {{ with $section.supporting_link }}
+        {{ $linkHref := partial "components/link-href.html" (dict "link" .) }}
+        {{ if $linkHref }}
+        <div class="marketing-use-case-actions">
+          <a class="btn btn-link-secondary marketing-use-case-link" href="{{ $linkHref }}"{{ with .id }} data-marketing-link="{{ . }}"{{ end }}>{{ .label }}</a>
+        </div>
+        {{ end }}
+        {{ end }}
+      </div>
+
+      {{ with $section.diagram }}
+      <div class="marketing-use-case-visual">
+        {{- if eq .kind "zero_migration_layer" -}}
+          {{ partial "marketing/diagrams/zero-migration-layer.html" (dict "diagram" .) }}
+        {{- else if eq .kind "mobile_inspection_pipeline" -}}
+          {{ partial "marketing/diagrams/mobile-inspection-pipeline.html" (dict "diagram" .) }}
+        {{- else if eq .kind "workspace_continuity_map" -}}
+          {{ partial "marketing/diagrams/workspace-continuity-map.html" (dict "diagram" .) }}
+        {{- else if eq .kind "sovereignty_perimeter" -}}
+          {{ partial "marketing/diagrams/sovereignty-perimeter.html" (dict "diagram" .) }}
+        {{- else -}}
+          {{- errorf "Unknown marketing diagram kind %q in section %q." .kind $section.id -}}
+        {{- end -}}
+      </div>
+      {{ end }}
+    </div>
+
+    {{ if $section.contexts }}
+    <div class="marketing-context-strip">
+      {{ with $section.contexts_label }}
+      <span class="marketing-context-label type-label-xs type-color-accent">{{ . }}</span>
+      {{ end }}
+      <ul class="marketing-context-tags">
+        {{ range $section.contexts }}
+        <li class="marketing-context-tag type-label-xs type-color-muted">{{ . }}</li>
+        {{ end }}
+      </ul>
+    </div>
+    {{ end }}
+  </div>
+</section>
+{{ end }}

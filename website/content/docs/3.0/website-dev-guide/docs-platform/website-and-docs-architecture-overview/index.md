@@ -12,12 +12,14 @@ website/
   content/
     docs/
     filestash-alternative/
+    use-cases/
   data/
     docs-nav/
     docs-versions.toml
     filestash_alternative.yaml
     homepage.yaml
     managed-redirects.toml
+    use_cases.yaml
   scripts/
   tests/
   themes/sambee/
@@ -28,9 +30,9 @@ website/
 In practice:
 
 - `config/_default/` holds site parameters (`params.toml`), menus, and Hugo module mounts.
-- `content/` holds authored website pages (including standalone legal pages and comparison page bundles) and docs pages.
+- `content/` holds authored website pages (including standalone legal pages, marketing pages, and comparison page bundles) and docs pages.
 - `content/docs/` holds the published versioned docs books.
-- `data/` holds structured YAML content for the homepage and comparison pages (`homepage.yaml`, `filestash_alternative.yaml`), `docs-versions.toml`, `docs-nav/<version>.toml`, and `managed-redirects.toml`.
+- `data/` holds structured YAML content for the homepage, marketing pages, and comparison pages (`homepage.yaml`, `use_cases.yaml`, `filestash_alternative.yaml`), `docs-versions.toml`, `docs-nav/<version>.toml`, and `managed-redirects.toml`.
 - `scripts/` holds build helpers, docs validation, docs materialization, homepage and marketing CTA validation, media generation, and docs editor automation.
 - `tests/` holds Python `unittest` suites for docs routing, docs validation, managed redirects, docs reports, and built marketing pages.
 - `themes/sambee/` holds the Hugo layouts, partials, CSS, and JavaScript for the public site.
@@ -38,10 +40,10 @@ In practice:
 
 ## Site Page Families
 
-`sambee.net` separates templates and stylesheets into three page families that share brand tokens, layout rails (`.ledger-shell` and `.shell-section` in `shared.css`), global header and footer chrome, and `type-*` typography utilities without cloning section layouts across page types:
+`sambee.net` separates templates and stylesheets into three page families that share brand tokens, layout rails and section dividers (`.ledger-shell`, `.shell-section`, `.ledger-section`, and `.ledger-subnav` in `shared.css`), global header and footer chrome, and `type-*` typography utilities without cloning section layouts across page types:
 
 - **Homepage (`/`)**: Uses `layouts/home.html`, `partials/home/*`, `assets/css/homepage.css`, and `data/homepage.yaml`. These section partials are exclusive to `/`.
-- **Comparison and marketing pages (`/<slug>/`)**: Use a page bundle at `content/<slug>/index.md` (`layout = "comparison"`, `data_key = "<key>"`) backed by structured data in `data/<key>.yaml`, rendered through `layouts/_default/comparison.html`, `partials/marketing/*`, and `assets/css/marketing.css` inside the shared `.ledger-shell` / `.shell-section` main content container. Comparison pages emit `FAQPage` JSON-LD through the `{{ block "head" . }}` slot in `layouts/_default/baseof.html`, expose `data-pagefind-body` under `page_kind:site`, surface in the footer via `[[footer.comparisons]]` in `config/_default/params.toml`, and mark CTAs and subnav jump links with `data-marketing-link` for build-time validation.
+- **Marketing and comparison pages (`/<slug>/`)**: Use a page bundle at `content/<slug>/index.md` (`layout = "use-cases"` or `layout = "comparison"`, `data_key = "<key>"`) backed by structured data in `data/<key>.yaml`, rendered through `layouts/_default/use-cases.html` or `layouts/_default/comparison.html`, `partials/marketing/*`, and `assets/css/marketing.css` inside the shared `.ledger-shell` / `.shell-section` main content container. Pages with an FAQ emit `FAQPage` JSON-LD through `partials/marketing/faq-jsonld.html` in the `{{ block "head" . }}` slot of `layouts/_default/baseof.html`, expose `data-pagefind-body` under `page_kind:site`, and mark CTAs and subnav jump links with `data-marketing-link` for build-time validation. Product marketing pages such as `/use-cases/` surface in `config/_default/menus.en.toml` and the homepage summary section; comparison pages surface in the footer via `[[footer.comparisons]]` in `config/_default/params.toml`.
 - **Documentation and standalone prose pages (`/docs/...`, `/imprint/`, `/privacy-policy/`)**: Versioned docs use `layouts/docs/*` and `assets/css/docs.css`; single-column legal and reference pages outside `/docs/` use `layouts/_default/standalone.html` and `assets/css/standalone.css`.
 
 Shared link and media helpers live in `partials/components/` (including `link-href.html`, `button-kind-class.html`, `responsive-image.html`, and `theme-aware-image.html`), and shared layout and typography utilities live in `assets/css/shared.css`.

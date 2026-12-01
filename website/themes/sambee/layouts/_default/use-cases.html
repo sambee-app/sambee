@@ -1,0 +1,25 @@
+{{/* Purpose: Renders the data-driven Use Cases marketing page with non-screenshot architectural schematics. */}}
+{{ define "head" }}
+{{ partial "marketing/faq-jsonld.html" . }}
+{{ end }}
+
+{{ define "main" }}
+{{- $dataKey := .Params.data_key | default "" -}}
+{{- if not $dataKey -}}
+  {{- errorf "Use Cases page %q is missing required front-matter parameter data_key." .File.Path -}}
+{{- end -}}
+{{- $pageData := index hugo.Data $dataKey -}}
+{{- if not $pageData -}}
+  {{- errorf "Use Cases page %q references missing hugo.Data.%s." .File.Path $dataKey -}}
+{{- end -}}
+
+<div class="marketing-shell" data-pagefind-body>
+  {{ partial "marketing/hero-split.html" (dict "hero" $pageData.hero) }}
+  {{ partial "marketing/subnav.html" (dict "subnav" $pageData.subnav) }}
+  {{ range $section := $pageData.use_cases }}
+    {{ partial "marketing/use-case-band.html" (dict "section" $section) }}
+  {{ end }}
+  {{ partial "marketing/test-drive.html" (dict "section" $pageData.test_drive) }}
+  {{ partial "marketing/faq.html" (dict "section" $pageData.faq) }}
+</div>
+{{ end }}

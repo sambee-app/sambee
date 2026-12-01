@@ -1,7 +1,7 @@
 {{/* Purpose: Renders the open editorial comparison hero. */}}
 {{ $hero := .hero }}
 {{ if and $hero $hero.enabled }}
-<section class="shell-section ledger-shell marketing-band marketing-band--hero">
+<section class="shell-section ledger-shell ledger-section marketing-band marketing-band--hero">
   <div class="marketing-frame">
     <div class="marketing-hero-copy">
       {{ with $hero.kicker }}
@@ -24,7 +24,22 @@
       </div>
       {{ end }}
     </div>
-
   </div>
+  {{ with $hero.drivers }}
+  <div class="marketing-drivers-band">
+    <div class="marketing-drivers-grid">
+      {{ range . }}
+      <article class="marketing-driver-card">
+        <div class="marketing-driver-header">
+          <span class="type-label-eyebrow-strong type-color-accent">{{ .marker }}</span>
+          <span class="marketing-driver-icon ui-color-primary" aria-hidden="true"><span class="material-symbols-outlined marketing-symbol">{{ .icon }}</span></span>
+        </div>
+        <h2 class="marketing-driver-title type-title-sm-tight type-color-ink">{{ .title }}</h2>
+        <p class="marketing-driver-body type-docs-nav type-color-muted">{{ .body }}</p>
+      </article>
+      {{ end }}
+    </div>
+  </div>
+  {{ end }}
 </section>
 {{ end }}

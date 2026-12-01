@@ -4,7 +4,7 @@
 {{ $cta := $section.cta }}
 {{ $ctaClass := partial "components/button-kind-class.html" (dict "kind" $cta.kind) }}
 {{ $ctaHref := partial "home/link-href.html" (dict "link" $cta) }}
-<section class="shell-section ledger-shell home-section home-deployment">
+<section class="shell-section ledger-shell ledger-section home-deployment">
   <div class="site-gutter home-deployment-body">
     {{/* This section is intentionally simple: one statement, one explanation, one action. */}}
     <h2 class="home-section-title home-deployment-title type-section-title type-color-ink">{{ $section.title }}</h2>
