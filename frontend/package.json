@@ -72,7 +72,7 @@
     "yet-another-react-lightbox": "^3.33.1"
   },
   "overrides": {
-    "react-router": "8.3.0"
+    "react-router": "8.5.1"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.4",
