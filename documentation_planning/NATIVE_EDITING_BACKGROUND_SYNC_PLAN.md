@@ -1,6 +1,6 @@
 # Native Editing Background Sync Plan
 
-Status: Proposal for review. No implementation is included.
+Status: Proposal for review. The product decisions below are accepted. No implementation is included.
 
 ## Goal and scope
 
@@ -8,13 +8,13 @@ Status: Proposal for review. No implementation is included.
 
 For SMB files, keep the current flow: Companion downloads a full working copy and opens that file in the user's native app. After the user saves, Companion attempts to sync the change in the background. Remove the always-on-top **Done Editing** window from the automatic path. Keep the existing manual flow for deployments that cannot use automatic sync safely.
 
-Start on Windows. Do not add CFAPI, a virtual drive, an SMB tunnel, or an app allowlist. The app opens an ordinary local file and needs no integration with Sambee. Local-drive editing already opens the real file and does not need a sync worker.
+Automatic sync is in scope only on Windows. Do not add CFAPI, a virtual drive, an SMB tunnel, or an app allowlist. The app opens an ordinary local file and needs no integration with Sambee. Local-drive editing already opens the real file and does not need a sync worker.
 
-**Product contract:** Save writes to the local file. **Synced to SMB** means the server confirmed a specific local version. Companion does not promise to upload every intermediate save or to upload while another handle prevents safe capture. A filesystem event, a closed handle, and an unchanged hash do not prove that an arbitrary app has completed a multi-step save. If guaranteed publication of every completed save while any app holds the file open remains a requirement, this design is not sufficient.
+**Product contract:** Save writes to the local file. Companion syncs saved changes when it can capture them safely. If the app holds a handle that prevents capture, sync can wait until the user closes the document. Companion retries automatically; the user does not need to save again. **Synced to SMB** means the server confirmed a specific local version. Companion does not promise to upload every intermediate save. A filesystem event, a closed handle, and an unchanged hash do not prove that an arbitrary app has completed a multi-step save.
 
 During an active edit session, automatic save-back uses the last successful replacement without checking for changes to the SMB original. A background save can overwrite changes made by another client or restore a file that another client deleted. After lock loss, Companion checks the SMB file before it resumes uploading.
 
-The working folder starts with only the selected file. Apps can create siblings such as backups, lock files, or temporary files. They stay local. The worker does not infer a remote rename or deletion from a local rename, deletion, or Save As. Same-name replacement is eligible for sync. Remote backups and associated-file workflows are out of scope.
+The working folder starts with only the selected file. App-created backups, Save As files, and other siblings such as lock files or temporary files stay local. Automatic sync applies only to the selected working path, including a replacement at that same path. A local rename, deletion, or Save As to a different path does not create, rename, or delete an SMB file. Only the explicit **Save as copy** recovery action creates a conflict copy on SMB. Remote backups and associated-file workflows are out of scope.
 
 Companion retains the working copy at the same path across restarts. Users do not need to end a session or remove a copy after each edit. A local storage budget controls creation of new SMB working copies. Users can manage retained copies in **Companion status**.
 
@@ -145,17 +145,17 @@ Keep the toolbar icon and dialog as the persistent notice. Do not notify on ever
 
 | Phase | Deliverable and exit criteria | Effort and risk |
 |---|---|---|
-| 1. Windows and SMB prototype | Test protected capture with ordinary NTFS files. Verify atomic replacement from the `.sambee` subfolder on Windows SMB and Samba, including a failed replacement. | 1–2 engineer-weeks. High uncertainty. |
+| 1. Windows and SMB prototype | Test protected capture with ordinary NTFS files and representative Windows editors. Record which apps sync while the document remains open and which need the document to close. Both outcomes are acceptable. Before starting Phase 2, verify that sync makes progress without a second Save when the app releases a handle that prevented capture. Verify atomic replacement from the `.sambee` subfolder on Windows SMB and Samba, including a failed replacement. | 1–2 engineer-weeks. High uncertainty. |
 | 2. Save and lock recovery contract | Add version negotiation, staged replacement, create-only publication for missing files and conflict copies, save IDs, result lookup, and recovery of uncertain writes. Add scoped lock reacquisition and a way to attach fresh browser authorization to an existing session. Fault tests pass at upload, verification, publication, and receipt boundaries. | 2–4 engineer-weeks for publication. Estimate the additional lock and handoff work after the prototype. |
 | 3. Windows worker and recovery | Add observation, protected capture, durable queue, lifecycle control, and tray fallback. Add the authenticated status response, desktop icon, browser recovery, and storage management. Verify the SMB digest after lock recovery before resuming the queue. Reuse the current picker and manual path. | 3–5 engineer-weeks for the worker and recovery; estimate browser status, recovery actions, and storage management separately. High capture and lifecycle risk. |
 | 4. Limited rollout | Start automatic sync off by default. Enable only on Windows and eligible SMB deployments. Keep automatic cleanup opt-in. Verify mixed client/server versions, rollback with pending edits, and usable support diagnostics. Document the retention policy, storage budget, and cleanup trade-off in the release guides. | 1–2 engineer-weeks. Medium rollout risk. |
 
-These are rough estimates, not delivery dates. The main uncertainties are when Companion can capture a local save and how it can recover when SMB does not confirm a replacement. Native edit support for other OSes is unchanged until their capture and recovery behavior has its own verification.
+These are rough estimates, not delivery dates. The main uncertainties are when Companion can capture a local save and how it can recover when SMB does not confirm a replacement. Native editing on other operating systems is unchanged.
 
 ### Verification before enabling automatic mode
 
-- **Windows capture:** Use a native test harness for in-place writes, a deliberate pause mid-write, a writable handle held across multiple saves, mapped writes, deliberate empty saves, a rename-over replacement, and a writer that opens during capture. A blocked or interrupted capture must not publish. Test representative real apps as additional coverage, not as an allowlist.
-- **File scope:** Scratch and backup siblings, Save As, and local deletes must not create, rename, or delete remote files. Test symlinks, junctions, aliases, and replacement races. Verify the editor sees the intended file and no journal or credentials.
+- **Windows capture:** Use a native test harness for in-place writes, a deliberate pause mid-write, a writable handle held across multiple saves, mapped writes, deliberate empty saves, a rename-over replacement, and a writer that opens during capture. A blocked or interrupted capture must not publish. Test Microsoft Office, LibreOffice, and representative PDF or image editors as coverage, not as an allowlist. If a handle prevents capture, verify that Companion shows **Waiting for the app** and syncs the latest safely captured version after the handle is released without another Save.
+- **File scope:** Verify that backups, scratch files, and Save As to a different local path stay local. A local rename or deletion must not rename or delete anything on SMB. Verify that a same-name replacement can sync and that only an explicit **Save as copy** recovery action creates an SMB conflict copy. Test symlinks, junctions, aliases, and replacement races. Verify the editor sees the intended file and no journal or credentials.
 - **Server integrity:** Fail or disconnect after staging, during publication, and after publication but before acknowledgement. Verify that success consumes the candidate, a confirmed failure leaves the local edit available, and no incomplete candidate replaces the original. Test lock loss, permission revocation, same-ID retry, and a newer local save during upload. Verify that changed remote content does not block a replacement and that an uncertain result does not trigger an unconditional retry.
 - **Lock recovery:** Test reconnect before expiry, reacquisition with a valid token, a competing lock, expired authorization with a fresh browser handoff, and revoked write access. Verify that recovery uses the same working copy and does not create a duplicate. Cover matching and changed content, a confirmed-missing original, a missing parent, an unreadable file, an unresolved save, and restart before verification. Verify that restoration does not overwrite a file another client has recreated.
 - **Recovery and UX:** Kill Companion before and after snapshot persistence, restart while the native app is still open, and fill the local disk. Pending data must survive or remain recoverable from the working copy. Verify that normal launch and save do not open a persistent window, failure messages name the action to take, and local-drive and legacy SMB editing still work.
@@ -164,10 +164,10 @@ These are rough estimates, not delivery dates. The main uncertainties are when C
 - **Browser status:** Verify icon placement and visibility on supported and unsupported platforms, including when System health is hidden. Test unpaired, unreachable, incompatible, and stale responses. Verify keyboard access, focus restoration, and that an edit needing attention takes priority over an upload in progress. Check that the dialog shows current and recent files for only the signed-in account and server, marks only confirmed saves complete, and links to **Settings > Local Drives** without duplicating its controls.
 - **Browser recovery:** Every reported issue must have an explanation and an available action or a clear reason to wait. Verify that **Download edited copy** returns the authorized snapshot without an SMB write, **Save as copy** cannot overwrite any file and reports the new path, and **Check publication status** does not upload again. Test name collisions, denied sibling creation, newer local edits, and action requests from a different account or server.
 
-## Decisions for review
+## Accepted product decisions
 
-1. Accept eventual sync, including the case where a file cannot sync until the app releases its handle. If not, revisit the mounted-filesystem design.
-2. Confirm that app-created backups and Save As stay local in the first release. Only an explicit recovery action creates a conflict copy on SMB.
+1. Eventual sync is acceptable. If a handle prevents safe capture, sync can wait until the app releases it, including when the user closes the document. Companion resumes automatically when it can safely capture the saved file.
+2. App-created backups and Save As files stay local. Only an explicit **Save as copy** recovery action creates a conflict copy on SMB.
 
 ## Plan review findings
 
@@ -180,6 +180,7 @@ Finding numbers are retained for review references. Section references in the fi
 - **Plan reference:** Section 2 ("prototype a short read that denies concurrent data writes... If a writable handle prevents capture, keep the local copy, show **Waiting for the app**") and Decision 1.
 - **Finding:** If primary Windows desktop editors (such as Microsoft Word or Excel) keep a write-capable handle open while a document stays open, opening the file with `FILE_SHARE_WRITE` denied fails immediately with `ERROR_SHARING_VIOLATION` before an oplock can be granted. In that case, `Ctrl+S` does not sync while the document remains open; sync occurs only after the user closes the document.
 - **Recommendation:** Include representative productivity apps (Microsoft Office, LibreOffice, and PDF or image editors) in the **Phase 1 go/no-go gate** so stakeholders verify whether live-save vs. sync-on-close behavior in those apps meets the product goal before starting Phase 2.
+- **Resolution:** Phase 1 now measures both outcomes. Sync after document close meets accepted decision 1, provided Companion resumes without a second Save.
 
 #### 6. Uncertain-write reconciliation lacks explicit criteria for automatic confirmation
 
