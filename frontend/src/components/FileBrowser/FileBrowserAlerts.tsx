@@ -32,6 +32,7 @@ interface FileBrowserAlertsProps {
   companionLifecycleStatus?: CompanionLifecycleStatus | null;
   loadingConnections: boolean;
   connectionsCount: number;
+  hasSelectedLocation?: boolean;
   backendAvailabilityStatus: BackendAvailabilityStatus;
   /** Callback when user wants to open settings with connections tab */
   onOpenConnectionsSettings?: () => void;
@@ -57,6 +58,7 @@ export function FileBrowserAlerts({
   companionLifecycleStatus,
   loadingConnections,
   connectionsCount,
+  hasSelectedLocation = false,
   backendAvailabilityStatus,
   onOpenConnectionsSettings,
   onRetry,
@@ -133,7 +135,7 @@ export function FileBrowserAlerts({
   }
 
   // Show welcome/onboarding when no connections
-  if (connectionsCount === 0 && !error && !loadingConnections && backendAvailabilityStatus === "available") {
+  if (connectionsCount === 0 && !hasSelectedLocation && !error && !loadingConnections && backendAvailabilityStatus === "available") {
     return (
       <Box
         sx={{
