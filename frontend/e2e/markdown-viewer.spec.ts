@@ -658,6 +658,102 @@ test.describe("production bundle loading", () => {
   }
 });
 
+test.describe("source editor scroll past end", () => {
+  for (const kind of ["Text", "Markdown"] as const) {
+    for (const documentLength of ["short", "long"] as const) {
+      test(`${kind} scrolls a ${documentLength} document to the top and adapts to resize`, async ({ page }) => {
+        const filePath = kind === "Text" ? "notes.txt" : DEMO_PATH;
+        const lineCount = documentLength === "short" ? 3 : 100;
+        const document = Array.from({ length: lineCount }, (_, index) =>
+          index === 1 ? `Line 2 ${"wrapped content ".repeat(80)}` : `Line ${index + 1}`
+        ).join("\n");
+        const wordWrap = documentLength === "short";
+        const uploads: string[] = [];
+        await page.setViewportSize({ width: 1300, height: 900 });
+        await mockMarkdownViewerApi(page, {
+          initialMarkdown: document,
+          filePath,
+          wordWrapEnabled: wordWrap,
+          onUploadBody: (body) => uploads.push(body),
+        });
+        await page.addLocatorHandler(page.getByRole("dialog", { name: "Update available" }), async (dialog) => {
+          await dialog.getByRole("button", { name: "Later", exact: true }).click();
+        });
+        await page.goto("/browse/smb/demo");
+        await page.getByRole("button", { name: `File: ${filePath}`, exact: true }).click();
+        if (kind === "Markdown") await enterMarkdownEditMode(page);
+
+        const editor = page.getByRole("textbox", { name: `${kind} editor`, exact: true });
+        await expect(editor).toHaveAttribute("contenteditable", "true");
+        if (wordWrap) await expect(editor).toHaveClass(/cm-lineWrapping/);
+        else await expect(editor).not.toHaveClass(/cm-lineWrapping/);
+        const scroller = editor.locator("xpath=ancestor::div[contains(concat(' ', normalize-space(@class), ' '), ' cm-scroller ')]");
+        await editor.focus();
+        await page.keyboard.press("Control+Home");
+        await page.keyboard.press("Control+ArrowDown");
+        await expect.poll(() => scroller.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+        await scroller.evaluate((element) => { element.scrollTop = 0; });
+        await scroller.hover();
+        await page.mouse.wheel(0, 1000);
+        await expect.poll(() => scroller.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+        const scrollToEnd = async () => {
+          await editor.evaluate((content) => {
+            const scroller = content.closest(".cm-scroller");
+            if (!(scroller instanceof HTMLElement)) throw new Error("Expected a source editor scroller");
+            scroller.scrollTop = scroller.scrollHeight;
+          });
+          await expect.poll(() => editor.evaluate((content, expectedLineCount) => {
+            const scroller = content.closest(".cm-scroller");
+            const lastLine = content.querySelector(".cm-line:last-child");
+            if (!(scroller instanceof HTMLElement) || !(lastLine instanceof HTMLElement)) return null;
+            const scrollerRect = scroller.getBoundingClientRect();
+            const lineRect = lastLine.getBoundingClientRect();
+            return {
+              isLastLine: lastLine.textContent === `Line ${expectedLineCount}`,
+              nearTop: lineRect.top >= scrollerRect.top - 2 && lineRect.top <= scrollerRect.top + 64,
+              spaceBelow: scrollerRect.bottom - lineRect.bottom > scrollerRect.height / 2,
+            };
+          }, lineCount)).toEqual({ isLastLine: true, nearTop: true, spaceBelow: true });
+        };
+
+        await scrollToEnd();
+        await page.setViewportSize({ width: 390, height: 700 });
+        await scrollToEnd();
+        expect(uploads).toEqual([]);
+        await editor.focus();
+        await page.keyboard.press("Control+End");
+        await page.keyboard.insertText("!");
+        await expect(editor.locator(".cm-line").last()).toHaveText(`Line ${lineCount}!`);
+        await page.getByRole("button", { name: "Save", exact: true }).click();
+        await expect.poll(() => uploads.length).toBe(1);
+        expect(uploads[0]).toContain(`${document}!\r\n`);
+      });
+    }
+  }
+
+  test("scrolls a read-only text document past its end", async ({ page }) => {
+    const filePath = "notes.txt";
+    const document = Array.from({ length: 60 }, (_, index) => `Line ${index + 1}`).join("\n");
+    await mockMarkdownViewerApi(page, { initialMarkdown: document, filePath, accessMode: "read_only" });
+    await page.goto("/browse/smb/demo");
+    await page.getByRole("button", { name: `File: ${filePath}`, exact: true }).click();
+    const editor = page.getByRole("textbox", { name: "Text editor", exact: true });
+    await expect(editor).toHaveAttribute("contenteditable", "false");
+    await editor.evaluate((content) => {
+      const scroller = content.closest(".cm-scroller");
+      if (!(scroller instanceof HTMLElement)) throw new Error("Expected a source editor scroller");
+      scroller.scrollTop = scroller.scrollHeight;
+    });
+    await expect.poll(() => editor.evaluate((content) => {
+      const scroller = content.closest(".cm-scroller");
+      const lastLine = content.querySelector(".cm-line:last-child");
+      if (!(scroller instanceof HTMLElement) || !(lastLine instanceof HTMLElement)) return false;
+      const offset = lastLine.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+      return lastLine.textContent === "Line 60" && offset >= -2 && offset <= 64;
+    })).toBe(true);
+  });
+});
+
 test.describe("production unified text editor", () => {
   test.skip(process.env.SAMBEE_E2E_PRODUCTION !== "1", "Requires the production build and approved demo route");
   const filename = "notes.txt";
@@ -4365,6 +4461,7 @@ test.describe("markdown viewer table editing", () => {
     const targetCell = page.locator(".tbl-data-cell .tbl-cell-view").first();
     await targetCell.waitFor();
     const activeCellEditor = await activateCellEditor(targetCell);
+    await expect(activeCellEditor.evaluate((content) => content.style.paddingBottom)).resolves.toBe("");
     await setCaretToCellEnd(activeCellEditor);
 
     await page.keyboard.press("Shift+Enter");
@@ -4532,36 +4629,6 @@ test.describe("markdown editor selection", () => {
       const { head, caretVisible, rightInsetVisible } = await readSourceEditorScroll(editor);
       return { head, caretVisible, rightInsetVisible };
     }).toEqual({ head: LONG_UNWRAPPED_LINE.length, caretVisible: true, rightInsetVisible: true });
-  });
-
-  test("does not add artificial vertical space after a short document", async ({ page }) => {
-    await mockMarkdownViewerApi(page, { initialMarkdown: "Short document" });
-
-    await openMarkdownViewer(page);
-    await enterMarkdownEditMode(page);
-
-    const editor = page.getByRole("textbox", { name: "Markdown editor" });
-
-    await expect.poll(() =>
-      editor.evaluate((content) => {
-        const scroller = content.closest(".cm-editor")?.querySelector(".cm-scroller");
-
-        if (!(scroller instanceof HTMLElement)) {
-          return null;
-        }
-
-        return {
-          hasInlineBottomPadding: content.style.paddingBottom.length > 0,
-          scrollHeight: scroller.scrollHeight,
-          clientHeight: scroller.clientHeight,
-        };
-      })
-    ).toEqual({ hasInlineBottomPadding: false, scrollHeight: expect.any(Number), clientHeight: expect.any(Number) });
-
-    await expect(editor.evaluate((content) => {
-      const scroller = content.closest(".cm-editor")?.querySelector(".cm-scroller");
-      return scroller instanceof HTMLElement && scroller.scrollHeight === scroller.clientHeight;
-    })).resolves.toBe(true);
   });
 
   test("keeps the cursor on a viewport edge while scrolling a wrapped editor with Ctrl+Arrow keys", async ({ page }) => {

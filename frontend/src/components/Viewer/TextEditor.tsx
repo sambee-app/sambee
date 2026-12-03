@@ -1425,7 +1425,6 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
                   },
                   "& .sambee-text-editor .cm-content": {
                     pt: CODEMIRROR_EDITOR_CONTENT_PADDING,
-                    pb: VIEWER_SCROLL_END_PADDING,
                   },
                 }}
               >
