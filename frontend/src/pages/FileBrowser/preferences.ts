@@ -118,7 +118,7 @@ export function useQuickBarKeyboardHints(visibility: QuickBarShortcutHintVisibil
 }
 
 export function readFileBrowserPaneModePreference(): PaneMode {
-  return getConfirmedCurrentUserSetting("browser.pane_mode") ?? "single";
+  return getConfirmedCurrentUserSetting("browser.pane_mode") ?? "dual";
 }
 
 export function setFileBrowserPaneModePreference(paneMode: PaneMode): void {

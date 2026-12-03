@@ -61,6 +61,7 @@ Files opened in the image, Markdown, or PDF viewer can now be deleted (<kbd>Del<
 
 - The row height has been reduced on non-touch devices to increase information density.
 - Fixed keyboard focus issues. When you create a folder, focus moves to the new folder. When you open a folder, focus moves to its first item. When you go up one level, focus returns to the folder you just left.
+- The dual-pane layout is now the default on larger screens.
 
 ### New Keyboard Shortcuts
 

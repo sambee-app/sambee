@@ -39,6 +39,7 @@ Sambee supports one-pane and two-pane browsing, but the two-pane implementation 
 - the active pane decides which pane keyboard shortcuts and toolbar commands target
 - dual-pane mode is desktop-first and collapses to single-pane on compact layouts
 - dual-pane preference and active-pane preference are persisted so the browser can restore the user's working style
+- a fresh desktop workspace uses the saved pane preference, defaulting to dual-pane mode with both panes at the selected location; the welcome screen and compact startup do not save a single-pane preference
 - the viewer opens as a fullscreen overlay from whichever pane launched it rather than being constrained to one pane region
 
 Visual state also matters:
