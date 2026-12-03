@@ -210,8 +210,15 @@ describe("FileBrowser — URL Routing (Phase 3)", () => {
       vi.mocked(api.getConnections).mockResolvedValue(mockConnections);
       await userEvent.setup().click(await screen.findByRole("button", { name: "Refresh Connections" }));
       await waitFor(() => expect(new URLSearchParams(router.state.location.search).get("p2")).toBe("smb/test-server-1"));
-      await userEvent.setup().click(screen.getByRole("button", { name: "Close Settings" }));
       await waitFor(() => expect(screen.getAllByTestId("file-list-container")).toHaveLength(2));
+      await userEvent.setup().click(screen.getByRole("button", { name: "Close Settings" }));
+      await waitFor(() => {
+        expect(screen.queryByTestId("settings-dialog")).not.toBeInTheDocument();
+        expect(screen.getAllByTestId("file-list-container")).toHaveLength(2);
+      });
+      expect(router.state.location.pathname).toBe("/browse/smb/test-server-1");
+      expect(new URLSearchParams(router.state.location.search).get("p2")).toBe("smb/test-server-1");
+      expect(new URLSearchParams(router.state.location.search).has("settings")).toBe(false);
     });
 
     it("keeps a fresh mobile workspace in single-pane mode", async () => {
