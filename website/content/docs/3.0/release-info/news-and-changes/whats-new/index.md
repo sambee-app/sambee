@@ -56,6 +56,7 @@ Files opened in the image, Markdown, or PDF viewer can now be deleted (<kbd>Del<
 
 - Find and replace now save recent search and replacement terms consistently.
 - If an edit lock expires, for example while your computer sleeps, Sambee keeps your changes and tries to resume editing when it detects the loss. It does not repeat a failed Save. If the editor stays read-only, use **Retry editing** when it is available.
+- Scroll past end: you can now scroll the last line near the top of the editor.
 
 ## File Browser
 
