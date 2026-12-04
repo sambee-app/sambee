@@ -185,7 +185,9 @@ vi.mock("react-pdf", () => ({
     rotate,
     renderMode,
     renderTextLayer,
+    onLoadError,
     onLoadSuccess,
+    onRenderError,
     onRenderSuccess,
     onRenderTextLayerSuccess,
   }: {
@@ -196,10 +198,12 @@ vi.mock("react-pdf", () => ({
     rotate?: number;
     renderMode?: "canvas" | "none";
     renderTextLayer?: boolean;
+    onLoadError?: (error: Error) => void;
     onLoadSuccess?: (page: {
       rotate: number;
       getViewport: (params: { scale: number; rotation?: number }) => { width: number; height: number };
     }) => void;
+    onRenderError?: (error: Error) => void;
     onRenderSuccess?: () => void;
     onRenderTextLayerSuccess?: () => void;
   }) => {
@@ -218,7 +222,13 @@ vi.mock("react-pdf", () => ({
       onRenderTextLayerSuccessRef.current = onRenderTextLayerSuccess;
     }, [onLoadSuccess, onRenderSuccess, onRenderTextLayerSuccess]);
 
+    // biome-ignore lint/correctness/useExhaustiveDependencies: React-PDF does not report a load error again when the callback changes.
     useEffect(() => {
+      const loadError = mockPageLoadErrors.get(pageNumber);
+      if (loadError) {
+        onLoadError?.(loadError);
+        return;
+      }
       onLoadSuccessRef.current?.({
         rotate: intrinsicRotation,
         getViewport: ({ rotation: viewportRotation }) =>
@@ -226,11 +236,16 @@ vi.mock("react-pdf", () => ({
             ? { width: pageHeight, height: pageWidth }
             : { width: pageWidth, height: pageHeight },
       });
-    }, [intrinsicRotation, pageWidth]);
+    }, [intrinsicRotation, pageNumber, pageWidth]);
 
-    // biome-ignore lint/correctness/useExhaustiveDependencies: React-PDF renders a new canvas when these props change.
+    // biome-ignore lint/correctness/useExhaustiveDependencies: React-PDF captures the error callback when canvas rendering starts.
     useEffect(() => {
       if (renderMode !== "canvas") return;
+      const failRender = mockPageRenderFailures.get(pageNumber);
+      if (failRender) {
+        failRender(onRenderError);
+        return;
+      }
       if (mockPageRenderDelayMs > 0) {
         const renderTimer = window.setTimeout(() => onRenderSuccessRef.current?.(), mockPageRenderDelayMs);
         return () => window.clearTimeout(renderTimer);
@@ -295,6 +310,8 @@ let capturedDocumentPasswordHandler: ((callback: (password: string | null) => vo
 let submittedPdfPassword: string | null = null;
 let mockTextExtractionDelayMs = 0;
 let mockPageRenderDelayMs = 0;
+const mockPageLoadErrors = new Map<number, Error>();
+const mockPageRenderFailures = new Map<number, (reportError?: (error: Error) => void) => void>();
 
 function mockMatchMedia(matches: boolean, reducedMotion = false) {
   Object.defineProperty(window, "matchMedia", {
@@ -412,6 +429,8 @@ describe("PDFViewer", () => {
     submittedPdfPassword = null;
     mockTextExtractionDelayMs = 0;
     mockPageRenderDelayMs = 0;
+    mockPageLoadErrors.clear();
+    mockPageRenderFailures.clear();
     mockCreateObjectURL.mockImplementation(() => `blob:mock-url-${++mockBlobUrlCounter}`);
     mockMatchMedia(false);
     Object.defineProperty(globalThis, "navigator", {
@@ -1272,6 +1291,41 @@ describe("PDFViewer", () => {
         expect(getActivePdfPage()).toHaveAttribute("data-page", "1");
         expect(getActivePdfPage().querySelector("canvas")).toBe(firstCanvas);
       });
+    });
+
+    it.each(["load", "render"] as const)("offers recovery after swiping to a page that failed to %s", async (stage) => {
+      mockMatchMedia(true);
+      const failure = new Error(`Could not ${stage} page 2`);
+      if (stage === "load") {
+        mockPageLoadErrors.set(2, failure);
+      } else {
+        mockPageRenderFailures.set(2, (reportError) => reportError?.(failure));
+      }
+      renderPDFViewer();
+      await waitForPageNavigationReady();
+      expect(getActivePdfPage()).toHaveAttribute("data-page", "1");
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+      dragCarousel(screen.getByTestId("pdf-viewer-content"), 300, 200, 50, 200);
+
+      expect(await screen.findByRole("button", { name: "Try compatibility mode" })).toBeEnabled();
+      expect(screen.getByRole("alert")).toHaveTextContent(failure.message);
+    });
+
+    it("offers recovery if rendering fails after swiping to a page that was still rendering", async () => {
+      mockMatchMedia(true);
+      const failRender = vi.fn<(reportError?: (error: Error) => void) => void>();
+      mockPageRenderFailures.set(2, failRender);
+      renderPDFViewer();
+      await waitForPageNavigationReady();
+      await waitFor(() => expect(failRender).toHaveBeenCalledTimes(1));
+
+      dragCarousel(screen.getByTestId("pdf-viewer-content"), 300, 200, 50, 200);
+      await waitFor(() => expect(getActivePdfPage()).toHaveAttribute("data-page", "2"));
+      act(() => failRender.mock.calls[0]?.[0]?.(new Error("Could not render page 2")));
+
+      expect(await screen.findByRole("button", { name: "Try compatibility mode" })).toBeEnabled();
+      expect(screen.getByRole("alert")).toHaveTextContent("Could not render page 2");
     });
 
     it("moves the page track during a mobile drag and prevents text selection", async () => {

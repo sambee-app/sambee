@@ -20,7 +20,7 @@ import type { PDFPageProxy } from "pdfjs-dist";
 import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Document, Page, pdfjs } from "react-pdf";
+import { Document, Page, type PageProps, pdfjs } from "react-pdf";
 import { PreviewUnavailableError } from "../../services/previewPolicy";
 import "react-pdf/dist/Page/AnnotationLayer.css";
 import "react-pdf/dist/Page/TextLayer.css";
@@ -127,6 +127,38 @@ function getPdfLoadPhaseMessage(phase: PdfLoadPhase): string {
 
 function normalizeRotation(rotation: number): number {
   return ((rotation % FULL_ROTATION_DEGREES) + FULL_ROTATION_DEGREES) % FULL_ROTATION_DEGREES;
+}
+
+function PdfPage({
+  onActiveError,
+  devicePixelRatio,
+  renderMode,
+  rotate,
+  scale,
+  width,
+  ...props
+}: Omit<PageProps, "onLoadError" | "onRenderError"> & { onActiveError?: (error: Error) => void }) {
+  const renderConfig = useMemo(
+    () => ({ devicePixelRatio, renderMode, rotate, scale, width }),
+    [devicePixelRatio, renderMode, rotate, scale, width]
+  );
+  const [failure, setFailure] = useState<{ error: Error; renderConfig?: typeof renderConfig } | null>(null);
+
+  // React-PDF does not report an earlier failure again when a neighboring page becomes active.
+  useEffect(() => {
+    if (failure && (!failure.renderConfig || failure.renderConfig === renderConfig)) {
+      onActiveError?.(failure.error);
+    }
+  }, [failure, onActiveError, renderConfig]);
+
+  return (
+    <Page
+      {...props}
+      {...renderConfig}
+      onLoadError={(error) => setFailure({ error })}
+      onRenderError={(error) => setFailure({ error, renderConfig })}
+    />
+  );
 }
 
 function getScreenProfile(): { width: number; height: number; zoomPercent: number } {
@@ -962,7 +994,8 @@ const PDFViewer: React.FC<ViewerComponentProps> = ({
           }}
           data-page-number={isActive ? pageNumber : undefined}
         >
-          <Page
+          <PdfPage
+            key={pdfLoadSession}
             canvasRef={isActive ? canvasRef : undefined}
             pageNumber={pageNumber}
             scale={layout?.renderScale}
@@ -974,8 +1007,7 @@ const PDFViewer: React.FC<ViewerComponentProps> = ({
             renderAnnotationLayer={renderLayers}
             loading={null}
             onLoadSuccess={(page) => handlePageLoadSuccess(pageNumber, page)}
-            onLoadError={isActive ? handlePageRenderError : undefined}
-            onRenderError={isActive ? handlePageRenderError : undefined}
+            onActiveError={isActive ? handlePageRenderError : undefined}
             onRenderSuccess={
               isActive
                 ? () => {
