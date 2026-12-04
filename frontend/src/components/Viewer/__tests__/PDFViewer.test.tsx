@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render as renderBase, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { type ComponentProps, type ReactNode, useCallback, useEffect, useRef } from "react";
+import { type ComponentProps, type ReactNode, type Ref, useCallback, useEffect, useRef } from "react";
 import type { Mock } from "vitest";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ContentProviderRegistryContext } from "../../../pages/FileBrowser/contentProviders";
@@ -178,19 +178,23 @@ vi.mock("react-pdf", () => ({
     );
   },
   Page: ({
+    canvasRef,
     pageNumber,
     scale,
     width,
     rotate,
+    renderMode,
     renderTextLayer,
     onLoadSuccess,
     onRenderSuccess,
     onRenderTextLayerSuccess,
   }: {
+    canvasRef?: Ref<HTMLCanvasElement>;
     pageNumber: number;
     scale?: number;
     width?: number;
     rotate?: number;
+    renderMode?: "canvas" | "none";
     renderTextLayer?: boolean;
     onLoadSuccess?: (page: {
       rotate: number;
@@ -222,15 +226,24 @@ vi.mock("react-pdf", () => ({
             ? { width: pageHeight, height: pageWidth }
             : { width: pageWidth, height: pageHeight },
       });
+    }, [intrinsicRotation, pageWidth]);
+
+    // biome-ignore lint/correctness/useExhaustiveDependencies: React-PDF renders a new canvas when these props change.
+    useEffect(() => {
+      if (renderMode !== "canvas") return;
       if (mockPageRenderDelayMs > 0) {
         const renderTimer = window.setTimeout(() => onRenderSuccessRef.current?.(), mockPageRenderDelayMs);
         return () => window.clearTimeout(renderTimer);
       }
       onRenderSuccessRef.current?.();
+    }, [pageNumber, renderMode, effectiveRotation, scale, width]);
+
+    // biome-ignore lint/correctness/useExhaustiveDependencies: React-PDF also renders a new text layer when its canvas geometry changes.
+    useEffect(() => {
       if (renderTextLayer && pageNumber !== mockMissingTextLayerPage) {
         onRenderTextLayerSuccessRef.current?.();
       }
-    }, [intrinsicRotation, pageNumber, pageWidth, renderTextLayer]);
+    }, [pageNumber, renderTextLayer, effectiveRotation, scale, width]);
 
     const textLayerSpans =
       pageNumber === 1
@@ -241,7 +254,7 @@ vi.mock("react-pdf", () => ({
 
     return (
       <div data-testid="pdf-page" data-page={pageNumber} data-scale={scale} data-width={width} data-rotate={effectiveRotation}>
-        <canvas />
+        {renderMode === "canvas" && <canvas key={`${pageNumber}/${scale}/${width}/${effectiveRotation}`} ref={canvasRef} />}
         {renderTextLayer && pageNumber !== mockMissingTextLayerPage && (
           <div className="react-pdf__Page__textContent">
             {textLayerSpans.map((text) => (
@@ -1231,25 +1244,33 @@ describe("PDFViewer", () => {
       });
     });
 
-    it("navigates between pages with horizontal mobile swipes", async () => {
+    it("keeps the fitted canvas when a mobile swipe promotes a neighboring page", async () => {
       mockMatchMedia(true);
       renderPDFViewer();
 
       await waitFor(() => {
-        expect(getActivePdfPage()).toHaveAttribute("data-page", "1");
+        expect(getActivePdfPage().querySelector("canvas")).toBeInTheDocument();
       });
+
+      const firstCanvas = getActivePdfPage().querySelector("canvas");
+      const landscapePage = screen.getAllByTestId("pdf-page").find((page) => page.dataset["page"] === "2");
+      expect(Number(landscapePage?.dataset["scale"])).toBeCloseTo(800 / 1224);
+      const landscapeCanvas = landscapePage?.querySelector("canvas");
+      expect(landscapeCanvas).toBeInTheDocument();
 
       const content = screen.getByTestId("pdf-viewer-content");
       dragCarousel(content, 300, 200, 50, 200);
 
       await waitFor(() => {
         expect(getActivePdfPage()).toHaveAttribute("data-page", "2");
+        expect(getActivePdfPage().querySelector("canvas")).toBe(landscapeCanvas);
       });
 
       dragCarousel(content, 50, 200, 300, 200);
 
       await waitFor(() => {
         expect(getActivePdfPage()).toHaveAttribute("data-page", "1");
+        expect(getActivePdfPage().querySelector("canvas")).toBe(firstCanvas);
       });
     });
 
@@ -1257,13 +1278,9 @@ describe("PDFViewer", () => {
       mockMatchMedia(true);
       renderPDFViewer();
 
-      await waitFor(() => {
-        expect(screen.getByTestId("pdf-swipe-track")).toBeInTheDocument();
-      });
-
       const content = screen.getByTestId("pdf-viewer-content");
+      await waitFor(() => expect(content).toHaveStyle({ touchAction: "none", userSelect: "none" }));
       const track = screen.getByTestId("pdf-swipe-track");
-      expect(content).toHaveStyle({ touchAction: "pan-y", userSelect: "none" });
       const initialTransform = track.style.transform;
 
       fireEvent.pointerDown(content, {
@@ -1285,7 +1302,7 @@ describe("PDFViewer", () => {
 
       await waitFor(() => {
         expect(track.style.transform).not.toBe(initialTransform);
-        expect(track.style.transform).toMatch(/(?:\+ -|- )[1-9]\d*px/);
+        expect(track.style.transform).toMatch(/translate3d\(-[1-9]\d*px/);
       });
 
       fireEvent.pointerUp(window, { pointerId: 1, pointerType: "touch", isPrimary: true, clientX: 200, clientY: 200 });
@@ -1397,11 +1414,62 @@ describe("PDFViewer", () => {
       });
 
       const content = screen.getByTestId("pdf-viewer-content");
-      expect(content).toHaveStyle({ touchAction: "auto", userSelect: "auto" });
+      expect(content).toHaveStyle({ touchAction: "none", userSelect: "auto" });
       fireEvent.pointerDown(content, { pointerId: 1, pointerType: "touch", isPrimary: true, clientX: 300, clientY: 200 });
       fireEvent.pointerUp(content, { pointerId: 1, pointerType: "touch", isPrimary: true, clientX: 200, clientY: 200 });
 
       expect(screen.getByTestId("pdf-page")).toHaveAttribute("data-page", "1");
+    });
+
+    it("previews a pinch without rerendering, commits zoom without turning the page, and can reset", async () => {
+      mockMatchMedia(true);
+      renderPDFViewer();
+      await waitForPageNavigationReady();
+
+      const content = screen.getByTestId("pdf-viewer-content");
+      const page = getActivePdfPage();
+      const surface = page.closest<HTMLElement>("[data-page-number]");
+      if (!surface) throw new Error("Missing PDF page surface");
+      vi.spyOn(surface, "getBoundingClientRect").mockImplementation(
+        () => new DOMRect(100, 0, Number.parseFloat(surface.style.width), Number.parseFloat(surface.style.height))
+      );
+      vi.spyOn(content, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 800, 600));
+      const snapshot = surface.querySelector<HTMLCanvasElement>("canvas[hidden]");
+      if (!snapshot) throw new Error("Missing PDF zoom preview canvas");
+      const drawImage = vi.fn();
+      vi.spyOn(snapshot, "getContext").mockReturnValue({ drawImage } as unknown as CanvasRenderingContext2D);
+      const originalScale = Number(page.dataset["scale"]);
+      const originalCanvas = page.querySelector("canvas");
+      const touches = (left: number, right: number) => [
+        { identifier: 1, target: content, clientX: left, clientY: 250 },
+        { identifier: 2, target: content, clientX: right, clientY: 250 },
+      ];
+
+      fireEvent.pointerDown(content, { pointerId: 1, pointerType: "touch", isPrimary: true, clientX: 500, clientY: 250, buttons: 1 });
+      fireEvent.pointerMove(window, { pointerId: 1, pointerType: "touch", clientX: 250, clientY: 250, buttons: 1 });
+      fireEvent.touchStart(content, { touches: touches(250, 350) });
+      fireEvent.touchMove(content, { touches: touches(200, 400) });
+      expect(surface.style.transform).toContain("scale(2)");
+      expect(page.querySelector("canvas")).toBe(originalCanvas);
+      expect(Number(page.dataset["scale"])).toBe(originalScale);
+
+      mockPageRenderDelayMs = 100;
+      fireEvent.touchEnd(content, { touches: touches(200, 400).slice(0, 1) });
+      fireEvent.pointerUp(window, { pointerId: 1, pointerType: "touch", clientX: 200, clientY: 250 });
+      expect(getActivePdfPage()).toHaveAttribute("data-page", "1");
+      expect(Number(page.dataset["scale"])).toBeCloseTo(2 * originalScale);
+      expect(drawImage).toHaveBeenCalledWith(originalCanvas, 0, 0);
+      expect(snapshot).not.toHaveAttribute("hidden");
+      await waitFor(() => expect(snapshot).toHaveAttribute("hidden"));
+
+      const { scrollLeft, scrollTop } = content;
+      dragCarousel(content, 400, 250, 150, 200);
+      expect(content.scrollLeft).toBeGreaterThan(scrollLeft);
+      expect(content.scrollTop).toBeGreaterThan(scrollTop);
+      expect(getActivePdfPage()).toHaveAttribute("data-page", "1");
+      fireEvent.click(screen.getByRole("button", { name: "Reset zoom" }));
+      expect(Number(page.dataset["scale"])).toBe(originalScale);
+      expect(screen.getByTestId("pdf-swipe-track")).toBeInTheDocument();
     });
 
     it("respects page boundaries (1 to numPages)", async () => {
@@ -1682,10 +1750,7 @@ describe("PDFViewer", () => {
 
     it("focuses the search input when Ctrl+F opens the search panel", async () => {
       renderPDFViewer();
-
-      await waitFor(() => {
-        expect(screen.getByTestId("pdf-page")).toBeInTheDocument();
-      });
+      await waitForPageNavigationReady();
 
       fireEvent.keyDown(document, { key: "f", ctrlKey: true });
 
@@ -1820,12 +1885,8 @@ describe("PDFViewer", () => {
       renderPDFViewer();
 
       await waitFor(() => {
-        expect(screen.getByTestId("pdf-page")).toBeInTheDocument();
+        expect(Number(screen.getByTestId("pdf-page").dataset["scale"])).toBeCloseTo(600 / 792);
       });
-
-      // Component doesn't display mode text, just verify page renders with scale
-      const page = screen.getByTestId("pdf-page");
-      expect(page).toHaveAttribute("data-scale");
     });
 
     it("fits landscape pages using their own viewport and settles after navigation", async () => {

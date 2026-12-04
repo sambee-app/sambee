@@ -287,6 +287,8 @@ The current shared-toolbar consumers are:
 
 The PDF viewer keeps the document hidden and its controls disabled until the active page's canvas has rendered. The loading indicator and text appear only after 500 ms. A fast load shows neither. Each new document, retry, or compatibility attempt starts a new feedback delay. Readiness does not wait for text extraction or a minimum indicator display time.
 
+On phones, the fit-page carousel keeps the current page and its available neighbors mounted by page number. Each canvas uses its own page dimensions and rotation, so a swipe can bring a neighbor into view without rendering it again. A pinch takes control from the swipe. The viewer scales the current page as a preview, then renders at the new scale once and keeps the preview visible until the new canvas is ready.
+
 Escape, Cancel, and the mobile back action in the password dialog cancel the current PDF load. Cancellation clears the password, unmounts the document to destroy its PDF.js loading task, releases its blob URL, and shows a notice with Retry. It does not submit an empty or null password, and it does not request compatibility processing. Downloading the original remains available through the viewer's existing download action. Only an explicit retry can start a new password request after cancellation.
 
 Password callbacks belong to one load session. The viewer ignores callbacks from canceled or replaced sessions. An incorrect password can request another attempt within the same active session.
