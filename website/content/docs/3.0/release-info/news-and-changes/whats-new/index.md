@@ -46,6 +46,11 @@ Files opened in the image, Markdown, or PDF viewer can now be deleted (<kbd>Del<
 
 - If an image can't be opened, the viewer no longer shows the previous image behind the error message.
 
+## PDF Viewer
+
+- Fixed flickering after swiping to the next page on phones.
+- Added pinch to zoom and drag to move around the page.
+
 ## Markdown Viewer
 
 ### Improvements

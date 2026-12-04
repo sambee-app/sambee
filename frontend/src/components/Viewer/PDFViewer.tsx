@@ -1,4 +1,4 @@
-import { Visibility, VisibilityOff } from "@mui/icons-material";
+import { FitScreen, Visibility, VisibilityOff } from "@mui/icons-material";
 import {
   Alert,
   Box,
@@ -15,11 +15,12 @@ import {
   useTheme,
 } from "@mui/material";
 import { animated, useSpring } from "@react-spring/web";
-import { useDrag } from "@use-gesture/react";
+import { useGesture } from "@use-gesture/react";
+import type { PDFPageProxy } from "pdfjs-dist";
 import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Document, Page, pdfjs } from "react-pdf";
+import { Document, Page, type PageProps, pdfjs } from "react-pdf";
 import { PreviewUnavailableError } from "../../services/previewPolicy";
 import "react-pdf/dist/Page/AnnotationLayer.css";
 import "react-pdf/dist/Page/TextLayer.css";
@@ -57,6 +58,7 @@ import { ResponsiveDialogShell } from "../Dialog/ResponsiveDialogShell";
 import { DialogOperationContext } from "../FileBrowser/DialogOperationContext";
 import { KeyboardShortcutsHelp } from "../KeyboardShortcutsHelp";
 import { settingsUtilityButtonSx } from "../Settings/settingsButtonStyles";
+import { getMobilePdfPixelRatio, type PdfZoomMode, usePdfPinchZoom } from "./usePdfPinchZoom";
 import { useViewerDeleteAction } from "./useViewerDeleteAction";
 import { ViewerControls, ViewerFilenameBadge } from "./ViewerControls";
 import { downloadViewerBlob } from "./viewerContent";
@@ -72,9 +74,14 @@ const PDF_DOCUMENT_OPTIONS = {
   wasmUrl: `${PDFJS_ASSET_BASE_URL}wasm/`,
 };
 
-type ZoomMode = "fit-page" | "fit-width" | number;
 type PdfSourceVariant = "original" | "normalized";
 type PdfPasswordCallback = (password: string | null) => void;
+
+interface PdfPageGeometry {
+  width: number;
+  height: number;
+  rotation: number;
+}
 
 const SWIPE_COMMIT_DISTANCE_RATIO = 0.22;
 const SWIPE_COMMIT_VELOCITY = 0.5;
@@ -83,7 +90,6 @@ const SWIPE_SPRING_CONFIG = {
   tension: 320,
   friction: 32,
 };
-const CAROUSEL_CENTER_OFFSET = "-33.333333%";
 const SCREEN_DERIVATIVE_ZOOM_PERCENT = 200;
 const FULL_ROTATION_DEGREES = 360;
 const PDF_LOADING_TEXT_DELAY_MS = 500;
@@ -121,6 +127,38 @@ function getPdfLoadPhaseMessage(phase: PdfLoadPhase): string {
 
 function normalizeRotation(rotation: number): number {
   return ((rotation % FULL_ROTATION_DEGREES) + FULL_ROTATION_DEGREES) % FULL_ROTATION_DEGREES;
+}
+
+function PdfPage({
+  onActiveError,
+  devicePixelRatio,
+  renderMode,
+  rotate,
+  scale,
+  width,
+  ...props
+}: Omit<PageProps, "onLoadError" | "onRenderError"> & { onActiveError?: (error: Error) => void }) {
+  const renderConfig = useMemo(
+    () => ({ devicePixelRatio, renderMode, rotate, scale, width }),
+    [devicePixelRatio, renderMode, rotate, scale, width]
+  );
+  const [failure, setFailure] = useState<{ error: Error; renderConfig?: typeof renderConfig } | null>(null);
+
+  // React-PDF does not report an earlier failure again when a neighboring page becomes active.
+  useEffect(() => {
+    if (failure && (!failure.renderConfig || failure.renderConfig === renderConfig)) {
+      onActiveError?.(failure.error);
+    }
+  }, [failure, onActiveError, renderConfig]);
+
+  return (
+    <Page
+      {...props}
+      {...renderConfig}
+      onLoadError={(error) => setFailure({ error })}
+      onRenderError={(error) => setFailure({ error, renderConfig })}
+    />
+  );
 }
 
 function getScreenProfile(): { width: number; height: number; zoomPercent: number } {
@@ -168,7 +206,7 @@ const PDFViewer: React.FC<ViewerComponentProps> = ({
   const { t } = useTranslation();
   const [numPages, setNumPages] = useState<number>(0);
   const [currentPage, setCurrentPage] = useState<number>(1);
-  const [scale, setScale] = useState<ZoomMode>("fit-page");
+  const [scale, setScale] = useState<PdfZoomMode>("fit-page");
   const [pdfUrl, setPdfUrl] = useState<string | null>(null);
   const [shareFile, setShareFile] = useState<File | null>(null);
   const [pdfLoadPhase, setPdfLoadPhase] = useState<PdfLoadPhase>("downloading");
@@ -187,12 +225,12 @@ const PDFViewer: React.FC<ViewerComponentProps> = ({
   const [currentMatch, setCurrentMatch] = useState<number>(0);
   const [containerWidth, setContainerWidth] = useState<number>(0);
   const [containerHeight, setContainerHeight] = useState<number>(0);
-  const [pdfPageWidth, setPdfPageWidth] = useState<number>(612); // Default to US Letter
-  const [pdfPageHeight, setPdfPageHeight] = useState<number>(792);
   const [userRotation, setUserRotation] = useState<number>(0); // 0, 90, 180, 270
-  const [pageIntrinsicRotations, setPageIntrinsicRotations] = useState<Map<number, number>>(new Map());
+  const [pageGeometries, setPageGeometries] = useState<ReadonlyMap<number, PdfPageGeometry>>(new Map());
   const containerRef = useRef<HTMLDivElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
+  const { pageRef, canvasRef, previewRef, update: updatePinch, cancel: cancelPinch, clearSnapshot } = usePdfPinchZoom(containerRef, scale);
+  const suppressDragRef = useRef(false);
   const pendingSwipePageRef = useRef<number | null>(null);
   const swipeTransitionIdRef = useRef(0);
   const numPagesRef = useRef(0);
@@ -399,7 +437,7 @@ const PDFViewer: React.FC<ViewerComponentProps> = ({
         setNumPages(0);
         setCurrentPage(1);
         setRenderedTextLayerPage(null);
-        setPageIntrinsicRotations(new Map());
+        setPageGeometries(new Map());
         pageTextsRef.current = new Map();
         searchedPageTextsRef.current = null;
         setPageTexts(new Map());
@@ -596,42 +634,38 @@ const PDFViewer: React.FC<ViewerComponentProps> = ({
     containerRef.current.focus();
   }, [isPdfLoading, error, searchPanelOpen]);
 
-  // Calculate page scale based on zoom mode
-  const { pageScale, pageWidth } = useMemo(() => {
-    if (scale === "fit-page") {
-      // Wait for container dimensions to be measured
-      if (containerWidth === 0 || containerHeight === 0) {
-        return {
-          pageScale: 1.0,
-          pageWidth: undefined,
-        };
-      }
+  function getPageLayout(pageNumber: number) {
+    const geometry = pageGeometries.get(pageNumber);
+    if (!geometry) return undefined;
 
-      // Fit entire page in viewport (like object-fit: contain)
-      const widthRatio = containerWidth / pdfPageWidth;
-      const heightRatio = containerHeight / pdfPageHeight;
-      const finalScale = Math.min(widthRatio, heightRatio);
-
-      return {
-        pageScale: finalScale,
-        pageWidth: undefined,
-      };
-    }
-
-    if (scale === "fit-width") {
-      // Fit width, allow vertical scrolling - use full container width
-      return {
-        pageScale: undefined,
-        pageWidth: Math.max(100, containerWidth),
-      };
-    }
-
-    // Numeric zoom level
+    const rotation = normalizeRotation(geometry.rotation + userRotation);
+    const sideways = rotation % 180 !== 0;
+    const width = sideways ? geometry.height : geometry.width;
+    const height = sideways ? geometry.width : geometry.height;
+    const fitScale = Math.min(containerWidth / width, containerHeight / height);
+    const renderWidth = scale === "fit-width" ? Math.max(100, containerWidth) : undefined;
+    const renderScale = typeof scale === "number" ? scale : scale === "fit-page" ? fitScale : undefined;
+    const effectiveScale = renderScale ?? (renderWidth ?? width) / width;
     return {
-      pageScale: scale,
-      pageWidth: undefined,
+      rotation,
+      fitScale,
+      renderScale,
+      renderWidth,
+      effectiveScale,
+      width: Math.max(1, Math.floor(width * effectiveScale)),
+      height: Math.max(1, Math.floor(height * effectiveScale)),
     };
-  }, [scale, containerWidth, containerHeight, pdfPageWidth, pdfPageHeight]);
+  }
+
+  const activePageLayout = getPageLayout(currentPage);
+  const pageScale = activePageLayout?.effectiveScale;
+  const mobileViewport = isMobile && !swipeNavigationEnabled;
+  const gesturesEnabled = isMobile && !isPdfLoading && !error && Boolean(activePageLayout);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: A preview belongs to this page, source, and viewport geometry.
+  useLayoutEffect(() => {
+    cancelPinch();
+  }, [cancelPinch, containerHeight, containerWidth, currentPage, gesturesEnabled, pdfUrl, userRotation]);
 
   // Handle document load success
   const handleDocumentLoadSuccess = useCallback(
@@ -790,43 +824,21 @@ const PDFViewer: React.FC<ViewerComponentProps> = ({
     [connectionId, contentProviders, path, pdfSourceVariant, virtualSource]
   );
 
-  const handlePageLoadSuccess = useCallback(
-    // biome-ignore lint/suspicious/noExplicitAny: PDF.js page type not fully typed
-    (pageNumber: number, isActive: boolean, page: any) => {
-      const intrinsicRotation = normalizeRotation(page.rotate ?? 0);
-      const effectiveRotation = normalizeRotation(intrinsicRotation + userRotation);
-      setPageIntrinsicRotations((rotations) => {
-        if (rotations.get(pageNumber) === intrinsicRotation) {
-          return rotations;
-        }
-        const nextRotations = new Map(rotations);
-        nextRotations.set(pageNumber, intrinsicRotation);
-        return nextRotations;
-      });
-
-      if (!isActive) {
-        return;
+  const handlePageLoadSuccess = useCallback((pageNumber: number, page: Pick<PDFPageProxy, "rotate" | "getViewport">) => {
+    const rotation = normalizeRotation(page.rotate ?? 0);
+    const { width, height } = page.getViewport({ scale: 1, rotation: 0 });
+    setPageGeometries((geometries) => {
+      const previous = geometries.get(pageNumber);
+      if (previous?.width === width && previous.height === height && previous.rotation === rotation) {
+        return geometries;
       }
-
-      const viewport = page.getViewport({ scale: 1.0, rotation: effectiveRotation });
-      setPdfPageWidth((width) => (width === viewport.width ? width : viewport.width));
-      setPdfPageHeight((height) => (height === viewport.height ? height : viewport.height));
-    },
-    [userRotation]
-  );
+      return new Map(geometries).set(pageNumber, { width, height, rotation });
+    });
+  }, []);
 
   const handleActiveTextLayerRenderSuccess = useCallback(() => {
     setRenderedTextLayerPage(currentPage);
   }, [currentPage]);
-
-  const handleInitialPageRenderSuccess = useCallback(
-    (pageNumber: number, isActive: boolean) => {
-      if (isActive && pageNumber === currentPage) {
-        setPdfLoadPhase("ready");
-      }
-    },
-    [currentPage]
-  );
 
   // Page navigation
   const handlePageChange = useCallback(
@@ -863,83 +875,161 @@ const PDFViewer: React.FC<ViewerComponentProps> = ({
     setIsSwipeTransitioning(false);
   }, [carouselApi, currentPage]);
 
-  const bindSwipeDrag = useDrag(
-    ({ active, movement: [movementX], velocity: [velocityX] }) => {
-      if (!swipeNavigationEnabled || isSwipeTransitioning || containerWidth === 0) {
-        return;
-      }
+  const bindGestures = useGesture(
+    {
+      onPinch: ({ first, last, canceled, origin, offset: [factor], event }) => {
+        if (!gesturesEnabled || !activePageLayout) return;
+        if (first) {
+          suppressDragRef.current = true;
+          cancelSwipeTransition();
+        }
+        updatePinch({
+          first,
+          last,
+          canceled: canceled || event.type === "touchcancel" || event.type === "pointercancel",
+          origin,
+          factor,
+          fitScale: activePageLayout.fitScale,
+          renderedScale: activePageLayout.effectiveScale,
+          inCarousel: swipeNavigationEnabled,
+          commit: setScale,
+        });
+      },
+      onDrag: ({ active, canceled, delta: [deltaX, deltaY], movement: [movementX], velocity: [velocityX], event }) => {
+        if (!gesturesEnabled || suppressDragRef.current || isSwipeTransitioning || containerWidth === 0) return;
+        if (canceled || event.type === "pointercancel") {
+          cancelSwipeTransition();
+          return;
+        }
+        if (!swipeNavigationEnabled) {
+          const container = containerRef.current;
+          if (active && container) {
+            container.scrollLeft -= deltaX;
+            container.scrollTop -= deltaY;
+          }
+          return;
+        }
 
-      if (active) {
+        if (active) {
+          const pageDelta = movementX < 0 ? 1 : -1;
+          const targetPage = currentPage + pageDelta;
+          const resistance = targetPage < 1 || targetPage > numPages ? SWIPE_EDGE_RESISTANCE : 1;
+
+          carouselApi.start({
+            carouselX: movementX * resistance,
+            immediate: true,
+          });
+          return;
+        }
+
         const pageDelta = movementX < 0 ? 1 : -1;
         const targetPage = currentPage + pageDelta;
-        const resistance = targetPage < 1 || targetPage > numPages ? SWIPE_EDGE_RESISTANCE : 1;
+        const hasTargetPage = targetPage >= 1 && targetPage <= numPages;
+        const hasReachedDistanceThreshold = Math.abs(movementX) >= containerWidth * SWIPE_COMMIT_DISTANCE_RATIO;
+        const hasReachedVelocityThreshold = Math.abs(velocityX) >= SWIPE_COMMIT_VELOCITY;
+
+        if (hasTargetPage && (hasReachedDistanceThreshold || hasReachedVelocityThreshold)) {
+          const transitionId = swipeTransitionIdRef.current + 1;
+          swipeTransitionIdRef.current = transitionId;
+          pendingSwipePageRef.current = targetPage;
+          setIsSwipeTransitioning(true);
+          carouselApi.start({
+            carouselX: -pageDelta * containerWidth,
+            config: {
+              ...SWIPE_SPRING_CONFIG,
+              velocity: -pageDelta * velocityX,
+            },
+            onRest: () => {
+              if (swipeTransitionIdRef.current === transitionId) {
+                handlePageChange(targetPage, true);
+              }
+            },
+          });
+          return;
+        }
 
         carouselApi.start({
-          carouselX: movementX * resistance,
-          immediate: true,
+          carouselX: 0,
+          config: SWIPE_SPRING_CONFIG,
         });
-        return;
-      }
-
-      const pageDelta = movementX < 0 ? 1 : -1;
-      const targetPage = currentPage + pageDelta;
-      const hasTargetPage = targetPage >= 1 && targetPage <= numPages;
-      const hasReachedDistanceThreshold = Math.abs(movementX) >= containerWidth * SWIPE_COMMIT_DISTANCE_RATIO;
-      const hasReachedVelocityThreshold = Math.abs(velocityX) >= SWIPE_COMMIT_VELOCITY;
-
-      if (hasTargetPage && (hasReachedDistanceThreshold || hasReachedVelocityThreshold)) {
-        const transitionId = swipeTransitionIdRef.current + 1;
-        swipeTransitionIdRef.current = transitionId;
-        pendingSwipePageRef.current = targetPage;
-        setIsSwipeTransitioning(true);
-        carouselApi.start({
-          carouselX: -pageDelta * containerWidth,
-          config: {
-            ...SWIPE_SPRING_CONFIG,
-            velocity: -pageDelta * velocityX,
-          },
-          onRest: () => {
-            if (swipeTransitionIdRef.current === transitionId) {
-              handlePageChange(targetPage, true);
-            }
-          },
-        });
-        return;
-      }
-
-      carouselApi.start({
-        carouselX: 0,
-        config: SWIPE_SPRING_CONFIG,
-      });
+      },
     },
     {
-      axis: "x",
-      enabled: swipeNavigationEnabled && !isSwipeTransitioning,
-      filterTaps: true,
-      pointer: { capture: false },
+      enabled: gesturesEnabled,
+      drag: { axis: swipeNavigationEnabled ? "x" : undefined, filterTaps: true, pointer: { capture: false, keys: false } },
+      pinch: { pointer: { touch: true }, pinchOnWheel: false, from: [1, 0] },
     }
   );
 
-  const renderPdfPage = (pageNumber: number, isActive: boolean) => {
-    const intrinsicRotation = pageIntrinsicRotations.get(pageNumber);
-    const effectiveRotation = intrinsicRotation === undefined ? undefined : normalizeRotation(intrinsicRotation + userRotation);
+  const renderPdfPage = (pageNumber: number) => {
+    const isActive = pageNumber === currentPage;
+    const layout = getPageLayout(pageNumber);
+    const renderLayers = isActive && Boolean(layout);
 
     return (
-      <div key={pageNumber} style={{ position: "relative", display: "inline-block" }} data-page-number={isActive ? pageNumber : undefined}>
-        <Page
-          pageNumber={pageNumber}
-          scale={pageScale || undefined}
-          width={pageWidth || undefined}
-          rotate={effectiveRotation}
-          renderTextLayer={isActive}
-          renderAnnotationLayer={isActive}
-          loading={null}
-          onLoadSuccess={(page) => handlePageLoadSuccess(pageNumber, isActive, page)}
-          onRenderError={isActive ? handlePageRenderError : undefined}
-          onRenderSuccess={isActive ? () => handleInitialPageRenderSuccess(pageNumber, isActive) : undefined}
-          onRenderTextLayerSuccess={isActive ? handleActiveTextLayerRenderSuccess : undefined}
-        />
-      </div>
+      <Box
+        key={pageNumber}
+        aria-hidden={!isActive || undefined}
+        inert={!isActive}
+        sx={
+          swipeNavigationEnabled
+            ? {
+                position: "absolute",
+                left: `${(pageNumber - currentPage) * 100}%`,
+                width: "100%",
+                height: "100%",
+                display: "grid",
+                placeItems: "center",
+              }
+            : { display: "contents" }
+        }
+      >
+        <div
+          ref={isActive ? pageRef : undefined}
+          style={{
+            position: "relative",
+            display: "inline-block",
+            width: isMobile ? layout?.width : undefined,
+            height: isMobile ? layout?.height : undefined,
+          }}
+          data-page-number={isActive ? pageNumber : undefined}
+        >
+          <PdfPage
+            key={pdfLoadSession}
+            canvasRef={isActive ? canvasRef : undefined}
+            pageNumber={pageNumber}
+            scale={layout?.renderScale}
+            width={layout?.renderWidth}
+            rotate={layout?.rotation}
+            devicePixelRatio={isMobile && layout ? getMobilePdfPixelRatio(layout.width, layout.height) : undefined}
+            renderMode={layout ? "canvas" : "none"}
+            renderTextLayer={renderLayers}
+            renderAnnotationLayer={renderLayers}
+            loading={null}
+            onLoadSuccess={(page) => handlePageLoadSuccess(pageNumber, page)}
+            onActiveError={isActive ? handlePageRenderError : undefined}
+            onRenderSuccess={
+              isActive
+                ? () => {
+                    clearSnapshot();
+                    setPdfLoadPhase("ready");
+                  }
+                : undefined
+            }
+            onRenderTextLayerSuccess={renderLayers ? handleActiveTextLayerRenderSuccess : undefined}
+          />
+          {isMobile && isActive && (
+            <canvas
+              ref={previewRef}
+              hidden
+              aria-hidden
+              width={0}
+              height={0}
+              style={{ position: "absolute", inset: 0, width: "100%", height: "100%", pointerEvents: "none" }}
+            />
+          )}
+        </div>
+      </Box>
     );
   };
 
@@ -969,9 +1059,13 @@ const PDFViewer: React.FC<ViewerComponentProps> = ({
   );
 
   // Zoom controls
-  const handleScaleChange = useCallback((newScale: ZoomMode) => {
-    setScale(newScale);
-  }, []);
+  const handleScaleChange = useCallback(
+    (newScale: PdfZoomMode) => {
+      cancelPinch();
+      setScale(newScale);
+    },
+    [cancelPinch]
+  );
 
   // Download handler
   const handleDownload = useCallback(
@@ -1197,9 +1291,12 @@ const PDFViewer: React.FC<ViewerComponentProps> = ({
     [scale, pageScale, handleScaleChange]
   );
 
-  const handleZoomReset = useCallback((_event?: KeyboardEvent) => {
-    setScale("fit-page");
-  }, []);
+  const handleZoomReset = useCallback(
+    (_event?: KeyboardEvent) => {
+      handleScaleChange("fit-page");
+    },
+    [handleScaleChange]
+  );
 
   const handleToggleFullscreen = useCallback((_event?: KeyboardEvent) => {
     if (!dialogRef.current) return;
@@ -1446,7 +1543,21 @@ const PDFViewer: React.FC<ViewerComponentProps> = ({
           }}
         >
           <ViewerControls
-            actions={deleteAction ? [deleteAction.action] : undefined}
+            actions={[
+              ...(isMobile && scale !== "fit-page"
+                ? [
+                    {
+                      id: "reset-pdf-zoom",
+                      kind: "icon" as const,
+                      icon: <FitScreen />,
+                      label: t("viewer.shortcuts.resetZoom"),
+                      onClick: handleZoomReset,
+                      disabled: isPdfLoading || Boolean(error),
+                    },
+                  ]
+                : []),
+              ...(deleteAction ? [deleteAction.action] : []),
+            ]}
             filename={filename}
             filenameAdornment={readOnlyIndicator}
             toolbarBackground={toolbarBg}
@@ -1469,20 +1580,8 @@ const PDFViewer: React.FC<ViewerComponentProps> = ({
               onPageChange: handlePageChange,
             }}
             zoom={{
-              onZoomIn: () => {
-                if (typeof scale === "number") {
-                  handleScaleChange(scale + 0.25);
-                } else {
-                  handleScaleChange((pageScale || 1.0) + 0.25);
-                }
-              },
-              onZoomOut: () => {
-                if (typeof scale === "number") {
-                  handleScaleChange(Math.max(scale - 0.25, 0.1));
-                } else {
-                  handleScaleChange(Math.max((pageScale || 1.0) - 0.25, 0.1));
-                }
-              },
+              onZoomIn: handleZoomIn,
+              onZoomOut: handleZoomOut,
             }}
             rotation={{
               onRotateLeft: handleRotateLeft,
@@ -1514,15 +1613,23 @@ const PDFViewer: React.FC<ViewerComponentProps> = ({
           ref={containerRef}
           data-testid="pdf-viewer-content"
           tabIndex={0}
-          {...bindSwipeDrag()}
+          {...bindGestures()}
+          onPointerDownCapture={(event) => {
+            suppressDragRef.current = event.pointerType === "touch" && !event.isPrimary;
+          }}
+          onTouchStartCapture={(event) => {
+            suppressDragRef.current = event.touches.length > 1;
+          }}
           sx={{
             flex: 1,
             position: "relative",
             display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
+            alignItems: mobileViewport ? "flex-start" : "center",
+            justifyContent: mobileViewport ? "flex-start" : "center",
+            direction: isMobile ? "ltr" : undefined,
             overflow: swipeNavigationEnabled ? "hidden" : "auto",
-            touchAction: swipeNavigationEnabled ? "pan-y" : "auto",
+            scrollbarWidth: isMobile ? "none" : undefined,
+            touchAction: gesturesEnabled ? "none" : "auto",
             userSelect: swipeNavigationEnabled ? "none" : "auto",
             WebkitUserSelect: swipeNavigationEnabled ? "none" : "auto",
             minHeight: 0,
@@ -1620,8 +1727,9 @@ const PDFViewer: React.FC<ViewerComponentProps> = ({
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "center",
-                width: "100%",
-                height: "100%",
+                width: mobileViewport && activePageLayout ? Math.max(containerWidth, activePageLayout.width) : "100%",
+                height: mobileViewport && activePageLayout ? Math.max(containerHeight, activePageLayout.height) : "100%",
+                flexShrink: mobileViewport ? 0 : undefined,
                 opacity: isPdfLoading ? 0 : 1,
                 visibility: isPdfLoading ? "hidden" : "visible",
                 transition: isPdfLoading ? "none" : `opacity ${revealDuration}ms ease-in-out`,
@@ -1682,44 +1790,26 @@ const PDFViewer: React.FC<ViewerComponentProps> = ({
                   </Box>
                 }
               >
-                {numPages > 0 &&
-                  (swipeNavigationEnabled ? (
-                    <Box data-testid="pdf-swipe-viewport" sx={{ width: "100%", height: "100%", overflow: "hidden" }}>
-                      <animated.div
-                        data-testid="pdf-swipe-track"
-                        style={{
-                          display: "flex",
-                          width: "300%",
-                          height: "100%",
-                          transform: carouselX.to((offset) => `translate3d(calc(${CAROUSEL_CENTER_OFFSET} + ${offset}px), 0, 0)`),
-                          willChange: "transform",
-                        }}
-                      >
-                        {[-1, 0, 1].map((pageOffset) => {
-                          const pageNumber = currentPage + pageOffset;
-                          const isPageAvailable = pageNumber >= 1 && pageNumber <= numPages;
-
-                          return (
-                            <Box
-                              key={pageOffset}
-                              sx={{
-                                flex: "0 0 33.333333%",
-                                display: "flex",
-                                alignItems: "center",
-                                justifyContent: "center",
-                                minWidth: 0,
-                                height: "100%",
-                              }}
-                            >
-                              {isPageAvailable && renderPdfPage(pageNumber, pageOffset === 0)}
-                            </Box>
-                          );
-                        })}
-                      </animated.div>
-                    </Box>
-                  ) : (
-                    renderPdfPage(currentPage, true)
-                  ))}
+                {numPages > 0 && (
+                  <animated.div
+                    data-testid={swipeNavigationEnabled ? "pdf-swipe-track" : undefined}
+                    style={
+                      swipeNavigationEnabled
+                        ? {
+                            position: "relative",
+                            width: "100%",
+                            height: "100%",
+                            transform: carouselX.to((offset) => `translate3d(${offset}px, 0, 0)`),
+                            willChange: "transform",
+                          }
+                        : { display: "contents" }
+                    }
+                  >
+                    {(swipeNavigationEnabled ? [currentPage - 1, currentPage, currentPage + 1] : [currentPage])
+                      .filter((pageNumber) => pageNumber >= 1 && pageNumber <= numPages)
+                      .map(renderPdfPage)}
+                  </animated.div>
+                )}
               </Document>
             </Box>
           )}
