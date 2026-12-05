@@ -1,4 +1,4 @@
-import { ArrowBack, ArrowForward, Close, Download, IosShare, RotateLeft, RotateRight, Search, ZoomIn, ZoomOut } from "@mui/icons-material";
+import { ArrowBack, ArrowForward, Close, Download, RotateLeft, RotateRight, Search, ZoomIn, ZoomOut } from "@mui/icons-material";
 import { Box, Button, IconButton, TextField, Typography, useMediaQuery, useTheme } from "@mui/material";
 import React, { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -7,6 +7,7 @@ import { withShortcut } from "../../hooks/useKeyboardShortcuts";
 import { PAGE_INPUT, RESPONSIVE_FONT_SIZE, TOOLBAR_HEIGHT, Z_INDEX } from "../../theme/constants";
 import { getViewerToolbarForegroundColors, VIEWER_DEFAULTS } from "../../theme/viewerStyles";
 import { CompactBadge as Chip } from "../CompactBadge";
+import { PHONE_VIEWER_TOUCH_TARGET_PX, PhoneViewerToolbar, ViewerFindScope } from "./PhoneViewerToolbar";
 
 export const VIEWER_SEARCH_INPUT_ATTRIBUTE = "data-viewer-search-input";
 
@@ -38,6 +39,7 @@ export interface NavigationState {
   /** Position to show while the selected item is still loading. */
   displayedIndex?: number;
   totalItems: number;
+  reservePosition?: boolean;
   onNext?: () => void;
   onPrevious?: () => void;
 }
@@ -92,6 +94,12 @@ export interface ViewerControlsProps {
   filename: string;
   /** Optional adornment rendered next to the filename */
   filenameAdornment?: React.ReactNode;
+  phoneStatus?: { readOnly?: boolean; unsaved?: boolean; acquisition?: React.ReactNode };
+  reserveSave?: boolean;
+  phoneActions?: ViewerToolbarAction[];
+  editorSearchPanel?: React.ReactNode;
+  dialogOpen?: boolean;
+  contentRef?: React.RefObject<HTMLElement | null>;
   /** Configuration for which controls to show */
   config: ViewerControlsConfig;
   /** Close handler */
@@ -114,7 +122,6 @@ export interface ViewerControlsProps {
   onDownload?: () => void;
   /** Share handler (optional) */
   onShare?: () => void;
-  shareControl?: React.ReactNode;
   /** Warm share payload on early user intent (optional) */
   onShareIntent?: () => void;
   /** Disable share button while work is in progress */
@@ -145,6 +152,10 @@ interface ViewerToolbarActionBase {
   ariaLabel?: string;
   title?: string;
   disabled?: boolean;
+  placement?: "save" | "delete";
+  opens?: "find" | "dialog";
+  busy?: boolean;
+  onIntent?: () => void;
 }
 
 export interface ViewerButtonToolbarAction extends ViewerToolbarActionBase {
@@ -198,13 +209,18 @@ export const ViewerControls: React.FC<ViewerControlsProps> = ({
   pageNavigation,
   zoom,
   filenameAdornment,
+  phoneStatus,
+  reserveSave = false,
+  phoneActions,
+  editorSearchPanel,
+  dialogOpen,
+  contentRef,
   rotation,
   search,
   actions,
   toolbarAccessory,
   onDownload,
   onShare,
-  shareControl,
   onShareIntent,
   shareDisabled = false,
   controlsDisabled = false,
@@ -229,6 +245,7 @@ export const ViewerControls: React.FC<ViewerControlsProps> = ({
   const currentMatch = search?.currentMatch ?? 0;
   const currentPage = pageNavigation?.currentPage;
   const canNavigateSearch = searchMatches > 0;
+  const searchSurfaceOpen = search?.searchPanelOpen ?? showSearch;
   const previousShowSearchRef = useRef(showSearch);
   const closeSearch = (reason: "escape" | "toggle") => {
     setShowSearch(false);
@@ -366,6 +383,89 @@ export const ViewerControls: React.FC<ViewerControlsProps> = ({
     );
   };
 
+  const renderPageField = () => (
+    <TextField
+      value={pageInput}
+      onChange={handlePageInputChange}
+      disabled={controlsDisabled}
+      size="small"
+      slotProps={{
+        htmlInput: {
+          "aria-label": t("viewer.controls.pageNumber"),
+          inputMode: "numeric",
+          pattern: "[0-9]*",
+          onBlur: handlePageInputBlur,
+        },
+      }}
+      sx={{
+        width: isMobile ? "calc(10ch + 12px)" : `${PAGE_INPUT.WIDTH_DESKTOP_PX}px`,
+        fontSize: isMobile ? "0.75rem" : undefined,
+        "& .MuiInputBase-root": {
+          color: toolbarText,
+          fontSize: isMobile ? "inherit" : "0.875rem",
+          minHeight: isMobile ? PHONE_VIEWER_TOUCH_TARGET_PX : undefined,
+          fontVariantNumeric: "tabular-nums",
+        },
+        "& .MuiOutlinedInput-notchedOutline": { borderColor: toolbarForegrounds.border },
+        "&:hover .MuiOutlinedInput-notchedOutline": { borderColor: toolbarForegrounds.borderHover },
+        "& .MuiOutlinedInput-root.Mui-focused .MuiOutlinedInput-notchedOutline": { borderColor: "primary.main" },
+        "& .MuiInputBase-input": {
+          textAlign: "center",
+          padding: isMobile ? "4px" : `${PAGE_INPUT.PADDING_DESKTOP_PX}px`,
+          ...(isMobile && { height: PHONE_VIEWER_TOUCH_TARGET_PX, boxSizing: "border-box" }),
+        },
+      }}
+    />
+  );
+
+  const mobileCommands: ViewerToolbarAction[] = isMobile
+    ? [
+        ...(config.search && search && !searchSurfaceOpen
+          ? [
+              {
+                id: "find",
+                label: t("viewer.edit.find"),
+                onClick: () => setShowSearch(true),
+                disabled: controlsDisabled || search.isSearchable === false,
+                title:
+                  search.isSearchable === false ? (search.searchUnavailableTitle ?? t("viewer.controls.searchUnavailable")) : undefined,
+                opens: "find" as const,
+              },
+            ]
+          : []),
+        ...(config.rotation && rotation
+          ? [{ id: "rotate-right", label: t("viewer.controls.rotateRight"), onClick: rotation.onRotateRight, disabled: controlsDisabled }]
+          : []),
+        ...(config.download && onDownload
+          ? [{ id: "download", label: t("common.actions.download"), onClick: onDownload, disabled: downloadDisabled }]
+          : []),
+        ...(config.share && onShare
+          ? [
+              {
+                id: "share",
+                label: t("common.actions.share"),
+                onClick: onShare,
+                onIntent: onShareIntent,
+                disabled: controlsDisabled || shareDisabled,
+              },
+            ]
+          : []),
+        ...(actions ?? []).map((action) => ({ ...action, disabled: controlsDisabled || action.disabled })),
+        ...(phoneActions ?? []),
+      ]
+    : [];
+  const closeButton = (
+    <IconButton
+      color="inherit"
+      onClick={onClose}
+      title={withShortcut(COMMON_SHORTCUTS.CLOSE)}
+      aria-label={t("common.actions.close")}
+      size="medium"
+    >
+      <Close />
+    </IconButton>
+  );
+
   return (
     <Box
       sx={{
@@ -374,22 +474,72 @@ export const ViewerControls: React.FC<ViewerControlsProps> = ({
         bgcolor: toolbarBackground,
         color: toolbarText,
         display: "flex",
-        flexDirection: isMobile && showSearch ? "column" : "row",
-        alignItems: isMobile && showSearch ? "stretch" : "center",
+        alignItems: "center",
         gap: isMobile ? theme.spacing(0.5) : theme.spacing(2),
         minHeight: isMobile ? `${TOOLBAR_HEIGHT.MOBILE_PX}px` : `${TOOLBAR_HEIGHT.DESKTOP_PX}px`,
         paddingTop: isMobile ? `calc(${theme.spacing(1)} + env(safe-area-inset-top, 0px))` : 0,
         paddingBottom: isMobile ? theme.spacing(1) : 0,
-        paddingLeft: isMobile ? theme.spacing(1) : theme.spacing(2),
-        paddingRight: isMobile ? theme.spacing(1) : theme.spacing(2),
+        paddingLeft: isMobile ? 0 : theme.spacing(2),
+        paddingRight: isMobile ? 0 : theme.spacing(2),
         zIndex: Z_INDEX.VIEWER_TOOLBAR,
         boxSizing: "border-box",
       }}
     >
-      {/* First row: Filename and main controls */}
+      {isMobile && (
+        <PhoneViewerToolbar
+          filename={filename}
+          commands={mobileCommands}
+          reserveMore={Boolean(config.search || search || config.download || config.rotation || config.share || mobileCommands.length)}
+          reserveSave={reserveSave}
+          showClose={showCloseButton}
+          onClose={onClose}
+          toolbarText={toolbarText}
+          status={phoneStatus}
+          contentRef={contentRef}
+          findOpen={searchSurfaceOpen}
+          preserveFindFocus={Boolean(editorSearchPanel)}
+          dialogOpen={dialogOpen}
+          position={
+            config.pageNavigation && pageNavigation ? (
+              <Box
+                component="form"
+                dir="ltr"
+                onSubmit={handlePageInputSubmit}
+                sx={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 0.5,
+                  visibility: pageNavigation.totalPages > 0 ? undefined : "hidden",
+                  fontSize: "0.75rem",
+                }}
+              >
+                {renderPageField()}
+                <Box component="span" sx={{ width: "12ch", whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums" }}>
+                  / {pageNavigation.totalPages}
+                </Box>
+              </Box>
+            ) : navigation && (navigation.totalItems > 1 || navigation.reservePosition) ? (
+              <Typography
+                component="span"
+                dir="ltr"
+                variant="caption"
+                sx={{
+                  width: "21ch",
+                  whiteSpace: "nowrap",
+                  fontVariantNumeric: "tabular-nums",
+                  color: toolbarForegrounds.muted,
+                  visibility: navigation.totalItems > 1 ? undefined : "hidden",
+                }}
+              >
+                {(navigation.displayedIndex ?? navigation.currentIndex) + 1} / {navigation.totalItems}
+              </Typography>
+            ) : undefined
+          }
+        />
+      )}
       <Box
         sx={{
-          display: "flex",
+          display: isMobile ? "contents" : "flex",
           alignItems: "center",
           flexWrap: isMobile && showSearch ? "wrap" : "nowrap",
           gap: isMobile ? theme.spacing(0.5) : theme.spacing(2),
@@ -397,57 +547,59 @@ export const ViewerControls: React.FC<ViewerControlsProps> = ({
           minWidth: 0,
         }}
       >
-        <Box
-          sx={{
-            flex: 1,
-            minWidth: 0,
-            display: "flex",
-            alignItems: "center",
-            gap: isMobile ? theme.spacing(0.75) : theme.spacing(1),
-          }}
-        >
-          <Typography
-            component="span"
-            variant={isMobile ? "body2" : "h6"}
+        {!isMobile && (
+          <Box
             sx={{
-              flexShrink: 1,
-              overflow: "hidden",
-              textOverflow: "ellipsis",
-              whiteSpace: "nowrap",
-              fontSize: RESPONSIVE_FONT_SIZE.BODY,
+              flex: 1,
               minWidth: 0,
+              display: "flex",
+              alignItems: "center",
+              gap: isMobile ? theme.spacing(0.75) : theme.spacing(1),
             }}
           >
-            {filename}
-          </Typography>
-
-          {filenameAdornment && (
-            <Box
-              sx={{
-                display: "flex",
-                alignItems: "center",
-                flexShrink: 0,
-              }}
-            >
-              {filenameAdornment}
-            </Box>
-          )}
-
-          {navigation && navigation.totalItems > 1 && (
             <Typography
               component="span"
-              variant="caption"
+              variant={isMobile ? "body2" : "h6"}
               sx={{
-                color: toolbarForegrounds.muted,
-                fontSize: RESPONSIVE_FONT_SIZE.CAPTION,
+                flexShrink: 1,
+                overflow: "hidden",
+                textOverflow: "ellipsis",
                 whiteSpace: "nowrap",
-                flexShrink: 0,
+                fontSize: RESPONSIVE_FONT_SIZE.BODY,
+                minWidth: 0,
               }}
             >
-              {(navigation.displayedIndex ?? navigation.currentIndex) + 1} / {navigation.totalItems}
+              {filename}
             </Typography>
-          )}
-        </Box>
+
+            {filenameAdornment && (
+              <Box
+                sx={{
+                  display: "flex",
+                  alignItems: "center",
+                  flexShrink: 0,
+                }}
+              >
+                {filenameAdornment}
+              </Box>
+            )}
+
+            {navigation && navigation.totalItems > 1 && (
+              <Typography
+                component="span"
+                variant="caption"
+                sx={{
+                  color: toolbarForegrounds.muted,
+                  fontSize: RESPONSIVE_FONT_SIZE.CAPTION,
+                  whiteSpace: "nowrap",
+                  flexShrink: 0,
+                }}
+              >
+                {(navigation.displayedIndex ?? navigation.currentIndex) + 1} / {navigation.totalItems}
+              </Typography>
+            )}
+          </Box>
+        )}
 
         {/* Gallery navigation */}
         {config.navigation && navigation && navigation.totalItems > 1 && !isMobile && (
@@ -487,7 +639,7 @@ export const ViewerControls: React.FC<ViewerControlsProps> = ({
         )}
 
         {/* Page navigation (for PDFs) */}
-        {config.pageNavigation && pageNavigation && pageNavigation.totalPages > 0 && (
+        {!isMobile && config.pageNavigation && pageNavigation && pageNavigation.totalPages > 0 && (
           <Box
             component="form"
             onSubmit={handlePageInputSubmit}
@@ -514,39 +666,7 @@ export const ViewerControls: React.FC<ViewerControlsProps> = ({
               <ArrowBack fontSize={isMobile ? "small" : "medium"} />
             </IconButton>
 
-            <TextField
-              value={pageInput}
-              onChange={handlePageInputChange}
-              disabled={controlsDisabled}
-              size="small"
-              slotProps={{
-                htmlInput: {
-                  inputMode: "numeric",
-                  pattern: "[0-9]*",
-                  onBlur: handlePageInputBlur,
-                },
-              }}
-              sx={{
-                width: isMobile ? `${PAGE_INPUT.WIDTH_MOBILE_PX}px` : `${PAGE_INPUT.WIDTH_DESKTOP_PX}px`,
-                "& .MuiInputBase-root": {
-                  color: toolbarText,
-                  fontSize: isMobile ? "0.75rem" : "0.875rem",
-                },
-                "& .MuiOutlinedInput-notchedOutline": {
-                  borderColor: toolbarForegrounds.border,
-                },
-                "&:hover .MuiOutlinedInput-notchedOutline": {
-                  borderColor: toolbarForegrounds.borderHover,
-                },
-                "& .MuiOutlinedInput-root.Mui-focused .MuiOutlinedInput-notchedOutline": {
-                  borderColor: "primary.main",
-                },
-                "& .MuiInputBase-input": {
-                  textAlign: "center",
-                  padding: isMobile ? `${PAGE_INPUT.PADDING_MOBILE_PX}px` : `${PAGE_INPUT.PADDING_DESKTOP_PX}px`,
-                },
-              }}
-            />
+            {renderPageField()}
 
             <Typography variant={isMobile ? "caption" : "body2"} sx={{ whiteSpace: "nowrap" }}>
               / {pageNavigation.totalPages}
@@ -599,7 +719,7 @@ export const ViewerControls: React.FC<ViewerControlsProps> = ({
         )}
 
         {/* Rotation controls */}
-        {config.rotation && rotation && (
+        {!isMobile && config.rotation && rotation && (
           <Box sx={{ display: "flex", gap: 0 }}>
             {!isMobile && (
               <IconButton
@@ -631,153 +751,176 @@ export const ViewerControls: React.FC<ViewerControlsProps> = ({
         {config.search &&
           search &&
           (showSearch ? (
-            <Box
-              sx={{
-                display: "flex",
-                alignItems: "center",
-                gap: 1.5,
-                flexShrink: 0,
-                minWidth: 0,
-                width: isMobile ? "min(100%, 320px)" : "320px",
-                maxWidth: isMobile ? "100%" : "360px",
+            <ViewerFindScope
+              active={isMobile}
+              onClose={() => closeSearch("escape")}
+              onFocus={() => {
+                searchInputRef.current?.focus();
+                searchInputRef.current?.select();
               }}
+              search={search}
             >
-              <TextField
-                value={search.searchText}
-                onChange={(e) => search.onSearchChange(e.target.value)}
-                disabled={controlsDisabled}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && search.onSearchNext) {
-                    e.preventDefault();
-                    search.onSearchNext();
-                  } else if (e.key === "Escape") {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    closeSearch("escape");
-                  }
-                }}
-                placeholder={t("common.search.placeholder")}
-                size="small"
-                inputRef={searchInputRef}
-                slotProps={{
-                  htmlInput: {
-                    [VIEWER_SEARCH_INPUT_ATTRIBUTE]: "true",
-                  },
-                }}
-                sx={{
-                  flex: 1,
-                  minWidth: 0,
-                  "& .MuiInputBase-root": {
-                    color: toolbarText,
-                    fontSize: "0.875rem",
-                  },
-                  "& .MuiOutlinedInput-notchedOutline": {
-                    borderColor: toolbarForegrounds.border,
-                  },
-                  "&:hover .MuiOutlinedInput-notchedOutline": {
-                    borderColor: toolbarForegrounds.borderHover,
-                  },
-                  "& .MuiInputBase-input::placeholder": {
-                    color: toolbarForegrounds.muted,
-                    opacity: 1,
-                  },
-                }}
-              />
-
               <Box
                 sx={{
                   display: "flex",
                   alignItems: "center",
-                  gap: 0.25,
+                  gap: 1.5,
                   flexShrink: 0,
+                  minWidth: 0,
+                  ...(isMobile
+                    ? {
+                        position: "absolute",
+                        insetInline: 0,
+                        top: "100%",
+                        p: 1,
+                        bgcolor: toolbarBackground,
+                        boxShadow: 4,
+                        "& .MuiIconButton-root": { width: PHONE_VIEWER_TOUCH_TARGET_PX, height: PHONE_VIEWER_TOUCH_TARGET_PX },
+                      }
+                    : { width: "320px", maxWidth: "360px" }),
                 }}
               >
-                <Typography
-                  variant="caption"
-                  sx={{
-                    whiteSpace: "nowrap",
-                    flexShrink: 0,
-                    minWidth: "4ch",
-                    textAlign: "left",
-                    fontVariantNumeric: "tabular-nums",
-                    color: canNavigateSearch ? toolbarText : toolbarForegrounds.disabled,
-                  }}
-                >
-                  {currentMatch} / {searchMatches}
-                </Typography>
-
-                <IconButton
-                  color="inherit"
-                  onClick={search.onSearchPrevious}
-                  disabled={controlsDisabled || !search.onSearchPrevious || !canNavigateSearch}
-                  title={t("common.search.previousMatch")}
-                  aria-label={t("common.search.previousMatch")}
-                  size="small"
-                  sx={{
-                    flexShrink: 0,
-                    "&.Mui-disabled": {
-                      color: toolbarForegrounds.disabled,
-                    },
-                  }}
-                >
-                  <ArrowBack fontSize="small" />
-                </IconButton>
-
-                <IconButton
-                  color="inherit"
-                  onClick={search.onSearchNext}
-                  disabled={controlsDisabled || !search.onSearchNext || !canNavigateSearch}
-                  title={t("common.search.nextMatch")}
-                  aria-label={t("common.search.nextMatch")}
-                  size="small"
-                  sx={{
-                    flexShrink: 0,
-                    "&.Mui-disabled": {
-                      color: toolbarForegrounds.disabled,
-                    },
-                  }}
-                >
-                  <ArrowForward fontSize="small" />
-                </IconButton>
-
-                <IconButton
-                  color="inherit"
-                  onClick={() => {
-                    closeSearch("toggle");
-                  }}
-                  title={t("common.search.closeSearch", { defaultValue: "Close search" })}
-                  aria-label={t("common.search.closeSearch", { defaultValue: "Close search" })}
-                  size="small"
+                <TextField
+                  value={search.searchText}
+                  onChange={(e) => search.onSearchChange(e.target.value)}
                   disabled={controlsDisabled}
-                  sx={{ flexShrink: 0 }}
+                  onKeyDown={(e) => {
+                    if (e.defaultPrevented || e.nativeEvent.isComposing) return;
+                    if (e.key === "Enter" && search.onSearchNext) {
+                      e.preventDefault();
+                      search.onSearchNext();
+                    } else if (e.key === "Escape") {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      closeSearch("escape");
+                    }
+                  }}
+                  placeholder={t("common.search.placeholder")}
+                  size="small"
+                  inputRef={searchInputRef}
+                  slotProps={{
+                    htmlInput: {
+                      [VIEWER_SEARCH_INPUT_ATTRIBUTE]: "true",
+                      ...(isMobile && { "aria-label": t("viewer.edit.find") }),
+                    },
+                  }}
+                  sx={{
+                    flex: 1,
+                    minWidth: 0,
+                    "& .MuiInputBase-root": {
+                      color: toolbarText,
+                      fontSize: "0.875rem",
+                    },
+                    "& .MuiOutlinedInput-notchedOutline": {
+                      borderColor: toolbarForegrounds.border,
+                    },
+                    "&:hover .MuiOutlinedInput-notchedOutline": {
+                      borderColor: toolbarForegrounds.borderHover,
+                    },
+                    "& .MuiInputBase-input::placeholder": {
+                      color: toolbarForegrounds.muted,
+                      opacity: 1,
+                    },
+                  }}
+                />
+
+                <Box
+                  sx={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 0.25,
+                    flexShrink: 0,
+                  }}
                 >
-                  <Close fontSize="small" />
-                </IconButton>
+                  <Typography
+                    variant="caption"
+                    sx={{
+                      whiteSpace: "nowrap",
+                      flexShrink: 0,
+                      minWidth: "4ch",
+                      textAlign: "left",
+                      fontVariantNumeric: "tabular-nums",
+                      color: canNavigateSearch ? toolbarText : toolbarForegrounds.disabled,
+                    }}
+                  >
+                    {currentMatch} / {searchMatches}
+                  </Typography>
+
+                  <IconButton
+                    color="inherit"
+                    onClick={search.onSearchPrevious}
+                    disabled={controlsDisabled || !search.onSearchPrevious || !canNavigateSearch}
+                    title={t("common.search.previousMatch")}
+                    aria-label={t("common.search.previousMatch")}
+                    size="small"
+                    sx={{
+                      flexShrink: 0,
+                      "&.Mui-disabled": {
+                        color: toolbarForegrounds.disabled,
+                      },
+                    }}
+                  >
+                    <ArrowBack fontSize="small" />
+                  </IconButton>
+
+                  <IconButton
+                    color="inherit"
+                    onClick={search.onSearchNext}
+                    disabled={controlsDisabled || !search.onSearchNext || !canNavigateSearch}
+                    title={t("common.search.nextMatch")}
+                    aria-label={t("common.search.nextMatch")}
+                    size="small"
+                    sx={{
+                      flexShrink: 0,
+                      "&.Mui-disabled": {
+                        color: toolbarForegrounds.disabled,
+                      },
+                    }}
+                  >
+                    <ArrowForward fontSize="small" />
+                  </IconButton>
+
+                  <IconButton
+                    color="inherit"
+                    onClick={() => {
+                      closeSearch("toggle");
+                    }}
+                    title={t("common.search.closeSearch", { defaultValue: "Close search" })}
+                    aria-label={t("common.search.closeSearch", { defaultValue: "Close search" })}
+                    size="small"
+                    disabled={controlsDisabled}
+                    sx={{ flexShrink: 0 }}
+                  >
+                    <Close fontSize="small" />
+                  </IconButton>
+                </Box>
               </Box>
-            </Box>
+            </ViewerFindScope>
           ) : (
-            <IconButton
-              color="inherit"
-              onClick={() => {
-                setShowSearch(true);
-              }}
-              title={
-                search.isSearchable === false
-                  ? (search.searchUnavailableTitle ?? t("viewer.controls.searchUnavailable"))
-                  : withShortcut(COMMON_SHORTCUTS.SEARCH)
-              }
-              aria-label={t("common.search.action")}
-              size={isMobile ? "small" : "medium"}
-              disabled={controlsDisabled || search.isSearchable === false}
-              sx={{
-                ...(search.isSearchable === false && {
-                  opacity: 0.5,
-                  cursor: "not-allowed",
-                }),
-              }}
-            >
-              <Search fontSize={isMobile ? "small" : "medium"} />
-            </IconButton>
+            !isMobile && (
+              <IconButton
+                color="inherit"
+                onClick={() => {
+                  setShowSearch(true);
+                }}
+                title={
+                  search.isSearchable === false
+                    ? (search.searchUnavailableTitle ?? t("viewer.controls.searchUnavailable"))
+                    : withShortcut(COMMON_SHORTCUTS.SEARCH)
+                }
+                aria-label={t("common.search.action")}
+                size={isMobile ? "small" : "medium"}
+                disabled={controlsDisabled || search.isSearchable === false}
+                sx={{
+                  ...(search.isSearchable === false && {
+                    opacity: 0.5,
+                    cursor: "not-allowed",
+                  }),
+                }}
+              >
+                <Search fontSize={isMobile ? "small" : "medium"} />
+              </IconButton>
+            )
           ))}
 
         {/* Download button */}
@@ -794,40 +937,11 @@ export const ViewerControls: React.FC<ViewerControlsProps> = ({
           </IconButton>
         )}
 
-        {/* Share button */}
-        {config.share &&
-          isMobile &&
-          (shareControl ??
-            (onShare && (
-              <IconButton
-                color="inherit"
-                onClick={onShare}
-                onPointerDown={onShareIntent}
-                aria-label={t("common.actions.share")}
-                title={t("common.actions.share")}
-                size="small"
-                disabled={controlsDisabled || shareDisabled}
-              >
-                <IosShare fontSize="small" />
-              </IconButton>
-            )))}
-
-        {toolbarAccessory}
-
-        {actions?.map(renderToolbarAction)}
-
-        {showCloseButton && (
-          <IconButton
-            color="inherit"
-            onClick={onClose}
-            title={withShortcut(COMMON_SHORTCUTS.CLOSE)}
-            aria-label={t("common.actions.close")}
-            size={isMobile ? "small" : "medium"}
-          >
-            <Close fontSize={isMobile ? "small" : "medium"} />
-          </IconButton>
-        )}
+        {!isMobile && toolbarAccessory}
+        {!isMobile && actions?.map(renderToolbarAction)}
+        {!isMobile && showCloseButton && closeButton}
       </Box>
+      {editorSearchPanel}
     </Box>
   );
 };

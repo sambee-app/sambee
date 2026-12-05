@@ -41,6 +41,10 @@
       "retry": "다시 시도"
     },
     "controls": {
+      "filename": "파일 이름",
+      "moreActions": "추가 작업",
+      "pageNumber": "페이지 번호",
+      "showFullFilename": "전체 파일 이름 표시",
       "previous": "이전",
       "next": "다음",
       "previousPage": "이전 페이지",

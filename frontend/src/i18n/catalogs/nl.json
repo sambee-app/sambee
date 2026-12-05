@@ -184,6 +184,10 @@
     "printTitle": "Afdrukken / opslaan als pdf",
     "printError": "Het afdrukvenster kon niet worden geopend. Kies Afdrukken in het browsermenu.",
     "controls": {
+      "filename": "Bestandsnaam",
+      "moreActions": "Meer acties",
+      "pageNumber": "Paginanummer",
+      "showFullFilename": "Volledige bestandsnaam tonen",
       "previous": "Vorige",
       "next": "Volgende",
       "previousPage": "Vorige pagina",

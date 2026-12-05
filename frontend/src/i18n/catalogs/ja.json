@@ -41,6 +41,10 @@
       "retry": "再試行"
     },
     "controls": {
+      "filename": "ファイル名",
+      "moreActions": "その他の操作",
+      "pageNumber": "ページ番号",
+      "showFullFilename": "ファイル名をすべて表示",
       "previous": "前へ",
       "next": "次へ",
       "previousPage": "前のページ",

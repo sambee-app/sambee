@@ -41,6 +41,10 @@
       "retry": "Volver a intentar"
     },
     "controls": {
+      "filename": "Nombre de archivo",
+      "moreActions": "Más acciones",
+      "pageNumber": "Número de página",
+      "showFullFilename": "Mostrar nombre de archivo completo",
       "previous": "Anterior",
       "next": "Siguiente",
       "previousPage": "Página anterior",

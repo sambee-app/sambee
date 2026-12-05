@@ -184,6 +184,10 @@
     "printTitle": "Imprimir / Salvar como PDF",
     "printError": "Não foi possível abrir a janela de impressão. Use a opção Imprimir no menu do navegador.",
     "controls": {
+      "filename": "Nome do arquivo",
+      "moreActions": "Mais ações",
+      "pageNumber": "Número da página",
+      "showFullFilename": "Mostrar nome completo do arquivo",
       "previous": "Anterior",
       "next": "Seguinte",
       "previousPage": "Página anterior",

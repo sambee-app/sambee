@@ -528,6 +528,93 @@ async function openMarkdownViewer(page: Page): Promise<void> {
   await page.getByRole("button", { name: `File: ${DEMO_PATH}` }).click();
 }
 
+async function viewerCommand(page: Page, name: string): Promise<Locator> {
+  const more = page.getByRole("button", { name: "More actions", exact: true });
+  if ((page.viewportSize()?.width ?? Infinity) >= 600) return page.getByRole("button", { name, exact: true });
+  const menu = page.getByRole("menu");
+  if (!(await menu.isVisible())) await more.click();
+  return menu.getByRole("menuitem", { name: name === "Search" ? "Find" : name, exact: true });
+}
+
+for (const width of [320, 393]) {
+  test(`phone viewer keeps the document still at ${width}px`, async ({ page }) => {
+    const longName = `${"QuarterlyBudget".repeat(12)}-approved.md`;
+    await page.setViewportSize({ width, height: 800 });
+    await page.addInitScript(() => {
+      Object.defineProperties(navigator, {
+        canShare: { value: () => true },
+        share: {
+          value: async (data: ShareData) => {
+            const payload = data.files?.length ? "file" : data.text ? "text" : "empty";
+            document.documentElement.dataset.viewerShareActivation = `${payload}:${navigator.userActivation.isActive}`;
+          },
+        },
+      });
+    });
+    await mockMarkdownViewerApi(page, {
+      initialMarkdown: "# Budget\n\nQuarterly report",
+      additionalFilePaths: [longName],
+      existingFilePaths: [DEMO_PATH, longName],
+    });
+    await page.route(`**/api/viewer/${DEMO_CONNECTION_ID}/download?**`, (route) =>
+      route.fulfill({ contentType: "text/markdown", body: "# Budget\n\nQuarterly report" }),
+    );
+    await openMarkdownViewer(page);
+    const content = page.getByTestId("markdown-viewer-content");
+    const more = page.getByRole("button", { name: "More actions", exact: true });
+    const close = page.getByRole("button", { name: "Close", exact: true }).and(page.getByTitle("Close (Esc)", { exact: true }));
+    const title = page.getByRole("button", { name: "Show full filename" });
+    const bounds = () => Promise.all([close.boundingBox(), more.boundingBox(), content.boundingBox()]);
+    await expect(content.getByRole("heading", { name: "Budget" })).toBeVisible();
+    await expect(title).toHaveCount(0);
+    const original = await bounds();
+    expect(original[0]?.x).toBeLessThan(original[1]?.x ?? 0);
+    expect(original[0]?.width).toBeGreaterThanOrEqual(44);
+    expect(original[1]?.width).toBeGreaterThanOrEqual(44);
+    await close.click();
+    await page.getByRole("button", { name: `File: ${longName}`, exact: true }).click();
+    await expect(content.getByRole("heading", { name: "Budget" })).toBeVisible();
+    await expect(title.locator("span")).toHaveCSS("text-overflow", "ellipsis");
+    expect(await bounds()).toEqual(original);
+
+    await title.focus();
+    await title.press("Enter");
+    const panel = page.getByRole("dialog", { name: "Filename", exact: true });
+    await expect(panel.getByText(longName, { exact: true })).toHaveCSS("user-select", "text");
+    await page.keyboard.press("Escape");
+    await expect(title).toBeFocused();
+    expect(await bounds()).toEqual(original);
+
+    await (await viewerCommand(page, "Search")).click();
+    const search = page.getByPlaceholder("Search", { exact: true });
+    await expect(search).toBeFocused();
+    expect(await bounds()).toEqual(original);
+    await search.press("Escape");
+    await expect(more).toBeFocused();
+    expect(await bounds()).toEqual(original);
+    await (await viewerCommand(page, "Share as text")).click();
+    await expect(page.locator("html")).toHaveAttribute("data-viewer-share-activation", "text:true");
+    await (await viewerCommand(page, "Share as file")).click();
+    await expect(page.locator("html")).toHaveAttribute("data-viewer-share-activation", "file:true");
+    await expect(more).toBeFocused();
+    if (width === 393) {
+      const largerText = await page.addStyleTag({ content: "html { font-size: 125% }" });
+      await expect.poll(async () => (await content.boundingBox())?.y).toBeGreaterThan(original[2]?.y ?? 0);
+      await largerText.evaluate((style) => style.remove());
+      await expect.poll(bounds).toEqual(original);
+    }
+
+    await enterMarkdownEditMode(page);
+    await expect(page.getByRole("button", { name: "Save", exact: true })).toBeVisible();
+    expect(await close.boundingBox()).toEqual(original[0]);
+    expect(await more.boundingBox()).toEqual(original[1]);
+    await (await viewerCommand(page, "Search")).click();
+    await expect(page.getByRole("textbox", { name: "Find", exact: true })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("textbox", { name: "Markdown editor" })).toBeFocused();
+  });
+}
+
 async function serveProductionAssets(page: Page, transformJavaScript?: (source: string, pathname: string) => string): Promise<void> {
   const dist = resolve(fileURLToPath(new URL("../dist/", import.meta.url)));
   await page.route("http://localhost:3000/**", async (route) => {
@@ -862,12 +949,12 @@ test.describe("production unified text editor", () => {
       await page.getByRole("button", { name: "Later", exact: true }).click();
       await page.getByRole("button").filter({ has: page.getByText(filename, { exact: true }) }).click();
       const editor = page.locator(".sambee-text-editor .cm-content");
-      await expect(page.getByRole("dialog").getByText("Read only", { exact: true })).toBeVisible();
+      await expect(width < 600 ? page.getByRole("img", { name: "Read only" }) : page.getByRole("dialog").getByText("Read only", { exact: true })).toBeVisible();
       await expect(editor).toHaveAttribute("contenteditable", "false");
-      await page.getByRole("button", { name: "Search", exact: true }).click();
+      await (await viewerCommand(page, "Search")).click();
       await expect(page.getByRole("textbox", { name: "Find", exact: true })).toBeVisible();
       await page.keyboard.press("Escape");
-      await page.getByRole("button", { name: "Retry editing", exact: true }).click();
+      await (await viewerCommand(page, "Retry editing")).click();
       await expect(editor).toHaveAttribute("contenteditable", "true");
       expect(attempts).toBe(2);
       await page.getByRole("button", { name: "Close", exact: true }).click();
@@ -884,7 +971,7 @@ test.describe("production unified text editor", () => {
       await page.getByRole("button", { name: "Later", exact: true }).click();
       await page.getByRole("button").filter({ has: page.getByText(filename, { exact: true }) }).click();
       await expect(page.locator(".sambee-text-editor .cm-content")).toHaveAttribute("contenteditable", "false");
-      await expect(page.getByRole("dialog").getByText("Read only", { exact: true })).toBeVisible();
+      await expect(width < 600 ? page.getByRole("img", { name: "Read only" }) : page.getByRole("dialog").getByText("Read only", { exact: true })).toBeVisible();
       expect(lockRequests).toEqual([]);
       await page.getByRole("button", { name: "Close", exact: true }).click();
       await expect(page.locator(".sambee-text-editor")).toHaveCount(0);
@@ -964,7 +1051,7 @@ test.describe("production shared syntax correctness", () => {
         await node.dispose();
         expect(await root.locator("pre code").last().evaluate((element) => [...CSS.highlights.values()].some((highlight) =>
           [...highlight].some((range) => element.contains(range.startContainer))))).toBe(false);
-        await page.getByRole("button", { name: "Edit", exact: true }).click();
+        await (await viewerCommand(page, "Edit")).click();
         const source = page.getByRole("textbox", { name: "Markdown editor" });
         await expect(source).toHaveAttribute("contenteditable", "true");
         await expect.poll(async () => (await editorTokens(source, fixture.code)).some((token) => token.to === fixture.code.length)).toBe(true);
@@ -1062,7 +1149,7 @@ if (typeof WorkerGlobalScope !== "undefined" && globalThis instanceof WorkerGlob
           }
           expect(await code.evaluate((element, original) => element.firstChild === original, original)).toBe(true);
           await original.dispose();
-          await page.getByRole("button", { name: "Search", exact: true }).click();
+          await (await viewerCommand(page, "Search")).click();
           await page.getByPlaceholder("Search", { exact: true }).fill(failed);
           await expect(page.getByRole("button", { name: "Next match", exact: true }).locator("..").getByText("1 / 1", { exact: true })).toBeVisible();
           await page.getByRole("button", { name: "Close", exact: true }).click();
@@ -1171,7 +1258,7 @@ test.describe("production shared syntax theme identity", () => {
       await page.goto("/browse/smb/demo");
       const file = page.getByRole("button", { name: filePath, exact: true }).or(page.getByRole("button", { name: `File: ${filePath}`, exact: true }));
       await file.click();
-      if (editing && kind === "markdown") await page.getByRole("button", { name: "Edit", exact: true }).click();
+      if (editing && kind === "markdown") await (await viewerCommand(page, "Edit")).click();
       if (kind === "text") await expect(page.getByRole("textbox", { name: "Text editor" })).toHaveAttribute("contenteditable", String(editing));
 
       const checkThemes = async (surface: Locator, preview: boolean) => {
@@ -1181,7 +1268,7 @@ test.describe("production shared syntax theme identity", () => {
         await expect.poll(() => pendingContexts.has(preview ? "worker" : "window")).toBe(true);
         expect(await hasSyntax()).toBe(false);
         const searchInput = preview ? page.getByPlaceholder("Search", { exact: true }) : page.getByRole("textbox", { name: "Find", exact: true });
-        if (!(await searchInput.isVisible())) await page.getByRole("button", { name: "Search", exact: true }).click();
+        if (!(await searchInput.isVisible())) await (await viewerCommand(page, "Search")).click();
         await searchInput.fill("const");
         const searchControls = preview ? page.getByRole("button", { name: "Next match", exact: true }).locator("..") : page.getByTestId("code-mirror-find-replace-popover");
         await expect(searchControls.getByText(new RegExp(`^[01] / ${THEME_STATE_LINE_COUNT}$`), { exact: true })).toBeVisible();
@@ -1355,7 +1442,8 @@ test.describe("production shared syntax theme identity", () => {
       await checkThemes(surface, preview);
       await page.getByRole("button", { name: "Close", exact: true }).click();
       if (editing && kind === "markdown") {
-        await expect(page.getByRole("button", { name: "Edit", exact: true })).toBeVisible();
+        await expect(await viewerCommand(page, "Edit")).toBeVisible();
+        if (width < 600) await page.keyboard.press("Escape");
         await page.getByRole("button", { name: "Close", exact: true }).click();
       }
       await expect(surface).toHaveCount(0);
@@ -1753,7 +1841,7 @@ test.describe("production CI correctness", () => {
             expect(selected).toContain("const alpha = 1;");
             expect(selected).toContain("Last paragraph.");
             expect(await root.ariaSnapshot()).toContain('heading "CI preview" [level=1]');
-            await page.getByRole("button", { name: "Search", exact: true }).click();
+            await (await viewerCommand(page, "Search")).click();
             await page.getByPlaceholder("Search", { exact: true }).fill("alpha");
             await expect(page.getByText("1 / 1", { exact: true })).toBeVisible();
           }
@@ -1910,7 +1998,7 @@ test.describe("production source regex containment", () => {
       await page.goto("/browse/smb/demo");
       await page.getByRole("button", { name: "Later", exact: true }).click();
       await (width < 600 ? page.getByRole("button", { name: `File: ${DEMO_PATH}`, exact: true }) : page.getByRole("button").filter({ hasText: /^note\.md$/ })).click();
-      await page.getByRole("button", { name: "Edit", exact: true }).click();
+      await (await viewerCommand(page, "Edit")).click();
       const editor = page.getByRole("textbox", { name: "Markdown editor" });
       await expect(editor).toHaveAttribute("contenteditable", "true");
       await editor.focus();
@@ -2159,7 +2247,7 @@ test.describe("production syntax readiness", () => {
         window.getSelection()?.addRange(range);
         return window.getSelection()?.toString();
       })).toBe(line.trimEnd());
-      await page.getByRole("button", { name: "Search", exact: true }).click();
+      await (await viewerCommand(page, "Search")).click();
       await page.getByPlaceholder("Search", { exact: true }).fill("let x");
       await expect(page.getByRole("button", { name: "Next match", exact: true }).locator("..").getByText(`1 / ${fixture.lines * fixture.blocks}`, { exact: true })).toBeVisible();
       await testInfo.attach("syntax-readiness.json", { body: JSON.stringify({ fixture: fixture.name, width, engine: testInfo.project.name, trial: testInfo.repeatEachIndex, surface: "markdown-preview", cacheState: cacheProxy ? cycle === 0 ? "cold" : "warm-http-fresh-workers" : "routed-no-cache", ...report, budget, enforced: true, networkAssets, coldSyntaxRequests, cacheCondition: cacheProxy ? cycle === 0 ? "Fresh context and fresh syntax worker; ordinary HTTP with an initially empty browser cache, no preloading or request routing." : "Same page after close and zero live workers; fresh syntax worker with browser HTTP cache populated only by the measured first open." : "Fresh context and worker; routed assets disable normal HTTP caching. No cold/warm-cache acceptance claim.", scope: "Unheld file-open through exact text/control readiness and initial visible token coverage plus two frames. Functional selection/search follow timing, not hardware input/paint. Approved readiness limits enforced; no resource or full-rollout acceptance." }, null, 2), contentType: "application/json" });
@@ -2325,7 +2413,7 @@ test.describe("production Markdown printing", () => {
             Object.assign(window, { printCalls: 0 });
             window.print = () => { (window as unknown as { printCalls: number }).printCalls += 1; };
           });
-          const printButton = page.getByRole("button", { name: "Print", exact: true });
+          const printButton = await viewerCommand(page, "Print");
           await expect(printButton).toHaveAttribute("title", "Print / Save as PDF");
           await printButton.click();
           expect(await page.evaluate(() => (window as unknown as { printCalls: number }).printCalls)).toBe(1);
@@ -2430,7 +2518,7 @@ test.describe("production syntax publication", () => {
     expect(await page.evaluate(() => window.getSelection()?.toString())).toBe(selectedCode);
     await selectedNode.dispose();
     await root.locator("pre code").evaluate((element) => (element as HTMLElement).style.removeProperty("--sambee-syntax-keyword"));
-    await page.getByRole("button", { name: "Search", exact: true }).click();
+    await (await viewerCommand(page, "Search")).click();
     const searchInput = page.getByPlaceholder("Search", { exact: true });
     await searchInput.fill("contract");
     await expect(page.getByText("1 / 4", { exact: true })).toBeVisible();
@@ -2659,7 +2747,7 @@ test.describe("production syntax publication", () => {
         });
         const openMs = Date.now() - started;
         browserMetrics.afterInitialRender = await sampleBrowserMetrics();
-        await page.getByRole("button", { name: "Search", exact: true }).click();
+        await (await viewerCommand(page, "Search")).click();
         const searchControls = page.getByRole("button", { name: "Next match", exact: true }).locator("..");
         const searchStarted = Date.now();
         await phase("first-search-keyboard", async () => {
@@ -3308,7 +3396,7 @@ test(`${layout} upload cancellation stops the queue and reports an uncertain cur
 }
 
 async function enterMarkdownEditMode(page: Page): Promise<void> {
-  await page.getByRole("button", { name: "Edit" }).click();
+  await (await viewerCommand(page, "Edit")).click();
   await page.getByRole("textbox", { name: "Markdown editor" }).waitFor();
 }
 
@@ -3357,9 +3445,8 @@ for (const width of [1543, 390]) {
       await page.waitForFunction(() => (window as typeof window & { progressiveProbe: { held: unknown[] } }).progressiveProbe.held.length > 0, undefined, { polling: 25 });
       const preview = page.locator('[data-markdown-search-root="true"]');
       expect(await preview.locator("p").count()).toBeLessThan(PROSE_ENVELOPE_PARAGRAPHS);
-      await expect(page.getByRole("button", { name: "Search", exact: true })).toBeDisabled();
-      await expect(page.getByRole("button", { name: "Edit", exact: true })).toBeDisabled();
-      await expect(page.getByRole("button", { name: "Print", exact: true })).toBeDisabled();
+      for (const command of ["Search", "Edit", "Print"]) await expect(await viewerCommand(page, command)).toBeDisabled();
+      if (width < 600) await page.keyboard.press("Escape");
       await expect(page.getByRole("status", { name: "Loading...", exact: true })).toBeVisible();
       await expect(page.getByRole("status", { name: "Loading...", exact: true }).getByRole("progressbar")).toBeInViewport({ ratio: 1 });
       await testInfo.attach("progressive-loading", { body: await page.screenshot(), contentType: "image/png" });
@@ -3373,8 +3460,8 @@ for (const width of [1543, 390]) {
       await file.click();
       await expect(page.locator('[data-markdown-publication="complete"]')).toBeVisible();
       await expect(preview.locator("p")).toHaveCount(PROSE_ENVELOPE_PARAGRAPHS);
-      await expect(page.getByRole("button", { name: "Search", exact: true })).toBeEnabled();
-      await expect(page.getByRole("button", { name: "Print", exact: true })).toBeEnabled();
+      for (const command of ["Search", "Print"]) await expect(await viewerCommand(page, command)).toBeEnabled();
+      if (width < 600) await page.keyboard.press("Escape");
       await expect(page.getByRole("status", { name: "Loading...", exact: true })).toHaveCount(0);
       await page.getByRole("button", { name: "Close", exact: true }).click();
       expect(proxy.errors).toEqual([]);
@@ -3464,7 +3551,8 @@ for (const width of [1543, 390]) {
         const preview = page.locator('[data-markdown-search-root="true"]');
         const initialRenderedText = await preview.textContent();
         expect(await preview.locator(fixture === "prose" ? "p" : "th, td").allTextContents()).toEqual(expectedBlocks);
-        await expect(page.getByRole("button", { name: "Search", exact: true })).toBeEnabled();
+        await expect(await viewerCommand(page, "Search")).toBeEnabled();
+        if (width < 600) await page.keyboard.press("Escape");
         const scrolling = await preview.evaluate(async (root, steps) => {
           const scroller = root.parentElement;
           if (!(scroller instanceof HTMLElement) || scroller.scrollHeight <= scroller.clientHeight) throw new Error("Expected a scrollable full document");

@@ -38,15 +38,21 @@ Index-based directory navigation and recent file access have been combined into 
 - The quick bar's mode (navigate/search/command) is now visualized with a pill button.
 - Fixed result menu flickering while typing in directory navigation mode.
 
-## Delete from Viewers
+## Viewers and Editors
+
+### Mobile Toolbar
+
+The mobile viewer/editor toolbar has been improved to provide more space for the filename and essential controls. Secondary commands are available from a More Actions menu.
+
+### Delete from Viewers
 
 Files opened in the image, Markdown, or PDF viewer can now be deleted (<kbd>Del</kbd> or a toolbar icon).
 
-## Image Viewer
+### Image Viewer
 
 - If an image can't be opened, the viewer no longer shows the previous image behind the error message.
 
-## PDF Viewer
+### PDF Viewer
 
 - Loading safeguards now detect unresponsive workers and stalled parsing.
 
@@ -55,11 +61,11 @@ Mobile devices (phones):
 - Fixed flickering after swiping to the next page.
 - Added pinch to zoom and drag to move around the page.
 
-## Markdown Viewer
+### Markdown Viewer
 
 - Links in printed documents are now underlined and use the theme's link color instead of black.
 
-## Text and Markdown Editors
+### Text and Markdown Editors
 
 - Find and replace now save recent search and replacement terms consistently.
 - If an edit lock expires, for example while your computer sleeps, Sambee keeps your changes and tries to resume editing when it detects the loss. It does not repeat a failed Save. If the editor stays read-only, use **Retry editing** when it is available.

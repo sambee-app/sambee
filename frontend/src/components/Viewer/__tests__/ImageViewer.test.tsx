@@ -607,9 +607,8 @@ describe("ImageViewer", () => {
           <ImageViewer connectionId="conn-1" path="photo.heic" onClose={() => {}} />
         </SambeeThemeProvider>
       );
-      await act(async () => {
-        fireEvent.click(screen.getByRole("button", { name: "Share" }));
-      });
+      await userEvent.click(screen.getByRole("button", { name: "More actions" }));
+      await userEvent.click(screen.getByRole("menuitem", { name: "Share" }));
       expect(share).toHaveBeenCalledExactlyOnceWith({
         files: [expect.objectContaining({ name: "photo.png", type: "image/png", size: displayed.size })],
         title: "photo.png",
@@ -656,11 +655,13 @@ describe("ImageViewer", () => {
     );
     try {
       const { rerender } = await render(viewer);
-      await user.click(screen.getByRole("button", { name: "Share" }));
-      await waitFor(() => expect(screen.getByRole("button", { name: "Share" })).toBeEnabled());
+      await user.click(screen.getByRole("button", { name: "More actions" }));
+      await user.click(screen.getByRole("menuitem", { name: "Share" }));
+      await waitFor(() => expect(share).toHaveBeenCalledOnce());
       await act(async () => {
         expect(await readBlobAsText(share.mock.calls[0]?.[0]?.files[0])).toBe("displayed original JPEG");
       });
+      await user.click(screen.getByRole("button", { name: "More actions" }));
       for (const phase of ["fetching", "error"] as const) {
         gallery.currentImageLoadPhase = phase;
         rerender(
@@ -668,8 +669,8 @@ describe("ImageViewer", () => {
             <ImageViewer connectionId="conn-1" path="/images/photo.jpg" onClose={onClose} />
           </SambeeThemeProvider>
         );
-        const button = screen.getByRole("button", { name: "Share" });
-        expect(button).toBeDisabled();
+        const button = screen.getByRole("menuitem", { name: "Share" });
+        expect(button).toHaveAttribute("aria-disabled", "true");
         fireEvent.click(button);
         expect(share).toHaveBeenCalledTimes(1);
       }
@@ -681,7 +682,7 @@ describe("ImageViewer", () => {
           <ImageViewer connectionId="conn-1" path="/images/photo.jpg" onClose={onClose} />
         </SambeeThemeProvider>
       );
-      await user.click(screen.getByRole("button", { name: "Share" }));
+      await user.click(screen.getByRole("menuitem", { name: "Share" }));
       const details = await screen.findByRole("button", { name: "Details" });
       const attachment = share.mock.calls[1]?.[0]?.files[0];
       expect(attachment).toMatchObject({ name: "photo.png", type: "image/png" });

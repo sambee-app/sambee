@@ -62,6 +62,8 @@ import { getMobilePdfPixelRatio, type PdfZoomMode, usePdfPinchZoom } from "./use
 import { useViewerDeleteAction } from "./useViewerDeleteAction";
 import { ViewerControls, ViewerFilenameBadge } from "./ViewerControls";
 import { downloadViewerBlob } from "./viewerContent";
+import { viewerFullscreenContainer } from "./viewerSurfaces";
+import { createViewerHelpAction } from "./viewerToolbarActions";
 
 const PDFJS_ASSET_BASE_URL = `${import.meta.env.BASE_URL}pdfjs/`;
 pdfjs.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
@@ -1579,6 +1581,10 @@ const PDFViewer: React.FC<ViewerComponentProps> = ({
             ]}
             filename={filename}
             filenameAdornment={readOnlyIndicator}
+            phoneStatus={{ readOnly: isReadOnly }}
+            phoneActions={[createViewerHelpAction(handleShowHelp)]}
+            dialogOpen={showHelp}
+            contentRef={containerRef}
             toolbarBackground={toolbarBg}
             toolbarText={toolbarText}
             config={{
@@ -1844,6 +1850,7 @@ const PDFViewer: React.FC<ViewerComponentProps> = ({
 
           {pdfPasswordCallback && (
             <ResponsiveDialogShell
+              container={viewerFullscreenContainer}
               open
               onClose={handlePdfPasswordCancel}
               title={t("viewer.pdfPassword.title")}
@@ -1905,6 +1912,7 @@ const PDFViewer: React.FC<ViewerComponentProps> = ({
       </Box>
       <KeyboardShortcutsHelp
         open={showHelp}
+        container={viewerFullscreenContainer}
         onClose={() => setShowHelp(false)}
         shortcuts={pdfShortcuts}
         title={t("keyboardShortcutsHelp.titles.pdfViewer")}

@@ -41,6 +41,10 @@
       "retry": "Försök igen"
     },
     "controls": {
+      "filename": "Filnamn",
+      "moreActions": "Fler åtgärder",
+      "pageNumber": "Sidnummer",
+      "showFullFilename": "Visa hela filnamnet",
       "previous": "Föregående",
       "next": "Nästa",
       "previousPage": "Föregående sida",

@@ -39,7 +39,6 @@ import { ResponsiveDialogShell } from "../Dialog/ResponsiveDialogShell";
 import { HelpMenu } from "../FileBrowser/HelpMenu";
 import { KeyboardShortcutsHelp } from "../KeyboardShortcutsHelp";
 import { settingsUtilityButtonSx } from "../Settings/settingsButtonStyles";
-import { ViewerShareMenu } from "../Sharing/ViewerShareMenu";
 import { CodeMirrorFindReplacePopover } from "./CodeMirrorFindReplacePopover";
 import { scheduleRetriableFocusRestore } from "./focusRestoration";
 import MarkdownEditorErrorBoundary from "./MarkdownEditorErrorBoundary";
@@ -60,7 +59,8 @@ import {
   type ViewerReadOnlyReason,
 } from "./ViewerNotifications";
 import { downloadViewerBlob } from "./viewerContent";
-import { createSaveToolbarAction } from "./viewerToolbarActions";
+import { viewerFullscreenContainer } from "./viewerSurfaces";
+import { createEditorHelpActions, createSaveToolbarAction, createViewerShareActions } from "./viewerToolbarActions";
 
 type PendingUnsavedChangesAction = "stay-edit" | "navigate" | "close";
 type TextSearchCloseReason = "escape" | "toggle";
@@ -1267,6 +1267,14 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
             <ViewerControls
               filename={filename}
               filenameAdornment={filenameAdornment}
+              contentRef={contentRef}
+              dialogOpen={showEditorHelp}
+              reserveSave={!isReadOnly}
+              phoneStatus={{
+                readOnly: isReadOnly || readOnlyReason !== null || exceedsEditorLimit,
+                unsaved: hasUnsavedChanges,
+                acquisition: <ViewerEditAcquisitionStatus acquiring={isAcquiring && !isTransitioning} />,
+              }}
               toolbarBackground={toolbarBg}
               toolbarText={toolbarText}
               actions={toolbarActions}
@@ -1297,52 +1305,57 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
                 searchUnavailableTitle: exceedsEditorLimit ? t("viewer.text.limitSearchUnavailable") : undefined,
               }}
               onDownload={handleDownload}
-              shareControl={
-                <ViewerShareMenu
-                  onFile={nativeSharing.shareFile}
-                  onText={() =>
-                    nativeSharing.shareText(() => (isEditing ? (editorRef.current?.getCanonicalText() ?? draftContent) : content))
-                  }
-                  fileDisabled={!nativeSharing.ready || isSaving}
-                  filePreparing={nativeSharing.preparing}
-                  textDisabled={loading || Boolean(error)}
-                  disabled={nativeSharing.sharing}
+              phoneActions={[
+                ...(shareEnabled
+                  ? createViewerShareActions({
+                      onFile: nativeSharing.shareFile,
+                      onText: () =>
+                        nativeSharing.shareText(() => (isEditing ? (editorRef.current?.getCanonicalText() ?? draftContent) : content)),
+                      fileDisabled: !nativeSharing.ready || isSaving,
+                      filePreparing: nativeSharing.preparing,
+                      textDisabled: loading || Boolean(error),
+                      disabled: nativeSharing.sharing,
+                    })
+                  : []),
+                ...createEditorHelpActions(() => setShowEditorHelp(true), handleOpenDocumentation),
+              ]}
+              editorSearchPanel={
+                <CodeMirrorFindReplacePopover
+                  inline={isMobile}
+                  shortcuts={textEditorShortcuts}
+                  canNavigate={canNavigate}
+                  canReplace={canReplace}
+                  caseSensitive={searchCaseSensitive}
+                  currentMatch={currentSearchMatch}
+                  disabled={isSaving}
+                  findHistory={findHistory}
+                  focusTarget={searchFocusTarget}
+                  isReplaceMode={searchMode === "replace" && !editorShouldBeReadOnly}
+                  isSearchValid={editorSearchState.isValid}
+                  searchPending={editorSearchState.pending}
+                  searchError={editorSearchState.error}
+                  onCaseSensitiveChange={setSearchCaseSensitive}
+                  onClose={() => closeSearchPanel({ preserveQuery: true, restoreEditorFocus: true })}
+                  onFindNext={handleSearchNext}
+                  onFindPrevious={handleSearchPrevious}
+                  onFocusHandled={() => setSearchFocusTarget(null)}
+                  onRegexChange={setSearchRegexp}
+                  onReplaceAll={handleReplaceAll}
+                  onReplaceChange={setSearchReplaceText}
+                  onReplaceCurrent={handleReplaceCurrent}
+                  onSearchChange={handleSearchChange}
+                  onWholeWordChange={setSearchWholeWord}
+                  open={searchPanelOpen}
+                  regex={searchRegexp}
+                  replaceHistory={replaceHistory}
+                  replaceText={searchReplaceText}
+                  searchMatches={searchMatches}
+                  searchText={searchText}
+                  wholeWord={searchWholeWord}
                 />
               }
             />
           </Box>
-
-          <CodeMirrorFindReplacePopover
-            canNavigate={canNavigate}
-            canReplace={canReplace}
-            caseSensitive={searchCaseSensitive}
-            currentMatch={currentSearchMatch}
-            disabled={isSaving}
-            findHistory={findHistory}
-            focusTarget={searchFocusTarget}
-            isReplaceMode={searchMode === "replace" && !editorShouldBeReadOnly}
-            isSearchValid={editorSearchState.isValid}
-            searchPending={editorSearchState.pending}
-            searchError={editorSearchState.error}
-            onCaseSensitiveChange={setSearchCaseSensitive}
-            onClose={() => closeSearchPanel({ preserveQuery: true, restoreEditorFocus: true })}
-            onFindNext={handleSearchNext}
-            onFindPrevious={handleSearchPrevious}
-            onFocusHandled={() => setSearchFocusTarget(null)}
-            onRegexChange={setSearchRegexp}
-            onReplaceAll={handleReplaceAll}
-            onReplaceChange={setSearchReplaceText}
-            onReplaceCurrent={handleReplaceCurrent}
-            onSearchChange={handleSearchChange}
-            onWholeWordChange={setSearchWholeWord}
-            open={searchPanelOpen}
-            regex={searchRegexp}
-            replaceHistory={replaceHistory}
-            replaceText={searchReplaceText}
-            searchMatches={searchMatches}
-            searchText={searchText}
-            wholeWord={searchWholeWord}
-          />
 
           <ViewerNotifications
             key={JSON.stringify([connectionId, path])}
@@ -1484,6 +1497,7 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
       />
 
       <ResponsiveDialogShell
+        container={viewerFullscreenContainer}
         open={unsavedChangesDialogOpen}
         onClose={() => {
           routedEditing.cancelNavigation();
@@ -1558,6 +1572,7 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
       </ResponsiveDialogShell>
 
       <ResponsiveDialogShell
+        container={viewerFullscreenContainer}
         open={conflict !== null}
         onClose={() => {}}
         disableClose
@@ -1600,6 +1615,7 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
       </ResponsiveDialogShell>
       <KeyboardShortcutsHelp
         open={showEditorHelp}
+        container={viewerFullscreenContainer}
         onClose={() => setShowEditorHelp(false)}
         shortcuts={textEditorShortcuts}
         title={t("keyboardShortcutsHelp.titles.textEditor")}

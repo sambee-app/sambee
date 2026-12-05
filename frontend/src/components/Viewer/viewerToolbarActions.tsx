@@ -1,7 +1,9 @@
-import { Edit, Print, Save } from "@mui/icons-material";
+import { DescriptionOutlined, Edit, HelpOutlined, Notes, Print, Save } from "@mui/icons-material";
+import { CircularProgress } from "@mui/material";
 import { COMMON_SHORTCUTS } from "../../config/keyboardShortcuts";
 import { withShortcut } from "../../hooks/useKeyboardShortcuts";
 import { translate } from "../../i18n";
+import { getHelpMenuActions } from "../FileBrowser/HelpMenu";
 import type { ViewerToolbarAction } from "./ViewerControls";
 
 interface CommonViewerToolbarActionOptions {
@@ -22,6 +24,7 @@ function createIconToolbarAction({
   onClick,
   disabled,
   title,
+  placement,
 }: {
   id: string;
   label: string;
@@ -29,6 +32,7 @@ function createIconToolbarAction({
   onClick: () => void;
   disabled?: boolean;
   title?: string;
+  placement?: "save";
 }): ViewerToolbarAction {
   return {
     id,
@@ -38,6 +42,7 @@ function createIconToolbarAction({
     onClick,
     disabled,
     title,
+    placement,
   };
 }
 
@@ -70,6 +75,7 @@ export function createSaveToolbarAction({
     onClick,
     disabled,
     title: withShortcut(COMMON_SHORTCUTS.SAVE),
+    placement: "save",
   });
 }
 
@@ -87,4 +93,66 @@ export function createPrintToolbarAction({
     disabled,
     title: translate("viewer.printTitle"),
   });
+}
+
+export function createViewerHelpAction(onClick: () => void): ViewerToolbarAction {
+  return {
+    id: "help",
+    kind: "icon",
+    icon: <HelpOutlined fontSize="small" />,
+    label: translate("fileBrowser.chrome.helpMenu.keyboardShortcuts"),
+    opens: "dialog",
+    onClick,
+  };
+}
+
+export function createEditorHelpActions(onOpenHelp: () => void, onOpenDocumentation: () => void): ViewerToolbarAction[] {
+  return getHelpMenuActions(onOpenHelp, onOpenDocumentation).map(({ id, label, icon, onClick }) => ({
+    id,
+    label,
+    kind: "icon",
+    icon,
+    onClick,
+    opens: id === "keyboardShortcuts" ? "dialog" : undefined,
+  }));
+}
+
+export function createViewerShareActions({
+  onFile,
+  onText,
+  fileDisabled,
+  filePreparing,
+  textDisabled,
+  disabled,
+}: {
+  onFile: () => void;
+  onText: () => void;
+  fileDisabled: boolean;
+  filePreparing: boolean;
+  textDisabled: boolean;
+  disabled: boolean;
+}): ViewerToolbarAction[] {
+  return [
+    {
+      id: "share-file",
+      kind: "icon",
+      label: translate("viewer.share.asFile"),
+      icon: filePreparing ? (
+        <CircularProgress size={20} aria-label={translate("viewer.share.preparing")} />
+      ) : (
+        <DescriptionOutlined fontSize="small" />
+      ),
+      onClick: onFile,
+      busy: filePreparing,
+      disabled: disabled || fileDisabled,
+    },
+    {
+      id: "share-text",
+      kind: "icon",
+      label: translate("viewer.share.asText"),
+      icon: <Notes fontSize="small" />,
+      onClick: onText,
+      disabled: disabled || textDisabled,
+    },
+  ];
 }

@@ -39,6 +39,16 @@ Explicit image, PDF, and Markdown viewers take precedence over extension-based t
 
 All file viewers and editors use `useViewerDocumentTitle` to set the browser tab title to the active filename, including its extension. Image navigation updates the title to the active image. Native print events temporarily remove the final extension so browsers can suggest a clean PDF filename. The Markdown Print action uses the hook's print callback to prepare the title before opening the dialog and restore it after a print failure. Successful calls retain the short title until `afterprint`; `window.print()` can return before the print dialog closes. Closing the workspace restores the previous title unless another owner has changed it.
 
+## Phone Viewer Toolbar
+
+PDF, image, Markdown, and text viewers share the phone layout in `ViewerControls`. Close is at the logical start and More actions is at the logical end. The filename uses the remaining space. Only a truncated filename is interactive: it opens a separate panel with the full, selectable name.
+
+The toolbar measures its own width. Below `22.5rem`, position and status move to a fixed second row. The slots for PDF page entry, image position, status, Save, and More actions stay stable as applicable to the session. An empty slot does not get keyboard focus. PDF page entry stays in the toolbar; image position is display only. Neither viewer puts navigation arrows in More actions.
+
+Viewers supply command state and callbacks. Add secondary phone commands to More actions, not to the toolbar. Keep Delete separate at the end and keep its existing confirmation. Start native sharing in the selected menu item's activation handler. Do not put fields in More actions.
+
+Find overlays the content below the toolbar. The editors retain their Find and Replace panel. Keep overlays in the active fullscreen viewer and give the topmost surface its own shortcut scope. Transfer focus directly from More actions to a new surface. When it closes, keep the editor's existing focus return or return to an available toolbar control. Desktop placement and shortcuts are unchanged.
+
 ## Delete from a Viewer
 
 Image, PDF, and Markdown preview can delete a physical file on a writable connection. `WorkspaceViewer` captures the routed file, pane, and viewer selection when the confirmation opens. It checks the same selection before sending the request and before changing the view. Markdown cannot start editing the target while deletion is pending, even if browser history requests edit mode. Archive members and editors do not offer this action.

@@ -1872,6 +1872,10 @@ export const EN_TRANSLATIONS = {
       retry: "Retry",
     },
     controls: {
+      filename: "Filename",
+      moreActions: "More actions",
+      pageNumber: "Page number",
+      showFullFilename: "Show full filename",
       previous: "Previous",
       next: "Next",
       previousPage: "Previous page",

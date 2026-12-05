@@ -112,7 +112,7 @@ describe("ViewerControls", () => {
     expect(screen.queryByLabelText("Zoom out")).not.toBeInTheDocument();
   });
 
-  it("renders only rotate-right control on mobile", () => {
+  it("puts rotation in More actions on mobile", () => {
     mockMobileMode(true);
     const mockClose = vi.fn();
     const mockRotateLeft = vi.fn();
@@ -130,8 +130,12 @@ describe("ViewerControls", () => {
       />
     );
 
-    expect(screen.queryByLabelText("Rotate left")).not.toBeInTheDocument();
-    expect(screen.getByLabelText("Rotate right")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Rotate right" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    expect(screen.queryByRole("menuitem", { name: "Rotate left" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Rotate right" }));
+    expect(mockRotateRight).toHaveBeenCalledOnce();
+    expect(mockRotateLeft).not.toHaveBeenCalled();
   });
 
   it("renders page navigation for PDFs when configured", () => {
@@ -201,7 +205,7 @@ describe("ViewerControls", () => {
     expect(screen.getByLabelText("Search")).toBeInTheDocument();
   });
 
-  it("hides download button on mobile", () => {
+  it("puts download in More actions on mobile", () => {
     mockMobileMode(true);
     const mockClose = vi.fn();
     const mockDownload = vi.fn();
@@ -209,6 +213,9 @@ describe("ViewerControls", () => {
     render(<ViewerControls filename="test.pdf" config={{ download: true }} onClose={mockClose} onDownload={mockDownload} />);
 
     expect(screen.queryByLabelText("Download")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Download" }));
+    expect(mockDownload).toHaveBeenCalledOnce();
   });
 
   it("calls onClose when close button clicked", () => {
@@ -252,27 +259,57 @@ describe("ViewerControls", () => {
     expect(mockZoomOut).not.toHaveBeenCalled();
   });
 
-  it("calls rotate-right handler on mobile", () => {
+  it("keeps direct page entry on mobile without navigation arrows", () => {
     mockMobileMode(true);
-    const mockClose = vi.fn();
-    const mockRotateLeft = vi.fn();
-    const mockRotateRight = vi.fn();
-
+    const changePage = vi.fn();
     render(
       <ViewerControls
-        filename="test.jpg"
-        config={{ rotation: true }}
-        onClose={mockClose}
-        rotation={{
-          onRotateLeft: mockRotateLeft,
-          onRotateRight: mockRotateRight,
-        }}
+        filename="test.pdf"
+        config={{ pageNavigation: true }}
+        onClose={vi.fn()}
+        pageNavigation={{ currentPage: 1, totalPages: 12345, onPageChange: changePage }}
       />
     );
+    const page = screen.getByRole("textbox", { name: "Page number" });
+    expect(screen.queryByRole("button", { name: /previous page|next page|more actions/i })).not.toBeInTheDocument();
+    fireEvent.change(page, { target: { value: "12345" } });
+    fireEvent.submit(page.closest("form")!);
+    expect(changePage).toHaveBeenCalledWith(12345);
+  });
 
-    fireEvent.click(screen.getByLabelText("Rotate right"));
-    expect(mockRotateRight).toHaveBeenCalledOnce();
-    expect(mockRotateLeft).not.toHaveBeenCalled();
+  it("focuses Find directly and restores More when Find is the only command", async () => {
+    mockMobileMode(true);
+    const close = vi.fn();
+    render(
+      <ViewerControls filename="file.pdf" config={{ search: true }} onClose={close} search={{ searchText: "", onSearchChange: vi.fn() }} />
+    );
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Find" }));
+    const find = screen.getByPlaceholderText("Search");
+    expect(find).toHaveFocus();
+    expect(screen.queryByRole("button", { name: "More actions" })).not.toBeInTheDocument();
+    fireEvent.keyDown(find, { key: "Escape" });
+    await waitFor(() => expect(screen.getByRole("button", { name: "More actions" })).toHaveFocus());
+    expect(close).not.toHaveBeenCalled();
+  });
+
+  it("shows a selectable full name without requiring More and falls back when the title no longer truncates", async () => {
+    mockMobileMode(true);
+    const measure = vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockImplementation(function (this: HTMLElement) {
+      return this.textContent?.startsWith("long") ? 400 : 0;
+    });
+    try {
+      const { rerender } = render(<ViewerControls filename="long-unbroken-filename.pdf" config={{}} onClose={vi.fn()} />);
+      expect(screen.queryByRole("button", { name: "More actions" })).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Show full filename" }));
+      const panel = await screen.findByRole("dialog", { name: /filename/i });
+      expect(panel).toHaveTextContent("long-unbroken-filename.pdf");
+      rerender(<ViewerControls filename="short.pdf" config={{}} onClose={vi.fn()} />);
+      fireEvent.keyDown(panel, { key: "Escape" });
+      await waitFor(() => expect(screen.getByRole("button", { name: "Close" })).toHaveFocus());
+    } finally {
+      measure.mockRestore();
+    }
   });
 
   it("toggles search panel when search button clicked", () => {
@@ -406,15 +443,17 @@ describe("ViewerControls", () => {
     });
   });
 
-  it("renders share button on mobile when configured", () => {
+  it("puts Share in More actions on mobile", () => {
     mockMobileMode(true);
     const mockClose = vi.fn();
     const mockShare = vi.fn();
 
     render(<ViewerControls filename="test.pdf" config={{ share: true }} onClose={mockClose} onShare={mockShare} />);
 
-    expect(screen.getByLabelText("Share")).toBeInTheDocument();
-    expect(screen.queryByLabelText("Download")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Share" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Share" }));
+    expect(mockShare).toHaveBeenCalledOnce();
   });
 
   it("disables share button when shareDisabled is true", () => {
@@ -424,7 +463,8 @@ describe("ViewerControls", () => {
 
     render(<ViewerControls filename="test.pdf" config={{ share: true }} onClose={mockClose} onShare={mockShare} shareDisabled />);
 
-    expect(screen.getByLabelText("Share")).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    expect(screen.getByRole("menuitem", { name: "Share" })).toHaveAttribute("aria-disabled", "true");
   });
 
   it("warms share payload on pointer intent before click", () => {
@@ -443,7 +483,8 @@ describe("ViewerControls", () => {
       />
     );
 
-    fireEvent.pointerDown(screen.getByLabelText("Share"));
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    fireEvent.pointerDown(screen.getByRole("menuitem", { name: "Share" }));
 
     expect(mockShareIntent).toHaveBeenCalledOnce();
     expect(mockShare).not.toHaveBeenCalled();

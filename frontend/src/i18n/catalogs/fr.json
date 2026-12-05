@@ -59,6 +59,10 @@
       "retry": "Réessayer"
     },
     "controls": {
+      "filename": "Nom du fichier",
+      "moreActions": "Plus d’actions",
+      "pageNumber": "Numéro de page",
+      "showFullFilename": "Afficher le nom complet du fichier",
       "previous": "Précédent",
       "next": "Suivant",
       "previousPage": "Page précédente",
