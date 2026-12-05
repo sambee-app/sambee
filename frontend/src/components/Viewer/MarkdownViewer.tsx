@@ -72,7 +72,6 @@ import { createShareFile, supportsNativeShare } from "../../utils/nativeShare";
 import type { CodeBlockRequest } from "../../utils/syntaxHighlighting";
 import { createViewportDomTextSearch } from "../../utils/viewportDomTextSearch";
 import { ResponsiveDialogShell } from "../Dialog/ResponsiveDialogShell";
-import { HelpMenu } from "../FileBrowser/HelpMenu";
 import { KeyboardShortcutsHelp } from "../KeyboardShortcutsHelp";
 import { settingsUtilityButtonSx } from "../Settings/settingsButtonStyles";
 import { CodeMirrorFindReplacePopover } from "./CodeMirrorFindReplacePopover";
@@ -112,10 +111,10 @@ import { downloadViewerBlob } from "./viewerContent";
 import { viewerFullscreenContainer } from "./viewerSurfaces";
 import {
   createEditToolbarAction,
-  createPhoneEditorHelpActions,
   createPrintToolbarAction,
   createSaveToolbarAction,
   createViewerShareActions,
+  EditorShortcutsButton,
 } from "./viewerToolbarActions";
 
 const MARKDOWN_SEARCH_ROOT_SELECTOR = '[data-markdown-search-root="true"]';
@@ -1910,10 +1909,6 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
     setShowEditorHelp(true);
   }, []);
 
-  const handleOpenDocumentation = useCallback(() => {
-    openExternalUrl("https://sambee.net/docs/");
-  }, []);
-
   const deleteAction = useViewerDeleteAction(
     !deletePending &&
       !isEditing &&
@@ -2345,11 +2340,7 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
               actions={actions}
               toolbarAccessory={
                 isEditing ? (
-                  <HelpMenu
-                    menuId="markdown-editor-help-menu"
-                    onOpenHelp={handleShowEditorHelp}
-                    onOpenDocumentation={handleOpenDocumentation}
-                  />
+                  <EditorShortcutsButton onClick={handleShowEditorHelp} shortcut={MARKDOWN_EDITOR_SHORTCUTS.SHOW_HELP} />
                 ) : undefined
               }
               config={{
@@ -2369,6 +2360,10 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
                 onSearchPrevious: handleSearchPrevious,
                 searchPanelOpen,
                 onSearchPanelToggle: handleSearchPanelToggle,
+                onOpenReplace:
+                  isEditing && !isReadOnly && !editorShouldBeReadOnly && !isSaving && !isTransitioning && !routedEditing.isExiting
+                    ? handleOpenReplace
+                    : undefined,
                 onSearchClose: handleSearchClose,
                 clearSearchOnClose: !isEditing,
                 isSearchable,
@@ -2393,7 +2388,6 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
                       disabled: nativeSharing.sharing,
                     })
                   : []),
-                ...(isEditing ? createPhoneEditorHelpActions(handleOpenDocumentation) : []),
               ]}
               editorSearchPanel={
                 isEditing && (

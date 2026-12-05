@@ -174,7 +174,11 @@ export function PhoneViewerToolbar({
             <Close fontSize="small" />
           </IconButton>
         )}
-        <Typography component="div" variant="body2" sx={{ gridArea: "filename", minWidth: 0, marginInline: 0.5 }}>
+        <Typography
+          component="div"
+          variant="body2"
+          sx={{ gridArea: "filename", display: "flex", alignItems: "center", minWidth: 0, marginInline: 0.5 }}
+        >
           {truncated ? (
             <Box
               component="button"
@@ -185,7 +189,7 @@ export function PhoneViewerToolbar({
               onClick={() => setFilenameOpen(true)}
               sx={{
                 display: "block",
-                width: "100%",
+                minWidth: 0,
                 minHeight: TOUCH_TARGET,
                 border: 0,
                 background: "none",
@@ -202,23 +206,24 @@ export function PhoneViewerToolbar({
           ) : (
             titleText
           )}
+          {status && "unsaved" in status && (
+            <Box component="span" sx={{ flex: "0 0 auto", marginInlineStart: 0.5, width: 7, height: 7, display: "grid" }}>
+              {status.unsaved && (
+                <Box
+                  component="span"
+                  role="status"
+                  aria-label={t("viewer.edit.unsavedIndicatorAria")}
+                  sx={{ bgcolor: "currentColor", borderRadius: "50%" }}
+                />
+              )}
+            </Box>
+          )}
         </Typography>
         {(position || status) && (
           <Box sx={{ gridArea: "details", display: "flex", alignItems: "center", gap: 0.5 }}>
             {position}
             {status && (
               <Box sx={{ display: "flex", alignItems: "center", gap: 0.25, minHeight: TOUCH_TARGET }}>
-                {"unsaved" in status && (
-                  <Box sx={{ width: "0.625rem", display: "grid", placeItems: "center" }}>
-                    {status.unsaved && (
-                      <Box
-                        role="status"
-                        aria-label={t("viewer.edit.unsavedIndicatorAria")}
-                        sx={{ bgcolor: "currentColor", width: 7, height: 7, borderRadius: "50%" }}
-                      />
-                    )}
-                  </Box>
-                )}
                 <Box sx={{ width: "1.125rem", display: "grid", placeItems: "center" }}>
                   {status.readOnly && (
                     <LockOutlined titleAccess={t("settings.connectionDialog.accessMode.readOnlyLabel")} sx={{ fontSize: "1rem" }} />

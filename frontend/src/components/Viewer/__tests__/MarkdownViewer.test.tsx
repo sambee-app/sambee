@@ -1658,7 +1658,7 @@ describe("MarkdownViewer", () => {
     expect(mockMarkdownEditorCommands.toggleItalic).toHaveBeenCalledTimes(1);
   });
 
-  it("shows only Markdown editor shortcuts from the edit toolbar Help menu and F1", async () => {
+  it("opens Markdown editor shortcuts directly from the toolbar button and F1", async () => {
     vi.spyOn(apiService, "getFileContent").mockResolvedValueOnce("# Readme\n");
     vi.spyOn(apiService, "supportsEditLocks").mockReturnValue(true);
     vi.spyOn(apiService, "releaseEditLock").mockResolvedValue();
@@ -1670,8 +1670,10 @@ describe("MarkdownViewer", () => {
     await userEvent.setup().click(screen.getByRole("button", { name: "Edit" }));
 
     const editor = await screen.findByRole("textbox", { name: "Markdown editor" });
-    await userEvent.setup().click(screen.getByRole("button", { name: "Help" }));
-    await userEvent.setup().click(screen.getByRole("menuitem", { name: "Keyboard shortcuts" }));
+    const shortcuts = screen.getByRole("button", { name: "Keyboard shortcuts" });
+    await userEvent.setup().hover(shortcuts);
+    expect(await screen.findByRole("tooltip", { name: "Keyboard shortcuts (F1)" })).toBeVisible();
+    await userEvent.setup().click(shortcuts);
 
     expect(await screen.findByRole("heading", { name: "Markdown editor shortcuts" })).toBeInTheDocument();
     expect(screen.getByText("Bold")).toBeInTheDocument();
@@ -1682,7 +1684,7 @@ describe("MarkdownViewer", () => {
     await waitFor(() => {
       expect(screen.queryByRole("heading", { name: "Markdown editor shortcuts" })).not.toBeInTheDocument();
     });
-    editor.focus();
+    act(() => editor.focus());
     fireEvent.keyDown(editor, { key: "F1" });
 
     expect(await screen.findByRole("heading", { name: "Markdown editor shortcuts" })).toBeInTheDocument();

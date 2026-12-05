@@ -31,12 +31,10 @@ import {
 } from "../../theme/viewerStyles";
 import { isApiError } from "../../types";
 import { classifyFileFailure, getApiErrorMessage } from "../../utils/apiErrors";
-import { openExternalUrl } from "../../utils/externalLinks";
 import type { ViewerComponentProps } from "../../utils/FileTypeRegistry";
 import { blurActiveToolbarControl } from "../../utils/keyboardUtils";
 import { createShareFile, supportsNativeShare } from "../../utils/nativeShare";
 import { ResponsiveDialogShell } from "../Dialog/ResponsiveDialogShell";
-import { HelpMenu } from "../FileBrowser/HelpMenu";
 import { KeyboardShortcutsHelp } from "../KeyboardShortcutsHelp";
 import { settingsUtilityButtonSx } from "../Settings/settingsButtonStyles";
 import { CodeMirrorFindReplacePopover } from "./CodeMirrorFindReplacePopover";
@@ -60,7 +58,7 @@ import {
 } from "./ViewerNotifications";
 import { downloadViewerBlob } from "./viewerContent";
 import { viewerFullscreenContainer } from "./viewerSurfaces";
-import { createPhoneEditorHelpActions, createSaveToolbarAction, createViewerShareActions } from "./viewerToolbarActions";
+import { createSaveToolbarAction, createViewerShareActions, EditorShortcutsButton } from "./viewerToolbarActions";
 
 type PendingUnsavedChangesAction = "stay-edit" | "navigate" | "close";
 type TextSearchCloseReason = "escape" | "toggle";
@@ -1004,10 +1002,6 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
     }
   }, []);
 
-  const handleOpenDocumentation = useCallback(() => {
-    openExternalUrl("https://sambee.net/docs/");
-  }, []);
-
   const textEditorShortcuts = useMemo(
     () => [
       { ...COMMON_SHORTCUTS.DOWNLOAD, handler: handleDownload },
@@ -1278,11 +1272,7 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
               toolbarText={toolbarText}
               actions={toolbarActions}
               toolbarAccessory={
-                <HelpMenu
-                  menuId="text-editor-help-menu"
-                  onOpenHelp={() => setShowEditorHelp(true)}
-                  onOpenDocumentation={handleOpenDocumentation}
-                />
+                <EditorShortcutsButton onClick={() => setShowEditorHelp(true)} shortcut={BROWSER_SHORTCUTS.SHOW_HELP_ALTERNATE} />
               }
               config={{ download: true, share: shareEnabled, search: !exceedsEditorLimit }}
               onClose={() => {
@@ -1297,6 +1287,10 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
                 onSearchPrevious: handleSearchPrevious,
                 searchPanelOpen,
                 onSearchPanelToggle: handleSearchPanelToggle,
+                onOpenReplace:
+                  !isReadOnly && !editorShouldBeReadOnly && !isSaving && !isTransitioning && !routedEditing.isExiting
+                    ? handleOpenReplace
+                    : undefined,
                 onSearchClose: handleSearchClose,
                 clearSearchOnClose: false,
                 hideSearchPanel: true,
@@ -1316,7 +1310,6 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
                       disabled: nativeSharing.sharing,
                     })
                   : []),
-                ...createPhoneEditorHelpActions(handleOpenDocumentation),
               ]}
               editorSearchPanel={
                 <CodeMirrorFindReplacePopover

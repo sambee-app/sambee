@@ -1,4 +1,16 @@
-import { ArrowBack, ArrowForward, Close, Download, RotateLeft, RotateRight, Search, Share, ZoomIn, ZoomOut } from "@mui/icons-material";
+import {
+  ArrowBack,
+  ArrowForward,
+  Close,
+  Download,
+  FindReplace,
+  RotateLeft,
+  RotateRight,
+  Search,
+  Share,
+  ZoomIn,
+  ZoomOut,
+} from "@mui/icons-material";
 import { Box, Button, IconButton, TextField, Typography, useMediaQuery, useTheme } from "@mui/material";
 import React, { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -84,6 +96,7 @@ export interface SearchState {
   /** Keep the toolbar search control collapsed while another surface owns the panel. */
   hideSearchPanel?: boolean;
   onSearchPanelToggle?: (open: boolean) => void;
+  onOpenReplace?: () => void;
   onSearchClose?: (reason: "escape" | "toggle") => void;
   clearSearchOnClose?: boolean;
   isSearchable?: boolean;
@@ -426,6 +439,18 @@ export const ViewerControls: React.FC<ViewerControlsProps> = ({
                 disabled: controlsDisabled || search.isSearchable === false,
                 title:
                   search.isSearchable === false ? (search.searchUnavailableTitle ?? t("viewer.controls.searchUnavailable")) : undefined,
+                opens: "find" as const,
+              },
+            ]
+          : []),
+        ...(config.search && search?.onOpenReplace && !searchSurfaceOpen
+          ? [
+              {
+                id: "replace",
+                label: t("viewer.edit.replace"),
+                icon: <FindReplace />,
+                onClick: search.onOpenReplace,
+                disabled: controlsDisabled || search.isSearchable === false,
                 opens: "find" as const,
               },
             ]

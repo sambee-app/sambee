@@ -532,6 +532,7 @@ describe("TextEditor", () => {
       fireEvent.change(editor, { target: { value: "unsaved text" } });
       await act(async () => {
         fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+        expect(screen.queryByRole("menuitem", { name: /^(Documentation|Issues|Discussions)$/ })).not.toBeInTheDocument();
       });
       await act(async () => {
         fireEvent.click(screen.getByRole("menuitem", { name: "Share as text" }));
@@ -1426,14 +1427,16 @@ describe("TextEditor", () => {
     expect(screen.getByRole("button", { name: "Resume editing" })).toBeEnabled();
   });
 
-  it("shows only Text editor shortcuts from the edit toolbar Help menu", async () => {
+  it("opens Text editor shortcuts directly from the toolbar button and F1", async () => {
     const user = userEvent.setup();
     renderViewer();
 
     await enterEditMode();
 
-    await user.click(screen.getByRole("button", { name: "Help" }));
-    await user.click(screen.getByRole("menuitem", { name: "Keyboard shortcuts" }));
+    const shortcuts = screen.getByRole("button", { name: "Keyboard shortcuts" });
+    await user.hover(shortcuts);
+    expect(await screen.findByRole("tooltip", { name: "Keyboard shortcuts (F1)" })).toBeVisible();
+    await user.click(shortcuts);
 
     expect(await screen.findByRole("heading", { name: "Text editor shortcuts" })).toBeInTheDocument();
     expect(screen.getByText("Save")).toBeInTheDocument();
@@ -1448,7 +1451,7 @@ describe("TextEditor", () => {
     });
 
     const editor = screen.getByRole("textbox", { name: "Text editor" });
-    editor.focus();
+    act(() => editor.focus());
     fireEvent.keyDown(editor, { key: "F1" });
 
     expect(await screen.findByRole("heading", { name: "Text editor shortcuts" })).toBeInTheDocument();

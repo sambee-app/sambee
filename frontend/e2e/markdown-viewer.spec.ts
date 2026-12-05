@@ -536,6 +536,23 @@ async function viewerCommand(page: Page, name: string): Promise<Locator> {
   return menu.getByRole("menuitem", { name: name === "Search" ? "Find" : name, exact: true });
 }
 
+async function expectPhoneUnsavedDotBesideFilename(page: Page, filename: string, direction: "ltr" | "rtl" = "ltr") {
+  const dot = page.getByRole("status", { name: "Unsaved changes", exact: true });
+  await expect(dot).toBeVisible();
+  await expect.poll(() => dot.evaluate((element, { filename, direction }) => {
+    const row = element.parentElement?.parentElement;
+    const label = Array.from(row?.querySelectorAll('span[dir="auto"]') ?? []).find((node) => node.textContent === filename);
+    if (!label) return false;
+    const range = document.createRange();
+    range.selectNodeContents(label);
+    const text = range.getBoundingClientRect();
+    const clip = label.getBoundingClientRect();
+    const dot = element.getBoundingClientRect();
+    const gap = direction === "rtl" ? Math.max(text.left, clip.left) - dot.right : dot.left - Math.min(text.right, clip.right);
+    return gap >= 0 && gap <= 8 && Math.abs(dot.top + dot.height / 2 - text.top - text.height / 2) <= 2;
+  }, { filename, direction })).toBe(true);
+}
+
 for (const width of [320, 393]) {
   test(`phone viewer keeps the document still at ${width}px`, async ({ page }) => {
     const longName = `${"QuarterlyBudget".repeat(12)}-approved.md`;
@@ -608,16 +625,17 @@ for (const width of [320, 393]) {
     await expect(page.getByRole("textbox", { name: "Markdown editor" })).toBeFocused();
     await more.click();
     const menu = page.getByRole("menu");
-    await expect(menu.getByRole("menuitem", { name: "Keyboard shortcuts" })).toHaveCount(0);
-    const documentation = menu.getByRole("menuitem", { name: "Documentation", exact: true });
-    await expect(documentation).toBeVisible();
+    await expect(menu.getByRole("menuitem", { name: /^(Keyboard shortcuts|Documentation|Issues|Discussions)$/ })).toHaveCount(0);
+    await expect(menu.getByRole("menuitem").filter({ hasText: /^(Find|Replace)$/ })).toHaveText(["Find", "Replace"]);
+    const download = menu.getByRole("menuitem", { name: "Download", exact: true });
+    await expect(download).toBeVisible();
     await expect(menu.locator('[role="menuitem"] > [aria-hidden="true"].MuiListItemIcon-root')).toHaveCount(
       await menu.getByRole("menuitem").count(),
     );
     let largerMenuText: Awaited<ReturnType<Page["addStyleTag"]>> | undefined;
     if (width === 320) {
-      const longLabel = "Read the documentation for this editor and learn how to find and replace text";
-      const label = documentation.getByText("Documentation", { exact: true });
+      const longLabel = "Download a copy of the current file to this device for offline use";
+      const label = download.getByText("Download", { exact: true });
       const baseFontSize = await label.evaluate((element) => Number.parseFloat(getComputedStyle(element).fontSize));
       largerMenuText = await page.addStyleTag({ content: "html { font-size: 150% }" });
       await label.evaluate((element, text) => {
@@ -649,8 +667,26 @@ for (const width of [320, 393]) {
     expect(await more.boundingBox()).toEqual(original[1]);
     await (await viewerCommand(page, "Search")).click();
     await expect(page.getByRole("textbox", { name: "Find", exact: true })).toBeFocused();
+    await expect(page.getByRole("textbox", { name: "Replace", exact: true })).toHaveCount(0);
     await page.keyboard.press("Escape");
-    await expect(page.getByRole("textbox", { name: "Markdown editor" })).toBeFocused();
+    const editor = page.getByRole("textbox", { name: "Markdown editor" });
+    await expect(editor).toBeFocused();
+    await (await viewerCommand(page, "Replace")).click();
+    await expect(page.getByRole("textbox", { name: "Replace", exact: true })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(editor).toBeFocused();
+    await expect(page.getByRole("status", { name: "Unsaved changes", exact: true })).toHaveCount(0);
+    const cleanBounds = await bounds();
+    await editor.press("End");
+    await editor.press("x");
+    await expectPhoneUnsavedDotBesideFilename(page, longName);
+    expect(await bounds()).toEqual(cleanBounds);
+    if (width === 320) {
+      await page.getByRole("status", { name: "Unsaved changes", exact: true }).evaluate((dot) => {
+        dot.closest('[dir="ltr"]')?.setAttribute("dir", "rtl");
+      });
+      await expectPhoneUnsavedDotBesideFilename(page, longName, "rtl");
+    }
   });
 }
 
@@ -931,7 +967,14 @@ test.describe("production unified text editor", () => {
       await expect(editor).toHaveAttribute("contenteditable", "true");
       await expect(page.getByRole("button", { name: "Edit", exact: true })).toHaveCount(0);
       expect(new URL(page.url()).searchParams.has("mode")).toBe(false);
+      if (width < 600) {
+        await (await viewerCommand(page, "Replace")).click();
+        await expect(page.getByRole("textbox", { name: "Replace", exact: true })).toBeVisible();
+        await page.keyboard.press("Escape");
+        await expect(editor).toBeFocused();
+      }
       await editor.fill("unsaved text");
+      if (width < 600) await expectPhoneUnsavedDotBesideFilename(page, filename);
       await page.getByRole("button", { name: "Close", exact: true }).click();
       const dialog = page.getByRole("dialog").filter({ has: page.getByRole("heading", { name: "Unsaved changes", exact: true }) });
       await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
@@ -1012,6 +1055,11 @@ test.describe("production unified text editor", () => {
       await expect(page.locator(".sambee-text-editor .cm-content")).toHaveAttribute("contenteditable", "false");
       await expect(width < 600 ? page.getByRole("img", { name: "Read only" }) : page.getByRole("dialog").getByText("Read only", { exact: true })).toBeVisible();
       expect(lockRequests).toEqual([]);
+      if (width < 600) {
+        await expect(await viewerCommand(page, "Search")).toBeEnabled();
+        await expect(page.getByRole("menuitem", { name: "Replace", exact: true })).toHaveCount(0);
+        await page.keyboard.press("Escape");
+      }
       await page.getByRole("button", { name: "Close", exact: true }).click();
       await expect(page.locator(".sambee-text-editor")).toHaveCount(0);
     });

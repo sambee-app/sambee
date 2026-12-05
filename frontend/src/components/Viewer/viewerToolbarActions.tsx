@@ -1,9 +1,9 @@
-import { DescriptionOutlined, Edit, Notes, Print, Save } from "@mui/icons-material";
+import { DescriptionOutlined, Edit, Keyboard, Notes, Print, Save } from "@mui/icons-material";
 import { CircularProgress } from "@mui/material";
 import { COMMON_SHORTCUTS } from "../../config/keyboardShortcuts";
 import { withShortcut } from "../../hooks/useKeyboardShortcuts";
 import { translate } from "../../i18n";
-import { getHelpMenuActions } from "../FileBrowser/HelpMenu";
+import { ToolbarIconButton } from "../FileBrowser/ToolbarIconButton";
 import type { ViewerToolbarAction } from "./ViewerControls";
 
 interface CommonViewerToolbarActionOptions {
@@ -11,6 +11,15 @@ interface CommonViewerToolbarActionOptions {
   isMobile: boolean;
   disabled?: boolean;
   id?: string;
+}
+
+export function EditorShortcutsButton({ onClick, shortcut }: { onClick: () => void; shortcut: Parameters<typeof withShortcut>[0] }) {
+  const label = translate("fileBrowser.chrome.helpMenu.keyboardShortcuts");
+  return (
+    <ToolbarIconButton label={label} tooltip={withShortcut({ ...shortcut, description: label })} onClick={onClick} ariaHaspopup="dialog">
+      <Keyboard />
+    </ToolbarIconButton>
+  );
 }
 
 function getToolbarIconFontSize(isMobile: boolean): "small" | "medium" {
@@ -93,16 +102,6 @@ export function createPrintToolbarAction({
     disabled,
     title: translate("viewer.printTitle"),
   });
-}
-
-export function createPhoneEditorHelpActions(onOpenDocumentation: () => void): ViewerToolbarAction[] {
-  return getHelpMenuActions(undefined, onOpenDocumentation).map(({ id, label, icon, onClick }) => ({
-    id,
-    label,
-    kind: "icon",
-    icon,
-    onClick,
-  }));
 }
 
 export function createViewerShareActions({
