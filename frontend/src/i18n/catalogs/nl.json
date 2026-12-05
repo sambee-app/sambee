@@ -178,6 +178,7 @@
     "slowImage": "Het laden van deze afbeelding duurt langer dan gewoonlijk.",
     "slowPdf": "Het laden van deze pdf duurt langer dan gewoonlijk.",
     "pdfLoadFailed": "Het pdf-document kon niet worden geladen",
+    "pdfParsingTimedOut": "Het voorbereiden van de pdf duurde te lang. Probeer het opnieuw of download het originele bestand.",
     "renderingFailed": "Dit document kon niet volledig worden weergegeven. Sluit het bestand en open het opnieuw.",
     "renderingPrintPending": "Het document wordt nog geladen. Sluit het afdrukvenster en probeer het opnieuw zodra het laden klaar is.",
     "printTitle": "Afdrukken / opslaan als pdf",

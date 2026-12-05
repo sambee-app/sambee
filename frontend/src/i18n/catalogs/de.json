@@ -38,6 +38,7 @@
     "slowImage": "Dieses Bild lädt länger als üblich.",
     "slowPdf": "Dieses PDF lädt länger als üblich.",
     "pdfLoadFailed": "Das PDF-Dokument konnte nicht geladen werden",
+    "pdfParsingTimedOut": "Die PDF-Vorbereitung hat zu lange gedauert. Versuchen Sie es erneut oder laden Sie die Originaldatei herunter.",
     "renderingFailed": "Das Dokument konnte nicht vollständig dargestellt werden. Schließen Sie die Datei und öffnen Sie sie erneut.",
     "renderingPrintPending": "Das Dokument wird noch geladen. Schließen Sie den Druckdialog und versuchen Sie es nach dem Laden erneut.",
     "printTitle": "Drucken / Als PDF speichern",

@@ -20,6 +20,7 @@
     "slowImage": "Wczytywanie tego obrazu trwa dłużej niż zwykle.",
     "slowPdf": "Wczytywanie tego pliku PDF trwa dłużej niż zwykle.",
     "pdfLoadFailed": "Nie udało się wczytać dokumentu PDF",
+    "pdfParsingTimedOut": "Przygotowanie pliku PDF trwało zbyt długo. Spróbuj ponownie lub pobierz oryginalny plik.",
     "renderingFailed": "Nie można zakończyć wyświetlania dokumentu. Zamknij i otwórz plik ponownie.",
     "renderingPrintPending": "Dokument nadal się wczytuje. Zamknij okno drukowania i spróbuj ponownie po wczytaniu.",
     "printTitle": "Drukuj / Zapisz jako PDF",

@@ -20,6 +20,7 @@
     "slowImage": "Esta imagen está tardando más de lo habitual en cargarse.",
     "slowPdf": "Este PDF está tardando más de lo habitual en cargarse.",
     "pdfLoadFailed": "No se pudo cargar el documento PDF",
+    "pdfParsingTimedOut": "La preparación del PDF tardó demasiado. Vuelve a intentarlo o descarga el archivo original.",
     "renderingFailed": "No se pudo terminar de mostrar el documento. Cierra y vuelve a abrir el archivo para intentarlo de nuevo.",
     "renderingPrintPending": "El documento todavía se está cargando. Cierra el cuadro de impresión y vuelve a intentarlo cuando termine la carga.",
     "printTitle": "Imprimir o guardar como PDF",

@@ -38,6 +38,7 @@
     "slowImage": "Cette image met plus de temps que d’habitude à se charger.",
     "slowPdf": "Ce PDF met plus de temps que d’habitude à se charger.",
     "pdfLoadFailed": "Impossible de charger le document PDF",
+    "pdfParsingTimedOut": "La préparation du PDF a pris trop de temps. Réessayez ou téléchargez le fichier original.",
     "renderingFailed": "Impossible de terminer l’affichage du document. Fermez le fichier et rouvrez-le pour réessayer.",
     "renderingPrintPending": "Le document est encore en cours de chargement. Fermez la boîte de dialogue d’impression et réessayez après le chargement.",
     "printTitle": "Imprimer / Enregistrer au format PDF",

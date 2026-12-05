@@ -1843,6 +1843,7 @@ export const EN_TRANSLATIONS = {
     slowImage: "This image is taking longer than usual.",
     slowPdf: "This PDF is taking longer than usual.",
     pdfLoadFailed: "Failed to load PDF document",
+    pdfParsingTimedOut: "PDF preparation timed out. Retry or download the original file.",
     pdfPassword: {
       title: "Unlock PDF",
       description: "Enter the password to view this PDF.",
