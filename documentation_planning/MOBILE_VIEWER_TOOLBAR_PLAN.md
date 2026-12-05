@@ -8,18 +8,82 @@ At 393 CSS px, the PDF toolbar puts the filename, page controls, and commands in
 
 Use the same phone layout for the PDF viewer, image viewer, Markdown viewer, and text editor. Keep the desktop layout and existing keyboard shortcuts. Do not change gestures, file permissions, or viewer-specific command behavior.
 
+## Design references
+
+- [Apple Preview on iPhone](https://apps.apple.com/us/app/preview/id536344167) shows a single-line title in its PDF and image previews. It puts additional commands in More and markup tools at the bottom. Its screenshots do not show what happens with very long filenames.
+- [Adobe Acrobat Reader](https://helpx.adobe.com/acrobat/mobile/view-manage-files/viewing-modes.html) puts view settings in More and supports swipes or edge taps in single-page mode. The illustrated Android toolbar does not show a filename. [Chrome on Android](https://support.google.com/chrome/answer/16215622?hl=en) uses scrolling for PDF navigation and puts Find and Download in More. Its guide does not show how the toolbar displays filenames.
+- [Apple's toolbar guidance](https://developer.apple.com/design/human-interface-guidelines/toolbars) recommends moving lower-priority commands into overflow. [Android's app-bar guidance](https://developer.android.com/develop/ui/compose/components/app-bars) shows both a compact single-line title with an ellipsis and taller layouts that give titles more space.
+
+These references support the selected layout: a compact, single-line filename with secondary commands in More actions.
+
 ## Proposed phone layout
 
 | Keep visible | Put in More actions (`⋮`) |
 | --- | --- |
-| Filename, with up to two lines | Find when the search panel is closed |
-| PDF current page and total pages, with direct page entry; image current item and total items | Previous and next page or image |
+| Filename on one line; tap a truncated filename to see the full name | Find when the search panel is closed |
+| PDF current page and total pages, with direct page entry; image current item and total items (display only) | No page or image navigation commands |
 | Close; Save while editing; unsaved and read-only indicators when applicable | Other available commands, such as rotate, reset zoom, edit, retry editing, print, download, share, help, and delete |
 
-- Give the filename the available width before adding inline commands. On narrow screens, let the position or status move to a separate line rather than reduce the filename to a few characters. Keep the full filename available as wrapping text in the menu without hover. If there are no menu commands, provide a way to disclose a truncated filename without an empty menu.
+- Give the filename the remaining width after reserving space for the visible controls. Do not wrap the filename or reduce its font size to fit. If it fits, show it as plain text. If it does not fit, show an ellipsis and a small chevron to indicate that the title is a button. Give the button an accessible name such as `Show full filename`.
+- Tapping the truncated title opens a separate filename panel, whether or not More actions is available. Show the exact full name as selectable text. Allow line breaks within names with no spaces. If the name exceeds the available height, scroll the text vertically and keep the Close button visible. More actions contains only commands. Hide it when there are no commands.
+- At the same screen width, text size, and toolbar state, filename length must not change toolbar height or move the controls or content. At narrow widths or large text sizes, the position or status may use a separate row to keep the title readable. Make that decision from the available width, not the filename length.
 - Keep the page field labeled and large enough for the document's page numbers. Give the open search panel its own row or retain the editor's existing search surface. Do not put search fields in the menu.
-- Remove the inline previous and next arrows on phones, but keep labeled menu commands. [PDF swipe navigation](../frontend/src/components/Viewer/PDFViewer.tsx) only works in fit-page mode at compatible rotations. Page entry provides a direct jump, and menu commands let users step through pages without a gesture. Use the same rule for image galleries.
 - Aim for at least 44 by 44 CSS px for phone touch targets. Give the menu trigger an accessible name, `More actions`. Put Delete at the end of the menu, separate it from other commands, and keep the existing confirmation.
+
+### Page and image navigation
+
+- **PDF:** Remove Previous and Next from the phone toolbar. Do not add them to More. Users swipe in fit-page mode at supported rotations and pan while zoomed. [Pinching back to fit-page](../frontend/src/components/Viewer/usePdfPinchZoom.ts) restores swiping at supported rotations. The editable page number provides direct navigation without a gesture, including when [rotation prevents swiping](../frontend/src/components/Viewer/PDFViewer.tsx).
+- **Images:** Keep swipe navigation as it is. Show the current image and total when there is more than one image. The count is not a control. Do not add arrows, menu commands, or direct entry for images on phones.
+- **Desktop:** Keep the existing PDF and image navigation controls and keyboard shortcuts.
+
+### Phone wireframes
+
+These examples show the default phone layout with search closed. They are not to scale. Brackets indicate controls. The dot next to a filename indicates unsaved changes; `Read-only` is a status label.
+
+**PDF viewer.** `12` is editable and `50` is the total. The page field and buttons stay in the same positions for short and long filenames.
+
+```text
+| Agenda.pdf           [12] / 50 [⋮] [×] |
+| [Quarterly budg… ▾]  [12] / 50 [⋮] [×] |
+```
+
+**Image viewer.** `3 / 18` is a display-only label. Omit it for a single image.
+
+```text
+| Building exterior.jpg   3 / 18 [⋮] [×] |
+```
+
+**Markdown viewer and editor.** Edit and Print are in More actions in the preview when available. Save is visible in edit mode.
+
+```text
+Preview: | Release notes.md                [⋮] [×] |
+Editing: | Release notes.md •       [Save] [⋮] [×] |
+```
+
+**Text editor.** Save is visible in edit mode. The read-only example shows the status without a Save button.
+
+```text
+Editing:   | Deployment notes.txt •   [Save] [⋮] [×] |
+Read-only: | Deployment notes.txt   Read-only [⋮] [×] |
+```
+
+**Full filename panel.** Tapping the truncated title opens this panel. The text area scrolls if necessary; the title and Close button stay visible.
+
+```text
+| Filename                           [×] |
+| Quarterly budget review and forecast - |
+| approved.pdf                           |
+```
+
+**More actions, example for a PDF.** The menu contains commands only. The exact commands depend on the viewer and file state.
+
+```text
+| [Find]                                 |
+| [Rotate right]                         |
+| [Download]                             |
+| -------------------------------------- |
+| [Delete file]                          |
+```
 
 **Rule for new commands:** Put them in the phone menu by default. Keep a direct control only if it is necessary to leave, save, or show the current position or editing status.
 
@@ -27,14 +91,17 @@ Use the same phone layout for the PDF viewer, image viewer, Markdown viewer, and
 
 1. Put phone layout and command placement in [ViewerControls](../frontend/src/components/Viewer/ViewerControls.tsx). Reuse its typed actions and existing callbacks. The viewers continue to own availability, state, and behavior. Preserve desktop placement and each command's permission, loading, and disabled rules.
 2. Give the shared toolbar labeled entries for Share and Help where viewers currently supply custom menu controls. Use explicit entries such as Share as file and Share as text instead of nested menus. Start native sharing from the menu item activation so it does not lose browser user activation.
-3. Keep the menu inside the active viewer in browser fullscreen. On Escape, close it before the viewer. Restore focus to More actions on dismissal. If a command opens search or a dialog, let that surface receive focus instead.
+3. Keep the menu and filename panel inside the active viewer in browser fullscreen. Escape closes the open menu or panel before the viewer. Restore focus to the control that opened it. If a menu command opens search or a dialog, let that surface receive focus instead.
 4. When implemented, update the [viewer architecture guide](../website/content/docs/3.0/developer-guide/frontend-architecture/viewer-architecture-and-preview-contracts/index.md) and add tests for the shared layout and the viewer-specific behavior it affects.
 
-The main risk is focus when a menu command opens another surface, especially in browser fullscreen. The main UX trade-off is an extra tap for Find and page stepping. Check page stepping with a zoomed PDF on a phone before deciding whether it needs a faster path.
+The main risk is focus when a menu command opens another surface, especially in browser fullscreen. Moving Find into More adds one tap. Keeping the page field in the header leaves PDF navigation outside the menu.
 
 ## Acceptance checks
 
-- At 320 and 393 CSS px, check all four viewers with long filenames, including names with no spaces. The toolbar must not scroll horizontally. The filename can use two lines, and the full name is available without hover. Check right-to-left layout, translated labels, and read-only and unsaved indicators.
-- In the PDF viewer, check that swipe updates the page count when available, direct page entry works, and menu commands still step through pages after zoom or rotation. Check the first and last pages and documents with long page numbers. Check the corresponding position and navigation behavior in the image viewer.
+- At 320 and 393 CSS px, check every wireframe state with short and long filenames, including names that differ only at the end, such as `Quarterly budget - draft.pdf` and `Quarterly budget - approved.pdf`. A filename that fits must appear in full as plain text. A longer name must stay on one line and show an ellipsis. At each width and in the same toolbar state, filename length must not change toolbar height, the positions of the other controls, or content position. The toolbar must not scroll horizontally.
+- Open the filename panel from the truncated title in one tap, with and without More actions available. Check that long names with no spaces wrap and can be selected in full. At large text sizes, verify that the text area scrolls and Close stays visible. Check keyboard activation, Escape, focus return to the title button, and browser fullscreen. Verify that long filenames do not change the menu layout.
+- Check right-to-left layout, translated labels, larger text sizes, and the read-only and unsaved indicators. If the layout needs a separate status or position row, verify that the filename stays on one line.
+- For PDFs on phones, check that swiping updates the page number in fit-page mode and that pinching back to fit-page restores swipe navigation at supported rotations. Check that direct page entry works after zoom or rotation, at the first and last pages, and with long page numbers. Verify that Previous and Next do not appear in the toolbar or More.
+- For images on phones, check that swiping still changes the image and updates the position label. Verify that no position label appears for a single image and that the toolbar and More do not offer image navigation controls.
 - Check that Find opens and focuses the correct search surface. Check keyboard navigation and Escape in the menu, native sharing on a supported phone browser, and Delete confirmation in fullscreen.
 - On desktop, confirm that the controls remain in their current positions and shortcuts still work.
