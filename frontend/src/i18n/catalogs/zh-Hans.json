@@ -38,6 +38,7 @@
     "slowImage": "此图片的加载时间比平时长。",
     "slowPdf": "此 PDF 的加载时间比平时长。",
     "pdfLoadFailed": "无法加载 PDF 文档",
+    "pdfParsingTimedOut": "准备 PDF 超时。请重试或下载原始文件。",
     "renderingFailed": "无法完成此文档的渲染。请关闭文件后重新打开。",
     "renderingPrintPending": "文档仍在加载。请关闭打印对话框，等加载完成后重试。",
     "printTitle": "打印 / 保存为 PDF",

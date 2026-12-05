@@ -1364,6 +1364,7 @@
   "viewer.helpTitles.markdown": "011a23fb89d13796b211b5a5f5ddf7c51f796a0825624d939b6efda61f7731df",
   "viewer.helpTitles.pdf": "a8c70069141918df2976f5881ba5ef0f1df09dab63692c976420a07de4db7ea6",
   "viewer.pdfLoadFailed": "c406cee3c1dee8d420b35922ce09f0fc773a89dc054e84a87925b2b37960c76c",
+  "viewer.pdfParsingTimedOut": "b1b8a8501cdeb4422bddeffd26fd5b5861c2ca61b8bc6795b38f12421f0b7333",
   "viewer.pdfPassword.description": "9e28cdc112a4d7c4a3fc8f83d618ca3ea674b5e3b95fc5d0251cee7f7a38df73",
   "viewer.pdfPassword.hide": "7b865fb7f6b2537ba267bc6439f026e49b9cc3115c79a4e841f80e1eff2df284",
   "viewer.pdfPassword.label": "127b4558dad7c35674ede1c95bf36827b9e5fa204d817e94ee032e1e94dbacb1",

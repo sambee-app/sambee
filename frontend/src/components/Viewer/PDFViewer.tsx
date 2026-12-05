@@ -95,6 +95,7 @@ const FULL_ROTATION_DEGREES = 360;
 const PDF_LOADING_TEXT_DELAY_MS = 500;
 const PDF_LOADING_PHASE_DELAY_MS = 2000;
 const PDF_LOADING_SLOW_DELAY_MS = 5000;
+const PDF_PARSING_TIMEOUT_MS = 30_000;
 const PDF_REVEAL_DURATION_MS = 160;
 const PDF_LOADING_SPINNER_SIZE = 40;
 const PDF_LOAD_CANCELED_MESSAGE = "PDF loading was canceled. You can still download the original file.";
@@ -213,6 +214,7 @@ const PDFViewer: React.FC<ViewerComponentProps> = ({
   const [pdfLoadingStage, setPdfLoadingStage] = useState<PdfLoadingStage>("pending");
   const [pdfLoadSession, setPdfLoadSession] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const [pdfParsingTimedOut, setPdfParsingTimedOut] = useState(false);
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [pdfSourceVariant, setPdfSourceVariant] = useState<PdfSourceVariant>("original");
   const [documentFailure, setDocumentFailure] = useState<string | null>(null);
@@ -423,6 +425,7 @@ const PDFViewer: React.FC<ViewerComponentProps> = ({
         pdfLoadSessionRef.current = nextPdfLoadSession;
         setPdfLoadSession(nextPdfLoadSession);
         setError(null);
+        setPdfParsingTimedOut(false);
         setShareFile(null);
         setPdfPasswordCallback(null);
         setPdfPassword("");
@@ -568,6 +571,22 @@ const PDFViewer: React.FC<ViewerComponentProps> = ({
   );
 
   const handleCancelPdfLoad = useCallback(() => cancelPdfLoad(PDF_LOAD_CANCELED_MESSAGE), [cancelPdfLoad]);
+
+  useEffect(() => {
+    const activeLoad = activePdfLoadRef.current;
+    if (pdfLoadPhase !== "parsing" || pdfPasswordCallback || !activeLoad || !pdfUrl || activePdfUrlRef.current !== pdfUrl) {
+      return;
+    }
+
+    const timeout = window.setTimeout(() => {
+      if (activePdfLoadRef.current !== activeLoad || pdfLoadPhaseRef.current !== "parsing") return;
+      logError("PDF parsing timed out", { path: activeLoad.path, sourceVariant: activeLoad.sourceVariant });
+      cancelPdfLoad(t("viewer.pdfParsingTimedOut"));
+      setPdfParsingTimedOut(true);
+    }, PDF_PARSING_TIMEOUT_MS);
+
+    return () => window.clearTimeout(timeout);
+  }, [cancelPdfLoad, pdfLoadPhase, pdfPasswordCallback, pdfUrl, t]);
 
   const handleDocumentPassword = useCallback(
     (callback: PdfPasswordCallback) => {
@@ -1699,7 +1718,16 @@ const PDFViewer: React.FC<ViewerComponentProps> = ({
               <Alert
                 severity="error"
                 action={
-                  pdfSourceVariant === "original" ? (
+                  pdfParsingTimedOut ? (
+                    <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.5 }}>
+                      <Button color="inherit" size="small" onClick={handleRetryLoad}>
+                        {t("common.actions.retry")}
+                      </Button>
+                      <Button color="inherit" size="small" onClick={() => void handleDownload()}>
+                        {t("common.actions.download")}
+                      </Button>
+                    </Box>
+                  ) : pdfSourceVariant === "original" ? (
                     documentFailure ? (
                       <Button color="inherit" size="small" onClick={handleCompatibilityRetry}>
                         {t("common.uiText.compatibilityMode")}

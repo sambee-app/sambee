@@ -1185,6 +1185,7 @@
   "viewer.slowImage": "38d6693b68ce568431b68fdee9a5e3a86b2e94f95c4a70357b929b1ce8c8fe10",
   "viewer.slowPdf": "486136cc5f19089f49f6e51f8d4654102c1dfc0152065d05443559951e77a52c",
   "viewer.pdfLoadFailed": "c406cee3c1dee8d420b35922ce09f0fc773a89dc054e84a87925b2b37960c76c",
+  "viewer.pdfParsingTimedOut": "b1b8a8501cdeb4422bddeffd26fd5b5861c2ca61b8bc6795b38f12421f0b7333",
   "viewer.renderingFailed": "bdd5bb7ff40463bf22cdccd2605890f71c55b440c93efe9a866df5e031afe942",
   "viewer.renderingPrintPending": "2112cfc819211423c19c05db11d5e9bcd116f7a417618bc67a25e159ae06402d",
   "viewer.printTitle": "37708f656f46d774d21586143bd7b1115e37a96f89eef1ac758eb1d5e1031c12",

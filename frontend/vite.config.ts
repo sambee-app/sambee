@@ -32,6 +32,7 @@ const OPTIMIZE_DEPS_INCLUDE = [
   "@codemirror/view",
   "codemirror",
   "hoist-non-react-statics",
+  "react-pdf",
   "yet-another-react-lightbox",
   "yet-another-react-lightbox/plugins/zoom",
 ];

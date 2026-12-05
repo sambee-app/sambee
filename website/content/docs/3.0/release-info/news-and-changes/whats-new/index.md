@@ -48,12 +48,14 @@ Files opened in the image, Markdown, or PDF viewer can now be deleted (<kbd>Del<
 
 ## PDF Viewer
 
-- Fixed flickering after swiping to the next page on phones.
+- Loading safeguards now detect unresponsive workers and stalled parsing.
+
+Mobile devices (phones):
+
+- Fixed flickering after swiping to the next page.
 - Added pinch to zoom and drag to move around the page.
 
 ## Markdown Viewer
-
-### Improvements
 
 - Links in printed documents are now underlined and use the theme's link color instead of black.
 

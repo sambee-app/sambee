@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render as renderBase, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render as renderBase, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { type ComponentProps, type ReactNode, type Ref, useCallback, useEffect, useRef } from "react";
 import type { Mock } from "vitest";
@@ -151,7 +151,7 @@ vi.mock("react-pdf", () => ({
         queueMicrotask(() => onLoadError?.(nextLoadError));
       } else if (file && loadedFileRef.current !== file) {
         loadedFileRef.current = file;
-        queueMicrotask(resolveDocument);
+        if (!mockDocumentStalls) queueMicrotask(resolveDocument);
       }
     }, [file, getPageItems, onLoadError, onLoadSuccess, onPassword]);
 
@@ -305,6 +305,7 @@ let mockMissingTextLayerPage: number | null = null;
 let mockPageRenderCounts = new Map<number, number>();
 let mockIntrinsicPageRotations = new Map<number, number>();
 let mockDocumentLoadErrors: Error[] = [];
+let mockDocumentStalls = false;
 let mockPasswordRequest = false;
 let capturedDocumentPasswordHandler: ((callback: (password: string | null) => void) => void) | undefined;
 let submittedPdfPassword: string | null = null;
@@ -424,6 +425,7 @@ describe("PDFViewer", () => {
     mockPageRenderCounts = new Map();
     mockIntrinsicPageRotations = new Map();
     mockDocumentLoadErrors = [];
+    mockDocumentStalls = false;
     mockPasswordRequest = false;
     capturedDocumentPasswordHandler = undefined;
     submittedPdfPassword = null;
@@ -716,6 +718,65 @@ describe("PDFViewer", () => {
         expect(screen.queryByTestId("pdf-loading-overlay")).not.toBeInTheDocument();
       } finally {
         downloadClick.mockRestore();
+        cleanup();
+        await act(() => vi.runOnlyPendingTimersAsync());
+        vi.useRealTimers();
+      }
+    });
+
+    it("ends a stuck parse and offers a fresh retry or the original download", async () => {
+      vi.useFakeTimers();
+      mockDocumentStalls = true;
+      const downloadClick = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+
+      try {
+        renderPDFViewer();
+        await act(() => vi.advanceTimersByTimeAsync(0));
+        expect(screen.getByTestId("pdf-document")).toBeInTheDocument();
+
+        await act(() => vi.advanceTimersByTimeAsync(29_999));
+        expect(screen.getByText("Preparing PDF")).toBeInTheDocument();
+        await act(() => vi.advanceTimersByTimeAsync(1));
+
+        const notice = within(screen.getByRole("alert"));
+        expect(notice.getByText("PDF preparation timed out. Retry or download the original file.")).toBeVisible();
+        expect(screen.queryByTestId("pdf-document")).not.toBeInTheDocument();
+        expect(mockRevokeObjectURL).toHaveBeenCalledWith("blob:mock-url-1");
+        expect(apiService.getPdfBlob).toHaveBeenCalledTimes(1);
+
+        await act(async () => fireEvent.click(notice.getByRole("button", { name: "Download" })));
+        expect(apiService.getOriginalFileBlob).toHaveBeenCalledWith("test-conn-id", "/test/document.pdf", { download: true });
+        expect(downloadClick).toHaveBeenCalledOnce();
+
+        mockDocumentStalls = false;
+        await act(async () => fireEvent.click(notice.getByRole("button", { name: "Retry" })));
+        expect(apiService.getPdfBlob).toHaveBeenCalledTimes(2);
+        expect(screen.getByTestId("pdf-document")).toHaveAttribute("data-file", "blob:mock-url-3");
+        expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      } finally {
+        downloadClick.mockRestore();
+        cleanup();
+        await act(() => vi.runOnlyPendingTimersAsync());
+        vi.useRealTimers();
+      }
+    });
+
+    it("does not time out while waiting for a PDF password", async () => {
+      vi.useFakeTimers();
+      mockPasswordRequest = true;
+
+      try {
+        renderPDFViewer();
+        await act(() => vi.advanceTimersByTimeAsync(0));
+        await act(() => vi.advanceTimersByTimeAsync(60_000));
+
+        fireEvent.change(screen.getByLabelText("PDF password"), { target: { value: "secret" } });
+        await act(async () => fireEvent.click(screen.getByRole("button", { name: "Open PDF" })));
+
+        expect(submittedPdfPassword).toBe("secret");
+        expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+        expect(apiService.getPdfBlob).toHaveBeenCalledTimes(1);
+      } finally {
         cleanup();
         await act(() => vi.runOnlyPendingTimersAsync());
         vi.useRealTimers();
