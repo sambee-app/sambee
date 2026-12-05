@@ -35,7 +35,6 @@ import { useViewerDeleteAction } from "./useViewerDeleteAction";
 import { ViewerControls, ViewerFilenameBadge } from "./ViewerControls";
 import { downloadViewerBlob } from "./viewerContent";
 import { viewerFullscreenContainer } from "./viewerSurfaces";
-import { createViewerHelpAction } from "./viewerToolbarActions";
 
 type ZoomRef = import("yet-another-react-lightbox").ZoomRef;
 interface LightboxImageSlide extends Slide {
@@ -895,9 +894,7 @@ const ImageViewer: React.FC<ViewerComponentProps> = ({
                       },
                     ]
                   : []),
-                createViewerHelpAction(handleShowHelp),
               ]}
-              dialogOpen={showHelp}
               contentRef={contentRef}
               toolbarBackground={toolbarBg}
               toolbarText={toolbarText}

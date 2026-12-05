@@ -13,10 +13,10 @@ import { ToolbarIconButton } from "./ToolbarIconButton";
 const SAMBEE_ISSUES_URL = "https://github.com/sambee-app/sambee/issues";
 const SAMBEE_DISCUSSIONS_URL = "https://github.com/sambee-app/sambee/discussions";
 
-export function getHelpMenuActions(onOpenHelp: () => void, onOpenDocumentation: () => void) {
+export function getHelpMenuActions(onOpenHelp: (() => void) | undefined, onOpenDocumentation: () => void) {
   return (
     [
-      { id: "keyboardShortcuts", icon: <KeyboardIcon fontSize="small" />, onClick: onOpenHelp },
+      ...(onOpenHelp ? [{ id: "keyboardShortcuts", icon: <KeyboardIcon fontSize="small" />, onClick: onOpenHelp } as const] : []),
       { id: "documentation", icon: <DescriptionOutlinedIcon fontSize="small" />, onClick: onOpenDocumentation },
       { id: "issues", icon: <BugReportOutlinedIcon fontSize="small" />, onClick: () => openExternalUrl(SAMBEE_ISSUES_URL) },
       { id: "discussions", icon: <ForumOutlinedIcon fontSize="small" />, onClick: () => openExternalUrl(SAMBEE_DISCUSSIONS_URL) },

@@ -1,4 +1,4 @@
-import { DescriptionOutlined, Edit, HelpOutlined, Notes, Print, Save } from "@mui/icons-material";
+import { DescriptionOutlined, Edit, Notes, Print, Save } from "@mui/icons-material";
 import { CircularProgress } from "@mui/material";
 import { COMMON_SHORTCUTS } from "../../config/keyboardShortcuts";
 import { withShortcut } from "../../hooks/useKeyboardShortcuts";
@@ -95,25 +95,13 @@ export function createPrintToolbarAction({
   });
 }
 
-export function createViewerHelpAction(onClick: () => void): ViewerToolbarAction {
-  return {
-    id: "help",
-    kind: "icon",
-    icon: <HelpOutlined fontSize="small" />,
-    label: translate("fileBrowser.chrome.helpMenu.keyboardShortcuts"),
-    opens: "dialog",
-    onClick,
-  };
-}
-
-export function createEditorHelpActions(onOpenHelp: () => void, onOpenDocumentation: () => void): ViewerToolbarAction[] {
-  return getHelpMenuActions(onOpenHelp, onOpenDocumentation).map(({ id, label, icon, onClick }) => ({
+export function createPhoneEditorHelpActions(onOpenDocumentation: () => void): ViewerToolbarAction[] {
+  return getHelpMenuActions(undefined, onOpenDocumentation).map(({ id, label, icon, onClick }) => ({
     id,
     label,
     kind: "icon",
     icon,
     onClick,
-    opens: id === "keyboardShortcuts" ? "dialog" : undefined,
   }));
 }
 

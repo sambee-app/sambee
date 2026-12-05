@@ -111,11 +111,10 @@ import {
 import { downloadViewerBlob } from "./viewerContent";
 import { viewerFullscreenContainer } from "./viewerSurfaces";
 import {
-  createEditorHelpActions,
   createEditToolbarAction,
+  createPhoneEditorHelpActions,
   createPrintToolbarAction,
   createSaveToolbarAction,
-  createViewerHelpAction,
   createViewerShareActions,
 } from "./viewerToolbarActions";
 
@@ -791,21 +790,17 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
       return;
     }
 
-    const timeoutIds = MARKDOWN_VIEWER_EDIT_FOCUS_RETRY_DELAYS_MS.map((delayMs) =>
-      window.setTimeout(() => {
-        if (isViewerSearchInputFocused()) {
-          return;
+    return scheduleRetriableFocusRestore({
+      delaysMs: MARKDOWN_VIEWER_EDIT_FOCUS_RETRY_DELAYS_MS,
+      attemptRestore: () => {
+        if (isMarkdownEditorTextInputFocused() || isViewerSearchInputFocused() || document.activeElement?.closest('[role="menu"]')) {
+          return true;
         }
 
         editorRef.current?.focus();
-      }, delayMs)
-    );
-
-    return () => {
-      for (const timeoutId of timeoutIds) {
-        window.clearTimeout(timeoutId);
-      }
-    };
+        return isMarkdownEditorTextInputFocused();
+      },
+    });
   }, [EditorComponent, editorLoadError, editorLoadState, isEditing, searchPanelOpen]);
 
   useEffect(() => {
@@ -2339,7 +2334,6 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
               filename={filename}
               filenameAdornment={filenameAdornment}
               contentRef={contentRef}
-              dialogOpen={showViewerHelp || showEditorHelp}
               reserveSave={!isReadOnly}
               phoneStatus={{
                 readOnly: isReadOnly || readOnlyReason !== null,
@@ -2399,9 +2393,7 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
                       disabled: nativeSharing.sharing,
                     })
                   : []),
-                ...(isEditing
-                  ? createEditorHelpActions(handleShowEditorHelp, handleOpenDocumentation)
-                  : [createViewerHelpAction(handleShowViewerHelp)]),
+                ...(isEditing ? createPhoneEditorHelpActions(handleOpenDocumentation) : []),
               ]}
               editorSearchPanel={
                 isEditing && (

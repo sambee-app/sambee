@@ -1,4 +1,4 @@
-import { Edit } from "@mui/icons-material";
+import { Edit, Save } from "@mui/icons-material";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -112,7 +112,7 @@ describe("ViewerControls", () => {
     expect(screen.queryByLabelText("Zoom out")).not.toBeInTheDocument();
   });
 
-  it("puts rotation in More actions on mobile", () => {
+  it("puts both rotation commands in More actions on mobile", () => {
     mockMobileMode(true);
     const mockClose = vi.fn();
     const mockRotateLeft = vi.fn();
@@ -130,12 +130,19 @@ describe("ViewerControls", () => {
       />
     );
 
-    expect(screen.queryByRole("button", { name: "Rotate right" })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
-    expect(screen.queryByRole("menuitem", { name: "Rotate left" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Rotate/ })).not.toBeInTheDocument();
+    const more = screen.getByRole("button", { name: "More actions" });
+    fireEvent.click(more);
+    const [left, right] = screen.getAllByRole("menuitem");
+    expect(left).toHaveAccessibleName("Rotate left");
+    expect(right).toHaveAccessibleName("Rotate right");
+    fireEvent.click(screen.getByRole("menuitem", { name: "Rotate left" }));
+    expect(mockRotateLeft).toHaveBeenCalledOnce();
+    expect(mockRotateRight).not.toHaveBeenCalled();
+    fireEvent.click(more);
     fireEvent.click(screen.getByRole("menuitem", { name: "Rotate right" }));
     expect(mockRotateRight).toHaveBeenCalledOnce();
-    expect(mockRotateLeft).not.toHaveBeenCalled();
+    expect(mockRotateLeft).toHaveBeenCalledOnce();
   });
 
   it("renders page navigation for PDFs when configured", () => {
@@ -501,8 +508,8 @@ describe("ViewerControls", () => {
         config={{}}
         onClose={mockClose}
         actions={[
-          { id: "edit", label: "Edit", onClick: mockEdit },
-          { id: "save", label: "Save", onClick: mockSave, disabled: true },
+          { id: "edit", label: "Edit", icon: <Edit />, onClick: mockEdit },
+          { id: "save", label: "Save", icon: <Save />, onClick: mockSave, disabled: true },
         ]}
       />
     );
@@ -563,6 +570,7 @@ describe("ViewerControls", () => {
           {
             id: "save",
             label: "Save",
+            icon: <Save />,
             onClick: mockSave,
             variant: "outlined",
           },

@@ -1284,6 +1284,7 @@ describe("PDFViewer", () => {
       const more = screen.getByRole("button", { name: "More actions" });
       await userEvent.click(more);
       expect(screen.queryByRole("menuitem", { name: /previous page|next page/i })).not.toBeInTheDocument();
+      expect(screen.queryByRole("menuitem", { name: "Keyboard shortcuts" })).not.toBeInTheDocument();
       await userEvent.keyboard("{ArrowDown}{ArrowRight}{Escape}");
       await waitFor(() => expect(more).toHaveFocus());
       expect(field).toHaveValue("1");
@@ -1294,6 +1295,8 @@ describe("PDFViewer", () => {
       await userEvent.clear(field);
       await userEvent.type(field, "5{Enter}");
       await waitFor(() => expect(getActivePdfPage()).toHaveAttribute("data-page", "5"));
+      await userEvent.keyboard("{F1}");
+      expect(await screen.findByRole("heading", { name: "PDF viewer shortcuts" })).toBeInTheDocument();
     });
 
     it("navigates to an internal PDF link target", async () => {

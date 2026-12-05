@@ -45,7 +45,7 @@ PDF, image, Markdown, and text viewers share the phone layout in `ViewerControls
 
 The toolbar measures its own width. Below `22.5rem`, position and status move to a fixed second row. The slots for PDF page entry, image position, status, Save, and More actions stay stable as applicable to the session. An empty slot does not get keyboard focus. PDF page entry stays in the toolbar; image position is display only. Neither viewer puts navigation arrows in More actions.
 
-Viewers supply command state and callbacks. Add secondary phone commands to More actions, not to the toolbar. Keep Delete separate at the end and keep its existing confirmation. Start native sharing in the selected menu item's activation handler. Do not put fields in More actions.
+Viewers supply command state and callbacks. Add secondary phone commands to More actions, not to the toolbar. Give each command an icon and a text label. Let long labels wrap without truncation. Keep both rotation commands together in the PDF and image menus. Do not list Keyboard shortcuts in the phone menu; the shortcut that opens help still works. Keep Delete separate at the end and keep its existing confirmation. Start native sharing in the selected menu item's activation handler. Do not put fields in More actions.
 
 Find overlays the content below the toolbar. The editors retain their Find and Replace panel. Keep overlays in the active fullscreen viewer and give the topmost surface its own shortcut scope. Transfer focus directly from More actions to a new surface. When it closes, keep the editor's existing focus return or return to an available toolbar control. Desktop placement and shortcuts are unchanged.
 

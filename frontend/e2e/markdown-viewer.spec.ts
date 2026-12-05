@@ -605,6 +605,45 @@ for (const width of [320, 393]) {
     }
 
     await enterMarkdownEditMode(page);
+    await expect(page.getByRole("textbox", { name: "Markdown editor" })).toBeFocused();
+    await more.click();
+    const menu = page.getByRole("menu");
+    await expect(menu.getByRole("menuitem", { name: "Keyboard shortcuts" })).toHaveCount(0);
+    const documentation = menu.getByRole("menuitem", { name: "Documentation", exact: true });
+    await expect(documentation).toBeVisible();
+    await expect(menu.locator('[role="menuitem"] > [aria-hidden="true"].MuiListItemIcon-root')).toHaveCount(
+      await menu.getByRole("menuitem").count(),
+    );
+    let largerMenuText: Awaited<ReturnType<Page["addStyleTag"]>> | undefined;
+    if (width === 320) {
+      const longLabel = "Read the documentation for this editor and learn how to find and replace text";
+      const label = documentation.getByText("Documentation", { exact: true });
+      const baseFontSize = await label.evaluate((element) => Number.parseFloat(getComputedStyle(element).fontSize));
+      largerMenuText = await page.addStyleTag({ content: "html { font-size: 150% }" });
+      await label.evaluate((element, text) => {
+        element.textContent = text;
+      }, longLabel);
+      const wrappedLabel = menu.getByRole("menuitem", { name: longLabel, exact: true }).getByText(longLabel);
+      const labelFits = (direction: "ltr" | "rtl") => wrappedLabel.evaluate((element, { baseFontSize, direction }) => {
+        const range = document.createRange();
+        range.selectNodeContents(element);
+        const lines = Array.from(range.getClientRects());
+        const row = element.closest('[role="menuitem"]');
+        const bounds = row?.getBoundingClientRect();
+        const icon = row?.querySelector(".MuiListItemIcon-root")?.getBoundingClientRect();
+        return Number.parseFloat(getComputedStyle(element).fontSize) > baseFontSize && lines.length > 1 && !!bounds && !!icon && lines.every(
+          (line) => line.left >= Math.max(bounds.left, 0) && line.right <= Math.min(bounds.right, window.innerWidth)
+            && line.bottom <= bounds.bottom && (direction === "ltr" ? line.left >= icon.right : line.right <= icon.left),
+        );
+      }, { baseFontSize, direction });
+      await expect.poll(() => labelFits("ltr")).toBe(true);
+      await menu.evaluate((element) => { element.dir = "rtl"; });
+      await expect.poll(() => labelFits("rtl")).toBe(true);
+    }
+    await page.keyboard.press("Escape");
+    await expect(menu).toHaveCount(0);
+    await expect(more).toBeFocused();
+    await largerMenuText?.evaluate((style) => style.remove());
     await expect(page.getByRole("button", { name: "Save", exact: true })).toBeVisible();
     expect(await close.boundingBox()).toEqual(original[0]);
     expect(await more.boundingBox()).toEqual(original[1]);

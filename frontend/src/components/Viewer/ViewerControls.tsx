@@ -1,4 +1,4 @@
-import { ArrowBack, ArrowForward, Close, Download, RotateLeft, RotateRight, Search, ZoomIn, ZoomOut } from "@mui/icons-material";
+import { ArrowBack, ArrowForward, Close, Download, RotateLeft, RotateRight, Search, Share, ZoomIn, ZoomOut } from "@mui/icons-material";
 import { Box, Button, IconButton, TextField, Typography, useMediaQuery, useTheme } from "@mui/material";
 import React, { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -98,7 +98,6 @@ export interface ViewerControlsProps {
   reserveSave?: boolean;
   phoneActions?: ViewerToolbarAction[];
   editorSearchPanel?: React.ReactNode;
-  dialogOpen?: boolean;
   contentRef?: React.RefObject<HTMLElement | null>;
   /** Configuration for which controls to show */
   config: ViewerControlsConfig;
@@ -149,6 +148,7 @@ interface ViewerToolbarActionBase {
   id: string;
   onClick: () => void;
   label: string;
+  icon: React.ReactNode;
   ariaLabel?: string;
   title?: string;
   disabled?: boolean;
@@ -165,7 +165,6 @@ export interface ViewerButtonToolbarAction extends ViewerToolbarActionBase {
 
 export interface ViewerIconToolbarAction extends ViewerToolbarActionBase {
   kind: "icon";
-  icon: React.ReactNode;
 }
 
 export type ViewerToolbarAction = ViewerButtonToolbarAction | ViewerIconToolbarAction;
@@ -213,7 +212,6 @@ export const ViewerControls: React.FC<ViewerControlsProps> = ({
   reserveSave = false,
   phoneActions,
   editorSearchPanel,
-  dialogOpen,
   contentRef,
   rotation,
   search,
@@ -425,6 +423,7 @@ export const ViewerControls: React.FC<ViewerControlsProps> = ({
               {
                 id: "find",
                 label: t("viewer.edit.find"),
+                icon: <Search />,
                 onClick: () => setShowSearch(true),
                 disabled: controlsDisabled || search.isSearchable === false,
                 title:
@@ -434,16 +433,32 @@ export const ViewerControls: React.FC<ViewerControlsProps> = ({
             ]
           : []),
         ...(config.rotation && rotation
-          ? [{ id: "rotate-right", label: t("viewer.controls.rotateRight"), onClick: rotation.onRotateRight, disabled: controlsDisabled }]
+          ? [
+              {
+                id: "rotate-left",
+                label: t("viewer.controls.rotateLeft"),
+                icon: <RotateLeft />,
+                onClick: rotation.onRotateLeft,
+                disabled: controlsDisabled,
+              },
+              {
+                id: "rotate-right",
+                label: t("viewer.controls.rotateRight"),
+                icon: <RotateRight />,
+                onClick: rotation.onRotateRight,
+                disabled: controlsDisabled,
+              },
+            ]
           : []),
         ...(config.download && onDownload
-          ? [{ id: "download", label: t("common.actions.download"), onClick: onDownload, disabled: downloadDisabled }]
+          ? [{ id: "download", label: t("common.actions.download"), icon: <Download />, onClick: onDownload, disabled: downloadDisabled }]
           : []),
         ...(config.share && onShare
           ? [
               {
                 id: "share",
                 label: t("common.actions.share"),
+                icon: <Share />,
                 onClick: onShare,
                 onIntent: onShareIntent,
                 disabled: controlsDisabled || shareDisabled,
@@ -498,7 +513,6 @@ export const ViewerControls: React.FC<ViewerControlsProps> = ({
           contentRef={contentRef}
           findOpen={searchSurfaceOpen}
           preserveFindFocus={Boolean(editorSearchPanel)}
-          dialogOpen={dialogOpen}
           position={
             config.pageNavigation && pageNavigation ? (
               <Box

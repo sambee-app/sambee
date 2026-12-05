@@ -11,6 +11,7 @@ import {
   withShortcut,
 } from "../../hooks/useKeyboardShortcuts";
 import { secondaryToolbarMenuPaperSx } from "../../theme/commonStyles";
+import { COMPACT_LAYOUT_SIZE } from "../../theme/constants";
 import { getViewerToolbarForegroundColors } from "../../theme/viewerStyles";
 import { ResponsiveDialogShell } from "../Dialog/ResponsiveDialogShell";
 import type { SearchState, ViewerControlsProps, ViewerToolbarAction } from "./ViewerControls";
@@ -34,7 +35,6 @@ interface PhoneViewerToolbarProps {
   contentRef?: ViewerControlsProps["contentRef"];
   findOpen: boolean;
   preserveFindFocus: boolean;
-  dialogOpen?: boolean;
 }
 
 export function PhoneViewerToolbar({
@@ -50,7 +50,6 @@ export function PhoneViewerToolbar({
   contentRef,
   findOpen,
   preserveFindFocus,
-  dialogOpen,
 }: PhoneViewerToolbarProps) {
   const { t, i18n } = useTranslation();
   const direction = i18n.dir();
@@ -63,7 +62,7 @@ export function PhoneViewerToolbar({
   const [filenameOpen, setFilenameOpen] = useState(false);
   const [handoff, setHandoff] = useState<"menu" | ViewerToolbarAction["opens"]>();
   const deleteOpen = useContext(ViewerDeleteConfirmationContext);
-  const handoffOpen = handoff === "find" ? findOpen : handoff === "dialog" && Boolean(dialogOpen || deleteOpen);
+  const handoffOpen = handoff === "find" ? findOpen : handoff === "dialog" && deleteOpen;
   const previousFindOpen = useRef(findOpen);
   const save = commands.find((command) => command.placement === "save");
   const normalCommands = commands.filter((command) => command.placement === undefined);
@@ -293,10 +292,18 @@ export function PhoneViewerToolbar({
                 command.onClick();
               }}
               title={command.title}
-              sx={{ minHeight: TOUCH_TARGET, ...(command === deleteCommand && { color: "error.main" }) }}
+              sx={(theme) => ({
+                minHeight: TOUCH_TARGET,
+                whiteSpace: "normal",
+                "& .MuiListItemText-primary": { fontSize: theme.typography.pxToRem(COMPACT_LAYOUT_SIZE.MENU_TEXT_PX) },
+                "& .MuiListItemIcon-root .MuiSvgIcon-root": { fontSize: theme.typography.pxToRem(COMPACT_LAYOUT_SIZE.MENU_ICON_PX) },
+                ...(command === deleteCommand && { color: "error.main" }),
+              })}
             >
-              {command.kind === "icon" && <ListItemIcon sx={{ color: "inherit" }}>{command.icon}</ListItemIcon>}
-              <ListItemText primary={command.label} />
+              <ListItemIcon aria-hidden="true" sx={{ color: "inherit", flexShrink: 0 }}>
+                {command.icon}
+              </ListItemIcon>
+              <ListItemText primary={command.label} sx={{ overflowWrap: "anywhere" }} />
             </MenuItem>,
           ])}
         </Menu>

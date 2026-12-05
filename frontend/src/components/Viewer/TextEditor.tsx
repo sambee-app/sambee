@@ -60,7 +60,7 @@ import {
 } from "./ViewerNotifications";
 import { downloadViewerBlob } from "./viewerContent";
 import { viewerFullscreenContainer } from "./viewerSurfaces";
-import { createEditorHelpActions, createSaveToolbarAction, createViewerShareActions } from "./viewerToolbarActions";
+import { createPhoneEditorHelpActions, createSaveToolbarAction, createViewerShareActions } from "./viewerToolbarActions";
 
 type PendingUnsavedChangesAction = "stay-edit" | "navigate" | "close";
 type TextSearchCloseReason = "escape" | "toggle";
@@ -1268,7 +1268,6 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
               filename={filename}
               filenameAdornment={filenameAdornment}
               contentRef={contentRef}
-              dialogOpen={showEditorHelp}
               reserveSave={!isReadOnly}
               phoneStatus={{
                 readOnly: isReadOnly || readOnlyReason !== null || exceedsEditorLimit,
@@ -1317,7 +1316,7 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
                       disabled: nativeSharing.sharing,
                     })
                   : []),
-                ...createEditorHelpActions(() => setShowEditorHelp(true), handleOpenDocumentation),
+                ...createPhoneEditorHelpActions(handleOpenDocumentation),
               ]}
               editorSearchPanel={
                 <CodeMirrorFindReplacePopover
