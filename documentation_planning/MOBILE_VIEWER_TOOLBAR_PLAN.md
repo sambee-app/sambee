@@ -26,9 +26,18 @@ These references support the selected layout: a compact, single-line filename wi
 
 - Give the filename the remaining width after reserving space for the visible controls. Do not wrap the filename or reduce its font size to fit. If it fits, show it as plain text. If it does not fit, show an ellipsis and a small chevron to indicate that the title is a button. Give the button an accessible name such as `Show full filename`.
 - Tapping the truncated title opens a separate filename panel, whether or not More actions is available. Show the exact full name as selectable text. Allow line breaks within names with no spaces. If the name exceeds the available height, scroll the text vertically and keep the Close button visible. More actions contains only commands. Hide it when there are no commands.
-- At the same screen width, text size, and toolbar state, filename length must not change toolbar height or move the controls or content. At narrow widths or large text sizes, the position or status may use a separate row to keep the title readable. Make that decision from the available width, not the filename length.
-- Keep the page field labeled and large enough for the document's page numbers. Give the open search panel its own row or retain the editor's existing search surface. Do not put search fields in the menu.
+- Keep the page field labeled and large enough for the document's page numbers. Do not put search fields in the menu.
 - Aim for at least 44 by 44 CSS px for phone touch targets. Give the menu trigger an accessible name, `More actions`. Put Delete at the end of the menu, separate it from other commands, and keep the existing confirmation.
+
+### Layout rules that prevent shifts
+
+- **At or above `22.5rem`** (360 CSS px at the default text size), use one row. Put the filename at the start. In order toward the end, put position, status, Save, More actions, and Close, where applicable.
+- **Below `22.5rem`**, keep the filename, Save where applicable, More actions, and Close in the first row. Put position and status at the start of a fixed second row. Use a second row only for viewers that have a position or status area. Measure the available viewer width, not the filename or control labels. Use a text-relative threshold to account for larger default text sizes. Keep the existing desktop breakpoint.
+- **Reserve slots on the first render.** Reserve the position and status areas and the Save and More actions slots if they can appear during the current viewer session. Keep unused slots empty and out of the focus order. Do not add a Save slot to viewers that cannot edit. The page field and count must not move when the PDF finishes loading or a number gains a digit. Changes to editing, read-only status, or command availability must not move More actions or Close.
+- **Keep the filename inside its slot.** Its length must not move the controls, alter the toolbar height, or shift the content. The chevron for a truncated name stays inside the filename slot.
+- **Open panels over the viewer.** Find, More actions, and the full filename panel must not add rows that move or resize the content. Place the viewer's Find panel immediately below the toolbar, over the document. Retain the editors' existing Find and Replace surface. Closing a panel must not change the document's position.
+
+The reserved space costs some room in the toolbar. It keeps controls in place when users are reading, editing, or reaching for Close.
 
 ### Page and image navigation
 
@@ -38,7 +47,7 @@ These references support the selected layout: a compact, single-line filename wi
 
 ### Phone wireframes
 
-These examples show the default phone layout with search closed. They are not to scale. Brackets indicate controls. The dot next to a filename indicates unsaved changes; `Read-only` is a status label.
+Unless noted, these examples show the standard-width phone layout with Find closed. They are not to scale. Brackets indicate controls. The dot next to a filename indicates unsaved changes; `Read-only` is a status label. Empty spaces can represent reserved slots.
 
 **PDF viewer.** `12` is editable and `50` is the total. The page field and buttons stay in the same positions for short and long filenames.
 
@@ -56,15 +65,25 @@ These examples show the default phone layout with search closed. They are not to
 **Markdown viewer and editor.** Edit and Print are in More actions in the preview when available. Save is visible in edit mode.
 
 ```text
-Preview: | Release notes.md                [⋮] [×] |
-Editing: | Release notes.md •       [Save] [⋮] [×] |
+Preview: | Release notes.md               [⋮] [×] |
+Editing: | Release notes.md •      [Save] [⋮] [×] |
 ```
 
 **Text editor.** Save is visible in edit mode. The read-only example shows the status without a Save button.
 
 ```text
-Editing:   | Deployment notes.txt •   [Save] [⋮] [×] |
-Read-only: | Deployment notes.txt   Read-only [⋮] [×] |
+Editing:   | Deployment notes.txt •         [Save] [⋮] [×] |
+Read-only: | Deployment notes.txt Read-only        [⋮] [×] |
+```
+
+**Narrow layouts.** The position or status moves to the second row, not into More actions.
+
+```text
+PDF:       | [Quarterly budg… ▾]       [⋮] [×] |
+           | [12] / 50                        |
+
+Text:      | Deployment notes.txt      [⋮] [×] |
+           | Read-only                        |
 ```
 
 **Full filename panel.** Tapping the truncated title opens this panel. The text area scrolls if necessary; the title and Close button stay visible.
@@ -91,7 +110,7 @@ Read-only: | Deployment notes.txt   Read-only [⋮] [×] |
 
 1. Put phone layout and command placement in [ViewerControls](../frontend/src/components/Viewer/ViewerControls.tsx). Reuse its typed actions and existing callbacks. The viewers continue to own availability, state, and behavior. Preserve desktop placement and each command's permission, loading, and disabled rules.
 2. Give the shared toolbar labeled entries for Share and Help where viewers currently supply custom menu controls. Use explicit entries such as Share as file and Share as text instead of nested menus. Start native sharing from the menu item activation so it does not lose browser user activation.
-3. Keep the menu and filename panel inside the active viewer in browser fullscreen. Escape closes the open menu or panel before the viewer. Restore focus to the control that opened it. If a menu command opens search or a dialog, let that surface receive focus instead.
+3. Keep panels and the menu inside the active viewer in browser fullscreen. Escape closes the open menu or panel before the viewer. Restore focus to the control that opened it. If a menu command opens Find or a dialog, let that surface receive focus instead.
 4. When implemented, update the [viewer architecture guide](../website/content/docs/3.0/developer-guide/frontend-architecture/viewer-architecture-and-preview-contracts/index.md) and add tests for the shared layout and the viewer-specific behavior it affects.
 
 The main risk is focus when a menu command opens another surface, especially in browser fullscreen. Moving Find into More adds one tap. Keeping the page field in the header leaves PDF navigation outside the menu.
@@ -100,7 +119,8 @@ The main risk is focus when a menu command opens another surface, especially in 
 
 - At 320 and 393 CSS px, check every wireframe state with short and long filenames, including names that differ only at the end, such as `Quarterly budget - draft.pdf` and `Quarterly budget - approved.pdf`. A filename that fits must appear in full as plain text. A longer name must stay on one line and show an ellipsis. At each width and in the same toolbar state, filename length must not change toolbar height, the positions of the other controls, or content position. The toolbar must not scroll horizontally.
 - Open the filename panel from the truncated title in one tap, with and without More actions available. Check that long names with no spaces wrap and can be selected in full. At large text sizes, verify that the text area scrolls and Close stays visible. Check keyboard activation, Escape, focus return to the title button, and browser fullscreen. Verify that long filenames do not change the menu layout.
-- Check right-to-left layout, translated labels, larger text sizes, and the read-only and unsaved indicators. If the layout needs a separate status or position row, verify that the filename stays on one line.
+- At the default text size, verify the narrow layout at 320 CSS px and the standard layout at 393 CSS px. Check both sides of the `22.5rem` threshold and check larger default text sizes. In either layout, keep the filename on one line and check right-to-left layout and translated labels.
+- At a fixed viewer width and text size, compare the bounds of the toolbar, visible controls, and content before and after each of these events: a filename change; PDF load; a page or item number that gains a digit; entering or leaving edit mode; a change to unsaved, read-only, or command availability status; opening or closing Find, More actions, or the filename panel. Controls that stay visible and the content area must keep the same bounds. Check that empty slots are not in the focus order.
 - For PDFs on phones, check that swiping updates the page number in fit-page mode and that pinching back to fit-page restores swipe navigation at supported rotations. Check that direct page entry works after zoom or rotation, at the first and last pages, and with long page numbers. Verify that Previous and Next do not appear in the toolbar or More.
 - For images on phones, check that swiping still changes the image and updates the position label. Verify that no position label appears for a single image and that the toolbar and More do not offer image navigation controls.
 - Check that Find opens and focuses the correct search surface. Check keyboard navigation and Escape in the menu, native sharing on a supported phone browser, and Delete confirmation in fullscreen.
