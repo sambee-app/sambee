@@ -969,6 +969,7 @@ describe("System Health Monitoring UI and Hook", () => {
 
     beforeEach(() => {
       vi.useFakeTimers();
+      sessionStorage.clear();
       vi.mocked(api.getHealthMonitoringClientPolicy).mockReset().mockResolvedValue(permittedPolicy);
       vi.mocked(api.getHealthMonitoringSnapshot).mockReset().mockResolvedValue(baseSnapshot);
       vi.mocked(companionService.getDrivesCapacity).mockReset().mockResolvedValue({
@@ -979,8 +980,27 @@ describe("System Health Monitoring UI and Hook", () => {
 
     afterEach(() => {
       cleanup();
+      sessionStorage.clear();
       vi.useRealTimers();
       vi.restoreAllMocks();
+    });
+
+    it("restores the icon on reload when the server does not require sign-in", async () => {
+      vi.spyOn(authSession, "getAccessToken").mockReturnValue(null);
+      const userId = vi.spyOn(authSession, "getUserId").mockReturnValue(null);
+      const first = renderHook(() => useSystemHealthMonitoring(options));
+      await act(async () => {});
+      expect(first.result.current.visible).toBe(true);
+      first.unmount();
+
+      vi.mocked(api.getHealthMonitoringClientPolicy).mockImplementation(() => new Promise(() => undefined));
+      const reload = renderHook(() => useSystemHealthMonitoring(options));
+      expect(reload.result.current).toMatchObject({ visible: false, checkingVisibility: true });
+      reload.unmount();
+
+      userId.mockReturnValue("signed-in-health-layout-user");
+      const signedIn = renderHook(() => useSystemHealthMonitoring(options));
+      expect(signedIn.result.current.checkingVisibility).toBe(false);
     });
 
     it("restores the last confirmed visibility only for the same user and applies a changed policy", async () => {
