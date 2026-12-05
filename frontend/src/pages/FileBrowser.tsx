@@ -4989,6 +4989,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
                     onOpenSettings={handleOpenSettings}
                     systemHealth={{
                       visible: systemHealth.visible,
+                      checkingVisibility: systemHealth.checkingVisibility,
                       severity: systemHealth.severity,
                       headline: systemHealth.headline,
                       onOpen: () => openSystemHealth(quickBarPane.listContainerEl),

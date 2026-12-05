@@ -12,6 +12,7 @@ import companionService, {
 } from "../services/companion";
 import { companionSession } from "../services/companionSession";
 import { subscribeHealthMonitoringSettingsChanged } from "../services/healthMonitoringEvents";
+import { logger } from "../services/logger";
 import {
   type AggregateHealthSeverity,
   type CompanionDriveCapacityItem,
@@ -33,6 +34,34 @@ const POLICY_MAX_AGE_MS = 120_000;
 const INITIAL_CHECK_MS = 15_000;
 const HOST_REFRESH_LEAD_MS = 2 * HEALTH_TICK_MS;
 const STORAGE_HYSTERESIS_TENTHS_PERCENT = 20;
+const VISIBILITY_HINT_KEY = "sambee:system-health-visible";
+
+function visibilityHintKey(): string | null {
+  const userId = authSession.getUserId();
+  if (userId !== null) return `${VISIBILITY_HINT_KEY}:${userId}`;
+  // Sign-in-free deployments can confirm visibility without an account ID.
+  return authSession.getAccessToken() === null ? VISIBILITY_HINT_KEY : null;
+}
+
+function readVisibilityHint(): boolean {
+  const key = visibilityHintKey();
+  if (key === null) return false;
+  try {
+    return sessionStorage.getItem(key) === "true";
+  } catch (error) {
+    logger.warn("Cannot read the saved system health icon visibility", { error }, "browser");
+    return false;
+  }
+}
+
+function saveVisibilityHint(key: string | null, visible: boolean): void {
+  if (key === null) return;
+  try {
+    sessionStorage.setItem(key, String(visible));
+  } catch (error) {
+    logger.warn("Cannot save the system health icon visibility", { error }, "browser");
+  }
+}
 
 const DEFAULT_THRESHOLDS: HealthMonitoringThresholds = {
   memory_warning_tenths_percent: 850,
@@ -53,6 +82,7 @@ interface LocalDriveEvaluationTracker {
 
 export interface SystemHealthViewState {
   visible: boolean;
+  checkingVisibility?: boolean;
   severity: AggregateHealthSeverity;
   headline: string;
   incompleteCoverage: boolean;
@@ -239,6 +269,9 @@ export function useSystemHealthMonitoring({
   companionLifecycleStatus,
 }: UseSystemHealthMonitoringOptions): SystemHealthViewState {
   const { t } = useTranslation();
+  const [visibilityCheck, setVisibilityCheck] = useState<"startup" | "renewal" | null>(() =>
+    authenticated && readVisibilityHint() ? "startup" : null
+  );
   const [policy, setPolicy] = useState<HealthMonitoringClientPolicy | null>(null);
   const [backendSample, setBackendSample] = useState<{ key: string; snapshot: HealthMonitoringSnapshot } | null>(null);
   const [backendRetry, setBackendRetry] = useState(false);
@@ -313,6 +346,7 @@ export function useSystemHealthMonitoring({
       setPolicy(next);
     };
     if (!authenticated) {
+      setVisibilityCheck(null);
       updatePolicy(null);
       policyValidUntil.current = 0;
       clearMetrics();
@@ -350,12 +384,16 @@ export function useSystemHealthMonitoring({
       }
       return metric;
     };
-    const deny = (preserveRecovery = false) => {
+    const invalidatePolicy = (preserveRecovery = false) => {
       backendPoll.cancel();
       localPoll.cancel();
       clearMetrics(preserveRecovery);
       policyValidUntil.current = 0;
       updatePolicy(null);
+    };
+    const deny = () => {
+      invalidatePolicy();
+      setVisibilityCheck(null);
     };
     const tickSources = () => {
       const elapsed = performance.now();
@@ -364,9 +402,12 @@ export function useSystemHealthMonitoring({
     };
     const policyPoll = createHealthPoll(
       async (signal) => {
+        const hintKey = visibilityHintKey();
         try {
           const next = await healthRequest(signal, () => api.getHealthMonitoringClientPolicy({ signal }));
           signal.throwIfAborted();
+          setVisibilityCheck(null);
+          saveVisibilityHint(hintKey, next.enabled && next.permitted);
           const wasPermitted = Boolean(policyRef.current?.enabled && policyRef.current.permitted);
           if (!next.enabled || !next.permitted) deny();
           updatePolicy(next);
@@ -384,6 +425,7 @@ export function useSystemHealthMonitoring({
             deny();
             return "ok";
           }
+          setVisibilityCheck((check) => (check === "startup" ? null : check));
           setPolicyRetry(true);
           return "retry";
         }
@@ -503,7 +545,11 @@ export function useSystemHealthMonitoring({
     const tick = () => {
       if (!visible()) return;
       const current = observeClock();
-      if (policyRef.current?.permitted && current.elapsed >= policyValidUntil.current) deny(current.elapsed < recoveryUntil.current);
+      if (policyRef.current?.enabled && policyRef.current.permitted && current.elapsed >= policyValidUntil.current) {
+        invalidatePolicy(current.elapsed < recoveryUntil.current);
+        // Expiration blocks health access but is not a decision to hide the toolbar icon.
+        setVisibilityCheck("renewal");
+      }
       nextExpiry(current.elapsed);
       policyPoll.tick(current.elapsed, visible);
       tickSources();
@@ -871,6 +917,7 @@ export function useSystemHealthMonitoring({
 
   return {
     visible: joined.visible,
+    checkingVisibility: authenticated && visibilityCheck !== null,
     severity: joined.severity,
     headline: joined.headline,
     incompleteCoverage: joined.incompleteCoverage,
