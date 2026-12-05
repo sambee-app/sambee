@@ -59,6 +59,14 @@
       "retry": "Réessayer"
     },
     "controls": {
+      "filename": "Nom du fichier",
+      "moreActions": "Plus d’actions",
+      "pageNumber": "Numéro de page",
+      "goToPage": "Aller à la page",
+      "pageJumpLabel": "Page {{page}} sur {{total}}. Aller à la page.",
+      "pageJumpRange": "Saisissez un numéro de page entier compris entre 1 et {{total}}.",
+      "pageJumpGo": "Aller",
+      "showFullFilename": "Afficher le nom complet du fichier",
       "previous": "Précédent",
       "next": "Suivant",
       "previousPage": "Page précédente",

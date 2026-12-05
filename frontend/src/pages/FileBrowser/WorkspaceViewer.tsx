@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { UNSAFE_DataRouterContext, useLocation, useNavigation, useParams } from "react-router-dom";
 import ConfirmDeleteDialog from "../../components/FileBrowser/ConfirmDeleteDialog";
 import { DynamicViewer, ViewerFallbackDialog } from "../../components/FileBrowser/DynamicViewer";
+import { ViewerDeleteConfirmationContext, viewerFullscreenContainer } from "../../components/Viewer/viewerSurfaces";
 import type { ViewerLeaveGuard } from "../../hooks/useRoutedViewerEditing";
 import { isLocalDrive } from "../../services/backendRouter";
 import type { BrowserContentServices } from "../../services/browserContentServices";
@@ -67,8 +68,6 @@ function deleteFailure(error: unknown, target: DeleteTarget) {
 }
 
 type DeleteResult = { target: DeleteTarget; failure?: ReturnType<typeof deleteFailure> };
-
-const deleteDialogContainer = () => document.fullscreenElement ?? document.body;
 
 export function WorkspaceViewer({
   ref,
@@ -221,35 +220,37 @@ export function WorkspaceViewer({
         />
       ) : null}
       {info && (
-        <DynamicViewer
-          connectionId={connectionId}
-          isReadOnly={isConnectionReadOnly(connection)}
-          deletePending={deletePending}
-          onDeleteRequest={
-            selection && !pendingTarget && !uncertain.current.has(targetKey(selection))
-              ? () => {
-                  if (!inFlight.current && matchesDeleteTarget(selection, liveSelection())) {
-                    setConfirmation((previous) => previous ?? { target: selection });
+        <ViewerDeleteConfirmationContext.Provider value={Boolean(shownConfirmation)}>
+          <DynamicViewer
+            connectionId={connectionId}
+            isReadOnly={isConnectionReadOnly(connection)}
+            deletePending={deletePending}
+            onDeleteRequest={
+              selection && !pendingTarget && !uncertain.current.has(targetKey(selection))
+                ? () => {
+                    if (!inFlight.current && matchesDeleteTarget(selection, liveSelection())) {
+                      setConfirmation((previous) => previous ?? { target: selection });
+                    }
                   }
-                }
-              : undefined
-          }
-          isPending={workspace.viewerLoading || Boolean(workspace.viewerError)}
-          viewInfo={viewerInfo ?? info}
-          navigation={{
-            selectionKey: workspace.viewerSelectionKey,
-            mode: route.viewer?.mode ?? "view",
-            onModeChange: workspace.changeMode,
-            onGuardChange,
-          }}
-          onClose={workspace.closeViewer}
-          onIndexChange={(index) => workspace.changeImage(left.viewInfo ? "left" : "right", index)}
-          hasMoreItems={isArchiveListing ? pane.archiveHasMore : false}
-          isLoadingMoreItems={isArchiveListing ? pane.archiveLoadingMore : false}
-          loadMoreError={isArchiveListing ? pane.error : null}
-          onLoadMoreItems={isArchiveListing ? pane.loadMoreArchive : undefined}
-          contentProviders={services.providers}
-        />
+                : undefined
+            }
+            isPending={workspace.viewerLoading || Boolean(workspace.viewerError)}
+            viewInfo={viewerInfo ?? info}
+            navigation={{
+              selectionKey: workspace.viewerSelectionKey,
+              mode: route.viewer?.mode ?? "view",
+              onModeChange: workspace.changeMode,
+              onGuardChange,
+            }}
+            onClose={workspace.closeViewer}
+            onIndexChange={(index) => workspace.changeImage(left.viewInfo ? "left" : "right", index)}
+            hasMoreItems={isArchiveListing ? pane.archiveHasMore : false}
+            isLoadingMoreItems={isArchiveListing ? pane.archiveLoadingMore : false}
+            loadMoreError={isArchiveListing ? pane.error : null}
+            onLoadMoreItems={isArchiveListing ? pane.loadMoreArchive : undefined}
+            contentProviders={services.providers}
+          />
+        </ViewerDeleteConfirmationContext.Provider>
       )}
       {shownConfirmation && (
         <ConfirmDeleteDialog
@@ -264,14 +265,10 @@ export function WorkspaceViewer({
           isDeleting={pendingTarget !== null}
           disableConfirm={shownConfirmation.error === "uncertain"}
           error={shownConfirmation.error ? t(`viewer.delete.${shownConfirmation.error}`) : null}
-          container={deleteDialogContainer}
+          container={viewerFullscreenContainer}
           onClose={() => setConfirmation(null)}
           onEscape={() => {
-            if (document.fullscreenElement) {
-              void document.exitFullscreen().catch((error: unknown) => {
-                if (document.fullscreenElement) logger.warn("Could not exit fullscreen from the delete confirmation", { error }, "viewer");
-              });
-            } else if (!inFlight.current) {
+            if (!inFlight.current) {
               setConfirmation(null);
             }
           }}

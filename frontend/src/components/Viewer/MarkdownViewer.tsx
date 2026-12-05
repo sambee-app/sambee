@@ -72,10 +72,8 @@ import { createShareFile, supportsNativeShare } from "../../utils/nativeShare";
 import type { CodeBlockRequest } from "../../utils/syntaxHighlighting";
 import { createViewportDomTextSearch } from "../../utils/viewportDomTextSearch";
 import { ResponsiveDialogShell } from "../Dialog/ResponsiveDialogShell";
-import { HelpMenu } from "../FileBrowser/HelpMenu";
 import { KeyboardShortcutsHelp } from "../KeyboardShortcutsHelp";
 import { settingsUtilityButtonSx } from "../Settings/settingsButtonStyles";
-import { ViewerShareMenu } from "../Sharing/ViewerShareMenu";
 import { CodeMirrorFindReplacePopover } from "./CodeMirrorFindReplacePopover";
 import { scheduleRetriableFocusRestore } from "./focusRestoration";
 import { loadMarkdownRichEditor } from "./loadMarkdownRichEditor";
@@ -110,7 +108,14 @@ import {
   type ViewerReadOnlyReason,
 } from "./ViewerNotifications";
 import { downloadViewerBlob } from "./viewerContent";
-import { createEditToolbarAction, createPrintToolbarAction, createSaveToolbarAction } from "./viewerToolbarActions";
+import { viewerFullscreenContainer } from "./viewerSurfaces";
+import {
+  createEditToolbarAction,
+  createPrintToolbarAction,
+  createSaveToolbarAction,
+  createViewerShareActions,
+  EditorShortcutsButton,
+} from "./viewerToolbarActions";
 
 const MARKDOWN_SEARCH_ROOT_SELECTOR = '[data-markdown-search-root="true"]';
 const MARKDOWN_HASH_PREFIX = "#";
@@ -784,21 +789,17 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
       return;
     }
 
-    const timeoutIds = MARKDOWN_VIEWER_EDIT_FOCUS_RETRY_DELAYS_MS.map((delayMs) =>
-      window.setTimeout(() => {
-        if (isViewerSearchInputFocused()) {
-          return;
+    return scheduleRetriableFocusRestore({
+      delaysMs: MARKDOWN_VIEWER_EDIT_FOCUS_RETRY_DELAYS_MS,
+      attemptRestore: () => {
+        if (isMarkdownEditorTextInputFocused() || isViewerSearchInputFocused() || document.activeElement?.closest('[role="menu"]')) {
+          return true;
         }
 
         editorRef.current?.focus();
-      }, delayMs)
-    );
-
-    return () => {
-      for (const timeoutId of timeoutIds) {
-        window.clearTimeout(timeoutId);
-      }
-    };
+        return isMarkdownEditorTextInputFocused();
+      },
+    });
   }, [EditorComponent, editorLoadError, editorLoadState, isEditing, searchPanelOpen]);
 
   useEffect(() => {
@@ -1908,10 +1909,6 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
     setShowEditorHelp(true);
   }, []);
 
-  const handleOpenDocumentation = useCallback(() => {
-    openExternalUrl("https://sambee.net/docs/");
-  }, []);
-
   const deleteAction = useViewerDeleteAction(
     !deletePending &&
       !isEditing &&
@@ -2331,16 +2328,19 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
             <ViewerControls
               filename={filename}
               filenameAdornment={filenameAdornment}
+              contentRef={contentRef}
+              reserveSave={!isReadOnly}
+              phoneStatus={{
+                readOnly: isReadOnly || readOnlyReason !== null,
+                unsaved: hasUnsavedChanges,
+                acquisition: <ViewerEditAcquisitionStatus acquiring={isAcquiring && !isTransitioning} />,
+              }}
               toolbarBackground={toolbarBg}
               toolbarText={toolbarText}
               actions={actions}
               toolbarAccessory={
                 isEditing ? (
-                  <HelpMenu
-                    menuId="markdown-editor-help-menu"
-                    onOpenHelp={handleShowEditorHelp}
-                    onOpenDocumentation={handleOpenDocumentation}
-                  />
+                  <EditorShortcutsButton onClick={handleShowEditorHelp} shortcut={MARKDOWN_EDITOR_SHORTCUTS.SHOW_HELP} />
                 ) : undefined
               }
               config={{
@@ -2360,6 +2360,10 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
                 onSearchPrevious: handleSearchPrevious,
                 searchPanelOpen,
                 onSearchPanelToggle: handleSearchPanelToggle,
+                onOpenReplace:
+                  isEditing && !isReadOnly && !editorShouldBeReadOnly && !isSaving && !isTransitioning && !routedEditing.isExiting
+                    ? handleOpenReplace
+                    : undefined,
                 onSearchClose: handleSearchClose,
                 clearSearchOnClose: !isEditing,
                 isSearchable,
@@ -2367,59 +2371,63 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
                 hideSearchPanel: isEditing,
               }}
               onDownload={handleDownload}
-              shareControl={
-                <ViewerShareMenu
-                  onFile={nativeSharing.shareFile}
-                  onText={() =>
-                    nativeSharing.shareText(() => {
-                      if (!isEditing) return content;
-                      const editor = editorRef.current;
-                      if (!editor) throw new Error("The Markdown editor is not mounted for sharing");
-                      return editor.captureSnapshotSync().serialize();
+              phoneActions={[
+                ...(shareEnabled
+                  ? createViewerShareActions({
+                      onFile: nativeSharing.shareFile,
+                      onText: () =>
+                        nativeSharing.shareText(() => {
+                          if (!isEditing) return content;
+                          const editor = editorRef.current;
+                          if (!editor) throw new Error("The Markdown editor is not mounted for sharing");
+                          return editor.captureSnapshotSync().serialize();
+                        }),
+                      fileDisabled: !nativeSharing.ready || isSaving,
+                      filePreparing: nativeSharing.preparing,
+                      textDisabled: loading || Boolean(error) || (isEditing && normalizationPending),
+                      disabled: nativeSharing.sharing,
                     })
-                  }
-                  fileDisabled={!nativeSharing.ready || isSaving}
-                  filePreparing={nativeSharing.preparing}
-                  textDisabled={loading || Boolean(error) || (isEditing && normalizationPending)}
-                  disabled={nativeSharing.sharing}
-                />
+                  : []),
+              ]}
+              editorSearchPanel={
+                isEditing && (
+                  <CodeMirrorFindReplacePopover
+                    inline={isMobile}
+                    shortcuts={markdownEditorShortcuts}
+                    canNavigate={canNavigate}
+                    canReplace={canReplace}
+                    caseSensitive={editorSearchCaseSensitive}
+                    currentMatch={currentSearchMatch}
+                    disabled={searchControlsDisabled}
+                    findHistory={findHistory}
+                    focusTarget={editorSearchFocusTarget}
+                    isReplaceMode={editorSearchMode === "replace" && !editorShouldBeReadOnly}
+                    isSearchValid={editorSearchState.isValid}
+                    searchPending={editorSearchState.pending}
+                    searchError={editorSearchState.error}
+                    onCaseSensitiveChange={setEditorSearchCaseSensitive}
+                    onClose={() => closeSearchPanel({ preserveQuery: true, restoreEditorFocus: true })}
+                    onFindNext={handleSearchNext}
+                    onFindPrevious={handleSearchPrevious}
+                    onFocusHandled={() => setEditorSearchFocusTarget(null)}
+                    onRegexChange={setEditorSearchRegexp}
+                    onReplaceAll={handleReplaceAll}
+                    onReplaceChange={setEditorSearchReplaceText}
+                    onReplaceCurrent={handleReplaceCurrent}
+                    onSearchChange={handleSearchChange}
+                    onWholeWordChange={setEditorSearchWholeWord}
+                    open={searchPanelOpen}
+                    regex={editorSearchRegexp}
+                    replaceHistory={replaceHistory}
+                    replaceText={editorSearchReplaceText}
+                    searchMatches={searchMatches}
+                    searchText={editorSearchText}
+                    wholeWord={editorSearchWholeWord}
+                  />
+                )
               }
             />
           </Box>
-
-          {isEditing && (
-            <CodeMirrorFindReplacePopover
-              canNavigate={canNavigate}
-              canReplace={canReplace}
-              caseSensitive={editorSearchCaseSensitive}
-              currentMatch={currentSearchMatch}
-              disabled={searchControlsDisabled}
-              findHistory={findHistory}
-              focusTarget={editorSearchFocusTarget}
-              isReplaceMode={editorSearchMode === "replace" && !editorShouldBeReadOnly}
-              isSearchValid={editorSearchState.isValid}
-              searchPending={editorSearchState.pending}
-              searchError={editorSearchState.error}
-              onCaseSensitiveChange={setEditorSearchCaseSensitive}
-              onClose={() => closeSearchPanel({ preserveQuery: true, restoreEditorFocus: true })}
-              onFindNext={handleSearchNext}
-              onFindPrevious={handleSearchPrevious}
-              onFocusHandled={() => setEditorSearchFocusTarget(null)}
-              onRegexChange={setEditorSearchRegexp}
-              onReplaceAll={handleReplaceAll}
-              onReplaceChange={setEditorSearchReplaceText}
-              onReplaceCurrent={handleReplaceCurrent}
-              onSearchChange={handleSearchChange}
-              onWholeWordChange={setEditorSearchWholeWord}
-              open={searchPanelOpen}
-              regex={editorSearchRegexp}
-              replaceHistory={replaceHistory}
-              replaceText={editorSearchReplaceText}
-              searchMatches={searchMatches}
-              searchText={editorSearchText}
-              wholeWord={editorSearchWholeWord}
-            />
-          )}
 
           <ViewerNotifications
             key={JSON.stringify([connectionId, path])}
@@ -2616,6 +2624,7 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
       />
 
       <ResponsiveDialogShell
+        container={viewerFullscreenContainer}
         open={unsavedChangesDialogOpen}
         onClose={handleUnsavedChangesDialogClose}
         onKeyDown={(event) => {
@@ -2669,6 +2678,7 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
       </ResponsiveDialogShell>
 
       <ResponsiveDialogShell
+        container={viewerFullscreenContainer}
         open={conflict !== null}
         onClose={() => {}}
         disableClose
@@ -2712,12 +2722,14 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
 
       <KeyboardShortcutsHelp
         open={showViewerHelp}
+        container={viewerFullscreenContainer}
         onClose={() => setShowViewerHelp(false)}
         shortcuts={markdownViewerShortcuts}
         title={t("keyboardShortcutsHelp.titles.markdownViewer")}
       />
       <KeyboardShortcutsHelp
         open={showEditorHelp}
+        container={viewerFullscreenContainer}
         onClose={() => setShowEditorHelp(false)}
         shortcuts={markdownEditorShortcuts}
         title={t("keyboardShortcutsHelp.titles.markdownEditor")}

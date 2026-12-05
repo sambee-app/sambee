@@ -41,6 +41,14 @@
       "retry": "Spróbuj ponownie"
     },
     "controls": {
+      "filename": "Nazwa pliku",
+      "moreActions": "Więcej działań",
+      "pageNumber": "Numer strony",
+      "goToPage": "Przejdź do strony",
+      "pageJumpLabel": "Strona {{page}} z {{total}}. Przejdź do strony.",
+      "pageJumpRange": "Wpisz numer strony jako liczbę całkowitą od 1 do {{total}}.",
+      "pageJumpGo": "Przejdź",
+      "showFullFilename": "Pokaż pełną nazwę pliku",
       "previous": "Poprzedni",
       "next": "Następny",
       "previousPage": "Poprzednia strona",

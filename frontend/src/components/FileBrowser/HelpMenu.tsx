@@ -13,6 +13,17 @@ import { ToolbarIconButton } from "./ToolbarIconButton";
 const SAMBEE_ISSUES_URL = "https://github.com/sambee-app/sambee/issues";
 const SAMBEE_DISCUSSIONS_URL = "https://github.com/sambee-app/sambee/discussions";
 
+function getHelpMenuActions(onOpenHelp: () => void, onOpenDocumentation: () => void) {
+  return (
+    [
+      { id: "keyboardShortcuts", icon: <KeyboardIcon fontSize="small" />, onClick: onOpenHelp },
+      { id: "documentation", icon: <DescriptionOutlinedIcon fontSize="small" />, onClick: onOpenDocumentation },
+      { id: "issues", icon: <BugReportOutlinedIcon fontSize="small" />, onClick: () => openExternalUrl(SAMBEE_ISSUES_URL) },
+      { id: "discussions", icon: <ForumOutlinedIcon fontSize="small" />, onClick: () => openExternalUrl(SAMBEE_DISCUSSIONS_URL) },
+    ] as const
+  ).map((action) => ({ ...action, label: translate(`fileBrowser.chrome.helpMenu.${action.id}`) }));
+}
+
 interface HelpMenuProps {
   onOpenHelp: () => void;
   onOpenDocumentation: () => void;
@@ -62,50 +73,18 @@ export function HelpMenu({ onOpenHelp, onOpenDocumentation, onEscape, tabIndex, 
           },
         }}
       >
-        <MenuItem
-          onClick={() => {
-            handleClose();
-            onOpenHelp();
-          }}
-        >
-          <ListItemIcon>
-            <KeyboardIcon fontSize="small" />
-          </ListItemIcon>
-          <ListItemText primary={translate("fileBrowser.chrome.helpMenu.keyboardShortcuts")} />
-        </MenuItem>
-        <MenuItem
-          onClick={() => {
-            handleClose();
-            onOpenDocumentation();
-          }}
-        >
-          <ListItemIcon>
-            <DescriptionOutlinedIcon fontSize="small" />
-          </ListItemIcon>
-          <ListItemText primary={translate("fileBrowser.chrome.helpMenu.documentation")} />
-        </MenuItem>
-        <MenuItem
-          onClick={() => {
-            handleClose();
-            openExternalUrl(SAMBEE_ISSUES_URL);
-          }}
-        >
-          <ListItemIcon>
-            <BugReportOutlinedIcon fontSize="small" />
-          </ListItemIcon>
-          <ListItemText primary={translate("fileBrowser.chrome.helpMenu.issues")} />
-        </MenuItem>
-        <MenuItem
-          onClick={() => {
-            handleClose();
-            openExternalUrl(SAMBEE_DISCUSSIONS_URL);
-          }}
-        >
-          <ListItemIcon>
-            <ForumOutlinedIcon fontSize="small" />
-          </ListItemIcon>
-          <ListItemText primary={translate("fileBrowser.chrome.helpMenu.discussions")} />
-        </MenuItem>
+        {getHelpMenuActions(onOpenHelp, onOpenDocumentation).map(({ id, icon, label, onClick }) => (
+          <MenuItem
+            key={id}
+            onClick={() => {
+              handleClose();
+              onClick();
+            }}
+          >
+            <ListItemIcon>{icon}</ListItemIcon>
+            <ListItemText primary={label} />
+          </MenuItem>
+        ))}
       </Menu>
     </>
   );

@@ -17,6 +17,8 @@ export function useViewerDeleteAction(onDeleteRequest?: () => void) {
       icon: <DeleteIcon />,
       label,
       title: withShortcut(shortcut),
+      placement: "delete",
+      opens: "dialog",
       onClick: onDeleteRequest,
     };
     return { action, shortcut };
