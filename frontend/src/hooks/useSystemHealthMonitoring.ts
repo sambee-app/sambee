@@ -12,6 +12,7 @@ import companionService, {
 } from "../services/companion";
 import { companionSession } from "../services/companionSession";
 import { subscribeHealthMonitoringSettingsChanged } from "../services/healthMonitoringEvents";
+import { logger } from "../services/logger";
 import {
   type AggregateHealthSeverity,
   type CompanionDriveCapacityItem,
@@ -33,6 +34,26 @@ const POLICY_MAX_AGE_MS = 120_000;
 const INITIAL_CHECK_MS = 15_000;
 const HOST_REFRESH_LEAD_MS = 2 * HEALTH_TICK_MS;
 const STORAGE_HYSTERESIS_TENTHS_PERCENT = 20;
+const VISIBILITY_HINT_KEY_PREFIX = "sambee:system-health-visible:";
+
+function readVisibilityHint(userId: string | null): boolean {
+  if (userId === null) return false;
+  try {
+    return sessionStorage.getItem(VISIBILITY_HINT_KEY_PREFIX + userId) === "true";
+  } catch (error) {
+    logger.warn("Cannot read the saved system health icon visibility", { error }, "browser");
+    return false;
+  }
+}
+
+function saveVisibilityHint(userId: string | null, visible: boolean): void {
+  if (userId === null) return;
+  try {
+    sessionStorage.setItem(VISIBILITY_HINT_KEY_PREFIX + userId, String(visible));
+  } catch (error) {
+    logger.warn("Cannot save the system health icon visibility", { error }, "browser");
+  }
+}
 
 const DEFAULT_THRESHOLDS: HealthMonitoringThresholds = {
   memory_warning_tenths_percent: 850,
@@ -53,6 +74,7 @@ interface LocalDriveEvaluationTracker {
 
 export interface SystemHealthViewState {
   visible: boolean;
+  checkingVisibility?: boolean;
   severity: AggregateHealthSeverity;
   headline: string;
   incompleteCoverage: boolean;
@@ -239,6 +261,7 @@ export function useSystemHealthMonitoring({
   companionLifecycleStatus,
 }: UseSystemHealthMonitoringOptions): SystemHealthViewState {
   const { t } = useTranslation();
+  const [checkingVisibility, setCheckingVisibility] = useState(() => authenticated && readVisibilityHint(authSession.getUserId()));
   const [policy, setPolicy] = useState<HealthMonitoringClientPolicy | null>(null);
   const [backendSample, setBackendSample] = useState<{ key: string; snapshot: HealthMonitoringSnapshot } | null>(null);
   const [backendRetry, setBackendRetry] = useState(false);
@@ -313,6 +336,7 @@ export function useSystemHealthMonitoring({
       setPolicy(next);
     };
     if (!authenticated) {
+      setCheckingVisibility(false);
       updatePolicy(null);
       policyValidUntil.current = 0;
       clearMetrics();
@@ -364,9 +388,12 @@ export function useSystemHealthMonitoring({
     };
     const policyPoll = createHealthPoll(
       async (signal) => {
+        const userId = authSession.getUserId();
         try {
           const next = await healthRequest(signal, () => api.getHealthMonitoringClientPolicy({ signal }));
           signal.throwIfAborted();
+          setCheckingVisibility(false);
+          saveVisibilityHint(userId, next.enabled && next.permitted);
           const wasPermitted = Boolean(policyRef.current?.enabled && policyRef.current.permitted);
           if (!next.enabled || !next.permitted) deny();
           updatePolicy(next);
@@ -380,6 +407,7 @@ export function useSystemHealthMonitoring({
           return "ok";
         } catch (error) {
           if (disposed || sessionCleared || (signal.aborted && signal.reason?.name !== "TimeoutError")) return "ok";
+          setCheckingVisibility(false);
           if (isAccessDenied(error)) {
             deny();
             return "ok";
@@ -524,6 +552,7 @@ export function useSystemHealthMonitoring({
     };
     const resetSession = () => {
       sessionCleared = true;
+      setCheckingVisibility(false);
       policyPoll.cancel();
       deny();
     };
@@ -871,6 +900,7 @@ export function useSystemHealthMonitoring({
 
   return {
     visible: joined.visible,
+    checkingVisibility: authenticated && checkingVisibility,
     severity: joined.severity,
     headline: joined.headline,
     incompleteCoverage: joined.incompleteCoverage,
