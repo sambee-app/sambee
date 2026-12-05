@@ -46,7 +46,7 @@ The mobile viewer/editor toolbar has been improved to provide more space for the
 
 ### Delete from Viewers
 
-Files opened in the image, Markdown, or PDF viewer can now be deleted (<kbd>Del</kbd> or a toolbar icon).
+You can now delete a file from the image, Markdown, or PDF viewer. On a phone, select **More actions** > **Delete file**. On a desktop, select the Delete icon in the toolbar or press <kbd>Del</kbd>.
 
 ### Image Viewer
 

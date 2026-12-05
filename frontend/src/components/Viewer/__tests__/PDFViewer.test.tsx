@@ -1364,6 +1364,7 @@ describe("PDFViewer", () => {
     it("keeps the fitted canvas when a mobile swipe promotes a neighboring page", async () => {
       mockMatchMedia(true);
       renderPDFViewer();
+      await waitForPageNavigationReady();
 
       await waitFor(() => {
         expect(getActivePdfPage().querySelector("canvas")).toBeInTheDocument();

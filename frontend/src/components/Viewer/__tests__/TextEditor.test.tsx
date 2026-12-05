@@ -501,7 +501,7 @@ describe("TextEditor", () => {
   });
 
   it("shares current unsaved editor text separately from the saved attachment", async () => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "requestAnimationFrame", "cancelAnimationFrame"] });
     try {
       const share = vi.fn().mockResolvedValue(undefined);
       vi.spyOn(apiService, "getThemes").mockResolvedValue({ themes: [], site_default_id: "sambee-light" });
@@ -530,10 +530,13 @@ describe("TextEditor", () => {
       const editor = screen.getByRole("textbox", { name: "Text editor" });
       expect(editor).not.toHaveAttribute("readonly");
       fireEvent.change(editor, { target: { value: "unsaved text" } });
+      const moreActions = screen.getByRole("button", { name: "More actions" });
       await act(async () => {
-        fireEvent.click(screen.getByRole("button", { name: "More actions" }));
-        expect(screen.queryByRole("menuitem", { name: /^(Documentation|Issues|Discussions)$/ })).not.toBeInTheDocument();
+        fireEvent.click(moreActions);
       });
+      expect(
+        within(screen.getByRole("menu")).queryByRole("menuitem", { name: /^(Documentation|Issues|Discussions)$/ })
+      ).not.toBeInTheDocument();
       await act(async () => {
         fireEvent.click(screen.getByRole("menuitem", { name: "Share as text" }));
       });
@@ -541,8 +544,9 @@ describe("TextEditor", () => {
       expect(share).toHaveBeenCalledExactlyOnceWith({ text: "unsaved text" });
       expect(apiService.writeTextWithEditLock).not.toHaveBeenCalled();
       expect(screen.queryByRole("menu", { hidden: true })).not.toBeInTheDocument();
+      expect(moreActions).toHaveFocus();
       await act(async () => {
-        fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+        fireEvent.click(moreActions);
       });
       const fileChoice = screen.getByRole("menuitem", { name: "Share as file" });
       expect(fileChoice).not.toHaveAttribute("aria-disabled", "true");
@@ -566,7 +570,7 @@ describe("TextEditor", () => {
       expect(apiService.writeTextWithEditLock).toHaveBeenCalledTimes(1);
       expect(raw).toHaveBeenCalledTimes(2);
       await act(async () => {
-        fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+        fireEvent.click(moreActions);
       });
       const savedChoice = screen.getByRole("menuitem", { name: "Share as file" });
       expect(savedChoice).not.toHaveAttribute("aria-disabled", "true");
