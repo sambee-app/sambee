@@ -465,7 +465,7 @@ describe("PDFViewer", () => {
 
   const waitForPageNavigationReady = async () => {
     await waitFor(() => {
-      expect(screen.getByLabelText("Next page")).toBeEnabled();
+      expect(screen.queryByRole("textbox", { name: "Page number" }) ?? screen.getByRole("button", { name: /Go to page/ })).toBeEnabled();
     });
   };
 
@@ -473,6 +473,11 @@ describe("PDFViewer", () => {
     await waitFor(() => {
       expect(screen.getByLabelText("Zoom in")).toBeEnabled();
     });
+  };
+
+  const openShareCommand = () => {
+    if (!screen.queryByRole("menu")) fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    return screen.getByRole("menuitem", { name: "Share" });
   };
 
   it("shows a read-only badge in the toolbar when opened in read-only mode", async () => {
@@ -1027,7 +1032,7 @@ describe("PDFViewer", () => {
       });
 
       await waitForPageNavigationReady();
-      await act(async () => fireEvent.click(screen.getByLabelText("Share")));
+      await userEvent.click(openShareCommand());
 
       await waitFor(() => {
         expect(share).toHaveBeenCalledWith({
@@ -1039,7 +1044,7 @@ describe("PDFViewer", () => {
       const attachment = share.mock.calls[0]?.[0]?.files[0];
       expect(await readBlobAsText(attachment)).toBe(variant === "normalized" ? normalizedContent : originalContent);
       expect(apiService.getPdfBlob).toHaveBeenCalledTimes(variant === "normalized" ? 2 : 1);
-      await userEvent.click(await screen.findByRole("button", { name: "Details" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Details" }));
       await screen.findByText(/"reason": "NotAllowedError"/);
       await userEvent.keyboard("{Escape}");
       const details = await screen.findByRole("button", { name: "Details" });
@@ -1048,7 +1053,7 @@ describe("PDFViewer", () => {
       mockCreateObjectURL.mockClear();
       const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
       try {
-        await userEvent.click(screen.getByRole("button", { name: "Download" }));
+        fireEvent.click(screen.getByRole("button", { name: "Download" }));
         expect(mockCreateObjectURL).toHaveBeenCalledExactlyOnceWith(attachment);
         expect(click).toHaveBeenCalledTimes(1);
         expect(apiService.getOriginalFileBlob).not.toHaveBeenCalled();
@@ -1074,17 +1079,19 @@ describe("PDFViewer", () => {
         )
         .mockResolvedValueOnce(new Blob(["active replacement document"], { type: "application/pdf" }));
       const { rerender } = renderPDFViewer();
-      await waitFor(() => expect(screen.getByRole("button", { name: "Share" })).toBeEnabled());
-      fireEvent.click(screen.getByRole("button", { name: "Share" }));
-      await waitFor(() => expect(screen.getByRole("button", { name: "Share" })).toBeEnabled());
+      const firstChoice = openShareCommand();
+      await waitFor(() => expect(firstChoice).not.toHaveAttribute("aria-disabled", "true"));
+      await userEvent.click(firstChoice);
+      await waitFor(() => expect(share).toHaveBeenCalledOnce());
       const firstAttachment = share.mock.calls[0]?.[0]?.files[0];
       rerender(
         <SambeeThemeProvider>
           <PDFViewer {...defaultProps} path="/test/stale.pdf" />
         </SambeeThemeProvider>
       );
-      expect(screen.getByRole("button", { name: "Share" })).toBeDisabled();
-      fireEvent.click(screen.getByRole("button", { name: "Share" }));
+      const staleChoice = openShareCommand();
+      expect(staleChoice).toHaveAttribute("aria-disabled", "true");
+      fireEvent.click(staleChoice);
       expect(share).toHaveBeenCalledTimes(1);
       await waitFor(() => expect(apiService.getPdfBlob).toHaveBeenCalledTimes(2));
       rerender(
@@ -1092,15 +1099,15 @@ describe("PDFViewer", () => {
           <PDFViewer {...defaultProps} path="/test/active.pdf" />
         </SambeeThemeProvider>
       );
-      await waitFor(() => expect(screen.getByRole("button", { name: "Share" })).toBeEnabled());
+      const replacementChoice = openShareCommand();
+      await waitFor(() => expect(replacementChoice).not.toHaveAttribute("aria-disabled", "true"));
       await act(async () => resolveStale(new Blob(["late stale document"], { type: "application/pdf" })));
       await act(async () => {
-        fireEvent.click(screen.getByRole("button", { name: "Share" }));
+        fireEvent.click(replacementChoice);
         expect(await readBlobAsText(share.mock.calls[1]?.[0]?.files[0])).toBe("active replacement document");
         expect(await readBlobAsText(firstAttachment)).toBe("first document");
       });
       expect(apiService.getPdfBlob).toHaveBeenCalledTimes(3);
-      await waitFor(() => expect(screen.getByRole("button", { name: "Share" })).toBeEnabled());
     });
 
     it("never shares the failed original while PDF normalization is pending or failed", async () => {
@@ -1119,13 +1126,13 @@ describe("PDFViewer", () => {
       mockDocumentLoadErrors = [new Error("InvalidPDFException: Invalid PDF structure")];
       renderPDFViewer();
       await waitFor(() => expect(apiService.getPdfBlob).toHaveBeenCalledTimes(2));
-      const button = screen.getByRole("button", { name: "Share" });
-      expect(button).toBeDisabled();
+      const button = openShareCommand();
+      expect(button).toHaveAttribute("aria-disabled", "true");
       fireEvent.click(button);
       await act(async () => rejectNormalization(Object.assign(new Error("normalization failed"), { response: { status: 403 } })));
       expect(await screen.findByText(/PDF compatibility processing could not make this file viewable/)).toBeInTheDocument();
-      expect(screen.getByRole("button", { name: "Share" })).toBeDisabled();
-      fireEvent.click(screen.getByRole("button", { name: "Share" }));
+      expect(button).toHaveAttribute("aria-disabled", "true");
+      fireEvent.click(button);
       expect(share).not.toHaveBeenCalled();
       expect(apiService.getOriginalFileBlob).not.toHaveBeenCalled();
     });
@@ -1269,6 +1276,36 @@ describe("PDFViewer", () => {
   });
 
   describe("Page Navigation", () => {
+    it("keeps menu keys out of page navigation and allows direct entry after rotation on phones", async () => {
+      mockMatchMedia(true);
+      renderPDFViewer();
+      await waitForPageNavigationReady();
+      const counter = screen.getByRole("button", { name: "Page 1 of 5. Go to page." });
+      const more = screen.getByRole("button", { name: "More actions" });
+      await userEvent.click(more);
+      expect(screen.queryByRole("menuitem", { name: /previous page|next page/i })).not.toBeInTheDocument();
+      expect(screen.queryByRole("menuitem", { name: "Keyboard shortcuts" })).not.toBeInTheDocument();
+      await userEvent.keyboard("{ArrowDown}{ArrowRight}{Escape}");
+      await waitFor(() => expect(more).toHaveFocus());
+      expect(counter).toHaveTextContent("1/5");
+
+      await userEvent.click(more);
+      await userEvent.click(screen.getByRole("menuitem", { name: "Rotate right" }));
+      await waitFor(() => expect(more).toHaveFocus());
+      await userEvent.click(counter);
+      await userEvent.keyboard("{Escape}");
+      await waitFor(() => expect(counter).toHaveFocus());
+      expect(getActivePdfPage()).toHaveAttribute("data-page", "1");
+      await userEvent.click(counter);
+      const field = screen.getByRole("textbox", { name: "Page number" });
+      await userEvent.clear(field);
+      await userEvent.type(field, "5{Enter}");
+      await waitFor(() => expect(getActivePdfPage()).toHaveAttribute("data-page", "5"));
+      await waitFor(() => expect(screen.getByTestId("pdf-viewer-content")).toHaveFocus());
+      await userEvent.keyboard("{F1}");
+      expect(await screen.findByRole("heading", { name: "PDF viewer shortcuts" })).toBeInTheDocument();
+    });
+
     it("navigates to an internal PDF link target", async () => {
       renderPDFViewer();
 
@@ -1327,6 +1364,7 @@ describe("PDFViewer", () => {
     it("keeps the fitted canvas when a mobile swipe promotes a neighboring page", async () => {
       mockMatchMedia(true);
       renderPDFViewer();
+      await waitForPageNavigationReady();
 
       await waitFor(() => {
         expect(getActivePdfPage().querySelector("canvas")).toBeInTheDocument();
@@ -1427,15 +1465,17 @@ describe("PDFViewer", () => {
       mockMatchMedia(true);
       renderPDFViewer();
 
+      await waitForPageNavigationReady();
       await waitFor(() => {
         expect(getActivePdfPage()).toHaveAttribute("data-page", "1");
       });
 
       dragCarousel(screen.getByTestId("pdf-viewer-content"), 300, 200, 50, 200);
 
-      const pageInput = screen.getByRole("textbox");
+      fireEvent.click(screen.getByRole("button", { name: /Go to page/ }));
+      const pageInput = screen.getByRole("textbox", { name: "Page number" });
       fireEvent.change(pageInput, { target: { value: "4" } });
-      fireEvent.blur(pageInput);
+      fireEvent.click(screen.getByRole("button", { name: "Go" }));
 
       await waitFor(() => {
         expect(getActivePdfPage()).toHaveAttribute("data-page", "4");
@@ -1582,7 +1622,8 @@ describe("PDFViewer", () => {
       expect(content.scrollLeft).toBeGreaterThan(scrollLeft);
       expect(content.scrollTop).toBeGreaterThan(scrollTop);
       expect(getActivePdfPage()).toHaveAttribute("data-page", "1");
-      fireEvent.click(screen.getByRole("button", { name: "Reset zoom" }));
+      fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+      fireEvent.click(screen.getByRole("menuitem", { name: "Reset zoom" }));
       expect(Number(page.dataset["scale"])).toBe(originalScale);
       expect(screen.getByTestId("pdf-swipe-track")).toBeInTheDocument();
     });

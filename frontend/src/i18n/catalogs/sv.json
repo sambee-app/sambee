@@ -41,6 +41,14 @@
       "retry": "Försök igen"
     },
     "controls": {
+      "filename": "Filnamn",
+      "moreActions": "Fler åtgärder",
+      "pageNumber": "Sidnummer",
+      "goToPage": "Gå till sida",
+      "pageJumpLabel": "Sida {{page}} av {{total}}. Gå till sida.",
+      "pageJumpRange": "Ange ett sidnummer som är ett heltal mellan 1 och {{total}}.",
+      "pageJumpGo": "Gå",
+      "showFullFilename": "Visa hela filnamnet",
       "previous": "Föregående",
       "next": "Nästa",
       "previousPage": "Föregående sida",

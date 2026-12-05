@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { formatDate, formatFileSize } from "../../pages/FileBrowser/formatters";
 import type { DraftSnapshot } from "../../services/draftRecovery";
 import { ResponsiveDialogShell } from "../Dialog/ResponsiveDialogShell";
+import { viewerFullscreenContainer } from "./viewerSurfaces";
 
 interface RecoveredDraftDialogProps {
   draft: DraftSnapshot | null;
@@ -54,6 +55,7 @@ export function RecoveredDraftDialog({
 
   return (
     <ResponsiveDialogShell
+      container={viewerFullscreenContainer}
       open={draft !== null}
       onClose={() => {}}
       disableClose

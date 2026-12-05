@@ -4,7 +4,7 @@ import { Box, IconButton, InputAdornment, Table, TableBody, TableCell, TableRow,
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { formatShortcut, type KeyboardShortcut, type ShortcutHelpGroup } from "../hooks/useKeyboardShortcuts";
-import { ResponsiveDialogShell } from "./Dialog/ResponsiveDialogShell";
+import { ResponsiveDialogShell, type ResponsiveDialogShellProps } from "./Dialog/ResponsiveDialogShell";
 import {
   RESIZABLE_DIALOG_VIEWPORT_GUTTER_PX,
   type ResizableDialogConfig,
@@ -17,6 +17,7 @@ interface KeyboardShortcutsHelpProps {
   onClose: () => void;
   shortcuts: KeyboardShortcut[];
   title?: string;
+  container?: ResponsiveDialogShellProps["container"];
 }
 
 /**
@@ -65,7 +66,7 @@ function normalizeSearchValue(value: string): string {
  * The enabled property controls whether shortcuts function, not whether they appear in help
  * Groups shortcuts with the same description into a single row
  */
-export const KeyboardShortcutsHelp: React.FC<KeyboardShortcutsHelpProps> = ({ open, onClose, shortcuts, title }) => {
+export const KeyboardShortcutsHelp: React.FC<KeyboardShortcutsHelpProps> = ({ open, onClose, shortcuts, title, container }) => {
   const { t } = useTranslation();
   const dialogTitle = title ?? t("keyboardShortcutsHelp.defaultTitle");
   const [searchQuery, setSearchQuery] = useState("");
@@ -136,6 +137,7 @@ export const KeyboardShortcutsHelp: React.FC<KeyboardShortcutsHelpProps> = ({ op
     <ResponsiveDialogShell
       open={open}
       onClose={onClose}
+      container={container}
       title={dialogTitle}
       maxWidth={false}
       fullWidth={false}

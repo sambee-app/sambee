@@ -1,8 +1,8 @@
+import FitScreen from "@mui/icons-material/FitScreen";
 import { Box, Button, CircularProgress, Dialog, Typography, useMediaQuery, useTheme } from "@mui/material";
 import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import Lightbox, { type Slide } from "yet-another-react-lightbox";
-import Fullscreen from "yet-another-react-lightbox/plugins/fullscreen";
 import Zoom from "yet-another-react-lightbox/plugins/zoom";
 import "yet-another-react-lightbox/styles.css";
 import "./ImageViewer.css";
@@ -34,9 +34,9 @@ import { KeyboardShortcutsHelp } from "../KeyboardShortcutsHelp";
 import { useViewerDeleteAction } from "./useViewerDeleteAction";
 import { ViewerControls, ViewerFilenameBadge } from "./ViewerControls";
 import { downloadViewerBlob } from "./viewerContent";
+import { viewerFullscreenContainer } from "./viewerSurfaces";
 
 type ZoomRef = import("yet-another-react-lightbox").ZoomRef;
-type FullscreenRef = import("yet-another-react-lightbox").FullscreenRef;
 interface LightboxImageSlide extends Slide {
   imageIndex: number;
   originalPath: string;
@@ -107,9 +107,11 @@ const ImageViewer: React.FC<ViewerComponentProps> = ({
   const { t } = useTranslation();
   const [rotate, setRotate] = useState(0);
   const [hideControls, setHideControls] = useState(false);
+  const [zoomed, setZoomed] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
   const zoomRef = useRef<ZoomRef | null>(null);
-  const fullscreenRef = useRef<FullscreenRef | null>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
   const controllerRef = useRef<import("yet-another-react-lightbox").ControllerRef | null>(null);
   const transitionSetting = useCurrentUserSetting("image_viewer.transition");
   const galleryIdentity = `${connectionId}:${virtualSource ? `${virtualSource.location.providerId}:${virtualSource.location.source.path}` : images.join("\u0000")}`;
@@ -139,12 +141,16 @@ const ImageViewer: React.FC<ViewerComponentProps> = ({
   // and keyboard handling until a re-render moves the portal.
   const [portalElement, setPortalElement] = useState<HTMLDivElement | null>(null);
   const portalRef = useCallback((node: HTMLDivElement | null) => {
+    contentRef.current = node;
     setPortalElement(node);
   }, []);
 
   const { currentTheme } = useSambeeTheme();
   const muiTheme = useTheme();
   const isMobile = useMediaQuery(muiTheme.breakpoints.down("sm"));
+  const canShowGalleryPosition = images.length > 1 || hasMoreItems;
+  const [reserveGalleryPosition, setReserveGalleryPosition] = useState(canShowGalleryPosition);
+  if (canShowGalleryPosition && !reserveGalleryPosition) setReserveGalleryPosition(true);
   const shareEnabled = isMobile && supportsNativeShare();
   const { viewerBg, toolbarBg, toolbarText } = getViewerColors(currentTheme, "image");
   const readOnlyIndicator =
@@ -431,15 +437,17 @@ const ImageViewer: React.FC<ViewerComponentProps> = ({
   );
 
   const handleZoomChange = useCallback(({ zoom }: { zoom: number }) => {
-    // Auto-hide controls when zoomed in, but only if in fullscreen mode
-    // On desktop (non-fullscreen), keep controls visible so user can zoom out via toolbar
-    const isFullscreen = fullscreenRef.current?.fullscreen ?? false;
+    const zoomedIn = zoom > 1.01;
+    setZoomed(zoomedIn);
+    setHideControls(zoomedIn && document.fullscreenElement === dialogRef.current);
+  }, []);
 
-    if (zoom > 1.01 && isFullscreen) {
-      setHideControls(true);
-    } else if (zoom <= 1.01) {
-      setHideControls(false);
-    }
+  useEffect(() => {
+    const onFullscreenChange = () => {
+      if (document.fullscreenElement !== dialogRef.current) setHideControls(false);
+    };
+    document.addEventListener("fullscreenchange", onFullscreenChange);
+    return () => document.removeEventListener("fullscreenchange", onFullscreenChange);
   }, []);
 
   const handleDownload = useCallback(async () => {
@@ -552,11 +560,10 @@ const ImageViewer: React.FC<ViewerComponentProps> = ({
   }, [currentIndex, endIntent, hasMoreItems, images.length, isLoadingMoreItems, loadMoreError, onLoadMoreItems]);
 
   const handleToggleFullscreen = useCallback(() => {
-    if (fullscreenRef.current?.fullscreen) {
-      fullscreenRef.current?.exit();
-    } else {
-      fullscreenRef.current?.enter();
-    }
+    const dialog = dialogRef.current;
+    if (!dialog?.requestFullscreen) return;
+    const operation = document.fullscreenElement === dialog ? document.exitFullscreen() : dialog.requestFullscreen();
+    void operation.catch((error: unknown) => logError("Could not change image viewer fullscreen mode", { error }));
   }, []);
 
   const renderSlideContainer = useCallback(
@@ -805,6 +812,7 @@ const ImageViewer: React.FC<ViewerComponentProps> = ({
       {/* Full-screen dialog overlay — consistent with PDFViewer and MarkdownViewer.
           Provides built-in focus trapping, aria-modal, and portal isolation. */}
       <Dialog
+        ref={dialogRef}
         aria-busy={isTransitioning}
         open
         onClose={handleDialogClose}
@@ -856,7 +864,7 @@ const ImageViewer: React.FC<ViewerComponentProps> = ({
         }}
       >
         {/* Our toolbar at top */}
-        {!hideControls && (
+        {(!hideControls || isMobile) && (
           <Box
             onPointerDownCapture={(event) => {
               toolbarTouchRef.current = event.pointerType === "touch";
@@ -872,6 +880,22 @@ const ImageViewer: React.FC<ViewerComponentProps> = ({
             <ViewerControls
               filename={displayedFilename}
               filenameAdornment={readOnlyIndicator}
+              phoneStatus={{ readOnly: Boolean(isReadOnly || virtualSource) }}
+              phoneActions={[
+                ...(zoomed
+                  ? [
+                      {
+                        id: "reset-image-zoom",
+                        kind: "icon" as const,
+                        icon: <FitScreen fontSize="small" />,
+                        label: t("viewer.shortcuts.resetZoom"),
+                        onClick: handleZoomReset,
+                        disabled: !isCurrentImageReady,
+                      },
+                    ]
+                  : []),
+              ]}
+              contentRef={contentRef}
               toolbarBackground={toolbarBg}
               toolbarText={toolbarText}
               config={{
@@ -883,17 +907,14 @@ const ImageViewer: React.FC<ViewerComponentProps> = ({
               }}
               onClose={handleClose}
               actions={deleteAction ? [deleteAction.action] : undefined}
-              navigation={
-                images.length > 1
-                  ? {
-                      currentIndex,
-                      displayedIndex,
-                      totalItems: images.length,
-                      onNext: handleNavigateNext,
-                      onPrevious: handleNavigatePrevious,
-                    }
-                  : undefined
-              }
+              navigation={{
+                currentIndex,
+                displayedIndex,
+                totalItems: images.length,
+                reservePosition: reserveGalleryPosition,
+                onNext: handleNavigateNext,
+                onPrevious: handleNavigatePrevious,
+              }}
               zoom={{
                 onZoomIn: handleZoomIn,
                 onZoomOut: handleZoomOut,
@@ -922,6 +943,7 @@ const ImageViewer: React.FC<ViewerComponentProps> = ({
         {/* Lightbox container - fills remaining space below toolbar */}
         <Box
           ref={portalRef}
+          tabIndex={-1}
           className={currentImageError ? "image-viewer-load-error" : undefined}
           onPointerDownCapture={(event) => {
             if (event.target instanceof Element && event.target.closest(`button, [${KEYBOARD_SHORTCUT_SCOPE_ATTRIBUTE}]`)) return;
@@ -1019,10 +1041,7 @@ const ImageViewer: React.FC<ViewerComponentProps> = ({
                 view: handleViewChange,
                 zoom: handleZoomChange,
               }}
-              plugins={[Fullscreen, Zoom]}
-              fullscreen={{
-                ref: fullscreenRef,
-              }}
+              plugins={[Zoom]}
               zoom={{
                 ref: zoomRef,
                 scrollToZoom: true, // Allow scroll wheel to zoom
@@ -1055,6 +1074,7 @@ const ImageViewer: React.FC<ViewerComponentProps> = ({
 
       <KeyboardShortcutsHelp
         open={showHelp}
+        container={viewerFullscreenContainer}
         onClose={() => setShowHelp(false)}
         shortcuts={imageShortcuts}
         title={t("keyboardShortcutsHelp.titles.imageViewer")}

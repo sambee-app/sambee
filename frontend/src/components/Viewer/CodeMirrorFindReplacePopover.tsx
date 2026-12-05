@@ -1,12 +1,20 @@
 import { Close, FindReplace, KeyboardArrowDown, KeyboardArrowUp, PlaylistAddCheck } from "@mui/icons-material";
 import { Box, Button, IconButton, InputAdornment, Portal, TextField, Tooltip, Typography, useTheme } from "@mui/material";
-import { type MutableRefObject, type KeyboardEvent as ReactKeyboardEvent, useCallback, useEffect, useRef } from "react";
+import { type MutableRefObject, type KeyboardEvent as ReactKeyboardEvent, useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { CODEMIRROR_EDITOR_SHORTCUTS, COMMON_SHORTCUTS } from "../../config/keyboardShortcuts";
-import { withShortcut } from "../../hooks/useKeyboardShortcuts";
+import {
+  KEYBOARD_SHORTCUT_SCOPE_ATTRIBUTE,
+  type KeyboardShortcut,
+  KeyboardShortcutScopeContext,
+  useKeyboardShortcutScope,
+  useKeyboardShortcuts,
+  withShortcut,
+} from "../../hooks/useKeyboardShortcuts";
 import { SCROLLBAR, TOOLBAR_HEIGHT } from "../../theme/constants";
 import { getOverlaySurfaceTokens } from "../../theme/palette";
 import { CODEMIRROR_FIND_REPLACE_REPLACE_INPUT_ATTRIBUTE } from "./codeMirrorFindReplaceConstants";
+import { viewerFullscreenContainer } from "./viewerSurfaces";
 
 const FOCUSABLE_ELEMENT_SELECTOR = 'button:not(:disabled), input:not(:disabled), [tabindex]:not([tabindex="-1"])';
 
@@ -25,6 +33,8 @@ export interface CodeMirrorFindReplacePopoverProps {
   focusTarget: "find" | "replace" | null;
   isReplaceMode: boolean;
   isSearchValid: boolean;
+  inline?: boolean;
+  shortcuts?: KeyboardShortcut[];
   onCaseSensitiveChange: (enabled: boolean) => void;
   onClose: () => void;
   onFindNext: () => void;
@@ -109,6 +119,8 @@ export function CodeMirrorFindReplacePopover({
   focusTarget,
   isReplaceMode,
   isSearchValid,
+  inline = false,
+  shortcuts,
   onCaseSensitiveChange,
   onClose,
   onFindNext,
@@ -137,6 +149,8 @@ export function CodeMirrorFindReplacePopover({
   const findHistoryDraftRef = useRef("");
   const replaceHistoryDraftRef = useRef("");
   const popoverRef = useRef<HTMLElement | null>(null);
+  const [focused, setFocused] = useState(false);
+  const scope = useKeyboardShortcutScope(open && inline && focused);
   const hasMatches = isSearchValid && searchMatches > 0;
   const dialogSurfaces = getOverlaySurfaceTokens(theme.palette.background.default, theme.palette.mode);
 
@@ -149,6 +163,7 @@ export function CodeMirrorFindReplacePopover({
     replaceHistoryPositionRef.current = null;
     findHistoryDraftRef.current = "";
     replaceHistoryDraftRef.current = "";
+    setFocused(false);
   }, [open]);
 
   const setFindInputRef = useCallback(
@@ -204,13 +219,18 @@ export function CodeMirrorFindReplacePopover({
     return null;
   }
 
-  return (
-    <Portal>
+  const popover = (
+    <KeyboardShortcutScopeContext.Provider value={inline ? scope : null}>
       <Box
         aria-label={t("viewer.edit.findReplace")}
         component="section"
         data-testid="code-mirror-find-replace-popover"
         onKeyDown={handleKeyDown}
+        onFocus={() => setFocused(true)}
+        onBlur={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false);
+        }}
+        {...(inline && { [KEYBOARD_SHORTCUT_SCOPE_ATTRIBUTE]: scope })}
         ref={popoverRef}
         role="search"
         sx={{
@@ -221,18 +241,21 @@ export function CodeMirrorFindReplacePopover({
           display: "grid",
           fontSize: "0.875rem",
           gap: 0.625,
-          maxWidth: `calc(100vw - ${SCROLLBAR.WIDTH_PX + 24}px)`,
+          maxWidth: inline ? "100%" : `calc(100vw - ${SCROLLBAR.WIDTH_PX + 24}px)`,
           p: 1,
-          position: "fixed",
-          right: { xs: `${SCROLLBAR.WIDTH_PX + 8}px`, sm: `${SCROLLBAR.WIDTH_PX + 16}px` },
-          top: {
-            xs: `calc(${TOOLBAR_HEIGHT.MOBILE_PX}px + 8px)`,
-            sm: `calc(${TOOLBAR_HEIGHT.DESKTOP_PX}px + 8px)`,
-          },
-          width: { xs: "calc(100vw - 16px)", sm: "26rem" },
+          position: inline ? "absolute" : "fixed",
+          insetInlineEnd: inline ? 0 : { xs: `${SCROLLBAR.WIDTH_PX + 8}px`, sm: `${SCROLLBAR.WIDTH_PX + 16}px` },
+          top: inline
+            ? "100%"
+            : {
+                xs: `calc(${TOOLBAR_HEIGHT.MOBILE_PX}px + 8px)`,
+                sm: `calc(${TOOLBAR_HEIGHT.DESKTOP_PX}px + 8px)`,
+              },
+          width: inline ? "100%" : { xs: "calc(100vw - 16px)", sm: "26rem" },
           zIndex: (currentTheme) => currentTheme.zIndex.modal + 1,
         }}
       >
+        {inline && focused && shortcuts && <EditorFindShortcuts shortcuts={shortcuts} />}
         {searchError && (
           <Typography color="error" role="alert" sx={{ fontSize: "0.875rem", overflowWrap: "anywhere" }}>
             {searchError}
@@ -462,6 +485,15 @@ export function CodeMirrorFindReplacePopover({
           )}
         </Box>
       </Box>
-    </Portal>
+    </KeyboardShortcutScopeContext.Provider>
   );
+  return inline ? popover : <Portal container={viewerFullscreenContainer}>{popover}</Portal>;
+}
+
+function EditorFindShortcuts({ shortcuts }: { shortcuts: KeyboardShortcut[] }) {
+  useKeyboardShortcuts({
+    shortcuts: shortcuts.filter((shortcut) => shortcut.id !== COMMON_SHORTCUTS.CLOSE.id),
+    inputSelector: "input, textarea",
+  });
+  return null;
 }

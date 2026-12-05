@@ -632,16 +632,18 @@ describe("MarkdownViewer", () => {
     vi.spyOn(apiService, "saveTextFile").mockResolvedValue();
     const onClose = vi.fn();
     renderViewerWithProps({ onClose });
-    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(await screen.findByRole("button", { name: "More actions" }));
+    const edit = screen.getByRole("menuitem", { name: "Edit" });
+    await waitFor(() => expect(edit).not.toHaveAttribute("aria-disabled", "true"));
+    await user.click(edit);
     const editor = await screen.findByRole("textbox", { name: "Markdown editor" });
     mockMarkdownEditorBehavior.canonicalMarkdownOverride = "# Latest unsaved\n";
-    await user.click(screen.getByRole("button", { name: "Share" }));
+    await user.click(screen.getByRole("button", { name: "More actions" }));
     await user.click(screen.getByRole("menuitem", { name: "Share as text" }));
     expect(share).toHaveBeenCalledExactlyOnceWith({ text: "# Latest unsaved\n" });
     expect(apiService.writeTextWithEditLock).not.toHaveBeenCalled();
     await waitFor(() => expect(screen.queryByRole("menu", { hidden: true })).not.toBeInTheDocument());
-    await waitFor(() => expect(screen.getByRole("button", { name: "Share" })).toBeEnabled());
-    await user.click(screen.getByRole("button", { name: "Share" }));
+    await user.click(screen.getByRole("button", { name: "More actions" }));
     const savedChoice = screen.getByRole("menuitem", { name: "Share as file" });
     await waitFor(() => expect(savedChoice).not.toHaveAttribute("aria-disabled", "true"));
     await user.click(savedChoice);
@@ -649,14 +651,13 @@ describe("MarkdownViewer", () => {
     expect(await readBlobAsText(share.mock.calls[1]?.[0]?.files[0])).toBe("# Saved\n");
     expect(apiService.writeTextWithEditLock).not.toHaveBeenCalled();
     expect(raw).toHaveBeenCalledTimes(1);
-    await waitFor(() => expect(screen.getByRole("button", { name: "Share" })).toBeEnabled());
     raw.mockResolvedValueOnce(new Blob(["# Latest unsaved\n"], { type: "application/octet-stream" }));
     fireEvent.change(editor, { target: { value: "# Latest unsaved\n" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(apiService.writeTextWithEditLock).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(raw).toHaveBeenCalledTimes(2));
     share.mockRejectedValueOnce(new DOMException("blocked", "NotAllowedError"));
-    await user.click(screen.getByRole("button", { name: "Share" }));
+    await user.click(screen.getByRole("button", { name: "More actions" }));
     const updatedChoice = screen.getByRole("menuitem", { name: "Share as file" });
     await waitFor(() => expect(updatedChoice).not.toHaveAttribute("aria-disabled", "true"));
     await user.click(updatedChoice);
@@ -1657,7 +1658,7 @@ describe("MarkdownViewer", () => {
     expect(mockMarkdownEditorCommands.toggleItalic).toHaveBeenCalledTimes(1);
   });
 
-  it("shows only Markdown editor shortcuts from the edit toolbar Help menu and F1", async () => {
+  it("opens Markdown editor shortcuts directly from the toolbar button and F1", async () => {
     vi.spyOn(apiService, "getFileContent").mockResolvedValueOnce("# Readme\n");
     vi.spyOn(apiService, "supportsEditLocks").mockReturnValue(true);
     vi.spyOn(apiService, "releaseEditLock").mockResolvedValue();
@@ -1669,8 +1670,10 @@ describe("MarkdownViewer", () => {
     await userEvent.setup().click(screen.getByRole("button", { name: "Edit" }));
 
     const editor = await screen.findByRole("textbox", { name: "Markdown editor" });
-    await userEvent.setup().click(screen.getByRole("button", { name: "Help" }));
-    await userEvent.setup().click(screen.getByRole("menuitem", { name: "Keyboard shortcuts" }));
+    const shortcuts = screen.getByRole("button", { name: "Keyboard shortcuts" });
+    await userEvent.setup().hover(shortcuts);
+    expect(await screen.findByRole("tooltip", { name: "Keyboard shortcuts (F1)" })).toBeVisible();
+    await userEvent.setup().click(shortcuts);
 
     expect(await screen.findByRole("heading", { name: "Markdown editor shortcuts" })).toBeInTheDocument();
     expect(screen.getByText("Bold")).toBeInTheDocument();
@@ -1681,7 +1684,7 @@ describe("MarkdownViewer", () => {
     await waitFor(() => {
       expect(screen.queryByRole("heading", { name: "Markdown editor shortcuts" })).not.toBeInTheDocument();
     });
-    editor.focus();
+    act(() => editor.focus());
     fireEvent.keyDown(editor, { key: "F1" });
 
     expect(await screen.findByRole("heading", { name: "Markdown editor shortcuts" })).toBeInTheDocument();

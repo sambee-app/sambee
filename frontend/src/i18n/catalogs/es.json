@@ -41,6 +41,14 @@
       "retry": "Volver a intentar"
     },
     "controls": {
+      "filename": "Nombre de archivo",
+      "moreActions": "Más acciones",
+      "pageNumber": "Número de página",
+      "goToPage": "Ir a la página",
+      "pageJumpLabel": "Página {{page}} de {{total}}. Ir a la página.",
+      "pageJumpRange": "Introduce un número de página entero del 1 al {{total}}.",
+      "pageJumpGo": "Ir",
+      "showFullFilename": "Mostrar nombre de archivo completo",
       "previous": "Anterior",
       "next": "Siguiente",
       "previousPage": "Página anterior",
