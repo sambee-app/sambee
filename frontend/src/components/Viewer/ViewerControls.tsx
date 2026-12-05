@@ -526,7 +526,6 @@ export const ViewerControls: React.FC<ViewerControlsProps> = ({
                   ...phoneViewerPositionSx,
                   boxSizing: "content-box",
                   minWidth: `${String(navigation.totalItems).length * 2 + 1}ch`,
-                  color: toolbarForegrounds.muted,
                   visibility: navigation.totalItems > 1 ? undefined : "hidden",
                 }}
               >
