@@ -1195,6 +1195,41 @@ describe("System Health Monitoring UI and Hook", () => {
       expect(companionService.getDrivesCapacity).toHaveBeenCalledTimes(1);
     });
 
+    it.each([true, false])("keeps the desktop icon in place until an expired policy is rechecked (permitted: %s)", async (permitted) => {
+      const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+      const { result } = renderHook(() => useSystemHealthMonitoring(options));
+      await act(async () => {});
+      expect(result.current.visible).toBe(true);
+      vi.mocked(api.getHealthMonitoringSnapshot).mockClear();
+      vi.mocked(companionService.getDrivesCapacity).mockClear();
+      await act(async () => {
+        visibility.mockReturnValue("hidden");
+        document.dispatchEvent(new Event("visibilitychange"));
+        await vi.advanceTimersByTimeAsync(120_000);
+      });
+
+      let resolvePolicy: (policy: HealthMonitoringClientPolicy) => void = uninitializedTestCallback;
+      vi.mocked(api.getHealthMonitoringClientPolicy)
+        .mockRejectedValueOnce(new Error("Backend unavailable"))
+        .mockReturnValueOnce(
+          new Promise((resolve) => {
+            resolvePolicy = resolve;
+          })
+        );
+      await act(async () => {
+        visibility.mockReturnValue("visible");
+        window.dispatchEvent(new Event("focus"));
+      });
+      expect(result.current).toMatchObject({ visible: false, checkingVisibility: true, snapshot: null });
+      await act(async () => vi.advanceTimersByTimeAsync(2_000));
+      expect(result.current.checkingVisibility).toBe(true);
+      expect(api.getHealthMonitoringSnapshot).not.toHaveBeenCalled();
+      expect(companionService.getDrivesCapacity).not.toHaveBeenCalled();
+
+      await act(async () => resolvePolicy({ ...permittedPolicy, permitted }));
+      expect(result.current).toMatchObject({ visible: permitted, checkingVisibility: false });
+    });
+
     it("rechecks policy immediately after local settings changes", async () => {
       vi.mocked(api.getHealthMonitoringClientPolicy)
         .mockResolvedValueOnce({ ...permittedPolicy, enabled: false, permitted: false, thresholds: null })
