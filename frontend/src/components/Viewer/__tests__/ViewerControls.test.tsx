@@ -1,5 +1,6 @@
 import { Edit, Save } from "@mui/icons-material";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ViewerControls } from "../ViewerControls";
@@ -85,7 +86,8 @@ describe("ViewerControls", () => {
       />
     );
 
-    expect(screen.getByText("1 / 3")).toBeInTheDocument();
+    expect(screen.getByText("1/3")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "1/3" })).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Next")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Previous")).not.toBeInTheDocument();
   });
@@ -266,7 +268,7 @@ describe("ViewerControls", () => {
     expect(mockZoomOut).not.toHaveBeenCalled();
   });
 
-  it("keeps direct page entry on mobile without navigation arrows", () => {
+  it("opens page entry from the phone counter and submits only a valid whole page number", async () => {
     mockMobileMode(true);
     const changePage = vi.fn();
     render(
@@ -277,11 +279,33 @@ describe("ViewerControls", () => {
         pageNavigation={{ currentPage: 1, totalPages: 12345, onPageChange: changePage }}
       />
     );
-    const page = screen.getByRole("textbox", { name: "Page number" });
+    const user = userEvent.setup();
+    const counter = screen.getByRole("button", { name: "Page 1 of 12345. Go to page." });
+    expect(counter).toHaveTextContent("1/12345");
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /previous page|next page|more actions/i })).not.toBeInTheDocument();
-    fireEvent.change(page, { target: { value: "12345" } });
-    fireEvent.submit(page.closest("form")!);
+    await user.click(counter);
+    const page = screen.getByRole("textbox", { name: "Page number" });
+    expect(page).toHaveFocus();
+    expect(page).toHaveAttribute("inputmode", "numeric");
+    expect(page).toHaveProperty("selectionEnd", 1);
+    fireEvent.change(page, { target: { value: "12.5" } });
+    await user.click(screen.getByRole("button", { name: "Go" }));
+    expect(page).toHaveAccessibleDescription("Enter a whole page number from 1 to 12345.");
+    expect(changePage).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(counter).toHaveFocus());
+    expect(changePage).not.toHaveBeenCalled();
+    await user.click(counter);
+    const reopenedPage = screen.getByRole("textbox", { name: "Page number" });
+    expect(reopenedPage).toHaveValue("1");
+    fireEvent.change(reopenedPage, { target: { value: "12346" } });
+    await user.keyboard("{Enter}");
+    expect(changePage).not.toHaveBeenCalled();
+    fireEvent.change(reopenedPage, { target: { value: "12345" } });
+    await user.click(screen.getByRole("button", { name: "Go" }));
     expect(changePage).toHaveBeenCalledWith(12345);
+    await waitFor(() => expect(counter).toHaveFocus());
   });
 
   it("focuses Find directly and restores More when Find is the only command", async () => {

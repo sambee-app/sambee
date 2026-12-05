@@ -19,6 +19,13 @@ import { ViewerDeleteConfirmationContext, viewerFullscreenContainer } from "./vi
 
 const PHONE_TOOLBAR_NARROW = "@container viewer-toolbar (width < 22.5rem)";
 export const PHONE_VIEWER_TOUCH_TARGET_PX = 44;
+export const phoneViewerPositionSx = {
+  px: 0.75,
+  fontSize: "0.875rem",
+  lineHeight: 1.5,
+  fontVariantNumeric: "tabular-nums",
+  whiteSpace: "nowrap",
+} as const;
 const TOUCH_TARGET = PHONE_VIEWER_TOUCH_TARGET_PX;
 const touchButtonSx = { width: TOUCH_TARGET, height: TOUCH_TARGET };
 

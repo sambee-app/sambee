@@ -465,7 +465,7 @@ describe("PDFViewer", () => {
 
   const waitForPageNavigationReady = async () => {
     await waitFor(() => {
-      expect(screen.getByRole("textbox", { name: "Page number" })).toBeEnabled();
+      expect(screen.queryByRole("textbox", { name: "Page number" }) ?? screen.getByRole("button", { name: /Go to page/ })).toBeEnabled();
     });
   };
 
@@ -1044,7 +1044,7 @@ describe("PDFViewer", () => {
       const attachment = share.mock.calls[0]?.[0]?.files[0];
       expect(await readBlobAsText(attachment)).toBe(variant === "normalized" ? normalizedContent : originalContent);
       expect(apiService.getPdfBlob).toHaveBeenCalledTimes(variant === "normalized" ? 2 : 1);
-      await userEvent.click(await screen.findByRole("button", { name: "Details" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Details" }));
       await screen.findByText(/"reason": "NotAllowedError"/);
       await userEvent.keyboard("{Escape}");
       const details = await screen.findByRole("button", { name: "Details" });
@@ -1053,7 +1053,7 @@ describe("PDFViewer", () => {
       mockCreateObjectURL.mockClear();
       const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
       try {
-        await userEvent.click(screen.getByRole("button", { name: "Download" }));
+        fireEvent.click(screen.getByRole("button", { name: "Download" }));
         expect(mockCreateObjectURL).toHaveBeenCalledExactlyOnceWith(attachment);
         expect(click).toHaveBeenCalledTimes(1);
         expect(apiService.getOriginalFileBlob).not.toHaveBeenCalled();
@@ -1280,21 +1280,28 @@ describe("PDFViewer", () => {
       mockMatchMedia(true);
       renderPDFViewer();
       await waitForPageNavigationReady();
-      const field = screen.getByRole("textbox", { name: "Page number" });
+      const counter = screen.getByRole("button", { name: "Page 1 of 5. Go to page." });
       const more = screen.getByRole("button", { name: "More actions" });
       await userEvent.click(more);
       expect(screen.queryByRole("menuitem", { name: /previous page|next page/i })).not.toBeInTheDocument();
       expect(screen.queryByRole("menuitem", { name: "Keyboard shortcuts" })).not.toBeInTheDocument();
       await userEvent.keyboard("{ArrowDown}{ArrowRight}{Escape}");
       await waitFor(() => expect(more).toHaveFocus());
-      expect(field).toHaveValue("1");
+      expect(counter).toHaveTextContent("1/5");
 
       await userEvent.click(more);
       await userEvent.click(screen.getByRole("menuitem", { name: "Rotate right" }));
       await waitFor(() => expect(more).toHaveFocus());
+      await userEvent.click(counter);
+      await userEvent.keyboard("{Escape}");
+      await waitFor(() => expect(counter).toHaveFocus());
+      expect(getActivePdfPage()).toHaveAttribute("data-page", "1");
+      await userEvent.click(counter);
+      const field = screen.getByRole("textbox", { name: "Page number" });
       await userEvent.clear(field);
       await userEvent.type(field, "5{Enter}");
       await waitFor(() => expect(getActivePdfPage()).toHaveAttribute("data-page", "5"));
+      await waitFor(() => expect(screen.getByTestId("pdf-viewer-content")).toHaveFocus());
       await userEvent.keyboard("{F1}");
       expect(await screen.findByRole("heading", { name: "PDF viewer shortcuts" })).toBeInTheDocument();
     });
@@ -1457,15 +1464,17 @@ describe("PDFViewer", () => {
       mockMatchMedia(true);
       renderPDFViewer();
 
+      await waitForPageNavigationReady();
       await waitFor(() => {
         expect(getActivePdfPage()).toHaveAttribute("data-page", "1");
       });
 
       dragCarousel(screen.getByTestId("pdf-viewer-content"), 300, 200, 50, 200);
 
-      const pageInput = screen.getByRole("textbox");
+      fireEvent.click(screen.getByRole("button", { name: /Go to page/ }));
+      const pageInput = screen.getByRole("textbox", { name: "Page number" });
       fireEvent.change(pageInput, { target: { value: "4" } });
-      fireEvent.blur(pageInput);
+      fireEvent.click(screen.getByRole("button", { name: "Go" }));
 
       await waitFor(() => {
         expect(getActivePdfPage()).toHaveAttribute("data-page", "4");

@@ -7,7 +7,8 @@ import { withShortcut } from "../../hooks/useKeyboardShortcuts";
 import { PAGE_INPUT, RESPONSIVE_FONT_SIZE, TOOLBAR_HEIGHT, Z_INDEX } from "../../theme/constants";
 import { getViewerToolbarForegroundColors, VIEWER_DEFAULTS } from "../../theme/viewerStyles";
 import { CompactBadge as Chip } from "../CompactBadge";
-import { PHONE_VIEWER_TOUCH_TARGET_PX, PhoneViewerToolbar, ViewerFindScope } from "./PhoneViewerToolbar";
+import { PhonePdfPageJump } from "./PhonePdfPageJump";
+import { PHONE_VIEWER_TOUCH_TARGET_PX, PhoneViewerToolbar, phoneViewerPositionSx, ViewerFindScope } from "./PhoneViewerToolbar";
 
 export const VIEWER_SEARCH_INPUT_ATTRIBUTE = "data-viewer-search-input";
 
@@ -396,12 +397,10 @@ export const ViewerControls: React.FC<ViewerControlsProps> = ({
         },
       }}
       sx={{
-        width: isMobile ? "calc(10ch + 12px)" : `${PAGE_INPUT.WIDTH_DESKTOP_PX}px`,
-        fontSize: isMobile ? "0.75rem" : undefined,
+        width: `${PAGE_INPUT.WIDTH_DESKTOP_PX}px`,
         "& .MuiInputBase-root": {
           color: toolbarText,
-          fontSize: isMobile ? "inherit" : "0.875rem",
-          minHeight: isMobile ? PHONE_VIEWER_TOUCH_TARGET_PX : undefined,
+          fontSize: "0.875rem",
           fontVariantNumeric: "tabular-nums",
         },
         "& .MuiOutlinedInput-notchedOutline": { borderColor: toolbarForegrounds.border },
@@ -409,8 +408,7 @@ export const ViewerControls: React.FC<ViewerControlsProps> = ({
         "& .MuiOutlinedInput-root.Mui-focused .MuiOutlinedInput-notchedOutline": { borderColor: "primary.main" },
         "& .MuiInputBase-input": {
           textAlign: "center",
-          padding: isMobile ? "4px" : `${PAGE_INPUT.PADDING_DESKTOP_PX}px`,
-          ...(isMobile && { height: PHONE_VIEWER_TOUCH_TARGET_PX, boxSizing: "border-box" }),
+          padding: `${PAGE_INPUT.PADDING_DESKTOP_PX}px`,
         },
       }}
     />
@@ -515,37 +513,26 @@ export const ViewerControls: React.FC<ViewerControlsProps> = ({
           preserveFindFocus={Boolean(editorSearchPanel)}
           position={
             config.pageNavigation && pageNavigation ? (
-              <Box
-                component="form"
-                dir="ltr"
-                onSubmit={handlePageInputSubmit}
-                sx={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 0.5,
-                  visibility: pageNavigation.totalPages > 0 ? undefined : "hidden",
-                  fontSize: "0.75rem",
-                }}
-              >
-                {renderPageField()}
-                <Box component="span" sx={{ width: "12ch", whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums" }}>
-                  / {pageNavigation.totalPages}
-                </Box>
-              </Box>
+              <PhonePdfPageJump
+                navigation={pageNavigation}
+                disabled={controlsDisabled}
+                focusBackground={toolbarForegrounds.border}
+                contentRef={contentRef}
+              />
             ) : navigation && (navigation.totalItems > 1 || navigation.reservePosition) ? (
               <Typography
                 component="span"
-                dir="ltr"
-                variant="caption"
                 sx={{
-                  width: "21ch",
-                  whiteSpace: "nowrap",
-                  fontVariantNumeric: "tabular-nums",
+                  ...phoneViewerPositionSx,
+                  boxSizing: "content-box",
+                  minWidth: `${String(navigation.totalItems).length * 2 + 1}ch`,
                   color: toolbarForegrounds.muted,
                   visibility: navigation.totalItems > 1 ? undefined : "hidden",
                 }}
               >
-                {(navigation.displayedIndex ?? navigation.currentIndex) + 1} / {navigation.totalItems}
+                <bdi dir="ltr">
+                  {(navigation.displayedIndex ?? navigation.currentIndex) + 1}/{navigation.totalItems}
+                </bdi>
               </Typography>
             ) : undefined
           }
