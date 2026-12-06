@@ -1,3 +1,4 @@
+import { setImmediate } from "node:timers/promises";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -130,6 +131,30 @@ describe("FilesystemSearchSettings", () => {
     expect(field).toHaveValue(String(retryValue));
     expect(field).toHaveAttribute("aria-invalid", "false");
     expect(field).toHaveAccessibleDescription(/Range: 1–60/);
+  });
+
+  it("does not save again if blur follows a completed Enter save before the field renders", async () => {
+    render(<FilesystemSearchSettings />);
+    const field = await screen.findByRole("textbox", { name: "Maximum results" });
+    fireEvent.change(field, { target: { value: "800" } });
+
+    await act(async () => {
+      fireEvent.keyDown(field, { key: "Enter" });
+      // Let the save finish without flushing the resulting React render.
+      await setImmediate();
+      fireEvent.blur(field);
+    });
+
+    const update = vi.mocked(api.updateFilesystemSearchSettings);
+    const options = expect.objectContaining({ signal: expect.anything() });
+    expect(update).toHaveBeenCalledExactlyOnceWith({ field: "max_results", value: 800 }, options);
+    expect(field).toBeEnabled();
+    expect(field).toHaveValue("800");
+
+    fireEvent.change(field, { target: { value: "801" } });
+    await act(async () => fireEvent.blur(field));
+    expect(update).toHaveBeenCalledTimes(2);
+    expect(update).toHaveBeenNthCalledWith(2, { field: "max_results", value: 801 }, options);
   });
 
   it("disables only the field that is saving", async () => {
