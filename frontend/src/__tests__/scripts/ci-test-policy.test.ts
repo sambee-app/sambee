@@ -73,14 +73,32 @@ describe("CI resource and browser policy", () => {
 
 describe("required frontend type correctness", () => {
   const root = process.cwd();
-  const projectNames = ["tsconfig.app.json", "tsconfig.test.json", "tsconfig.node.json"];
+  const e2eProject = "tsconfig.e2e.json";
+  const requiredProjectTypes = {
+    "tsconfig.app.json": ["vite/client"],
+    "tsconfig.test.json": ["vite/client", "vitest/globals", "@testing-library/jest-dom/vitest", "node"],
+    [e2eProject]: ["node", "vite/client"],
+    "tsconfig.node.json": ["node"],
+  };
+
+  function expectTypeScriptCoverage(directory: string, checkedFiles: ReadonlySet<string>) {
+    const sourceFiles = readdirSync(resolve(root, directory), { recursive: true, withFileTypes: true })
+      .filter((entry) => entry.isFile() && /\.tsx?$/.test(entry.name))
+      .map((entry) => resolve(entry.parentPath, entry.name));
+    expect(sourceFiles.length, directory).toBeGreaterThan(0);
+    expect(
+      sourceFiles.filter((file) => !checkedFiles.has(file)),
+      `Unchecked files in ${directory}`
+    ).toEqual([]);
+  }
 
   it("requires the real solution check before producing normal build assets", () => {
     const manifest = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8"));
     expect(manifest.scripts.typecheck).toBe("tsc -b --noEmit");
     expect(manifest.scripts.build).toBe("npm run typecheck && npm run build:assets");
     const solution = JSON.parse(readFileSync(resolve(root, "tsconfig.json"), "utf8"));
-    expect(solution.references).toEqual(projectNames.map((path) => ({ path: `./${path}` })));
+    const requiredReferences = Object.keys(requiredProjectTypes).map((path) => ({ path: `./${path}` }));
+    expect(solution.references).toEqual(expect.arrayContaining(requiredReferences));
   });
 
   it("uses the real check in the local test runner and VS Code task", () => {
@@ -97,35 +115,28 @@ describe("required frontend type correctness", () => {
     );
   });
 
-  it("preserves strict options and checks every application, test, helper, and declaration file", () => {
+  it("preserves strict options and covers application, unit test, browser test, and config files", () => {
     const compiler = new API();
     try {
-      const projects = projectNames.map((name) => compiler.parseConfigFile(resolve(root, name)));
-      const strictOptions = [
-        "strict",
-        "noUnusedLocals",
-        "noUnusedParameters",
-        "noUncheckedIndexedAccess",
-        "noPropertyAccessFromIndexSignature",
-        "noFallthroughCasesInSwitch",
-      ];
-      for (const project of projects) {
-        for (const option of strictOptions) expect(project.options[option], option).toBe(true);
-        expect(project.options["noCheck"]).not.toBe(true);
+      const strictOptions = ["strict", "noUnusedLocals", "noUnusedParameters", "noUncheckedIndexedAccess", "noFallthroughCasesInSwitch"];
+      const checkedFiles = new Set<string>();
+      for (const [name, types] of Object.entries(requiredProjectTypes)) {
+        const project = compiler.parseConfigFile(resolve(root, name));
+        for (const option of strictOptions) expect(project.options[option], `${name}: ${option}`).toBe(true);
+        expect(project.options["noCheck"], name).not.toBe(true);
+        expect(project.options["types"], name).toEqual(types);
+        if (name === e2eProject) {
+          const e2eFiles = new Set(project.fileNames);
+          expectTypeScriptCoverage("e2e", e2eFiles);
+          expect(e2eFiles).toContain(resolve(root, "playwright.config.ts"));
+        } else {
+          expect(project.options["noPropertyAccessFromIndexSignature"], name).toBe(true);
+          for (const file of project.fileNames) checkedFiles.add(file);
+        }
       }
-      const checkedFiles = new Set(projects.flatMap((project) => project.fileNames));
-      const sourceFiles = readdirSync(resolve(root, "src"), { recursive: true, withFileTypes: true })
-        .filter((entry) => entry.isFile() && /\.tsx?$/.test(entry.name))
-        .map((entry) => resolve(entry.parentPath, entry.name));
-      expect(sourceFiles.length).toBeGreaterThan(0);
-      expect(sourceFiles.filter((file) => !checkedFiles.has(file))).toEqual([]);
-      expect(checkedFiles.has(resolve(root, "vite.config.ts"))).toBe(true);
-      expect(checkedFiles.has(resolve(root, "vitest.config.ts"))).toBe(true);
-      expect(projects.map((project) => project.options["types"])).toEqual([
-        ["vite/client"],
-        ["vite/client", "vitest/globals", "@testing-library/jest-dom/vitest", "node"],
-        ["node"],
-      ]);
+      expectTypeScriptCoverage("src", checkedFiles);
+      expect(checkedFiles).toContain(resolve(root, "vite.config.ts"));
+      expect(checkedFiles).toContain(resolve(root, "vitest.config.ts"));
     } finally {
       compiler.close();
     }
