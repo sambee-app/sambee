@@ -664,6 +664,7 @@ test.describe("desktop viewer toolbar stability", () => {
       const preview = page.getByRole("heading", { name: "Preview content" });
       const edit = button(page, "Edit");
       await expect(edit).toBeEnabled();
+      const editColor = await edit.evaluate((element) => getComputedStyle(element).color);
       const before = await Promise.all([...stable, edit].map(position));
       await search.click();
       const closeSearch = button(page, "Close search");
@@ -672,10 +673,14 @@ test.describe("desktop viewer toolbar stability", () => {
       await closeSearch.click();
       await expect(search).toBeFocused();
       await edit.click();
-      const opening = button(page, "Opening editor...");
-      await expect(opening).toBeFocused();
+      await expect(edit).toBeFocused();
+      await expect(edit).toHaveAttribute("aria-disabled", "true");
+      await expect(edit).toHaveAttribute("aria-busy", "true");
+      await expect(edit).toHaveCSS("color", editColor);
+      await expect(edit.getByTestId("EditIcon")).toBeVisible();
+      await expect(page.getByTestId("markdown-viewer-content").getByRole("status", { name: "Opening editor..." })).toBeVisible();
       await expect(preview).toBeVisible();
-      await expectStable([...stable, opening], before);
+      await expectStable([...stable, edit], before);
 
       lock.resolve();
       const retry = button(page, "Retry editing");
@@ -686,7 +691,10 @@ test.describe("desktop viewer toolbar stability", () => {
 
       const editor = page.getByRole("textbox", { name: "Markdown editor" });
       await expect(editor).toBeFocused();
-      await expectStable([...stable, button(page, "Save")], before);
+      const save = button(page, "Save");
+      await expect(save).toBeEnabled();
+      await expect(save).toHaveCSS("color", editColor);
+      await expectStable([...stable, save], before);
       await more.click();
       const menu = page.getByRole("menu", { name: "More actions" });
       await expect(menu.getByRole("menuitem", { name: "Keyboard shortcuts" })).toBeVisible();
@@ -695,6 +703,41 @@ test.describe("desktop viewer toolbar stability", () => {
       await expect(more).toBeFocused();
     } finally {
       lock.resolve();
+    }
+  });
+
+  test("Markdown keeps Save at full contrast while returning to the viewer", async ({ page }) => {
+    await mockMarkdownViewerApi(page, { initialMarkdown: "# Preview content" });
+    const release = Promise.withResolvers<void>();
+    await page.route((url) => url.pathname === `/api/browse/${DEMO_CONNECTION_ID}/lock`, async (route) => {
+      if (route.request().method() !== "DELETE") return route.fallback();
+      await release.promise;
+      await route.fallback();
+    });
+
+    try {
+      await openFile(page, DEMO_PATH);
+      const edit = button(page, "Edit");
+      await edit.click();
+      const save = button(page, "Save");
+      await expect(save).toBeEnabled();
+      const saveColor = await save.evaluate((element) => getComputedStyle(element).color);
+      const before = await position(save);
+
+      await button(page, "Close").click();
+      await expect(save).toBeDisabled();
+      await expect(save).toHaveAttribute("aria-busy", "true");
+      await expect(save).toHaveCSS("color", saveColor);
+      await expect(save.getByTestId("SaveIcon")).toBeVisible();
+      await expect(edit).toHaveCount(0);
+      await expectStable([save], [before]);
+
+      release.resolve();
+      await expect(edit).toBeEnabled();
+      await expect(edit).toHaveCSS("color", saveColor);
+      await expectStable([edit], [before]);
+    } finally {
+      release.resolve();
     }
   });
 });
@@ -787,8 +830,31 @@ for (const width of [320, 393]) {
       await expect.poll(bounds).toEqual(original);
     }
 
-    await enterMarkdownEditMode(page);
+    if (width === 393) {
+      const pendingEdit = Promise.withResolvers<void>();
+      await page.route((url) => url.pathname === `/api/browse/${DEMO_CONNECTION_ID}/lock`, async (route) => {
+        if (route.request().method() === "POST") await pendingEdit.promise;
+        await route.fallback();
+      });
+      try {
+        await (await viewerCommand(page, "Edit")).click();
+        await expect(page.getByRole("menu", { name: "More actions" })).toHaveCount(0);
+        await expect(content.getByRole("status", { name: "Opening editor..." })).toBeVisible();
+        await expect(content.getByRole("heading", { name: "Budget" })).toBeVisible();
+        await expect(page.getByRole("button", { name: "Save", exact: true })).toHaveCount(0);
+        expect(await bounds()).toEqual(original);
+        await expect((await viewerCommand(page, "Edit")).getByTestId("EditIcon")).toBeVisible();
+        await expect(page.getByRole("menuitem", { name: "Edit", exact: true })).toHaveAttribute("aria-disabled", "true");
+        await page.keyboard.press("Escape");
+        await expect(more).toBeFocused();
+      } finally {
+        pendingEdit.resolve();
+      }
+    } else {
+      await enterMarkdownEditMode(page);
+    }
     await expect(page.getByRole("textbox", { name: "Markdown editor" })).toBeFocused();
+    await expect(content.getByRole("status", { name: "Opening editor..." })).toHaveCount(0);
     await more.click();
     const menu = page.getByRole("menu");
     await expect(menu.getByRole("menuitem", { name: /^(Keyboard shortcuts|Documentation|Issues|Discussions)$/ })).toHaveCount(0);
@@ -1129,15 +1195,20 @@ test.describe("production unified text editor", () => {
       const initialEditor = await editor.elementHandle();
       if (!initialEditor) throw new Error("Expected the initial read-only editor");
       const initialTop = await content.evaluate(element => element.getBoundingClientRect().top);
+      const save = page.getByRole("button", { name: "Save", exact: true });
+      await expect(save).toBeDisabled();
+      const initialSave = await save.boundingBox();
       const status = page.getByRole("status", { name: "Checking write access..." });
       await expect(status).toBeVisible();
-      expect(await status.evaluate(element => !!element.closest('[data-testid="text-editor-acquisition-slot"]'))).toBe(true);
+      await expect(content.getByRole("status", { name: "Checking write access..." })).toBeVisible();
       expect(await content.evaluate(element => element.getBoundingClientRect().top)).toBe(initialTop);
       await expect(page.locator(".MuiAlert-root")).toHaveCount(0);
       releaseLock();
       await expect(editor).toHaveAttribute("contenteditable", "true");
       expect(await editor.evaluate((element, initial) => element === initial, initialEditor)).toBe(true);
       await expect(editor).toBeFocused();
+      await expect(save).toBeEnabled();
+      expect(await save.boundingBox()).toEqual(initialSave);
       await expect(status).toHaveCount(0);
       expect(await content.evaluate(element => element.getBoundingClientRect().top)).toBe(initialTop);
       await page.getByRole("button", { name: "Close", exact: true }).click();

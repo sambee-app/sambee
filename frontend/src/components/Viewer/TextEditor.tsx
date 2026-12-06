@@ -51,7 +51,7 @@ import {
   VIEWER_EDIT_HEARTBEAT_FAILURE_THRESHOLD,
   VIEWER_EDIT_HEARTBEAT_MS,
   VIEWER_LOCK_NOTICE_DURATION_MS,
-  ViewerEditAcquisitionStatus,
+  ViewerEditProgress,
   type ViewerNotice,
   ViewerNotifications,
   type ViewerReadOnlyReason,
@@ -1111,18 +1111,19 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
   });
 
   const toolbarActions = useMemo(() => {
-    const actions: ViewerToolbarAction[] = isEditing
-      ? [
-          createSaveToolbarAction({
-            id: "save-text",
-            onClick: () => {
-              void handleSave();
-            },
-            isMobile,
-            disabled: editorShouldBeReadOnly || isSaving || exceedsEditorLimit,
-          }),
-        ]
-      : [];
+    const actions: ViewerToolbarAction[] =
+      !isReadOnly && !exceedsEditorLimit
+        ? [
+            createSaveToolbarAction({
+              id: "save-text",
+              onClick: () => {
+                void handleSave();
+              },
+              isMobile,
+              disabled: editorShouldBeReadOnly || isSaving || isTransitioning || routedEditing.isExiting,
+            }),
+          ]
+        : [];
     if (readOnlyReason === "locked" || readOnlyReason === "unavailable" || readOnlyReason === "lost") {
       actions.push({
         id: "retry-editing",
@@ -1141,11 +1142,12 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
     handleEnterEditMode,
     handleSave,
     isAcquiring,
-    isEditing,
     isMobile,
+    isReadOnly,
     isSaving,
     isTransitioning,
     readOnlyReason,
+    routedEditing.isExiting,
     t,
   ]);
 
@@ -1177,7 +1179,6 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
     <Box sx={{ display: "flex", alignItems: "center", gap: isMobile ? 0.75 : 1 }}>
       {unsavedChangesIndicator}
       {readOnlyIndicator}
-      <ViewerEditAcquisitionStatus acquiring={isAcquiring && !isTransitioning} />
     </Box>
   );
 
@@ -1266,7 +1267,6 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
               phoneStatus={{
                 readOnly: isReadOnly || readOnlyReason !== null || exceedsEditorLimit,
                 unsaved: hasUnsavedChanges,
-                acquisition: <ViewerEditAcquisitionStatus acquiring={isAcquiring && !isTransitioning} reserveSpace={false} />,
               }}
               toolbarBackground={toolbarBg}
               toolbarText={toolbarText}
@@ -1374,6 +1374,12 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
               "&:focus": { outline: "none" },
             }}
           >
+            {!loading && !error && !exceedsEditorLimit && (
+              <ViewerEditProgress
+                key={JSON.stringify([connectionId, path])}
+                message={isAcquiring && !isTransitioning && !routedEditing.isExiting ? t("viewer.text.acquiring") : null}
+              />
+            )}
             {loading ? (
               <Box sx={{ display: "flex", justifyContent: "center", alignItems: "center", height: "100%" }}>
                 <CircularProgress />

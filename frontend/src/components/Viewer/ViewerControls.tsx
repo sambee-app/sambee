@@ -110,7 +110,7 @@ export interface ViewerControlsProps {
   filename: string;
   /** Optional adornment rendered next to the filename */
   filenameAdornment?: React.ReactNode;
-  phoneStatus?: { readOnly?: boolean; unsaved?: boolean; acquisition?: React.ReactNode };
+  phoneStatus?: { readOnly?: boolean; unsaved?: boolean };
   reserveSave?: boolean;
   reserveDelete?: boolean;
   desktopActions?: { primary?: ViewerToolbarAction; keepPrimaryFocusable?: boolean; menu: ViewerToolbarAction[] };
@@ -386,7 +386,8 @@ export const ViewerControls: React.FC<ViewerControlsProps> = ({
             primary
               ? {
                   "&.Mui-focusVisible": { outline: "2px solid currentColor", outlineOffset: -2 },
-                  "&[aria-disabled='true']": { color: toolbarForegrounds.disabled, cursor: "default" },
+                  "&[aria-disabled='true']": { cursor: "default" },
+                  "&[aria-disabled='true']:not([aria-busy='true'])": { color: toolbarForegrounds.disabled },
                 }
               : undefined
           }

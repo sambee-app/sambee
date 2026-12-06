@@ -83,7 +83,6 @@ export function useMarkdownEditSession({
 
           if (allowBaselineSyncRef.current && !hasUserEditedRef.current) {
             setEditBaselineContent(nextMarkdown);
-            return;
           }
 
           setDraftContent(nextMarkdown);

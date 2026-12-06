@@ -83,6 +83,7 @@ const mockMarkdownEditorBehavior = {
   canonicalMarkdownOverride: null as string | null,
   changeBeforeUserEdit: false,
   delayFocus: false,
+  onEditorMount: null as ((ready: () => void) => void) | null,
   emitNonEditableInputBeforeInitialChange: false,
   emitUnannotatedDocChangeBeforeInitialChange: false,
   emitUnannotatedDocChangeOnMarkdownPropChange: false,
@@ -159,6 +160,7 @@ const MockMarkdownRichEditor = forwardRef<
     onNormalizationStateChange?: (pending: boolean, error?: Error) => void;
     ariaLabel: string;
     autoFocus?: boolean;
+    onReady?: () => void;
     readOnly?: boolean;
     className?: string;
     searchText?: string;
@@ -185,6 +187,7 @@ const MockMarkdownRichEditor = forwardRef<
       onChange,
       onUserEdit,
       onNormalizationStateChange,
+      onReady,
       ariaLabel,
       readOnly = false,
       className,
@@ -281,6 +284,14 @@ const MockMarkdownRichEditor = forwardRef<
       textarea.setSelectionRange(markdown.length, markdown.length);
       previousMarkdownRef.current = markdown;
     }, [markdown, onChange, onUserEdit]);
+
+    const initialOnReady = useRef(onReady);
+    useEffect(() => {
+      const ready = initialOnReady.current;
+      if (!ready) return;
+      if (mockMarkdownEditorBehavior.onEditorMount) mockMarkdownEditorBehavior.onEditorMount(ready);
+      else ready();
+    }, []);
 
     useImperativeHandle(ref, () => ({
       focus: () => {
@@ -744,6 +755,7 @@ describe("MarkdownViewer", () => {
     mockMarkdownEditorBehavior.changeBeforeUserEdit = false;
     mockMarkdownEditorBehavior.canonicalMarkdownOverride = null;
     mockMarkdownEditorBehavior.delayFocus = false;
+    mockMarkdownEditorBehavior.onEditorMount = null;
     mockMarkdownEditorBehavior.emitNonEditableInputBeforeInitialChange = false;
     mockMarkdownEditorBehavior.emitUnannotatedDocChangeBeforeInitialChange = false;
     mockMarkdownEditorBehavior.emitUnannotatedDocChangeOnMarkdownPropChange = false;
@@ -1931,7 +1943,7 @@ describe("MarkdownViewer", () => {
     );
     fireEvent.click(retry);
     await waitFor(() => expect(acquire).toHaveBeenCalledTimes(3));
-    expect(screen.getByRole("button", { name: "Opening editor..." })).toBe(edit);
+    expect(screen.getByRole("button", { name: "Retry editing" })).toBe(edit);
     expect(edit).toHaveAttribute("aria-disabled", "true");
     expect(edit).toHaveAttribute("aria-busy", "true");
     expect(screen.getByRole("heading", { name: "Readme" })).toBe(preview);
@@ -1941,6 +1953,69 @@ describe("MarkdownViewer", () => {
     await act(async () => finish?.(mockEditLockInfo));
     expect(await screen.findByRole("textbox", { name: "Markdown editor" })).not.toHaveAttribute("readonly");
     expect(screen.queryByText("Read only")).not.toBeInTheDocument();
+  });
+
+  it.each([false, true])("keeps the preview and Edit icon until Save is available (Find open: %s)", async (findOpen) => {
+    vi.spyOn(apiService, "getFileContent").mockResolvedValue("# Readme\n");
+    let finish!: () => void;
+    const editorMounted = vi.fn<(ready: () => void) => void>();
+    mockMarkdownEditorBehavior.onEditorMount = editorMounted;
+    mockLoadMarkdownRichEditor.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = () => resolve({ default: MockMarkdownRichEditor });
+        })
+    );
+    const acquire = vi.mocked(apiService.acquireEditLock);
+    const onClose = vi.fn();
+    const view = (isTransitioning: boolean) => (
+      <SambeeThemeProvider>
+        <MarkdownViewer connectionId="conn1" path="/docs/readme.md" onClose={onClose} isTransitioning={isTransitioning} />
+      </SambeeThemeProvider>
+    );
+    const { rerender } = render(view(false));
+    const preview = await screen.findByRole("heading", { name: "Readme" });
+    const edit = screen.getByRole("button", { name: "Edit" });
+    const icon = edit.querySelector("svg");
+    expect(icon).not.toBeNull();
+    await userEvent.click(edit);
+    await waitFor(() => expect(mockLoadMarkdownRichEditor).toHaveBeenCalledTimes(1));
+    expect(screen.getByRole("button", { name: "Edit" })).toBe(edit);
+    expect(edit.querySelector("svg")).toBe(icon);
+    expect(edit).toHaveAttribute("aria-disabled", "true");
+    expect(screen.getByRole("heading", { name: "Readme" })).toBe(preview);
+    expect(screen.queryByRole("button", { name: "Save" })).not.toBeInTheDocument();
+    fireEvent.click(edit);
+    expect(acquire).toHaveBeenCalledTimes(1);
+    const status = await screen.findByRole("status", { name: "Opening editor..." });
+    expect(screen.getByTestId("markdown-viewer-content")).toContainElement(status);
+    if (findOpen) await viewerSearch.openSearch("Readme");
+    await act(async () => finish());
+    await waitFor(() => expect(editorMounted).toHaveBeenCalledOnce());
+    expect(screen.getByRole("heading", { name: "Readme" })).toBe(preview);
+    expect(screen.getByRole("button", { name: "Edit" })).toBe(edit);
+    expect(screen.getByRole("status", { name: "Opening editor..." })).toBe(status);
+    rerender(view(true));
+    const [ready] = requireTestValue(editorMounted.mock.calls[0]);
+    await act(async () => ready());
+    expect(screen.getByRole("heading", { name: "Readme" })).toBe(preview);
+    expect(screen.getByRole("button", { name: "Edit" })).toBe(edit);
+    expect(edit).toHaveAttribute("aria-disabled", "true");
+    expect(screen.queryByRole("button", { name: "Save" })).not.toBeInTheDocument();
+    fireEvent.keyDown(document, { ctrlKey: true, key: "s" });
+    expect(apiService.writeTextWithEditLock).not.toHaveBeenCalled();
+
+    rerender(view(false));
+    const save = screen.getByRole("button", { name: "Save" });
+    expect(save).toBe(edit);
+    expect(save).toBeEnabled();
+    expect(save).not.toHaveAttribute("aria-disabled");
+    const editor = await screen.findByRole("textbox", { name: "Markdown editor" });
+    const focusTarget = findOpen ? screen.getByRole("textbox", { name: "Find" }) : editor;
+    await waitFor(() => expect(focusTarget).toHaveFocus());
+    if (findOpen) expect(focusTarget).toHaveValue("Readme");
+    expect(preview).not.toBeInTheDocument();
+    expect(screen.queryByRole("status", { name: "Opening editor..." })).not.toBeInTheDocument();
   });
 
   it("silently retries transient heartbeats, warns on persistent failure, and resets on recovery", async () => {

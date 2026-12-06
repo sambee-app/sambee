@@ -11,6 +11,7 @@ export interface SourceTextEditorProps {
   extensions?: Extension[];
   readOnly?: boolean;
   autoFocus?: boolean;
+  onReady?: () => void;
   ariaLabel: string;
   contentAttributes?: Record<string, string>;
   className?: string;

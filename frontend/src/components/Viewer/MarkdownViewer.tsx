@@ -102,7 +102,7 @@ import {
   VIEWER_EDIT_HEARTBEAT_FAILURE_THRESHOLD,
   VIEWER_EDIT_HEARTBEAT_MS,
   VIEWER_LOCK_NOTICE_DURATION_MS,
-  ViewerEditAcquisitionStatus,
+  ViewerEditProgress,
   type ViewerNotice,
   ViewerNotifications,
   type ViewerReadOnlyReason,
@@ -365,6 +365,11 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
   const [editorLoadError, setEditorLoadError] = useState<Error | null>(null);
   const [editorLoadNonce, setEditorLoadNonce] = useState(0);
   const [EditorComponent, setEditorComponent] = useState<MarkdownRichEditorComponent | null>(null);
+  const [editorMounted, setEditorMounted] = useState(false);
+  const [editorReady, setEditorReady] = useState(false);
+  const [openingFromRetry, setOpeningFromRetry] = useState(false);
+  const showPreview = !isEditing || (!editorReady && !editorLoadError && !editorFailed);
+  const openingEditor = showPreview && (isAcquiring || (isEditing && readOnlyReason === null));
   const [pendingUnsavedChangesAction, setPendingUnsavedChangesAction] = useState<PendingUnsavedChangesAction | null>(null);
   const [wordWrapEnabled, setWordWrapEnabled] = useTextEditorWordWrapPreference(true);
   const [editorSearchState, setEditorSearchState] = useState<MarkdownRichEditorSearchState>({
@@ -413,14 +418,13 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
     [t]
   );
   useEffect(() => {
-    if (isEditing) setReadyPreviewGeneration(null);
-  }, [isEditing]);
+    if (!showPreview) setReadyPreviewGeneration(null);
+  }, [showPreview]);
   const activeMatchRef = useRef(currentSearchMatch);
   activeMatchRef.current = currentSearchMatch;
   const lastPreviewSearch = useRef<{ generation: number; query: string } | null>(null);
   const editBaselineContentRef = useRef("");
   const isEditingRef = useRef(false);
-  const editorLoadStateRef = useRef<EditorModuleLoadState>("idle");
   const fetchWithRetry = useApiRetry();
 
   const { currentTheme } = useSambeeTheme();
@@ -462,20 +466,20 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
       viewerText,
     ]
   );
-  const currentSearchText = isEditing ? editorSearchText : viewerSearchText;
-  const activeViewerSearchText = !isEditing && searchPanelOpen ? viewerSearchText : "";
+  const currentSearchText = showPreview ? viewerSearchText : editorSearchText;
+  const activeViewerSearchText = showPreview && searchPanelOpen ? viewerSearchText : "";
 
   // Extract filename from path
   const filename = path.split("/").pop() || path;
   const printDocument = useViewerDocumentTitle(filename);
 
   const focusViewerContent = useCallback(() => {
-    if (isEditing) {
+    if (!showPreview) {
       return;
     }
 
     contentRef.current?.focus({ preventScroll: true });
-  }, [isEditing]);
+  }, [showPreview]);
 
   useEffect(() => {
     const viewport = contentRef.current;
@@ -553,10 +557,6 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
     isEditingRef.current = isEditing;
   }, [isEditing]);
 
-  useEffect(() => {
-    editorLoadStateRef.current = editorLoadState;
-  }, [editorLoadState]);
-
   const handleEditorSearchStateChange = useCallback((nextState: MarkdownRichEditorSearchState) => {
     setEditorSearchState((previousState) => (areMarkdownSearchStatesEqual(previousState, nextState) ? previousState : nextState));
   }, []);
@@ -568,7 +568,7 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
 
     // Do not key this effect off editorLoadState. It sets that state itself,
     // and including it here causes the cleanup to cancel the in-flight load.
-    if (EditorComponent || editorLoadStateRef.current === "loading") {
+    if (EditorComponent) {
       return;
     }
 
@@ -784,32 +784,45 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
   }, [error, focusViewerContent, isEditing, isMobile, loading]);
 
   useEffect(() => {
-    if (!isEditing || editorLoadState !== "loaded" || editorLoadError || !EditorComponent || searchPanelOpen) {
+    if (!isEditing || !editorReady || editorLoadError || editorFailed || searchPanelOpen) {
       return;
     }
 
-    return scheduleRetriableFocusRestore({
-      delaysMs: MARKDOWN_VIEWER_EDIT_FOCUS_RETRY_DELAYS_MS,
-      attemptRestore: () => {
-        if (isMarkdownEditorTextInputFocused() || isViewerSearchInputFocused() || document.activeElement?.closest('[role="menu"]')) {
-          return true;
-        }
+    const focusEditor = () =>
+      scheduleRetriableFocusRestore({
+        delaysMs: MARKDOWN_VIEWER_EDIT_FOCUS_RETRY_DELAYS_MS,
+        attemptRestore: () => {
+          if (isMarkdownEditorTextInputFocused() || isViewerSearchInputFocused() || document.activeElement?.closest('[role="menu"]')) {
+            return true;
+          }
 
-        editorRef.current?.focus();
-        return isMarkdownEditorTextInputFocused();
-      },
+          editorRef.current?.focus();
+          return isMarkdownEditorTextInputFocused();
+        },
+      });
+
+    if (!isMobile) return focusEditor();
+
+    // Let More actions restore focus before the editor takes it.
+    let cleanupFocus: ReturnType<typeof focusEditor> | undefined;
+    const frame = window.requestAnimationFrame(() => {
+      cleanupFocus = focusEditor();
     });
-  }, [EditorComponent, editorLoadError, editorLoadState, isEditing, searchPanelOpen]);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      cleanupFocus?.();
+    };
+  }, [editorFailed, editorLoadError, editorReady, isEditing, isMobile, searchPanelOpen]);
 
   useEffect(() => {
-    if (!isEditing) {
+    if (showPreview) {
       return;
     }
 
     if (contentRef.current) {
       contentRef.current.scrollTop = 0;
     }
-  }, [isEditing]);
+  }, [showPreview]);
 
   const handleNormalizationStateChange = useCallback(
     (pending: boolean, error?: Error) => {
@@ -999,7 +1012,7 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
   useLayoutEffect(() => {
     const viewport = contentRef.current;
     const markdownRoot = viewport?.querySelector(MARKDOWN_SEARCH_ROOT_SELECTOR);
-    if (isEditing || loading || !previewReady || error || !viewport || !(markdownRoot instanceof HTMLElement)) return;
+    if (!showPreview || loading || !previewReady || error || !viewport || !(markdownRoot instanceof HTMLElement)) return;
     if (markdownRoot?.getAttribute("data-markdown-preview-revision") !== previewRevision) return;
     const search = createViewportDomTextSearch(markdownRoot, viewport, () => setPreviewSearchRevision((revision) => revision + 1));
     previewSearchRef.current = search;
@@ -1012,11 +1025,11 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
       search.dispose();
       if (previewSearchRef.current === search) previewSearchRef.current = null;
     };
-  }, [error, isEditing, loading, previewRevision, previewReady]);
+  }, [error, loading, previewRevision, previewReady, showPreview]);
 
   useLayoutEffect(() => {
     const search = previewSearchRef.current;
-    if (isEditing || !activeViewerSearchText.trim() || loading || !previewReady || error) {
+    if (!showPreview || !activeViewerSearchText.trim() || loading || !previewReady || error) {
       search?.setQuery("", previewSearchRevision);
       setSearchMatches(0);
       setCurrentSearchMatch(0);
@@ -1037,7 +1050,7 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
     setSearchMatches(count);
     setCurrentSearchMatch(initialMatch);
     search.activate(initialMatch, !unchangedSearch);
-  }, [activeViewerSearchText, error, isEditing, loading, previewGeneration.id, previewReady, previewSearchRevision]);
+  }, [activeViewerSearchText, error, loading, previewGeneration.id, previewReady, previewSearchRevision, showPreview]);
 
   useEffect(() => {
     previewSearchRef.current?.activate(currentSearchMatch);
@@ -1053,7 +1066,7 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
   }, [editorFailed, isEditing]);
 
   useEffect(() => {
-    if (!isEditing) {
+    if (showPreview) {
       return;
     }
 
@@ -1063,7 +1076,7 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
     if (searchPanelOpen && !editorSearchState.isSearchable) {
       setSearchPanelOpen(false);
     }
-  }, [editorSearchState.currentMatch, editorSearchState.isSearchable, editorSearchState.searchMatches, isEditing, searchPanelOpen]);
+  }, [editorSearchState.currentMatch, editorSearchState.isSearchable, editorSearchState.searchMatches, searchPanelOpen, showPreview]);
 
   const cancelEditAcquisition = useCallback(() => {
     editActivation.current += 1;
@@ -1076,9 +1089,9 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
       clearPendingBaselineSync();
       clearBaselineSyncWindow();
       await releaseEditSession();
-      if (searchPanelOpen) {
+      if (searchPanelOpen && !showPreview) {
         setViewerSearchText(editorSearchText);
-      } else {
+      } else if (!searchPanelOpen) {
         setViewerSearchText("");
       }
       setDraftContent(nextContent);
@@ -1091,6 +1104,8 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
       setDraftStorageWarning(null);
       setEditorLoadError(null);
       setEditorFailed(false);
+      setEditorMounted(false);
+      setEditorReady(false);
       setEditorBoundaryKey((previousKey) => previousKey + 1);
       setIsEditing(false);
       setPendingUnsavedChangesAction(null);
@@ -1104,6 +1119,7 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
       markEditSessionPristine,
       releaseEditSession,
       searchPanelOpen,
+      showPreview,
       setEditBaselineContent,
       setEditError,
     ]
@@ -1128,6 +1144,7 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
       setEditorLoadError(null);
       const activation = ++editActivation.current;
       acquisitionPending.current = true;
+      setOpeningFromRetry(readOnlyReason === "locked" || readOnlyReason === "unavailable" || readOnlyReason === "lost");
       setIsAcquiring(true);
       const abortController = new AbortController();
       acquisitionAbort.current = abortController;
@@ -1198,8 +1215,6 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
         }
         setDraftContent(normalizeMarkdownTableCellLineBreaks(retainedDraft));
         setEditBaselineContent(content);
-        setEditorSearchText(searchPanelOpen ? viewerSearchText : "");
-        if (!isMobile && searchPanelOpen) setEditorSearchFocusTarget("find");
         setEditorSearchAutoNavigate(true);
         clearPendingBaselineSync();
         beginBaselineSyncWindow();
@@ -1212,6 +1227,8 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
           return previousState === "failed" ? "idle" : previousState;
         });
         setEditorFailed(false);
+        setEditorMounted(false);
+        setEditorReady(false);
         setEditorBoundaryKey((previousKey) => previousKey + 1);
         setIsEditing(true);
         navigation?.onModeChange("edit");
@@ -1247,7 +1264,6 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
       deletePending,
       draftContent,
       isEditing,
-      isMobile,
       isSaving,
       isTransitioning,
       EditorComponent,
@@ -1257,10 +1273,9 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
       previewReady,
       markEditSessionPristine,
       path,
-      searchPanelOpen,
+      readOnlyReason,
       setEditBaselineContent,
       t,
-      viewerSearchText,
       navigation,
       setEditError,
     ]
@@ -1298,6 +1313,30 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
       setPendingUnsavedChangesAction("navigate");
     },
   });
+
+  const saveAvailable =
+    isEditing &&
+    editorMounted &&
+    editorLoadState === "loaded" &&
+    !editorLoadError &&
+    !editorFailed &&
+    editSession !== null &&
+    !isReadOnly &&
+    readOnlyReason === null &&
+    !isAcquiring &&
+    !isSaving &&
+    !isTransitioning &&
+    !routedEditing.isExiting;
+  const canSave = editorReady && saveAvailable;
+
+  useLayoutEffect(() => {
+    if (editorReady || !saveAvailable) return;
+
+    // Commit the first writable editor and enabled Save together. Later lock loss must not bring back the preview.
+    setEditorSearchText(searchPanelOpen ? viewerSearchText : "");
+    if (searchPanelOpen) setEditorSearchFocusTarget("find");
+    setEditorReady(true);
+  }, [editorReady, saveAvailable, searchPanelOpen, viewerSearchText]);
 
   useEffect(() => {
     const recovery = pendingEditRecovery.current;
@@ -1485,8 +1524,9 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
   );
 
   const handleSave = useCallback(async () => {
+    if (!canSave) return;
     await persistDraft("stay-edit");
-  }, [persistDraft]);
+  }, [canSave, persistDraft]);
 
   const handleRequestClose = useCallback(async () => {
     if (isEditing) {
@@ -1583,13 +1623,13 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
     ({ preserveQuery, restoreEditorFocus }: { preserveQuery: boolean; restoreEditorFocus: boolean }) => {
       setSearchPanelOpen(false);
 
-      if (isEditing) {
+      if (!showPreview) {
         setEditorSearchFocusTarget(null);
         setEditorSearchMode("find");
       }
 
       if (!preserveQuery) {
-        if (isEditing) {
+        if (!showPreview) {
           setEditorSearchText("");
           setEditorSearchAutoNavigate(true);
         } else {
@@ -1597,7 +1637,7 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
         }
       }
 
-      if (!restoreEditorFocus || !isEditing) {
+      if (!restoreEditorFocus || showPreview) {
         return;
       }
 
@@ -1618,13 +1658,13 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
         restoreFocusToEditorMatch();
       });
     },
-    [isEditing]
+    [showPreview]
   );
 
   const handleEscape = useCallback(
     (_event?: KeyboardEvent) => {
       if (searchPanelOpen || isViewerSearchInputFocused()) {
-        closeSearchPanel({ preserveQuery: isEditing, restoreEditorFocus: isEditing });
+        closeSearchPanel({ preserveQuery: !showPreview, restoreEditorFocus: !showPreview });
       } else if (isEditing) {
         void handleCancelEdit();
       } else if (document.fullscreenElement) {
@@ -1633,16 +1673,16 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
         void handleRequestClose();
       }
     },
-    [closeSearchPanel, handleCancelEdit, handleRequestClose, isEditing, searchPanelOpen]
+    [closeSearchPanel, handleCancelEdit, handleRequestClose, isEditing, searchPanelOpen, showPreview]
   );
 
   const handleOpenSearch = useCallback(
     (_event?: KeyboardEvent) => {
-      if (loading || error || (!isEditing && !previewReady) || (isEditing && !editorSearchState.isSearchable)) {
+      if (loading || error || (showPreview ? !previewReady : !editorSearchState.isSearchable)) {
         return;
       }
 
-      if (isEditing) {
+      if (!showPreview) {
         const selectedText = editorRef.current?.getPrimarySelectionText() ?? "";
 
         setEditorSearchAutoNavigate(false);
@@ -1654,11 +1694,11 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
 
       setSearchPanelOpen(true);
     },
-    [editorSearchState.isSearchable, error, isEditing, loading, previewReady]
+    [editorSearchState.isSearchable, error, loading, previewReady, showPreview]
   );
 
   const handleOpenReplace = useCallback(() => {
-    if (loading || error || !isEditing || !editorSearchState.isSearchable) {
+    if (loading || error || !isEditing || !editorReady || !editorSearchState.isSearchable) {
       return;
     }
 
@@ -1670,11 +1710,11 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
     setEditorSearchReplaceText("");
 
     setSearchPanelOpen(true);
-  }, [editorSearchState.isSearchable, error, isEditing, loading]);
+  }, [editorReady, editorSearchState.isSearchable, error, isEditing, loading]);
 
   const handleSearchChange = useCallback(
     (text: string) => {
-      if (isEditing) {
+      if (!showPreview) {
         setEditorSearchAutoNavigate(false);
         setEditorSearchText(text);
         return;
@@ -1682,14 +1722,13 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
 
       setViewerSearchText(text);
     },
-    [isEditing]
+    [showPreview]
   );
 
   const activeEditorSearchText = isEditing && searchPanelOpen ? editorSearchText : "";
   const editorShouldBeReadOnly = readOnlyReason !== null || isAcquiring || Boolean(isSaving && pendingUnsavedChangesAction);
-  const editorCommandsAvailable =
-    isEditing && !editorShouldBeReadOnly && !editorFailed && editorLoadState === "loaded" && !editorLoadError && Boolean(EditorComponent);
-  const searchControlsDisabled = isSaving || editorLoadState !== "loaded" || Boolean(editorLoadError) || editorFailed;
+  const editorCommandsAvailable = isEditing && editorReady && !editorShouldBeReadOnly && !editorFailed && !editorLoadError;
+  const searchControlsDisabled = isSaving || !editorReady || Boolean(editorLoadError) || editorFailed;
   const { canNavigate, canReplace, findHistory, replaceHistory, runFind, runReplace } = useCodeMirrorFindReplaceCommands({
     available: searchPanelOpen && editorCommandsAvailable && !isSaving,
     replaceMode: editorSearchMode === "replace" && !routedEditing.isExiting,
@@ -1701,9 +1740,9 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
 
   const handleSearchPanelToggle = useCallback(
     (open: boolean) => {
-      if (open && !isEditing && !previewReady) return;
+      if (open && showPreview && !previewReady) return;
       if (open) {
-        if (isEditing) {
+        if (!showPreview) {
           setEditorSearchText("");
           setEditorSearchReplaceText("");
           setEditorSearchFocusTarget("find");
@@ -1712,16 +1751,16 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
         return;
       }
 
-      closeSearchPanel({ preserveQuery: isEditing, restoreEditorFocus: false });
+      closeSearchPanel({ preserveQuery: !showPreview, restoreEditorFocus: false });
     },
-    [closeSearchPanel, isEditing, previewReady]
+    [closeSearchPanel, previewReady, showPreview]
   );
 
   const handleSearchClose = useCallback(
     (reason: MarkdownSearchCloseReason) => {
-      closeSearchPanel({ preserveQuery: isEditing, restoreEditorFocus: isEditing && reason === "escape" });
+      closeSearchPanel({ preserveQuery: !showPreview, restoreEditorFocus: !showPreview && reason === "escape" });
     },
-    [closeSearchPanel, isEditing]
+    [closeSearchPanel, showPreview]
   );
 
   const runEditorCommand = useCallback(
@@ -1774,9 +1813,12 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
   );
 
   const handleRetryEditor = useCallback(() => {
+    if (editorReady && searchPanelOpen) setViewerSearchText(editorSearchText);
     setEditError(null);
     setEditorFailed(false);
     setEditorLoadError(null);
+    setEditorMounted(false);
+    setEditorReady(false);
 
     if (editorLoadState === "failed") {
       setEditorComponent(null);
@@ -1786,7 +1828,7 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
     }
 
     setEditorBoundaryKey((previousKey) => previousKey + 1);
-  }, [editorLoadState, setEditError]);
+  }, [editorLoadState, editorReady, editorSearchText, searchPanelOpen, setEditError]);
 
   const handleToggleInlineCode = useCallback(() => {
     runEditorCommand(t("viewer.shortcuts.inlineCode"), () => {
@@ -1832,7 +1874,7 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
 
   const handleSearchNext = useCallback(
     (_event?: KeyboardEvent) => {
-      if (isEditing) {
+      if (!showPreview) {
         const editor = editorRef.current;
         if (!canNavigate || !editor) return;
         runEditorCommand(t("common.search.nextMatch"), () => {
@@ -1850,12 +1892,12 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
 
       setCurrentSearchMatch((previousMatch) => (previousMatch >= searchMatches ? 1 : previousMatch + 1));
     },
-    [canNavigate, isEditing, runEditorCommand, runFind, searchMatches, t]
+    [canNavigate, runEditorCommand, runFind, searchMatches, showPreview, t]
   );
 
   const handleSearchPrevious = useCallback(
     (_event?: KeyboardEvent) => {
-      if (isEditing) {
+      if (!showPreview) {
         const editor = editorRef.current;
         if (!canNavigate || !editor) return;
         runEditorCommand(t("common.search.previousMatch"), () => {
@@ -1873,7 +1915,7 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
 
       setCurrentSearchMatch((previousMatch) => (previousMatch <= 1 ? searchMatches : previousMatch - 1));
     },
-    [canNavigate, isEditing, runEditorCommand, runFind, searchMatches, t]
+    [canNavigate, runEditorCommand, runFind, searchMatches, showPreview, t]
   );
 
   /**
@@ -1934,24 +1976,24 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
       {
         ...COMMON_SHORTCUTS.SEARCH,
         handler: handleOpenSearch,
-        enabled: !isEditing && !loading && !error,
+        enabled: showPreview && !loading && !error,
       },
       {
         ...COMMON_SHORTCUTS.NEXT_MATCH,
         handler: handleSearchNext,
-        enabled: !isEditing && searchMatches > 0,
+        enabled: showPreview && searchMatches > 0,
       },
       {
         ...COMMON_SHORTCUTS.PREVIOUS_MATCH,
         handler: handleSearchPrevious,
-        enabled: !isEditing && searchMatches > 0,
+        enabled: showPreview && searchMatches > 0,
       },
       {
         ...COMMON_SHORTCUTS.EDIT,
         handler: () => {
           void handleEnterEditMode();
         },
-        enabled: !isEditing && !isReadOnly && !deletePending,
+        enabled: !isEditing && !isAcquiring && !isReadOnly && !deletePending,
       },
       {
         ...VIEWER_SHORTCUTS.FULLSCREEN,
@@ -1987,10 +2029,12 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
       handleShowViewerHelp,
       handleToggleFullscreen,
       error,
+      isAcquiring,
       isEditing,
       isReadOnly,
       loading,
       searchMatches,
+      showPreview,
       unsavedChangesDialogOpen,
     ]
   );
@@ -2005,7 +2049,7 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
       {
         ...COMMON_SHORTCUTS.SEARCH,
         handler: handleOpenSearch,
-        enabled: isEditing && !loading && !error && editorSearchState.isSearchable,
+        enabled: editorReady && !loading && !error && editorSearchState.isSearchable,
       },
       {
         ...COMMON_SHORTCUTS.NEXT_MATCH,
@@ -2022,7 +2066,7 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
         handler: () => {
           void handleSave();
         },
-        enabled: isEditing && !isSaving,
+        enabled: canSave,
       },
       {
         ...MARKDOWN_EDITOR_SHORTCUTS.BOLD,
@@ -2032,7 +2076,7 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
       {
         ...CODEMIRROR_EDITOR_SHORTCUTS.REPLACE,
         handler: handleOpenReplace,
-        enabled: isEditing && !isSaving,
+        enabled: editorReady && !isSaving,
       },
       {
         ...CODEMIRROR_EDITOR_SHORTCUTS.REPLACE_CURRENT,
@@ -2109,7 +2153,9 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
     [
       canNavigate,
       canReplace,
+      canSave,
       editorSearchState.isSearchable,
+      editorReady,
       error,
       handleCreateLink,
       handleDownload,
@@ -2138,9 +2184,9 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
     ]
   );
 
-  const isSearchable = isEditing
-    ? !editorFailed && editorLoadState === "loaded" && !editorLoadError && editorSearchState.isSearchable
-    : !loading && previewReady && !error && content.trim().length > 0;
+  const isSearchable = showPreview
+    ? !loading && previewReady && !error && content.trim().length > 0
+    : !editorFailed && editorReady && !editorLoadError && editorSearchState.isSearchable;
 
   useKeyboardShortcuts({
     active: !showViewerHelp && !showEditorHelp,
@@ -2161,24 +2207,26 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
     inputSelector: "input, textarea",
   });
 
-  const primaryAction = isEditing
-    ? createSaveToolbarAction({
-        onClick: () => void handleSave(),
-        isMobile,
-        disabled: editorShouldBeReadOnly || isSaving || editorLoadState !== "loaded" || !!editorLoadError || (!isMobile && editorFailed),
-      })
-    : isReadOnly || (isMobile && readOnlyReason !== null)
-      ? undefined
-      : createEditToolbarAction({
-          onClick: () => void handleEnterEditMode(),
+  const primaryAction =
+    isEditing && editorReady
+      ? createSaveToolbarAction({
+          onClick: () => void handleSave(),
           isMobile,
-          disabled:
-            isAcquiring ||
-            loading ||
-            !previewReady ||
-            !!error ||
-            (!isMobile && (deletePending || isTransitioning || readOnlyReason !== null)),
-        });
+          disabled: !canSave,
+        })
+      : isReadOnly || (isMobile && (readOnlyReason !== null || (openingEditor && openingFromRetry) || (!showPreview && !editorReady)))
+        ? undefined
+        : createEditToolbarAction({
+            onClick: () => void handleEnterEditMode(),
+            isMobile,
+            disabled:
+              isEditing ||
+              isAcquiring ||
+              loading ||
+              !previewReady ||
+              !!error ||
+              (!isMobile && (deletePending || isTransitioning || readOnlyReason !== null)),
+          });
   const printAction = !isEditing
     ? createPrintToolbarAction({
         isMobile,
@@ -2195,38 +2243,35 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
       })
     : undefined;
   const canRetryEditing = readOnlyReason === "locked" || readOnlyReason === "unavailable" || readOnlyReason === "lost";
-  const retryAction: ViewerToolbarAction | undefined = canRetryEditing
-    ? {
-        id: "retry-editing",
-        kind: "icon",
-        icon: <Refresh fontSize={isMobile ? "small" : "medium"} />,
-        label: t("viewer.text.retryEditing"),
-        title: withShortcut(COMMON_SHORTCUTS.RETRY_EDITING),
-        disabled: isAcquiring || isSaving || isTransitioning,
-        onClick: () => void handleEnterEditMode(),
-      }
-    : undefined;
+  const retryAction: ViewerToolbarAction | undefined =
+    canRetryEditing || (openingEditor && openingFromRetry)
+      ? {
+          id: "retry-editing",
+          kind: "icon",
+          icon: <Refresh fontSize={isMobile ? "small" : "medium"} />,
+          label: t("viewer.text.retryEditing"),
+          title: withShortcut(COMMON_SHORTCUTS.RETRY_EDITING),
+          disabled: openingEditor || isAcquiring || isSaving || isTransitioning,
+          onClick: () => void handleEnterEditMode(),
+        }
+      : undefined;
   const actions = [printAction, primaryAction, deleteAction?.action, retryAction].filter((action) => action !== undefined);
-  const openingEditor = !isEditing ? isAcquiring : !editorFailed && editorLoadState !== "loaded" && !editorLoadError;
-  const openingLabel = t("viewer.edit.openingEditor");
-  const mainAction = isEditing ? primaryAction : (retryAction ?? primaryAction);
+  const mainAction = editorReady ? primaryAction : (retryAction ?? primaryAction);
   const helpLabel = t("fileBrowser.chrome.helpMenu.keyboardShortcuts");
+  const primaryActionBusy = openingEditor || (editorReady && routedEditing.isExiting);
   const desktopActions = {
-    keepPrimaryFocusable: openingEditor || (!isEditing && readOnlyReason !== null),
+    keepPrimaryFocusable: primaryActionBusy || (!editorReady && (isEditing || isAcquiring || readOnlyReason !== null)),
     primary: mainAction && {
       ...mainAction,
       id: "markdown-primary",
-      ...(openingEditor && {
-        icon: <CircularProgress size="1em" color="inherit" aria-hidden="true" />,
-        label: openingLabel,
-        title: openingLabel,
+      ...(primaryActionBusy && {
         disabled: true,
         busy: true,
       }),
     },
     menu: [
       ...(printAction ? [printAction] : []),
-      ...(isEditing && retryAction ? [retryAction] : []),
+      ...(editorReady && retryAction ? [retryAction] : []),
       {
         id: "keyboard-shortcuts",
         kind: "icon" as const,
@@ -2337,7 +2382,6 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
               phoneStatus={{
                 readOnly: isReadOnly || readOnlyReason !== null,
                 unsaved: hasUnsavedChanges,
-                acquisition: <ViewerEditAcquisitionStatus acquiring={isAcquiring && !isTransitioning} reserveSpace={false} />,
               }}
               toolbarBackground={toolbarBg}
               toolbarText={toolbarText}
@@ -2361,14 +2405,14 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
                 searchPanelOpen,
                 onSearchPanelToggle: handleSearchPanelToggle,
                 onOpenReplace:
-                  isEditing && !isReadOnly && !editorShouldBeReadOnly && !isSaving && !isTransitioning && !routedEditing.isExiting
+                  editorCommandsAvailable && !isReadOnly && !isSaving && !isTransitioning && !routedEditing.isExiting
                     ? handleOpenReplace
                     : undefined,
                 onSearchClose: handleSearchClose,
-                clearSearchOnClose: !isEditing,
+                clearSearchOnClose: showPreview,
                 isSearchable,
-                searchUnavailableTitle: isEditing ? t("viewer.edit.searchUnavailable") : undefined,
-                hideSearchPanel: isEditing,
+                searchUnavailableTitle: !showPreview ? t("viewer.edit.searchUnavailable") : undefined,
+                hideSearchPanel: !showPreview,
               }}
               onDownload={handleDownload}
               phoneActions={[
@@ -2390,7 +2434,7 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
                   : []),
               ]}
               editorSearchPanel={
-                isEditing && (
+                !showPreview && (
                   <CodeMirrorFindReplacePopover
                     inline={isMobile}
                     shortcuts={markdownEditorShortcuts}
@@ -2400,7 +2444,7 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
                     currentMatch={currentSearchMatch}
                     disabled={searchControlsDisabled}
                     findHistory={findHistory}
-                    focusTarget={!isMobile && searchControlsDisabled ? null : editorSearchFocusTarget}
+                    focusTarget={searchControlsDisabled ? null : editorSearchFocusTarget}
                     isReplaceMode={editorSearchMode === "replace" && !editorShouldBeReadOnly}
                     isSearchValid={editorSearchState.isValid}
                     searchPending={editorSearchState.pending}
@@ -2447,7 +2491,8 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
               flex: 1,
               display: "flex",
               flexDirection: "column",
-              overflowY: isEditing ? "hidden" : "auto",
+              position: "relative",
+              overflowY: showPreview ? "auto" : "hidden",
               overflowX: "hidden",
               minHeight: 0,
               width: "100%",
@@ -2458,6 +2503,20 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
               },
             }}
           >
+            {!loading && !error && (
+              <ViewerEditProgress
+                key={JSON.stringify([connectionId, path])}
+                message={
+                  isTransitioning || routedEditing.isExiting
+                    ? null
+                    : openingEditor
+                      ? t("viewer.edit.openingEditor")
+                      : isAcquiring
+                        ? t("viewer.text.acquiring")
+                        : null
+                }
+              />
+            )}
             {loading ? (
               <Box
                 sx={{
@@ -2488,9 +2547,12 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
                   {error}
                 </Alert>
               </Box>
-            ) : isEditing ? (
+            ) : null}
+            {!loading && !error && isEditing && (EditorComponent || editorLoadError) && (
               <Box
                 sx={{
+                  // Mount CodeMirror at the document width without replacing the preview before it is ready.
+                  ...(showPreview && { position: "absolute", inset: 0, visibility: "hidden" }),
                   p: 0,
                   flex: 1,
                   minHeight: 0,
@@ -2509,18 +2571,7 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
                   },
                 }}
               >
-                {editorLoadState === "loading" ? (
-                  <Box
-                    sx={{
-                      display: "flex",
-                      justifyContent: "center",
-                      alignItems: "center",
-                      height: "100%",
-                    }}
-                  >
-                    <CircularProgress />
-                  </Box>
-                ) : editorLoadError ? (
+                {editorLoadError ? (
                   <Box sx={{ display: "flex", flexDirection: "column", gap: 2, py: 2 }}>
                     <Alert severity="error">
                       <Box component="div" sx={{ fontWeight: 600, mb: 0.5 }}>
@@ -2566,7 +2617,7 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
                       onUserEdit={handleEditorUserEdit}
                       onNormalizationStateChange={handleNormalizationStateChange}
                       ariaLabel={t("viewer.edit.editorLabel")}
-                      autoFocus={isMobile || !searchPanelOpen}
+                      onReady={() => setEditorMounted(true)}
                       readOnly={editorShouldBeReadOnly || routedEditing.isExiting}
                       searchText={activeEditorSearchText}
                       searchOpen={searchPanelOpen}
@@ -2580,7 +2631,8 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
                   </MarkdownEditorErrorBoundary>
                 ) : null}
               </Box>
-            ) : (
+            )}
+            {!loading && !error && showPreview && (
               <Box
                 key={previewRevision}
                 data-markdown-search-root="true"
@@ -2606,7 +2658,7 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
                 />
               </Box>
             )}
-            {!isEditing && !loading && !error && !previewReady && (
+            {showPreview && !loading && !error && !previewReady && (
               <Box sx={{ display: "none", "@media print": { display: "block" } }}>{t("viewer.renderingPrintPending")}</Box>
             )}
           </Box>

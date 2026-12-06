@@ -207,7 +207,6 @@ export function PhoneViewerToolbar({
           ) : (
             titleText
           )}
-          {status?.acquisition}
           {status?.readOnly && (
             <LockOutlined titleAccess={t("settings.connectionDialog.accessMode.readOnlyLabel")} sx={{ flexShrink: 0, fontSize: "1rem" }} />
           )}
