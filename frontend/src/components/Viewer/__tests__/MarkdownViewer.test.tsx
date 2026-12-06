@@ -1252,6 +1252,7 @@ describe("MarkdownViewer", () => {
   });
 
   it("replaces a pending delete's edit route without acquiring a lock and allows editing after failure", async () => {
+    const user = userEvent.setup();
     vi.spyOn(apiService, "getFileContent").mockResolvedValue("# Readme\n");
     vi.spyOn(apiService, "supportsEditLocks").mockReturnValue(true);
     const deleteRequest = vi.fn();
@@ -1261,8 +1262,9 @@ describe("MarkdownViewer", () => {
       finishDelete = () => setPending(false);
       return <RoutedMarkdownViewer deletePending={pending} onDeleteRequest={deleteRequest} />;
     }
+    const viewer = "/viewer?file=smb%2Fdemo%2Fdocs%2Freadme.md&viewer=markdown";
     const router = createMemoryRouter([{ path: "/viewer", element: <PendingDeleteViewer /> }], {
-      initialEntries: ["/viewer?mode=edit", "/viewer"],
+      initialEntries: [`${viewer}&mode=edit`, viewer],
     });
     render(
       <SambeeThemeProvider>
@@ -1275,20 +1277,29 @@ describe("MarkdownViewer", () => {
     expect(router.state.location.search).not.toContain("mode=edit");
     expect(apiService.acquireEditLock).not.toHaveBeenCalled();
     const more = screen.getByRole("button", { name: "More actions" });
-    await userEvent.click(more);
-    expect(screen.queryByRole("menuitem", { name: "Delete file" })).not.toBeInTheDocument();
+    await user.click(more);
+    const previewMenu = await screen.findByRole("menu", { name: "More actions" });
+    expect(within(previewMenu).queryByRole("menuitem", { name: "Delete file" })).not.toBeInTheDocument();
 
     act(finishDelete);
-    await screen.findByRole("menuitem", { name: "Delete file" });
-    await userEvent.keyboard("{Escape}");
-    expect(more).toHaveFocus();
-    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    await within(previewMenu).findByRole("menuitem", { name: "Delete file" });
+    await user.keyboard("{Escape}");
+    await waitFor(() => {
+      expect(previewMenu).not.toBeInTheDocument();
+      expect(more).toHaveFocus();
+    });
+    await user.click(screen.getByRole("button", { name: "Edit" }));
     const editor = await screen.findByRole("textbox", { name: "Markdown editor" });
-    await waitFor(() => expect(apiService.acquireEditLock).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save" })).toBeEnabled());
+    expect(router.state.location.search).toContain("mode=edit");
+    expect(apiService.acquireEditLock).toHaveBeenCalledTimes(1);
     expect(screen.getByRole("button", { name: "More actions" })).toBe(more);
-    await userEvent.click(more);
-    expect(screen.queryByRole("menuitem", { name: "Delete file" })).not.toBeInTheDocument();
-    await userEvent.keyboard("{Escape}");
+    await user.click(more);
+    const editorMenu = await screen.findByRole("menu", { name: "More actions" });
+    expect(within(editorMenu).queryByRole("menuitem", { name: "Delete file" })).not.toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(editorMenu).not.toBeInTheDocument());
+    expect(editor).toBeInTheDocument();
     fireEvent.keyDown(editor, { key: "Delete" });
     expect(deleteRequest).not.toHaveBeenCalled();
   });
