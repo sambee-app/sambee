@@ -17,6 +17,7 @@
       "show": "Pokaż hasło",
       "hide": "Ukryj hasło"
     },
+    "loadingImage": "Wczytywanie obrazu: {{filename}}",
     "slowImage": "Wczytywanie tego obrazu trwa dłużej niż zwykle.",
     "slowPdf": "Wczytywanie tego pliku PDF trwa dłużej niż zwykle.",
     "pdfLoadFailed": "Nie udało się wczytać dokumentu PDF",
@@ -74,6 +75,7 @@
       "editorLabel": "Edytor Markdown",
       "editorLoadTitle": "Nie udało się wczytać edytora",
       "openingEditor": "Otwieranie edytora…",
+      "closingEditor": "Zamykanie edytora…",
       "editorLoadMessage": "Nie udało się wczytać edytora Markdown. Wersja robocza nadal jest w pamięci. Spróbuj ponownie uruchomić edytor lub wróć do podglądu tylko do odczytu.",
       "editorLoadFailedReason": "Nie udało się wczytać kodu edytora.",
       "editorCrashTitle": "Edytor niedostępny",

@@ -4,7 +4,33 @@ import { describe, expect, it, vi } from "vitest";
 import "../../../i18n";
 import { renderWithStyles } from "../../../test/utils/renderWithStyles";
 import { formatNoticeTarget, NOTICE_DURATION_MS, OperationNotificationProvider } from "../../OperationNotifications";
-import { type ViewerNotice, ViewerNotifications } from "../ViewerNotifications";
+import { type ViewerNotice, ViewerNotifications, ViewerProgress } from "../ViewerNotifications";
+
+it("delays foreground feedback without restarting for a new label", () => {
+  vi.useFakeTimers();
+  try {
+    const { rerender } = renderWithStyles(<ViewerProgress message="Checking write access" />);
+    act(() => vi.advanceTimersByTime(199));
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    rerender(<ViewerProgress message={null} />);
+    act(() => vi.advanceTimersByTime(200));
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+
+    rerender(<ViewerProgress message="Checking write access" />);
+    act(() => vi.advanceTimersByTime(199));
+    rerender(<ViewerProgress message="Opening editor" />);
+    act(() => vi.advanceTimersByTime(1));
+    expect(screen.getByRole("status", { name: "Opening editor" })).toBeInTheDocument();
+    rerender(<ViewerProgress message="Closing editor" suppressed />);
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    rerender(<ViewerProgress message="Closing editor" />);
+    expect(screen.getByRole("status", { name: "Closing editor" })).toBeInTheDocument();
+    rerender(<ViewerProgress message={null} />);
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  } finally {
+    vi.useRealTimers();
+  }
+});
 
 describe("ViewerNotifications", () => {
   const warning: ViewerNotice = { id: "storage", message: "Draft recovery unavailable", severity: "warning" };

@@ -17,6 +17,7 @@
       "show": "パスワードを表示",
       "hide": "パスワードを隠す"
     },
+    "loadingImage": "画像を読み込み中：{{filename}}",
     "slowImage": "画像の読み込みに通常より時間がかかっています。",
     "slowPdf": "PDF の読み込みに通常より時間がかかっています。",
     "pdfLoadFailed": "PDF を読み込めませんでした",
@@ -74,6 +75,7 @@
       "editorLabel": "Markdown エディター",
       "editorLoadTitle": "エディターを読み込めませんでした",
       "openingEditor": "エディターを開いています…",
+      "closingEditor": "エディターを閉じています…",
       "editorLoadMessage": "Markdown エディターを読み込めませんでした。下書きはメモリに残っています。エディターの読み込みを再試行するか、読み取り専用のプレビューに戻ってください。",
       "editorLoadFailedReason": "エディターのコードを読み込めませんでした。",
       "editorCrashTitle": "エディターを利用できません",

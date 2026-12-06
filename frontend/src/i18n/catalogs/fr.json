@@ -35,6 +35,7 @@
       "show": "Afficher le mot de passe",
       "hide": "Masquer le mot de passe"
     },
+    "loadingImage": "Chargement de l’image : {{filename}}",
     "slowImage": "Cette image met plus de temps que d’habitude à se charger.",
     "slowPdf": "Ce PDF met plus de temps que d’habitude à se charger.",
     "pdfLoadFailed": "Impossible de charger le document PDF",
@@ -169,6 +170,7 @@
       "editorLabel": "Éditeur Markdown",
       "editorLoadTitle": "Impossible de charger l’éditeur",
       "openingEditor": "Ouverture de l’éditeur…",
+      "closingEditor": "Fermeture de l’éditeur…",
       "editorLoadMessage": "Impossible de charger l’éditeur Markdown. Votre brouillon reste en mémoire. Réessayez de charger l’éditeur ou revenez à l’aperçu en lecture seule.",
       "editorLoadFailedReason": "Impossible de charger le code de l’éditeur.",
       "editorCrashTitle": "Éditeur indisponible",

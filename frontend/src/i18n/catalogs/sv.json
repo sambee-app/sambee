@@ -17,6 +17,7 @@
       "show": "Visa lösenord",
       "hide": "Dölj lösenord"
     },
+    "loadingImage": "Läser in bild: {{filename}}",
     "slowImage": "Det tar längre tid än vanligt att läsa in bilden.",
     "slowPdf": "Det tar längre tid än vanligt att läsa in PDF-filen.",
     "pdfLoadFailed": "Det gick inte att läsa in PDF-dokumentet",
@@ -74,6 +75,7 @@
       "editorLabel": "Markdown-redigerare",
       "editorLoadTitle": "Det gick inte att läsa in redigeraren",
       "openingEditor": "Öppnar redigeraren…",
+      "closingEditor": "Stänger redigeraren…",
       "editorLoadMessage": "Det gick inte att läsa in Markdown-redigeraren. Utkastet finns kvar i minnet. Försök öppna redigeraren igen eller gå tillbaka till den skrivskyddade förhandsvisningen.",
       "editorLoadFailedReason": "Det gick inte att läsa in redigerarens kod.",
       "editorCrashTitle": "Redigeraren är inte tillgänglig",

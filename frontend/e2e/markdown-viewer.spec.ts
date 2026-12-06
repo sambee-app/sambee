@@ -604,10 +604,14 @@ test.describe("desktop viewer toolbar stability", () => {
       await expect(input).toHaveValue("");
       await expect(remove).toBeDisabled();
       const before = await Promise.all(controls.map(position));
+      const progress = page.getByTestId("pdf-loading-overlay");
+      await expect(progress.getByRole("status", { name: "Loading PDF" })).toBeVisible();
+      await expect(progress.locator(".MuiCircularProgress-root")).toHaveCSS("width", "40px");
       download.resolve();
       await expect(input).toBeEnabled();
       await expect(input).toHaveValue("1");
       await expect(remove).toBeEnabled();
+      await expect(progress).toHaveCount(0);
       await expectStable(controls, before);
     } finally {
       download.resolve();
@@ -635,11 +639,19 @@ test.describe("desktop viewer toolbar stability", () => {
       await expect(remove).toBeDisabled();
       await expect(zoom).toBeEnabled();
       await expect(page.getByRole("dialog").getByTitle(first, { exact: true })).toBeVisible();
+      const progress = page.getByTestId("image-loading-overlay");
+      await expect(progress.getByRole("status", { name: `Loading image: ${second}` })).toBeVisible();
+      await expect(progress.locator(".MuiCircularProgress-root")).toHaveCSS("width", "40px");
+      const [viewport, spinner] = await Promise.all([progress.boundingBox(), progress.locator(".MuiCircularProgress-root").boundingBox()]);
+      if (!viewport || !spinner) throw new Error("Expected the gallery progress to be visible");
+      expect(Math.abs(viewport.x + viewport.width / 2 - spinner.x - spinner.width / 2)).toBeLessThan(1);
+      expect(Math.abs(viewport.y + viewport.height / 2 - spinner.y - spinner.height / 2)).toBeLessThan(1);
       await expectStable(controls, before);
       await page.keyboard.press("Delete");
       await expect(page.getByRole("dialog", { name: "Delete file" })).toHaveCount(0);
       download.resolve();
       await expect(page.getByRole("dialog").getByTitle(second, { exact: true })).toBeVisible();
+      await expect(progress).toHaveCount(0);
       await expect(remove).toBeEnabled();
       await expectStable(controls, before);
     } finally {
@@ -678,7 +690,7 @@ test.describe("desktop viewer toolbar stability", () => {
       await expect(edit).toHaveAttribute("aria-busy", "true");
       await expect(edit).toHaveCSS("color", editColor);
       await expect(edit.getByTestId("EditIcon")).toBeVisible();
-      await expect(page.getByTestId("markdown-viewer-content").getByRole("status", { name: "Opening editor..." })).toBeVisible();
+      await expect(page.getByRole("status", { name: "Opening editor..." })).toBeVisible();
       await expect(preview).toBeVisible();
       await expectStable([...stable, edit], before);
 
@@ -839,7 +851,7 @@ for (const width of [320, 393]) {
       try {
         await (await viewerCommand(page, "Edit")).click();
         await expect(page.getByRole("menu", { name: "More actions" })).toHaveCount(0);
-        await expect(content.getByRole("status", { name: "Opening editor..." })).toBeVisible();
+        await expect(page.getByRole("status", { name: "Opening editor..." })).toBeVisible();
         await expect(content.getByRole("heading", { name: "Budget" })).toBeVisible();
         await expect(page.getByRole("button", { name: "Save", exact: true })).toHaveCount(0);
         expect(await bounds()).toEqual(original);
@@ -854,7 +866,7 @@ for (const width of [320, 393]) {
       await enterMarkdownEditMode(page);
     }
     await expect(page.getByRole("textbox", { name: "Markdown editor" })).toBeFocused();
-    await expect(content.getByRole("status", { name: "Opening editor..." })).toHaveCount(0);
+    await expect(page.getByRole("status", { name: "Opening editor..." })).toHaveCount(0);
     await more.click();
     const menu = page.getByRole("menu");
     await expect(menu.getByRole("menuitem", { name: /^(Keyboard shortcuts|Documentation|Issues|Discussions)$/ })).toHaveCount(0);
@@ -1200,7 +1212,6 @@ test.describe("production unified text editor", () => {
       const initialSave = await save.boundingBox();
       const status = page.getByRole("status", { name: "Checking write access..." });
       await expect(status).toBeVisible();
-      await expect(content.getByRole("status", { name: "Checking write access..." })).toBeVisible();
       expect(await content.evaluate(element => element.getBoundingClientRect().top)).toBe(initialTop);
       await expect(page.locator(".MuiAlert-root")).toHaveCount(0);
       releaseLock();

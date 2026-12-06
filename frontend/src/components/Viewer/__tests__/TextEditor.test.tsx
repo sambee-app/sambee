@@ -302,7 +302,7 @@ describe("TextEditor", () => {
       expect(screen.queryByRole("status", { name: "Checking write access..." })).not.toBeInTheDocument();
       await act(() => vi.advanceTimersByTimeAsync(1));
       const status = screen.getByRole("status", { name: "Checking write access..." });
-      expect(screen.getByTestId("text-editor-content")).toContainElement(status);
+      expect(screen.getByTestId("text-editor-content")).not.toContainElement(status);
       expect(status.closest(".MuiAlert-root")).toBeNull();
       await act(async () => finish());
       expect(screen.queryByRole("status", { name: "Checking write access..." })).not.toBeInTheDocument();
@@ -398,7 +398,9 @@ describe("TextEditor", () => {
       expect(retry).toBeDisabled();
       fireEvent.keyDown(screen.getByRole("textbox", { name: "Text editor" }), { ctrlKey: true, key: "r" });
       expect(acquire).toHaveBeenCalledTimes(2);
-      expect(screen.getByTestId("text-editor-content")).toContainElement(screen.getByRole("status", { name: "Checking write access..." }));
+      expect(screen.getByTestId("text-editor-content")).not.toContainElement(
+        screen.getByRole("status", { name: "Checking write access..." })
+      );
       expect(document.querySelectorAll(".MuiAlert-root")).toHaveLength(1);
       await act(async () => finish(lock));
       expect(document.querySelectorAll(".MuiAlert-root")).toHaveLength(0);
@@ -837,10 +839,16 @@ describe("TextEditor", () => {
       await waitFor(() => expect(apiService.releaseEditLock).toHaveBeenCalledTimes(1));
       expect(router.state.location.pathname).toBe(action === "Back" ? "/browse" : "/viewer");
       expect(apiService.acquireEditLock).toHaveBeenCalledTimes(1);
+      if (action === "Close") {
+        expect(await screen.findByRole("status", { name: "Closing editor..." })).toBeInTheDocument();
+        expect(screen.getByRole("textbox", { name: "Text editor" })).toHaveAttribute("readonly");
+        expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+      }
       await act(async () => {
         finishRelease();
       });
       expect(await screen.findByText("Files")).toBeInTheDocument();
+      expect(screen.queryByRole("status", { name: "Closing editor..." })).not.toBeInTheDocument();
       await act(() => router.navigate(action === "Back" ? 1 : -1));
       await enterEditMode();
       await waitFor(() => expect(apiService.acquireEditLock).toHaveBeenCalledTimes(2));

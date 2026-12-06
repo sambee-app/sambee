@@ -35,6 +35,7 @@
       "show": "Passwort anzeigen",
       "hide": "Passwort ausblenden"
     },
+    "loadingImage": "Bild wird geladen: {{filename}}",
     "slowImage": "Dieses Bild lädt länger als üblich.",
     "slowPdf": "Dieses PDF lädt länger als üblich.",
     "pdfLoadFailed": "Das PDF-Dokument konnte nicht geladen werden",
@@ -92,6 +93,7 @@
       "editorLabel": "Markdown-Editor",
       "editorLoadTitle": "Editor konnte nicht geladen werden",
       "openingEditor": "Editor wird geöffnet…",
+      "closingEditor": "Editor wird geschlossen…",
       "editorLoadMessage": "Der Markdown-Editor konnte nicht geladen werden. Ihr Entwurf bleibt im Arbeitsspeicher erhalten. Laden Sie den Editor erneut oder kehren Sie zur schreibgeschützten Vorschau zurück.",
       "editorLoadFailedReason": "Der Programmcode des Editors konnte nicht geladen werden.",
       "editorCrashTitle": "Editor nicht verfügbar",

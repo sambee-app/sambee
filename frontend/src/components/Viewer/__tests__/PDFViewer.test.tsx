@@ -521,7 +521,7 @@ describe("PDFViewer", () => {
   describe("Rendering States", () => {
     it("delays the loading indicator initially", async () => {
       renderPDFViewer();
-      expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("pdf-loading-overlay")).not.toBeInTheDocument();
       await waitForPageNavigationReady();
     });
 
@@ -600,7 +600,7 @@ describe("PDFViewer", () => {
         await act(async () => {
           await vi.advanceTimersByTimeAsync(500);
         });
-        expect(screen.getByRole("progressbar")).toBeInTheDocument();
+        expect(screen.getByRole("status", { name: "Loading PDF" })).toBeInTheDocument();
         await act(async () => {
           await vi.advanceTimersByTimeAsync(500);
         });
@@ -685,12 +685,11 @@ describe("PDFViewer", () => {
         await act(async () => {
           await vi.advanceTimersByTimeAsync(499);
         });
-        expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+        expect(screen.queryByTestId("pdf-loading-overlay")).not.toBeInTheDocument();
         await act(async () => {
           await vi.advanceTimersByTimeAsync(1);
         });
-        expect(screen.getByRole("progressbar")).toBeInTheDocument();
-        expect(screen.getByText("Loading PDF")).toBeInTheDocument();
+        expect(screen.getByRole("status", { name: "Loading PDF" })).toBeInTheDocument();
         expect(screen.getByTestId("pdf-loading-status")).toHaveStyle({ position: "absolute", top: "calc(50% + 20px)" });
 
         await act(async () => {
@@ -872,7 +871,7 @@ describe("PDFViewer", () => {
       expect(screen.queryByRole("dialog", { name: "Unlock PDF" })).not.toBeInTheDocument();
       expect(screen.getByText(/PDF unlocking was canceled/)).toBeInTheDocument();
       expect(screen.queryByTestId("pdf-document")).not.toBeInTheDocument();
-      expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("pdf-loading-overlay")).not.toBeInTheDocument();
       if (!mobile) expect(screen.getByLabelText("Download")).toBeEnabled();
       expect(screen.queryByRole("button", { name: "Try compatibility mode" })).not.toBeInTheDocument();
       expect(mockRevokeObjectURL).toHaveBeenCalledWith("blob:mock-url-1");
@@ -925,7 +924,6 @@ describe("PDFViewer", () => {
       renderPDFViewer();
 
       await user.type(await screen.findByLabelText("PDF password"), "secret");
-      expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
       expect(screen.queryByTestId("pdf-loading-overlay")).not.toBeInTheDocument();
       expect(screen.getByTestId("pdf-document-presentation")).toHaveAttribute("inert");
       await user.click(screen.getByRole("button", { name: "Open PDF" }));

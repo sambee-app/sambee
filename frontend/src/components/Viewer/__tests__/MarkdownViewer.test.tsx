@@ -1231,6 +1231,7 @@ describe("MarkdownViewer", () => {
       await waitFor(() => expect(release).toHaveBeenCalledTimes(1));
       expect(router.state.location.search).not.toContain("mode=edit");
       expect(screen.getByRole("textbox", { name: "Markdown editor" })).toHaveAttribute("readonly");
+      expect(await screen.findByRole("status", { name: "Closing editor..." })).toBeInTheDocument();
 
       await act(() => router.navigate(action === "Back" ? 1 : -1));
       expect(router.state.location.search).toContain("mode=edit");
@@ -1240,6 +1241,7 @@ describe("MarkdownViewer", () => {
       });
       await waitFor(() => expect(apiService.acquireEditLock).toHaveBeenCalledTimes(2));
       await screen.findByRole("textbox", { name: "Markdown editor" });
+      expect(screen.queryByRole("status", { name: "Closing editor..." })).not.toBeInTheDocument();
       expect(blocked).not.toHaveBeenCalled();
 
       await act(() => router.navigate(-1));
@@ -1988,7 +1990,7 @@ describe("MarkdownViewer", () => {
     fireEvent.click(edit);
     expect(acquire).toHaveBeenCalledTimes(1);
     const status = await screen.findByRole("status", { name: "Opening editor..." });
-    expect(screen.getByTestId("markdown-viewer-content")).toContainElement(status);
+    expect(screen.getByTestId("markdown-viewer-content")).not.toContainElement(status);
     if (findOpen) await viewerSearch.openSearch("Readme");
     await act(async () => finish());
     await waitFor(() => expect(editorMounted).toHaveBeenCalledOnce());

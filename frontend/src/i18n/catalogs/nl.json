@@ -77,6 +77,7 @@
       "editorLabel": "Markdown-editor",
       "editorLoadTitle": "Editor kon niet worden geladen",
       "openingEditor": "Editor wordt geopend…",
+      "closingEditor": "Editor wordt gesloten…",
       "editorLoadMessage": "De Markdown-editor kon niet worden geladen. Je concept staat nog in het geheugen. Probeer de editor opnieuw te openen of ga terug naar de alleen-lezen voorbeeldweergave.",
       "editorLoadFailedReason": "De editorcode kon niet worden geladen.",
       "editorCrashTitle": "Editor niet beschikbaar",
@@ -176,6 +177,7 @@
       "asFile": "Delen als bestand",
       "asText": "Delen als tekst"
     },
+    "loadingImage": "Afbeelding wordt geladen: {{filename}}",
     "slowImage": "Het laden van deze afbeelding duurt langer dan gewoonlijk.",
     "slowPdf": "Het laden van deze pdf duurt langer dan gewoonlijk.",
     "pdfLoadFailed": "Het pdf-document kon niet worden geladen",

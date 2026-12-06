@@ -102,9 +102,9 @@ import {
   VIEWER_EDIT_HEARTBEAT_FAILURE_THRESHOLD,
   VIEWER_EDIT_HEARTBEAT_MS,
   VIEWER_LOCK_NOTICE_DURATION_MS,
-  ViewerEditProgress,
   type ViewerNotice,
   ViewerNotifications,
+  ViewerProgress,
   type ViewerReadOnlyReason,
 } from "./ViewerNotifications";
 import { downloadViewerBlob } from "./viewerContent";
@@ -2320,6 +2320,13 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
     [handleRequestClose]
   );
 
+  let editProgressMessage = null;
+  if (!loading && !error && !isTransitioning) {
+    if (routedEditing.isExiting) editProgressMessage = t("viewer.edit.closingEditor");
+    else if (isAcquiring && (!openingEditor || openingFromRetry)) editProgressMessage = t("viewer.text.acquiring");
+    else if (openingEditor) editProgressMessage = t("viewer.edit.openingEditor");
+  }
+
   return (
     <>
       {!isEditing && !loading && !error && <GlobalStyles styles={MARKDOWN_VIEWER_PRINT_STYLES} />}
@@ -2482,185 +2489,180 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
           />
           {nativeSharing.failureDialog}
 
-          {/* Markdown content area - flex grows to fill remaining space */}
           <Box
-            ref={contentRef}
-            data-testid="markdown-viewer-content"
-            tabIndex={0}
-            sx={{
-              flex: 1,
-              display: "flex",
-              flexDirection: "column",
-              position: "relative",
-              overflowY: showPreview ? "auto" : "hidden",
-              overflowX: "hidden",
-              minHeight: 0,
-              width: "100%",
-              paddingBottom: "env(safe-area-inset-bottom, 0px)",
-              backgroundColor: viewerBg,
-              "&:focus": {
-                outline: "none",
-              },
-            }}
+            data-markdown-print-content=""
+            sx={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", position: "relative" }}
           >
-            {!loading && !error && (
-              <ViewerEditProgress
-                key={JSON.stringify([connectionId, path])}
-                message={
-                  isTransitioning || routedEditing.isExiting
-                    ? null
-                    : openingEditor
-                      ? t("viewer.edit.openingEditor")
-                      : isAcquiring
-                        ? t("viewer.text.acquiring")
-                        : null
-                }
-              />
-            )}
-            {loading ? (
-              <Box
-                sx={{
-                  display: "flex",
-                  justifyContent: "center",
-                  alignItems: "center",
-                  height: "100%",
-                }}
-              >
-                <CircularProgress />
-              </Box>
-            ) : error ? (
-              <Box sx={{ p: 2 }}>
-                <Alert
-                  severity="error"
-                  sx={{ overflowWrap: "anywhere" }}
-                  action={
-                    <Button
-                      color="inherit"
-                      size="small"
-                      startIcon={<Refresh />}
-                      onClick={() => setContentLoadAttempt((attempt) => attempt + 1)}
-                    >
-                      {t("common.actions.retry")}
-                    </Button>
-                  }
+            <Box
+              ref={contentRef}
+              data-testid="markdown-viewer-content"
+              tabIndex={0}
+              sx={{
+                flex: 1,
+                display: "flex",
+                flexDirection: "column",
+                position: "relative",
+                overflowY: showPreview ? "auto" : "hidden",
+                overflowX: "hidden",
+                minHeight: 0,
+                width: "100%",
+                paddingBottom: "env(safe-area-inset-bottom, 0px)",
+                backgroundColor: viewerBg,
+                "&:focus": {
+                  outline: "none",
+                },
+              }}
+            >
+              {loading ? (
+                <Box
+                  sx={{
+                    display: "flex",
+                    justifyContent: "center",
+                    alignItems: "center",
+                    height: "100%",
+                  }}
                 >
-                  {error}
-                </Alert>
-              </Box>
-            ) : null}
-            {!loading && !error && isEditing && (EditorComponent || editorLoadError) && (
-              <Box
-                sx={{
-                  // Mount CodeMirror at the document width without replacing the preview before it is ready.
-                  ...(showPreview && { position: "absolute", inset: 0, visibility: "hidden" }),
-                  p: 0,
-                  flex: 1,
-                  minHeight: 0,
-                  display: "flex",
-                  overflow: "hidden",
-                  "& .sambee-markdown-editor": {
+                  <CircularProgress />
+                </Box>
+              ) : error ? (
+                <Box sx={{ p: 2 }}>
+                  <Alert
+                    severity="error"
+                    sx={{ overflowWrap: "anywhere" }}
+                    action={
+                      <Button
+                        color="inherit"
+                        size="small"
+                        startIcon={<Refresh />}
+                        onClick={() => setContentLoadAttempt((attempt) => attempt + 1)}
+                      >
+                        {t("common.actions.retry")}
+                      </Button>
+                    }
+                  >
+                    {error}
+                  </Alert>
+                </Box>
+              ) : null}
+              {!loading && !error && isEditing && (EditorComponent || editorLoadError) && (
+                <Box
+                  sx={{
+                    // Mount CodeMirror at the document width without replacing the preview before it is ready.
+                    ...(showPreview && { position: "absolute", inset: 0, visibility: "hidden" }),
+                    p: 0,
                     flex: 1,
                     minHeight: 0,
-                    [CODEMIRROR_EDITOR_HORIZONTAL_INSET_CSS_VARIABLE]: muiTheme.spacing(CODEMIRROR_EDITOR_CONTENT_PADDING.xs),
-                    [muiTheme.breakpoints.up("sm")]: {
-                      [CODEMIRROR_EDITOR_HORIZONTAL_INSET_CSS_VARIABLE]: muiTheme.spacing(CODEMIRROR_EDITOR_CONTENT_PADDING.sm),
+                    display: "flex",
+                    overflow: "hidden",
+                    "& .sambee-markdown-editor": {
+                      flex: 1,
+                      minHeight: 0,
+                      [CODEMIRROR_EDITOR_HORIZONTAL_INSET_CSS_VARIABLE]: muiTheme.spacing(CODEMIRROR_EDITOR_CONTENT_PADDING.xs),
+                      [muiTheme.breakpoints.up("sm")]: {
+                        [CODEMIRROR_EDITOR_HORIZONTAL_INSET_CSS_VARIABLE]: muiTheme.spacing(CODEMIRROR_EDITOR_CONTENT_PADDING.sm),
+                      },
                     },
-                  },
-                  "& .sambee-markdown-editor .cm-content": {
-                    pt: CODEMIRROR_EDITOR_CONTENT_PADDING,
-                  },
-                }}
-              >
-                {editorLoadError ? (
-                  <Box sx={{ display: "flex", flexDirection: "column", gap: 2, py: 2 }}>
-                    <Alert severity="error">
-                      <Box component="div" sx={{ fontWeight: 600, mb: 0.5 }}>
-                        {t("viewer.edit.editorLoadTitle")}
+                    "& .sambee-markdown-editor .cm-content": {
+                      pt: CODEMIRROR_EDITOR_CONTENT_PADDING,
+                    },
+                  }}
+                >
+                  {editorLoadError ? (
+                    <Box sx={{ display: "flex", flexDirection: "column", gap: 2, py: 2 }}>
+                      <Alert severity="error">
+                        <Box component="div" sx={{ fontWeight: 600, mb: 0.5 }}>
+                          {t("viewer.edit.editorLoadTitle")}
+                        </Box>
+                        {t("viewer.edit.editorLoadMessage")}
+                      </Alert>
+                      <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap" }}>
+                        <Button variant="contained" onClick={handleRetryEditor}>
+                          {t("viewer.edit.retryEditor")}
+                        </Button>
+                        <Button
+                          variant="outlined"
+                          onClick={() => {
+                            void handleCancelEdit();
+                          }}
+                        >
+                          {t("viewer.edit.returnToPreview")}
+                        </Button>
                       </Box>
-                      {t("viewer.edit.editorLoadMessage")}
-                    </Alert>
-                    <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap" }}>
-                      <Button variant="contained" onClick={handleRetryEditor}>
-                        {t("viewer.edit.retryEditor")}
-                      </Button>
-                      <Button
-                        variant="outlined"
-                        onClick={() => {
-                          void handleCancelEdit();
-                        }}
-                      >
-                        {t("viewer.edit.returnToPreview")}
-                      </Button>
                     </Box>
-                  </Box>
-                ) : EditorComponent ? (
-                  <MarkdownEditorErrorBoundary
-                    key={editorBoundaryKey}
-                    title={t("viewer.edit.editorCrashTitle")}
-                    description={t("viewer.edit.editorCrashMessage")}
-                    retryLabel={t("viewer.edit.retryEditor")}
-                    returnToPreviewLabel={t("viewer.edit.returnToPreview")}
-                    onError={handleEditorCrashed}
-                    onRetry={handleRetryEditor}
-                    onReturnToPreview={() => {
-                      void handleCancelEdit();
-                    }}
-                  >
-                    <EditorComponent
-                      ref={editorRef}
-                      className="sambee-markdown-editor"
-                      markdown={draftContent}
-                      diffMarkdown={content}
-                      theme={markdownEditorTheme}
-                      lineWrapping={wordWrapEnabled}
-                      onChange={handleEditorChange}
-                      onUserEdit={handleEditorUserEdit}
-                      onNormalizationStateChange={handleNormalizationStateChange}
-                      ariaLabel={t("viewer.edit.editorLabel")}
-                      onReady={() => setEditorMounted(true)}
-                      readOnly={editorShouldBeReadOnly || routedEditing.isExiting}
-                      searchText={activeEditorSearchText}
-                      searchOpen={searchPanelOpen}
-                      searchAutoNavigate={editorSearchAutoNavigate}
-                      searchCaseSensitive={editorSearchCaseSensitive}
-                      onSearchStateChange={handleEditorSearchStateChange}
-                      searchRegexp={editorSearchRegexp}
-                      searchReplaceText={editorSearchReplaceText}
-                      searchWholeWord={editorSearchWholeWord}
-                    />
-                  </MarkdownEditorErrorBoundary>
-                ) : null}
-              </Box>
-            )}
-            {!loading && !error && showPreview && (
-              <Box
-                key={previewRevision}
-                data-markdown-search-root="true"
-                data-markdown-preview-revision={previewRevision}
-                onClickCapture={(event) => {
-                  if (!previewReady && event.target instanceof Element && event.target.closest('a[href^="#"]')) event.preventDefault();
-                }}
-                style={getSyntaxVariables(muiTheme, linkColor)}
-                sx={{
-                  ...getMarkdownContentStyles(viewerText, linkColor, linkHoverColor),
-                  ...(!previewReady ? { "@media print": { display: "none !important" } } : {}),
-                  "--sambee-search-other": searchHighlightColors.otherMatches,
-                  "--sambee-search-current": searchHighlightColors.currentMatch,
-                  "--sambee-search-foreground": viewerText,
-                }}
-              >
-                <MarkdownPreview
-                  generation={previewGeneration}
-                  onExternalLink={focusViewerContent}
-                  onPending={handlePreviewPending}
-                  onReady={handlePreviewReady}
-                  onFailure={handlePreviewFailure}
-                />
-              </Box>
-            )}
-            {showPreview && !loading && !error && !previewReady && (
-              <Box sx={{ display: "none", "@media print": { display: "block" } }}>{t("viewer.renderingPrintPending")}</Box>
-            )}
+                  ) : EditorComponent ? (
+                    <MarkdownEditorErrorBoundary
+                      key={editorBoundaryKey}
+                      title={t("viewer.edit.editorCrashTitle")}
+                      description={t("viewer.edit.editorCrashMessage")}
+                      retryLabel={t("viewer.edit.retryEditor")}
+                      returnToPreviewLabel={t("viewer.edit.returnToPreview")}
+                      onError={handleEditorCrashed}
+                      onRetry={handleRetryEditor}
+                      onReturnToPreview={() => {
+                        void handleCancelEdit();
+                      }}
+                    >
+                      <EditorComponent
+                        ref={editorRef}
+                        className="sambee-markdown-editor"
+                        markdown={draftContent}
+                        diffMarkdown={content}
+                        theme={markdownEditorTheme}
+                        lineWrapping={wordWrapEnabled}
+                        onChange={handleEditorChange}
+                        onUserEdit={handleEditorUserEdit}
+                        onNormalizationStateChange={handleNormalizationStateChange}
+                        ariaLabel={t("viewer.edit.editorLabel")}
+                        onReady={() => setEditorMounted(true)}
+                        readOnly={editorShouldBeReadOnly || routedEditing.isExiting}
+                        searchText={activeEditorSearchText}
+                        searchOpen={searchPanelOpen}
+                        searchAutoNavigate={editorSearchAutoNavigate}
+                        searchCaseSensitive={editorSearchCaseSensitive}
+                        onSearchStateChange={handleEditorSearchStateChange}
+                        searchRegexp={editorSearchRegexp}
+                        searchReplaceText={editorSearchReplaceText}
+                        searchWholeWord={editorSearchWholeWord}
+                      />
+                    </MarkdownEditorErrorBoundary>
+                  ) : null}
+                </Box>
+              )}
+              {!loading && !error && showPreview && (
+                <Box
+                  key={previewRevision}
+                  data-markdown-search-root="true"
+                  data-markdown-preview-revision={previewRevision}
+                  onClickCapture={(event) => {
+                    if (!previewReady && event.target instanceof Element && event.target.closest('a[href^="#"]')) event.preventDefault();
+                  }}
+                  style={getSyntaxVariables(muiTheme, linkColor)}
+                  sx={{
+                    ...getMarkdownContentStyles(viewerText, linkColor, linkHoverColor),
+                    ...(!previewReady ? { "@media print": { display: "none !important" } } : {}),
+                    "--sambee-search-other": searchHighlightColors.otherMatches,
+                    "--sambee-search-current": searchHighlightColors.currentMatch,
+                    "--sambee-search-foreground": viewerText,
+                  }}
+                >
+                  <MarkdownPreview
+                    generation={previewGeneration}
+                    onExternalLink={focusViewerContent}
+                    onPending={handlePreviewPending}
+                    onReady={handlePreviewReady}
+                    onFailure={handlePreviewFailure}
+                  />
+                </Box>
+              )}
+              {showPreview && !loading && !error && !previewReady && (
+                <Box sx={{ display: "none", "@media print": { display: "block" } }}>{t("viewer.renderingPrintPending")}</Box>
+              )}
+            </Box>
+            <ViewerProgress
+              key={JSON.stringify([connectionId, path])}
+              message={editProgressMessage}
+              suppressed={Boolean(unsavedChangesDialogOpen || recoveryDraft || conflict)}
+            />
           </Box>
         </Box>
       </Dialog>

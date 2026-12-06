@@ -104,7 +104,6 @@ const createGalleryMock = () => ({
   errorStates: new Map(),
   currentImageLoadPhase: "ready" as ImageLoadPhase,
   imageSourceRevision: 0,
-  showLoadingSpinner: false,
   canRetryCurrentImage: false,
   markImageAsDecoded: vi.fn(),
   markImageDecodeFailed: vi.fn(),
@@ -230,11 +229,20 @@ describe("ImageViewer", () => {
     gallery.currentImageLoadPhase = action === "Retry" ? "error" : "fetching";
     gallery.errorStates = action === "Retry" ? new Map([[1, "Failed to load image"]]) : new Map();
     gallery.canRetryCurrentImage = action === "Retry";
-    gallery.showLoadingSpinner = action === "Cancel";
     rerender(viewer());
     if (action === "Cancel") {
+      act(() => vi.advanceTimersByTime(199));
+      expect(screen.queryByTestId("image-loading-overlay")).not.toBeInTheDocument();
+      gallery.loadingStates = new Map([[2, true]]);
+      gallery.currentImageLoadPhase = "decoding";
+      rerender(viewer());
+      act(() => vi.advanceTimersByTime(1));
+      const overlay = screen.getByTestId("image-loading-overlay");
+      expect(overlay).toHaveTextContent("Loading image: next.jpg");
+      expect(screen.getByTestId("image-lightbox")).not.toContainElement(overlay);
+      expect(screen.getByTestId("lightbox-image")).toHaveAttribute("src", "blob:first");
       act(() => {
-        vi.advanceTimersByTime(5000);
+        vi.advanceTimersByTime(4800);
       });
     }
     gallery.setCurrentIndex.mockClear();
@@ -942,31 +950,31 @@ describe("ImageViewer", () => {
     expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
   });
 
-  it("shows cancel feedback only after slow image loading and invokes cancellation", async () => {
+  it("shows delayed progress and slow-load cancellation for a local image", async () => {
     vi.useFakeTimers();
     const cancelCurrentImageLoad = vi.fn();
     mockUseCachedImageGallery.mockReturnValue({
       ...createGalleryMock(),
       currentImageLoadPhase: "fetching",
       loadingStates: new Map([[0, true]]),
-      showLoadingSpinner: true,
       cancelCurrentImageLoad,
     });
 
     await render(
       <SambeeThemeProvider>
-        <ImageViewer connectionId="conn-1" path="/images/photo.jpg" onClose={() => {}} />
+        <ImageViewer connectionId="local-drive:c" path="/images/photo.jpg" onClose={() => {}} />
       </SambeeThemeProvider>
     );
 
-    expect(screen.getByTestId("image-loading-overlay")).toBeInTheDocument();
-    expect(screen.queryByTestId("image-loading-status")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("image-loading-overlay")).not.toBeInTheDocument();
+    act(() => vi.advanceTimersByTime(200));
+    expect(screen.getByRole("status", { name: "Loading image: photo.jpg" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Cancel" })).not.toBeInTheDocument();
 
     act(() => {
-      vi.advanceTimersByTime(5000);
+      vi.advanceTimersByTime(4800);
     });
 
-    expect(screen.getByText("Preparing image: photo.jpg")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(cancelCurrentImageLoad).toHaveBeenCalledOnce();
   });
