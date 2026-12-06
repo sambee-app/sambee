@@ -42,6 +42,7 @@ interface PhoneViewerToolbarProps {
   position?: ReactNode;
   contentRef?: ViewerControlsProps["contentRef"];
   findOpen: boolean;
+  controlsPending?: boolean;
 }
 
 export function PhoneViewerToolbar({
@@ -56,6 +57,7 @@ export function PhoneViewerToolbar({
   status,
   contentRef,
   findOpen,
+  controlsPending,
 }: PhoneViewerToolbarProps) {
   const { t, i18n } = useTranslation();
   const direction = i18n.dir();
@@ -74,7 +76,7 @@ export function PhoneViewerToolbar({
   const normalCommands = commands.filter((command) => command.placement === undefined);
   const deleteCommand = commands.find((command) => command.placement === "delete");
   const menuCommands = deleteCommand ? [...normalCommands, deleteCommand] : normalCommands;
-  const menuOpen = menuRequested && menuCommands.length > 0;
+  const menuOpen = !controlsPending && menuRequested && menuCommands.length > 0;
   const menuScope = useKeyboardShortcutScope(menuOpen);
   const foregrounds = getViewerToolbarForegroundColors(toolbarText);
 
@@ -245,8 +247,9 @@ export function PhoneViewerToolbar({
                 aria-haspopup="menu"
                 aria-expanded={menuOpen}
                 aria-controls={menuOpen ? menuId : undefined}
+                disabled={controlsPending}
                 onClick={() => setMenuRequested(true)}
-                sx={touchButtonSx}
+                sx={{ ...touchButtonSx, ...(controlsPending && { "&.Mui-disabled": { color: "inherit" } }) }}
               >
                 <MoreVert fontSize="small" />
               </IconButton>
