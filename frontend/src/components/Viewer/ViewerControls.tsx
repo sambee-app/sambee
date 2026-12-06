@@ -113,6 +113,7 @@ export interface ViewerControlsProps {
   phoneStatus?: { readOnly?: boolean; unsaved?: boolean };
   reserveSave?: boolean;
   reserveDelete?: boolean;
+  deleteNavigationPending?: boolean;
   desktopActions?: { primary?: ViewerToolbarAction; keepPrimaryFocusable?: boolean; menu: ViewerToolbarAction[] };
   phoneActions?: ViewerToolbarAction[];
   editorSearchPanel?: React.ReactNode;
@@ -229,6 +230,7 @@ export const ViewerControls: React.FC<ViewerControlsProps> = ({
   phoneStatus,
   reserveSave = false,
   reserveDelete = false,
+  deleteNavigationPending = false,
   desktopActions,
   phoneActions,
   editorSearchPanel,
@@ -552,6 +554,7 @@ export const ViewerControls: React.FC<ViewerControlsProps> = ({
     </IconButton>
   );
   const deleteAction = actions?.find((action) => action.placement === "delete");
+  const deleteDisabled = controlsDisabled || !deleteAction || deleteAction.disabled;
 
   return (
     <Box
@@ -1025,11 +1028,14 @@ export const ViewerControls: React.FC<ViewerControlsProps> = ({
                 <IconButton
                   color="inherit"
                   size="medium"
-                  disabled={controlsDisabled || !deleteAction || deleteAction.disabled}
-                  onClick={deleteAction?.onClick}
+                  disabled={deleteDisabled && !deleteNavigationPending}
+                  aria-disabled={deleteNavigationPending || undefined}
+                  onClick={deleteDisabled || deleteNavigationPending ? undefined : deleteAction.onClick}
+                  disableTouchRipple={deleteNavigationPending}
                   aria-label={t("fileBrowser.confirmDelete.titleFile")}
                   title={deleteAction?.title}
                   aria-haspopup="dialog"
+                  sx={{ "&[aria-disabled='true']": { cursor: "default" } }}
                 >
                   <Delete />
                 </IconButton>

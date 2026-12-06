@@ -98,7 +98,7 @@ const createGalleryMock = () => ({
   filename: "photo.jpg",
   imageCacheRef: { current: new Map() },
   getCachedImageSrc: (_index: number): string | undefined => undefined,
-  getCachedImageBlob: (): Blob | undefined => undefined,
+  getCachedImageBlob: (_index: number): Blob | undefined => undefined,
   pinCachedImage: vi.fn(() => vi.fn()),
   loadingStates: new Map(),
   errorStates: new Map(),
@@ -155,6 +155,84 @@ describe("ImageViewer", () => {
     expect(lightboxKeyDown).toHaveBeenCalledOnce();
     expect(event.defaultPrevented).toBe(false);
     expect(gallery.setCurrentIndex).not.toHaveBeenCalled();
+  });
+
+  it.each(["desktop", "phone"])("keeps Delete in place but inactive during image navigation on %s", async (layout) => {
+    const phone = layout === "phone";
+    if (phone) {
+      const matchMedia = vi.mocked(window.matchMedia).getMockImplementation()!;
+      vi.mocked(window.matchMedia).mockImplementation((query) => ({ ...matchMedia(query), matches: query.includes("max-width") }));
+    }
+    const images = ["/first.jpg", "/second.jpg", "/third.jpg"];
+    const blobs = images.map(() => new Blob(["image"], { type: "image/jpeg" }));
+    const deleteRequests = images.map(() => vi.fn());
+    const gallery = {
+      ...createGalleryMock(),
+      currentPath: images[0]!,
+      filename: "first.jpg",
+      getCachedImageSrc: (index: number): string | undefined => (index === 1 ? undefined : `blob:${index}`),
+      getCachedImageBlob: (index: number) => blobs[index],
+    };
+    gallery.setCurrentIndex.mockImplementation((index: number) => {
+      gallery.currentIndex = index;
+      gallery.currentPath = images[index]!;
+      gallery.filename = gallery.currentPath.slice(1);
+      gallery.currentImageLoadPhase = index === 1 ? "fetching" : "ready";
+    });
+    mockUseCachedImageGallery.mockReturnValue(gallery);
+    const viewer = (routeIndex: number) => (
+      <SambeeThemeProvider>
+        <ImageViewer
+          connectionId="conn-1"
+          path={images[routeIndex]!}
+          images={images}
+          currentIndex={routeIndex}
+          onClose={() => {}}
+          onDeleteRequest={deleteRequests[routeIndex]}
+        />
+      </SambeeThemeProvider>
+    );
+    const { rerender } = await render(viewer(0));
+    const key = (value: string) => fireEvent.keyDown(screen.getByTestId("image-lightbox"), { key: value });
+    const openMenu = () => fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    const closeMenu = () => fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+    const getDelete = () => screen.getByRole(phone ? "menuitem" : "button", { name: "Delete file" });
+    if (phone) openMenu();
+    const deleteControl = getDelete();
+    const readyColor = getComputedStyle(deleteControl).color;
+    expect(deleteControl).not.toHaveAttribute("aria-disabled");
+    if (phone) closeMenu();
+    else await act(async () => deleteControl.focus());
+
+    key("ArrowRight");
+    rerender(viewer(0));
+    rerender(viewer(1));
+    if (phone) openMenu();
+    const pendingDelete = getDelete();
+    expect(pendingDelete).toHaveAttribute("aria-disabled", "true");
+    if (!phone) {
+      expect(pendingDelete).toBe(deleteControl);
+      expect(pendingDelete).toHaveFocus();
+      expect(getComputedStyle(pendingDelete).color).toBe(readyColor);
+    }
+    fireEvent.click(pendingDelete);
+    key("Delete");
+    for (const request of deleteRequests) expect(request).not.toHaveBeenCalled();
+    if (phone) closeMenu();
+
+    key("ArrowRight");
+    rerender(viewer(1));
+    key("ArrowLeft");
+    rerender(viewer(1));
+    key("ArrowLeft");
+    rerender(viewer(0));
+    if (phone) openMenu();
+    expect(getDelete()).not.toHaveAttribute("aria-disabled");
+    fireEvent.click(getDelete());
+    expect(deleteRequests[0]).toHaveBeenCalledOnce();
+    expect(deleteRequests[1]).not.toHaveBeenCalled();
+    expect(deleteRequests[2]).not.toHaveBeenCalled();
+    if (!phone) await act(async () => deleteControl.blur());
   });
 
   it("releases the deleted image and resets zoom while its same-index replacement loads", async () => {

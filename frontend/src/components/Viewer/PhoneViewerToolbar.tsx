@@ -282,6 +282,7 @@ export function PhoneViewerToolbar({
               disabled={command.disabled}
               onPointerDown={command.onIntent}
               onClick={() => {
+                if (command.disabled) return;
                 setMenuRequested(false);
                 setHandoff(command.opens ?? "menu");
                 command.onClick();

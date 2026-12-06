@@ -5,12 +5,13 @@ import { VIEWER_SHORTCUTS } from "../../config/keyboardShortcuts";
 import { withShortcut } from "../../hooks/useKeyboardShortcuts";
 import type { ViewerToolbarAction } from "./ViewerControls";
 
-export function useViewerDeleteAction(onDeleteRequest?: () => void) {
+export function useViewerDeleteAction(onDeleteRequest?: () => void, reserveAction = false) {
   const { t } = useTranslation();
   const label = t("fileBrowser.confirmDelete.titleFile");
   return useMemo(() => {
-    if (!onDeleteRequest) return null;
-    const shortcut = { ...VIEWER_SHORTCUTS.DELETE_FILE, description: label, handler: onDeleteRequest };
+    if (!onDeleteRequest && !reserveAction) return null;
+    const handler = () => onDeleteRequest?.();
+    const shortcut = { ...VIEWER_SHORTCUTS.DELETE_FILE, description: label, handler, enabled: Boolean(onDeleteRequest) };
     const action: ViewerToolbarAction = {
       id: shortcut.id,
       kind: "icon",
@@ -19,8 +20,9 @@ export function useViewerDeleteAction(onDeleteRequest?: () => void) {
       title: withShortcut(shortcut),
       placement: "delete",
       opens: "dialog",
-      onClick: onDeleteRequest,
+      disabled: !onDeleteRequest,
+      onClick: handler,
     };
     return { action, shortcut };
-  }, [label, onDeleteRequest]);
+  }, [label, onDeleteRequest, reserveAction]);
 }
