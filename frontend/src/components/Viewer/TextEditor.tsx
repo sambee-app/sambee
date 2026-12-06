@@ -51,9 +51,9 @@ import {
   VIEWER_EDIT_HEARTBEAT_FAILURE_THRESHOLD,
   VIEWER_EDIT_HEARTBEAT_MS,
   VIEWER_LOCK_NOTICE_DURATION_MS,
-  ViewerEditAcquisitionStatus,
   type ViewerNotice,
   ViewerNotifications,
+  ViewerProgress,
   type ViewerReadOnlyReason,
 } from "./ViewerNotifications";
 import { downloadViewerBlob } from "./viewerContent";
@@ -152,6 +152,7 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
   const [isEditing, setIsEditing] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [isAcquiring, setIsAcquiring] = useState(false);
+  const [isClosing, setIsClosing] = useState(false);
   const [readOnlyReason, setReadOnlyReason] = useState<TextReadOnlyReason | null>(null);
   const [lockNoticeOccurrence, setLockNoticeOccurrence] = useState(0);
   const [heartbeatWarning, setHeartbeatWarning] = useState(false);
@@ -265,7 +266,8 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
 
   const unsavedChangesDialogOpen = pendingUnsavedChangesAction !== null;
   const hasUnsavedChanges = isEditing && draftContent !== editBaselineContentRef.current;
-  const editorShouldBeReadOnly = !isEditing || isAcquiring || readOnlyReason !== null || Boolean(isSaving && pendingUnsavedChangesAction);
+  const editorShouldBeReadOnly =
+    !isEditing || isAcquiring || isClosing || readOnlyReason !== null || Boolean(isSaving && pendingUnsavedChangesAction);
 
   const {
     beginBaselineSyncWindow,
@@ -535,9 +537,14 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
   const closeViewer = useCallback(async () => {
     clearPendingBaselineSync();
     clearBaselineSyncWindow();
-    await releaseEditSession();
-    setPendingUnsavedChangesAction(null);
-    onClose();
+    setIsClosing(true);
+    try {
+      await releaseEditSession();
+      setPendingUnsavedChangesAction(null);
+      onClose();
+    } finally {
+      setIsClosing(false);
+    }
   }, [clearBaselineSyncWindow, clearPendingBaselineSync, onClose, releaseEditSession]);
 
   const handleEnterEditMode = useCallback(
@@ -821,12 +828,29 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
     ]
   );
 
+  const canSave =
+    !isReadOnly &&
+    !loading &&
+    !error &&
+    !exceedsEditorLimit &&
+    !editorShouldBeReadOnly &&
+    !isSaving &&
+    !isTransitioning &&
+    !routedEditing.isExiting;
+  const editorIsClosing = isClosing || routedEditing.isExiting;
+  const saveBusy =
+    !error &&
+    !exceedsEditorLimit &&
+    readOnlyReason === null &&
+    !isTransitioning &&
+    (editorIsClosing ? isEditing && !loading : !isEditing && !recoveryDraft);
   const handleSave = useCallback(async () => {
+    if (!canSave) return;
     await persistDraft("stay-edit");
-  }, [persistDraft]);
+  }, [canSave, persistDraft]);
 
   const handleRequestClose = useCallback(async () => {
-    if (isSaving) return;
+    if (isSaving || isClosing) return;
     editActivation.current += 1;
     if (hasUnsavedChanges) {
       preserveTextEditorSelection(editorRef);
@@ -835,7 +859,7 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
     }
 
     await closeViewer();
-  }, [closeViewer, hasUnsavedChanges, isSaving]);
+  }, [closeViewer, hasUnsavedChanges, isClosing, isSaving]);
 
   const closeSearchPanel = useCallback(({ preserveQuery, restoreEditorFocus }: { preserveQuery: boolean; restoreEditorFocus: boolean }) => {
     setSearchPanelOpen(false);
@@ -1069,7 +1093,7 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
         ...COMMON_SHORTCUTS.SAVE,
         handler: (): void => void handleSave(),
         allowInInput: true,
-        enabled: !editorShouldBeReadOnly && !isSaving,
+        enabled: canSave,
       },
       { ...COMMON_SHORTCUTS.CLOSE, handler: handleEscape, allowInInput: false, enabled: !unsavedChangesDialogOpen },
       { ...BROWSER_SHORTCUTS.SHOW_HELP_ALTERNATE, handler: () => setShowEditorHelp(true) },
@@ -1077,6 +1101,7 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
     [
       canNavigate,
       canReplace,
+      canSave,
       editorSearchState.isSearchable,
       error,
       exceedsEditorLimit,
@@ -1111,7 +1136,7 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
   });
 
   const toolbarActions = useMemo(() => {
-    const actions: ViewerToolbarAction[] = isEditing
+    const actions: ViewerToolbarAction[] = !isReadOnly
       ? [
           createSaveToolbarAction({
             id: "save-text",
@@ -1119,7 +1144,8 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
               void handleSave();
             },
             isMobile,
-            disabled: editorShouldBeReadOnly || isSaving || exceedsEditorLimit,
+            disabled: !canSave,
+            busy: saveBusy,
           }),
         ]
       : [];
@@ -1135,19 +1161,7 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
       });
     }
     return actions;
-  }, [
-    editorShouldBeReadOnly,
-    exceedsEditorLimit,
-    handleEnterEditMode,
-    handleSave,
-    isAcquiring,
-    isEditing,
-    isMobile,
-    isSaving,
-    isTransitioning,
-    readOnlyReason,
-    t,
-  ]);
+  }, [canSave, handleEnterEditMode, handleSave, isAcquiring, isMobile, isReadOnly, isSaving, isTransitioning, readOnlyReason, saveBusy, t]);
 
   const unsavedChangesIndicator = hasUnsavedChanges ? (
     <Box
@@ -1177,7 +1191,6 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
     <Box sx={{ display: "flex", alignItems: "center", gap: isMobile ? 0.75 : 1 }}>
       {unsavedChangesIndicator}
       {readOnlyIndicator}
-      <ViewerEditAcquisitionStatus acquiring={isAcquiring && !isTransitioning} />
     </Box>
   );
 
@@ -1212,6 +1225,12 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
       }
     };
   }, []);
+
+  let editProgressMessage = null;
+  if (!loading && !error && !exceedsEditorLimit && !isTransitioning) {
+    if (editorIsClosing) editProgressMessage = t("viewer.edit.closingEditor");
+    else if (isAcquiring) editProgressMessage = t("viewer.text.acquiring");
+  }
 
   return (
     <>
@@ -1266,7 +1285,6 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
               phoneStatus={{
                 readOnly: isReadOnly || readOnlyReason !== null || exceedsEditorLimit,
                 unsaved: hasUnsavedChanges,
-                acquisition: <ViewerEditAcquisitionStatus acquiring={isAcquiring && !isTransitioning} reserveSpace={false} />,
               }}
               toolbarBackground={toolbarBg}
               toolbarText={toolbarText}
@@ -1358,122 +1376,129 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
           />
           {nativeSharing.failureDialog}
 
-          <Box
-            ref={contentRef}
-            data-testid="text-editor-content"
-            tabIndex={0}
-            sx={{
-              flex: 1,
-              display: "flex",
-              flexDirection: "column",
-              overflow: "hidden",
-              minHeight: 0,
-              width: "100%",
-              paddingBottom: "env(safe-area-inset-bottom, 0px)",
-              backgroundColor: viewerBg,
-              "&:focus": { outline: "none" },
-            }}
-          >
-            {loading ? (
-              <Box sx={{ display: "flex", justifyContent: "center", alignItems: "center", height: "100%" }}>
-                <CircularProgress />
-              </Box>
-            ) : error ? (
-              <Box sx={{ p: 2 }}>
-                <Alert
-                  severity="error"
-                  sx={{ overflowWrap: "anywhere" }}
-                  action={
-                    <Button
-                      color="inherit"
-                      size="small"
-                      startIcon={<Refresh />}
-                      onClick={() => setContentLoadAttempt((attempt) => attempt + 1)}
-                    >
-                      {t("common.actions.retry")}
-                    </Button>
-                  }
-                >
-                  {error}
-                </Alert>
-              </Box>
-            ) : exceedsEditorLimit ? (
-              <Box sx={{ p: 2, pb: VIEWER_SCROLL_END_PADDING, overflow: "auto" }}>
-                <Alert severity="warning" sx={{ mb: 2 }}>
-                  {t("viewer.text.limitMessage", {
-                    currentSizeMb: (contentSizeBytes / (1024 * 1024)).toFixed(1),
-                    maxSizeMb: (maxFileSizeBytes / (1024 * 1024)).toFixed(0),
-                  })}
-                </Alert>
-                <Box
-                  component="pre"
-                  sx={{ m: 0, whiteSpace: "pre-wrap", wordBreak: "break-word", color: viewerText, fontFamily: "monospace" }}
-                >
-                  {content}
+          <Box sx={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", position: "relative" }}>
+            <Box
+              ref={contentRef}
+              data-testid="text-editor-content"
+              tabIndex={0}
+              sx={{
+                flex: 1,
+                display: "flex",
+                flexDirection: "column",
+                overflow: "hidden",
+                minHeight: 0,
+                width: "100%",
+                paddingBottom: "env(safe-area-inset-bottom, 0px)",
+                backgroundColor: viewerBg,
+                "&:focus": { outline: "none" },
+              }}
+            >
+              {loading ? (
+                <Box sx={{ display: "flex", justifyContent: "center", alignItems: "center", height: "100%" }}>
+                  <CircularProgress />
                 </Box>
-              </Box>
-            ) : (
-              <Box
-                sx={{
-                  p: 0,
-                  flex: 1,
-                  minHeight: 0,
-                  display: "flex",
-                  overflow: "hidden",
-                  "& .sambee-text-editor": {
+              ) : error ? (
+                <Box sx={{ p: 2 }}>
+                  <Alert
+                    severity="error"
+                    sx={{ overflowWrap: "anywhere" }}
+                    action={
+                      <Button
+                        color="inherit"
+                        size="small"
+                        startIcon={<Refresh />}
+                        onClick={() => setContentLoadAttempt((attempt) => attempt + 1)}
+                      >
+                        {t("common.actions.retry")}
+                      </Button>
+                    }
+                  >
+                    {error}
+                  </Alert>
+                </Box>
+              ) : exceedsEditorLimit ? (
+                <Box sx={{ p: 2, pb: VIEWER_SCROLL_END_PADDING, overflow: "auto" }}>
+                  <Alert severity="warning" sx={{ mb: 2 }}>
+                    {t("viewer.text.limitMessage", {
+                      currentSizeMb: (contentSizeBytes / (1024 * 1024)).toFixed(1),
+                      maxSizeMb: (maxFileSizeBytes / (1024 * 1024)).toFixed(0),
+                    })}
+                  </Alert>
+                  <Box
+                    component="pre"
+                    sx={{ m: 0, whiteSpace: "pre-wrap", wordBreak: "break-word", color: viewerText, fontFamily: "monospace" }}
+                  >
+                    {content}
+                  </Box>
+                </Box>
+              ) : (
+                <Box
+                  sx={{
+                    p: 0,
                     flex: 1,
                     minHeight: 0,
-                    [CODEMIRROR_EDITOR_HORIZONTAL_INSET_CSS_VARIABLE]: muiTheme.spacing(CODEMIRROR_EDITOR_CONTENT_PADDING.xs),
-                    [muiTheme.breakpoints.up("sm")]: {
-                      [CODEMIRROR_EDITOR_HORIZONTAL_INSET_CSS_VARIABLE]: muiTheme.spacing(CODEMIRROR_EDITOR_CONTENT_PADDING.sm),
+                    display: "flex",
+                    overflow: "hidden",
+                    "& .sambee-text-editor": {
+                      flex: 1,
+                      minHeight: 0,
+                      [CODEMIRROR_EDITOR_HORIZONTAL_INSET_CSS_VARIABLE]: muiTheme.spacing(CODEMIRROR_EDITOR_CONTENT_PADDING.xs),
+                      [muiTheme.breakpoints.up("sm")]: {
+                        [CODEMIRROR_EDITOR_HORIZONTAL_INSET_CSS_VARIABLE]: muiTheme.spacing(CODEMIRROR_EDITOR_CONTENT_PADDING.sm),
+                      },
                     },
-                  },
-                  "& .sambee-text-editor .cm-content": {
-                    pt: CODEMIRROR_EDITOR_CONTENT_PADDING,
-                  },
-                }}
-              >
-                <MarkdownEditorErrorBoundary
-                  key={editorBoundaryKey}
-                  title={t("viewer.text.editorCrashTitle")}
-                  description={t("viewer.text.editorCrashMessage")}
-                  retryLabel={t("viewer.edit.retryEditor")}
-                  returnToPreviewLabel={t("common.actions.close")}
-                  onError={(editorError) =>
-                    logError("Text editor crashed; retry the editor or close the file", { error: editorError, connectionId, path })
-                  }
-                  onRetry={() => {
-                    setEditError(null);
-                    setEditorBoundaryKey((previousKey) => previousKey + 1);
-                  }}
-                  onReturnToPreview={() => {
-                    void handleRequestClose();
+                    "& .sambee-text-editor .cm-content": {
+                      pt: CODEMIRROR_EDITOR_CONTENT_PADDING,
+                    },
                   }}
                 >
-                  <TextCodeEditor
-                    ref={editorRef}
-                    className="sambee-text-editor"
-                    text={isEditing ? draftContent : content}
-                    filename={filename}
-                    theme={textEditorTheme}
-                    onChange={handleEditorChange}
-                    onUserEdit={handleEditorUserEdit}
-                    ariaLabel={t("viewer.text.editorLabel")}
-                    autoFocus={true}
-                    readOnly={editorShouldBeReadOnly || routedEditing.isExiting || isTransitioning}
-                    lineWrapping={wordWrapEnabled}
-                    searchText={searchPanelOpen ? searchText : ""}
-                    searchOpen={searchPanelOpen}
-                    searchAutoNavigate={searchAutoNavigate}
-                    searchCaseSensitive={searchCaseSensitive}
-                    onSearchStateChange={handleEditorSearchStateChange}
-                    searchRegexp={searchRegexp}
-                    searchReplaceText={searchReplaceText}
-                    searchWholeWord={searchWholeWord}
-                  />
-                </MarkdownEditorErrorBoundary>
-              </Box>
-            )}
+                  <MarkdownEditorErrorBoundary
+                    key={editorBoundaryKey}
+                    title={t("viewer.text.editorCrashTitle")}
+                    description={t("viewer.text.editorCrashMessage")}
+                    retryLabel={t("viewer.edit.retryEditor")}
+                    returnToPreviewLabel={t("common.actions.close")}
+                    onError={(editorError) =>
+                      logError("Text editor crashed; retry the editor or close the file", { error: editorError, connectionId, path })
+                    }
+                    onRetry={() => {
+                      setEditError(null);
+                      setEditorBoundaryKey((previousKey) => previousKey + 1);
+                    }}
+                    onReturnToPreview={() => {
+                      void handleRequestClose();
+                    }}
+                  >
+                    <TextCodeEditor
+                      ref={editorRef}
+                      className="sambee-text-editor"
+                      text={isEditing ? draftContent : content}
+                      filename={filename}
+                      theme={textEditorTheme}
+                      onChange={handleEditorChange}
+                      onUserEdit={handleEditorUserEdit}
+                      ariaLabel={t("viewer.text.editorLabel")}
+                      autoFocus={true}
+                      readOnly={editorShouldBeReadOnly || routedEditing.isExiting || isTransitioning}
+                      lineWrapping={wordWrapEnabled}
+                      searchText={searchPanelOpen ? searchText : ""}
+                      searchOpen={searchPanelOpen}
+                      searchAutoNavigate={searchAutoNavigate}
+                      searchCaseSensitive={searchCaseSensitive}
+                      onSearchStateChange={handleEditorSearchStateChange}
+                      searchRegexp={searchRegexp}
+                      searchReplaceText={searchReplaceText}
+                      searchWholeWord={searchWholeWord}
+                    />
+                  </MarkdownEditorErrorBoundary>
+                </Box>
+              )}
+            </Box>
+            <ViewerProgress
+              key={JSON.stringify([connectionId, path])}
+              message={editProgressMessage}
+              suppressed={Boolean(unsavedChangesDialogOpen || recoveryDraft || conflict)}
+            />
           </Box>
         </Box>
       </Dialog>

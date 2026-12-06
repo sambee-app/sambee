@@ -40,17 +40,23 @@ Index-based directory navigation and recent file access have been combined into 
 
 ## Viewers and Editors
 
+### Desktop Toolbar
+
+Toolbar controls stay in place as PDFs load, as you move between images, and as you switch between preview and editing in Markdown.
+
 ### Mobile Toolbar
 
-The mobile viewer/editor toolbar has been improved to provide more space for the filename and essential controls. Secondary commands are available from a More Actions menu.
+The mobile viewer and editor toolbar gives the filename and essential controls more space. Secondary commands are available from **More actions**.
 
 ### Delete from Viewers
 
-You can now delete a file from the image, Markdown, or PDF viewer. On a phone, select **More actions** > **Delete file**. On a desktop, select the Delete icon in the toolbar or press <kbd>Del</kbd>.
+You can now delete a file from the image, Markdown, or PDF viewer. On a phone or in the desktop Markdown preview, select **More actions** > **Delete file**. In the desktop image and PDF viewers, select the Delete icon. On a desktop, you can also press <kbd>Del</kbd>.
 
 ### Image Viewer
 
 - If an image can't be opened, the viewer no longer shows the previous image behind the error message.
+- When images load slowly, users get visual feedback via a spinner, similar to PDF viewer.
+- For images that require conversion and exceed the preview limit, Sambee now immediately shows the file size and the limit and doesn't read the full file anymore.
 
 ### PDF Viewer
 
@@ -63,10 +69,13 @@ Mobile devices (phones):
 
 ### Markdown Viewer
 
+- On desktop, some icons were moved to a **More actions** menu.
 - Links in printed documents are now underlined and use the theme's link color instead of black.
 
 ### Text and Markdown Editors
 
+- During a slow transition from Markdown viewer to editor, a progress indicator provides visual feedback.
+- In the text editor, **Save** stays visible but inactive while the editor opens or closes on a writable connection.
 - Find and replace now save recent search and replacement terms consistently.
 - If an edit lock expires, for example while your computer sleeps, Sambee keeps your changes and tries to resume editing when it detects the loss. It does not repeat a failed Save. If the editor stays read-only, use **Retry editing** when it is available.
 - Scroll past end: you can now scroll the last line near the top of the editor.

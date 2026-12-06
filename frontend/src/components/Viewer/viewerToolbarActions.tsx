@@ -10,6 +10,7 @@ interface CommonViewerToolbarActionOptions {
   onClick: () => void;
   isMobile: boolean;
   disabled?: boolean;
+  busy?: boolean;
   id?: string;
 }
 
@@ -32,6 +33,7 @@ function createIconToolbarAction({
   icon,
   onClick,
   disabled,
+  busy,
   title,
   placement,
 }: {
@@ -40,6 +42,7 @@ function createIconToolbarAction({
   icon: React.ReactNode;
   onClick: () => void;
   disabled?: boolean;
+  busy?: boolean;
   title?: string;
   placement?: "save";
 }): ViewerToolbarAction {
@@ -50,6 +53,7 @@ function createIconToolbarAction({
     icon,
     onClick,
     disabled,
+    busy,
     title,
     placement,
   };
@@ -75,6 +79,7 @@ export function createSaveToolbarAction({
   onClick,
   isMobile,
   disabled,
+  busy,
   id = "save",
 }: CommonViewerToolbarActionOptions): ViewerToolbarAction {
   return createIconToolbarAction({
@@ -83,6 +88,7 @@ export function createSaveToolbarAction({
     icon: <Save fontSize={getToolbarIconFontSize(isMobile)} />,
     onClick,
     disabled,
+    busy,
     title: withShortcut(COMMON_SHORTCUTS.SAVE),
     placement: "save",
   });

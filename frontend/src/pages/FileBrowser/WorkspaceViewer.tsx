@@ -224,6 +224,7 @@ export function WorkspaceViewer({
           <DynamicViewer
             connectionId={connectionId}
             isReadOnly={isConnectionReadOnly(connection)}
+            canDelete={isConnectionWritable(connection) && !info.virtualSource}
             deletePending={deletePending}
             onDeleteRequest={
               selection && !pendingTarget && !uncertain.current.has(targetKey(selection))

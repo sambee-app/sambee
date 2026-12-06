@@ -86,6 +86,8 @@
       "closeConfirm": "Há alterações não salvas. Fechar o visualizador mesmo assim?",
       "editorLabel": "Editor de Markdown",
       "editorLoadTitle": "Não foi possível carregar o editor",
+      "openingEditor": "A abrir o editor…",
+      "closingEditor": "A fechar o editor…",
       "editorLoadMessage": "Não foi possível carregar o editor de Markdown. O rascunho continua na memória. Tente abrir o editor novamente ou volte à prévia em modo somente de leitura.",
       "editorLoadFailedReason": "Não foi possível carregar o código do editor.",
       "editorCrashTitle": "Editor indisponível",
@@ -175,6 +177,7 @@
       "asFile": "Compartilhar como arquivo",
       "asText": "Compartilhar como texto"
     },
+    "loadingImage": "A carregar imagem: {{filename}}",
     "slowImage": "Esta imagem está a demorar mais do que o habitual.",
     "slowPdf": "Este PDF está a demorar mais do que o habitual.",
     "pdfLoadFailed": "Não foi possível carregar o documento PDF",

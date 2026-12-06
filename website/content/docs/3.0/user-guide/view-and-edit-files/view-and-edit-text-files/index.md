@@ -4,6 +4,8 @@ title = "View and Edit Text Files"
 
 Edit supported text files directly in their existing storage. **Save** writes to the source file; read-only storage cannot be edited. Local files require [Companion access](../../use-local-drives-and-desktop-apps/access-local-drives/). See [Text File Support and Syntax Highlighting](../../reference/text-file-support-and-syntax-highlighting/) for formats and limits, or [Edit Markdown](../edit-markdown/) for rendered table editing.
 
+In the desktop Markdown preview, open **More actions** to print or delete the file. **Keyboard shortcuts** in that menu shows the shortcuts for the current mode.
+
 ## Saving and Locks
 
 Files without write permission, files on read-only connections, ZIP members, and files above the configured editing limit stay read-only. You can still read or download them.

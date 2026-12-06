@@ -74,6 +74,7 @@ export interface MarkdownRichEditorProps {
   ariaLabel: string;
   theme: MarkdownEditorThemeOptions;
   autoFocus?: boolean;
+  onReady?: () => void;
   readOnly?: boolean;
   lineWrapping?: boolean;
   className?: string;
@@ -273,6 +274,7 @@ const MarkdownRichEditor = forwardRef<MarkdownRichEditorHandle, MarkdownRichEdit
       ariaLabel,
       theme,
       autoFocus = false,
+      onReady,
       readOnly = false,
       lineWrapping = true,
       className,
@@ -916,6 +918,7 @@ const MarkdownRichEditor = forwardRef<MarkdownRichEditorHandle, MarkdownRichEdit
         extensions={extensions}
         readOnly={readOnly}
         autoFocus={autoFocus}
+        onReady={onReady}
         ariaLabel={ariaLabel}
         onChange={handleChange}
         onUserEdit={onUserEdit}

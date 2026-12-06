@@ -80,6 +80,7 @@ interface MockMarkdownViewerApiOptions {
   initialMarkdown: string;
   filePath?: string;
   additionalFilePaths?: readonly string[];
+  mimeType?: (path: string) => string;
   themeId?: () => string;
   wordWrapEnabled?: boolean;
   userRole?: "user" | "admin";
@@ -101,6 +102,18 @@ async function fulfillJson(route: ViewerApiRoute, json: unknown, status = 200): 
     contentType: "application/json",
     body: JSON.stringify(json),
   });
+}
+
+function onlyEntry<T>(entries: readonly T[], label: string): T {
+  const [entry] = entries;
+  if (entries.length !== 1 || entry === undefined) throw new Error(`Expected one ${label}; found ${entries.length}`);
+  return entry;
+}
+
+async function readUploadedFile(uploads: readonly { body: Buffer<ArrayBuffer>; contentType: string }[]): Promise<string> {
+  const upload = onlyEntry(uploads, "upload");
+  const form = await new Response(upload.body, { headers: { "Content-Type": upload.contentType } }).formData();
+  return onlyEntry([...form.values()].filter((value): value is File => typeof value !== "string"), "uploaded file").text();
 }
 
 async function mockMarkdownViewerApi(page: Page, options: MockMarkdownViewerApiOptions): Promise<void> {
@@ -202,7 +215,7 @@ test("keeps stacked search rows and keyboard focus aligned when a desktop pane r
   await expect(list).toBeFocused();
 });
 
-function createMarkdownViewerApiHandler({ initialMarkdown, filePath = DEMO_PATH, additionalFilePaths = [], themeId = () => "sambee-light", wordWrapEnabled, userRole = "admin", accessMode = "read_write", includeDirectory, includeZip, existingFilePaths, onUploadBody }: MockMarkdownViewerApiOptions): (route: ViewerApiRoute) => Promise<void> {
+function createMarkdownViewerApiHandler({ initialMarkdown, filePath = DEMO_PATH, additionalFilePaths = [], mimeType = (path) => path.endsWith(".md") ? "text/markdown" : "text/plain", themeId = () => "sambee-light", wordWrapEnabled, userRole = "admin", accessMode = "read_write", includeDirectory, includeZip, existingFilePaths, onUploadBody }: MockMarkdownViewerApiOptions): (route: ViewerApiRoute) => Promise<void> {
   let currentMarkdown = initialMarkdown;
   let currentWordWrap = wordWrapEnabled ?? null;
 
@@ -364,7 +377,7 @@ function createMarkdownViewerApiHandler({ initialMarkdown, filePath = DEMO_PATH,
             type: "file",
             is_readable: true,
             size: currentMarkdown.length,
-            mime_type: entryPath.endsWith(".md") ? "text/markdown" : "text/plain",
+            mime_type: mimeType(entryPath),
             modified_at: "2026-04-12T12:00:00Z",
           })),
           ...(includeDirectory
@@ -465,7 +478,7 @@ async function createCacheableViewerProxy(options: MockMarkdownViewerApiOptions)
   const dist = resolve(fileURLToPath(new URL("../dist/", import.meta.url)));
   const requests: string[] = [];
   const errors: string[] = [];
-  const uploads: { body: Buffer; contentType: string }[] = [];
+  const uploads: { body: Buffer<ArrayBuffer>; contentType: string }[] = [];
   const server = createServer((request, response) => {
     void (async () => {
       const url = new URL(request.url ?? "/", CACHE_PROOF_ORIGIN);
@@ -528,9 +541,285 @@ async function openMarkdownViewer(page: Page): Promise<void> {
   await page.getByRole("button", { name: `File: ${DEMO_PATH}` }).click();
 }
 
+test.describe("desktop viewer toolbar stability", () => {
+  const viewport = { width: 780, height: 760 };
+  const tolerance = 1;
+  const longName = "A filename long enough to require truncation in the narrow desktop viewer toolbar ".repeat(2).trim();
+
+  async function openFile(page: Page, name: string) {
+    await page.addLocatorHandler(page.getByRole("dialog", { name: "Update available" }), async (dialog) => {
+      await dialog.getByRole("button", { name: "Later", exact: true }).click();
+    });
+    await page.goto("/browse/smb/demo");
+    const compact = page.getByRole("button", { name: `File: ${name}`, exact: true });
+    const desktop = page.getByRole("button", { name, exact: true });
+    await compact.or(desktop).click();
+  }
+
+  function button(page: Page, name: string) {
+    const button = page.getByRole("dialog").getByRole("button", { name, exact: true }).filter({ visible: true });
+    return name === "Close" ? button.and(page.getByTitle("Close (Esc)", { exact: true })) : button;
+  }
+
+  async function position(control: Locator) {
+    await expect(control).toBeVisible();
+    const { x, y, width } = await control.evaluate((element) => {
+      const { x, y, width } = element.getBoundingClientRect();
+      return { x, y, width };
+    });
+    expect(x, "Control must stay inside the viewport").toBeGreaterThanOrEqual(0);
+    expect(x + width, "Control must stay inside the viewport").toBeLessThanOrEqual(viewport.width);
+    return { x, y, width };
+  }
+
+  async function expectStable(controls: Locator[], before: Awaited<ReturnType<typeof position>>[]) {
+    const current = await Promise.all(controls.map(position));
+    for (const [index, old] of before.entries()) {
+      const now = current[index]!;
+      expect(Math.abs(now.x - old.x), `Control ${index + 1}: horizontal shift`).toBeLessThanOrEqual(tolerance);
+      expect(Math.abs(now.y - old.y), `Control ${index + 1}: vertical shift`).toBeLessThanOrEqual(tolerance);
+      expect(Math.abs(now.width - old.width), `Control ${index + 1}: width change`).toBeLessThanOrEqual(tolerance);
+    }
+  }
+
+  function onePagePdf() {
+    const objects = [
+      "<< /Type /Catalog /Pages 2 0 R >>",
+      "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+      "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << >> >>",
+    ];
+    let pdf = "%PDF-1.4\n";
+    const offsets = objects.map((value, i) => {
+      const offset = pdf.length;
+      pdf += `${i + 1} 0 obj\n${value}\nendobj\n`;
+      return offset;
+    });
+    return `${pdf}xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${offsets.map(offset => `${String(offset).padStart(10, "0")} 00000 n \n`).join("")}trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${pdf.length}\n%%EOF\n`;
+  }
+
+  test.use({ viewport });
+
+  for (const width of [viewport.width, 390]) {
+    test(`Escape from Markdown Find returns keyboard scrolling to the preview at ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ ...viewport, width });
+      const markdown = Array.from({ length: 60 }, (_, index) => `Paragraph ${index + 1}`).join("\n\n");
+      await mockMarkdownViewerApi(page, { initialMarkdown: markdown });
+      await openFile(page, DEMO_PATH);
+      const content = page.getByTestId("markdown-viewer-content");
+      await expect(content.getByText("Paragraph 60", { exact: true })).toBeAttached();
+      if (width === viewport.width) {
+        await button(page, "Search").click();
+      } else {
+        await button(page, "More actions").click();
+        await page.getByRole("menuitem", { name: "Find", exact: true }).click();
+      }
+      const find = page.getByPlaceholder("Search", { exact: true });
+      await expect(find).toBeFocused();
+
+      await page.keyboard.press("Escape");
+      await expect(find).toHaveCount(0);
+      await expect(content).toBeFocused();
+      await page.keyboard.press("ArrowDown");
+      const scrollTop = () => content.evaluate((element) => element.scrollTop);
+      await expect.poll(scrollTop).toBeGreaterThan(0);
+      const scrolled = await scrollTop();
+      await page.keyboard.press("ArrowUp");
+      await expect.poll(scrollTop).toBeLessThan(scrolled);
+    });
+  }
+
+  test("PDF keeps page navigation and Delete in place before and after loading", async ({ page }) => {
+    const filename = `${longName}.pdf`;
+    await mockMarkdownViewerApi(page, { initialMarkdown: "", filePath: filename, mimeType: () => "application/pdf" });
+    const download = Promise.withResolvers<void>();
+    await page.route(`**/api/viewer/${DEMO_CONNECTION_ID}/file?**`, async (route) => {
+      await download.promise;
+      await route.fulfill({ contentType: "application/pdf", body: onePagePdf() });
+    });
+    const input = page.getByRole("textbox", { name: "Page number" });
+    const remove = button(page, "Delete file");
+    const controls = [input, remove, button(page, "Zoom in"), button(page, "Close")];
+    try {
+      await openFile(page, filename);
+      await expect(input).toBeDisabled();
+      await expect(input).toHaveValue("");
+      await expect(remove).toBeDisabled();
+      const before = await Promise.all(controls.map(position));
+      const progress = page.getByTestId("pdf-loading-overlay");
+      await expect(progress.getByRole("status", { name: "Loading PDF" })).toBeVisible();
+      await expect(progress.locator(".MuiCircularProgress-root")).toHaveCSS("width", "40px");
+      download.resolve();
+      await expect(input).toBeEnabled();
+      await expect(input).toHaveValue("1");
+      await expect(remove).toBeEnabled();
+      await expect(progress).toHaveCount(0);
+      await expectStable(controls, before);
+    } finally {
+      download.resolve();
+    }
+  });
+
+  test("image navigation keeps the displayed image controls steady and blocks stale Delete", async ({ page }) => {
+    const first = `${longName}.png`;
+    const second = `Next - ${longName}.png`;
+    const image = await readFile(new URL("../public/icons/icon-180.png", import.meta.url));
+    await mockMarkdownViewerApi(page, { initialMarkdown: "", filePath: first, additionalFilePaths: [second], mimeType: () => "image/png" });
+    const download = Promise.withResolvers<void>();
+    await page.route(`**/api/viewer/${DEMO_CONNECTION_ID}/file?**`, async route => {
+      if (new URL(route.request().url()).searchParams.get("path") === second) await download.promise;
+      await route.fulfill({ contentType: "image/png", body: image });
+    });
+    const remove = button(page, "Delete file");
+    const zoom = button(page, "Zoom in");
+    const controls = [zoom, remove, button(page, "Download"), button(page, "Close")];
+    await page.clock.install();
+    try {
+      await openFile(page, first);
+      await expect(remove).toBeEnabled();
+      const before = await Promise.all(controls.map(position));
+      await button(page, "Next").click();
+      await expect(remove).toBeDisabled();
+      await expect(zoom).toBeEnabled();
+      await expect(page.getByRole("dialog").getByTitle(first, { exact: true })).toBeVisible();
+      const progress = page.getByTestId("image-loading-overlay");
+      const status = progress.getByRole("status", { name: `Loading image: ${second}` });
+      const ring = progress.locator(".MuiCircularProgress-root");
+      const slowMessage = status.getByText("This image is taking longer than usual.");
+      await expect(status).toHaveCount(1);
+      await expect(progress).toHaveCSS("background-color", "rgba(0, 0, 0, 0.6)");
+      await expect(progress).toHaveCSS("pointer-events", "none");
+      await expect(progress.getByText(`Loading image: ${second}`, { exact: true })).toHaveCSS("clip-path", "inset(50%)");
+      await expect(slowMessage).toBeHidden();
+      await expect(progress.getByRole("button", { name: "Cancel" })).toHaveCount(0);
+      await expect(ring).toHaveCSS("width", "40px");
+      const [viewport, spinner, galleryArea] = await Promise.all([
+        progress.boundingBox(),
+        ring.boundingBox(),
+        page.getByRole("region", { name: "Photo gallery" }).boundingBox(),
+      ]);
+      if (!viewport || !spinner || !galleryArea) throw new Error("Expected the gallery progress to be visible");
+      expect(viewport).toEqual({ x: 0, width: page.viewportSize()?.width, y: galleryArea.y, height: galleryArea.height });
+      expect(Math.abs(viewport.x + viewport.width / 2 - spinner.x - spinner.width / 2)).toBeLessThan(1);
+      expect(Math.abs(viewport.y + viewport.height / 2 - spinner.y - spinner.height / 2)).toBeLessThan(1);
+      await page.clock.fastForward(5_000);
+      const cancel = progress.getByRole("button", { name: "Cancel" });
+      await expect(slowMessage).toBeVisible();
+      await expect(cancel).toBeVisible();
+      await expect(cancel).toHaveCSS("pointer-events", "auto");
+      await expect(progress).toHaveCSS("background-color", "rgba(0, 0, 0, 0.6)");
+      expect(await progress.boundingBox()).toEqual(viewport);
+      await expectStable(controls, before);
+      await page.keyboard.press("Delete");
+      await expect(page.getByRole("dialog", { name: "Delete file" })).toHaveCount(0);
+      download.resolve();
+      await expect(page.getByRole("dialog").getByTitle(second, { exact: true })).toBeVisible();
+      await expect(progress).toHaveCount(0);
+      await expect(remove).toBeEnabled();
+      await expectStable(controls, before);
+    } finally {
+      download.resolve();
+    }
+  });
+
+  test("Markdown keeps toolbar geometry and focus through a rejected lock and a successful retry", async ({ page }) => {
+    const filename = `${longName}.md`;
+    await mockMarkdownViewerApi(page, { initialMarkdown: "# Preview content", filePath: filename });
+    const lock = Promise.withResolvers<void>();
+    await page.route((url) => url.pathname === `/api/browse/${DEMO_CONNECTION_ID}/lock`, async (route) => {
+      if (route.request().method() !== "POST") return route.fallback();
+      await lock.promise;
+      await fulfillJson(route, { detail: "File is locked" }, 409);
+    }, { times: 1 });
+    const search = button(page, "Search");
+    const more = button(page, "More actions");
+    const stable = [search, button(page, "Download"), more, button(page, "Close")];
+    try {
+      await openFile(page, filename);
+      const preview = page.getByRole("heading", { name: "Preview content" });
+      const edit = button(page, "Edit");
+      await expect(edit).toBeEnabled();
+      const editColor = await edit.evaluate((element) => getComputedStyle(element).color);
+      const before = await Promise.all([...stable, edit].map(position));
+      await search.click();
+      const closeSearch = button(page, "Close search");
+      await expect(closeSearch).toBeVisible();
+      await expectStable([...stable, edit], before);
+      await closeSearch.click();
+      await expect(search).toBeFocused();
+      await edit.click();
+      await expect(edit).toBeFocused();
+      await expect(edit).toHaveAttribute("aria-disabled", "true");
+      await expect(edit).toHaveAttribute("aria-busy", "true");
+      await expect(edit).toHaveCSS("color", editColor);
+      await expect(edit.getByTestId("EditIcon")).toBeVisible();
+      await expect(page.getByRole("status", { name: "Opening editor..." })).toBeVisible();
+      await expect(preview).toBeVisible();
+      await expectStable([...stable, edit], before);
+
+      lock.resolve();
+      const retry = button(page, "Retry editing");
+      await expect(retry).toBeFocused();
+      await expect(preview).toBeVisible();
+      await expectStable([...stable, retry], before);
+      await retry.click();
+
+      const editor = page.getByRole("textbox", { name: "Markdown editor" });
+      await expect(editor).toBeFocused();
+      const save = button(page, "Save");
+      await expect(save).toBeEnabled();
+      await expect(save).toHaveCSS("color", editColor);
+      await expectStable([...stable, save], before);
+      await more.click();
+      const menu = page.getByRole("menu", { name: "More actions" });
+      await expect(menu.getByRole("menuitem", { name: "Keyboard shortcuts" })).toBeVisible();
+      await expect(menu.getByRole("menuitem", { name: "Print" })).toHaveCount(0);
+      await page.keyboard.press("Escape");
+      await expect(more).toBeFocused();
+    } finally {
+      lock.resolve();
+    }
+  });
+
+  test("Markdown keeps Save at full contrast while returning to the viewer", async ({ page }) => {
+    await mockMarkdownViewerApi(page, { initialMarkdown: "# Preview content" });
+    const release = Promise.withResolvers<void>();
+    await page.route((url) => url.pathname === `/api/browse/${DEMO_CONNECTION_ID}/lock`, async (route) => {
+      if (route.request().method() !== "DELETE") return route.fallback();
+      await release.promise;
+      await route.fallback();
+    });
+
+    try {
+      await openFile(page, DEMO_PATH);
+      const edit = button(page, "Edit");
+      await edit.click();
+      const save = button(page, "Save");
+      await expect(save).toBeEnabled();
+      const saveColor = await save.evaluate((element) => getComputedStyle(element).color);
+      const before = await position(save);
+
+      await button(page, "Close").click();
+      await expect(save).toBeDisabled();
+      await expect(save).toHaveAttribute("aria-busy", "true");
+      await expect(save).toHaveCSS("color", saveColor);
+      await expect(save.getByTestId("SaveIcon")).toBeVisible();
+      await expect(edit).toHaveCount(0);
+      await expectStable([save], [before]);
+
+      release.resolve();
+      await expect(edit).toBeEnabled();
+      await expect(edit).toHaveCSS("color", saveColor);
+      await expectStable([edit], [before]);
+    } finally {
+      release.resolve();
+    }
+  });
+});
+
 async function viewerCommand(page: Page, name: string): Promise<Locator> {
   const more = page.getByRole("button", { name: "More actions", exact: true });
-  if ((page.viewportSize()?.width ?? Infinity) >= 600) return page.getByRole("button", { name, exact: true });
+  const desktop = (page.viewportSize()?.width ?? Infinity) >= 768;
+  if (desktop && name !== "Print") return page.getByRole("button", { name, exact: true });
   const menu = page.getByRole("menu");
   if (!(await menu.isVisible())) await more.click();
   return menu.getByRole("menuitem", { name: name === "Search" ? "Find" : name, exact: true });
@@ -601,7 +890,7 @@ for (const width of [320, 393]) {
     await expect(search).toBeFocused();
     expect(await bounds()).toEqual(original);
     await search.press("Escape");
-    await expect(more).toBeFocused();
+    await expect(page.getByTestId("markdown-viewer-content")).toBeFocused();
     expect(await bounds()).toEqual(original);
     await (await viewerCommand(page, "Share as text")).click();
     await expect(page.locator("html")).toHaveAttribute("data-viewer-share-activation", "text:true");
@@ -611,12 +900,35 @@ for (const width of [320, 393]) {
     if (width === 393) {
       const largerText = await page.addStyleTag({ content: "html { font-size: 125% }" });
       await expect.poll(bounds).toEqual(original);
-      await largerText.evaluate((style) => style.remove());
+      await largerText.evaluate((style) => style.parentNode?.removeChild(style));
       await expect.poll(bounds).toEqual(original);
     }
 
-    await enterMarkdownEditMode(page);
+    if (width === 393) {
+      const pendingEdit = Promise.withResolvers<void>();
+      await page.route((url) => url.pathname === `/api/browse/${DEMO_CONNECTION_ID}/lock`, async (route) => {
+        if (route.request().method() === "POST") await pendingEdit.promise;
+        await route.fallback();
+      });
+      try {
+        await (await viewerCommand(page, "Edit")).click();
+        await expect(page.getByRole("menu", { name: "More actions" })).toHaveCount(0);
+        await expect(page.getByRole("status", { name: "Opening editor..." })).toBeVisible();
+        await expect(content.getByRole("heading", { name: "Budget" })).toBeVisible();
+        await expect(page.getByRole("button", { name: "Save", exact: true })).toHaveCount(0);
+        expect(await bounds()).toEqual(original);
+        await expect((await viewerCommand(page, "Edit")).getByTestId("EditIcon")).toBeVisible();
+        await expect(page.getByRole("menuitem", { name: "Edit", exact: true })).toHaveAttribute("aria-disabled", "true");
+        await page.keyboard.press("Escape");
+        await expect(more).toBeFocused();
+      } finally {
+        pendingEdit.resolve();
+      }
+    } else {
+      await enterMarkdownEditMode(page);
+    }
     await expect(page.getByRole("textbox", { name: "Markdown editor" })).toBeFocused();
+    await expect(page.getByRole("status", { name: "Opening editor..." })).toHaveCount(0);
     await more.click();
     const menu = page.getByRole("menu");
     await expect(menu.getByRole("menuitem", { name: /^(Keyboard shortcuts|Documentation|Issues|Discussions)$/ })).toHaveCount(0);
@@ -649,13 +961,13 @@ for (const width of [320, 393]) {
         );
       }, { baseFontSize, direction });
       await expect.poll(() => labelFits("ltr")).toBe(true);
-      await menu.evaluate((element) => { element.dir = "rtl"; });
+      await menu.evaluate((element) => element.setAttribute("dir", "rtl"));
       await expect.poll(() => labelFits("rtl")).toBe(true);
     }
     await page.keyboard.press("Escape");
     await expect(menu).toHaveCount(0);
     await expect(more).toBeFocused();
-    await largerMenuText?.evaluate((style) => style.remove());
+    await largerMenuText?.evaluate((style) => style.parentNode?.removeChild(style));
     await expect(page.getByRole("button", { name: "Save", exact: true })).toBeVisible();
     expect(await close.boundingBox()).toEqual(original[0]);
     expect(await more.boundingBox()).toEqual(original[1]);
@@ -942,6 +1254,11 @@ test.describe("production unified text editor", () => {
       await page.setViewportSize({ width, height: 900 });
       await serveProductionAssets(page);
       await mockMarkdownViewerApi(page, { initialMarkdown: "saved text", filePath: filename });
+      const fileRead = Promise.withResolvers<void>();
+      await page.route((url) => url.pathname === `/api/viewer/${DEMO_CONNECTION_ID}/file`, async route => {
+        await fileRead.promise;
+        await route.fallback();
+      });
       let releaseLock!: () => void;
       const heldLock = new Promise<void>(resolve => { releaseLock = resolve; });
       await page.route(`**/api/browse/${DEMO_CONNECTION_ID}/lock?**`, async route => {
@@ -953,23 +1270,74 @@ test.describe("production unified text editor", () => {
       await page.getByRole("button").filter({ has: page.getByText(filename, { exact: true }) }).click();
       const content = page.getByTestId("text-editor-content");
       const editor = page.locator(".sambee-text-editor .cm-content");
+      const save = page.getByRole("button", { name: "Save", exact: true });
+      const close = page.getByRole("button", { name: "Close", exact: true });
+      await expect(save).toBeVisible();
+      await expect(save).toBeDisabled();
+      await expect(editor).toHaveCount(0);
+      const initialSave = await save.boundingBox();
+      const toolbarColor = await close.evaluate(element => getComputedStyle(element).color);
+      await expect(save).toHaveCSS("color", toolbarColor);
+      fileRead.resolve();
       await expect(editor).toHaveAttribute("contenteditable", "false");
       const initialEditor = await editor.elementHandle();
       if (!initialEditor) throw new Error("Expected the initial read-only editor");
       const initialTop = await content.evaluate(element => element.getBoundingClientRect().top);
+      await expect(save).toBeDisabled();
+      await expect(save).toHaveCSS("color", toolbarColor);
+      expect(await save.boundingBox()).toEqual(initialSave);
       const status = page.getByRole("status", { name: "Checking write access..." });
       await expect(status).toBeVisible();
-      expect(await status.evaluate(element => !!element.closest('[data-testid="text-editor-acquisition-slot"]'))).toBe(true);
       expect(await content.evaluate(element => element.getBoundingClientRect().top)).toBe(initialTop);
       await expect(page.locator(".MuiAlert-root")).toHaveCount(0);
       releaseLock();
       await expect(editor).toHaveAttribute("contenteditable", "true");
       expect(await editor.evaluate((element, initial) => element === initial, initialEditor)).toBe(true);
       await expect(editor).toBeFocused();
+      await expect(save).toBeEnabled();
+      await expect(save).toHaveCSS("color", toolbarColor);
+      expect(await save.boundingBox()).toEqual(initialSave);
       await expect(status).toHaveCount(0);
       expect(await content.evaluate(element => element.getBoundingClientRect().top)).toBe(initialTop);
-      await page.getByRole("button", { name: "Close", exact: true }).click();
+      await close.click();
       await expect(editor).toHaveCount(0);
+    });
+
+    test(`Escape keeps Save at full contrast until the text editor closes at ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await serveProductionAssets(page);
+      await mockMarkdownViewerApi(page, { initialMarkdown: "saved text", filePath: filename });
+      const release = Promise.withResolvers<void>();
+      await page.route((url) => url.pathname === `/api/browse/${DEMO_CONNECTION_ID}/lock`, async (route) => {
+        if (route.request().method() === "DELETE") await release.promise;
+        await route.fallback();
+      });
+
+      try {
+        await page.goto("/browse/smb/demo");
+        await page.getByRole("button", { name: "Later", exact: true }).click();
+        await page.getByRole("button").filter({ has: page.getByText(filename, { exact: true }) }).click();
+        const save = page.getByRole("button", { name: "Save", exact: true });
+        const close = page.getByRole("button", { name: "Close", exact: true });
+        await expect(save).toBeEnabled();
+        await expect(page.locator(".sambee-text-editor .cm-content")).toBeFocused();
+        const saveColor = await save.evaluate(element => getComputedStyle(element).color);
+        const saveBounds = await save.boundingBox();
+
+        await page.keyboard.press("Escape");
+        await expect(save).toBeDisabled();
+        await expect(save).toHaveCSS("color", saveColor);
+        await expect(save.locator("svg")).toBeVisible();
+        await expect(close).toBeVisible();
+        expect(await save.boundingBox()).toEqual(saveBounds);
+
+        release.resolve();
+        await expect(save).toHaveCount(0);
+        await expect(close).toHaveCount(0);
+        await expect(page).toHaveURL("/browse/smb/demo");
+      } finally {
+        release.resolve();
+      }
     });
 
     test(`direct editing and one-step dirty Close at ${width}px`, async ({ page }) => {
@@ -1324,9 +1692,10 @@ test.describe("production shared syntax theme identity", () => {
         }).observe({ entryTypes: ["measure"] });
         Object.assign(window, { themeWorkerRequests: requests, themePreparationStages: preparations });
         window.Worker = class extends OriginalWorker {
-          postMessage(message: unknown, transfer?: Transferable[]) {
+          postMessage(message: unknown, transferOrOptions?: Transferable[] | StructuredSerializeOptions) {
             requests.push(`${(message as { type?: string }).type}`);
-            super.postMessage(message, transfer ?? []);
+            if (Array.isArray(transferOrOptions)) super.postMessage(message, transferOrOptions);
+            else super.postMessage(message, transferOrOptions);
           }
         };
       });
@@ -1481,22 +1850,35 @@ test.describe("production shared syntax theme identity", () => {
             const canvas = document.createElement("canvas");
             canvas.width = canvas.height = 1;
             const context = canvas.getContext("2d", { willReadFrequently: true })!;
-            const parse = (color: string) => {
+            type Rgba = [number, number, number, number];
+            const parse = (color: string): Rgba => {
               context.clearRect(0, 0, 1, 1);
               context.fillStyle = color;
               context.fillRect(0, 0, 1, 1);
-              return [...context.getImageData(0, 0, 1, 1).data].map((channel, index) => index === 3 ? channel / 255 : channel);
+              const [red, green, blue, alpha] = context.getImageData(0, 0, 1, 1).data;
+              if (red === undefined || green === undefined || blue === undefined || alpha === undefined) throw new Error("Expected one RGBA pixel");
+              return [red, green, blue, alpha / 255];
             };
-            const over = (foreground: number[], background: number[]) => foreground.slice(0, 3).map((channel, index) => channel * foreground[3] + background[index] * (1 - foreground[3])).concat(1);
+            const over = ([red, green, blue, alpha]: Rgba, [bgRed, bgGreen, bgBlue]: Rgba): Rgba => {
+              const blend = (channel: number, behind: number) => channel * alpha + behind * (1 - alpha);
+              return [blend(red, bgRed), blend(green, bgGreen), blend(blue, bgBlue), 1];
+            };
             const background = (target: Element) => {
               const ancestors: Element[] = [];
               for (let ancestor: Element | null = target; ancestor; ancestor = ancestor.parentElement) ancestors.unshift(ancestor);
-              return ancestors.reduce((color, ancestor) => over(parse(getComputedStyle(ancestor).backgroundColor), color), [255, 255, 255, 1]);
+              return ancestors.reduce<Rgba>((color, ancestor) => over(parse(getComputedStyle(ancestor).backgroundColor), color), [255, 255, 255, 1]);
             };
-            const luminance = (color: number[]) => color.slice(0, 3).map(channel => channel / 255).map(channel => channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4).reduce((sum, channel, index) => sum + channel * [0.2126, 0.7152, 0.0722][index], 0);
-            const ratio = (foreground: number[], background: number[]) => {
-              const values = [luminance(over(foreground, background)), luminance(background)].sort((first, second) => second - first);
-              return (values[0] + 0.05) / (values[1] + 0.05);
+            const luminance = ([red, green, blue]: Rgba) => {
+              const linear = (value: number) => {
+                const channel = value / 255;
+                return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+              };
+              return linear(red) * 0.2126 + linear(green) * 0.7152 + linear(blue) * 0.0722;
+            };
+            const ratio = (foreground: Rgba, background: Rgba) => {
+              const front = luminance(over(foreground, background));
+              const back = luminance(background);
+              return (Math.max(front, back) + 0.05) / (Math.min(front, back) + 0.05);
             };
             const target = preview ? element.querySelector("code")! : [...element.querySelectorAll(".sambee-syntax-keyword")].find(token => !token.closest(".cm-searchMatch, .sambee-passive-search-match") && !token.querySelector(".cm-searchMatch, .sambee-passive-search-match"))!;
             const base = background(target);
@@ -1973,11 +2355,7 @@ test.describe("production CI correctness", () => {
             await expect(editor).toContainText("1:one 2:two");
             await page.getByRole("button", { name: "Save", exact: true }).click();
             await expect.poll(() => proxy.uploads.length).toBe(1);
-            const upload = proxy.uploads[0];
-            const form = await new Response(upload.body, { headers: { "Content-Type": upload.contentType } }).formData();
-            const files = [...form.values()].filter((value): value is File => typeof value !== "string");
-            expect(files).toHaveLength(1);
-            expect(await files[0].text()).toBe("1:one 2:two\n");
+            expect(await readUploadedFile(proxy.uploads)).toBe("1:one 2:two\n");
             expect((await readCiProbe(page)).jobs.some(job => job.kind === "regex" && job.messages.includes("complete"))).toBe(true);
             await page.getByRole("button", { name: "Close", exact: true }).click();
             await expect(editor).toHaveCount(0);
@@ -2019,7 +2397,7 @@ test.describe("development Markdown worker", () => {
     const normalization = await page.evaluate(() => performance.getEntriesByName("sambee:preview-preparation:load-normalization-elapsed").map(entry => entry.duration));
     expect(normalization).toHaveLength(1);
     await testInfo.attach("small-note-normalization-ms", { body: JSON.stringify(normalization), contentType: "application/json" });
-    await page.getByRole("button", { name: "Close", exact: true }).click();
+    await page.getByTitle("Close (Esc)", { exact: true }).click();
     await expect(root).toHaveCount(0);
     expect(errors).toEqual([]);
   });
@@ -2078,7 +2456,7 @@ test.describe("production source regex containment", () => {
               });
             }
           }
-          postMessage(message: unknown, transfer?: Transferable[]) {
+          postMessage(message: unknown, transferOrOptions?: Transferable[] | StructuredSerializeOptions) {
             const request = message as { type?: string; operation?: string; query?: { search: string } };
             if (this.owned && request.type === "source") state.sources += 1;
             if (this.owned && request.type === "navigate") state.navigations += 1;
@@ -2090,7 +2468,8 @@ test.describe("production source regex containment", () => {
                 request.query!.search = "(a+)+$";
               }
             }
-            super.postMessage(message, transfer ?? []);
+            if (Array.isArray(transferOrOptions)) super.postMessage(message, transferOrOptions);
+            else super.postMessage(message, transferOrOptions);
           }
           terminate() {
             if (this.owned) { state.live -= 1; this.owned = false; }
@@ -2258,7 +2637,7 @@ test.describe("production syntax readiness", () => {
             const codes = root?.querySelectorAll("pre > code");
             const code = codes?.[0];
             const search = document.querySelector<HTMLButtonElement>('button[aria-label="Search"]');
-            if (codes?.length === blocks && [...codes].every(element => element.textContent === expectedText) && search && !search.disabled) {
+            if (code && codes?.length === blocks && [...codes].every(element => element.textContent === expectedText) && search && !search.disabled) {
               afterFrames("firstUsableText");
               if (!expected) {
                 expected = [];
@@ -2294,7 +2673,8 @@ test.describe("production syntax readiness", () => {
               const published = new Map<string, Range[]>();
               for (const [name, ranges] of CSS.highlights) {
                 const match = /^markdown-syntax-\d+-(.+)$/.exec(name);
-                if (match) published.set(match[1], [...ranges] as Range[]);
+                const category = match?.[1];
+                if (category) published.set(category, [...ranges] as Range[]);
               }
               const completeWindow = expected.length > 0 && expected.every(token => (published.get(token.category) ?? []).some(range =>
                 range.startContainer === code.firstChild && range.endContainer === code.firstChild && range.startOffset <= token.from && range.endOffset >= token.to));
@@ -2365,7 +2745,8 @@ test.describe("production syntax readiness", () => {
       if (cacheProxy) {
         expect(cacheProxy.errors).toEqual([]);
         if (cycle === 0) {
-          expect(coldSyntaxRequests).toContain(new URL(report.syntaxWorkerUrls[0]).pathname);
+          const syntaxWorkerUrl = onlyEntry(report.syntaxWorkerUrls, "cold syntax worker URL");
+          expect(coldSyntaxRequests).toContain(new URL(syntaxWorkerUrl).pathname);
           expect(coldSyntaxRequests.length).toBeGreaterThan(1);
         } else {
           expect(report.syntaxWorkerUrls[1]).toBe(report.syntaxWorkerUrls[0]);
@@ -2456,7 +2837,8 @@ test.describe("production native Markdown constraints", () => {
         await expect(root.getByRole("heading", { name: "Native constraints", exact: true })).toBeInViewport();
         const find = await page.evaluate(() => {
           window.getSelection()?.removeAllRanges();
-          return (window as Window & { find: (text: string) => boolean }).find("NATIVE_FIND_TAIL");
+          if (!("find" in window) || typeof window.find !== "function") throw new Error("This browser does not support window.find");
+          return window.find("NATIVE_FIND_TAIL") === true;
         });
         expect(find).toBe(true);
         expect(await page.evaluate(() => window.getSelection()?.toString())).toBe("NATIVE_FIND_TAIL");
@@ -2811,7 +3193,7 @@ test.describe("production syntax publication", () => {
               this.disposed = true;
               super.terminate();
             }
-            postMessage(message: unknown, options?: StructuredSerializeOptions) {
+            postMessage(message: unknown, transferOrOptions?: Transferable[] | StructuredSerializeOptions) {
               const kind = message as { type?: string };
               const send = () => {
                 if (this.disposed) return;
@@ -2821,7 +3203,8 @@ test.describe("production syntax publication", () => {
                   if (request.final) block.final = performance.now();
                   this.blocks.set(request.block, block);
                 }
-                super.postMessage(message, options);
+                if (Array.isArray(transferOrOptions)) super.postMessage(message, transferOrOptions);
+                else super.postMessage(message, transferOrOptions);
               };
               if (held && this.syntaxWorker && kind.type === "source") pending.push(send);
               else if (heldNormalization && !this.syntaxWorker && kind.type === "source") pendingNormalization.push(send);
@@ -3693,6 +4076,7 @@ for (const width of [1543, 390]) {
         }, SCROLL_PROBE_STEPS);
         const intervals = [...scrolling.intervals].sort((left, right) => left - right);
         const p95 = intervals[Math.ceil(intervals.length * 0.95) - 1];
+        if (p95 === undefined) throw new Error("Expected scroll frame intervals");
         const frameProxy = { p95, maximumMs: Math.max(...intervals), nominal60HzP95TargetMs: NOMINAL_60HZ_SCROLL_TARGETS_MS.p95, nominal60HzMaximumTargetMs: NOMINAL_60HZ_SCROLL_TARGETS_MS.maximum, status: "diagnostic", physicalRefreshHz: null, p95ExceedsNominal: p95 > NOMINAL_60HZ_SCROLL_TARGETS_MS.p95 };
         const budgets = { status: profiling ? "diagnostic" : load.documentCompletion <= VIEWER_TIMING_TARGETS_MS.documentCompletion && load.maximumTimerGap <= VIEWER_TIMING_TARGETS_MS.maximumTimerGap ? "pass" : "fail", documentCompletion: { observedMs: load.documentCompletion, targetMs: VIEWER_TIMING_TARGETS_MS.documentCompletion }, maximumTimerGap: { observedMs: load.maximumTimerGap, targetMs: VIEWER_TIMING_TARGETS_MS.maximumTimerGap } };
         await testInfo.attach("prose-table-responsiveness", { contentType: "application/json", body: JSON.stringify({ fixture, width, engine: testInfo.project.name, trial: testInfo.repeatEachIndex, browserVersion: browser.version(), sourceUnits: source.length, expectedItems, load, budgets, scrolling: { ...scrolling, selectedText: undefined }, frameProxy, enforced: process.env.SAMBEE_E2E_BUDGETS === "1", limitations: ["Programmatic main-thread scroll and rAF intervals, not wheel/touch/compositor smoothness or hardware paint", "Physical refresh rate and power mode unverified; no physical 60 Hz acceptance", "No eligible fenced syntax in these fixtures; syntax readiness is not applicable", "No application/native CPU attribution is inferred from interval or timer gaps"] }) });
@@ -3798,11 +4182,7 @@ for (const width of [1543, 390]) {
         expect(budgets.metrics.filter(metric => metric.status === "invalid")).toEqual([]);
         await page.getByRole("button", { name: "Save", exact: true }).click();
         await expect.poll(() => proxy.uploads.length).toBe(1);
-        const upload = proxy.uploads[0];
-        const form = await new Response(upload.body, { headers: { "Content-Type": upload.contentType } }).formData();
-        const files = [...form.values()].filter((value): value is File => typeof value !== "string");
-        expect(files).toHaveLength(1);
-        expect(await files[0].text()).toBe(`${initialMarkdown}${SOURCE_TYPING_PAYLOAD}`);
+        expect(await readUploadedFile(proxy.uploads)).toBe(`${initialMarkdown}${SOURCE_TYPING_PAYLOAD}`);
         await page.getByRole("button", { name: "Close", exact: true }).click();
         await expect(page.getByRole("textbox", { name: "Markdown editor" })).toHaveCount(0);
         expect(proxy.errors).toEqual([]);
@@ -3888,22 +4268,18 @@ for (const width of [1543, 390]) {
         await controls.getByRole("button", { name: "Close", exact: true }).click();
         await page.getByRole("button", { name: "Save", exact: true }).click();
         await expect.poll(() => proxy.uploads.length).toBe(1);
-        const upload = proxy.uploads[0];
-        const form = await new Response(upload.body, { headers: { "Content-Type": upload.contentType } }).formData();
-        const files = [...form.values()].filter((value): value is File => typeof value !== "string");
-        expect(files).toHaveLength(1);
-        expect(await files[0].text()).toBe(expected.output);
+        expect(await readUploadedFile(proxy.uploads)).toBe(expected.output);
         await page.getByRole("button", { name: "Close", exact: true }).click();
         await expect(page.getByRole("textbox", { name: "Markdown editor" })).toHaveCount(0);
         await expect.poll(() => page.evaluate(() => (window as typeof window & { sourceParityJobs: { terminated: boolean }[] }).sourceParityJobs.filter(job => !job.terminated).length)).toBe(0);
         const jobs = await page.evaluate(() => (window as typeof window & { sourceParityJobs: unknown[] }).sourceParityJobs);
         const replacements = (jobs as { changeChunks: number; continuedChunks: number; maximumChunkUnits: number; insertedUnits: number }[]).filter(job => job.changeChunks > 0);
-        expect(replacements).toHaveLength(1);
-        expect(replacements[0].maximumChunkUnits).toBeLessThanOrEqual(SOURCE_SEARCH_CHUNK_UNITS);
+        const replacement = onlyEntry(replacements, "replacement job");
+        expect(replacement.maximumChunkUnits).toBeLessThanOrEqual(SOURCE_SEARCH_CHUNK_UNITS);
         if (fixture.name === "large-output") {
-          expect(replacements[0].changeChunks).toBe(3);
-          expect(replacements[0].continuedChunks).toBe(2);
-          expect(replacements[0].insertedUnits).toBe(fixture.replacement.length);
+          expect(replacement.changeChunks).toBe(3);
+          expect(replacement.continuedChunks).toBe(2);
+          expect(replacement.insertedUnits).toBe(fixture.replacement.length);
         }
         await testInfo.attach("source-regex-parity", { contentType: "application/json", body: JSON.stringify({ fixture: fixture.name, width, count: expected.count, sourceUnits: fixture.source.length, outputUnits: expected.output.length, jobs, policy: "Functional parity with native CodeMirror commands; not timing or memory acceptance" }) });
         expect(proxy.errors).toEqual([]);
@@ -3999,11 +4375,7 @@ for (const width of [1543, 390]) {
         await controls.getByRole("button", { name: "Close", exact: true }).click();
         await page.getByRole("button", { name: "Save", exact: true }).click();
         await expect.poll(() => proxy.uploads.length).toBe(1);
-        const upload = proxy.uploads[0];
-        const form = await new Response(upload.body, { headers: { "Content-Type": upload.contentType } }).formData();
-        const files = [...form.values()].filter((value): value is File => typeof value !== "string");
-        expect(files).toHaveLength(1);
-        expect(await files[0].text()).toBe(`${initialMarkdown}!`);
+        expect(await readUploadedFile(proxy.uploads)).toBe(`${initialMarkdown}!`);
         await page.getByRole("button", { name: "Close", exact: true }).click();
         await expect(page.getByRole("textbox", { name: "Markdown editor" })).toHaveCount(0);
         await expect.poll(() => page.evaluate(() => (window as typeof window & { sourceLifecycleProbe: { jobs: { terminated: boolean }[] } }).sourceLifecycleProbe.jobs.filter(job => !job.terminated).length)).toBe(0);
@@ -4115,11 +4487,7 @@ for (const width of [1543, 390]) {
         await controls.getByRole("button", { name: "Close", exact: true }).click();
         await page.getByRole("button", { name: "Save", exact: true }).click();
         await expect.poll(() => proxy.uploads.length).toBe(1);
-        const upload = proxy.uploads[0];
-        const form = await new Response(upload.body, { headers: { "Content-Type": upload.contentType } }).formData();
-        const files = [...form.values()].filter((value): value is File => typeof value !== "string");
-        expect(files).toHaveLength(1);
-        expect(await files[0].text()).toBe(expected);
+        expect(await readUploadedFile(proxy.uploads)).toBe(expected);
         await page.getByRole("button", { name: "Close", exact: true }).click();
         await expect(editor).toHaveCount(0);
         await expect(feedback).toHaveCount(0);
@@ -4258,19 +4626,17 @@ for (const width of [1543, 390]) {
         const publication = evidence.measures.filter(entry => entry.name === "sambee:source-editor:publish");
         const budgets = evaluateSourceResponsivenessBudgets({ atomicCommit: commit[0]?.duration, serialization: serialization[0]?.duration, synchronousPublication: publication[0]?.duration, maximumTimerGap: evidence.maximumTimerGap }, diagnostic);
         await testInfo.attach("source-responsiveness", { contentType: "application/json", body: JSON.stringify({ fixture, width, engine: testInfo.project.name, trial: testInfo.repeatEachIndex, operation: expansion ? "dense-expansion" : "original", surface: "markdown-source", cacheState: "fresh-context/fresh-workers", sourceUnits: initialMarkdown.length, outputUnits: expectedMarkdown.length, evidence, budgets, enforced: process.env.SAMBEE_E2E_BUDGETS === "1", command: `SAMBEE_E2E_PRODUCTION=1 SAMBEE_E2E_BUDGETS=1 npm run test:e2e:all -- --grep 'production source ${expansion ? "dense expansion" : "responsiveness"}' --workers=1 --repeat-each=3 --reporter=json`, limitations: ["Two animation frames are a scheduling proxy, not hardware paint or isolated React CPU", "Transfer counts are not retained/peak heap measurements", "Synchronous publication includes normalization and the parent callback, not deferred React work"] }) });
-        expect(commit).toHaveLength(1);
-        expect(serialization).toHaveLength(1);
         expect(publication).toHaveLength(1);
         expect(evidence.measures.filter(entry => entry.name === "sambee:source-editor:normalize")).toHaveLength(1);
         expect(evidence.measures.filter(entry => entry.name === "sambee:source-editor:parent-update")).toHaveLength(1);
         expect(budgets.metrics.filter(metric => metric.status === "invalid")).toEqual([]);
-        expect(commit[0].detail).toMatchObject({ documentUnits: initialMarkdown.length, changes: DENSE_SYNTAX_LINE_COUNT });
-        expect(serialization[0].detail.documentUnits).toBe(expectedMarkdown.length);
+        expect(onlyEntry(commit, "commit measurement").detail).toMatchObject({ documentUnits: initialMarkdown.length, changes: DENSE_SYNTAX_LINE_COUNT });
+        expect(onlyEntry(serialization, "serialization measurement").detail.documentUnits).toBe(expectedMarkdown.length);
         expect(evidence.jobs.some(job => job.ranges === DENSE_SYNTAX_LINE_COUNT && job.rangeBatches > 1)).toBe(true);
         const replacementJobs = evidence.jobs.filter(job => job.changeChunks > 0);
-        expect(replacementJobs).toHaveLength(1);
-        expect(replacementJobs[0].changeUnits).toBe((expansion ? DENSE_EXPANSION_REPLACEMENT_UNITS : "replaced-123".length) * DENSE_SYNTAX_LINE_COUNT);
-        expect(replacementJobs[0].maximumChunkUnits).toBeLessThanOrEqual(SOURCE_SEARCH_CHUNK_UNITS);
+        const replacementJob = onlyEntry(replacementJobs, "replacement job");
+        expect(replacementJob.changeUnits).toBe((expansion ? DENSE_EXPANSION_REPLACEMENT_UNITS : "replaced-123".length) * DENSE_SYNTAX_LINE_COUNT);
+        expect(replacementJob.maximumChunkUnits).toBeLessThanOrEqual(SOURCE_SEARCH_CHUNK_UNITS);
         await search.getByRole("button", { name: "Close", exact: true }).click();
         await editor.focus();
         await page.keyboard.press("Control+z");
@@ -4284,11 +4650,7 @@ for (const width of [1543, 390]) {
         await expect(page.getByLabel("Unsaved changes", { exact: true })).toBeVisible();
         await page.getByRole("button", { name: "Save", exact: true }).click();
         await expect.poll(() => proxy.uploads.length).toBe(1);
-        const upload = proxy.uploads[0];
-        const form = await new Response(upload.body, { headers: { "Content-Type": upload.contentType } }).formData();
-        const files = [...form.values()].filter((value): value is File => typeof value !== "string");
-        expect(files).toHaveLength(1);
-        expect(await files[0].text()).toBe(expectedMarkdown);
+        expect(await readUploadedFile(proxy.uploads)).toBe(expectedMarkdown);
         await page.getByRole("button", { name: "Close", exact: true }).click();
         await expect(page.getByRole("textbox", { name: "Markdown editor" })).toHaveCount(0);
         await expect.poll(() => page.evaluate(() => (window as typeof window & { sourceResponsivenessProbe: SourceResponsivenessProbe }).sourceResponsivenessProbe.jobs.filter(job => !job.terminated).length)).toBe(0);
@@ -4397,7 +4759,7 @@ for (const width of [1543, 390]) {
           if (fixture.action === "line-break") await page.keyboard.press("Shift+Enter");
           if (composing && testInfo.project.name === "chromium") {
             compositionMethod = "Chromium CDP composition and commit with untrusted composition-end event; not physical IME";
-            const session = await context.newCDPSession(page);
+            const session = await page.context().newCDPSession(page);
             try {
               await session.send("Input.imeSetComposition", { text: TABLE_EDIT_PAYLOAD, selectionStart: TABLE_EDIT_PAYLOAD.length, selectionEnd: TABLE_EDIT_PAYLOAD.length });
               await session.send("Input.insertText", { text: TABLE_EDIT_PAYLOAD });
@@ -4423,11 +4785,7 @@ for (const width of [1543, 390]) {
           expect(compositionEvents.some(event => event.type === "beforeinput" && event.isComposing && event.trusted)).toBe(true);
           expect(compositionEvents.some(event => event.type === "compositionend" && (event.trusted || testInfo.project.name === "chromium")), JSON.stringify(compositionEvents)).toBe(true);
         }
-        const upload = proxy.uploads[0];
-        const form = await new Response(upload.body, { headers: { "Content-Type": upload.contentType } }).formData();
-        const files = [...form.values()].filter((value): value is File => typeof value !== "string");
-        expect(files).toHaveLength(1);
-        const saved = await files[0].text();
+        const saved = await readUploadedFile(proxy.uploads);
         await testInfo.attach("large-table-save.txt", { contentType: "text/plain", body: saved });
         expect(saved === expected, `Exact canonical Save mismatch: expected ${expected.length} units, received ${saved.length}`).toBe(true);
         recordStage("save-verified");
@@ -4982,7 +5340,10 @@ test.describe("markdown editor selection", () => {
       }
 
       const fragments = Array.from(marker.getClientRects());
-      return fragments.length > 1 && fragments.slice(1).every((fragment, index) => fragment.top <= fragments[index].bottom);
+      return fragments.length > 1 && fragments.every((fragment, index) => {
+        const next = fragments[index + 1];
+        return next === undefined || next.top <= fragment.bottom;
+      });
     })).resolves.toBe(true);
     await expect(editor).toHaveScreenshot("wrapped-selection.png");
 

@@ -1840,6 +1840,7 @@ export const EN_TRANSLATIONS = {
       companionUpdate: "Update Sambee Companion to delete files from the viewer.",
       failed: "Sambee could not delete the file. Check the connection, then try again.",
     },
+    loadingImage: "Loading image: {{filename}}",
     slowImage: "This image is taking longer than usual.",
     slowPdf: "This PDF is taking longer than usual.",
     pdfLoadFailed: "Failed to load PDF document",
@@ -1904,6 +1905,8 @@ export const EN_TRANSLATIONS = {
       closeConfirm: "You have unsaved changes. Close the viewer anyway?",
       editorLabel: "Markdown editor",
       editorLoadTitle: "Editor failed to load",
+      openingEditor: "Opening editor...",
+      closingEditor: "Closing editor...",
       editorLoadMessage:
         "The markdown editor could not be loaded. Your draft is still kept in memory. Retry the editor or return to the read-only preview.",
       editorLoadFailedReason: "The editor code could not be loaded.",

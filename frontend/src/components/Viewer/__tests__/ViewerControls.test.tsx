@@ -169,6 +169,34 @@ describe("ViewerControls", () => {
     expect(screen.getByLabelText("Next page")).toBeInTheDocument();
   });
 
+  it("keeps the PDF page controls mounted and inactive before the count is known", () => {
+    const onPageChange = vi.fn();
+    const controls = (totalPages: number) => (
+      <ViewerControls
+        filename="test.pdf"
+        config={{ pageNavigation: true }}
+        onClose={vi.fn()}
+        pageNavigation={{ currentPage: 1, totalPages, onPageChange }}
+      />
+    );
+
+    const { rerender } = render(controls(0));
+    const input = screen.getByRole("textbox", { name: "Page number" });
+    const next = screen.getByRole("button", { name: "Next page" });
+    expect(input).toBeDisabled();
+    expect(input).toHaveValue("");
+    expect(next).toBeDisabled();
+    fireEvent.click(next);
+    expect(onPageChange).not.toHaveBeenCalled();
+
+    rerender(controls(150));
+    expect(screen.getByRole("textbox", { name: "Page number" })).toBe(input);
+    expect(input).toHaveValue("1");
+    expect(screen.getByRole("button", { name: "Next page" })).toBe(next);
+    fireEvent.click(next);
+    expect(onPageChange).toHaveBeenCalledWith(2);
+  });
+
   it("commits the page input when the form is submitted", async () => {
     const mockClose = vi.fn();
     const mockPageChange = vi.fn();

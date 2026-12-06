@@ -17,6 +17,7 @@
       "show": "Mostrar contraseña",
       "hide": "Ocultar contraseña"
     },
+    "loadingImage": "Cargando imagen: {{filename}}",
     "slowImage": "Esta imagen está tardando más de lo habitual en cargarse.",
     "slowPdf": "Este PDF está tardando más de lo habitual en cargarse.",
     "pdfLoadFailed": "No se pudo cargar el documento PDF",
@@ -73,6 +74,8 @@
       "closeConfirm": "Tienes cambios sin guardar. ¿Quieres cerrar el visor de todos modos?",
       "editorLabel": "Editor de Markdown",
       "editorLoadTitle": "No se pudo cargar el editor",
+      "openingEditor": "Abriendo el editor…",
+      "closingEditor": "Cerrando el editor…",
       "editorLoadMessage": "No se pudo cargar el editor de Markdown. Tu borrador sigue en memoria. Vuelve a intentar abrir el editor o vuelve a la vista previa de solo lectura.",
       "editorLoadFailedReason": "No se pudo cargar el código del editor.",
       "editorCrashTitle": "Editor no disponible",

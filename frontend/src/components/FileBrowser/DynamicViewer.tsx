@@ -34,6 +34,7 @@ interface DynamicViewerProps {
   };
   onClose: () => void;
   onDeleteRequest?: () => void;
+  canDelete?: boolean;
   deletePending?: boolean;
   onIndexChange?: (index: number) => void;
   hasMoreItems?: boolean;
@@ -256,6 +257,7 @@ export const DynamicViewer = memo(function DynamicViewer(props: DynamicViewerPro
         fileModifiedAt={displayedInfo.fileModifiedAt}
         onClose={onClose}
         onDeleteRequest={isTransitioning ? undefined : displayed.onDeleteRequest}
+        canDelete={displayed.canDelete}
         deletePending={props.deletePending}
         isReadOnly={isReadOnly}
         isTransitioning={isTransitioning}

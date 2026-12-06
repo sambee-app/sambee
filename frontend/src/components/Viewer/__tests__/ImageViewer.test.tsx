@@ -104,7 +104,6 @@ const createGalleryMock = () => ({
   errorStates: new Map(),
   currentImageLoadPhase: "ready" as ImageLoadPhase,
   imageSourceRevision: 0,
-  showLoadingSpinner: false,
   canRetryCurrentImage: false,
   markImageAsDecoded: vi.fn(),
   markImageDecodeFailed: vi.fn(),
@@ -123,6 +122,7 @@ vi.mock("../../../services/api", () => ({
     getThemes: () => Promise.resolve({ themes: [], site_default_id: "sambee-light" }),
     getCurrentUser: () => Promise.resolve({ role: "editor" }),
     getImageBlob: vi.fn(),
+    getOriginalFileBlob: vi.fn(),
   },
 }));
 
@@ -199,10 +199,25 @@ describe("ImageViewer", () => {
     expect(lightboxZoom.changeZoom).toHaveBeenCalledWith(1, true);
     expect(release).toHaveBeenCalledOnce();
     expect(screen.getByTestId("lightbox-image")).not.toHaveAttribute("src", "blob:deleted");
-    expect(screen.queryByRole("button", { name: "Delete file" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Delete file" })).toBeDisabled();
     fireEvent.keyDown(screen.getByTestId("image-lightbox"), { key: "Delete" });
     expect(requestDelete).toHaveBeenCalledOnce();
     expect(gallery.setCurrentIndex).not.toHaveBeenCalled();
+  });
+
+  it("shows the loading label on first open without waiting for the slow-load message", async () => {
+    vi.useFakeTimers();
+    mockUseCachedImageGallery.mockReturnValue({ ...createGalleryMock(), currentImageLoadPhase: "fetching" });
+    await render(
+      <SambeeThemeProvider>
+        <ImageViewer connectionId="conn-1" path="/images/photo.jpg" images={["/images/photo.jpg"]} onClose={() => {}} />
+      </SambeeThemeProvider>
+    );
+    act(() => vi.advanceTimersByTime(200));
+    const label = screen.getByText("Loading image: photo.jpg");
+    expect(label).toBeVisible();
+    expect(label).not.toHaveStyle({ position: "absolute" });
+    expect(screen.queryByText("This image is taking longer than usual.")).not.toBeInTheDocument();
   });
 
   it.each(["Retry", "Cancel"] as const)("keeps the requested target selected during pointer activation of %s", async (action) => {
@@ -229,12 +244,24 @@ describe("ImageViewer", () => {
     gallery.currentImageLoadPhase = action === "Retry" ? "error" : "fetching";
     gallery.errorStates = action === "Retry" ? new Map([[1, "Failed to load image"]]) : new Map();
     gallery.canRetryCurrentImage = action === "Retry";
-    gallery.showLoadingSpinner = action === "Cancel";
     rerender(viewer());
     if (action === "Cancel") {
+      act(() => vi.advanceTimersByTime(199));
+      expect(screen.queryByTestId("image-loading-overlay")).not.toBeInTheDocument();
+      gallery.loadingStates = new Map([[2, true]]);
+      gallery.currentImageLoadPhase = "decoding";
+      rerender(viewer());
+      act(() => vi.advanceTimersByTime(1));
+      const overlay = screen.getByTestId("image-loading-overlay");
+      expect(screen.getByRole("status", { name: "Loading image: next.jpg" })).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Cancel" })).not.toBeInTheDocument();
+      expect(screen.queryByText("This image is taking longer than usual.")).not.toBeInTheDocument();
+      expect(screen.getByTestId("image-lightbox")).not.toContainElement(overlay);
+      expect(screen.getByTestId("lightbox-image")).toHaveAttribute("src", "blob:first");
       act(() => {
-        vi.advanceTimersByTime(5000);
+        vi.advanceTimersByTime(4800);
       });
+      expect(screen.getByText("This image is taking longer than usual.")).toBeVisible();
     }
     gallery.setCurrentIndex.mockClear();
     const button = screen.getByRole("button", { name: action });
@@ -473,9 +500,10 @@ describe("ImageViewer", () => {
     expect(gallery.setCurrentIndex).toHaveBeenLastCalledWith(0);
   });
 
-  it("retains the decoded image and filename until the latest requested target is ready", async () => {
+  it("keeps the displayed image and Download in sync until the latest requested image is ready", async () => {
     const images = ["/images/photo.jpg", "/images/second.jpg", "/images/last.jpg"];
     const blob = new Blob(["image"], { type: "image/jpeg" });
+    vi.mocked(apiService.getOriginalFileBlob).mockResolvedValueOnce(blob);
     const gallery = {
       ...createGalleryMock(),
       getCachedImageSrc: (index: number) => (index === 0 ? "blob:first" : (undefined as string | undefined)),
@@ -496,7 +524,12 @@ describe("ImageViewer", () => {
     rerender(viewer());
     expect(screen.getByTestId("lightbox-image")).toHaveAttribute("src", "blob:first");
     expect(screen.getByText("photo.jpg")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Download/ })).toBeDisabled();
+    const download = screen.getByRole("button", { name: "Download" });
+    expect(download).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Zoom in" })).toBeEnabled();
+    fireEvent.click(download);
+    await waitFor(() => expect(downloadViewerBlob).toHaveBeenCalledWith(blob, "photo.jpg"));
+    expect(apiService.getOriginalFileBlob).toHaveBeenLastCalledWith("conn-1", images[0], expect.objectContaining({ download: true }));
     fireEvent.keyDown(screen.getByTestId("image-lightbox"), { key: "End" });
     expect(gallery.setCurrentIndex).toHaveBeenLastCalledWith(2);
     gallery.currentIndex = 2;
@@ -935,31 +968,31 @@ describe("ImageViewer", () => {
     expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
   });
 
-  it("shows cancel feedback only after slow image loading and invokes cancellation", async () => {
+  it("shows delayed progress and slow-load cancellation for a local image", async () => {
     vi.useFakeTimers();
     const cancelCurrentImageLoad = vi.fn();
     mockUseCachedImageGallery.mockReturnValue({
       ...createGalleryMock(),
       currentImageLoadPhase: "fetching",
       loadingStates: new Map([[0, true]]),
-      showLoadingSpinner: true,
       cancelCurrentImageLoad,
     });
 
     await render(
       <SambeeThemeProvider>
-        <ImageViewer connectionId="conn-1" path="/images/photo.jpg" onClose={() => {}} />
+        <ImageViewer connectionId="local-drive:c" path="/images/photo.jpg" onClose={() => {}} />
       </SambeeThemeProvider>
     );
 
-    expect(screen.getByTestId("image-loading-overlay")).toBeInTheDocument();
-    expect(screen.queryByTestId("image-loading-status")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("image-loading-overlay")).not.toBeInTheDocument();
+    act(() => vi.advanceTimersByTime(200));
+    expect(screen.getByRole("status", { name: "Loading image: photo.jpg" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Cancel" })).not.toBeInTheDocument();
 
     act(() => {
-      vi.advanceTimersByTime(5000);
+      vi.advanceTimersByTime(4800);
     });
 
-    expect(screen.getByText("Preparing image: photo.jpg")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(cancelCurrentImageLoad).toHaveBeenCalledOnce();
   });

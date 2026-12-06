@@ -1,19 +1,5 @@
 import { FitScreen, Visibility, VisibilityOff } from "@mui/icons-material";
-import {
-  Alert,
-  Box,
-  Button,
-  CircularProgress,
-  Dialog,
-  Fade,
-  IconButton,
-  InputAdornment,
-  TextField,
-  Tooltip,
-  Typography,
-  useMediaQuery,
-  useTheme,
-} from "@mui/material";
+import { Alert, Box, Button, Dialog, Fade, IconButton, InputAdornment, TextField, Tooltip, useMediaQuery, useTheme } from "@mui/material";
 import { animated, useSpring } from "@react-spring/web";
 import { useGesture } from "@use-gesture/react";
 import type { PDFPageProxy } from "pdfjs-dist";
@@ -61,6 +47,7 @@ import { settingsUtilityButtonSx } from "../Settings/settingsButtonStyles";
 import { getMobilePdfPixelRatio, type PdfZoomMode, usePdfPinchZoom } from "./usePdfPinchZoom";
 import { useViewerDeleteAction } from "./useViewerDeleteAction";
 import { ViewerControls, ViewerFilenameBadge } from "./ViewerControls";
+import { ViewerProgressOverlay } from "./ViewerProgressOverlay";
 import { downloadViewerBlob } from "./viewerContent";
 import { viewerFullscreenContainer } from "./viewerSurfaces";
 
@@ -98,7 +85,6 @@ const PDF_LOADING_PHASE_DELAY_MS = 2000;
 const PDF_LOADING_SLOW_DELAY_MS = 5000;
 const PDF_PARSING_TIMEOUT_MS = 30_000;
 const PDF_REVEAL_DURATION_MS = 160;
-const PDF_LOADING_SPINNER_SIZE = 40;
 const PDF_LOAD_CANCELED_MESSAGE = "PDF loading was canceled. You can still download the original file.";
 const PDF_PASSWORD_CANCELED_MESSAGE = "PDF unlocking was canceled. Retry to enter the password, or download the original file.";
 
@@ -199,6 +185,7 @@ const PDFViewer: React.FC<ViewerComponentProps> = ({
   path,
   onClose,
   onDeleteRequest,
+  canDelete = Boolean(onDeleteRequest),
   isReadOnly: connectionIsReadOnly = false,
   virtualSource,
 }) => {
@@ -1563,6 +1550,7 @@ const PDFViewer: React.FC<ViewerComponentProps> = ({
           }}
         >
           <ViewerControls
+            reserveDelete={canDelete && !isReadOnly}
             actions={[
               ...(isMobile && scale !== "fit-page"
                 ? [
@@ -1669,49 +1657,27 @@ const PDFViewer: React.FC<ViewerComponentProps> = ({
               timeout={{ enter: 0, exit: revealDuration }}
               unmountOnExit
             >
-              <Box
-                data-testid="pdf-loading-overlay"
-                aria-hidden={!isPdfLoading}
-                inert={!isPdfLoading}
-                sx={{
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  position: "absolute",
-                  inset: 0,
-                  zIndex: 3,
-                  pointerEvents: isPdfLoading ? "auto" : "none",
-                }}
-              >
-                <CircularProgress size={PDF_LOADING_SPINNER_SIZE} />
-                {pdfLoadingStage !== "pending" && (
-                  <Box
-                    role="status"
-                    aria-live="polite"
-                    data-testid="pdf-loading-status"
-                    sx={{
-                      position: "absolute",
-                      top: `calc(50% + ${PDF_LOADING_SPINNER_SIZE / 2}px)`,
-                      insetInline: 0,
-                      maxHeight: `calc(50% - ${PDF_LOADING_SPINNER_SIZE / 2}px)`,
-                      overflow: "auto",
-                      textAlign: "center",
-                      px: 2,
-                      pt: 1,
-                    }}
-                  >
-                    <Typography>{pdfLoadingStage === "loading" ? "Loading PDF" : getPdfLoadPhaseMessage(pdfLoadPhase)}</Typography>
-                    {pdfLoadingStage === "slow" && (
-                      <>
-                        <Typography variant="body2">{t("viewer.slowPdf")}</Typography>
-                        <Button color="inherit" size="small" onClick={handleCancelPdfLoad}>
-                          {t("common.actions.cancel")}
-                        </Button>
-                      </>
-                    )}
-                  </Box>
-                )}
-              </Box>
+              <ViewerProgressOverlay
+                testId="pdf-loading-overlay"
+                statusTestId="pdf-loading-status"
+                active={isPdfLoading}
+                blockPointer
+                message={
+                  pdfLoadingStage === "pending"
+                    ? null
+                    : pdfLoadingStage === "loading"
+                      ? "Loading PDF"
+                      : getPdfLoadPhaseMessage(pdfLoadPhase)
+                }
+                detail={pdfLoadingStage === "slow" ? t("viewer.slowPdf") : undefined}
+                action={
+                  pdfLoadingStage === "slow" && (
+                    <Button color="inherit" size="small" onClick={handleCancelPdfLoad}>
+                      {t("common.actions.cancel")}
+                    </Button>
+                  )
+                }
+              />
             </Fade>
           )}
 

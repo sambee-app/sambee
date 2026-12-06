@@ -83,6 +83,7 @@ const mockMarkdownEditorBehavior = {
   canonicalMarkdownOverride: null as string | null,
   changeBeforeUserEdit: false,
   delayFocus: false,
+  onEditorMount: null as ((ready: () => void) => void) | null,
   emitNonEditableInputBeforeInitialChange: false,
   emitUnannotatedDocChangeBeforeInitialChange: false,
   emitUnannotatedDocChangeOnMarkdownPropChange: false,
@@ -159,6 +160,7 @@ const MockMarkdownRichEditor = forwardRef<
     onNormalizationStateChange?: (pending: boolean, error?: Error) => void;
     ariaLabel: string;
     autoFocus?: boolean;
+    onReady?: () => void;
     readOnly?: boolean;
     className?: string;
     searchText?: string;
@@ -185,6 +187,7 @@ const MockMarkdownRichEditor = forwardRef<
       onChange,
       onUserEdit,
       onNormalizationStateChange,
+      onReady,
       ariaLabel,
       readOnly = false,
       className,
@@ -281,6 +284,14 @@ const MockMarkdownRichEditor = forwardRef<
       textarea.setSelectionRange(markdown.length, markdown.length);
       previousMarkdownRef.current = markdown;
     }, [markdown, onChange, onUserEdit]);
+
+    const initialOnReady = useRef(onReady);
+    useEffect(() => {
+      const ready = initialOnReady.current;
+      if (!ready) return;
+      if (mockMarkdownEditorBehavior.onEditorMount) mockMarkdownEditorBehavior.onEditorMount(ready);
+      else ready();
+    }, []);
 
     useImperativeHandle(ref, () => ({
       focus: () => {
@@ -744,6 +755,7 @@ describe("MarkdownViewer", () => {
     mockMarkdownEditorBehavior.changeBeforeUserEdit = false;
     mockMarkdownEditorBehavior.canonicalMarkdownOverride = null;
     mockMarkdownEditorBehavior.delayFocus = false;
+    mockMarkdownEditorBehavior.onEditorMount = null;
     mockMarkdownEditorBehavior.emitNonEditableInputBeforeInitialChange = false;
     mockMarkdownEditorBehavior.emitUnannotatedDocChangeBeforeInitialChange = false;
     mockMarkdownEditorBehavior.emitUnannotatedDocChangeOnMarkdownPropChange = false;
@@ -854,11 +866,13 @@ describe("MarkdownViewer", () => {
       });
     renderViewerWithProps({ isReadOnly: true });
     await screen.findByRole("heading", { name: "Printable preview" });
-    const button = screen.getByRole("button", { name: "Print" });
-    await userEvent.click(button);
+    const more = screen.getByRole("button", { name: "More actions" });
+    await userEvent.click(more);
+    await userEvent.click(screen.getByRole("menuitem", { name: "Print" }));
     expect(await screen.findByText("The print dialog couldn't open. Try Print from your browser menu.")).toBeInTheDocument();
     expect(document.title).toBe("readme.md");
-    await userEvent.click(button);
+    await userEvent.click(more);
+    await userEvent.click(screen.getByRole("menuitem", { name: "Print" }));
     expect(print).toHaveBeenCalledTimes(2);
     expect(document.title).toBe("readme.md");
     expect(screen.queryByText("The print dialog couldn't open. Try Print from your browser menu.")).not.toBeInTheDocument();
@@ -871,7 +885,8 @@ describe("MarkdownViewer", () => {
     await screen.findByRole("heading", { name: "Printable preview" });
     await userEvent.click(screen.getByRole("button", { name: "Edit" }));
     await screen.findByRole("button", { name: "Save" });
-    expect(screen.queryByRole("button", { name: "Print" })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "More actions" }));
+    expect(screen.queryByRole("menuitem", { name: "Print" })).not.toBeInTheDocument();
   });
 
   it("restores native print scroll and selection and releases its lifecycle listeners", async () => {
@@ -1216,6 +1231,7 @@ describe("MarkdownViewer", () => {
       await waitFor(() => expect(release).toHaveBeenCalledTimes(1));
       expect(router.state.location.search).not.toContain("mode=edit");
       expect(screen.getByRole("textbox", { name: "Markdown editor" })).toHaveAttribute("readonly");
+      expect(await screen.findByRole("status", { name: "Closing editor..." })).toBeInTheDocument();
 
       await act(() => router.navigate(action === "Back" ? 1 : -1));
       expect(router.state.location.search).toContain("mode=edit");
@@ -1225,6 +1241,7 @@ describe("MarkdownViewer", () => {
       });
       await waitFor(() => expect(apiService.acquireEditLock).toHaveBeenCalledTimes(2));
       await screen.findByRole("textbox", { name: "Markdown editor" });
+      expect(screen.queryByRole("status", { name: "Closing editor..." })).not.toBeInTheDocument();
       expect(blocked).not.toHaveBeenCalled();
 
       await act(() => router.navigate(-1));
@@ -1257,14 +1274,21 @@ describe("MarkdownViewer", () => {
     expect(router.state.historyAction).toBe("REPLACE");
     expect(router.state.location.search).not.toContain("mode=edit");
     expect(apiService.acquireEditLock).not.toHaveBeenCalled();
-    expect(screen.queryByRole("button", { name: "Delete file" })).not.toBeInTheDocument();
+    const more = screen.getByRole("button", { name: "More actions" });
+    await userEvent.click(more);
+    expect(screen.queryByRole("menuitem", { name: "Delete file" })).not.toBeInTheDocument();
 
     act(finishDelete);
-    await screen.findByRole("button", { name: "Delete file" });
+    await screen.findByRole("menuitem", { name: "Delete file" });
+    await userEvent.keyboard("{Escape}");
+    expect(more).toHaveFocus();
     fireEvent.click(screen.getByRole("button", { name: "Edit" }));
     const editor = await screen.findByRole("textbox", { name: "Markdown editor" });
     await waitFor(() => expect(apiService.acquireEditLock).toHaveBeenCalledTimes(1));
-    expect(screen.queryByRole("button", { name: "Delete file" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "More actions" })).toBe(more);
+    await userEvent.click(more);
+    expect(screen.queryByRole("menuitem", { name: "Delete file" })).not.toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
     fireEvent.keyDown(editor, { key: "Delete" });
     expect(deleteRequest).not.toHaveBeenCalled();
   });
@@ -1358,7 +1382,6 @@ describe("MarkdownViewer", () => {
     await screen.findByText("Readme");
     expect(screen.queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
     expect(screen.getByText("Read only")).toBeInTheDocument();
-    expect(screen.getByTestId("text-editor-acquisition-slot").previousElementSibling).toContainElement(screen.getByText("Read only"));
     expect(screen.queryByText("Browse and preview content, but block writes and edit flows through Sambee.")).not.toBeInTheDocument();
 
     fireEvent.keyDown(document, { key: "e" });
@@ -1601,9 +1624,6 @@ describe("MarkdownViewer", () => {
     const editor = await screen.findByRole("textbox", { name: "Markdown editor" });
     expect(editor).toHaveValue("# Local draft\n");
     expect(screen.getByRole("status", { name: /unsaved changes/i })).toBeInTheDocument();
-    expect(screen.getByTestId("text-editor-acquisition-slot").previousElementSibling).toBe(
-      screen.getByRole("status", { name: /unsaved changes/i })
-    );
   });
 
   it("offers recovery when the draft baseline differs from the saved markdown", async () => {
@@ -1650,7 +1670,7 @@ describe("MarkdownViewer", () => {
     await userEvent.setup().click(screen.getByRole("button", { name: "Edit" }));
 
     const editor = await screen.findByRole("textbox", { name: "Markdown editor" });
-    editor.focus();
+    act(() => editor.focus());
     fireEvent.keyDown(editor, { key: "b", ctrlKey: true });
     fireEvent.keyDown(editor, { key: "i", ctrlKey: true });
 
@@ -1658,7 +1678,7 @@ describe("MarkdownViewer", () => {
     expect(mockMarkdownEditorCommands.toggleItalic).toHaveBeenCalledTimes(1);
   });
 
-  it("opens Markdown editor shortcuts directly from the toolbar button and F1", async () => {
+  it("opens Markdown editor shortcuts from More actions and F1", async () => {
     vi.spyOn(apiService, "getFileContent").mockResolvedValueOnce("# Readme\n");
     vi.spyOn(apiService, "supportsEditLocks").mockReturnValue(true);
     vi.spyOn(apiService, "releaseEditLock").mockResolvedValue();
@@ -1670,9 +1690,9 @@ describe("MarkdownViewer", () => {
     await userEvent.setup().click(screen.getByRole("button", { name: "Edit" }));
 
     const editor = await screen.findByRole("textbox", { name: "Markdown editor" });
-    const shortcuts = screen.getByRole("button", { name: "Keyboard shortcuts" });
-    await userEvent.setup().hover(shortcuts);
-    expect(await screen.findByRole("tooltip", { name: "Keyboard shortcuts (F1)" })).toBeVisible();
+    await userEvent.setup().click(screen.getByRole("button", { name: "More actions" }));
+    const shortcuts = screen.getByRole("menuitem", { name: "Keyboard shortcuts" });
+    expect(shortcuts).toHaveAttribute("title", "Keyboard shortcuts (F1)");
     await userEvent.setup().click(shortcuts);
 
     expect(await screen.findByRole("heading", { name: "Markdown editor shortcuts" })).toBeInTheDocument();
@@ -1887,15 +1907,20 @@ describe("MarkdownViewer", () => {
     expect(screen.queryByRole("textbox", { name: "Markdown editor" })).not.toBeInTheDocument();
   });
 
-  it("uses the shared lock toast, delayed retry feedback, and persistent read-only badge", async () => {
+  it("keeps the primary button and preview in place while acquiring an edit lock", async () => {
     vi.spyOn(apiService, "getFileContent").mockResolvedValue("# Readme\n");
     vi.spyOn(apiService, "supportsEditLocks").mockReturnValue(true);
     const acquire = vi.spyOn(apiService, "acquireEditLock").mockRejectedValueOnce({ response: { status: 409 } });
     const timeout = vi.spyOn(window, "setTimeout");
     renderViewer();
     await screen.findByText("Readme");
-    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    const edit = screen.getByRole("button", { name: "Edit" });
+    const preview = screen.getByRole("heading", { name: "Readme" });
+    await userEvent.click(edit);
     const retry = await screen.findByRole("button", { name: "Retry editing" });
+    expect(retry).toBe(edit);
+    expect(retry).toHaveFocus();
+    expect(screen.getByRole("heading", { name: "Readme" })).toBe(preview);
     const toast = screen.getByRole("status");
     expect(toast.closest(".MuiSnackbar-root")).not.toBeNull();
     expect(toast).toHaveTextContent("This file is being edited in another session.");
@@ -1918,20 +1943,81 @@ describe("MarkdownViewer", () => {
           finish = resolve;
         })
     );
-    timeout.mockClear();
     fireEvent.click(retry);
     await waitFor(() => expect(acquire).toHaveBeenCalledTimes(3));
-    const feedback = timeout.mock.calls.find(([, delay]) => delay === 200)?.[0];
-    if (typeof feedback !== "function") throw new Error("Expected delayed acquisition feedback");
-    act(() => feedback());
-    expect(screen.getByRole("status", { name: "Checking write access..." }).closest(".MuiAlert-root")).toBeNull();
-    expect(retry).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Retry editing" })).toBe(edit);
+    expect(edit).toHaveAttribute("aria-disabled", "true");
+    expect(edit).toHaveAttribute("aria-busy", "true");
+    expect(screen.getByRole("heading", { name: "Readme" })).toBe(preview);
     fireEvent.keyDown(document, { ctrlKey: true, key: "r" });
     expect(acquire).toHaveBeenCalledTimes(3);
     if (!finish) throw new Error("Expected a pending lock retry");
     await act(async () => finish?.(mockEditLockInfo));
     expect(await screen.findByRole("textbox", { name: "Markdown editor" })).not.toHaveAttribute("readonly");
     expect(screen.queryByText("Read only")).not.toBeInTheDocument();
+  });
+
+  it.each([false, true])("keeps the preview and Edit icon until Save is available (Find open: %s)", async (findOpen) => {
+    vi.spyOn(apiService, "getFileContent").mockResolvedValue("# Readme\n");
+    let finish!: () => void;
+    const editorMounted = vi.fn<(ready: () => void) => void>();
+    mockMarkdownEditorBehavior.onEditorMount = editorMounted;
+    mockLoadMarkdownRichEditor.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = () => resolve({ default: MockMarkdownRichEditor });
+        })
+    );
+    const acquire = vi.mocked(apiService.acquireEditLock);
+    const onClose = vi.fn();
+    const view = (isTransitioning: boolean) => (
+      <SambeeThemeProvider>
+        <MarkdownViewer connectionId="conn1" path="/docs/readme.md" onClose={onClose} isTransitioning={isTransitioning} />
+      </SambeeThemeProvider>
+    );
+    const { rerender } = render(view(false));
+    const preview = await screen.findByRole("heading", { name: "Readme" });
+    const edit = screen.getByRole("button", { name: "Edit" });
+    const icon = edit.querySelector("svg");
+    expect(icon).not.toBeNull();
+    await userEvent.click(edit);
+    await waitFor(() => expect(mockLoadMarkdownRichEditor).toHaveBeenCalledTimes(1));
+    expect(screen.getByRole("button", { name: "Edit" })).toBe(edit);
+    expect(edit.querySelector("svg")).toBe(icon);
+    expect(edit).toHaveAttribute("aria-disabled", "true");
+    expect(screen.getByRole("heading", { name: "Readme" })).toBe(preview);
+    expect(screen.queryByRole("button", { name: "Save" })).not.toBeInTheDocument();
+    fireEvent.click(edit);
+    expect(acquire).toHaveBeenCalledTimes(1);
+    const status = await screen.findByRole("status", { name: "Opening editor..." });
+    expect(screen.getByTestId("markdown-viewer-content")).not.toContainElement(status);
+    if (findOpen) await viewerSearch.openSearch("Readme");
+    await act(async () => finish());
+    await waitFor(() => expect(editorMounted).toHaveBeenCalledOnce());
+    expect(screen.getByRole("heading", { name: "Readme" })).toBe(preview);
+    expect(screen.getByRole("button", { name: "Edit" })).toBe(edit);
+    expect(screen.getByRole("status", { name: "Opening editor..." })).toBe(status);
+    rerender(view(true));
+    const [ready] = requireTestValue(editorMounted.mock.calls[0]);
+    await act(async () => ready());
+    expect(screen.getByRole("heading", { name: "Readme" })).toBe(preview);
+    expect(screen.getByRole("button", { name: "Edit" })).toBe(edit);
+    expect(edit).toHaveAttribute("aria-disabled", "true");
+    expect(screen.queryByRole("button", { name: "Save" })).not.toBeInTheDocument();
+    fireEvent.keyDown(document, { ctrlKey: true, key: "s" });
+    expect(apiService.writeTextWithEditLock).not.toHaveBeenCalled();
+
+    rerender(view(false));
+    const save = screen.getByRole("button", { name: "Save" });
+    expect(save).toBe(edit);
+    expect(save).toBeEnabled();
+    expect(save).not.toHaveAttribute("aria-disabled");
+    const editor = await screen.findByRole("textbox", { name: "Markdown editor" });
+    const focusTarget = findOpen ? screen.getByRole("textbox", { name: "Find" }) : editor;
+    await waitFor(() => expect(focusTarget).toHaveFocus());
+    if (findOpen) expect(focusTarget).toHaveValue("Readme");
+    expect(preview).not.toBeInTheDocument();
+    expect(screen.queryByRole("status", { name: "Opening editor..." })).not.toBeInTheDocument();
   });
 
   it("silently retries transient heartbeats, warns on persistent failure, and resets on recovery", async () => {
@@ -2135,7 +2221,10 @@ describe("MarkdownViewer", () => {
     const heartbeat = interval.mock.calls.find(([, delay]) => delay === 30_000)?.[0];
     if (typeof heartbeat !== "function") throw new Error("Expected heartbeat interval");
     await act(async () => heartbeat());
-    expect(screen.getByRole("button", { name: "Retry editing" })).toBeDisabled();
+    const more = screen.getByRole("button", { name: "More actions" });
+    await userEvent.click(more);
+    expect(screen.getByRole("menuitem", { name: "Retry editing" })).toHaveAttribute("aria-disabled", "true");
+    await userEvent.keyboard("{Escape}");
     await act(async () => rejectSave({ response: { status, data } }));
 
     expect(apiService.acquireEditLock).toHaveBeenCalledTimes(1);
@@ -2145,8 +2234,9 @@ describe("MarkdownViewer", () => {
     expect(editor).toHaveAttribute("readonly");
     expect(editor).toHaveValue(draft);
     expect(loadDraft("conn1", "/docs/readme.md", "markdown")?.content).toBe(draft);
-    if (status === 403) expect(screen.queryByRole("button", { name: "Retry editing" })).not.toBeInTheDocument();
-    else expect(screen.getByRole("button", { name: "Retry editing" })).toBeEnabled();
+    await userEvent.click(more);
+    if (status === 403) expect(screen.queryByRole("menuitem", { name: "Retry editing" })).not.toBeInTheDocument();
+    else expect(screen.getByRole("menuitem", { name: "Retry editing" })).not.toHaveAttribute("aria-disabled");
   });
 
   it.each([false, true])("waits for the Markdown draft before reacquiring the lock (discard: %s)", async (discard) => {

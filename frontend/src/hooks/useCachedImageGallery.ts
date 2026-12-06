@@ -19,8 +19,6 @@ import { isApiError } from "../types";
 import { PhysicalFileRequestError } from "../utils/apiErrors";
 import { checkIsTransientError, getTransientErrorMessage } from "./useApiRetry";
 
-// Delay before showing spinner to avoid flicker on fast loads
-const SPINNER_DELAY_MS_DEFAULT = 300;
 // Number of images to keep cached on each side of current index
 const CACHE_RANGE_DEFAULT = 2;
 // Number of images to preload ahead/behind current index
@@ -54,7 +52,6 @@ export interface UseImageGalleryDataParams {
   initialIndex?: number;
   selectionKey?: string;
   onIndexChange?: (index: number) => void;
-  spinnerDelayMs?: number;
   cacheRange?: number;
   preloadRange?: number;
   isTouchDevice?: boolean;
@@ -74,7 +71,6 @@ export interface UseImageGalleryDataResult {
   errorStates: Map<number, string | null>;
   currentImageLoadPhase: ImageLoadPhase;
   imageSourceRevision: number;
-  showLoadingSpinner: boolean;
   canRetryCurrentImage: boolean;
   markImageAsDecoded: (index: number, source: string) => void;
   markImageDecodeFailed: (index: number, source: string, message?: string) => void;
@@ -193,12 +189,7 @@ function isManuallyRetryableImageFailure(err: unknown): boolean {
 }
 
 function getImageLoadErrorMessage(err: unknown): string {
-  if (err instanceof PhysicalFileRequestError) return err.message;
-  if (!isApiError(err)) {
-    return IMAGE_LOAD_FAILED_MESSAGE;
-  }
-
-  const detail = err.response?.data?.detail;
+  const detail = isApiError(err) ? err.response?.data?.detail : undefined;
   if (
     typeof detail === "object" &&
     detail !== null &&
@@ -211,7 +202,7 @@ function getImageLoadErrorMessage(err: unknown): string {
     return detail.message;
   }
 
-  return IMAGE_LOAD_FAILED_MESSAGE;
+  return err instanceof PhysicalFileRequestError ? err.message : IMAGE_LOAD_FAILED_MESSAGE;
 }
 
 function disposeGallerySessionResources(session: GallerySessionResources): void {
@@ -325,7 +316,6 @@ export const useCachedImageGallery = ({
   initialIndex = 0,
   selectionKey,
   onIndexChange,
-  spinnerDelayMs = SPINNER_DELAY_MS_DEFAULT,
   cacheRange = CACHE_RANGE_DEFAULT,
   preloadRange = PRELOAD_RANGE_DEFAULT,
   isTouchDevice = false,
@@ -359,16 +349,12 @@ export const useCachedImageGallery = ({
   const loadingStates = activeSessionView.loadingStates;
   const errorStates = activeSessionView.errorStates;
   const loadPhases = activeSessionView.loadPhases;
-  // Controls spinner visibility after delay to avoid flicker
-  const [showLoadingSpinner, setShowLoadingSpinner] = useState(false);
   const [imageSourceRevision, setImageSourceRevision] = useState(0);
 
   // AbortControllers for in-flight requests, keyed by index
   const abortControllersRef = useRef<Map<number, AbortController>>(committedSessionResources.abortControllers);
   // Cache of blob URLs for loaded images, keyed by index
   const imageCacheRef = useRef<Map<number, string>>(committedSessionResources.imageCache);
-  // Timer for delayed spinner display
-  const loadingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isMountedRef = useRef(true);
   const failedBackgroundRequestKeysRef = useRef<Set<string>>(committedSessionResources.failedBackgroundRequestKeys);
   // Track in-flight requests by image index so a preload can be promoted to the
@@ -482,30 +468,6 @@ export const useCachedImageGallery = ({
       };
     });
   }, [galleryIdentity, pendingSessionGeneration, pendingSessionResources, safeInitialIndex, selectionKey]);
-
-  // Show spinner only after delay to avoid flicker on fast image loads
-  useEffect(() => {
-    const isLoading = loadingStates.get(currentIndex) || false;
-
-    if (isLoading) {
-      loadingTimerRef.current = setTimeout(() => {
-        setShowLoadingSpinner(true);
-      }, spinnerDelayMs);
-    } else {
-      if (loadingTimerRef.current) {
-        clearTimeout(loadingTimerRef.current);
-        loadingTimerRef.current = null;
-      }
-      setShowLoadingSpinner(false);
-    }
-
-    return () => {
-      if (loadingTimerRef.current) {
-        clearTimeout(loadingTimerRef.current);
-        loadingTimerRef.current = null;
-      }
-    };
-  }, [loadingStates, currentIndex, spinnerDelayMs]);
 
   //
   // fetchAndCacheImage
@@ -1111,7 +1073,6 @@ export const useCachedImageGallery = ({
     errorStates,
     currentImageLoadPhase,
     imageSourceRevision,
-    showLoadingSpinner,
     canRetryCurrentImage: activeSessionView.retryableErrors.get(currentIndex) === true,
     markImageAsDecoded,
     markImageDecodeFailed,

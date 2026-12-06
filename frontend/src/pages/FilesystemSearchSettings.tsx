@@ -1,5 +1,5 @@
 import { Alert, Box, Button, TextField, Typography, useMediaQuery, useTheme } from "@mui/material";
-import { useCallback, useId, useState } from "react";
+import { useCallback, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { FormFieldLabel, FormGroup, FormRow, FormSurface, formFieldControlSx, formOutlinedControlSx } from "../components/Form/FormLayout";
 import { SettingSaveStatusAdornment } from "../components/Settings/SettingSaveStatus";
@@ -37,6 +37,7 @@ function PolicyField({
   const id = useId();
   const [draft, setDraft] = useState<string | null>(null);
   const [touched, setTouched] = useState(false);
+  const submittedDraft = useRef<string | null>(null);
   const persistence = useSystemSettingPersistence<FilesystemSearchSettingUpdate>(
     (update, options) => api.updateFilesystemSearchSettings(update, options),
     (error) => getApiErrorMessage(error, t("settings.filesystemSearch.saveFailed"))
@@ -63,11 +64,15 @@ function PolicyField({
       : null);
   const commit = async () => {
     setTouched(true);
-    if (!valid) return;
+    if (!valid || submittedDraft.current === raw) return;
+    // Blur can run after the request finishes but before the saved value renders.
+    submittedDraft.current = raw;
     const result = await persistence.persist({ field, value }, setting.value);
     if (result.status === "completed") {
       onSaved(result.update);
       setDraft(String(result.update.value));
+    } else if (submittedDraft.current === raw) {
+      submittedDraft.current = null;
     }
   };
   return (
@@ -88,6 +93,7 @@ function PolicyField({
           size={desktop ? "small" : "medium"}
           value={raw}
           onChange={(event) => {
+            submittedDraft.current = null;
             setDraft(event.target.value);
             persistence.clearFieldFeedback(field);
           }}

@@ -1,8 +1,9 @@
 import { Refresh } from "@mui/icons-material";
-import { Box, CircularProgress, Tooltip } from "@mui/material";
-import { useEffect, useState } from "react";
+import { Box } from "@mui/material";
+import { type ReactNode, useEffect, useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import { NOTICE_DURATION_MS, type OperationNotice as ViewerNotice } from "../OperationNotifications";
+import { ViewerProgressOverlay } from "./ViewerProgressOverlay";
 
 export {
   type OperationNotice as ViewerNotice,
@@ -15,9 +16,7 @@ export type ViewerReadOnlyReason = "read-only" | "locked" | "permission-denied" 
 export const VIEWER_LOCK_NOTICE_DURATION_MS = NOTICE_DURATION_MS.editor;
 export const VIEWER_EDIT_HEARTBEAT_MS = 30_000;
 export const VIEWER_EDIT_HEARTBEAT_FAILURE_THRESHOLD = 3;
-const ACQUISITION_FEEDBACK_DELAY_MS = 200;
-const ACQUISITION_STATUS_SLOT_SIZE = 20;
-const ACQUISITION_SPINNER_SIZE = 16;
+const VIEWER_PROGRESS_DELAY_MS = 200;
 
 export function useViewerLockNotice(reason: ViewerReadOnlyReason | null, error: string | null, occurrence: number): ViewerNotice | null {
   const { t } = useTranslation();
@@ -47,43 +46,33 @@ export function useViewerLockNotice(reason: ViewerReadOnlyReason | null, error: 
   };
 }
 
-export function ViewerEditAcquisitionStatus({ acquiring, reserveSpace = true }: { acquiring: boolean; reserveSpace?: boolean }) {
-  const { t } = useTranslation();
+export function ViewerProgress({
+  message,
+  suppressed = false,
+  detail,
+  action,
+  testId,
+  dimBackground,
+}: {
+  message: string | null;
+  suppressed?: boolean;
+  detail?: string;
+  action?: ReactNode;
+  testId?: string;
+  dimBackground?: boolean;
+}) {
+  const pending = message !== null;
   const [visible, setVisible] = useState(false);
   useEffect(() => {
-    if (!acquiring) {
+    if (!pending) {
       setVisible(false);
       return;
     }
-    const timer = window.setTimeout(() => setVisible(true), ACQUISITION_FEEDBACK_DELAY_MS);
+    const timer = window.setTimeout(() => setVisible(true), VIEWER_PROGRESS_DELAY_MS);
     return () => window.clearTimeout(timer);
-  }, [acquiring]);
-  const showSpinner = acquiring && visible;
-  if (!showSpinner && !reserveSpace) return null;
-  return (
-    <Box
-      data-testid="text-editor-acquisition-slot"
-      sx={{
-        width: reserveSpace ? ACQUISITION_STATUS_SLOT_SIZE : ACQUISITION_SPINNER_SIZE,
-        height: reserveSpace ? ACQUISITION_STATUS_SLOT_SIZE : ACQUISITION_SPINNER_SIZE,
-        flexShrink: 0,
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-      }}
-    >
-      {showSpinner ? (
-        <Tooltip title={t("viewer.text.acquiring")}>
-          <Box component="span" role="status" aria-label={t("viewer.text.acquiring")} sx={{ display: "flex" }}>
-            <CircularProgress
-              size={ACQUISITION_SPINNER_SIZE}
-              color="inherit"
-              aria-hidden="true"
-              sx={{ "@media (prefers-reduced-motion: reduce)": { "&, & .MuiCircularProgress-circle": { animation: "none" } } }}
-            />
-          </Box>
-        </Tooltip>
-      ) : null}
-    </Box>
-  );
+  }, [pending]);
+
+  if (!visible || !pending || suppressed) return null;
+
+  return <ViewerProgressOverlay message={message} detail={detail} action={action} testId={testId} dimBackground={dimBackground} />;
 }

@@ -42,7 +42,6 @@ interface PhoneViewerToolbarProps {
   position?: ReactNode;
   contentRef?: ViewerControlsProps["contentRef"];
   findOpen: boolean;
-  preserveFindFocus: boolean;
 }
 
 export function PhoneViewerToolbar({
@@ -57,7 +56,6 @@ export function PhoneViewerToolbar({
   status,
   contentRef,
   findOpen,
-  preserveFindFocus,
 }: PhoneViewerToolbarProps) {
   const { t, i18n } = useTranslation();
   const direction = i18n.dir();
@@ -125,13 +123,13 @@ export function PhoneViewerToolbar({
     // Let the modal release focus before choosing the next target.
     const frame = requestAnimationFrame(() => {
       const active = document.activeElement;
-      if (!findClosed || !preserveFindFocus || !contentRef?.current?.contains(active)) {
+      if (!findClosed || !contentRef?.current?.contains(active)) {
         restoreFocus();
       }
       setHandoff(undefined);
     });
     return () => cancelAnimationFrame(frame);
-  }, [contentRef, findOpen, handoff, handoffOpen, preserveFindFocus, restoreFocus]);
+  }, [contentRef, findOpen, handoff, handoffOpen, restoreFocus]);
 
   const titleText = (
     <Box
@@ -207,7 +205,6 @@ export function PhoneViewerToolbar({
           ) : (
             titleText
           )}
-          {status?.acquisition}
           {status?.readOnly && (
             <LockOutlined titleAccess={t("settings.connectionDialog.accessMode.readOnlyLabel")} sx={{ flexShrink: 0, fontSize: "1rem" }} />
           )}
@@ -229,7 +226,8 @@ export function PhoneViewerToolbar({
                 aria-label={save.ariaLabel ?? save.label}
                 title={save.title}
                 disabled={save.disabled}
-                sx={touchButtonSx}
+                aria-busy={save.busy || undefined}
+                sx={{ ...touchButtonSx, "&.Mui-disabled[aria-busy='true']": { color: "inherit" } }}
               >
                 {save.kind === "icon" && save.icon}
               </IconButton>

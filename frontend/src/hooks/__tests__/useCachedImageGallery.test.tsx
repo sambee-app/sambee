@@ -4,6 +4,7 @@ import apiService from "../../services/api";
 import { logger } from "../../services/logger";
 import { PreviewUnavailableError } from "../../services/previewPolicy";
 import { uninitializedTestCallback } from "../../test/helpers/assertions";
+import { normalizePhysicalFileFailure } from "../../utils/apiErrors";
 import { IMAGE_LOAD_CANCELED_MESSAGE, IMAGE_LOAD_FAILED_MESSAGE, useCachedImageGallery } from "../useCachedImageGallery";
 
 vi.mock("../../services/api", () => ({
@@ -202,17 +203,26 @@ describe("useCachedImageGallery", () => {
   });
 
   it("shows the safe image size-limit failure while retaining the generic decode failure", async () => {
-    vi.mocked(apiService.getImageBlob).mockRejectedValue({
-      response: {
-        status: 413,
-        data: {
-          detail: {
-            code: "image_preview_too_large",
-            message: "This image is too large to preview (351 MB; maximum 100 MB).",
-          },
+    const failure = await normalizePhysicalFileFailure(
+      {
+        response: {
+          status: 413,
+          data: new Blob(
+            [
+              JSON.stringify({
+                detail: {
+                  code: "image_preview_too_large",
+                  message: "This image is too large to preview (351 MB; maximum 100 MB).",
+                },
+              }),
+            ],
+            { type: "application/json" }
+          ),
         },
       },
-    });
+      "/invalid.psd"
+    );
+    vi.mocked(apiService.getImageBlob).mockRejectedValue(failure);
 
     const { result: fetchResult } = renderHook(() =>
       useCachedImageGallery({
@@ -226,6 +236,7 @@ describe("useCachedImageGallery", () => {
     await waitFor(() => {
       expect(fetchResult.current.errorStates.get(0)).toBe("This image is too large to preview (351 MB; maximum 100 MB).");
     });
+    expect(fetchResult.current.canRetryCurrentImage).toBe(false);
 
     vi.mocked(apiService.getImageBlob).mockResolvedValue(new Blob(["invalid PSD"], { type: "image/vnd.adobe.photoshop" }));
     const { result: decodeResult } = renderHook(() =>
