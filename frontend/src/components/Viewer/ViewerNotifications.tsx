@@ -47,7 +47,7 @@ export function useViewerLockNotice(reason: ViewerReadOnlyReason | null, error: 
   };
 }
 
-export function ViewerEditAcquisitionStatus({ acquiring }: { acquiring: boolean }) {
+export function ViewerEditAcquisitionStatus({ acquiring, reserveSpace = true }: { acquiring: boolean; reserveSpace?: boolean }) {
   const { t } = useTranslation();
   const [visible, setVisible] = useState(false);
   useEffect(() => {
@@ -58,19 +58,21 @@ export function ViewerEditAcquisitionStatus({ acquiring }: { acquiring: boolean 
     const timer = window.setTimeout(() => setVisible(true), ACQUISITION_FEEDBACK_DELAY_MS);
     return () => window.clearTimeout(timer);
   }, [acquiring]);
+  const showSpinner = acquiring && visible;
+  if (!showSpinner && !reserveSpace) return null;
   return (
     <Box
       data-testid="text-editor-acquisition-slot"
       sx={{
-        width: ACQUISITION_STATUS_SLOT_SIZE,
-        height: ACQUISITION_STATUS_SLOT_SIZE,
+        width: reserveSpace ? ACQUISITION_STATUS_SLOT_SIZE : ACQUISITION_SPINNER_SIZE,
+        height: reserveSpace ? ACQUISITION_STATUS_SLOT_SIZE : ACQUISITION_SPINNER_SIZE,
         flexShrink: 0,
         display: "flex",
         alignItems: "center",
         justifyContent: "center",
       }}
     >
-      {acquiring && visible ? (
+      {showSpinner ? (
         <Tooltip title={t("viewer.text.acquiring")}>
           <Box component="span" role="status" aria-label={t("viewer.text.acquiring")} sx={{ display: "flex" }}>
             <CircularProgress

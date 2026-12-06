@@ -27,6 +27,7 @@ export const phoneViewerPositionSx = {
   whiteSpace: "nowrap",
 } as const;
 const TOUCH_TARGET = PHONE_VIEWER_TOUCH_TARGET_PX;
+const UNSAVED_DOT_SIZE_PX = 7;
 const touchButtonSx = { width: TOUCH_TARGET, height: TOUCH_TARGET };
 
 interface PhoneViewerToolbarProps {
@@ -137,7 +138,7 @@ export function PhoneViewerToolbar({
       component="span"
       ref={measureTitle}
       dir="auto"
-      sx={{ display: "block", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+      sx={{ display: "block", flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
     >
       {filename}
     </Box>
@@ -148,15 +149,14 @@ export function PhoneViewerToolbar({
         sx={{
           display: "grid",
           gridTemplateColumns: "auto minmax(0, 1fr) auto auto auto",
-          gridTemplateAreas: '"close filename details save more"',
+          gridTemplateAreas: '"close filename save position more"',
           gridAutoRows: `minmax(${TOUCH_TARGET}px, auto)`,
           alignItems: "center",
           px: 1,
-          ...(position || status
+          ...(position
             ? {
                 [PHONE_TOOLBAR_NARROW]: {
-                  gridTemplateColumns: "auto minmax(0, 1fr) auto auto",
-                  gridTemplateAreas: '"close filename save more" "details details details details"',
+                  gridTemplateAreas: '"close filename filename filename filename" ". . save position more"',
                 },
               }
             : {}),
@@ -177,7 +177,7 @@ export function PhoneViewerToolbar({
         <Typography
           component="div"
           variant="body2"
-          sx={{ gridArea: "filename", display: "flex", alignItems: "center", minWidth: 0, marginInline: 0.5 }}
+          sx={{ gridArea: "filename", display: "flex", alignItems: "center", gap: 0.5, minWidth: 0, marginInline: 0.5 }}
         >
           {truncated ? (
             <Box
@@ -189,6 +189,7 @@ export function PhoneViewerToolbar({
               onClick={() => setFilenameOpen(true)}
               sx={{
                 display: "block",
+                flex: 1,
                 minWidth: 0,
                 minHeight: TOUCH_TARGET,
                 border: 0,
@@ -206,36 +207,19 @@ export function PhoneViewerToolbar({
           ) : (
             titleText
           )}
-          {status && "unsaved" in status && (
-            <Box component="span" sx={{ flex: "0 0 auto", marginInlineStart: 0.5, width: 7, height: 7, display: "grid" }}>
-              {status.unsaved && (
-                <Box
-                  component="span"
-                  role="status"
-                  aria-label={t("viewer.edit.unsavedIndicatorAria")}
-                  sx={{ bgcolor: "currentColor", borderRadius: "50%" }}
-                />
-              )}
-            </Box>
+          {status?.acquisition}
+          {status?.readOnly && (
+            <LockOutlined titleAccess={t("settings.connectionDialog.accessMode.readOnlyLabel")} sx={{ flexShrink: 0, fontSize: "1rem" }} />
+          )}
+          {status?.unsaved && (
+            <Box
+              component="span"
+              role="status"
+              aria-label={t("viewer.edit.unsavedIndicatorAria")}
+              sx={{ flexShrink: 0, width: UNSAVED_DOT_SIZE_PX, height: UNSAVED_DOT_SIZE_PX, bgcolor: "currentColor", borderRadius: "50%" }}
+            />
           )}
         </Typography>
-        {(position || status) && (
-          <Box sx={{ gridArea: "details", display: "flex", alignItems: "center", gap: 0.5 }}>
-            {position}
-            {status && (
-              <Box sx={{ display: "flex", alignItems: "center", gap: 0.25, minHeight: TOUCH_TARGET }}>
-                <Box sx={{ width: "1.125rem", display: "grid", placeItems: "center" }}>
-                  {status.readOnly && (
-                    <LockOutlined titleAccess={t("settings.connectionDialog.accessMode.readOnlyLabel")} sx={{ fontSize: "1rem" }} />
-                  )}
-                </Box>
-                {"acquisition" in status && (
-                  <Box sx={{ width: "1.25rem", display: "grid", placeItems: "center" }}>{status.acquisition}</Box>
-                )}
-              </Box>
-            )}
-          </Box>
-        )}
         {(reserveSave || save) && (
           <Box sx={{ gridArea: "save", ...touchButtonSx }}>
             {save && (
@@ -252,6 +236,7 @@ export function PhoneViewerToolbar({
             )}
           </Box>
         )}
+        {position && <Box sx={{ gridArea: "position", display: "flex", alignItems: "center" }}>{position}</Box>}
         {(reserveMore || menuCommands.length > 0) && (
           <Box sx={{ gridArea: "more", ...touchButtonSx }}>
             {menuCommands.length > 0 && (

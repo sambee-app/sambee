@@ -536,21 +536,15 @@ async function viewerCommand(page: Page, name: string): Promise<Locator> {
   return menu.getByRole("menuitem", { name: name === "Search" ? "Find" : name, exact: true });
 }
 
-async function expectPhoneUnsavedDotBesideFilename(page: Page, filename: string, direction: "ltr" | "rtl" = "ltr") {
+async function expectPhoneUnsavedDotBeforeSave(page: Page, direction: "ltr" | "rtl" = "ltr") {
   const dot = page.getByRole("status", { name: "Unsaved changes", exact: true });
-  await expect(dot).toBeVisible();
-  await expect.poll(() => dot.evaluate((element, { filename, direction }) => {
-    const row = element.parentElement?.parentElement;
-    const label = Array.from(row?.querySelectorAll('span[dir="auto"]') ?? []).find((node) => node.textContent === filename);
-    if (!label) return false;
-    const range = document.createRange();
-    range.selectNodeContents(label);
-    const text = range.getBoundingClientRect();
-    const clip = label.getBoundingClientRect();
-    const dot = element.getBoundingClientRect();
-    const gap = direction === "rtl" ? Math.max(text.left, clip.left) - dot.right : dot.left - Math.min(text.right, clip.right);
-    return gap >= 0 && gap <= 8 && Math.abs(dot.top + dot.height / 2 - text.top - text.height / 2) <= 2;
-  }, { filename, direction })).toBe(true);
+  const save = page.getByRole("button", { name: "Save", exact: true });
+  await expect.poll(async () => {
+    const [marker, button] = await Promise.all([dot.boundingBox(), save.boundingBox()]);
+    if (!marker || !button) return false;
+    const gap = direction === "rtl" ? marker.x - button.x - button.width : button.x - marker.x - marker.width;
+    return gap >= 0 && gap <= 8 && Math.abs(marker.y + marker.height / 2 - button.y - button.height / 2) <= 2;
+  }).toBe(true);
 }
 
 for (const width of [320, 393]) {
@@ -616,7 +610,7 @@ for (const width of [320, 393]) {
     await expect(more).toBeFocused();
     if (width === 393) {
       const largerText = await page.addStyleTag({ content: "html { font-size: 125% }" });
-      await expect.poll(async () => (await content.boundingBox())?.y).toBeGreaterThan(original[2]?.y ?? 0);
+      await expect.poll(bounds).toEqual(original);
       await largerText.evaluate((style) => style.remove());
       await expect.poll(bounds).toEqual(original);
     }
@@ -677,18 +671,42 @@ for (const width of [320, 393]) {
     await expect(editor).toBeFocused();
     await expect(page.getByRole("status", { name: "Unsaved changes", exact: true })).toHaveCount(0);
     const cleanBounds = await bounds();
+    const filenameWidth = () => title.locator("span").evaluate((element) => element.getBoundingClientRect().width);
+    const cleanFilenameWidth = await filenameWidth();
+    const save = page.getByRole("button", { name: "Save", exact: true });
+    const cleanSaveBounds = await save.boundingBox();
     await editor.press("End");
     await editor.press("x");
-    await expectPhoneUnsavedDotBesideFilename(page, longName);
+    await expectPhoneUnsavedDotBeforeSave(page);
+    await expect.poll(filenameWidth).toBeLessThan(cleanFilenameWidth);
+    expect(await save.boundingBox()).toEqual(cleanSaveBounds);
     expect(await bounds()).toEqual(cleanBounds);
     if (width === 320) {
       await page.getByRole("status", { name: "Unsaved changes", exact: true }).evaluate((dot) => {
         dot.closest('[dir="ltr"]')?.setAttribute("dir", "rtl");
       });
-      await expectPhoneUnsavedDotBesideFilename(page, longName, "rtl");
+      await expectPhoneUnsavedDotBeforeSave(page, "rtl");
     }
   });
 }
+
+test("keeps the read-only lock at the end of the filename area on a narrow phone", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 800 });
+  await mockMarkdownViewerApi(page, { initialMarkdown: "# Budget", accessMode: "read_only" });
+  await openMarkdownViewer(page);
+  const more = page.getByRole("button", { name: "More actions", exact: true });
+  const lock = page.getByRole("img", { name: "Read only", exact: true });
+  const filename = page.getByRole("dialog").getByText(DEMO_PATH, { exact: true });
+
+  await expect.poll(async () => {
+    const [title, marker, button] = await Promise.all([filename.boundingBox(), lock.boundingBox(), more.boundingBox()]);
+    if (!title || !marker || !button) return false;
+    const titleGap = marker.x - title.x - title.width;
+    const menuGap = button.x - marker.x - marker.width;
+    return titleGap >= 0 && titleGap <= 8 && menuGap >= 0 && menuGap <= 8
+      && Math.abs(marker.y + marker.height / 2 - button.y - button.height / 2) <= 2;
+  }).toBe(true);
+});
 
 async function serveProductionAssets(page: Page, transformJavaScript?: (source: string, pathname: string) => string): Promise<void> {
   const dist = resolve(fileURLToPath(new URL("../dist/", import.meta.url)));
@@ -974,7 +992,7 @@ test.describe("production unified text editor", () => {
         await expect(editor).toBeFocused();
       }
       await editor.fill("unsaved text");
-      if (width < 600) await expectPhoneUnsavedDotBesideFilename(page, filename);
+      if (width < 600) await expectPhoneUnsavedDotBeforeSave(page);
       await page.getByRole("button", { name: "Close", exact: true }).click();
       const dialog = page.getByRole("dialog").filter({ has: page.getByRole("heading", { name: "Unsaved changes", exact: true }) });
       await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
