@@ -268,16 +268,18 @@ const ImageViewer: React.FC<ViewerComponentProps> = ({
     ? isCurrentImageReady
     : retainedImage !== null || (isCurrentImageReady && lightboxIndex === currentIndex);
   const viewTransformIndex = isMobile ? currentIndex : displayedIndex;
+  const reserveDelete = canDelete && !isReadOnly && !virtualSource;
+  const deleteTargetIsDisplayed = lightboxIndex === currentIndex && currentIndex === initialIndex && currentPath === path;
+  const deleteNavigationPending =
+    reserveDelete &&
+    !isCurrentImageUnavailable &&
+    presentedImage?.identity === galleryIdentity &&
+    (isTransitioning || !deleteTargetIsDisplayed || presentedImage.index !== currentIndex);
   const deleteAction = useViewerDeleteAction(
-    !isTransitioning &&
-      !isReadOnly &&
-      !virtualSource &&
-      isCurrentImageReady &&
-      lightboxIndex === currentIndex &&
-      currentIndex === initialIndex &&
-      currentPath === path
+    !deleteNavigationPending && !isTransitioning && !isReadOnly && !virtualSource && isCurrentImageReady && deleteTargetIsDisplayed
       ? onDeleteRequest
-      : undefined
+      : undefined,
+    deleteNavigationPending
   );
   const targetSource = getCachedImageSrc(currentIndex);
   // biome-ignore lint/correctness/useExhaustiveDependencies: route index changes do not replace the gallery session.
@@ -889,7 +891,8 @@ const ImageViewer: React.FC<ViewerComponentProps> = ({
               }}
               onClose={handleClose}
               actions={deleteAction ? [deleteAction.action] : undefined}
-              reserveDelete={canDelete && !isReadOnly && !virtualSource}
+              reserveDelete={reserveDelete}
+              deleteNavigationPending={deleteNavigationPending}
               navigation={{
                 currentIndex,
                 displayedIndex,

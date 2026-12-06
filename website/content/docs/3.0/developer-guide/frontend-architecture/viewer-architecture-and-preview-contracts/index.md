@@ -53,7 +53,7 @@ Find overlays the content below the toolbar. In the phone editors, Replace appea
 
 Keep common controls in the same positions while content loads or the viewer changes mode. Give the filename the remaining space and truncate it before the controls overlap.
 
-- Reserve the PDF page controls before the page count is known. Keep the page field inactive until the document is ready. Do not change its width when the page count arrives.
+- Show the PDF toolbar at full contrast while the document loads. Keep document controls inactive until the first page is ready, and keep Close active. Show page 1 and a dash for the unknown total. Replace the dash when the page count is available without moving the controls. Show the normal disabled style for Previous on page 1 and for Next if the PDF has only one page.
 - Keep the displayed image, filename, counter, and actions aligned. During desktop gallery navigation, Download still targets the displayed image until the replacement is ready. Center the shared spinner in the gallery viewport, not in a slide. During navigation after the first image is visible, dim the full image area without dimming the toolbar or blocking input. Show the slow-load message and Cancel after five seconds without moving the spinner or changing the dim level. On first open, show the spinner and loading label without dimming the empty canvas. Start the 200 ms delay for the selected image. Background preloads do not reset it.
 - Reserve Delete in physical image and PDF viewers on writable connections. Enable it only when the displayed file is also the valid routed target.
 - Keep the Markdown primary action in one position. Keep the Edit or Retry editing icon at full contrast and prevent repeat activation while the editor opens. Switch directly to enabled Save when the editor is ready and can accept a Save command. On return to the viewer, keep Save at full contrast but block activation until the edit session ends. If write access is lost later, keep the editor visible and disable Save. Put Print, Delete, and Keyboard shortcuts in More actions. The text editor keeps its separate keyboard icon.
@@ -305,7 +305,7 @@ The current shared-toolbar consumers are:
 
 ### PDF Loading And Password Cancellation
 
-The PDF viewer keeps the document hidden and its controls disabled until the active page's canvas has rendered. The loading indicator and text appear only after 500 ms. A fast load shows neither. Each new document, retry, or compatibility attempt starts a new feedback delay. Readiness does not wait for text extraction or a minimum indicator display time.
+The PDF viewer keeps the document hidden and its toolbar controls inactive until the first page's canvas has rendered. The loading indicator and text appear only after 500 ms. A fast load shows neither. Each new document, retry, or compatibility attempt starts a new feedback delay. Readiness does not wait for text extraction or a minimum indicator display time. Find shows text extraction progress or unavailability only inside its panel.
 
 The frontend install patches PDF.js to give its document worker 5 seconds to start. If the worker does not respond, PDF.js terminates it and starts its main-thread fallback. Canceling during startup terminates the pending worker without starting the fallback. When you update PDF.js, check if the new version can replace this patch.
 

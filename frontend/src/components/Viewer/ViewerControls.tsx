@@ -103,6 +103,7 @@ export interface SearchState {
   clearSearchOnClose?: boolean;
   isSearchable?: boolean;
   searchUnavailableTitle?: string;
+  status?: { message: string; pending?: boolean };
 }
 
 export interface ViewerControlsProps {
@@ -113,6 +114,7 @@ export interface ViewerControlsProps {
   phoneStatus?: { readOnly?: boolean; unsaved?: boolean };
   reserveSave?: boolean;
   reserveDelete?: boolean;
+  deleteNavigationPending?: boolean;
   desktopActions?: { primary?: ViewerToolbarAction; keepPrimaryFocusable?: boolean; menu: ViewerToolbarAction[] };
   phoneActions?: ViewerToolbarAction[];
   editorSearchPanel?: React.ReactNode;
@@ -145,6 +147,8 @@ export interface ViewerControlsProps {
   shareDisabled?: boolean;
   /** Disable page and viewing controls while content is unavailable */
   controlsDisabled?: boolean;
+  /** Keep temporarily disabled controls at full contrast. */
+  controlsPending?: boolean;
   /** Override gallery navigation disable behavior when navigation remains safe */
   navigationDisabled?: boolean;
   /** Disable download while the source is not yet available */
@@ -229,6 +233,7 @@ export const ViewerControls: React.FC<ViewerControlsProps> = ({
   phoneStatus,
   reserveSave = false,
   reserveDelete = false,
+  deleteNavigationPending = false,
   desktopActions,
   phoneActions,
   editorSearchPanel,
@@ -242,6 +247,7 @@ export const ViewerControls: React.FC<ViewerControlsProps> = ({
   onShareIntent,
   shareDisabled = false,
   controlsDisabled = false,
+  controlsPending = false,
   navigationDisabled = controlsDisabled,
   downloadDisabled = false,
   toolbarBackground = VIEWER_DEFAULTS.TOOLBAR_BG,
@@ -253,6 +259,8 @@ export const ViewerControls: React.FC<ViewerControlsProps> = ({
   const { t } = useTranslation();
   const toolbarForegrounds = getViewerToolbarForegroundColors(toolbarText);
   const pageControlsDisabled = controlsDisabled || !pageNavigation?.totalPages;
+  const previousPageUnavailable = pageNavigation !== undefined && pageNavigation.currentPage <= 1;
+  const nextPageUnavailable = Boolean(pageNavigation?.totalPages && pageNavigation.currentPage >= pageNavigation.totalPages);
   const useDesktopSearchOverlay = Boolean(desktopActions || config.pageNavigation) && !isMobile;
   const [pageInput, setPageInput] = useState(pageNavigation ? pageNavigation.currentPage.toString() : "");
   const [localShowSearch, setLocalShowSearch] = useState(false);
@@ -260,13 +268,13 @@ export const ViewerControls: React.FC<ViewerControlsProps> = ({
   const searchInputRef = useRef<HTMLInputElement>(null);
 
   // Use controlled search panel state if provided, otherwise use local state
-  const showSearch = !search?.hideSearchPanel && (search?.searchPanelOpen !== undefined ? search.searchPanelOpen : localShowSearch);
+  const showSearch = !controlsPending && !search?.hideSearchPanel && (search?.searchPanelOpen ?? localShowSearch);
   const searchTextLength = search?.searchText.length ?? 0;
   const searchMatches = search?.searchMatches ?? 0;
   const currentMatch = search?.currentMatch ?? 0;
   const currentPage = pageNavigation?.currentPage;
   const canNavigateSearch = searchMatches > 0;
-  const searchSurfaceOpen = search?.searchPanelOpen ?? showSearch;
+  const searchSurfaceOpen = !controlsPending && (search?.searchPanelOpen ?? showSearch);
   const previousShowSearchRef = useRef(showSearch);
   const closeSearch = (reason: "escape" | "toggle") => {
     setShowSearch(false);
@@ -423,8 +431,7 @@ export const ViewerControls: React.FC<ViewerControlsProps> = ({
 
   const renderPageField = () => (
     <TextField
-      value={pageNavigation?.totalPages ? pageInput : ""}
-      placeholder={pageNavigation?.totalPages ? undefined : "\u2013"}
+      value={pageInput}
       onChange={handlePageInputChange}
       disabled={pageControlsDisabled}
       size="small"
@@ -450,6 +457,10 @@ export const ViewerControls: React.FC<ViewerControlsProps> = ({
           textAlign: "center",
           padding: `${PAGE_INPUT.PADDING_DESKTOP_PX}px`,
         },
+        ...(controlsPending && {
+          "& .MuiOutlinedInput-root.Mui-disabled .MuiOutlinedInput-notchedOutline": { borderColor: toolbarForegrounds.border },
+          "& .MuiInputBase-input.Mui-disabled": { WebkitTextFillColor: toolbarText },
+        }),
       }}
     />
   );
@@ -552,6 +563,7 @@ export const ViewerControls: React.FC<ViewerControlsProps> = ({
     </IconButton>
   );
   const deleteAction = actions?.find((action) => action.placement === "delete");
+  const deleteDisabled = controlsDisabled || !deleteAction || deleteAction.disabled;
 
   return (
     <Box
@@ -583,11 +595,13 @@ export const ViewerControls: React.FC<ViewerControlsProps> = ({
           status={phoneStatus}
           contentRef={contentRef}
           findOpen={searchSurfaceOpen}
+          controlsPending={controlsPending}
           position={
             config.pageNavigation && pageNavigation ? (
               <PhonePdfPageJump
                 navigation={pageNavigation}
                 disabled={controlsDisabled}
+                pending={controlsPending}
                 focusBackground={toolbarForegrounds.border}
                 contentRef={contentRef}
               />
@@ -619,6 +633,7 @@ export const ViewerControls: React.FC<ViewerControlsProps> = ({
           minWidth: 0,
           ...(!isMobile && {
             "& .MuiIconButton-sizeMedium": { p: { sm: 0.75, md: 1 }, flexShrink: 0 },
+            ...(controlsPending && { "& .MuiIconButton-root.Mui-disabled:not([data-page-boundary])": { color: "inherit" } }),
           }),
         }}
       >
@@ -736,7 +751,8 @@ export const ViewerControls: React.FC<ViewerControlsProps> = ({
               color="inherit"
               onClick={handlePreviousPage}
               type="button"
-              disabled={pageControlsDisabled || pageNavigation.currentPage <= 1}
+              disabled={pageControlsDisabled || previousPageUnavailable}
+              data-page-boundary={previousPageUnavailable || undefined}
               title={withShortcut(COMMON_SHORTCUTS.PAGE_UP)}
               aria-label={t("viewer.controls.previousPage")}
               size={isMobile ? "small" : "medium"}
@@ -763,14 +779,15 @@ export const ViewerControls: React.FC<ViewerControlsProps> = ({
                 fontVariantNumeric: "tabular-nums",
               }}
             >
-              / {pageNavigation.totalPages || "\u2013"}
+              / {pageNavigation.totalPages || PAGE_INPUT.UNKNOWN_TOTAL_LABEL}
             </Typography>
 
             <IconButton
               color="inherit"
               onClick={handleNextPage}
               type="button"
-              disabled={pageControlsDisabled || pageNavigation.currentPage >= pageNavigation.totalPages}
+              disabled={pageControlsDisabled || nextPageUnavailable}
+              data-page-boundary={nextPageUnavailable || undefined}
               title={withShortcut(COMMON_SHORTCUTS.PAGE_DOWN)}
               aria-label={t("viewer.controls.nextPage")}
               size={isMobile ? "small" : "medium"}
@@ -858,6 +875,7 @@ export const ViewerControls: React.FC<ViewerControlsProps> = ({
                 sx={{
                   display: "flex",
                   alignItems: "center",
+                  flexWrap: search.status ? "wrap" : undefined,
                   gap: 1.5,
                   flexShrink: 0,
                   minWidth: 0,
@@ -897,6 +915,7 @@ export const ViewerControls: React.FC<ViewerControlsProps> = ({
                   slotProps={{
                     htmlInput: {
                       [VIEWER_SEARCH_INPUT_ATTRIBUTE]: "true",
+                      readOnly: search.status && !search.status.pending,
                       ...(isMobile && { "aria-label": t("viewer.edit.find") }),
                     },
                   }}
@@ -937,6 +956,7 @@ export const ViewerControls: React.FC<ViewerControlsProps> = ({
                       textAlign: "left",
                       fontVariantNumeric: "tabular-nums",
                       color: canNavigateSearch ? toolbarText : toolbarForegrounds.disabled,
+                      visibility: search.status ? "hidden" : undefined,
                     }}
                   >
                     {currentMatch} / {searchMatches}
@@ -990,6 +1010,11 @@ export const ViewerControls: React.FC<ViewerControlsProps> = ({
                     <Close fontSize="small" />
                   </IconButton>
                 </Box>
+                {search.status && (
+                  <Typography role="status" variant="caption" sx={{ flexBasis: "100%" }}>
+                    {search.status.message}
+                  </Typography>
+                )}
               </Box>
             </ViewerFindScope>
           ) : (
@@ -1025,11 +1050,14 @@ export const ViewerControls: React.FC<ViewerControlsProps> = ({
                 <IconButton
                   color="inherit"
                   size="medium"
-                  disabled={controlsDisabled || !deleteAction || deleteAction.disabled}
-                  onClick={deleteAction?.onClick}
+                  disabled={deleteDisabled && !deleteNavigationPending}
+                  aria-disabled={deleteNavigationPending || undefined}
+                  onClick={deleteDisabled || deleteNavigationPending ? undefined : deleteAction.onClick}
+                  disableTouchRipple={deleteNavigationPending}
                   aria-label={t("fileBrowser.confirmDelete.titleFile")}
                   title={deleteAction?.title}
                   aria-haspopup="dialog"
+                  sx={{ "&[aria-disabled='true']": { cursor: "default" } }}
                 >
                   <Delete />
                 </IconButton>

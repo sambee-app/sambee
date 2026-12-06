@@ -184,7 +184,7 @@ describe("ViewerControls", () => {
     const input = screen.getByRole("textbox", { name: "Page number" });
     const next = screen.getByRole("button", { name: "Next page" });
     expect(input).toBeDisabled();
-    expect(input).toHaveValue("");
+    expect(input).toHaveValue("1");
     expect(next).toBeDisabled();
     fireEvent.click(next);
     expect(onPageChange).not.toHaveBeenCalled();

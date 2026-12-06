@@ -89,6 +89,7 @@ const PDF_LOAD_CANCELED_MESSAGE = "PDF loading was canceled. You can still downl
 const PDF_PASSWORD_CANCELED_MESSAGE = "PDF unlocking was canceled. Retry to enter the password, or download the original file.";
 
 type PdfLoadPhase = "downloading" | "parsing" | "rendering" | "ready" | "error";
+type PdfSearchPhase = "preparing" | "ready" | "no-text" | "error";
 type PdfLoadingStage = "pending" | "loading" | "phase" | "slow";
 
 interface ActivePdfLoad {
@@ -241,9 +242,8 @@ const PDFViewer: React.FC<ViewerComponentProps> = ({
   // Search state
   const [pageTexts, setPageTexts] = useState<Map<number, string>>(new Map());
   const [matchLocations, setMatchLocations] = useState<MatchLocation[]>([]);
-  const [_extractingText, setExtractingText] = useState(false);
+  const [searchPhase, setSearchPhase] = useState<PdfSearchPhase>("preparing");
   const [searchPanelOpen, setSearchPanelOpen] = useState(false);
-  const [isSearchable, setIsSearchable] = useState(true); // Assume searchable until proven otherwise
   const [showHelp, setShowHelp] = useState(false);
   const [renderedTextLayerPage, setRenderedTextLayerPage] = useState<number | null>(null);
   const [isSwipeTransitioning, setIsSwipeTransitioning] = useState(false);
@@ -275,6 +275,7 @@ const PDFViewer: React.FC<ViewerComponentProps> = ({
   useViewerDocumentTitle(filename);
 
   const isPdfLoading = pdfLoadPhase !== "ready" && pdfLoadPhase !== "error";
+  const pageControlsReady = pdfLoadPhase === "ready";
 
   useEffect(() => {
     if (pendingPdfUrlReleaseTimeoutRef.current !== null) {
@@ -429,6 +430,7 @@ const PDFViewer: React.FC<ViewerComponentProps> = ({
         setCurrentPage(1);
         setRenderedTextLayerPage(null);
         setPageGeometries(new Map());
+        setSearchPhase("preparing");
         pageTextsRef.current = new Map();
         searchedPageTextsRef.current = null;
         setPageTexts(new Map());
@@ -678,9 +680,11 @@ const PDFViewer: React.FC<ViewerComponentProps> = ({
   const handleDocumentLoadSuccess = useCallback(
     // biome-ignore lint/suspicious/noExplicitAny: PDF.js document type not fully typed
     (pdf: any) => {
-      if (pdfLoadCanceledRef.current) {
+      const load = activePdfLoadRef.current;
+      if (!load || pdfLoadCanceledRef.current) {
         return;
       }
+      const isCurrentLoad = () => activePdfLoadRef.current === load && !load.abortController.signal.aborted;
 
       numPagesRef.current = pdf.numPages;
       setNumPages(pdf.numPages);
@@ -689,14 +693,15 @@ const PDFViewer: React.FC<ViewerComponentProps> = ({
 
       // Extract text from all pages for search functionality
       const extractAllText = async () => {
-        setExtractingText(true);
         const texts = new Map<number, string>();
         let hasText = false;
 
         try {
           for (let i = 1; i <= pdf.numPages; i++) {
             const page = await pdf.getPage(i);
+            if (!isCurrentLoad()) return;
             const textContent = await page.getTextContent();
+            if (!isCurrentLoad()) return;
 
             // Match PDF.js text-layer semantics: adjacent items form one text
             // stream, while hasEOL becomes a line break in the rendered layer.
@@ -721,7 +726,7 @@ const PDFViewer: React.FC<ViewerComponentProps> = ({
 
           pageTextsRef.current = texts;
           setPageTexts(texts);
-          setIsSearchable(hasText);
+          setSearchPhase(hasText ? "ready" : "no-text");
 
           if (!hasText) {
             logError("PDF contains no extractable text - search disabled", {
@@ -729,10 +734,9 @@ const PDFViewer: React.FC<ViewerComponentProps> = ({
             });
           }
         } catch (err) {
+          if (!isCurrentLoad()) return;
           logError("Failed to extract text from PDF", { error: err });
-          setIsSearchable(false);
-        } finally {
-          setExtractingText(false);
+          setSearchPhase("error");
         }
       };
 
@@ -1327,7 +1331,7 @@ const PDFViewer: React.FC<ViewerComponentProps> = ({
       if (searchPanelOpen) {
         setSearchPanelOpen(false);
         // Clear search results and highlights when closing search panel
-        setSearchText("");
+        handleSearchChange("");
         matchLocationsRef.current = [];
         currentMatchRef.current = 0;
         setMatchLocations([]);
@@ -1337,7 +1341,7 @@ const PDFViewer: React.FC<ViewerComponentProps> = ({
         onClose();
       }
     },
-    [searchPanelOpen, onClose, releasePdfUrl]
+    [searchPanelOpen, onClose, releasePdfUrl, handleSearchChange]
   );
 
   /**
@@ -1370,78 +1374,87 @@ const PDFViewer: React.FC<ViewerComponentProps> = ({
       {
         ...COMMON_SHORTCUTS.DOWNLOAD,
         handler: handleDownload,
+        enabled: !isPdfLoading,
       },
       // Search
       {
         ...COMMON_SHORTCUTS.SEARCH,
         handler: handleOpenSearch,
+        enabled: pageControlsReady,
       },
       {
         ...COMMON_SHORTCUTS.NEXT_MATCH,
         handler: handleSearchNext,
+        enabled: pageControlsReady,
       },
       {
         ...COMMON_SHORTCUTS.PREVIOUS_MATCH,
         handler: handleSearchPrevious,
+        enabled: pageControlsReady,
       },
       // Navigation
       {
         ...COMMON_SHORTCUTS.NEXT_ARROW,
         description: "Next page",
         handler: () => handlePageChange(currentPage + 1),
-        enabled: numPages > 1 && currentPage < numPages,
+        enabled: pageControlsReady && currentPage < numPages,
       },
       {
         ...COMMON_SHORTCUTS.PREVIOUS_ARROW,
         description: "Previous page",
         handler: () => handlePageChange(currentPage - 1),
-        enabled: numPages > 1 && currentPage > 1,
+        enabled: pageControlsReady && currentPage > 1,
       },
       {
         ...COMMON_SHORTCUTS.FIRST_PAGE,
         handler: () => handlePageChange(1),
         allowInInput: true,
-        enabled: numPages > 1,
+        enabled: pageControlsReady && numPages > 1,
       },
       {
         ...COMMON_SHORTCUTS.LAST_PAGE,
         handler: () => handlePageChange(numPages),
         allowInInput: true,
-        enabled: numPages > 1,
+        enabled: pageControlsReady && numPages > 1,
       },
       {
         ...COMMON_SHORTCUTS.PAGE_DOWN,
         handler: () => handlePageChange(currentPage + 1),
         allowInInput: true,
-        enabled: currentPage < numPages,
+        enabled: pageControlsReady && currentPage < numPages,
       },
       {
         ...COMMON_SHORTCUTS.PAGE_UP,
         handler: () => handlePageChange(currentPage - 1),
         allowInInput: true,
-        enabled: currentPage > 1,
+        enabled: pageControlsReady && currentPage > 1,
       },
       // Zoom
       {
         ...VIEWER_SHORTCUTS.ZOOM_IN,
         handler: handleZoomIn,
+        enabled: pageControlsReady,
       },
       {
         ...VIEWER_SHORTCUTS.ZOOM_OUT,
         handler: handleZoomOut,
+        enabled: pageControlsReady,
       },
       {
         ...VIEWER_SHORTCUTS.ZOOM_RESET,
         handler: handleZoomReset,
+        enabled: pageControlsReady,
       },
       // Rotation
       {
         ...VIEWER_SHORTCUTS.ROTATE_RIGHT,
         handler: handleRotateRight,
+        enabled: pageControlsReady,
       },
       {
         ...VIEWER_SHORTCUTS.ROTATE_LEFT,
         handler: handleRotateLeft,
+        enabled: pageControlsReady,
       },
       // Fullscreen
       {
@@ -1467,6 +1480,8 @@ const PDFViewer: React.FC<ViewerComponentProps> = ({
       deleteAction,
       handleDownload,
       handleOpenSearch,
+      isPdfLoading,
+      pageControlsReady,
       handleSearchNext,
       handleSearchPrevious,
       handlePageChange,
@@ -1499,6 +1514,15 @@ const PDFViewer: React.FC<ViewerComponentProps> = ({
     },
     [onClose, releasePdfUrl]
   );
+
+  const searchStatus =
+    searchPhase === "preparing"
+      ? { message: t("app.loading"), pending: true }
+      : searchPhase === "no-text"
+        ? { message: t("viewer.controls.searchUnavailable") }
+        : searchPhase === "error"
+          ? { message: t("fileBrowser.search.results.failed") }
+          : undefined;
 
   return (
     <Dialog
@@ -1606,12 +1630,13 @@ const PDFViewer: React.FC<ViewerComponentProps> = ({
               onSearchPrevious: handleSearchPrevious,
               searchPanelOpen,
               onSearchPanelToggle: setSearchPanelOpen,
-              isSearchable,
+              status: searchStatus,
             }}
             onDownload={handleDownload}
             onShare={nativeSharing.shareFile}
             shareDisabled={nativeSharing.sharing || !nativeSharing.ready}
             controlsDisabled={isPdfLoading || Boolean(error)}
+            controlsPending={isPdfLoading}
             downloadDisabled={isPdfLoading}
           />
         </Box>

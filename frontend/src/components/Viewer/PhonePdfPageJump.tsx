@@ -3,20 +3,21 @@ import { type FormEvent, type RefObject, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { KEYBOARD_SHORTCUT_SCOPE_ATTRIBUTE, useKeyboardShortcutScope } from "../../hooks/useKeyboardShortcuts";
 import { secondaryToolbarMenuPaperSx } from "../../theme/commonStyles";
+import { PAGE_INPUT } from "../../theme/constants";
 import { PHONE_VIEWER_TOUCH_TARGET_PX, phoneViewerPositionSx } from "./PhoneViewerToolbar";
 import type { PageNavigationState } from "./ViewerControls";
 import { viewerFullscreenContainer } from "./viewerSurfaces";
 
-const LOADING_PAGE_DIGITS = 2;
-
 export function PhonePdfPageJump({
   navigation: { currentPage, totalPages, onPageChange },
   disabled,
+  pending,
   focusBackground,
   contentRef,
 }: {
   navigation: PageNavigationState;
   disabled: boolean;
+  pending: boolean;
   focusBackground: string;
   contentRef?: RefObject<HTMLElement | null>;
 }) {
@@ -34,7 +35,6 @@ export function PhonePdfPageJump({
   const scope = useKeyboardShortcutScope(open);
   const title = t("viewer.controls.goToPage");
   const close = () => setRequested(false);
-  const digits = totalPages > 0 ? String(totalPages).length : LOADING_PAGE_DIGITS;
 
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -56,7 +56,7 @@ export function PhonePdfPageJump({
         ref={trigger}
         variant="text"
         disabled={!ready}
-        aria-label={t("viewer.controls.pageJumpLabel", { page: currentPage, total: totalPages })}
+        aria-label={totalPages > 0 ? t("viewer.controls.pageJumpLabel", { page: currentPage, total: totalPages }) : title}
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-controls={open ? id : undefined}
@@ -69,17 +69,19 @@ export function PhonePdfPageJump({
         }}
         sx={{
           ...phoneViewerPositionSx,
-          visibility: totalPages > 0 ? undefined : "hidden",
           minHeight: PHONE_VIEWER_TOUCH_TARGET_PX,
           minWidth: PHONE_VIEWER_TOUCH_TARGET_PX,
           color: "inherit",
+          ...(pending && { "&.Mui-disabled": { color: "inherit" } }),
           "&.Mui-focusVisible": { outline: "none", bgcolor: focusBackground },
         }}
       >
-        <Box component="span" sx={{ minWidth: `${digits * 2 + 1}ch`, textAlign: "center" }}>
-          <bdi dir="ltr">
-            {currentPage}/{totalPages}
-          </bdi>
+        <Box
+          component="bdi"
+          dir="ltr"
+          sx={{ width: `${PAGE_INPUT.POSITION_WIDTH_MOBILE_CH}ch`, overflow: "hidden", textOverflow: "ellipsis", textAlign: "center" }}
+        >
+          {currentPage}/{totalPages || PAGE_INPUT.UNKNOWN_TOTAL_LABEL}
         </Box>
       </Button>
       <Popover
