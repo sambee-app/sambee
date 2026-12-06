@@ -7,7 +7,7 @@ import { PHONE_VIEWER_TOUCH_TARGET_PX, phoneViewerPositionSx } from "./PhoneView
 import type { PageNavigationState } from "./ViewerControls";
 import { viewerFullscreenContainer } from "./viewerSurfaces";
 
-const MIN_RESERVED_PAGE_DIGITS = 3;
+const LOADING_PAGE_DIGITS = 2;
 
 export function PhonePdfPageJump({
   navigation: { currentPage, totalPages, onPageChange },
@@ -34,7 +34,7 @@ export function PhonePdfPageJump({
   const scope = useKeyboardShortcutScope(open);
   const title = t("viewer.controls.goToPage");
   const close = () => setRequested(false);
-  const digits = Math.max(MIN_RESERVED_PAGE_DIGITS, String(totalPages).length);
+  const digits = totalPages > 0 ? String(totalPages).length : LOADING_PAGE_DIGITS;
 
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();

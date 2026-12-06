@@ -1266,7 +1266,7 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
               phoneStatus={{
                 readOnly: isReadOnly || readOnlyReason !== null || exceedsEditorLimit,
                 unsaved: hasUnsavedChanges,
-                acquisition: <ViewerEditAcquisitionStatus acquiring={isAcquiring && !isTransitioning} />,
+                acquisition: <ViewerEditAcquisitionStatus acquiring={isAcquiring && !isTransitioning} reserveSpace={false} />,
               }}
               toolbarBackground={toolbarBg}
               toolbarText={toolbarText}
