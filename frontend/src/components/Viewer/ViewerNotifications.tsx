@@ -52,12 +52,14 @@ export function ViewerProgress({
   detail,
   action,
   testId,
+  dimBackground,
 }: {
   message: string | null;
   suppressed?: boolean;
   detail?: string;
   action?: ReactNode;
   testId?: string;
+  dimBackground?: boolean;
 }) {
   const pending = message !== null;
   const [visible, setVisible] = useState(false);
@@ -72,5 +74,5 @@ export function ViewerProgress({
 
   if (!visible || !pending || suppressed) return null;
 
-  return <ViewerProgressOverlay message={message} detail={detail} action={action} testId={testId} />;
+  return <ViewerProgressOverlay message={message} detail={detail} action={action} testId={testId} dimBackground={dimBackground} />;
 }

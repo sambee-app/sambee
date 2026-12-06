@@ -176,6 +176,41 @@ async def test_image_preview_size_limit_returns_a_safe_actionable_error():
     }
 
 
+@pytest.mark.parametrize(
+    ("filename", "size", "expected_status"),
+    [("large.PSD", 368_050_000, 413), ("at-limit.psd", 104_857_600, 200), ("large.jpg", 368_050_000, 200)],
+)
+def test_smb_image_preview_checks_preprocessor_size_before_read(
+    client, auth_headers_user, test_connection, filename, size, expected_status
+):
+    async def read_file(_path):
+        yield b"source"
+
+    backend = AsyncMock(spec=viewer_api.SMBBackend)
+    backend.get_file_info.return_value = FileInfo(name=filename, path=filename, type=FileType.FILE, size=size)
+    backend.read_file.side_effect = read_file
+
+    with (
+        patch("app.api.viewer.SMBBackend", return_value=backend),
+        patch("app.services.preprocessor.get_integer_setting_value", return_value=104_857_600),
+        patch("app.api.viewer.convert_image_for_viewer", return_value=(b"preview", "image/webp", "converter", 1.0)) as convert,
+    ):
+        response = client.get(f"/api/viewer/{test_connection.id}/file", headers=auth_headers_user, params={"path": filename})
+
+    assert response.status_code == expected_status
+    if expected_status == 413:
+        assert response.json()["detail"] == {
+            "code": "image_preview_too_large",
+            "message": "This image is too large to preview (351 MB; maximum 100 MB).",
+        }
+        backend.read_file.assert_not_called()
+        convert.assert_not_called()
+    else:
+        assert response.content == b"preview"
+        backend.read_file.assert_called_once_with(filename)
+    backend.disconnect.assert_awaited_once()
+
+
 @pytest.mark.asyncio
 async def test_image_debug_timings_preserve_request_context(caplog: pytest.LogCaptureFixture):
     """Executor diagnostics and conversion retain the originating request context."""

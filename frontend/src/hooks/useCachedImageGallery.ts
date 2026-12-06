@@ -189,12 +189,7 @@ function isManuallyRetryableImageFailure(err: unknown): boolean {
 }
 
 function getImageLoadErrorMessage(err: unknown): string {
-  if (err instanceof PhysicalFileRequestError) return err.message;
-  if (!isApiError(err)) {
-    return IMAGE_LOAD_FAILED_MESSAGE;
-  }
-
-  const detail = err.response?.data?.detail;
+  const detail = isApiError(err) ? err.response?.data?.detail : undefined;
   if (
     typeof detail === "object" &&
     detail !== null &&
@@ -207,7 +202,7 @@ function getImageLoadErrorMessage(err: unknown): string {
     return detail.message;
   }
 
-  return IMAGE_LOAD_FAILED_MESSAGE;
+  return err instanceof PhysicalFileRequestError ? err.message : IMAGE_LOAD_FAILED_MESSAGE;
 }
 
 function disposeGallerySessionResources(session: GallerySessionResources): void {

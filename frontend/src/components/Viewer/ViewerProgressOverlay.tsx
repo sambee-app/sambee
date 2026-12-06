@@ -1,8 +1,10 @@
 import { Box, CircularProgress, Typography } from "@mui/material";
+import { visuallyHidden } from "@mui/utils";
 import type { CSSProperties, ReactNode, Ref } from "react";
 
 const VIEWER_PROGRESS_SPINNER_SIZE = 40;
 const SPINNER_RADIUS = VIEWER_PROGRESS_SPINNER_SIZE / 2;
+const IMAGE_PROGRESS_SCRIM = "rgba(0, 0, 0, 0.6)";
 
 interface ViewerProgressOverlayProps {
   message: string | null;
@@ -12,6 +14,7 @@ interface ViewerProgressOverlayProps {
   statusTestId?: string;
   active?: boolean;
   blockPointer?: boolean;
+  dimBackground?: boolean;
   ref?: Ref<HTMLDivElement>;
   style?: CSSProperties;
 }
@@ -24,6 +27,7 @@ export function ViewerProgressOverlay({
   statusTestId,
   active = true,
   blockPointer = false,
+  dimBackground = false,
   ref,
   style,
 }: ViewerProgressOverlayProps) {
@@ -41,6 +45,7 @@ export function ViewerProgressOverlay({
         position: "absolute",
         inset: 0,
         zIndex: 3,
+        backgroundColor: dimBackground ? IMAGE_PROGRESS_SCRIM : undefined,
         pointerEvents: active && blockPointer ? "auto" : "none",
         "@media print": { display: "none" },
       }}
@@ -48,7 +53,9 @@ export function ViewerProgressOverlay({
       <CircularProgress
         size={VIEWER_PROGRESS_SPINNER_SIZE}
         aria-hidden="true"
-        sx={{ "@media (prefers-reduced-motion: reduce)": { "&, & .MuiCircularProgress-circle": { animation: "none" } } }}
+        sx={{
+          "@media (prefers-reduced-motion: reduce)": { "&, & .MuiCircularProgress-circle": { animation: "none" } },
+        }}
       />
       {message !== null && (
         <Box
@@ -63,10 +70,11 @@ export function ViewerProgressOverlay({
             textAlign: "center",
             px: 2,
             pt: 1,
+            color: dimBackground ? "common.white" : undefined,
           }}
         >
           <Box role="status" aria-label={message}>
-            <Typography>{message}</Typography>
+            <Typography sx={dimBackground ? visuallyHidden : undefined}>{message}</Typography>
             {detail && <Typography variant="body2">{detail}</Typography>}
           </Box>
           {action && <Box sx={{ "& > button": { pointerEvents: active ? "auto" : "none" } }}>{action}</Box>}

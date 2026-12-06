@@ -205,6 +205,21 @@ describe("ImageViewer", () => {
     expect(gallery.setCurrentIndex).not.toHaveBeenCalled();
   });
 
+  it("shows the loading label on first open without waiting for the slow-load message", async () => {
+    vi.useFakeTimers();
+    mockUseCachedImageGallery.mockReturnValue({ ...createGalleryMock(), currentImageLoadPhase: "fetching" });
+    await render(
+      <SambeeThemeProvider>
+        <ImageViewer connectionId="conn-1" path="/images/photo.jpg" images={["/images/photo.jpg"]} onClose={() => {}} />
+      </SambeeThemeProvider>
+    );
+    act(() => vi.advanceTimersByTime(200));
+    const label = screen.getByText("Loading image: photo.jpg");
+    expect(label).toBeVisible();
+    expect(label).not.toHaveStyle({ position: "absolute" });
+    expect(screen.queryByText("This image is taking longer than usual.")).not.toBeInTheDocument();
+  });
+
   it.each(["Retry", "Cancel"] as const)("keeps the requested target selected during pointer activation of %s", async (action) => {
     if (action === "Cancel") vi.useFakeTimers();
     const images = ["/images/photo.jpg", "/images/next.jpg"];
@@ -238,12 +253,15 @@ describe("ImageViewer", () => {
       rerender(viewer());
       act(() => vi.advanceTimersByTime(1));
       const overlay = screen.getByTestId("image-loading-overlay");
-      expect(overlay).toHaveTextContent("Loading image: next.jpg");
+      expect(screen.getByRole("status", { name: "Loading image: next.jpg" })).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Cancel" })).not.toBeInTheDocument();
+      expect(screen.queryByText("This image is taking longer than usual.")).not.toBeInTheDocument();
       expect(screen.getByTestId("image-lightbox")).not.toContainElement(overlay);
       expect(screen.getByTestId("lightbox-image")).toHaveAttribute("src", "blob:first");
       act(() => {
         vi.advanceTimersByTime(4800);
       });
+      expect(screen.getByText("This image is taking longer than usual.")).toBeVisible();
     }
     gallery.setCurrentIndex.mockClear();
     const button = screen.getByRole("button", { name: action });

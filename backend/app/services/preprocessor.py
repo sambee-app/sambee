@@ -160,8 +160,9 @@ class PreprocessorInterface(ABC):
         os.close(fd)  # Close the file descriptor, we only need the path
         return Path(temp_path)
 
-    def get_max_file_size(self) -> int:
-        return get_integer_setting_value(self.MAX_FILE_SIZE_SETTING_KEY)
+    @classmethod
+    def get_max_file_size(cls) -> int:
+        return get_integer_setting_value(cls.MAX_FILE_SIZE_SETTING_KEY)
 
     def get_timeout_seconds(self) -> int:
         return get_integer_setting_value(self.TIMEOUT_SECONDS_SETTING_KEY)
@@ -457,6 +458,15 @@ class PreprocessorRegistry:
         # Normalize extension (remove dot, lowercase)
         ext = extension.lower().lstrip(".")
         return ext in cls._FORMAT_REGISTRY
+
+    @classmethod
+    def validate_file_size(cls, filename: str, file_size: int) -> None:
+        """Check the configured limit without starting the preprocessor."""
+        preprocessor = cls._FORMAT_REGISTRY.get(Path(filename).suffix.lower().lstrip("."))
+        if preprocessor is not None:
+            max_file_size = preprocessor.get_max_file_size()
+            if file_size > max_file_size:
+                raise PreprocessorFileTooLargeError(file_size, max_file_size)
 
     #
     # get_preprocessor_for_format

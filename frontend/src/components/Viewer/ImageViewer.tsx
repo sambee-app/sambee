@@ -70,7 +70,17 @@ const CACHE_COUNT = 20;
 const IMAGE_LOADING_SLOW_DELAY_MS = 5000;
 const IMAGE_SWIPE_DURATION_MS = 400;
 
-function ImageLoadProgress({ filename, onCancel, suppressed }: { filename: string; onCancel: () => void; suppressed: boolean }) {
+function ImageLoadProgress({
+  filename,
+  onCancel,
+  suppressed,
+  duringNavigation,
+}: {
+  filename: string;
+  onCancel: () => void;
+  suppressed: boolean;
+  duringNavigation: boolean;
+}) {
   const { t } = useTranslation();
   const [slow, setSlow] = useState(false);
   useEffect(() => {
@@ -81,6 +91,7 @@ function ImageLoadProgress({ filename, onCancel, suppressed }: { filename: strin
   return (
     <ViewerProgress
       testId="image-loading-overlay"
+      dimBackground={duringNavigation}
       message={t("viewer.loadingImage", { filename })}
       suppressed={suppressed}
       detail={slow ? t("viewer.slowImage") : undefined}
@@ -1033,6 +1044,7 @@ const ImageViewer: React.FC<ViewerComponentProps> = ({
               filename={filename}
               onCancel={cancelCurrentImageLoad}
               suppressed={showHelp}
+              duringNavigation={presentedImage?.identity === galleryIdentity && presentedImage.index !== currentIndex}
             />
           )}
           {retainedImage && targetSource && (

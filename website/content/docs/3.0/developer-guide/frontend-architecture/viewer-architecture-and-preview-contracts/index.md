@@ -54,7 +54,7 @@ Find overlays the content below the toolbar. In the phone editors, Replace appea
 Keep common controls in the same positions while content loads or the viewer changes mode. Give the filename the remaining space and truncate it before the controls overlap.
 
 - Reserve the PDF page controls before the page count is known. Keep the page field inactive until the document is ready. Do not change its width when the page count arrives.
-- Keep the displayed image, filename, counter, and actions aligned. During desktop gallery navigation, Download still targets the displayed image until the replacement is ready. Center load progress in the gallery viewport, not in a slide. Start the 200 ms delay for the selected image. Background preloads do not reset it.
+- Keep the displayed image, filename, counter, and actions aligned. During desktop gallery navigation, Download still targets the displayed image until the replacement is ready. Center the shared spinner in the gallery viewport, not in a slide. During navigation after the first image is visible, dim the full image area without dimming the toolbar or blocking input. Show the slow-load message and Cancel after five seconds without moving the spinner or changing the dim level. On first open, show the spinner and loading label without dimming the empty canvas. Start the 200 ms delay for the selected image. Background preloads do not reset it.
 - Reserve Delete in physical image and PDF viewers on writable connections. Enable it only when the displayed file is also the valid routed target.
 - Keep the Markdown primary action in one position. Keep the Edit or Retry editing icon at full contrast and prevent repeat activation while the editor opens. Switch directly to enabled Save when the editor is ready and can accept a Save command. On return to the viewer, keep Save at full contrast but block activation until the edit session ends. If write access is lost later, keep the editor visible and disable Save. Put Print, Delete, and Keyboard shortcuts in More actions. The text editor keeps its separate keyboard icon.
 
@@ -212,7 +212,7 @@ Current registered formats route through the ImageMagick-backed preprocessor:
 - `.eps`
 - `.ai`
 
-The registry is the single source of truth for which extensions require preprocessing before the final viewer-safe conversion step.
+The registry is the single source of truth for which extensions require preprocessing before the final viewer-safe conversion step. For these formats, SMB previews check the configured input size limit against the file metadata before opening the file stream. The converter still checks the bytes it receives. If either check rejects the file, the gallery shows the file size and the preview limit instead of a general open error.
 
 For the backend service architecture behind that path, continue to [Image Preprocessing and Conversion Pipeline](../../backend-architecture/image-preprocessing-and-conversion-pipeline/).
 

@@ -631,6 +631,7 @@ test.describe("desktop viewer toolbar stability", () => {
     const remove = button(page, "Delete file");
     const zoom = button(page, "Zoom in");
     const controls = [zoom, remove, button(page, "Download"), button(page, "Close")];
+    await page.clock.install();
     try {
       await openFile(page, first);
       await expect(remove).toBeEnabled();
@@ -640,12 +641,32 @@ test.describe("desktop viewer toolbar stability", () => {
       await expect(zoom).toBeEnabled();
       await expect(page.getByRole("dialog").getByTitle(first, { exact: true })).toBeVisible();
       const progress = page.getByTestId("image-loading-overlay");
-      await expect(progress.getByRole("status", { name: `Loading image: ${second}` })).toBeVisible();
-      await expect(progress.locator(".MuiCircularProgress-root")).toHaveCSS("width", "40px");
-      const [viewport, spinner] = await Promise.all([progress.boundingBox(), progress.locator(".MuiCircularProgress-root").boundingBox()]);
-      if (!viewport || !spinner) throw new Error("Expected the gallery progress to be visible");
+      const status = progress.getByRole("status", { name: `Loading image: ${second}` });
+      const ring = progress.locator(".MuiCircularProgress-root");
+      const slowMessage = status.getByText("This image is taking longer than usual.");
+      await expect(status).toHaveCount(1);
+      await expect(progress).toHaveCSS("background-color", "rgba(0, 0, 0, 0.6)");
+      await expect(progress).toHaveCSS("pointer-events", "none");
+      await expect(progress.getByText(`Loading image: ${second}`, { exact: true })).toHaveCSS("clip-path", "inset(50%)");
+      await expect(slowMessage).toBeHidden();
+      await expect(progress.getByRole("button", { name: "Cancel" })).toHaveCount(0);
+      await expect(ring).toHaveCSS("width", "40px");
+      const [viewport, spinner, galleryArea] = await Promise.all([
+        progress.boundingBox(),
+        ring.boundingBox(),
+        page.getByRole("region", { name: "Photo gallery" }).boundingBox(),
+      ]);
+      if (!viewport || !spinner || !galleryArea) throw new Error("Expected the gallery progress to be visible");
+      expect(viewport).toEqual({ x: 0, width: page.viewportSize()?.width, y: galleryArea.y, height: galleryArea.height });
       expect(Math.abs(viewport.x + viewport.width / 2 - spinner.x - spinner.width / 2)).toBeLessThan(1);
       expect(Math.abs(viewport.y + viewport.height / 2 - spinner.y - spinner.height / 2)).toBeLessThan(1);
+      await page.clock.fastForward(5_000);
+      const cancel = progress.getByRole("button", { name: "Cancel" });
+      await expect(slowMessage).toBeVisible();
+      await expect(cancel).toBeVisible();
+      await expect(cancel).toHaveCSS("pointer-events", "auto");
+      await expect(progress).toHaveCSS("background-color", "rgba(0, 0, 0, 0.6)");
+      expect(await progress.boundingBox()).toEqual(viewport);
       await expectStable(controls, before);
       await page.keyboard.press("Delete");
       await expect(page.getByRole("dialog", { name: "Delete file" })).toHaveCount(0);

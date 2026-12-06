@@ -50,7 +50,7 @@ from app.services.pdf_normalizer import (
     needs_pdf_normalization,
     normalize_pdf_with_queue,
 )
-from app.services.preprocessor import PreprocessorFileTooLargeError
+from app.services.preprocessor import PreprocessorFileTooLargeError, PreprocessorRegistry
 from app.services.system_settings import get_image_conversion_preference, get_integer_setting_value
 from app.storage.smb import SMBBackend
 from app.utils.content_disposition import build_content_disposition, is_active_document_mime_type
@@ -743,6 +743,18 @@ async def invalidate_pdf_derivative(
 #
 # read_and_convert_image
 #
+def _image_preview_size_http_error(error: PreprocessorFileTooLargeError) -> HTTPException:
+    file_size_mb = error.file_size / (1024 * 1024)
+    max_file_size_mb = error.max_file_size / (1024 * 1024)
+    return HTTPException(
+        status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+        detail={
+            "code": "image_preview_too_large",
+            "message": f"This image is too large to preview ({file_size_mb:.0f} MB; maximum {max_file_size_mb:.0f} MB).",
+        },
+    )
+
+
 async def create_converted_image_response(
     *,
     image_bytes: bytes,
@@ -810,15 +822,7 @@ async def create_converted_image_response(
     except PreprocessorFileTooLargeError as exc:
         if timings:
             timings.outcome = type(exc).__name__
-        file_size_mb = exc.file_size / (1024 * 1024)
-        max_file_size_mb = exc.max_file_size / (1024 * 1024)
-        raise HTTPException(
-            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
-            detail={
-                "code": "image_preview_too_large",
-                "message": f"This image is too large to preview ({file_size_mb:.0f} MB; maximum {max_file_size_mb:.0f} MB).",
-            },
-        ) from exc
+        raise _image_preview_size_http_error(exc) from exc
     except ValueError as exc:
         if timings:
             timings.outcome = type(exc).__name__
@@ -848,6 +852,8 @@ async def read_and_convert_image(
     max_height: int | None = None,
     no_resizing: bool = False,
     timings: ImageRequestTimings | None = None,
+    *,
+    source_file_size: int | None = None,
 ) -> Response:
     """Read an image file from SMB backend and convert it to browser-compatible format
 
@@ -866,6 +872,8 @@ async def read_and_convert_image(
         chunks = []
         read_started = time.perf_counter() if timings else 0.0
         try:
+            if source_file_size is not None:
+                PreprocessorRegistry.validate_file_size(filename, source_file_size)
             async for chunk in backend.read_file(path):
                 chunks.append(chunk)
                 if timings:
@@ -894,6 +902,8 @@ async def read_and_convert_image(
             timings=timings,
         )
 
+    except PreprocessorFileTooLargeError as exc:
+        raise _image_preview_size_http_error(exc) from exc
     except HTTPException:
         raise
     except (FileNotFoundError, PermissionError, IsADirectoryError, NotADirectoryError) as error:
@@ -1000,6 +1010,7 @@ async def view_file(
                 max_height=viewport_height,
                 no_resizing=no_resizing,
                 timings=timings,
+                source_file_size=file_info.size,
             )
 
         if pdf_variant == "normalized":
