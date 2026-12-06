@@ -73,6 +73,7 @@
       "closeConfirm": "保存していない変更があります。それでもビューアーを閉じますか？",
       "editorLabel": "Markdown エディター",
       "editorLoadTitle": "エディターを読み込めませんでした",
+      "openingEditor": "エディターを開いています…",
       "editorLoadMessage": "Markdown エディターを読み込めませんでした。下書きはメモリに残っています。エディターの読み込みを再試行するか、読み取り専用のプレビューに戻ってください。",
       "editorLoadFailedReason": "エディターのコードを読み込めませんでした。",
       "editorCrashTitle": "エディターを利用できません",

@@ -138,6 +138,7 @@
       "closeConfirm": "还有未保存的更改。仍要关闭查看器吗？",
       "editorLabel": "Markdown 编辑器",
       "editorLoadTitle": "无法加载编辑器",
+      "openingEditor": "正在打开编辑器…",
       "editorLoadMessage": "无法加载 Markdown 编辑器。草稿仍保留在内存中。请重试加载编辑器，或返回只读预览。",
       "editorLoadFailedReason": "无法加载编辑器代码。",
       "editorCrashTitle": "编辑器不可用",

@@ -91,6 +91,7 @@
       "closeConfirm": "Sie haben nicht gespeicherte Änderungen. Dateiansicht trotzdem schließen?",
       "editorLabel": "Markdown-Editor",
       "editorLoadTitle": "Editor konnte nicht geladen werden",
+      "openingEditor": "Editor wird geöffnet…",
       "editorLoadMessage": "Der Markdown-Editor konnte nicht geladen werden. Ihr Entwurf bleibt im Arbeitsspeicher erhalten. Laden Sie den Editor erneut oder kehren Sie zur schreibgeschützten Vorschau zurück.",
       "editorLoadFailedReason": "Der Programmcode des Editors konnte nicht geladen werden.",
       "editorCrashTitle": "Editor nicht verfügbar",

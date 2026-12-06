@@ -123,6 +123,7 @@ vi.mock("../../../services/api", () => ({
     getThemes: () => Promise.resolve({ themes: [], site_default_id: "sambee-light" }),
     getCurrentUser: () => Promise.resolve({ role: "editor" }),
     getImageBlob: vi.fn(),
+    getOriginalFileBlob: vi.fn(),
   },
 }));
 
@@ -199,7 +200,7 @@ describe("ImageViewer", () => {
     expect(lightboxZoom.changeZoom).toHaveBeenCalledWith(1, true);
     expect(release).toHaveBeenCalledOnce();
     expect(screen.getByTestId("lightbox-image")).not.toHaveAttribute("src", "blob:deleted");
-    expect(screen.queryByRole("button", { name: "Delete file" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Delete file" })).toBeDisabled();
     fireEvent.keyDown(screen.getByTestId("image-lightbox"), { key: "Delete" });
     expect(requestDelete).toHaveBeenCalledOnce();
     expect(gallery.setCurrentIndex).not.toHaveBeenCalled();
@@ -473,9 +474,10 @@ describe("ImageViewer", () => {
     expect(gallery.setCurrentIndex).toHaveBeenLastCalledWith(0);
   });
 
-  it("retains the decoded image and filename until the latest requested target is ready", async () => {
+  it("keeps the displayed image and Download in sync until the latest requested image is ready", async () => {
     const images = ["/images/photo.jpg", "/images/second.jpg", "/images/last.jpg"];
     const blob = new Blob(["image"], { type: "image/jpeg" });
+    vi.mocked(apiService.getOriginalFileBlob).mockResolvedValueOnce(blob);
     const gallery = {
       ...createGalleryMock(),
       getCachedImageSrc: (index: number) => (index === 0 ? "blob:first" : (undefined as string | undefined)),
@@ -496,7 +498,12 @@ describe("ImageViewer", () => {
     rerender(viewer());
     expect(screen.getByTestId("lightbox-image")).toHaveAttribute("src", "blob:first");
     expect(screen.getByText("photo.jpg")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Download/ })).toBeDisabled();
+    const download = screen.getByRole("button", { name: "Download" });
+    expect(download).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Zoom in" })).toBeEnabled();
+    fireEvent.click(download);
+    await waitFor(() => expect(downloadViewerBlob).toHaveBeenCalledWith(blob, "photo.jpg"));
+    expect(apiService.getOriginalFileBlob).toHaveBeenLastCalledWith("conn-1", images[0], expect.objectContaining({ download: true }));
     fireEvent.keyDown(screen.getByTestId("image-lightbox"), { key: "End" });
     expect(gallery.setCurrentIndex).toHaveBeenLastCalledWith(2);
     gallery.currentIndex = 2;

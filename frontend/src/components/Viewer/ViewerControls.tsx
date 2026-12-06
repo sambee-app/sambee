@@ -2,6 +2,7 @@ import {
   ArrowBack,
   ArrowForward,
   Close,
+  Delete,
   Download,
   FindReplace,
   RotateLeft,
@@ -19,6 +20,7 @@ import { withShortcut } from "../../hooks/useKeyboardShortcuts";
 import { PAGE_INPUT, RESPONSIVE_FONT_SIZE, TOOLBAR_HEIGHT, Z_INDEX } from "../../theme/constants";
 import { getViewerToolbarForegroundColors, VIEWER_DEFAULTS } from "../../theme/viewerStyles";
 import { CompactBadge as Chip } from "../CompactBadge";
+import { DesktopViewerActionMenu } from "./DesktopViewerActionMenu";
 import { PhonePdfPageJump } from "./PhonePdfPageJump";
 import { PHONE_VIEWER_TOUCH_TARGET_PX, PhoneViewerToolbar, phoneViewerPositionSx, ViewerFindScope } from "./PhoneViewerToolbar";
 
@@ -110,6 +112,8 @@ export interface ViewerControlsProps {
   filenameAdornment?: React.ReactNode;
   phoneStatus?: { readOnly?: boolean; unsaved?: boolean; acquisition?: React.ReactNode };
   reserveSave?: boolean;
+  reserveDelete?: boolean;
+  desktopActions?: { primary?: ViewerToolbarAction; keepPrimaryFocusable?: boolean; menu: ViewerToolbarAction[] };
   phoneActions?: ViewerToolbarAction[];
   editorSearchPanel?: React.ReactNode;
   contentRef?: React.RefObject<HTMLElement | null>;
@@ -224,6 +228,8 @@ export const ViewerControls: React.FC<ViewerControlsProps> = ({
   filenameAdornment,
   phoneStatus,
   reserveSave = false,
+  reserveDelete = false,
+  desktopActions,
   phoneActions,
   editorSearchPanel,
   contentRef,
@@ -246,8 +252,11 @@ export const ViewerControls: React.FC<ViewerControlsProps> = ({
   const isMobile = useMediaQuery(theme.breakpoints.down("sm"));
   const { t } = useTranslation();
   const toolbarForegrounds = getViewerToolbarForegroundColors(toolbarText);
+  const pageControlsDisabled = controlsDisabled || !pageNavigation?.totalPages;
+  const useDesktopSearchOverlay = Boolean(desktopActions || config.pageNavigation) && !isMobile;
   const [pageInput, setPageInput] = useState(pageNavigation ? pageNavigation.currentPage.toString() : "");
   const [localShowSearch, setLocalShowSearch] = useState(false);
+  const searchButtonRef = useRef<HTMLButtonElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
 
   // Use controlled search panel state if provided, otherwise use local state
@@ -260,6 +269,7 @@ export const ViewerControls: React.FC<ViewerControlsProps> = ({
   const searchSurfaceOpen = search?.searchPanelOpen ?? showSearch;
   const previousShowSearchRef = useRef(showSearch);
   const closeSearch = (reason: "escape" | "toggle") => {
+    if (useDesktopSearchOverlay && showSearch) searchButtonRef.current?.focus({ preventScroll: true });
     setShowSearch(false);
 
     if (search?.clearSearchOnClose !== false) {
@@ -314,7 +324,7 @@ export const ViewerControls: React.FC<ViewerControlsProps> = ({
   };
 
   const commitPageInput = (rawValue: string) => {
-    if (!pageNavigation) return;
+    if (!pageNavigation || pageControlsDisabled) return;
     const pageNum = Number.parseInt(rawValue, 10);
     if (pageNum >= 1 && pageNum <= pageNavigation.totalPages) {
       pageNavigation.onPageChange(pageNum);
@@ -355,17 +365,31 @@ export const ViewerControls: React.FC<ViewerControlsProps> = ({
     }
   };
 
-  const renderToolbarAction = (action: ViewerToolbarAction) => {
+  const renderToolbarAction = (action: ViewerToolbarAction, primary?: { keepFocusable?: boolean }) => {
     if (action.kind === "icon") {
+      const disabled = controlsDisabled || action.disabled;
+      const keepFocusable = primary?.keepFocusable;
       return (
         <IconButton
           key={action.id}
           color="inherit"
-          onClick={action.onClick}
+          onClick={disabled ? undefined : action.onClick}
           aria-label={action.ariaLabel ?? action.label}
           title={action.title ?? action.label}
-          disabled={controlsDisabled || action.disabled}
+          disabled={!keepFocusable && disabled}
+          aria-disabled={keepFocusable && disabled ? true : undefined}
+          aria-busy={action.busy || undefined}
+          aria-haspopup={action.opens === "dialog" ? "dialog" : undefined}
           size={isMobile ? "small" : "medium"}
+          disableRipple={Boolean(primary)}
+          sx={
+            primary
+              ? {
+                  "&.Mui-focusVisible": { outline: "2px solid currentColor", outlineOffset: -2 },
+                  "&[aria-disabled='true']": { color: toolbarForegrounds.disabled, cursor: "default" },
+                }
+              : undefined
+          }
         >
           {action.icon}
         </IconButton>
@@ -397,9 +421,10 @@ export const ViewerControls: React.FC<ViewerControlsProps> = ({
 
   const renderPageField = () => (
     <TextField
-      value={pageInput}
+      value={pageNavigation?.totalPages ? pageInput : ""}
+      placeholder={pageNavigation?.totalPages ? undefined : "\u2013"}
       onChange={handlePageInputChange}
-      disabled={controlsDisabled}
+      disabled={pageControlsDisabled}
       size="small"
       slotProps={{
         htmlInput: {
@@ -410,7 +435,7 @@ export const ViewerControls: React.FC<ViewerControlsProps> = ({
         },
       }}
       sx={{
-        width: `${PAGE_INPUT.WIDTH_DESKTOP_PX}px`,
+        width: { sm: PAGE_INPUT.WIDTH_NARROW_DESKTOP_PX, md: PAGE_INPUT.WIDTH_DESKTOP_PX },
         "& .MuiInputBase-root": {
           color: toolbarText,
           fontSize: "0.875rem",
@@ -503,6 +528,28 @@ export const ViewerControls: React.FC<ViewerControlsProps> = ({
       <Close />
     </IconButton>
   );
+  const searchButton = config.search && search && !isMobile && (
+    <IconButton
+      ref={searchButtonRef}
+      color="inherit"
+      onClick={() => {
+        if (useDesktopSearchOverlay && searchSurfaceOpen) closeSearch("toggle");
+        else setShowSearch(true);
+      }}
+      title={
+        search.isSearchable === false
+          ? (search.searchUnavailableTitle ?? t("viewer.controls.searchUnavailable"))
+          : withShortcut(COMMON_SHORTCUTS.SEARCH)
+      }
+      aria-label={t("common.search.action")}
+      aria-expanded={useDesktopSearchOverlay ? searchSurfaceOpen : undefined}
+      size="medium"
+      disabled={controlsDisabled || (search.isSearchable === false && !(useDesktopSearchOverlay && searchSurfaceOpen))}
+    >
+      <Search />
+    </IconButton>
+  );
+  const deleteAction = actions?.find((action) => action.placement === "delete");
 
   return (
     <Box
@@ -517,8 +564,7 @@ export const ViewerControls: React.FC<ViewerControlsProps> = ({
         minHeight: isMobile ? `${TOOLBAR_HEIGHT.MOBILE_PX}px` : `${TOOLBAR_HEIGHT.DESKTOP_PX}px`,
         paddingTop: isMobile ? `calc(${theme.spacing(1)} + env(safe-area-inset-top, 0px))` : 0,
         paddingBottom: isMobile ? theme.spacing(1) : 0,
-        paddingLeft: isMobile ? 0 : theme.spacing(2),
-        paddingRight: isMobile ? 0 : theme.spacing(2),
+        px: isMobile ? 0 : { sm: 1, md: 2 },
         zIndex: Z_INDEX.VIEWER_TOOLBAR,
         boxSizing: "border-box",
       }}
@@ -567,9 +613,12 @@ export const ViewerControls: React.FC<ViewerControlsProps> = ({
           display: isMobile ? "contents" : "flex",
           alignItems: "center",
           flexWrap: isMobile && showSearch ? "wrap" : "nowrap",
-          gap: isMobile ? theme.spacing(0.5) : theme.spacing(2),
+          gap: isMobile ? 0.5 : { sm: 0.5, md: 2 },
           flex: 1,
           minWidth: 0,
+          ...(!isMobile && {
+            "& .MuiIconButton-sizeMedium": { p: { sm: 0.75, md: 1 }, flexShrink: 0 },
+          }),
         }}
       >
         {!isMobile && (
@@ -585,6 +634,7 @@ export const ViewerControls: React.FC<ViewerControlsProps> = ({
             <Typography
               component="span"
               variant={isMobile ? "body2" : "h6"}
+              title={filename}
               sx={{
                 flexShrink: 1,
                 overflow: "hidden",
@@ -609,7 +659,7 @@ export const ViewerControls: React.FC<ViewerControlsProps> = ({
               </Box>
             )}
 
-            {navigation && navigation.totalItems > 1 && (
+            {navigation && (navigation.totalItems > 1 || navigation.reservePosition) && (
               <Typography
                 component="span"
                 variant="caption"
@@ -618,6 +668,10 @@ export const ViewerControls: React.FC<ViewerControlsProps> = ({
                   fontSize: RESPONSIVE_FONT_SIZE.CAPTION,
                   whiteSpace: "nowrap",
                   flexShrink: 0,
+                  fontVariantNumeric: "tabular-nums",
+                  minWidth: `${String(navigation.totalItems).length * 2 + 3}ch`,
+                  textAlign: "end",
+                  visibility: navigation.totalItems > 1 ? undefined : "hidden",
                 }}
               >
                 {(navigation.displayedIndex ?? navigation.currentIndex) + 1} / {navigation.totalItems}
@@ -627,7 +681,7 @@ export const ViewerControls: React.FC<ViewerControlsProps> = ({
         )}
 
         {/* Gallery navigation */}
-        {config.navigation && navigation && navigation.totalItems > 1 && !isMobile && (
+        {config.navigation && navigation && (navigation.totalItems > 1 || navigation.reservePosition) && !isMobile && (
           <>
             <IconButton
               color="inherit"
@@ -637,8 +691,9 @@ export const ViewerControls: React.FC<ViewerControlsProps> = ({
               aria-label={t("viewer.controls.previous")}
               size={isMobile ? "small" : "medium"}
               sx={{
+                visibility: navigation.totalItems > 1 ? undefined : "hidden",
                 "&.Mui-disabled": {
-                  color: toolbarBackground,
+                  color: toolbarForegrounds.disabled,
                 },
               }}
             >
@@ -653,8 +708,9 @@ export const ViewerControls: React.FC<ViewerControlsProps> = ({
               aria-label={t("viewer.controls.next")}
               size={isMobile ? "small" : "medium"}
               sx={{
+                visibility: navigation.totalItems > 1 ? undefined : "hidden",
                 "&.Mui-disabled": {
-                  color: toolbarBackground,
+                  color: toolbarForegrounds.disabled,
                 },
               }}
             >
@@ -664,27 +720,28 @@ export const ViewerControls: React.FC<ViewerControlsProps> = ({
         )}
 
         {/* Page navigation (for PDFs) */}
-        {!isMobile && config.pageNavigation && pageNavigation && pageNavigation.totalPages > 0 && (
+        {!isMobile && config.pageNavigation && pageNavigation && (
           <Box
             component="form"
             onSubmit={handlePageInputSubmit}
             sx={{
               display: "flex",
               alignItems: "center",
-              gap: isMobile ? 0.5 : 1,
+              flexShrink: 0,
+              gap: { sm: 0.5, md: 1 },
             }}
           >
             <IconButton
               color="inherit"
               onClick={handlePreviousPage}
               type="button"
-              disabled={controlsDisabled || pageNavigation.currentPage <= 1}
+              disabled={pageControlsDisabled || pageNavigation.currentPage <= 1}
               title={withShortcut(COMMON_SHORTCUTS.PAGE_UP)}
               aria-label={t("viewer.controls.previousPage")}
               size={isMobile ? "small" : "medium"}
               sx={{
                 "&.Mui-disabled": {
-                  color: toolbarBackground,
+                  color: toolbarForegrounds.disabled,
                 },
               }}
             >
@@ -693,21 +750,32 @@ export const ViewerControls: React.FC<ViewerControlsProps> = ({
 
             {renderPageField()}
 
-            <Typography variant={isMobile ? "caption" : "body2"} sx={{ whiteSpace: "nowrap" }}>
-              / {pageNavigation.totalPages}
+            <Typography
+              variant="body2"
+              dir="ltr"
+              title={pageNavigation.totalPages ? String(pageNavigation.totalPages) : undefined}
+              sx={{
+                width: `${PAGE_INPUT.TOTAL_WIDTH_DESKTOP_CH}ch`,
+                overflow: "hidden",
+                textOverflow: "ellipsis",
+                whiteSpace: "nowrap",
+                fontVariantNumeric: "tabular-nums",
+              }}
+            >
+              / {pageNavigation.totalPages || "\u2013"}
             </Typography>
 
             <IconButton
               color="inherit"
               onClick={handleNextPage}
               type="button"
-              disabled={controlsDisabled || pageNavigation.currentPage >= pageNavigation.totalPages}
+              disabled={pageControlsDisabled || pageNavigation.currentPage >= pageNavigation.totalPages}
               title={withShortcut(COMMON_SHORTCUTS.PAGE_DOWN)}
               aria-label={t("viewer.controls.nextPage")}
               size={isMobile ? "small" : "medium"}
               sx={{
                 "&.Mui-disabled": {
-                  color: toolbarBackground,
+                  color: toolbarForegrounds.disabled,
                 },
               }}
             >
@@ -772,7 +840,7 @@ export const ViewerControls: React.FC<ViewerControlsProps> = ({
           </Box>
         )}
 
-        {/* Search control */}
+        {useDesktopSearchOverlay && searchButton}
         {config.search &&
           search &&
           (showSearch ? (
@@ -792,7 +860,7 @@ export const ViewerControls: React.FC<ViewerControlsProps> = ({
                   gap: 1.5,
                   flexShrink: 0,
                   minWidth: 0,
-                  ...(isMobile
+                  ...(isMobile || useDesktopSearchOverlay
                     ? {
                         position: "absolute",
                         insetInline: 0,
@@ -800,7 +868,9 @@ export const ViewerControls: React.FC<ViewerControlsProps> = ({
                         p: 1,
                         bgcolor: toolbarBackground,
                         boxShadow: 4,
-                        "& .MuiIconButton-root": { width: PHONE_VIEWER_TOUCH_TARGET_PX, height: PHONE_VIEWER_TOUCH_TARGET_PX },
+                        ...(isMobile
+                          ? { "& .MuiIconButton-root": { width: PHONE_VIEWER_TOUCH_TARGET_PX, height: PHONE_VIEWER_TOUCH_TARGET_PX } }
+                          : { insetInlineStart: "auto", width: "min(100%, 360px)", zIndex: 1 }),
                       }
                     : { width: "320px", maxWidth: "360px" }),
                 }}
@@ -922,30 +992,7 @@ export const ViewerControls: React.FC<ViewerControlsProps> = ({
               </Box>
             </ViewerFindScope>
           ) : (
-            !isMobile && (
-              <IconButton
-                color="inherit"
-                onClick={() => {
-                  setShowSearch(true);
-                }}
-                title={
-                  search.isSearchable === false
-                    ? (search.searchUnavailableTitle ?? t("viewer.controls.searchUnavailable"))
-                    : withShortcut(COMMON_SHORTCUTS.SEARCH)
-                }
-                aria-label={t("common.search.action")}
-                size={isMobile ? "small" : "medium"}
-                disabled={controlsDisabled || search.isSearchable === false}
-                sx={{
-                  ...(search.isSearchable === false && {
-                    opacity: 0.5,
-                    cursor: "not-allowed",
-                  }),
-                }}
-              >
-                <Search fontSize={isMobile ? "small" : "medium"} />
-              </IconButton>
-            )
+            !useDesktopSearchOverlay && searchButton
           ))}
 
         {/* Download button */}
@@ -963,7 +1010,31 @@ export const ViewerControls: React.FC<ViewerControlsProps> = ({
         )}
 
         {!isMobile && toolbarAccessory}
-        {!isMobile && actions?.map(renderToolbarAction)}
+        {!isMobile &&
+          (desktopActions ? (
+            <>
+              {desktopActions.primary &&
+                renderToolbarAction(desktopActions.primary, { keepFocusable: desktopActions.keepPrimaryFocusable })}
+              <DesktopViewerActionMenu actions={desktopActions.menu} />
+            </>
+          ) : (
+            <>
+              {actions?.filter((action) => !reserveDelete || action.placement !== "delete").map((action) => renderToolbarAction(action))}
+              {reserveDelete && (
+                <IconButton
+                  color="inherit"
+                  size="medium"
+                  disabled={controlsDisabled || !deleteAction || deleteAction.disabled}
+                  onClick={deleteAction?.onClick}
+                  aria-label={t("fileBrowser.confirmDelete.titleFile")}
+                  title={deleteAction?.title}
+                  aria-haspopup="dialog"
+                >
+                  <Delete />
+                </IconButton>
+              )}
+            </>
+          ))}
         {!isMobile && showCloseButton && closeButton}
       </Box>
       {editorSearchPanel}

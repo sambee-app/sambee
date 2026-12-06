@@ -199,6 +199,7 @@ const PDFViewer: React.FC<ViewerComponentProps> = ({
   path,
   onClose,
   onDeleteRequest,
+  canDelete = Boolean(onDeleteRequest),
   isReadOnly: connectionIsReadOnly = false,
   virtualSource,
 }) => {
@@ -1563,6 +1564,7 @@ const PDFViewer: React.FC<ViewerComponentProps> = ({
           }}
         >
           <ViewerControls
+            reserveDelete={canDelete && !isReadOnly}
             actions={[
               ...(isMobile && scale !== "fit-page"
                 ? [

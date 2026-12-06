@@ -76,6 +76,7 @@
       "closeConfirm": "Je hebt niet-opgeslagen wijzigingen. Wil je de viewer toch sluiten?",
       "editorLabel": "Markdown-editor",
       "editorLoadTitle": "Editor kon niet worden geladen",
+      "openingEditor": "Editor wordt geopend…",
       "editorLoadMessage": "De Markdown-editor kon niet worden geladen. Je concept staat nog in het geheugen. Probeer de editor opnieuw te openen of ga terug naar de alleen-lezen voorbeeldweergave.",
       "editorLoadFailedReason": "De editorcode kon niet worden geladen.",
       "editorCrashTitle": "Editor niet beschikbaar",

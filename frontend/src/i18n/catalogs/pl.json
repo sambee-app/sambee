@@ -73,6 +73,7 @@
       "closeConfirm": "Masz niezapisane zmiany. Czy mimo to zamknąć podgląd?",
       "editorLabel": "Edytor Markdown",
       "editorLoadTitle": "Nie udało się wczytać edytora",
+      "openingEditor": "Otwieranie edytora…",
       "editorLoadMessage": "Nie udało się wczytać edytora Markdown. Wersja robocza nadal jest w pamięci. Spróbuj ponownie uruchomić edytor lub wróć do podglądu tylko do odczytu.",
       "editorLoadFailedReason": "Nie udało się wczytać kodu edytora.",
       "editorCrashTitle": "Edytor niedostępny",

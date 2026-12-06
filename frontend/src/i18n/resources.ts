@@ -1904,6 +1904,7 @@ export const EN_TRANSLATIONS = {
       closeConfirm: "You have unsaved changes. Close the viewer anyway?",
       editorLabel: "Markdown editor",
       editorLoadTitle: "Editor failed to load",
+      openingEditor: "Opening editor...",
       editorLoadMessage:
         "The markdown editor could not be loaded. Your draft is still kept in memory. Retry the editor or return to the read-only preview.",
       editorLoadFailedReason: "The editor code could not be loaded.",

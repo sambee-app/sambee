@@ -1,4 +1,4 @@
-import { Refresh } from "@mui/icons-material";
+import { Keyboard, Refresh } from "@mui/icons-material";
 import { Alert, Box, Button, CircularProgress, Dialog, GlobalStyles, useMediaQuery, useTheme } from "@mui/material";
 import type { Root as MarkdownRoot } from "mdast";
 import {
@@ -114,7 +114,6 @@ import {
   createPrintToolbarAction,
   createSaveToolbarAction,
   createViewerShareActions,
-  EditorShortcutsButton,
 } from "./viewerToolbarActions";
 
 const MARKDOWN_SEARCH_ROOT_SELECTOR = '[data-markdown-search-root="true"]';
@@ -775,14 +774,14 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
 
     // Small delay to ensure dialog transition is complete.
     const timeoutId = window.setTimeout(() => {
-      if (isViewerSearchInputFocused()) return;
+      if (isViewerSearchInputFocused() || (!isMobile && document.activeElement?.closest("button, a, [role='menuitem']"))) return;
       focusViewerContent();
     }, MARKDOWN_VIEWER_CONTENT_AUTOFOCUS_DELAY_MS);
 
     return () => {
       window.clearTimeout(timeoutId);
     };
-  }, [error, focusViewerContent, isEditing, loading]);
+  }, [error, focusViewerContent, isEditing, isMobile, loading]);
 
   useEffect(() => {
     if (!isEditing || editorLoadState !== "loaded" || editorLoadError || !EditorComponent || searchPanelOpen) {
@@ -848,7 +847,6 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
     <Box sx={{ display: "flex", alignItems: "center", gap: isMobile ? 0.75 : 1 }}>
       {unsavedChangesIndicator}
       {readOnlyIndicator}
-      <ViewerEditAcquisitionStatus acquiring={isAcquiring && !isTransitioning} />
     </Box>
   );
 
@@ -1201,6 +1199,7 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
         setDraftContent(normalizeMarkdownTableCellLineBreaks(retainedDraft));
         setEditBaselineContent(content);
         setEditorSearchText(searchPanelOpen ? viewerSearchText : "");
+        if (!isMobile && searchPanelOpen) setEditorSearchFocusTarget("find");
         setEditorSearchAutoNavigate(true);
         clearPendingBaselineSync();
         beginBaselineSyncWindow();
@@ -1248,6 +1247,7 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
       deletePending,
       draftContent,
       isEditing,
+      isMobile,
       isSaving,
       isTransitioning,
       EditorComponent,
@@ -2161,80 +2161,84 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
     inputSelector: "input, textarea",
   });
 
-  const toolbarActions = useMemo<ViewerToolbarAction[]>(
-    () =>
-      isEditing
-        ? [
-            createSaveToolbarAction({
-              id: "save-markdown",
-              onClick: () => {
-                void handleSave();
-              },
-              isMobile,
-              disabled: editorShouldBeReadOnly || isSaving || editorLoadState !== "loaded" || !!editorLoadError,
-            }),
-          ]
-        : [
-            createPrintToolbarAction({
-              id: "print-markdown",
-              isMobile,
-              disabled: loading || !previewReady || !!error,
-              onClick: () => {
-                setPrintError(null);
-                try {
-                  printDocument();
-                } catch (error) {
-                  logError("Unable to open Markdown print dialog", { error });
-                  setPrintError(t("viewer.printError"));
-                }
-              },
-            }),
-            ...(isReadOnly || readOnlyReason !== null
-              ? []
-              : [
-                  createEditToolbarAction({
-                    id: "edit-markdown",
-                    onClick: () => {
-                      void handleEnterEditMode();
-                    },
-                    isMobile,
-                    disabled: isAcquiring || loading || !previewReady || !!error,
-                  }),
-                ]),
-          ],
-    [
-      editorLoadError,
-      editorLoadState,
-      editorShouldBeReadOnly,
-      error,
-      handleEnterEditMode,
-      handleSave,
-      isEditing,
-      isAcquiring,
-      isMobile,
-      isReadOnly,
-      isSaving,
-      loading,
-      previewReady,
-      printDocument,
-      readOnlyReason,
-      setPrintError,
-      t,
-    ]
-  );
-
-  const actions = deleteAction ? [...toolbarActions, deleteAction.action] : [...toolbarActions];
-  if (readOnlyReason === "locked" || readOnlyReason === "unavailable" || readOnlyReason === "lost") {
-    actions.push({
-      id: "retry-editing",
-      kind: "icon",
-      icon: <Refresh fontSize={isMobile ? "small" : "medium"} />,
-      label: t("viewer.text.retryEditing"),
-      title: withShortcut(COMMON_SHORTCUTS.RETRY_EDITING),
-      disabled: isAcquiring || isSaving || isTransitioning,
-      onClick: () => void handleEnterEditMode(),
-    });
-  }
+  const primaryAction = isEditing
+    ? createSaveToolbarAction({
+        onClick: () => void handleSave(),
+        isMobile,
+        disabled: editorShouldBeReadOnly || isSaving || editorLoadState !== "loaded" || !!editorLoadError || (!isMobile && editorFailed),
+      })
+    : isReadOnly || (isMobile && readOnlyReason !== null)
+      ? undefined
+      : createEditToolbarAction({
+          onClick: () => void handleEnterEditMode(),
+          isMobile,
+          disabled:
+            isAcquiring ||
+            loading ||
+            !previewReady ||
+            !!error ||
+            (!isMobile && (deletePending || isTransitioning || readOnlyReason !== null)),
+        });
+  const printAction = !isEditing
+    ? createPrintToolbarAction({
+        isMobile,
+        disabled: loading || !previewReady || !!error,
+        onClick: () => {
+          setPrintError(null);
+          try {
+            printDocument();
+          } catch (error) {
+            logError("Unable to open Markdown print dialog", { error });
+            setPrintError(t("viewer.printError"));
+          }
+        },
+      })
+    : undefined;
+  const canRetryEditing = readOnlyReason === "locked" || readOnlyReason === "unavailable" || readOnlyReason === "lost";
+  const retryAction: ViewerToolbarAction | undefined = canRetryEditing
+    ? {
+        id: "retry-editing",
+        kind: "icon",
+        icon: <Refresh fontSize={isMobile ? "small" : "medium"} />,
+        label: t("viewer.text.retryEditing"),
+        title: withShortcut(COMMON_SHORTCUTS.RETRY_EDITING),
+        disabled: isAcquiring || isSaving || isTransitioning,
+        onClick: () => void handleEnterEditMode(),
+      }
+    : undefined;
+  const actions = [printAction, primaryAction, deleteAction?.action, retryAction].filter((action) => action !== undefined);
+  const openingEditor = !isEditing ? isAcquiring : !editorFailed && editorLoadState !== "loaded" && !editorLoadError;
+  const openingLabel = t("viewer.edit.openingEditor");
+  const mainAction = isEditing ? primaryAction : (retryAction ?? primaryAction);
+  const helpLabel = t("fileBrowser.chrome.helpMenu.keyboardShortcuts");
+  const desktopActions = {
+    keepPrimaryFocusable: openingEditor || (!isEditing && readOnlyReason !== null),
+    primary: mainAction && {
+      ...mainAction,
+      id: "markdown-primary",
+      ...(openingEditor && {
+        icon: <CircularProgress size="1em" color="inherit" aria-hidden="true" />,
+        label: openingLabel,
+        title: openingLabel,
+        disabled: true,
+        busy: true,
+      }),
+    },
+    menu: [
+      ...(printAction ? [printAction] : []),
+      ...(isEditing && retryAction ? [retryAction] : []),
+      {
+        id: "keyboard-shortcuts",
+        kind: "icon" as const,
+        icon: <Keyboard />,
+        label: helpLabel,
+        title: withShortcut({ ...(isEditing ? MARKDOWN_EDITOR_SHORTCUTS.SHOW_HELP : BROWSER_SHORTCUTS.SHOW_HELP), description: helpLabel }),
+        opens: "dialog" as const,
+        onClick: isEditing ? handleShowEditorHelp : handleShowViewerHelp,
+      },
+      ...(deleteAction ? [deleteAction.action] : []),
+    ],
+  };
   const lockNotice = useViewerLockNotice(readOnlyReason, editError, editErrorOccurrence + lockNoticeOccurrence);
   const notices: ViewerNotice[] = [];
   if (lockNotice) notices.push(lockNotice);
@@ -2338,11 +2342,7 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
               toolbarBackground={toolbarBg}
               toolbarText={toolbarText}
               actions={actions}
-              toolbarAccessory={
-                isEditing ? (
-                  <EditorShortcutsButton onClick={handleShowEditorHelp} shortcut={MARKDOWN_EDITOR_SHORTCUTS.SHOW_HELP} />
-                ) : undefined
-              }
+              desktopActions={desktopActions}
               config={{
                 download: true,
                 share: shareEnabled,
@@ -2400,7 +2400,7 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
                     currentMatch={currentSearchMatch}
                     disabled={searchControlsDisabled}
                     findHistory={findHistory}
-                    focusTarget={editorSearchFocusTarget}
+                    focusTarget={!isMobile && searchControlsDisabled ? null : editorSearchFocusTarget}
                     isReplaceMode={editorSearchMode === "replace" && !editorShouldBeReadOnly}
                     isSearchValid={editorSearchState.isValid}
                     searchPending={editorSearchState.pending}
@@ -2566,7 +2566,7 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
                       onUserEdit={handleEditorUserEdit}
                       onNormalizationStateChange={handleNormalizationStateChange}
                       ariaLabel={t("viewer.edit.editorLabel")}
-                      autoFocus={true}
+                      autoFocus={isMobile || !searchPanelOpen}
                       readOnly={editorShouldBeReadOnly || routedEditing.isExiting}
                       searchText={activeEditorSearchText}
                       searchOpen={searchPanelOpen}

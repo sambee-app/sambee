@@ -86,6 +86,7 @@
       "closeConfirm": "Há alterações não salvas. Fechar o visualizador mesmo assim?",
       "editorLabel": "Editor de Markdown",
       "editorLoadTitle": "Não foi possível carregar o editor",
+      "openingEditor": "A abrir o editor…",
       "editorLoadMessage": "Não foi possível carregar o editor de Markdown. O rascunho continua na memória. Tente abrir o editor novamente ou volte à prévia em modo somente de leitura.",
       "editorLoadFailedReason": "Não foi possível carregar o código do editor.",
       "editorCrashTitle": "Editor indisponível",

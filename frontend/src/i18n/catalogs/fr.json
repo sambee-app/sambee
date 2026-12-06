@@ -168,6 +168,7 @@
       "closeConfirm": "Vous avez des modifications non enregistrées. Fermer la visionneuse quand même ?",
       "editorLabel": "Éditeur Markdown",
       "editorLoadTitle": "Impossible de charger l’éditeur",
+      "openingEditor": "Ouverture de l’éditeur…",
       "editorLoadMessage": "Impossible de charger l’éditeur Markdown. Votre brouillon reste en mémoire. Réessayez de charger l’éditeur ou revenez à l’aperçu en lecture seule.",
       "editorLoadFailedReason": "Impossible de charger le code de l’éditeur.",
       "editorCrashTitle": "Éditeur indisponible",

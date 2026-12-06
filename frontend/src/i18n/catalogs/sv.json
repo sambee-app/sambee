@@ -73,6 +73,7 @@
       "closeConfirm": "Det finns osparade ändringar. Vill du stänga visaren ändå?",
       "editorLabel": "Markdown-redigerare",
       "editorLoadTitle": "Det gick inte att läsa in redigeraren",
+      "openingEditor": "Öppnar redigeraren…",
       "editorLoadMessage": "Det gick inte att läsa in Markdown-redigeraren. Utkastet finns kvar i minnet. Försök öppna redigeraren igen eller gå tillbaka till den skrivskyddade förhandsvisningen.",
       "editorLoadFailedReason": "Det gick inte att läsa in redigerarens kod.",
       "editorCrashTitle": "Redigeraren är inte tillgänglig",

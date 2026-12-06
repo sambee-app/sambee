@@ -49,7 +49,14 @@ Viewers supply command state and callbacks. Add secondary phone commands to More
 
 Find overlays the content below the toolbar. In the phone editors, Replace appears immediately after Find when the file is editable. Both commands open the same panel. Only Replace opens it with the replacement controls visible. Keep overlays in the active fullscreen viewer and give the topmost surface its own shortcut scope. Transfer focus directly from More actions to a new surface. When it closes, keep the editor's existing focus return or return to an available toolbar control.
 
-On desktop, the Markdown and text editors use a keyboard icon to open their shortcuts dialog directly. Its tooltip shows the same shortcut that opens the dialog from the editor.
+## Desktop Viewer Toolbar
+
+Keep common controls in the same positions while content loads or the viewer changes mode. Give the filename the remaining space and truncate it before the controls overlap.
+
+- Reserve the PDF page controls before the page count is known. Keep the page field inactive until the document is ready. Do not change its width when the page count arrives.
+- Keep the displayed image, filename, counter, and actions aligned. During desktop gallery navigation, Download still targets the displayed image until the replacement is ready. Show load progress over the image.
+- Reserve Delete in physical image and PDF viewers on writable connections. Enable it only when the displayed file is also the valid routed target.
+- Keep the Markdown primary action in one position from Edit through loading to Save. Keep the preview visible while Sambee checks write access. Put Print, Delete, and Keyboard shortcuts in More actions. The text editor keeps its separate keyboard icon.
 
 ## Delete from a Viewer
 
@@ -81,7 +88,7 @@ Read-only disables typing, Save, and Replace, not Find, selection, copying, wrap
 
 ## Shared Viewer Notifications
 
-`ViewerNotifications.tsx` reuses the application notification host, shared edit-lock message mapping, and delayed acquisition indicator for text and Markdown. There is no viewer-corner or pane-local toast host in the file browser. Markdown retains its preview/edit lifecycle, but uses the same lock/read-only notification, filename badge, explicit Retry action, and retained-draft conflict decision. Lock release completes before another acquisition starts; obsolete acquisition results are released without publishing errors.
+`ViewerNotifications.tsx` reuses the application notification host and shared edit-lock messages. The text editor and phone Markdown viewer use the delayed acquisition indicator. There is no viewer-corner or pane-local toast host in the file browser. Markdown retains its preview/edit lifecycle, but uses the same lock/read-only notification, filename badge, explicit Retry action, and retained-draft conflict decision. Lock release completes before another acquisition starts; obsolete acquisition results are released without publishing errors.
 
 Each viewer supplies active notices with stable IDs, severity, and operation occurrence numbers. One host displays one bottom-center toast across both panes and all viewer and page operations, prioritizing errors over warnings and information. Next notification exposes another pending condition. Dismissed heartbeat and draft-storage conditions stay dismissed until resolution or a changed condition. A new operation failure can notify again even when its message is unchanged. Resolved notices leave the active set, and source identities isolate dismissal state between files. Moving the host into a modal does not reset dismissal state.
 

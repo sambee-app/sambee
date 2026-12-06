@@ -75,6 +75,8 @@ const IMAGE_SWIPE_DURATION_MS = 400;
 interface PresentedImage {
   identity: string;
   index: number;
+  path: string;
+  filename: string;
   source: string;
   blob: Blob;
   release: () => void;
@@ -89,6 +91,7 @@ const ImageViewer: React.FC<ViewerComponentProps> = ({
   path,
   onClose,
   onDeleteRequest,
+  canDelete = Boolean(onDeleteRequest),
   isReadOnly = false,
   isTransitioning = false,
   navigation,
@@ -207,13 +210,20 @@ const ImageViewer: React.FC<ViewerComponentProps> = ({
   });
   const isCurrentImageUnavailable = currentImageLoadPhase === "error" || currentImageLoadPhase === "canceled";
   const unavailableImageIndex = isCurrentImageUnavailable ? currentIndex : null;
-  const retainingImage =
+  const retainedImage =
     discreteNavigationRef.current &&
     !isCurrentImageUnavailable &&
     presentedImage?.identity === galleryIdentity &&
-    lightboxIndex !== currentIndex;
-  const displayedIndex = retainingImage ? lightboxIndex : currentIndex;
-  const displayedFilename = retainingImage ? (images[displayedIndex]?.split("/").pop() ?? filename) : filename;
+    (isMobile || presentedImage.index === lightboxIndex) &&
+    lightboxIndex !== currentIndex
+      ? presentedImage
+      : null;
+  const displayedIndex = retainedImage ? lightboxIndex : currentIndex;
+  const displayedFilename = !retainedImage
+    ? filename
+    : isMobile
+      ? (images[displayedIndex]?.split("/").pop() ?? filename)
+      : retainedImage.filename;
   useViewerDocumentTitle(displayedFilename);
   const viewerSessionMetaRef = useRef({
     filename,
@@ -222,6 +232,10 @@ const ImageViewer: React.FC<ViewerComponentProps> = ({
   const [imageLoadingFeedbackStage, setImageLoadingFeedbackStage] = useState<ImageLoadingFeedbackStage>("spinner");
   const isCurrentImageLoading = currentImageLoadPhase === "fetching" || currentImageLoadPhase === "decoding";
   const isCurrentImageReady = currentImageLoadPhase === "ready" && Boolean(getCachedImageSrc(currentIndex));
+  const imageControlsReady = isMobile
+    ? isCurrentImageReady
+    : retainedImage !== null || (isCurrentImageReady && lightboxIndex === currentIndex);
+  const viewTransformIndex = isMobile ? currentIndex : displayedIndex;
   const deleteAction = useViewerDeleteAction(
     !isTransitioning &&
       !isReadOnly &&
@@ -254,7 +268,8 @@ const ImageViewer: React.FC<ViewerComponentProps> = ({
       }
       return;
     }
-    if (!isCurrentImageReady || !targetSource) return;
+    // Keep the old source pinned until the carousel presents the decoded replacement.
+    if (!isCurrentImageReady || !targetSource || (!isMobile && lightboxIndex !== currentIndex)) return;
     const blob = getCachedImageBlob(currentIndex);
     if (!blob) return;
     const previous = presentedImageRef.current;
@@ -262,6 +277,8 @@ const ImageViewer: React.FC<ViewerComponentProps> = ({
     const next = {
       identity: galleryIdentity,
       index: currentIndex,
+      path: currentPath,
+      filename,
       source: targetSource,
       blob,
       release: pinCachedImage(currentIndex),
@@ -269,7 +286,19 @@ const ImageViewer: React.FC<ViewerComponentProps> = ({
     presentedImageRef.current = next;
     setPresentedImage(next);
     previous?.release();
-  }, [currentIndex, galleryIdentity, getCachedImageBlob, isCurrentImageReady, isCurrentImageUnavailable, targetSource, pinCachedImage]);
+  }, [
+    currentIndex,
+    currentPath,
+    filename,
+    galleryIdentity,
+    getCachedImageBlob,
+    isCurrentImageReady,
+    isCurrentImageUnavailable,
+    isMobile,
+    lightboxIndex,
+    targetSource,
+    pinCachedImage,
+  ]);
 
   useEffect(
     () => () => {
@@ -327,14 +356,14 @@ const ImageViewer: React.FC<ViewerComponentProps> = ({
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: A new gallery resets the view even when its index is unchanged.
   useLayoutEffect(() => {
-    if (currentIndex < 0) {
+    if (viewTransformIndex < 0) {
       return;
     }
 
     setRotate(0);
     setHideControls(false);
     zoomRef.current?.changeZoom(1, true);
-  }, [currentIndex, galleryIdentity]);
+  }, [viewTransformIndex, galleryIdentity]);
 
   // The active image index deliberately restarts the staged feedback timer.
   // biome-ignore lint/correctness/useExhaustiveDependencies: currentIndex is an intentional timer reset trigger.
@@ -450,20 +479,22 @@ const ImageViewer: React.FC<ViewerComponentProps> = ({
     return () => document.removeEventListener("fullscreenchange", onFullscreenChange);
   }, []);
 
+  const downloadPath = !isMobile && retainedImage ? retainedImage.path : currentPath;
+  const downloadFilename = !isMobile && retainedImage ? retainedImage.filename : filename;
   const handleDownload = useCallback(async () => {
     try {
       if (virtualSource) {
-        downloadViewerBlob(await readVirtualContent(virtualSource, currentPath, { download: true }, contentProviders), filename);
+        downloadViewerBlob(await readVirtualContent(virtualSource, downloadPath, { download: true }, contentProviders), downloadFilename);
         return;
       }
       downloadViewerBlob(
-        await readViewerContent(connectionId, currentPath, { kind: "raw" }, { download: true }, contentProviders),
-        filename
+        await readViewerContent(connectionId, downloadPath, { kind: "raw" }, { download: true }, contentProviders),
+        downloadFilename
       );
     } catch (err) {
-      logError("Failed to download file", { error: err, path: currentPath, connectionId });
+      logError("Failed to download file", { error: err, path: downloadPath, connectionId });
     }
-  }, [connectionId, contentProviders, currentPath, filename, virtualSource]);
+  }, [connectionId, contentProviders, downloadPath, downloadFilename, virtualSource]);
 
   const handleRotateLeft = useCallback(() => {
     setRotate((value) => value - 90);
@@ -729,37 +760,37 @@ const ImageViewer: React.FC<ViewerComponentProps> = ({
       {
         ...COMMON_SHORTCUTS.DOWNLOAD,
         handler: handleDownload,
-        enabled: isCurrentImageReady,
+        enabled: imageControlsReady,
       },
       {
         ...VIEWER_SHORTCUTS.ZOOM_IN,
         handler: handleZoomIn,
-        enabled: isCurrentImageReady,
+        enabled: imageControlsReady,
       },
       {
         ...VIEWER_SHORTCUTS.ZOOM_OUT,
         handler: handleZoomOut,
-        enabled: isCurrentImageReady,
+        enabled: imageControlsReady,
       },
       {
         ...VIEWER_SHORTCUTS.ZOOM_RESET,
         handler: handleZoomReset,
-        enabled: isCurrentImageReady,
+        enabled: imageControlsReady,
       },
       {
         ...VIEWER_SHORTCUTS.ROTATE_RIGHT,
         handler: handleRotateRight,
-        enabled: isCurrentImageReady,
+        enabled: imageControlsReady,
       },
       {
         ...VIEWER_SHORTCUTS.ROTATE_LEFT,
         handler: handleRotateLeft,
-        enabled: isCurrentImageReady,
+        enabled: imageControlsReady,
       },
       {
         ...VIEWER_SHORTCUTS.FULLSCREEN,
         handler: handleToggleFullscreen,
-        enabled: isCurrentImageReady,
+        enabled: imageControlsReady,
       },
       {
         ...COMMON_SHORTCUTS.CLOSE,
@@ -787,7 +818,7 @@ const ImageViewer: React.FC<ViewerComponentProps> = ({
       handleZoomIn,
       handleZoomOut,
       handleZoomReset,
-      isCurrentImageReady,
+      imageControlsReady,
     ]
   );
 
@@ -907,6 +938,7 @@ const ImageViewer: React.FC<ViewerComponentProps> = ({
               }}
               onClose={handleClose}
               actions={deleteAction ? [deleteAction.action] : undefined}
+              reserveDelete={canDelete && !isReadOnly && !virtualSource}
               navigation={{
                 currentIndex,
                 displayedIndex,
@@ -926,9 +958,9 @@ const ImageViewer: React.FC<ViewerComponentProps> = ({
               onDownload={handleDownload}
               onShare={nativeSharing.shareFile}
               shareDisabled={nativeSharing.sharing || !nativeSharing.ready}
-              controlsDisabled={!isCurrentImageReady}
+              controlsDisabled={!imageControlsReady}
               navigationDisabled={false}
-              downloadDisabled={!isCurrentImageReady}
+              downloadDisabled={!imageControlsReady}
             />
           </Box>
         )}
@@ -1050,7 +1082,7 @@ const ImageViewer: React.FC<ViewerComponentProps> = ({
               }}
             />
           )}
-          {retainingImage && targetSource && (
+          {retainedImage && targetSource && (
             <img
               key={targetSource}
               src={targetSource}

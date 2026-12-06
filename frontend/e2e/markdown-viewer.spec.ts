@@ -80,6 +80,7 @@ interface MockMarkdownViewerApiOptions {
   initialMarkdown: string;
   filePath?: string;
   additionalFilePaths?: readonly string[];
+  mimeType?: (path: string) => string;
   themeId?: () => string;
   wordWrapEnabled?: boolean;
   userRole?: "user" | "admin";
@@ -202,7 +203,7 @@ test("keeps stacked search rows and keyboard focus aligned when a desktop pane r
   await expect(list).toBeFocused();
 });
 
-function createMarkdownViewerApiHandler({ initialMarkdown, filePath = DEMO_PATH, additionalFilePaths = [], themeId = () => "sambee-light", wordWrapEnabled, userRole = "admin", accessMode = "read_write", includeDirectory, includeZip, existingFilePaths, onUploadBody }: MockMarkdownViewerApiOptions): (route: ViewerApiRoute) => Promise<void> {
+function createMarkdownViewerApiHandler({ initialMarkdown, filePath = DEMO_PATH, additionalFilePaths = [], mimeType = (path) => path.endsWith(".md") ? "text/markdown" : "text/plain", themeId = () => "sambee-light", wordWrapEnabled, userRole = "admin", accessMode = "read_write", includeDirectory, includeZip, existingFilePaths, onUploadBody }: MockMarkdownViewerApiOptions): (route: ViewerApiRoute) => Promise<void> {
   let currentMarkdown = initialMarkdown;
   let currentWordWrap = wordWrapEnabled ?? null;
 
@@ -364,7 +365,7 @@ function createMarkdownViewerApiHandler({ initialMarkdown, filePath = DEMO_PATH,
             type: "file",
             is_readable: true,
             size: currentMarkdown.length,
-            mime_type: entryPath.endsWith(".md") ? "text/markdown" : "text/plain",
+            mime_type: mimeType(entryPath),
             modified_at: "2026-04-12T12:00:00Z",
           })),
           ...(includeDirectory
@@ -528,9 +529,180 @@ async function openMarkdownViewer(page: Page): Promise<void> {
   await page.getByRole("button", { name: `File: ${DEMO_PATH}` }).click();
 }
 
+test.describe("desktop viewer toolbar stability", () => {
+  const viewport = { width: 780, height: 760 };
+  const tolerance = 1;
+  const longName = "A filename long enough to require truncation in the narrow desktop viewer toolbar ".repeat(2).trim();
+
+  async function openFile(page: Page, name: string) {
+    await page.addLocatorHandler(page.getByRole("dialog", { name: "Update available" }), async (dialog) => {
+      await dialog.getByRole("button", { name: "Later", exact: true }).click();
+    });
+    await page.goto("/browse/smb/demo");
+    const compact = page.getByRole("button", { name: `File: ${name}`, exact: true });
+    const desktop = page.getByRole("button", { name, exact: true });
+    await compact.or(desktop).click();
+  }
+
+  function button(page: Page, name: string) {
+    const button = page.getByRole("dialog").getByRole("button", { name, exact: true }).filter({ visible: true });
+    return name === "Close" ? button.and(page.getByTitle("Close (Esc)", { exact: true })) : button;
+  }
+
+  async function position(control: Locator) {
+    await expect(control).toBeVisible();
+    const { x, y, width } = await control.evaluate((element) => {
+      const { x, y, width } = element.getBoundingClientRect();
+      return { x, y, width };
+    });
+    expect(x, "Control must stay inside the viewport").toBeGreaterThanOrEqual(0);
+    expect(x + width, "Control must stay inside the viewport").toBeLessThanOrEqual(viewport.width);
+    return { x, y, width };
+  }
+
+  async function expectStable(controls: Locator[], before: Awaited<ReturnType<typeof position>>[]) {
+    const current = await Promise.all(controls.map(position));
+    for (const [index, old] of before.entries()) {
+      const now = current[index]!;
+      expect(Math.abs(now.x - old.x), `Control ${index + 1}: horizontal shift`).toBeLessThanOrEqual(tolerance);
+      expect(Math.abs(now.y - old.y), `Control ${index + 1}: vertical shift`).toBeLessThanOrEqual(tolerance);
+      expect(Math.abs(now.width - old.width), `Control ${index + 1}: width change`).toBeLessThanOrEqual(tolerance);
+    }
+  }
+
+  function onePagePdf() {
+    const objects = [
+      "<< /Type /Catalog /Pages 2 0 R >>",
+      "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+      "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << >> >>",
+    ];
+    let pdf = "%PDF-1.4\n";
+    const offsets = objects.map((value, i) => {
+      const offset = pdf.length;
+      pdf += `${i + 1} 0 obj\n${value}\nendobj\n`;
+      return offset;
+    });
+    return `${pdf}xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${offsets.map(offset => `${String(offset).padStart(10, "0")} 00000 n \n`).join("")}trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${pdf.length}\n%%EOF\n`;
+  }
+
+  test.use({ viewport });
+
+  test("PDF keeps page navigation and Delete in place before and after loading", async ({ page }) => {
+    const filename = `${longName}.pdf`;
+    await mockMarkdownViewerApi(page, { initialMarkdown: "", filePath: filename, mimeType: () => "application/pdf" });
+    const download = Promise.withResolvers<void>();
+    await page.route(`**/api/viewer/${DEMO_CONNECTION_ID}/file?**`, async (route) => {
+      await download.promise;
+      await route.fulfill({ contentType: "application/pdf", body: onePagePdf() });
+    });
+    const input = page.getByRole("textbox", { name: "Page number" });
+    const remove = button(page, "Delete file");
+    const controls = [input, remove, button(page, "Zoom in"), button(page, "Close")];
+    try {
+      await openFile(page, filename);
+      await expect(input).toBeDisabled();
+      await expect(input).toHaveValue("");
+      await expect(remove).toBeDisabled();
+      const before = await Promise.all(controls.map(position));
+      download.resolve();
+      await expect(input).toBeEnabled();
+      await expect(input).toHaveValue("1");
+      await expect(remove).toBeEnabled();
+      await expectStable(controls, before);
+    } finally {
+      download.resolve();
+    }
+  });
+
+  test("image navigation keeps the displayed image controls steady and blocks stale Delete", async ({ page }) => {
+    const first = `${longName}.png`;
+    const second = `Next - ${longName}.png`;
+    const image = await readFile(new URL("../public/icons/icon-180.png", import.meta.url));
+    await mockMarkdownViewerApi(page, { initialMarkdown: "", filePath: first, additionalFilePaths: [second], mimeType: () => "image/png" });
+    const download = Promise.withResolvers<void>();
+    await page.route(`**/api/viewer/${DEMO_CONNECTION_ID}/file?**`, async route => {
+      if (new URL(route.request().url()).searchParams.get("path") === second) await download.promise;
+      await route.fulfill({ contentType: "image/png", body: image });
+    });
+    const remove = button(page, "Delete file");
+    const zoom = button(page, "Zoom in");
+    const controls = [zoom, remove, button(page, "Download"), button(page, "Close")];
+    try {
+      await openFile(page, first);
+      await expect(remove).toBeEnabled();
+      const before = await Promise.all(controls.map(position));
+      await button(page, "Next").click();
+      await expect(remove).toBeDisabled();
+      await expect(zoom).toBeEnabled();
+      await expect(page.getByRole("dialog").getByTitle(first, { exact: true })).toBeVisible();
+      await expectStable(controls, before);
+      await page.keyboard.press("Delete");
+      await expect(page.getByRole("dialog", { name: "Delete file" })).toHaveCount(0);
+      download.resolve();
+      await expect(page.getByRole("dialog").getByTitle(second, { exact: true })).toBeVisible();
+      await expect(remove).toBeEnabled();
+      await expectStable(controls, before);
+    } finally {
+      download.resolve();
+    }
+  });
+
+  test("Markdown keeps toolbar geometry and focus through a rejected lock and a successful retry", async ({ page }) => {
+    const filename = `${longName}.md`;
+    await mockMarkdownViewerApi(page, { initialMarkdown: "# Preview content", filePath: filename });
+    const lock = Promise.withResolvers<void>();
+    await page.route((url) => url.pathname === `/api/browse/${DEMO_CONNECTION_ID}/lock`, async (route) => {
+      if (route.request().method() !== "POST") return route.fallback();
+      await lock.promise;
+      await fulfillJson(route, { detail: "File is locked" }, 409);
+    }, { times: 1 });
+    const search = button(page, "Search");
+    const more = button(page, "More actions");
+    const stable = [search, button(page, "Download"), more, button(page, "Close")];
+    try {
+      await openFile(page, filename);
+      const preview = page.getByRole("heading", { name: "Preview content" });
+      const edit = button(page, "Edit");
+      await expect(edit).toBeEnabled();
+      const before = await Promise.all([...stable, edit].map(position));
+      await search.click();
+      const closeSearch = button(page, "Close search");
+      await expect(closeSearch).toBeVisible();
+      await expectStable([...stable, edit], before);
+      await closeSearch.click();
+      await expect(search).toBeFocused();
+      await edit.click();
+      const opening = button(page, "Opening editor...");
+      await expect(opening).toBeFocused();
+      await expect(preview).toBeVisible();
+      await expectStable([...stable, opening], before);
+
+      lock.resolve();
+      const retry = button(page, "Retry editing");
+      await expect(retry).toBeFocused();
+      await expect(preview).toBeVisible();
+      await expectStable([...stable, retry], before);
+      await retry.click();
+
+      const editor = page.getByRole("textbox", { name: "Markdown editor" });
+      await expect(editor).toBeFocused();
+      await expectStable([...stable, button(page, "Save")], before);
+      await more.click();
+      const menu = page.getByRole("menu", { name: "More actions" });
+      await expect(menu.getByRole("menuitem", { name: "Keyboard shortcuts" })).toBeVisible();
+      await expect(menu.getByRole("menuitem", { name: "Print" })).toHaveCount(0);
+      await page.keyboard.press("Escape");
+      await expect(more).toBeFocused();
+    } finally {
+      lock.resolve();
+    }
+  });
+});
+
 async function viewerCommand(page: Page, name: string): Promise<Locator> {
   const more = page.getByRole("button", { name: "More actions", exact: true });
-  if ((page.viewportSize()?.width ?? Infinity) >= 600) return page.getByRole("button", { name, exact: true });
+  const desktop = (page.viewportSize()?.width ?? Infinity) >= 768;
+  if (desktop && name !== "Print") return page.getByRole("button", { name, exact: true });
   const menu = page.getByRole("menu");
   if (!(await menu.isVisible())) await more.click();
   return menu.getByRole("menuitem", { name: name === "Search" ? "Find" : name, exact: true });
