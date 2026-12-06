@@ -42,7 +42,6 @@ interface PhoneViewerToolbarProps {
   position?: ReactNode;
   contentRef?: ViewerControlsProps["contentRef"];
   findOpen: boolean;
-  preserveFindFocus: boolean;
 }
 
 export function PhoneViewerToolbar({
@@ -57,7 +56,6 @@ export function PhoneViewerToolbar({
   status,
   contentRef,
   findOpen,
-  preserveFindFocus,
 }: PhoneViewerToolbarProps) {
   const { t, i18n } = useTranslation();
   const direction = i18n.dir();
@@ -125,13 +123,13 @@ export function PhoneViewerToolbar({
     // Let the modal release focus before choosing the next target.
     const frame = requestAnimationFrame(() => {
       const active = document.activeElement;
-      if (!findClosed || !preserveFindFocus || !contentRef?.current?.contains(active)) {
+      if (!findClosed || !contentRef?.current?.contains(active)) {
         restoreFocus();
       }
       setHandoff(undefined);
     });
     return () => cancelAnimationFrame(frame);
-  }, [contentRef, findOpen, handoff, handoffOpen, preserveFindFocus, restoreFocus]);
+  }, [contentRef, findOpen, handoff, handoffOpen, restoreFocus]);
 
   const titleText = (
     <Box

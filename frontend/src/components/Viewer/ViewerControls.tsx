@@ -269,7 +269,6 @@ export const ViewerControls: React.FC<ViewerControlsProps> = ({
   const searchSurfaceOpen = search?.searchPanelOpen ?? showSearch;
   const previousShowSearchRef = useRef(showSearch);
   const closeSearch = (reason: "escape" | "toggle") => {
-    if (useDesktopSearchOverlay && showSearch) searchButtonRef.current?.focus({ preventScroll: true });
     setShowSearch(false);
 
     if (search?.clearSearchOnClose !== false) {
@@ -277,6 +276,9 @@ export const ViewerControls: React.FC<ViewerControlsProps> = ({
     }
 
     search?.onSearchClose?.(reason);
+    if (useDesktopSearchOverlay && showSearch && !contentRef?.current?.contains(document.activeElement)) {
+      searchButtonRef.current?.focus({ preventScroll: true });
+    }
   };
 
   const setShowSearch = (open: boolean) => {
@@ -581,7 +583,6 @@ export const ViewerControls: React.FC<ViewerControlsProps> = ({
           status={phoneStatus}
           contentRef={contentRef}
           findOpen={searchSurfaceOpen}
-          preserveFindFocus={Boolean(editorSearchPanel)}
           position={
             config.pageNavigation && pageNavigation ? (
               <PhonePdfPageJump

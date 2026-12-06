@@ -104,6 +104,18 @@ async function fulfillJson(route: ViewerApiRoute, json: unknown, status = 200): 
   });
 }
 
+function onlyEntry<T>(entries: readonly T[], label: string): T {
+  const [entry] = entries;
+  if (entries.length !== 1 || entry === undefined) throw new Error(`Expected one ${label}; found ${entries.length}`);
+  return entry;
+}
+
+async function readUploadedFile(uploads: readonly { body: Buffer<ArrayBuffer>; contentType: string }[]): Promise<string> {
+  const upload = onlyEntry(uploads, "upload");
+  const form = await new Response(upload.body, { headers: { "Content-Type": upload.contentType } }).formData();
+  return onlyEntry([...form.values()].filter((value): value is File => typeof value !== "string"), "uploaded file").text();
+}
+
 async function mockMarkdownViewerApi(page: Page, options: MockMarkdownViewerApiOptions): Promise<void> {
   const handler = createMarkdownViewerApiHandler(options);
   await page.route("**/api/**", async route => {
@@ -466,7 +478,7 @@ async function createCacheableViewerProxy(options: MockMarkdownViewerApiOptions)
   const dist = resolve(fileURLToPath(new URL("../dist/", import.meta.url)));
   const requests: string[] = [];
   const errors: string[] = [];
-  const uploads: { body: Buffer; contentType: string }[] = [];
+  const uploads: { body: Buffer<ArrayBuffer>; contentType: string }[] = [];
   const server = createServer((request, response) => {
     void (async () => {
       const url = new URL(request.url ?? "/", CACHE_PROOF_ORIGIN);
@@ -586,6 +598,35 @@ test.describe("desktop viewer toolbar stability", () => {
   }
 
   test.use({ viewport });
+
+  for (const width of [viewport.width, 390]) {
+    test(`Escape from Markdown Find returns keyboard scrolling to the preview at ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ ...viewport, width });
+      const markdown = Array.from({ length: 60 }, (_, index) => `Paragraph ${index + 1}`).join("\n\n");
+      await mockMarkdownViewerApi(page, { initialMarkdown: markdown });
+      await openFile(page, DEMO_PATH);
+      const content = page.getByTestId("markdown-viewer-content");
+      await expect(content.getByText("Paragraph 60", { exact: true })).toBeAttached();
+      if (width === viewport.width) {
+        await button(page, "Search").click();
+      } else {
+        await button(page, "More actions").click();
+        await page.getByRole("menuitem", { name: "Find", exact: true }).click();
+      }
+      const find = page.getByPlaceholder("Search", { exact: true });
+      await expect(find).toBeFocused();
+
+      await page.keyboard.press("Escape");
+      await expect(find).toHaveCount(0);
+      await expect(content).toBeFocused();
+      await page.keyboard.press("ArrowDown");
+      const scrollTop = () => content.evaluate((element) => element.scrollTop);
+      await expect.poll(scrollTop).toBeGreaterThan(0);
+      const scrolled = await scrollTop();
+      await page.keyboard.press("ArrowUp");
+      await expect.poll(scrollTop).toBeLessThan(scrolled);
+    });
+  }
 
   test("PDF keeps page navigation and Delete in place before and after loading", async ({ page }) => {
     const filename = `${longName}.pdf`;
@@ -849,7 +890,7 @@ for (const width of [320, 393]) {
     await expect(search).toBeFocused();
     expect(await bounds()).toEqual(original);
     await search.press("Escape");
-    await expect(more).toBeFocused();
+    await expect(page.getByTestId("markdown-viewer-content")).toBeFocused();
     expect(await bounds()).toEqual(original);
     await (await viewerCommand(page, "Share as text")).click();
     await expect(page.locator("html")).toHaveAttribute("data-viewer-share-activation", "text:true");
@@ -859,7 +900,7 @@ for (const width of [320, 393]) {
     if (width === 393) {
       const largerText = await page.addStyleTag({ content: "html { font-size: 125% }" });
       await expect.poll(bounds).toEqual(original);
-      await largerText.evaluate((style) => style.remove());
+      await largerText.evaluate((style) => style.parentNode?.removeChild(style));
       await expect.poll(bounds).toEqual(original);
     }
 
@@ -920,13 +961,13 @@ for (const width of [320, 393]) {
         );
       }, { baseFontSize, direction });
       await expect.poll(() => labelFits("ltr")).toBe(true);
-      await menu.evaluate((element) => { element.dir = "rtl"; });
+      await menu.evaluate((element) => element.setAttribute("dir", "rtl"));
       await expect.poll(() => labelFits("rtl")).toBe(true);
     }
     await page.keyboard.press("Escape");
     await expect(menu).toHaveCount(0);
     await expect(more).toBeFocused();
-    await largerMenuText?.evaluate((style) => style.remove());
+    await largerMenuText?.evaluate((style) => style.parentNode?.removeChild(style));
     await expect(page.getByRole("button", { name: "Save", exact: true })).toBeVisible();
     expect(await close.boundingBox()).toEqual(original[0]);
     expect(await more.boundingBox()).toEqual(original[1]);
@@ -1651,9 +1692,10 @@ test.describe("production shared syntax theme identity", () => {
         }).observe({ entryTypes: ["measure"] });
         Object.assign(window, { themeWorkerRequests: requests, themePreparationStages: preparations });
         window.Worker = class extends OriginalWorker {
-          postMessage(message: unknown, transfer?: Transferable[]) {
+          postMessage(message: unknown, transferOrOptions?: Transferable[] | StructuredSerializeOptions) {
             requests.push(`${(message as { type?: string }).type}`);
-            super.postMessage(message, transfer ?? []);
+            if (Array.isArray(transferOrOptions)) super.postMessage(message, transferOrOptions);
+            else super.postMessage(message, transferOrOptions);
           }
         };
       });
@@ -1808,22 +1850,35 @@ test.describe("production shared syntax theme identity", () => {
             const canvas = document.createElement("canvas");
             canvas.width = canvas.height = 1;
             const context = canvas.getContext("2d", { willReadFrequently: true })!;
-            const parse = (color: string) => {
+            type Rgba = [number, number, number, number];
+            const parse = (color: string): Rgba => {
               context.clearRect(0, 0, 1, 1);
               context.fillStyle = color;
               context.fillRect(0, 0, 1, 1);
-              return [...context.getImageData(0, 0, 1, 1).data].map((channel, index) => index === 3 ? channel / 255 : channel);
+              const [red, green, blue, alpha] = context.getImageData(0, 0, 1, 1).data;
+              if (red === undefined || green === undefined || blue === undefined || alpha === undefined) throw new Error("Expected one RGBA pixel");
+              return [red, green, blue, alpha / 255];
             };
-            const over = (foreground: number[], background: number[]) => foreground.slice(0, 3).map((channel, index) => channel * foreground[3] + background[index] * (1 - foreground[3])).concat(1);
+            const over = ([red, green, blue, alpha]: Rgba, [bgRed, bgGreen, bgBlue]: Rgba): Rgba => {
+              const blend = (channel: number, behind: number) => channel * alpha + behind * (1 - alpha);
+              return [blend(red, bgRed), blend(green, bgGreen), blend(blue, bgBlue), 1];
+            };
             const background = (target: Element) => {
               const ancestors: Element[] = [];
               for (let ancestor: Element | null = target; ancestor; ancestor = ancestor.parentElement) ancestors.unshift(ancestor);
-              return ancestors.reduce((color, ancestor) => over(parse(getComputedStyle(ancestor).backgroundColor), color), [255, 255, 255, 1]);
+              return ancestors.reduce<Rgba>((color, ancestor) => over(parse(getComputedStyle(ancestor).backgroundColor), color), [255, 255, 255, 1]);
             };
-            const luminance = (color: number[]) => color.slice(0, 3).map(channel => channel / 255).map(channel => channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4).reduce((sum, channel, index) => sum + channel * [0.2126, 0.7152, 0.0722][index], 0);
-            const ratio = (foreground: number[], background: number[]) => {
-              const values = [luminance(over(foreground, background)), luminance(background)].sort((first, second) => second - first);
-              return (values[0] + 0.05) / (values[1] + 0.05);
+            const luminance = ([red, green, blue]: Rgba) => {
+              const linear = (value: number) => {
+                const channel = value / 255;
+                return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+              };
+              return linear(red) * 0.2126 + linear(green) * 0.7152 + linear(blue) * 0.0722;
+            };
+            const ratio = (foreground: Rgba, background: Rgba) => {
+              const front = luminance(over(foreground, background));
+              const back = luminance(background);
+              return (Math.max(front, back) + 0.05) / (Math.min(front, back) + 0.05);
             };
             const target = preview ? element.querySelector("code")! : [...element.querySelectorAll(".sambee-syntax-keyword")].find(token => !token.closest(".cm-searchMatch, .sambee-passive-search-match") && !token.querySelector(".cm-searchMatch, .sambee-passive-search-match"))!;
             const base = background(target);
@@ -2300,11 +2355,7 @@ test.describe("production CI correctness", () => {
             await expect(editor).toContainText("1:one 2:two");
             await page.getByRole("button", { name: "Save", exact: true }).click();
             await expect.poll(() => proxy.uploads.length).toBe(1);
-            const upload = proxy.uploads[0];
-            const form = await new Response(upload.body, { headers: { "Content-Type": upload.contentType } }).formData();
-            const files = [...form.values()].filter((value): value is File => typeof value !== "string");
-            expect(files).toHaveLength(1);
-            expect(await files[0].text()).toBe("1:one 2:two\n");
+            expect(await readUploadedFile(proxy.uploads)).toBe("1:one 2:two\n");
             expect((await readCiProbe(page)).jobs.some(job => job.kind === "regex" && job.messages.includes("complete"))).toBe(true);
             await page.getByRole("button", { name: "Close", exact: true }).click();
             await expect(editor).toHaveCount(0);
@@ -2346,7 +2397,7 @@ test.describe("development Markdown worker", () => {
     const normalization = await page.evaluate(() => performance.getEntriesByName("sambee:preview-preparation:load-normalization-elapsed").map(entry => entry.duration));
     expect(normalization).toHaveLength(1);
     await testInfo.attach("small-note-normalization-ms", { body: JSON.stringify(normalization), contentType: "application/json" });
-    await page.getByRole("button", { name: "Close", exact: true }).click();
+    await page.getByTitle("Close (Esc)", { exact: true }).click();
     await expect(root).toHaveCount(0);
     expect(errors).toEqual([]);
   });
@@ -2405,7 +2456,7 @@ test.describe("production source regex containment", () => {
               });
             }
           }
-          postMessage(message: unknown, transfer?: Transferable[]) {
+          postMessage(message: unknown, transferOrOptions?: Transferable[] | StructuredSerializeOptions) {
             const request = message as { type?: string; operation?: string; query?: { search: string } };
             if (this.owned && request.type === "source") state.sources += 1;
             if (this.owned && request.type === "navigate") state.navigations += 1;
@@ -2417,7 +2468,8 @@ test.describe("production source regex containment", () => {
                 request.query!.search = "(a+)+$";
               }
             }
-            super.postMessage(message, transfer ?? []);
+            if (Array.isArray(transferOrOptions)) super.postMessage(message, transferOrOptions);
+            else super.postMessage(message, transferOrOptions);
           }
           terminate() {
             if (this.owned) { state.live -= 1; this.owned = false; }
@@ -2585,7 +2637,7 @@ test.describe("production syntax readiness", () => {
             const codes = root?.querySelectorAll("pre > code");
             const code = codes?.[0];
             const search = document.querySelector<HTMLButtonElement>('button[aria-label="Search"]');
-            if (codes?.length === blocks && [...codes].every(element => element.textContent === expectedText) && search && !search.disabled) {
+            if (code && codes?.length === blocks && [...codes].every(element => element.textContent === expectedText) && search && !search.disabled) {
               afterFrames("firstUsableText");
               if (!expected) {
                 expected = [];
@@ -2621,7 +2673,8 @@ test.describe("production syntax readiness", () => {
               const published = new Map<string, Range[]>();
               for (const [name, ranges] of CSS.highlights) {
                 const match = /^markdown-syntax-\d+-(.+)$/.exec(name);
-                if (match) published.set(match[1], [...ranges] as Range[]);
+                const category = match?.[1];
+                if (category) published.set(category, [...ranges] as Range[]);
               }
               const completeWindow = expected.length > 0 && expected.every(token => (published.get(token.category) ?? []).some(range =>
                 range.startContainer === code.firstChild && range.endContainer === code.firstChild && range.startOffset <= token.from && range.endOffset >= token.to));
@@ -2692,7 +2745,8 @@ test.describe("production syntax readiness", () => {
       if (cacheProxy) {
         expect(cacheProxy.errors).toEqual([]);
         if (cycle === 0) {
-          expect(coldSyntaxRequests).toContain(new URL(report.syntaxWorkerUrls[0]).pathname);
+          const syntaxWorkerUrl = onlyEntry(report.syntaxWorkerUrls, "cold syntax worker URL");
+          expect(coldSyntaxRequests).toContain(new URL(syntaxWorkerUrl).pathname);
           expect(coldSyntaxRequests.length).toBeGreaterThan(1);
         } else {
           expect(report.syntaxWorkerUrls[1]).toBe(report.syntaxWorkerUrls[0]);
@@ -2783,7 +2837,8 @@ test.describe("production native Markdown constraints", () => {
         await expect(root.getByRole("heading", { name: "Native constraints", exact: true })).toBeInViewport();
         const find = await page.evaluate(() => {
           window.getSelection()?.removeAllRanges();
-          return (window as Window & { find: (text: string) => boolean }).find("NATIVE_FIND_TAIL");
+          if (!("find" in window) || typeof window.find !== "function") throw new Error("This browser does not support window.find");
+          return window.find("NATIVE_FIND_TAIL") === true;
         });
         expect(find).toBe(true);
         expect(await page.evaluate(() => window.getSelection()?.toString())).toBe("NATIVE_FIND_TAIL");
@@ -3138,7 +3193,7 @@ test.describe("production syntax publication", () => {
               this.disposed = true;
               super.terminate();
             }
-            postMessage(message: unknown, options?: StructuredSerializeOptions) {
+            postMessage(message: unknown, transferOrOptions?: Transferable[] | StructuredSerializeOptions) {
               const kind = message as { type?: string };
               const send = () => {
                 if (this.disposed) return;
@@ -3148,7 +3203,8 @@ test.describe("production syntax publication", () => {
                   if (request.final) block.final = performance.now();
                   this.blocks.set(request.block, block);
                 }
-                super.postMessage(message, options);
+                if (Array.isArray(transferOrOptions)) super.postMessage(message, transferOrOptions);
+                else super.postMessage(message, transferOrOptions);
               };
               if (held && this.syntaxWorker && kind.type === "source") pending.push(send);
               else if (heldNormalization && !this.syntaxWorker && kind.type === "source") pendingNormalization.push(send);
@@ -4020,6 +4076,7 @@ for (const width of [1543, 390]) {
         }, SCROLL_PROBE_STEPS);
         const intervals = [...scrolling.intervals].sort((left, right) => left - right);
         const p95 = intervals[Math.ceil(intervals.length * 0.95) - 1];
+        if (p95 === undefined) throw new Error("Expected scroll frame intervals");
         const frameProxy = { p95, maximumMs: Math.max(...intervals), nominal60HzP95TargetMs: NOMINAL_60HZ_SCROLL_TARGETS_MS.p95, nominal60HzMaximumTargetMs: NOMINAL_60HZ_SCROLL_TARGETS_MS.maximum, status: "diagnostic", physicalRefreshHz: null, p95ExceedsNominal: p95 > NOMINAL_60HZ_SCROLL_TARGETS_MS.p95 };
         const budgets = { status: profiling ? "diagnostic" : load.documentCompletion <= VIEWER_TIMING_TARGETS_MS.documentCompletion && load.maximumTimerGap <= VIEWER_TIMING_TARGETS_MS.maximumTimerGap ? "pass" : "fail", documentCompletion: { observedMs: load.documentCompletion, targetMs: VIEWER_TIMING_TARGETS_MS.documentCompletion }, maximumTimerGap: { observedMs: load.maximumTimerGap, targetMs: VIEWER_TIMING_TARGETS_MS.maximumTimerGap } };
         await testInfo.attach("prose-table-responsiveness", { contentType: "application/json", body: JSON.stringify({ fixture, width, engine: testInfo.project.name, trial: testInfo.repeatEachIndex, browserVersion: browser.version(), sourceUnits: source.length, expectedItems, load, budgets, scrolling: { ...scrolling, selectedText: undefined }, frameProxy, enforced: process.env.SAMBEE_E2E_BUDGETS === "1", limitations: ["Programmatic main-thread scroll and rAF intervals, not wheel/touch/compositor smoothness or hardware paint", "Physical refresh rate and power mode unverified; no physical 60 Hz acceptance", "No eligible fenced syntax in these fixtures; syntax readiness is not applicable", "No application/native CPU attribution is inferred from interval or timer gaps"] }) });
@@ -4125,11 +4182,7 @@ for (const width of [1543, 390]) {
         expect(budgets.metrics.filter(metric => metric.status === "invalid")).toEqual([]);
         await page.getByRole("button", { name: "Save", exact: true }).click();
         await expect.poll(() => proxy.uploads.length).toBe(1);
-        const upload = proxy.uploads[0];
-        const form = await new Response(upload.body, { headers: { "Content-Type": upload.contentType } }).formData();
-        const files = [...form.values()].filter((value): value is File => typeof value !== "string");
-        expect(files).toHaveLength(1);
-        expect(await files[0].text()).toBe(`${initialMarkdown}${SOURCE_TYPING_PAYLOAD}`);
+        expect(await readUploadedFile(proxy.uploads)).toBe(`${initialMarkdown}${SOURCE_TYPING_PAYLOAD}`);
         await page.getByRole("button", { name: "Close", exact: true }).click();
         await expect(page.getByRole("textbox", { name: "Markdown editor" })).toHaveCount(0);
         expect(proxy.errors).toEqual([]);
@@ -4215,22 +4268,18 @@ for (const width of [1543, 390]) {
         await controls.getByRole("button", { name: "Close", exact: true }).click();
         await page.getByRole("button", { name: "Save", exact: true }).click();
         await expect.poll(() => proxy.uploads.length).toBe(1);
-        const upload = proxy.uploads[0];
-        const form = await new Response(upload.body, { headers: { "Content-Type": upload.contentType } }).formData();
-        const files = [...form.values()].filter((value): value is File => typeof value !== "string");
-        expect(files).toHaveLength(1);
-        expect(await files[0].text()).toBe(expected.output);
+        expect(await readUploadedFile(proxy.uploads)).toBe(expected.output);
         await page.getByRole("button", { name: "Close", exact: true }).click();
         await expect(page.getByRole("textbox", { name: "Markdown editor" })).toHaveCount(0);
         await expect.poll(() => page.evaluate(() => (window as typeof window & { sourceParityJobs: { terminated: boolean }[] }).sourceParityJobs.filter(job => !job.terminated).length)).toBe(0);
         const jobs = await page.evaluate(() => (window as typeof window & { sourceParityJobs: unknown[] }).sourceParityJobs);
         const replacements = (jobs as { changeChunks: number; continuedChunks: number; maximumChunkUnits: number; insertedUnits: number }[]).filter(job => job.changeChunks > 0);
-        expect(replacements).toHaveLength(1);
-        expect(replacements[0].maximumChunkUnits).toBeLessThanOrEqual(SOURCE_SEARCH_CHUNK_UNITS);
+        const replacement = onlyEntry(replacements, "replacement job");
+        expect(replacement.maximumChunkUnits).toBeLessThanOrEqual(SOURCE_SEARCH_CHUNK_UNITS);
         if (fixture.name === "large-output") {
-          expect(replacements[0].changeChunks).toBe(3);
-          expect(replacements[0].continuedChunks).toBe(2);
-          expect(replacements[0].insertedUnits).toBe(fixture.replacement.length);
+          expect(replacement.changeChunks).toBe(3);
+          expect(replacement.continuedChunks).toBe(2);
+          expect(replacement.insertedUnits).toBe(fixture.replacement.length);
         }
         await testInfo.attach("source-regex-parity", { contentType: "application/json", body: JSON.stringify({ fixture: fixture.name, width, count: expected.count, sourceUnits: fixture.source.length, outputUnits: expected.output.length, jobs, policy: "Functional parity with native CodeMirror commands; not timing or memory acceptance" }) });
         expect(proxy.errors).toEqual([]);
@@ -4326,11 +4375,7 @@ for (const width of [1543, 390]) {
         await controls.getByRole("button", { name: "Close", exact: true }).click();
         await page.getByRole("button", { name: "Save", exact: true }).click();
         await expect.poll(() => proxy.uploads.length).toBe(1);
-        const upload = proxy.uploads[0];
-        const form = await new Response(upload.body, { headers: { "Content-Type": upload.contentType } }).formData();
-        const files = [...form.values()].filter((value): value is File => typeof value !== "string");
-        expect(files).toHaveLength(1);
-        expect(await files[0].text()).toBe(`${initialMarkdown}!`);
+        expect(await readUploadedFile(proxy.uploads)).toBe(`${initialMarkdown}!`);
         await page.getByRole("button", { name: "Close", exact: true }).click();
         await expect(page.getByRole("textbox", { name: "Markdown editor" })).toHaveCount(0);
         await expect.poll(() => page.evaluate(() => (window as typeof window & { sourceLifecycleProbe: { jobs: { terminated: boolean }[] } }).sourceLifecycleProbe.jobs.filter(job => !job.terminated).length)).toBe(0);
@@ -4442,11 +4487,7 @@ for (const width of [1543, 390]) {
         await controls.getByRole("button", { name: "Close", exact: true }).click();
         await page.getByRole("button", { name: "Save", exact: true }).click();
         await expect.poll(() => proxy.uploads.length).toBe(1);
-        const upload = proxy.uploads[0];
-        const form = await new Response(upload.body, { headers: { "Content-Type": upload.contentType } }).formData();
-        const files = [...form.values()].filter((value): value is File => typeof value !== "string");
-        expect(files).toHaveLength(1);
-        expect(await files[0].text()).toBe(expected);
+        expect(await readUploadedFile(proxy.uploads)).toBe(expected);
         await page.getByRole("button", { name: "Close", exact: true }).click();
         await expect(editor).toHaveCount(0);
         await expect(feedback).toHaveCount(0);
@@ -4585,19 +4626,17 @@ for (const width of [1543, 390]) {
         const publication = evidence.measures.filter(entry => entry.name === "sambee:source-editor:publish");
         const budgets = evaluateSourceResponsivenessBudgets({ atomicCommit: commit[0]?.duration, serialization: serialization[0]?.duration, synchronousPublication: publication[0]?.duration, maximumTimerGap: evidence.maximumTimerGap }, diagnostic);
         await testInfo.attach("source-responsiveness", { contentType: "application/json", body: JSON.stringify({ fixture, width, engine: testInfo.project.name, trial: testInfo.repeatEachIndex, operation: expansion ? "dense-expansion" : "original", surface: "markdown-source", cacheState: "fresh-context/fresh-workers", sourceUnits: initialMarkdown.length, outputUnits: expectedMarkdown.length, evidence, budgets, enforced: process.env.SAMBEE_E2E_BUDGETS === "1", command: `SAMBEE_E2E_PRODUCTION=1 SAMBEE_E2E_BUDGETS=1 npm run test:e2e:all -- --grep 'production source ${expansion ? "dense expansion" : "responsiveness"}' --workers=1 --repeat-each=3 --reporter=json`, limitations: ["Two animation frames are a scheduling proxy, not hardware paint or isolated React CPU", "Transfer counts are not retained/peak heap measurements", "Synchronous publication includes normalization and the parent callback, not deferred React work"] }) });
-        expect(commit).toHaveLength(1);
-        expect(serialization).toHaveLength(1);
         expect(publication).toHaveLength(1);
         expect(evidence.measures.filter(entry => entry.name === "sambee:source-editor:normalize")).toHaveLength(1);
         expect(evidence.measures.filter(entry => entry.name === "sambee:source-editor:parent-update")).toHaveLength(1);
         expect(budgets.metrics.filter(metric => metric.status === "invalid")).toEqual([]);
-        expect(commit[0].detail).toMatchObject({ documentUnits: initialMarkdown.length, changes: DENSE_SYNTAX_LINE_COUNT });
-        expect(serialization[0].detail.documentUnits).toBe(expectedMarkdown.length);
+        expect(onlyEntry(commit, "commit measurement").detail).toMatchObject({ documentUnits: initialMarkdown.length, changes: DENSE_SYNTAX_LINE_COUNT });
+        expect(onlyEntry(serialization, "serialization measurement").detail.documentUnits).toBe(expectedMarkdown.length);
         expect(evidence.jobs.some(job => job.ranges === DENSE_SYNTAX_LINE_COUNT && job.rangeBatches > 1)).toBe(true);
         const replacementJobs = evidence.jobs.filter(job => job.changeChunks > 0);
-        expect(replacementJobs).toHaveLength(1);
-        expect(replacementJobs[0].changeUnits).toBe((expansion ? DENSE_EXPANSION_REPLACEMENT_UNITS : "replaced-123".length) * DENSE_SYNTAX_LINE_COUNT);
-        expect(replacementJobs[0].maximumChunkUnits).toBeLessThanOrEqual(SOURCE_SEARCH_CHUNK_UNITS);
+        const replacementJob = onlyEntry(replacementJobs, "replacement job");
+        expect(replacementJob.changeUnits).toBe((expansion ? DENSE_EXPANSION_REPLACEMENT_UNITS : "replaced-123".length) * DENSE_SYNTAX_LINE_COUNT);
+        expect(replacementJob.maximumChunkUnits).toBeLessThanOrEqual(SOURCE_SEARCH_CHUNK_UNITS);
         await search.getByRole("button", { name: "Close", exact: true }).click();
         await editor.focus();
         await page.keyboard.press("Control+z");
@@ -4611,11 +4650,7 @@ for (const width of [1543, 390]) {
         await expect(page.getByLabel("Unsaved changes", { exact: true })).toBeVisible();
         await page.getByRole("button", { name: "Save", exact: true }).click();
         await expect.poll(() => proxy.uploads.length).toBe(1);
-        const upload = proxy.uploads[0];
-        const form = await new Response(upload.body, { headers: { "Content-Type": upload.contentType } }).formData();
-        const files = [...form.values()].filter((value): value is File => typeof value !== "string");
-        expect(files).toHaveLength(1);
-        expect(await files[0].text()).toBe(expectedMarkdown);
+        expect(await readUploadedFile(proxy.uploads)).toBe(expectedMarkdown);
         await page.getByRole("button", { name: "Close", exact: true }).click();
         await expect(page.getByRole("textbox", { name: "Markdown editor" })).toHaveCount(0);
         await expect.poll(() => page.evaluate(() => (window as typeof window & { sourceResponsivenessProbe: SourceResponsivenessProbe }).sourceResponsivenessProbe.jobs.filter(job => !job.terminated).length)).toBe(0);
@@ -4724,7 +4759,7 @@ for (const width of [1543, 390]) {
           if (fixture.action === "line-break") await page.keyboard.press("Shift+Enter");
           if (composing && testInfo.project.name === "chromium") {
             compositionMethod = "Chromium CDP composition and commit with untrusted composition-end event; not physical IME";
-            const session = await context.newCDPSession(page);
+            const session = await page.context().newCDPSession(page);
             try {
               await session.send("Input.imeSetComposition", { text: TABLE_EDIT_PAYLOAD, selectionStart: TABLE_EDIT_PAYLOAD.length, selectionEnd: TABLE_EDIT_PAYLOAD.length });
               await session.send("Input.insertText", { text: TABLE_EDIT_PAYLOAD });
@@ -4750,11 +4785,7 @@ for (const width of [1543, 390]) {
           expect(compositionEvents.some(event => event.type === "beforeinput" && event.isComposing && event.trusted)).toBe(true);
           expect(compositionEvents.some(event => event.type === "compositionend" && (event.trusted || testInfo.project.name === "chromium")), JSON.stringify(compositionEvents)).toBe(true);
         }
-        const upload = proxy.uploads[0];
-        const form = await new Response(upload.body, { headers: { "Content-Type": upload.contentType } }).formData();
-        const files = [...form.values()].filter((value): value is File => typeof value !== "string");
-        expect(files).toHaveLength(1);
-        const saved = await files[0].text();
+        const saved = await readUploadedFile(proxy.uploads);
         await testInfo.attach("large-table-save.txt", { contentType: "text/plain", body: saved });
         expect(saved === expected, `Exact canonical Save mismatch: expected ${expected.length} units, received ${saved.length}`).toBe(true);
         recordStage("save-verified");
@@ -5309,7 +5340,10 @@ test.describe("markdown editor selection", () => {
       }
 
       const fragments = Array.from(marker.getClientRects());
-      return fragments.length > 1 && fragments.slice(1).every((fragment, index) => fragment.top <= fragments[index].bottom);
+      return fragments.length > 1 && fragments.every((fragment, index) => {
+        const next = fragments[index + 1];
+        return next === undefined || next.top <= fragment.bottom;
+      });
     })).resolves.toBe(true);
     await expect(editor).toHaveScreenshot("wrapped-selection.png");
 

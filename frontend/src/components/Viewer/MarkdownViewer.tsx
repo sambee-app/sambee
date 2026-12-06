@@ -1620,7 +1620,7 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
   }, []);
 
   const closeSearchPanel = useCallback(
-    ({ preserveQuery, restoreEditorFocus }: { preserveQuery: boolean; restoreEditorFocus: boolean }) => {
+    ({ preserveQuery, restoreFocus }: { preserveQuery: boolean; restoreFocus: boolean }) => {
       setSearchPanelOpen(false);
 
       if (!showPreview) {
@@ -1637,7 +1637,12 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
         }
       }
 
-      if (!restoreEditorFocus || showPreview) {
+      if (!restoreFocus) {
+        return;
+      }
+
+      if (showPreview) {
+        focusViewerContent();
         return;
       }
 
@@ -1658,13 +1663,13 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
         restoreFocusToEditorMatch();
       });
     },
-    [showPreview]
+    [focusViewerContent, showPreview]
   );
 
   const handleEscape = useCallback(
     (_event?: KeyboardEvent) => {
       if (searchPanelOpen || isViewerSearchInputFocused()) {
-        closeSearchPanel({ preserveQuery: !showPreview, restoreEditorFocus: !showPreview });
+        closeSearchPanel({ preserveQuery: !showPreview, restoreFocus: true });
       } else if (isEditing) {
         void handleCancelEdit();
       } else if (document.fullscreenElement) {
@@ -1751,14 +1756,14 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
         return;
       }
 
-      closeSearchPanel({ preserveQuery: !showPreview, restoreEditorFocus: false });
+      closeSearchPanel({ preserveQuery: !showPreview, restoreFocus: false });
     },
     [closeSearchPanel, previewReady, showPreview]
   );
 
   const handleSearchClose = useCallback(
     (reason: MarkdownSearchCloseReason) => {
-      closeSearchPanel({ preserveQuery: !showPreview, restoreEditorFocus: !showPreview && reason === "escape" });
+      closeSearchPanel({ preserveQuery: !showPreview, restoreFocus: reason === "escape" });
     },
     [closeSearchPanel, showPreview]
   );
@@ -2457,7 +2462,7 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
                     searchPending={editorSearchState.pending}
                     searchError={editorSearchState.error}
                     onCaseSensitiveChange={setEditorSearchCaseSensitive}
-                    onClose={() => closeSearchPanel({ preserveQuery: true, restoreEditorFocus: true })}
+                    onClose={() => closeSearchPanel({ preserveQuery: true, restoreFocus: true })}
                     onFindNext={handleSearchNext}
                     onFindPrevious={handleSearchPrevious}
                     onFocusHandled={() => setEditorSearchFocusTarget(null)}
