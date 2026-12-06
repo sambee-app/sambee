@@ -228,7 +228,8 @@ export function PhoneViewerToolbar({
                 aria-label={save.ariaLabel ?? save.label}
                 title={save.title}
                 disabled={save.disabled}
-                sx={touchButtonSx}
+                aria-busy={save.busy || undefined}
+                sx={{ ...touchButtonSx, "&.Mui-disabled[aria-busy='true']": { color: "inherit" } }}
               >
                 {save.kind === "icon" && save.icon}
               </IconButton>

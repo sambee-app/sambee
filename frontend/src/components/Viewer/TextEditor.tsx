@@ -828,10 +828,26 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
     ]
   );
 
+  const canSave =
+    !isReadOnly &&
+    !loading &&
+    !error &&
+    !exceedsEditorLimit &&
+    !editorShouldBeReadOnly &&
+    !isSaving &&
+    !isTransitioning &&
+    !routedEditing.isExiting;
+  const editorIsClosing = isClosing || routedEditing.isExiting;
+  const saveBusy =
+    !error &&
+    !exceedsEditorLimit &&
+    readOnlyReason === null &&
+    !isTransitioning &&
+    (editorIsClosing ? isEditing && !loading : !isEditing && !recoveryDraft);
   const handleSave = useCallback(async () => {
-    if (editorShouldBeReadOnly || routedEditing.isExiting) return;
+    if (!canSave) return;
     await persistDraft("stay-edit");
-  }, [editorShouldBeReadOnly, persistDraft, routedEditing.isExiting]);
+  }, [canSave, persistDraft]);
 
   const handleRequestClose = useCallback(async () => {
     if (isSaving || isClosing) return;
@@ -1077,7 +1093,7 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
         ...COMMON_SHORTCUTS.SAVE,
         handler: (): void => void handleSave(),
         allowInInput: true,
-        enabled: !editorShouldBeReadOnly && !isSaving && !routedEditing.isExiting,
+        enabled: canSave,
       },
       { ...COMMON_SHORTCUTS.CLOSE, handler: handleEscape, allowInInput: false, enabled: !unsavedChangesDialogOpen },
       { ...BROWSER_SHORTCUTS.SHOW_HELP_ALTERNATE, handler: () => setShowEditorHelp(true) },
@@ -1085,6 +1101,7 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
     [
       canNavigate,
       canReplace,
+      canSave,
       editorSearchState.isSearchable,
       error,
       exceedsEditorLimit,
@@ -1096,7 +1113,6 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
       handleReplaceAll,
       handleReplaceCurrent,
       handleSave,
-      routedEditing.isExiting,
       handleSearchNext,
       handleSearchPrevious,
       handleToggleFullscreen,
@@ -1120,19 +1136,19 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
   });
 
   const toolbarActions = useMemo(() => {
-    const actions: ViewerToolbarAction[] =
-      !isReadOnly && !exceedsEditorLimit
-        ? [
-            createSaveToolbarAction({
-              id: "save-text",
-              onClick: () => {
-                void handleSave();
-              },
-              isMobile,
-              disabled: editorShouldBeReadOnly || isSaving || isTransitioning || routedEditing.isExiting,
-            }),
-          ]
-        : [];
+    const actions: ViewerToolbarAction[] = !isReadOnly
+      ? [
+          createSaveToolbarAction({
+            id: "save-text",
+            onClick: () => {
+              void handleSave();
+            },
+            isMobile,
+            disabled: !canSave,
+            busy: saveBusy,
+          }),
+        ]
+      : [];
     if (readOnlyReason === "locked" || readOnlyReason === "unavailable" || readOnlyReason === "lost") {
       actions.push({
         id: "retry-editing",
@@ -1145,20 +1161,7 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
       });
     }
     return actions;
-  }, [
-    editorShouldBeReadOnly,
-    exceedsEditorLimit,
-    handleEnterEditMode,
-    handleSave,
-    isAcquiring,
-    isMobile,
-    isReadOnly,
-    isSaving,
-    isTransitioning,
-    readOnlyReason,
-    routedEditing.isExiting,
-    t,
-  ]);
+  }, [canSave, handleEnterEditMode, handleSave, isAcquiring, isMobile, isReadOnly, isSaving, isTransitioning, readOnlyReason, saveBusy, t]);
 
   const unsavedChangesIndicator = hasUnsavedChanges ? (
     <Box
@@ -1225,7 +1228,7 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
 
   let editProgressMessage = null;
   if (!loading && !error && !exceedsEditorLimit && !isTransitioning) {
-    if (routedEditing.isExiting || isClosing) editProgressMessage = t("viewer.edit.closingEditor");
+    if (editorIsClosing) editProgressMessage = t("viewer.edit.closingEditor");
     else if (isAcquiring) editProgressMessage = t("viewer.text.acquiring");
   }
 

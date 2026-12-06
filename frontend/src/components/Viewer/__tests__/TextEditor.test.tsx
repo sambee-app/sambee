@@ -1011,8 +1011,10 @@ describe("TextEditor", () => {
 
   it("keeps a read-only connection usable without attempting a lock", async () => {
     renderViewer({ isReadOnly: true });
+    expect(screen.queryByRole("button", { name: "Save" })).not.toBeInTheDocument();
     const editor = await screen.findByRole("textbox", { name: "Text editor" });
     expect(editor).toHaveAttribute("readonly");
+    expect(screen.queryByRole("button", { name: "Save" })).not.toBeInTheDocument();
     expect(apiService.acquireEditLock).not.toHaveBeenCalled();
     editor.focus();
     fireEvent.keyDown(editor, { altKey: true, key: "z" });
@@ -1471,7 +1473,12 @@ describe("TextEditor", () => {
 
     renderViewer();
 
+    const save = screen.getByRole("button", { name: "Save" });
+    expect(save).toBeDisabled();
     expect(await screen.findByText(/exceeds your Text Editor limit/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save" })).toBe(save);
+    expect(save).toBeDisabled();
+    expect(save).not.toHaveAttribute("aria-busy");
     expect(screen.queryByRole("button", { name: /^edit$/i })).not.toBeInTheDocument();
     expect(apiService.acquireEditLock).not.toHaveBeenCalled();
   });

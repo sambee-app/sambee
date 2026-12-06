@@ -1213,6 +1213,11 @@ test.describe("production unified text editor", () => {
       await page.setViewportSize({ width, height: 900 });
       await serveProductionAssets(page);
       await mockMarkdownViewerApi(page, { initialMarkdown: "saved text", filePath: filename });
+      const fileRead = Promise.withResolvers<void>();
+      await page.route((url) => url.pathname === `/api/viewer/${DEMO_CONNECTION_ID}/file`, async route => {
+        await fileRead.promise;
+        await route.fallback();
+      });
       let releaseLock!: () => void;
       const heldLock = new Promise<void>(resolve => { releaseLock = resolve; });
       await page.route(`**/api/browse/${DEMO_CONNECTION_ID}/lock?**`, async route => {
@@ -1224,13 +1229,22 @@ test.describe("production unified text editor", () => {
       await page.getByRole("button").filter({ has: page.getByText(filename, { exact: true }) }).click();
       const content = page.getByTestId("text-editor-content");
       const editor = page.locator(".sambee-text-editor .cm-content");
+      const save = page.getByRole("button", { name: "Save", exact: true });
+      const close = page.getByRole("button", { name: "Close", exact: true });
+      await expect(save).toBeVisible();
+      await expect(save).toBeDisabled();
+      await expect(editor).toHaveCount(0);
+      const initialSave = await save.boundingBox();
+      const toolbarColor = await close.evaluate(element => getComputedStyle(element).color);
+      await expect(save).toHaveCSS("color", toolbarColor);
+      fileRead.resolve();
       await expect(editor).toHaveAttribute("contenteditable", "false");
       const initialEditor = await editor.elementHandle();
       if (!initialEditor) throw new Error("Expected the initial read-only editor");
       const initialTop = await content.evaluate(element => element.getBoundingClientRect().top);
-      const save = page.getByRole("button", { name: "Save", exact: true });
       await expect(save).toBeDisabled();
-      const initialSave = await save.boundingBox();
+      await expect(save).toHaveCSS("color", toolbarColor);
+      expect(await save.boundingBox()).toEqual(initialSave);
       const status = page.getByRole("status", { name: "Checking write access..." });
       await expect(status).toBeVisible();
       expect(await content.evaluate(element => element.getBoundingClientRect().top)).toBe(initialTop);
@@ -1240,11 +1254,49 @@ test.describe("production unified text editor", () => {
       expect(await editor.evaluate((element, initial) => element === initial, initialEditor)).toBe(true);
       await expect(editor).toBeFocused();
       await expect(save).toBeEnabled();
+      await expect(save).toHaveCSS("color", toolbarColor);
       expect(await save.boundingBox()).toEqual(initialSave);
       await expect(status).toHaveCount(0);
       expect(await content.evaluate(element => element.getBoundingClientRect().top)).toBe(initialTop);
-      await page.getByRole("button", { name: "Close", exact: true }).click();
+      await close.click();
       await expect(editor).toHaveCount(0);
+    });
+
+    test(`Escape keeps Save at full contrast until the text editor closes at ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await serveProductionAssets(page);
+      await mockMarkdownViewerApi(page, { initialMarkdown: "saved text", filePath: filename });
+      const release = Promise.withResolvers<void>();
+      await page.route((url) => url.pathname === `/api/browse/${DEMO_CONNECTION_ID}/lock`, async (route) => {
+        if (route.request().method() === "DELETE") await release.promise;
+        await route.fallback();
+      });
+
+      try {
+        await page.goto("/browse/smb/demo");
+        await page.getByRole("button", { name: "Later", exact: true }).click();
+        await page.getByRole("button").filter({ has: page.getByText(filename, { exact: true }) }).click();
+        const save = page.getByRole("button", { name: "Save", exact: true });
+        const close = page.getByRole("button", { name: "Close", exact: true });
+        await expect(save).toBeEnabled();
+        await expect(page.locator(".sambee-text-editor .cm-content")).toBeFocused();
+        const saveColor = await save.evaluate(element => getComputedStyle(element).color);
+        const saveBounds = await save.boundingBox();
+
+        await page.keyboard.press("Escape");
+        await expect(save).toBeDisabled();
+        await expect(save).toHaveCSS("color", saveColor);
+        await expect(save.locator("svg")).toBeVisible();
+        await expect(close).toBeVisible();
+        expect(await save.boundingBox()).toEqual(saveBounds);
+
+        release.resolve();
+        await expect(save).toHaveCount(0);
+        await expect(close).toHaveCount(0);
+        await expect(page).toHaveURL("/browse/smb/demo");
+      } finally {
+        release.resolve();
+      }
     });
 
     test(`direct editing and one-step dirty Close at ${width}px`, async ({ page }) => {

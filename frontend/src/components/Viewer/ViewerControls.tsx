@@ -382,15 +382,14 @@ export const ViewerControls: React.FC<ViewerControlsProps> = ({
           aria-haspopup={action.opens === "dialog" ? "dialog" : undefined}
           size={isMobile ? "small" : "medium"}
           disableRipple={Boolean(primary)}
-          sx={
-            primary
-              ? {
-                  "&.Mui-focusVisible": { outline: "2px solid currentColor", outlineOffset: -2 },
-                  "&[aria-disabled='true']": { cursor: "default" },
-                  "&[aria-disabled='true']:not([aria-busy='true'])": { color: toolbarForegrounds.disabled },
-                }
-              : undefined
-          }
+          sx={{
+            ...(primary && {
+              "&.Mui-focusVisible": { outline: "2px solid currentColor", outlineOffset: -2 },
+              "&[aria-disabled='true']": { cursor: "default" },
+              "&[aria-disabled='true']:not([aria-busy='true'])": { color: toolbarForegrounds.disabled },
+            }),
+            "&.Mui-disabled[aria-busy='true']": { color: "inherit" },
+          }}
         >
           {action.icon}
         </IconButton>
