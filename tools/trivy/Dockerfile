@@ -1,1 +1,1 @@
-FROM aquasec/trivy:0.76.2
+FROM aquasec/trivy:0.77.0
