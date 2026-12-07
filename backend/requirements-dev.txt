@@ -8,7 +8,7 @@ ruff==0.17.6
 mypy==2.4.1
 httpx==0.29.0
 httpx2==2.16.2
-faker==40.63.0
+faker==40.69.0
 ipython==9.19.1
 rich==15.0.0
 types-Authlib==1.9.10.20261123
