@@ -3,7 +3,7 @@
 //! This module performs no filesystem or archive I/O. Callers own target
 //! observation and must prove any replacement primitive before enabling it.
 
-use chrono::{DateTime, Utc};
+use super::timestamp::UtcTimestamp;
 use std::future::Future;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,14 +25,14 @@ pub enum TargetResolutionDisposition {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TargetSnapshot {
     Missing,
-    RegularFile { modified_at: Option<DateTime<Utc>> },
+    RegularFile { modified_at: Option<UtcTimestamp> },
     Other,
 }
 
 /// Immutable policy inputs for one regular-file target mutation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ContentTransferPlan {
-    pub source_modified_at: Option<DateTime<Utc>>,
+    pub source_modified_at: Option<UtcTimestamp>,
     pub policy: TargetResolutionPolicy,
     pub replacement_supported: bool,
 }
@@ -53,13 +53,13 @@ pub struct TargetMutationResolution<T> {
     pub replaced: bool,
 }
 
-pub fn is_strictly_newer(source_modified_at: Option<DateTime<Utc>>, target_modified_at: Option<DateTime<Utc>>) -> bool {
+pub fn is_strictly_newer(source_modified_at: Option<UtcTimestamp>, target_modified_at: Option<UtcTimestamp>) -> bool {
     matches!((source_modified_at, target_modified_at), (Some(source), Some(target)) if source > target)
 }
 
 pub fn resolve_target_mutation(
     policy: TargetResolutionPolicy,
-    source_modified_at: Option<DateTime<Utc>>,
+    source_modified_at: Option<UtcTimestamp>,
     target: TargetSnapshot,
 ) -> TargetResolutionDisposition {
     match target {

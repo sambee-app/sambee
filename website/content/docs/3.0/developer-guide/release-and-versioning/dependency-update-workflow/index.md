@@ -191,6 +191,13 @@ Additional contributor rules in those areas:
 
 ## Dependency Security Audits
 
+The Companion Rust audit checks the locked build graph across all targets and
+features before it ignores the `chrono` unmaintained advisory
+([RUSTSEC-2026-0543](https://rustsec.org/advisories/RUSTSEC-2026-0543.html)).
+`serde_with` lists `chrono` as an optional dependency in the lockfile, but
+Companion does not build it. The check fails if `chrono` becomes active.
+Remove the exception when `chrono` no longer appears in the lockfile.
+
 The audit workflow and Dependabot configuration now live in the Developer Guide security section.
 
 Use [Dependency Security and Dependabot](../../security/dependency-security-and-dependabot/) for:

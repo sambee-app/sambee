@@ -3,7 +3,7 @@
 //! These structs produce the same JSON shapes as the Python backend's
 //! Pydantic models, so the frontend needs zero model changes.
 
-use chrono::{DateTime, Utc};
+use super::timestamp::UtcTimestamp;
 use serde::{Deserialize, Serialize};
 
 /// File type discriminator — matches backend `FileType` enum.
@@ -81,9 +81,9 @@ pub struct FileInfo {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mime_type: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub created_at: Option<DateTime<Utc>>,
+    pub created_at: Option<UtcTimestamp>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub modified_at: Option<DateTime<Utc>>,
+    pub modified_at: Option<UtcTimestamp>,
     pub is_readable: bool,
     pub is_hidden: bool,
     /// Companion-only metadata identifying a local filesystem link source.
@@ -208,7 +208,7 @@ pub enum ArchiveExecutionDecisionAction {
 pub struct ArchiveExecutionConflictItem {
     pub path: String,
     pub size: Option<u64>,
-    pub modified_at: Option<DateTime<Utc>>,
+    pub modified_at: Option<UtcTimestamp>,
 }
 
 /// The complete V2 decision state currently awaiting local user input.
@@ -430,7 +430,7 @@ pub struct ArchiveIdentity {
     pub path: String,
     pub size: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub modified_at: Option<DateTime<Utc>>,
+    pub modified_at: Option<UtcTimestamp>,
 }
 
 /// Whether an archive entry can be activated by the current Companion capability.
@@ -461,7 +461,7 @@ pub struct ArchiveEntryInfo {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub crc32: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub modified_at: Option<DateTime<Utc>>,
+    pub modified_at: Option<UtcTimestamp>,
     pub state: ArchiveEntryState,
     pub is_hidden: bool,
 }
@@ -568,7 +568,7 @@ pub struct LocalizationSyncRequest {
 pub struct CompanionLocalizationState {
     pub language: String,
     pub regional_locale: String,
-    pub updated_at: DateTime<Utc>,
+    pub updated_at: UtcTimestamp,
     pub source_origin: String,
 }
 
@@ -725,7 +725,7 @@ pub struct DriveCapacityItem {
     pub total_bytes: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub actual_free_bytes: Option<u64>,
-    pub sampled_at: Option<DateTime<Utc>>,
+    pub sampled_at: Option<UtcTimestamp>,
     pub age_seconds: Option<f64>,
     pub is_stale: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -735,6 +735,6 @@ pub struct DriveCapacityItem {
 /// Immediate non-blocking local-drive capacity snapshot returned by `GET /api/drives/capacity`.
 #[derive(Debug, Clone, Serialize)]
 pub struct DriveCapacityListing {
-    pub generated_at: DateTime<Utc>,
+    pub generated_at: UtcTimestamp,
     pub items: Vec<DriveCapacityItem>,
 }

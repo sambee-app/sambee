@@ -13,11 +13,11 @@ use std::sync::{
 use std::time::{Duration, Instant, SystemTime};
 
 use bzip2::read::BzDecoder;
-use chrono::{DateTime, Datelike, NaiveDate, SecondsFormat, Timelike, Utc};
 use flate2::{write::DeflateEncoder, Compression, Decompress, FlushDecompress, Status};
 use log::info;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
+use time::{Date, Month};
 use tokio::sync::mpsc::Receiver;
 use unicode_casefold::UnicodeCaseFold;
 use unicode_normalization::UnicodeNormalization;
@@ -26,6 +26,7 @@ use zip::CompressionMethod;
 
 use super::models::{ArchiveDirectoryListing, ArchiveEntryInfo, ArchiveEntryState, ArchiveIdentity, FileType};
 use super::target_resolution::{resolve_target_mutation, TargetResolutionDisposition, TargetResolutionPolicy, TargetSnapshot};
+use super::timestamp::UtcTimestamp;
 
 /// Bounded source-read size for direct local archive output.
 pub const ARCHIVE_COPY_BUFFER_SIZE: usize = 64 * 1024;
@@ -261,7 +262,7 @@ pub struct LocalArchiveReadEntry {
     pub uncompressed_size: u64,
     pub compression_method: u16,
     pub crc32: u32,
-    pub modified_at: Option<DateTime<Utc>>,
+    pub modified_at: Option<UtcTimestamp>,
     pub encrypted: bool,
     pub is_safe: bool,
     pub has_supported_file_type: bool,
@@ -340,7 +341,7 @@ fn find_local_archive_member(reader: &mut LocalArchiveReader, member_path: &str)
 pub struct ArchiveDirectoryListingPresentation {
     archive_path: String,
     archive_size: u64,
-    archive_modified_at: Option<DateTime<Utc>>,
+    archive_modified_at: Option<UtcTimestamp>,
     virtual_path: String,
     cursor: Option<String>,
     page_size: usize,
@@ -350,7 +351,7 @@ impl ArchiveDirectoryListingPresentation {
     pub fn new(
         archive_path: String,
         archive_size: u64,
-        archive_modified_at: Option<DateTime<Utc>>,
+        archive_modified_at: Option<UtcTimestamp>,
         virtual_path: String,
         cursor: Option<String>,
         page_size: usize,
@@ -531,7 +532,7 @@ pub struct LocalArchiveDirectoryEntry {
     pub uncompressed_size: Option<u64>,
     pub compression_method: Option<u16>,
     pub crc32: Option<u32>,
-    pub modified_at: Option<DateTime<Utc>>,
+    pub modified_at: Option<UtcTimestamp>,
     pub encrypted: bool,
     pub is_available: bool,
 }
@@ -877,14 +878,14 @@ pub enum LocalArchiveTargetOutput {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LocalArchiveConflictTarget {
     pub size: Option<u64>,
-    pub modified_at: Option<DateTime<Utc>>,
+    pub modified_at: Option<UtcTimestamp>,
 }
 
 impl LocalArchiveConflictTarget {
     fn from_metadata(metadata: &fs::Metadata) -> Self {
         Self {
             size: metadata.file_type().is_file().then_some(metadata.len()),
-            modified_at: metadata.modified().ok().map(DateTime::<Utc>::from),
+            modified_at: metadata.modified().ok().and_then(UtcTimestamp::from_system_time),
         }
     }
 
@@ -923,13 +924,13 @@ pub(crate) fn local_archive_target_write_policy_from_wire(action: Option<&str>) 
 
 pub fn resolve_local_archive_target_write(
     policy: LocalArchiveTargetWritePolicy,
-    source_modified_at: Option<DateTime<Utc>>,
+    source_modified_at: Option<UtcTimestamp>,
     target_metadata: Option<&fs::Metadata>,
 ) -> LocalArchiveTargetWriteDisposition {
     let target = match target_metadata {
         None => LocalArchiveTargetSnapshot::Missing,
         Some(metadata) if metadata.file_type().is_file() => LocalArchiveTargetSnapshot::RegularFile {
-            modified_at: metadata.modified().ok().map(DateTime::<Utc>::from),
+            modified_at: metadata.modified().ok().and_then(UtcTimestamp::from_system_time),
         },
         Some(_) => LocalArchiveTargetSnapshot::Other,
     };
@@ -938,7 +939,7 @@ pub fn resolve_local_archive_target_write(
 
 pub fn resolve_local_archive_target_snapshot(
     policy: LocalArchiveTargetWritePolicy,
-    source_modified_at: Option<DateTime<Utc>>,
+    source_modified_at: Option<UtcTimestamp>,
     target: LocalArchiveTargetSnapshot,
 ) -> LocalArchiveTargetWriteDisposition {
     resolve_target_mutation(policy, source_modified_at, target)
@@ -1582,16 +1583,18 @@ fn has_supported_file_type(version_made_by: u16, external_attributes: u32) -> bo
     )
 }
 
-fn dos_datetime(date_value: u16, time_value: u16) -> Option<DateTime<Utc>> {
-    let year = i32::from((date_value >> 9) & 0x7f) + 1980;
-    let month = u32::from((date_value >> 5) & 0x0f);
-    let day = u32::from(date_value & 0x1f);
-    let hour = u32::from((time_value >> 11) & 0x1f);
-    let minute = u32::from((time_value >> 5) & 0x3f);
-    let second = u32::from((time_value & 0x1f) * 2);
-    NaiveDate::from_ymd_opt(year, month, day)?
-        .and_hms_opt(hour, minute, second)
-        .map(|value| value.and_utc())
+fn dos_datetime(date_value: u16, time_value: u16) -> Option<UtcTimestamp> {
+    let year = i32::from((date_value >> 9) & 0x7f) + ZIP_MIN_YEAR;
+    let month = Month::try_from(((date_value >> 5) & 0x0f) as u8).ok()?;
+    let day = (date_value & 0x1f) as u8;
+    let hour = ((time_value >> 11) & 0x1f) as u8;
+    let minute = ((time_value >> 5) & 0x3f) as u8;
+    let second = ((time_value & 0x1f) * 2) as u8;
+    Date::from_calendar_date(year, month, day)
+        .ok()?
+        .with_hms(hour, minute, second)
+        .ok()
+        .map(UtcTimestamp::from)
 }
 
 fn zip64_member_values(
@@ -1911,7 +1914,7 @@ pub fn prepare_local_archive_target_output(
     destination_root: &Path,
     destination_path: &Path,
     policy: LocalArchiveTargetWritePolicy,
-    source_modified_at: Option<DateTime<Utc>>,
+    source_modified_at: Option<UtcTimestamp>,
 ) -> Result<LocalArchiveTargetOutput, LocalArchiveError> {
     prepare_local_archive_target_output_with_open(
         drive_root,
@@ -1928,7 +1931,7 @@ pub(crate) fn prepare_local_archive_target_output_with_open<OpenTarget>(
     destination_root: &Path,
     destination_path: &Path,
     policy: LocalArchiveTargetWritePolicy,
-    source_modified_at: Option<DateTime<Utc>>,
+    source_modified_at: Option<UtcTimestamp>,
     mut open_target: OpenTarget,
 ) -> Result<LocalArchiveTargetOutput, LocalArchiveError>
 where
@@ -2087,15 +2090,15 @@ fn normalized_source_modified_at(metadata: &fs::Metadata) -> Option<String> {
     metadata
         .modified()
         .ok()
-        .map(DateTime::<Utc>::from)
-        .map(|timestamp| timestamp.to_rfc3339_opts(SecondsFormat::Secs, true))
+        .and_then(UtcTimestamp::from_system_time)
+        .map(UtcTimestamp::format_whole_seconds)
 }
 
 fn normalize_creation_source_modified_at(source_modified_at: Option<String>) -> Result<Option<String>, LocalArchiveError> {
     source_modified_at
         .map(|timestamp| {
-            DateTime::parse_from_rfc3339(&timestamp)
-                .map(|timestamp| timestamp.with_timezone(&Utc).to_rfc3339_opts(SecondsFormat::Secs, true))
+            UtcTimestamp::parse(&timestamp)
+                .map(UtcTimestamp::format_whole_seconds)
                 .map_err(|_| LocalArchiveError::InvalidCreationOutcome)
         })
         .transpose()
@@ -2491,7 +2494,9 @@ pub fn create_temporary_local_zip_selection(
                 })?;
             let modified_at = entry
                 .modified_at
-                .map(SystemTime::from)
+                .map(UtcTimestamp::to_system_time)
+                .transpose()
+                .map_err(std::io::Error::other)?
                 .unwrap_or(SystemTime::UNIX_EPOCH + Duration::from_secs(ZIP_DOS_EPOCH_SECONDS));
             output.set_times(fs::FileTimes::new().set_modified(modified_at))?;
             path
@@ -2503,9 +2508,7 @@ pub fn create_temporary_local_zip_selection(
             is_directory: entry.is_directory,
             source_size: if entry.is_directory { 0 } else { entry.uncompressed_size },
             source_modified_at: if entry.is_directory {
-                entry
-                    .modified_at
-                    .map(|timestamp| timestamp.to_rfc3339_opts(SecondsFormat::Secs, true))
+                entry.modified_at.map(UtcTimestamp::format_whole_seconds)
             } else {
                 normalized_source_modified_at(&metadata)
             },
@@ -2529,7 +2532,7 @@ pub fn create_temporary_local_zip_selection(
                 .iter()
                 .find(|entry| entry.path.starts_with(&format!("{directory}/")))
                 .and_then(|entry| entry.modified_at)
-                .map(|timestamp| timestamp.to_rfc3339_opts(SecondsFormat::Secs, true)),
+                .map(UtcTimestamp::format_whole_seconds),
         });
     }
     entries.sort_by(|left, right| left.archive_path.cmp(&right.archive_path));
@@ -2652,19 +2655,19 @@ fn source_timestamp_options(options: SimpleFileOptions, modified_at: Option<&str
     let Some(modified_at) = modified_at else {
         return Ok(options);
     };
-    let timestamp = DateTime::parse_from_rfc3339(modified_at)
+    let timestamp = UtcTimestamp::parse(modified_at)
         .map_err(|_| LocalArchiveError::InvalidCreationOutcome)?
-        .with_timezone(&Utc);
+        .as_offset_datetime();
     if timestamp.year() < ZIP_MIN_YEAR {
         return Ok(options);
     }
     let timestamp = zip::DateTime::from_date_and_time(
         timestamp.year().min(ZIP_MAX_YEAR) as u16,
-        timestamp.month() as u8,
-        timestamp.day() as u8,
-        timestamp.hour() as u8,
-        timestamp.minute() as u8,
-        timestamp.second() as u8,
+        u8::from(timestamp.month()),
+        timestamp.day(),
+        timestamp.hour(),
+        timestamp.minute(),
+        timestamp.second(),
     )
     .map_err(|_| LocalArchiveError::InvalidCreationOutcome)?;
     Ok(options.last_modified_time(timestamp))
@@ -2893,13 +2896,50 @@ mod tests {
     use super::*;
 
     #[test]
+    fn archive_manifest_timestamp_normalizes_offsets_and_drops_fractions() {
+        for (input, expected) in [
+            ("1969-12-31 23:59:59.999999999Z", "1969-12-31T23:59:59Z"),
+            ("2026-01-01T01:00:00.100+02:00", "2025-12-31T23:00:00Z"),
+            ("2026-01-01t00:00:00\u{2212}01:00", "2026-01-01T01:00:00Z"),
+            ("2016-12-31T23:59:60.100Z", "2016-12-31T23:59:60Z"),
+        ] {
+            assert_eq!(
+                normalize_creation_source_modified_at(Some(input.to_owned())).unwrap().as_deref(),
+                Some(expected)
+            );
+        }
+        assert!(normalize_creation_source_modified_at(Some("2026-01-01X00:00:00Z".to_owned())).is_err());
+    }
+
+    #[test]
+    fn zip_source_timestamp_keeps_dos_year_and_precision_rules() {
+        let sentinel = zip::DateTime::from_date_and_time(2000, 1, 1, 0, 0, 0).unwrap();
+        let default = SimpleFileOptions::default().last_modified_time(sentinel);
+        for (input, expected) in [
+            ("1980-01-01T00:59:59+01:00", sentinel),
+            (
+                "1980-01-01T00:00:01.100Z",
+                zip::DateTime::from_date_and_time(1980, 1, 1, 0, 0, 0).unwrap(),
+            ),
+            (
+                "2108-03-01T00:00:02Z",
+                zip::DateTime::from_date_and_time(2107, 3, 1, 0, 0, 2).unwrap(),
+            ),
+        ] {
+            let options = source_timestamp_options(default, Some(input)).unwrap();
+            let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+            writer.start_file("file", options).unwrap();
+            let mut archive = ZipArchive::new(writer.finish().unwrap()).unwrap();
+            assert_eq!(archive.by_name("file").unwrap().last_modified(), Some(expected));
+        }
+    }
+
+    #[test]
     fn dos_member_timestamps_use_utc() {
         for month in [1, 7] {
             let date = ((2026 - 1980) << 9) | (month << 5) | 15;
             let time = (11 << 11) | (52 << 5) | 1;
-            let expected = DateTime::parse_from_rfc3339(&format!("2026-{month:02}-15T11:52:02Z"))
-                .expect("test timestamp must be valid")
-                .with_timezone(&Utc);
+            let expected = UtcTimestamp::parse(&format!("2026-{month:02}-15T11:52:02Z")).expect("test timestamp must be valid");
             assert_eq!(dos_datetime(date, time), Some(expected));
         }
         assert_eq!(dos_datetime(0, 0), None);
@@ -3858,9 +3898,12 @@ mod tests {
         assert_eq!(notes, "notes");
         let mut reader = LocalArchiveReader::open_pinned(&target).unwrap();
         let directory_entry = reader.next_entry().unwrap().unwrap();
-        assert_eq!(directory_entry.modified_at.unwrap().to_rfc3339(), "2024-07-15T11:52:02+00:00");
+        assert_eq!(
+            directory_entry.modified_at.unwrap().format_with_numeric_offset(),
+            "2024-07-15T11:52:02+00:00"
+        );
         let entry = reader.next_entry().unwrap().unwrap();
-        assert_eq!(entry.modified_at.unwrap().to_rfc3339(), "2026-01-15T11:52:02+00:00");
+        assert_eq!(entry.modified_at.unwrap().format_with_numeric_offset(), "2026-01-15T11:52:02+00:00");
         let mut contents = Vec::new();
         reader.stream_entry(entry, &mut contents).unwrap();
         assert_eq!(contents, b"notes");
@@ -4114,7 +4157,7 @@ mod tests {
         fs::create_dir_all(source_root.join("nested/empty")).unwrap();
         fs::write(source_root.join("alpha.txt"), b"alpha").unwrap();
         fs::write(source_root.join("nested/beta.txt"), b"beta").unwrap();
-        let modified_at = DateTime::parse_from_rfc3339("2026-07-15T11:52:02Z").unwrap().with_timezone(&Utc);
+        let modified_at = UtcTimestamp::parse("2026-07-15T11:52:02Z").unwrap();
         for path in [
             source_root.clone(),
             source_root.join("alpha.txt"),
@@ -4122,7 +4165,7 @@ mod tests {
             source_root.join("nested/beta.txt"),
             source_root.join("nested/empty"),
         ] {
-            set_test_path_modified_time(&path, modified_at.into());
+            set_test_path_modified_time(&path, modified_at.to_system_time().unwrap());
         }
         let target = directory.path().join("archive.zip");
         let entries = build_local_archive_manifest(&[source_root], &target).unwrap();
@@ -4410,11 +4453,7 @@ mod tests {
                 _ => panic!("{} has incomplete late-race metadata", scenario.name),
             }
             let parse_timestamp = |value: Option<String>| {
-                value.map(|timestamp| {
-                    DateTime::parse_from_rfc3339(&timestamp)
-                        .expect("fixture timestamps must be RFC 3339")
-                        .with_timezone(&Utc)
-                })
+                value.map(|timestamp| UtcTimestamp::parse(&timestamp).expect("fixture timestamps must be RFC 3339"))
             };
             let target = match scenario.target.as_str() {
                 "missing" => LocalArchiveTargetSnapshot::Missing,
@@ -4457,13 +4496,8 @@ mod tests {
             serde_json::from_slice(&fs::read(corpus_path).expect("target-write corpus should be readable"))
                 .expect("target-write corpus should be valid JSON");
 
-        let parse_timestamp = |value: Option<String>| {
-            value.map(|timestamp| {
-                DateTime::parse_from_rfc3339(&timestamp)
-                    .expect("fixture timestamps must be RFC 3339")
-                    .with_timezone(&Utc)
-            })
-        };
+        let parse_timestamp =
+            |value: Option<String>| value.map(|timestamp| UtcTimestamp::parse(&timestamp).expect("fixture timestamps must be RFC 3339"));
         for scenario in corpus.attempt_scenarios {
             let policy = local_archive_target_write_policy_from_wire(Some(&scenario.policy)).expect("fixture policy must be valid");
             let source_modified_at = parse_timestamp(scenario.source_modified_at);
@@ -4519,7 +4553,7 @@ mod tests {
                             fs::write(destination_path, b"late target").expect("create late target");
                             let modified_at =
                                 parse_timestamp(next_modified_at.clone()).expect("regular target observation must have a timestamp");
-                            set_test_path_modified_time(destination_path, SystemTime::from(modified_at));
+                            set_test_path_modified_time(destination_path, modified_at.to_system_time().unwrap());
                         }
                         Some("other") => fs::create_dir(destination_path).expect("create late directory target"),
                         Some(target) => panic!("{} has invalid target kind {target}", scenario.name),
@@ -4577,7 +4611,7 @@ mod tests {
         let temporary = tempfile::tempdir().expect("temporary directory");
         let root = temporary.path();
         let target = root.join("output").join("entry.txt");
-        let source_modified_at = Utc::now();
+        let source_modified_at = UtcTimestamp::now();
 
         let created =
             prepare_local_archive_target_output(root, root, &target, LocalArchiveTargetWritePolicy::Ask, Some(source_modified_at))
@@ -4626,7 +4660,7 @@ mod tests {
             root,
             &older_target,
             LocalArchiveTargetWritePolicy::ReplaceOlder,
-            Some(Utc::now() + chrono::Duration::days(1)),
+            Some(UtcTimestamp::from_system_time(SystemTime::now() + time::Duration::DAY.unsigned_abs()).unwrap()),
             |drive_root, destination_path| {
                 older_opens += 1;
                 if older_opens == 1 {
@@ -4646,7 +4680,7 @@ mod tests {
             root,
             &newer_target,
             LocalArchiveTargetWritePolicy::ReplaceOlder,
-            Some(Utc::now() - chrono::Duration::days(1)),
+            Some(UtcTimestamp::from_system_time(SystemTime::now() - time::Duration::DAY.unsigned_abs()).unwrap()),
             |drive_root, destination_path| {
                 newer_opens += 1;
                 if newer_opens == 1 {
@@ -4976,7 +5010,7 @@ mod tests {
                 let Some(modified_at) = node.get("modified_at").and_then(serde_json::Value::as_str) else {
                     continue;
                 };
-                let timestamp = DateTime::parse_from_rfc3339(modified_at).unwrap().with_timezone(&Utc).into();
+                let timestamp = UtcTimestamp::parse(modified_at).unwrap().to_system_time().unwrap();
                 let path = root.path().join(node["path"].as_str().unwrap());
                 set_test_path_modified_time(&path, timestamp);
             }

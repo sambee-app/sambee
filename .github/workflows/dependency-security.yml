@@ -65,4 +65,12 @@ jobs:
         run: cargo install cargo-audit --version 0.22.1 --locked
 
       - name: Audit Rust dependencies
-        run: cd companion/src-tauri && cargo audit
+        working-directory: companion/src-tauri
+        run: |
+          graph=$(cargo tree --locked --target all --all-features --prefix none --format '{p}')
+          if grep -q '^chrono v' <<< "$graph"; then
+            echo "::error::Chrono is active in Companion. Remove the dependency or remove the audit exception."
+            exit 1
+          fi
+          # serde_with lists inactive optional Chrono in Cargo.lock. Remove this exception when that entry is gone.
+          cargo audit --ignore RUSTSEC-2026-0543

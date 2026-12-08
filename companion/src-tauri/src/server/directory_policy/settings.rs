@@ -782,7 +782,7 @@ fn apply_localization(app: &AppHandle, localization: &LocalizationState, origin:
             LocalizationSyncRequest {
                 language: payload.language.clone(),
                 regional_locale: payload.regional_locale.clone(),
-                updated_at: chrono::Utc::now().to_rfc3339(),
+                updated_at: crate::server::timestamp::UtcTimestamp::now().format_with_numeric_offset(),
             },
         )
         .map_err(|message| failure(&message))?;

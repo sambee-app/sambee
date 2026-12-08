@@ -21,7 +21,6 @@ use axum::extract::{OriginalUri, Path, Query, State, WebSocketUpgrade};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::Response;
 use axum::Json;
-use chrono::{DateTime, Utc};
 use http_body_util::BodyExt;
 use log::{info, warn};
 use reqwest::{Client, Response as ReqwestResponse};
@@ -73,6 +72,7 @@ use super::target_resolution::{
     resolve_target_mutation, resolve_target_mutation_attempt, ContentTransferPlan, TargetMutationAttempt, TargetResolutionDisposition,
     TargetResolutionPolicy, TargetSnapshot,
 };
+use super::timestamp::UtcTimestamp;
 use super::{AppState, DownloadIntent};
 
 /// Shared directory-index coordinator for directory reads and namespace mutations.
@@ -752,7 +752,7 @@ pub async fn browse_list_archive(
     let presentation = ArchiveDirectoryListingPresentation::new(
         query.archive_path,
         metadata.len(),
-        metadata.modified().ok().map(DateTime::<Utc>::from),
+        metadata.modified().ok().and_then(UtcTimestamp::from_system_time),
         virtual_path,
         query.cursor,
         page_size,
@@ -875,8 +875,8 @@ pub async fn browse_info(Path(drive): Path<String>, Query(query): Query<BrowseQu
         file_type,
         size,
         mime_type,
-        created_at: system_time_to_chrono(metadata.created().ok()),
-        modified_at: system_time_to_chrono(metadata.modified().ok()),
+        created_at: metadata.created().ok().and_then(UtcTimestamp::from_system_time),
+        modified_at: metadata.modified().ok().and_then(UtcTimestamp::from_system_time),
         is_readable: true, // We can read it if we could stat it
         is_hidden,
         link_kind,
@@ -2485,7 +2485,7 @@ async fn stage_local_request_body_with_target_policy(
     mut body: Body,
     expected_size: u64,
     replace_existing: bool,
-    target_policy: Option<(TargetResolutionPolicy, Option<DateTime<Utc>>)>,
+    target_policy: Option<(TargetResolutionPolicy, Option<UtcTimestamp>)>,
 ) -> Result<(u64, bool), LocalTransferWriteError> {
     let parent = destination
         .parent()
@@ -3580,7 +3580,7 @@ struct ArchiveRelayDestinationResult {
     extracted_bytes: u64,
     replaced: bool,
     target_size: Option<u64>,
-    target_modified_at: Option<DateTime<Utc>>,
+    target_modified_at: Option<UtcTimestamp>,
 }
 
 impl ArchiveRelayDestinationResult {
@@ -3629,7 +3629,7 @@ struct LiveArchiveExtractionMember {
     member_path: String,
     is_directory: bool,
     uncompressed_size: u64,
-    modified_at: Option<DateTime<Utc>>,
+    modified_at: Option<UtcTimestamp>,
     target_path: Option<String>,
     collision_policy: Option<String>,
 }
@@ -3680,7 +3680,7 @@ struct LiveArchiveDestinationWriteResult<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     target_size: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    target_modified_at: Option<DateTime<Utc>>,
+    target_modified_at: Option<UtcTimestamp>,
 }
 
 #[derive(Deserialize)]
@@ -3844,7 +3844,7 @@ impl ArchiveExtractionRelay {
         target_path: String,
         collision_policy: &'static str,
     ) -> Result<LiveLocalSourceDestinationWriteResult, ApiError> {
-        let modified_at = member.entry.modified_at.map(|value| value.to_rfc3339());
+        let modified_at = member.entry.modified_at.map(UtcTimestamp::format_with_numeric_offset);
         let query = [
             ("source_session_id", source_session_id.clone()),
             ("delivery_sequence", member.delivery_sequence.to_string()),
@@ -5916,7 +5916,7 @@ fn lock_response(lock: super::edit_locks::LocalEditLock) -> EditLockResponse {
         operation_id: lock.operation_id,
         file_path: lock.file_path,
         locked_by: lock.locked_by,
-        locked_at: lock.locked_at.to_rfc3339(),
+        locked_at: lock.locked_at.format_with_numeric_offset(),
     }
 }
 
@@ -6005,7 +6005,7 @@ pub async fn browse_edit_lock_status(
         Some(lock) => EditLockStatusResponse {
             locked: true,
             locked_by: Some(lock.locked_by),
-            locked_at: Some(lock.locked_at.to_rfc3339()),
+            locked_at: Some(lock.locked_at.format_with_numeric_offset()),
         },
         None => EditLockStatusResponse {
             locked: false,
@@ -6104,10 +6104,12 @@ pub async fn browse_upload(
     })?;
 
     // Read metadata for the response
-    let last_modified = tokio::fs::metadata(&dest).await.ok().and_then(|m| m.modified().ok()).map(|t| {
-        let dt: DateTime<Utc> = t.into();
-        dt.to_rfc3339()
-    });
+    let last_modified = tokio::fs::metadata(&dest)
+        .await
+        .ok()
+        .and_then(|m| m.modified().ok())
+        .and_then(UtcTimestamp::from_system_time)
+        .map(UtcTimestamp::format_with_numeric_offset);
 
     log::info!("Local upload completed: bytes={size}");
 
@@ -6487,17 +6489,12 @@ async fn build_file_info(entry: &tokio::fs::DirEntry, parent_path: &str) -> Resu
         file_type,
         size,
         mime_type,
-        created_at: system_time_to_chrono(metadata.created().ok()),
-        modified_at: system_time_to_chrono(metadata.modified().ok()),
+        created_at: metadata.created().ok().and_then(UtcTimestamp::from_system_time),
+        modified_at: metadata.modified().ok().and_then(UtcTimestamp::from_system_time),
         is_readable,
         is_hidden,
         link_kind,
     })
-}
-
-/// Convert `std::time::SystemTime` to `chrono::DateTime<Utc>`.
-fn system_time_to_chrono(time: Option<std::time::SystemTime>) -> Option<DateTime<Utc>> {
-    time.map(DateTime::<Utc>::from)
 }
 
 /// Extract the `Origin` header value from a request's headers.
@@ -6862,8 +6859,8 @@ async fn build_file_info_from_path(path: &std::path::Path, relative: &str) -> Re
         file_type,
         size,
         mime_type,
-        created_at: system_time_to_chrono(metadata.created().ok()),
-        modified_at: system_time_to_chrono(metadata.modified().ok()),
+        created_at: metadata.created().ok().and_then(UtcTimestamp::from_system_time),
+        modified_at: metadata.modified().ok().and_then(UtcTimestamp::from_system_time),
         is_readable: true,
         is_hidden,
         link_kind: None,
@@ -6903,11 +6900,14 @@ fn parse_target_resolution_policy(target_resolution_policy: Option<&str>) -> Res
     })
 }
 
-fn parse_stream_source_modified_at(value: Option<&str>) -> Option<DateTime<Utc>> {
-    value
-        .and_then(|value| DateTime::parse_from_rfc3339(value).ok())
-        .filter(|timestamp| timestamp.offset().local_minus_utc() == 0)
-        .map(|timestamp| timestamp.with_timezone(&Utc))
+fn parse_stream_source_modified_at(value: Option<&str>) -> Option<UtcTimestamp> {
+    match UtcTimestamp::parse_zero_offset(value?) {
+        Ok(timestamp) => Some(timestamp),
+        Err(error) => {
+            log::debug!("Ignoring unusable streamed transfer source timestamp: {error}");
+            None
+        }
+    }
 }
 
 fn copy_move_target_policy(body: &CopyMoveRequest) -> Result<TargetResolutionPolicy, ApiError> {
@@ -6930,7 +6930,7 @@ fn target_snapshot(metadata: Option<&std::fs::Metadata>) -> TargetSnapshot {
     match metadata {
         None => TargetSnapshot::Missing,
         Some(metadata) if metadata.is_file() => TargetSnapshot::RegularFile {
-            modified_at: metadata.modified().ok().map(DateTime::<Utc>::from),
+            modified_at: metadata.modified().ok().and_then(UtcTimestamp::from_system_time),
         },
         Some(_) => TargetSnapshot::Other,
     }
@@ -7005,7 +7005,7 @@ async fn resolve_local_regular_file_transfer(
 ) -> Result<super::target_resolution::TargetMutationResolution<()>, LocalTransferWriteError> {
     resolve_target_mutation_attempt(
         ContentTransferPlan {
-            source_modified_at: expected_source.modified().ok().map(DateTime::<Utc>::from),
+            source_modified_at: expected_source.modified().ok().and_then(UtcTimestamp::from_system_time),
             policy,
             replacement_supported: true,
         },
@@ -7093,7 +7093,7 @@ async fn copy_regular_file_exclusively(
         };
         let final_disposition = resolve_target_mutation(
             policy,
-            expected_source.modified().ok().map(DateTime::<Utc>::from),
+            expected_source.modified().ok().and_then(UtcTimestamp::from_system_time),
             target_snapshot(target_metadata.as_ref()),
         );
         let expected_disposition = if replace_existing {
@@ -8268,7 +8268,6 @@ mod tests {
     use axum::extract::{Path, Query, State};
     use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri};
     use axum::response::IntoResponse;
-    use chrono::{DateTime, Utc};
     use std::collections::{HashSet, VecDeque};
     use std::fs;
     use std::io::Write;
@@ -8642,6 +8641,20 @@ mod tests {
         assert_eq!(tokio::fs::read(&target).await.expect("target should remain"), b"existing");
     }
 
+    #[test]
+    fn streamed_transfer_timestamp_requires_the_original_offset_to_be_zero() {
+        for offset in ["Z", "+00:00", "-00:00"] {
+            let timestamp = format!("1969-12-31T23:59:59.100{offset}");
+            assert_eq!(
+                super::parse_stream_source_modified_at(Some(&timestamp))
+                    .unwrap()
+                    .format_with_numeric_offset(),
+                "1969-12-31T23:59:59.100+00:00"
+            );
+        }
+        assert!(super::parse_stream_source_modified_at(Some("2100-01-01T00:00:00+01:00")).is_none());
+    }
+
     #[tokio::test]
     async fn streamed_transfer_handler_replace_older_requires_a_strictly_newer_source() {
         let directory = tempfile::tempdir().expect("temporary transfer directory should be created");
@@ -8649,15 +8662,17 @@ mod tests {
         super::drives::register_test_drive_path(drive.clone(), directory.path().to_path_buf());
         let target = directory.path().join("target.txt");
         tokio::fs::write(&target, b"existing").await.expect("target should be written");
-        let target_mtime = DateTime::<Utc>::from(
-            tokio::fs::metadata(&target)
-                .await
-                .expect("target metadata should be readable")
-                .modified()
-                .expect("target modification time should be readable"),
-        );
-
-        for source_modified_at in [target_mtime - chrono::Duration::seconds(1), target_mtime] {
+        let target_mtime = tokio::fs::metadata(&target)
+            .await
+            .expect("target metadata should be readable")
+            .modified()
+            .expect("target modification time should be readable");
+        let one_second = std::time::Duration::from_secs(1);
+        let format = |time| super::UtcTimestamp::from_system_time(time).unwrap().format_with_numeric_offset();
+        let newer = format(target_mtime + one_second);
+        // This still denotes a newer instant, but a nonzero offset makes it unusable.
+        let with_nonzero_offset = newer.replace("+00:00", "-01:00");
+        for source_modified_at in [format(target_mtime - one_second), format(target_mtime), with_nonzero_offset] {
             let response = browse_stream_transfer(
                 directory_mutation_state(directory.path()),
                 Path(drive.clone()),
@@ -8665,12 +8680,12 @@ mod tests {
                     path: "target.txt".to_string(),
                     target_resolution_policy: Some("replace_older".to_string()),
                     expected_size: 8,
-                    source_modified_at: Some(source_modified_at.to_rfc3339()),
+                    source_modified_at: Some(source_modified_at),
                 }),
                 Body::from("incoming"),
             )
             .await
-            .expect("older or equal source should be skipped rather than fail");
+            .expect("older, equal or unusable source time should skip the target");
 
             assert_eq!(response.0.status, "skipped");
             assert_eq!(tokio::fs::read(&target).await.expect("target should remain"), b"existing");
@@ -8683,7 +8698,7 @@ mod tests {
                 path: "target.txt".to_string(),
                 target_resolution_policy: Some("replace_older".to_string()),
                 expected_size: 8,
-                source_modified_at: Some((target_mtime + chrono::Duration::seconds(1)).to_rfc3339()),
+                source_modified_at: Some(newer),
             }),
             Body::from("incoming"),
         )

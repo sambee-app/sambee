@@ -30,6 +30,7 @@ use super::filesystem_search_contract::{
 use super::filesystem_search_matching::NameMatcher;
 use super::filesystem_search_physical::{search_physical, PhysicalSearchEvent, PhysicalSearchOptions};
 use super::models::{FileInfo, FileType};
+use super::timestamp::UtcTimestamp;
 use super::{auth, drives, AppState};
 
 const LOCAL_SOURCE_PREFIX: &str = "local-drive:";
@@ -178,7 +179,7 @@ fn check(cancelled: &AtomicBool, deadline: Instant, emitted: &Cell<u64>, policy:
     }
 }
 
-fn entry(path: String, directory: bool, size: Option<u64>, modified_at: Option<chrono::DateTime<chrono::Utc>>, readable: bool) -> FileInfo {
+fn entry(path: String, directory: bool, size: Option<u64>, modified_at: Option<UtcTimestamp>, readable: bool) -> FileInfo {
     let name = path.rsplit('/').next().unwrap_or_default().to_owned();
     FileInfo {
         is_hidden: name.starts_with('.'),
@@ -367,7 +368,7 @@ fn worker(
                         )?;
                     }
                     PhysicalSearchEvent::File { path, metadata } => {
-                        let time = chrono::DateTime::from_timestamp(metadata.modified_seconds, metadata.modified_nanoseconds);
+                        let time = UtcTimestamp::from_unix_parts(metadata.modified_seconds, metadata.modified_nanoseconds);
                         let info = entry(path.clone(), false, Some(metadata.size), time, true);
                         emit(
                             &sender,
