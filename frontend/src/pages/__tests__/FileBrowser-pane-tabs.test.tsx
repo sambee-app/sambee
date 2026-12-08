@@ -737,6 +737,62 @@ describe("FileBrowser — Pane Tabs Integration", () => {
     void firstMount;
   });
 
+  it("keeps unavailable saved tabs out of the welcome screen and restores them when the connection returns", async () => {
+    await renderBrowserAndFlush("/browse/smb/test-server-1");
+    fireEvent.click(await screen.findByTestId("pane-tab-add-left"));
+    const [pageId] = readWorkspacePageIds();
+    const key = WORKSPACE_TAB_RECORD_PREFIX + pageId;
+    await waitFor(() => expect(JSON.parse(requireTestValue(localStorage.getItem(key))).left.tabs).toHaveLength(2));
+    const saved = requireTestValue(localStorage.getItem(key));
+    cleanup();
+
+    vi.mocked(api.getConnections).mockResolvedValue([]);
+    vi.mocked(api.listDirectory).mockClear();
+    await renderBrowserAndFlush("/browse");
+    await screen.findByText(/adding your first SMB network share/i);
+    expect(screen.queryByTestId("pane-tab-bar-left")).not.toBeInTheDocument();
+    expect(api.listDirectory).not.toHaveBeenCalled();
+    expect(localStorage.getItem(key)).toBe(saved);
+    cleanup();
+
+    vi.mocked(api.getConnections).mockResolvedValue(mockConnections);
+    await renderBrowserAndFlush("/browse");
+    await screen.findByTestId("pane-tab-item-left-1");
+  });
+
+  it("preserves other saved tabs when a local drive is selected from the welcome screen", async () => {
+    await renderBrowserAndFlush("/browse/smb/test-server-1");
+    fireEvent.click(await screen.findByTestId("pane-tab-add-left"));
+    const [pageId] = readWorkspacePageIds();
+    const key = WORKSPACE_TAB_RECORD_PREFIX + pageId;
+    await waitFor(() => expect(JSON.parse(requireTestValue(localStorage.getItem(key))).left.tabs).toHaveLength(2));
+    cleanup();
+
+    vi.mocked(api.getConnections).mockResolvedValue([]);
+    mockUseCompanion.mockReturnValue({
+      status: "paired",
+      drives: [{ id: "c", name: "Drive C", drive_type: "fixed" }],
+      initiatePairing: vi.fn(),
+      confirmPairing: vi.fn(),
+      refresh: vi.fn(),
+      loading: false,
+    });
+    await renderBrowserAndFlush("/browse");
+    await screen.findByText(/adding your first SMB network share/i);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("combobox", { name: /select connection/i }));
+    await user.click(screen.getByText("Drive C"));
+    await waitFor(() => expect(screen.getByTestId("pane-tab-item-left-1")).toHaveAttribute("data-selected", "true"));
+    expect(screen.queryByText("Welcome to Sambee!")).not.toBeInTheDocument();
+    await waitFor(() => {
+      const saved: PersistedWorkspaceTabsRecord = JSON.parse(requireTestValue(localStorage.getItem(key)));
+      expect(saved.left.tabs.map(({ kind, targetId }) => ({ kind, targetId }))).toEqual([
+        { kind: "smb", targetId: "test-server-1" },
+        { kind: "local", targetId: "c" },
+      ]);
+    });
+  });
+
   it("restores distinct modes and uses the old account preference only for tabs without a saved mode", async () => {
     const settings = createMockCurrentUserSettings();
     vi.mocked(api.getCurrentUserSettings).mockResolvedValue({

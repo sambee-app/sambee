@@ -4,6 +4,8 @@ title = "Dual-Pane Mode"
 
 Sambee's dual-pane mode shows the contents of two directories next to each other. This layout was popularized by Norton Commander and later Total Commander. It makes it easier to move or copy files between directories and to compare two directories visually.
 
+On larger screens, a new workspace opens in dual-pane mode by default, with both panes in the same location. Saved layouts and direct links can open in single-pane mode.
+
 ## Work in Dual-Pane Mode
 
 To switch between single-pane and dual-pane mode:

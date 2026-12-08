@@ -26,6 +26,7 @@ export interface ViewerComponentProps {
   fileModifiedAt?: string;
   onClose: () => void;
   onDeleteRequest?: () => void;
+  canDelete?: boolean;
   deletePending?: boolean;
   isReadOnly?: boolean;
   isTransitioning?: boolean;

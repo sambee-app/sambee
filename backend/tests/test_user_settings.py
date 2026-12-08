@@ -187,6 +187,7 @@ class TestCurrentUserSettingsApi:
         assert data["localization"] == {"language": "browser", "regional_locale": "browser"}
         assert data["browser"]["quick_nav_include_dot_directories"] is False
         assert data["browser"]["touch_friendly_file_selection"] == "auto"
+        assert data["browser"]["pane_mode"] == "dual"
         assert data["browser"]["selected_connection_id"] is None
         assert data["text_editor"] == {"max_file_size_bytes": 52_428_800, "word_wrap_enabled": None}
 
@@ -202,7 +203,7 @@ class TestCurrentUserSettingsApi:
             {"field": "browser.quick_bar_shortcut_hint_visibility", "value": "never"},
             {"field": "browser.touch_friendly_file_selection", "value": "always"},
             {"field": "browser.file_browser_view_mode", "value": "details"},
-            {"field": "browser.pane_mode", "value": "dual"},
+            {"field": "browser.pane_mode", "value": "single"},
             {"field": "browser.selected_connection_id", "value": "conn-123"},
             {"field": "browser.viewer_associations", "value": {".MD": " markdown ", "application/pdf": "pdf"}},
             {"field": "text_editor.max_file_size_bytes", "value": 4_194_304},
@@ -215,6 +216,7 @@ class TestCurrentUserSettingsApi:
 
         data = client.get("/api/auth/me/settings", headers=auth_headers_user).json()
         assert data["appearance"]["theme_id"] == theme_id
+        assert data["browser"]["pane_mode"] == "single"
         assert data["browser"]["viewer_associations"] == {".md": "markdown", "application/pdf": "pdf"}
         assert data["text_editor"]["max_file_size_bytes"] == 4_194_304
         keys = {row.key for row in session.exec(select(UserSetting)).all()}

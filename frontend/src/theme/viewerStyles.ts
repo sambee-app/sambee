@@ -144,7 +144,7 @@ export const MARKDOWN_VIEWER_PRINT_STYLES = {
     "body:has([data-markdown-print-viewer])": { height: "auto !important", overflow: "visible !important" },
     "body:has([data-markdown-print-viewer]) > :not([data-markdown-print-viewer])": { display: "none !important" },
     "[data-markdown-print-viewer].MuiDialog-root": { position: "static !important", overflow: "visible" },
-    "[data-markdown-print-viewer] .MuiBackdrop-root, [data-markdown-print-frame] > :not([data-testid='markdown-viewer-content'])": {
+    "[data-markdown-print-viewer] .MuiBackdrop-root, [data-markdown-print-frame] > :not([data-markdown-print-content])": {
       display: "none !important",
     },
     "[data-markdown-print-viewer] .MuiDialog-paper, [data-markdown-print-viewer] [data-markdown-search-root]": {
@@ -195,7 +195,7 @@ export const MARKDOWN_VIEWER_PRINT_STYLES = {
       textDecoration: "underline",
       "& *": { color: "inherit !important" },
     },
-    "[data-markdown-print-viewer] .MuiDialog-container, [data-markdown-print-viewer] .MuiDialog-paper, [data-markdown-print-viewer] [data-markdown-print-frame], [data-markdown-print-viewer] [data-testid='markdown-viewer-content']":
+    "[data-markdown-print-viewer] .MuiDialog-container, [data-markdown-print-viewer] .MuiDialog-paper, [data-markdown-print-viewer] [data-markdown-print-frame], [data-markdown-print-viewer] [data-markdown-print-content], [data-markdown-print-viewer] [data-testid='markdown-viewer-content']":
       {
         position: "static",
         display: "block",

@@ -9,6 +9,7 @@ interface ToolbarIconButtonProps {
   onKeyDown?: React.KeyboardEventHandler<HTMLButtonElement>;
   onKeyUp?: React.KeyboardEventHandler<HTMLButtonElement>;
   tabIndex?: number;
+  disabled?: boolean;
   ariaControls?: string;
   ariaExpanded?: boolean;
   ariaHaspopup?: React.AriaAttributes["aria-haspopup"];
@@ -23,6 +24,7 @@ export function ToolbarIconButton({
   onKeyDown,
   onKeyUp,
   tabIndex,
+  disabled,
   ariaControls,
   ariaExpanded,
   ariaHaspopup,
@@ -30,7 +32,7 @@ export function ToolbarIconButton({
   children,
 }: ToolbarIconButtonProps) {
   return (
-    <Tooltip title={tooltip}>
+    <Tooltip title={disabled ? "" : tooltip}>
       <IconButton
         color="inherit"
         aria-label={label}
@@ -38,6 +40,7 @@ export function ToolbarIconButton({
         onKeyDown={onKeyDown}
         onKeyUp={onKeyUp}
         tabIndex={tabIndex}
+        disabled={disabled}
         aria-controls={ariaControls}
         aria-expanded={ariaExpanded}
         aria-haspopup={ariaHaspopup}

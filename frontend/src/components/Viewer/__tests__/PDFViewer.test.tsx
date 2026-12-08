@@ -1,12 +1,13 @@
-import { act, cleanup, fireEvent, render as renderBase, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { type ComponentProps, type ReactNode, useCallback, useEffect, useRef } from "react";
+import { type ComponentProps, type ReactElement, type ReactNode, type Ref, useCallback, useEffect, useRef } from "react";
 import type { Mock } from "vitest";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ContentProviderRegistryContext } from "../../../pages/FileBrowser/contentProviders";
 import apiService from "../../../services/api";
 import * as logger from "../../../services/logger";
 import { createStorageBackedTestContentProviderRegistry, readBlobAsText } from "../../../test/helpers";
+import { renderWithStyles } from "../../../test/utils/renderWithStyles";
 import { SambeeThemeProvider } from "../../../theme";
 import { DOM_TEXT_SEARCH_CURRENT_MATCH_ATTRIBUTE, DOM_TEXT_SEARCH_HIGHLIGHT_SELECTOR } from "../../../utils/domTextSearch";
 import PDFViewer from "../PDFViewer";
@@ -18,8 +19,8 @@ function ContentProviderTestWrapper({ children }: { children: ReactNode }) {
   return <ContentProviderRegistryContext.Provider value={contentProviders}>{children}</ContentProviderRegistryContext.Provider>;
 }
 
-function render(ui: ReactNode) {
-  return renderBase(ui, { wrapper: ContentProviderTestWrapper });
+function render(ui: ReactElement) {
+  return renderWithStyles(ui, { wrapper: ContentProviderTestWrapper });
 }
 
 // Mock react-pdf components
@@ -128,7 +129,7 @@ vi.mock("react-pdf", () => ({
                     window.setTimeout(resolve, mockTextExtractionDelayMs);
                   });
                 }
-                return { items: getPageItems(pageNum) };
+                return { items: mockTextlessPdf ? [] : getPageItems(pageNum) };
               },
             }),
         };
@@ -151,7 +152,7 @@ vi.mock("react-pdf", () => ({
         queueMicrotask(() => onLoadError?.(nextLoadError));
       } else if (file && loadedFileRef.current !== file) {
         loadedFileRef.current = file;
-        queueMicrotask(resolveDocument);
+        if (!mockDocumentStalls) queueMicrotask(resolveDocument);
       }
     }, [file, getPageItems, onLoadError, onLoadSuccess, onPassword]);
 
@@ -178,24 +179,32 @@ vi.mock("react-pdf", () => ({
     );
   },
   Page: ({
+    canvasRef,
     pageNumber,
     scale,
     width,
     rotate,
+    renderMode,
     renderTextLayer,
+    onLoadError,
     onLoadSuccess,
+    onRenderError,
     onRenderSuccess,
     onRenderTextLayerSuccess,
   }: {
+    canvasRef?: Ref<HTMLCanvasElement>;
     pageNumber: number;
     scale?: number;
     width?: number;
     rotate?: number;
+    renderMode?: "canvas" | "none";
     renderTextLayer?: boolean;
+    onLoadError?: (error: Error) => void;
     onLoadSuccess?: (page: {
       rotate: number;
       getViewport: (params: { scale: number; rotation?: number }) => { width: number; height: number };
     }) => void;
+    onRenderError?: (error: Error) => void;
     onRenderSuccess?: () => void;
     onRenderTextLayerSuccess?: () => void;
   }) => {
@@ -214,7 +223,13 @@ vi.mock("react-pdf", () => ({
       onRenderTextLayerSuccessRef.current = onRenderTextLayerSuccess;
     }, [onLoadSuccess, onRenderSuccess, onRenderTextLayerSuccess]);
 
+    // biome-ignore lint/correctness/useExhaustiveDependencies: React-PDF does not report a load error again when the callback changes.
     useEffect(() => {
+      const loadError = mockPageLoadErrors.get(pageNumber);
+      if (loadError) {
+        onLoadError?.(loadError);
+        return;
+      }
       onLoadSuccessRef.current?.({
         rotate: intrinsicRotation,
         getViewport: ({ rotation: viewportRotation }) =>
@@ -222,15 +237,29 @@ vi.mock("react-pdf", () => ({
             ? { width: pageHeight, height: pageWidth }
             : { width: pageWidth, height: pageHeight },
       });
+    }, [intrinsicRotation, pageNumber, pageWidth]);
+
+    // biome-ignore lint/correctness/useExhaustiveDependencies: React-PDF captures the error callback when canvas rendering starts.
+    useEffect(() => {
+      if (renderMode !== "canvas") return;
+      const failRender = mockPageRenderFailures.get(pageNumber);
+      if (failRender) {
+        failRender(onRenderError);
+        return;
+      }
       if (mockPageRenderDelayMs > 0) {
         const renderTimer = window.setTimeout(() => onRenderSuccessRef.current?.(), mockPageRenderDelayMs);
         return () => window.clearTimeout(renderTimer);
       }
       onRenderSuccessRef.current?.();
+    }, [pageNumber, renderMode, effectiveRotation, scale, width]);
+
+    // biome-ignore lint/correctness/useExhaustiveDependencies: React-PDF also renders a new text layer when its canvas geometry changes.
+    useEffect(() => {
       if (renderTextLayer && pageNumber !== mockMissingTextLayerPage) {
         onRenderTextLayerSuccessRef.current?.();
       }
-    }, [intrinsicRotation, pageNumber, pageWidth, renderTextLayer]);
+    }, [pageNumber, renderTextLayer, effectiveRotation, scale, width]);
 
     const textLayerSpans =
       pageNumber === 1
@@ -241,7 +270,7 @@ vi.mock("react-pdf", () => ({
 
     return (
       <div data-testid="pdf-page" data-page={pageNumber} data-scale={scale} data-width={width} data-rotate={effectiveRotation}>
-        <canvas />
+        {renderMode === "canvas" && <canvas key={`${pageNumber}/${scale}/${width}/${effectiveRotation}`} ref={canvasRef} />}
         {renderTextLayer && pageNumber !== mockMissingTextLayerPage && (
           <div className="react-pdf__Page__textContent">
             {textLayerSpans.map((text) => (
@@ -277,11 +306,15 @@ let mockMissingTextLayerPage: number | null = null;
 let mockPageRenderCounts = new Map<number, number>();
 let mockIntrinsicPageRotations = new Map<number, number>();
 let mockDocumentLoadErrors: Error[] = [];
+let mockDocumentStalls = false;
 let mockPasswordRequest = false;
 let capturedDocumentPasswordHandler: ((callback: (password: string | null) => void) => void) | undefined;
 let submittedPdfPassword: string | null = null;
 let mockTextExtractionDelayMs = 0;
+let mockTextlessPdf = false;
 let mockPageRenderDelayMs = 0;
+const mockPageLoadErrors = new Map<number, Error>();
+const mockPageRenderFailures = new Map<number, (reportError?: (error: Error) => void) => void>();
 
 function mockMatchMedia(matches: boolean, reducedMotion = false) {
   Object.defineProperty(window, "matchMedia", {
@@ -394,11 +427,15 @@ describe("PDFViewer", () => {
     mockPageRenderCounts = new Map();
     mockIntrinsicPageRotations = new Map();
     mockDocumentLoadErrors = [];
+    mockDocumentStalls = false;
     mockPasswordRequest = false;
     capturedDocumentPasswordHandler = undefined;
     submittedPdfPassword = null;
     mockTextExtractionDelayMs = 0;
+    mockTextlessPdf = false;
     mockPageRenderDelayMs = 0;
+    mockPageLoadErrors.clear();
+    mockPageRenderFailures.clear();
     mockCreateObjectURL.mockImplementation(() => `blob:mock-url-${++mockBlobUrlCounter}`);
     mockMatchMedia(false);
     Object.defineProperty(globalThis, "navigator", {
@@ -431,7 +468,7 @@ describe("PDFViewer", () => {
 
   const waitForPageNavigationReady = async () => {
     await waitFor(() => {
-      expect(screen.getByLabelText("Next page")).toBeEnabled();
+      expect(screen.queryByRole("textbox", { name: "Page number" }) ?? screen.getByRole("button", { name: /Go to page/ })).toBeEnabled();
     });
   };
 
@@ -439,6 +476,11 @@ describe("PDFViewer", () => {
     await waitFor(() => {
       expect(screen.getByLabelText("Zoom in")).toBeEnabled();
     });
+  };
+
+  const openShareCommand = () => {
+    if (!screen.queryByRole("menu")) fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    return screen.getByRole("menuitem", { name: "Share" });
   };
 
   it("shows a read-only badge in the toolbar when opened in read-only mode", async () => {
@@ -480,9 +522,52 @@ describe("PDFViewer", () => {
   });
 
   describe("Rendering States", () => {
+    it.each(["desktop", "phone"] as const)("shows inactive controls and page 1 from the start on %s", async (layout) => {
+      vi.useFakeTimers();
+      const phone = layout === "phone";
+      mockMatchMedia(phone);
+      mockPageRenderDelayMs = 1000;
+      const action = phone ? "More actions" : "Zoom in";
+      try {
+        renderPDFViewer();
+        expect(screen.getByText("document.pdf")).toBeVisible();
+        expect(screen.getByRole("button", { name: "Close" })).toBeEnabled();
+        const actionButton = screen.getByRole("button", { name: action });
+        const pageControl = phone
+          ? screen.getByRole("button", { name: "Go to page" })
+          : screen.getByRole("textbox", { name: "Page number" });
+        expect(actionButton).toBeDisabled();
+        expect(pageControl).toBeDisabled();
+        if (phone) {
+          expect(pageControl).toHaveTextContent("1/\u2013");
+          fireEvent.click(actionButton);
+          expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+        } else {
+          expect(pageControl).toHaveValue("1");
+          expect(screen.getByText("/ \u2013")).toBeVisible();
+        }
+
+        await act(async () => {});
+        expect(getActivePdfPage()).toHaveAttribute("data-page", "1");
+        expect(actionButton).toBeDisabled();
+        expect(pageControl).toBeDisabled();
+        expect(phone ? screen.getByText("1/5") : screen.getByText("/ 5")).toBeVisible();
+        fireEvent.keyDown(screen.getByTestId("pdf-viewer-content"), { key: "ArrowRight" });
+        expect(getActivePdfPage()).toHaveAttribute("data-page", "1");
+
+        await act(() => vi.advanceTimersByTimeAsync(1000));
+        expect(actionButton).toBeEnabled();
+        expect(pageControl).toBeEnabled();
+      } finally {
+        cleanup();
+        await act(() => vi.runOnlyPendingTimersAsync());
+        vi.useRealTimers();
+      }
+    });
+
     it("delays the loading indicator initially", async () => {
       renderPDFViewer();
-      expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("pdf-loading-overlay")).not.toBeInTheDocument();
       await waitForPageNavigationReady();
     });
 
@@ -561,7 +646,7 @@ describe("PDFViewer", () => {
         await act(async () => {
           await vi.advanceTimersByTimeAsync(500);
         });
-        expect(screen.getByRole("progressbar")).toBeInTheDocument();
+        expect(screen.getByRole("status", { name: "Loading PDF" })).toBeInTheDocument();
         await act(async () => {
           await vi.advanceTimersByTimeAsync(500);
         });
@@ -646,12 +731,11 @@ describe("PDFViewer", () => {
         await act(async () => {
           await vi.advanceTimersByTimeAsync(499);
         });
-        expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+        expect(screen.queryByTestId("pdf-loading-overlay")).not.toBeInTheDocument();
         await act(async () => {
           await vi.advanceTimersByTimeAsync(1);
         });
-        expect(screen.getByRole("progressbar")).toBeInTheDocument();
-        expect(screen.getByText("Loading PDF")).toBeInTheDocument();
+        expect(screen.getByRole("status", { name: "Loading PDF" })).toBeInTheDocument();
         expect(screen.getByTestId("pdf-loading-status")).toHaveStyle({ position: "absolute", top: "calc(50% + 20px)" });
 
         await act(async () => {
@@ -684,6 +768,65 @@ describe("PDFViewer", () => {
         expect(screen.queryByTestId("pdf-loading-overlay")).not.toBeInTheDocument();
       } finally {
         downloadClick.mockRestore();
+        cleanup();
+        await act(() => vi.runOnlyPendingTimersAsync());
+        vi.useRealTimers();
+      }
+    });
+
+    it("ends a stuck parse and offers a fresh retry or the original download", async () => {
+      vi.useFakeTimers();
+      mockDocumentStalls = true;
+      const downloadClick = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+
+      try {
+        renderPDFViewer();
+        await act(() => vi.advanceTimersByTimeAsync(0));
+        expect(screen.getByTestId("pdf-document")).toBeInTheDocument();
+
+        await act(() => vi.advanceTimersByTimeAsync(29_999));
+        expect(screen.getByText("Preparing PDF")).toBeInTheDocument();
+        await act(() => vi.advanceTimersByTimeAsync(1));
+
+        const notice = within(screen.getByRole("alert"));
+        expect(notice.getByText("PDF preparation timed out. Retry or download the original file.")).toBeVisible();
+        expect(screen.queryByTestId("pdf-document")).not.toBeInTheDocument();
+        expect(mockRevokeObjectURL).toHaveBeenCalledWith("blob:mock-url-1");
+        expect(apiService.getPdfBlob).toHaveBeenCalledTimes(1);
+
+        await act(async () => fireEvent.click(notice.getByRole("button", { name: "Download" })));
+        expect(apiService.getOriginalFileBlob).toHaveBeenCalledWith("test-conn-id", "/test/document.pdf", { download: true });
+        expect(downloadClick).toHaveBeenCalledOnce();
+
+        mockDocumentStalls = false;
+        await act(async () => fireEvent.click(notice.getByRole("button", { name: "Retry" })));
+        expect(apiService.getPdfBlob).toHaveBeenCalledTimes(2);
+        expect(screen.getByTestId("pdf-document")).toHaveAttribute("data-file", "blob:mock-url-3");
+        expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      } finally {
+        downloadClick.mockRestore();
+        cleanup();
+        await act(() => vi.runOnlyPendingTimersAsync());
+        vi.useRealTimers();
+      }
+    });
+
+    it("does not time out while waiting for a PDF password", async () => {
+      vi.useFakeTimers();
+      mockPasswordRequest = true;
+
+      try {
+        renderPDFViewer();
+        await act(() => vi.advanceTimersByTimeAsync(0));
+        await act(() => vi.advanceTimersByTimeAsync(60_000));
+
+        fireEvent.change(screen.getByLabelText("PDF password"), { target: { value: "secret" } });
+        await act(async () => fireEvent.click(screen.getByRole("button", { name: "Open PDF" })));
+
+        expect(submittedPdfPassword).toBe("secret");
+        expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+        expect(apiService.getPdfBlob).toHaveBeenCalledTimes(1);
+      } finally {
         cleanup();
         await act(() => vi.runOnlyPendingTimersAsync());
         vi.useRealTimers();
@@ -774,7 +917,7 @@ describe("PDFViewer", () => {
       expect(screen.queryByRole("dialog", { name: "Unlock PDF" })).not.toBeInTheDocument();
       expect(screen.getByText(/PDF unlocking was canceled/)).toBeInTheDocument();
       expect(screen.queryByTestId("pdf-document")).not.toBeInTheDocument();
-      expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("pdf-loading-overlay")).not.toBeInTheDocument();
       if (!mobile) expect(screen.getByLabelText("Download")).toBeEnabled();
       expect(screen.queryByRole("button", { name: "Try compatibility mode" })).not.toBeInTheDocument();
       expect(mockRevokeObjectURL).toHaveBeenCalledWith("blob:mock-url-1");
@@ -827,7 +970,6 @@ describe("PDFViewer", () => {
       renderPDFViewer();
 
       await user.type(await screen.findByLabelText("PDF password"), "secret");
-      expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
       expect(screen.queryByTestId("pdf-loading-overlay")).not.toBeInTheDocument();
       expect(screen.getByTestId("pdf-document-presentation")).toHaveAttribute("inert");
       await user.click(screen.getByRole("button", { name: "Open PDF" }));
@@ -909,6 +1051,7 @@ describe("PDFViewer", () => {
 
     it.each(["original", "normalized"] as const)("reuses the loaded %s PDF bytes for mobile share", async (variant) => {
       mockMatchMedia(true);
+      const user = userEvent.setup();
       const share = vi.fn().mockRejectedValue(new DOMException("blocked", "NotAllowedError"));
       const canShare = vi.fn().mockReturnValue(true);
       const originalContent = "complete original PDF";
@@ -934,7 +1077,7 @@ describe("PDFViewer", () => {
       });
 
       await waitForPageNavigationReady();
-      await act(async () => fireEvent.click(screen.getByLabelText("Share")));
+      await user.click(openShareCommand());
 
       await waitFor(() => {
         expect(share).toHaveBeenCalledWith({
@@ -944,18 +1087,20 @@ describe("PDFViewer", () => {
       });
 
       const attachment = share.mock.calls[0]?.[0]?.files[0];
-      expect(await readBlobAsText(attachment)).toBe(variant === "normalized" ? normalizedContent : originalContent);
+      await act(async () => {
+        expect(await readBlobAsText(attachment)).toBe(variant === "normalized" ? normalizedContent : originalContent);
+      });
       expect(apiService.getPdfBlob).toHaveBeenCalledTimes(variant === "normalized" ? 2 : 1);
-      await userEvent.click(await screen.findByRole("button", { name: "Details" }));
+      await user.click(await screen.findByRole("button", { name: "Details" }));
       await screen.findByText(/"reason": "NotAllowedError"/);
-      await userEvent.keyboard("{Escape}");
+      await user.keyboard("{Escape}");
       const details = await screen.findByRole("button", { name: "Details" });
       await waitFor(() => expect(details).toHaveFocus());
       expect(mockOnClose).not.toHaveBeenCalled();
       mockCreateObjectURL.mockClear();
       const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
       try {
-        await userEvent.click(screen.getByRole("button", { name: "Download" }));
+        fireEvent.click(screen.getByRole("button", { name: "Download" }));
         expect(mockCreateObjectURL).toHaveBeenCalledExactlyOnceWith(attachment);
         expect(click).toHaveBeenCalledTimes(1);
         expect(apiService.getOriginalFileBlob).not.toHaveBeenCalled();
@@ -981,17 +1126,18 @@ describe("PDFViewer", () => {
         )
         .mockResolvedValueOnce(new Blob(["active replacement document"], { type: "application/pdf" }));
       const { rerender } = renderPDFViewer();
-      await waitFor(() => expect(screen.getByRole("button", { name: "Share" })).toBeEnabled());
-      fireEvent.click(screen.getByRole("button", { name: "Share" }));
-      await waitFor(() => expect(screen.getByRole("button", { name: "Share" })).toBeEnabled());
+      await waitForPageNavigationReady();
+      const firstChoice = openShareCommand();
+      await waitFor(() => expect(firstChoice).not.toHaveAttribute("aria-disabled", "true"));
+      await userEvent.click(firstChoice);
+      await waitFor(() => expect(share).toHaveBeenCalledOnce());
       const firstAttachment = share.mock.calls[0]?.[0]?.files[0];
       rerender(
         <SambeeThemeProvider>
           <PDFViewer {...defaultProps} path="/test/stale.pdf" />
         </SambeeThemeProvider>
       );
-      expect(screen.getByRole("button", { name: "Share" })).toBeDisabled();
-      fireEvent.click(screen.getByRole("button", { name: "Share" }));
+      expect(screen.getByRole("button", { name: "More actions" })).toBeDisabled();
       expect(share).toHaveBeenCalledTimes(1);
       await waitFor(() => expect(apiService.getPdfBlob).toHaveBeenCalledTimes(2));
       rerender(
@@ -999,15 +1145,16 @@ describe("PDFViewer", () => {
           <PDFViewer {...defaultProps} path="/test/active.pdf" />
         </SambeeThemeProvider>
       );
-      await waitFor(() => expect(screen.getByRole("button", { name: "Share" })).toBeEnabled());
+      await waitForPageNavigationReady();
+      const replacementChoice = openShareCommand();
+      await waitFor(() => expect(replacementChoice).not.toHaveAttribute("aria-disabled", "true"));
       await act(async () => resolveStale(new Blob(["late stale document"], { type: "application/pdf" })));
       await act(async () => {
-        fireEvent.click(screen.getByRole("button", { name: "Share" }));
+        fireEvent.click(replacementChoice);
         expect(await readBlobAsText(share.mock.calls[1]?.[0]?.files[0])).toBe("active replacement document");
         expect(await readBlobAsText(firstAttachment)).toBe("first document");
       });
       expect(apiService.getPdfBlob).toHaveBeenCalledTimes(3);
-      await waitFor(() => expect(screen.getByRole("button", { name: "Share" })).toBeEnabled());
     });
 
     it("never shares the failed original while PDF normalization is pending or failed", async () => {
@@ -1026,13 +1173,12 @@ describe("PDFViewer", () => {
       mockDocumentLoadErrors = [new Error("InvalidPDFException: Invalid PDF structure")];
       renderPDFViewer();
       await waitFor(() => expect(apiService.getPdfBlob).toHaveBeenCalledTimes(2));
-      const button = screen.getByRole("button", { name: "Share" });
-      expect(button).toBeDisabled();
-      fireEvent.click(button);
+      expect(screen.getByRole("button", { name: "More actions" })).toBeDisabled();
       await act(async () => rejectNormalization(Object.assign(new Error("normalization failed"), { response: { status: 403 } })));
       expect(await screen.findByText(/PDF compatibility processing could not make this file viewable/)).toBeInTheDocument();
-      expect(screen.getByRole("button", { name: "Share" })).toBeDisabled();
-      fireEvent.click(screen.getByRole("button", { name: "Share" }));
+      const button = openShareCommand();
+      expect(button).toHaveAttribute("aria-disabled", "true");
+      fireEvent.click(button);
       expect(share).not.toHaveBeenCalled();
       expect(apiService.getOriginalFileBlob).not.toHaveBeenCalled();
     });
@@ -1176,6 +1322,36 @@ describe("PDFViewer", () => {
   });
 
   describe("Page Navigation", () => {
+    it("keeps menu keys out of page navigation and allows direct entry after rotation on phones", async () => {
+      mockMatchMedia(true);
+      renderPDFViewer();
+      await waitForPageNavigationReady();
+      const counter = screen.getByRole("button", { name: "Page 1 of 5. Go to page." });
+      const more = screen.getByRole("button", { name: "More actions" });
+      await userEvent.click(more);
+      expect(screen.queryByRole("menuitem", { name: /previous page|next page/i })).not.toBeInTheDocument();
+      expect(screen.queryByRole("menuitem", { name: "Keyboard shortcuts" })).not.toBeInTheDocument();
+      await userEvent.keyboard("{ArrowDown}{ArrowRight}{Escape}");
+      await waitFor(() => expect(more).toHaveFocus());
+      expect(counter).toHaveTextContent("1/5");
+
+      await userEvent.click(more);
+      await userEvent.click(screen.getByRole("menuitem", { name: "Rotate right" }));
+      await waitFor(() => expect(more).toHaveFocus());
+      await userEvent.click(counter);
+      await userEvent.keyboard("{Escape}");
+      await waitFor(() => expect(counter).toHaveFocus());
+      expect(getActivePdfPage()).toHaveAttribute("data-page", "1");
+      await userEvent.click(counter);
+      const field = screen.getByRole("textbox", { name: "Page number" });
+      await userEvent.clear(field);
+      await userEvent.type(field, "5{Enter}");
+      await waitFor(() => expect(getActivePdfPage()).toHaveAttribute("data-page", "5"));
+      await waitFor(() => expect(screen.getByTestId("pdf-viewer-content")).toHaveFocus());
+      await userEvent.keyboard("{F1}");
+      expect(await screen.findByRole("heading", { name: "PDF viewer shortcuts" })).toBeInTheDocument();
+    });
+
     it("navigates to an internal PDF link target", async () => {
       renderPDFViewer();
 
@@ -1231,39 +1407,79 @@ describe("PDFViewer", () => {
       });
     });
 
-    it("navigates between pages with horizontal mobile swipes", async () => {
+    it("keeps the fitted canvas when a mobile swipe promotes a neighboring page", async () => {
       mockMatchMedia(true);
       renderPDFViewer();
+      await waitForPageNavigationReady();
 
       await waitFor(() => {
-        expect(getActivePdfPage()).toHaveAttribute("data-page", "1");
+        expect(getActivePdfPage().querySelector("canvas")).toBeInTheDocument();
       });
+
+      const firstCanvas = getActivePdfPage().querySelector("canvas");
+      const landscapePage = screen.getAllByTestId("pdf-page").find((page) => page.dataset["page"] === "2");
+      expect(Number(landscapePage?.dataset["scale"])).toBeCloseTo(800 / 1224);
+      const landscapeCanvas = landscapePage?.querySelector("canvas");
+      expect(landscapeCanvas).toBeInTheDocument();
 
       const content = screen.getByTestId("pdf-viewer-content");
       dragCarousel(content, 300, 200, 50, 200);
 
       await waitFor(() => {
         expect(getActivePdfPage()).toHaveAttribute("data-page", "2");
+        expect(getActivePdfPage().querySelector("canvas")).toBe(landscapeCanvas);
       });
 
       dragCarousel(content, 50, 200, 300, 200);
 
       await waitFor(() => {
         expect(getActivePdfPage()).toHaveAttribute("data-page", "1");
+        expect(getActivePdfPage().querySelector("canvas")).toBe(firstCanvas);
       });
+    });
+
+    it.each(["load", "render"] as const)("offers recovery after swiping to a page that failed to %s", async (stage) => {
+      mockMatchMedia(true);
+      const failure = new Error(`Could not ${stage} page 2`);
+      if (stage === "load") {
+        mockPageLoadErrors.set(2, failure);
+      } else {
+        mockPageRenderFailures.set(2, (reportError) => reportError?.(failure));
+      }
+      renderPDFViewer();
+      await waitForPageNavigationReady();
+      expect(getActivePdfPage()).toHaveAttribute("data-page", "1");
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+      dragCarousel(screen.getByTestId("pdf-viewer-content"), 300, 200, 50, 200);
+
+      expect(await screen.findByRole("button", { name: "Try compatibility mode" })).toBeEnabled();
+      expect(screen.getByRole("alert")).toHaveTextContent(failure.message);
+    });
+
+    it("offers recovery if rendering fails after swiping to a page that was still rendering", async () => {
+      mockMatchMedia(true);
+      const failRender = vi.fn<(reportError?: (error: Error) => void) => void>();
+      mockPageRenderFailures.set(2, failRender);
+      renderPDFViewer();
+      await waitForPageNavigationReady();
+      await waitFor(() => expect(failRender).toHaveBeenCalledTimes(1));
+
+      dragCarousel(screen.getByTestId("pdf-viewer-content"), 300, 200, 50, 200);
+      await waitFor(() => expect(getActivePdfPage()).toHaveAttribute("data-page", "2"));
+      act(() => failRender.mock.calls[0]?.[0]?.(new Error("Could not render page 2")));
+
+      expect(await screen.findByRole("button", { name: "Try compatibility mode" })).toBeEnabled();
+      expect(screen.getByRole("alert")).toHaveTextContent("Could not render page 2");
     });
 
     it("moves the page track during a mobile drag and prevents text selection", async () => {
       mockMatchMedia(true);
       renderPDFViewer();
 
-      await waitFor(() => {
-        expect(screen.getByTestId("pdf-swipe-track")).toBeInTheDocument();
-      });
-
       const content = screen.getByTestId("pdf-viewer-content");
+      await waitFor(() => expect(content).toHaveStyle({ touchAction: "none", userSelect: "none" }));
       const track = screen.getByTestId("pdf-swipe-track");
-      expect(content).toHaveStyle({ touchAction: "pan-y", userSelect: "none" });
       const initialTransform = track.style.transform;
 
       fireEvent.pointerDown(content, {
@@ -1285,7 +1501,7 @@ describe("PDFViewer", () => {
 
       await waitFor(() => {
         expect(track.style.transform).not.toBe(initialTransform);
-        expect(track.style.transform).toMatch(/(?:\+ -|- )[1-9]\d*px/);
+        expect(track.style.transform).toMatch(/translate3d\(-[1-9]\d*px/);
       });
 
       fireEvent.pointerUp(window, { pointerId: 1, pointerType: "touch", isPrimary: true, clientX: 200, clientY: 200 });
@@ -1295,15 +1511,17 @@ describe("PDFViewer", () => {
       mockMatchMedia(true);
       renderPDFViewer();
 
+      await waitForPageNavigationReady();
       await waitFor(() => {
         expect(getActivePdfPage()).toHaveAttribute("data-page", "1");
       });
 
       dragCarousel(screen.getByTestId("pdf-viewer-content"), 300, 200, 50, 200);
 
-      const pageInput = screen.getByRole("textbox");
+      fireEvent.click(screen.getByRole("button", { name: /Go to page/ }));
+      const pageInput = screen.getByRole("textbox", { name: "Page number" });
       fireEvent.change(pageInput, { target: { value: "4" } });
-      fireEvent.blur(pageInput);
+      fireEvent.click(screen.getByRole("button", { name: "Go" }));
 
       await waitFor(() => {
         expect(getActivePdfPage()).toHaveAttribute("data-page", "4");
@@ -1385,9 +1603,7 @@ describe("PDFViewer", () => {
       mockMatchMedia(true);
       renderPDFViewer();
 
-      await waitFor(() => {
-        expect(getActivePdfPage()).toHaveAttribute("data-page", "1");
-      });
+      await waitForPageNavigationReady();
 
       const initialScale = getActivePdfPage().getAttribute("data-scale");
       fireEvent.keyDown(document, { key: "+" });
@@ -1397,11 +1613,63 @@ describe("PDFViewer", () => {
       });
 
       const content = screen.getByTestId("pdf-viewer-content");
-      expect(content).toHaveStyle({ touchAction: "auto", userSelect: "auto" });
+      expect(content).toHaveStyle({ touchAction: "none", userSelect: "auto" });
       fireEvent.pointerDown(content, { pointerId: 1, pointerType: "touch", isPrimary: true, clientX: 300, clientY: 200 });
       fireEvent.pointerUp(content, { pointerId: 1, pointerType: "touch", isPrimary: true, clientX: 200, clientY: 200 });
 
       expect(screen.getByTestId("pdf-page")).toHaveAttribute("data-page", "1");
+    });
+
+    it("previews a pinch without rerendering, commits zoom without turning the page, and can reset", async () => {
+      mockMatchMedia(true);
+      renderPDFViewer();
+      await waitForPageNavigationReady();
+
+      const content = screen.getByTestId("pdf-viewer-content");
+      const page = getActivePdfPage();
+      const surface = page.closest<HTMLElement>("[data-page-number]");
+      if (!surface) throw new Error("Missing PDF page surface");
+      vi.spyOn(surface, "getBoundingClientRect").mockImplementation(
+        () => new DOMRect(100, 0, Number.parseFloat(surface.style.width), Number.parseFloat(surface.style.height))
+      );
+      vi.spyOn(content, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 800, 600));
+      const snapshot = surface.querySelector<HTMLCanvasElement>("canvas[hidden]");
+      if (!snapshot) throw new Error("Missing PDF zoom preview canvas");
+      const drawImage = vi.fn();
+      vi.spyOn(snapshot, "getContext").mockReturnValue({ drawImage } as unknown as CanvasRenderingContext2D);
+      const originalScale = Number(page.dataset["scale"]);
+      const originalCanvas = page.querySelector("canvas");
+      const touches = (left: number, right: number) => [
+        { identifier: 1, target: content, clientX: left, clientY: 250 },
+        { identifier: 2, target: content, clientX: right, clientY: 250 },
+      ];
+
+      fireEvent.pointerDown(content, { pointerId: 1, pointerType: "touch", isPrimary: true, clientX: 500, clientY: 250, buttons: 1 });
+      fireEvent.pointerMove(window, { pointerId: 1, pointerType: "touch", clientX: 250, clientY: 250, buttons: 1 });
+      fireEvent.touchStart(content, { touches: touches(250, 350) });
+      fireEvent.touchMove(content, { touches: touches(200, 400) });
+      expect(surface.style.transform).toContain("scale(2)");
+      expect(page.querySelector("canvas")).toBe(originalCanvas);
+      expect(Number(page.dataset["scale"])).toBe(originalScale);
+
+      mockPageRenderDelayMs = 100;
+      fireEvent.touchEnd(content, { touches: touches(200, 400).slice(0, 1) });
+      fireEvent.pointerUp(window, { pointerId: 1, pointerType: "touch", clientX: 200, clientY: 250 });
+      expect(getActivePdfPage()).toHaveAttribute("data-page", "1");
+      expect(Number(page.dataset["scale"])).toBeCloseTo(2 * originalScale);
+      expect(drawImage).toHaveBeenCalledWith(originalCanvas, 0, 0);
+      expect(snapshot).not.toHaveAttribute("hidden");
+      await waitFor(() => expect(snapshot).toHaveAttribute("hidden"));
+
+      const { scrollLeft, scrollTop } = content;
+      dragCarousel(content, 400, 250, 150, 200);
+      expect(content.scrollLeft).toBeGreaterThan(scrollLeft);
+      expect(content.scrollTop).toBeGreaterThan(scrollTop);
+      expect(getActivePdfPage()).toHaveAttribute("data-page", "1");
+      fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+      fireEvent.click(screen.getByRole("menuitem", { name: "Reset zoom" }));
+      expect(Number(page.dataset["scale"])).toBe(originalScale);
+      expect(screen.getByTestId("pdf-swipe-track")).toBeInTheDocument();
     });
 
     it("respects page boundaries (1 to numPages)", async () => {
@@ -1529,13 +1797,27 @@ describe("PDFViewer", () => {
       });
 
       await viewerSearch.openSearch("dimm");
+      expect(screen.getByText("Loading...")).toBeVisible();
 
       await waitFor(
         () => {
           expect(findPageCounterText("1 / 2")).toBeInTheDocument();
+          expect(screen.queryByText("Loading...")).not.toBeInTheDocument();
         },
         { timeout: 2000 }
       );
+    });
+
+    it("keeps Search enabled for a PDF with no extractable text", async () => {
+      mockTextlessPdf = true;
+      renderPDFViewer();
+      await waitForPageNavigationReady();
+
+      expect(screen.queryByText(/PDF contains no text layer/)).not.toBeInTheDocument();
+      const searchInput = await viewerSearch.openSearch();
+      expect(await screen.findByText(/PDF contains no text layer/)).toBeVisible();
+      expect(searchInput).toHaveAttribute("readonly");
+      expect(screen.getByRole("button", { name: "Search" })).toBeEnabled();
     });
 
     it("rebuilds highlights when navigating to later pages with split text-layer spans", async () => {
@@ -1682,10 +1964,7 @@ describe("PDFViewer", () => {
 
     it("focuses the search input when Ctrl+F opens the search panel", async () => {
       renderPDFViewer();
-
-      await waitFor(() => {
-        expect(screen.getByTestId("pdf-page")).toBeInTheDocument();
-      });
+      await waitForPageNavigationReady();
 
       fireEvent.keyDown(document, { key: "f", ctrlKey: true });
 
@@ -1775,9 +2054,7 @@ describe("PDFViewer", () => {
     it("zooms in on Plus/Equals", async () => {
       renderPDFViewer();
 
-      await waitFor(() => {
-        expect(screen.getByTestId("pdf-page")).toBeInTheDocument();
-      });
+      await waitForZoomControlsReady();
 
       const initialScale = screen.getByTestId("pdf-page").getAttribute("data-scale");
 
@@ -1792,25 +2069,13 @@ describe("PDFViewer", () => {
     it("zooms out on Minus/Underscore", async () => {
       renderPDFViewer();
 
-      await waitFor(() => {
-        expect(screen.getByTestId("pdf-page")).toBeInTheDocument();
-      });
-
-      // Zoom in first
-      fireEvent.keyDown(document, { key: "+" });
-
-      await waitFor(() => {
-        expect(screen.getByTestId("pdf-page")).toBeInTheDocument();
-      });
-
-      const scaleAfterZoomIn = screen.getByTestId("pdf-page").getAttribute("data-scale");
-
-      // Zoom out
+      await waitForZoomControlsReady();
+      const initialScale = Number(screen.getByTestId("pdf-page").getAttribute("data-scale"));
       fireEvent.keyDown(document, { key: "-" });
 
       await waitFor(() => {
-        const newScale = screen.getByTestId("pdf-page").getAttribute("data-scale");
-        expect(newScale).not.toBe(scaleAfterZoomIn);
+        const newScale = Number(screen.getByTestId("pdf-page").getAttribute("data-scale"));
+        expect(newScale).toBeLessThan(initialScale);
       });
     });
   });
@@ -1820,12 +2085,8 @@ describe("PDFViewer", () => {
       renderPDFViewer();
 
       await waitFor(() => {
-        expect(screen.getByTestId("pdf-page")).toBeInTheDocument();
+        expect(Number(screen.getByTestId("pdf-page").dataset["scale"])).toBeCloseTo(600 / 792);
       });
-
-      // Component doesn't display mode text, just verify page renders with scale
-      const page = screen.getByTestId("pdf-page");
-      expect(page).toHaveAttribute("data-scale");
     });
 
     it("fits landscape pages using their own viewport and settles after navigation", async () => {

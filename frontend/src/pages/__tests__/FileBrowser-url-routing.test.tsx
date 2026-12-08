@@ -19,12 +19,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as companionHook from "../../hooks/useCompanion";
 import api from "../../services/api";
 import { authSession } from "../../services/authSession";
-import { type ApiMock, setupSuccessfulApiMocks } from "../../test/helpers";
+import { resetCurrentUserSettingsStoreForTests } from "../../services/userSettingsStore";
+import { type ApiMock, createMockCurrentUserSettings, setupSuccessfulApiMocks } from "../../test/helpers";
 import { FileType } from "../../types";
 import type { ViewerComponentProps } from "../../utils/FileTypeRegistry";
 import { type BrowseRouteState, parseBrowseRoute, serializeBrowseRoute } from "../FileBrowser/routing";
 import { ACTIVE_PANE_QUERY_KEY, RIGHT_PANE_QUERY_KEY } from "../FileBrowser/types";
-import { mockDirectoryListing, renderBrowserAndFlush } from "./FileBrowser.test.utils";
+import { mockConnections, mockDirectoryListing, renderBrowserAndFlush } from "./FileBrowser.test.utils";
 
 const expectDirectoryLoad = (connectionId: string, path: string) => {
   expect(api.listDirectory).toHaveBeenCalledWith(
@@ -70,11 +71,13 @@ vi.mock("../../components/Settings/SettingsDialog", () => ({
     category,
     onNavigate,
     onClose,
+    onConnectionsChanged,
   }: {
     open: boolean;
     category: string;
     onNavigate: (value: string) => void;
     onClose: () => void;
+    onConnectionsChanged: () => void;
   }) =>
     open ? (
       <div data-testid="settings-dialog" data-category={category}>
@@ -86,6 +89,9 @@ vi.mock("../../components/Settings/SettingsDialog", () => ({
         </button>
         <button type="button" onClick={onClose}>
           Close Settings
+        </button>
+        <button type="button" onClick={onConnectionsChanged}>
+          Refresh Connections
         </button>
       </div>
     ) : null,
@@ -107,6 +113,134 @@ describe("FileBrowser — URL Routing (Phase 3)", () => {
     localStorage.removeItem("companion_secret");
 
     setupSuccessfulApiMocks(api as unknown as ApiMock);
+  });
+
+  describe("default pane layout", () => {
+    beforeEach(() => {
+      localStorage.clear();
+      sessionStorage.clear();
+      resetCurrentUserSettingsStoreForTests();
+      const settings = createMockCurrentUserSettings();
+      vi.mocked(api.getCurrentUserSettings).mockResolvedValue({
+        ...settings,
+        browser: { ...settings.browser, pane_mode: "dual" },
+      });
+    });
+
+    it("opens two panes on a fresh desktop workspace", async () => {
+      const { router } = await renderBrowserAndFlush("/browse");
+      await waitFor(() => expect(screen.getAllByTestId("file-list-container")).toHaveLength(2));
+      expect(router.state.location.pathname).toBe("/browse/smb/test-server-1");
+      expect(new URLSearchParams(router.state.location.search).get("p2")).toBe("smb/test-server-1");
+      expect(new URLSearchParams(router.state.location.search).get("active")).toBeNull();
+    });
+
+    it("opens the selected local drive in both panes", async () => {
+      vi.spyOn(companionHook, "useCompanion").mockReturnValue({
+        status: "paired",
+        drives: [{ id: "c", name: "Test drive", drive_type: "fixed" }],
+        loading: false,
+        initiatePairing: vi.fn(),
+        confirmPairing: vi.fn(),
+        refresh: vi.fn(),
+      });
+      const settings = createMockCurrentUserSettings();
+      vi.mocked(api.getCurrentUserSettings).mockResolvedValue({
+        ...settings,
+        browser: { ...settings.browser, pane_mode: "dual", selected_connection_id: "local-drive:c" },
+      });
+
+      const { router } = await renderBrowserAndFlush("/browse");
+      await waitFor(() => expect(router.state.location.pathname).toBe("/browse/local/c"));
+      await waitFor(() => expect(screen.getAllByTestId("file-list-container")).toHaveLength(2));
+      expect(new URLSearchParams(router.state.location.search).get("p2")).toBe("local/c");
+    });
+
+    it("opens both panes when a local drive is selected from the welcome screen", async () => {
+      vi.mocked(api.getConnections).mockResolvedValue([]);
+      vi.spyOn(companionHook, "useCompanion").mockReturnValue({
+        status: "paired",
+        drives: [{ id: "c", name: "Test drive", drive_type: "fixed" }],
+        loading: false,
+        initiatePairing: vi.fn(),
+        confirmPairing: vi.fn(),
+        refresh: vi.fn(),
+      });
+
+      const { router } = await renderBrowserAndFlush("/browse");
+      await screen.findByText(/adding your first SMB network share/i);
+      await userEvent.setup().click(screen.getByRole("combobox", { name: /select connection/i }));
+      await userEvent.setup().click(screen.getByText("Test drive"));
+      await waitFor(() => expect(new URLSearchParams(router.state.location.search).get("p2")).toBe("local/c"));
+      await waitFor(() => expect(screen.getAllByTestId("file-list-container")).toHaveLength(2));
+      expect(screen.queryByText("Welcome to Sambee!")).not.toBeInTheDocument();
+    });
+
+    it("does not show the welcome screen when a selected local drive fails to load", async () => {
+      vi.mocked(api.getConnections).mockResolvedValue([]);
+      vi.mocked(api.listDirectory).mockRejectedValue(new Error("Local drive unavailable"));
+      await renderBrowserAndFlush("/browse/local/c");
+      await screen.findByRole("alert");
+      expect(screen.queryByText("Welcome to Sambee!")).not.toBeInTheDocument();
+    });
+
+    it("respects a saved single-pane preference", async () => {
+      vi.mocked(api.getCurrentUserSettings).mockResolvedValue(createMockCurrentUserSettings());
+      const { router } = await renderBrowserAndFlush("/browse");
+      await waitFor(() => expect(router.state.location.pathname).toBe("/browse/smb/test-server-1"));
+      expect(screen.getAllByTestId("file-list-container")).toHaveLength(1);
+      expect(new URLSearchParams(router.state.location.search).has("p2")).toBe(false);
+    });
+
+    it("keeps a direct single-pane link single", async () => {
+      const { router } = await renderBrowserAndFlush("/browse/smb/test-server-1/Documents");
+      await waitFor(() => expectDirectoryLoad("conn-1", "Documents"));
+      expect(screen.getAllByTestId("file-list-container")).toHaveLength(1);
+      expect(router.state.location.search).toBe("");
+    });
+
+    it("keeps the welcome screen single and opens two panes after the first connection is added", async () => {
+      vi.mocked(api.getConnections).mockResolvedValue([]);
+      const { router } = await renderBrowserAndFlush("/browse");
+      await screen.findByText(/adding your first SMB network share/i);
+      expect(screen.queryAllByTestId("file-list-container")).toHaveLength(0);
+      expect(api.updateCurrentUserSettings).not.toHaveBeenCalledWith({ field: "browser.pane_mode", value: "single" }, expect.anything());
+
+      await userEvent.setup().click(screen.getByRole("button", { name: "adding your first SMB network share" }));
+      vi.mocked(api.getConnections).mockResolvedValue(mockConnections);
+      await userEvent.setup().click(await screen.findByRole("button", { name: "Refresh Connections" }));
+      await waitFor(() => expect(new URLSearchParams(router.state.location.search).get("p2")).toBe("smb/test-server-1"));
+      await waitFor(() => expect(screen.getAllByTestId("file-list-container")).toHaveLength(2));
+      await userEvent.setup().click(screen.getByRole("button", { name: "Close Settings" }));
+      await waitFor(() => {
+        expect(screen.queryByTestId("settings-dialog")).not.toBeInTheDocument();
+        expect(screen.getAllByTestId("file-list-container")).toHaveLength(2);
+      });
+      expect(router.state.location.pathname).toBe("/browse/smb/test-server-1");
+      expect(new URLSearchParams(router.state.location.search).get("p2")).toBe("smb/test-server-1");
+      expect(new URLSearchParams(router.state.location.search).has("settings")).toBe(false);
+    });
+
+    it("keeps a fresh mobile workspace in single-pane mode", async () => {
+      vi.stubGlobal(
+        "matchMedia",
+        vi.fn((query: string) => ({
+          matches: query.includes("max-width"),
+          media: query,
+          onchange: null,
+          addListener: vi.fn(),
+          removeListener: vi.fn(),
+          addEventListener: vi.fn(),
+          removeEventListener: vi.fn(),
+          dispatchEvent: vi.fn(),
+        }))
+      );
+      const { router } = await renderBrowserAndFlush("/browse");
+      await waitFor(() => expect(router.state.location.pathname).toBe("/browse/smb/test-server-1"));
+      expect(screen.getAllByTestId("file-list-container")).toHaveLength(1);
+      expect(new URLSearchParams(router.state.location.search).has("p2")).toBe(false);
+      expect(api.updateCurrentUserSettings).not.toHaveBeenCalledWith({ field: "browser.pane_mode", value: "single" }, expect.anything());
+    });
   });
 
   // --------------------------------------------------------------------------

@@ -692,7 +692,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
   // Dual-Pane State
   // ──────────────────────────────────────────────────────────────────────────
 
-  /** Layout mode: single pane (default) or side-by-side dual pane. */
+  /** Layout mode: single pane or side-by-side dual pane. */
   const [paneMode, setPaneMode] = useState<PaneMode>(() => {
     // If the URL contains a p2 query parameter, activate dual mode automatically
     const urlP2 = new URLSearchParams(window.location.search).get(RIGHT_PANE_QUERY_KEY);
@@ -1637,7 +1637,9 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
         return;
       }
 
-      const rightTarget = getCurrentRightTarget();
+      const rightTarget =
+        getCurrentRightTarget() ??
+        (!currentRoute.left && !useCompactLayout && readFileBrowserPaneModePreference() === "dual" ? leftTarget : null);
       navigateToBrowseState(
         {
           left: leftTarget,
@@ -1647,7 +1649,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
         options
       );
     },
-    [activePaneId, allConnections, getCurrentRightTarget, navigate, navigateToBrowseState]
+    [activePaneId, allConnections, currentRoute.left, getCurrentRightTarget, navigate, navigateToBrowseState, useCompactLayout]
   );
 
   const navigateRightPane = useCallback(
@@ -1929,10 +1931,11 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
           : loadedConnections[0]?.id;
 
       if (autoSelectedConnectionId) {
+        const target = buildBrowseRouteTarget(autoSelectedConnectionId, "", mergeConnections(loadedConnections, companion.drives));
         navigateToBrowseState(
           {
-            left: buildBrowseRouteTarget(autoSelectedConnectionId, "", mergeConnections(loadedConnections, companion.drives)),
-            right: null,
+            left: target,
+            right: !useCompactLayout && readFileBrowserPaneModePreference() === "dual" ? target : null,
             activePaneId: "left",
           },
           { replace: true }
@@ -1947,6 +1950,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
       navigateToBrowseState,
       params.targetId,
       params.targetType,
+      useCompactLayout,
       workspaceClaim,
     ]
   );
@@ -2051,7 +2055,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
     (nextResolvedRoute: typeof resolvedRoute, applyLeft: typeof leftApplyLocation, applyRight: typeof rightApplyLocation) => {
       if (!workspaceClaim) return;
       const initialHydration = !hasHydratedPaneTabsRef.current;
-      if (!hasHydratedPaneTabsRef.current) {
+      if (!hasHydratedPaneTabsRef.current && nextResolvedRoute.left) {
         hasHydratedPaneTabsRef.current = true;
         const savedTabsRecord = workspaceClaim.record;
         if (savedTabsRecord) {
@@ -2090,7 +2094,9 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
       setPaneMode((currentPaneMode) => (currentPaneMode === nextPaneMode ? currentPaneMode : nextPaneMode));
       setActivePaneId((currentActivePaneId) => (currentActivePaneId === nextActivePaneId ? currentActivePaneId : nextActivePaneId));
 
-      setFileBrowserPaneModePreference(nextPaneMode);
+      if (nextResolvedRoute.left && !useCompactLayout) {
+        setFileBrowserPaneModePreference(nextPaneMode);
+      }
       try {
         localStorage.setItem(ACTIVE_PANE_STORAGE_KEY, nextActivePaneId);
       } catch (error) {
@@ -4817,10 +4823,11 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
         const sortedByName = [...availableConnections].sort((a, b) => compareLocalizedStrings(a.name, b.name));
         const firstConnection = sortedByName[0];
         if (firstConnection) {
+          const target = buildBrowseRouteTarget(firstConnection.id, "", availableConnections);
           navigateToBrowseState(
             {
-              left: buildBrowseRouteTarget(firstConnection.id, "", availableConnections),
-              right: null,
+              left: target,
+              right: !leftConnId && !useCompactLayout && readFileBrowserPaneModePreference() === "dual" ? target : null,
               activePaneId: "left",
             },
             { replace: true }
@@ -4844,6 +4851,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
     navigate,
     navigateToBrowseState,
     rightPane,
+    useCompactLayout,
   ]);
 
   // ── Computed values for the active pane (used in toolbar / mobile) ────────
@@ -4981,6 +4989,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
                     onOpenSettings={handleOpenSettings}
                     systemHealth={{
                       visible: systemHealth.visible,
+                      checkingVisibility: systemHealth.checkingVisibility,
                       severity: systemHealth.severity,
                       headline: systemHealth.headline,
                       onOpen: () => openSystemHealth(quickBarPane.listContainerEl),
@@ -5042,6 +5051,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
             companionLifecycleStatus={companionLifecycleStatus}
             loadingConnections={loadingConnections}
             connectionsCount={connections.length}
+            hasSelectedLocation={Boolean(leftPane.connectionId)}
             backendAvailabilityStatus={backendAvailability.status}
             hasUsableContent={Boolean(leftPane.connectionId) && !leftPane.directoryUnavailable}
             onReload={() => {

@@ -3,7 +3,7 @@ import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirro
 import { bracketMatching, defaultHighlightStyle, indentOnInput, syntaxHighlighting } from "@codemirror/language";
 import { highlightSelectionMatches, search } from "@codemirror/search";
 import type { Extension } from "@codemirror/state";
-import { drawSelection, EditorView, highlightActiveLine, keymap } from "@codemirror/view";
+import { drawSelection, EditorView, highlightActiveLine, keymap, scrollPastEnd } from "@codemirror/view";
 import { buildSelectionLayerExtension } from "./buildEditorSelectionLayer";
 import { sourceRegexSearchLifecycle } from "./sourceRegexSearch";
 import { sourceReplacementFeedbackExtension } from "./sourceReplacementFeedback";
@@ -88,6 +88,7 @@ export function buildCommonEditorExtensions({
     sourceReplacementFeedbackExtension,
     ...(includeSelectionMatches ? [highlightSelectionMatches()] : []),
     highlightActiveLine(),
+    scrollPastEnd(),
     ...(lineWrapping ? [EditorView.lineWrapping] : []),
     keymap.of([indentWithTab, ...closeBracketsKeymap, ...editorViewportScrollKeymap, ...defaultKeymap, ...historyKeymap]),
   ];

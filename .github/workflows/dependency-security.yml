@@ -37,7 +37,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
 
@@ -51,7 +51,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
 
@@ -65,4 +65,12 @@ jobs:
         run: cargo install cargo-audit --version 0.22.1 --locked
 
       - name: Audit Rust dependencies
-        run: cd companion/src-tauri && cargo audit
+        working-directory: companion/src-tauri
+        run: |
+          graph=$(cargo tree --locked --target all --all-features --prefix none --format '{p}')
+          if grep -q '^chrono v' <<< "$graph"; then
+            echo "::error::Chrono is active in Companion. Remove the dependency or remove the audit exception."
+            exit 1
+          fi
+          # serde_with lists inactive optional Chrono in Cargo.lock. Remove this exception when that entry is gone.
+          cargo audit --ignore RUSTSEC-2026-0543

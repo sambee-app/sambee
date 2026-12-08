@@ -8885,9 +8885,10 @@ mod tests {
                 }),
                 space_probe: available_disk_bytes,
             });
+            lock(&source.status).unwrap().watcher_retry_at = Instant::now() + FAILURE_RETRY_MAX;
             source.scan(&budget).unwrap();
             let accepted = lock(&source.writer).unwrap().as_ref().unwrap().accepted_generation().unwrap();
-            lock(&source.watcher).unwrap().take();
+            assert!(lock(&source.watcher).unwrap().is_none());
             let reader = lock(&source.reader).unwrap().as_ref().unwrap().clone();
             let cancelled = Arc::new(AtomicBool::new(false));
             let before = reader.search("stable old gone", 3, false, &cancelled, false).unwrap();
@@ -8982,6 +8983,7 @@ mod tests {
             assert!(lock(&source.observations).unwrap().producers.is_empty());
             source.fail(&refusal, &budget);
             Arc::get_mut(&mut budget).unwrap().space_probe = available_disk_bytes;
+            lock(&source.status).unwrap().retry_at = Instant::now() + FAILURE_RETRY_MAX;
             source.reconcile(&budget, &scans).unwrap();
             assert_eq!(
                 reader
@@ -9006,6 +9008,7 @@ mod tests {
             // Observed changes keep coverage. Only the injected loss marks it uncertain on the next flush.
             assert_eq!(after.coverage, before.coverage);
             assert!(lock(&source.observations).unwrap().uncertain);
+            assert!(lock(&source.observations).unwrap().pending.is_empty());
             source.flush(&budget).unwrap();
             assert_eq!(reader.search("stable", 3, false, &cancelled, false).unwrap().coverage, "uncertain");
             assert!(lock(&source.observations).unwrap().verification_required);

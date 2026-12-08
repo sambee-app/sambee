@@ -30,6 +30,7 @@ pub mod pairing;
 #[cfg(feature = "recovery-verification")]
 mod recovery_verification;
 pub mod target_resolution;
+mod timestamp;
 pub mod watcher;
 
 use std::net::SocketAddr;

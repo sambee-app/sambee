@@ -34,7 +34,7 @@ import {
 import { FORM_SURFACE_CSS_VARIABLE, getOverlaySurfaceTokens, OVERLAY_SURFACE_CSS_VARIABLE } from "../../theme/palette";
 import { DirectionalBackButton } from "../DirectionalBackButton";
 
-interface ResponsiveDialogShellProps {
+export interface ResponsiveDialogShellProps {
   open: boolean;
   onClose: () => void;
   disableClose?: boolean;
@@ -213,6 +213,8 @@ export function ResponsiveDialogShell({
             transition: { onEntered: onTransitionEntered, onExited: onTransitionExited },
             paper: {
               ref: paperRef,
+              "aria-labelledby": titleId,
+              "aria-describedby": description ? descriptionId : undefined,
               sx: [
                 (currentTheme) => ({ ...mobileFullscreenDrawerPaperSx, ...getSurfaceSx(currentTheme) }),
                 ...(Array.isArray(paperSx) ? paperSx : paperSx ? [paperSx] : []),

@@ -1,4 +1,17 @@
-import { ArrowBack, ArrowForward, Close, Download, IosShare, RotateLeft, RotateRight, Search, ZoomIn, ZoomOut } from "@mui/icons-material";
+import {
+  ArrowBack,
+  ArrowForward,
+  Close,
+  Delete,
+  Download,
+  FindReplace,
+  RotateLeft,
+  RotateRight,
+  Search,
+  Share,
+  ZoomIn,
+  ZoomOut,
+} from "@mui/icons-material";
 import { Box, Button, IconButton, TextField, Typography, useMediaQuery, useTheme } from "@mui/material";
 import React, { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -7,6 +20,9 @@ import { withShortcut } from "../../hooks/useKeyboardShortcuts";
 import { PAGE_INPUT, RESPONSIVE_FONT_SIZE, TOOLBAR_HEIGHT, Z_INDEX } from "../../theme/constants";
 import { getViewerToolbarForegroundColors, VIEWER_DEFAULTS } from "../../theme/viewerStyles";
 import { CompactBadge as Chip } from "../CompactBadge";
+import { DesktopViewerActionMenu } from "./DesktopViewerActionMenu";
+import { PhonePdfPageJump } from "./PhonePdfPageJump";
+import { PHONE_VIEWER_TOUCH_TARGET_PX, PhoneViewerToolbar, phoneViewerPositionSx, ViewerFindScope } from "./PhoneViewerToolbar";
 
 export const VIEWER_SEARCH_INPUT_ATTRIBUTE = "data-viewer-search-input";
 
@@ -38,6 +54,7 @@ export interface NavigationState {
   /** Position to show while the selected item is still loading. */
   displayedIndex?: number;
   totalItems: number;
+  reservePosition?: boolean;
   onNext?: () => void;
   onPrevious?: () => void;
 }
@@ -81,10 +98,12 @@ export interface SearchState {
   /** Keep the toolbar search control collapsed while another surface owns the panel. */
   hideSearchPanel?: boolean;
   onSearchPanelToggle?: (open: boolean) => void;
+  onOpenReplace?: () => void;
   onSearchClose?: (reason: "escape" | "toggle") => void;
   clearSearchOnClose?: boolean;
   isSearchable?: boolean;
   searchUnavailableTitle?: string;
+  status?: { message: string; pending?: boolean };
 }
 
 export interface ViewerControlsProps {
@@ -92,6 +111,14 @@ export interface ViewerControlsProps {
   filename: string;
   /** Optional adornment rendered next to the filename */
   filenameAdornment?: React.ReactNode;
+  phoneStatus?: { readOnly?: boolean; unsaved?: boolean };
+  reserveSave?: boolean;
+  reserveDelete?: boolean;
+  deleteNavigationPending?: boolean;
+  desktopActions?: { primary?: ViewerToolbarAction; keepPrimaryFocusable?: boolean; menu: ViewerToolbarAction[] };
+  phoneActions?: ViewerToolbarAction[];
+  editorSearchPanel?: React.ReactNode;
+  contentRef?: React.RefObject<HTMLElement | null>;
   /** Configuration for which controls to show */
   config: ViewerControlsConfig;
   /** Close handler */
@@ -114,13 +141,14 @@ export interface ViewerControlsProps {
   onDownload?: () => void;
   /** Share handler (optional) */
   onShare?: () => void;
-  shareControl?: React.ReactNode;
   /** Warm share payload on early user intent (optional) */
   onShareIntent?: () => void;
   /** Disable share button while work is in progress */
   shareDisabled?: boolean;
   /** Disable page and viewing controls while content is unavailable */
   controlsDisabled?: boolean;
+  /** Keep temporarily disabled controls at full contrast. */
+  controlsPending?: boolean;
   /** Override gallery navigation disable behavior when navigation remains safe */
   navigationDisabled?: boolean;
   /** Disable download while the source is not yet available */
@@ -142,9 +170,14 @@ interface ViewerToolbarActionBase {
   id: string;
   onClick: () => void;
   label: string;
+  icon: React.ReactNode;
   ariaLabel?: string;
   title?: string;
   disabled?: boolean;
+  placement?: "save" | "delete";
+  opens?: "find" | "dialog";
+  busy?: boolean;
+  onIntent?: () => void;
 }
 
 export interface ViewerButtonToolbarAction extends ViewerToolbarActionBase {
@@ -154,7 +187,6 @@ export interface ViewerButtonToolbarAction extends ViewerToolbarActionBase {
 
 export interface ViewerIconToolbarAction extends ViewerToolbarActionBase {
   kind: "icon";
-  icon: React.ReactNode;
 }
 
 export type ViewerToolbarAction = ViewerButtonToolbarAction | ViewerIconToolbarAction;
@@ -198,16 +230,24 @@ export const ViewerControls: React.FC<ViewerControlsProps> = ({
   pageNavigation,
   zoom,
   filenameAdornment,
+  phoneStatus,
+  reserveSave = false,
+  reserveDelete = false,
+  deleteNavigationPending = false,
+  desktopActions,
+  phoneActions,
+  editorSearchPanel,
+  contentRef,
   rotation,
   search,
   actions,
   toolbarAccessory,
   onDownload,
   onShare,
-  shareControl,
   onShareIntent,
   shareDisabled = false,
   controlsDisabled = false,
+  controlsPending = false,
   navigationDisabled = controlsDisabled,
   downloadDisabled = false,
   toolbarBackground = VIEWER_DEFAULTS.TOOLBAR_BG,
@@ -218,17 +258,23 @@ export const ViewerControls: React.FC<ViewerControlsProps> = ({
   const isMobile = useMediaQuery(theme.breakpoints.down("sm"));
   const { t } = useTranslation();
   const toolbarForegrounds = getViewerToolbarForegroundColors(toolbarText);
+  const pageControlsDisabled = controlsDisabled || !pageNavigation?.totalPages;
+  const previousPageUnavailable = pageNavigation !== undefined && pageNavigation.currentPage <= 1;
+  const nextPageUnavailable = Boolean(pageNavigation?.totalPages && pageNavigation.currentPage >= pageNavigation.totalPages);
+  const useDesktopSearchOverlay = Boolean(desktopActions || config.pageNavigation) && !isMobile;
   const [pageInput, setPageInput] = useState(pageNavigation ? pageNavigation.currentPage.toString() : "");
   const [localShowSearch, setLocalShowSearch] = useState(false);
+  const searchButtonRef = useRef<HTMLButtonElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
 
   // Use controlled search panel state if provided, otherwise use local state
-  const showSearch = !search?.hideSearchPanel && (search?.searchPanelOpen !== undefined ? search.searchPanelOpen : localShowSearch);
+  const showSearch = !controlsPending && !search?.hideSearchPanel && (search?.searchPanelOpen ?? localShowSearch);
   const searchTextLength = search?.searchText.length ?? 0;
   const searchMatches = search?.searchMatches ?? 0;
   const currentMatch = search?.currentMatch ?? 0;
   const currentPage = pageNavigation?.currentPage;
   const canNavigateSearch = searchMatches > 0;
+  const searchSurfaceOpen = !controlsPending && (search?.searchPanelOpen ?? showSearch);
   const previousShowSearchRef = useRef(showSearch);
   const closeSearch = (reason: "escape" | "toggle") => {
     setShowSearch(false);
@@ -238,6 +284,9 @@ export const ViewerControls: React.FC<ViewerControlsProps> = ({
     }
 
     search?.onSearchClose?.(reason);
+    if (useDesktopSearchOverlay && showSearch && !contentRef?.current?.contains(document.activeElement)) {
+      searchButtonRef.current?.focus({ preventScroll: true });
+    }
   };
 
   const setShowSearch = (open: boolean) => {
@@ -285,7 +334,7 @@ export const ViewerControls: React.FC<ViewerControlsProps> = ({
   };
 
   const commitPageInput = (rawValue: string) => {
-    if (!pageNavigation) return;
+    if (!pageNavigation || pageControlsDisabled) return;
     const pageNum = Number.parseInt(rawValue, 10);
     if (pageNum >= 1 && pageNum <= pageNavigation.totalPages) {
       pageNavigation.onPageChange(pageNum);
@@ -326,17 +375,31 @@ export const ViewerControls: React.FC<ViewerControlsProps> = ({
     }
   };
 
-  const renderToolbarAction = (action: ViewerToolbarAction) => {
+  const renderToolbarAction = (action: ViewerToolbarAction, primary?: { keepFocusable?: boolean }) => {
     if (action.kind === "icon") {
+      const disabled = controlsDisabled || action.disabled;
+      const keepFocusable = primary?.keepFocusable;
       return (
         <IconButton
           key={action.id}
           color="inherit"
-          onClick={action.onClick}
+          onClick={disabled ? undefined : action.onClick}
           aria-label={action.ariaLabel ?? action.label}
           title={action.title ?? action.label}
-          disabled={controlsDisabled || action.disabled}
+          disabled={!keepFocusable && disabled}
+          aria-disabled={keepFocusable && disabled ? true : undefined}
+          aria-busy={action.busy || undefined}
+          aria-haspopup={action.opens === "dialog" ? "dialog" : undefined}
           size={isMobile ? "small" : "medium"}
+          disableRipple={Boolean(primary)}
+          sx={{
+            ...(primary && {
+              "&.Mui-focusVisible": { outline: "2px solid currentColor", outlineOffset: -2 },
+              "&[aria-disabled='true']": { cursor: "default" },
+              "&[aria-disabled='true']:not([aria-busy='true'])": { color: toolbarForegrounds.disabled },
+            }),
+            "&.Mui-disabled[aria-busy='true']": { color: "inherit" },
+          }}
         >
           {action.icon}
         </IconButton>
@@ -366,6 +429,142 @@ export const ViewerControls: React.FC<ViewerControlsProps> = ({
     );
   };
 
+  const renderPageField = () => (
+    <TextField
+      value={pageInput}
+      onChange={handlePageInputChange}
+      disabled={pageControlsDisabled}
+      size="small"
+      slotProps={{
+        htmlInput: {
+          "aria-label": t("viewer.controls.pageNumber"),
+          inputMode: "numeric",
+          pattern: "[0-9]*",
+          onBlur: handlePageInputBlur,
+        },
+      }}
+      sx={{
+        width: { sm: PAGE_INPUT.WIDTH_NARROW_DESKTOP_PX, md: PAGE_INPUT.WIDTH_DESKTOP_PX },
+        "& .MuiInputBase-root": {
+          color: toolbarText,
+          fontSize: "0.875rem",
+          fontVariantNumeric: "tabular-nums",
+        },
+        "& .MuiOutlinedInput-notchedOutline": { borderColor: toolbarForegrounds.border },
+        "&:hover .MuiOutlinedInput-notchedOutline": { borderColor: toolbarForegrounds.borderHover },
+        "& .MuiOutlinedInput-root.Mui-focused .MuiOutlinedInput-notchedOutline": { borderColor: "primary.main" },
+        "& .MuiInputBase-input": {
+          textAlign: "center",
+          padding: `${PAGE_INPUT.PADDING_DESKTOP_PX}px`,
+        },
+        ...(controlsPending && {
+          "& .MuiOutlinedInput-root.Mui-disabled .MuiOutlinedInput-notchedOutline": { borderColor: toolbarForegrounds.border },
+          "& .MuiInputBase-input.Mui-disabled": { WebkitTextFillColor: toolbarText },
+        }),
+      }}
+    />
+  );
+
+  const mobileCommands: ViewerToolbarAction[] = isMobile
+    ? [
+        ...(config.search && search && !searchSurfaceOpen
+          ? [
+              {
+                id: "find",
+                label: t("viewer.edit.find"),
+                icon: <Search />,
+                onClick: () => setShowSearch(true),
+                disabled: controlsDisabled || search.isSearchable === false,
+                title:
+                  search.isSearchable === false ? (search.searchUnavailableTitle ?? t("viewer.controls.searchUnavailable")) : undefined,
+                opens: "find" as const,
+              },
+            ]
+          : []),
+        ...(config.search && search?.onOpenReplace && !searchSurfaceOpen
+          ? [
+              {
+                id: "replace",
+                label: t("viewer.edit.replace"),
+                icon: <FindReplace />,
+                onClick: search.onOpenReplace,
+                disabled: controlsDisabled || search.isSearchable === false,
+                opens: "find" as const,
+              },
+            ]
+          : []),
+        ...(config.rotation && rotation
+          ? [
+              {
+                id: "rotate-left",
+                label: t("viewer.controls.rotateLeft"),
+                icon: <RotateLeft />,
+                onClick: rotation.onRotateLeft,
+                disabled: controlsDisabled,
+              },
+              {
+                id: "rotate-right",
+                label: t("viewer.controls.rotateRight"),
+                icon: <RotateRight />,
+                onClick: rotation.onRotateRight,
+                disabled: controlsDisabled,
+              },
+            ]
+          : []),
+        ...(config.download && onDownload
+          ? [{ id: "download", label: t("common.actions.download"), icon: <Download />, onClick: onDownload, disabled: downloadDisabled }]
+          : []),
+        ...(config.share && onShare
+          ? [
+              {
+                id: "share",
+                label: t("common.actions.share"),
+                icon: <Share />,
+                onClick: onShare,
+                onIntent: onShareIntent,
+                disabled: controlsDisabled || shareDisabled,
+              },
+            ]
+          : []),
+        ...(actions ?? []).map((action) => ({ ...action, disabled: controlsDisabled || action.disabled })),
+        ...(phoneActions ?? []),
+      ]
+    : [];
+  const closeButton = (
+    <IconButton
+      color="inherit"
+      onClick={onClose}
+      title={withShortcut(COMMON_SHORTCUTS.CLOSE)}
+      aria-label={t("common.actions.close")}
+      size="medium"
+    >
+      <Close />
+    </IconButton>
+  );
+  const searchButton = config.search && search && !isMobile && (
+    <IconButton
+      ref={searchButtonRef}
+      color="inherit"
+      onClick={() => {
+        if (useDesktopSearchOverlay && searchSurfaceOpen) closeSearch("toggle");
+        else setShowSearch(true);
+      }}
+      title={
+        search.isSearchable === false
+          ? (search.searchUnavailableTitle ?? t("viewer.controls.searchUnavailable"))
+          : withShortcut(COMMON_SHORTCUTS.SEARCH)
+      }
+      aria-label={t("common.search.action")}
+      aria-expanded={useDesktopSearchOverlay ? searchSurfaceOpen : undefined}
+      size="medium"
+      disabled={controlsDisabled || (search.isSearchable === false && !(useDesktopSearchOverlay && searchSurfaceOpen))}
+    >
+      <Search />
+    </IconButton>
+  );
+  const deleteAction = actions?.find((action) => action.placement === "delete");
+  const deleteDisabled = controlsDisabled || !deleteAction || deleteAction.disabled;
+
   return (
     <Box
       sx={{
@@ -374,83 +573,131 @@ export const ViewerControls: React.FC<ViewerControlsProps> = ({
         bgcolor: toolbarBackground,
         color: toolbarText,
         display: "flex",
-        flexDirection: isMobile && showSearch ? "column" : "row",
-        alignItems: isMobile && showSearch ? "stretch" : "center",
+        alignItems: "center",
         gap: isMobile ? theme.spacing(0.5) : theme.spacing(2),
         minHeight: isMobile ? `${TOOLBAR_HEIGHT.MOBILE_PX}px` : `${TOOLBAR_HEIGHT.DESKTOP_PX}px`,
         paddingTop: isMobile ? `calc(${theme.spacing(1)} + env(safe-area-inset-top, 0px))` : 0,
         paddingBottom: isMobile ? theme.spacing(1) : 0,
-        paddingLeft: isMobile ? theme.spacing(1) : theme.spacing(2),
-        paddingRight: isMobile ? theme.spacing(1) : theme.spacing(2),
+        px: isMobile ? 0 : { sm: 1, md: 2 },
         zIndex: Z_INDEX.VIEWER_TOOLBAR,
         boxSizing: "border-box",
       }}
     >
-      {/* First row: Filename and main controls */}
+      {isMobile && (
+        <PhoneViewerToolbar
+          filename={filename}
+          commands={mobileCommands}
+          reserveMore={Boolean(config.search || search || config.download || config.rotation || config.share || mobileCommands.length)}
+          reserveSave={reserveSave}
+          showClose={showCloseButton}
+          onClose={onClose}
+          toolbarText={toolbarText}
+          status={phoneStatus}
+          contentRef={contentRef}
+          findOpen={searchSurfaceOpen}
+          controlsPending={controlsPending}
+          position={
+            config.pageNavigation && pageNavigation ? (
+              <PhonePdfPageJump
+                navigation={pageNavigation}
+                disabled={controlsDisabled}
+                pending={controlsPending}
+                focusBackground={toolbarForegrounds.border}
+                contentRef={contentRef}
+              />
+            ) : navigation && (navigation.totalItems > 1 || navigation.reservePosition) ? (
+              <Typography
+                component="span"
+                sx={{
+                  ...phoneViewerPositionSx,
+                  boxSizing: "content-box",
+                  minWidth: `${String(navigation.totalItems).length * 2 + 1}ch`,
+                  visibility: navigation.totalItems > 1 ? undefined : "hidden",
+                }}
+              >
+                <bdi dir="ltr">
+                  {(navigation.displayedIndex ?? navigation.currentIndex) + 1}/{navigation.totalItems}
+                </bdi>
+              </Typography>
+            ) : undefined
+          }
+        />
+      )}
       <Box
         sx={{
-          display: "flex",
+          display: isMobile ? "contents" : "flex",
           alignItems: "center",
           flexWrap: isMobile && showSearch ? "wrap" : "nowrap",
-          gap: isMobile ? theme.spacing(0.5) : theme.spacing(2),
+          gap: isMobile ? 0.5 : { sm: 0.5, md: 2 },
           flex: 1,
           minWidth: 0,
+          ...(!isMobile && {
+            "& .MuiIconButton-sizeMedium": { p: { sm: 0.75, md: 1 }, flexShrink: 0 },
+            ...(controlsPending && { "& .MuiIconButton-root.Mui-disabled:not([data-page-boundary])": { color: "inherit" } }),
+          }),
         }}
       >
-        <Box
-          sx={{
-            flex: 1,
-            minWidth: 0,
-            display: "flex",
-            alignItems: "center",
-            gap: isMobile ? theme.spacing(0.75) : theme.spacing(1),
-          }}
-        >
-          <Typography
-            component="span"
-            variant={isMobile ? "body2" : "h6"}
+        {!isMobile && (
+          <Box
             sx={{
-              flexShrink: 1,
-              overflow: "hidden",
-              textOverflow: "ellipsis",
-              whiteSpace: "nowrap",
-              fontSize: RESPONSIVE_FONT_SIZE.BODY,
+              flex: 1,
               minWidth: 0,
+              display: "flex",
+              alignItems: "center",
+              gap: isMobile ? theme.spacing(0.75) : theme.spacing(1),
             }}
           >
-            {filename}
-          </Typography>
-
-          {filenameAdornment && (
-            <Box
-              sx={{
-                display: "flex",
-                alignItems: "center",
-                flexShrink: 0,
-              }}
-            >
-              {filenameAdornment}
-            </Box>
-          )}
-
-          {navigation && navigation.totalItems > 1 && (
             <Typography
               component="span"
-              variant="caption"
+              variant={isMobile ? "body2" : "h6"}
+              title={filename}
               sx={{
-                color: toolbarForegrounds.muted,
-                fontSize: RESPONSIVE_FONT_SIZE.CAPTION,
+                flexShrink: 1,
+                overflow: "hidden",
+                textOverflow: "ellipsis",
                 whiteSpace: "nowrap",
-                flexShrink: 0,
+                fontSize: RESPONSIVE_FONT_SIZE.BODY,
+                minWidth: 0,
               }}
             >
-              {(navigation.displayedIndex ?? navigation.currentIndex) + 1} / {navigation.totalItems}
+              {filename}
             </Typography>
-          )}
-        </Box>
+
+            {filenameAdornment && (
+              <Box
+                sx={{
+                  display: "flex",
+                  alignItems: "center",
+                  flexShrink: 0,
+                }}
+              >
+                {filenameAdornment}
+              </Box>
+            )}
+
+            {navigation && (navigation.totalItems > 1 || navigation.reservePosition) && (
+              <Typography
+                component="span"
+                variant="caption"
+                sx={{
+                  color: toolbarForegrounds.muted,
+                  fontSize: RESPONSIVE_FONT_SIZE.CAPTION,
+                  whiteSpace: "nowrap",
+                  flexShrink: 0,
+                  fontVariantNumeric: "tabular-nums",
+                  minWidth: `${String(navigation.totalItems).length * 2 + 3}ch`,
+                  textAlign: "end",
+                  visibility: navigation.totalItems > 1 ? undefined : "hidden",
+                }}
+              >
+                {(navigation.displayedIndex ?? navigation.currentIndex) + 1} / {navigation.totalItems}
+              </Typography>
+            )}
+          </Box>
+        )}
 
         {/* Gallery navigation */}
-        {config.navigation && navigation && navigation.totalItems > 1 && !isMobile && (
+        {config.navigation && navigation && (navigation.totalItems > 1 || navigation.reservePosition) && !isMobile && (
           <>
             <IconButton
               color="inherit"
@@ -460,8 +707,9 @@ export const ViewerControls: React.FC<ViewerControlsProps> = ({
               aria-label={t("viewer.controls.previous")}
               size={isMobile ? "small" : "medium"}
               sx={{
+                visibility: navigation.totalItems > 1 ? undefined : "hidden",
                 "&.Mui-disabled": {
-                  color: toolbarBackground,
+                  color: toolbarForegrounds.disabled,
                 },
               }}
             >
@@ -476,8 +724,9 @@ export const ViewerControls: React.FC<ViewerControlsProps> = ({
               aria-label={t("viewer.controls.next")}
               size={isMobile ? "small" : "medium"}
               sx={{
+                visibility: navigation.totalItems > 1 ? undefined : "hidden",
                 "&.Mui-disabled": {
-                  color: toolbarBackground,
+                  color: toolbarForegrounds.disabled,
                 },
               }}
             >
@@ -487,82 +736,64 @@ export const ViewerControls: React.FC<ViewerControlsProps> = ({
         )}
 
         {/* Page navigation (for PDFs) */}
-        {config.pageNavigation && pageNavigation && pageNavigation.totalPages > 0 && (
+        {!isMobile && config.pageNavigation && pageNavigation && (
           <Box
             component="form"
             onSubmit={handlePageInputSubmit}
             sx={{
               display: "flex",
               alignItems: "center",
-              gap: isMobile ? 0.5 : 1,
+              flexShrink: 0,
+              gap: { sm: 0.5, md: 1 },
             }}
           >
             <IconButton
               color="inherit"
               onClick={handlePreviousPage}
               type="button"
-              disabled={controlsDisabled || pageNavigation.currentPage <= 1}
+              disabled={pageControlsDisabled || previousPageUnavailable}
+              data-page-boundary={previousPageUnavailable || undefined}
               title={withShortcut(COMMON_SHORTCUTS.PAGE_UP)}
               aria-label={t("viewer.controls.previousPage")}
               size={isMobile ? "small" : "medium"}
               sx={{
                 "&.Mui-disabled": {
-                  color: toolbarBackground,
+                  color: toolbarForegrounds.disabled,
                 },
               }}
             >
               <ArrowBack fontSize={isMobile ? "small" : "medium"} />
             </IconButton>
 
-            <TextField
-              value={pageInput}
-              onChange={handlePageInputChange}
-              disabled={controlsDisabled}
-              size="small"
-              slotProps={{
-                htmlInput: {
-                  inputMode: "numeric",
-                  pattern: "[0-9]*",
-                  onBlur: handlePageInputBlur,
-                },
-              }}
-              sx={{
-                width: isMobile ? `${PAGE_INPUT.WIDTH_MOBILE_PX}px` : `${PAGE_INPUT.WIDTH_DESKTOP_PX}px`,
-                "& .MuiInputBase-root": {
-                  color: toolbarText,
-                  fontSize: isMobile ? "0.75rem" : "0.875rem",
-                },
-                "& .MuiOutlinedInput-notchedOutline": {
-                  borderColor: toolbarForegrounds.border,
-                },
-                "&:hover .MuiOutlinedInput-notchedOutline": {
-                  borderColor: toolbarForegrounds.borderHover,
-                },
-                "& .MuiOutlinedInput-root.Mui-focused .MuiOutlinedInput-notchedOutline": {
-                  borderColor: "primary.main",
-                },
-                "& .MuiInputBase-input": {
-                  textAlign: "center",
-                  padding: isMobile ? `${PAGE_INPUT.PADDING_MOBILE_PX}px` : `${PAGE_INPUT.PADDING_DESKTOP_PX}px`,
-                },
-              }}
-            />
+            {renderPageField()}
 
-            <Typography variant={isMobile ? "caption" : "body2"} sx={{ whiteSpace: "nowrap" }}>
-              / {pageNavigation.totalPages}
+            <Typography
+              variant="body2"
+              dir="ltr"
+              title={pageNavigation.totalPages ? String(pageNavigation.totalPages) : undefined}
+              sx={{
+                width: `${PAGE_INPUT.TOTAL_WIDTH_DESKTOP_CH}ch`,
+                overflow: "hidden",
+                textOverflow: "ellipsis",
+                whiteSpace: "nowrap",
+                fontVariantNumeric: "tabular-nums",
+              }}
+            >
+              / {pageNavigation.totalPages || PAGE_INPUT.UNKNOWN_TOTAL_LABEL}
             </Typography>
 
             <IconButton
               color="inherit"
               onClick={handleNextPage}
               type="button"
-              disabled={controlsDisabled || pageNavigation.currentPage >= pageNavigation.totalPages}
+              disabled={pageControlsDisabled || nextPageUnavailable}
+              data-page-boundary={nextPageUnavailable || undefined}
               title={withShortcut(COMMON_SHORTCUTS.PAGE_DOWN)}
               aria-label={t("viewer.controls.nextPage")}
               size={isMobile ? "small" : "medium"}
               sx={{
                 "&.Mui-disabled": {
-                  color: toolbarBackground,
+                  color: toolbarForegrounds.disabled,
                 },
               }}
             >
@@ -599,7 +830,7 @@ export const ViewerControls: React.FC<ViewerControlsProps> = ({
         )}
 
         {/* Rotation controls */}
-        {config.rotation && rotation && (
+        {!isMobile && config.rotation && rotation && (
           <Box sx={{ display: "flex", gap: 0 }}>
             {!isMobile && (
               <IconButton
@@ -627,157 +858,167 @@ export const ViewerControls: React.FC<ViewerControlsProps> = ({
           </Box>
         )}
 
-        {/* Search control */}
+        {useDesktopSearchOverlay && searchButton}
         {config.search &&
           search &&
           (showSearch ? (
-            <Box
-              sx={{
-                display: "flex",
-                alignItems: "center",
-                gap: 1.5,
-                flexShrink: 0,
-                minWidth: 0,
-                width: isMobile ? "min(100%, 320px)" : "320px",
-                maxWidth: isMobile ? "100%" : "360px",
+            <ViewerFindScope
+              active={isMobile}
+              onClose={() => closeSearch("escape")}
+              onFocus={() => {
+                searchInputRef.current?.focus();
+                searchInputRef.current?.select();
               }}
+              search={search}
             >
-              <TextField
-                value={search.searchText}
-                onChange={(e) => search.onSearchChange(e.target.value)}
-                disabled={controlsDisabled}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && search.onSearchNext) {
-                    e.preventDefault();
-                    search.onSearchNext();
-                  } else if (e.key === "Escape") {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    closeSearch("escape");
-                  }
-                }}
-                placeholder={t("common.search.placeholder")}
-                size="small"
-                inputRef={searchInputRef}
-                slotProps={{
-                  htmlInput: {
-                    [VIEWER_SEARCH_INPUT_ATTRIBUTE]: "true",
-                  },
-                }}
-                sx={{
-                  flex: 1,
-                  minWidth: 0,
-                  "& .MuiInputBase-root": {
-                    color: toolbarText,
-                    fontSize: "0.875rem",
-                  },
-                  "& .MuiOutlinedInput-notchedOutline": {
-                    borderColor: toolbarForegrounds.border,
-                  },
-                  "&:hover .MuiOutlinedInput-notchedOutline": {
-                    borderColor: toolbarForegrounds.borderHover,
-                  },
-                  "& .MuiInputBase-input::placeholder": {
-                    color: toolbarForegrounds.muted,
-                    opacity: 1,
-                  },
-                }}
-              />
-
               <Box
                 sx={{
                   display: "flex",
                   alignItems: "center",
-                  gap: 0.25,
+                  flexWrap: search.status ? "wrap" : undefined,
+                  gap: 1.5,
                   flexShrink: 0,
+                  minWidth: 0,
+                  ...(isMobile || useDesktopSearchOverlay
+                    ? {
+                        position: "absolute",
+                        insetInline: 0,
+                        top: "100%",
+                        p: 1,
+                        bgcolor: toolbarBackground,
+                        boxShadow: 4,
+                        ...(isMobile
+                          ? { "& .MuiIconButton-root": { width: PHONE_VIEWER_TOUCH_TARGET_PX, height: PHONE_VIEWER_TOUCH_TARGET_PX } }
+                          : { insetInlineStart: "auto", width: "min(100%, 360px)", zIndex: 1 }),
+                      }
+                    : { width: "320px", maxWidth: "360px" }),
                 }}
               >
-                <Typography
-                  variant="caption"
-                  sx={{
-                    whiteSpace: "nowrap",
-                    flexShrink: 0,
-                    minWidth: "4ch",
-                    textAlign: "left",
-                    fontVariantNumeric: "tabular-nums",
-                    color: canNavigateSearch ? toolbarText : toolbarForegrounds.disabled,
-                  }}
-                >
-                  {currentMatch} / {searchMatches}
-                </Typography>
-
-                <IconButton
-                  color="inherit"
-                  onClick={search.onSearchPrevious}
-                  disabled={controlsDisabled || !search.onSearchPrevious || !canNavigateSearch}
-                  title={t("common.search.previousMatch")}
-                  aria-label={t("common.search.previousMatch")}
-                  size="small"
-                  sx={{
-                    flexShrink: 0,
-                    "&.Mui-disabled": {
-                      color: toolbarForegrounds.disabled,
-                    },
-                  }}
-                >
-                  <ArrowBack fontSize="small" />
-                </IconButton>
-
-                <IconButton
-                  color="inherit"
-                  onClick={search.onSearchNext}
-                  disabled={controlsDisabled || !search.onSearchNext || !canNavigateSearch}
-                  title={t("common.search.nextMatch")}
-                  aria-label={t("common.search.nextMatch")}
-                  size="small"
-                  sx={{
-                    flexShrink: 0,
-                    "&.Mui-disabled": {
-                      color: toolbarForegrounds.disabled,
-                    },
-                  }}
-                >
-                  <ArrowForward fontSize="small" />
-                </IconButton>
-
-                <IconButton
-                  color="inherit"
-                  onClick={() => {
-                    closeSearch("toggle");
-                  }}
-                  title={t("common.search.closeSearch", { defaultValue: "Close search" })}
-                  aria-label={t("common.search.closeSearch", { defaultValue: "Close search" })}
-                  size="small"
+                <TextField
+                  value={search.searchText}
+                  onChange={(e) => search.onSearchChange(e.target.value)}
                   disabled={controlsDisabled}
-                  sx={{ flexShrink: 0 }}
+                  onKeyDown={(e) => {
+                    if (e.defaultPrevented || e.nativeEvent.isComposing) return;
+                    if (e.key === "Enter" && search.onSearchNext) {
+                      e.preventDefault();
+                      search.onSearchNext();
+                    } else if (e.key === "Escape") {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      closeSearch("escape");
+                    }
+                  }}
+                  placeholder={t("common.search.placeholder")}
+                  size="small"
+                  inputRef={searchInputRef}
+                  slotProps={{
+                    htmlInput: {
+                      [VIEWER_SEARCH_INPUT_ATTRIBUTE]: "true",
+                      readOnly: search.status && !search.status.pending,
+                      ...(isMobile && { "aria-label": t("viewer.edit.find") }),
+                    },
+                  }}
+                  sx={{
+                    flex: 1,
+                    minWidth: 0,
+                    "& .MuiInputBase-root": {
+                      color: toolbarText,
+                      fontSize: "0.875rem",
+                    },
+                    "& .MuiOutlinedInput-notchedOutline": {
+                      borderColor: toolbarForegrounds.border,
+                    },
+                    "&:hover .MuiOutlinedInput-notchedOutline": {
+                      borderColor: toolbarForegrounds.borderHover,
+                    },
+                    "& .MuiInputBase-input::placeholder": {
+                      color: toolbarForegrounds.muted,
+                      opacity: 1,
+                    },
+                  }}
+                />
+
+                <Box
+                  sx={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 0.25,
+                    flexShrink: 0,
+                  }}
                 >
-                  <Close fontSize="small" />
-                </IconButton>
+                  <Typography
+                    variant="caption"
+                    sx={{
+                      whiteSpace: "nowrap",
+                      flexShrink: 0,
+                      minWidth: "4ch",
+                      textAlign: "left",
+                      fontVariantNumeric: "tabular-nums",
+                      color: canNavigateSearch ? toolbarText : toolbarForegrounds.disabled,
+                      visibility: search.status ? "hidden" : undefined,
+                    }}
+                  >
+                    {currentMatch} / {searchMatches}
+                  </Typography>
+
+                  <IconButton
+                    color="inherit"
+                    onClick={search.onSearchPrevious}
+                    disabled={controlsDisabled || !search.onSearchPrevious || !canNavigateSearch}
+                    title={t("common.search.previousMatch")}
+                    aria-label={t("common.search.previousMatch")}
+                    size="small"
+                    sx={{
+                      flexShrink: 0,
+                      "&.Mui-disabled": {
+                        color: toolbarForegrounds.disabled,
+                      },
+                    }}
+                  >
+                    <ArrowBack fontSize="small" />
+                  </IconButton>
+
+                  <IconButton
+                    color="inherit"
+                    onClick={search.onSearchNext}
+                    disabled={controlsDisabled || !search.onSearchNext || !canNavigateSearch}
+                    title={t("common.search.nextMatch")}
+                    aria-label={t("common.search.nextMatch")}
+                    size="small"
+                    sx={{
+                      flexShrink: 0,
+                      "&.Mui-disabled": {
+                        color: toolbarForegrounds.disabled,
+                      },
+                    }}
+                  >
+                    <ArrowForward fontSize="small" />
+                  </IconButton>
+
+                  <IconButton
+                    color="inherit"
+                    onClick={() => {
+                      closeSearch("toggle");
+                    }}
+                    title={t("common.search.closeSearch", { defaultValue: "Close search" })}
+                    aria-label={t("common.search.closeSearch", { defaultValue: "Close search" })}
+                    size="small"
+                    disabled={controlsDisabled}
+                    sx={{ flexShrink: 0 }}
+                  >
+                    <Close fontSize="small" />
+                  </IconButton>
+                </Box>
+                {search.status && (
+                  <Typography role="status" variant="caption" sx={{ flexBasis: "100%" }}>
+                    {search.status.message}
+                  </Typography>
+                )}
               </Box>
-            </Box>
+            </ViewerFindScope>
           ) : (
-            <IconButton
-              color="inherit"
-              onClick={() => {
-                setShowSearch(true);
-              }}
-              title={
-                search.isSearchable === false
-                  ? (search.searchUnavailableTitle ?? t("viewer.controls.searchUnavailable"))
-                  : withShortcut(COMMON_SHORTCUTS.SEARCH)
-              }
-              aria-label={t("common.search.action")}
-              size={isMobile ? "small" : "medium"}
-              disabled={controlsDisabled || search.isSearchable === false}
-              sx={{
-                ...(search.isSearchable === false && {
-                  opacity: 0.5,
-                  cursor: "not-allowed",
-                }),
-              }}
-            >
-              <Search fontSize={isMobile ? "small" : "medium"} />
-            </IconButton>
+            !useDesktopSearchOverlay && searchButton
           ))}
 
         {/* Download button */}
@@ -794,40 +1035,38 @@ export const ViewerControls: React.FC<ViewerControlsProps> = ({
           </IconButton>
         )}
 
-        {/* Share button */}
-        {config.share &&
-          isMobile &&
-          (shareControl ??
-            (onShare && (
-              <IconButton
-                color="inherit"
-                onClick={onShare}
-                onPointerDown={onShareIntent}
-                aria-label={t("common.actions.share")}
-                title={t("common.actions.share")}
-                size="small"
-                disabled={controlsDisabled || shareDisabled}
-              >
-                <IosShare fontSize="small" />
-              </IconButton>
-            )))}
-
-        {toolbarAccessory}
-
-        {actions?.map(renderToolbarAction)}
-
-        {showCloseButton && (
-          <IconButton
-            color="inherit"
-            onClick={onClose}
-            title={withShortcut(COMMON_SHORTCUTS.CLOSE)}
-            aria-label={t("common.actions.close")}
-            size={isMobile ? "small" : "medium"}
-          >
-            <Close fontSize={isMobile ? "small" : "medium"} />
-          </IconButton>
-        )}
+        {!isMobile && toolbarAccessory}
+        {!isMobile &&
+          (desktopActions ? (
+            <>
+              {desktopActions.primary &&
+                renderToolbarAction(desktopActions.primary, { keepFocusable: desktopActions.keepPrimaryFocusable })}
+              <DesktopViewerActionMenu actions={desktopActions.menu} />
+            </>
+          ) : (
+            <>
+              {actions?.filter((action) => !reserveDelete || action.placement !== "delete").map((action) => renderToolbarAction(action))}
+              {reserveDelete && (
+                <IconButton
+                  color="inherit"
+                  size="medium"
+                  disabled={deleteDisabled && !deleteNavigationPending}
+                  aria-disabled={deleteNavigationPending || undefined}
+                  onClick={deleteDisabled || deleteNavigationPending ? undefined : deleteAction.onClick}
+                  disableTouchRipple={deleteNavigationPending}
+                  aria-label={t("fileBrowser.confirmDelete.titleFile")}
+                  title={deleteAction?.title}
+                  aria-haspopup="dialog"
+                  sx={{ "&[aria-disabled='true']": { cursor: "default" } }}
+                >
+                  <Delete />
+                </IconButton>
+              )}
+            </>
+          ))}
+        {!isMobile && showCloseButton && closeButton}
       </Box>
+      {editorSearchPanel}
     </Box>
   );
 };

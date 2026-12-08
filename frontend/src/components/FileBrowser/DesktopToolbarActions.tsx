@@ -11,6 +11,7 @@ import { ToolbarIconButton } from "./ToolbarIconButton";
 
 export interface ToolbarSystemHealthAction {
   visible: boolean;
+  checkingVisibility?: boolean;
   severity: AggregateHealthSeverity;
   headline: string;
   onOpen: () => void;
@@ -40,14 +41,16 @@ export function DesktopToolbarActions({
   disableTabFocus,
 }: DesktopToolbarActionsProps) {
   const { healthIndicator } = useTheme().palette;
-  const healthPaint = systemHealth && systemHealth.severity !== "ok" ? healthIndicator?.[systemHealth.severity] : undefined;
+  const healthPaint = systemHealth?.visible && systemHealth.severity !== "ok" ? healthIndicator?.[systemHealth.severity] : undefined;
   const healthStatusText = systemHealth ? translate(`systemHealth.statuses.${systemHealth.severity}`) : "";
-  const healthLabel = systemHealth?.visible
-    ? translate("fileBrowser.chrome.toolbar.systemHealthTooltip", {
-        status: healthStatusText,
-        headline: systemHealth.headline,
-      })
-    : "";
+  const healthLabel = systemHealth?.checkingVisibility
+    ? translate("systemHealth.overview.checking")
+    : systemHealth?.visible
+      ? translate("fileBrowser.chrome.toolbar.systemHealthTooltip", {
+          status: healthStatusText,
+          headline: systemHealth.headline,
+        })
+      : "";
 
   return (
     <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
@@ -67,13 +70,14 @@ export function DesktopToolbarActions({
       >
         <SettingsIcon />
       </ToolbarIconButton>
-      {systemHealth?.visible && (
+      {systemHealth && (systemHealth.visible || systemHealth.checkingVisibility) && (
         <ToolbarIconButton
           label={healthLabel}
           tooltip={healthLabel}
           onClick={systemHealth.onOpen}
           onKeyDown={createEscapeHandler(onEscape)}
           tabIndex={disableTabFocus ? -1 : undefined}
+          disabled={systemHealth.checkingVisibility}
           sx={
             healthPaint && {
               bgcolor: healthPaint.background,

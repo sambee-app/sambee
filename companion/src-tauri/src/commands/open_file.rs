@@ -228,7 +228,7 @@ fn require_lock_context(operation: &FileOperation) -> Result<CompanionLockContex
 }
 
 fn lock_context_needs_renewal(lock_context: &CompanionLockContext) -> bool {
-    let now = chrono::Utc::now().timestamp();
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
     now.saturating_sub(lock_context.token_issued_at_epoch_seconds) >= lock_context.renew_after_seconds as i64
 }
 
@@ -1375,8 +1375,8 @@ pub fn has_active_operations(app: AppHandle) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::Utc;
     use std::time::{Duration, UNIX_EPOCH};
+    use time::OffsetDateTime;
 
     fn encoded_lifecycle_error(code: &str, message: &str) -> String {
         super::super::upload::classify_lifecycle_error(&format!(r#"{{"detail":{{"code":"{code}","message":"{message}"}}}}"#))
@@ -1480,7 +1480,7 @@ mod tests {
 
     #[test]
     fn test_lock_context_needs_renewal_after_threshold() {
-        let now = Utc::now().timestamp();
+        let now = OffsetDateTime::now_utc().unix_timestamp();
         let lock_context = CompanionLockContext {
             lock_id: "lock-1".to_string(),
             operation_id: "op-1".to_string(),
@@ -1495,7 +1495,7 @@ mod tests {
 
     #[test]
     fn test_lock_context_needs_renewal_before_threshold() {
-        let now = Utc::now().timestamp();
+        let now = OffsetDateTime::now_utc().unix_timestamp();
         let lock_context = CompanionLockContext {
             lock_id: "lock-1".to_string(),
             operation_id: "op-1".to_string(),

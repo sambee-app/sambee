@@ -98,13 +98,12 @@ const createGalleryMock = () => ({
   filename: "photo.jpg",
   imageCacheRef: { current: new Map() },
   getCachedImageSrc: (_index: number): string | undefined => undefined,
-  getCachedImageBlob: (): Blob | undefined => undefined,
+  getCachedImageBlob: (_index: number): Blob | undefined => undefined,
   pinCachedImage: vi.fn(() => vi.fn()),
   loadingStates: new Map(),
   errorStates: new Map(),
   currentImageLoadPhase: "ready" as ImageLoadPhase,
   imageSourceRevision: 0,
-  showLoadingSpinner: false,
   canRetryCurrentImage: false,
   markImageAsDecoded: vi.fn(),
   markImageDecodeFailed: vi.fn(),
@@ -123,6 +122,7 @@ vi.mock("../../../services/api", () => ({
     getThemes: () => Promise.resolve({ themes: [], site_default_id: "sambee-light" }),
     getCurrentUser: () => Promise.resolve({ role: "editor" }),
     getImageBlob: vi.fn(),
+    getOriginalFileBlob: vi.fn(),
   },
 }));
 
@@ -155,6 +155,84 @@ describe("ImageViewer", () => {
     expect(lightboxKeyDown).toHaveBeenCalledOnce();
     expect(event.defaultPrevented).toBe(false);
     expect(gallery.setCurrentIndex).not.toHaveBeenCalled();
+  });
+
+  it.each(["desktop", "phone"])("keeps Delete in place but inactive during image navigation on %s", async (layout) => {
+    const phone = layout === "phone";
+    if (phone) {
+      const matchMedia = vi.mocked(window.matchMedia).getMockImplementation()!;
+      vi.mocked(window.matchMedia).mockImplementation((query) => ({ ...matchMedia(query), matches: query.includes("max-width") }));
+    }
+    const images = ["/first.jpg", "/second.jpg", "/third.jpg"];
+    const blobs = images.map(() => new Blob(["image"], { type: "image/jpeg" }));
+    const deleteRequests = images.map(() => vi.fn());
+    const gallery = {
+      ...createGalleryMock(),
+      currentPath: images[0]!,
+      filename: "first.jpg",
+      getCachedImageSrc: (index: number): string | undefined => (index === 1 ? undefined : `blob:${index}`),
+      getCachedImageBlob: (index: number) => blobs[index],
+    };
+    gallery.setCurrentIndex.mockImplementation((index: number) => {
+      gallery.currentIndex = index;
+      gallery.currentPath = images[index]!;
+      gallery.filename = gallery.currentPath.slice(1);
+      gallery.currentImageLoadPhase = index === 1 ? "fetching" : "ready";
+    });
+    mockUseCachedImageGallery.mockReturnValue(gallery);
+    const viewer = (routeIndex: number) => (
+      <SambeeThemeProvider>
+        <ImageViewer
+          connectionId="conn-1"
+          path={images[routeIndex]!}
+          images={images}
+          currentIndex={routeIndex}
+          onClose={() => {}}
+          onDeleteRequest={deleteRequests[routeIndex]}
+        />
+      </SambeeThemeProvider>
+    );
+    const { rerender } = await render(viewer(0));
+    const key = (value: string) => fireEvent.keyDown(screen.getByTestId("image-lightbox"), { key: value });
+    const openMenu = () => fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    const closeMenu = () => fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+    const getDelete = () => screen.getByRole(phone ? "menuitem" : "button", { name: "Delete file" });
+    if (phone) openMenu();
+    const deleteControl = getDelete();
+    const readyColor = getComputedStyle(deleteControl).color;
+    expect(deleteControl).not.toHaveAttribute("aria-disabled");
+    if (phone) closeMenu();
+    else await act(async () => deleteControl.focus());
+
+    key("ArrowRight");
+    rerender(viewer(0));
+    rerender(viewer(1));
+    if (phone) openMenu();
+    const pendingDelete = getDelete();
+    expect(pendingDelete).toHaveAttribute("aria-disabled", "true");
+    if (!phone) {
+      expect(pendingDelete).toBe(deleteControl);
+      expect(pendingDelete).toHaveFocus();
+      expect(getComputedStyle(pendingDelete).color).toBe(readyColor);
+    }
+    fireEvent.click(pendingDelete);
+    key("Delete");
+    for (const request of deleteRequests) expect(request).not.toHaveBeenCalled();
+    if (phone) closeMenu();
+
+    key("ArrowRight");
+    rerender(viewer(1));
+    key("ArrowLeft");
+    rerender(viewer(1));
+    key("ArrowLeft");
+    rerender(viewer(0));
+    if (phone) openMenu();
+    expect(getDelete()).not.toHaveAttribute("aria-disabled");
+    fireEvent.click(getDelete());
+    expect(deleteRequests[0]).toHaveBeenCalledOnce();
+    expect(deleteRequests[1]).not.toHaveBeenCalled();
+    expect(deleteRequests[2]).not.toHaveBeenCalled();
+    if (!phone) await act(async () => deleteControl.blur());
   });
 
   it("releases the deleted image and resets zoom while its same-index replacement loads", async () => {
@@ -199,10 +277,25 @@ describe("ImageViewer", () => {
     expect(lightboxZoom.changeZoom).toHaveBeenCalledWith(1, true);
     expect(release).toHaveBeenCalledOnce();
     expect(screen.getByTestId("lightbox-image")).not.toHaveAttribute("src", "blob:deleted");
-    expect(screen.queryByRole("button", { name: "Delete file" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Delete file" })).toBeDisabled();
     fireEvent.keyDown(screen.getByTestId("image-lightbox"), { key: "Delete" });
     expect(requestDelete).toHaveBeenCalledOnce();
     expect(gallery.setCurrentIndex).not.toHaveBeenCalled();
+  });
+
+  it("shows the loading label on first open without waiting for the slow-load message", async () => {
+    vi.useFakeTimers();
+    mockUseCachedImageGallery.mockReturnValue({ ...createGalleryMock(), currentImageLoadPhase: "fetching" });
+    await render(
+      <SambeeThemeProvider>
+        <ImageViewer connectionId="conn-1" path="/images/photo.jpg" images={["/images/photo.jpg"]} onClose={() => {}} />
+      </SambeeThemeProvider>
+    );
+    act(() => vi.advanceTimersByTime(200));
+    const label = screen.getByText("Loading image: photo.jpg");
+    expect(label).toBeVisible();
+    expect(label).not.toHaveStyle({ position: "absolute" });
+    expect(screen.queryByText("This image is taking longer than usual.")).not.toBeInTheDocument();
   });
 
   it.each(["Retry", "Cancel"] as const)("keeps the requested target selected during pointer activation of %s", async (action) => {
@@ -229,12 +322,24 @@ describe("ImageViewer", () => {
     gallery.currentImageLoadPhase = action === "Retry" ? "error" : "fetching";
     gallery.errorStates = action === "Retry" ? new Map([[1, "Failed to load image"]]) : new Map();
     gallery.canRetryCurrentImage = action === "Retry";
-    gallery.showLoadingSpinner = action === "Cancel";
     rerender(viewer());
     if (action === "Cancel") {
+      act(() => vi.advanceTimersByTime(199));
+      expect(screen.queryByTestId("image-loading-overlay")).not.toBeInTheDocument();
+      gallery.loadingStates = new Map([[2, true]]);
+      gallery.currentImageLoadPhase = "decoding";
+      rerender(viewer());
+      act(() => vi.advanceTimersByTime(1));
+      const overlay = screen.getByTestId("image-loading-overlay");
+      expect(screen.getByRole("status", { name: "Loading image: next.jpg" })).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Cancel" })).not.toBeInTheDocument();
+      expect(screen.queryByText("This image is taking longer than usual.")).not.toBeInTheDocument();
+      expect(screen.getByTestId("image-lightbox")).not.toContainElement(overlay);
+      expect(screen.getByTestId("lightbox-image")).toHaveAttribute("src", "blob:first");
       act(() => {
-        vi.advanceTimersByTime(5000);
+        vi.advanceTimersByTime(4800);
       });
+      expect(screen.getByText("This image is taking longer than usual.")).toBeVisible();
     }
     gallery.setCurrentIndex.mockClear();
     const button = screen.getByRole("button", { name: action });
@@ -473,9 +578,10 @@ describe("ImageViewer", () => {
     expect(gallery.setCurrentIndex).toHaveBeenLastCalledWith(0);
   });
 
-  it("retains the decoded image and filename until the latest requested target is ready", async () => {
+  it("keeps the displayed image and Download in sync until the latest requested image is ready", async () => {
     const images = ["/images/photo.jpg", "/images/second.jpg", "/images/last.jpg"];
     const blob = new Blob(["image"], { type: "image/jpeg" });
+    vi.mocked(apiService.getOriginalFileBlob).mockResolvedValueOnce(blob);
     const gallery = {
       ...createGalleryMock(),
       getCachedImageSrc: (index: number) => (index === 0 ? "blob:first" : (undefined as string | undefined)),
@@ -496,7 +602,12 @@ describe("ImageViewer", () => {
     rerender(viewer());
     expect(screen.getByTestId("lightbox-image")).toHaveAttribute("src", "blob:first");
     expect(screen.getByText("photo.jpg")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Download/ })).toBeDisabled();
+    const download = screen.getByRole("button", { name: "Download" });
+    expect(download).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Zoom in" })).toBeEnabled();
+    fireEvent.click(download);
+    await waitFor(() => expect(downloadViewerBlob).toHaveBeenCalledWith(blob, "photo.jpg"));
+    expect(apiService.getOriginalFileBlob).toHaveBeenLastCalledWith("conn-1", images[0], expect.objectContaining({ download: true }));
     fireEvent.keyDown(screen.getByTestId("image-lightbox"), { key: "End" });
     expect(gallery.setCurrentIndex).toHaveBeenLastCalledWith(2);
     gallery.currentIndex = 2;
@@ -607,9 +718,8 @@ describe("ImageViewer", () => {
           <ImageViewer connectionId="conn-1" path="photo.heic" onClose={() => {}} />
         </SambeeThemeProvider>
       );
-      await act(async () => {
-        fireEvent.click(screen.getByRole("button", { name: "Share" }));
-      });
+      await userEvent.click(screen.getByRole("button", { name: "More actions" }));
+      await userEvent.click(screen.getByRole("menuitem", { name: "Share" }));
       expect(share).toHaveBeenCalledExactlyOnceWith({
         files: [expect.objectContaining({ name: "photo.png", type: "image/png", size: displayed.size })],
         title: "photo.png",
@@ -656,11 +766,13 @@ describe("ImageViewer", () => {
     );
     try {
       const { rerender } = await render(viewer);
-      await user.click(screen.getByRole("button", { name: "Share" }));
-      await waitFor(() => expect(screen.getByRole("button", { name: "Share" })).toBeEnabled());
+      await user.click(screen.getByRole("button", { name: "More actions" }));
+      await user.click(screen.getByRole("menuitem", { name: "Share" }));
+      await waitFor(() => expect(share).toHaveBeenCalledOnce());
       await act(async () => {
         expect(await readBlobAsText(share.mock.calls[0]?.[0]?.files[0])).toBe("displayed original JPEG");
       });
+      await user.click(screen.getByRole("button", { name: "More actions" }));
       for (const phase of ["fetching", "error"] as const) {
         gallery.currentImageLoadPhase = phase;
         rerender(
@@ -668,8 +780,8 @@ describe("ImageViewer", () => {
             <ImageViewer connectionId="conn-1" path="/images/photo.jpg" onClose={onClose} />
           </SambeeThemeProvider>
         );
-        const button = screen.getByRole("button", { name: "Share" });
-        expect(button).toBeDisabled();
+        const button = screen.getByRole("menuitem", { name: "Share" });
+        expect(button).toHaveAttribute("aria-disabled", "true");
         fireEvent.click(button);
         expect(share).toHaveBeenCalledTimes(1);
       }
@@ -681,7 +793,7 @@ describe("ImageViewer", () => {
           <ImageViewer connectionId="conn-1" path="/images/photo.jpg" onClose={onClose} />
         </SambeeThemeProvider>
       );
-      await user.click(screen.getByRole("button", { name: "Share" }));
+      await user.click(screen.getByRole("menuitem", { name: "Share" }));
       const details = await screen.findByRole("button", { name: "Details" });
       const attachment = share.mock.calls[1]?.[0]?.files[0];
       expect(attachment).toMatchObject({ name: "photo.png", type: "image/png" });
@@ -934,31 +1046,31 @@ describe("ImageViewer", () => {
     expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
   });
 
-  it("shows cancel feedback only after slow image loading and invokes cancellation", async () => {
+  it("shows delayed progress and slow-load cancellation for a local image", async () => {
     vi.useFakeTimers();
     const cancelCurrentImageLoad = vi.fn();
     mockUseCachedImageGallery.mockReturnValue({
       ...createGalleryMock(),
       currentImageLoadPhase: "fetching",
       loadingStates: new Map([[0, true]]),
-      showLoadingSpinner: true,
       cancelCurrentImageLoad,
     });
 
     await render(
       <SambeeThemeProvider>
-        <ImageViewer connectionId="conn-1" path="/images/photo.jpg" onClose={() => {}} />
+        <ImageViewer connectionId="local-drive:c" path="/images/photo.jpg" onClose={() => {}} />
       </SambeeThemeProvider>
     );
 
-    expect(screen.getByTestId("image-loading-overlay")).toBeInTheDocument();
-    expect(screen.queryByTestId("image-loading-status")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("image-loading-overlay")).not.toBeInTheDocument();
+    act(() => vi.advanceTimersByTime(200));
+    expect(screen.getByRole("status", { name: "Loading image: photo.jpg" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Cancel" })).not.toBeInTheDocument();
 
     act(() => {
-      vi.advanceTimersByTime(5000);
+      vi.advanceTimersByTime(4800);
     });
 
-    expect(screen.getByText("Preparing image: photo.jpg")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(cancelCurrentImageLoad).toHaveBeenCalledOnce();
   });

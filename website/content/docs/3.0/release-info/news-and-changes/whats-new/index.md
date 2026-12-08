@@ -38,40 +38,64 @@ Index-based directory navigation and recent file access have been combined into 
 - The quick bar's mode (navigate/search/command) is now visualized with a pill button.
 - Fixed result menu flickering while typing in directory navigation mode.
 
-## Delete from Viewers
+## Viewers and Editors
 
-Files opened in the image, Markdown, or PDF viewer can now be deleted (<kbd>Del</kbd> or a toolbar icon).
+### Desktop Toolbar
 
-## Image Viewer
+Toolbar controls stay in place as PDFs load, as you move between images, and as you switch between preview and editing in Markdown.
+
+### Mobile Toolbar
+
+The mobile viewer and editor toolbar gives the filename and essential controls more space. Secondary commands are available from **More actions**.
+
+### Delete from Viewers
+
+You can now delete a file from the image, Markdown, or PDF viewer. On a phone or in the desktop Markdown preview, select **More actions** > **Delete file**. In the desktop image and PDF viewers, select the Delete icon. On a desktop, you can also press <kbd>Del</kbd>.
+
+### Image Viewer
 
 - If an image can't be opened, the viewer no longer shows the previous image behind the error message.
+- When images load slowly, users get visual feedback via a spinner, similar to PDF viewer.
+- For images that require conversion and exceed the preview limit, Sambee now immediately shows the file size and the limit and doesn't read the full file anymore.
 
-## Markdown Viewer
+### PDF Viewer
 
-### Improvements
+- Loading safeguards now detect unresponsive workers and stalled parsing.
 
+Mobile devices (phones):
+
+- Fixed flickering after swiping to the next page.
+- Added pinch to zoom and drag to move around the page.
+
+### Markdown Viewer
+
+- On desktop, some icons were moved to a **More actions** menu.
 - Links in printed documents are now underlined and use the theme's link color instead of black.
 
-## Text and Markdown Editors
+### Text and Markdown Editors
 
+- During a slow transition from Markdown viewer to editor, a progress indicator provides visual feedback.
+- In the text editor, **Save** stays visible but inactive while the editor opens or closes on a writable connection.
 - Find and replace now save recent search and replacement terms consistently.
 - If an edit lock expires, for example while your computer sleeps, Sambee keeps your changes and tries to resume editing when it detects the loss. It does not repeat a failed Save. If the editor stays read-only, use **Retry editing** when it is available.
+- Scroll past end: you can now scroll the last line near the top of the editor.
 
 ## File Browser
 
 - The row height has been reduced on non-touch devices to increase information density.
 - Fixed keyboard focus issues. When you create a folder, focus moves to the new folder. When you open a folder, focus moves to its first item. When you go up one level, focus returns to the folder you just left.
+- The dual-pane layout is now the default on larger screens.
 
 ### New Keyboard Shortcuts
 
 - <kbd>Ctrl+F1</kbd> switches to list view
 - <kbd>Ctrl+F2</kbd> switches to details view
 
-## Security
-
-- Updated all dependencies with known issues or vulnerabilities to fixed versions.
-
-## Miscellaneous
+## Companion
 
 - Companion settings sync: Pairing a new browser now moves Companion settings authority to that browser. When a browser is unpaired, authority moves to the most recently paired browser that remains. Companion repairs a missing or stale authority after restart, and browser tabs resume settings delivery automatically when they become the authority again.
 - Companion: empty directory deletion doesn't follow symlinks or junctions to another directory anymore and rejects deletion instead. On Windows, cloud-managed directories are recognized and deleted through a Windows API.
+
+## Security
+
+- Updated all dependencies with known issues or vulnerabilities to fixed versions.

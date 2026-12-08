@@ -74,9 +74,9 @@ for (const broadcastsEnabled of [true, false]) {
     const tabs = [page];
     for (let tabIndex = 1; tabIndex < TAB_COUNT; tabIndex += 1) tabs.push(await context.newPage());
     await page.setViewportSize({ width: 390, height: 844 });
-    const destinations = tabs.map((_, tabIndex) => `${DEMO_PAGE}?auth_tab=${tabIndex}`);
+    const destination = (tabIndex: number) => `${DEMO_PAGE}?auth_tab=${tabIndex}`;
     for (const [tabIndex, tab] of tabs.entries()) {
-      await tab.goto(destinations[tabIndex]);
+      await tab.goto(destination(tabIndex));
       await expect(tab.getByRole("button", { name: tabIndex === 0 ? "Open menu" : "Open settings", exact: true })).toBeVisible();
     }
 
@@ -104,7 +104,7 @@ for (const broadcastsEnabled of [true, false]) {
         await tab.bringToFront();
         await tab.evaluate(() => window.dispatchEvent(new Event("focus")));
       }
-      await expect(tab).toHaveURL(new RegExp(`${destinations[tabIndex].replace("?", "\\?")}$`));
+      await expect(tab).toHaveURL(new RegExp(`${destination(tabIndex).replace("?", "\\?")}$`));
       await expect(tab.getByRole("button", { name: "Open settings", exact: true })).toBeVisible();
     }
   });

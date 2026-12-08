@@ -264,14 +264,13 @@ describe("TextEditor", () => {
     expect(apiService.acquireEditLock).toHaveBeenCalledTimes(acquisitions);
     expect(screen.queryByText(/private SMB path/)).not.toBeInTheDocument();
   });
-  it("keeps fast acquisition feedback invisible without removing its reserved toolbar slot", async () => {
+  it("does not show progress for fast acquisition", async () => {
     renderViewer();
     await enterEditMode();
     expect(screen.queryByRole("status", { name: "Checking write access..." })).not.toBeInTheDocument();
-    expect(screen.getByTestId("text-editor-acquisition-slot")).toHaveStyle({ width: "20px", height: "20px" });
   });
 
-  it.each(["lock", "baseline"])("delays toolbar feedback while waiting for the %s and keeps typing disabled", async (stage) => {
+  it.each(["lock", "baseline"])("delays content progress while waiting for the %s and keeps typing disabled", async (stage) => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
       let finish!: () => void;
@@ -297,17 +296,20 @@ describe("TextEditor", () => {
       expect(acquire).toHaveBeenCalledTimes(1);
       const initialEditor = screen.getByRole("textbox", { name: "Text editor" });
       expect(initialEditor).toHaveAttribute("readonly");
+      const save = screen.getByRole("button", { name: "Save" });
+      expect(save).toBeDisabled();
       await act(() => vi.advanceTimersByTimeAsync(199));
       expect(screen.queryByRole("status", { name: "Checking write access..." })).not.toBeInTheDocument();
       await act(() => vi.advanceTimersByTimeAsync(1));
       const status = screen.getByRole("status", { name: "Checking write access..." });
-      expect(screen.getByTestId("text-editor-acquisition-slot")).toContainElement(status);
+      expect(screen.getByTestId("text-editor-content")).not.toContainElement(status);
       expect(status.closest(".MuiAlert-root")).toBeNull();
       await act(async () => finish());
       expect(screen.queryByRole("status", { name: "Checking write access..." })).not.toBeInTheDocument();
       expect(screen.getByRole("textbox", { name: "Text editor" })).toBe(initialEditor);
       expect(screen.getByRole("textbox", { name: "Text editor" })).not.toHaveAttribute("readonly");
-      expect(screen.getByTestId("text-editor-acquisition-slot")).toHaveStyle({ width: "20px", height: "20px" });
+      expect(screen.getByRole("button", { name: "Save" })).toBe(save);
+      expect(save).toBeEnabled();
     } finally {
       cleanup();
       vi.useRealTimers();
@@ -396,7 +398,7 @@ describe("TextEditor", () => {
       expect(retry).toBeDisabled();
       fireEvent.keyDown(screen.getByRole("textbox", { name: "Text editor" }), { ctrlKey: true, key: "r" });
       expect(acquire).toHaveBeenCalledTimes(2);
-      expect(screen.getByTestId("text-editor-acquisition-slot")).toContainElement(
+      expect(screen.getByTestId("text-editor-content")).not.toContainElement(
         screen.getByRole("status", { name: "Checking write access..." })
       );
       expect(document.querySelectorAll(".MuiAlert-root")).toHaveLength(1);
@@ -501,7 +503,7 @@ describe("TextEditor", () => {
   });
 
   it("shares current unsaved editor text separately from the saved attachment", async () => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "requestAnimationFrame", "cancelAnimationFrame"] });
     try {
       const share = vi.fn().mockResolvedValue(undefined);
       vi.spyOn(apiService, "getThemes").mockResolvedValue({ themes: [], site_default_id: "sambee-light" });
@@ -530,9 +532,13 @@ describe("TextEditor", () => {
       const editor = screen.getByRole("textbox", { name: "Text editor" });
       expect(editor).not.toHaveAttribute("readonly");
       fireEvent.change(editor, { target: { value: "unsaved text" } });
+      const moreActions = screen.getByRole("button", { name: "More actions" });
       await act(async () => {
-        fireEvent.click(screen.getByRole("button", { name: "Share" }));
+        fireEvent.click(moreActions);
       });
+      expect(
+        within(screen.getByRole("menu")).queryByRole("menuitem", { name: /^(Documentation|Issues|Discussions)$/ })
+      ).not.toBeInTheDocument();
       await act(async () => {
         fireEvent.click(screen.getByRole("menuitem", { name: "Share as text" }));
       });
@@ -540,9 +546,9 @@ describe("TextEditor", () => {
       expect(share).toHaveBeenCalledExactlyOnceWith({ text: "unsaved text" });
       expect(apiService.writeTextWithEditLock).not.toHaveBeenCalled();
       expect(screen.queryByRole("menu", { hidden: true })).not.toBeInTheDocument();
-      expect(screen.getByRole("button", { name: "Share" })).toBeEnabled();
+      expect(moreActions).toHaveFocus();
       await act(async () => {
-        fireEvent.click(screen.getByRole("button", { name: "Share" }));
+        fireEvent.click(moreActions);
       });
       const fileChoice = screen.getByRole("menuitem", { name: "Share as file" });
       expect(fileChoice).not.toHaveAttribute("aria-disabled", "true");
@@ -557,7 +563,6 @@ describe("TextEditor", () => {
       expect(raw).toHaveBeenCalledTimes(1);
       expect(apiService.writeTextWithEditLock).not.toHaveBeenCalled();
       expect(screen.queryByRole("menu", { hidden: true })).not.toBeInTheDocument();
-      expect(screen.getByRole("button", { name: "Share" })).toBeEnabled();
       const previousAttachment = share.mock.calls[1]?.[0]?.files[0];
       expect(await readBlobAsText(previousAttachment)).toBe("saved bytes");
       raw.mockResolvedValueOnce(new Blob(["unsaved text"], { type: "application/octet-stream" }));
@@ -567,7 +572,7 @@ describe("TextEditor", () => {
       expect(apiService.writeTextWithEditLock).toHaveBeenCalledTimes(1);
       expect(raw).toHaveBeenCalledTimes(2);
       await act(async () => {
-        fireEvent.click(screen.getByRole("button", { name: "Share" }));
+        fireEvent.click(moreActions);
       });
       const savedChoice = screen.getByRole("menuitem", { name: "Share as file" });
       expect(savedChoice).not.toHaveAttribute("aria-disabled", "true");
@@ -582,7 +587,6 @@ describe("TextEditor", () => {
       expect(share.mock.calls[2]?.[0]?.files[0]).not.toBe(previousAttachment);
       expect(screen.queryByRole("menu", { hidden: true })).not.toBeInTheDocument();
       expect(await readBlobAsText(share.mock.calls[2]?.[0]?.files[0])).toBe("unsaved text");
-      expect(screen.getByRole("button", { name: "Share" })).toBeEnabled();
     } finally {
       try {
         cleanup();
@@ -615,7 +619,7 @@ describe("TextEditor", () => {
     const onClose = vi.fn();
     renderViewer({ onClose });
     await screen.findByRole("textbox", { name: "Text editor" });
-    await user.click(screen.getByRole("button", { name: "Share" }));
+    await user.click(screen.getByRole("button", { name: "More actions" }));
     const choice = screen.getByRole("menuitem", { name: mode === "file" ? "Share as file" : "Share as text" });
     await waitFor(() => expect(choice).not.toHaveAttribute("aria-disabled", "true"));
     await user.click(choice);
@@ -672,7 +676,6 @@ describe("TextEditor", () => {
     });
     expect(getFileContentSpy).not.toHaveBeenCalled();
     expect(screen.getByText("Read only")).toBeInTheDocument();
-    expect(screen.getByTestId("text-editor-acquisition-slot").previousElementSibling).toContainElement(screen.getByText("Read only"));
     expect(screen.queryByRole("button", { name: /^edit$/i })).not.toBeInTheDocument();
     expect(acquireLockSpy).not.toHaveBeenCalled();
   });
@@ -836,10 +839,16 @@ describe("TextEditor", () => {
       await waitFor(() => expect(apiService.releaseEditLock).toHaveBeenCalledTimes(1));
       expect(router.state.location.pathname).toBe(action === "Back" ? "/browse" : "/viewer");
       expect(apiService.acquireEditLock).toHaveBeenCalledTimes(1);
+      if (action === "Close") {
+        expect(await screen.findByRole("status", { name: "Closing editor..." })).toBeInTheDocument();
+        expect(screen.getByRole("textbox", { name: "Text editor" })).toHaveAttribute("readonly");
+        expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+      }
       await act(async () => {
         finishRelease();
       });
       expect(await screen.findByText("Files")).toBeInTheDocument();
+      expect(screen.queryByRole("status", { name: "Closing editor..." })).not.toBeInTheDocument();
       await act(() => router.navigate(action === "Back" ? 1 : -1));
       await enterEditMode();
       await waitFor(() => expect(apiService.acquireEditLock).toHaveBeenCalledTimes(2));
@@ -1002,8 +1011,10 @@ describe("TextEditor", () => {
 
   it("keeps a read-only connection usable without attempting a lock", async () => {
     renderViewer({ isReadOnly: true });
+    expect(screen.queryByRole("button", { name: "Save" })).not.toBeInTheDocument();
     const editor = await screen.findByRole("textbox", { name: "Text editor" });
     expect(editor).toHaveAttribute("readonly");
+    expect(screen.queryByRole("button", { name: "Save" })).not.toBeInTheDocument();
     expect(apiService.acquireEditLock).not.toHaveBeenCalled();
     editor.focus();
     fireEvent.keyDown(editor, { altKey: true, key: "z" });
@@ -1408,9 +1419,6 @@ describe("TextEditor", () => {
     await waitFor(() => expect(apiService.acquireEditLock).toHaveBeenCalled());
     await waitFor(() => expect(screen.getByRole("textbox", { name: "Text editor" })).toHaveValue("local draft"));
     expect(screen.getByRole("status", { name: /unsaved changes/i })).toBeInTheDocument();
-    expect(screen.getByTestId("text-editor-acquisition-slot").previousElementSibling).toBe(
-      screen.getByRole("status", { name: /unsaved changes/i })
-    );
     userIdSpy.mockRestore();
   });
 
@@ -1429,14 +1437,16 @@ describe("TextEditor", () => {
     expect(screen.getByRole("button", { name: "Resume editing" })).toBeEnabled();
   });
 
-  it("shows only Text editor shortcuts from the edit toolbar Help menu", async () => {
+  it("opens Text editor shortcuts directly from the toolbar button and F1", async () => {
     const user = userEvent.setup();
     renderViewer();
 
     await enterEditMode();
 
-    await user.click(screen.getByRole("button", { name: "Help" }));
-    await user.click(screen.getByRole("menuitem", { name: "Keyboard shortcuts" }));
+    const shortcuts = screen.getByRole("button", { name: "Keyboard shortcuts" });
+    await user.hover(shortcuts);
+    expect(await screen.findByRole("tooltip", { name: "Keyboard shortcuts (F1)" })).toBeVisible();
+    await user.click(shortcuts);
 
     expect(await screen.findByRole("heading", { name: "Text editor shortcuts" })).toBeInTheDocument();
     expect(screen.getByText("Save")).toBeInTheDocument();
@@ -1451,7 +1461,7 @@ describe("TextEditor", () => {
     });
 
     const editor = screen.getByRole("textbox", { name: "Text editor" });
-    editor.focus();
+    act(() => editor.focus());
     fireEvent.keyDown(editor, { key: "F1" });
 
     expect(await screen.findByRole("heading", { name: "Text editor shortcuts" })).toBeInTheDocument();
@@ -1463,7 +1473,12 @@ describe("TextEditor", () => {
 
     renderViewer();
 
+    const save = screen.getByRole("button", { name: "Save" });
+    expect(save).toBeDisabled();
     expect(await screen.findByText(/exceeds your Text Editor limit/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save" })).toBe(save);
+    expect(save).toBeDisabled();
+    expect(save).not.toHaveAttribute("aria-busy");
     expect(screen.queryByRole("button", { name: /^edit$/i })).not.toBeInTheDocument();
     expect(apiService.acquireEditLock).not.toHaveBeenCalled();
   });

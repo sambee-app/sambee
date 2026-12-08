@@ -443,7 +443,7 @@ pub async fn acquire_lock_with_client(
         operation_id: body.operation_id,
         operation_token: body.operation_token,
         renew_after_seconds: body.renew_after_seconds,
-        token_issued_at_epoch_seconds: chrono::Utc::now().timestamp(),
+        token_issued_at_epoch_seconds: time::OffsetDateTime::now_utc().unix_timestamp(),
     })
 }
 
@@ -654,7 +654,7 @@ pub async fn renew_operation_session_with_client(
         operation_id: lock_context.operation_id.clone(),
         operation_token: body.token,
         renew_after_seconds: body.renew_after_seconds,
-        token_issued_at_epoch_seconds: chrono::Utc::now().timestamp(),
+        token_issued_at_epoch_seconds: time::OffsetDateTime::now_utc().unix_timestamp(),
     })
 }
 

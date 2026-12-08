@@ -79,6 +79,7 @@ export const SourceTextEditor = forwardRef<SourceTextEditorHandle, SourceTextEdi
       extensions = [],
       readOnly = false,
       autoFocus = false,
+      onReady,
       ariaLabel,
       contentAttributes,
       className,
@@ -102,6 +103,7 @@ export const SourceTextEditor = forwardRef<SourceTextEditorHandle, SourceTextEdi
     const appliedExtensionsRef = useRef(extensions);
     const initialReadOnlyRef = useRef(readOnly);
     const initialAutoFocusRef = useRef(autoFocus);
+    const initialOnReadyRef = useRef(onReady);
     const initialAriaLabelRef = useRef(ariaLabel);
     const initialContentAttributesRef = useRef(contentAttributes);
     const onChangeRef = useRef(onChange);
@@ -168,6 +170,7 @@ export const SourceTextEditor = forwardRef<SourceTextEditorHandle, SourceTextEdi
       });
 
       viewRef.current = view;
+      initialOnReadyRef.current?.();
 
       if (initialAutoFocusRef.current) {
         window.requestAnimationFrame(() => {

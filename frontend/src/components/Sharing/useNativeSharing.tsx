@@ -12,6 +12,7 @@ import {
 } from "../../utils/nativeShare";
 import { ResponsiveDialogShell } from "../Dialog/ResponsiveDialogShell";
 import { downloadViewerBlob } from "../Viewer/viewerContent";
+import { viewerFullscreenContainer } from "../Viewer/viewerSurfaces";
 
 interface ShareFailure {
   diagnostic: ShareDiagnostic;
@@ -176,6 +177,7 @@ export function useNativeSharing(entryPoint: string, source: ShareSource = "save
         </Alert>
       </Snackbar>
       <ResponsiveDialogShell
+        container={viewerFullscreenContainer}
         open={detailsOpen}
         onClose={() => setDetails(false)}
         title={t("viewer.share.details")}

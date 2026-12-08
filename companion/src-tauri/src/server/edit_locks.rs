@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-use chrono::{DateTime, Utc};
+use super::timestamp::UtcTimestamp;
 use tokio::sync::Mutex;
 use uuid::Uuid;
 
@@ -20,7 +20,7 @@ pub struct LocalEditLock {
     pub operation_id: String,
     pub file_path: String,
     pub locked_by: String,
-    pub locked_at: DateTime<Utc>,
+    pub locked_at: UtcTimestamp,
     expires_at: Instant,
 }
 
@@ -68,7 +68,7 @@ impl EditLockManager {
             operation_id: Uuid::new_v4().to_string(),
             file_path: path.to_string(),
             locked_by: holder,
-            locked_at: Utc::now(),
+            locked_at: UtcTimestamp::now(),
             expires_at: Instant::now() + EDIT_LOCK_TIMEOUT,
         };
         locks.insert(key, lock.clone());

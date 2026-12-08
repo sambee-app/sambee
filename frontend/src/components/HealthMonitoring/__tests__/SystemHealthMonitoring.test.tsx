@@ -1,5 +1,5 @@
 import { createTheme, ThemeProvider } from "@mui/material";
-import { act, cleanup, render, renderHook, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useRef, useState } from "react";
 import { BrowserRouter } from "react-router-dom";
@@ -10,6 +10,7 @@ import {
   useSystemHealthMonitoring,
 } from "../../../hooks/useSystemHealthMonitoring";
 import { publishHealthMonitoringSettingsChanged } from "../../../services/healthMonitoringEvents";
+import { uninitializedTestCallback } from "../../../test/helpers/assertions";
 import { renderWithStyles } from "../../../test/utils/renderWithStyles";
 import { resolveHealthIndicatorColors } from "../../../theme/healthIndicatorColors";
 import { resolveThemePalette } from "../../../theme/palette";
@@ -269,6 +270,22 @@ describe("System Health Monitoring UI and Hook", () => {
     } else {
       expect(button).toHaveStyle({ "background-color": colors[severity].background, color: colors[severity].foreground });
     }
+  });
+
+  it("shows the cached desktop icon without allowing the user to open health details", () => {
+    const onOpen = vi.fn();
+    renderWithStyles(
+      <DesktopToolbarActions
+        onOpenHelp={vi.fn()}
+        onOpenDocumentation={vi.fn()}
+        onOpenSettings={vi.fn()}
+        systemHealth={{ visible: false, checkingVisibility: true, severity: "unknown", headline: "", onOpen }}
+      />
+    );
+    const button = screen.getByRole("button", { name: /checking/i });
+    expect(button).toBeDisabled();
+    fireEvent.click(button);
+    expect(onOpen).not.toHaveBeenCalled();
   });
 
   it("filters active SMB connection IDs to at most two deduplicated non-local IDs", () => {
@@ -952,6 +969,7 @@ describe("System Health Monitoring UI and Hook", () => {
 
     beforeEach(() => {
       vi.useFakeTimers();
+      sessionStorage.clear();
       vi.mocked(api.getHealthMonitoringClientPolicy).mockReset().mockResolvedValue(permittedPolicy);
       vi.mocked(api.getHealthMonitoringSnapshot).mockReset().mockResolvedValue(baseSnapshot);
       vi.mocked(companionService.getDrivesCapacity).mockReset().mockResolvedValue({
@@ -962,8 +980,81 @@ describe("System Health Monitoring UI and Hook", () => {
 
     afterEach(() => {
       cleanup();
+      sessionStorage.clear();
       vi.useRealTimers();
       vi.restoreAllMocks();
+    });
+
+    it("restores the icon on reload when the server does not require sign-in", async () => {
+      vi.spyOn(authSession, "getAccessToken").mockReturnValue(null);
+      const userId = vi.spyOn(authSession, "getUserId").mockReturnValue(null);
+      const first = renderHook(() => useSystemHealthMonitoring(options));
+      await act(async () => {});
+      expect(first.result.current.visible).toBe(true);
+      first.unmount();
+
+      vi.mocked(api.getHealthMonitoringClientPolicy).mockImplementation(() => new Promise(() => undefined));
+      const reload = renderHook(() => useSystemHealthMonitoring(options));
+      expect(reload.result.current).toMatchObject({ visible: false, checkingVisibility: true });
+      reload.unmount();
+
+      userId.mockReturnValue("signed-in-health-layout-user");
+      const signedIn = renderHook(() => useSystemHealthMonitoring(options));
+      expect(signedIn.result.current.checkingVisibility).toBe(false);
+    });
+
+    it("restores the last confirmed visibility only for the same user and applies a changed policy", async () => {
+      const userId = vi.spyOn(authSession, "getUserId").mockReturnValue("health-layout-user");
+      const first = renderHook(() => useSystemHealthMonitoring(options));
+      await act(async () => {});
+      expect(first.result.current.visible).toBe(true);
+      first.unmount();
+
+      vi.mocked(api.getHealthMonitoringSnapshot).mockClear();
+      vi.mocked(companionService.getDrivesCapacity).mockClear();
+      vi.mocked(api.getHealthMonitoringClientPolicy).mockImplementation(() => new Promise(() => undefined));
+      userId.mockReturnValue("other-health-layout-user");
+      const other = renderHook(() => useSystemHealthMonitoring(options));
+      expect(other.result.current.checkingVisibility).toBe(false);
+      other.unmount();
+
+      userId.mockReturnValue("health-layout-user");
+      let resolvePolicy: (policy: HealthMonitoringClientPolicy) => void = uninitializedTestCallback;
+      vi.mocked(api.getHealthMonitoringClientPolicy).mockReturnValueOnce(
+        new Promise((resolve) => {
+          resolvePolicy = resolve;
+        })
+      );
+      const reload = renderHook(() => useSystemHealthMonitoring(options));
+      expect(reload.result.current).toMatchObject({ visible: false, checkingVisibility: true });
+      expect(api.getHealthMonitoringSnapshot).not.toHaveBeenCalled();
+      expect(companionService.getDrivesCapacity).not.toHaveBeenCalled();
+      await act(async () => resolvePolicy({ ...permittedPolicy, permitted: false }));
+      expect(reload.result.current).toMatchObject({ visible: false, checkingVisibility: false });
+      reload.unmount();
+
+      const hidden = renderHook(() => useSystemHealthMonitoring(options));
+      expect(hidden.result.current).toMatchObject({ visible: false, checkingVisibility: false });
+    });
+
+    it("hides the pending icon on timeout without saving the failure as a decision", async () => {
+      vi.spyOn(authSession, "getUserId").mockReturnValue("health-layout-timeout-user");
+      const first = renderHook(() => useSystemHealthMonitoring(options));
+      await act(async () => {});
+      expect(first.result.current.visible).toBe(true);
+      first.unmount();
+
+      vi.mocked(api.getHealthMonitoringClientPolicy).mockReturnValueOnce(new Promise(() => undefined));
+      const reload = renderHook(() => useSystemHealthMonitoring(options));
+      expect(reload.result.current.checkingVisibility).toBe(true);
+      await act(async () => vi.advanceTimersByTimeAsync(HEALTH_REQUEST_TIMEOUT_MS));
+      expect(reload.result.current).toMatchObject({ visible: false, checkingVisibility: false });
+      reload.unmount();
+
+      const retry = renderHook(() => useSystemHealthMonitoring(options));
+      expect(retry.result.current.checkingVisibility).toBe(true);
+      await act(async () => {});
+      expect(retry.result.current).toMatchObject({ visible: true, checkingVisibility: false });
     });
 
     it("rechecks policy and both metric sources each time the dialog opens", async () => {
@@ -1102,6 +1193,41 @@ describe("System Health Monitoring UI and Hook", () => {
       expect(api.getHealthMonitoringClientPolicy).toHaveBeenCalledTimes(2);
       expect(api.getHealthMonitoringSnapshot).toHaveBeenCalledTimes(1);
       expect(companionService.getDrivesCapacity).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([true, false])("keeps the desktop icon in place until an expired policy is rechecked (permitted: %s)", async (permitted) => {
+      const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+      const { result } = renderHook(() => useSystemHealthMonitoring(options));
+      await act(async () => {});
+      expect(result.current.visible).toBe(true);
+      vi.mocked(api.getHealthMonitoringSnapshot).mockClear();
+      vi.mocked(companionService.getDrivesCapacity).mockClear();
+      await act(async () => {
+        visibility.mockReturnValue("hidden");
+        document.dispatchEvent(new Event("visibilitychange"));
+        await vi.advanceTimersByTimeAsync(120_000);
+      });
+
+      let resolvePolicy: (policy: HealthMonitoringClientPolicy) => void = uninitializedTestCallback;
+      vi.mocked(api.getHealthMonitoringClientPolicy)
+        .mockRejectedValueOnce(new Error("Backend unavailable"))
+        .mockReturnValueOnce(
+          new Promise((resolve) => {
+            resolvePolicy = resolve;
+          })
+        );
+      await act(async () => {
+        visibility.mockReturnValue("visible");
+        window.dispatchEvent(new Event("focus"));
+      });
+      expect(result.current).toMatchObject({ visible: false, checkingVisibility: true, snapshot: null });
+      await act(async () => vi.advanceTimersByTimeAsync(2_000));
+      expect(result.current.checkingVisibility).toBe(true);
+      expect(api.getHealthMonitoringSnapshot).not.toHaveBeenCalled();
+      expect(companionService.getDrivesCapacity).not.toHaveBeenCalled();
+
+      await act(async () => resolvePolicy({ ...permittedPolicy, permitted }));
+      expect(result.current).toMatchObject({ visible: permitted, checkingVisibility: false });
     });
 
     it("rechecks policy immediately after local settings changes", async () => {
