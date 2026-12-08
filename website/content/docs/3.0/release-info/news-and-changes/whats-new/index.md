@@ -91,11 +91,11 @@ Mobile devices (phones):
 - <kbd>Ctrl+F1</kbd> switches to list view
 - <kbd>Ctrl+F2</kbd> switches to details view
 
-## Security
-
-- Updated all dependencies with known issues or vulnerabilities to fixed versions.
-
-## Miscellaneous
+## Companion
 
 - Companion settings sync: Pairing a new browser now moves Companion settings authority to that browser. When a browser is unpaired, authority moves to the most recently paired browser that remains. Companion repairs a missing or stale authority after restart, and browser tabs resume settings delivery automatically when they become the authority again.
 - Companion: empty directory deletion doesn't follow symlinks or junctions to another directory anymore and rejects deletion instead. On Windows, cloud-managed directories are recognized and deleted through a Windows API.
+
+## Security
+
+- Updated all dependencies with known issues or vulnerabilities to fixed versions.
