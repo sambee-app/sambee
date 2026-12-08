@@ -4,11 +4,11 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::sync::{LazyLock, Mutex};
 
-use chrono::Utc;
 use log::{info, warn};
 use tauri::{AppHandle, Manager};
 
 use super::models::{CompanionLocalizationState, LocalizationSyncRequest};
+use super::timestamp::UtcTimestamp;
 
 const LOCALIZATION_STATE_FILE: &str = "browser-localization.json";
 static REGIONAL_LOCALE_PATTERN: LazyLock<regex::Regex> = LazyLock::new(|| {
@@ -94,9 +94,8 @@ impl LocalizationState {
         let incoming = CompanionLocalizationState {
             language: update.language,
             regional_locale: update.regional_locale,
-            updated_at: chrono::DateTime::parse_from_rfc3339(&update.updated_at)
-                .map_err(|error| format!("Localization timestamp is invalid. Retry delivery: {error}"))?
-                .with_timezone(&Utc),
+            updated_at: UtcTimestamp::parse(&update.updated_at)
+                .map_err(|error| format!("Localization timestamp is invalid. Retry delivery: {error}"))?,
             source_origin: source_origin.to_owned(),
         };
         let mut current = self
@@ -141,9 +140,30 @@ fn persist_state(app: &AppHandle, state: &CompanionLocalizationState) -> Result<
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::{DateTime, TimeZone};
 
-    fn build_state(language: &str, regional_locale: &str, updated_at: DateTime<Utc>, source_origin: &str) -> CompanionLocalizationState {
+    #[test]
+    fn saved_browser_localization_timestamp_keeps_its_json_format() {
+        for timestamp in [
+            "2026-03-22T10:05:00Z",
+            "2026-03-22T10:05:00.100Z",
+            "2026-03-22T10:05:00.123400Z",
+            "1969-12-31T23:59:59.999999999Z",
+            "2016-12-31T23:59:60.100Z",
+            "+10000-01-01T00:00:00Z",
+            "-0001-12-31T23:59:59.100Z",
+        ] {
+            let saved = serde_json::json!({
+                "language": "en",
+                "regional_locale": "en-GB",
+                "updated_at": timestamp,
+                "source_origin": "https://example.test"
+            });
+            let state: CompanionLocalizationState = serde_json::from_value(saved.clone()).unwrap();
+            assert_eq!(serde_json::to_value(state).unwrap(), saved);
+        }
+    }
+
+    fn build_state(language: &str, regional_locale: &str, updated_at: UtcTimestamp, source_origin: &str) -> CompanionLocalizationState {
         CompanionLocalizationState {
             language: language.to_string(),
             regional_locale: regional_locale.to_string(),
@@ -158,13 +178,13 @@ mod tests {
         let old = build_state(
             "en",
             "en-US",
-            Utc.with_ymd_and_hms(2026, 3, 22, 10, 0, 0).unwrap(),
+            UtcTimestamp::parse("2026-03-22T10:00:00Z").unwrap(),
             "https://old.test",
         );
         let new = build_state(
             "en-XA",
             "en-GB",
-            Utc.with_ymd_and_hms(2026, 3, 22, 10, 5, 0).unwrap(),
+            UtcTimestamp::parse("2026-03-22T10:05:00Z").unwrap(),
             "https://new.test",
         );
 
@@ -189,13 +209,13 @@ mod tests {
         let current = build_state(
             "en-XA",
             "ja-JP",
-            Utc.with_ymd_and_hms(2026, 3, 22, 11, 0, 0).unwrap(),
+            UtcTimestamp::parse("2026-03-22T11:00:00Z").unwrap(),
             "https://current.test",
         );
         let stale = build_state(
             "en",
             "en-US",
-            Utc.with_ymd_and_hms(2026, 3, 22, 10, 0, 0).unwrap(),
+            UtcTimestamp::parse("2026-03-22T10:00:00Z").unwrap(),
             "https://stale.test",
         );
 

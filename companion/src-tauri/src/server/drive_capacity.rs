@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use chrono::{DateTime, Utc};
+use super::timestamp::UtcTimestamp;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use super::drives::{self, FilesystemCapacityResult};
@@ -34,7 +34,7 @@ struct CachedDriveCapacity {
     available_bytes: Option<u64>,
     total_bytes: Option<u64>,
     actual_free_bytes: Option<u64>,
-    sampled_at: Option<DateTime<Utc>>,
+    sampled_at: Option<UtcTimestamp>,
     sampled_instant: Option<Instant>,
     retry_not_before: Option<Instant>,
     consecutive_failures: u32,
@@ -142,7 +142,7 @@ impl DriveCapacityCoordinator {
         }
     }
 
-    fn record_outcome(&self, drive_id: &str, outcome: FilesystemCapacityResult, now_instant: Instant, now_utc: DateTime<Utc>) {
+    fn record_outcome(&self, drive_id: &str, outcome: FilesystemCapacityResult, now_instant: Instant, now_utc: UtcTimestamp) {
         let Ok(mut guard) = self.entries.lock() else {
             return;
         };
@@ -201,7 +201,7 @@ impl DriveCapacityCoordinator {
 
             match tokio::time::timeout(PROBE_WAIT_TIMEOUT, blocking_handle).await {
                 Ok(Ok(outcome)) => {
-                    coordinator.record_outcome(&drive_id, outcome, Instant::now(), Utc::now());
+                    coordinator.record_outcome(&drive_id, outcome, Instant::now(), UtcTimestamp::now());
                 }
                 Ok(Err(_join_error)) => {
                     coordinator.record_outcome(
@@ -211,7 +211,7 @@ impl DriveCapacityCoordinator {
                             message: "Drive capacity worker failed unexpectedly.".to_string(),
                         },
                         Instant::now(),
-                        Utc::now(),
+                        UtcTimestamp::now(),
                     );
                 }
                 Err(_elapsed) => {
@@ -222,7 +222,7 @@ impl DriveCapacityCoordinator {
                             message: "Drive capacity check timed out; worker slot remains owned until completion.".to_string(),
                         },
                         Instant::now(),
-                        Utc::now(),
+                        UtcTimestamp::now(),
                     );
                 }
             }
@@ -231,10 +231,10 @@ impl DriveCapacityCoordinator {
 
     /// Return the current RAM-only snapshot immediately and schedule non-blocking probes for due drives.
     pub fn snapshot(self: &Arc<Self>) -> DriveCapacityListing {
-        self.snapshot_at(Instant::now(), Utc::now())
+        self.snapshot_at(Instant::now(), UtcTimestamp::now())
     }
 
-    pub fn snapshot_at(self: &Arc<Self>, now_instant: Instant, now_utc: DateTime<Utc>) -> DriveCapacityListing {
+    pub fn snapshot_at(self: &Arc<Self>, now_instant: Instant, now_utc: UtcTimestamp) -> DriveCapacityListing {
         let discovered = (self.drives_source_fn)();
         let mut to_spawn: Vec<(String, PathBuf, DriveType, DriveInFlightGuard, Duration)> = Vec::new();
         let mut items = Vec::with_capacity(discovered.len());
@@ -385,7 +385,7 @@ mod tests {
 
         let coordinator = DriveCapacityCoordinator::with_dependencies(query_fn, drives_fn);
         let t0 = Instant::now();
-        let u0 = Utc::now();
+        let u0 = UtcTimestamp::now();
 
         let initial = coordinator.snapshot_at(t0, u0);
         assert_eq!(initial.items.len(), 1);
@@ -512,7 +512,7 @@ mod tests {
                 message: "Capacity is not available for this virtual drive.".to_string(),
             },
             Instant::now(),
-            Utc::now(),
+            UtcTimestamp::now(),
         );
         let snap = coordinator.snapshot();
         assert_eq!(snap.items[0].availability, DriveCapacityAvailability::Unsupported);

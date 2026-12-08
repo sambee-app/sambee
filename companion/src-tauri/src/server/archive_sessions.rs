@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Duration, Instant};
 
-use chrono::{DateTime, Utc};
+use super::timestamp::UtcTimestamp;
 use tokio::sync::Mutex;
 use uuid::Uuid;
 
@@ -69,10 +69,10 @@ pub struct ArchiveSessionPendingDecision {
     pub decision_revision: u64,
     pub member_path: String,
     pub source_size: u64,
-    pub source_modified_at: Option<DateTime<Utc>>,
+    pub source_modified_at: Option<UtcTimestamp>,
     pub target_path: Option<String>,
     pub target_size: Option<u64>,
-    pub target_modified_at: Option<DateTime<Utc>>,
+    pub target_modified_at: Option<UtcTimestamp>,
     pub is_directory: bool,
     pub member_error: Option<LocalArchiveExtractionMemberError>,
 }
@@ -137,7 +137,7 @@ pub(crate) struct LiveLocalArchiveSourceSession {
     pending_decision_revision: Option<u64>,
     pending_decision_target_path: Option<String>,
     pending_decision_target_size: Option<u64>,
-    pending_decision_target_modified_at: Option<DateTime<Utc>>,
+    pending_decision_target_modified_at: Option<UtcTimestamp>,
     pending_decision_message: Option<String>,
     pending_member_error: bool,
     claimed_decision: Option<ClaimedLiveSourceDecision>,
@@ -250,7 +250,7 @@ impl LiveLocalArchiveSourceSession {
         self.pending_decision_target_size
     }
 
-    pub(crate) fn pending_decision_target_modified_at(&self) -> Option<DateTime<Utc>> {
+    pub(crate) fn pending_decision_target_modified_at(&self) -> Option<UtcTimestamp> {
         self.pending_decision_target_modified_at
     }
 
@@ -305,7 +305,7 @@ impl LiveLocalArchiveSourceSession {
         target_path: Option<String>,
         message: Option<String>,
         target_size: Option<u64>,
-        target_modified_at: Option<DateTime<Utc>>,
+        target_modified_at: Option<UtcTimestamp>,
     ) -> Result<(), LocalArchiveError> {
         if self.phase != LiveLocalArchiveSourcePhase::AwaitingDecision {
             return Err(Self::invalid_state("Archive source is not awaiting a decision"));
