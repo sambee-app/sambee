@@ -36,7 +36,7 @@
 # - Docs page version identity is derived from the content path below
 #   website/content/docs/<version>/, not from page front matter.
 # - The current slug should usually also be marked with status = "current".
-current = "2.0"
+current = "3.0"
 
 [[versions]]
 slug = "0.7"
@@ -66,19 +66,17 @@ searchable = false
 slug = "2.0"
 label = "2.0"
 visible = true
-status = "current"
-searchable = true
+searchable = false
 
 [[versions]]
 slug = "2.1"
 label = "2.1"
 visible = true
-status = "preview"
 searchable = false
 
 [[versions]]
 slug = "3.0"
 label = "3.0"
 visible = true
-status = "preview"
-searchable = false
+searchable = true
+status = "current"
