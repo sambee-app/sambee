@@ -54,11 +54,9 @@ describe("Preferences", () => {
   it("shows settings authority without a separate policy reset action", async () => {
     getUserPreferencesMock.mockResolvedValue({
       allowedServers: [],
-      uploadConflictAction: "ask",
       autoStartOnLogin: false,
       showNotifications: true,
       companionUpdateChannel: "stable",
-      tempFileRetentionDays: 7,
     });
     isAutostartEnabledMock.mockResolvedValue(false);
     invokeMock.mockImplementation(async (command: string) => {
@@ -103,11 +101,9 @@ describe("Preferences", () => {
 
     const prefs: UserPreferences = {
       allowedServers: [],
-      uploadConflictAction: "ask",
       autoStartOnLogin: false,
       showNotifications: true,
       companionUpdateChannel: "stable",
-      tempFileRetentionDays: 7,
     };
 
     getUserPreferencesMock.mockResolvedValue(prefs);
@@ -148,7 +144,7 @@ describe("Preferences", () => {
     expect(screen.getByText(translate("preferences.sections.localization"))).toBeInTheDocument();
     expect(screen.getByText(translate("preferences.localizationStatus.syncedBadge"))).toBeInTheDocument();
     expect(screen.getByText(translate("preferences.localizationStatus.appliedFromLabel"))).toBeInTheDocument();
-    expect(screen.getByText(translate("preferences.sections.editingBehavior"))).toBeInTheDocument();
+    expect(screen.getByText(translate("preferences.sections.automaticStorage"))).toBeInTheDocument();
     expect(screen.getByText(translate("preferences.sections.startup"))).toBeInTheDocument();
     expect(screen.getByText(translate("preferences.sections.updates"))).toBeInTheDocument();
     expect(screen.getByText(translate("preferences.sections.notifications"))).toBeInTheDocument();
@@ -176,11 +172,9 @@ describe("Preferences", () => {
     const updatedAt = "2026-03-22T12:00:00.000Z";
     getUserPreferencesMock.mockResolvedValue({
       allowedServers: [],
-      uploadConflictAction: "ask",
       autoStartOnLogin: false,
       showNotifications: true,
       companionUpdateChannel: "stable",
-      tempFileRetentionDays: 7,
     } satisfies UserPreferences);
     isAutostartEnabledMock.mockResolvedValue(false);
     invokeMock.mockImplementation(async (command: string) => {
@@ -206,11 +200,9 @@ describe("Preferences", () => {
 
     const prefs: UserPreferences = {
       allowedServers: [],
-      uploadConflictAction: "ask",
       autoStartOnLogin: false,
       showNotifications: true,
       companionUpdateChannel: "stable",
-      tempFileRetentionDays: 7,
     };
 
     let resolveUnpair: () => void = () => {};
@@ -254,11 +246,9 @@ describe("Preferences", () => {
   it("shows an empty localization state when no browser sync has happened yet", async () => {
     const prefs: UserPreferences = {
       allowedServers: [],
-      uploadConflictAction: "ask",
       autoStartOnLogin: false,
       showNotifications: true,
       companionUpdateChannel: "stable",
-      tempFileRetentionDays: 7,
     };
 
     getUserPreferencesMock.mockResolvedValue(prefs);
@@ -288,11 +278,9 @@ describe("Preferences", () => {
   it("shows a localization failure before any localization has been applied", async () => {
     const prefs: UserPreferences = {
       allowedServers: [],
-      uploadConflictAction: "ask",
       autoStartOnLogin: false,
       showNotifications: true,
       companionUpdateChannel: "stable",
-      tempFileRetentionDays: 7,
     };
 
     getUserPreferencesMock.mockResolvedValue(prefs);
@@ -322,11 +310,9 @@ describe("Preferences", () => {
   it("refreshes settings authority when the native status event fires", async () => {
     const prefs: UserPreferences = {
       allowedServers: [],
-      uploadConflictAction: "ask",
       autoStartOnLogin: false,
       showNotifications: true,
       companionUpdateChannel: "stable",
-      tempFileRetentionDays: 7,
     };
     let authority = "https://first.example";
     let statusChangedListener: ((event: { event: string; id: number; payload: null }) => void) | undefined;
@@ -370,11 +356,9 @@ describe("Preferences", () => {
   it("reloads paired origins and authority after unpairing", async () => {
     const prefs: UserPreferences = {
       allowedServers: [],
-      uploadConflictAction: "ask",
       autoStartOnLogin: false,
       showNotifications: true,
       companionUpdateChannel: "stable",
-      tempFileRetentionDays: 7,
     };
     let unpaired = false;
     let pairedOriginReads = 0;
@@ -420,11 +404,9 @@ describe("Preferences", () => {
   it("requires confirmation before switching away from stable update channel", async () => {
     const prefs: UserPreferences = {
       allowedServers: [],
-      uploadConflictAction: "ask",
       autoStartOnLogin: false,
       showNotifications: true,
       companionUpdateChannel: "stable",
-      tempFileRetentionDays: 7,
     };
 
     getUserPreferencesMock.mockResolvedValue(prefs);
@@ -467,11 +449,9 @@ describe("Preferences", () => {
   it("shows manual update status when the companion is already up to date", async () => {
     const prefs: UserPreferences = {
       allowedServers: [],
-      uploadConflictAction: "ask",
       autoStartOnLogin: false,
       showNotifications: true,
       companionUpdateChannel: "stable",
-      tempFileRetentionDays: 7,
     };
 
     getUserPreferencesMock.mockResolvedValue(prefs);
@@ -511,11 +491,9 @@ describe("Preferences", () => {
   it("does not show release descriptions and installs available updates on demand", async () => {
     const prefs: UserPreferences = {
       allowedServers: [],
-      uploadConflictAction: "ask",
       autoStartOnLogin: false,
       showNotifications: true,
       companionUpdateChannel: "beta",
-      tempFileRetentionDays: 7,
     };
 
     getUserPreferencesMock.mockResolvedValue(prefs);

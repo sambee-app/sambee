@@ -1,11 +1,13 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type FileEntry, FileType } from "../../types";
+import { setCompanionDesktopPlatformForTesting } from "../../utils/platform";
 import type { ContentOperationEnvironment } from "./contentOperations";
 import { type BrowserItem, physicalItemHandle } from "./contentProviders";
 import { getItemActionAvailability } from "./itemActionAvailability";
 
 const nativeEnvironment = {
   isCompanionPaired: true,
+  nativeSmbEditCapability: { state: "supported", contractVersion: 1, reason: "Supported" },
   history: {} as never,
   storageRegistry: {
     resolveItem: () => ({ resolvedTarget: { kind: "smb", connectionId: "demo" } }),
@@ -28,6 +30,9 @@ function createItem(name: string, type = FileType.FILE): BrowserItem {
 }
 
 describe("getItemActionAvailability", () => {
+  beforeEach(() => setCompanionDesktopPlatformForTesting("windows"));
+  afterEach(() => setCompanionDesktopPlatformForTesting(undefined));
+
   it("excludes browser and native opening for directories", () => {
     expect(
       getItemActionAvailability({
@@ -92,5 +97,39 @@ describe("getItemActionAvailability", () => {
 
     expect(getItemActionAvailability({ ...input, isCompanionPaired: false }).canOpenInNativeApp).toBe(false);
     expect(getItemActionAvailability({ ...input, isCompanionPaired: true }).canOpenInNativeApp).toBe(true);
+  });
+
+  it("hides SMB native opening unless the platform and automatic-sync capability are supported", () => {
+    const input = {
+      item: createItem("notes.txt"),
+      nativeAppCapability: true,
+      isCompanionPaired: true,
+      environment: nativeEnvironment,
+    };
+    setCompanionDesktopPlatformForTesting("macos");
+    expect(getItemActionAvailability(input).canOpenInNativeApp).toBe(false);
+
+    setCompanionDesktopPlatformForTesting("windows");
+    expect(
+      getItemActionAvailability({
+        ...input,
+        environment: {
+          ...nativeEnvironment,
+          nativeSmbEditCapability: { state: "checking", reason: "Checking" },
+        } as ContentOperationEnvironment,
+      }).canOpenInNativeApp
+    ).toBe(false);
+    expect(
+      getItemActionAvailability({
+        ...input,
+        environment: {
+          ...nativeEnvironment,
+          getNativeSmbEditCapability: (connectionId: string) =>
+            connectionId === "demo"
+              ? { state: "unavailable", code: "connection_unsupported", reason: "This connection is unsupported." }
+              : { state: "supported", contractVersion: 1, reason: "Supported" },
+        } as ContentOperationEnvironment,
+      }).canOpenInNativeApp
+    ).toBe(false);
   });
 });

@@ -1208,7 +1208,10 @@
         "backendUnavailable": "De verbinding met de backend is verbroken. De huidige interface blijft beschikbaar, maar vernieuwen en live-updates kunnen mislukken totdat de verbinding is hersteld.",
         "backendReconnecting": "Opnieuw verbinden met de backend. Live-updates kunnen even vertraging oplopen.",
         "loadingConnections": "Verbindingen laden…",
-        "companionLaunchHint": "Openen in Sambee Companion. Gebeurt er niets? Controleer of Companion is geïnstalleerd en actief is. Als je in Companion moet aanmelden of iets moet herstellen, opent Sambee hier opnieuw met de volgende stap.",
+        "companionLaunchHint": "Verzoek voor native bewerking verzonden naar Sambee Companion.",
+        "nativeEditFailed": "Native bewerking kan niet worden gestart: {{reason}}.",
+        "nativeSmbEditingUnsupported": "Native SMB-bewerking is alleen beschikbaar in Windows met een compatibele Sambee Companion. Open het bestand in een Sambee-viewer of gebruik een ondersteund systeem.",
+        "openCompanionStatus": "Companion-status openen",
         "companionLifecycle": {
           "renewal_required": "De bewerksessie in Companion is verlopen voordat de bewerking van het bestand kon worden afgerond. Open het bestand opnieuw vanuit Sambee om verder te bewerken.",
           "auth_failed": "Companion kon de aanmelding bij de Sambee-backend niet voltooien. Rond de aanmelding af in Companion als daarom wordt gevraagd en open het bestand daarna opnieuw vanuit Sambee.",
@@ -1225,6 +1228,96 @@
     },
     "list": {
       "emptyDirectory": "Deze map is leeg"
+    },
+    "companionStatus": {
+      "toolbarTooltip": "Companion-status: {{status}}. {{headline}}",
+      "dialogTitle": "Companion-status",
+      "nativeEditUnavailableTitle": "Native SMB-bewerking niet beschikbaar",
+      "statuses": {
+        "needs_attention": "Synchronisatie heeft aandacht nodig",
+        "syncing": "Synchroniseren",
+        "waiting": "Wachten op synchronisatie",
+        "watching": "Lokale kopie wordt bewaakt",
+        "ready": "Gereed",
+        "not_paired": "Niet gekoppeld",
+        "unreachable": "Companion onbereikbaar",
+        "pairing_required": "Koppeling of update vereist",
+        "update_required": "Koppeling of update vereist",
+        "checking": "Companion-status controleren",
+        "unavailable": "Companion-status niet beschikbaar"
+      },
+      "checkAgain": "Opnieuw controleren",
+      "lastUpdated": "Laatst bijgewerkt: {{timestamp}}",
+      "liveDataUnavailable": "Liveactiviteit is niet beschikbaar. De hierboven getoonde verbindingsstatus is actueel.",
+      "openLocalDrives": "Instellingen voor lokale schijven openen",
+      "setupHelp": "Open Instellingen > Lokale schijven om Sambee Companion te koppelen, starten of bijwerken. Opnieuw controleren maakt geen native bewerkingssessie.",
+      "workingCopyHelp": "Dit is de lokale werkkopie. Deze bevat mogelijk niet de nieuwste SMB-versie. Open het bestand in een Sambee-viewer om het huidige SMB-bestand te bekijken zonder de werkkopie te wijzigen.",
+      "noCurrentSessions": "Er worden momenteel geen doelsessies bewaakt of gesynchroniseerd.",
+      "noActivity": "Er is geen huidige of recente native bewerkingsactiviteit voor dit account en deze server.",
+      "sections": {
+        "current": "Huidige doelsessies",
+        "recent": "Recente doelsessies"
+      },
+      "sessionStates": {
+        "watching": "Bewaken",
+        "waiting_to_sync": "Wachten op synchronisatie",
+        "syncing": "Synchroniseren",
+        "sync_complete": "Synchronisatie voltooid",
+        "needs_attention": "Aandacht nodig",
+        "not_watching": "Niet bewaken",
+        "removed": "Verwijderd"
+      },
+      "session": {
+        "localName": "Lokale naam: {{name}}. {{reason}}",
+        "localNameGenericReason": "Companion heeft de lokale naam aangepast voor het besturingssysteem.",
+        "changedAt": "Status gewijzigd: {{timestamp}}",
+        "storage": "{{size}} bewaard; {{reclaimable}} kan veilig worden vrijgemaakt."
+      },
+      "localSafety": {
+        "verified_safe": "De lokale bewerking is beschikbaar en door Companion als veilig bevestigd.",
+        "unverified": "De bewerking is lokaal bewaard, maar Companion heeft niet bevestigd dat verwijderen veilig is.",
+        "unavailable": "Companion kan de lokale bewerking niet verifiëren. Verwijder de bewaarde kopie niet."
+      },
+      "appUse": {
+        "checking": "Controleren welke apps deze kopie gebruiken…",
+        "inUse": "In gebruik door {{names}}",
+        "none": "Geen app gedetecteerd",
+        "unavailable": "App-controle niet beschikbaar"
+      },
+      "storage": {
+        "title": "Bewaarde lokale opslag",
+        "usage": "{{used}} van {{budget}} gebruikt",
+        "unavailable": "Niet beschikbaar"
+      },
+      "actions": {
+        "stop_watching": "Bewaken stoppen",
+        "resume_watching": "Bewaken hervatten",
+        "retry_sync": "Synchronisatie opnieuw proberen",
+        "check_publication_status": "Publicatiestatus controleren",
+        "download_edited_copy": "Bewerkte kopie downloaden",
+        "save_as_copy": "Opslaan als kopie",
+        "use_smb_version": "SMB-versie gebruiken",
+        "keep_local_copy_only": "Alleen lokale kopie bewaren",
+        "resume_editing_session": "Bewerkingssessie hervatten",
+        "remove_local_copy": "Lokale kopie verwijderen",
+        "remove_stopped_local_copies": "Niet-bewaakte lokale kopieën verwijderen"
+      },
+      "messages": {
+        "downloadStarted": "Download van {{name}} gestart.",
+        "conflictCopyCreated": "Een conflictkopie is opgeslagen op {{path}}.",
+        "actionCompleted": "Companion heeft het verzoek geaccepteerd. Controleer de vernieuwde sessiestatus.",
+        "actionFailed": "Companion kon deze actie niet voltooien. Controleer de Companion-status en probeer het opnieuw.",
+        "storageActionCompleted": "Companion heeft de opslagopruiming voltooid. Bekijk de resultaten hieronder."
+      },
+      "storageResults": {
+        "removed": "{{name}} verwijderd.",
+        "kept": "{{name}} bewaard. {{reason}}"
+      },
+      "confirm": {
+        "title": "Companion-actie bevestigen",
+        "description": "Bevestig dat Companion deze actie op de bewaarde lokale bewerking moet uitvoeren.",
+        "continue": "Doorgaan"
+      }
     },
     "confirmDelete": {
       "ariaLabelItem": "Te verwijderen item",

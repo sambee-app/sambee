@@ -1212,7 +1212,10 @@
         "backendUnavailable": "A conexão com o backend foi perdida. A interface atual continua disponível, mas recarregamentos e atualizações em tempo real podem falhar até a conexão voltar.",
         "backendReconnecting": "A restabelecer a conexão com o backend. As atualizações em tempo real podem sofrer um breve atraso.",
         "loadingConnections": "A carregar conexões…",
-        "companionLaunchHint": "A abrir no Sambee Companion. Se nada acontecer, verifique se o Companion está instalado e em execução. Se o Companion precisar de iniciar sessão ou de uma recuperação, o Sambee voltará a abrir aqui com o próximo passo.",
+        "companionLaunchHint": "Solicitação de edição nativa enviada ao Sambee Companion.",
+        "nativeEditFailed": "Não foi possível iniciar a edição nativa: {{reason}}.",
+        "nativeSmbEditingUnsupported": "A edição nativa de SMB está disponível somente no Windows com um Sambee Companion compatível. Abra o arquivo em um visualizador do Sambee ou use um sistema compatível.",
+        "openCompanionStatus": "Abrir status do Companion",
         "companionLifecycle": {
           "renewal_required": "A sessão de edição do Companion expirou antes de concluir o arquivo. Abra novamente o arquivo no Sambee para continuar a editar.",
           "auth_failed": "O Companion não conseguiu concluir o início de sessão no backend do Sambee. Se solicitado, conclua o início de sessão no Companion e reabra o arquivo no Sambee.",
@@ -1364,6 +1367,96 @@
       "progressContext_one": "Item {{current}} de {{total}} • {{count}} conflito até agora",
       "progressContext_many": "Item {{current}} de {{total}} • {{count}} conflitos até agora",
       "progressContext_other": "Item {{current}} de {{total}} • {{count}} conflitos até agora"
+    },
+    "companionStatus": {
+      "toolbarTooltip": "Status do Companion: {{status}}. {{headline}}",
+      "dialogTitle": "Status do Companion",
+      "nativeEditUnavailableTitle": "Edição SMB nativa indisponível",
+      "statuses": {
+        "needs_attention": "A sincronização precisa de atenção",
+        "syncing": "Sincronizando",
+        "waiting": "Aguardando sincronização",
+        "watching": "Observando a cópia local",
+        "ready": "Pronto",
+        "not_paired": "Não pareado",
+        "unreachable": "Companion indisponível",
+        "pairing_required": "É necessário parear ou atualizar",
+        "update_required": "É necessário parear ou atualizar",
+        "checking": "Verificando o status do Companion",
+        "unavailable": "Status do Companion indisponível"
+      },
+      "checkAgain": "Verificar novamente",
+      "lastUpdated": "Última atualização: {{timestamp}}",
+      "liveDataUnavailable": "A atividade ao vivo não está disponível. O estado de conexão mostrado acima está atualizado.",
+      "openLocalDrives": "Abrir configuração de unidades locais",
+      "setupHelp": "Abra Configurações > Unidades locais para parear, iniciar ou atualizar o Sambee Companion. Verificar novamente não cria uma sessão de edição nativa.",
+      "workingCopyHelp": "Esta é a cópia de trabalho local. Ela pode não refletir a versão mais recente do SMB. Abra o arquivo em um visualizador do Sambee para ver o arquivo SMB atual sem alterar a cópia de trabalho.",
+      "noCurrentSessions": "Nenhuma sessão de destino está sendo observada ou sincronizada.",
+      "noActivity": "Nenhuma atividade de edição nativa atual ou recente está disponível para esta conta e este servidor.",
+      "sections": {
+        "current": "Sessões de destino atuais",
+        "recent": "Sessões de destino recentes"
+      },
+      "sessionStates": {
+        "watching": "Observando",
+        "waiting_to_sync": "Aguardando sincronização",
+        "syncing": "Sincronizando",
+        "sync_complete": "Sincronização concluída",
+        "needs_attention": "Precisa de atenção",
+        "not_watching": "Não está observando",
+        "removed": "Removida"
+      },
+      "session": {
+        "localName": "Nome local: {{name}}. {{reason}}",
+        "localNameGenericReason": "O Companion ajustou o nome local para o sistema operacional.",
+        "changedAt": "Estado alterado: {{timestamp}}",
+        "storage": "{{size}} retidos; {{reclaimable}} podem ser recuperados com segurança."
+      },
+      "localSafety": {
+        "verified_safe": "A edição local está disponível e o Companion a verificou como segura.",
+        "unverified": "A edição foi mantida localmente, mas o Companion não verificou se é seguro removê-la.",
+        "unavailable": "O Companion não pode verificar a edição local. Não remova a cópia mantida."
+      },
+      "appUse": {
+        "checking": "Verificando quais aplicativos usam esta cópia…",
+        "inUse": "Em uso por {{names}}",
+        "none": "Nenhum aplicativo detectado",
+        "unavailable": "Verificação de aplicativos indisponível"
+      },
+      "storage": {
+        "title": "Armazenamento local mantido",
+        "usage": "{{used}} usados de {{budget}}",
+        "unavailable": "Indisponível"
+      },
+      "actions": {
+        "stop_watching": "Parar de observar",
+        "resume_watching": "Retomar observação",
+        "retry_sync": "Tentar sincronizar novamente",
+        "check_publication_status": "Verificar status da publicação",
+        "download_edited_copy": "Baixar cópia editada",
+        "save_as_copy": "Salvar como cópia",
+        "use_smb_version": "Usar versão SMB",
+        "keep_local_copy_only": "Manter somente a cópia local",
+        "resume_editing_session": "Retomar sessão de edição",
+        "remove_local_copy": "Remover cópia local",
+        "remove_stopped_local_copies": "Remover cópias locais sem observação"
+      },
+      "messages": {
+        "downloadStarted": "Download de {{name}} iniciado.",
+        "conflictCopyCreated": "Uma cópia de conflito foi salva em {{path}}.",
+        "actionCompleted": "O Companion aceitou a solicitação. Verifique o estado atualizado da sessão.",
+        "actionFailed": "O Companion não pôde concluir esta ação. Verifique o status do Companion e tente novamente.",
+        "storageActionCompleted": "O Companion concluiu a limpeza do armazenamento. Revise os resultados abaixo."
+      },
+      "storageResults": {
+        "removed": "{{name}} foi removido.",
+        "kept": "{{name}} foi mantido. {{reason}}"
+      },
+      "confirm": {
+        "title": "Confirmar ação do Companion",
+        "description": "Confirme que o Companion deve executar esta ação na edição local mantida.",
+        "continue": "Continuar"
+      }
     },
     "confirmDelete": {
       "ariaLabelItem": "Item a eliminar",

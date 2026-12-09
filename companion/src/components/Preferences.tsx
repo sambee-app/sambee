@@ -1,9 +1,8 @@
 /**
  * Preferences panel for the Sambee Companion app.
  *
- * Displays user-configurable settings such as paired browser management,
- * notification preferences, upload conflict resolution, and temp file
- * retention. Settings are auto-saved when changed.
+ * Displays paired-browser management, automatic SMB storage, startup state,
+ * updates, notifications, and managed localization.
  */
 
 import { invoke } from "@tauri-apps/api/core";
@@ -14,8 +13,9 @@ import { type CompanionLocalizationState, canonicalizeLocale, getCurrentRegional
 import { useI18n } from "../i18n/useI18n";
 import { log } from "../lib/logger";
 import { type CompanionUpdateStatus, fetchCompanionUpdateStatus, installCompanionUpdate } from "../lib/updateCheck";
-import type { CompanionUpdateChannel, UploadConflictAction, UserPreferences } from "../stores/userPreferences";
+import type { CompanionUpdateChannel, UserPreferences } from "../stores/userPreferences";
 import { getUserPreferences, saveUserPreferences } from "../stores/userPreferences";
+import type { NativeEditStorageSummary } from "../types";
 import { ModalDialog } from "./ModalDialog";
 import "../styles/preferences.css";
 
@@ -23,11 +23,9 @@ import "../styles/preferences.css";
 // Constants
 // ─────────────────────────────────────────────────────────────────────────────
 
-/** Minimum allowed temp file retention (days). */
-const MIN_RETENTION_DAYS = 1;
-
-/** Maximum allowed temp file retention (days). */
-const MAX_RETENTION_DAYS = 90;
+const GIB = 1024 * 1024 * 1024;
+const MIN_STORAGE_BUDGET_GIB = 1;
+const MAX_STORAGE_BUDGET_GIB = 4096;
 
 /** Duration (ms) to show the "Saved" indicator after a change. */
 const SAVED_INDICATOR_MS = 1500;
@@ -39,6 +37,8 @@ const SAVED_INDICATOR_MS = 1500;
 interface PreferencesProps {
   /** Called when the user closes the preferences panel. */
   onClose: () => void;
+  /** Opens the durable recovery and storage view. */
+  onOpenStatus?: () => void;
 }
 
 type UpdateActionState =
@@ -155,13 +155,8 @@ function getErrorMessage(error: unknown): string {
  * Settings are loaded once on mount and auto-saved on every change.
  * A brief "Saved" indicator flashes after each successful save.
  */
-export function Preferences({ onClose }: PreferencesProps) {
+export function Preferences({ onClose, onOpenStatus }: PreferencesProps) {
   useI18n();
-  const conflictActionLabels: Record<UploadConflictAction, string> = {
-    ask: translate("preferences.conflictActions.ask"),
-    overwrite: translate("preferences.conflictActions.overwrite"),
-    "save-copy": translate("preferences.conflictActions.saveCopy"),
-  };
   const updateChannelLabels: Record<CompanionUpdateChannel, string> = {
     stable: translate("preferences.updateChannels.stable"),
     beta: translate("preferences.updateChannels.beta"),
@@ -178,6 +173,11 @@ export function Preferences({ onClose }: PreferencesProps) {
   const [pendingUpdateChannel, setPendingUpdateChannel] = useState<CompanionUpdateChannel | null>(null);
   const [updateActionState, setUpdateActionState] = useState<UpdateActionState>({ kind: "idle" });
   const [lastCheckedAt, setLastCheckedAt] = useState<string | null>(null);
+  const [storageSummary, setStorageSummary] = useState<NativeEditStorageSummary | null>(null);
+  const [storageBudget, setStorageBudget] = useState("");
+  const [storageBudgetError, setStorageBudgetError] = useState<string | null>(null);
+  const [savingStorageBudget, setSavingStorageBudget] = useState(false);
+  const [preferenceError, setPreferenceError] = useState<string | null>(null);
   const nativeSettingsStatus = useNativeSettingsStatus();
   const savedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const cancelUnpairButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -190,8 +190,12 @@ export function Preferences({ onClose }: PreferencesProps) {
       getUserPreferences(),
       invoke<string[]>("get_paired_origins"),
       invoke<CompanionLocalizationState | null>("get_synced_localization"),
+      invoke<NativeEditStorageSummary | null>("get_native_edit_storage_summary").catch((error) => {
+        log.warn("Automatic SMB storage status is unavailable:", error);
+        return null;
+      }),
     ])
-      .then(async ([storedPrefs, origins, localization]) => {
+      .then(async ([storedPrefs, origins, localization, summary]) => {
         let autoStartOnLogin = storedPrefs.autoStartOnLogin;
 
         try {
@@ -205,6 +209,8 @@ export function Preferences({ onClose }: PreferencesProps) {
         setPrefs(resolvedPrefs);
         setPairedOrigins(origins);
         setSyncedLocalization(localization);
+        setStorageSummary(summary);
+        if (summary) setStorageBudget(String(summary.budgetBytes / GIB));
         setLoading(false);
 
         if (resolvedPrefs !== storedPrefs) {
@@ -270,11 +276,13 @@ export function Preferences({ onClose }: PreferencesProps) {
     setPrefs(updated);
     try {
       await saveUserPreferences(updated);
+      setPreferenceError(null);
       setShowSaved(true);
       if (savedTimerRef.current) clearTimeout(savedTimerRef.current);
       savedTimerRef.current = setTimeout(() => setShowSaved(false), SAVED_INDICATOR_MS);
     } catch (err) {
       log.error("Failed to save preferences:", err);
+      setPreferenceError(getErrorMessage(err));
     }
   }, []);
 
@@ -398,31 +406,34 @@ export function Preferences({ onClose }: PreferencesProps) {
     }
   }, [updateActionState]);
 
-  //
-  // handleConflictActionChange
-  //
-  const handleConflictActionChange = useCallback(
-    (e: Event) => {
-      if (!prefs) return;
-      const value = (e.target as HTMLSelectElement).value as UploadConflictAction;
-      persistPrefs({ ...prefs, uploadConflictAction: value });
-    },
-    [prefs, persistPrefs]
-  );
-
-  //
-  // handleRetentionChange
-  //
-  const handleRetentionChange = useCallback(
-    (e: Event) => {
-      if (!prefs) return;
-      const raw = Number.parseInt((e.target as HTMLInputElement).value, 10);
-      if (Number.isNaN(raw)) return;
-      const clamped = Math.max(MIN_RETENTION_DAYS, Math.min(MAX_RETENTION_DAYS, raw));
-      persistPrefs({ ...prefs, tempFileRetentionDays: clamped });
-    },
-    [prefs, persistPrefs]
-  );
+  const persistStorageBudget = useCallback(async () => {
+    if (!storageBudget || savingStorageBudget) return;
+    const value = Number(storageBudget);
+    if (!Number.isFinite(value) || value < MIN_STORAGE_BUDGET_GIB || value > MAX_STORAGE_BUDGET_GIB) {
+      setStorageBudgetError(
+        translate("preferences.storageBudget.invalid", {
+          min: MIN_STORAGE_BUDGET_GIB,
+          max: MAX_STORAGE_BUDGET_GIB,
+        })
+      );
+      return;
+    }
+    const budgetBytes = Math.round(value * GIB);
+    setSavingStorageBudget(true);
+    try {
+      const summary = await invoke<NativeEditStorageSummary>("set_native_edit_storage_budget", { budgetBytes });
+      setStorageSummary(summary);
+      setStorageBudget(String(summary.budgetBytes / GIB));
+      setStorageBudgetError(null);
+      setShowSaved(true);
+      if (savedTimerRef.current) clearTimeout(savedTimerRef.current);
+      savedTimerRef.current = setTimeout(() => setShowSaved(false), SAVED_INDICATOR_MS);
+    } catch (error) {
+      setStorageBudgetError(getErrorMessage(error));
+    } finally {
+      setSavingStorageBudget(false);
+    }
+  }, [savingStorageBudget, storageBudget]);
 
   //
   const handleConfirmUnpair = useCallback(async () => {
@@ -621,23 +632,61 @@ export function Preferences({ onClose }: PreferencesProps) {
 
       <hr class="preferences__divider" />
 
-      {/* ── Editing Behavior ── */}
+      {/* ── Automatic SMB storage ── */}
       <div class="preferences__section">
-        <span class="preferences__section-title">{translate("preferences.sections.editingBehavior")}</span>
-
-        {/* Upload conflict action */}
+        <span class="preferences__section-title">{translate("preferences.sections.automaticStorage")}</span>
         <div class="preferences__field">
-          <label class="preferences__label" htmlFor="conflict-action">
-            {translate("preferences.conflictResolutionLabel")}
+          <label class="preferences__label" htmlFor="storage-budget">
+            {translate("preferences.storageBudget.label")}
           </label>
-          <select id="conflict-action" class="preferences__select" value={prefs.uploadConflictAction} onChange={handleConflictActionChange}>
-            {(Object.entries(conflictActionLabels) as [UploadConflictAction, string][]).map(([value, label]) => (
-              <option key={value} value={value}>
-                {label}
-              </option>
-            ))}
-          </select>
-          <span class="preferences__hint">{translate("preferences.conflictResolutionHint")}</span>
+          <input
+            id="storage-budget"
+            type="number"
+            class="preferences__number-input"
+            min={MIN_STORAGE_BUDGET_GIB}
+            max={MAX_STORAGE_BUDGET_GIB}
+            step="1"
+            value={storageBudget}
+            disabled={!storageSummary || savingStorageBudget}
+            aria-invalid={storageBudgetError ? "true" : "false"}
+            aria-describedby={storageBudgetError ? "storage-budget-error" : "storage-budget-hint"}
+            onInput={(event) => {
+              setStorageBudget(event.currentTarget.value);
+              setStorageBudgetError(null);
+            }}
+            onBlur={() => void persistStorageBudget()}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") {
+                event.preventDefault();
+                void persistStorageBudget();
+              }
+            }}
+          />
+          <span id="storage-budget-hint" class="preferences__hint">
+            {translate("preferences.storageBudget.hint")}
+          </span>
+          {storageBudgetError && (
+            <span id="storage-budget-error" class="preferences__error" role="alert">
+              {storageBudgetError}
+            </span>
+          )}
+          {storageSummary ? (
+            <div class="preferences__storage-row">
+              <span class="preferences__hint">
+                {translate("preferences.storageBudget.status", {
+                  used: (storageSummary.totalCharged / GIB).toFixed(1),
+                  budget: (storageSummary.budgetBytes / GIB).toFixed(1),
+                })}
+              </span>
+              {onOpenStatus && (
+                <button type="button" class="preferences__action-btn preferences__action-btn--secondary" onClick={onOpenStatus}>
+                  {translate("preferences.storageBudget.openStatus")}
+                </button>
+              )}
+            </div>
+          ) : (
+            <span class="preferences__hint">{translate("preferences.storageBudget.unavailable")}</span>
+          )}
         </div>
       </div>
 
@@ -801,29 +850,14 @@ export function Preferences({ onClose }: PreferencesProps) {
 
       <hr class="preferences__divider" />
 
-      {/* ── Cleanup ── */}
-      <div class="preferences__section">
-        <span class="preferences__section-title">{translate("preferences.sections.tempFileCleanup")}</span>
-        <div class="preferences__field">
-          <label class="preferences__label" htmlFor="retention-days">
-            {translate("preferences.retentionLabel")}
-          </label>
-          <input
-            id="retention-days"
-            type="number"
-            class="preferences__number-input"
-            min={MIN_RETENTION_DAYS}
-            max={MAX_RETENTION_DAYS}
-            value={prefs.tempFileRetentionDays}
-            onChange={handleRetentionChange}
-          />
-          <span class="preferences__hint">{translate("preferences.retentionHint")}</span>
-        </div>
-      </div>
-
       {/* ── Save indicator ── */}
       <div class="preferences__footer">
         {showSaved && <span class="preferences__saved-indicator">{translate("preferences.savedIndicator")}</span>}
+        {preferenceError && (
+          <span class="preferences__error" role="alert">
+            {preferenceError}
+          </span>
+        )}
       </div>
 
       {pendingUnpairOrigin && (

@@ -1,0 +1,515 @@
+import DeleteForeverOutlinedIcon from "@mui/icons-material/DeleteForeverOutlined";
+import DownloadOutlinedIcon from "@mui/icons-material/DownloadOutlined";
+import InfoOutlinedIcon from "@mui/icons-material/InfoOutlined";
+import ReplayOutlinedIcon from "@mui/icons-material/ReplayOutlined";
+import SettingsOutlinedIcon from "@mui/icons-material/SettingsOutlined";
+import { Box, Button, CircularProgress, Divider, Stack, Typography } from "@mui/material";
+import { useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
+import type { UseCompanionNativeEditStatusResult } from "../../hooks/useCompanionNativeEditStatus";
+import { formatDate, formatFileSize } from "../../pages/FileBrowser/formatters";
+import type {
+  CompanionNativeEditAction,
+  CompanionNativeEditSession,
+  CompanionNativeEditStorageAction,
+  CompanionNativeEditStorageActionOutcome,
+} from "../../types/companionNativeEdit";
+import { ResponsiveDialogShell } from "../Dialog/ResponsiveDialogShell";
+import { FormSurface } from "../Form/FormLayout";
+import { CompanionStatusIcon } from "./CompanionStatusIcon";
+
+interface CompanionStatusDialogProps {
+  open: boolean;
+  onClose: () => void;
+  status: UseCompanionNativeEditStatusResult;
+  restoreFocusEl?: HTMLElement | null;
+  onOpenLocalDrivesSettings: () => void;
+}
+
+type PendingConfirmation =
+  | { kind: "session"; session: CompanionNativeEditSession; action: CompanionNativeEditAction }
+  | { kind: "storage"; action: CompanionNativeEditStorageAction };
+
+const ACTION_LABEL_KEYS = {
+  stop_watching: "fileBrowser.companionStatus.actions.stop_watching",
+  resume_watching: "fileBrowser.companionStatus.actions.resume_watching",
+  retry_sync: "fileBrowser.companionStatus.actions.retry_sync",
+  check_publication_status: "fileBrowser.companionStatus.actions.check_publication_status",
+  download_edited_copy: "fileBrowser.companionStatus.actions.download_edited_copy",
+  save_as_copy: "fileBrowser.companionStatus.actions.save_as_copy",
+  use_smb_version: "fileBrowser.companionStatus.actions.use_smb_version",
+  keep_local_copy_only: "fileBrowser.companionStatus.actions.keep_local_copy_only",
+  resume_editing_session: "fileBrowser.companionStatus.actions.resume_editing_session",
+  remove_local_copy: "fileBrowser.companionStatus.actions.remove_local_copy",
+  remove_stopped_local_copies: "fileBrowser.companionStatus.actions.remove_stopped_local_copies",
+} as const;
+
+function actionLabelKey(
+  action: CompanionNativeEditAction["id"] | CompanionNativeEditStorageAction["id"]
+): (typeof ACTION_LABEL_KEYS)[CompanionNativeEditAction["id"] | CompanionNativeEditStorageAction["id"]] {
+  return ACTION_LABEL_KEYS[action];
+}
+
+function actionErrorMessage(error: unknown, fallback: string): string {
+  return error instanceof Error && error.message.trim() ? error.message : fallback;
+}
+
+function getStatusColor(status: UseCompanionNativeEditStatusResult["status"]["status"]): string {
+  if (status === "needs_attention") return "error.main";
+  if (status === "pairing_required" || status === "update_required" || status === "unreachable") return "warning.main";
+  return status === "ready" || status === "watching" ? "success.main" : "text.secondary";
+}
+
+export function CompanionStatusDialog({
+  open,
+  onClose,
+  status,
+  restoreFocusEl = null,
+  onOpenLocalDrivesSettings,
+}: CompanionStatusDialogProps) {
+  const { t } = useTranslation();
+  const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<{ sessionId: string; message: string; error: boolean } | null>(null);
+  const [storageFeedback, setStorageFeedback] = useState<{
+    message: string;
+    outcomes: readonly CompanionNativeEditStorageActionOutcome[];
+    error: boolean;
+  } | null>(null);
+  const [pendingConfirmation, setPendingConfirmation] = useState<PendingConfirmation | null>(null);
+  const [navigatingToLocalDrives, setNavigatingToLocalDrives] = useState(false);
+
+  // The scope values intentionally reset stale confirmation state after an account or server change.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: The scope values are lifecycle reset keys, not captured data.
+  useEffect(() => {
+    if (open) setNavigatingToLocalDrives(false);
+    setBusyAction(null);
+    setFeedback(null);
+    setStorageFeedback(null);
+    setPendingConfirmation(null);
+  }, [open, status.scope?.accountId, status.scope?.serverUrl]);
+
+  const download = async (session: CompanionNativeEditSession) => {
+    const result = await status.download(session.sessionId);
+    const url = URL.createObjectURL(result.blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = result.fileName;
+    anchor.hidden = true;
+    document.body.append(anchor);
+    try {
+      anchor.click();
+    } finally {
+      anchor.remove();
+      URL.revokeObjectURL(url);
+    }
+  };
+
+  const executeAction = async (session: CompanionNativeEditSession, action: CompanionNativeEditAction) => {
+    const actionKey = `${session.sessionId}:${action.id}`;
+    setBusyAction(actionKey);
+    setFeedback(null);
+    try {
+      if (action.id === "download_edited_copy") {
+        await download(session);
+        setFeedback({
+          sessionId: session.sessionId,
+          message: t("fileBrowser.companionStatus.messages.downloadStarted", { name: session.originalName }),
+          error: false,
+        });
+      } else {
+        const result = await status.performAction(session.sessionId, action.id);
+        setFeedback({
+          sessionId: session.sessionId,
+          message:
+            result.message ??
+            (result.resultPath
+              ? t("fileBrowser.companionStatus.messages.conflictCopyCreated", { path: result.resultPath })
+              : t("fileBrowser.companionStatus.messages.actionCompleted")),
+          error: false,
+        });
+      }
+    } catch (error) {
+      setFeedback({
+        sessionId: session.sessionId,
+        message: actionErrorMessage(error, t("fileBrowser.companionStatus.messages.actionFailed")),
+        error: true,
+      });
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const requestAction = (session: CompanionNativeEditSession, action: CompanionNativeEditAction) => {
+    if (!action.safe) return;
+    if (action.confirmationRequired) {
+      setPendingConfirmation({ kind: "session", session, action });
+      return;
+    }
+    void executeAction(session, action);
+  };
+
+  const executeStorageAction = async (action: CompanionNativeEditStorageAction) => {
+    const actionKey = `storage:${action.id}`;
+    setBusyAction(actionKey);
+    setStorageFeedback(null);
+    try {
+      const result = await status.performStorageAction(action.id);
+      setStorageFeedback({
+        message: result.message ?? t("fileBrowser.companionStatus.messages.storageActionCompleted"),
+        outcomes: result.outcomes,
+        error: false,
+      });
+    } catch (error) {
+      setStorageFeedback({
+        message: actionErrorMessage(error, t("fileBrowser.companionStatus.messages.actionFailed")),
+        outcomes: [],
+        error: true,
+      });
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const requestStorageAction = (action: CompanionNativeEditStorageAction) => {
+    if (!action.safe) return;
+    if (action.confirmationRequired || action.id === "remove_stopped_local_copies") {
+      setPendingConfirmation({ kind: "storage", action });
+      return;
+    }
+    void executeStorageAction(action);
+  };
+
+  const renderSession = (session: CompanionNativeEditSession) => {
+    const sessionFeedback = feedback?.sessionId === session.sessionId ? feedback : null;
+    const safeActions = session.actions.filter((action) => action.safe);
+    return (
+      <FormSurface key={session.sessionId} testId={`companion-session-${session.sessionId}`}>
+        <Stack spacing={0.75}>
+          <Box>
+            <Typography variant="subtitle2" sx={{ fontWeight: 700, overflowWrap: "anywhere" }}>
+              {session.originalName}
+            </Typography>
+            {session.localNameAdjusted && (
+              <Typography variant="caption" component="div" color="text.secondary" sx={{ overflowWrap: "anywhere" }}>
+                {t("fileBrowser.companionStatus.session.localName", {
+                  name: session.localName,
+                  reason: session.localNameReason ?? t("fileBrowser.companionStatus.session.localNameGenericReason"),
+                })}
+              </Typography>
+            )}
+          </Box>
+          <Typography variant="body2" sx={{ fontWeight: 600 }}>
+            {t(`fileBrowser.companionStatus.sessionStates.${session.state}`)}
+          </Typography>
+          <Typography variant="body2" sx={{ overflowWrap: "anywhere" }}>
+            {session.reason}
+          </Typography>
+          <Typography variant="caption" component="div" color="text.secondary">
+            {t("fileBrowser.companionStatus.session.changedAt", { timestamp: formatDate(session.stateChangedAt) })}
+          </Typography>
+          <Typography variant="caption" component="div" color={session.localSafety === "unavailable" ? "warning.main" : "text.secondary"}>
+            {t(`fileBrowser.companionStatus.localSafety.${session.localSafety}`)}
+          </Typography>
+          <Typography variant="caption" component="div" color="text.secondary" sx={{ overflowWrap: "anywhere" }}>
+            {session.appUse === "in_use"
+              ? t("fileBrowser.companionStatus.appUse.inUse", { names: session.appNames.join(", ") })
+              : t(`fileBrowser.companionStatus.appUse.${session.appUse}`)}
+          </Typography>
+          {session.sizeBytes !== null && (
+            <Typography variant="caption" component="div" color="text.secondary">
+              {t("fileBrowser.companionStatus.session.storage", {
+                size: formatFileSize(session.sizeBytes),
+                reclaimable:
+                  session.reclaimableBytes === null
+                    ? t("fileBrowser.companionStatus.storage.unavailable")
+                    : formatFileSize(session.reclaimableBytes),
+              })}
+            </Typography>
+          )}
+          {safeActions.length > 0 && (
+            <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1, pt: 0.5 }}>
+              {safeActions.map((action) => {
+                const actionKey = `${session.sessionId}:${action.id}`;
+                const busy = busyAction === actionKey;
+                return (
+                  <Button
+                    key={action.id}
+                    size="small"
+                    variant={action.id === "use_smb_version" || action.id === "remove_local_copy" ? "outlined" : "text"}
+                    color={action.id === "use_smb_version" || action.id === "remove_local_copy" ? "error" : "primary"}
+                    disabled={busyAction !== null}
+                    onClick={() => requestAction(session, action)}
+                    startIcon={
+                      busy ? (
+                        <CircularProgress size={14} color="inherit" />
+                      ) : action.id === "download_edited_copy" ? (
+                        <DownloadOutlinedIcon />
+                      ) : undefined
+                    }
+                  >
+                    {t(actionLabelKey(action.id))}
+                  </Button>
+                );
+              })}
+            </Box>
+          )}
+          {sessionFeedback && (
+            <Typography
+              role={sessionFeedback.error ? "alert" : "status"}
+              variant="caption"
+              component="div"
+              sx={{ color: sessionFeedback.error ? "error.main" : "text.secondary", overflowWrap: "anywhere" }}
+            >
+              {sessionFeedback.message}
+            </Typography>
+          )}
+        </Stack>
+      </FormSurface>
+    );
+  };
+
+  const activeSessions = status.activity?.sessions ?? [];
+  const recentSessions = status.activity?.recentSessions ?? [];
+  const hasActivity = activeSessions.length > 0 || recentSessions.length > 0;
+  const statusColor = getStatusColor(status.status.status);
+
+  return (
+    <>
+      <ResponsiveDialogShell
+        open={open}
+        onClose={onClose}
+        restoreFocusEl={restoreFocusEl}
+        disableRestoreFocus={navigatingToLocalDrives}
+        maxWidth="sm"
+        title={t("fileBrowser.companionStatus.dialogTitle")}
+        showCloseButton
+        actions={
+          <>
+            <Button
+              variant="outlined"
+              onClick={() => {
+                setNavigatingToLocalDrives(true);
+                onClose();
+                onOpenLocalDrivesSettings();
+              }}
+              startIcon={<SettingsOutlinedIcon />}
+            >
+              {t("fileBrowser.companionStatus.openLocalDrives")}
+            </Button>
+            <Button variant="contained" onClick={onClose}>
+              {t("common.actions.close")}
+            </Button>
+          </>
+        }
+      >
+        <Stack spacing={1.5}>
+          <FormSurface testId="companion-status-summary">
+            <Stack spacing={1}>
+              <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+                <CompanionStatusIcon status={status.status.status} sx={{ color: statusColor, flexShrink: 0 }} />
+                <Box sx={{ minWidth: 0 }}>
+                  <Box role="status">
+                    <Typography variant="subtitle1" sx={{ fontWeight: 700, color: statusColor }}>
+                      {t(`fileBrowser.companionStatus.statuses.${status.status.status}`)}
+                    </Typography>
+                    <Typography variant="body2" sx={{ overflowWrap: "anywhere" }}>
+                      {status.status.reason}
+                    </Typography>
+                  </Box>
+                  <Typography variant="caption" component="div" color="text.secondary" sx={{ mt: 0.5 }}>
+                    {status.activity
+                      ? t("fileBrowser.companionStatus.lastUpdated", { timestamp: formatDate(status.activity.generatedAt) })
+                      : t("fileBrowser.companionStatus.liveDataUnavailable")}
+                  </Typography>
+                </Box>
+              </Box>
+              <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap" }}>
+                <Button
+                  size="small"
+                  startIcon={status.loading ? <CircularProgress size={14} color="inherit" /> : <ReplayOutlinedIcon />}
+                  onClick={() => void status.refresh()}
+                  disabled={status.loading}
+                >
+                  {t("fileBrowser.companionStatus.checkAgain")}
+                </Button>
+              </Box>
+            </Stack>
+          </FormSurface>
+
+          {status.nativeSmbEditCapability.state === "unavailable" && (
+            <FormSurface testId="companion-native-edit-capability">
+              <Stack spacing={0.5}>
+                <Typography variant="subtitle2" sx={{ fontWeight: 700 }}>
+                  {t("fileBrowser.companionStatus.nativeEditUnavailableTitle")}
+                </Typography>
+                <Typography variant="body2">
+                  {status.nativeSmbEditCapability.code === "unsupported_platform"
+                    ? t("fileBrowser.chrome.alerts.nativeSmbEditingUnsupported")
+                    : status.nativeSmbEditCapability.reason}
+                </Typography>
+              </Stack>
+            </FormSurface>
+          )}
+
+          {status.activity?.storage && (
+            <FormSurface testId="companion-storage-summary">
+              <Stack spacing={0.5}>
+                <Typography variant="subtitle2">{t("fileBrowser.companionStatus.storage.title")}</Typography>
+                <Typography variant="body2">
+                  {t("fileBrowser.companionStatus.storage.usage", {
+                    used:
+                      status.activity.storage.usedBytes === null
+                        ? t("fileBrowser.companionStatus.storage.unavailable")
+                        : formatFileSize(status.activity.storage.usedBytes),
+                    budget:
+                      status.activity.storage.budgetBytes === null
+                        ? t("fileBrowser.companionStatus.storage.unavailable")
+                        : formatFileSize(status.activity.storage.budgetBytes),
+                  })}
+                </Typography>
+                {status.activity.storage.actions.some((action) => action.safe) && (
+                  <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1, pt: 0.5 }}>
+                    {status.activity.storage.actions
+                      .filter((action) => action.safe)
+                      .map((action) => {
+                        const actionKey = `storage:${action.id}`;
+                        const busy = busyAction === actionKey;
+                        return (
+                          <Button
+                            key={action.id}
+                            size="small"
+                            variant="outlined"
+                            color="error"
+                            disabled={busyAction !== null}
+                            onClick={() => requestStorageAction(action)}
+                            startIcon={
+                              busy ? <CircularProgress size={14} color="inherit" /> : <DeleteForeverOutlinedIcon fontSize="small" />
+                            }
+                          >
+                            {t(actionLabelKey(action.id))}
+                          </Button>
+                        );
+                      })}
+                  </Box>
+                )}
+                {storageFeedback && (
+                  <Box sx={{ pt: 0.5 }}>
+                    <Typography
+                      role={storageFeedback.error ? "alert" : "status"}
+                      variant="caption"
+                      component="div"
+                      sx={{ color: storageFeedback.error ? "error.main" : "text.secondary", overflowWrap: "anywhere" }}
+                    >
+                      {storageFeedback.message}
+                    </Typography>
+                    {storageFeedback.outcomes.length > 0 && (
+                      <Stack spacing={0.25} sx={{ mt: 0.5 }}>
+                        {storageFeedback.outcomes.map((outcome) => (
+                          <Typography key={outcome.sessionId} variant="caption" component="div" sx={{ overflowWrap: "anywhere" }}>
+                            {outcome.result === "removed"
+                              ? t("fileBrowser.companionStatus.storageResults.removed", { name: outcome.originalName })
+                              : t("fileBrowser.companionStatus.storageResults.kept", {
+                                  name: outcome.originalName,
+                                  reason: outcome.reason,
+                                })}
+                          </Typography>
+                        ))}
+                      </Stack>
+                    )}
+                  </Box>
+                )}
+              </Stack>
+            </FormSurface>
+          )}
+
+          {!status.activity && (
+            <Box sx={{ display: "flex", alignItems: "flex-start", gap: 1 }}>
+              <InfoOutlinedIcon color="action" fontSize="small" />
+              <Typography variant="body2" color="text.secondary">
+                {t("fileBrowser.companionStatus.setupHelp")}
+              </Typography>
+            </Box>
+          )}
+
+          {status.activity && (
+            <Stack spacing={1.25}>
+              <Box>
+                <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>
+                  {t("fileBrowser.companionStatus.sections.current")}
+                </Typography>
+                {activeSessions.some((session) => session.observationState === "watching") && (
+                  <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
+                    {t("fileBrowser.companionStatus.workingCopyHelp")}
+                  </Typography>
+                )}
+                {activeSessions.length > 0 ? (
+                  <Stack spacing={1} sx={{ mt: 1 }}>
+                    {activeSessions.map(renderSession)}
+                  </Stack>
+                ) : (
+                  <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
+                    {t("fileBrowser.companionStatus.noCurrentSessions")}
+                  </Typography>
+                )}
+              </Box>
+              {recentSessions.length > 0 && (
+                <>
+                  <Divider />
+                  <Box>
+                    <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>
+                      {t("fileBrowser.companionStatus.sections.recent")}
+                    </Typography>
+                    <Stack spacing={1} sx={{ mt: 1 }}>
+                      {recentSessions.map(renderSession)}
+                    </Stack>
+                  </Box>
+                </>
+              )}
+              {!hasActivity && (
+                <Typography variant="body2" color="text.secondary">
+                  {t("fileBrowser.companionStatus.noActivity")}
+                </Typography>
+              )}
+            </Stack>
+          )}
+        </Stack>
+      </ResponsiveDialogShell>
+
+      <ResponsiveDialogShell
+        open={pendingConfirmation !== null}
+        onClose={() => setPendingConfirmation(null)}
+        maxWidth="xs"
+        title={t("fileBrowser.companionStatus.confirm.title")}
+        actions={
+          <>
+            <Button onClick={() => setPendingConfirmation(null)}>{t("common.actions.cancel")}</Button>
+            <Button
+              variant="contained"
+              color={
+                pendingConfirmation?.action.id === "use_smb_version" ||
+                pendingConfirmation?.action.id === "remove_local_copy" ||
+                pendingConfirmation?.action.id === "remove_stopped_local_copies"
+                  ? "error"
+                  : "primary"
+              }
+              disabled={busyAction !== null}
+              onClick={() => {
+                const pending = pendingConfirmation;
+                if (!pending) return;
+                setPendingConfirmation(null);
+                if (pending.kind === "session") void executeAction(pending.session, pending.action);
+                else void executeStorageAction(pending.action);
+              }}
+            >
+              {pendingConfirmation ? t(actionLabelKey(pendingConfirmation.action.id)) : t("fileBrowser.companionStatus.confirm.continue")}
+            </Button>
+          </>
+        }
+      >
+        <Typography variant="body2">
+          {pendingConfirmation?.action.confirmationMessage ?? t("fileBrowser.companionStatus.confirm.description")}
+        </Typography>
+      </ResponsiveDialogShell>
+    </>
+  );
+}

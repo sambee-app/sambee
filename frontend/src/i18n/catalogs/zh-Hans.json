@@ -1445,7 +1445,10 @@
         "backendUnavailable": "与后端的连接已断开。当前界面仍可使用，但在连接恢复前，刷新和实时更新可能失败。",
         "backendReconnecting": "正在重新连接后端。实时更新可能会暂时延迟。",
         "loadingConnections": "正在加载连接…",
-        "companionLaunchHint": "正在 Sambee Companion 中打开。如果没有响应，请确认 Companion 已安装且正在运行。如果需要登录或恢复文件，Sambee 会在此处重新打开并提示下一步。",
+        "companionLaunchHint": "已将原生编辑请求发送到 Sambee Companion。",
+        "nativeEditFailed": "无法启动原生编辑：{{reason}}。",
+        "nativeSmbEditingUnsupported": "原生 SMB 编辑仅在 Windows 和兼容的 Sambee Companion 上可用。请在 Sambee 查看器中打开文件，或使用受支持的系统。",
+        "openCompanionStatus": "打开 Companion 状态",
         "companionLifecycle": {
           "renewal_required": "Companion 编辑会话在完成文件编辑前已过期。请从 Sambee 重新打开文件以继续编辑。",
           "auth_failed": "Companion 无法完成 Sambee 后端登录。如果 Companion 提示登录，请先完成登录，再从 Sambee 重新打开文件。",
@@ -1492,6 +1495,96 @@
       "selectedCount_other": "已选择 {{count}} 项",
       "selectionCleared": "已清除选择",
       "selectionActions": "所选项目的操作"
+    },
+    "companionStatus": {
+      "toolbarTooltip": "Companion 状态：{{status}}。{{headline}}",
+      "dialogTitle": "Companion 状态",
+      "nativeEditUnavailableTitle": "原生 SMB 编辑不可用",
+      "statuses": {
+        "needs_attention": "同步需要处理",
+        "syncing": "正在同步",
+        "waiting": "等待同步",
+        "watching": "正在监视本地副本",
+        "ready": "就绪",
+        "not_paired": "未配对",
+        "unreachable": "无法访问 Companion",
+        "pairing_required": "需要配对或更新",
+        "update_required": "需要配对或更新",
+        "checking": "正在检查 Companion 状态",
+        "unavailable": "Companion 状态不可用"
+      },
+      "checkAgain": "重新检查",
+      "lastUpdated": "上次更新：{{timestamp}}",
+      "liveDataUnavailable": "实时活动不可用。上方显示的连接状态是最新状态。",
+      "openLocalDrives": "打开本地驱动器设置",
+      "setupHelp": "打开“设置”>“本地驱动器”以配对、启动或更新 Sambee Companion。重新检查不会创建原生编辑会话。",
+      "workingCopyHelp": "这是本地工作副本，可能不包含最新的 SMB 版本。请在 Sambee 查看器中打开文件，以便在不更改工作副本的情况下查看当前 SMB 文件。",
+      "noCurrentSessions": "当前没有正在监视或同步的目标会话。",
+      "noActivity": "此账户和服务器没有当前或最近的原生编辑活动。",
+      "sections": {
+        "current": "当前目标会话",
+        "recent": "最近的目标会话"
+      },
+      "sessionStates": {
+        "watching": "正在监视",
+        "waiting_to_sync": "等待同步",
+        "syncing": "正在同步",
+        "sync_complete": "同步完成",
+        "needs_attention": "需要处理",
+        "not_watching": "未监视",
+        "removed": "已删除"
+      },
+      "session": {
+        "localName": "本地名称：{{name}}。{{reason}}",
+        "localNameGenericReason": "Companion 已针对操作系统调整本地名称。",
+        "changedAt": "状态更改时间：{{timestamp}}",
+        "storage": "已保留 {{size}}；可安全回收 {{reclaimable}}。"
+      },
+      "localSafety": {
+        "verified_safe": "本地编辑可用，Companion 已验证其安全。",
+        "unverified": "编辑已保留在本地，但 Companion 尚未验证其可被安全删除。",
+        "unavailable": "Companion 无法验证本地编辑。请勿删除保留的副本。"
+      },
+      "appUse": {
+        "checking": "正在检查使用此副本的应用…",
+        "inUse": "正由 {{names}} 使用",
+        "none": "未检测到应用",
+        "unavailable": "应用检查不可用"
+      },
+      "storage": {
+        "title": "保留的本地存储",
+        "usage": "已使用 {{used}}，共 {{budget}}",
+        "unavailable": "不可用"
+      },
+      "actions": {
+        "stop_watching": "停止监视",
+        "resume_watching": "恢复监视",
+        "retry_sync": "重试同步",
+        "check_publication_status": "检查发布状态",
+        "download_edited_copy": "下载编辑后的副本",
+        "save_as_copy": "另存为副本",
+        "use_smb_version": "使用 SMB 版本",
+        "keep_local_copy_only": "仅保留本地副本",
+        "resume_editing_session": "恢复编辑会话",
+        "remove_local_copy": "删除本地副本",
+        "remove_stopped_local_copies": "删除已停止监视的本地副本"
+      },
+      "messages": {
+        "downloadStarted": "已开始下载 {{name}}。",
+        "conflictCopyCreated": "冲突副本已保存至 {{path}}。",
+        "actionCompleted": "Companion 已接受请求。请检查刷新后的会话状态。",
+        "actionFailed": "Companion 无法完成此操作。请检查 Companion 状态并重试。",
+        "storageActionCompleted": "Companion 已完成存储清理。请查看以下结果。"
+      },
+      "storageResults": {
+        "removed": "已删除 {{name}}。",
+        "kept": "已保留 {{name}}。{{reason}}"
+      },
+      "confirm": {
+        "title": "确认 Companion 操作",
+        "description": "确认 Companion 应对保留的本地编辑执行此操作。",
+        "continue": "继续"
+      }
     },
     "confirmDelete": {
       "titleFile": "删除文件",

@@ -66,6 +66,7 @@ winreg = "0.55"
 windows = { version = "0.61", features = [
     "Wdk_Foundation",
     "Wdk_Storage_FileSystem",
+    "Win32_Foundation",
     "Win32_Globalization",
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
@@ -76,6 +77,9 @@ windows = { version = "0.61", features = [
     "Win32_System_IO",
     "Win32_System_Ioctl",
     "Win32_System_LibraryLoader",
+    "Win32_Security_Cryptography",
+    "Win32_System_RestartManager",
+    "Win32_System_Threading",
 ] }
 png = "0.17"
 

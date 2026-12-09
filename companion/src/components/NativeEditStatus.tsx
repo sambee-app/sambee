@@ -1,0 +1,446 @@
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { useCallback, useEffect, useState } from "preact/hooks";
+import { getCurrentRegionalLocale, translate } from "../i18n";
+import { log } from "../lib/logger";
+import type {
+  NativeEditAction,
+  NativeEditMigrationStatus,
+  NativeEditRemovalResult,
+  NativeEditSessionStatus,
+  NativeEditStatusResponse,
+} from "../types";
+import { ModalDialog } from "./ModalDialog";
+import "../styles/native-edit-status.css";
+
+interface NativeEditStatusProps {
+  onClose: () => void;
+}
+
+type ActionFeedback = { message: string; error: boolean } | null;
+type PendingConfirmation =
+  | { kind: "session"; sessionId: string; action: NativeEditAction }
+  | { kind: "migration"; migrationId: string }
+  | { kind: "storage" }
+  | null;
+
+const COMMAND_BY_ACTION: Record<Exclude<NativeEditAction, "download_edited_copy">, string> = {
+  stop_watching: "stop_native_edit_watching",
+  resume_watching: "resume_native_edit_watching",
+  retry_sync: "retry_native_edit_sync",
+  check_publication_status: "check_native_edit_receipt",
+  save_as_copy: "save_native_edit_as_copy",
+  use_smb_version: "use_smb_version_for_native_edit",
+  keep_local_copy_only: "keep_native_edit_local_only",
+  remove_local_copy: "remove_native_edit_local_copy",
+};
+
+function errorMessage(error: unknown): string {
+  if (error instanceof Error && error.message) return error.message;
+  return typeof error === "string" && error ? error : translate("nativeEditStatus.errors.actionFailed");
+}
+
+function formatBytes(bytes: number): string {
+  const formatter = new Intl.NumberFormat(getCurrentRegionalLocale(), {
+    maximumFractionDigits: 1,
+  });
+  if (bytes < 1024) return translate("nativeEditStatus.storage.bytes", { value: formatter.format(bytes) });
+  if (bytes < 1024 ** 2) return translate("nativeEditStatus.storage.kib", { value: formatter.format(bytes / 1024) });
+  if (bytes < 1024 ** 3) return translate("nativeEditStatus.storage.mib", { value: formatter.format(bytes / 1024 ** 2) });
+  return translate("nativeEditStatus.storage.gib", { value: formatter.format(bytes / 1024 ** 3) });
+}
+
+function actionNeedsConfirmation(action: NativeEditAction): boolean {
+  return action === "use_smb_version" || action === "keep_local_copy_only" || action === "remove_local_copy";
+}
+
+function isActionSafeToShow(session: NativeEditSessionStatus, action: NativeEditAction): boolean {
+  if (action === "keep_local_copy_only") {
+    return session.hasUncertainPublication && session.observation === "not_watching";
+  }
+  if (action !== "retry_sync") {
+    return true;
+  }
+
+  const blockedAttention =
+    session.needsAttention === "content_conflict" ||
+    session.needsAttention === "destination_revision_changed" ||
+    session.needsAttention === "authorization_recovery_required";
+  const hasRetryableWork = session.pendingSnapshots > 0 || session.waitingForWriter || session.syncPhase === "capturing";
+  return (
+    session.observation === "watching" &&
+    !session.hasUncertainPublication &&
+    !session.hasLocalOnlyPause &&
+    !blockedAttention &&
+    session.syncPhase !== "publishing" &&
+    hasRetryableWork
+  );
+}
+
+function actionLabel(action: NativeEditAction): string {
+  return translate(`nativeEditStatus.actions.${action}`);
+}
+
+function sessionStateLabel(session: NativeEditSessionStatus): string {
+  return translate(`nativeEditStatus.sessionStates.${session.state}`);
+}
+
+function attentionText(reason: NativeEditSessionStatus["needsAttention"]): string {
+  return reason ? translate(`nativeEditStatus.attention.${reason}`) : translate("nativeEditStatus.errors.unavailable");
+}
+
+function removalReasonText(reasonCode: string | null): string {
+  switch (reasonCode) {
+    case "watching":
+      return translate("nativeEditStatus.storage.reasons.watching");
+    case "working_file_missing":
+      return translate("nativeEditStatus.storage.reasons.working_file_missing");
+    case "digest_mismatch":
+      return translate("nativeEditStatus.storage.reasons.digest_mismatch");
+    case "app_in_use":
+      return translate("nativeEditStatus.storage.reasons.app_in_use");
+    case "check_inconclusive":
+      return translate("nativeEditStatus.storage.reasons.check_inconclusive");
+    case "pending_capture":
+      return translate("nativeEditStatus.storage.reasons.pending_capture");
+    case "pending_snapshot":
+      return translate("nativeEditStatus.storage.reasons.pending_snapshot");
+    case "uncertain_publication":
+      return translate("nativeEditStatus.storage.reasons.uncertain_publication");
+    case "local_only_pause":
+      return translate("nativeEditStatus.storage.reasons.local_only_pause");
+    case "needs_attention":
+      return translate("nativeEditStatus.storage.reasons.needs_attention");
+    case "no_confirmed_baseline":
+      return translate("nativeEditStatus.storage.reasons.no_confirmed_baseline");
+    case "already_removed":
+      return translate("nativeEditStatus.storage.reasons.already_removed");
+    default:
+      return translate("nativeEditStatus.storage.reasons.unknown");
+  }
+}
+
+function stateChangedText(session: NativeEditSessionStatus): string {
+  return translate("nativeEditStatus.session.changedAt", {
+    time: new Date(session.stateChangedAtEpochSeconds * 1000).toLocaleString(getCurrentRegionalLocale(), {
+      dateStyle: "medium",
+      timeStyle: "short",
+    }),
+  });
+}
+
+export function NativeEditStatus({ onClose }: NativeEditStatusProps) {
+  const [status, setStatus] = useState<NativeEditStatusResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<ActionFeedback>(null);
+  const [pendingConfirmation, setPendingConfirmation] = useState<PendingConfirmation>(null);
+  const [removalResult, setRemovalResult] = useState<NativeEditRemovalResult | null>(null);
+
+  const refresh = useCallback(async () => {
+    setLoading(true);
+    try {
+      setStatus(await invoke<NativeEditStatusResponse>("get_native_edit_status"));
+      setFeedback(null);
+    } catch (error) {
+      log.error("Failed to read native-edit status:", error);
+      setFeedback({ message: errorMessage(error), error: true });
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refresh();
+    const timer = window.setInterval(() => void refresh(), 5_000);
+    const unlisten = listen("automatic-native-edit-status-changed", () => {
+      void refresh();
+    }).catch((error) => {
+      log.warn("Failed to subscribe to native-edit status changes:", error);
+      return null;
+    });
+    return () => {
+      window.clearInterval(timer);
+      void unlisten.then((dispose) => dispose?.());
+    };
+  }, [refresh]);
+
+  const runAction = async (session: NativeEditSessionStatus, action: NativeEditAction) => {
+    const key = `${session.sessionId}:${action}`;
+    setBusy(key);
+    setFeedback(null);
+    try {
+      if (action === "download_edited_copy") {
+        await invoke("export_native_edit_copy", { sessionId: session.sessionId });
+        setFeedback({ message: translate("nativeEditStatus.messages.exportFinished", { name: session.originalName }), error: false });
+      } else {
+        const args: Record<string, unknown> = { sessionId: session.sessionId };
+        if (action === "use_smb_version") args.confirmedPreserved = true;
+        if (action === "remove_local_copy") args.confirmed = true;
+        await invoke(COMMAND_BY_ACTION[action], args);
+        setFeedback({ message: translate("nativeEditStatus.messages.actionCompleted"), error: false });
+      }
+      await refresh();
+    } catch (error) {
+      setFeedback({ message: errorMessage(error), error: true });
+    } finally {
+      setBusy(null);
+      setPendingConfirmation(null);
+    }
+  };
+
+  const requestAction = (session: NativeEditSessionStatus, action: NativeEditAction) => {
+    if (actionNeedsConfirmation(action)) {
+      setPendingConfirmation({ kind: "session", sessionId: session.sessionId, action });
+      return;
+    }
+    void runAction(session, action);
+  };
+
+  const openStatusOnlyCommands = (status: NativeEditStatusResponse | null) =>
+    status?.sessions.reduce(
+      (count, session) => count + session.actions.filter((action) => isActionSafeToShow(session, action)).length,
+      0
+    ) ?? 0;
+
+  const exportMigration = async (migration: NativeEditMigrationStatus) => {
+    setBusy(`migration:${migration.migrationId}`);
+    setFeedback(null);
+    try {
+      await invoke("export_native_edit_migration", { migrationId: migration.migrationId });
+      setFeedback({ message: translate("nativeEditStatus.messages.exportFinished", { name: migration.originalName }), error: false });
+    } catch (error) {
+      setFeedback({ message: errorMessage(error), error: true });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const discardMigration = async (migrationId: string) => {
+    setBusy(`migration:${migrationId}`);
+    try {
+      await invoke("discard_native_edit_migration", { migrationId, confirmed: true });
+      await refresh();
+    } catch (error) {
+      setFeedback({ message: errorMessage(error), error: true });
+    } finally {
+      setBusy(null);
+      setPendingConfirmation(null);
+    }
+  };
+
+  const removeStoppedCopies = async () => {
+    setBusy("storage:remove-stopped");
+    setRemovalResult(null);
+    try {
+      setRemovalResult(await invoke<NativeEditRemovalResult>("remove_stopped_native_edit_copies", { confirmed: true }));
+      await refresh();
+    } catch (error) {
+      setFeedback({ message: errorMessage(error), error: true });
+    } finally {
+      setBusy(null);
+      setPendingConfirmation(null);
+    }
+  };
+
+  const renderSession = (session: NativeEditSessionStatus) => (
+    <article key={session.sessionId} class={`native-edit-status__session native-edit-status__session--${session.state}`}>
+      <div class="native-edit-status__session-heading">
+        <strong>{session.originalName}</strong>
+        <span class="native-edit-status__badge">{sessionStateLabel(session)}</span>
+      </div>
+      {session.localNameAdjusted && (
+        <p class="native-edit-status__detail">{translate("nativeEditStatus.session.localName", { name: session.localName })}</p>
+      )}
+      <p class="native-edit-status__detail">{stateChangedText(session)}</p>
+      {session.waitingForWriter && <p>{translate("nativeEditStatus.messages.waitingForApp")}</p>}
+      {session.needsAttention && <p>{attentionText(session.needsAttention)}</p>}
+      {session.hasUncertainPublication && <p>{translate("nativeEditStatus.messages.uncertainPublication")}</p>}
+      {session.hasLocalOnlyPause && <p>{translate("nativeEditStatus.messages.localOnly")}</p>}
+      <p class="native-edit-status__detail">{translate(`nativeEditStatus.localSafety.${session.localSafety}`)}</p>
+      <p class="native-edit-status__detail">
+        {session.appNames.length > 0
+          ? translate("nativeEditStatus.appUse.inUse", { names: session.appNames.join(", ") })
+          : translate(session.appUseAvailable ? "nativeEditStatus.appUse.none" : "nativeEditStatus.appUse.unavailable")}
+      </p>
+      {session.sizeBytes !== null && (
+        <p class="native-edit-status__detail">
+          {translate("nativeEditStatus.session.storage", {
+            size: formatBytes(session.sizeBytes),
+            reclaimable:
+              session.reclaimableBytes === null ? translate("nativeEditStatus.storage.unavailable") : formatBytes(session.reclaimableBytes),
+          })}
+        </p>
+      )}
+      <div class="native-edit-status__actions">
+        {session.actions
+          .filter((action) => isActionSafeToShow(session, action))
+          .map((action) => (
+            <button
+              key={action}
+              type="button"
+              class={`native-edit-status__action ${["use_smb_version", "remove_local_copy"].includes(action) ? "native-edit-status__action--danger" : ""}`}
+              disabled={busy !== null}
+              onClick={() => requestAction(session, action)}
+            >
+              {busy === `${session.sessionId}:${action}` ? translate("nativeEditStatus.actions.working") : actionLabel(action)}
+            </button>
+          ))}
+      </div>
+    </article>
+  );
+
+  const confirmationSession =
+    pendingConfirmation?.kind === "session"
+      ? status?.sessions.find((session) => session.sessionId === pendingConfirmation.sessionId)
+      : undefined;
+
+  return (
+    <main class="native-edit-status">
+      <header class="native-edit-status__header">
+        <div>
+          <h1>{translate("nativeEditStatus.title")}</h1>
+          <p>{translate("nativeEditStatus.subtitle")}</p>
+        </div>
+        <button type="button" class="native-edit-status__close" onClick={onClose} aria-label={translate("common.actions.close")}>
+          ✕
+        </button>
+      </header>
+
+      {openStatusOnlyCommands(status) === 0 && status && status.runtimeAvailable && status.sessions.length > 0 && (
+        <p class="native-edit-status__detail">{translate("nativeEditStatus.noActionsNeeded")}</p>
+      )}
+
+      {loading && !status ? (
+        <p role="status">{translate("nativeEditStatus.loading")}</p>
+      ) : (
+        <>
+          <section class={`native-edit-status__summary native-edit-status__summary--${status?.overall ?? "ready"}`}>
+            <div>
+              <strong>{translate(`nativeEditStatus.overall.${status?.overall ?? "ready"}`)}</strong>
+              <p>
+                {!status?.runtimeAvailable
+                  ? translate("nativeEditStatus.runtimeUnavailable")
+                  : status?.automaticSmbSupported
+                    ? translate("nativeEditStatus.summary")
+                    : translate("nativeEditStatus.windowsOnly")}
+              </p>
+            </div>
+            <button type="button" onClick={() => void refresh()} disabled={loading}>
+              {loading ? translate("nativeEditStatus.actions.refreshing") : translate("nativeEditStatus.actions.refresh")}
+            </button>
+          </section>
+
+          {status?.storage && (
+            <section class="native-edit-status__storage">
+              <h2>{translate("nativeEditStatus.storage.title")}</h2>
+              <p>
+                {translate("nativeEditStatus.storage.usage", {
+                  used: formatBytes(status.storage.totalCharged),
+                  budget: formatBytes(status.storage.budgetBytes),
+                })}
+              </p>
+              <button
+                type="button"
+                class="native-edit-status__action native-edit-status__action--danger"
+                disabled={busy !== null}
+                onClick={() => setPendingConfirmation({ kind: "storage" })}
+              >
+                {translate("nativeEditStatus.actions.remove_stopped_local_copies")}
+              </button>
+              {removalResult?.outcomes.map((outcome) => (
+                <p key={outcome.sessionId} class="native-edit-status__detail">
+                  {translate(outcome.result === "removed" ? "nativeEditStatus.storage.removed" : "nativeEditStatus.storage.kept", {
+                    name: outcome.originalName,
+                    reason: removalReasonText(outcome.reasonCode),
+                  })}
+                </p>
+              ))}
+            </section>
+          )}
+
+          {status && status.migrations.length > 0 && (
+            <section>
+              <h2>{translate("nativeEditStatus.migrations.title")}</h2>
+              {status.migrations.map((migration) => (
+                <article key={migration.migrationId} class="native-edit-status__migration">
+                  <strong>{migration.originalName}</strong>
+                  <p>{migration.reason || translate("nativeEditStatus.migrations.description")}</p>
+                  <div class="native-edit-status__actions">
+                    <button
+                      type="button"
+                      disabled={busy !== null || !migration.recoverable}
+                      onClick={() => void exportMigration(migration)}
+                    >
+                      {translate("nativeEditStatus.actions.download_edited_copy")}
+                    </button>
+                    <button
+                      type="button"
+                      class="native-edit-status__action--danger"
+                      disabled={busy !== null || !migration.recoverable}
+                      onClick={() => setPendingConfirmation({ kind: "migration", migrationId: migration.migrationId })}
+                    >
+                      {translate("nativeEditStatus.migrations.discard")}
+                    </button>
+                  </div>
+                </article>
+              ))}
+            </section>
+          )}
+
+          <section>
+            <h2>{translate("nativeEditStatus.sessions.title")}</h2>
+            {status?.sessions.length ? (
+              status.sessions.map(renderSession)
+            ) : (
+              <p class="native-edit-status__empty">{translate("nativeEditStatus.sessions.empty")}</p>
+            )}
+          </section>
+
+          {feedback && (
+            <p
+              role={feedback.error ? "alert" : "status"}
+              class={feedback.error ? "native-edit-status__error" : "native-edit-status__success"}
+            >
+              {feedback.message}
+            </p>
+          )}
+        </>
+      )}
+
+      {pendingConfirmation && (
+        <ModalDialog
+          role="alertdialog"
+          titleId="native-edit-confirm-title"
+          onRequestClose={() => setPendingConfirmation(null)}
+          panelClassName="native-edit-status__confirm"
+        >
+          <h2 id="native-edit-confirm-title">{translate("nativeEditStatus.confirm.title")}</h2>
+          <p>{translate("nativeEditStatus.confirm.body")}</p>
+          {pendingConfirmation.kind === "session" && confirmationSession && <strong>{confirmationSession.originalName}</strong>}
+          <div class="native-edit-status__actions native-edit-status__actions--end">
+            <button type="button" onClick={() => setPendingConfirmation(null)} disabled={busy !== null}>
+              {translate("common.actions.cancel")}
+            </button>
+            <button
+              type="button"
+              class="native-edit-status__action--danger"
+              disabled={busy !== null}
+              onClick={() => {
+                if (pendingConfirmation.kind === "session" && confirmationSession) {
+                  void runAction(confirmationSession, pendingConfirmation.action);
+                } else if (pendingConfirmation.kind === "migration") {
+                  void discardMigration(pendingConfirmation.migrationId);
+                } else if (pendingConfirmation.kind === "storage") {
+                  void removeStoppedCopies();
+                }
+              }}
+            >
+              {translate("nativeEditStatus.confirm.continue")}
+            </button>
+          </div>
+        </ModalDialog>
+      )}
+    </main>
+  );
+}

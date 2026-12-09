@@ -1,0 +1,382 @@
+import { act, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { useRef, useState } from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { UseCompanionNativeEditStatusResult } from "../../../hooks/useCompanionNativeEditStatus";
+import { renderWithStyles } from "../../../test/utils/renderWithStyles";
+import { SambeeThemeProvider } from "../../../theme/ThemeContext";
+import type { CompanionNativeEditSession, CompanionNativeEditStatus } from "../../../types/companionNativeEdit";
+import { CompanionStatusDialog } from "../CompanionStatusDialog";
+
+function session(overrides: Partial<CompanionNativeEditSession> = {}): CompanionNativeEditSession {
+  return {
+    sessionId: "session-1",
+    connectionId: "smb-1",
+    originalName: "Report 2026.final.docx",
+    localName: "Report 2026.final.docx",
+    localNameAdjusted: false,
+    localNameReason: null,
+    state: "watching",
+    observationState: "watching",
+    syncPhase: "idle",
+    reasonCode: "watching",
+    reason: "Companion is watching the retained local copy.",
+    stateChangedAt: "2026-12-09T12:00:00Z",
+    localSafety: "verified_safe",
+    appUse: "in_use",
+    appNames: ["Microsoft Word"],
+    sizeBytes: 12_345,
+    reclaimableBytes: 12_345,
+    actions: [
+      { id: "stop_watching", safe: true, confirmationRequired: false, confirmationMessage: null },
+      { id: "retry_sync", safe: true, confirmationRequired: false, confirmationMessage: null },
+      { id: "check_publication_status", safe: true, confirmationRequired: false, confirmationMessage: null },
+      { id: "download_edited_copy", safe: true, confirmationRequired: false, confirmationMessage: null },
+      { id: "save_as_copy", safe: true, confirmationRequired: false, confirmationMessage: null },
+      {
+        id: "use_smb_version",
+        safe: true,
+        confirmationRequired: true,
+        confirmationMessage: "This replaces the local edit with the current SMB version.",
+      },
+      { id: "resume_watching", safe: false, confirmationRequired: false, confirmationMessage: null },
+    ],
+    ...overrides,
+  };
+}
+
+function activity(overrides: Partial<CompanionNativeEditStatus> = {}): CompanionNativeEditStatus {
+  return {
+    contractVersion: 1,
+    accountId: "account-1",
+    serverUrl: "https://sambee.example.com",
+    generatedAt: "2026-12-09T12:01:00Z",
+    freshUntil: "2999-12-09T12:05:00Z",
+    connection: { state: "connected", reasonCode: "connected", reason: "Companion is connected." },
+    capability: {
+      automaticSync: true,
+      platform: "windows",
+      serverContractVersion: 1,
+      companionContractVersion: 1,
+      reasonCode: "supported",
+      reason: "Automatic sync is supported.",
+    },
+    connectionCapabilities: [
+      {
+        connectionId: "smb-1",
+        automaticSync: true,
+        serverContractVersion: 1,
+        reasonCode: "supported",
+        reason: "Automatic sync is supported for this connection.",
+      },
+    ],
+    sessions: [session()],
+    recentSessions: [],
+    storage: {
+      usedBytes: 12_345,
+      budgetBytes: 100_000,
+      actions: [
+        {
+          id: "remove_stopped_local_copies",
+          safe: true,
+          confirmationRequired: true,
+          confirmationMessage: "Only stopped, confirmed-clean copies will be removed. This action does not delete backups or SMB files.",
+        },
+      ],
+    },
+    ...overrides,
+  };
+}
+
+function result(overrides: Partial<UseCompanionNativeEditStatusResult> = {}): UseCompanionNativeEditStatusResult {
+  return {
+    status: { status: "watching", reason: "Companion is watching a local working copy." },
+    activity: activity(),
+    scope: { accountId: "account-1", serverUrl: "https://sambee.example.com" },
+    loading: false,
+    nativeSmbEditCapability: { state: "supported", contractVersion: 1, reason: "Supported" },
+    getNativeSmbEditCapability: vi.fn(() => ({ state: "supported" as const, contractVersion: 1 as const, reason: "Supported" })),
+    refresh: vi.fn().mockResolvedValue(undefined),
+    performAction: vi.fn().mockResolvedValue({ accepted: true, message: "Watching stopped.", resultPath: null, status: null }),
+    performStorageAction: vi.fn().mockResolvedValue({
+      accepted: true,
+      message: "Removed 1 stopped local copy and kept 1 copy.",
+      outcomes: [
+        {
+          sessionId: "session-1",
+          originalName: "Report 2026.final.docx",
+          result: "removed",
+          reason: "The copy was stopped and confirmed clean.",
+        },
+        {
+          sessionId: "session-2",
+          originalName: "Draft.docx",
+          result: "kept",
+          reason: "The local edit needs attention.",
+        },
+      ],
+      status: null,
+    }),
+    download: vi.fn().mockResolvedValue({ blob: new Blob(["edited"]), fileName: "Report 2026.final.docx" }),
+    ...overrides,
+  };
+}
+
+function DialogHarness({ status = result() }: { status?: UseCompanionNativeEditStatusResult }) {
+  const [open, setOpen] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  return (
+    <SambeeThemeProvider>
+      <button ref={triggerRef} type="button" onClick={() => setOpen(true)}>
+        Open status
+      </button>
+      <CompanionStatusDialog
+        open={open}
+        onClose={() => setOpen(false)}
+        status={status}
+        restoreFocusEl={triggerRef.current}
+        onOpenLocalDrivesSettings={vi.fn()}
+      />
+    </SambeeThemeProvider>
+  );
+}
+
+describe("CompanionStatusDialog", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("always opens for an unpaired or unreachable Companion and links to Local Drives setup", async () => {
+    const openSettings = vi.fn();
+    const status = result({
+      status: { status: "unreachable", reason: "A saved pairing exists, but Companion could not be reached." },
+      activity: null,
+      scope: { accountId: "account-1", serverUrl: "https://sambee.example.com" },
+    });
+    renderWithStyles(
+      <SambeeThemeProvider>
+        <CompanionStatusDialog open onClose={vi.fn()} status={status} onOpenLocalDrivesSettings={openSettings} />
+      </SambeeThemeProvider>
+    );
+    const user = userEvent.setup();
+
+    expect(screen.getByRole("dialog", { name: "Companion status" })).toBeInTheDocument();
+    expect(screen.getByText("Companion unreachable")).toBeInTheDocument();
+    expect(screen.getByText(/saved pairing exists/i)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Open Local Drives setup" }));
+    expect(openSettings).toHaveBeenCalledOnce();
+    expect(screen.getByRole("button", { name: "Check again" })).toBeInTheDocument();
+  });
+
+  it("shows original and adjusted local names without exposing local paths or secrets", () => {
+    const adjusted = {
+      ...session({
+        localName: "Report_2026.final.docx",
+        localNameAdjusted: true,
+        localNameReason: "The operating system rejected a character in the original name.",
+      }),
+      local_path: "C:\\Users\\private\\Report.docx",
+      secret: "private-secret",
+    } as CompanionNativeEditSession;
+    renderWithStyles(
+      <SambeeThemeProvider>
+        <CompanionStatusDialog
+          open
+          onClose={vi.fn()}
+          status={result({ activity: activity({ sessions: [adjusted] }) })}
+          onOpenLocalDrivesSettings={vi.fn()}
+        />
+      </SambeeThemeProvider>
+    );
+
+    expect(screen.getByText("Report 2026.final.docx")).toBeInTheDocument();
+    expect(screen.getByText(/Local name: Report_2026.final.docx/)).toBeInTheDocument();
+    expect(screen.queryByText(/C:\\Users/)).not.toBeInTheDocument();
+    expect(screen.queryByText("private-secret")).not.toBeInTheDocument();
+    expect(screen.getByText("In use by Microsoft Word")).toBeInTheDocument();
+    expect(screen.getByText(/may not reflect the latest SMB version/i)).toBeInTheDocument();
+    expect(screen.getByText("Watching")).toBeInTheDocument();
+    expect(screen.getByText(/State changed/)).toBeInTheDocument();
+  });
+
+  it("opens for an incompatible automatic-sync contract and names the actual reason", () => {
+    renderWithStyles(
+      <SambeeThemeProvider>
+        <CompanionStatusDialog
+          open
+          onClose={vi.fn()}
+          status={result({
+            status: { status: "ready", reason: "Companion has no pending sync work." },
+            nativeSmbEditCapability: {
+              state: "unavailable",
+              code: "server_update_required",
+              reason: "Update the Sambee server to automatic-sync contract v1.",
+            },
+          })}
+          onOpenLocalDrivesSettings={vi.fn()}
+        />
+      </SambeeThemeProvider>
+    );
+
+    expect(screen.getByText("Native SMB editing unavailable")).toBeInTheDocument();
+    expect(screen.getByText("Update the Sambee server to automatic-sync contract v1.")).toBeInTheDocument();
+  });
+
+  it("renders only actions Companion declares safe and executes them in the current session scope", async () => {
+    const status = result();
+    const user = userEvent.setup();
+    renderWithStyles(
+      <SambeeThemeProvider>
+        <CompanionStatusDialog open onClose={vi.fn()} status={status} onOpenLocalDrivesSettings={vi.fn()} />
+      </SambeeThemeProvider>
+    );
+
+    expect(screen.getByRole("button", { name: "Stop watching" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Check publication status" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save as copy" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Resume watching" })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Stop watching" }));
+    await waitFor(() => expect(status.performAction).toHaveBeenCalledWith("session-1", "stop_watching"));
+    expect(await screen.findByText("Watching stopped.")).toBeInTheDocument();
+  });
+
+  it("downloads a snapshot with its original SMB file name", async () => {
+    const createObjectUrl = vi.fn(() => "blob:edited-copy");
+    const revokeObjectUrl = vi.fn();
+    vi.stubGlobal(
+      "URL",
+      class extends URL {
+        static createObjectURL = createObjectUrl;
+        static revokeObjectURL = revokeObjectUrl;
+      }
+    );
+    const anchorClick = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
+    const status = result();
+    const user = userEvent.setup();
+    renderWithStyles(
+      <SambeeThemeProvider>
+        <CompanionStatusDialog open onClose={vi.fn()} status={status} onOpenLocalDrivesSettings={vi.fn()} />
+      </SambeeThemeProvider>
+    );
+
+    await user.click(screen.getByRole("button", { name: "Download edited copy" }));
+
+    await waitFor(() => expect(status.download).toHaveBeenCalledWith("session-1"));
+    expect(anchorClick).toHaveBeenCalledOnce();
+    const anchor = anchorClick.mock.instances[0] as HTMLAnchorElement;
+    expect(anchor.download).toBe("Report 2026.final.docx");
+    expect(revokeObjectUrl).toHaveBeenCalledWith("blob:edited-copy");
+  });
+
+  it("requires the Companion confirmation before a conflict replacement action", async () => {
+    const status = result();
+    const user = userEvent.setup();
+    renderWithStyles(
+      <SambeeThemeProvider>
+        <CompanionStatusDialog open onClose={vi.fn()} status={status} onOpenLocalDrivesSettings={vi.fn()} />
+      </SambeeThemeProvider>
+    );
+
+    await user.click(screen.getByRole("button", { name: "Use SMB version" }));
+    const confirmation = await screen.findByRole("dialog", { name: "Confirm Companion action" });
+    expect(within(confirmation).getByText("This replaces the local edit with the current SMB version.")).toBeInTheDocument();
+    expect(status.performAction).not.toHaveBeenCalled();
+    await user.click(within(confirmation).getByRole("button", { name: "Use SMB version" }));
+    await waitFor(() => expect(status.performAction).toHaveBeenCalledWith("session-1", "use_smb_version"));
+  });
+
+  it("shows localized app-check states without inferring app closure", () => {
+    renderWithStyles(
+      <SambeeThemeProvider>
+        <CompanionStatusDialog
+          open
+          onClose={vi.fn()}
+          status={result({
+            activity: activity({
+              sessions: [
+                session({ sessionId: "checking", appUse: "checking", appNames: [] }),
+                session({ sessionId: "none", originalName: "None.docx", appUse: "none", appNames: [] }),
+                session({ sessionId: "unavailable", originalName: "Unknown.docx", appUse: "unavailable", appNames: [] }),
+              ],
+            }),
+          })}
+          onOpenLocalDrivesSettings={vi.fn()}
+        />
+      </SambeeThemeProvider>
+    );
+
+    expect(screen.getByText("Checking for apps using this copy…")).toBeInTheDocument();
+    expect(screen.getByText("No app detected")).toBeInTheDocument();
+    expect(screen.getByText("App check unavailable")).toBeInTheDocument();
+  });
+
+  it("requires a safe, Companion-declared confirmation before removing stopped copies and reports outcomes", async () => {
+    const status = result();
+    const user = userEvent.setup();
+    renderWithStyles(
+      <SambeeThemeProvider>
+        <CompanionStatusDialog open onClose={vi.fn()} status={status} onOpenLocalDrivesSettings={vi.fn()} />
+      </SambeeThemeProvider>
+    );
+
+    const remove = screen.getByRole("button", { name: "Remove stopped local copies" });
+    await user.click(remove);
+    const confirmation = await screen.findByRole("dialog", { name: "Confirm Companion action" });
+    expect(within(confirmation).getByText(/Only stopped, confirmed-clean copies will be removed/)).toBeInTheDocument();
+    expect(status.performStorageAction).not.toHaveBeenCalled();
+
+    await user.click(within(confirmation).getByRole("button", { name: "Remove stopped local copies" }));
+    await waitFor(() => expect(status.performStorageAction).toHaveBeenCalledWith("remove_stopped_local_copies"));
+    expect(await screen.findByText("Removed 1 stopped local copy and kept 1 copy.")).toBeInTheDocument();
+    expect(screen.getByText(/Removed Report 2026.final.docx/)).toBeInTheDocument();
+    expect(screen.getByText(/Kept Draft.docx. The local edit needs attention/)).toBeInTheDocument();
+    expect(screen.queryByText(/C:\\|\\\\|local path/i)).not.toBeInTheDocument();
+  });
+
+  it("does not show a global storage action Companion did not declare safe", () => {
+    renderWithStyles(
+      <SambeeThemeProvider>
+        <CompanionStatusDialog
+          open
+          onClose={vi.fn()}
+          status={result({
+            activity: activity({
+              storage: {
+                usedBytes: 10,
+                budgetBytes: 100,
+                actions: [
+                  {
+                    id: "remove_stopped_local_copies",
+                    safe: false,
+                    confirmationRequired: true,
+                    confirmationMessage: "No safe copy can be removed.",
+                  },
+                ],
+              },
+            }),
+          })}
+          onOpenLocalDrivesSettings={vi.fn()}
+        />
+      </SambeeThemeProvider>
+    );
+
+    expect(screen.queryByRole("button", { name: "Remove stopped local copies" })).not.toBeInTheDocument();
+  });
+
+  it("supports Escape and restores focus to the status trigger", async () => {
+    const user = userEvent.setup();
+    renderWithStyles(<DialogHarness />);
+    const trigger = screen.getByRole("button", { name: "Open status" });
+    await user.click(trigger);
+    expect(await screen.findByRole("dialog", { name: "Companion status" })).toBeInTheDocument();
+
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Companion status" })).not.toBeInTheDocument());
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+    expect(trigger).toHaveFocus();
+  });
+});

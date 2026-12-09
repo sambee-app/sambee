@@ -1,0 +1,217 @@
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/preact";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { NativeEditStatusResponse } from "../../types";
+import { NativeEditStatus } from "../NativeEditStatus";
+
+const { invokeMock, listenMock } = vi.hoisted(() => ({
+  invokeMock: vi.fn(),
+  listenMock: vi.fn(),
+}));
+
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: invokeMock,
+}));
+
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: listenMock,
+}));
+
+const STATUS: NativeEditStatusResponse = {
+  runtimeAvailable: true,
+  automaticSmbSupported: true,
+  overall: "needs_attention",
+  sessions: [
+    {
+      sessionId: "target-1",
+      originalName: "Quarterly report.docx",
+      localName: "Quarterly report.docx",
+      localNameAdjusted: false,
+      state: "needs_attention",
+      observation: "watching",
+      syncPhase: "needs_attention",
+      stateChangedAtEpochSeconds: 1_700_000_000,
+      pendingSnapshots: 1,
+      needsAttention: "content_conflict",
+      waitingForWriter: false,
+      hasUncertainPublication: false,
+      hasLocalOnlyPause: false,
+      sizeBytes: 2_400_000,
+      localSafety: "unverified",
+      appNames: ["Word"],
+      appUseAvailable: true,
+      reclaimableBytes: null,
+      actions: ["download_edited_copy", "stop_watching", "save_as_copy", "use_smb_version"],
+    },
+  ],
+  migrations: [
+    {
+      migrationId: "migration-1",
+      originalName: "Legacy draft.docx",
+      recoverable: true,
+      reason: "The previous manual session could not be verified with a current grant.",
+    },
+  ],
+  storage: {
+    budgetBytes: 32 * 1024 ** 3,
+    retainedWorkingFiles: 2_400_000,
+    siblings: 0,
+    snapshots: 2_400_000,
+    partialTransfers: 0,
+    outstandingReservations: 0,
+    totalCharged: 4_800_000,
+    sharedCaptureAllowance: 2_400_000,
+  },
+};
+
+function statusWithSession(overrides: Partial<NativeEditStatusResponse["sessions"][number]>): NativeEditStatusResponse {
+  const status = structuredClone(STATUS);
+  status.sessions = [{ ...status.sessions[0]!, ...overrides }];
+  status.migrations = [];
+  return status;
+}
+
+describe("NativeEditStatus", () => {
+  beforeEach(() => {
+    invokeMock.mockReset();
+    listenMock.mockReset();
+    invokeMock.mockImplementation(async (command: string) => {
+      if (command === "get_native_edit_status") return STATUS;
+      return undefined;
+    });
+    listenMock.mockResolvedValue(vi.fn());
+  });
+
+  afterEach(cleanup);
+
+  it("renders durable session, storage, and migration recovery without local paths", async () => {
+    render(<NativeEditStatus onClose={vi.fn()} />);
+
+    expect(await screen.findByText("Quarterly report.docx")).toBeInTheDocument();
+    expect(screen.getByText("Legacy draft.docx")).toBeInTheDocument();
+    expect(screen.getByText("The previous manual session could not be verified with a current grant.")).toBeInTheDocument();
+    expect(screen.getByText(/The SMB file changed after the last verified version/)).toBeInTheDocument();
+    expect(screen.queryByText(/C:\\\\|\/home\/|operation-/i)).not.toBeInTheDocument();
+  });
+
+  it("uses runtime commands and a native save dialog for edited-copy export", async () => {
+    render(<NativeEditStatus onClose={vi.fn()} />);
+    await screen.findByText("Quarterly report.docx");
+
+    const downloadButtons = screen.getAllByRole("button", { name: "Download edited copy" });
+    fireEvent.click(downloadButtons[downloadButtons.length - 1]!);
+
+    await waitFor(() => {
+      expect(invokeMock).toHaveBeenCalledWith("export_native_edit_copy", {
+        sessionId: "target-1",
+      });
+    });
+    expect(invokeMock).not.toHaveBeenCalledWith(
+      expect.stringMatching(/finish|discard_editing|recovery_upload|resolve_conflict/),
+      expect.anything()
+    );
+  });
+
+  it("requires separate confirmation before replacing the local copy with SMB bytes", async () => {
+    render(<NativeEditStatus onClose={vi.fn()} />);
+    await screen.findByText("Quarterly report.docx");
+
+    fireEvent.click(screen.getByRole("button", { name: "Use SMB version" }));
+    expect(await screen.findByRole("heading", { name: "Confirm Companion action" })).toBeInTheDocument();
+    expect(invokeMock).not.toHaveBeenCalledWith("use_smb_version_for_native_edit", expect.anything());
+
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    await waitFor(() => {
+      expect(invokeMock).toHaveBeenCalledWith("use_smb_version_for_native_edit", {
+        sessionId: "target-1",
+        confirmedPreserved: true,
+      });
+    });
+  });
+
+  it("does not offer retry or local-only while an uncertain publication is still watching", async () => {
+    const status = statusWithSession({
+      hasUncertainPublication: true,
+      needsAttention: null,
+      actions: ["stop_watching", "check_publication_status", "download_edited_copy", "keep_local_copy_only", "retry_sync"],
+    });
+    invokeMock.mockImplementation(async (command: string) => {
+      if (command === "get_native_edit_status") return status;
+      return undefined;
+    });
+
+    render(<NativeEditStatus onClose={vi.fn()} />);
+    const article = (await screen.findByText("Quarterly report.docx")).closest("article");
+    expect(article).not.toBeNull();
+    const scoped = within(article!);
+
+    expect(scoped.getByRole("button", { name: "Check publication status" })).toBeInTheDocument();
+    expect(scoped.getByRole("button", { name: "Download edited copy" })).toBeInTheDocument();
+    expect(scoped.getByRole("button", { name: "Stop watching" })).toBeInTheDocument();
+    expect(scoped.queryByRole("button", { name: "Retry sync" })).not.toBeInTheDocument();
+    expect(scoped.queryByRole("button", { name: "Keep local copy only" })).not.toBeInTheDocument();
+  });
+
+  it("offers keep local-only after an uncertain publication is stopped, without retry", async () => {
+    const status = statusWithSession({
+      observation: "not_watching",
+      state: "not_watching",
+      hasUncertainPublication: true,
+      needsAttention: null,
+      actions: ["check_publication_status", "download_edited_copy", "keep_local_copy_only", "retry_sync"],
+    });
+    invokeMock.mockImplementation(async (command: string) => {
+      if (command === "get_native_edit_status") return status;
+      return undefined;
+    });
+
+    render(<NativeEditStatus onClose={vi.fn()} />);
+    const article = (await screen.findByText("Quarterly report.docx")).closest("article");
+    expect(article).not.toBeNull();
+    const scoped = within(article!);
+
+    expect(scoped.getByRole("button", { name: "Keep local copy only" })).toBeInTheDocument();
+    expect(scoped.queryByRole("button", { name: "Retry sync" })).not.toBeInTheDocument();
+  });
+
+  it.each(["content_conflict", "destination_revision_changed", "authorization_recovery_required"] as const)(
+    "does not offer retry for %s even when a pending snapshot is reported",
+    async (reason) => {
+      const status = statusWithSession({
+        needsAttention: reason,
+        pendingSnapshots: 1,
+        actions: ["download_edited_copy", "retry_sync"],
+      });
+      invokeMock.mockImplementation(async (command: string) => {
+        if (command === "get_native_edit_status") return status;
+        return undefined;
+      });
+
+      render(<NativeEditStatus onClose={vi.fn()} />);
+      const article = (await screen.findByText("Quarterly report.docx")).closest("article");
+      expect(article).not.toBeNull();
+      expect(within(article!).queryByRole("button", { name: "Retry sync" })).not.toBeInTheDocument();
+    }
+  );
+
+  it("offers retry only when the runtime declares retryable work for an otherwise safe waiting copy", async () => {
+    const status = statusWithSession({
+      state: "waiting",
+      syncPhase: "idle",
+      needsAttention: null,
+      pendingSnapshots: 1,
+      actions: ["stop_watching", "retry_sync"],
+    });
+    invokeMock.mockImplementation(async (command: string) => {
+      if (command === "get_native_edit_status") return status;
+      return undefined;
+    });
+
+    render(<NativeEditStatus onClose={vi.fn()} />);
+    const retry = await screen.findByRole("button", { name: "Retry sync" });
+    fireEvent.click(retry);
+
+    await waitFor(() => {
+      expect(invokeMock).toHaveBeenCalledWith("retry_native_edit_sync", { sessionId: "target-1" });
+    });
+  });
+});

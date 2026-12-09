@@ -17,6 +17,7 @@ from app.models.connection import (
     ConnectionVisibilityOptionRead,
     generate_unique_connection_slug,
 )
+from app.models.edit_lock import EditLock
 from app.models.user import User
 from app.services.connection_access import (
     build_connection_read,
@@ -36,6 +37,31 @@ from app.storage.smb_pool import retire_smb_connection_context
 
 router = APIRouter()
 logger = get_logger(__name__)
+
+
+def _connection_destination_signature(
+    connection: Connection,
+    *,
+    host: str | None = None,
+    port: int | None = None,
+    share_name: str | None = None,
+    path_prefix: str | None = None,
+) -> tuple[str, int, str, str]:
+    """Return the normalized SMB destination identity used to fence background work."""
+
+    resolved_host = connection.host if host is None else host
+    resolved_port = connection.port if port is None else port
+    resolved_share = connection.share_name if share_name is None else share_name
+    resolved_prefix = connection.path_prefix if path_prefix is None else path_prefix
+    normalized_prefix = "/".join(
+        segment for segment in (resolved_prefix or "").replace("\\", "/").strip("/").split("/") if segment
+    ).casefold()
+    return (
+        resolved_host.strip().rstrip(".").casefold(),
+        resolved_port,
+        (resolved_share or "").strip("/\\").rstrip("\\/").casefold(),
+        normalized_prefix,
+    )
 
 
 async def _test_connection_details(
@@ -263,6 +289,7 @@ async def update_connection(
     update_dict = connection_data.model_dump(exclude_unset=True)
     requested_scope = update_dict.pop("scope", None)
     new_password = update_dict.pop("password", None) if "password" in update_dict else None
+    previous_destination = _connection_destination_signature(connection)
 
     if any(key in update_dict for key in ["host", "share_name", "username", "port", "path_prefix"]) or new_password is not None:
         try:
@@ -298,6 +325,11 @@ async def update_connection(
 
     connection.scope = next_scope
     connection.owner_user_id = next_owner_user_id
+    destination_changed = _connection_destination_signature(connection) != previous_destination
+    if destination_changed:
+        connection.destination_revision += 1
+        for active_lock in session.exec(select(EditLock).where(EditLock.connection_id == connection.id)).all():
+            session.delete(active_lock)
     connection.updated_at = datetime.now(timezone.utc)
 
     try:

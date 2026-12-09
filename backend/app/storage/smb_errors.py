@@ -25,6 +25,10 @@ class SMBConnectionCapacityError(SMBConnectionRetired):
     """Connection recovery capacity is reserved by existing work."""
 
 
+class SMBNativeEditPublicationUnsupported(OSError):
+    """The installed SMB stack or server rejected protected native-edit rename."""
+
+
 class SMBMutationUncertain(SMBConnectionRetired):
     """A dispatched mutation lost confirmation; automatic replay is unsafe."""
 

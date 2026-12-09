@@ -29,7 +29,7 @@ from datetime import datetime, timedelta, timezone
 from secrets import token_urlsafe
 from typing import Any, Literal, NoReturn
 
-from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, Body, Depends, File, Form, Header, HTTPException, Query, UploadFile, status
 from fastapi.responses import StreamingResponse
 from joserfc.errors import ExpiredTokenError, JoseError
 from pydantic import BaseModel
@@ -38,6 +38,17 @@ from sqlmodel import Session, select
 
 from app.api._smb_helpers import build_smb_backend, disconnect_backend_safely, file_target_http_error, prepare_file_streamer
 from app.core.logging import format_audit_fields, get_logger, set_user
+from app.core.native_edit_contract import (
+    NATIVE_EDIT_CONTRACT_NUMBER,
+    NATIVE_EDIT_CONTRACT_VERSION,
+    NATIVE_EDIT_LEGACY_MANUAL_PROTOCOL,
+    NATIVE_EDIT_PROTOCOL_HEADER,
+    NATIVE_EDIT_URI_CLASS,
+    NATIVE_EDIT_URI_PURPOSE,
+    canonicalize_native_edit_target,
+    native_edit_publications_enabled,
+    native_edit_server_scope,
+)
 from app.core.security import create_access_token, decode_access_token, get_current_user_with_auth_check, is_user_expired, oauth2_scheme
 from app.db.database import get_session
 from app.models.companion_uri_token_jti import CompanionUriTokenJti
@@ -162,6 +173,8 @@ class URITokenRequest(BaseModel):
 
     connection_id: str
     path: str
+    native_edit_contract_version: int | None = None
+    automatic_sync: bool | None = None
 
 
 class URITokenResponse(BaseModel):
@@ -169,6 +182,9 @@ class URITokenResponse(BaseModel):
 
     uri_token: str
     expires_in: int
+    native_edit_contract_version: int | None = None
+    automatic_sync: bool | None = None
+    reason: str | None = None
 
 
 class CompanionBootstrapTokenResponse(BaseModel):
@@ -672,6 +688,7 @@ def _validate_operation_lock_scope(
 async def create_uri_token(
     body: URITokenRequest,
     current_user: User = Depends(get_current_user_with_auth_check),
+    session: Session = Depends(get_session),
 ) -> URITokenResponse:
     """Generate a short-lived, single-use token for embedding in sambee:// URIs.
 
@@ -680,25 +697,83 @@ async def create_uri_token(
     """
 
     set_user(current_user.username)
+    automatic_sync = body.native_edit_contract_version is not None or body.automatic_sync is not None
+    connection_id: uuid.UUID | None = None
+    canonical_path = body.path
+    destination_revision: int | None = None
+    if automatic_sync:
+        if body.native_edit_contract_version != NATIVE_EDIT_CONTRACT_NUMBER or body.automatic_sync is not True:
+            raise HTTPException(
+                status_code=status.HTTP_426_UPGRADE_REQUIRED,
+                detail=(
+                    "The Sambee automatic native-edit contract is incompatible. Update Sambee Companion and the server before retrying."
+                ),
+            )
+        try:
+            connection_id = uuid.UUID(body.connection_id)
+        except ValueError as error:
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Invalid connection ID") from error
+        connection = get_accessible_connection_or_404(session, current_user, connection_id)
+        require_connection_write_access(current_user, connection, action="start_automatic_native_edit", path=body.path)
+        if connection.type.casefold() != "smb" or not connection.share_name:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="The selected connection does not support automatic SMB native editing",
+            )
+        if not native_edit_publications_enabled():
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Automatic native-edit publication is temporarily disabled on this server",
+            )
+        try:
+            canonical_path = canonicalize_native_edit_target(body.path)
+        except ValueError as error:
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(error)) from error
+        destination_revision = connection.destination_revision
+
     jti = uuid.uuid4().hex
     expires_delta = timedelta(seconds=URI_TOKEN_EXPIRE_SECONDS)
-    token = create_access_token(
-        data={
-            "sub": current_user.username,
-            URI_TOKEN_CLAIM: True,
-            "token_class": URI_TOKEN_CLASS,
-            "purpose": URI_TOKEN_PURPOSE,
-            "jti": jti,
-            "conn_id": body.connection_id,
-            "path": body.path,
-        },
-        expires_delta=expires_delta,
-    )
+    if automatic_sync:
+        token = create_access_token(
+            data={
+                "sub": current_user.username,
+                "uid": str(current_user.id),
+                "tv": current_user.token_version,
+                "jti": jti,
+                "native_edit": True,
+                "token_class": NATIVE_EDIT_URI_CLASS,
+                "purpose": NATIVE_EDIT_URI_PURPOSE,
+                "contract": NATIVE_EDIT_CONTRACT_VERSION,
+                "conn_id": str(connection_id),
+                "path": canonical_path,
+                "destination_revision": destination_revision,
+                "server_scope": native_edit_server_scope(),
+            },
+            expires_delta=expires_delta,
+        )
+    else:
+        token = create_access_token(
+            data={
+                "sub": current_user.username,
+                URI_TOKEN_CLAIM: True,
+                "token_class": URI_TOKEN_CLASS,
+                "purpose": URI_TOKEN_PURPOSE,
+                "jti": jti,
+                "conn_id": body.connection_id,
+                "path": body.path,
+            },
+            expires_delta=expires_delta,
+        )
 
     logger.info(
         f"URI token created: {_companion_audit_fields(user_id=current_user.id, username=current_user.username, connection_id=body.connection_id, path=body.path, uri_token_jti=jti)}"
     )
-    return URITokenResponse(uri_token=token, expires_in=URI_TOKEN_EXPIRE_SECONDS)
+    return URITokenResponse(
+        uri_token=token,
+        expires_in=URI_TOKEN_EXPIRE_SECONDS,
+        native_edit_contract_version=NATIVE_EDIT_CONTRACT_NUMBER if automatic_sync else None,
+        automatic_sync=True if automatic_sync else None,
+    )
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -941,17 +1016,29 @@ async def download_file_for_companion(
     )
 
 
-@router.post("/{connection_id}/upload", response_model=CompanionUploadResponse)
+@router.post("/{connection_id}/upload", response_model=CompanionUploadResponse, deprecated=True)
 async def upload_file_for_companion(
     connection_id: uuid.UUID,
     operation_id: str = Form(...),
     lock_id: str = Form(...),
     lock_capability: str = Form(...),
     file: UploadFile = File(...),
+    client_protocol: str | None = Header(default=None, alias=NATIVE_EDIT_PROTOCOL_HEADER),
     operation_session: str = Depends(oauth2_scheme),
     session: Session = Depends(get_session),
 ) -> CompanionUploadResponse:
-    """Upload an edited file for an active companion edit session."""
+    """Run the migration-only legacy manual upload protocol.
+
+    Automatic V1 Companion sessions never call this endpoint. Its operation
+    token purpose is the compatibility boundary that keeps V1 grant
+    authorization from being accepted here.
+    """
+
+    if client_protocol not in {None, NATIVE_EDIT_LEGACY_MANUAL_PROTOCOL}:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Automatic native editing must use /api/companion/native-edit/v1/publications; legacy upload is unavailable",
+        )
 
     current_user, payload = _get_current_companion_operation_claims(
         operation_session,

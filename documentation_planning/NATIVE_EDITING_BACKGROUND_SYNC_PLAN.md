@@ -1,6 +1,6 @@
 # Native Editing Background Sync Plan
 
-Status: Proposal for review. The product decisions below are accepted. No implementation is included.
+Status: Implemented in code. The product decisions below are accepted. Automated backend, browser, Companion, localization, documentation, and Windows cross-compile checks pass. Representative Windows editor, SMB server, mapped-write, Restart Manager, and cross-account DPAPI tests remain required release validation because they need a Windows host.
 
 ## Goal and scope
 

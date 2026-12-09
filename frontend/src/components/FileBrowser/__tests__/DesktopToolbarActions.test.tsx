@@ -105,4 +105,56 @@ describe("DesktopToolbarActions", () => {
     );
     expect(screen.queryByLabelText(/System health:/)).not.toBeInTheDocument();
   });
+
+  it("places Companion status immediately before System health and keeps it when health is hidden", async () => {
+    const onOpenCompanion = vi.fn();
+    const { rerender } = renderWithProvider(
+      <DesktopToolbarActions
+        onOpenHelp={vi.fn()}
+        onOpenDocumentation={vi.fn()}
+        onOpenSettings={vi.fn()}
+        companionStatus={{
+          status: "syncing",
+          headline: "Companion is syncing a saved local change.",
+          onOpen: onOpenCompanion,
+        }}
+        systemHealth={{
+          visible: true,
+          severity: "ok",
+          headline: "All checks are OK.",
+          onOpen: vi.fn(),
+        }}
+      />
+    );
+
+    const buttons = screen.getAllByRole("button");
+    expect(buttons.map((button) => button.getAttribute("aria-label"))).toEqual([
+      "Help",
+      "Open settings",
+      "Companion status: Syncing. Companion is syncing a saved local change.",
+      "System health: OK. All checks are OK.",
+    ]);
+    const companionButton = screen.getByRole("button", { name: /^Companion status:/ });
+    expect(companionButton.querySelector('[data-companion-status="syncing"][data-companion-symbol="desktop-sync"]')).toBeTruthy();
+    fireEvent.click(companionButton);
+    expect(onOpenCompanion).toHaveBeenCalledWith(companionButton);
+
+    rerender(
+      <SambeeThemeProvider>
+        <DesktopToolbarActions
+          onOpenHelp={vi.fn()}
+          onOpenDocumentation={vi.fn()}
+          onOpenSettings={vi.fn()}
+          companionStatus={{
+            status: "ready",
+            headline: "Companion has no pending sync work.",
+            onOpen: onOpenCompanion,
+          }}
+          systemHealth={{ visible: false, severity: "unknown", headline: "", onOpen: vi.fn() }}
+        />
+      </SambeeThemeProvider>
+    );
+    expect(screen.getByRole("button", { name: /^Companion status: Ready/ })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^System health:/ })).not.toBeInTheDocument();
+  });
 });

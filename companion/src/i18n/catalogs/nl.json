@@ -2,16 +2,24 @@
   "native": {
     "trayPreferences": "Voorkeuren…",
     "trayQuit": "Sambee Companion afsluiten",
-    "noOperations": "Geen actieve bewerkingen",
-    "editing": "Bezig met bewerken: {{filename}}",
-    "uploading": "Bezig met uploaden ({{percent}}): {{filename}}",
-    "uploadFailed": "Uploaden mislukt: {{filename}}",
-    "downloading": "Bezig met downloaden: {{filename}}",
     "preferencesTitle": "Sambee Companion — Voorkeuren",
     "pairingTitle": "Sambee Companion — Koppelverzoek",
     "appPickerTitle": "Sambee Companion — App kiezen",
-    "editingTitle": "Sambee — Bezig met bewerken",
-    "authenticationTitle": "Sambee-verificatie"
+    "authenticationTitle": "Sambee-verificatie",
+    "trayStatusAttention": "Companion · Synchronisatie heeft aandacht nodig",
+    "trayStatusSyncing": "Companion · Synchroniseren",
+    "trayStatusWaiting": "Companion · Wachten op synchronisatie",
+    "trayStatusWatching": "Companion · Lokale kopie wordt bewaakt",
+    "trayStatusReady": "Companion · Gereed",
+    "traySessionAttention": "Aandacht nodig: {{filename}}",
+    "traySessionSyncing": "Synchroniseren: {{filename}}",
+    "traySessionWaiting": "undefined: {{filename}}",
+    "traySessionWatching": "Bewaken: {{filename}}",
+    "traySessionStopped": "Niet bewaken: {{filename}}",
+    "trayMoreCopies": "+{{count}} more retained copies",
+    "trayMigrationAttention": "Legacy edit recovery needs attention",
+    "statusTitle": "Sambee Companion — Companion-status",
+    "nativeExportDialogTitle": "Export edited copy"
   },
   "pairing": {
     "title": "Bevestig de herkomst van dit browserverzoek",
@@ -47,11 +55,10 @@
     "sections": {
       "pairedBrowsers": "Vertrouwde browserherkomsten",
       "localization": "Taal en regio",
-      "editingBehavior": "Gedrag bij het bewerken",
       "startup": "Opstarten",
       "updates": "Updates",
       "notifications": "Meldingen",
-      "tempFileCleanup": "Tijdelijke bestanden opruimen"
+      "automaticStorage": "Automatic SMB Storage"
     },
     "pairedBrowsersHint": "Deze vertrouwde browserherkomsten hebben via Companion toegang tot lokale schijven. Als je een herkomst verwijdert, moet die opnieuw om toestemming vragen.",
     "pairedBrowsersEmpty": "Companion vertrouwt momenteel geen browserherkomsten.",
@@ -84,13 +91,6 @@
     },
     "unpairTitle": "Vertrouwde herkomst verwijderen",
     "unpairButton": "Verwijderen",
-    "conflictResolutionLabel": "Uploadconflicten oplossen",
-    "conflictResolutionHint": "Wat er gebeurt als het bestand op de server tijdens het bewerken is gewijzigd.",
-    "conflictActions": {
-      "ask": "Elke keer vragen",
-      "overwrite": "Serverversie altijd overschrijven",
-      "saveCopy": "Altijd opslaan als nieuwe kopie"
-    },
     "startupLabel": "Sambee Companion starten wanneer ik me aanmeld",
     "startupHint": "Aanbevolen voor lokale schijven. De browser heeft alleen toegang tot lokale schijven als Companion actief is.",
     "updateChannelLabel": "Updatekanaal",
@@ -129,33 +129,19 @@
     },
     "notificationsLabel": "Bureaubladmeldingen tonen",
     "notificationsHint": "Toont systeemmeldingen over bewerkingen, bijvoorbeeld als een upload slaagt of mislukt.",
-    "retentionLabel": "Tijdelijke bestanden bewaren (dagen)",
-    "retentionHint": "Bij het opstarten verwijdert Companion automatisch tijdelijke bestanden die langer dan deze termijn in de prullenbak staan (1–90 dagen).",
     "savedIndicator": "Opgeslagen ✓",
     "confirmUnpair": {
       "title": "Vertrouwde herkomst verwijderen?",
       "body": "{{origin}} heeft geen toegang meer tot lokale schijven totdat deze herkomst opnieuw toestemming vraagt aan Companion.",
       "unpairing": "Bezig met verwijderen…"
-    }
-  },
-  "recovery": {
-    "title": "Niet-opgeslagen bestanden gevonden",
-    "subtitle_one": "{{count}} bestand uit een vorige sessie moet worden gecontroleerd.",
-    "subtitle_other": "{{count}} bestanden uit een vorige sessie moeten worden gecontroleerd.",
-    "detail": "{{remotePath}} — gewijzigd: {{localModified}}",
-    "authRefreshedRetryUpload": "De verificatie is vernieuwd. Kies opnieuw ‘Uploaden’ om het bestand nogmaals naar de server te sturen.",
-    "lifecycle": {
-      "renewalRequired": "De herstelde bewerksessie is verlopen voordat het bestand kon worden geüpload. Open het bestand opnieuw vanuit Sambee of gooi deze tijdelijke kopie weg.",
-      "authFailed": "Companion kon niet verifiëren of de herstelde bewerksessie nog is toegestaan. Open het bestand opnieuw vanuit Sambee of gooi deze tijdelijke kopie weg.",
-      "lockLost": "De vergrendeling voor de herstelde bewerksessie is niet meer actief op de server. Open het bestand opnieuw vanuit Sambee of gooi deze tijdelijke kopie weg.",
-      "recoveryRequired": "De herstelde bewerksessie is verlopen en kan niet worden hervat. Open het bestand opnieuw vanuit Sambee of gooi deze tijdelijke kopie weg."
     },
-    "actions": {
-      "upload": "Uploaden",
-      "retryUpload": "Opnieuw uploaden",
-      "discard": "Weggooien",
-      "later": "Later",
-      "dismissAll": "Alle meldingen sluiten"
+    "storageBudget": {
+      "label": "Automatic SMB storage budget (GiB)",
+      "hint": "Limits new automatic SMB working copies. Existing retained and unresolved edits remain available.",
+      "invalid": "Enter a whole or decimal budget from {{min}} to {{max}} GiB.",
+      "status": "{{used}} GiB used of {{budget}} GiB",
+      "unavailable": "Automatic SMB storage status is unavailable. Restart Companion and try again.",
+      "openStatus": "Open Companion status"
     }
   },
   "common": {
@@ -168,70 +154,6 @@
   "app": {
     "title": "Sambee Companion",
     "idleMessage": "Companion is actief in het systeemvak. Er worden geen bestanden bewerkt."
-  },
-  "doneEditing": {
-    "waitingForContext": "Wachten op de gegevens van de bewerksessie…",
-    "openedIn": "Geopend in: {{appName}}",
-    "statusLabel": "Status:",
-    "modifiedAt": "Gewijzigd: {{time}}",
-    "unchanged": "Ongewijzigd",
-    "parseConflictError": "Kan de conflictgegevens niet lezen",
-    "authRefreshedRetryUpload": "De verificatie is vernieuwd. Houd ‘Bewerken voltooien’ opnieuw ingedrukt om de upload opnieuw te proberen.",
-    "lifecycle": {
-      "renewalRequired": "De bewerksessie is verlopen voordat Companion deze kon verlengen. Open het bestand opnieuw vanuit Sambee en probeer het daarna opnieuw op te slaan.",
-      "authFailed": "Companion kon niet verifiëren of deze bewerksessie nog is toegestaan. Open het bestand opnieuw vanuit Sambee om een nieuwe sessie te starten.",
-      "lockLost": "De bewerkvergrendeling is niet meer actief op de server. Open het bestand opnieuw vanuit Sambee voordat je de upload opnieuw probeert.",
-      "recoveryRequired": "Deze bewerksessie is verlopen en kan niet worden hervat. Open het bestand opnieuw vanuit Sambee om een nieuw herstel te starten."
-    },
-    "buttons": {
-      "doneUpload": "✓ Bewerken voltooien — ingedrukt houden om te uploaden",
-      "retryUpload": "✓ Bewerken voltooien — ingedrukt houden om opnieuw te uploaden",
-      "reopenRequired": "Sessie verlopen — opnieuw openen vanuit Sambee",
-      "authFailed": "Verificatie mislukt — opnieuw openen vanuit Sambee",
-      "lockLost": "Vergrendeling verloren — opnieuw openen vanuit Sambee",
-      "recoveryRequired": "Herstel nodig — opnieuw openen vanuit Sambee",
-      "doneClose": "✓ Bewerken voltooien — ingedrukt houden om te sluiten",
-      "uploading": "✓ Bezig met uploaden…",
-      "closing": "✓ Bezig met sluiten…",
-      "discardHold": "Wijzigingen weggooien — ingedrukt houden"
-    },
-    "aria": {
-      "confirmUpload": "Houd {{seconds}} seconden ingedrukt om de upload te bevestigen",
-      "retryUpload": "Houd {{seconds}} seconden ingedrukt om na hernieuwde verificatie opnieuw te uploaden",
-      "confirmClose": "Houd {{seconds}} seconden ingedrukt om te sluiten en de vergrendeling op te heffen",
-      "discardChanges": "Houd {{seconds}} seconden ingedrukt om de wijzigingen weg te gooien",
-      "actionUnavailable": "Open het bestand opnieuw vanuit Sambee om deze actie te gebruiken",
-      "reopenInBrowser": "Open Sambee in je browser om een nieuwe bewerksessie te starten",
-      "uploadProgress": "Uploadvoortgang"
-    }
-  },
-  "conflictDialog": {
-    "title": "⚠ Conflict gedetecteerd",
-    "body": "Een andere gebruiker heeft dit bestand op de server gewijzigd terwijl je het aan het bewerken was.",
-    "labels": {
-      "yourDownload": "Gedownloade versie:",
-      "serverVersion": "Serverversie:"
-    },
-    "actions": {
-      "overwrite": "Serverversie overschrijven",
-      "saveCopy": "Opslaan als kopie",
-      "cancel": "Annuleren"
-    },
-    "authRefreshedRetry": "De verificatie is vernieuwd. Kies opnieuw ‘Serverversie overschrijven’ of ‘Opslaan als kopie’ om de upload opnieuw te proberen.",
-    "lifecycle": {
-      "renewalRequired": "Deze bewerksessie is verlopen voordat de upload kon worden toegestaan. Sluit dit venster en open het bestand opnieuw vanuit Sambee.",
-      "authFailed": "Companion kon niet verifiëren of deze bewerksessie nog is toegestaan. Sluit dit venster en open het bestand opnieuw vanuit Sambee.",
-      "lockLost": "De vergrendeling voor deze bewerksessie is niet meer actief op de server. Sluit dit venster en open het bestand opnieuw vanuit Sambee.",
-      "recoveryRequired": "Deze bewerksessie is verlopen en kan niet worden hervat. Sluit dit venster en open het bestand opnieuw vanuit Sambee."
-    }
-  },
-  "largeFileWarning": {
-    "title": "⚠ Groot bestand",
-    "body": "Dit bestand is {{sizeMb}} MB groot (limiet: {{limitMb}} MB). Grote bestanden downloaden en synchroniseren kan lang duren en veel schijfruimte kosten.",
-    "actions": {
-      "continue": "Toch doorgaan",
-      "cancel": "Annuleren"
-    }
   },
   "appPicker": {
     "title": "Kies een app om dit .{{extension}}-bestand te openen",
@@ -246,5 +168,121 @@
     "browseButton": "Een andere app zoeken…",
     "chooseAnotherApp": "Een andere app kiezen",
     "iconAlt": "Pictogram van {{appName}}"
+  },
+  "nativeEditStatus": {
+    "title": "Companion-status",
+    "subtitle": "Automatic SMB edits and retained local copies",
+    "loading": "Loading Companion status…",
+    "runtimeUnavailable": "Automatic native-edit status is unavailable. Local Drives and native app selection remain available.",
+    "windowsOnly": "Automatic SMB native editing requires Windows. Local-drive editing remains available.",
+    "summary": "Companion reads durable runtime state; a browser is not required.",
+    "overall": {
+      "needs_attention": "Synchronisatie heeft aandacht nodig",
+      "syncing": "Synchroniseren",
+      "waiting": "Wachten op synchronisatie",
+      "watching": "Lokale kopie wordt bewaakt",
+      "ready": "Gereed"
+    },
+    "sessions": {
+      "title": "Retained copies",
+      "empty": "No automatic native-edit copies are retained."
+    },
+    "sessionStates": {
+      "watching": "Bewaken",
+      "waiting": "Wachten op synchronisatie",
+      "syncing": "Synchroniseren",
+      "needs_attention": "Aandacht nodig",
+      "not_watching": "Niet bewaken",
+      "removed": "Verwijderd"
+    },
+    "session": {
+      "localName": "Lokale naam: {{name}}.",
+      "changedAt": "Status gewijzigd: {{time}}",
+      "storage": "{{size}} bewaard; {{reclaimable}} kan veilig worden vrijgemaakt."
+    },
+    "attention": {
+      "working_file_missing": "The retained working file is missing. Companion kept the durable edit state and did not start another download.",
+      "working_file_unreadable": "Companion cannot read the retained working file. Keep the copy available and check local storage permissions.",
+      "snapshot_missing": "A protected snapshot is missing. Companion kept the working copy and paused unsafe sync.",
+      "authorization_recovery_required": "Companion paused sync because saved authorization needs renewal. Resume the same editing session from Sambee.",
+      "destination_revision_changed": "The SMB connection now points to a different destination. The old edit remains local and can be exported.",
+      "content_conflict": "The SMB file changed after the last verified version. The local edit was kept and the SMB original was not overwritten.",
+      "remote_state_unverified": "Companion cannot currently verify the SMB version. It will retry, or you can export the retained copy.",
+      "storage_budget_unavailable": "The working-copy storage budget is exhausted. Existing copies can still sync.",
+      "storage_free_space_unavailable": "Free disk space is too low for a new protected copy or snapshot. Existing unresolved data was kept."
+    },
+    "localSafety": {
+      "verified_safe": "De lokale bewerking is beschikbaar en door Companion als veilig bevestigd.",
+      "unverified": "De bewerking is lokaal bewaard, maar Companion heeft niet bevestigd dat verwijderen veilig is.",
+      "unavailable": "Companion kan de lokale bewerking niet verifiëren. Verwijder de bewaarde kopie niet."
+    },
+    "appUse": {
+      "inUse": "In gebruik door {{names}}",
+      "none": "Geen app gedetecteerd",
+      "unavailable": "App-controle niet beschikbaar"
+    },
+    "storage": {
+      "title": "Bewaarde lokale opslag",
+      "usage": "{{used}} van {{budget}} gebruikt",
+      "unavailable": "Niet beschikbaar",
+      "bytes": "{{value}} B",
+      "kib": "{{value}} KiB",
+      "mib": "{{value}} MiB",
+      "gib": "{{value}} GiB",
+      "removed": "{{name}} verwijderd.",
+      "kept": "{{name}} bewaard. {{reason}}",
+      "reasons": {
+        "watching": "the copy is still watching",
+        "working_file_missing": "the working file is missing",
+        "digest_mismatch": "the file changed after confirmation",
+        "app_in_use": "an application is using it",
+        "check_inconclusive": "the safety check was inconclusive",
+        "pending_capture": "a capture is pending",
+        "pending_snapshot": "an unresolved snapshot remains",
+        "uncertain_publication": "the SMB result is uncertain",
+        "local_only_pause": "the copy is explicitly local-only",
+        "needs_attention": "recovery is required",
+        "no_confirmed_baseline": "there is no confirmed baseline",
+        "already_removed": "it was already removed",
+        "unknown": "the copy is not safe to remove"
+      }
+    },
+    "migrations": {
+      "title": "Legacy edit recovery",
+      "description": "A previous manual edit was imported without uploading or opening the old Done Editing window. Export it for safety, or explicitly discard it.",
+      "discard": "Discard legacy copy"
+    },
+    "actions": {
+      "stop_watching": "Bewaken stoppen",
+      "resume_watching": "Bewaken hervatten",
+      "retry_sync": "Synchronisatie opnieuw proberen",
+      "check_publication_status": "Publicatiestatus controleren",
+      "download_edited_copy": "Bewerkte kopie downloaden",
+      "save_as_copy": "Opslaan als kopie",
+      "use_smb_version": "SMB-versie gebruiken",
+      "keep_local_copy_only": "Alleen lokale kopie bewaren",
+      "remove_local_copy": "Lokale kopie verwijderen",
+      "remove_stopped_local_copies": "Niet-bewaakte lokale kopieën verwijderen",
+      "refresh": "Refresh",
+      "refreshing": "Refreshing…",
+      "working": "Working…"
+    },
+    "messages": {
+      "waitingForApp": "Saved locally · waiting for the app. Sync retries automatically; closing the document can help.",
+      "uncertainPublication": "The SMB publication result is unknown. Companion can check its receipt without sending another upload.",
+      "localOnly": "This copy remains local-only. Later saves are not uploaded automatically.",
+      "exportFinished": "Download van {{name}} gestart.",
+      "actionCompleted": "Companion heeft het verzoek geaccepteerd. Controleer de vernieuwde sessiestatus."
+    },
+    "errors": {
+      "actionFailed": "Companion kon deze actie niet voltooien. Controleer de Companion-status en probeer het opnieuw.",
+      "unavailable": "Status unavailable"
+    },
+    "confirm": {
+      "title": "Companion-actie bevestigen",
+      "body": "Bevestig dat Companion deze actie op de bewaarde lokale bewerking moet uitvoeren.",
+      "continue": "Doorgaan"
+    },
+    "noActionsNeeded": "No recovery action is currently required for these retained copies."
   }
 }

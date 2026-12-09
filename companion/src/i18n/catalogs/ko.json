@@ -2,16 +2,24 @@
   "native": {
     "trayPreferences": "환경설정…",
     "trayQuit": "Sambee Companion 종료",
-    "noOperations": "진행 중인 작업 없음",
-    "editing": "편집 중: {{filename}}",
-    "uploading": "업로드 중({{percent}}): {{filename}}",
-    "uploadFailed": "업로드 실패: {{filename}}",
-    "downloading": "다운로드 중: {{filename}}",
     "preferencesTitle": "Sambee Companion — 환경설정",
     "pairingTitle": "Sambee Companion — 페어링 요청",
     "appPickerTitle": "Sambee Companion — 앱 선택",
-    "editingTitle": "Sambee — 편집 중",
-    "authenticationTitle": "Sambee 인증"
+    "authenticationTitle": "Sambee 인증",
+    "trayStatusAttention": "Companion · 동기화에 주의 필요",
+    "trayStatusSyncing": "Companion · 동기화 중",
+    "trayStatusWaiting": "Companion · 동기화 대기 중",
+    "trayStatusWatching": "Companion · 로컬 사본 감시 중",
+    "trayStatusReady": "Companion · 준비됨",
+    "traySessionAttention": "주의 필요: {{filename}}",
+    "traySessionSyncing": "동기화 중: {{filename}}",
+    "traySessionWaiting": "undefined: {{filename}}",
+    "traySessionWatching": "감시 중: {{filename}}",
+    "traySessionStopped": "감시 중지: {{filename}}",
+    "trayMoreCopies": "+{{count}} more retained copies",
+    "trayMigrationAttention": "Legacy edit recovery needs attention",
+    "statusTitle": "Sambee Companion — Companion 상태",
+    "nativeExportDialogTitle": "Export edited copy"
   },
   "pairing": {
     "title": "브라우저 요청의 출처 확인",
@@ -47,11 +55,10 @@
     "sections": {
       "pairedBrowsers": "신뢰할 수 있는 브라우저 출처",
       "localization": "언어 및 지역",
-      "editingBehavior": "편집 동작",
       "startup": "시작",
       "updates": "업데이트",
       "notifications": "알림",
-      "tempFileCleanup": "임시 파일 정리"
+      "automaticStorage": "Automatic SMB Storage"
     },
     "pairedBrowsersHint": "신뢰할 수 있는 이 브라우저 출처는 Companion을 통해 로컬 드라이브에 액세스할 수 있습니다. 출처를 제거하면 해당 출처가 권한을 다시 요청해야 합니다.",
     "pairedBrowsersEmpty": "Companion이 신뢰하는 브라우저 출처가 없습니다.",
@@ -84,13 +91,6 @@
     },
     "unpairTitle": "신뢰할 수 있는 출처 제거",
     "unpairButton": "제거",
-    "conflictResolutionLabel": "업로드 충돌 해결 방법",
-    "conflictResolutionHint": "편집하는 동안 서버의 파일이 변경되었을 때 수행할 작업입니다.",
-    "conflictActions": {
-      "ask": "매번 확인",
-      "overwrite": "항상 서버 버전 덮어쓰기",
-      "saveCopy": "항상 새 복사본으로 저장"
-    },
     "startupLabel": "로그인할 때 Sambee Companion 시작",
     "startupHint": "로컬 드라이브를 사용하는 경우에 권장합니다. Companion이 실행 중일 때만 브라우저에서 로컬 드라이브에 액세스할 수 있습니다.",
     "updateChannelLabel": "업데이트 채널",
@@ -129,32 +129,19 @@
     },
     "notificationsLabel": "데스크톱 알림 표시",
     "notificationsHint": "업로드 성공 또는 실패 등 편집과 관련된 시스템 알림을 표시합니다.",
-    "retentionLabel": "임시 파일 보관 기간(일)",
-    "retentionHint": "시작할 때 보관 기간이 지난 휴지통의 임시 파일을 자동으로 삭제합니다. 1~90일로 설정할 수 있습니다.",
     "savedIndicator": "저장됨 ✓",
     "confirmUnpair": {
       "title": "신뢰할 수 있는 출처를 제거할까요?",
       "body": "{{origin}}에서 Companion에 권한을 다시 요청할 때까지 로컬 드라이브에 액세스할 수 없습니다.",
       "unpairing": "제거 중…"
-    }
-  },
-  "recovery": {
-    "title": "저장되지 않은 파일 발견",
-    "subtitle_other": "이전 세션의 파일 {{count}}개를 확인해야 합니다.",
-    "detail": "{{remotePath}} — 수정 시간: {{localModified}}",
-    "authRefreshedRetryUpload": "인증을 갱신했습니다. 이 파일을 서버에 다시 보내려면 ‘업로드’를 다시 선택하세요.",
-    "lifecycle": {
-      "renewalRequired": "업로드 전에 복구된 편집 세션이 만료되었습니다. Sambee에서 파일을 다시 열거나 이 임시 복사본을 버리세요.",
-      "authFailed": "Companion이 복구된 편집 세션에 아직 권한이 있는지 확인하지 못했습니다. Sambee에서 파일을 다시 열거나 이 임시 복사본을 버리세요.",
-      "lockLost": "복구된 편집 세션의 서버 잠금이 더 이상 유효하지 않습니다. Sambee에서 파일을 다시 열거나 이 임시 복사본을 버리세요.",
-      "recoveryRequired": "복구된 편집 세션이 만료되어 계속할 수 없습니다. Sambee에서 파일을 다시 열거나 이 임시 복사본을 버리세요."
     },
-    "actions": {
-      "upload": "업로드",
-      "retryUpload": "업로드 재시도",
-      "discard": "버리기",
-      "later": "나중에",
-      "dismissAll": "모든 알림 닫기"
+    "storageBudget": {
+      "label": "Automatic SMB storage budget (GiB)",
+      "hint": "Limits new automatic SMB working copies. Existing retained and unresolved edits remain available.",
+      "invalid": "Enter a whole or decimal budget from {{min}} to {{max}} GiB.",
+      "status": "{{used}} GiB used of {{budget}} GiB",
+      "unavailable": "Automatic SMB storage status is unavailable. Restart Companion and try again.",
+      "openStatus": "Open Companion status"
     }
   },
   "common": {
@@ -167,70 +154,6 @@
   "app": {
     "title": "Sambee Companion",
     "idleMessage": "시스템 트레이에서 실행 중입니다. 편집 중인 파일이 없습니다."
-  },
-  "doneEditing": {
-    "waitingForContext": "편집 세션 정보를 기다리는 중…",
-    "openedIn": "파일을 연 앱: {{appName}}",
-    "statusLabel": "상태:",
-    "modifiedAt": "수정 시간: {{time}}",
-    "unchanged": "변경 없음",
-    "parseConflictError": "충돌 정보를 읽을 수 없습니다",
-    "authRefreshedRetryUpload": "인증을 갱신했습니다. ‘편집 완료’를 다시 길게 눌러 업로드를 다시 시도하세요.",
-    "lifecycle": {
-      "renewalRequired": "Companion이 갱신하기 전에 편집 세션이 만료되었습니다. Sambee에서 파일을 다시 열고 저장을 다시 시도하세요.",
-      "authFailed": "Companion이 이 편집 세션에 아직 권한이 있는지 확인하지 못했습니다. Sambee에서 파일을 다시 열어 새 편집 세션을 시작하세요.",
-      "lockLost": "서버의 편집 잠금이 더 이상 유효하지 않습니다. 업로드를 다시 시도하기 전에 Sambee에서 파일을 다시 여세요.",
-      "recoveryRequired": "편집 세션이 만료되어 계속할 수 없습니다. Sambee에서 파일을 다시 열어 복구를 새로 시작하세요."
-    },
-    "buttons": {
-      "doneUpload": "✓ 편집 완료 — 길게 눌러 업로드",
-      "retryUpload": "✓ 편집 완료 — 길게 눌러 업로드 재시도",
-      "reopenRequired": "세션 만료 — Sambee에서 다시 열기",
-      "authFailed": "인증 실패 — Sambee에서 다시 열기",
-      "lockLost": "잠금 해제됨 — Sambee에서 다시 열기",
-      "recoveryRequired": "복구 필요 — Sambee에서 다시 열기",
-      "doneClose": "✓ 편집 완료 — 길게 눌러 닫기",
-      "uploading": "✓ 업로드 중…",
-      "closing": "✓ 닫는 중…",
-      "discardHold": "변경 사항 버리기 — 길게 누르기"
-    },
-    "aria": {
-      "confirmUpload": "{{seconds}}초 동안 눌러 업로드 확인",
-      "retryUpload": "{{seconds}}초 동안 눌러 재인증 후 업로드 재시도",
-      "confirmClose": "{{seconds}}초 동안 눌러 닫고 잠금 해제",
-      "discardChanges": "{{seconds}}초 동안 눌러 변경 사항 버리기",
-      "actionUnavailable": "Sambee에서 파일을 다시 열어야 이 작업을 할 수 있습니다",
-      "reopenInBrowser": "브라우저에서 Sambee를 열어 새 편집 세션 시작",
-      "uploadProgress": "업로드 진행률"
-    }
-  },
-  "conflictDialog": {
-    "title": "⚠ 충돌 감지됨",
-    "body": "파일을 편집하는 동안 다른 사용자가 서버에서 파일을 수정했습니다.",
-    "labels": {
-      "yourDownload": "다운로드한 버전:",
-      "serverVersion": "서버 버전:"
-    },
-    "actions": {
-      "overwrite": "서버 버전 덮어쓰기",
-      "saveCopy": "복사본으로 저장",
-      "cancel": "취소"
-    },
-    "authRefreshedRetry": "인증을 갱신했습니다. 업로드를 다시 시도하려면 ‘서버 버전 덮어쓰기’ 또는 ‘복사본으로 저장’을 다시 선택하세요.",
-    "lifecycle": {
-      "renewalRequired": "업로드가 승인되기 전에 편집 세션이 만료되었습니다. 이 대화 상자를 닫고 Sambee에서 파일을 다시 여세요.",
-      "authFailed": "Companion이 이 편집 세션에 아직 권한이 있는지 확인하지 못했습니다. 이 대화 상자를 닫고 Sambee에서 파일을 다시 여세요.",
-      "lockLost": "이 편집 세션의 서버 잠금이 더 이상 유효하지 않습니다. 이 대화 상자를 닫고 Sambee에서 파일을 다시 여세요.",
-      "recoveryRequired": "편집 세션이 만료되어 계속할 수 없습니다. 이 대화 상자를 닫고 Sambee에서 파일을 다시 여세요."
-    }
-  },
-  "largeFileWarning": {
-    "title": "⚠ 대용량 파일",
-    "body": "이 파일의 크기는 {{sizeMb}}MB입니다(한도: {{limitMb}}MB). 큰 파일을 다운로드하고 동기화하면 시간이 오래 걸리고 디스크 공간을 많이 사용할 수 있습니다.",
-    "actions": {
-      "continue": "계속 진행",
-      "cancel": "취소"
-    }
   },
   "appPicker": {
     "title": "이 .{{extension}} 파일을 열 앱 선택",
@@ -245,5 +168,121 @@
     "browseButton": "다른 앱 찾아보기…",
     "chooseAnotherApp": "다른 앱 선택",
     "iconAlt": "{{appName}} 아이콘"
+  },
+  "nativeEditStatus": {
+    "title": "Companion 상태",
+    "subtitle": "Automatic SMB edits and retained local copies",
+    "loading": "Loading Companion status…",
+    "runtimeUnavailable": "Automatic native-edit status is unavailable. Local Drives and native app selection remain available.",
+    "windowsOnly": "Automatic SMB native editing requires Windows. Local-drive editing remains available.",
+    "summary": "Companion reads durable runtime state; a browser is not required.",
+    "overall": {
+      "needs_attention": "동기화에 주의 필요",
+      "syncing": "동기화 중",
+      "waiting": "동기화 대기 중",
+      "watching": "로컬 사본 감시 중",
+      "ready": "준비됨"
+    },
+    "sessions": {
+      "title": "Retained copies",
+      "empty": "No automatic native-edit copies are retained."
+    },
+    "sessionStates": {
+      "watching": "감시 중",
+      "waiting": "동기화 대기 중",
+      "syncing": "동기화 중",
+      "needs_attention": "주의 필요",
+      "not_watching": "감시 중지",
+      "removed": "제거됨"
+    },
+    "session": {
+      "localName": "로컬 이름: {{name}}.",
+      "changedAt": "상태 변경: {{time}}",
+      "storage": "{{size}} 보관 중, {{reclaimable}} 안전하게 확보 가능."
+    },
+    "attention": {
+      "working_file_missing": "The retained working file is missing. Companion kept the durable edit state and did not start another download.",
+      "working_file_unreadable": "Companion cannot read the retained working file. Keep the copy available and check local storage permissions.",
+      "snapshot_missing": "A protected snapshot is missing. Companion kept the working copy and paused unsafe sync.",
+      "authorization_recovery_required": "Companion paused sync because saved authorization needs renewal. Resume the same editing session from Sambee.",
+      "destination_revision_changed": "The SMB connection now points to a different destination. The old edit remains local and can be exported.",
+      "content_conflict": "The SMB file changed after the last verified version. The local edit was kept and the SMB original was not overwritten.",
+      "remote_state_unverified": "Companion cannot currently verify the SMB version. It will retry, or you can export the retained copy.",
+      "storage_budget_unavailable": "The working-copy storage budget is exhausted. Existing copies can still sync.",
+      "storage_free_space_unavailable": "Free disk space is too low for a new protected copy or snapshot. Existing unresolved data was kept."
+    },
+    "localSafety": {
+      "verified_safe": "로컬 편집을 사용할 수 있으며 Companion이 안전함을 확인했습니다.",
+      "unverified": "편집은 로컬에 보관되지만 Companion이 제거해도 안전한지 확인하지 않았습니다.",
+      "unavailable": "Companion이 로컬 편집을 확인할 수 없습니다. 보관된 사본을 제거하지 마세요."
+    },
+    "appUse": {
+      "inUse": "{{names}}에서 사용 중",
+      "none": "앱이 검색되지 않음",
+      "unavailable": "앱 확인을 사용할 수 없음"
+    },
+    "storage": {
+      "title": "보관된 로컬 저장소",
+      "usage": "{{budget}} 중 {{used}} 사용",
+      "unavailable": "사용할 수 없음",
+      "bytes": "{{value}} B",
+      "kib": "{{value}} KiB",
+      "mib": "{{value}} MiB",
+      "gib": "{{value}} GiB",
+      "removed": "{{name}}을(를) 제거했습니다.",
+      "kept": "{{name}}을(를) 유지했습니다. {{reason}}",
+      "reasons": {
+        "watching": "the copy is still watching",
+        "working_file_missing": "the working file is missing",
+        "digest_mismatch": "the file changed after confirmation",
+        "app_in_use": "an application is using it",
+        "check_inconclusive": "the safety check was inconclusive",
+        "pending_capture": "a capture is pending",
+        "pending_snapshot": "an unresolved snapshot remains",
+        "uncertain_publication": "the SMB result is uncertain",
+        "local_only_pause": "the copy is explicitly local-only",
+        "needs_attention": "recovery is required",
+        "no_confirmed_baseline": "there is no confirmed baseline",
+        "already_removed": "it was already removed",
+        "unknown": "the copy is not safe to remove"
+      }
+    },
+    "migrations": {
+      "title": "Legacy edit recovery",
+      "description": "A previous manual edit was imported without uploading or opening the old Done Editing window. Export it for safety, or explicitly discard it.",
+      "discard": "Discard legacy copy"
+    },
+    "actions": {
+      "stop_watching": "감시 중지",
+      "resume_watching": "감시 재개",
+      "retry_sync": "동기화 다시 시도",
+      "check_publication_status": "게시 상태 확인",
+      "download_edited_copy": "편집 사본 다운로드",
+      "save_as_copy": "사본으로 저장",
+      "use_smb_version": "SMB 버전 사용",
+      "keep_local_copy_only": "로컬 사본만 유지",
+      "remove_local_copy": "로컬 사본 제거",
+      "remove_stopped_local_copies": "감시 중지된 로컬 사본 제거",
+      "refresh": "Refresh",
+      "refreshing": "Refreshing…",
+      "working": "Working…"
+    },
+    "messages": {
+      "waitingForApp": "Saved locally · waiting for the app. Sync retries automatically; closing the document can help.",
+      "uncertainPublication": "The SMB publication result is unknown. Companion can check its receipt without sending another upload.",
+      "localOnly": "This copy remains local-only. Later saves are not uploaded automatically.",
+      "exportFinished": "{{name}} 다운로드를 시작했습니다.",
+      "actionCompleted": "Companion이 요청을 수락했습니다. 새로 고친 세션 상태를 확인하세요."
+    },
+    "errors": {
+      "actionFailed": "Companion이 이 작업을 완료하지 못했습니다. Companion 상태를 확인한 후 다시 시도하세요.",
+      "unavailable": "Status unavailable"
+    },
+    "confirm": {
+      "title": "Companion 작업 확인",
+      "body": "보관된 로컬 편집에 대해 Companion이 이 작업을 수행하도록 확인하세요.",
+      "continue": "계속"
+    },
+    "noActionsNeeded": "No recovery action is currently required for these retained copies."
   }
 }

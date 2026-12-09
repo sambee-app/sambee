@@ -35,3 +35,89 @@ export interface PendingAppPickerRequest {
   request_id: string;
   force_picker?: boolean;
 }
+
+export type NativeEditOverallStatus = "needs_attention" | "syncing" | "waiting" | "watching" | "ready";
+export type NativeEditSessionState = "watching" | "waiting" | "syncing" | "needs_attention" | "not_watching" | "removed";
+export type NativeEditObservation = "watching" | "not_watching";
+export type NativeEditSyncPhase = "idle" | "capturing" | "publishing" | "needs_attention";
+export type NativeEditAttentionReason =
+  | "working_file_missing"
+  | "working_file_unreadable"
+  | "snapshot_missing"
+  | "authorization_recovery_required"
+  | "destination_revision_changed"
+  | "content_conflict"
+  | "remote_state_unverified"
+  | "storage_budget_unavailable"
+  | "storage_free_space_unavailable";
+
+export type NativeEditAction =
+  | "stop_watching"
+  | "resume_watching"
+  | "retry_sync"
+  | "check_publication_status"
+  | "download_edited_copy"
+  | "save_as_copy"
+  | "use_smb_version"
+  | "keep_local_copy_only"
+  | "remove_local_copy";
+
+export interface NativeEditSessionStatus {
+  sessionId: string;
+  originalName: string;
+  localName: string;
+  localNameAdjusted: boolean;
+  state: NativeEditSessionState;
+  observation: NativeEditObservation;
+  syncPhase: NativeEditSyncPhase;
+  stateChangedAtEpochSeconds: number;
+  pendingSnapshots: number;
+  needsAttention: NativeEditAttentionReason | null;
+  waitingForWriter: boolean;
+  hasUncertainPublication: boolean;
+  hasLocalOnlyPause: boolean;
+  sizeBytes: number | null;
+  localSafety: "verified_safe" | "unverified" | "unavailable";
+  appNames: string[];
+  appUseAvailable: boolean;
+  reclaimableBytes: number | null;
+  actions: NativeEditAction[];
+}
+
+export interface NativeEditMigrationStatus {
+  migrationId: string;
+  originalName: string;
+  recoverable: boolean;
+  reason: string;
+}
+
+export interface NativeEditStorageSummary {
+  budgetBytes: number;
+  retainedWorkingFiles: number;
+  siblings: number;
+  snapshots: number;
+  partialTransfers: number;
+  outstandingReservations: number;
+  totalCharged: number;
+  sharedCaptureAllowance: number;
+}
+
+export interface NativeEditStatusResponse {
+  runtimeAvailable: boolean;
+  automaticSmbSupported: boolean;
+  overall: NativeEditOverallStatus;
+  sessions: NativeEditSessionStatus[];
+  migrations: NativeEditMigrationStatus[];
+  storage: NativeEditStorageSummary | null;
+}
+
+export interface NativeEditRemovalOutcome {
+  sessionId: string;
+  originalName: string;
+  result: "removed" | "kept";
+  reasonCode: string | null;
+}
+
+export interface NativeEditRemovalResult {
+  outcomes: NativeEditRemovalOutcome[];
+}

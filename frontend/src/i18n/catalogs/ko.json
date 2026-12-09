@@ -1189,7 +1189,10 @@
         "backendUnavailable": "백엔드 연결이 끊겼습니다. 현재 화면은 계속 사용할 수 있지만 연결이 복구될 때까지 새로 고침과 실시간 업데이트에 실패할 수 있습니다.",
         "backendReconnecting": "백엔드에 다시 연결하는 중입니다. 실시간 업데이트가 잠시 지연될 수 있습니다.",
         "loadingConnections": "연결을 불러오는 중…",
-        "companionLaunchHint": "Sambee Companion에서 여는 중입니다. 아무 일도 일어나지 않으면 Companion이 설치되어 실행 중인지 확인하세요. Companion에 로그인이나 복구가 필요하면 Sambee가 이 화면을 다시 열어 다음 단계를 안내합니다.",
+        "companionLaunchHint": "Sambee Companion에 네이티브 편집 요청을 보냈습니다.",
+        "nativeEditFailed": "네이티브 편집을 시작할 수 없습니다: {{reason}}.",
+        "nativeSmbEditingUnsupported": "SMB 네이티브 편집은 호환되는 Sambee Companion을 사용하는 Windows에서만 사용할 수 있습니다. Sambee 뷰어에서 파일을 열거나 지원되는 시스템을 사용하세요.",
+        "openCompanionStatus": "Companion 상태 열기",
         "companionLifecycle": {
           "renewal_required": "파일 편집을 마치기 전에 Companion 편집 세션이 만료되었습니다. 편집을 계속하려면 Sambee에서 파일을 다시 여세요.",
           "auth_failed": "Companion에서 Sambee 백엔드 로그인을 완료할 수 없습니다. 안내가 표시되면 Companion에서 로그인을 완료한 후 Sambee에서 파일을 다시 여세요.",
@@ -1666,6 +1669,96 @@
       "selectedAnnouncement": "{{name}}, 탭 {{total}}개 중 {{index}}번째",
       "listInstructions": "왼쪽 및 오른쪽 화살표 키로 폴더 탭을 전환하고, {{newTabShortcut}} 단축키로 새 탭을 열고, {{closeTabShortcut}} 단축키로 선택한 탭을 닫습니다.",
       "restorationUnavailableNotice": "Sambee가 최신 폴더 탭 변경 사항을 저장하지 못했습니다. 사이트 데이터 저장이 허용되어 있고 여유 공간이 있는지 확인하세요."
+    },
+    "companionStatus": {
+      "toolbarTooltip": "Companion 상태: {{status}}. {{headline}}",
+      "dialogTitle": "Companion 상태",
+      "nativeEditUnavailableTitle": "SMB 네이티브 편집을 사용할 수 없음",
+      "statuses": {
+        "needs_attention": "동기화에 주의 필요",
+        "syncing": "동기화 중",
+        "waiting": "동기화 대기 중",
+        "watching": "로컬 사본 감시 중",
+        "ready": "준비됨",
+        "not_paired": "페어링되지 않음",
+        "unreachable": "Companion에 연결할 수 없음",
+        "pairing_required": "페어링 또는 업데이트 필요",
+        "update_required": "페어링 또는 업데이트 필요",
+        "checking": "Companion 상태 확인 중",
+        "unavailable": "Companion 상태를 사용할 수 없음"
+      },
+      "checkAgain": "다시 확인",
+      "lastUpdated": "마지막 업데이트: {{timestamp}}",
+      "liveDataUnavailable": "실시간 활동을 사용할 수 없습니다. 위의 연결 상태는 최신입니다.",
+      "openLocalDrives": "로컬 드라이브 설정 열기",
+      "setupHelp": "설정 > 로컬 드라이브를 열어 Sambee Companion을 페어링, 시작 또는 업데이트하세요. 다시 확인해도 네이티브 편집 세션은 만들어지지 않습니다.",
+      "workingCopyHelp": "이 파일은 로컬 작업 사본입니다. 최신 SMB 버전을 반영하지 않을 수 있습니다. Sambee 뷰어에서 파일을 열면 작업 사본을 변경하지 않고 현재 SMB 파일을 볼 수 있습니다.",
+      "noCurrentSessions": "현재 감시 또는 동기화 중인 대상 세션이 없습니다.",
+      "noActivity": "이 계정과 서버의 현재 또는 최근 네이티브 편집 활동이 없습니다.",
+      "sections": {
+        "current": "현재 대상 세션",
+        "recent": "최근 대상 세션"
+      },
+      "sessionStates": {
+        "watching": "감시 중",
+        "waiting_to_sync": "동기화 대기 중",
+        "syncing": "동기화 중",
+        "sync_complete": "동기화 완료",
+        "needs_attention": "주의 필요",
+        "not_watching": "감시 중지",
+        "removed": "제거됨"
+      },
+      "session": {
+        "localName": "로컬 이름: {{name}}. {{reason}}",
+        "localNameGenericReason": "Companion이 운영 체제에 맞게 로컬 이름을 조정했습니다.",
+        "changedAt": "상태 변경: {{timestamp}}",
+        "storage": "{{size}} 보관 중, {{reclaimable}} 안전하게 확보 가능."
+      },
+      "localSafety": {
+        "verified_safe": "로컬 편집을 사용할 수 있으며 Companion이 안전함을 확인했습니다.",
+        "unverified": "편집은 로컬에 보관되지만 Companion이 제거해도 안전한지 확인하지 않았습니다.",
+        "unavailable": "Companion이 로컬 편집을 확인할 수 없습니다. 보관된 사본을 제거하지 마세요."
+      },
+      "appUse": {
+        "checking": "이 사본을 사용하는 앱을 확인하는 중…",
+        "inUse": "{{names}}에서 사용 중",
+        "none": "앱이 검색되지 않음",
+        "unavailable": "앱 확인을 사용할 수 없음"
+      },
+      "storage": {
+        "title": "보관된 로컬 저장소",
+        "usage": "{{budget}} 중 {{used}} 사용",
+        "unavailable": "사용할 수 없음"
+      },
+      "actions": {
+        "stop_watching": "감시 중지",
+        "resume_watching": "감시 재개",
+        "retry_sync": "동기화 다시 시도",
+        "check_publication_status": "게시 상태 확인",
+        "download_edited_copy": "편집 사본 다운로드",
+        "save_as_copy": "사본으로 저장",
+        "use_smb_version": "SMB 버전 사용",
+        "keep_local_copy_only": "로컬 사본만 유지",
+        "resume_editing_session": "편집 세션 재개",
+        "remove_local_copy": "로컬 사본 제거",
+        "remove_stopped_local_copies": "감시 중지된 로컬 사본 제거"
+      },
+      "messages": {
+        "downloadStarted": "{{name}} 다운로드를 시작했습니다.",
+        "conflictCopyCreated": "{{path}}에 충돌 사본을 저장했습니다.",
+        "actionCompleted": "Companion이 요청을 수락했습니다. 새로 고친 세션 상태를 확인하세요.",
+        "actionFailed": "Companion이 이 작업을 완료하지 못했습니다. Companion 상태를 확인한 후 다시 시도하세요.",
+        "storageActionCompleted": "Companion이 저장소 정리를 완료했습니다. 아래 결과를 확인하세요."
+      },
+      "storageResults": {
+        "removed": "{{name}}을(를) 제거했습니다.",
+        "kept": "{{name}}을(를) 유지했습니다. {{reason}}"
+      },
+      "confirm": {
+        "title": "Companion 작업 확인",
+        "description": "보관된 로컬 편집에 대해 Companion이 이 작업을 수행하도록 확인하세요.",
+        "continue": "계속"
+      }
     },
     "confirmDelete": {
       "titleFile": "파일 삭제",

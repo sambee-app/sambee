@@ -1,0 +1,142 @@
+export const COMPANION_NATIVE_EDIT_CONTRACT_VERSION = 1 as const;
+export const NATIVE_SMB_UNSUPPORTED_PLATFORM_MESSAGE =
+  "Native SMB editing is available only on Windows with a compatible Sambee Companion. Open the file in a Sambee viewer or use a supported system.";
+
+export type CompanionNativeEditPlatform = "windows" | "macos" | "linux" | "unsupported";
+
+export type CompanionNativeEditConnectionState = "connected" | "unpaired" | "pairing_required" | "update_required" | "unavailable";
+
+export type CompanionNativeEditSessionState =
+  | "watching"
+  | "waiting_to_sync"
+  | "syncing"
+  | "sync_complete"
+  | "needs_attention"
+  | "not_watching"
+  | "removed";
+
+export type CompanionNativeEditObservationState = "watching" | "not_watching";
+
+export type CompanionNativeEditSyncPhase = "idle" | "capturing" | "publishing" | "waiting" | "needs_attention";
+
+export type CompanionNativeEditLocalSafety = "verified_safe" | "unverified" | "unavailable";
+export type CompanionNativeEditAppUse = "checking" | "in_use" | "none" | "unavailable";
+
+export type CompanionNativeEditActionId =
+  | "stop_watching"
+  | "resume_watching"
+  | "retry_sync"
+  | "check_publication_status"
+  | "download_edited_copy"
+  | "save_as_copy"
+  | "use_smb_version"
+  | "keep_local_copy_only"
+  | "resume_editing_session"
+  | "remove_local_copy";
+
+export type CompanionNativeEditStorageActionId = "remove_stopped_local_copies";
+
+export interface CompanionNativeEditScope {
+  accountId: string;
+  serverUrl: string;
+}
+
+export type NativeSmbEditCapability =
+  | { state: "checking"; reason: string | null }
+  | { state: "supported"; contractVersion: typeof COMPANION_NATIVE_EDIT_CONTRACT_VERSION; reason: string }
+  | { state: "unavailable"; code: string; reason: string };
+
+export interface CompanionNativeEditAction {
+  id: CompanionNativeEditActionId;
+  safe: boolean;
+  confirmationRequired: boolean;
+  confirmationMessage: string | null;
+}
+
+export type CompanionNativeEditStorageAction = Omit<CompanionNativeEditAction, "id"> & {
+  id: CompanionNativeEditStorageActionId;
+};
+
+export interface CompanionNativeEditSession {
+  sessionId: string;
+  connectionId: string;
+  originalName: string;
+  localName: string;
+  localNameAdjusted: boolean;
+  localNameReason: string | null;
+  state: CompanionNativeEditSessionState;
+  observationState: CompanionNativeEditObservationState;
+  syncPhase: CompanionNativeEditSyncPhase;
+  reasonCode: string;
+  reason: string;
+  stateChangedAt: string;
+  localSafety: CompanionNativeEditLocalSafety;
+  appUse: CompanionNativeEditAppUse;
+  appNames: readonly string[];
+  sizeBytes: number | null;
+  reclaimableBytes: number | null;
+  actions: readonly CompanionNativeEditAction[];
+}
+
+export interface CompanionNativeEditConnectionCapability {
+  connectionId: string;
+  automaticSync: boolean;
+  serverContractVersion: number | null;
+  reasonCode: string;
+  reason: string;
+}
+
+export interface CompanionNativeEditStatus {
+  contractVersion: typeof COMPANION_NATIVE_EDIT_CONTRACT_VERSION;
+  accountId: string;
+  serverUrl: string;
+  generatedAt: string;
+  freshUntil: string;
+  connection: {
+    state: CompanionNativeEditConnectionState;
+    reasonCode: string;
+    reason: string;
+  };
+  capability: {
+    automaticSync: boolean;
+    platform: CompanionNativeEditPlatform;
+    serverContractVersion: number | null;
+    companionContractVersion: number | null;
+    reasonCode: string;
+    reason: string;
+  };
+  connectionCapabilities: readonly CompanionNativeEditConnectionCapability[];
+  sessions: readonly CompanionNativeEditSession[];
+  recentSessions: readonly CompanionNativeEditSession[];
+  storage: {
+    usedBytes: number | null;
+    budgetBytes: number | null;
+    actions: readonly CompanionNativeEditStorageAction[];
+  } | null;
+}
+
+export interface CompanionNativeEditActionResult {
+  accepted: boolean;
+  message: string | null;
+  resultPath: string | null;
+  status: CompanionNativeEditStatus | null;
+}
+
+export interface CompanionNativeEditStorageActionOutcome {
+  sessionId: string;
+  originalName: string;
+  result: "removed" | "kept";
+  reason: string;
+}
+
+export interface CompanionNativeEditStorageActionResult {
+  accepted: boolean;
+  message: string | null;
+  outcomes: readonly CompanionNativeEditStorageActionOutcome[];
+  status: CompanionNativeEditStatus | null;
+}
+
+export interface CompanionNativeEditDownload {
+  blob: Blob;
+  fileName: string;
+}

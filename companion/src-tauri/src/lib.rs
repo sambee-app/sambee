@@ -1,35 +1,38 @@
 //! Sambee Companion — Tauri application setup and plugin wiring.
 //!
 //! Registers all Tauri plugins (deep-link, single-instance, store, shell,
-//! http) and sets up the system tray, deep-link handling,
-//! and the full edit lifecycle.
+//! http) and sets up the system tray, deep-link handling, and persistent
+//! automatic native-edit recovery.
 
 mod app_registry;
 mod commands;
+#[cfg_attr(not(windows), allow(dead_code))]
 mod http_client;
 mod logging;
+#[allow(dead_code)]
+mod native_edit_safety;
 mod native_i18n;
+#[cfg_attr(not(windows), allow(dead_code))]
 mod proxy_auth;
 mod server;
 mod sync;
-mod token;
 mod uri;
 
 pub use server::directory_index;
 
-use log::{debug, error, info, warn};
+use log::{error, info, warn};
 use std::sync::{Arc, RwLock};
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{TrayIconBuilder, TrayIconId},
-    Emitter, Manager,
+    Emitter, Listener, Manager,
 };
 use tauri_plugin_deep_link::DeepLinkExt;
 
+use crate::commands::app_picker::PendingAppSelections;
 use crate::http_client::SambeeHttpClientStore;
 use crate::server::localization::LocalizationState;
 use crate::server::pairing::PairingState;
-use crate::sync::operations::{OperationStatus, OperationStore, PendingAppSelections, PendingConfirmations, DEFAULT_MAX_FILE_SIZE_MB};
 use crate::uri::{sanitized_uri_for_logging, SambeeUri};
 
 #[derive(Clone, Debug, serde::Serialize)]
@@ -76,6 +79,9 @@ const AUTOSTART_LAUNCH_ARG: &str = "--from-autostart";
 /// Tray menu item ID for the "Preferences…" item.
 const TRAY_MENU_PREFERENCES: &str = "preferences";
 
+/// Tray menu item that opens the durable native-edit status surface.
+const TRAY_MENU_STATUS: &str = "companion-status";
+
 /// Tray menu item ID for the "Quit" item.
 const TRAY_MENU_QUIT: &str = "quit";
 
@@ -90,6 +96,12 @@ const PREFERENCES_WIDTH: f64 = 520.0;
 
 /// Height (logical pixels) of the preferences window.
 const PREFERENCES_HEIGHT: f64 = 560.0;
+
+/// Width (logical pixels) of the native-edit recovery window.
+const STATUS_WIDTH: f64 = 560.0;
+
+/// Height (logical pixels) of the native-edit recovery window.
+const STATUS_HEIGHT: f64 = 680.0;
 
 /// Width (logical pixels) of the pairing approval window.
 const PAIRING_WIDTH: f64 = 460.0;
@@ -224,19 +236,20 @@ fn handle_deep_links(app: &tauri::AppHandle, urls: Vec<url::Url>) {
 
                 // Kick off the full edit lifecycle asynchronously
                 let app_handle = app.clone();
-                let launch_server = parsed.server.clone();
                 tauri::async_runtime::spawn(async move {
-                    let notification_handle = app_handle.clone();
-                    if let Err(e) = start_edit_lifecycle(app_handle, parsed).await {
-                        error!("Edit lifecycle failed: {e}");
-                        if let Some(status) = e.browser_status {
-                            let _ = commands::open_file::open_sambee_status_page(
-                                notification_handle.clone(),
-                                launch_server,
-                                status.to_string(),
-                            );
+                    let Some(runtime) = app_handle.try_state::<sync::automatic_runtime::AutomaticNativeEditRuntime>() else {
+                        let message = "Automatic native-edit runtime is unavailable. Restart Companion and retry.".to_string();
+                        error!("{message}");
+                        let _ = app_handle.emit("notification", serde_json::json!({ "message": message }));
+                        return;
+                    };
+                    let runtime = runtime.inner().clone();
+                    match runtime.open_uri(parsed).await {
+                        Ok(outcome) => info!("{}", outcome.message),
+                        Err(e) => {
+                            error!("Automatic native-edit open failed: {e}");
+                            let _ = app_handle.emit("notification", serde_json::json!({ "message": e.to_string() }));
                         }
-                        let _ = notification_handle.emit("notification", serde_json::json!({ "message": e.to_string() }));
                     }
                 });
             }
@@ -245,386 +258,6 @@ fn handle_deep_links(app: &tauri::AppHandle, urls: Vec<url::Url>) {
             }
         }
     }
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Edit lifecycle
-// ─────────────────────────────────────────────────────────────────────────────
-
-//
-// start_edit_lifecycle
-//
-/// Orchestrate the full edit lifecycle for a single file.
-///
-/// 1. Exchange URI token → session JWT
-///    1.5 Fetch file info (for size check + conflict baseline)
-/// 2. Acquire edit lock
-/// 3. Download file to temp
-/// 4. Show app picker (emit event to main window)
-/// 5. Open file in native app
-/// 6. Spawn "Done Editing" window
-/// 7. Start file status polling + heartbeat
-#[derive(Debug, Clone)]
-struct StartEditLifecycleError {
-    message: String,
-    browser_status: Option<&'static str>,
-}
-
-impl StartEditLifecycleError {
-    fn new(message: impl Into<String>) -> Self {
-        Self {
-            message: message.into(),
-            browser_status: None,
-        }
-    }
-
-    fn auth_failed(message: impl Into<String>) -> Self {
-        Self {
-            message: message.into(),
-            browser_status: Some("auth_failed"),
-        }
-    }
-}
-
-impl std::fmt::Display for StartEditLifecycleError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str(&self.message)
-    }
-}
-
-impl From<String> for StartEditLifecycleError {
-    fn from(message: String) -> Self {
-        Self::new(message)
-    }
-}
-
-fn classify_startup_token_exchange_error(error: token::TokenExchangeError) -> StartEditLifecycleError {
-    match error {
-        token::TokenExchangeError::ProxyAuthenticationRequired { message, .. } => StartEditLifecycleError::auth_failed(message),
-        token::TokenExchangeError::HttpStatus {
-            status: 401 | 403 | 407,
-            message,
-            ..
-        } => StartEditLifecycleError::auth_failed(message),
-        other => StartEditLifecycleError::new(other.to_string()),
-    }
-}
-
-fn classify_startup_proxy_auth_error(error: proxy_auth::ProxyAuthRetryError) -> StartEditLifecycleError {
-    match error {
-        proxy_auth::ProxyAuthRetryError::Operation(message) => StartEditLifecycleError::new(message),
-        proxy_auth::ProxyAuthRetryError::Authentication(message) => StartEditLifecycleError::auth_failed(message),
-        proxy_auth::ProxyAuthRetryError::StillBlockedAfterReauth { .. } => StartEditLifecycleError::auth_failed(error.to_string()),
-    }
-}
-
-async fn start_edit_lifecycle(app: tauri::AppHandle, uri: SambeeUri) -> Result<(), StartEditLifecycleError> {
-    let http_clients = app
-        .try_state::<SambeeHttpClientStore>()
-        .ok_or_else(|| "HTTP client store not available".to_string())?
-        .inner()
-        .clone();
-
-    // 1. Exchange URI token for session JWT
-    info!("Step 1: Exchanging URI token...");
-    let session_token = match token::exchange_uri_token_with_store(&uri.server, &uri.token, &http_clients).await {
-        Ok(token) => token,
-        Err(token::TokenExchangeError::ProxyAuthenticationRequired { message, .. }) => {
-            warn!("{message}");
-            proxy_auth::authenticate_reverse_proxy(&app, &uri.server, &http_clients)
-                .await
-                .map_err(StartEditLifecycleError::auth_failed)?;
-            match token::exchange_uri_token_with_store(&uri.server, &uri.token, &http_clients).await {
-                Ok(token) => token,
-                Err(token::TokenExchangeError::ProxyAuthenticationRequired { .. }) => {
-                    return Err(StartEditLifecycleError::auth_failed(
-                        "Authentication completed, but no usable backend cookie was available for Companion requests. Check the reverse proxy cookie domain and path settings."
-                            .to_string(),
-                    ));
-                }
-                Err(e) => return Err(classify_startup_token_exchange_error(e)),
-            }
-        }
-        Err(e) => return Err(classify_startup_token_exchange_error(e)),
-    };
-
-    // 1.5. Fetch file info for size check and conflict detection baseline
-    info!("Step 1.5: Fetching file info...");
-    let file_info = proxy_auth::retry_if_proxy_auth_required(&app, &uri.server, &http_clients, "File metadata lookup", || async {
-        commands::file_info::get_file_info_with_store(&http_clients, &uri.server, &uri.conn_id, &uri.path, None, Some(&session_token)).await
-    })
-    .await;
-
-    match &file_info {
-        Ok(info) => debug!(
-            "Step 1.5 completed successfully: name='{}', file_type='{}', size={:?}, modified_at={:?}, mime_type={:?}",
-            info.name, info.file_type, info.size, info.modified_at, info.mime_type
-        ),
-        Err(err) => debug!(
-            "Step 1.5 completed with error: {}; should_abort_safety_check={}",
-            err,
-            err.should_abort_safety_check()
-        ),
-    }
-
-    if let Err(ref err) = file_info {
-        if err.should_abort_safety_check() {
-            return Err(classify_startup_proxy_auth_error(err.clone()));
-        }
-
-        debug!("Continuing without file metadata because the lookup error is non-fatal");
-    }
-
-    // Store server-side modified_at for later conflict detection
-    let server_last_modified = file_info.as_ref().ok().and_then(|info| info.modified_at.clone());
-    debug!("Conflict baseline after Step 1.5: server_last_modified={:?}", server_last_modified);
-
-    // Check file size against threshold
-    if let Ok(ref info) = file_info {
-        if let Some(size_bytes) = info.size {
-            debug!(
-                "Evaluating large-file gate: size_bytes={}, limit_mb={}",
-                size_bytes, DEFAULT_MAX_FILE_SIZE_MB
-            );
-
-            if let Some(size_mb) = sync::operations::exceeds_size_limit(size_bytes, DEFAULT_MAX_FILE_SIZE_MB) {
-                info!(
-                    "File {} is {} MB (limit {} MB) — requesting confirmation",
-                    info.name, size_mb, DEFAULT_MAX_FILE_SIZE_MB
-                );
-
-                let confirm_id = uuid::Uuid::new_v4().to_string();
-                let (tx, rx) = tokio::sync::oneshot::channel::<bool>();
-
-                // Register the pending confirmation
-                if let Some(pending) = app.try_state::<PendingConfirmations>() {
-                    pending.insert(confirm_id.clone(), tx);
-                }
-
-                // Emit event to frontend for user confirmation
-                match app.emit(
-                    "confirm-large-file",
-                    serde_json::json!({
-                        "confirm_id": confirm_id,
-                        "filename": info.name,
-                        "size_mb": size_mb,
-                        "limit_mb": DEFAULT_MAX_FILE_SIZE_MB,
-                    }),
-                ) {
-                    Ok(()) => debug!("Large-file confirmation event emitted successfully"),
-                    Err(e) => warn!("Failed to emit large-file confirmation event: {e}"),
-                }
-
-                // Wait for user response (blocks lifecycle until dialog answered)
-                debug!("Waiting for large-file confirmation response: confirm_id={confirm_id}");
-                let proceed = match rx.await {
-                    Ok(proceed) => {
-                        debug!("Large-file confirmation resolved: confirm_id={}, proceed={}", confirm_id, proceed);
-                        proceed
-                    }
-                    Err(e) => {
-                        warn!(
-                            "Large-file confirmation channel closed before a response was received for {}: {e}",
-                            confirm_id
-                        );
-                        false
-                    }
-                };
-                if !proceed {
-                    info!("User cancelled large file download for {}", info.name);
-                    return Ok(());
-                }
-                info!("User confirmed large file download for {}", info.name);
-            } else {
-                debug!(
-                    "Large-file gate not triggered: size_bytes={} is within the {} MB limit",
-                    size_bytes, DEFAULT_MAX_FILE_SIZE_MB
-                );
-            }
-        } else {
-            debug!("File info returned no size; skipping large-file gate");
-        }
-    } else {
-        debug!("Skipping large-file gate because file metadata is unavailable");
-    }
-
-    // 2. Acquire edit lock
-    info!("Step 2: Acquiring edit lock...");
-    debug!("Proceeding from Step 1.5 to Step 2");
-    let lock_context = match proxy_auth::retry_if_proxy_auth_required(&app, &uri.server, &http_clients, "Edit lock acquisition", || async {
-        commands::upload::acquire_lock_with_store(&http_clients, &uri.server, &uri.conn_id, &uri.path, &session_token).await
-    })
-    .await
-    {
-        Ok(lock_context) => {
-            debug!(
-                "Step 2 completed successfully: lock_id={}, server_operation_id={}",
-                lock_context.lock_id, lock_context.operation_id
-            );
-            lock_context
-        }
-        Err(err) => {
-            warn!("Step 2 failed during lock acquisition: {err}");
-            return Err(classify_startup_proxy_auth_error(err));
-        }
-    };
-
-    // 3. Download file to local temp
-    info!("Step 3: Downloading file...");
-    let expected_download_size = file_info.as_ref().ok().and_then(|info| info.size);
-    debug!("Starting Step 3 with expected_download_size={expected_download_size:?}");
-    let download_result = proxy_auth::retry_if_proxy_auth_required(&app, &uri.server, &http_clients, "File download", || async {
-        commands::download::download_file_with_store(
-            &http_clients,
-            &uri.server,
-            &uri.conn_id,
-            &uri.path,
-            &lock_context,
-            expected_download_size,
-        )
-        .await
-    })
-    .await
-    .inspect_err(|_e| {
-        // Release lock on download failure (best-effort)
-        let srv = uri.server.clone();
-        let cid = uri.conn_id.clone();
-        let p = uri.path.clone();
-        let held_lock_context = lock_context.clone();
-        let clients = http_clients.clone();
-        tauri::async_runtime::spawn(async move {
-            let _ = commands::upload::release_lock_with_store(&clients, &srv, &cid, &p, &held_lock_context).await;
-        });
-    })
-    .map_err(classify_startup_proxy_auth_error)?;
-
-    debug!(
-        "Step 3 completed successfully: operation_id={}, local_path='{}', original_mtime={:?}",
-        download_result.operation_id,
-        download_result.local_path.display(),
-        download_result.original_mtime
-    );
-
-    // 4. Create FileOperation and persist
-    let operation = sync::operations::FileOperation {
-        id: download_result.operation_id,
-        server_url: uri.server.clone(),
-        connection_id: uri.conn_id.clone(),
-        remote_path: uri.path.clone(),
-        local_path: download_result.local_path.clone(),
-        downloaded_at: std::time::SystemTime::now(),
-        original_mtime: download_result.original_mtime,
-        status: OperationStatus::Editing,
-        opened_with_app: None,
-        lock_context: Some(lock_context.clone()),
-        server_last_modified,
-    };
-
-    // Persist sidecar
-    if let Err(e) = sync::operations::save_operation_sidecar(&operation) {
-        warn!("Failed to persist operation sidecar: {e}");
-    }
-
-    // Add to in-memory store
-    let store = app
-        .try_state::<OperationStore>()
-        .ok_or_else(|| "Operation store not available".to_string())?;
-    store.add(operation.clone());
-
-    // Refresh tray menu to show the new operation
-    refresh_tray_menu(&app);
-
-    // 5. Show app picker, then open file in the selected native app
-    info!("Step 5: Showing app picker...");
-
-    // Extract file extension from the remote path (without leading dot)
-    let file_extension = std::path::Path::new(&uri.path)
-        .extension()
-        .and_then(|ext| ext.to_str())
-        .unwrap_or("")
-        .to_string();
-
-    let selection = match commands::open_file::prompt_for_app_selection(&app, &file_extension, uri.force_picker).await {
-        Ok(selection) => selection,
-        Err(e) => {
-            let _ = commands::upload::release_lock_with_store(&http_clients, &uri.server, &uri.conn_id, &uri.path, &lock_context).await;
-            let _ = sync::recycle::recycle_file(&download_result.local_path);
-            store.remove(operation.id);
-            refresh_tray_menu(&app);
-            if let Err(sidecar_err) = sync::operations::remove_operation_sidecar(&operation) {
-                warn!("Failed to remove sidecar after app picker failure: {sidecar_err}");
-            }
-            return Err(e.into());
-        }
-    };
-
-    let (app_executable, app_handler_id, app_display_name) = match selection {
-        Some(selected) => {
-            info!(
-                "User selected app: {} ({}) handler={:?}",
-                selected.name, selected.executable, selected.handler_id
-            );
-            (selected.executable, selected.handler_id, selected.name)
-        }
-        None => {
-            // User cancelled — release lock and clean up
-            info!("User cancelled app picker — aborting edit lifecycle");
-            let _ = commands::upload::release_lock_with_store(&http_clients, &uri.server, &uri.conn_id, &uri.path, &lock_context).await;
-            store.remove(operation.id);
-            refresh_tray_menu(&app);
-            if let Err(e) = sync::operations::remove_operation_sidecar(&operation) {
-                warn!("Failed to remove sidecar after cancel: {e}");
-            }
-            return Ok(());
-        }
-    };
-
-    info!("Step 5b: Opening file in {}...", app_display_name);
-    if let Err(e) =
-        commands::open_file::open_in_native_app(&app, &download_result.local_path, &app_executable, app_handler_id.as_deref()).await
-    {
-        let _ = commands::upload::release_lock_with_store(&http_clients, &uri.server, &uri.conn_id, &uri.path, &lock_context).await;
-        let _ = sync::recycle::recycle_file(&download_result.local_path);
-        store.remove(operation.id);
-        refresh_tray_menu(&app);
-        if let Err(sidecar_err) = sync::operations::remove_operation_sidecar(&operation) {
-            warn!("Failed to remove sidecar after open failure: {sidecar_err}");
-        }
-        return Err(e.into());
-    }
-
-    // Update the operation with the selected app
-    store.update_app(&operation.id, &app_display_name);
-
-    // 6. Spawn Done Editing window
-    info!("Step 6: Spawning Done Editing window...");
-    let window_label = commands::open_file::spawn_done_editing_window(&app, &operation, &app_display_name)?;
-
-    // Send the current theme to the new Done Editing window
-    if let Some(theme_state) = app.try_state::<ThemeState>() {
-        if let Some(theme_b64) = theme_state.get() {
-            let wl = window_label.clone();
-            let app2 = app.clone();
-            tauri::async_runtime::spawn(async move {
-                tokio::time::sleep(std::time::Duration::from_millis(600)).await;
-                let _ = app2.emit_to(&wl, "apply-theme", &theme_b64);
-            });
-        }
-    }
-
-    // 7. Start background tasks
-    info!("Step 7: Starting file polling and heartbeat...");
-    commands::open_file::start_file_status_polling(
-        &app,
-        window_label.clone(),
-        download_result.local_path,
-        download_result.original_mtime,
-    );
-
-    commands::open_file::start_heartbeat_task(&app, window_label, operation.id, uri.server, uri.conn_id, uri.path, lock_context);
-
-    info!("Edit lifecycle started successfully for operation {}", operation.id);
-    Ok(())
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -640,9 +273,10 @@ async fn start_edit_lifecycle(app: tauri::AppHandle, uri: SambeeUri) -> Result<(
 /// via `app.tray_by_id()` for dynamic menu rebuilds.
 fn setup_system_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let locale = native_i18n::NativeLocale::from_app(app.handle());
+    let status = MenuItem::with_id(app, TRAY_MENU_STATUS, locale.text("trayStatusReady"), true, None::<&str>)?;
     let prefs = MenuItem::with_id(app, TRAY_MENU_PREFERENCES, locale.text("trayPreferences"), true, None::<&str>)?;
     let quit = MenuItem::with_id(app, TRAY_MENU_QUIT, locale.text("trayQuit"), true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&prefs, &quit])?;
+    let menu = Menu::with_items(app, &[&status, &prefs, &quit])?;
 
     TrayIconBuilder::with_id(TRAY_ICON_ID)
         .icon(
@@ -657,6 +291,9 @@ fn setup_system_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>>
             if event.id() == TRAY_MENU_QUIT {
                 info!("Quit requested from system tray");
                 app.exit(0);
+            } else if event.id() == TRAY_MENU_STATUS {
+                info!("Companion status requested from system tray");
+                show_status_window(app);
             } else if event.id() == TRAY_MENU_PREFERENCES {
                 info!("Preferences requested from system tray");
                 show_preferences_window(app);
@@ -684,7 +321,7 @@ pub(crate) fn ensure_main_window(app: &tauri::AppHandle, title: &str, width: f64
         let _ = win.set_minimizable(false);
         let _ = win.set_closable(true);
         let _ = win.set_decorations(true);
-        let _ = win.set_always_on_top(true);
+        let _ = win.set_always_on_top(false);
         let _ = win.center();
         let _ = win.show();
         let _ = win.set_focus();
@@ -700,7 +337,7 @@ pub(crate) fn ensure_main_window(app: &tauri::AppHandle, title: &str, width: f64
         .closable(true)
         .fullscreen(false)
         .decorations(true)
-        .always_on_top(true)
+        .always_on_top(false)
         .center()
         .focused(true)
         .build()
@@ -767,6 +404,59 @@ pub(crate) fn show_preferences_window(app: &tauri::AppHandle) {
             error!("Failed to create preferences window: {e}");
         }
     }
+}
+
+/// Open the reusable main window and show durable native-edit status.
+pub(crate) fn show_status_window(app: &tauri::AppHandle) {
+    let title = native_i18n::NativeLocale::from_app(app).text("statusTitle");
+    let created = if let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) {
+        let _ = window.set_resizable(true);
+        let _ = window.set_maximizable(false);
+        let _ = window.set_closable(true);
+        let _ = window.set_always_on_top(false);
+        let _ = window.set_size(tauri::Size::Logical(tauri::LogicalSize {
+            width: STATUS_WIDTH,
+            height: STATUS_HEIGHT,
+        }));
+        let _ = window.set_title(title);
+        let _ = window.center();
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+        false
+    } else {
+        match tauri::WebviewWindowBuilder::new(app, MAIN_WINDOW_LABEL, tauri::WebviewUrl::App("/".into()))
+            .title(title)
+            .inner_size(STATUS_WIDTH, STATUS_HEIGHT)
+            .resizable(true)
+            .maximizable(false)
+            .closable(true)
+            .fullscreen(false)
+            .center()
+            .focused(true)
+            .build()
+        {
+            Ok(_) => true,
+            Err(error) => {
+                error!("Failed to create Companion status window: {error}");
+                return;
+            }
+        }
+    };
+
+    let delay = if created {
+        MAIN_WINDOW_CREATED_EVENT_DELAY_MS
+    } else {
+        MAIN_WINDOW_REUSED_EVENT_DELAY_MS
+    };
+    let app_handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
+        let _ = app_handle.emit_to(MAIN_WINDOW_LABEL, "show-status", ());
+        if let Some(theme) = app_handle.try_state::<ThemeState>().and_then(|state| state.get()) {
+            let _ = app_handle.emit_to(MAIN_WINDOW_LABEL, "apply-theme", &theme);
+        }
+    });
 }
 
 /// Create (or focus) the dedicated pairing window and emit `show-pairing`
@@ -863,180 +553,123 @@ pub(crate) fn show_pairing_success(app: &tauri::AppHandle) {
     });
 }
 
-//
-// refresh_tray_menu
-//
-/// Rebuild the system tray context menu to reflect active operations.
-///
-/// Displays one menu item per active file (status + filename), plus
-/// a separator and the "Quit" item at the bottom.
-pub(crate) fn refresh_tray_menu(app: &tauri::AppHandle) {
-    let tray = match app.tray_by_id(&TrayIconId::new(TRAY_ICON_ID)) {
-        Some(t) => t,
-        None => {
-            warn!("Cannot refresh tray menu: tray not found");
-            return;
-        }
-    };
-
-    let store = match app.try_state::<OperationStore>() {
-        Some(s) => s,
-        None => return,
-    };
-
-    let locale = native_i18n::NativeLocale::from_app(app);
-    let active = store.active_operations();
-
-    // Build menu items.  We silently skip any items that fail to construct.
-    let mut items: Vec<MenuItem<tauri::Wry>> = Vec::new();
-
-    if active.is_empty() {
-        if let Ok(item) = MenuItem::with_id(app, "no-ops", locale.text("noOperations"), false, None::<&str>) {
-            items.push(item);
-        }
-    } else {
-        for op in &active {
-            let label = match &op.status {
-                OperationStatus::Editing => locale.format("editing", &[("filename", op.filename())]),
-                OperationStatus::Uploading(pct) => locale.format(
-                    "uploading",
-                    &[("percent", &format!("{:.0}%", pct * 100.0)), ("filename", op.filename())],
-                ),
-                OperationStatus::UploadFailed(_) => locale.format("uploadFailed", &[("filename", op.filename())]),
-                OperationStatus::Downloading => locale.format("downloading", &[("filename", op.filename())]),
-                _ => op.filename().to_string(),
-            };
-
-            // Use the operation id as the menu item id (display-only, no action)
-            if let Ok(item) = MenuItem::with_id(app, op.id.to_string(), &label, false, None::<&str>) {
-                items.push(item);
-            }
-        }
-    }
-
-    // Build the final menu with Preferences + Quit at the end
-    if let Ok(prefs) = MenuItem::with_id(app, TRAY_MENU_PREFERENCES, locale.text("trayPreferences"), true, None::<&str>) {
-        items.push(prefs);
-    }
-    if let Ok(quit) = MenuItem::with_id(app, TRAY_MENU_QUIT, locale.text("trayQuit"), true, None::<&str>) {
-        items.push(quit);
-    }
-
-    // Collect references for Menu::with_items
-    let refs: Vec<&dyn tauri::menu::IsMenuItem<tauri::Wry>> = items.iter().map(|i| i as &dyn tauri::menu::IsMenuItem<tauri::Wry>).collect();
-
-    match Menu::with_items(app, &refs) {
-        Ok(menu) => {
-            if let Err(e) = tray.set_menu(Some(menu)) {
-                warn!("Failed to update tray menu: {e}");
-            }
-        }
-        Err(e) => warn!("Failed to build tray menu: {e}"),
+fn tray_status_key(status: commands::native_edit::LocalNativeEditOverallStatus) -> &'static str {
+    match status {
+        commands::native_edit::LocalNativeEditOverallStatus::NeedsAttention => "trayStatusAttention",
+        commands::native_edit::LocalNativeEditOverallStatus::Syncing => "trayStatusSyncing",
+        commands::native_edit::LocalNativeEditOverallStatus::Waiting => "trayStatusWaiting",
+        commands::native_edit::LocalNativeEditOverallStatus::Watching => "trayStatusWatching",
+        commands::native_edit::LocalNativeEditOverallStatus::Ready => "trayStatusReady",
     }
 }
 
-pub(crate) fn refresh_native_localization(app: &tauri::AppHandle) {
-    use native_i18n::NativeLocale;
+fn tray_session_key(session: &sync::automatic_runtime::AutomaticSessionView) -> &'static str {
+    use sync::automatic::{ObservationState, SyncPhase};
+    if session.needs_attention.is_some() || session.has_uncertain_publication || session.has_local_only_pause {
+        "traySessionAttention"
+    } else if session.sync_phase == SyncPhase::Publishing {
+        "traySessionSyncing"
+    } else if session.waiting_for_writer || session.sync_phase == SyncPhase::Capturing || session.pending_snapshots > 0 {
+        "traySessionWaiting"
+    } else if session.observation == ObservationState::Watching {
+        "traySessionWatching"
+    } else {
+        "traySessionStopped"
+    }
+}
 
+/// Rebuild the tray from current durable automatic-edit state.
+pub(crate) fn refresh_tray_menu(app: &tauri::AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let Some(tray) = app.tray_by_id(&TrayIconId::new(TRAY_ICON_ID)) else {
+            return;
+        };
+        let snapshot = commands::native_edit::tray_runtime_snapshot(&app).await;
+        let locale = native_i18n::NativeLocale::from_app(&app);
+        let overall = snapshot
+            .as_ref()
+            .map(|value| value.overall)
+            .unwrap_or(commands::native_edit::LocalNativeEditOverallStatus::Ready);
+        let status_label = locale.text(tray_status_key(overall));
+        let Ok(status) = MenuItem::with_id(&app, TRAY_MENU_STATUS, status_label, true, None::<&str>) else {
+            return;
+        };
+        let mut items: Vec<MenuItem<tauri::Wry>> = vec![status];
+        if let Some(snapshot) = snapshot.as_ref() {
+            let mut recent = snapshot.sessions.iter().collect::<Vec<_>>();
+            recent.sort_by_key(|session| std::cmp::Reverse(session.state_changed_at_epoch_seconds));
+            for (index, session) in recent.into_iter().take(3).enumerate() {
+                let item_id = format!("native-edit-session-{index}");
+                let label = locale.format(tray_session_key(session), &[("filename", &session.original_name)]);
+                if let Ok(item) = MenuItem::with_id(&app, item_id, label, false, None::<&str>) {
+                    items.push(item);
+                }
+            }
+            if snapshot.sessions.len() > 3 {
+                if let Ok(item) = MenuItem::with_id(
+                    &app,
+                    "native-edit-more",
+                    locale.format("trayMoreCopies", &[("count", &(snapshot.sessions.len() - 3).to_string())]),
+                    false,
+                    None::<&str>,
+                ) {
+                    items.push(item);
+                }
+            }
+            if snapshot.migration_count > 0 {
+                if let Ok(item) = MenuItem::with_id(
+                    &app,
+                    "native-edit-migration",
+                    locale.text("trayMigrationAttention"),
+                    false,
+                    None::<&str>,
+                ) {
+                    items.push(item);
+                }
+            }
+        }
+        if let Ok(preferences) = MenuItem::with_id(&app, TRAY_MENU_PREFERENCES, locale.text("trayPreferences"), true, None::<&str>) {
+            items.push(preferences);
+        }
+        if let Ok(quit) = MenuItem::with_id(&app, TRAY_MENU_QUIT, locale.text("trayQuit"), true, None::<&str>) {
+            items.push(quit);
+        }
+        let references = items
+            .iter()
+            .map(|item| item as &dyn tauri::menu::IsMenuItem<tauri::Wry>)
+            .collect::<Vec<_>>();
+        match Menu::with_items(&app, &references) {
+            Ok(menu) => {
+                if let Err(error) = tray.set_menu(Some(menu)) {
+                    warn!("Failed to update tray menu: {error}");
+                }
+            }
+            Err(error) => warn!("Failed to build tray menu: {error}"),
+        }
+        let _ = tray.set_tooltip(Some(status_label));
+    });
+}
+
+pub(crate) fn refresh_native_localization(app: &tauri::AppHandle) {
     refresh_tray_menu(app);
-    let locale = NativeLocale::from_app(app);
+    let locale = native_i18n::NativeLocale::from_app(app);
     for (label, window) in app.webview_windows() {
         let key = match label.as_str() {
             MAIN_WINDOW_LABEL => match window.title() {
-                Ok(title) if NativeLocale::is_title("appPickerTitle", &title) => "appPickerTitle",
-                Ok(title) if NativeLocale::is_title("preferencesTitle", &title) => "preferencesTitle",
+                Ok(title) if native_i18n::NativeLocale::is_title("appPickerTitle", &title) => "appPickerTitle",
+                Ok(title) if native_i18n::NativeLocale::is_title("preferencesTitle", &title) => "preferencesTitle",
+                Ok(title) if native_i18n::NativeLocale::is_title("statusTitle", &title) => "statusTitle",
                 _ => continue,
             },
             PAIRING_WINDOW_LABEL => "pairingTitle",
             proxy_auth::PROXY_AUTH_WINDOW_LABEL => "authenticationTitle",
-            label if commands::open_file::is_done_editing_window_label(label) => "editingTitle",
             _ => continue,
         };
         if let Err(error) = window.set_title(locale.text(key)) {
             warn!("Could not refresh Companion window title: {error}");
         }
     }
-}
-
-//
-// emit_leftover_operations
-//
-/// Load sidecars for leftover operations and emit a "leftover-operations"
-/// event to the main window so the frontend can show recovery dialogs.
-fn emit_leftover_operations(app: &tauri::AppHandle, leftovers: Vec<(std::path::PathBuf, std::path::PathBuf)>) {
-    let mut infos: Vec<commands::open_file::LeftoverInfo> = Vec::new();
-
-    for (op_dir, sidecar_path) in &leftovers {
-        match sync::operations::load_operation_sidecar(sidecar_path) {
-            Ok(op) => {
-                // Get local file's last modified time for display
-                let local_modified = op
-                    .local_path
-                    .metadata()
-                    .ok()
-                    .and_then(|m| m.modified().ok())
-                    .map(format_system_time_iso)
-                    .unwrap_or_else(|| "unknown".to_string());
-
-                infos.push(commands::open_file::LeftoverInfo {
-                    operation_dir: op_dir.to_string_lossy().to_string(),
-                    filename: op.filename().to_string(),
-                    server_url: op.server_url.clone(),
-                    remote_path: op.remote_path.clone(),
-                    connection_id: op.connection_id.clone(),
-                    local_modified,
-                });
-            }
-            Err(e) => {
-                warn!("Failed to load sidecar {}: {e}", sidecar_path.display());
-            }
-        }
-    }
-
-    if !infos.is_empty() {
-        info!("Emitting {} leftover operation(s) to frontend", infos.len());
-        let _ = app.emit("leftover-operations", &infos);
-    }
-}
-
-//
-// format_system_time_iso
-//
-/// Format a `SystemTime` as an ISO 8601-ish string (UTC).
-fn format_system_time_iso(time: std::time::SystemTime) -> String {
-    let secs = time.duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
-
-    let days = secs / 86400;
-    let time_of_day = secs % 86400;
-    let hours = time_of_day / 3600;
-    let minutes = (time_of_day % 3600) / 60;
-    let seconds = time_of_day % 60;
-
-    // Approximate date from epoch days (good enough for display)
-    let (year, month, day) = epoch_days_to_ymd(days);
-    format!("{year:04}-{month:02}-{day:02}T{hours:02}:{minutes:02}:{seconds:02}Z")
-}
-
-//
-// epoch_days_to_ymd
-//
-/// Convert days since Unix epoch to (year, month, day).
-///
-/// Uses a simplified civil calendar algorithm. Accurate for dates
-/// well past 2100.
-fn epoch_days_to_ymd(epoch_days: u64) -> (u64, u64, u64) {
-    // Algorithm from Howard Hinnant's chrono-compatible date library
-    let z = epoch_days + 719468;
-    let era = z / 146097;
-    let doe = z - era * 146097;
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let y = if m <= 2 { y + 1 } else { y };
-    (y, m, d)
 }
 
 fn should_prevent_implicit_last_window_exit(exit_code: Option<i32>) -> bool {
@@ -1105,9 +738,7 @@ pub fn run() {
         .plugin(tauri_plugin_http::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .manage(OperationStore::new())
         .manage(ThemeState::default())
-        .manage(PendingConfirmations::default())
         .manage(PendingAppSelections::default())
         .manage(PendingMainWindowAppPicker::default())
         .manage(SambeeHttpClientStore::default())
@@ -1118,18 +749,22 @@ pub fn run() {
             commands::app_picker::get_apps_for_file,
             commands::app_picker::consume_pending_app_picker,
             commands::localization::get_synced_localization,
-            commands::open_file::get_done_editing_context,
-            commands::open_file::open_sambee_status_page,
-            commands::open_file::finish_editing,
-            commands::open_file::discard_editing,
-            commands::open_file::resolve_conflict_overwrite,
-            commands::open_file::resolve_conflict_save_copy,
-            commands::open_file::confirm_large_download,
             commands::open_file::respond_app_selection,
-            commands::open_file::recovery_upload,
-            commands::open_file::recovery_discard,
-            commands::open_file::recovery_dismiss,
-            commands::open_file::has_active_operations,
+            commands::native_edit::get_native_edit_status,
+            commands::native_edit::stop_native_edit_watching,
+            commands::native_edit::resume_native_edit_watching,
+            commands::native_edit::retry_native_edit_sync,
+            commands::native_edit::check_native_edit_receipt,
+            commands::native_edit::export_native_edit_copy,
+            commands::native_edit::save_native_edit_as_copy,
+            commands::native_edit::use_smb_version_for_native_edit,
+            commands::native_edit::keep_native_edit_local_only,
+            commands::native_edit::remove_native_edit_local_copy,
+            commands::native_edit::remove_stopped_native_edit_copies,
+            commands::native_edit::get_native_edit_storage_summary,
+            commands::native_edit::set_native_edit_storage_budget,
+            commands::native_edit::export_native_edit_migration,
+            commands::native_edit::discard_native_edit_migration,
             commands::pairing::confirm_pending_pairing,
             commands::pairing::reject_pending_pairing,
             commands::pairing::get_paired_origins,
@@ -1149,29 +784,41 @@ pub fn run() {
             let localization_state = app.state::<Arc<LocalizationState>>().inner().clone();
             localization_state.load_from_disk(app.handle());
 
+            let app_data_directory = app.path().app_data_dir().map_err(|error| -> Box<dyn std::error::Error> {
+                format!("Could not determine Companion application-data directory: {error}").into()
+            })?;
+            let http_clients = app.state::<SambeeHttpClientStore>().inner().clone();
+            match sync::automatic_runtime::AutomaticNativeEditRuntime::new(app.handle().clone(), app_data_directory, http_clients) {
+                Ok(native_edit_runtime) => match tauri::async_runtime::block_on(native_edit_runtime.start()) {
+                    Ok(startup) => {
+                        app.manage(native_edit_runtime);
+                        info!(
+                            "Automatic native-edit restored {} target(s), {} watched, {} migration record(s)",
+                            startup.restored_sessions, startup.watching_sessions, startup.migration_records
+                        );
+                    }
+                    Err(error) => error!("Automatic native-edit startup is unavailable; local-drive support remains active: {error}"),
+                },
+                Err(error) => error!("Automatic native-edit runtime could not be constructed; local-drive support remains active: {error}"),
+            }
+
             // Set up system tray
             if let Err(e) = setup_system_tray(app) {
                 error!("Failed to set up system tray: {e}");
             } else {
                 refresh_native_localization(app.handle());
-            }
-
-            // Run recycle bin cleanup on startup
-            let cleaned = sync::recycle::cleanup_expired();
-            if cleaned > 0 {
-                info!("Startup: cleaned {cleaned} expired recycled file(s)");
-            }
-
-            // Scan for leftover operations from previous sessions
-            let leftovers = sync::temp::scan_leftover_operations();
-            if !leftovers.is_empty() {
-                info!("Startup: found {} leftover operation(s) from previous sessions", leftovers.len());
-                // Emit recovery info to the main window after a short delay
-                // (window must be ready to receive events)
                 let app_handle = app.handle().clone();
+                app.listen_any("automatic-native-edit-status-changed", move |_| {
+                    refresh_tray_menu(&app_handle);
+                });
+                let periodic_app = app.handle().clone();
                 tauri::async_runtime::spawn(async move {
-                    tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
-                    emit_leftover_operations(&app_handle, leftovers);
+                    let mut interval = tokio::time::interval(std::time::Duration::from_secs(5));
+                    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                    loop {
+                        interval.tick().await;
+                        refresh_tray_menu(&periodic_app);
+                    }
                 });
             }
 
@@ -1224,22 +871,39 @@ pub fn run() {
                     api.prevent_close();
                     let _ = window.hide();
                     info!("Companion window '{}' close intercepted — hidden to tray", window.label());
-                } else if commands::open_file::is_done_editing_window_label(window.label()) {
-                    api.prevent_close();
-                    info!(
-                        "Done Editing window '{}' close intercepted — waiting for explicit action",
-                        window.label()
-                    );
                 }
             }
         })
         .build(tauri::generate_context!())
         .expect("error while building Sambee Companion")
-        .run(|_app_handle, event| {
-            if let tauri::RunEvent::ExitRequested { api, code, .. } = event {
-                if should_prevent_implicit_last_window_exit(code) {
-                    info!("Preventing implicit app exit after the last window was destroyed");
-                    api.prevent_exit();
+        .run({
+            let shutdown_started = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            move |app_handle, event| {
+                if let tauri::RunEvent::ExitRequested { api, code, .. } = event {
+                    if should_prevent_implicit_last_window_exit(code) {
+                        info!("Preventing implicit app exit after the last window was destroyed");
+                        api.prevent_exit();
+                    } else if let Some(runtime) = app_handle.try_state::<sync::automatic_runtime::AutomaticNativeEditRuntime>() {
+                        if shutdown_started
+                            .compare_exchange(
+                                false,
+                                true,
+                                std::sync::atomic::Ordering::AcqRel,
+                                std::sync::atomic::Ordering::Acquire,
+                            )
+                            .is_ok()
+                        {
+                            api.prevent_exit();
+                            let runtime = runtime.inner().clone();
+                            let app = app_handle.clone();
+                            tauri::async_runtime::spawn(async move {
+                                if let Err(error) = runtime.shutdown().await {
+                                    error!("Automatic native-edit shutdown settlement failed: {error}");
+                                }
+                                app.exit(code.unwrap_or(0));
+                            });
+                        }
+                    }
                 }
             }
         });
@@ -1281,25 +945,5 @@ mod tests {
         let argv = vec!["sambee-companion.exe".to_string(), "--from-autostart".to_string()];
 
         assert_eq!(format_argv_for_logging(&argv), "[\"sambee-companion.exe\", \"--from-autostart\"]");
-    }
-
-    #[test]
-    fn classifies_token_exchange_unauthorized_as_auth_failed() {
-        let error = classify_startup_token_exchange_error(token::TokenExchangeError::HttpStatus {
-            status: 401,
-            body_preview: "Invalid or expired URI token".to_string(),
-            message: "Token exchange failed (HTTP 401): Invalid or expired URI token".to_string(),
-        });
-
-        assert_eq!(error.browser_status, Some("auth_failed"));
-    }
-
-    #[test]
-    fn classifies_proxy_auth_retry_abort_as_auth_failed() {
-        let error = classify_startup_proxy_auth_error(proxy_auth::ProxyAuthRetryError::StillBlockedAfterReauth {
-            operation_name: "Edit lock acquisition".to_string(),
-        });
-
-        assert_eq!(error.browser_status, Some("auth_failed"));
     }
 }

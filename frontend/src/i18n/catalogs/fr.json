@@ -1684,6 +1684,96 @@
       "listInstructions": "Utilisez les flèches gauche et droite pour passer d’un onglet à l’autre, {{newTabShortcut}} pour ouvrir un nouvel onglet et {{closeTabShortcut}} pour fermer l’onglet sélectionné.",
       "restorationUnavailableNotice": "Sambee n’a pas pu enregistrer les dernières modifications de vos onglets de dossiers. Vérifiez que le stockage des données du site est autorisé et qu’il reste de l’espace."
     },
+    "companionStatus": {
+      "toolbarTooltip": "État de Companion : {{status}}. {{headline}}",
+      "dialogTitle": "État de Companion",
+      "nativeEditUnavailableTitle": "Édition SMB native indisponible",
+      "statuses": {
+        "needs_attention": "La synchronisation demande votre attention",
+        "syncing": "Synchronisation",
+        "waiting": "En attente de synchronisation",
+        "watching": "Copie locale surveillée",
+        "ready": "Prêt",
+        "not_paired": "Non jumelé",
+        "unreachable": "Companion injoignable",
+        "pairing_required": "Jumelage ou mise à jour requis",
+        "update_required": "Jumelage ou mise à jour requis",
+        "checking": "Vérification de l’état de Companion",
+        "unavailable": "État de Companion indisponible"
+      },
+      "checkAgain": "Revérifier",
+      "lastUpdated": "Dernière mise à jour : {{timestamp}}",
+      "liveDataUnavailable": "L’activité en direct n’est pas disponible. L’état de connexion indiqué ci-dessus est actuel.",
+      "openLocalDrives": "Ouvrir la configuration des lecteurs locaux",
+      "setupHelp": "Ouvrez Paramètres > Lecteurs locaux pour jumeler, démarrer ou mettre à jour Sambee Companion. Une nouvelle vérification ne crée pas de session d’édition native.",
+      "workingCopyHelp": "Il s’agit de la copie de travail locale. Elle peut ne pas refléter la dernière version SMB. Ouvrez le fichier dans une visionneuse Sambee pour voir le fichier SMB actuel sans modifier la copie de travail.",
+      "noCurrentSessions": "Aucune session cible n’est surveillée ou synchronisée.",
+      "noActivity": "Aucune activité d’édition native actuelle ou récente n’est disponible pour ce compte et ce serveur.",
+      "sections": {
+        "current": "Sessions cibles actuelles",
+        "recent": "Sessions cibles récentes"
+      },
+      "sessionStates": {
+        "watching": "Surveillée",
+        "waiting_to_sync": "En attente de synchronisation",
+        "syncing": "Synchronisation",
+        "sync_complete": "Synchronisation terminée",
+        "needs_attention": "Action requise",
+        "not_watching": "Non surveillée",
+        "removed": "Supprimée"
+      },
+      "session": {
+        "localName": "Nom local : {{name}}. {{reason}}",
+        "localNameGenericReason": "Companion a adapté le nom local au système d’exploitation.",
+        "changedAt": "État modifié le {{timestamp}}",
+        "storage": "{{size}} conservés ; {{reclaimable}} peuvent être libérés sans risque."
+      },
+      "localSafety": {
+        "verified_safe": "La modification locale est disponible et Companion l’a vérifiée comme sûre.",
+        "unverified": "La modification est conservée localement, mais Companion n’a pas vérifié qu’elle peut être supprimée sans risque.",
+        "unavailable": "Companion ne peut pas vérifier la modification locale. Ne supprimez pas la copie conservée."
+      },
+      "appUse": {
+        "checking": "Vérification des applications qui utilisent cette copie…",
+        "inUse": "Utilisé par {{names}}",
+        "none": "Aucune application détectée",
+        "unavailable": "Vérification des applications indisponible"
+      },
+      "storage": {
+        "title": "Stockage local conservé",
+        "usage": "{{used}} utilisés sur {{budget}}",
+        "unavailable": "Indisponible"
+      },
+      "actions": {
+        "stop_watching": "Arrêter la surveillance",
+        "resume_watching": "Reprendre la surveillance",
+        "retry_sync": "Relancer la synchronisation",
+        "check_publication_status": "Vérifier la publication",
+        "download_edited_copy": "Télécharger la copie modifiée",
+        "save_as_copy": "Enregistrer comme copie",
+        "use_smb_version": "Utiliser la version SMB",
+        "keep_local_copy_only": "Garder uniquement la copie locale",
+        "resume_editing_session": "Reprendre la session d’édition",
+        "remove_local_copy": "Supprimer la copie locale",
+        "remove_stopped_local_copies": "Supprimer les copies locales non surveillées"
+      },
+      "messages": {
+        "downloadStarted": "Le téléchargement de {{name}} a commencé.",
+        "conflictCopyCreated": "Une copie de conflit a été enregistrée dans {{path}}.",
+        "actionCompleted": "Companion a accepté la demande. Vérifiez l’état actualisé de la session.",
+        "actionFailed": "Companion n’a pas pu terminer cette action. Vérifiez son état, puis réessayez.",
+        "storageActionCompleted": "Companion a terminé le nettoyage du stockage. Consultez les résultats ci-dessous."
+      },
+      "storageResults": {
+        "removed": "{{name}} a été supprimé.",
+        "kept": "{{name}} a été conservé. {{reason}}"
+      },
+      "confirm": {
+        "title": "Confirmer l’action de Companion",
+        "description": "Confirmez que Companion doit effectuer cette action sur la modification locale conservée.",
+        "continue": "Continuer"
+      }
+    },
     "confirmDelete": {
       "titleFile": "Supprimer le fichier",
       "titleDirectory": "Supprimer le dossier",
@@ -1898,7 +1988,10 @@
         "backendUnavailable": "Connexion au serveur perdue. L’interface actuelle reste disponible, mais l’actualisation et les mises à jour en direct peuvent échouer jusqu’au rétablissement de la connexion.",
         "backendReconnecting": "Reconnexion au serveur. Les mises à jour en direct peuvent prendre un peu de retard.",
         "loadingConnections": "Chargement des connexions…",
-        "companionLaunchHint": "Ouverture dans Sambee Companion. Si rien ne se passe, vérifiez que Companion est installé et en cours d’exécution. Si Companion nécessite une connexion ou une récupération, Sambee se rouvrira ici pour vous indiquer la marche à suivre.",
+        "companionLaunchHint": "Demande d’édition native envoyée à Sambee Companion.",
+        "nativeEditFailed": "Impossible de démarrer l’édition native : {{reason}}.",
+        "nativeSmbEditingUnsupported": "L’édition SMB native est disponible uniquement sous Windows avec une version compatible de Sambee Companion. Ouvrez le fichier dans une visionneuse Sambee ou utilisez un système pris en charge.",
+        "openCompanionStatus": "Ouvrir l’état de Companion",
         "companionLifecycle": {
           "renewal_required": "La session de modification dans Companion a expiré avant la fin du travail sur le fichier. Rouvrez le fichier depuis Sambee pour continuer.",
           "auth_failed": "Companion n’a pas pu terminer la connexion au serveur Sambee. Si Companion vous le demande, terminez la connexion, puis rouvrez le fichier depuis Sambee.",

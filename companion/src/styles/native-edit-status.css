@@ -1,0 +1,117 @@
+.native-edit-status {
+  min-width: 420px;
+  max-width: 560px;
+  padding: 1.25rem;
+  color: var(--text-color, #1f262b);
+  font-family: system-ui, -apple-system, sans-serif;
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.native-edit-status__header,
+.native-edit-status__session-heading,
+.native-edit-status__summary,
+.native-edit-status__actions {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+}
+
+.native-edit-status__header,
+.native-edit-status__summary,
+.native-edit-status__session-heading {
+  justify-content: space-between;
+}
+
+.native-edit-status h1,
+.native-edit-status h2,
+.native-edit-status p {
+  margin-top: 0;
+}
+
+.native-edit-status__header h1,
+.native-edit-status__storage h2,
+.native-edit-status section > h2 {
+  font-size: 1rem;
+  margin-bottom: 0.25rem;
+}
+
+.native-edit-status__header p,
+.native-edit-status__detail,
+.native-edit-status__empty {
+  color: var(--text-secondary, #5e6870);
+  font-size: 0.8rem;
+}
+
+.native-edit-status__close {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.native-edit-status__summary,
+.native-edit-status__storage,
+.native-edit-status__session,
+.native-edit-status__migration,
+.native-edit-status__confirm {
+  padding: 0.85rem;
+  border-radius: 8px;
+  background: var(--surface-secondary, #f4f2ec);
+}
+
+.native-edit-status__summary--needs_attention {
+  border-left: 4px solid var(--error-color, #b42318);
+}
+
+.native-edit-status__summary--syncing,
+.native-edit-status__summary--waiting,
+.native-edit-status__summary--watching {
+  border-left: 4px solid var(--accent-color, #b7791f);
+}
+
+.native-edit-status__session,
+.native-edit-status__migration {
+  margin-top: 0.65rem;
+}
+
+.native-edit-status__session--needs_attention {
+  box-shadow: inset 3px 0 0 var(--error-color, #b42318);
+}
+
+.native-edit-status__badge {
+  border-radius: 999px;
+  padding: 0.15rem 0.45rem;
+  font-size: 0.7rem;
+  background: var(--track-color, #e5e7eb);
+}
+
+.native-edit-status__actions {
+  flex-wrap: wrap;
+  margin-top: 0.65rem;
+}
+
+.native-edit-status__actions--end {
+  justify-content: flex-end;
+}
+
+.native-edit-status__action--danger {
+  color: var(--error-color, #b42318);
+}
+
+.native-edit-status__error,
+.native-edit-status__success {
+  padding: 0.65rem;
+  border-radius: 6px;
+}
+
+.native-edit-status__error {
+  color: var(--error-color, #b42318);
+  background: var(--error-surface, #fef3f2);
+}
+
+.native-edit-status__success {
+  color: var(--success-color, #166534);
+  background: var(--success-surface, #f0fdf4);
+}

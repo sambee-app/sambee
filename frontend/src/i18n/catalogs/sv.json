@@ -1193,7 +1193,10 @@
         "backendUnavailable": "Anslutningen till servern bröts. Gränssnittet är fortfarande tillgängligt, men manuella och automatiska uppdateringar kan misslyckas tills anslutningen återställts.",
         "backendReconnecting": "Återansluter till servern. Automatiska uppdateringar kan fördröjas en stund.",
         "loadingConnections": "Läser in anslutningar…",
-        "companionLaunchHint": "Öppnar i Sambee Companion. Om inget hände, kontrollera att Companion är installerat och körs. Om Companion kräver inloggning eller återställning öppnas Sambee här igen med nästa steg.",
+        "companionLaunchHint": "Begäran om inbyggd redigering skickades till Sambee Companion.",
+        "nativeEditFailed": "Det gick inte att starta inbyggd redigering: {{reason}}.",
+        "nativeSmbEditingUnsupported": "Inbyggd SMB-redigering är endast tillgänglig i Windows med en kompatibel Sambee Companion. Öppna filen i en Sambee-visare eller använd ett system som stöds.",
+        "openCompanionStatus": "Öppna Companion-status",
         "companionLifecycle": {
           "renewal_required": "Redigeringssessionen i Companion löpte ut innan filen kunde slutföras. Öppna filen från Sambee igen för att fortsätta redigera.",
           "auth_failed": "Companion kunde inte slutföra inloggningen på Sambee-servern. Slutför inloggningen i Companion om du uppmanas till det och öppna sedan filen från Sambee igen.",
@@ -1688,6 +1691,96 @@
       "selectedAnnouncement": "{{name}}, flik {{index}} av {{total}}",
       "listInstructions": "Använd vänster och höger piltangent för att byta mappflik, {{newTabShortcut}} för att öppna en ny flik och {{closeTabShortcut}} för att stänga den valda fliken.",
       "restorationUnavailableNotice": "Sambee kunde inte spara de senaste ändringarna i dina mappflikar. Kontrollera att webbplatsen får lagra data och att det finns ledigt utrymme."
+    },
+    "companionStatus": {
+      "toolbarTooltip": "Companion-status: {{status}}. {{headline}}",
+      "dialogTitle": "Companion-status",
+      "nativeEditUnavailableTitle": "Inbyggd SMB-redigering är inte tillgänglig",
+      "statuses": {
+        "needs_attention": "Synkronisering behöver åtgärd",
+        "syncing": "Synkroniserar",
+        "waiting": "Väntar på synkronisering",
+        "watching": "Bevakar lokal kopia",
+        "ready": "Klar",
+        "not_paired": "Inte parkopplad",
+        "unreachable": "Companion kan inte nås",
+        "pairing_required": "Parkoppling eller uppdatering krävs",
+        "update_required": "Parkoppling eller uppdatering krävs",
+        "checking": "Kontrollerar Companion-status",
+        "unavailable": "Companion-status är inte tillgänglig"
+      },
+      "checkAgain": "Kontrollera igen",
+      "lastUpdated": "Senast uppdaterad: {{timestamp}}",
+      "liveDataUnavailable": "Liveaktivitet är inte tillgänglig. Anslutningsstatusen ovan är aktuell.",
+      "openLocalDrives": "Öppna inställningar för lokala enheter",
+      "setupHelp": "Öppna Inställningar > Lokala enheter för att parkoppla, starta eller uppdatera Sambee Companion. En ny kontroll skapar ingen inbyggd redigeringssession.",
+      "workingCopyHelp": "Det här är den lokala arbetskopian. Den kanske inte visar den senaste SMB-versionen. Öppna filen i en Sambee-visare för att se den aktuella SMB-filen utan att ändra arbetskopian.",
+      "noCurrentSessions": "Inga målsessioner bevakas eller synkroniseras nu.",
+      "noActivity": "Ingen aktuell eller nylig inbyggd redigeringsaktivitet finns för det här kontot och den här servern.",
+      "sections": {
+        "current": "Aktuella målsessioner",
+        "recent": "Senaste målsessioner"
+      },
+      "sessionStates": {
+        "watching": "Bevakas",
+        "waiting_to_sync": "Väntar på synkronisering",
+        "syncing": "Synkroniserar",
+        "sync_complete": "Synkronisering klar",
+        "needs_attention": "Behöver åtgärd",
+        "not_watching": "Bevakas inte",
+        "removed": "Borttagen"
+      },
+      "session": {
+        "localName": "Lokalt namn: {{name}}. {{reason}}",
+        "localNameGenericReason": "Companion anpassade det lokala namnet för operativsystemet.",
+        "changedAt": "Status ändrad: {{timestamp}}",
+        "storage": "{{size}} sparat; {{reclaimable}} kan frigöras säkert."
+      },
+      "localSafety": {
+        "verified_safe": "Den lokala redigeringen är tillgänglig och verifierad som säker av Companion.",
+        "unverified": "Redigeringen finns kvar lokalt, men Companion har inte verifierat att den kan tas bort säkert.",
+        "unavailable": "Companion kan inte verifiera den lokala redigeringen. Ta inte bort den sparade kopian."
+      },
+      "appUse": {
+        "checking": "Kontrollerar vilka appar som använder kopian…",
+        "inUse": "Används av {{names}}",
+        "none": "Ingen app identifierad",
+        "unavailable": "Appkontroll är inte tillgänglig"
+      },
+      "storage": {
+        "title": "Sparad lokal lagring",
+        "usage": "{{used}} av {{budget}} används",
+        "unavailable": "Inte tillgänglig"
+      },
+      "actions": {
+        "stop_watching": "Sluta bevaka",
+        "resume_watching": "Återuppta bevakning",
+        "retry_sync": "Försök synkronisera igen",
+        "check_publication_status": "Kontrollera publiceringsstatus",
+        "download_edited_copy": "Ladda ned redigerad kopia",
+        "save_as_copy": "Spara som kopia",
+        "use_smb_version": "Använd SMB-version",
+        "keep_local_copy_only": "Behåll bara lokal kopia",
+        "resume_editing_session": "Återuppta redigeringssession",
+        "remove_local_copy": "Ta bort lokal kopia",
+        "remove_stopped_local_copies": "Ta bort lokala kopior som inte bevakas"
+      },
+      "messages": {
+        "downloadStarted": "Hämtningen av {{name}} har startat.",
+        "conflictCopyCreated": "En konfliktkopia sparades på {{path}}.",
+        "actionCompleted": "Companion godkände begäran. Kontrollera den uppdaterade sessionsstatusen.",
+        "actionFailed": "Companion kunde inte slutföra åtgärden. Kontrollera Companion-status och försök igen.",
+        "storageActionCompleted": "Companion har slutfört lagringsrensningen. Granska resultaten nedan."
+      },
+      "storageResults": {
+        "removed": "{{name}} togs bort.",
+        "kept": "{{name}} behölls. {{reason}}"
+      },
+      "confirm": {
+        "title": "Bekräfta Companion-åtgärd",
+        "description": "Bekräfta att Companion ska utföra den här åtgärden för den sparade lokala redigeringen.",
+        "continue": "Fortsätt"
+      }
     },
     "confirmDelete": {
       "titleFile": "Ta bort fil",

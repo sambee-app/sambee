@@ -1,0 +1,353 @@
+import { act, renderHook, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { authSession } from "../../services/authSession";
+import companionService, { CompanionNativeEditResponseError } from "../../services/companion";
+import { createMockAuthToken } from "../../test/fixtures/users";
+import type { CompanionNativeEditSession, CompanionNativeEditStatus } from "../../types/companionNativeEdit";
+import type { CompanionStatus } from "../useCompanion";
+import {
+  deriveCompanionNativeEditDisplayStatus,
+  deriveNativeSmbEditCapability,
+  deriveNativeSmbEditConnectionCapability,
+  useCompanionNativeEditStatus,
+} from "../useCompanionNativeEditStatus";
+
+function makeSession(overrides: Partial<CompanionNativeEditSession> = {}): CompanionNativeEditSession {
+  return {
+    sessionId: "session-1",
+    connectionId: "connection-1",
+    originalName: "report.docx",
+    localName: "report.docx",
+    localNameAdjusted: false,
+    localNameReason: null,
+    state: "watching",
+    observationState: "watching",
+    syncPhase: "idle",
+    reasonCode: "watching",
+    reason: "Companion is watching the retained copy.",
+    stateChangedAt: "2026-12-09T12:00:00Z",
+    localSafety: "verified_safe",
+    appUse: "in_use",
+    appNames: ["Microsoft Word"],
+    sizeBytes: 10,
+    reclaimableBytes: 10,
+    actions: [{ id: "stop_watching", safe: true, confirmationRequired: false, confirmationMessage: null }],
+    ...overrides,
+  };
+}
+
+function makeStatus(overrides: Partial<CompanionNativeEditStatus> = {}): CompanionNativeEditStatus {
+  return {
+    contractVersion: 1,
+    accountId: "account-1",
+    serverUrl: "http://localhost:3000",
+    generatedAt: "2026-12-09T12:00:00Z",
+    freshUntil: "2999-12-09T12:05:00Z",
+    connection: { state: "connected", reasonCode: "connected", reason: "Connected" },
+    capability: {
+      automaticSync: true,
+      platform: "windows",
+      serverContractVersion: 1,
+      companionContractVersion: 1,
+      reasonCode: "supported",
+      reason: "Automatic sync is supported.",
+    },
+    connectionCapabilities: [
+      {
+        connectionId: "connection-1",
+        automaticSync: true,
+        serverContractVersion: 1,
+        reasonCode: "supported",
+        reason: "Automatic sync is supported for this connection.",
+      },
+    ],
+    sessions: [makeSession()],
+    recentSessions: [],
+    storage: {
+      usedBytes: 10,
+      budgetBytes: 1_000,
+      actions: [
+        {
+          id: "remove_stopped_local_copies",
+          safe: true,
+          confirmationRequired: true,
+          confirmationMessage: "Only stopped, confirmed-clean copies will be removed.",
+        },
+      ],
+    },
+    ...overrides,
+  };
+}
+
+function companionSnapshot(status: CompanionStatus) {
+  return { status, loading: false, refresh: vi.fn().mockResolvedValue(undefined) };
+}
+
+describe("useCompanionNativeEditStatus", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    authSession.clear();
+    authSession.setAuthenticated(createMockAuthToken({ user_id: "account-1" }), false);
+  });
+
+  afterEach(() => {
+    act(() => authSession.clear());
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it("loads activity only for the authenticated current account and server scope", async () => {
+    const request = vi.spyOn(companionService, "getNativeEditStatus").mockResolvedValue(makeStatus());
+    const companion = companionSnapshot("paired");
+
+    const { result } = renderHook(() => useCompanionNativeEditStatus(companion));
+
+    await waitFor(() => expect(result.current.activity?.sessions[0]?.sessionId).toBe("session-1"));
+    expect(request).toHaveBeenCalledWith(
+      { accountId: "account-1", serverUrl: "http://localhost:3000" },
+      { signal: expect.any(AbortSignal) }
+    );
+    expect(result.current.status.status).toBe("watching");
+  });
+
+  it.each([
+    ["not_paired", "not_paired"],
+    ["unpaired", "not_paired"],
+    ["unavailable", "not_paired"],
+  ] as const)("shows a specific %s fallback without requesting live activity", (status, expected) => {
+    const request = vi.spyOn(companionService, "getNativeEditStatus");
+    const companion = companionSnapshot(status === "not_paired" ? "unpaired" : status);
+    const { result } = renderHook(() => useCompanionNativeEditStatus(companion));
+
+    expect(result.current.status.status).toBe(expected);
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it("distinguishes an unreachable saved pairing from an unpaired browser", () => {
+    localStorage.setItem("companion_secret", "shared-secret");
+    const pairedFallback = deriveCompanionNativeEditDisplayStatus("unavailable", null, null);
+    localStorage.clear();
+    const unpairedFallback = deriveCompanionNativeEditDisplayStatus("unavailable", null, null);
+
+    expect(pairedFallback).toEqual({
+      status: "unreachable",
+      reason: "A saved pairing exists, but Sambee Companion could not be reached.",
+    });
+    expect(unpairedFallback.status).toBe("not_paired");
+  });
+
+  it("rejects stale and account-mismatched responses instead of showing them as current", async () => {
+    const request = vi
+      .spyOn(companionService, "getNativeEditStatus")
+      .mockResolvedValueOnce(makeStatus({ freshUntil: "2020-01-01T00:00:00Z" }))
+      .mockResolvedValueOnce(makeStatus({ accountId: "another-account" }));
+    const companion = companionSnapshot("paired");
+    const { result, unmount } = renderHook(() => useCompanionNativeEditStatus(companion));
+
+    await waitFor(() => expect(result.current.status.status).toBe("unavailable"));
+    expect(result.current.activity).toBeNull();
+    await act(async () => result.current.refresh());
+    await waitFor(() => expect(request).toHaveBeenCalledTimes(2));
+    expect(result.current.activity).toBeNull();
+    unmount();
+  });
+
+  it("shows the sign-in requirement when no current Sambee access token can be relayed", async () => {
+    vi.spyOn(companionService, "getNativeEditStatus").mockRejectedValue(
+      new CompanionNativeEditResponseError(
+        "authentication_required",
+        "Sign in to Sambee again before accessing Companion native-edit status or recovery."
+      )
+    );
+    const companion = companionSnapshot("paired");
+    const { result } = renderHook(() => useCompanionNativeEditStatus(companion));
+
+    await waitFor(() => expect(result.current.status.status).toBe("unavailable"));
+    expect(result.current.status.reason).toBe("Sign in to Sambee again before accessing Companion native-edit status or recovery.");
+    expect(result.current.activity).toBeNull();
+  });
+
+  it("ignores an old in-flight response after the authenticated account changes", async () => {
+    let resolveOld: ((status: CompanionNativeEditStatus) => void) | undefined;
+    const oldRequest = new Promise<CompanionNativeEditStatus>((resolve) => {
+      resolveOld = resolve;
+    });
+    const request = vi
+      .spyOn(companionService, "getNativeEditStatus")
+      .mockImplementationOnce(() => oldRequest)
+      .mockResolvedValue(makeStatus({ accountId: "account-2" }));
+    const companion = companionSnapshot("paired");
+    const { result } = renderHook(() => useCompanionNativeEditStatus(companion));
+    await waitFor(() => expect(request).toHaveBeenCalledTimes(1));
+
+    await act(async () => {
+      authSession.setAuthenticated(createMockAuthToken({ user_id: "account-2", access_token: "second-token" }), false);
+    });
+    await waitFor(() => expect(request).toHaveBeenCalledTimes(2));
+    await act(async () => resolveOld?.(makeStatus()));
+
+    await waitFor(() => expect(result.current.activity?.accountId).toBe("account-2"));
+    expect(result.current.activity?.accountId).not.toBe("account-1");
+  });
+
+  it("clears activity immediately when its freshness deadline passes", async () => {
+    vi.useFakeTimers();
+    const now = Date.now();
+    const companion = companionSnapshot("paired");
+    vi.spyOn(companionService, "getNativeEditStatus").mockResolvedValue(
+      makeStatus({ generatedAt: new Date(now).toISOString(), freshUntil: new Date(now + 500).toISOString() })
+    );
+    const { result } = renderHook(() => useCompanionNativeEditStatus(companion));
+    await act(async () => Promise.resolve());
+    expect(result.current.activity).not.toBeNull();
+
+    await act(async () => vi.advanceTimersByTime(501));
+
+    expect(result.current.activity).toBeNull();
+    expect(result.current.status.status).toBe("unavailable");
+  });
+
+  it("polls only while visible and refreshes on focus", async () => {
+    vi.useFakeTimers();
+    const request = vi.spyOn(companionService, "getNativeEditStatus").mockResolvedValue(makeStatus());
+    const refresh = vi.fn().mockResolvedValue(undefined);
+    const { unmount } = renderHook(() => useCompanionNativeEditStatus({ status: "paired", loading: false, refresh }));
+    await act(async () => Promise.resolve());
+    const initialCalls = request.mock.calls.length;
+    expect(initialCalls).toBe(1);
+
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+    document.dispatchEvent(new Event("visibilitychange"));
+    await act(async () => vi.advanceTimersByTime(15_000));
+    expect(request).toHaveBeenCalledTimes(initialCalls);
+
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
+    document.dispatchEvent(new Event("visibilitychange"));
+    await act(async () => Promise.resolve());
+    expect(refresh).toHaveBeenCalledTimes(1);
+
+    await act(async () => vi.advanceTimersByTime(5_000));
+    expect(request.mock.calls.length).toBeGreaterThan(initialCalls + 1);
+    unmount();
+    const afterUnmount = request.mock.calls.length;
+    await act(async () => vi.advanceTimersByTime(20_000));
+    expect(request).toHaveBeenCalledTimes(afterUnmount);
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
+  });
+
+  it("uses attention, syncing, waiting, watching, then ready priority", () => {
+    const base = makeStatus();
+    expect(
+      deriveCompanionNativeEditDisplayStatus(
+        "paired",
+        makeStatus({
+          ...base,
+          sessions: [
+            makeSession({ sessionId: "sync", state: "syncing" }),
+            makeSession({ sessionId: "attention", state: "needs_attention", reason: "Conflict needs a decision." }),
+          ],
+        }),
+        null
+      ).status
+    ).toBe("needs_attention");
+    expect(
+      deriveCompanionNativeEditDisplayStatus("paired", makeStatus({ sessions: [makeSession({ state: "syncing" })] }), null).status
+    ).toBe("syncing");
+    expect(
+      deriveCompanionNativeEditDisplayStatus("paired", makeStatus({ sessions: [makeSession({ state: "waiting_to_sync" })] }), null).status
+    ).toBe("waiting");
+    expect(deriveCompanionNativeEditDisplayStatus("paired", makeStatus({ sessions: [] }), null).status).toBe("ready");
+  });
+
+  it("derives SMB opening capability only from Windows and a matching negotiated contract", () => {
+    const status = makeStatus();
+    expect(deriveNativeSmbEditCapability(status, "windows").state).toBe("supported");
+    expect(deriveNativeSmbEditCapability(status, "macos").state).toBe("unavailable");
+    expect(
+      deriveNativeSmbEditCapability(
+        makeStatus({
+          capability: {
+            ...status.capability,
+            serverContractVersion: 0,
+            automaticSync: false,
+            reason: "Update Sambee.",
+            reasonCode: "server_update_required",
+          },
+        }),
+        "windows"
+      )
+    ).toEqual({ state: "unavailable", code: "server_update_required", reason: "Update Sambee." });
+  });
+
+  it("uses global V1 support when a first-ever connection has no entry and blocks explicit unsupported entries", () => {
+    const status = makeStatus({
+      connectionCapabilities: [
+        {
+          connectionId: "connection-1",
+          automaticSync: false,
+          serverContractVersion: 1,
+          reasonCode: "connection_unsupported",
+          reason: "This connection does not support automatic native editing.",
+        },
+      ],
+    });
+
+    expect(deriveNativeSmbEditConnectionCapability(status, "windows", "connection-1")).toEqual({
+      state: "unavailable",
+      code: "connection_unsupported",
+      reason: "This connection does not support automatic native editing.",
+    });
+    expect(deriveNativeSmbEditConnectionCapability(status, "windows", "first-ever-connection")).toEqual({
+      state: "supported",
+      contractVersion: 1,
+      reason: "Automatic sync is supported.",
+    });
+  });
+
+  it("does not execute an action Companion did not declare safe", async () => {
+    vi.spyOn(companionService, "getNativeEditStatus").mockResolvedValue(
+      makeStatus({
+        sessions: [
+          makeSession({
+            actions: [{ id: "stop_watching", safe: false, confirmationRequired: false, confirmationMessage: null }],
+          }),
+        ],
+      })
+    );
+    const action = vi.spyOn(companionService, "performNativeEditAction");
+    const companion = companionSnapshot("paired");
+    const { result } = renderHook(() => useCompanionNativeEditStatus(companion));
+    await waitFor(() => expect(result.current.activity).not.toBeNull());
+
+    await expect(result.current.performAction("session-1", "stop_watching")).rejects.toThrow("Companion did not declare this action safe");
+    expect(action).not.toHaveBeenCalled();
+  });
+
+  it("does not execute a storage action Companion did not declare safe", async () => {
+    vi.spyOn(companionService, "getNativeEditStatus").mockResolvedValue(
+      makeStatus({
+        storage: {
+          usedBytes: 10,
+          budgetBytes: 1_000,
+          actions: [
+            {
+              id: "remove_stopped_local_copies",
+              safe: false,
+              confirmationRequired: true,
+              confirmationMessage: "No safe copies can be removed.",
+            },
+          ],
+        },
+      })
+    );
+    const storageAction = vi.spyOn(companionService, "performNativeEditStorageAction");
+    const companion = companionSnapshot("paired");
+    const { result } = renderHook(() => useCompanionNativeEditStatus(companion));
+    await waitFor(() => expect(result.current.activity).not.toBeNull());
+
+    await expect(result.current.performStorageAction("remove_stopped_local_copies")).rejects.toThrow(
+      "Companion did not declare this storage action safe"
+    );
+    expect(storageAction).not.toHaveBeenCalled();
+  });
+});

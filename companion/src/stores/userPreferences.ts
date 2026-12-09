@@ -5,13 +5,8 @@
  * Separate from appPreferences.ts which handles per-extension app
  * associations.
  *
- * Preference schema:
- * - allowedServers: legacy list of trusted Sambee server URLs
- * - uploadConflictAction: "ask" | "overwrite" | "save-copy"
- * - autoStartOnLogin: whether the companion starts automatically at sign-in
- * - showNotifications: whether to show desktop notifications
- * - companionUpdateChannel: which promoted feed the updater should use
- * - tempFileRetentionDays: how long recycled temp files are kept
+ * Automatic native-edit conflicts and retained-copy lifetime are managed from
+ * durable runtime state, not as global preferences.
  */
 
 import { load } from "@tauri-apps/plugin-store";
@@ -26,15 +21,9 @@ const STORE_FILE = "user-preferences.json";
 /** Key within the store for the full preferences object. */
 const PREFERENCES_KEY = "userPreferences";
 
-/** Default retention period for recycled temp files (days). */
-const DEFAULT_TEMP_RETENTION_DAYS = 7;
-
 // ─────────────────────────────────────────────────────────────────────────────
 // Types
 // ─────────────────────────────────────────────────────────────────────────────
-
-/** How to handle upload conflicts when the server copy has changed. */
-export type UploadConflictAction = "ask" | "overwrite" | "save-copy";
 
 /** Release channel used for Companion self-updates. */
 export type CompanionUpdateChannel = "stable" | "beta" | "test";
@@ -46,9 +35,6 @@ export interface UserPreferences {
   /** Legacy trusted Sambee server URLs (kept for compatibility). */
   allowedServers: string[];
 
-  /** Default action when an upload conflict is detected. */
-  uploadConflictAction: UploadConflictAction;
-
   /** Whether the companion should start automatically when the user signs in. */
   autoStartOnLogin: boolean;
 
@@ -57,19 +43,14 @@ export interface UserPreferences {
 
   /** Which promoted update feed the companion should use. */
   companionUpdateChannel: CompanionUpdateChannel;
-
-  /** How many days to retain recycled temp files before deletion. */
-  tempFileRetentionDays: number;
 }
 
 /** Default preferences for a fresh install. */
 const DEFAULT_PREFERENCES: UserPreferences = {
   allowedServers: [],
-  uploadConflictAction: "ask",
   autoStartOnLogin: false,
   showNotifications: true,
   companionUpdateChannel: "stable",
-  tempFileRetentionDays: DEFAULT_TEMP_RETENTION_DAYS,
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -86,7 +67,13 @@ const DEFAULT_PREFERENCES: UserPreferences = {
 export async function getUserPreferences(): Promise<UserPreferences> {
   const store = await load(STORE_FILE);
   const saved = await store.get<Partial<UserPreferences>>(PREFERENCES_KEY);
-  return { ...DEFAULT_PREFERENCES, ...saved };
+  const preferences = { ...DEFAULT_PREFERENCES, ...saved } as UserPreferences;
+  return {
+    allowedServers: preferences.allowedServers,
+    autoStartOnLogin: preferences.autoStartOnLogin,
+    showNotifications: preferences.showNotifications,
+    companionUpdateChannel: preferences.companionUpdateChannel,
+  };
 }
 
 //

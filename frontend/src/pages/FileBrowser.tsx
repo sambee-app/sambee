@@ -26,6 +26,7 @@ import { type Location, type NavigateFunction, type NavigateOptions, type To, us
 import { ArchiveExtractDialog, type ArchiveExtractionScope } from "../components/FileBrowser/ArchiveExtractDialog";
 import { ArchiveOperationProgress } from "../components/FileBrowser/ArchiveOperationProgress";
 import type { CompactItemAction } from "../components/FileBrowser/CompactItemActionsMenu";
+import { CompanionStatusDialog } from "../components/FileBrowser/CompanionStatusDialog";
 import CopyMoveDialog, { type CopyMoveMode } from "../components/FileBrowser/CopyMoveDialog";
 import { DesktopToolbar, type ToolbarQuickBarProps } from "../components/FileBrowser/DesktopToolbar";
 import { DialogOperationContext } from "../components/FileBrowser/DialogOperationContext";
@@ -63,6 +64,7 @@ import { useNativeSharing } from "../components/Sharing/useNativeSharing";
 import { getEnabledBrowserCommands } from "../config/browserCommands";
 import { BROWSER_SHORTCUTS, COMMON_SHORTCUTS, COPY_MOVE_SHORTCUTS, PANE_SHORTCUTS, SELECTION_SHORTCUTS } from "../config/keyboardShortcuts";
 import { useCompanion } from "../hooks/useCompanion";
+import { useCompanionNativeEditStatus } from "../hooks/useCompanionNativeEditStatus";
 import { type KeyboardShortcut, useKeyboardShortcuts } from "../hooks/useKeyboardShortcuts";
 import { type ViewerLeaveGuard, WorkspaceNavigationGuard } from "../hooks/useRoutedViewerEditing";
 import { useSystemHealthMonitoring } from "../hooks/useSystemHealthMonitoring";
@@ -96,6 +98,7 @@ import { openExternalUrl } from "../utils/externalLinks";
 import { getFileRowIdentity } from "../utils/fileEntries";
 import { compareLocalizedStrings } from "../utils/localeFormatting";
 import { createShareFile, supportsNativeShare } from "../utils/nativeShare";
+import { isCompanionDesktopPlatform } from "../utils/platform";
 import { randomUuid } from "../utils/randomUuid";
 import { getConnectionById, isConnectionReadOnly, isConnectionWritable } from "./FileBrowser/access";
 import { captureDropEntries, manifestFromDrop, manifestFromFiles } from "./FileBrowser/browserUploadManifest";
@@ -164,7 +167,16 @@ import {
   VIEWER_QUERY_KEYS,
 } from "./FileBrowser/routing";
 import { type ClosedPaneTabRecord, DEFAULT_TAB_VIEW_MODE, getLastFolderTabId } from "./FileBrowser/tabSessions";
-import type { ArchiveLocation, DirectoryChange, PaneId, PaneMode, ViewInfo, ViewMode, VirtualRouteLocation } from "./FileBrowser/types";
+import type {
+  ArchiveLocation,
+  CompanionNativeOpenFeedback,
+  DirectoryChange,
+  PaneId,
+  PaneMode,
+  ViewInfo,
+  ViewMode,
+  VirtualRouteLocation,
+} from "./FileBrowser/types";
 import { ACTIVE_PANE_QUERY_KEY, ACTIVE_PANE_STORAGE_KEY, RIGHT_PANE_QUERY_KEY } from "./FileBrowser/types";
 import { useBrowserDownload } from "./FileBrowser/useBrowserDownload";
 import { useBrowserUpload } from "./FileBrowser/useBrowserUpload";
@@ -515,6 +527,8 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
   const mobileMenuTriggerRef = React.useRef<HTMLElement | null>(null);
   const [systemHealthDialogOpen, setSystemHealthDialogOpen] = useState(false);
   const [systemHealthRestoreFocusEl, setSystemHealthRestoreFocusEl] = useState<HTMLElement | null>(null);
+  const [companionStatusDialogOpen, setCompanionStatusDialogOpen] = useState(false);
+  const [companionStatusRestoreFocusEl, setCompanionStatusRestoreFocusEl] = useState<HTMLElement | null>(null);
   const settingsOpen = Boolean(currentRoute.settings) && !useCompactLayout;
   const mobileSettingsOpen = Boolean(currentRoute.settings) && useCompactLayout;
   const settingsInitialCategory =
@@ -526,7 +540,10 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
   const [quickBarActivationToken, setQuickBarActivationToken] = useState(0);
   const [quickBarRefreshToken, setQuickBarRefreshToken] = useState(0);
   const [quickBarPaneId, setQuickBarPaneId] = useState<PaneId>("left");
-  const [companionHintOpen, setCompanionHintOpen] = useState(false);
+  const [nativeEditNotice, setNativeEditNotice] = useState<{
+    feedback: CompanionNativeOpenFeedback;
+    occurrence: number;
+  } | null>(null);
   const [unavailableShortcutNotice, setUnavailableShortcutNotice] = useState<UnavailableShortcutNotice | null>(null);
   const [transferNotice, setTransferNotice] = useState("");
   const nativeSharing = useNativeSharing("file-list");
@@ -546,6 +563,16 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
 
   // ── Companion detection & drive management ──────────────────────────────
   const companion = useCompanion();
+  const companionNativeEdit = useCompanionNativeEditStatus(companion, isCompanionDesktopPlatform());
+  const nativeEditNoticeOccurrenceRef = React.useRef(0);
+  const showCompanionNativeOpenFeedback = useCallback((feedback: CompanionNativeOpenFeedback) => {
+    nativeEditNoticeOccurrenceRef.current += 1;
+    setNativeEditNotice({ feedback, occurrence: nativeEditNoticeOccurrenceRef.current });
+  }, []);
+  const openCompanionStatus = useCallback((restoreFocusEl: HTMLElement | null) => {
+    setCompanionStatusRestoreFocusEl(restoreFocusEl);
+    setCompanionStatusDialogOpen(true);
+  }, []);
 
   /** Server connections merged with companion-provided local drives. */
   const allConnections = useMemo(() => mergeConnections(connections, companion.drives), [connections, companion.drives]);
@@ -787,7 +814,10 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
     initialTabViewMode,
     disabled: settingsOpen || mobileSettingsOpen,
     isActive: activePaneId === "left",
-    onCompanionHint: () => setCompanionHintOpen(true),
+    isCompanionPaired: companion.status === "paired",
+    nativeSmbEditCapability: companionNativeEdit.nativeSmbEditCapability,
+    getNativeSmbEditCapability: companionNativeEdit.getNativeSmbEditCapability,
+    onCompanionNativeOpenFeedback: showCompanionNativeOpenFeedback,
     onNavigatePath: (path) => leftPathNavigateRef.current(path),
     onNavigateConnection: (connectionId) => leftConnectionNavigateRef.current(connectionId),
     onNavigateDirectory: (connectionId, path) => leftDirectoryNavigateRef.current(connectionId, path),
@@ -817,7 +847,10 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
     initialTabViewMode,
     disabled: settingsOpen || mobileSettingsOpen || paneMode === "single",
     isActive: activePaneId === "right" && paneMode === "dual",
-    onCompanionHint: () => setCompanionHintOpen(true),
+    isCompanionPaired: companion.status === "paired",
+    nativeSmbEditCapability: companionNativeEdit.nativeSmbEditCapability,
+    getNativeSmbEditCapability: companionNativeEdit.getNativeSmbEditCapability,
+    onCompanionNativeOpenFeedback: showCompanionNativeOpenFeedback,
     onNavigatePath: (path) => rightPathNavigateRef.current(path),
     onNavigateConnection: (connectionId) => rightConnectionNavigateRef.current(connectionId),
     onNavigateDirectory: (connectionId, path) => rightDirectoryNavigateRef.current(connectionId, path),
@@ -874,11 +907,20 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
   const contentOperationEnvironment = useMemo(
     () => ({
       isCompanionPaired: companion.status === "paired",
+      nativeSmbEditCapability: companionNativeEdit.nativeSmbEditCapability,
+      getNativeSmbEditCapability: companionNativeEdit.getNativeSmbEditCapability,
       storageRegistry: browserContentServices.registry,
       archiveOperations: browserContentServices.archiveOperations,
       history: browserContentServices.history,
     }),
-    [browserContentServices.archiveOperations, browserContentServices.history, browserContentServices.registry, companion.status]
+    [
+      browserContentServices.archiveOperations,
+      browserContentServices.history,
+      browserContentServices.registry,
+      companion.status,
+      companionNativeEdit.getNativeSmbEditCapability,
+      companionNativeEdit.nativeSmbEditCapability,
+    ]
   );
   const {
     startBrowserUpload,
@@ -957,6 +999,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
     drawerOpen ||
     showHelp ||
     systemHealthDialogOpen ||
+    companionStatusDialogOpen ||
     viewerOverlayOpen ||
     leftPane.deleteDialogOpen ||
     leftPane.renameDialogOpen ||
@@ -4987,6 +5030,15 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
                     onOpenHelp={() => setShowHelp(true)}
                     onOpenDocumentation={handleOpenDocumentation}
                     onOpenSettings={handleOpenSettings}
+                    companionStatus={
+                      isCompanionDesktopPlatform()
+                        ? {
+                            status: companionNativeEdit.status.status,
+                            headline: companionNativeEdit.status.reason,
+                            onOpen: openCompanionStatus,
+                          }
+                        : undefined
+                    }
                     systemHealth={{
                       visible: systemHealth.visible,
                       checkingVisibility: systemHealth.checkingVisibility,
@@ -5267,6 +5319,13 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
           shortcuts={helpShortcuts}
           title={t("keyboardShortcutsHelp.titles.fileBrowser")}
         />
+        <CompanionStatusDialog
+          open={companionStatusDialogOpen}
+          onClose={() => setCompanionStatusDialogOpen(false)}
+          status={companionNativeEdit}
+          restoreFocusEl={companionStatusRestoreFocusEl}
+          onOpenLocalDrivesSettings={openLocalDrivesSettings}
+        />
         <SystemHealthDialog
           open={systemHealthDialogOpen && systemHealth.visible}
           onClose={() => setSystemHealthDialogOpen(false)}
@@ -5367,22 +5426,40 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
           disableRestoreFocus={!useCompactLayout}
           onTransitionExited={handleFileOperationDialogExited}
         />
-        {/* Companion app guidance hint */}
+        {/* Native-edit request feedback */}
         <OperationNotifications
           notices={
-            companionHintOpen
+            nativeEditNotice
               ? [
                   {
-                    id: "companion-hint",
-                    message: t("fileBrowser.chrome.alerts.companionLaunchHint"),
-                    severity: "info",
+                    id: "companion-native-edit",
+                    occurrence: nativeEditNotice.occurrence,
+                    message:
+                      nativeEditNotice.feedback.kind === "success"
+                        ? t("fileBrowser.chrome.alerts.companionLaunchHint")
+                        : nativeEditNotice.feedback.unsupportedPlatformOrContract
+                          ? t("fileBrowser.chrome.alerts.nativeSmbEditingUnsupported")
+                          : t("fileBrowser.chrome.alerts.nativeEditFailed", {
+                              reason: nativeEditNotice.feedback.reason.trim().replace(/[.]+$/, ""),
+                            }),
+                    severity: nativeEditNotice.feedback.kind === "success" ? "info" : "error",
                     duration: TRANSFER_NOTICE_AUTOHIDE_MS,
-                    onExpire: () => setCompanionHintOpen(false),
+                    action: (
+                      <Button
+                        color="inherit"
+                        size="small"
+                        onMouseDown={(event) => event.preventDefault()}
+                        onClick={(event) => openCompanionStatus(event.currentTarget)}
+                      >
+                        {t("fileBrowser.chrome.alerts.openCompanionStatus")}
+                      </Button>
+                    ),
+                    onExpire: () => setNativeEditNotice(null),
                   },
                 ]
               : []
           }
-          onDismiss={() => setCompanionHintOpen(false)}
+          onDismiss={() => setNativeEditNotice(null)}
         />
         <OperationNotifications
           notices={

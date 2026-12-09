@@ -2,7 +2,6 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { render } from "preact";
 import { App } from "./App";
-import { DoneEditingWindow } from "./components/DoneEditingWindow";
 import { PairingWindow } from "./components/PairingWindow";
 import { PreviewHome } from "./components/PreviewHome";
 import { applyCompanionLocalization, type CompanionLocalizationState, clearCompanionLocalization } from "./i18n";
@@ -14,8 +13,7 @@ import "./styles/global.css";
 /**
  * Entry point — routes to the appropriate component based on the window's
  * URL path. The main window loads "/", the dedicated pairing window loads
- * "/pairing", and "Done Editing" secondary windows load "/done-editing"
- * (set by the Rust `WebviewUrl::App` call).
+ * "/pairing". The reusable main window provides status and preferences.
  *
  * Applies a fallback theme immediately (based on OS light/dark preference),
  * then listens for "apply-theme" events from the Rust backend to switch to
@@ -77,8 +75,6 @@ if (root) {
     render(<PreviewComponent />, root);
   } else if (isPreviewHome) {
     render(<PreviewHome previews={COMPANION_PREVIEWS} />, root);
-  } else if (path === "/done-editing") {
-    render(<DoneEditingWindow />, root);
   } else if (path === "/pairing") {
     render(<PairingWindow />, root);
   } else {

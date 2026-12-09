@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { authSession } from "../authSession";
 import {
   COMPANION_AUTH_PROTOCOL_VERSION,
   COMPANION_PAIR_CONFIRMATION_PENDING_CODE,
@@ -295,5 +296,314 @@ describe("companionService.createArchive", () => {
         signal: controller.signal,
       }
     );
+  });
+});
+
+describe("companionService native-edit status", () => {
+  const scope = { accountId: "account-1", serverUrl: "https://sambee.example.com" };
+  const rawStatus = {
+    contract_version: 1,
+    account_id: scope.accountId,
+    server_url: `${scope.serverUrl}/`,
+    generated_at: "2026-12-09T12:00:00Z",
+    fresh_until: "2999-12-09T12:05:00Z",
+    connection: {
+      state: "connected",
+      reason_code: "connected",
+      reason: "Companion is connected.",
+    },
+    capability: {
+      automatic_sync: true,
+      platform: "windows",
+      server_contract_version: 1,
+      companion_contract_version: 1,
+      reason_code: "supported",
+      reason: "Automatic sync is supported.",
+    },
+    connection_capabilities: [
+      {
+        connection_id: "conn-1",
+        automatic_sync: true,
+        server_contract_version: 1,
+        reason_code: "supported",
+        reason: "Automatic sync is supported for this connection.",
+      },
+    ],
+    sessions: [
+      {
+        session_id: "session-1",
+        connection_id: "conn-1",
+        original_name: "report.docx",
+        local_name: "report.docx",
+        local_name_adjusted: false,
+        local_name_reason: null,
+        state: "watching",
+        observation_state: "watching",
+        sync_phase: "idle",
+        reason_code: "watching",
+        reason: "Watching the retained local copy.",
+        state_changed_at: "2026-12-09T12:00:00Z",
+        local_safety: "verified_safe",
+        app_use: "in_use",
+        app_names: ["Microsoft Word"],
+        size_bytes: 10,
+        reclaimable_bytes: 10,
+        actions: [{ id: "stop_watching", safe: true, confirmation_required: false, confirmation_message: null }],
+      },
+    ],
+    recent_sessions: [],
+    storage: {
+      used_bytes: 10,
+      budget_bytes: 1000,
+      actions: [
+        {
+          id: "remove_stopped_local_copies",
+          safe: true,
+          confirmation_required: true,
+          confirmation_message: "Only stopped, confirmed-clean copies will be removed.",
+        },
+      ],
+    },
+  };
+
+  beforeEach(() => {
+    localStorage.clear();
+    vi.clearAllMocks();
+    localStorage.setItem("companion_secret", "shared-secret");
+    vi.spyOn(authSession, "getAccessToken").mockReturnValue("sambee-browser-token");
+  });
+
+  afterEach(() => vi.restoreAllMocks());
+
+  it("uses the scoped, authenticated v1 status endpoint and removes unknown response fields", async () => {
+    mockAxiosInstance.get.mockResolvedValueOnce({
+      data: { ...rawStatus, local_working_path: "C:/private/report.docx", secret: "never-return" },
+    });
+
+    const result = await companionService.getNativeEditStatus(scope);
+
+    expect(mockAxiosInstance.get).toHaveBeenCalledWith("/native-edit/v1/status", {
+      headers: expect.objectContaining({
+        "X-Companion-Secret": expect.any(String),
+        "X-Companion-Timestamp": expect.any(String),
+        Authorization: "Bearer sambee-browser-token",
+      }),
+      params: { account_id: "account-1", server_url: "https://sambee.example.com" },
+    });
+    expect(result.accountId).toBe("account-1");
+    expect(result.sessions[0]?.originalName).toBe("report.docx");
+    expect(result.sessions[0]?.appUse).toBe("in_use");
+    expect(result.sessions[0]?.appNames).toEqual(["Microsoft Word"]);
+    expect(result.storage?.actions[0]?.id).toBe("remove_stopped_local_copies");
+    expect(result).not.toHaveProperty("local_working_path");
+    expect(result.sessions[0]).not.toHaveProperty("secret");
+  });
+
+  it("rejects an account-mismatched status response", async () => {
+    mockAxiosInstance.get.mockResolvedValueOnce({
+      data: { ...rawStatus, account_id: "another-account" },
+    });
+
+    await expect(companionService.getNativeEditStatus(scope)).rejects.toMatchObject({ code: "scope_mismatch" });
+  });
+
+  it("rejects stale activity instead of treating it as current", async () => {
+    mockAxiosInstance.get.mockResolvedValueOnce({
+      data: { ...rawStatus, fresh_until: "2020-01-01T00:00:00Z" },
+    });
+
+    await expect(companionService.getNativeEditStatus(scope)).rejects.toMatchObject({ code: "stale" });
+  });
+
+  it("sends session actions through the authenticated v1 action endpoint", async () => {
+    mockAxiosInstance.post.mockResolvedValueOnce({
+      data: {
+        accepted: true,
+        message: "Watching stopped.",
+        smb_result_path: null,
+        status: rawStatus,
+      },
+    });
+
+    const result = await companionService.performNativeEditAction(scope, "session-1", "stop_watching");
+
+    expect(mockAxiosInstance.post).toHaveBeenCalledWith(
+      "/native-edit/v1/sessions/session-1/action",
+      {
+        account_id: "account-1",
+        server_url: "https://sambee.example.com",
+        contract_version: 1,
+        action: "stop_watching",
+      },
+      {
+        headers: expect.objectContaining({
+          "X-Companion-Secret": expect.any(String),
+          "X-Companion-Timestamp": expect.any(String),
+          Authorization: "Bearer sambee-browser-token",
+        }),
+      }
+    );
+    expect(result.message).toBe("Watching stopped.");
+  });
+
+  it("downloads an authorized snapshot with the original SMB file name", async () => {
+    const blob = new Blob(["edited"], { type: "application/octet-stream" });
+    mockAxiosInstance.get.mockResolvedValueOnce({ data: blob });
+
+    const result = await companionService.downloadNativeEditSnapshot(scope, {
+      sessionId: "session-1",
+      originalName: "Original Report.docx",
+    });
+
+    expect(mockAxiosInstance.get).toHaveBeenCalledWith("/native-edit/v1/sessions/session-1/download", {
+      headers: expect.objectContaining({
+        "X-Companion-Secret": expect.any(String),
+        "X-Companion-Timestamp": expect.any(String),
+        Authorization: "Bearer sambee-browser-token",
+      }),
+      params: { account_id: "account-1", server_url: "https://sambee.example.com" },
+      responseType: "blob",
+    });
+    expect(result).toEqual({ blob, fileName: "Original Report.docx" });
+  });
+
+  it("rejects application paths instead of returning them as display names", async () => {
+    mockAxiosInstance.get.mockResolvedValueOnce({
+      data: {
+        ...rawStatus,
+        sessions: [{ ...rawStatus.sessions[0], app_names: ["C:\\Users\\private\\WINWORD.EXE"] }],
+      },
+    });
+
+    await expect(companionService.getNativeEditStatus(scope)).rejects.toMatchObject({ code: "malformed" });
+  });
+
+  it("rejects a destructive storage action without a required confirmation", async () => {
+    mockAxiosInstance.get.mockResolvedValueOnce({
+      data: {
+        ...rawStatus,
+        storage: {
+          ...rawStatus.storage,
+          actions: [{ ...rawStatus.storage.actions[0], confirmation_required: false }],
+        },
+      },
+    });
+
+    await expect(companionService.getNativeEditStatus(scope)).rejects.toMatchObject({ code: "malformed" });
+  });
+
+  it("rejects inconsistent in-use app status without display names", async () => {
+    mockAxiosInstance.get.mockResolvedValueOnce({
+      data: {
+        ...rawStatus,
+        sessions: [{ ...rawStatus.sessions[0], app_names: [] }],
+      },
+    });
+
+    await expect(companionService.getNativeEditStatus(scope)).rejects.toMatchObject({ code: "malformed" });
+  });
+
+  it("sends only a Companion-declared global storage action and parses safe results", async () => {
+    mockAxiosInstance.post.mockResolvedValueOnce({
+      data: {
+        accepted: true,
+        message: "Removed 1 stopped local copy and kept 1 copy.",
+        outcomes: [
+          {
+            session_id: "session-1",
+            original_name: "report.docx",
+            result: "removed",
+            reason: "The copy was stopped and confirmed clean.",
+          },
+          {
+            session_id: "session-2",
+            original_name: "draft.docx",
+            result: "kept",
+            reason: "The local edit needs attention.",
+          },
+        ],
+        status: rawStatus,
+      },
+    });
+
+    const result = await companionService.performNativeEditStorageAction(scope, "remove_stopped_local_copies");
+
+    expect(mockAxiosInstance.post).toHaveBeenCalledWith(
+      "/native-edit/v1/storage/action",
+      {
+        account_id: "account-1",
+        server_url: "https://sambee.example.com",
+        contract_version: 1,
+        action: "remove_stopped_local_copies",
+      },
+      {
+        headers: expect.objectContaining({
+          "X-Companion-Secret": expect.any(String),
+          "X-Companion-Timestamp": expect.any(String),
+          Authorization: "Bearer sambee-browser-token",
+        }),
+      }
+    );
+    expect(result.outcomes).toEqual([
+      {
+        sessionId: "session-1",
+        originalName: "report.docx",
+        result: "removed",
+        reason: "The copy was stopped and confirmed clean.",
+      },
+      {
+        sessionId: "session-2",
+        originalName: "draft.docx",
+        result: "kept",
+        reason: "The local edit needs attention.",
+      },
+    ]);
+  });
+
+  it("requires a current Sambee access token for every localhost native-edit operation", async () => {
+    vi.mocked(authSession.getAccessToken).mockReturnValue(null);
+
+    const attempts = [
+      () => companionService.getNativeEditStatus(scope),
+      () => companionService.performNativeEditAction(scope, "session-1", "stop_watching"),
+      () => companionService.performNativeEditStorageAction(scope, "remove_stopped_local_copies"),
+      () =>
+        companionService.downloadNativeEditSnapshot(scope, {
+          sessionId: "session-1",
+          originalName: "report.docx",
+        }),
+    ];
+
+    for (const attempt of attempts) {
+      await expect(attempt()).rejects.toMatchObject({
+        code: "authentication_required",
+        message: "Sign in to Sambee again before accessing Companion native-edit status or recovery.",
+      });
+    }
+    expect(mockAxiosInstance.get).not.toHaveBeenCalled();
+    expect(mockAxiosInstance.post).not.toHaveBeenCalled();
+    expect(authSession.getAccessToken).toHaveBeenCalledTimes(attempts.length);
+  });
+
+  it("rejects a storage outcome that exposes a local path as a file name", async () => {
+    mockAxiosInstance.post.mockResolvedValueOnce({
+      data: {
+        accepted: true,
+        message: null,
+        outcomes: [
+          {
+            session_id: "session-1",
+            original_name: "C:\\Users\\private\\report.docx",
+            result: "kept",
+            reason: "The local edit needs attention.",
+          },
+        ],
+        status: rawStatus,
+      },
+    });
+
+    await expect(companionService.performNativeEditStorageAction(scope, "remove_stopped_local_copies")).rejects.toMatchObject({
+      code: "malformed",
+    });
   });
 });

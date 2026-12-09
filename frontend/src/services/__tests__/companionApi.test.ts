@@ -142,7 +142,9 @@ describe("Companion API", () => {
   describe("getCompanionUri()", () => {
     it("does not send URI themes after pairing", async () => {
       localStorage.setItem("companion_secret", "shared-secret");
-      mockAxiosInstance.post.mockResolvedValueOnce({ data: { uri_token: "paired-token", expires_in: 60 } } as AxiosResponse);
+      mockAxiosInstance.post.mockResolvedValueOnce({
+        data: { uri_token: "paired-token", expires_in: 60, native_edit_contract_version: 1, automatic_sync: true },
+      } as AxiosResponse);
       const uri = await apiService.getCompanionUri(
         "conn-1",
         "file.txt",
@@ -154,7 +156,7 @@ describe("Companion API", () => {
     it("builds a sambee:// URI with server, token, connection, and path", async () => {
       mockAxiosInstance.defaults.baseURL = "/api";
       mockAxiosInstance.post.mockResolvedValueOnce({
-        data: { uri_token: "test-uri-token-123", expires_in: 60 },
+        data: { uri_token: "test-uri-token-123", expires_in: 60, native_edit_contract_version: 1, automatic_sync: true },
       } as AxiosResponse);
 
       const uri = await apiService.getCompanionUri("conn-1", "Documents/report.docx");
@@ -162,6 +164,8 @@ describe("Companion API", () => {
       expect(mockAxiosInstance.post).toHaveBeenCalledWith("/companion/uri-token", {
         connection_id: "conn-1",
         path: "Documents/report.docx",
+        native_edit_contract_version: 1,
+        automatic_sync: true,
       });
 
       expect(uri).toContain("sambee://open?");
@@ -169,12 +173,14 @@ describe("Companion API", () => {
       expect(uri).toContain("token=test-uri-token-123");
       expect(uri).toContain("connId=conn-1");
       expect(uri).toContain("path=Documents%2Freport.docx");
+      expect(uri).toContain("nativeEditContract=1");
+      expect(uri).toContain("mode=automatic-sync");
     });
 
     it("includes base64-encoded theme when provided", async () => {
       mockAxiosInstance.defaults.baseURL = "/api";
       mockAxiosInstance.post.mockResolvedValueOnce({
-        data: { uri_token: "tok-456", expires_in: 60 },
+        data: { uri_token: "tok-456", expires_in: 60, native_edit_contract_version: 1, automatic_sync: true },
       } as AxiosResponse);
 
       const themeJson = JSON.stringify({ id: "dark", mode: "dark", primary: { main: "#90caf9" } });
@@ -187,7 +193,7 @@ describe("Companion API", () => {
     it("omits theme parameter when not provided", async () => {
       mockAxiosInstance.defaults.baseURL = "/api";
       mockAxiosInstance.post.mockResolvedValueOnce({
-        data: { uri_token: "tok-789", expires_in: 60 },
+        data: { uri_token: "tok-789", expires_in: 60, native_edit_contract_version: 1, automatic_sync: true },
       } as AxiosResponse);
 
       const uri = await apiService.getCompanionUri("conn-3", "file.txt");
@@ -198,7 +204,7 @@ describe("Companion API", () => {
     it("encodes special characters in path", async () => {
       mockAxiosInstance.defaults.baseURL = "/api";
       mockAxiosInstance.post.mockResolvedValueOnce({
-        data: { uri_token: "tok-special", expires_in: 60 },
+        data: { uri_token: "tok-special", expires_in: 60, native_edit_contract_version: 1, automatic_sync: true },
       } as AxiosResponse);
 
       const uri = await apiService.getCompanionUri("conn-1", "My Files/report (1).docx");
@@ -222,13 +228,23 @@ describe("Companion API", () => {
     it("uses the backend server root when the API base URL is absolute", async () => {
       mockAxiosInstance.defaults.baseURL = "https://api.sambee.example.com/api";
       mockAxiosInstance.post.mockResolvedValueOnce({
-        data: { uri_token: "tok-absolute", expires_in: 60 },
+        data: { uri_token: "tok-absolute", expires_in: 60, native_edit_contract_version: 1, automatic_sync: true },
       } as AxiosResponse);
 
       const uri = await apiService.getCompanionUri("conn-4", "Documents/report.docx");
 
       expect(uri).toContain("server=https%3A%2F%2Fapi.sambee.example.com");
       expect(uri).not.toContain("server=https%3A%2F%2Fsambee.example.com");
+    });
+
+    it("fails closed when an old server does not negotiate automatic sync", async () => {
+      mockAxiosInstance.post.mockResolvedValueOnce({
+        data: { uri_token: "legacy-token", expires_in: 60 },
+      } as AxiosResponse);
+
+      await expect(apiService.getCompanionUri("conn-1", "file.txt")).rejects.toThrow(
+        "The Sambee server does not support the required automatic native-edit save contract"
+      );
     });
   });
 

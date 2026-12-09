@@ -2,16 +2,24 @@
   "native": {
     "trayPreferences": "偏好设置…",
     "trayQuit": "退出 Sambee Companion",
-    "noOperations": "没有正在进行的操作",
-    "editing": "正在编辑：{{filename}}",
-    "uploading": "正在上传（{{percent}}）：{{filename}}",
-    "uploadFailed": "上传失败：{{filename}}",
-    "downloading": "正在下载：{{filename}}",
     "preferencesTitle": "Sambee Companion — 偏好设置",
     "pairingTitle": "Sambee Companion — 配对请求",
     "appPickerTitle": "Sambee Companion — 选择应用",
-    "editingTitle": "Sambee — 正在编辑",
-    "authenticationTitle": "Sambee 身份验证"
+    "authenticationTitle": "Sambee 身份验证",
+    "trayStatusAttention": "Companion · 同步需要处理",
+    "trayStatusSyncing": "Companion · 正在同步",
+    "trayStatusWaiting": "Companion · 等待同步",
+    "trayStatusWatching": "Companion · 正在监视本地副本",
+    "trayStatusReady": "Companion · 就绪",
+    "traySessionAttention": "需要处理: {{filename}}",
+    "traySessionSyncing": "正在同步: {{filename}}",
+    "traySessionWaiting": "undefined: {{filename}}",
+    "traySessionWatching": "正在监视: {{filename}}",
+    "traySessionStopped": "未监视: {{filename}}",
+    "trayMoreCopies": "+{{count}} more retained copies",
+    "trayMigrationAttention": "Legacy edit recovery needs attention",
+    "statusTitle": "Sambee Companion — Companion 状态",
+    "nativeExportDialogTitle": "Export edited copy"
   },
   "pairing": {
     "idleMessage": "正在等待配对请求。",
@@ -44,70 +52,6 @@
     "title": "Sambee Companion",
     "idleMessage": "正在系统托盘中运行。没有正在进行的编辑操作。"
   },
-  "doneEditing": {
-    "waitingForContext": "正在等待编辑信息…",
-    "openedIn": "打开应用：{{appName}}",
-    "statusLabel": "状态：",
-    "modifiedAt": "修改时间：{{time}}",
-    "unchanged": "未修改",
-    "parseConflictError": "无法读取冲突信息",
-    "authRefreshedRetryUpload": "身份验证已刷新。请再次长按“完成编辑”以重试上传。",
-    "lifecycle": {
-      "renewalRequired": "Companion 未能在编辑会话过期前续期。请从 Sambee 重新打开文件，再尝试保存。",
-      "authFailed": "Companion 无法确认此编辑会话仍获授权。请从 Sambee 重新打开文件，开始新的编辑会话。",
-      "lockLost": "服务器上的编辑锁已失效。请从 Sambee 重新打开文件，再尝试上传。",
-      "recoveryRequired": "此编辑会话已过期，无法继续。请从 Sambee 重新打开文件，开始新的恢复流程。"
-    },
-    "buttons": {
-      "doneUpload": "✓ 完成编辑 — 长按上传",
-      "retryUpload": "✓ 完成编辑 — 长按重试上传",
-      "reopenRequired": "会话已过期 — 从 Sambee 重新打开",
-      "authFailed": "身份验证失败 — 从 Sambee 重新打开",
-      "lockLost": "编辑锁已失效 — 从 Sambee 重新打开",
-      "recoveryRequired": "需要恢复 — 从 Sambee 重新打开",
-      "doneClose": "✓ 完成编辑 — 长按关闭",
-      "uploading": "✓ 正在上传…",
-      "closing": "✓ 正在关闭…",
-      "discardHold": "长按放弃更改"
-    },
-    "aria": {
-      "confirmUpload": "长按 {{seconds}} 秒以确认上传",
-      "retryUpload": "长按 {{seconds}} 秒以在重新验证身份后重试上传",
-      "confirmClose": "长按 {{seconds}} 秒以关闭并释放编辑锁",
-      "discardChanges": "长按 {{seconds}} 秒以放弃更改",
-      "actionUnavailable": "请先从 Sambee 重新打开文件，再执行此操作",
-      "reopenInBrowser": "在浏览器中打开 Sambee 以开始新的编辑会话",
-      "uploadProgress": "上传进度"
-    }
-  },
-  "conflictDialog": {
-    "title": "⚠ 检测到冲突",
-    "body": "在你编辑期间，另一位用户修改了服务器上的文件。",
-    "labels": {
-      "yourDownload": "你下载的版本：",
-      "serverVersion": "服务器版本："
-    },
-    "actions": {
-      "overwrite": "覆盖服务器版本",
-      "saveCopy": "另存为副本",
-      "cancel": "取消"
-    },
-    "authRefreshedRetry": "身份验证已刷新。请再次选择“覆盖服务器版本”或“另存为副本”以重试上传。",
-    "lifecycle": {
-      "renewalRequired": "上传获得授权之前，编辑会话已过期。请关闭此对话框，并从 Sambee 重新打开文件。",
-      "authFailed": "Companion 无法确认此编辑会话仍获授权。请关闭此对话框，并从 Sambee 重新打开文件。",
-      "lockLost": "服务器上的编辑锁已失效。请关闭此对话框，并从 Sambee 重新打开文件。",
-      "recoveryRequired": "此编辑会话已过期，无法继续。请关闭此对话框，并从 Sambee 重新打开文件。"
-    }
-  },
-  "largeFileWarning": {
-    "title": "⚠ 大文件",
-    "body": "此文件的大小为 {{sizeMb}} MB（上限：{{limitMb}} MB）。下载和同步大文件可能较慢，并会占用大量磁盘空间。",
-    "actions": {
-      "continue": "仍要继续",
-      "cancel": "取消"
-    }
-  },
   "appPicker": {
     "title": "选择用于打开此 .{{extension}} 文件的应用",
     "loading": "正在加载可用应用…",
@@ -129,11 +73,10 @@
     "sections": {
       "pairedBrowsers": "受信任的浏览器来源",
       "localization": "语言和地区",
-      "editingBehavior": "编辑行为",
       "startup": "启动",
       "updates": "更新",
       "notifications": "通知",
-      "tempFileCleanup": "临时文件清理"
+      "automaticStorage": "Automatic SMB Storage"
     },
     "pairedBrowsersHint": "这些受信任的浏览器来源可以通过 Companion 访问本地驱动器。移除来源后，该来源必须重新请求授权。",
     "pairedBrowsersEmpty": "此 Companion 目前不信任任何浏览器来源。",
@@ -166,13 +109,6 @@
     },
     "unpairTitle": "移除受信任的来源",
     "unpairButton": "移除",
-    "conflictResolutionLabel": "上传冲突处理",
-    "conflictResolutionHint": "服务器上的文件在编辑期间发生更改时应执行的操作。",
-    "conflictActions": {
-      "ask": "每次询问",
-      "overwrite": "始终覆盖服务器上的版本",
-      "saveCopy": "始终另存为新副本"
-    },
     "startupLabel": "登录系统时启动 Sambee Companion",
     "startupHint": "建议使用本地驱动器时启用此选项。只有 Companion 正在运行时，浏览器才能访问本地驱动器。",
     "updateChannelLabel": "更新渠道",
@@ -211,32 +147,19 @@
     },
     "notificationsLabel": "显示桌面通知",
     "notificationsHint": "上传成功或失败等编辑事件发生时显示系统通知。",
-    "retentionLabel": "临时文件保留天数",
-    "retentionHint": "启动时自动删除回收站中超过此期限的临时文件。可设置为 1 至 90 天。",
     "savedIndicator": "已保存 ✓",
     "confirmUnpair": {
       "title": "移除受信任的来源？",
       "body": "{{origin}} 将无法访问本地驱动器，直到它向此 Companion 重新请求授权。",
       "unpairing": "正在移除…"
-    }
-  },
-  "recovery": {
-    "title": "发现未保存的文件",
-    "subtitle_other": "之前的会话中有 {{count}} 个文件需要处理。",
-    "detail": "{{remotePath}} — 修改时间：{{localModified}}",
-    "authRefreshedRetryUpload": "身份验证已刷新。请再次单击“上传”以重试将此文件发送到服务器。",
-    "lifecycle": {
-      "renewalRequired": "恢复的编辑会话在上传前已过期。请从 Sambee 重新打开文件，或放弃此临时副本。",
-      "authFailed": "Companion 无法确认恢复的编辑会话仍获授权。请从 Sambee 重新打开文件，或放弃此临时副本。",
-      "lockLost": "恢复的编辑会话已失去服务器上的编辑锁。请从 Sambee 重新打开文件，或放弃此临时副本。",
-      "recoveryRequired": "恢复的编辑会话已过期，无法继续。请从 Sambee 重新打开文件，或放弃此临时副本。"
     },
-    "actions": {
-      "upload": "上传",
-      "retryUpload": "重试上传",
-      "discard": "放弃",
-      "later": "稍后处理",
-      "dismissAll": "关闭所有提示"
+    "storageBudget": {
+      "label": "Automatic SMB storage budget (GiB)",
+      "hint": "Limits new automatic SMB working copies. Existing retained and unresolved edits remain available.",
+      "invalid": "Enter a whole or decimal budget from {{min}} to {{max}} GiB.",
+      "status": "{{used}} GiB used of {{budget}} GiB",
+      "unavailable": "Automatic SMB storage status is unavailable. Restart Companion and try again.",
+      "openStatus": "Open Companion status"
     }
   },
   "common": {
@@ -245,5 +168,121 @@
       "close": "关闭",
       "open": "打开"
     }
+  },
+  "nativeEditStatus": {
+    "title": "Companion 状态",
+    "subtitle": "Automatic SMB edits and retained local copies",
+    "loading": "Loading Companion status…",
+    "runtimeUnavailable": "Automatic native-edit status is unavailable. Local Drives and native app selection remain available.",
+    "windowsOnly": "Automatic SMB native editing requires Windows. Local-drive editing remains available.",
+    "summary": "Companion reads durable runtime state; a browser is not required.",
+    "overall": {
+      "needs_attention": "同步需要处理",
+      "syncing": "正在同步",
+      "waiting": "等待同步",
+      "watching": "正在监视本地副本",
+      "ready": "就绪"
+    },
+    "sessions": {
+      "title": "Retained copies",
+      "empty": "No automatic native-edit copies are retained."
+    },
+    "sessionStates": {
+      "watching": "正在监视",
+      "waiting": "等待同步",
+      "syncing": "正在同步",
+      "needs_attention": "需要处理",
+      "not_watching": "未监视",
+      "removed": "已删除"
+    },
+    "session": {
+      "localName": "本地名称：{{name}}。",
+      "changedAt": "状态更改时间：{{time}}",
+      "storage": "已保留 {{size}}；可安全回收 {{reclaimable}}。"
+    },
+    "attention": {
+      "working_file_missing": "The retained working file is missing. Companion kept the durable edit state and did not start another download.",
+      "working_file_unreadable": "Companion cannot read the retained working file. Keep the copy available and check local storage permissions.",
+      "snapshot_missing": "A protected snapshot is missing. Companion kept the working copy and paused unsafe sync.",
+      "authorization_recovery_required": "Companion paused sync because saved authorization needs renewal. Resume the same editing session from Sambee.",
+      "destination_revision_changed": "The SMB connection now points to a different destination. The old edit remains local and can be exported.",
+      "content_conflict": "The SMB file changed after the last verified version. The local edit was kept and the SMB original was not overwritten.",
+      "remote_state_unverified": "Companion cannot currently verify the SMB version. It will retry, or you can export the retained copy.",
+      "storage_budget_unavailable": "The working-copy storage budget is exhausted. Existing copies can still sync.",
+      "storage_free_space_unavailable": "Free disk space is too low for a new protected copy or snapshot. Existing unresolved data was kept."
+    },
+    "localSafety": {
+      "verified_safe": "本地编辑可用，Companion 已验证其安全。",
+      "unverified": "编辑已保留在本地，但 Companion 尚未验证其可被安全删除。",
+      "unavailable": "Companion 无法验证本地编辑。请勿删除保留的副本。"
+    },
+    "appUse": {
+      "inUse": "正由 {{names}} 使用",
+      "none": "未检测到应用",
+      "unavailable": "应用检查不可用"
+    },
+    "storage": {
+      "title": "保留的本地存储",
+      "usage": "已使用 {{used}}，共 {{budget}}",
+      "unavailable": "不可用",
+      "bytes": "{{value}} B",
+      "kib": "{{value}} KiB",
+      "mib": "{{value}} MiB",
+      "gib": "{{value}} GiB",
+      "removed": "已删除 {{name}}。",
+      "kept": "已保留 {{name}}。{{reason}}",
+      "reasons": {
+        "watching": "the copy is still watching",
+        "working_file_missing": "the working file is missing",
+        "digest_mismatch": "the file changed after confirmation",
+        "app_in_use": "an application is using it",
+        "check_inconclusive": "the safety check was inconclusive",
+        "pending_capture": "a capture is pending",
+        "pending_snapshot": "an unresolved snapshot remains",
+        "uncertain_publication": "the SMB result is uncertain",
+        "local_only_pause": "the copy is explicitly local-only",
+        "needs_attention": "recovery is required",
+        "no_confirmed_baseline": "there is no confirmed baseline",
+        "already_removed": "it was already removed",
+        "unknown": "the copy is not safe to remove"
+      }
+    },
+    "migrations": {
+      "title": "Legacy edit recovery",
+      "description": "A previous manual edit was imported without uploading or opening the old Done Editing window. Export it for safety, or explicitly discard it.",
+      "discard": "Discard legacy copy"
+    },
+    "actions": {
+      "stop_watching": "停止监视",
+      "resume_watching": "恢复监视",
+      "retry_sync": "重试同步",
+      "check_publication_status": "检查发布状态",
+      "download_edited_copy": "下载编辑后的副本",
+      "save_as_copy": "另存为副本",
+      "use_smb_version": "使用 SMB 版本",
+      "keep_local_copy_only": "仅保留本地副本",
+      "remove_local_copy": "删除本地副本",
+      "remove_stopped_local_copies": "删除已停止监视的本地副本",
+      "refresh": "Refresh",
+      "refreshing": "Refreshing…",
+      "working": "Working…"
+    },
+    "messages": {
+      "waitingForApp": "Saved locally · waiting for the app. Sync retries automatically; closing the document can help.",
+      "uncertainPublication": "The SMB publication result is unknown. Companion can check its receipt without sending another upload.",
+      "localOnly": "This copy remains local-only. Later saves are not uploaded automatically.",
+      "exportFinished": "已开始下载 {{name}}。",
+      "actionCompleted": "Companion 已接受请求。请检查刷新后的会话状态。"
+    },
+    "errors": {
+      "actionFailed": "Companion 无法完成此操作。请检查 Companion 状态并重试。",
+      "unavailable": "Status unavailable"
+    },
+    "confirm": {
+      "title": "确认 Companion 操作",
+      "body": "确认 Companion 应对保留的本地编辑执行此操作。",
+      "continue": "继续"
+    },
+    "noActionsNeeded": "No recovery action is currently required for these retained copies."
   }
 }

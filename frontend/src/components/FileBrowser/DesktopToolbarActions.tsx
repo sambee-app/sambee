@@ -1,11 +1,13 @@
 import SettingsIcon from "@mui/icons-material/Settings";
 import { Box, useTheme } from "@mui/material";
 import { BROWSER_SHORTCUTS } from "../../config/keyboardShortcuts";
+import type { CompanionNativeEditDisplayStatus } from "../../hooks/useCompanionNativeEditStatus";
 import { withShortcut } from "../../hooks/useKeyboardShortcuts";
 import { translate } from "../../i18n";
 import type { AggregateHealthSeverity } from "../../types";
 import { createEscapeHandler } from "../../utils/keyboardUtils";
 import { HealthMonitorIcon } from "../HealthMonitoring/HealthStatusIcon";
+import { CompanionStatusIcon } from "./CompanionStatusIcon";
 import { HelpMenu } from "./HelpMenu";
 import { ToolbarIconButton } from "./ToolbarIconButton";
 
@@ -17,6 +19,12 @@ export interface ToolbarSystemHealthAction {
   onOpen: () => void;
 }
 
+export interface ToolbarCompanionStatusAction {
+  status: CompanionNativeEditDisplayStatus;
+  headline: string;
+  onOpen: (restoreFocusEl: HTMLElement) => void;
+}
+
 //
 // DesktopToolbarActions
 //
@@ -25,6 +33,7 @@ interface DesktopToolbarActionsProps {
   onOpenHelp: () => void;
   onOpenDocumentation: () => void;
   onOpenSettings: () => void;
+  companionStatus?: ToolbarCompanionStatusAction;
   systemHealth?: ToolbarSystemHealthAction;
   /** Called when ESC is pressed on the settings button */
   onEscape?: () => void;
@@ -36,6 +45,7 @@ export function DesktopToolbarActions({
   onOpenHelp,
   onOpenDocumentation,
   onOpenSettings,
+  companionStatus,
   systemHealth,
   onEscape,
   disableTabFocus,
@@ -51,6 +61,23 @@ export function DesktopToolbarActions({
           headline: systemHealth.headline,
         })
       : "";
+  const companionLabel = companionStatus
+    ? translate("fileBrowser.companionStatus.toolbarTooltip", {
+        status: translate(`fileBrowser.companionStatus.statuses.${companionStatus.status}`),
+        headline: companionStatus.headline,
+      })
+    : "";
+  const companionAttention =
+    companionStatus?.status === "needs_attention"
+      ? "error"
+      : companionStatus?.status === "pairing_required" ||
+          companionStatus?.status === "update_required" ||
+          companionStatus?.status === "unreachable" ||
+          companionStatus?.status === "not_paired" ||
+          companionStatus?.status === "unavailable"
+        ? "warning"
+        : undefined;
+  const companionPaint = companionAttention ? healthIndicator?.[companionAttention] : undefined;
 
   return (
     <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
@@ -70,6 +97,27 @@ export function DesktopToolbarActions({
       >
         <SettingsIcon />
       </ToolbarIconButton>
+      {companionStatus && (
+        <ToolbarIconButton
+          label={companionLabel}
+          tooltip={companionLabel}
+          onClick={(event) => companionStatus.onOpen(event.currentTarget)}
+          onKeyDown={createEscapeHandler(onEscape)}
+          tabIndex={disableTabFocus ? -1 : undefined}
+          sx={
+            companionPaint && {
+              bgcolor: companionPaint.background,
+              color: companionPaint.foreground,
+              "&:hover": {
+                bgcolor: companionPaint.hoverBackground,
+                "@media (hover: none)": { bgcolor: companionPaint.background },
+              },
+            }
+          }
+        >
+          <CompanionStatusIcon status={companionStatus.status} />
+        </ToolbarIconButton>
+      )}
       {systemHealth && (systemHealth.visible || systemHealth.checkingVisibility) && (
         <ToolbarIconButton
           label={healthLabel}
