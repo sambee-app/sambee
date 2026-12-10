@@ -198,6 +198,8 @@ Directory events and quiet periods request a capture attempt. They do not prove 
 
 On Windows, capture opens the selected regular file without following redirects and denies concurrent data writes while the handle is read into a private staging file. It verifies the path and file identity before and after capture. It releases the handle before network work starts.
 
+Companion flushes the staged file through its writable handle. It uses a write-through rename before it records the snapshot in the journal.
+
 If an app holds the working file in a conflicting way, Companion keeps the file, reports **Waiting for the app**, and retries with bounded backoff. It does not terminate the app, force a handle closed, or use a share-all timer read as a fallback.
 
 ## Session and Observation Lifetime
@@ -243,11 +245,13 @@ Companion retains enough local data to recover without another Save.
 
 - **Download edited copy** streams an already captured snapshot through the authenticated localhost API and does not write to SMB.
 - **Save as copy** creates a unique SMB sibling with create-only semantics and does not change the sync target.
-- **Use SMB version** is a separate local reset. Companion protects the replacement and discards the pending local version only after the reset is durable.
+- **Use SMB version** is a separate local reset. Windows does not provide a verified replacement in this implementation, so Companion leaves the working copy and conflict unchanged. Never release file protection to retry replacement by name. The reset journal records the old and new digests before replacement. On restart, a match with the old digest keeps the conflict, a match with the new version confirms the new baseline, and an unverified result keeps the snapshot and pauses sync.
 - **Stop watching** preserves the working copy and unresolved snapshots but fences new capture attempts.
 - **Remove local copy** is allowed only after stop, safety checks, and serialization with the target worker.
 
 The authenticated browser status response and the Companion tray use the same persisted target state and commands.
+
+Passive status polling does not query Windows Restart Manager. Companion checks application use while its status window is visible or when the user requests an explicit removal check.
 
 ## Critical Distinction Contributors Must Preserve
 

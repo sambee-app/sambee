@@ -64,13 +64,16 @@ pub(crate) mod windows {
     use std::os::windows::fs::OpenOptionsExt;
     use std::os::windows::io::AsRawHandle;
     use std::path::{Path, PathBuf};
+    use windows::core::PCWSTR;
     use windows::Win32::Foundation::{GENERIC_READ, HANDLE};
     use windows::Win32::Globalization::{CompareStringOrdinal, CSTR_EQUAL};
     use windows::Win32::Storage::FileSystem::{
-        FileAttributeTagInfo, FileIdInfo, GetFileInformationByHandle, GetFileInformationByHandleEx, GetFinalPathNameByHandleW,
-        BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_TAG_INFO,
-        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_ID_INFO, FILE_INFO_BY_HANDLE_CLASS, FILE_NAME_NORMALIZED,
-        FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_MODE, FILE_SHARE_READ, GETFINALPATHNAMEBYHANDLE_FLAGS, VOLUME_NAME_DOS,
+        FileAttributeTagInfo, FileBasicInfo, FileDispositionInfo, FileIdInfo, GetFileInformationByHandle, GetFileInformationByHandleEx,
+        GetFinalPathNameByHandleW, MoveFileExW, SetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION, DELETE, FILE_ATTRIBUTE_DIRECTORY,
+        FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_READONLY, FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_TAG_INFO, FILE_BASIC_INFO,
+        FILE_DISPOSITION_INFO, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_ID_INFO, FILE_INFO_BY_HANDLE_CLASS,
+        FILE_NAME_NORMALIZED, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_MODE, FILE_SHARE_READ, FILE_WRITE_ATTRIBUTES,
+        GETFINALPATHNAMEBYHANDLE_FLAGS, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MOVE_FILE_FLAGS, VOLUME_NAME_DOS,
     };
 
     pub(crate) const CAPTURE_SHARE_MODE: FILE_SHARE_MODE = FILE_SHARE_MODE(FILE_SHARE_READ.0 | FILE_SHARE_DELETE.0);
@@ -104,6 +107,11 @@ pub(crate) mod windows {
         open_regular_file(path, GENERIC_READ.0, CAPTURE_SHARE_MODE)
     }
 
+    pub(crate) fn open_capture_name_probe(path: &Path) -> Result<(File, FileState), RegularFileError> {
+        // Attribute-only opens do not break or wait for a break of our RH oplock.
+        open_regular_file(path, FILE_READ_ATTRIBUTES.0, PROBE_SHARE_MODE)
+    }
+
     pub(crate) fn open_probe(path: &Path) -> Result<(File, FileState), RegularFileError> {
         open_regular_file(path, GENERIC_READ.0 | FILE_READ_ATTRIBUTES.0, PROBE_SHARE_MODE)
     }
@@ -122,6 +130,86 @@ pub(crate) mod windows {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "the directory is a reparse point"));
         }
         Ok(file)
+    }
+
+    pub(crate) fn mark_read_only(file: &File) -> io::Result<()> {
+        let current = attributes(file)?.FileAttributes;
+        if current & FILE_ATTRIBUTE_READONLY.0 == 0 {
+            set_attributes(file, (current & !FILE_ATTRIBUTE_NORMAL.0) | FILE_ATTRIBUTE_READONLY.0)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn remove_immutable_file(path: &Path) -> io::Result<()> {
+        let file = OpenOptions::new()
+            .access_mode(DELETE.0 | FILE_READ_ATTRIBUTES.0 | FILE_WRITE_ATTRIBUTES.0)
+            .share_mode(DELETE_GUARD_SHARE_MODE.0)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT.0)
+            .open(path)?;
+        let current = attributes(&file)?.FileAttributes;
+        if current & (FILE_ATTRIBUTE_DIRECTORY.0 | FILE_ATTRIBUTE_REPARSE_POINT.0) != 0 {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "the snapshot is not an ordinary file"));
+        }
+        let read_only = current & FILE_ATTRIBUTE_READONLY.0 != 0;
+        if read_only {
+            let writable = current & !FILE_ATTRIBUTE_READONLY.0;
+            set_attributes(&file, if writable == 0 { FILE_ATTRIBUTE_NORMAL.0 } else { writable })?;
+        }
+
+        let removal = set_file_information(&file, FileDispositionInfo, &FILE_DISPOSITION_INFO { DeleteFile: true });
+        if let Err(error) = removal {
+            if read_only {
+                if let Err(restore) = set_attributes(&file, current) {
+                    return Err(io::Error::other(format!(
+                        "could not delete the snapshot ({error}) or restore its read-only attribute ({restore})"
+                    )));
+                }
+            }
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn rename_file_write_through(source: &Path, destination: &Path) -> io::Result<()> {
+        move_file_write_through(source, destination, MOVE_FILE_FLAGS::default())
+    }
+
+    /// Replaces a private file, not an editor working copy.
+    pub(crate) fn replace_file_write_through(source: &Path, destination: &Path) -> io::Result<()> {
+        move_file_write_through(source, destination, MOVEFILE_REPLACE_EXISTING)
+    }
+
+    fn move_file_write_through(source: &Path, destination: &Path, options: MOVE_FILE_FLAGS) -> io::Result<()> {
+        fn native_path(path: &Path) -> io::Result<Vec<u16>> {
+            let path = std::path::absolute(path)?;
+            let name = path
+                .file_name()
+                .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "the snapshot path has no filename"))?;
+            let directory = std::fs::canonicalize(
+                path.parent()
+                    .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "the snapshot path has no parent directory"))?,
+            )?;
+            let mut units: Vec<_> = directory.join(name).as_os_str().encode_wide().collect();
+            if units.contains(&0) {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "the snapshot path contains a null character",
+                ));
+            }
+            units.push(0);
+            Ok(units)
+        }
+
+        let source = native_path(source)?;
+        let destination = native_path(destination)?;
+        unsafe {
+            MoveFileExW(
+                PCWSTR(source.as_ptr()),
+                PCWSTR(destination.as_ptr()),
+                options | MOVEFILE_WRITE_THROUGH,
+            )
+        }?;
+        Ok(())
     }
 
     pub(crate) fn inspect_regular_file(file: &File) -> Result<FileState, RegularFileError> {
@@ -236,29 +324,53 @@ pub(crate) mod windows {
         }?;
         Ok(())
     }
+
+    fn set_attributes(file: &File, attributes: u32) -> io::Result<()> {
+        set_file_information(
+            file,
+            FileBasicInfo,
+            &FILE_BASIC_INFO {
+                FileAttributes: attributes,
+                ..Default::default()
+            },
+        )
+    }
+
+    fn set_file_information<T>(file: &File, class: FILE_INFO_BY_HANDLE_CLASS, value: &T) -> io::Result<()> {
+        unsafe {
+            SetFileInformationByHandle(
+                HANDLE(file.as_raw_handle()),
+                class,
+                std::ptr::from_ref(value).cast(),
+                size_of::<T>() as u32,
+            )
+        }?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::resolve_relative_path;
-    use std::path::{Path, PathBuf};
+    use std::path::Path;
 
     #[test]
     fn resolves_only_an_ordinary_relative_name() {
+        let workspace = std::path::absolute("workspace").unwrap();
         assert_eq!(
-            resolve_relative_path(Path::new("/private/workspace"), Path::new("target/document.docx")).unwrap(),
-            PathBuf::from("/private/workspace/target/document.docx")
+            resolve_relative_path(&workspace, Path::new("target/document.docx")).unwrap(),
+            workspace.join("target/document.docx")
         );
         assert_eq!(
             resolve_relative_path(Path::new("workspace"), Path::new("file")).err(),
             Some(super::RelativePathError::WorkspaceNotAbsolute)
         );
         assert_eq!(
-            resolve_relative_path(Path::new("/workspace"), Path::new("../file")).err(),
+            resolve_relative_path(&workspace, Path::new("../file")).err(),
             Some(super::RelativePathError::NotOrdinary)
         );
         assert_eq!(
-            resolve_relative_path(Path::new("/workspace"), Path::new("")).err(),
+            resolve_relative_path(&workspace, Path::new("")).err(),
             Some(super::RelativePathError::Empty)
         );
     }
@@ -270,5 +382,25 @@ mod tests {
             resolve_relative_path(Path::new(r"C:\workspace"), Path::new(r"file.txt:stream")).err(),
             Some(super::RelativePathError::NotOrdinary)
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn replaces_an_existing_private_journal_with_the_flushed_candidate() {
+        use std::fs;
+        use std::io::Write;
+
+        let directory = tempfile::tempdir().unwrap();
+        let source = directory.path().join("journal.partial");
+        let destination = directory.path().join("journal.json");
+        fs::write(&destination, b"old intent").unwrap();
+        let mut candidate = fs::File::create(&source).unwrap();
+        candidate.write_all(b"new intent").unwrap();
+        candidate.sync_all().unwrap();
+        drop(candidate);
+
+        super::windows::replace_file_write_through(&source, &destination).unwrap();
+        assert_eq!(fs::read(&destination).unwrap(), b"new intent");
+        assert!(!source.exists());
     }
 }

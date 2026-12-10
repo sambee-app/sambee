@@ -42,7 +42,12 @@ from app.services.archive.extraction import extract_archive_to_new_paths
 from app.services.archive.target_write import TargetWriteFailure
 from app.services.content_transfer import SourceDeleteError, SourceDeletionOutcomeUnknown
 from app.services.cross_connection import cross_connection_move
-from app.storage.smb import SMB_FILETIME_TICKS_PER_SECOND, SMBBackend, _resolve_native_edit_rename_destination
+from app.storage.smb import (
+    SMB_FILETIME_TICKS_PER_SECOND,
+    SMB_READ_CHUNK_TIMEOUT_SECONDS,
+    SMBBackend,
+    _resolve_native_edit_rename_destination,
+)
 from app.storage.smb_errors import SMBMutationUncertain, SMBNativeEditPublicationUnsupported
 
 _LIVE_SMB_ENVIRONMENT_VARIABLES = ("TEST_SMB_HOST", "TEST_SMB_SHARE", "TEST_SMB_USERNAME", "TEST_SMB_PASSWORD")
@@ -1898,12 +1903,24 @@ class TestTransferPublication:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("replace", [False, True])
-async def test_native_edit_publication_keeps_protected_stage_handle_through_rename(replace: bool) -> None:
+@pytest.mark.parametrize(
+    ("replace", "rejection", "expected_error"),
+    [
+        (False, None, None),
+        (True, None, None),
+        (True, NtStatus.STATUS_NOT_SUPPORTED, SMBNativeEditPublicationUnsupported),
+        (True, NtStatus.STATUS_INVALID_PARAMETER, SMBNativeEditPublicationUnsupported),
+        (False, NtStatus.STATUS_OBJECT_NAME_COLLISION, FileExistsError),
+        (True, NtStatus.STATUS_ACCESS_DENIED, PermissionError),
+    ],
+)
+async def test_native_edit_publication_keeps_protected_stage_handle_through_rename(
+    replace: bool, rejection: int | None, expected_error: type[Exception] | None
+) -> None:
     backend = SMBBackend(host="server.local", share_name="share", username="user", password="pass")
     candidate_handle = MagicMock()
     candidate_handle.write.side_effect = [3]
-    candidate_handle.read.side_effect = [b"new", b""]
+    candidate_handle.read.side_effect = [b"n", b"ew", b""]
     candidate_handle.fd.connection.server_guid = "server-guid"
     candidate_handle.fd.tree_connect.share_name = r"\share"
 
@@ -1916,6 +1933,8 @@ async def test_native_edit_publication_keeps_protected_stage_handle_through_rena
     stage_directory_handle.fd.file_attributes = FileAttributes.FILE_ATTRIBUTE_DIRECTORY
     transaction = MagicMock()
     transaction.__enter__.return_value = transaction
+    if rejection is not None:
+        transaction.__exit__.side_effect = [SMBOSError(rejection, "candidate"), None]
 
     handle_was_open_at_fence = False
 
@@ -1935,8 +1954,9 @@ async def test_native_edit_publication_keeps_protected_stage_handle_through_rena
         patch("app.storage.smb.set_info") as set_info,
         patch("app.storage.smb.smbclient.replace") as path_replace,
         patch("app.storage.smb.smbclient.rename") as path_rename,
+        patch.object(backend, "_run_blocking_smb_call", wraps=backend._run_blocking_smb_call) as blocking,
     ):
-        written = await backend.stage_and_publish_native_edit_from_stream(
+        publish = backend.stage_and_publish_native_edit_from_stream(
             "docs/report.docx",
             chunks(),
             expected_size=3,
@@ -1944,8 +1964,15 @@ async def test_native_edit_publication_keeps_protected_stage_handle_through_rena
             replace=replace,
             before_publish=before_publish,
         )
+        if expected_error is None:
+            assert await publish == 3
+        else:
+            with pytest.raises(expected_error):
+                await publish
 
-    assert written == 3
+    reads = [entry for entry in blocking.await_args_list if entry.args[0] == "read protected native-edit stage chunk"]
+    assert len(reads) == 3
+    assert all(entry.args[2] == SMB_READ_CHUNK_TIMEOUT_SECONDS for entry in reads)
     assert handle_was_open_at_fence
     open_path = open_file.call_args.args[0]
     assert "\\docs\\.sambee\\" in open_path
@@ -1956,9 +1983,16 @@ async def test_native_edit_publication_keeps_protected_stage_handle_through_rena
     assert "d" not in directory_open.call_args.kwargs["share_access"]
     stage_directory_handle.open.assert_called_once()
     stage_directory_handle.close.assert_called_once()
-    rename_information = set_info.call_args.args[1]
+    rename_information = set_info.call_args_list[0].args[1]
     assert rename_information["replace_if_exists"].get_value() is replace
     assert rename_information["file_name"].get_value() == r"\docs\report.docx"
+    if expected_error is None:
+        assert set_info.call_count == 1
+    else:
+        assert set_info.call_count == 2
+        disposition = set_info.call_args_list[1].args[1]
+        assert isinstance(disposition, FileDispositionInformation)
+        assert disposition["delete_pending"].get_value() is True
     candidate_handle.close.assert_called_once()
     destination_raw.close.assert_called_once()
     path_replace.assert_not_called()

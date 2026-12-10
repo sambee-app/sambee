@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use serde::Serialize;
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Manager, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 
 use crate::sync::automatic::{
@@ -260,6 +260,7 @@ fn actions_for(session: &AutomaticSessionView, snapshots: &[AutomaticSnapshotVie
 
 fn retry_sync_is_safe(session: &AutomaticSessionView, snapshots: &[AutomaticSnapshotView]) -> bool {
     if session.observation != ObservationState::Watching
+        || session.sync_phase == SyncPhase::Publishing
         || session.has_uncertain_publication
         || session.has_local_only_pause
         || snapshots.iter().any(|snapshot| {
@@ -324,10 +325,27 @@ fn removal_reason_code(blocker: RemovalBlocker) -> &'static str {
     }
 }
 
-async fn build_session_status(runtime: &AutomaticNativeEditRuntime, session: AutomaticSessionView) -> LocalNativeEditSessionStatus {
+fn status_window_visible(window: &WebviewWindow) -> bool {
+    cfg!(windows)
+        && window.label() == crate::MAIN_WINDOW_LABEL
+        && window.is_visible().unwrap_or(false)
+        && !window.is_minimized().unwrap_or(true)
+}
+
+async fn build_session_status(
+    runtime: &AutomaticNativeEditRuntime,
+    session: AutomaticSessionView,
+    status_window: Option<&WebviewWindow>,
+) -> LocalNativeEditSessionStatus {
     let scope = scope_for(&session);
     let snapshots = runtime.snapshot_status(&scope, &session.session_id).await.unwrap_or_default();
-    let preparation = runtime.prepare_safe_removal(&scope, &session.session_id).await.ok();
+    let preparation = match status_window.filter(|window| session.lifecycle == TargetLifecycle::Active && status_window_visible(window)) {
+        Some(window) => runtime
+            .prepare_safe_removal_while(&scope, &session.session_id, || status_window_visible(window))
+            .await
+            .ok(),
+        None => None,
+    };
     let removable = preparation
         .as_ref()
         .is_some_and(|preparation| preparation.eligibility == RemovalEligibility::Eligible);
@@ -335,7 +353,9 @@ async fn build_session_status(runtime: &AutomaticNativeEditRuntime, session: Aut
         .as_ref()
         .map(|preparation| preparation.applications.clone())
         .unwrap_or_default();
-    let app_use_available = preparation.is_some();
+    let app_use_available = preparation
+        .as_ref()
+        .is_some_and(|preparation| preparation.check.app_in_use.is_some());
     let local_safety = if removable {
         "verified_safe"
     } else if preparation
@@ -373,7 +393,11 @@ async fn build_session_status(runtime: &AutomaticNativeEditRuntime, session: Aut
 }
 
 #[tauri::command]
-pub async fn get_native_edit_status(app: AppHandle) -> Result<LocalNativeEditStatus, String> {
+pub async fn get_native_edit_status(
+    app: AppHandle,
+    window: WebviewWindow,
+    include_dialog_details: Option<bool>,
+) -> Result<LocalNativeEditStatus, String> {
     let Some(runtime_state) = app.try_state::<AutomaticNativeEditRuntime>() else {
         return Ok(LocalNativeEditStatus {
             runtime_available: false,
@@ -386,14 +410,15 @@ pub async fn get_native_edit_status(app: AppHandle) -> Result<LocalNativeEditSta
     };
     let runtime = runtime_state.inner().clone();
     let mut inventory = runtime.local_session_inventory().await;
+    let migrations = runtime.unresolved_migrations().await;
+    let overall = overall_status(&inventory, migrations.len());
+    let status_window = include_dialog_details.unwrap_or(false).then_some(&window);
     inventory.sort_by_key(|session| std::cmp::Reverse(session.state_changed_at_epoch_seconds));
     inventory.truncate(MAX_UI_SESSIONS);
     let mut sessions = Vec::with_capacity(inventory.len());
     for session in inventory {
-        sessions.push(build_session_status(&runtime, session).await);
+        sessions.push(build_session_status(&runtime, session, status_window).await);
     }
-    let migrations = runtime.unresolved_migrations().await;
-    let migration_count = migrations.len();
     let migrations = migrations
         .into_iter()
         .map(|migration| LocalNativeEditMigrationStatus {
@@ -404,7 +429,6 @@ pub async fn get_native_edit_status(app: AppHandle) -> Result<LocalNativeEditSta
         })
         .collect();
     let storage = Some(runtime.storage_summary().await);
-    let overall = overall_status(&runtime.local_session_inventory().await, migration_count);
     Ok(LocalNativeEditStatus {
         runtime_available: true,
         automatic_smb_supported: cfg!(windows),

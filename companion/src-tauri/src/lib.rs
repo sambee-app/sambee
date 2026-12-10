@@ -865,7 +865,12 @@ pub fn run() {
                         }
                     }
 
-                    let _ = window.hide();
+                    match window.hide() {
+                        Ok(()) => {
+                            let _ = window.emit("companion-main-window-hidden", ());
+                        }
+                        Err(error) => warn!("Could not hide Companion window: {error}"),
+                    }
                     info!("Companion window '{}' close intercepted — hidden to tray", window.label());
                 } else if window.label() == PAIRING_WINDOW_LABEL {
                     api.prevent_close();

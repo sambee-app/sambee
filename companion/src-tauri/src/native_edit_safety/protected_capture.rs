@@ -10,6 +10,25 @@ pub const MAX_CAPTURE_CHUNK_BYTES: usize = 1024 * 1024;
 pub const DEFAULT_CAPTURE_MAX_BYTES: u64 = 1024 * 1024 * 1024;
 pub const DEFAULT_CAPTURE_MAX_DURATION: Duration = Duration::from_secs(300);
 
+/// Removes a private snapshot or staging file, including a read-only Windows file.
+pub(crate) fn remove_immutable_file(path: &Path) -> io::Result<()> {
+    #[cfg(windows)]
+    let removal = super::file_identity::windows::remove_immutable_file(path);
+    #[cfg(not(windows))]
+    let removal = std::fs::remove_file(path);
+
+    match removal {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        result => result,
+    }
+}
+
+/// Publishes a flushed snapshot without overwriting a file or copying between volumes.
+#[cfg(windows)]
+pub(crate) fn rename_snapshot_write_through(source: &Path, destination: &Path) -> io::Result<()> {
+    super::file_identity::windows::rename_file_write_through(source, destination)
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct CaptureLimits {
     pub chunk_bytes: usize,
@@ -145,12 +164,12 @@ mod windows_impl {
     use crate::native_edit_safety::file_identity::{
         resolve_relative_path,
         windows::{
-            expected_resolved_path, final_path, inspect_regular_file, open_directory, open_read_only_capture, path_matches,
-            RegularFileError, CAPTURE_SHARE_MODE,
+            expected_resolved_path, final_path, inspect_regular_file, mark_read_only, open_capture_name_probe, open_directory,
+            open_read_only_capture, path_matches, RegularFileError, CAPTURE_SHARE_MODE,
         },
     };
     use sha2::{Digest, Sha256};
-    use std::fs::{self, File, OpenOptions};
+    use std::fs::{File, OpenOptions};
     use std::io::{self, Read, Write};
     use std::mem::size_of;
     use std::os::windows::fs::OpenOptionsExt;
@@ -160,17 +179,16 @@ mod windows_impl {
     use std::time::Instant;
     use windows::core::PCWSTR;
     use windows::Win32::Foundation::{
-        ERROR_FILE_NOT_FOUND, ERROR_INVALID_FUNCTION, ERROR_INVALID_PARAMETER, ERROR_IO_PENDING, ERROR_NOT_FOUND, ERROR_NOT_SUPPORTED,
-        ERROR_OPERATION_ABORTED, ERROR_OPLOCK_NOT_GRANTED, ERROR_PATH_NOT_FOUND, ERROR_SHARING_VIOLATION, GENERIC_READ, HANDLE,
-        WAIT_OBJECT_0, WAIT_TIMEOUT,
+        ERROR_FILE_NOT_FOUND, ERROR_IO_PENDING, ERROR_NOT_FOUND, ERROR_OPERATION_ABORTED, ERROR_OPLOCK_NOT_GRANTED, ERROR_PATH_NOT_FOUND,
+        ERROR_SHARING_VIOLATION, GENERIC_READ, HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT,
     };
     use windows::Win32::Storage::FileSystem::{
-        FlushFileBuffers, FILE_FLAG_OPEN_REPARSE_POINT, FILE_FLAG_OVERLAPPED, FILE_SHARE_DELETE, FILE_SHARE_MODE, FILE_SHARE_READ,
+        FILE_FLAG_OPEN_REPARSE_POINT, FILE_FLAG_OVERLAPPED, FILE_FLAG_WRITE_THROUGH, FILE_SHARE_DELETE, FILE_SHARE_MODE, FILE_SHARE_READ,
         FILE_SHARE_WRITE,
     };
     use windows::Win32::System::Ioctl::{
-        FSCTL_REQUEST_FILTER_OPLOCK, FSCTL_REQUEST_OPLOCK, OPLOCK_LEVEL_CACHE_HANDLE, OPLOCK_LEVEL_CACHE_READ, OPLOCK_LEVEL_CACHE_WRITE,
-        REQUEST_OPLOCK_CURRENT_VERSION, REQUEST_OPLOCK_INPUT_BUFFER, REQUEST_OPLOCK_INPUT_FLAG_REQUEST, REQUEST_OPLOCK_OUTPUT_BUFFER,
+        FSCTL_REQUEST_OPLOCK, OPLOCK_LEVEL_CACHE_HANDLE, OPLOCK_LEVEL_CACHE_READ, REQUEST_OPLOCK_CURRENT_VERSION,
+        REQUEST_OPLOCK_INPUT_BUFFER, REQUEST_OPLOCK_INPUT_FLAG_REQUEST, REQUEST_OPLOCK_OUTPUT_BUFFER,
         REQUEST_OPLOCK_OUTPUT_FLAG_WRITABLE_SECTION_PRESENT,
     };
     use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
@@ -259,10 +277,10 @@ mod windows_impl {
             }
             verify_selected_name(&selected_path, &expected_selected_path, state(initial_state))?;
             oplock.finish_capture()?;
+            drop(source);
 
             staging.sync_and_make_immutable()?;
-            drop(source);
-            let staging_path = staging.finish()?;
+            let staging_path = staging.finish();
 
             Ok(CapturedFile {
                 staging_path,
@@ -328,11 +346,10 @@ mod windows_impl {
             let input = REQUEST_OPLOCK_INPUT_BUFFER {
                 StructureVersion: REQUEST_OPLOCK_CURRENT_VERSION as u16,
                 StructureLength: size_of::<REQUEST_OPLOCK_INPUT_BUFFER>() as u16,
-                RequestedOplockLevel: OPLOCK_LEVEL_CACHE_READ | OPLOCK_LEVEL_CACHE_WRITE | OPLOCK_LEVEL_CACHE_HANDLE,
+                // RH can coexist with the read handle and still breaks on rename.
+                RequestedOplockLevel: OPLOCK_LEVEL_CACHE_READ | OPLOCK_LEVEL_CACHE_HANDLE,
                 Flags: REQUEST_OPLOCK_INPUT_FLAG_REQUEST,
             };
-            let mut returned = 0;
-
             let mut watch = Self {
                 file,
                 event,
@@ -348,33 +365,7 @@ mod windows_impl {
                     size_of::<REQUEST_OPLOCK_INPUT_BUFFER>() as u32,
                     Some(ptr::from_mut(&mut *watch.output).cast()),
                     size_of::<REQUEST_OPLOCK_OUTPUT_BUFFER>() as u32,
-                    Some(&mut returned),
-                    Some(&mut *watch.overlapped),
-                )
-            };
-            match result {
-                Err(error) if windows_error_code(&error) == ERROR_IO_PENDING.0 => {
-                    watch.pending = true;
-                    return Ok(watch);
-                }
-                Err(error) if is_oplock_unsupported(windows_error_code(&error)) => {}
-                Err(error) => {
-                    return Err(PendingError {
-                        code: windows_error_code(&error),
-                    })
-                }
-                Ok(()) => return Err(PendingError { code: 0 }),
-            }
-
-            let result = unsafe {
-                DeviceIoControl(
-                    HANDLE(watch.file.as_raw_handle()),
-                    FSCTL_REQUEST_FILTER_OPLOCK,
                     None,
-                    0,
-                    None,
-                    0,
-                    Some(&mut returned),
                     Some(&mut *watch.overlapped),
                 )
             };
@@ -465,20 +456,25 @@ mod windows_impl {
         file: Option<File>,
         path: PathBuf,
         committed: bool,
-        directory: PathBuf,
     }
 
     impl StagingFile {
         fn create(directory: &Path) -> Result<Self, CaptureError> {
             for _ in 0..MAX_STAGING_CREATE_ATTEMPTS {
                 let path = directory.join(format!(".sambee-capture-{}.partial", uuid::Uuid::new_v4()));
-                match OpenOptions::new().write(true).create_new(true).share_mode(0).open(&path) {
+                match OpenOptions::new()
+                    .read(true)
+                    .write(true)
+                    .create_new(true)
+                    .share_mode(0)
+                    .custom_flags(FILE_FLAG_WRITE_THROUGH.0)
+                    .open(&path)
+                {
                     Ok(file) => {
                         return Ok(Self {
                             file: Some(file),
                             path,
                             committed: false,
-                            directory: directory.to_owned(),
                         });
                     }
                     Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
@@ -501,43 +497,20 @@ mod windows_impl {
 
         fn sync_and_make_immutable(&mut self) -> Result<(), CaptureError> {
             let file = self.file.as_mut().expect("staging file remains open before durability");
-            file.flush().map_err(CaptureError::StagingIo)?;
-            file.sync_all().map_err(CaptureError::StagingIo)?;
-            let mut permissions = fs::metadata(&self.path).map_err(CaptureError::StagingIo)?.permissions();
-            permissions.set_readonly(true);
-            fs::set_permissions(&self.path, permissions).map_err(CaptureError::StagingIo)?;
+            mark_read_only(file).map_err(CaptureError::StagingIo)?;
+            // Windows flushes data and metadata through the writable file handle.
             file.sync_all().map_err(CaptureError::StagingIo)
         }
 
-        fn finish(&mut self) -> Result<PathBuf, CaptureError> {
+        fn finish(&mut self) -> PathBuf {
             drop(self.file.take());
-            let directory = open_directory(
-                &self.directory,
-                FILE_SHARE_MODE(FILE_SHARE_READ.0 | FILE_SHARE_WRITE.0 | FILE_SHARE_DELETE.0),
-            )
-            .map_err(CaptureError::StagingIo)?;
-            unsafe { FlushFileBuffers(HANDLE(directory.as_raw_handle())) }
-                .map_err(std::io::Error::from)
-                .map_err(CaptureError::StagingIo)?;
             self.committed = true;
-            Ok(self.path.clone())
+            self.path.clone()
         }
 
         fn discard(&mut self) -> io::Result<()> {
             drop(self.file.take());
-            match fs::metadata(&self.path) {
-                Ok(metadata) => {
-                    let mut permissions = metadata.permissions();
-                    permissions.set_readonly(false);
-                    fs::set_permissions(&self.path, permissions)?;
-                }
-                Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                    self.committed = true;
-                    return Ok(());
-                }
-                Err(error) => return Err(error),
-            }
-            fs::remove_file(&self.path)?;
+            super::remove_immutable_file(&self.path)?;
             self.committed = true;
             Ok(())
         }
@@ -552,7 +525,7 @@ mod windows_impl {
     }
 
     fn verify_selected_name(path: &Path, expected_path: &Path, initial: CaptureFileState) -> Result<(), CaptureError> {
-        let (probe, found) = crate::native_edit_safety::file_identity::windows::open_probe(path).map_err(|error| match error {
+        let (probe, found) = open_capture_name_probe(path).map_err(|error| match error {
             RegularFileError::ReparsePoint => CaptureError::RedirectedPath,
             RegularFileError::NotRegular => CaptureError::NotRegularFile,
             RegularFileError::Io(error) => {
@@ -602,10 +575,6 @@ mod windows_impl {
             code if code == 0 => CaptureError::ProtectionUnavailable { code: 0 },
             code => CaptureError::ProtectionUnavailable { code },
         }
-    }
-
-    fn is_oplock_unsupported(code: u32) -> bool {
-        code == ERROR_INVALID_FUNCTION.0 || code == ERROR_INVALID_PARAMETER.0 || code == ERROR_NOT_SUPPORTED.0
     }
 
     fn raw_error_code(error: &io::Error) -> u32 {
@@ -696,19 +665,35 @@ mod tests {
         ));
     }
 
+    #[test]
+    fn removes_read_only_private_file_and_accepts_a_missing_file() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("snapshot");
+        std::fs::write(&path, b"snapshot").unwrap();
+        let mut permissions = std::fs::metadata(&path).unwrap().permissions();
+        permissions.set_readonly(true);
+        std::fs::set_permissions(&path, permissions).unwrap();
+
+        super::remove_immutable_file(&path).unwrap();
+        assert!(!path.exists());
+        super::remove_immutable_file(&path).unwrap();
+    }
+
     #[cfg(windows)]
     mod native {
-        use super::super::{windows_impl::capture_with_checkpoint, CaptureCheckpoint, CaptureError, CaptureLimits, CaptureRequest};
+        use super::super::{
+            remove_immutable_file, rename_snapshot_write_through, windows_impl::capture_with_checkpoint, CaptureCheckpoint, CaptureError,
+            CaptureLimits, CaptureRequest,
+        };
         use sha2::{Digest, Sha256};
-        use std::fs::{self, File, OpenOptions};
-        use std::io::{Read, Seek, SeekFrom, Write};
+        use std::fs::{self, OpenOptions};
+        use std::io::{Seek, SeekFrom, Write};
         use std::os::windows::fs::OpenOptionsExt;
         use std::path::Path;
         use std::sync::mpsc;
         use std::thread;
         use std::time::Duration;
-        use windows::Win32::Foundation::ERROR_SHARING_VIOLATION;
-        use windows::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};
+        use windows::Win32::Storage::FileSystem::{FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE};
 
         fn request<'a>(workspace: &'a tempfile::TempDir, chunk_bytes: usize) -> CaptureRequest<'a> {
             CaptureRequest {
@@ -737,7 +722,8 @@ mod tests {
             let capture = super::super::capture_protected_file(request(&workspace, 1024)).unwrap();
             assert_eq!(capture.byte_len, 0);
             assert_eq!(capture.sha256, <[u8; 32]>::from(Sha256::digest([])));
-            assert!(capture.staging_path.is_file());
+            assert!(fs::metadata(&capture.staging_path).unwrap().permissions().readonly());
+            remove_immutable_file(&capture.staging_path).unwrap();
         }
 
         #[test]
@@ -762,59 +748,77 @@ mod tests {
             let workspace = workspace();
             let path = workspace.path().join("selected/document.bin");
             fs::write(&path, [1_u8; 4096]).unwrap();
-            let mut replaced = false;
+            let new_path = path.with_extension("replacement");
+            fs::write(&new_path, [2_u8; 4096]).unwrap();
+            let (start_tx, start_rx) = mpsc::channel();
             let (attempted_tx, attempted_rx) = mpsc::channel();
-            let replacement_path = path.clone();
             let replacement = thread::spawn(move || {
-                let replacement = replacement_path.with_extension("replacement");
-                fs::write(&replacement, [2_u8; 4096]).unwrap();
+                start_rx.recv_timeout(Duration::from_secs(2)).unwrap();
                 attempted_tx.send(()).unwrap();
-                let old = replacement_path.with_extension("old");
-                fs::rename(&replacement_path, &old).unwrap();
-                fs::rename(replacement, &replacement_path).unwrap();
+                fs::rename(&path, path.with_extension("old")).unwrap();
+                fs::rename(new_path, &path).unwrap();
             });
-            let result = capture_with_checkpoint(request(&workspace, 1), |checkpoint| {
-                if matches!(checkpoint, CaptureCheckpoint::AfterChunk(_)) && !replaced {
-                    replaced = true;
+            let result = capture_with_checkpoint(request(&workspace, 32), |checkpoint| {
+                if checkpoint == CaptureCheckpoint::AfterChunk(32) {
+                    start_tx.send(()).unwrap();
                     attempted_rx.recv_timeout(Duration::from_secs(2)).unwrap();
-                    thread::sleep(Duration::from_millis(20));
                 }
+                thread::sleep(Duration::from_millis(1));
             });
             replacement.join().unwrap();
             assert!(matches!(
                 result,
-                Err(CaptureError::ProtectionBroken { .. })
-                    | Err(CaptureError::ConcurrentReplacement)
-                    | Err(CaptureError::ConcurrentWrite)
-                    | Err(CaptureError::WaitingForWriter)
+                Err(CaptureError::ProtectionBroken { .. }) | Err(CaptureError::ConcurrentReplacement)
             ));
             assert!(!fs::read_dir(workspace.path().join("snapshots")).unwrap().any(|entry| entry.is_ok()));
         }
 
         #[test]
-        fn writer_open_during_capture_gets_sharing_violation() {
+        fn captures_and_publishes_immutable_bytes_while_another_reader_is_open() {
             let workspace = workspace();
             let path = workspace.path().join("selected/document.bin");
             let expected = b"one complete immutable version";
             fs::write(&path, expected).unwrap();
-            let mut checked = false;
-            let capture = capture_with_checkpoint(request(&workspace, 4), |checkpoint| {
-                if matches!(checkpoint, CaptureCheckpoint::AfterChunk(_)) && !checked {
-                    checked = true;
-                    let error = OpenOptions::new()
-                        .write(true)
-                        .share_mode(FILE_SHARE_READ.0 | FILE_SHARE_WRITE.0)
-                        .open(&path)
-                        .unwrap_err();
-                    assert_eq!(error.raw_os_error().unwrap() as u32, ERROR_SHARING_VIOLATION.0);
-                }
-            })
-            .unwrap();
-            assert!(checked);
+            let _reader = OpenOptions::new()
+                .read(true)
+                .share_mode(FILE_SHARE_READ.0 | FILE_SHARE_DELETE.0)
+                .open(&path)
+                .unwrap();
+            let capture = super::super::capture_protected_file(request(&workspace, 4)).unwrap();
             assert_eq!(capture.byte_len, expected.len() as u64);
-            let mut bytes = Vec::new();
-            File::open(&capture.staging_path).unwrap().read_to_end(&mut bytes).unwrap();
-            assert_eq!(bytes, expected);
+            assert_eq!(capture.sha256, <[u8; 32]>::from(Sha256::digest(expected)));
+            assert!(fs::metadata(&capture.staging_path).unwrap().permissions().readonly());
+            assert!(OpenOptions::new().write(true).open(&capture.staging_path).is_err());
+
+            let destination = workspace.path().join("snapshots/published");
+            fs::write(&destination, b"existing").unwrap();
+            assert!(rename_snapshot_write_through(&capture.staging_path, &destination).is_err());
+            assert_eq!(fs::read(&destination).unwrap(), b"existing");
+            fs::remove_file(&destination).unwrap();
+
+            rename_snapshot_write_through(&capture.staging_path, &destination).unwrap();
+            assert!(!capture.staging_path.exists());
+            assert_eq!(fs::read(&destination).unwrap(), expected);
+            assert!(fs::metadata(&destination).unwrap().permissions().readonly());
+            remove_immutable_file(&destination).unwrap();
+        }
+
+        #[test]
+        fn failed_cleanup_keeps_the_snapshot_read_only_until_retry() {
+            let workspace = workspace();
+            fs::write(workspace.path().join("selected/document.bin"), b"snapshot").unwrap();
+            let capture = super::super::capture_protected_file(request(&workspace, 4)).unwrap();
+            let reader = OpenOptions::new()
+                .read(true)
+                .share_mode(FILE_SHARE_READ.0)
+                .open(&capture.staging_path)
+                .unwrap();
+            assert!(remove_immutable_file(&capture.staging_path).is_err());
+            assert!(fs::metadata(&capture.staging_path).unwrap().permissions().readonly());
+
+            drop(reader);
+            remove_immutable_file(&capture.staging_path).unwrap();
+            assert!(!capture.staging_path.exists());
         }
 
         #[test]

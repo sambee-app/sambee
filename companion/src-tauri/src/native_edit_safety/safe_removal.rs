@@ -57,6 +57,8 @@ pub enum SafeRemovalError {
     RemoveFailed { code: u32 },
     #[error("Windows did not remove the confirmed file name")]
     RemovalVerificationFailed,
+    #[error("Windows cannot replace the working copy without releasing its protection. Keep or export the local copy and open the SMB version in Sambee.")]
+    AtomicReplacementUnavailable,
 }
 
 /// Removes only the still-unchanged file and never traverses or removes siblings.
@@ -76,23 +78,22 @@ pub fn remove_confirmed_file(
     }
 }
 
-/// Atomically replaces only the still-unchanged selected file.
-///
-/// The destination is opened without write sharing and fully verified before
-/// `ReplaceFileW` is called. Both paths must remain on the same volume.
+/// Fail closed when the platform cannot replace a verified destination by
+/// identity while keeping its protection active.
 pub fn replace_confirmed_file(
-    private_workspace: &Path,
-    selected_relative_path: &Path,
-    replacement_path: &Path,
-    expectation: RemovalExpectation,
+    _private_workspace: &Path,
+    _selected_relative_path: &Path,
+    _replacement_path: &Path,
+    _expectation: RemovalExpectation,
 ) -> Result<RemovedFile, SafeRemovalError> {
     #[cfg(windows)]
     {
-        windows_impl::replace_confirmed_file(private_workspace, selected_relative_path, replacement_path, expectation)
+        // ReplaceFileW reopens the destination by name with write and delete
+        // access. Dropping the guard to permit that open loses the identity fence.
+        Err(SafeRemovalError::AtomicReplacementUnavailable)
     }
     #[cfg(not(windows))]
     {
-        let _ = (private_workspace, selected_relative_path, replacement_path, expectation);
         Err(SafeRemovalError::UnsupportedPlatform)
     }
 }
@@ -111,14 +112,12 @@ mod windows_impl {
     use sha2::{Digest, Sha256};
     use std::io::Read;
     use std::mem::size_of;
-    use std::os::windows::ffi::OsStrExt;
     use std::os::windows::io::AsRawHandle;
     use std::path::Path;
-    use windows::core::{PCWSTR, PWSTR};
     use windows::Win32::Foundation::{ERROR_SHARING_VIOLATION, HANDLE};
     use windows::Win32::Storage::FileSystem::{
-        FileDispositionInfoEx, ReplaceFileW, SetFileInformationByHandle, DELETE, FILE_DISPOSITION_FLAG_DELETE, FILE_DISPOSITION_INFO_EX,
-        FILE_GENERIC_READ, REPLACEFILE_WRITE_THROUGH,
+        FileDispositionInfoEx, SetFileInformationByHandle, DELETE, FILE_DISPOSITION_FLAG_DELETE, FILE_DISPOSITION_INFO_EX,
+        FILE_GENERIC_READ,
     };
 
     const READ_CHUNK_BYTES: usize = 64 * 1024;
@@ -202,93 +201,6 @@ mod windows_impl {
         }
     }
 
-    pub(super) fn replace_confirmed_file(
-        private_workspace: &Path,
-        selected_relative_path: &Path,
-        replacement_path: &Path,
-        expectation: RemovalExpectation,
-    ) -> Result<RemovedFile, SafeRemovalError> {
-        let selected_path = resolve_relative_path(private_workspace, selected_relative_path).map_err(|error| {
-            use crate::native_edit_safety::file_identity::RelativePathError;
-            match error {
-                RelativePathError::WorkspaceNotAbsolute => SafeRemovalError::WorkspaceNotAbsolute,
-                RelativePathError::Empty | RelativePathError::NotOrdinary => SafeRemovalError::InvalidRelativePath,
-            }
-        })?;
-        if !replacement_path.is_absolute() {
-            return Err(SafeRemovalError::InvalidRelativePath);
-        }
-        let replacement_metadata = std::fs::symlink_metadata(replacement_path).map_err(SafeRemovalError::ReadIo)?;
-        if replacement_metadata.file_type().is_symlink() || !replacement_metadata.is_file() {
-            return Err(SafeRemovalError::NotRegularFile);
-        }
-
-        let expected_path =
-            expected_resolved_path(private_workspace, selected_relative_path).map_err(|_| SafeRemovalError::RedirectedPath)?;
-        let (mut file, initial) = open_regular_file(&selected_path, FILE_GENERIC_READ.0 | DELETE.0, DELETE_GUARD_SHARE_MODE)
-            .map_err(classify_regular_file_error)?;
-        if initial.identity != expectation.identity || initial.byte_len != expectation.byte_len {
-            return Err(SafeRemovalError::ContentChanged);
-        }
-        let actual_path = final_path(&file).map_err(SafeRemovalError::ReadIo)?;
-        if !path_matches(&actual_path, &expected_path) {
-            return Err(SafeRemovalError::RedirectedPath);
-        }
-
-        let digest = hash_exact_file(&mut file, initial.byte_len)?;
-        if digest != expectation.sha256 {
-            return Err(SafeRemovalError::ContentChanged);
-        }
-        let final_state = inspect_regular_file(&file).map_err(classify_regular_file_error)?;
-        if final_state.identity != expectation.identity
-            || final_state.byte_len != expectation.byte_len
-            || final_state.last_write_time != initial.last_write_time
-        {
-            return Err(SafeRemovalError::ContentChanged);
-        }
-
-        let mut selected_wide = selected_path.as_os_str().encode_wide().collect::<Vec<_>>();
-        selected_wide.push(0);
-        let mut replacement_wide = replacement_path.as_os_str().encode_wide().collect::<Vec<_>>();
-        replacement_wide.push(0);
-        drop(file);
-        unsafe {
-            ReplaceFileW(
-                PCWSTR(selected_wide.as_ptr()),
-                PCWSTR(replacement_wide.as_ptr()),
-                PWSTR::null(),
-                REPLACEFILE_WRITE_THROUGH,
-                None,
-                None,
-            )
-        }
-        .map_err(|error| SafeRemovalError::RemoveFailed {
-            code: (error.code().0 as u32) & WIN32_ERROR_CODE_MASK,
-        })?;
-
-        let replaced = std::fs::symlink_metadata(&selected_path).map_err(SafeRemovalError::ReadIo)?;
-        if replaced.file_type().is_symlink() || !replaced.is_file() || replaced.len() != replacement_metadata.len() {
-            return Err(SafeRemovalError::RemovalVerificationFailed);
-        }
-        Ok(RemovedFile {
-            byte_len: expectation.byte_len,
-            sha256: digest,
-        })
-    }
-
-    fn hash_exact_file(file: &mut std::fs::File, byte_len: u64) -> Result<[u8; 32], SafeRemovalError> {
-        let mut hasher = Sha256::new();
-        let mut remaining = byte_len;
-        let mut buffer = [0_u8; READ_CHUNK_BYTES];
-        while remaining != 0 {
-            let length = remaining.min(buffer.len() as u64) as usize;
-            file.read_exact(&mut buffer[..length]).map_err(SafeRemovalError::ReadIo)?;
-            hasher.update(&buffer[..length]);
-            remaining -= length as u64;
-        }
-        Ok(hasher.finalize().into())
-    }
-
     fn classify_regular_file_error(error: RegularFileError) -> SafeRemovalError {
         match error {
             RegularFileError::ReparsePoint => SafeRemovalError::RedirectedPath,
@@ -303,12 +215,9 @@ mod windows_impl {
 
 #[cfg(test)]
 mod tests {
-    #[cfg(not(windows))]
-    use super::SafeRemovalError;
-    use super::{remove_confirmed_file, RemovalExpectation};
+    use super::{remove_confirmed_file, RemovalExpectation, SafeRemovalError};
     #[cfg(windows)]
     use crate::native_edit_safety::protected_capture::{capture_protected_file, CaptureLimits, CaptureRequest};
-    #[cfg(not(windows))]
     use crate::native_edit_safety::FileIdentity;
     use std::path::Path;
 
@@ -330,6 +239,32 @@ mod tests {
             ),
             Err(SafeRemovalError::UnsupportedPlatform)
         ));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn unsupported_replacement_does_not_touch_either_file() {
+        let workspace = tempfile::tempdir().unwrap();
+        let selected = Path::new("document.bin");
+        let working = workspace.path().join(selected);
+        let replacement = workspace.path().join("replacement.bin");
+        std::fs::write(&working, b"newer edit").unwrap();
+        std::fs::write(&replacement, b"SMB version").unwrap();
+        let expectation = RemovalExpectation::new(
+            FileIdentity {
+                volume_serial_number: 1,
+                file_id: [2; 16],
+            },
+            [3; 32],
+            4,
+        );
+
+        assert!(matches!(
+            super::replace_confirmed_file(workspace.path(), selected, &replacement, expectation),
+            Err(SafeRemovalError::AtomicReplacementUnavailable)
+        ));
+        assert_eq!(std::fs::read(working).unwrap(), b"newer edit");
+        assert_eq!(std::fs::read(replacement).unwrap(), b"SMB version");
     }
 
     #[cfg(windows)]

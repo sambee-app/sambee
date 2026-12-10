@@ -7,7 +7,7 @@ pub mod protected_capture;
 pub mod restart_manager;
 pub mod safe_removal;
 
-mod file_identity;
+pub(crate) mod file_identity;
 
 pub use file_identity::FileIdentity;
 

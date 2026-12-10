@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import inspect, text
 from sqlmodel import Session, col, create_engine, select
 
+from app.api import companion_native_edit
 from app.core.native_edit_contract import (
     NATIVE_EDIT_CONTRACT_VERSION,
     NATIVE_EDIT_DEVICE_HEADER,
@@ -425,6 +426,31 @@ def test_grant_is_scoped_and_revocable(
     )
     assert blocked.status_code == 401
     assert blocked.json()["detail"]["code"] == "grant_invalid"
+
+
+def test_lock_insert_race_returns_recoverable_conflict(
+    client: TestClient,
+    auth_headers_admin: dict[str, str],
+    test_connection: Connection,
+    memory_native_edit_backend: MemoryNativeEditBackend,
+) -> None:
+    grant = issue_grant(client, auth_headers_admin, test_connection)
+    create_lock = companion_native_edit._create_lock_authorization
+
+    def insert_competing_lock(**kwargs: Any) -> tuple[EditLock, str]:
+        create_lock(**kwargs)
+        return create_lock(**kwargs)
+
+    with patch.object(companion_native_edit, "_create_lock_authorization", side_effect=insert_competing_lock):
+        response = client.post(
+            f"{BASE_URL}/locks",
+            headers=grant_headers(grant),
+            json={"destination_revision": grant["destination_revision"]},
+        )
+
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "lock_conflict"
+    assert response.json()["detail"]["recoverable"] is True
 
 
 def test_duplicate_open_attaches_without_replacing_grant_or_live_lock(

@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import hmac
 import json
+import sqlite3
 import uuid
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
@@ -1448,7 +1449,25 @@ async def _acquire_native_lock(
             recoverable=True,
         )
 
-    lock, raw_capability = _create_lock_authorization(context=context, session=session)
+    try:
+        lock, raw_capability = _create_lock_authorization(context=context, session=session)
+    except IntegrityError as error:
+        session.rollback()
+        # SQLite reports the indexed columns, not the index name. The winning
+        # lock may already be gone by the time the losing request rolls back.
+        cause = error.orig
+        if (
+            isinstance(cause, sqlite3.IntegrityError)
+            and cause.sqlite_errorcode == sqlite3.SQLITE_CONSTRAINT_UNIQUE
+            and str(cause) == "UNIQUE constraint failed: edit_locks.connection_id, edit_locks.file_path"
+        ):
+            _raise_native_edit_error(
+                status_code=status.HTTP_409_CONFLICT,
+                code="lock_conflict",
+                message="Another session acquired the edit lock. Retry after that session releases it.",
+                recoverable=True,
+            )
+        raise
     try:
         remote = await _remote_reconciliation(connection, context.grant.target_path)
     except Exception as error:

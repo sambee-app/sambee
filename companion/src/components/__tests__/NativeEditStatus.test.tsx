@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/preact";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/preact";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { NativeEditStatusResponse } from "../../types";
 import { NativeEditStatus } from "../NativeEditStatus";
@@ -91,6 +91,50 @@ describe("NativeEditStatus", () => {
     expect(screen.getByText("The previous manual session could not be verified with a current grant.")).toBeInTheDocument();
     expect(screen.getByText(/The SMB file changed after the last verified version/)).toBeInTheDocument();
     expect(screen.queryByText(/C:\\\\|\/home\/|operation-/i)).not.toBeInTheDocument();
+  });
+
+  it("pauses timer and event refreshes while hidden and refreshes on return", async () => {
+    vi.useFakeTimers();
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    try {
+      render(<NativeEditStatus onClose={vi.fn()} />);
+      const onStatusChanged = listenMock.mock.calls[0]![1] as () => void;
+
+      await act(async () => {
+        onStatusChanged();
+        await vi.advanceTimersByTimeAsync(10_000);
+      });
+      expect(invokeMock).not.toHaveBeenCalled();
+
+      await act(async () => {
+        visibility.mockReturnValue("visible");
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      expect(invokeMock).toHaveBeenCalledExactlyOnceWith("get_native_edit_status", { includeDialogDetails: true });
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5_000);
+      });
+      expect(invokeMock).toHaveBeenCalledTimes(2);
+
+      await act(async () => {
+        visibility.mockReturnValue("hidden");
+        document.dispatchEvent(new Event("visibilitychange"));
+        onStatusChanged();
+        await vi.advanceTimersByTimeAsync(10_000);
+      });
+      expect(invokeMock).toHaveBeenCalledTimes(2);
+
+      await act(async () => {
+        visibility.mockReturnValue("visible");
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      expect(invokeMock).toHaveBeenCalledTimes(3);
+    } finally {
+      cleanup();
+      visibility.mockRestore();
+      vi.useRealTimers();
+    }
   });
 
   it("uses runtime commands and a native save dialog for edited-copy export", async () => {

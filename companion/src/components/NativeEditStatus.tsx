@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { useCallback, useEffect, useState } from "preact/hooks";
+import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import { getCurrentRegionalLocale, translate } from "../i18n";
 import { log } from "../lib/logger";
 import type {
@@ -16,6 +16,8 @@ import "../styles/native-edit-status.css";
 interface NativeEditStatusProps {
   onClose: () => void;
 }
+
+const STATUS_REFRESH_INTERVAL_MS = 5_000;
 
 type ActionFeedback = { message: string; error: boolean } | null;
 type PendingConfirmation =
@@ -136,23 +138,53 @@ export function NativeEditStatus({ onClose }: NativeEditStatusProps) {
   const [feedback, setFeedback] = useState<ActionFeedback>(null);
   const [pendingConfirmation, setPendingConfirmation] = useState<PendingConfirmation>(null);
   const [removalResult, setRemovalResult] = useState<NativeEditRemovalResult | null>(null);
+  const mounted = useRef(false);
+  const visibilityEpoch = useRef(0);
+  const activeRefresh = useRef<{ epoch: number; result: Promise<void> } | null>(null);
 
   const refresh = useCallback(async () => {
-    setLoading(true);
-    try {
-      setStatus(await invoke<NativeEditStatusResponse>("get_native_edit_status"));
-      setFeedback(null);
-    } catch (error) {
-      log.error("Failed to read native-edit status:", error);
-      setFeedback({ message: errorMessage(error), error: true });
-    } finally {
-      setLoading(false);
+    if (!mounted.current || document.visibilityState !== "visible") return;
+    const epoch = visibilityEpoch.current;
+    const isCurrent = () => visibilityEpoch.current === epoch && document.visibilityState === "visible";
+    if (activeRefresh.current && activeRefresh.current.epoch !== epoch) {
+      await activeRefresh.current.result;
+      if (!isCurrent()) return;
     }
+    if (activeRefresh.current) return activeRefresh.current.result;
+
+    setLoading(true);
+    const result = invoke<NativeEditStatusResponse>("get_native_edit_status", { includeDialogDetails: true })
+      .then((nextStatus) => {
+        if (isCurrent()) {
+          setStatus(nextStatus);
+          setFeedback(null);
+        }
+      })
+      .catch((error) => {
+        log.error("Failed to read native-edit status:", error);
+        if (isCurrent()) setFeedback({ message: errorMessage(error), error: true });
+      })
+      .finally(() => {
+        activeRefresh.current = null;
+        if (isCurrent()) setLoading(false);
+      });
+    activeRefresh.current = { epoch, result };
+    return result;
   }, []);
 
   useEffect(() => {
-    void refresh();
-    const timer = window.setInterval(() => void refresh(), 5_000);
+    let timer: number | undefined;
+    mounted.current = true;
+    const onVisibilityChange = () => {
+      visibilityEpoch.current += 1;
+      window.clearInterval(timer);
+      if (document.visibilityState === "visible") {
+        void refresh();
+        timer = window.setInterval(() => void refresh(), STATUS_REFRESH_INTERVAL_MS);
+      }
+    };
+    onVisibilityChange();
+    document.addEventListener("visibilitychange", onVisibilityChange);
     const unlisten = listen("automatic-native-edit-status-changed", () => {
       void refresh();
     }).catch((error) => {
@@ -160,7 +192,10 @@ export function NativeEditStatus({ onClose }: NativeEditStatusProps) {
       return null;
     });
     return () => {
+      mounted.current = false;
+      visibilityEpoch.current += 1;
       window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
       void unlisten.then((dispose) => dispose?.());
     };
   }, [refresh]);

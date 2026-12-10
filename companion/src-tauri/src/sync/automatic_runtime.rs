@@ -45,7 +45,9 @@ use super::native_edit_client::{
 use super::native_edit_client::{NativeEditPublicationCertainty, NativeEditSaveState};
 use crate::http_client::SambeeHttpClientStore;
 #[cfg(windows)]
-use crate::native_edit_safety::protected_capture::{capture_protected_file, CaptureLimits, CaptureRequest};
+use crate::native_edit_safety::protected_capture::{
+    capture_protected_file, remove_immutable_file, rename_snapshot_write_through, CaptureLimits, CaptureRequest,
+};
 #[cfg(windows)]
 use crate::native_edit_safety::safe_removal::{remove_confirmed_file, RemovalExpectation, SafeRemovalError};
 use crate::native_edit_safety::{dpapi, protected_capture::CaptureError, restart_manager};
@@ -431,7 +433,20 @@ impl AutomaticNativeEditRuntime {
         };
         for mut session in inventory.sessions {
             let working_path = self.working_path(&session);
-            let observation_result = observe_working_file(working_path.as_deref()).await;
+            let observation_result = if session.pending_smb_reset.is_some() {
+                #[cfg(windows)]
+                {
+                    self.observe_reset_candidate(&session, working_path.as_deref())
+                        .await
+                        .map(|result| result.map(|(observation, _)| observation))
+                }
+                #[cfg(not(windows))]
+                {
+                    Ok(None)
+                }
+            } else {
+                observe_working_file(working_path.as_deref()).await
+            };
             let present_snapshot_ids = present_snapshot_ids(self.inner.store.layout(), &session);
             let (reconciliation, observation_failure) =
                 reconcile_startup_session(&mut session, observation_result, &present_snapshot_ids, epoch_seconds());
@@ -441,6 +456,13 @@ impl AutomaticNativeEditRuntime {
                     "Automatic startup observation failed for target {}; other sessions will continue: {}",
                     session.identity.stable_hash(),
                     message
+                );
+            }
+            if session.pending_smb_reset.is_some() {
+                report.recovery_issues += 1;
+                warn!(
+                    "The interrupted SMB reset could not be verified for target {}; sync remains paused",
+                    session.identity.stable_hash()
                 );
             }
             report.interrupted_captures += usize::from(reconciliation.interrupted_capture_rescan_required);
@@ -725,11 +747,13 @@ impl AutomaticNativeEditRuntime {
         })
     }
 
-    /// Perform bounded, asynchronous local-safety and application-use checks.
-    ///
-    /// Returned application names are display values only. Working paths and
-    /// process paths remain private to this runtime.
-    pub async fn session_health(&self, scope: &AutomaticRuntimeScope, session_ids: &[String]) -> BTreeMap<String, AutomaticSessionHealth> {
+    /// Check local safety without querying applications during passive status reads.
+    pub async fn session_health(
+        &self,
+        scope: &AutomaticRuntimeScope,
+        session_ids: &[String],
+        check_application_use: bool,
+    ) -> BTreeMap<String, AutomaticSessionHealth> {
         const MAX_HEALTH_SESSIONS: usize = restart_manager::MAX_RESTART_MANAGER_PATHS;
 
         let requests = {
@@ -755,7 +779,7 @@ impl AutomaticNativeEditRuntime {
         tokio::task::spawn_blocking(move || {
             requests
                 .into_iter()
-                .map(|(session_id, session, path)| (session_id, inspect_session_health(session, path)))
+                .map(|(session_id, session, path)| (session_id, inspect_session_health(session, path, check_application_use)))
                 .collect()
         })
         .await
@@ -785,6 +809,7 @@ impl AutomaticNativeEditRuntime {
 
     /// Fence later capture and publication attempts without discarding existing work.
     pub async fn stop_watching(&self, scope: &AutomaticRuntimeScope, session_id: &str) -> Result<(), AutomaticRuntimeError> {
+        let _worker_gate = self.inner.worker_gate.lock().await;
         let mut session = self.scoped_session(scope, session_id).await?;
         session.stop_watching()?;
         self.persist_session(&session).await?;
@@ -801,6 +826,7 @@ impl AutomaticNativeEditRuntime {
         session_id: &str,
         safety_proof: ResumeWatchingProof,
     ) -> Result<(), AutomaticRuntimeError> {
+        let _worker_gate = self.inner.worker_gate.lock().await;
         let mut session = self.scoped_session(scope, session_id).await?;
         let path = self.working_path(&session).ok_or_else(|| {
             AutomaticRuntimeError::Rejected("The retained working path is missing; no replacement download was started".to_string())
@@ -829,6 +855,71 @@ impl AutomaticNativeEditRuntime {
         }
         self.resume_watching(scope, session_id, ResumeWatchingProof::OldPublicationCanNoLongerTakeEffect)
             .await
+    }
+
+    /// Attach fresh Sambee authorization to the same retained copy without opening a new session.
+    pub(crate) async fn recover_editing_authorization(
+        &self,
+        scope: &AutomaticRuntimeScope,
+        session_id: &str,
+        bearer: &str,
+    ) -> Result<(), AutomaticRuntimeError> {
+        #[cfg(not(windows))]
+        {
+            let _ = (scope, session_id, bearer);
+            Err(AutomaticRuntimeError::UnsupportedPlatform)
+        }
+        #[cfg(windows)]
+        {
+            let _open_gate = self.inner.open_gate.lock().await;
+            let _worker_gate = self.inner.worker_gate.lock().await;
+            self.require_accepting()?;
+            let _work = ActiveWorkGuard::new(&self.inner);
+            let mut session = self.scoped_session(scope, session_id).await?;
+            if session.lifecycle != TargetLifecycle::Active
+                || !session
+                    .attention
+                    .as_ref()
+                    .is_some_and(|attention| attention.reason == AttentionReason::AuthorizationRecoveryRequired)
+            {
+                return Err(AutomaticRuntimeError::Rejected(
+                    "This retained copy does not require authorization recovery. Refresh Companion status.".to_string(),
+                ));
+            }
+
+            let client = NativeEditClient::new(&scope.server_scope, &self.inner.http_clients)?;
+            let connection_id = NativeEditId::parse(&session.scope.connection_id)?;
+            let token = client
+                .request_recovery_token(
+                    bearer,
+                    connection_id,
+                    &session.scope.canonical_target,
+                    &session.scope.destination_revision,
+                )
+                .await?;
+            let mut request = NativeEditGrantExchangeRequest::for_current_companion(&token, &self.inner.device_id)?;
+            request.set_replace_unavailable_grant(true);
+            let grant = client.exchange_grant(&request, None).await?;
+            if grant.account_id.to_string() != scope.account_id
+                || grant.connection_id != connection_id
+                || grant.destination_revision.to_string() != session.scope.destination_revision
+                || grant.canonical_target != session.scope.canonical_target
+            {
+                return Err(AutomaticRuntimeError::ContractMismatch(
+                    "the new grant does not match the retained editing target",
+                ));
+            }
+            let reference = self.protect_new_grant(&grant)?;
+            session.replace_unavailable_protected_grant(
+                reference,
+                &grant.server_scope,
+                grant.max_companion_concurrent_publications.max(1),
+                epoch_seconds(),
+            )?;
+            self.persist_session(&session).await?;
+            self.wake_worker();
+            Ok(())
+        }
     }
 
     /// Resolve an uncertain receipt or schedule the oldest never-sent snapshot.
@@ -866,8 +957,15 @@ impl AutomaticNativeEditRuntime {
         session_id: &str,
     ) -> Result<AutomaticPublicationOutcome, AutomaticRuntimeError> {
         self.require_accepting()?;
+        let _worker_gate = self.inner.worker_gate.lock().await;
+        let _work = ActiveWorkGuard::new(&self.inner);
+        self.require_accepting()?;
         let session = self.scoped_session(scope, session_id).await?;
-        if session.observation != ObservationState::Watching || session.local_only_pause.is_some() || session.uncertain_save.is_some() {
+        if session.observation != ObservationState::Watching
+            || session.local_only_pause.is_some()
+            || session.uncertain_save.is_some()
+            || session.pending_smb_reset.is_some()
+        {
             return Err(AutomaticRuntimeError::Rejected(
                 "Save as copy requires a watching session with no uncertain publication.".to_string(),
             ));
@@ -1023,20 +1121,29 @@ impl AutomaticNativeEditRuntime {
                 "Preserve or export the local conflict before replacing it with the SMB version.".to_string(),
             ));
         }
+        let _open_gate = self.inner.open_gate.lock().await;
         let _worker_gate = self.inner.worker_gate.lock().await;
-        self.require_accepting()?;
         let _work = ActiveWorkGuard::new(&self.inner);
+        self.require_accepting()?;
         let session = self.scoped_session(scope, session_id).await?;
-        if session.uncertain_save.is_some() || session.pending_capture.is_some() || session.local_only_pause.is_some() {
+        if session.uncertain_save.is_some()
+            || session.pending_capture.is_some()
+            || session.local_only_pause.is_some()
+            || session.pending_smb_reset.is_some()
+            || !session
+                .attention
+                .as_ref()
+                .is_some_and(|attention| attention.reason == AttentionReason::ContentConflict)
+        {
             return Err(AutomaticRuntimeError::Rejected(
-                "Use SMB version is blocked by pending capture or an uncertain publication; resolve it first.".to_string(),
+                "Use SMB version requires a current content conflict with no unresolved capture, publication, or reset.".to_string(),
             ));
         }
         let expected = session
             .queue
             .entries()
-            .iter()
-            .find(|entry| entry.snapshot.snapshot_id == expected_snapshot_id)
+            .last()
+            .filter(|entry| entry.snapshot.snapshot_id == expected_snapshot_id)
             .ok_or_else(|| AutomaticRuntimeError::Rejected("The reviewed conflict snapshot no longer exists.".to_string()))?;
         if !matches!(expected.delivery, SnapshotDeliveryState::NeverSent) {
             return Err(AutomaticRuntimeError::Rejected(
@@ -1059,59 +1166,8 @@ impl AutomaticNativeEditRuntime {
 
         let grant = self.decrypt_grant(&session)?;
         let client = NativeEditClient::new(self.server_url_for_session(&session)?, &self.inner.http_clients)?;
-        let lock = client.acquire_lock(&grant).await?;
-        if lock.remote_content.state != NativeEditRemoteState::Present {
-            if let Err(error) = client.release_lock(lock.operation()).await {
-                warn!("Could not release the SMB-version read lock; it will expire: {error}");
-            }
-            return Err(AutomaticRuntimeError::Rejected(
-                "The SMB version is absent. No local bytes were replaced.".to_string(),
-            ));
-        }
-
-        let expected_size = lock
-            .remote_content
-            .size
-            .ok_or_else(|| AutomaticRuntimeError::Rejected("The SMB lock did not provide a verified file size.".to_string()))?;
-        let free_bytes = available_volume_space(self.inner.store.layout().app_data_directory())?;
-        let reservation_id = format!("smb-version-{}", Uuid::new_v4());
-        {
-            let mut state = self.inner.state.lock().await;
-            state
-                .accounting
-                .reserve_partial_transfer(&reservation_id, session.identity.clone(), expected_size, free_bytes)
-                .map_err(storage_reservation_error)?;
-        }
-        self.persist_storage_accounting().await?;
         let partial_name = format!(".smb-version-{}.partial", Uuid::new_v4());
         let partial_path = self.inner.store.layout().partial_path(&session.identity, &partial_name)?;
-        let download = self
-            .with_lock_heartbeat(client.clone(), &lock, async { client.download_to_path(&lock, &partial_path).await })
-            .await;
-        let downloaded = match download {
-            Ok(downloaded) => downloaded,
-            Err(error) => {
-                let _ = tokio::fs::remove_file(&partial_path).await;
-                {
-                    let mut state = self.inner.state.lock().await;
-                    let _ = state.accounting.release_reservation(&reservation_id);
-                }
-                self.persist_storage_accounting().await?;
-                let _ = client.release_lock(lock.operation()).await;
-                return Err(error.into());
-            }
-        };
-        {
-            let mut state = self.inner.state.lock().await;
-            state.accounting.commit_reservation(
-                &reservation_id,
-                format!("partial-use-smb:{}", Uuid::new_v4()),
-                downloaded.bytes_written,
-                StorageEntryKind::PartialTransfer,
-            )?;
-        }
-        self.persist_storage_accounting().await?;
-
         let staging_directory = self.inner.store.layout().target_partial_directory(&session.identity)?;
         let capture_paths = capture_paths_for_working_copy(
             self.inner.store.layout(),
@@ -1119,63 +1175,116 @@ impl AutomaticNativeEditRuntime {
             &working_path,
             &staging_directory,
         )?;
-        let root = capture_paths.workspace.clone();
-        let selected = capture_paths.selected.clone();
-        let staging = capture_paths.staging.clone();
-        let captured = tokio::task::spawn_blocking(move || {
-            capture_protected_file(CaptureRequest {
-                private_workspace: &root,
-                selected_relative_path: &selected,
-                staging_directory_relative_path: &staging,
-                limits: CaptureLimits {
-                    max_bytes: MAX_CAPTURE_BYTES,
-                    ..CaptureLimits::default()
-                },
-            })
-        })
-        .await
-        .map_err(|error| AutomaticRuntimeError::Rejected(format!("Protected SMB replacement check stopped unexpectedly: {error}")))??;
-        if captured.byte_len != expected_snapshot.byte_length
-            || ContentDigest::parse(format!("sha256:{}", hex::encode(captured.sha256)))? != expected_snapshot.content_digest
-        {
-            let _ = tokio::fs::remove_file(&captured.staging_path).await;
-            let _ = tokio::fs::remove_file(&partial_path).await;
-            let _ = client.release_lock(lock.operation()).await;
-            return Err(AutomaticRuntimeError::Rejected(
-                "The working file changed while the SMB version was downloaded. The reviewed local conflict was retained.".to_string(),
-            ));
-        }
-
-        let workspace = capture_paths.workspace;
-        let selected_relative = capture_paths.selected;
-        let expectation = RemovalExpectation::from_capture(&captured);
-        let replacement = partial_path.clone();
-        tokio::task::spawn_blocking(move || {
-            crate::native_edit_safety::safe_removal::replace_confirmed_file(&workspace, &selected_relative, &replacement, expectation)
-        })
-        .await
-        .map_err(|error| AutomaticRuntimeError::Rejected(format!("Atomic SMB-version replacement stopped unexpectedly: {error}")))??;
-
-        let remote_digest = ContentDigest::parse(format!("sha256:{}", downloaded.sha256))?;
-        let mut current = self
-            .load_session(&session.identity)
-            .await
-            .ok_or_else(|| AutomaticRuntimeError::Rejected("The target journal disappeared during SMB-version recovery".to_string()))?;
-        current.accept_smb_version(expected_snapshot_id, remote_digest, epoch_seconds())?;
-        self.persist_session(&current).await?;
-        if let Err(error) = tokio::fs::remove_file(&captured.staging_path).await {
-            if error.kind() != std::io::ErrorKind::NotFound {
-                warn!("A protected SMB-version check partial remains in automatic storage: {error}");
+        let free_bytes = available_volume_space(self.inner.store.layout().app_data_directory())?;
+        let reservation_id = format!("smb-version-{}", Uuid::new_v4());
+        let lock = client.acquire_lock(&grant).await?;
+        let mut reserved = false;
+        let mut partial_created = false;
+        let result = async {
+            if lock.remote_content.state != NativeEditRemoteState::Present {
+                return Err(AutomaticRuntimeError::Rejected(
+                    "The SMB version is absent. No local bytes were replaced.".to_string(),
+                ));
             }
+            let expected_size = lock
+                .remote_content
+                .size
+                .ok_or_else(|| AutomaticRuntimeError::Rejected("The SMB lock did not provide a verified file size.".to_string()))?;
+            let mut state = self.inner.state.lock().await;
+            state
+                .accounting
+                .reserve_partial_transfer(&reservation_id, session.identity.clone(), expected_size, free_bytes)
+                .map_err(storage_reservation_error)?;
+            reserved = true;
+            drop(state);
+            self.persist_storage_accounting().await?;
+            let mut partial = tokio::fs::OpenOptions::new()
+                .create_new(true)
+                .write(true)
+                .read(true)
+                .open(&partial_path)
+                .await?;
+            partial_created = true;
+            let downloaded = self
+                .with_lock_heartbeat(client.clone(), &lock, async { client.download_to_file(&lock, &mut partial).await })
+                .await?;
+            drop(partial);
+
+            let (observed, expectation) = self.observe_reset_candidate(&session, Some(&working_path)).await?.ok_or_else(|| {
+                AutomaticRuntimeError::Rejected("The working copy disappeared while the SMB version was downloaded.".to_string())
+            })?;
+            if observed.byte_length != expected_snapshot.byte_length || observed.content_digest != expected_snapshot.content_digest {
+                return Err(AutomaticRuntimeError::Rejected(
+                    "The working file changed while the SMB version was downloaded. The reviewed local conflict was retained.".to_string(),
+                ));
+            }
+
+            let mut current = self.scoped_session(scope, session_id).await?;
+            current.begin_smb_reset(
+                expected_snapshot_id,
+                ContentDigest::parse(format!("sha256:{}", downloaded.sha256))?,
+                downloaded.bytes_written,
+                epoch_seconds(),
+            )?;
+            self.persist_session(&current).await?;
+
+            let replacement = partial_path.clone();
+            let replaced = tokio::task::spawn_blocking(move || {
+                crate::native_edit_safety::safe_removal::replace_confirmed_file(
+                    &capture_paths.workspace,
+                    &capture_paths.selected,
+                    &replacement,
+                    expectation,
+                )
+            })
+            .await
+            .map_err(|error| AutomaticRuntimeError::Rejected(format!("Atomic SMB-version replacement stopped unexpectedly: {error}")))?;
+            if let Err(error @ SafeRemovalError::AtomicReplacementUnavailable) = replaced {
+                current.cancel_smb_reset(epoch_seconds());
+                self.persist_session(&current).await?;
+                return Err(AutomaticRuntimeError::Rejected(error.to_string()));
+            }
+            replaced?;
+
+            current.complete_smb_reset(epoch_seconds())?;
+            self.persist_session(&current).await?;
+            self.cleanup_session_snapshots(&current.identity).await
         }
-        for cleanup in current.pending_snapshot_cleanup.clone() {
-            self.cleanup_authorized_snapshot(&session.identity, &cleanup).await?;
-        }
+        .await;
+
         if let Err(error) = client.release_lock(lock.operation()).await {
             warn!("Could not release the SMB-version read lock; it will expire: {error}");
         }
-        self.refresh_working_accounting().await?;
-        Ok(())
+        let partial_result = if partial_created {
+            remove_immutable_file(&partial_path)
+        } else {
+            Ok(())
+        };
+        let reservation_result = if reserved {
+            self.inner
+                .state
+                .lock()
+                .await
+                .accounting
+                .release_reservation(&reservation_id)
+                .map(|_| ())
+        } else {
+            Ok(())
+        };
+        let accounting_result = self.refresh_working_accounting().await;
+        if let Err(error) = &partial_result {
+            warn!("Could not remove the SMB-version partial from private storage: {error}");
+        }
+        if let Err(error) = &reservation_result {
+            warn!("Could not release the SMB-version storage reservation: {error}");
+        }
+        if let Err(error) = &accounting_result {
+            warn!("Could not refresh storage accounting after SMB-version recovery: {error}");
+        }
+        result?;
+        partial_result?;
+        reservation_result?;
+        accounting_result
     }
 
     /// List migration recovery records without exposing source or destination paths.
@@ -1334,16 +1443,30 @@ impl AutomaticNativeEditRuntime {
         scope: &AutomaticRuntimeScope,
         session_id: &str,
     ) -> Result<SafeRemovalPreparation, AutomaticRuntimeError> {
+        self.prepare_safe_removal_while(scope, session_id, || true).await
+    }
+
+    /// Do not start an application-use query if the status view closed during the file check.
+    pub(crate) async fn prepare_safe_removal_while(
+        &self,
+        scope: &AutomaticRuntimeScope,
+        session_id: &str,
+        can_query_apps: impl Fn() -> bool,
+    ) -> Result<SafeRemovalPreparation, AutomaticRuntimeError> {
         let session = self.scoped_session(scope, session_id).await?;
         let path = self.working_path(&session);
         let observation = observe_working_file(path.as_deref()).await?;
+        if !can_query_apps() {
+            return Err(AutomaticRuntimeError::Rejected(
+                "The Companion status dialog is not visible.".to_string(),
+            ));
+        }
         let applications = if let Some(path) = &path {
             match restart_manager::query_using_applications(std::slice::from_ref(path)) {
                 Ok(applications) => applications
                     .into_iter()
                     .map(|application| application.display_name().to_string())
                     .collect(),
-                Err(restart_manager::RestartManagerError::UnsupportedPlatform) => Vec::new(),
                 Err(error) => {
                     return Err(AutomaticRuntimeError::Rejected(format!(
                         "The operating system could not verify application use: {error}"
@@ -1387,6 +1510,10 @@ impl AutomaticNativeEditRuntime {
         }
         #[cfg(windows)]
         {
+            let _open_gate = self.inner.open_gate.lock().await;
+            let _worker_gate = self.inner.worker_gate.lock().await;
+            let _work = ActiveWorkGuard::new(&self.inner);
+            self.require_accepting()?;
             let mut session = self.scoped_session(scope, session_id).await?;
             let path = self
                 .working_path(&session)
@@ -1420,6 +1547,7 @@ impl AutomaticNativeEditRuntime {
             .await
             .map_err(|error| AutomaticRuntimeError::Rejected(format!("Protected removal check stopped unexpectedly: {error}")))??;
 
+            remove_immutable_file(&captured.staging_path)?;
             let captured_digest = ContentDigest::parse(format!("sha256:{}", hex::encode(captured.sha256)))?;
             let check = RemovalCheck {
                 working_file: Some(WorkingFileObservation {
@@ -1431,7 +1559,6 @@ impl AutomaticNativeEditRuntime {
                 app_in_use: Some(false),
             };
             if session.removal_eligibility(&check) != RemovalEligibility::Eligible {
-                let _ = tokio::fs::remove_file(&captured.staging_path).await;
                 return Err(AutomaticRuntimeError::Rejected(
                     "The local copy no longer qualifies for removal. Resolve pending sync or the changed file before retrying.".to_string(),
                 ));
@@ -1446,11 +1573,6 @@ impl AutomaticNativeEditRuntime {
             session.mark_removed(&check, RemovalReason::UserRequested, epoch_seconds())?;
             self.persist_session(&session).await?;
             self.clear_capture_wait(&session.identity).await;
-            if let Err(error) = tokio::fs::remove_file(&captured.staging_path).await {
-                if error.kind() != std::io::ErrorKind::NotFound {
-                    warn!("A removable protected-check partial remains in automatic storage: {error}");
-                }
-            }
             self.refresh_working_accounting().await?;
             Ok(())
         }
@@ -1950,6 +2072,7 @@ impl AutomaticNativeEditRuntime {
             Some(session)
                 if session.observation == ObservationState::Watching
                     && session.local_only_pause.is_none()
+                    && session.pending_smb_reset.is_none()
                     && matches!(session.lifecycle, TargetLifecycle::Active)
                     && session.pending_capture.is_none() =>
             {
@@ -2080,7 +2203,7 @@ impl AutomaticNativeEditRuntime {
             }
         };
         if captured.byte_len != size {
-            let _ = tokio::fs::remove_file(&captured.staging_path).await;
+            remove_capture_partial(&captured.staging_path);
             self.abort_capture_after_error(identity, &reservation_id).await?;
             return Err(AutomaticRuntimeError::Rejected(
                 "The working file changed after capture admission; the candidate was discarded".to_string(),
@@ -2093,16 +2216,14 @@ impl AutomaticNativeEditRuntime {
             epoch_seconds(),
         )?;
         let destination = self.inner.store.layout().snapshot_path(identity, &snapshot)?;
-        match tokio::fs::rename(&captured.staging_path, &destination).await {
+        match rename_snapshot_write_through(&captured.staging_path, &destination) {
             Ok(()) => {}
             Err(error) => {
-                let _ = tokio::fs::remove_file(&captured.staging_path).await;
+                remove_capture_partial(&captured.staging_path);
                 self.abort_capture_after_error(identity, &reservation_id).await?;
                 return Err(error.into());
             }
         }
-        sync_parent_directory(&destination).await?;
-
         let outcome = {
             let mut current = self
                 .load_session(identity)
@@ -2158,6 +2279,7 @@ impl AutomaticNativeEditRuntime {
             };
             if session.observation != ObservationState::Watching
                 || session.local_only_pause.is_some()
+                || session.pending_smb_reset.is_some()
                 || session.uncertain_save.is_some()
                 || session.attention.is_some()
                 || !session.queue.has_uploadable_work()
@@ -2667,6 +2789,61 @@ impl AutomaticNativeEditRuntime {
                 .ok(),
             WorkingCopyLocation::AdoptedLegacy { absolute_path } => Some(absolute_path.clone()),
         }
+    }
+
+    #[cfg(windows)]
+    async fn observe_reset_candidate(
+        &self,
+        session: &TargetSession,
+        path: Option<&Path>,
+    ) -> Result<Option<(WorkingFileObservation, RemovalExpectation)>, AutomaticRuntimeError> {
+        use crate::native_edit_safety::file_identity::windows::{
+            expected_resolved_path, final_path, inspect_regular_file, open_regular_file, path_matches, RegularFileError,
+            DELETE_GUARD_SHARE_MODE,
+        };
+        use windows::Win32::Storage::FileSystem::FILE_GENERIC_READ;
+
+        let Some(path) = path else { return Ok(None) };
+        let layout = self.inner.store.layout();
+        let staging = layout.target_partial_directory(&session.identity)?;
+        let paths = capture_paths_for_working_copy(layout, &session.working_copy_location, path, &staging)?;
+        let path = path.to_owned();
+        tokio::task::spawn_blocking(move || {
+            let expected = expected_resolved_path(&paths.workspace, &paths.selected)?;
+            let (mut file, initial) = match open_regular_file(&path, FILE_GENERIC_READ.0, DELETE_GUARD_SHARE_MODE) {
+                Ok(result) => result,
+                Err(RegularFileError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+                Err(RegularFileError::Io(error)) => return Err(error.into()),
+                Err(_) => {
+                    return Err(AutomaticRuntimeError::Rejected(
+                        "The reset candidate is not a regular file.".to_string(),
+                    ))
+                }
+            };
+            if !path_matches(&final_path(&file)?, &expected) {
+                return Err(SafeRemovalError::RedirectedPath.into());
+            }
+            let (content_digest, byte_length) = super::automatic::digest_open_file_bounded(&mut file, &path, MAX_CAPTURE_BYTES)?;
+            if !inspect_regular_file(&file).is_ok_and(|state| state == initial)
+                || byte_length != initial.byte_len
+                || !path_matches(&final_path(&file)?, &expected)
+            {
+                return Err(SafeRemovalError::ContentChanged.into());
+            }
+            let mut sha256 = [0; 32];
+            hex::decode_to_slice(content_digest.as_str().trim_start_matches("sha256:"), &mut sha256)
+                .map_err(|_| AutomaticSyncError::Invariant("invalid verified reset digest"))?;
+            Ok(Some((
+                WorkingFileObservation {
+                    content_digest,
+                    byte_length,
+                    observed_at_epoch_seconds: epoch_seconds(),
+                },
+                RemovalExpectation::new(initial.identity, sha256, byte_length),
+            )))
+        })
+        .await
+        .map_err(|error| AutomaticRuntimeError::Rejected(format!("The reset verification task stopped unexpectedly: {error}")))?
     }
 
     async fn persist_download_accounting(&self, session: &TargetSession, bytes_written: u64) -> Result<(), AutomaticRuntimeError> {
@@ -3360,7 +3537,7 @@ fn present_snapshot_ids(layout: &AutomaticStorageLayout, session: &TargetSession
         .collect()
 }
 
-fn inspect_session_health(session: TargetSession, path: Option<PathBuf>) -> AutomaticSessionHealth {
+fn inspect_session_health(session: TargetSession, path: Option<PathBuf>, check_application_use: bool) -> AutomaticSessionHealth {
     let Some(path) = path else {
         return AutomaticSessionHealth {
             local_safety: AutomaticLocalSafety::Unavailable,
@@ -3368,19 +3545,23 @@ fn inspect_session_health(session: TargetSession, path: Option<PathBuf>) -> Auto
         };
     };
 
-    let app_use = match restart_manager::query_using_applications(std::slice::from_ref(&path)) {
-        Ok(applications) => {
-            let names = applications
-                .into_iter()
-                .map(|application| application.display_name().to_string())
-                .collect::<Vec<_>>();
-            if names.is_empty() {
-                AutomaticApplicationUse::None
-            } else {
-                AutomaticApplicationUse::InUse(names)
+    let app_use = if check_application_use {
+        match restart_manager::query_using_applications(std::slice::from_ref(&path)) {
+            Ok(applications) => {
+                let names = applications
+                    .into_iter()
+                    .map(|application| application.display_name().to_string())
+                    .collect::<Vec<_>>();
+                if names.is_empty() {
+                    AutomaticApplicationUse::None
+                } else {
+                    AutomaticApplicationUse::InUse(names)
+                }
             }
+            Err(_) => AutomaticApplicationUse::Unavailable,
         }
-        Err(_) => AutomaticApplicationUse::Unavailable,
+    } else {
+        AutomaticApplicationUse::Unavailable
     };
 
     let metadata = match std::fs::symlink_metadata(&path) {
@@ -3539,6 +3720,13 @@ fn session_view(layout: &AutomaticStorageLayout, session: &TargetSession, waitin
         needs_attention: session.attention.as_ref().map(|attention| attention.reason.clone()),
         waiting_for_writer,
         size_bytes: path.and_then(|path| std::fs::metadata(path).ok().map(|metadata| metadata.len())),
+    }
+}
+
+#[cfg(windows)]
+fn remove_capture_partial(path: &Path) {
+    if let Err(error) = remove_immutable_file(path) {
+        warn!("Could not remove a native-edit partial from private storage: {error}");
     }
 }
 

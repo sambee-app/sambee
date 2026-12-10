@@ -66,7 +66,11 @@ export function App() {
       setView({ kind: "status" });
     });
 
-    void Promise.all([unlistenPicker, unlistenPreferences, unlistenStatus]).then(async () => {
+    const unlistenHidden = listen("companion-main-window-hidden", () => {
+      setView((current) => (current.kind === "status" ? { kind: "idle" } : current));
+    });
+
+    void Promise.all([unlistenPicker, unlistenPreferences, unlistenStatus, unlistenHidden]).then(async () => {
       if (disposed) {
         return;
       }
@@ -90,6 +94,7 @@ export function App() {
       unlistenPicker.then((fn) => fn());
       unlistenPreferences.then((fn) => fn());
       unlistenStatus.then((fn) => fn());
+      unlistenHidden.then((fn) => fn());
     };
   }, []);
 
@@ -138,10 +143,14 @@ export function App() {
   }, [view]);
 
   const handleViewClose = useCallback(() => {
-    void invoke("hide_window", { label: getCurrentWindow().label }).catch((err) => {
-      log.warn("Failed to hide Companion window:", err);
-      setView({ kind: "idle" });
-    });
+    void invoke("hide_window", { label: getCurrentWindow().label })
+      .then(() => {
+        setView((current) => (current.kind === "status" ? { kind: "idle" } : current));
+      })
+      .catch((err) => {
+        log.warn("Failed to hide Companion window:", err);
+        setView({ kind: "idle" });
+      });
   }, []);
 
   switch (view.kind) {

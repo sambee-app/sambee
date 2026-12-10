@@ -760,6 +760,50 @@ impl NativeEditClient {
         normalized_server_string(&self.server_url)
     }
 
+    #[cfg(windows)]
+    pub(crate) async fn request_recovery_token(
+        &self,
+        bearer: &str,
+        connection_id: NativeEditId,
+        canonical_target: &str,
+        destination_revision: &str,
+    ) -> Result<String, NativeEditClientError> {
+        const OPERATION: &str = "native-edit authorization recovery";
+        #[derive(Deserialize)]
+        struct Bootstrap {
+            contract_version: String,
+            uri_token: String,
+            destination_revision: u64,
+            canonical_target: String,
+        }
+
+        let request = self
+            .request_builder(Method::POST, &["bootstrap"], None, SHORT_REQUEST_TIMEOUT_SECS)
+            .bearer_auth(bearer)
+            .json(&serde_json::json!({
+                "contract_version": NATIVE_EDIT_CONTRACT_VERSION,
+                "companion_version": env!("CARGO_PKG_VERSION"),
+                "platform": "windows",
+                "connection_id": connection_id,
+                "path": canonical_target,
+            }));
+        let response: Bootstrap = self
+            .send_json(request, OPERATION, RequestSemantics::Mutating, None, &[bearer])
+            .await?;
+        if response.contract_version != NATIVE_EDIT_CONTRACT_VERSION
+            || response.destination_revision.to_string() != destination_revision
+            || response.canonical_target != canonical_target
+        {
+            return Err(uncertain_or_invalid(
+                OPERATION,
+                RequestSemantics::Mutating,
+                None,
+                "The Sambee authorization response does not match the retained editing target",
+            ));
+        }
+        Ok(response.uri_token)
+    }
+
     pub async fn exchange_grant(
         &self,
         input: &NativeEditGrantExchangeRequest,

@@ -105,7 +105,6 @@ pub enum NativeEditLocalSafety {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case", tag = "state")]
 pub enum NativeEditAppUse {
-    Checking,
     InUse { names: Vec<String> },
     None,
     Unavailable,
@@ -287,10 +286,11 @@ struct MutationOutcome {
     smb_result_path: Option<String>,
 }
 
-enum RuntimeMutation {
+enum RuntimeMutation<'a> {
     StopWatching,
     ResumeWatching,
     ResumeEditingSession,
+    RecoverEditingAuthorization(&'a SensitiveBearer),
     RetrySync,
     CheckPublicationStatus,
     KeepLocalCopyOnly(String),
@@ -310,6 +310,7 @@ trait NativeEditRuntimePort: Send + Sync {
         &'a self,
         scope: &'a AutomaticRuntimeScope,
         session_ids: &'a [String],
+        check_application_use: bool,
     ) -> RuntimeFuture<'a, BTreeMap<String, AutomaticSessionHealth>>;
     fn snapshot_path<'a>(
         &'a self,
@@ -322,7 +323,7 @@ trait NativeEditRuntimePort: Send + Sync {
         &'a self,
         scope: &'a AutomaticRuntimeScope,
         session_id: &'a str,
-        mutation: RuntimeMutation,
+        mutation: RuntimeMutation<'a>,
     ) -> RuntimeFuture<'a, Result<MutationOutcome, String>>;
 }
 
@@ -347,8 +348,9 @@ impl NativeEditRuntimePort for AutomaticRuntimePort {
         &'a self,
         scope: &'a AutomaticRuntimeScope,
         session_ids: &'a [String],
+        check_application_use: bool,
     ) -> RuntimeFuture<'a, BTreeMap<String, AutomaticSessionHealth>> {
-        Box::pin(self.runtime.session_health(scope, session_ids))
+        Box::pin(self.runtime.session_health(scope, session_ids, check_application_use))
     }
 
     fn snapshot_path<'a>(
@@ -373,7 +375,7 @@ impl NativeEditRuntimePort for AutomaticRuntimePort {
         &'a self,
         scope: &'a AutomaticRuntimeScope,
         session_id: &'a str,
-        mutation: RuntimeMutation,
+        mutation: RuntimeMutation<'a>,
     ) -> RuntimeFuture<'a, Result<MutationOutcome, String>> {
         Box::pin(async move {
             use crate::sync::automatic::ResumeWatchingProof;
@@ -387,6 +389,9 @@ impl NativeEditRuntimePort for AutomaticRuntimePort {
                             .await?
                     }
                     RuntimeMutation::ResumeEditingSession => self.runtime.resume_editing_session(scope, session_id).await?,
+                    RuntimeMutation::RecoverEditingAuthorization(bearer) => {
+                        self.runtime.recover_editing_authorization(scope, session_id, &bearer.0).await?
+                    }
                     RuntimeMutation::RetrySync => self.runtime.retry_sync(scope, session_id).await?,
                     RuntimeMutation::CheckPublicationStatus => self.runtime.check_receipt(scope, session_id).await?,
                     RuntimeMutation::KeepLocalCopyOnly(save_id) => self.runtime.keep_local_only(scope, session_id, &save_id).await?,
@@ -794,19 +799,16 @@ impl NativeEditStatusService {
             let scope = scope.clone();
             tokio::spawn(async move {
                 let runtime_scope = scope.runtime_scope();
-                let health = runtime.health(&runtime_scope, &query_ids).await;
+                let health = runtime.health(&runtime_scope, &query_ids, false).await;
                 let mut cache = cache.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
                 for session_id in query_ids {
                     let key = health_key(&scope, &session_id);
                     cache.pending.remove(&key);
-                    let value = health
-                        .get(&session_id)
-                        .cloned()
-                        .map(sanitize_runtime_health)
-                        .unwrap_or(AutomaticSessionHealth {
-                            local_safety: AutomaticLocalSafety::Unavailable,
-                            app_use: AutomaticApplicationUse::Unavailable,
-                        });
+                    let mut value = health.get(&session_id).cloned().unwrap_or(AutomaticSessionHealth {
+                        local_safety: AutomaticLocalSafety::Unavailable,
+                        app_use: AutomaticApplicationUse::Unavailable,
+                    });
+                    value.app_use = AutomaticApplicationUse::Unavailable;
                     cache.entries.insert(
                         key,
                         CachedHealth {
@@ -881,6 +883,9 @@ impl NativeEditStatusService {
                     ));
                 };
                 RuntimeMutation::UseSmbVersion(snapshot_id)
+            }
+            NativeEditActionId::ResumeEditingSession if view.needs_attention == Some(AttentionReason::AuthorizationRecoveryRequired) => {
+                RuntimeMutation::RecoverEditingAuthorization(bearer)
             }
             NativeEditActionId::ResumeEditingSession => RuntimeMutation::ResumeEditingSession,
             NativeEditActionId::RemoveLocalCopy => RuntimeMutation::RemoveLocalCopy,
@@ -965,7 +970,7 @@ impl NativeEditStatusService {
             .collect::<Vec<_>>();
         let mut health = BTreeMap::new();
         for ids in stopped_ids.chunks(MAX_CURRENT_SESSIONS) {
-            health.extend(runtime.health(&runtime_scope, ids).await);
+            health.extend(runtime.health(&runtime_scope, ids, true).await);
         }
         let mut outcomes = Vec::with_capacity(sessions.len());
         for session in sessions {
@@ -1044,7 +1049,7 @@ impl StatusHealth {
     fn checking() -> Self {
         Self {
             local_safety: NativeEditLocalSafety::Unverified,
-            app_use: NativeEditAppUse::Checking,
+            app_use: NativeEditAppUse::Unavailable,
         }
     }
 
@@ -1177,7 +1182,6 @@ fn project_session(
         None
     };
     let (app_use, app_names) = match &health.app_use {
-        NativeEditAppUse::Checking => ("checking".to_string(), Vec::new()),
         NativeEditAppUse::InUse { names } => ("in_use".to_string(), names.clone()),
         NativeEditAppUse::None => ("none".to_string(), Vec::new()),
         NativeEditAppUse::Unavailable => ("unavailable".to_string(), Vec::new()),
@@ -1373,15 +1377,20 @@ fn build_session_actions(view: &AutomaticSessionView, control: &AutomaticSession
         return Vec::new();
     }
     let mut actions = Vec::new();
+    let needs_authorization = view.needs_attention == Some(AttentionReason::AuthorizationRecoveryRequired);
+    if needs_authorization {
+        actions.push(action(NativeEditActionId::ResumeEditingSession, false, None));
+    }
     if view.observation == ObservationState::Watching {
         actions.push(action(NativeEditActionId::StopWatching, false, None));
-    } else if (view.has_local_only_pause || control.has_local_only_pause) && control.can_resume_local_only {
+    } else if !needs_authorization && (view.has_local_only_pause || control.has_local_only_pause) && control.can_resume_local_only {
         actions.push(action(
             NativeEditActionId::ResumeEditingSession,
             true,
             Some("Resume editing only after confirming that the older uncertain SMB save can no longer take effect.".to_string()),
         ));
-    } else if !view.has_uncertain_publication
+    } else if !needs_authorization
+        && !view.has_uncertain_publication
         && control.uncertain_save_id.is_none()
         && !view.has_local_only_pause
         && !control.has_local_only_pause
@@ -1397,10 +1406,15 @@ fn build_session_actions(view: &AutomaticSessionView, control: &AutomaticSession
         && view.observation == ObservationState::Watching
         && !view.has_pending_capture
         && !control.has_pending_capture
-        && view
-            .needs_attention
-            .as_ref()
-            .is_none_or(|reason| *reason != AttentionReason::ContentConflict)
+        && !matches!(
+            view.needs_attention,
+            Some(
+                AttentionReason::ContentConflict
+                    | AttentionReason::DestinationRevisionChanged
+                    | AttentionReason::AuthorizationRecoveryRequired
+            )
+        )
+        && view.sync_phase != SyncPhase::Publishing
         && !view.has_local_only_pause
         && !control.has_local_only_pause
     {
@@ -1435,7 +1449,7 @@ fn build_session_actions(view: &AutomaticSessionView, control: &AutomaticSession
     }
     if view.observation == ObservationState::NotWatching
         && health.local_safety == NativeEditLocalSafety::VerifiedSafe
-        && matches!(health.app_use, NativeEditAppUse::None)
+        && !matches!(health.app_use, NativeEditAppUse::InUse { .. })
         && !view.has_uncertain_publication
         && !view.has_local_only_pause
         && !control.has_local_only_pause
@@ -1472,7 +1486,7 @@ fn action_message(action: NativeEditActionId) -> &'static str {
         NativeEditActionId::SaveAsCopy => "The protected snapshot was published as an SMB sibling copy.",
         NativeEditActionId::UseSmbVersion => "The retained local copy was reset to the verified SMB version.",
         NativeEditActionId::KeepLocalCopyOnly => "The uncertain publication is retained local-only.",
-        NativeEditActionId::ResumeEditingSession => "The editing session resumed after the local-only safety confirmation.",
+        NativeEditActionId::ResumeEditingSession => "Companion recovered the retained editing session.",
         NativeEditActionId::RemoveLocalCopy => "The stopped local copy was removed.",
     }
 }
@@ -1953,6 +1967,8 @@ mod tests {
         sessions: Arc<StdMutex<Vec<AutomaticSessionView>>>,
         controls: Arc<StdMutex<BTreeMap<String, AutomaticSessionControl>>>,
         health: Arc<StdMutex<BTreeMap<String, AutomaticSessionHealth>>>,
+        application_use_checks: Arc<AtomicUsize>,
+        health_checked: Arc<tokio::sync::Notify>,
         snapshot_paths: Arc<StdMutex<BTreeMap<String, PathBuf>>>,
         mutations: Arc<StdMutex<Vec<String>>>,
         storage: Arc<StdMutex<AutomaticStorageSummary>>,
@@ -1973,6 +1989,8 @@ mod tests {
                 sessions: Arc::new(StdMutex::new(Vec::new())),
                 controls: Arc::new(StdMutex::new(BTreeMap::new())),
                 health: Arc::new(StdMutex::new(BTreeMap::new())),
+                application_use_checks: Arc::new(AtomicUsize::new(0)),
+                health_checked: Arc::new(tokio::sync::Notify::new()),
                 snapshot_paths: Arc::new(StdMutex::new(BTreeMap::new())),
                 mutations: Arc::new(StdMutex::new(Vec::new())),
                 storage: Arc::new(StdMutex::new(AutomaticStorageSummary {
@@ -2008,7 +2026,12 @@ mod tests {
             &'a self,
             _scope: &'a AutomaticRuntimeScope,
             session_ids: &'a [String],
+            check_application_use: bool,
         ) -> RuntimeFuture<'a, BTreeMap<String, AutomaticSessionHealth>> {
+            if check_application_use {
+                self.application_use_checks.fetch_add(1, Ordering::Relaxed);
+            }
+            self.health_checked.notify_one();
             let source = self.health.lock().unwrap();
             let health = session_ids
                 .iter()
@@ -2042,12 +2065,13 @@ mod tests {
             &'a self,
             _scope: &'a AutomaticRuntimeScope,
             session_id: &'a str,
-            mutation: RuntimeMutation,
+            mutation: RuntimeMutation<'a>,
         ) -> RuntimeFuture<'a, Result<MutationOutcome, String>> {
             let mutation = match mutation {
                 RuntimeMutation::StopWatching => "stop_watching",
                 RuntimeMutation::ResumeWatching => "resume_watching",
                 RuntimeMutation::ResumeEditingSession => "resume_editing_session",
+                RuntimeMutation::RecoverEditingAuthorization(_) => "recover_editing_authorization",
                 RuntimeMutation::RetrySync => "retry_sync",
                 RuntimeMutation::CheckPublicationStatus => "check_publication_status",
                 RuntimeMutation::KeepLocalCopyOnly(_) => "keep_local_copy_only",
@@ -2515,6 +2539,12 @@ mod tests {
             assert!(session.get(key).is_some(), "missing session.{key}");
         }
         assert_eq!(session["original_name"], "Original Report.docx");
+        assert_eq!(session["app_use"], "unavailable");
+        assert_eq!(session["app_names"], serde_json::json!([]));
+        tokio::time::timeout(Duration::from_secs(1), runtime.health_checked.notified())
+            .await
+            .expect("status should check local safety");
+        assert_eq!(runtime.application_use_checks.load(Ordering::Relaxed), 0);
         assert_eq!(value["storage"]["actions"][0]["confirmation_required"], true);
         handle.abort();
     }
@@ -2615,12 +2645,56 @@ mod tests {
             .collect::<Vec<_>>();
         assert!(retry_ids.contains(&NativeEditActionId::RetrySync));
 
-        view.needs_attention = Some(AttentionReason::ContentConflict);
-        let conflict_ids = build_session_actions(&view, &control, &StatusHealth::unavailable())
-            .into_iter()
-            .map(|action| action.id)
-            .collect::<Vec<_>>();
-        assert!(!conflict_ids.contains(&NativeEditActionId::RetrySync));
+        for reason in [
+            AttentionReason::ContentConflict,
+            AttentionReason::DestinationRevisionChanged,
+            AttentionReason::AuthorizationRecoveryRequired,
+        ] {
+            view.needs_attention = Some(reason.clone());
+            let actions = build_session_actions(&view, &control, &StatusHealth::unavailable());
+            assert!(
+                !actions.iter().any(|action| action.id == NativeEditActionId::RetrySync),
+                "{reason:?}"
+            );
+            assert_eq!(
+                actions.iter().any(|action| action.id == NativeEditActionId::ResumeEditingSession),
+                reason == AttentionReason::AuthorizationRecoveryRequired,
+                "{reason:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn authorization_recovery_does_not_resume_a_local_only_pause_or_retry_sync() {
+        let (origin, _state, handle) = backend(BackendMode::Valid).await;
+        let mut view = runtime_session(&origin);
+        view.needs_attention = Some(AttentionReason::AuthorizationRecoveryRequired);
+        view.observation = ObservationState::NotWatching;
+        view.has_local_only_pause = true;
+        let runtime = Arc::new(FakeRuntime::with_session(view));
+        let service = NativeEditStatusService::for_test(
+            SambeeHttpClientStore::default(),
+            Some(runtime.clone() as Arc<dyn NativeEditRuntimePort>),
+        );
+        let scope = VerifiedNativeEditScope {
+            account_id: ACCOUNT_ID.to_string(),
+            server_url: origin.clone(),
+            browser_origin: origin,
+        };
+        service
+            .perform_action(
+                &scope,
+                &SensitiveBearer(ACCESS_TOKEN.to_string()),
+                SESSION_ID,
+                NativeEditActionId::ResumeEditingSession,
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            runtime.mutations.lock().unwrap().as_slice(),
+            &[format!("{SESSION_ID}:recover_editing_authorization")]
+        );
+        handle.abort();
     }
 
     #[cfg(windows)]

@@ -2567,28 +2567,29 @@ class SMBBackend(StorageBackend):
                     smb_path=smb_stage_path,
                 )
 
-                def verify_stage() -> tuple[int, str]:
-                    handle = cast(BinaryIO, stage_handle)
-                    handle.seek(0)
-                    digest = hashlib.sha256()
-                    verified_size = 0
-                    while True:
-                        data = handle.read(NATIVE_EDIT_STREAM_CHUNK_BYTES)
-                        if not data:
-                            break
-                        verified_size += len(data)
-                        if verified_size > expected_size:
-                            break
-                        digest.update(data)
-                    return verified_size, digest.hexdigest()
-
-                verified_size, verified_sha256 = await self._run_blocking_smb_call(
-                    "verify protected native-edit stage",
-                    verify_stage,
+                handle = cast(BinaryIO, stage_handle)
+                await self._run_blocking_smb_call(
+                    "rewind protected native-edit stage",
+                    lambda: handle.seek(0),
                     SMB_READ_CHUNK_TIMEOUT_SECONDS,
                     smb_path=smb_stage_path,
                 )
-                if verified_size != expected_size or verified_sha256 != expected_sha256:
+                digest = hashlib.sha256()
+                verified_size = 0
+                while True:
+                    data = await self._run_blocking_smb_call(
+                        "read protected native-edit stage chunk",
+                        lambda: handle.read(NATIVE_EDIT_STREAM_CHUNK_BYTES),
+                        SMB_READ_CHUNK_TIMEOUT_SECONDS,
+                        smb_path=smb_stage_path,
+                    )
+                    if not data:
+                        break
+                    verified_size += len(data)
+                    if verified_size > expected_size:
+                        break
+                    digest.update(data)
+                if verified_size != expected_size or digest.hexdigest() != expected_sha256:
                     raise ValueError("Native-edit candidate verification failed")
 
                 await before_publish()
@@ -2625,16 +2626,19 @@ class SMBBackend(StorageBackend):
                     try:
                         with SMBFileTransaction(raw) as transaction:
                             set_info(transaction, rename)
-                    except SMBResponseException as error:
-                        if error.status in {
+                    except (SMBOSError, SMBResponseException) as error:
+                        ntstatus = error.ntstatus if isinstance(error, SMBOSError) else error.status
+                        if ntstatus in {
                             NtStatus.STATUS_NOT_SUPPORTED,
                             NtStatus.STATUS_INVALID_PARAMETER,
                         }:
                             raise SMBNativeEditPublicationUnsupported(
                                 "The SMB server does not support protected handle-based native-edit publication"
                             ) from error
-                        if error.status == NtStatus.STATUS_OBJECT_NAME_COLLISION:
+                        if ntstatus == NtStatus.STATUS_OBJECT_NAME_COLLISION:
                             raise FileExistsError(smb_target_path) from error
+                        if ntstatus == NtStatus.STATUS_ACCESS_DENIED:
+                            raise PermissionError(errno.EACCES, "SMB denied protected publication", smb_target_path) from error
                         raise
 
                 try:

@@ -1299,10 +1299,20 @@ pub struct TargetSession {
     pub uncertain_save: Option<UncertainSaveState>,
     pub local_only_pause: Option<LocalOnlyPause>,
     pub attention: Option<AttentionState>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending_smb_reset: Option<SmbResetIntent>,
     pub pending_snapshot_cleanup: Vec<SnapshotCleanupRecord>,
     pub last_capture_generation: u64,
     #[serde(default)]
     pub state_changed_at_epoch_seconds: u64,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct SmbResetIntent {
+    snapshot_id: String,
+    old_digest: ContentDigest,
+    new_digest: ContentDigest,
+    new_byte_length: u64,
 }
 
 impl TargetSession {
@@ -1344,6 +1354,7 @@ impl TargetSession {
             uncertain_save: None,
             local_only_pause: None,
             attention: None,
+            pending_smb_reset: None,
             pending_snapshot_cleanup: Vec::new(),
             last_capture_generation: 0,
             state_changed_at_epoch_seconds: current_epoch_seconds(),
@@ -1359,6 +1370,7 @@ impl TargetSession {
             && self.queue.is_empty()
             && self.uncertain_save.is_none()
             && self.local_only_pause.is_none()
+            && self.pending_smb_reset.is_none()
             && self.attention.is_none()
             && self.sync_phase == SyncPhase::Idle
     }
@@ -1538,8 +1550,8 @@ impl TargetSession {
                 "a local-only target cannot capture for automatic upload",
             ));
         }
-        if self.pending_capture.is_some() {
-            return Err(AutomaticSyncError::InvalidTransition("a capture is already pending"));
+        if self.pending_capture.is_some() || self.pending_smb_reset.is_some() {
+            return Err(AutomaticSyncError::InvalidTransition("a capture or SMB reset is already pending"));
         }
         let generation = self
             .last_capture_generation
@@ -1624,6 +1636,9 @@ impl TargetSession {
         }
         if self.local_only_pause.is_some() {
             return Err(AutomaticSyncError::InvalidTransition("local-only targets cannot begin publication"));
+        }
+        if self.pending_smb_reset.is_some() {
+            return Err(AutomaticSyncError::InvalidTransition("a pending SMB reset blocks publication"));
         }
         if attempt.destination_revision != self.scope.destination_revision {
             return Err(AutomaticSyncError::InvalidTransition(
@@ -1723,17 +1738,23 @@ impl TargetSession {
         Ok(cleanup)
     }
 
-    /// Reset the local state to a freshly verified SMB version after explicit
-    /// recovery approval. Every pending entry must still be never sent.
-    pub fn accept_smb_version(
+    /// Record the reviewed and replacement versions before any local mutation.
+    pub fn begin_smb_reset(
         &mut self,
         expected_snapshot_id: &str,
         remote_digest: ContentDigest,
+        remote_byte_length: u64,
         now: u64,
-    ) -> Result<Vec<SnapshotCleanupRecord>, AutomaticSyncError> {
+    ) -> Result<(), AutomaticSyncError> {
         self.require_active()?;
         if self.uncertain_save.is_some()
             || self.local_only_pause.is_some()
+            || self.pending_capture.is_some()
+            || self.pending_smb_reset.is_some()
+            || !self
+                .attention
+                .as_ref()
+                .is_some_and(|attention| attention.reason == AttentionReason::ContentConflict)
             || self
                 .queue
                 .entries
@@ -1744,15 +1765,41 @@ impl TargetSession {
                 "SMB-version recovery requires only never-sent local snapshots",
             ));
         }
-        if !self
+        let reviewed = self
             .queue
             .entries
-            .iter()
-            .any(|entry| entry.snapshot.snapshot_id == expected_snapshot_id)
-        {
-            return Err(AutomaticSyncError::MissingRecord("reviewed local snapshot"));
-        }
+            .last()
+            .filter(|entry| entry.snapshot.snapshot_id == expected_snapshot_id)
+            .ok_or(AutomaticSyncError::MissingRecord("newest reviewed local snapshot"))?;
+        self.pending_smb_reset = Some(SmbResetIntent {
+            snapshot_id: reviewed.snapshot.snapshot_id.clone(),
+            old_digest: reviewed.snapshot.content_digest.clone(),
+            new_digest: remote_digest,
+            new_byte_length: remote_byte_length,
+        });
+        self.recalculate_phase();
+        self.state_changed_at_epoch_seconds = now;
+        Ok(())
+    }
 
+    /// Discard an intent only when the replacement did not run.
+    pub fn cancel_smb_reset(&mut self, now: u64) {
+        self.pending_smb_reset = None;
+        self.recalculate_phase();
+        self.state_changed_at_epoch_seconds = now;
+    }
+
+    /// Advance the baseline only after the replacement is durable.
+    pub fn complete_smb_reset(&mut self, now: u64) -> Result<(), AutomaticSyncError> {
+        let intent = self
+            .pending_smb_reset
+            .take()
+            .ok_or(AutomaticSyncError::MissingRecord("SMB reset intent"))?;
+        self.finish_smb_reset(intent, now);
+        Ok(())
+    }
+
+    fn finish_smb_reset(&mut self, intent: SmbResetIntent, now: u64) {
         let cleanup = self
             .queue
             .entries
@@ -1763,12 +1810,11 @@ impl TargetSession {
                 authorized_at_epoch_seconds: now,
             })
             .collect::<Vec<_>>();
-        self.pending_snapshot_cleanup.extend(cleanup.clone());
-        self.baseline_digest = Some(remote_digest);
+        self.pending_snapshot_cleanup.extend(cleanup);
+        self.baseline_digest = Some(intent.new_digest);
         self.attention = None;
         self.recalculate_phase();
         self.state_changed_at_epoch_seconds = now;
-        Ok(cleanup)
     }
 
     /// Confirm that a pending never-sent snapshot already exists at the live
@@ -1894,6 +1940,15 @@ impl TargetSession {
         if self.pending_capture.take().is_some() {
             report.interrupted_capture_rescan_required = true;
             changed = true;
+        }
+        if let Some(intent) = self.pending_smb_reset.take() {
+            match working_file {
+                Some(observed) if observed.content_digest == intent.old_digest => self.cancel_smb_reset(now),
+                Some(observed) if observed.content_digest == intent.new_digest && observed.byte_length == intent.new_byte_length => {
+                    self.finish_smb_reset(intent, now);
+                }
+                _ => self.pending_smb_reset = Some(intent),
+            }
         }
         if working_file.is_none() && self.observation == ObservationState::Watching {
             let attention = AttentionState {
@@ -2080,6 +2135,25 @@ impl TargetSession {
             .iter()
             .map(|entry| entry.snapshot.snapshot_id.as_str())
             .collect::<BTreeSet<_>>();
+        if let Some(intent) = &self.pending_smb_reset {
+            intent.new_digest.validate()?;
+            if self.pending_capture.is_some()
+                || self.local_only_pause.is_some()
+                || self.uncertain_save.is_some()
+                || self
+                    .queue
+                    .entries
+                    .iter()
+                    .any(|entry| !matches!(entry.delivery, SnapshotDeliveryState::NeverSent))
+                || !self.queue.entries.last().is_some_and(|entry| {
+                    entry.snapshot.snapshot_id == intent.snapshot_id && entry.snapshot.content_digest == intent.old_digest
+                })
+            {
+                return Err(AutomaticSyncError::Invariant(
+                    "SMB reset intent does not match the reviewed snapshot",
+                ));
+            }
+        }
         for cleanup in &self.pending_snapshot_cleanup {
             if queue_ids.contains(cleanup.snapshot.snapshot_id.as_str()) {
                 return Err(AutomaticSyncError::Invariant("a snapshot cannot be active and cleanup-authorized"));
@@ -2092,6 +2166,7 @@ impl TargetSession {
                 || self.pending_capture.is_some()
                 || self.uncertain_save.is_some()
                 || self.local_only_pause.is_some()
+                || self.pending_smb_reset.is_some()
                 || self.attention.is_some())
         {
             return Err(AutomaticSyncError::Invariant("removed target retains unresolved work"));
@@ -2102,7 +2177,11 @@ impl TargetSession {
     fn recalculate_phase(&mut self) {
         if self.pending_capture.is_some() {
             self.sync_phase = SyncPhase::Capturing;
-        } else if self.uncertain_save.is_some() || self.local_only_pause.is_some() || self.attention.is_some() {
+        } else if self.uncertain_save.is_some()
+            || self.local_only_pause.is_some()
+            || self.pending_smb_reset.is_some()
+            || self.attention.is_some()
+        {
             self.sync_phase = SyncPhase::NeedsAttention;
         } else if self.queue.in_flight_save().is_some() {
             self.sync_phase = SyncPhase::Publishing;
@@ -2124,6 +2203,7 @@ impl TargetSession {
             && self.pending_capture.is_none()
             && self.uncertain_save.is_none()
             && self.local_only_pause.is_none()
+            && self.pending_smb_reset.is_none()
             && self.attention.is_none()
             && self.baseline_digest.is_some()
     }
@@ -2326,9 +2406,7 @@ impl AutomaticStorageLayout {
             AutomaticStorageArea::Partials => self.partials_root(),
         };
         if !candidate.is_absolute()
-            || candidate
-                .components()
-                .any(|component| matches!(component, Component::ParentDir | Component::Prefix(_)))
+            || candidate.components().any(|component| matches!(component, Component::ParentDir))
             || !candidate.starts_with(&area_root)
         {
             return Err(AutomaticSyncError::PathBoundary { area: area.as_str() });
@@ -2631,6 +2709,18 @@ pub fn atomic_write_json<T: Serialize>(path: &Path, value: &T) -> Result<(), Aut
         path: path.to_path_buf(),
         source,
     })?;
+    #[cfg(windows)]
+    {
+        let staged_path = staged.into_temp_path();
+        crate::native_edit_safety::file_identity::windows::replace_file_write_through(&staged_path, path).map_err(|source| {
+            AutomaticSyncError::Io {
+                operation: "replace",
+                path: path.to_path_buf(),
+                source,
+            }
+        })?;
+    }
+    #[cfg(not(windows))]
     staged.persist(path).map_err(|error| AutomaticSyncError::Io {
         operation: "replace",
         path: path.to_path_buf(),
@@ -2763,6 +2853,7 @@ impl LegacyOperationImport {
                 snapshot_id: None,
                 detected_at_epoch_seconds: now,
             }),
+            pending_smb_reset: None,
             pending_snapshot_cleanup: Vec::new(),
             last_capture_generation: 0,
             state_changed_at_epoch_seconds: now,
@@ -2930,6 +3021,10 @@ pub fn digest_file_bounded(path: &Path, limit: u64) -> Result<(ContentDigest, u6
         path: path.to_path_buf(),
         source,
     })?;
+    digest_open_file_bounded(&mut file, path, limit)
+}
+
+pub(super) fn digest_open_file_bounded(file: &mut File, path: &Path, limit: u64) -> Result<(ContentDigest, u64), AutomaticSyncError> {
     let mut hash = Sha256::new();
     let mut bytes = [0_u8; 64 * 1024];
     let mut length = 0_u64;
@@ -3146,7 +3241,7 @@ pub fn delete_reconciled_snapshot(
     if metadata.file_type().is_symlink() || !metadata.is_file() {
         return Err(AutomaticSyncError::UnresolvedSnapshot);
     }
-    fs::remove_file(&reconciled.path).map_err(|source| AutomaticSyncError::Io {
+    crate::native_edit_safety::protected_capture::remove_immutable_file(&reconciled.path).map_err(|source| AutomaticSyncError::Io {
         operation: "remove",
         path: reconciled.path.clone(),
         source,
@@ -4168,7 +4263,9 @@ mod tests {
     }
 
     #[test]
-    fn smb_version_reset_preserves_observation_on_success_and_failure() {
+    fn smb_version_reset_reconciles_a_durable_intent_without_replaying() {
+        let new_content = b"verified smb version";
+        let new_digest = ContentDigest::from_bytes(new_content);
         for initially_watching in [true, false] {
             let target = if initially_watching {
                 "/docs/smb-reset-watching.docx"
@@ -4183,34 +4280,51 @@ mod tests {
                 succeeded.stop_watching().unwrap();
             }
             let original_observation = succeeded.observation;
+            let original_baseline = succeeded.baseline_digest.clone();
+            succeeded.attention = Some(AttentionState {
+                reason: AttentionReason::ContentConflict,
+                snapshot_id: Some(reviewed.snapshot_id.clone()),
+                detected_at_epoch_seconds: 2,
+            });
 
-            let cleanup = succeeded
-                .accept_smb_version(&reviewed.snapshot_id, ContentDigest::from_bytes(b"verified smb version"), 3)
-                .unwrap();
-
-            assert_eq!(succeeded.observation, original_observation);
-            assert_eq!(succeeded.baseline_digest, Some(ContentDigest::from_bytes(b"verified smb version")));
-            assert!(succeeded.queue.is_empty());
-            assert_eq!(cleanup.len(), 1);
-            assert_eq!(cleanup[0].snapshot, reviewed);
-            succeeded.validate().unwrap();
-
-            let mut failed = session(&format!("{target}.failure"));
-            failed.begin_capture("capture-failure", 1).unwrap();
-            failed.complete_capture(snapshot(1, b"retained conflict"), 2).unwrap();
-            if !initially_watching {
-                failed.stop_watching().unwrap();
-            }
-            let before = failed.clone();
-
-            assert!(failed
-                .accept_smb_version(
-                    "snapshot-that-was-not-reviewed",
-                    ContentDigest::from_bytes(b"verified smb version"),
-                    3,
-                )
+            assert!(succeeded
+                .begin_smb_reset("snapshot-that-was-not-reviewed", new_digest.clone(), new_content.len() as u64, 3,)
                 .is_err());
-            assert_eq!(failed, before);
+            succeeded
+                .begin_smb_reset(&reviewed.snapshot_id, new_digest.clone(), new_content.len() as u64, 3)
+                .unwrap();
+            let saved = serde_json::to_vec(&succeeded).unwrap();
+            let present = BTreeSet::from([reviewed.snapshot_id.clone()]);
+
+            for (observed, changed_baseline, remains_blocked) in [
+                (Some((reviewed.content_digest.clone(), reviewed.byte_length)), false, false),
+                (Some((new_digest.clone(), new_content.len() as u64)), true, false),
+                (Some((ContentDigest::from_bytes(b"newer edit"), 10)), false, true),
+                (None, false, true),
+            ] {
+                let mut restored: TargetSession = serde_json::from_slice(&saved).unwrap();
+                restored.validate().unwrap();
+                let observation = observed.map(|(content_digest, byte_length)| WorkingFileObservation {
+                    content_digest,
+                    byte_length,
+                    observed_at_epoch_seconds: 4,
+                });
+                restored.reconcile_after_restart(observation.as_ref(), &present, 4);
+                assert_eq!(restored.observation, original_observation);
+                assert_eq!(restored.pending_smb_reset.is_some(), remains_blocked);
+                if changed_baseline {
+                    assert_eq!(restored.baseline_digest, Some(new_digest.clone()));
+                    assert!(restored.attention.is_none());
+                    assert!(restored.queue.is_empty());
+                    assert_eq!(restored.pending_snapshot_cleanup[0].snapshot, reviewed);
+                } else {
+                    assert_eq!(restored.baseline_digest, original_baseline);
+                    assert_eq!(restored.sync_phase, SyncPhase::NeedsAttention);
+                    assert_eq!(restored.queue.entries()[0].snapshot, reviewed);
+                    assert!(restored.pending_snapshot_cleanup.is_empty());
+                }
+                restored.validate().unwrap();
+            }
         }
     }
 
@@ -4272,6 +4386,12 @@ mod tests {
         let current_path = layout.snapshot_path(&session.identity, &current).unwrap();
         fs::write(&old_path, b"old").unwrap();
         fs::write(&current_path, b"current").unwrap();
+        #[cfg(windows)]
+        {
+            let mut permissions = fs::metadata(&old_path).unwrap().permissions();
+            permissions.set_readonly(true);
+            fs::set_permissions(&old_path, permissions).unwrap();
+        }
 
         let report = reconcile_snapshot_files(&layout, std::slice::from_ref(&session), 10);
         let old_item = report.snapshots.iter().find(|item| item.path == old_path).unwrap();
@@ -4279,6 +4399,9 @@ mod tests {
         assert_eq!(old_item.disposition, OrphanSnapshotDisposition::CleanupAuthorized);
         assert_eq!(current_item.disposition, OrphanSnapshotDisposition::ReferencedUnresolved);
         assert!(delete_reconciled_snapshot(&layout, &session, current_item).is_err());
+        delete_reconciled_snapshot(&layout, &session, old_item).unwrap();
+        assert!(!old_path.exists());
+        assert_eq!(fs::read(current_path).unwrap(), b"current");
 
         let mut accounting = StorageAccounting::new(100);
         accounting

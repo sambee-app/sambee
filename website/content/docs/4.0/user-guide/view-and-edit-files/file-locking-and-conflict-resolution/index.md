@@ -42,7 +42,7 @@ If the SMB file differs from both, Companion stops uploads to that original. It 
 
 - **Download edited copy** downloads the retained snapshot without writing to SMB.
 - **Save as copy** creates a uniquely named sibling on the SMB share. It does not clear the conflict or change the normal sync target.
-- **Use SMB version** replaces the local working copy with the current SMB file. Companion asks for a separate confirmation when it cannot verify that the reviewed local version was preserved.
+- **Use SMB version** cannot safely replace the working copy on Windows. Companion keeps the local edit. To view the server version, open the SMB file in a Sambee viewer.
 
 Exporting or saving a conflict copy does not upload later changes to the sibling. The selected original remains the sync target.
 
