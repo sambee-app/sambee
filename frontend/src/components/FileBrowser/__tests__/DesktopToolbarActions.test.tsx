@@ -140,7 +140,8 @@ describe("DesktopToolbarActions", () => {
       "System health: OK. All checks are OK.",
     ]);
     const companionButton = screen.getByRole("button", { name: /^Companion status:/ });
-    expect(companionButton.querySelector('[data-companion-status="syncing"][data-companion-symbol="desktop-sync"]')).toBeTruthy();
+    expect(companionButton.querySelector('[data-companion-symbol="plug"][data-companion-shape="circle-sync"]')).toBeInTheDocument();
+    expect(buttons[3]?.querySelector('[data-health-symbol="monitor-pulse"]')).toBeInTheDocument();
     fireEvent.click(companionButton);
     expect(onOpenCompanion).toHaveBeenCalledWith(companionButton);
 

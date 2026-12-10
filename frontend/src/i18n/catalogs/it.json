@@ -1733,15 +1733,15 @@
       },
       "checkAgain": "Controlla di nuovo",
       "lastUpdated": "Ultimo aggiornamento: {{timestamp}}",
-      "liveDataUnavailable": "L’attività in tempo reale non è disponibile. Lo stato di connessione mostrato sopra è aggiornato.",
+      "liveDataUnavailable": "Controlla di nuovo per ricaricare l’attività di Companion.",
       "openLocalDrives": "Apri configurazione Unità locali",
-      "setupHelp": "Apri Impostazioni > Unità locali per associare, avviare o aggiornare Sambee Companion. Un nuovo controllo non crea una sessione di modifica nativa.",
+      "pairingHelp": "Associa questo browser a Sambee Companion nelle impostazioni Unità locali.",
+      "unreachableHelp": "Verifica che Sambee Companion sia in esecuzione, poi controlla di nuovo.",
       "workingCopyHelp": "Questa è la copia di lavoro locale. Potrebbe non riflettere la versione SMB più recente. Apri il file in un visualizzatore Sambee per vedere il file SMB corrente senza modificare la copia di lavoro.",
-      "noCurrentSessions": "Nessuna sessione di destinazione è monitorata o sincronizzata.",
-      "noActivity": "Non è disponibile attività di modifica nativa corrente o recente per questo account e server.",
+      "noActivity": "Nessuna modifica attiva o recente.",
       "sections": {
-        "current": "Sessioni di destinazione correnti",
-        "recent": "Sessioni di destinazione recenti"
+        "current": "Modifiche attive",
+        "recent": "Modifiche recenti"
       },
       "sessionStates": {
         "watching": "Monitorata",

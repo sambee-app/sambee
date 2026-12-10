@@ -563,7 +563,8 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
 
   // ── Companion detection & drive management ──────────────────────────────
   const companion = useCompanion();
-  const companionNativeEdit = useCompanionNativeEditStatus(companion, isCompanionDesktopPlatform());
+  const supportsCompanion = isCompanionDesktopPlatform();
+  const companionNativeEdit = useCompanionNativeEditStatus(companion, supportsCompanion);
   const nativeEditNoticeOccurrenceRef = React.useRef(0);
   const showCompanionNativeOpenFeedback = useCallback((feedback: CompanionNativeOpenFeedback) => {
     nativeEditNoticeOccurrenceRef.current += 1;
@@ -4195,6 +4196,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
       canOpenLocationInNewTab: !quickBarPane.isSearchTab && canOpenQuickBarLocationInNewTab,
       canMatchPaneLocations: !leftPane.isSearchTab && !rightPane.isSearchTab && canMatchPaneLocations,
       canOpenSystemHealth: systemHealth.visible && !browserOverlayOpen,
+      canOpenCompanionStatus: supportsCompanion && !browserOverlayOpen,
       canCreateTab: !browserOverlayOpen && quickBarPane.connectionId !== "",
       canCloseTab:
         !browserOverlayOpen && quickBarPane.tabs.length > 1 && getLastFolderTabId(quickBarPane.tabs) !== quickBarPane.selectedTabId,
@@ -4215,6 +4217,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
       openSettings: handleOpenSettings,
       openConnectionsSettings,
       openSystemHealth: () => openSystemHealth(quickBarPane.listContainerEl),
+      openCompanionStatus: () => openCompanionStatus(quickBarPane.listContainerEl),
       openHelp: () => setShowHelp(true),
       refresh: quickBarPane.handleRefresh,
       navigateUp: quickBarPane.handleNavigateUpDirectory,
@@ -4266,6 +4269,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
       mobileSettingsOpen,
       openConnectionsSettings,
       openSystemHealth,
+      openCompanionStatus,
       openQuickBarMode,
       quickBarCanCopyToOtherPane,
       systemHealth.visible,
@@ -4280,6 +4284,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
       rightPane.isSearchTab,
       settingsOpen,
       showHelp,
+      supportsCompanion,
       useCompactLayout,
     ]
   );
@@ -5027,7 +5032,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
                     onOpenDocumentation={handleOpenDocumentation}
                     onOpenSettings={handleOpenSettings}
                     companionStatus={
-                      isCompanionDesktopPlatform()
+                      supportsCompanion
                         ? {
                             status: companionNativeEdit.status.status,
                             headline: companionNativeEdit.status.reason,

@@ -1,9 +1,19 @@
 import DeleteForeverOutlinedIcon from "@mui/icons-material/DeleteForeverOutlined";
 import DownloadOutlinedIcon from "@mui/icons-material/DownloadOutlined";
-import InfoOutlinedIcon from "@mui/icons-material/InfoOutlined";
 import ReplayOutlinedIcon from "@mui/icons-material/ReplayOutlined";
 import SettingsOutlinedIcon from "@mui/icons-material/SettingsOutlined";
-import { Box, Button, Checkbox, CircularProgress, Divider, FormControlLabel, Stack, Typography } from "@mui/material";
+import {
+  Box,
+  Button,
+  Checkbox,
+  CircularProgress,
+  Divider,
+  FormControlLabel,
+  Stack,
+  Typography,
+  useMediaQuery,
+  useTheme,
+} from "@mui/material";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { UseCompanionNativeEditStatusResult } from "../../hooks/useCompanionNativeEditStatus";
@@ -17,6 +27,7 @@ import type {
 } from "../../types/companionNativeEdit";
 import { ResponsiveDialogShell } from "../Dialog/ResponsiveDialogShell";
 import { FormSurface } from "../Form/FormLayout";
+import { settingsFormSurfaceUtilityButtonSx, settingsPrimaryButtonSx, settingsUtilityButtonSx } from "../Settings/settingsButtonStyles";
 import { CompanionStatusIcon } from "./CompanionStatusIcon";
 
 interface CompanionStatusDialogProps {
@@ -69,6 +80,8 @@ export function CompanionStatusDialog({
   onOpenLocalDrivesSettings,
 }: CompanionStatusDialogProps) {
   const { t } = useTranslation();
+  const theme = useTheme();
+  const isMobile = useMediaQuery(theme.breakpoints.down("sm"));
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ sessionId: string; message: string; error: boolean } | null>(null);
   const [storageFeedback, setStorageFeedback] = useState<{
@@ -249,12 +262,14 @@ export function CompanionStatusDialog({
               {safeActions.map((action) => {
                 const actionKey = `${session.sessionId}:${action.id}`;
                 const busy = busyAction === actionKey;
+                const isDestructive = action.id === "discard_local_edits" || action.id === "remove_local_copy";
                 return (
                   <Button
                     key={action.id}
                     size="small"
-                    variant={action.id === "discard_local_edits" || action.id === "remove_local_copy" ? "outlined" : "text"}
-                    color={action.id === "discard_local_edits" || action.id === "remove_local_copy" ? "error" : "primary"}
+                    variant="outlined"
+                    color={isDestructive ? "error" : "primary"}
+                    sx={isDestructive ? undefined : settingsFormSurfaceUtilityButtonSx}
                     disabled={busyAction !== null}
                     onClick={() => requestAction(session, action)}
                     startIcon={
@@ -293,7 +308,23 @@ export function CompanionStatusDialog({
   const extraRetainedCopies = retainedCopies.filter((session) => !activeSessionIds.has(session.sessionId));
   const hasActivity = activeSessions.length > 0 || recentSessions.length > 0 || extraRetainedCopies.length > 0;
   const statusColor = getStatusColor(status.status.status);
-  const showSetUpCompanion = status.status.status === "not_paired" || status.status.status === "unreachable";
+  const connectionStatus = status.status.status;
+  const isNotPaired = connectionStatus === "not_paired";
+  const showSetUpCompanion = isNotPaired || connectionStatus === "unreachable";
+  const statusReason = isNotPaired
+    ? t("fileBrowser.companionStatus.pairingHelp")
+    : connectionStatus === "unreachable"
+      ? t("fileBrowser.companionStatus.unreachableHelp")
+      : status.status.reason;
+  const closeButton = !isMobile && (
+    <Button
+      variant={isNotPaired ? "outlined" : "contained"}
+      sx={isNotPaired ? settingsUtilityButtonSx : settingsPrimaryButtonSx}
+      onClick={onClose}
+    >
+      {t("common.actions.close")}
+    </Button>
+  );
   const requiresExplicitDiscardCheckbox =
     pendingConfirmation?.kind === "session" &&
     pendingConfirmation.action.id === "discard_local_edits" &&
@@ -316,11 +347,12 @@ export function CompanionStatusDialog({
         disableRestoreFocus={navigatingToLocalDrives}
         maxWidth="sm"
         title={t("fileBrowser.companionStatus.dialogTitle")}
-        showCloseButton
         actions={
           <>
+            {isNotPaired && closeButton}
             <Button
-              variant="outlined"
+              variant={isNotPaired ? "contained" : "outlined"}
+              sx={isNotPaired ? settingsPrimaryButtonSx : settingsUtilityButtonSx}
               onClick={() => {
                 setNavigatingToLocalDrives(true);
                 onClose();
@@ -330,44 +362,44 @@ export function CompanionStatusDialog({
             >
               {showSetUpCompanion ? t("fileBrowser.companionStatus.setUpCompanion") : t("fileBrowser.companionStatus.openLocalDrives")}
             </Button>
-            <Button variant="contained" onClick={onClose}>
-              {t("common.actions.close")}
-            </Button>
+            {!isNotPaired && closeButton}
           </>
         }
       >
         <Stack spacing={1.5}>
           <FormSurface testId="companion-status-summary">
-            <Stack spacing={1}>
-              <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
-                <CompanionStatusIcon status={status.status.status} sx={{ color: statusColor, flexShrink: 0 }} />
-                <Box sx={{ minWidth: 0 }}>
+            <Box sx={{ display: "flex", alignItems: "flex-start", gap: 1 }}>
+              <CompanionStatusIcon status={status.status.status} sx={{ color: statusColor, flexShrink: 0 }} />
+              <Stack spacing={1.5} sx={{ minWidth: 0, alignItems: "flex-start" }}>
+                <Box>
                   <Box role="status">
                     <Typography variant="subtitle1" sx={{ fontWeight: 700, color: statusColor }}>
                       {t(`fileBrowser.companionStatus.statuses.${status.status.status}`)}
                     </Typography>
                     <Typography variant="body2" sx={{ overflowWrap: "anywhere" }}>
-                      {status.status.reason}
+                      {statusReason}
                     </Typography>
+                    {connectionStatus === "unavailable" && !status.activity && (
+                      <Typography variant="body2">{t("fileBrowser.companionStatus.liveDataUnavailable")}</Typography>
+                    )}
                   </Box>
-                  <Typography variant="caption" component="div" color="text.secondary" sx={{ mt: 0.5 }}>
-                    {status.activity
-                      ? t("fileBrowser.companionStatus.lastUpdated", { timestamp: formatDate(status.activity.generatedAt) })
-                      : t("fileBrowser.companionStatus.liveDataUnavailable")}
-                  </Typography>
+                  {status.activity && (
+                    <Typography variant="caption" component="div" color="text.secondary" sx={{ mt: 0.5 }}>
+                      {t("fileBrowser.companionStatus.lastUpdated", { timestamp: formatDate(status.activity.generatedAt) })}
+                    </Typography>
+                  )}
                 </Box>
-              </Box>
-              <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap" }}>
                 <Button
-                  size="small"
+                  variant="outlined"
+                  sx={settingsFormSurfaceUtilityButtonSx}
                   startIcon={status.loading ? <CircularProgress size={14} color="inherit" /> : <ReplayOutlinedIcon />}
                   onClick={() => void status.refresh({ includeAppUse: true })}
                   disabled={status.loading}
                 >
                   {t("fileBrowser.companionStatus.checkAgain")}
                 </Button>
-              </Box>
-            </Stack>
+              </Stack>
+            </Box>
           </FormSurface>
 
           {status.nativeSmbEditCapability.state === "unavailable" && (
@@ -472,41 +504,28 @@ export function CompanionStatusDialog({
             </FormSurface>
           )}
 
-          {!status.activity && (
-            <Box sx={{ display: "flex", alignItems: "flex-start", gap: 1 }}>
-              <InfoOutlinedIcon color="action" fontSize="small" />
-              <Typography variant="body2" color="text.secondary">
-                {t("fileBrowser.companionStatus.setupHelp")}
-              </Typography>
-            </Box>
-          )}
-
           {status.activity && (
             <Stack spacing={1.25}>
-              <Box>
-                <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>
-                  {t("fileBrowser.companionStatus.sections.current")}
-                </Typography>
-                {activeSessions.some((session) => session.observationState === "watching") && (
-                  <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
-                    {t("fileBrowser.companionStatus.workingCopyHelp")}
+              {activeSessions.length > 0 && (
+                <Box>
+                  <Typography variant="subtitle1" component="h3" sx={{ fontWeight: 700 }}>
+                    {t("fileBrowser.companionStatus.sections.current")}
                   </Typography>
-                )}
-                {activeSessions.length > 0 ? (
+                  {activeSessions.some((session) => session.observationState === "watching") && (
+                    <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
+                      {t("fileBrowser.companionStatus.workingCopyHelp")}
+                    </Typography>
+                  )}
                   <Stack spacing={1} sx={{ mt: 1 }}>
                     {activeSessions.map(renderSession)}
                   </Stack>
-                ) : (
-                  <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
-                    {t("fileBrowser.companionStatus.noCurrentSessions")}
-                  </Typography>
-                )}
-              </Box>
+                </Box>
+              )}
               {recentSessions.length > 0 && (
                 <>
-                  <Divider />
+                  {activeSessions.length > 0 && <Divider />}
                   <Box>
-                    <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>
+                    <Typography variant="subtitle1" component="h3" sx={{ fontWeight: 700 }}>
                       {t("fileBrowser.companionStatus.sections.recent")}
                     </Typography>
                     <Stack spacing={1} sx={{ mt: 1 }}>
@@ -537,6 +556,7 @@ export function CompanionStatusDialog({
           <>
             <Button
               variant="outlined"
+              sx={settingsUtilityButtonSx}
               onClick={() => {
                 setPendingConfirmation(null);
                 setDiscardConfirmed(false);

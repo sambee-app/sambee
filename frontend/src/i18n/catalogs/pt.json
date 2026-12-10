@@ -1387,15 +1387,15 @@
       },
       "checkAgain": "Verificar novamente",
       "lastUpdated": "Última atualização: {{timestamp}}",
-      "liveDataUnavailable": "A atividade ao vivo não está disponível. O estado de conexão mostrado acima está atualizado.",
+      "liveDataUnavailable": "Verifique novamente para recarregar a atividade do Companion.",
       "openLocalDrives": "Abrir configuração de unidades locais",
-      "setupHelp": "Abra Configurações > Unidades locais para parear, iniciar ou atualizar o Sambee Companion. Verificar novamente não cria uma sessão de edição nativa.",
+      "pairingHelp": "Pareie este navegador com o Sambee Companion nas configurações de Unidades locais.",
+      "unreachableHelp": "Confirme se o Sambee Companion está em execução e verifique novamente.",
       "workingCopyHelp": "Esta é a cópia de trabalho local. Ela pode não refletir a versão mais recente do SMB. Abra o arquivo em um visualizador do Sambee para ver o arquivo SMB atual sem alterar a cópia de trabalho.",
-      "noCurrentSessions": "Nenhuma sessão de destino está sendo observada ou sincronizada.",
-      "noActivity": "Nenhuma atividade de edição nativa atual ou recente está disponível para esta conta e este servidor.",
+      "noActivity": "Não há edições ativas ou recentes.",
       "sections": {
-        "current": "Sessões de destino atuais",
-        "recent": "Sessões de destino recentes"
+        "current": "Edições ativas",
+        "recent": "Edições recentes"
       },
       "sessionStates": {
         "watching": "Observando",

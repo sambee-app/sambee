@@ -1689,15 +1689,15 @@
       },
       "checkAgain": "再確認",
       "lastUpdated": "最終更新: {{timestamp}}",
-      "liveDataUnavailable": "ライブアクティビティは利用できません。上記の接続状態は最新です。",
+      "liveDataUnavailable": "再確認して Companion のアクティビティを読み込み直してください。",
       "openLocalDrives": "ローカルドライブ設定を開く",
-      "setupHelp": "設定 > ローカルドライブを開いて Sambee Companion のペアリング、起動、または更新を行ってください。再確認してもネイティブ編集セッションは作成されません。",
+      "pairingHelp": "ローカルドライブの設定で、このブラウザーを Sambee Companion とペアリングしてください。",
+      "unreachableHelp": "Sambee Companion が起動していることを確認してから、再確認してください。",
       "workingCopyHelp": "これはローカルの作業コピーです。最新の SMB バージョンを反映していない場合があります。Sambee ビューアーでファイルを開くと、作業コピーを変更せずに現在の SMB ファイルを確認できます。",
-      "noCurrentSessions": "現在、監視中または同期中の対象セッションはありません。",
-      "noActivity": "このアカウントとサーバーの現在または最近のネイティブ編集アクティビティはありません。",
+      "noActivity": "編集中または最近の編集はありません。",
       "sections": {
-        "current": "現在の対象セッション",
-        "recent": "最近の対象セッション"
+        "current": "編集中",
+        "recent": "最近の編集"
       },
       "sessionStates": {
         "watching": "監視中",

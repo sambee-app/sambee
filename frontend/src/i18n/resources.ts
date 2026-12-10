@@ -1644,7 +1644,7 @@ export const EN_TRANSLATIONS = {
     },
     companionStatus: {
       toolbarTooltip: "Companion status: {{status}}. {{headline}}",
-      dialogTitle: "Companion status",
+      dialogTitle: "Companion Status",
       nativeEditUnavailableTitle: "Native SMB editing unavailable",
       statuses: {
         needs_attention: "Sync needs attention",
@@ -1661,18 +1661,17 @@ export const EN_TRANSLATIONS = {
       },
       checkAgain: "Check again",
       lastUpdated: "Last updated {{timestamp}}",
-      liveDataUnavailable: "Live activity is unavailable. The connection state shown above is current.",
+      liveDataUnavailable: "Check again to reload Companion activity.",
       openLocalDrives: "Open Local Drives setup",
       setUpCompanion: "Set up Companion",
-      setupHelp:
-        "Open Settings > Local Drives to pair Sambee Companion, start it, or update it. Checking again does not create a native-edit session.",
+      pairingHelp: "Pair this browser with Sambee Companion in Local Drives settings.",
+      unreachableHelp: "Make sure Sambee Companion is running, then check again.",
       workingCopyHelp:
         "This is the local working copy. It may not reflect the latest SMB version. Open the file in a Sambee viewer to see the current SMB file without changing the working copy.",
-      noCurrentSessions: "No target sessions are currently watching or syncing.",
-      noActivity: "No current or recent native-edit activity is available for this account and server.",
+      noActivity: "No active or recent edits.",
       sections: {
-        current: "Current target sessions",
-        recent: "Recent target sessions",
+        current: "Active edits",
+        recent: "Recent edits",
       },
       sessionStates: {
         watching: "Watching",

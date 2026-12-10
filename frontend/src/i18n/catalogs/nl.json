@@ -1248,15 +1248,15 @@
       },
       "checkAgain": "Opnieuw controleren",
       "lastUpdated": "Laatst bijgewerkt: {{timestamp}}",
-      "liveDataUnavailable": "Liveactiviteit is niet beschikbaar. De hierboven getoonde verbindingsstatus is actueel.",
+      "liveDataUnavailable": "Controleer opnieuw om de activiteit van Companion opnieuw te laden.",
       "openLocalDrives": "Instellingen voor lokale schijven openen",
-      "setupHelp": "Open Instellingen > Lokale schijven om Sambee Companion te koppelen, starten of bijwerken. Opnieuw controleren maakt geen native bewerkingssessie.",
+      "pairingHelp": "Koppel deze browser aan Sambee Companion in de instellingen voor Lokale schijven.",
+      "unreachableHelp": "Zorg dat Sambee Companion actief is en controleer opnieuw.",
       "workingCopyHelp": "Dit is de lokale werkkopie. Deze bevat mogelijk niet de nieuwste SMB-versie. Open het bestand in een Sambee-viewer om het huidige SMB-bestand te bekijken zonder de werkkopie te wijzigen.",
-      "noCurrentSessions": "Er worden momenteel geen doelsessies bewaakt of gesynchroniseerd.",
-      "noActivity": "Er is geen huidige of recente native bewerkingsactiviteit voor dit account en deze server.",
+      "noActivity": "Geen actieve of recente bewerkingen.",
       "sections": {
-        "current": "Huidige doelsessies",
-        "recent": "Recente doelsessies"
+        "current": "Actieve bewerkingen",
+        "recent": "Recente bewerkingen"
       },
       "sessionStates": {
         "watching": "Bewaken",

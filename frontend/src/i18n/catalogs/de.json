@@ -1993,15 +1993,15 @@
       },
       "checkAgain": "Erneut prüfen",
       "lastUpdated": "Zuletzt aktualisiert: {{timestamp}}",
-      "liveDataUnavailable": "Live-Aktivitäten sind nicht verfügbar. Der oben angezeigte Verbindungsstatus ist aktuell.",
+      "liveDataUnavailable": "Prüfen Sie erneut, um die Companion-Aktivität zu laden.",
       "openLocalDrives": "Einrichtung für lokale Laufwerke öffnen",
-      "setupHelp": "Öffnen Sie Einstellungen > Lokale Laufwerke, um Sambee Companion zu koppeln, zu starten oder zu aktualisieren. Eine erneute Prüfung erstellt keine Native-Bearbeitungssitzung.",
+      "pairingHelp": "Koppeln Sie diesen Browser in den Einstellungen für lokale Laufwerke mit Sambee Companion.",
+      "unreachableHelp": "Stellen Sie sicher, dass Sambee Companion läuft, und prüfen Sie erneut.",
       "workingCopyHelp": "Dies ist die lokale Arbeitskopie. Sie zeigt möglicherweise nicht die neueste SMB-Version. Öffnen Sie die Datei in einer Sambee-Dateiansicht, um die aktuelle SMB-Datei zu sehen, ohne die Arbeitskopie zu ändern.",
-      "noCurrentSessions": "Derzeit werden keine Zielsitzungen überwacht oder synchronisiert.",
-      "noActivity": "Für dieses Konto und diesen Server ist keine aktuelle oder kürzliche Native-Bearbeitungsaktivität verfügbar.",
+      "noActivity": "Keine aktiven oder kürzlichen Bearbeitungen.",
       "sections": {
-        "current": "Aktuelle Zielsitzungen",
-        "recent": "Kürzliche Zielsitzungen"
+        "current": "Aktive Bearbeitungen",
+        "recent": "Kürzliche Bearbeitungen"
       },
       "sessionStates": {
         "watching": "Wird überwacht",

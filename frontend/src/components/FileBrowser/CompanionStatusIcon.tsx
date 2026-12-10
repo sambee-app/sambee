@@ -75,22 +75,23 @@ export function CompanionStatusIcon({ status, ...svgProps }: CompanionStatusIcon
       viewBox={VIEW_BOX}
       data-companion-status={status}
       data-companion-shape={badge.shape}
-      data-companion-symbol="desktop-sync"
+      data-companion-symbol="plug"
     >
       <defs>
-        <mask id={`${id}-desktop`} maskUnits="userSpaceOnUse" x="0" y="0" width="28" height="28">
-          <rect width="28" height="28" fill="white" />
-          <circle cx="21" cy="20" r="6.3" fill="black" />
-        </mask>
         <mask id={`${id}-badge`} maskUnits="userSpaceOnUse" x="-7" y="-7" width="14" height="14">
           <rect x="-7" y="-7" width="14" height="14" fill="white" />
           <path d={badge.mark} fill="none" stroke="black" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
         </mask>
       </defs>
-      <g fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" mask={`url(#${id}-desktop)`}>
-        <rect x="2" y="3" width="19" height="14" rx="2" />
-        <path d="M7.2 9.3a5 5 0 0 1 8.2-1.8M15.4 5.9v3h-3M15.8 12.1a5 5 0 0 1-8.2 1.8M7.6 15.5v-3h3M11.5 17v4M7 21h9" />
-      </g>
+      <path
+        d="M7 2.5V8m6-5.5V8M4 8h12M5 8v4a5 5 0 0 0 10 0V8m-5 9v6"
+        transform="rotate(45 10 13)"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
       <g transform="translate(21 20)" mask={`url(#${id}-badge)`} fill="currentColor">
         <path d={badge.outline} />
       </g>

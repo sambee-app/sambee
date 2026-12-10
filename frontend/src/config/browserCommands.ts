@@ -24,6 +24,7 @@ export interface BrowserCommandContext {
   canOpenLocationInNewTab: boolean;
   canMatchPaneLocations: boolean;
   canOpenSystemHealth: boolean;
+  canOpenCompanionStatus: boolean;
   canCreateTab?: boolean;
   canCloseTab?: boolean;
   canUndoCloseTab?: boolean;
@@ -42,6 +43,7 @@ export interface BrowserCommandContext {
   openSettings: () => void;
   openConnectionsSettings: () => void;
   openSystemHealth: () => void;
+  openCompanionStatus: () => void;
   openHelp: () => void;
   refresh: () => void;
   navigateUp: () => void;
@@ -413,6 +415,15 @@ const BROWSER_COMMANDS = [
     selectionFocusTarget: "none",
     isEnabled: (context) => context.canOpenSystemHealth,
     run: (context) => context.openSystemHealth(),
+  }),
+  createCommand({
+    id: "browser.openCompanionStatus",
+    titleKey: "fileBrowser.chrome.alerts.openCompanionStatus",
+    categoryKey: "fileBrowser.commands.categories.help",
+    keywords: ["companion", "status", "pairing", "sync"],
+    selectionFocusTarget: "none",
+    isEnabled: (context) => context.canOpenCompanionStatus,
+    run: (context) => context.openCompanionStatus(),
   }),
   createCommand({
     id: "browser.showHelp",

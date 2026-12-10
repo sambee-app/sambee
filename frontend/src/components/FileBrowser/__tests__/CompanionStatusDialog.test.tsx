@@ -161,12 +161,14 @@ describe("CompanionStatusDialog", () => {
     );
     const user = userEvent.setup();
 
-    expect(screen.getByRole("dialog", { name: "Companion status" })).toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: "Companion Status" })).toBeInTheDocument();
     expect(screen.getByText("Companion unreachable")).toBeInTheDocument();
-    expect(screen.getByText(/saved pairing exists/i)).toBeInTheDocument();
+    expect(screen.getByText("Make sure Sambee Companion is running, then check again.")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Set up Companion" }));
     expect(openSettings).toHaveBeenCalledOnce();
-    expect(screen.getByRole("button", { name: "Check again" })).toBeInTheDocument();
+    vi.mocked(status.refresh).mockClear();
+    await user.click(screen.getByRole("button", { name: "Check again" }));
+    expect(status.refresh).toHaveBeenCalledWith({ includeAppUse: true });
   });
 
   it("shows original and adjusted local names without exposing local paths or secrets", () => {
@@ -198,6 +200,7 @@ describe("CompanionStatusDialog", () => {
     expect(screen.getByText(/may not reflect the latest SMB version/i)).toBeInTheDocument();
     expect(screen.getByText("Watching")).toBeInTheDocument();
     expect(screen.getByText(/State changed/)).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Active edits" })).toBeInTheDocument();
   });
 
   it("opens for an incompatible automatic-sync contract and names the actual reason", () => {
@@ -312,7 +315,7 @@ describe("CompanionStatusDialog", () => {
     );
   });
 
-  it("shows Set up Companion when unpaired or unreachable", () => {
+  it("shows one pairing instruction and makes setup the primary action when unpaired", () => {
     renderWithStyles(
       <SambeeThemeProvider>
         <CompanionStatusDialog
@@ -326,7 +329,59 @@ describe("CompanionStatusDialog", () => {
         />
       </SambeeThemeProvider>
     );
-    expect(screen.getByRole("button", { name: "Set up Companion" })).toBeInTheDocument();
+    const dialog = within(screen.getByRole("dialog", { name: "Companion Status" }));
+    expect(dialog.getByText("Pair this browser with Sambee Companion in Local Drives settings.")).toBeInTheDocument();
+    expect(dialog.queryByText("This browser is not paired with Sambee Companion.")).not.toBeInTheDocument();
+    expect(dialog.getByRole("button", { name: "Set up Companion" })).toHaveClass("MuiButton-contained");
+    expect(dialog.getByRole("button", { name: "Close" })).toHaveClass("MuiButton-outlined");
+  });
+
+  it("distinguishes an empty activity list from a failed activity check", () => {
+    const { rerender } = renderWithStyles(
+      <SambeeThemeProvider>
+        <CompanionStatusDialog
+          open
+          onClose={vi.fn()}
+          status={result({ activity: activity({ sessions: [], storage: null }) })}
+          onOpenLocalDrivesSettings={vi.fn()}
+        />
+      </SambeeThemeProvider>
+    );
+    expect(screen.getAllByText("No active or recent edits.")).toHaveLength(1);
+    expect(screen.queryByRole("heading", { name: "Active edits" })).not.toBeInTheDocument();
+
+    rerender(
+      <SambeeThemeProvider>
+        <CompanionStatusDialog
+          open
+          onClose={vi.fn()}
+          status={result({
+            status: { status: "unavailable", reason: "The Companion activity request timed out." },
+            activity: null,
+          })}
+          onOpenLocalDrivesSettings={vi.fn()}
+        />
+      </SambeeThemeProvider>
+    );
+    expect(screen.getByText("The Companion activity request timed out.")).toBeInTheDocument();
+    expect(screen.getByText("Check again to reload Companion activity.")).toBeInTheDocument();
+    expect(screen.queryByText("No active or recent edits.")).not.toBeInTheDocument();
+  });
+
+  it("uses the drawer Back button without a duplicate footer Close button", async () => {
+    const matchMedia = window.matchMedia;
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      ...matchMedia.call(window, query),
+      matches: query.includes("max-width"),
+    }));
+    const user = userEvent.setup();
+    renderWithStyles(<DialogHarness />);
+
+    await user.click(screen.getByRole("button", { name: "Open status" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Companion Status" }));
+    expect(dialog.queryByRole("button", { name: "Close" })).not.toBeInTheDocument();
+    await user.click(dialog.getByRole("button", { name: "Go back" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Companion Status" })).not.toBeInTheDocument());
   });
 
   it("shows localized app-check states without inferring app closure", () => {
@@ -415,10 +470,10 @@ describe("CompanionStatusDialog", () => {
     renderWithStyles(<DialogHarness />);
     const trigger = screen.getByRole("button", { name: "Open status" });
     await user.click(trigger);
-    expect(await screen.findByRole("dialog", { name: "Companion status" })).toBeInTheDocument();
+    expect(await screen.findByRole("dialog", { name: "Companion Status" })).toBeInTheDocument();
 
     await user.keyboard("{Escape}");
-    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Companion status" })).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Companion Status" })).not.toBeInTheDocument());
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 10));
     });

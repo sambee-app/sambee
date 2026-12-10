@@ -203,6 +203,24 @@ describe("Browser Component - Rendering", () => {
     }
   });
 
+  it("opens Companion status from command mode and returns focus to the file list", async () => {
+    setCompanionDesktopPlatformForTesting("windows");
+    try {
+      await renderBrowserAndFlush("/browse/smb/test-server-1");
+      const user = userEvent.setup();
+      await user.keyboard("{Control>}p{/Control}");
+      await user.type(await screen.findByPlaceholderText("Run a command"), "companion status");
+      await screen.findByText("Open Companion status", { exact: true });
+      await user.keyboard("{Enter}");
+
+      expect(await screen.findByRole("dialog", { name: "Companion Status" })).toBeInTheDocument();
+      await user.keyboard("{Escape}");
+      await waitFor(() => expect(screen.getByTestId("file-list-container")).toHaveFocus());
+    } finally {
+      setCompanionDesktopPlatformForTesting(undefined);
+    }
+  });
+
   it.each([
     ["success", undefined, "Native-edit request sent to Sambee Companion."],
     [
@@ -252,7 +270,7 @@ describe("Browser Component - Rendering", () => {
       expect(screen.queryByText(/Opening in Sambee Companion/)).not.toBeInTheDocument();
       const openStatus = screen.getByRole("button", { name: "Open Companion status" });
       await user.click(openStatus);
-      expect(await screen.findByRole("dialog", { name: "Companion status" })).toBeInTheDocument();
+      expect(await screen.findByRole("dialog", { name: "Companion Status" })).toBeInTheDocument();
       if (failure) expect(dispatch).not.toHaveBeenCalled();
       else expect(dispatch).toHaveBeenCalledOnce();
     } finally {

@@ -1711,15 +1711,15 @@
       },
       "checkAgain": "Kontrollera igen",
       "lastUpdated": "Senast uppdaterad: {{timestamp}}",
-      "liveDataUnavailable": "Liveaktivitet är inte tillgänglig. Anslutningsstatusen ovan är aktuell.",
+      "liveDataUnavailable": "Kontrollera igen för att läsa in aktiviteten från Companion på nytt.",
       "openLocalDrives": "Öppna inställningar för lokala enheter",
-      "setupHelp": "Öppna Inställningar > Lokala enheter för att parkoppla, starta eller uppdatera Sambee Companion. En ny kontroll skapar ingen inbyggd redigeringssession.",
+      "pairingHelp": "Parkoppla den här webbläsaren med Sambee Companion i inställningarna för Lokala enheter.",
+      "unreachableHelp": "Kontrollera att Sambee Companion körs och försök sedan igen.",
       "workingCopyHelp": "Det här är den lokala arbetskopian. Den kanske inte visar den senaste SMB-versionen. Öppna filen i en Sambee-visare för att se den aktuella SMB-filen utan att ändra arbetskopian.",
-      "noCurrentSessions": "Inga målsessioner bevakas eller synkroniseras nu.",
-      "noActivity": "Ingen aktuell eller nylig inbyggd redigeringsaktivitet finns för det här kontot och den här servern.",
+      "noActivity": "Inga aktiva eller senaste redigeringar.",
       "sections": {
-        "current": "Aktuella målsessioner",
-        "recent": "Senaste målsessioner"
+        "current": "Aktiva redigeringar",
+        "recent": "Senaste redigeringar"
       },
       "sessionStates": {
         "watching": "Bevakas",
