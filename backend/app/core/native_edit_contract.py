@@ -29,7 +29,7 @@ NATIVE_EDIT_OPERATION_TOKEN_EXPIRE_MINUTES: Final = 15
 NATIVE_EDIT_OPERATION_TOKEN_RENEW_AFTER_SECONDS: Final = 10 * 60
 NATIVE_EDIT_URI_TOKEN_EXPIRE_SECONDS: Final = 300
 
-_VERSION_PATTERN: Final = re.compile(r"^[vV]?(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$")
+_VERSION_PATTERN: Final = re.compile(r"^[vV]?(\d+)\.(\d+)\.(\d+)(?:(-[^+]*))?(?:\+.*)?$")
 _SHA256_PATTERN: Final = re.compile(r"^[0-9a-f]{64}$")
 
 
@@ -85,7 +85,7 @@ def native_edit_server_scope() -> str:
 
 
 def companion_supports_native_edit(version: str) -> bool:
-    """Check whether a Companion release implements exactly contract V1."""
+    """Check whether a Companion release meets the minimum V1 native-edit version."""
 
     candidate = _VERSION_PATTERN.fullmatch(version.strip())
     minimum = _VERSION_PATTERN.fullmatch(NATIVE_EDIT_MIN_COMPANION_VERSION)
@@ -94,9 +94,11 @@ def companion_supports_native_edit(version: str) -> bool:
 
     candidate_core = tuple(int(candidate.group(index)) for index in range(1, 4))
     minimum_core = tuple(int(minimum.group(index)) for index in range(1, 4))
-    if candidate_core < minimum_core or candidate_core[0] != minimum_core[0]:
+    if candidate_core < minimum_core:
         return False
-    return "-" not in version
+    if candidate_core == minimum_core and candidate.group(4) is not None:
+        return False
+    return True
 
 
 def normalize_sha256(value: str) -> str:

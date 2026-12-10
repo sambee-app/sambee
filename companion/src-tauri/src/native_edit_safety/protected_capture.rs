@@ -304,8 +304,12 @@ mod windows_impl {
     }
 
     #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-    struct PendingError {
-        code: u32,
+    enum PendingError {
+        Code(u32),
+        IdentityChanged,
+        ReparsePoint,
+        NotRegular,
+        SynchronousBreak { writable_section: bool },
     }
 
     struct PendingOplock {
@@ -323,22 +327,18 @@ mod windows_impl {
                 .share_mode(CAPTURE_SHARE_MODE.0)
                 .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT.0 | FILE_FLAG_OVERLAPPED.0)
                 .open(path)
-                .map_err(|error| PendingError {
-                    code: raw_error_code(&error),
-                })?;
-            if inspect_regular_file(&file)
-                .map_err(|error| PendingError {
-                    code: regular_file_error_code(&error),
-                })?
-                .identity
-                != identity
-            {
-                return Err(PendingError { code: 0 });
+                .map_err(|error| PendingError::Code(raw_error_code(&error)))?;
+            let inspected = inspect_regular_file(&file).map_err(|error| match error {
+                RegularFileError::Io(io_error) => PendingError::Code(raw_error_code(&io_error)),
+                RegularFileError::NotRegular => PendingError::NotRegular,
+                RegularFileError::ReparsePoint => PendingError::ReparsePoint,
+            })?;
+            if inspected.identity != identity {
+                return Err(PendingError::IdentityChanged);
             }
 
-            let raw_event = unsafe { CreateEventW(None, true, false, PCWSTR::null()) }.map_err(|error| PendingError {
-                code: windows_error_code(&error),
-            })?;
+            let raw_event = unsafe { CreateEventW(None, true, false, PCWSTR::null()) }
+                .map_err(|error| PendingError::Code(windows_error_code(&error)))?;
             let event = unsafe { OwnedHandle::from_raw_handle(raw_event.0) };
             let mut overlapped = Box::new(OVERLAPPED::default());
             overlapped.hEvent = raw_event;
@@ -374,10 +374,10 @@ mod windows_impl {
                     watch.pending = true;
                     Ok(watch)
                 }
-                Err(error) => Err(PendingError {
-                    code: windows_error_code(&error),
+                Err(error) => Err(PendingError::Code(windows_error_code(&error))),
+                Ok(()) => Err(PendingError::SynchronousBreak {
+                    writable_section: watch.output.Flags & REQUEST_OPLOCK_OUTPUT_FLAG_WRITABLE_SECTION_PRESENT != 0,
                 }),
-                Ok(()) => Err(PendingError { code: 0 }),
             }
         }
 
@@ -570,22 +570,24 @@ mod windows_impl {
     }
 
     fn classify_oplock_start_error(error: PendingError) -> CaptureError {
-        match error.code {
-            code if code == ERROR_SHARING_VIOLATION.0 || code == ERROR_OPLOCK_NOT_GRANTED.0 => CaptureError::WaitingForWriter,
-            code if code == 0 => CaptureError::ProtectionUnavailable { code: 0 },
-            code => CaptureError::ProtectionUnavailable { code },
+        match error {
+            PendingError::IdentityChanged => CaptureError::ConcurrentReplacement,
+            PendingError::ReparsePoint => CaptureError::RedirectedPath,
+            PendingError::NotRegular => CaptureError::NotRegularFile,
+            PendingError::SynchronousBreak { writable_section: true } => CaptureError::MappedWriteDetected,
+            PendingError::SynchronousBreak { writable_section: false } => CaptureError::ProtectionBroken { code: 0 },
+            PendingError::Code(code) if code == ERROR_SHARING_VIOLATION.0 || code == ERROR_OPLOCK_NOT_GRANTED.0 => {
+                CaptureError::WaitingForWriter
+            }
+            PendingError::Code(code) if code == ERROR_FILE_NOT_FOUND.0 || code == ERROR_PATH_NOT_FOUND.0 => {
+                CaptureError::ConcurrentReplacement
+            }
+            PendingError::Code(code) => CaptureError::ProtectionUnavailable { code },
         }
     }
 
     fn raw_error_code(error: &io::Error) -> u32 {
         error.raw_os_error().unwrap_or(0) as u32
-    }
-
-    fn regular_file_error_code(error: &RegularFileError) -> u32 {
-        match error {
-            RegularFileError::Io(error) => raw_error_code(error),
-            RegularFileError::NotRegular | RegularFileError::ReparsePoint => 0,
-        }
     }
 
     fn windows_error_code(error: &windows::core::Error) -> u32 {

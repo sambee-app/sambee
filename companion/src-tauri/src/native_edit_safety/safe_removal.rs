@@ -78,6 +78,11 @@ pub fn remove_confirmed_file(
     }
 }
 
+/// Whether this platform supports identity-protected working-copy replacement.
+pub fn supports_protected_replacement() -> bool {
+    false
+}
+
 /// Fail closed when the platform cannot replace a verified destination by
 /// identity while keeping its protection active.
 pub fn replace_confirmed_file(

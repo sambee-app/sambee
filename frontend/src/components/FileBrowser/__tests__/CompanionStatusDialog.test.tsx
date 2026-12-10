@@ -379,4 +379,37 @@ describe("CompanionStatusDialog", () => {
     });
     expect(trigger).toHaveFocus();
   });
+
+  it("displays the conflict-copy path even when Companion returns a generic action message and requests app use on open", async () => {
+    const user = userEvent.setup();
+    const status = result({
+      activity: activity({
+        sessions: [
+          session({
+            appUse: "checking",
+            appNames: [],
+          }),
+        ],
+      }),
+      performAction: vi.fn().mockResolvedValue({
+        accepted: true,
+        message: "The protected snapshot was published as an SMB sibling copy.",
+        resultPath: "docs/Report 2026.final (conflict copy).docx",
+        status: null,
+      }),
+    });
+
+    renderWithStyles(
+      <SambeeThemeProvider>
+        <CompanionStatusDialog open onClose={vi.fn()} status={status} onOpenLocalDrivesSettings={vi.fn()} />
+      </SambeeThemeProvider>
+    );
+
+    expect(status.refresh).toHaveBeenCalledWith({ includeAppUse: true });
+    expect(screen.getByText("Checking for apps using this copy…")).toBeInTheDocument();
+    expect(screen.getByRole("progressbar")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Save as copy" }));
+    expect(await screen.findByText("A conflict copy was saved at docs/Report 2026.final (conflict copy).docx.")).toBeInTheDocument();
+  });
 });

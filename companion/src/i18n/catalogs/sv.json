@@ -209,7 +209,8 @@
       "content_conflict": "The SMB file changed after the last verified version. The local edit was kept and the SMB original was not overwritten.",
       "remote_state_unverified": "Companion cannot currently verify the SMB version. It will retry, or you can export the retained copy.",
       "storage_budget_unavailable": "The working-copy storage budget is exhausted. Existing copies can still sync.",
-      "storage_free_space_unavailable": "Free disk space is too low for a new protected copy or snapshot. Existing unresolved data was kept."
+      "storage_free_space_unavailable": "Free disk space is too low for a new protected copy or snapshot. Existing unresolved data was kept.",
+      "write_access_revoked": "Skrivbehörigheten till SMB-filen har återkallats. Ett nytt försök kan inte återställa åtkomsten; kontakta administratören och hämta den sparade redigerade kopian vid behov."
     },
     "localSafety": {
       "verified_safe": "Den lokala redigeringen är tillgänglig och verifierad som säker av Companion.",
@@ -217,6 +218,7 @@
       "unavailable": "Companion kan inte verifiera den lokala redigeringen. Ta inte bort den sparade kopian."
     },
     "appUse": {
+      "checking": "Kontrollerar vilka appar som använder kopian…",
       "inUse": "Används av {{names}}",
       "none": "Ingen app identifierad",
       "unavailable": "Appkontroll är inte tillgänglig"
@@ -272,7 +274,8 @@
       "uncertainPublication": "The SMB publication result is unknown. Companion can check its receipt without sending another upload.",
       "localOnly": "This copy remains local-only. Later saves are not uploaded automatically.",
       "exportFinished": "Hämtningen av {{name}} har startat.",
-      "actionCompleted": "Companion godkände begäran. Kontrollera den uppdaterade sessionsstatusen."
+      "actionCompleted": "Companion godkände begäran. Kontrollera den uppdaterade sessionsstatusen.",
+      "conflictCopyCreated": "En konfliktkopia sparades på {{path}}."
     },
     "errors": {
       "actionFailed": "Companion kunde inte slutföra åtgärden. Kontrollera Companion-status och försök igen.",

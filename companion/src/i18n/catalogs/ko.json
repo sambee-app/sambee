@@ -209,7 +209,8 @@
       "content_conflict": "The SMB file changed after the last verified version. The local edit was kept and the SMB original was not overwritten.",
       "remote_state_unverified": "Companion cannot currently verify the SMB version. It will retry, or you can export the retained copy.",
       "storage_budget_unavailable": "The working-copy storage budget is exhausted. Existing copies can still sync.",
-      "storage_free_space_unavailable": "Free disk space is too low for a new protected copy or snapshot. Existing unresolved data was kept."
+      "storage_free_space_unavailable": "Free disk space is too low for a new protected copy or snapshot. Existing unresolved data was kept.",
+      "write_access_revoked": "SMB 파일에 대한 쓰기 권한이 취소되었습니다. 다시 시도해도 액세스를 복원할 수 없습니다. 관리자에게 문의하고 필요하면 보관된 편집 사본을 다운로드하세요."
     },
     "localSafety": {
       "verified_safe": "로컬 편집을 사용할 수 있으며 Companion이 안전함을 확인했습니다.",
@@ -217,6 +218,7 @@
       "unavailable": "Companion이 로컬 편집을 확인할 수 없습니다. 보관된 사본을 제거하지 마세요."
     },
     "appUse": {
+      "checking": "이 사본을 사용하는 앱을 확인하는 중…",
       "inUse": "{{names}}에서 사용 중",
       "none": "앱이 검색되지 않음",
       "unavailable": "앱 확인을 사용할 수 없음"
@@ -272,7 +274,8 @@
       "uncertainPublication": "The SMB publication result is unknown. Companion can check its receipt without sending another upload.",
       "localOnly": "This copy remains local-only. Later saves are not uploaded automatically.",
       "exportFinished": "{{name}} 다운로드를 시작했습니다.",
-      "actionCompleted": "Companion이 요청을 수락했습니다. 새로 고친 세션 상태를 확인하세요."
+      "actionCompleted": "Companion이 요청을 수락했습니다. 새로 고친 세션 상태를 확인하세요.",
+      "conflictCopyCreated": "{{path}}에 충돌 사본을 저장했습니다."
     },
     "errors": {
       "actionFailed": "Companion이 이 작업을 완료하지 못했습니다. Companion 상태를 확인한 후 다시 시도하세요.",

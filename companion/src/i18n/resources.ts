@@ -99,6 +99,8 @@ export const EN_TRANSLATIONS = {
       snapshot_missing: "A protected snapshot is missing. Companion kept the working copy and paused unsafe sync.",
       authorization_recovery_required:
         "Companion paused sync because saved authorization needs renewal. Resume the same editing session from Sambee.",
+      write_access_revoked:
+        "Write access to the SMB file was revoked. Retry cannot restore access; contact your administrator and download the retained edited copy if needed.",
       destination_revision_changed:
         "The SMB connection now points to a different destination. The old edit remains local and can be exported.",
       content_conflict:
@@ -113,6 +115,7 @@ export const EN_TRANSLATIONS = {
       unavailable: "Companion cannot verify the local copy. Do not remove it.",
     },
     appUse: {
+      checking: "Checking for apps using this copy…",
       inUse: "In use by {{names}}",
       none: "No app detected",
       unavailable: "App check unavailable",
@@ -169,6 +172,7 @@ export const EN_TRANSLATIONS = {
       uncertainPublication: "The SMB publication result is unknown. Companion can check its receipt without sending another upload.",
       localOnly: "This copy remains local-only. Later saves are not uploaded automatically.",
       exportFinished: "Export completed for {{name}}.",
+      conflictCopyCreated: "Saved conflict copy to {{path}}.",
       actionCompleted: "Companion accepted the request. The current runtime state was refreshed.",
     },
     errors: {

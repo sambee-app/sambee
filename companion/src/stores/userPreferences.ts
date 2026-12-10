@@ -48,7 +48,7 @@ export interface UserPreferences {
 /** Default preferences for a fresh install. */
 const DEFAULT_PREFERENCES: UserPreferences = {
   allowedServers: [],
-  autoStartOnLogin: false,
+  autoStartOnLogin: true,
   showNotifications: true,
   companionUpdateChannel: "stable",
 };

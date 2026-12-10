@@ -48,6 +48,7 @@ from app.storage.base import ExclusiveWriter, MoveSourceReader, ProgressCallback
 from app.storage.smb_errors import (
     SMBConnectionRetired,
     SMBMutationUncertain,
+    SMBNativeEditPublicationRejected,
     SMBNativeEditPublicationUnsupported,
     SMBOperationTimeout,
     translate_smb_target_error,
@@ -2592,14 +2593,57 @@ class SMBBackend(StorageBackend):
                 if verified_size != expected_size or digest.hexdigest() != expected_sha256:
                     raise ValueError("Native-edit candidate verification failed")
 
-                await before_publish()
+                def translate_native_edit_smb_error(error: SMBOSError | SMBResponseException) -> Exception:
+                    ntstatus = error.ntstatus if isinstance(error, SMBOSError) else error.status
+                    if ntstatus in {
+                        NtStatus.STATUS_NOT_SUPPORTED,
+                        NtStatus.STATUS_INVALID_PARAMETER,
+                    }:
+                        return SMBNativeEditPublicationUnsupported(
+                            "The SMB server does not support protected handle-based native-edit publication"
+                        )
+                    if ntstatus == NtStatus.STATUS_OBJECT_NAME_COLLISION:
+                        return FileExistsError(smb_target_path)
+                    if ntstatus == NtStatus.STATUS_ACCESS_DENIED:
+                        return PermissionError(errno.EACCES, "SMB denied protected publication", smb_target_path)
+                    if ntstatus in {
+                        NtStatus.STATUS_OBJECT_NAME_NOT_FOUND,
+                        NtStatus.STATUS_OBJECT_PATH_NOT_FOUND,
+                    }:
+                        return FileNotFoundError(errno.ENOENT, "The SMB destination or parent folder was not found", smb_target_path)
+                    if ntstatus == NtStatus.STATUS_FILE_IS_A_DIRECTORY:
+                        return IsADirectoryError(errno.EISDIR, "The SMB destination is a directory", smb_target_path)
+                    if ntstatus == NtStatus.STATUS_NOT_A_DIRECTORY:
+                        return NotADirectoryError(errno.ENOTDIR, "A parent component of the SMB destination is not a directory", smb_target_path)
+                    if ntstatus in {
+                        NtStatus.STATUS_SHARING_VIOLATION,
+                        NtStatus.STATUS_DELETE_PENDING,
+                        NtStatus.STATUS_INSUFFICIENT_RESOURCES,
+                    }:
+                        return SMBNativeEditPublicationRejected(
+                            "The SMB file is temporarily busy or locked by another client; publication was not applied",
+                            code="smb_temporarily_busy",
+                            retryable=True,
+                            ntstatus=ntstatus,
+                        )
+                    if ntstatus == NtStatus.STATUS_DISK_FULL:
+                        return SMBNativeEditPublicationRejected(
+                            "The SMB share does not have enough free space to publish the file",
+                            code="smb_disk_full",
+                            retryable=False,
+                            ntstatus=ntstatus,
+                        )
+                    return SMBNativeEditPublicationRejected(
+                        f"The SMB server rejected protected native-edit publication ({error})",
+                        code="smb_publication_rejected",
+                        retryable=False,
+                        ntstatus=ntstatus,
+                    )
 
-                def rename_opened_stage() -> None:
-                    nonlocal rename_dispatched
+                def resolve_destination_name() -> str:
                     if stage_handle is None:
                         raise RuntimeError("Protected native-edit candidate handle is unavailable")
                     raw = cast(SMBFileIO, stage_handle)
-
                     destination_raw = SMBRawIO(
                         smb_target_path,
                         mode="r",
@@ -2611,13 +2655,28 @@ class SMBBackend(StorageBackend):
                     try:
                         try:
                             SMBFileTransaction(destination_raw).commit()
-                        except SMBOSError as error:
-                            if error.errno != errno.ENOENT:
-                                raise
+                        except (SMBOSError, SMBResponseException) as error:
+                            if not (isinstance(error, SMBOSError) and error.errno == errno.ENOENT):
+                                raise translate_native_edit_smb_error(error) from error
 
-                        destination_name = _resolve_native_edit_rename_destination(raw, destination_raw)
+                        return _resolve_native_edit_rename_destination(raw, destination_raw)
                     finally:
                         destination_raw.close()
+
+                destination_name = await self._run_blocking_smb_call(
+                    "resolve native-edit rename destination",
+                    resolve_destination_name,
+                    SMB_FILE_OPEN_TIMEOUT_SECONDS,
+                    smb_path=smb_target_path,
+                )
+
+                await before_publish()
+
+                def rename_opened_stage() -> None:
+                    nonlocal rename_dispatched
+                    if stage_handle is None:
+                        raise RuntimeError("Protected native-edit candidate handle is unavailable")
+                    raw = cast(SMBFileIO, stage_handle)
 
                     rename = FileRenameInformation()
                     rename["replace_if_exists"] = replace
@@ -2627,19 +2686,7 @@ class SMBBackend(StorageBackend):
                         with SMBFileTransaction(raw) as transaction:
                             set_info(transaction, rename)
                     except (SMBOSError, SMBResponseException) as error:
-                        ntstatus = error.ntstatus if isinstance(error, SMBOSError) else error.status
-                        if ntstatus in {
-                            NtStatus.STATUS_NOT_SUPPORTED,
-                            NtStatus.STATUS_INVALID_PARAMETER,
-                        }:
-                            raise SMBNativeEditPublicationUnsupported(
-                                "The SMB server does not support protected handle-based native-edit publication"
-                            ) from error
-                        if ntstatus == NtStatus.STATUS_OBJECT_NAME_COLLISION:
-                            raise FileExistsError(smb_target_path) from error
-                        if ntstatus == NtStatus.STATUS_ACCESS_DENIED:
-                            raise PermissionError(errno.EACCES, "SMB denied protected publication", smb_target_path) from error
-                        raise
+                        raise translate_native_edit_smb_error(error) from error
 
                 try:
                     await self._run_blocking_smb_call(
@@ -2658,12 +2705,12 @@ class SMBBackend(StorageBackend):
                     raise
                 except (
                     SMBNativeEditPublicationUnsupported,
+                    SMBNativeEditPublicationRejected,
                     FileExistsError,
                     FileNotFoundError,
                     IsADirectoryError,
                     NotADirectoryError,
                     PermissionError,
-                    SMBResponseException,
                 ):
                     raise
                 except Exception:

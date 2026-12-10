@@ -109,13 +109,16 @@ describe("NativeEditStatus", () => {
       await act(async () => {
         visibility.mockReturnValue("visible");
         document.dispatchEvent(new Event("visibilitychange"));
+        await vi.advanceTimersByTimeAsync(0);
       });
-      expect(invokeMock).toHaveBeenCalledExactlyOnceWith("get_native_edit_status", { includeDialogDetails: true });
+      expect(invokeMock).toHaveBeenNthCalledWith(1, "get_native_edit_status", { includeDialogDetails: false });
+      expect(invokeMock).toHaveBeenNthCalledWith(2, "get_native_edit_status", { includeDialogDetails: true });
 
       await act(async () => {
         await vi.advanceTimersByTimeAsync(5_000);
       });
-      expect(invokeMock).toHaveBeenCalledTimes(2);
+      expect(invokeMock).toHaveBeenCalledTimes(3);
+      expect(invokeMock).toHaveBeenNthCalledWith(3, "get_native_edit_status", { includeDialogDetails: false });
 
       await act(async () => {
         visibility.mockReturnValue("hidden");
@@ -123,13 +126,16 @@ describe("NativeEditStatus", () => {
         onStatusChanged();
         await vi.advanceTimersByTimeAsync(10_000);
       });
-      expect(invokeMock).toHaveBeenCalledTimes(2);
+      expect(invokeMock).toHaveBeenCalledTimes(3);
 
       await act(async () => {
         visibility.mockReturnValue("visible");
         document.dispatchEvent(new Event("visibilitychange"));
+        await vi.advanceTimersByTimeAsync(0);
       });
-      expect(invokeMock).toHaveBeenCalledTimes(3);
+      expect(invokeMock).toHaveBeenCalledTimes(5);
+      expect(invokeMock).toHaveBeenNthCalledWith(4, "get_native_edit_status", { includeDialogDetails: false });
+      expect(invokeMock).toHaveBeenNthCalledWith(5, "get_native_edit_status", { includeDialogDetails: true });
     } finally {
       cleanup();
       visibility.mockRestore();
@@ -217,7 +223,7 @@ describe("NativeEditStatus", () => {
     expect(scoped.queryByRole("button", { name: "Retry sync" })).not.toBeInTheDocument();
   });
 
-  it.each(["content_conflict", "destination_revision_changed", "authorization_recovery_required"] as const)(
+  it.each(["content_conflict", "destination_revision_changed", "authorization_recovery_required", "write_access_revoked"] as const)(
     "does not offer retry for %s even when a pending snapshot is reported",
     async (reason) => {
       const status = statusWithSession({
@@ -236,6 +242,28 @@ describe("NativeEditStatus", () => {
       expect(within(article!).queryByRole("button", { name: "Retry sync" })).not.toBeInTheDocument();
     }
   );
+
+  it("displays the conflict-copy path after save_as_copy and ignores cancelled exports", async () => {
+    invokeMock.mockImplementation(async (command: string) => {
+      if (command === "get_native_edit_status") return STATUS;
+      if (command === "save_native_edit_as_copy") return { destinationPath: "docs/Quarterly report (conflict copy).docx" };
+      if (command === "export_native_edit_copy") return false;
+      return undefined;
+    });
+
+    render(<NativeEditStatus onClose={vi.fn()} />);
+    await screen.findByText("Quarterly report.docx");
+
+    fireEvent.click(screen.getByRole("button", { name: "Save as copy" }));
+    expect(await screen.findByText("Saved conflict copy to docs/Quarterly report (conflict copy).docx.")).toBeInTheDocument();
+
+    const downloadButtons = screen.getAllByRole("button", { name: "Download edited copy" });
+    fireEvent.click(downloadButtons[downloadButtons.length - 1]!);
+    await waitFor(() => {
+      expect(invokeMock).toHaveBeenCalledWith("export_native_edit_copy", { sessionId: "target-1" });
+    });
+    expect(screen.queryByText(/Export completed/)).not.toBeInTheDocument();
+  });
 
   it("offers retry only when the runtime declares retryable work for an otherwise safe waiting copy", async () => {
     const status = statusWithSession({

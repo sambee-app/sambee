@@ -105,6 +105,7 @@ pub enum NativeEditLocalSafety {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case", tag = "state")]
 pub enum NativeEditAppUse {
+    Checking,
     InUse { names: Vec<String> },
     None,
     Unavailable,
@@ -449,6 +450,7 @@ fn safe_runtime_error(error: AutomaticRuntimeError) -> String {
 #[derive(Clone, Debug)]
 struct CachedHealth {
     checked_at: Instant,
+    app_use_checked_at: Option<Instant>,
     health: AutomaticSessionHealth,
 }
 
@@ -456,6 +458,7 @@ struct CachedHealth {
 struct HealthCache {
     entries: BTreeMap<String, CachedHealth>,
     pending: BTreeSet<String>,
+    pending_app_use: BTreeSet<String>,
 }
 
 #[derive(Clone)]
@@ -583,6 +586,15 @@ impl NativeEditStatusService {
     }
 
     pub async fn status(&self, scope: &VerifiedNativeEditScope, bearer: &SensitiveBearer) -> Result<NativeEditStatus, NativeEditApiError> {
+        self.status_with_options(scope, bearer, false).await
+    }
+
+    pub async fn status_with_options(
+        &self,
+        scope: &VerifiedNativeEditScope,
+        bearer: &SensitiveBearer,
+        include_app_use: bool,
+    ) -> Result<NativeEditStatus, NativeEditApiError> {
         let contract = self.probe_contract(scope, bearer).await;
         let inventory = if let Some(runtime) = &self.runtime {
             runtime.inventory(&scope.runtime_scope()).await
@@ -608,7 +620,9 @@ impl NativeEditStatusService {
         let mut recent = removed;
         recent.truncate(MAX_RECENT_SESSIONS);
 
-        let health = self.schedule_health(scope, current.iter().map(|session| &session.session_id)).await;
+        let health = self
+            .schedule_health(scope, current.iter().map(|session| &session.session_id), include_app_use)
+            .await;
         let mut controls = BTreeMap::new();
         if let Some(runtime) = &self.runtime {
             for session in &current {
@@ -760,7 +774,12 @@ impl NativeEditStatusService {
         }
     }
 
-    async fn schedule_health<'a, I>(&self, scope: &VerifiedNativeEditScope, session_ids: I) -> BTreeMap<String, StatusHealth>
+    async fn schedule_health<'a, I>(
+        &self,
+        scope: &VerifiedNativeEditScope,
+        session_ids: I,
+        include_app_use: bool,
+    ) -> BTreeMap<String, StatusHealth>
     where
         I: IntoIterator<Item = &'a String>,
     {
@@ -773,46 +792,116 @@ impl NativeEditStatusService {
         };
 
         let mut result = BTreeMap::new();
-        let mut query_ids = Vec::new();
+        let mut passive_query_ids = Vec::new();
+        let mut app_use_query_ids = Vec::new();
         {
             let mut cache = self.health_cache.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
             for session_id in session_ids {
                 let key = health_key(scope, &session_id);
-                if let Some(entry) = cache
-                    .entries
-                    .get(&key)
-                    .filter(|entry| entry.checked_at.elapsed() < HEALTH_FRESHNESS)
-                {
-                    result.insert(session_id, status_health(&entry.health));
-                } else if cache.pending.insert(key) {
-                    result.insert(session_id.clone(), StatusHealth::checking());
-                    query_ids.push(session_id);
+                let cached = cache.entries.get(&key).cloned();
+                let fresh_safety = cached.as_ref().filter(|entry| entry.checked_at.elapsed() < HEALTH_FRESHNESS);
+                let fresh_app_use = cached.as_ref().filter(|entry| {
+                    entry
+                        .app_use_checked_at
+                        .is_some_and(|checked_at| checked_at.elapsed() < HEALTH_FRESHNESS)
+                });
+                let app_use_pending = cache.pending_app_use.contains(&key);
+
+                let local_safety = if let Some(entry) = fresh_safety {
+                    status_health(&entry.health).local_safety
                 } else {
-                    result.insert(session_id, StatusHealth::checking());
-                }
+                    if !include_app_use && cache.pending.insert(key.clone()) {
+                        passive_query_ids.push(session_id.clone());
+                    }
+                    NativeEditLocalSafety::Unverified
+                };
+
+                let app_use = if include_app_use {
+                    if let Some(entry) = fresh_app_use {
+                        status_health(&entry.health).app_use
+                    } else {
+                        if cache.pending_app_use.insert(key.clone()) {
+                            app_use_query_ids.push(session_id.clone());
+                        }
+                        NativeEditAppUse::Checking
+                    }
+                } else if app_use_pending {
+                    NativeEditAppUse::Checking
+                } else if let Some(entry) = fresh_app_use {
+                    status_health(&entry.health).app_use
+                } else {
+                    NativeEditAppUse::Unavailable
+                };
+
+                result.insert(session_id, StatusHealth { local_safety, app_use });
             }
         }
 
-        if !query_ids.is_empty() {
+        if !passive_query_ids.is_empty() {
             let runtime = Arc::clone(runtime);
             let cache = Arc::clone(&self.health_cache);
             let scope = scope.clone();
             tokio::spawn(async move {
                 let runtime_scope = scope.runtime_scope();
-                let health = runtime.health(&runtime_scope, &query_ids, false).await;
+                let health = runtime.health(&runtime_scope, &passive_query_ids, false).await;
                 let mut cache = cache.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-                for session_id in query_ids {
+                let now = Instant::now();
+                for session_id in passive_query_ids {
                     let key = health_key(&scope, &session_id);
                     cache.pending.remove(&key);
+                    let existing = cache.entries.get(&key).cloned();
                     let mut value = health.get(&session_id).cloned().unwrap_or(AutomaticSessionHealth {
                         local_safety: AutomaticLocalSafety::Unavailable,
                         app_use: AutomaticApplicationUse::Unavailable,
                     });
-                    value.app_use = AutomaticApplicationUse::Unavailable;
+                    // Passive polling never invokes Restart Manager, but keeps a
+                    // still-fresh dialog-open app-use result intact.
+                    let existing_app_use = existing.as_ref().filter(|entry| {
+                        entry
+                            .app_use_checked_at
+                            .is_some_and(|checked_at| checked_at.elapsed() < HEALTH_FRESHNESS)
+                    });
+                    let app_use_checked_at = if let Some(previous) = existing_app_use {
+                        value.app_use = previous.health.app_use.clone();
+                        previous.app_use_checked_at
+                    } else {
+                        value.app_use = AutomaticApplicationUse::Unavailable;
+                        None
+                    };
                     cache.entries.insert(
                         key,
                         CachedHealth {
-                            checked_at: Instant::now(),
+                            checked_at: now,
+                            app_use_checked_at,
+                            health: value,
+                        },
+                    );
+                }
+            });
+        }
+
+        if !app_use_query_ids.is_empty() {
+            let runtime = Arc::clone(runtime);
+            let cache = Arc::clone(&self.health_cache);
+            let scope = scope.clone();
+            tokio::spawn(async move {
+                let runtime_scope = scope.runtime_scope();
+                let health = runtime.health(&runtime_scope, &app_use_query_ids, true).await;
+                let mut cache = cache.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                let now = Instant::now();
+                for session_id in app_use_query_ids {
+                    let key = health_key(&scope, &session_id);
+                    cache.pending_app_use.remove(&key);
+                    cache.pending.remove(&key);
+                    let value = sanitize_runtime_health(health.get(&session_id).cloned().unwrap_or(AutomaticSessionHealth {
+                        local_safety: AutomaticLocalSafety::Unavailable,
+                        app_use: AutomaticApplicationUse::Unavailable,
+                    }));
+                    cache.entries.insert(
+                        key,
+                        CachedHealth {
+                            checked_at: now,
+                            app_use_checked_at: Some(now),
                             health: value,
                         },
                     );
@@ -1182,6 +1271,7 @@ fn project_session(
         None
     };
     let (app_use, app_names) = match &health.app_use {
+        NativeEditAppUse::Checking => ("checking".to_string(), Vec::new()),
         NativeEditAppUse::InUse { names } => ("in_use".to_string(), names.clone()),
         NativeEditAppUse::None => ("none".to_string(), Vec::new()),
         NativeEditAppUse::Unavailable => ("unavailable".to_string(), Vec::new()),
@@ -1304,15 +1394,6 @@ fn project_session_state(
             "A protected edit snapshot is waiting for its next safe sync step.".to_string(),
         );
     }
-    if matches!(health.app_use, NativeEditAppUse::InUse { .. }) {
-        return (
-            NativeEditSessionState::WaitingToSync,
-            observation,
-            NativeEditSyncPhase::Waiting,
-            "waiting_for_application".to_string(),
-            "A native application is currently using the retained copy.".to_string(),
-        );
-    }
     if view.observation == ObservationState::NotWatching {
         return (
             NativeEditSessionState::NotWatching,
@@ -1320,6 +1401,15 @@ fn project_session_state(
             NativeEditSyncPhase::Idle,
             "watching_stopped".to_string(),
             "Companion is retaining the local copy without watching later saves.".to_string(),
+        );
+    }
+    if view.has_confirmed_save && health.local_safety == NativeEditLocalSafety::VerifiedSafe {
+        return (
+            NativeEditSessionState::SyncComplete,
+            observation,
+            NativeEditSyncPhase::Idle,
+            "sync_complete".to_string(),
+            "Companion confirmed the latest saved version on SMB and continues watching for later saves.".to_string(),
         );
     }
     (
@@ -1348,6 +1438,10 @@ fn attention_reason(reason: &AttentionReason) -> (&'static str, &'static str) {
         AttentionReason::AuthorizationRecoveryRequired => (
             "authorization_recovery_required",
             "Sambee authorization is no longer usable. Reopen the file in Companion to recover it.",
+        ),
+        AttentionReason::WriteAccessRevoked => (
+            "write_access_revoked",
+            "Write access to the SMB file was revoked. Retry cannot restore access; contact your administrator and download the retained edited copy if needed.",
         ),
         AttentionReason::DestinationRevisionChanged => (
             "destination_revision_changed",
@@ -1412,6 +1506,7 @@ fn build_session_actions(view: &AutomaticSessionView, control: &AutomaticSession
                 AttentionReason::ContentConflict
                     | AttentionReason::DestinationRevisionChanged
                     | AttentionReason::AuthorizationRecoveryRequired
+                    | AttentionReason::WriteAccessRevoked
             )
         )
         && view.sync_phase != SyncPhase::Publishing
@@ -1434,11 +1529,13 @@ fn build_session_actions(view: &AutomaticSessionView, control: &AutomaticSession
         && !view.has_uncertain_publication
     {
         actions.push(action(NativeEditActionId::SaveAsCopy, false, None));
-        actions.push(action(
-            NativeEditActionId::UseSmbVersion,
-            true,
-            Some("Replace the reviewed local conflict with the current SMB version. Save a copy of the local edit first.".to_string()),
-        ));
+        if crate::native_edit_safety::safe_removal::supports_protected_replacement() {
+            actions.push(action(
+                NativeEditActionId::UseSmbVersion,
+                true,
+                Some("Replace the reviewed local conflict with the current SMB version. Save a copy of the local edit first.".to_string()),
+            ));
+        }
     }
     if view.observation == ObservationState::NotWatching && (view.has_uncertain_publication || control.uncertain_save_id.is_some()) {
         actions.push(action(
@@ -1606,8 +1703,13 @@ fn normalize_server_url(value: &str) -> Result<String, NativeEditApiError> {
 }
 
 fn version_at_least(current: &str, minimum: &str) -> bool {
-    fn components(value: &str) -> Option<(u32, u32, u32)> {
-        let (core, _) = value.split_once('-').unwrap_or((value, ""));
+    fn parse(value: &str) -> Option<((u32, u32, u32), bool)> {
+        let trimmed = value.trim().trim_start_matches(['v', 'V']);
+        let (without_build, _) = trimmed.split_once('+').unwrap_or((trimmed, ""));
+        let (core, is_prerelease) = match without_build.split_once('-') {
+            Some((core, _)) => (core, true),
+            None => (without_build, false),
+        };
         let mut parts = core.split('.');
         let major = parts.next()?.parse().ok()?;
         let minor = parts.next()?.parse().ok()?;
@@ -1615,9 +1717,21 @@ fn version_at_least(current: &str, minimum: &str) -> bool {
         if parts.next().is_some() {
             return None;
         }
-        Some((major, minor, patch))
+        Some(((major, minor, patch), is_prerelease))
     }
-    components(current).is_some_and(|current| components(minimum).is_some_and(|minimum| current >= minimum))
+    let Some((current_core, current_prerelease)) = parse(current) else {
+        return false;
+    };
+    let Some((minimum_core, minimum_prerelease)) = parse(minimum) else {
+        return false;
+    };
+    if current_core > minimum_core {
+        return true;
+    }
+    if current_core < minimum_core {
+        return false;
+    }
+    !current_prerelease || minimum_prerelease
 }
 
 fn scoped_endpoint(server_url: &str, endpoint_path: &str) -> Result<Url, NativeEditApiError> {
@@ -1801,6 +1915,8 @@ impl IntoResponse for NativeEditApiError {
 pub struct NativeEditScopeQuery {
     account_id: String,
     server_url: String,
+    #[serde(default)]
+    include_app_use: Option<bool>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -1856,7 +1972,10 @@ async fn status(
     Query(query): Query<NativeEditScopeQuery>,
 ) -> Result<Json<NativeEditStatus>, NativeEditApiError> {
     let (scope, bearer) = service.authorize_scope(&headers, &query.account_id, &query.server_url).await?;
-    service.status(&scope, &bearer).await.map(Json)
+    service
+        .status_with_options(&scope, &bearer, query.include_app_use.unwrap_or(false))
+        .await
+        .map(Json)
 }
 
 async fn session_action(
@@ -2191,6 +2310,7 @@ mod tests {
             has_local_only_pause: false,
             needs_attention: None,
             waiting_for_writer: false,
+            has_confirmed_save: false,
             size_bytes: Some(42),
         }
     }
@@ -2948,6 +3068,87 @@ mod tests {
             runtime.mutations.lock().unwrap().as_slice(),
             &[format!("{SESSION_ID}:remove_local_copy")]
         );
+        handle.abort();
+    }
+
+    #[test]
+    fn version_comparison_matches_backend_major_and_prerelease_rules() {
+        assert!(version_at_least("3.0.22", "3.0.22"));
+        assert!(version_at_least("3.0.23-beta.1", "3.0.22"));
+        assert!(version_at_least("4.0.0", "3.0.22"));
+        assert!(version_at_least("4.0.0-beta.1", "3.0.22"));
+        assert!(!version_at_least("3.0.22-rc.1", "3.0.22"));
+        assert!(!version_at_least("3.0.21", "3.0.22"));
+    }
+
+    #[test]
+    fn sync_complete_and_in_use_idle_sessions_project_accurately() {
+        let mut confirmed = runtime_session("https://sambee.example");
+        confirmed.has_confirmed_save = true;
+        let control = AutomaticSessionControl::default();
+        let health = StatusHealth {
+            local_safety: NativeEditLocalSafety::VerifiedSafe,
+            app_use: NativeEditAppUse::InUse {
+                names: vec!["Microsoft Word".to_string()],
+            },
+        };
+        let projected = project_session(&confirmed, &control, &health).unwrap();
+        assert_eq!(projected.state, NativeEditSessionState::SyncComplete);
+        assert_eq!(projected.app_use, "in_use");
+        assert_eq!(projected.app_names, vec!["Microsoft Word".to_string()]);
+
+        let mut revoked = runtime_session("https://sambee.example");
+        revoked.needs_attention = Some(AttentionReason::WriteAccessRevoked);
+        let revoked_control = AutomaticSessionControl {
+            download_snapshot_id: Some("snap-1".to_string()),
+            never_sent_snapshot_id: Some("snap-1".to_string()),
+            ..AutomaticSessionControl::default()
+        };
+        let revoked_projected = project_session(&revoked, &revoked_control, &StatusHealth::unavailable()).unwrap();
+        assert_eq!(revoked_projected.reason_code, "write_access_revoked");
+        assert!(revoked_projected
+            .actions
+            .iter()
+            .any(|action| action.id == NativeEditActionId::DownloadEditedCopy));
+        assert!(!revoked_projected
+            .actions
+            .iter()
+            .any(|action| matches!(action.id, NativeEditActionId::RetrySync | NativeEditActionId::ResumeEditingSession)));
+    }
+
+    #[tokio::test]
+    async fn dialog_open_include_app_use_populates_app_names_without_blocking() {
+        let (origin, _state, handle) = backend(BackendMode::Valid).await;
+        let runtime = Arc::new(FakeRuntime::with_session(runtime_session(&origin)));
+        runtime.health.lock().unwrap().insert(
+            SESSION_ID.to_string(),
+            AutomaticSessionHealth {
+                local_safety: AutomaticLocalSafety::VerifiedSafe,
+                app_use: AutomaticApplicationUse::InUse(vec!["Microsoft Word".to_string()]),
+            },
+        );
+        let service = NativeEditStatusService::for_test(
+            SambeeHttpClientStore::default(),
+            Some(runtime.clone() as Arc<dyn NativeEditRuntimePort>),
+        );
+        let scope = VerifiedNativeEditScope {
+            account_id: ACCOUNT_ID.to_string(),
+            server_url: origin.clone(),
+            browser_origin: origin,
+        };
+        let initial = service
+            .status_with_options(&scope, &SensitiveBearer(ACCESS_TOKEN.to_string()), true)
+            .await
+            .unwrap();
+        assert_eq!(initial.sessions[0].app_use, "checking");
+
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let settled = service
+            .status_with_options(&scope, &SensitiveBearer(ACCESS_TOKEN.to_string()), false)
+            .await
+            .unwrap();
+        assert_eq!(settled.sessions[0].app_use, "in_use");
+        assert_eq!(settled.sessions[0].app_names, vec!["Microsoft Word".to_string()]);
         handle.abort();
     }
 }

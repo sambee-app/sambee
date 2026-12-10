@@ -45,6 +45,7 @@ export type NativeEditAttentionReason =
   | "working_file_unreadable"
   | "snapshot_missing"
   | "authorization_recovery_required"
+  | "write_access_revoked"
   | "destination_revision_changed"
   | "content_conflict"
   | "remote_state_unverified"

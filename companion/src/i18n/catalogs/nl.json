@@ -209,7 +209,8 @@
       "content_conflict": "The SMB file changed after the last verified version. The local edit was kept and the SMB original was not overwritten.",
       "remote_state_unverified": "Companion cannot currently verify the SMB version. It will retry, or you can export the retained copy.",
       "storage_budget_unavailable": "The working-copy storage budget is exhausted. Existing copies can still sync.",
-      "storage_free_space_unavailable": "Free disk space is too low for a new protected copy or snapshot. Existing unresolved data was kept."
+      "storage_free_space_unavailable": "Free disk space is too low for a new protected copy or snapshot. Existing unresolved data was kept.",
+      "write_access_revoked": "De schrijftoegang tot het SMB-bestand is ingetrokken. Opnieuw proberen kan de toegang niet herstellen; neem contact op met uw beheerder en download zo nodig de bewaarde bewerkte kopie."
     },
     "localSafety": {
       "verified_safe": "De lokale bewerking is beschikbaar en door Companion als veilig bevestigd.",
@@ -217,6 +218,7 @@
       "unavailable": "Companion kan de lokale bewerking niet verifiëren. Verwijder de bewaarde kopie niet."
     },
     "appUse": {
+      "checking": "Controleren welke apps deze kopie gebruiken…",
       "inUse": "In gebruik door {{names}}",
       "none": "Geen app gedetecteerd",
       "unavailable": "App-controle niet beschikbaar"
@@ -272,7 +274,8 @@
       "uncertainPublication": "The SMB publication result is unknown. Companion can check its receipt without sending another upload.",
       "localOnly": "This copy remains local-only. Later saves are not uploaded automatically.",
       "exportFinished": "Download van {{name}} gestart.",
-      "actionCompleted": "Companion heeft het verzoek geaccepteerd. Controleer de vernieuwde sessiestatus."
+      "actionCompleted": "Companion heeft het verzoek geaccepteerd. Controleer de vernieuwde sessiestatus.",
+      "conflictCopyCreated": "Een conflictkopie is opgeslagen op {{path}}."
     },
     "errors": {
       "actionFailed": "Companion kon deze actie niet voltooien. Controleer de Companion-status en probeer het opnieuw.",

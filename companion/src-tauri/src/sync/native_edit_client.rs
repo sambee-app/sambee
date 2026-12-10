@@ -857,7 +857,9 @@ impl NativeEditClient {
         let body = LockRequest {
             destination_revision: grant.destination_revision,
         };
-        let request = self.grant_request(Method::POST, &["locks"], grant).json(&body);
+        let request = self
+            .grant_request_with_timeout(Method::POST, &["locks"], grant, TRANSFER_TIMEOUT_SECS)
+            .json(&body);
         let wire: LockResponse = self
             .send_json(request, OPERATION, RequestSemantics::Mutating, None, &[grant.grant_token.as_str()])
             .await?;
@@ -871,7 +873,7 @@ impl NativeEditClient {
     ) -> Result<NativeEditLockContext, NativeEditClientError> {
         const OPERATION: &str = "lock renew";
         let lock_id = lock.lock_id.to_string();
-        let request = self.grant_request(Method::POST, &["locks", &lock_id, "renew"], grant);
+        let request = self.grant_request_with_timeout(Method::POST, &["locks", &lock_id, "renew"], grant, TRANSFER_TIMEOUT_SECS);
         let wire: LockResponse = self
             .send_json(
                 request,
@@ -1038,6 +1040,95 @@ impl NativeEditClient {
         validate_publication_response(response, input.save_id, OPERATION, RequestSemantics::Mutating)
     }
 
+    /// Reserve a lockless Save as copy intent authenticated by the background grant.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub async fn create_save_as_copy_intent(
+        &self,
+        grant: &NativeEditGrantContext,
+        input: &NativeEditSaveIntentRequest,
+    ) -> Result<NativeEditPublicationResponse, NativeEditClientError> {
+        const OPERATION: &str = "save-as-copy intent";
+        if input.publication_mode != NativeEditPublicationMode::SaveAsCopy {
+            return Err(NativeEditClientError::invalid_input(
+                "publication_mode",
+                "must be save_as_copy",
+            ));
+        }
+        if input.destination_revision != grant.destination_revision {
+            return Err(NativeEditClientError::invalid_input(
+                "destination_revision",
+                "does not match the active grant",
+            ));
+        }
+        let request = self
+            .grant_request(Method::POST, &["publications", "save-as-copy", "intents"], grant)
+            .json(input);
+        let response = self
+            .send_json(
+                request,
+                OPERATION,
+                RequestSemantics::Mutating,
+                Some(input.save_id),
+                &[grant.grant_token.as_str()],
+            )
+            .await?;
+        validate_publication_response(response, input.save_id, OPERATION, RequestSemantics::Mutating)
+    }
+
+    async fn open_verified_publication_body(
+        intent: &NativeEditPublicationResponse,
+        immutable_path: &Path,
+        operation: &'static str,
+    ) -> Result<Body, NativeEditClientError> {
+        validate_publication_basics(intent).map_err(|message| NativeEditClientError::InvalidResponse { operation, message })?;
+        if intent.state != NativeEditSaveState::Ready || intent.publication_certainty != NativeEditPublicationCertainty::NotDispatched {
+            return Err(NativeEditClientError::invalid_input(
+                "publication_intent",
+                "must be ready and not previously dispatched",
+            ));
+        }
+
+        let file = tokio::fs::File::open(immutable_path)
+            .await
+            .map_err(|_source| NativeEditClientError::RetryablePreDispatch {
+                operation,
+                message: "The immutable publication file could not be opened before dispatch".to_string(),
+                retry_after_ms: None,
+                source: None,
+            })?;
+        let metadata = file
+            .metadata()
+            .await
+            .map_err(|_source| NativeEditClientError::RetryablePreDispatch {
+                operation,
+                message: "The immutable publication file metadata could not be read before dispatch".to_string(),
+                retry_after_ms: None,
+                source: None,
+            })?;
+        if !metadata.is_file() {
+            return Err(NativeEditClientError::BodyVerificationFailure {
+                operation,
+                message: "The publication source is not a regular file".to_string(),
+                expected_size: Some(intent.content_size),
+                actual_size: None,
+                expected_sha256: Some(intent.content_sha256.clone()),
+                actual_sha256: None,
+            });
+        }
+        if metadata.len() != intent.content_size {
+            return Err(NativeEditClientError::BodyVerificationFailure {
+                operation,
+                message: "The publication source length does not match the durable save intent".to_string(),
+                expected_size: Some(intent.content_size),
+                actual_size: Some(metadata.len()),
+                expected_sha256: Some(intent.content_sha256.clone()),
+                actual_sha256: None,
+            });
+        }
+
+        Ok(Body::wrap_stream(ReaderStream::with_capacity(file, TRANSFER_CHUNK_BYTES)))
+    }
+
     /// Stream an immutable local file as a raw publication body.
     ///
     /// The save intent supplies the one allowed size and digest. This method
@@ -1050,56 +1141,7 @@ impl NativeEditClient {
         immutable_path: &Path,
     ) -> Result<NativeEditPublicationResponse, NativeEditClientError> {
         const OPERATION: &str = "publication content upload";
-        validate_publication_basics(intent).map_err(|message| NativeEditClientError::InvalidResponse {
-            operation: OPERATION,
-            message,
-        })?;
-        if intent.state != NativeEditSaveState::Ready || intent.publication_certainty != NativeEditPublicationCertainty::NotDispatched {
-            return Err(NativeEditClientError::invalid_input(
-                "publication_intent",
-                "must be ready and not previously dispatched",
-            ));
-        }
-
-        let file = tokio::fs::File::open(immutable_path)
-            .await
-            .map_err(|_source| NativeEditClientError::RetryablePreDispatch {
-                operation: OPERATION,
-                message: "The immutable publication file could not be opened before dispatch".to_string(),
-                retry_after_ms: None,
-                source: None,
-            })?;
-        let metadata = file
-            .metadata()
-            .await
-            .map_err(|_source| NativeEditClientError::RetryablePreDispatch {
-                operation: OPERATION,
-                message: "The immutable publication file metadata could not be read before dispatch".to_string(),
-                retry_after_ms: None,
-                source: None,
-            })?;
-        if !metadata.is_file() {
-            return Err(NativeEditClientError::BodyVerificationFailure {
-                operation: OPERATION,
-                message: "The publication source is not a regular file".to_string(),
-                expected_size: Some(intent.content_size),
-                actual_size: None,
-                expected_sha256: Some(intent.content_sha256.clone()),
-                actual_sha256: None,
-            });
-        }
-        if metadata.len() != intent.content_size {
-            return Err(NativeEditClientError::BodyVerificationFailure {
-                operation: OPERATION,
-                message: "The publication source length does not match the durable save intent".to_string(),
-                expected_size: Some(intent.content_size),
-                actual_size: Some(metadata.len()),
-                expected_sha256: Some(intent.content_sha256.clone()),
-                actual_sha256: None,
-            });
-        }
-
-        let body = Body::wrap_stream(ReaderStream::with_capacity(file, TRANSFER_CHUNK_BYTES));
+        let body = Self::open_verified_publication_body(intent, immutable_path, OPERATION).await?;
         let request = self.publication_request(operation, intent, body);
         let response: NativeEditPublicationResponse = self
             .send_json(
@@ -1108,6 +1150,40 @@ impl NativeEditClient {
                 RequestSemantics::Publication,
                 Some(intent.save_id),
                 &operation.secrets(),
+            )
+            .await?;
+        validate_publication_response(response, intent.save_id, OPERATION, RequestSemantics::Publication)
+    }
+
+    /// Stream a Save as copy snapshot without holding an edit lock on the original.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub async fn publish_save_as_copy_content_from_path(
+        &self,
+        grant: &NativeEditGrantContext,
+        intent: &NativeEditPublicationResponse,
+        immutable_path: &Path,
+    ) -> Result<NativeEditPublicationResponse, NativeEditClientError> {
+        const OPERATION: &str = "save-as-copy content upload";
+        let body = Self::open_verified_publication_body(intent, immutable_path, OPERATION).await?;
+        let save_id = intent.save_id.to_string();
+        let request = self
+            .grant_request_with_timeout(
+                Method::PUT,
+                &["publications", "save-as-copy", &save_id, "content"],
+                grant,
+                TRANSFER_TIMEOUT_SECS,
+            )
+            .header(CONTENT_TYPE, BINARY_CONTENT_TYPE)
+            .header(CONTENT_LENGTH, intent.content_size.to_string())
+            .header(NATIVE_EDIT_CONTENT_SHA256_HEADER, intent.content_sha256.as_str())
+            .body(body);
+        let response: NativeEditPublicationResponse = self
+            .send_json(
+                request,
+                OPERATION,
+                RequestSemantics::Publication,
+                Some(intent.save_id),
+                &[grant.grant_token.as_str()],
             )
             .await?;
         validate_publication_response(response, intent.save_id, OPERATION, RequestSemantics::Publication)
@@ -1312,7 +1388,17 @@ impl NativeEditClient {
     }
 
     fn grant_request(&self, method: Method, segments: &[&str], grant: &NativeEditGrantContext) -> RequestBuilder {
-        self.request_builder(method, segments, Some(&grant.device_id), SHORT_REQUEST_TIMEOUT_SECS)
+        self.grant_request_with_timeout(method, segments, grant, SHORT_REQUEST_TIMEOUT_SECS)
+    }
+
+    fn grant_request_with_timeout(
+        &self,
+        method: Method,
+        segments: &[&str],
+        grant: &NativeEditGrantContext,
+        timeout_secs: u64,
+    ) -> RequestBuilder {
+        self.request_builder(method, segments, Some(&grant.device_id), timeout_secs)
             .bearer_auth(grant.grant_token.as_str())
     }
 
@@ -1936,6 +2022,7 @@ fn classify_backend_problem(
                 | "staging_timeout"
                 | "publication_setup_failed"
                 | "smb_recovery_busy"
+                | "smb_temporarily_busy"
                 | "file_timeout"
                 | "file_unavailable"
         )

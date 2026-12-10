@@ -67,7 +67,8 @@ function isActionSafeToShow(session: NativeEditSessionStatus, action: NativeEdit
   const blockedAttention =
     session.needsAttention === "content_conflict" ||
     session.needsAttention === "destination_revision_changed" ||
-    session.needsAttention === "authorization_recovery_required";
+    session.needsAttention === "authorization_recovery_required" ||
+    session.needsAttention === "write_access_revoked";
   const hasRetryableWork = session.pendingSnapshots > 0 || session.waitingForWriter || session.syncPhase === "capturing";
   return (
     session.observation === "watching" &&
@@ -131,33 +132,71 @@ function stateChangedText(session: NativeEditSessionStatus): string {
   });
 }
 
+function mergeBasicStatus(previous: NativeEditStatusResponse | null, next: NativeEditStatusResponse): NativeEditStatusResponse {
+  if (!previous) return next;
+  const previousById = new Map(previous.sessions.map((session) => [session.sessionId, session]));
+  return {
+    ...next,
+    sessions: next.sessions.map((session) => {
+      const prior = previousById.get(session.sessionId);
+      if (
+        !prior ||
+        session.appUseAvailable ||
+        !prior.appUseAvailable ||
+        prior.observation !== session.observation ||
+        prior.stateChangedAtEpochSeconds !== session.stateChangedAtEpochSeconds
+      ) {
+        return session;
+      }
+      const actions =
+        prior.actions.includes("remove_local_copy") && !session.actions.includes("remove_local_copy")
+          ? [...session.actions, "remove_local_copy" as const]
+          : session.actions;
+      return {
+        ...session,
+        localSafety: prior.localSafety,
+        appNames: prior.appNames,
+        appUseAvailable: prior.appUseAvailable,
+        reclaimableBytes: prior.reclaimableBytes,
+        actions,
+      };
+    }),
+  };
+}
+
 export function NativeEditStatus({ onClose }: NativeEditStatusProps) {
   const [status, setStatus] = useState<NativeEditStatusResponse | null>(null);
   const [loading, setLoading] = useState(true);
+  const [checkingAppUse, setCheckingAppUse] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<ActionFeedback>(null);
   const [pendingConfirmation, setPendingConfirmation] = useState<PendingConfirmation>(null);
   const [removalResult, setRemovalResult] = useState<NativeEditRemovalResult | null>(null);
   const mounted = useRef(false);
   const visibilityEpoch = useRef(0);
-  const activeRefresh = useRef<{ epoch: number; result: Promise<void> } | null>(null);
+  const activeRefresh = useRef<{ epoch: number; includeDialogDetails: boolean; result: Promise<void> } | null>(null);
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (options: { includeDialogDetails?: boolean; clearFeedback?: boolean } = {}) => {
     if (!mounted.current || document.visibilityState !== "visible") return;
+    const includeDialogDetails = options.includeDialogDetails ?? false;
+    const clearFeedback = options.clearFeedback ?? false;
     const epoch = visibilityEpoch.current;
     const isCurrent = () => visibilityEpoch.current === epoch && document.visibilityState === "visible";
-    if (activeRefresh.current && activeRefresh.current.epoch !== epoch) {
+    if (activeRefresh.current) {
+      if (activeRefresh.current.epoch === epoch && (!includeDialogDetails || activeRefresh.current.includeDialogDetails)) {
+        return activeRefresh.current.result;
+      }
       await activeRefresh.current.result;
       if (!isCurrent()) return;
     }
-    if (activeRefresh.current) return activeRefresh.current.result;
 
     setLoading(true);
-    const result = invoke<NativeEditStatusResponse>("get_native_edit_status", { includeDialogDetails: true })
+    if (includeDialogDetails) setCheckingAppUse(true);
+    const result = invoke<NativeEditStatusResponse>("get_native_edit_status", { includeDialogDetails })
       .then((nextStatus) => {
         if (isCurrent()) {
-          setStatus(nextStatus);
-          setFeedback(null);
+          setStatus((previous) => (includeDialogDetails ? nextStatus : mergeBasicStatus(previous, nextStatus)));
+          if (clearFeedback) setFeedback(null);
         }
       })
       .catch((error) => {
@@ -166,9 +205,12 @@ export function NativeEditStatus({ onClose }: NativeEditStatusProps) {
       })
       .finally(() => {
         activeRefresh.current = null;
-        if (isCurrent()) setLoading(false);
+        if (isCurrent()) {
+          setLoading(false);
+          if (includeDialogDetails) setCheckingAppUse(false);
+        }
       });
-    activeRefresh.current = { epoch, result };
+    activeRefresh.current = { epoch, includeDialogDetails, result };
     return result;
   }, []);
 
@@ -179,14 +221,16 @@ export function NativeEditStatus({ onClose }: NativeEditStatusProps) {
       visibilityEpoch.current += 1;
       window.clearInterval(timer);
       if (document.visibilityState === "visible") {
-        void refresh();
-        timer = window.setInterval(() => void refresh(), STATUS_REFRESH_INTERVAL_MS);
+        // Show sync and storage state immediately, then run one dialog-open
+        // Restart Manager check without polling Restart Manager in the background.
+        void refresh({ includeDialogDetails: false }).then(() => refresh({ includeDialogDetails: true }));
+        timer = window.setInterval(() => void refresh({ includeDialogDetails: false }), STATUS_REFRESH_INTERVAL_MS);
       }
     };
     onVisibilityChange();
     document.addEventListener("visibilitychange", onVisibilityChange);
     const unlisten = listen("automatic-native-edit-status-changed", () => {
-      void refresh();
+      void refresh({ includeDialogDetails: false });
     }).catch((error) => {
       log.warn("Failed to subscribe to native-edit status changes:", error);
       return null;
@@ -206,16 +250,27 @@ export function NativeEditStatus({ onClose }: NativeEditStatusProps) {
     setFeedback(null);
     try {
       if (action === "download_edited_copy") {
-        await invoke("export_native_edit_copy", { sessionId: session.sessionId });
-        setFeedback({ message: translate("nativeEditStatus.messages.exportFinished", { name: session.originalName }), error: false });
+        const exported = await invoke<boolean | undefined>("export_native_edit_copy", { sessionId: session.sessionId });
+        if (exported !== false) {
+          setFeedback({ message: translate("nativeEditStatus.messages.exportFinished", { name: session.originalName }), error: false });
+        }
       } else {
         const args: Record<string, unknown> = { sessionId: session.sessionId };
         if (action === "use_smb_version") args.confirmedPreserved = true;
         if (action === "remove_local_copy") args.confirmed = true;
-        await invoke(COMMAND_BY_ACTION[action], args);
-        setFeedback({ message: translate("nativeEditStatus.messages.actionCompleted"), error: false });
+        const result = await invoke<{ destinationPath?: string | null } | undefined>(COMMAND_BY_ACTION[action], args);
+        const destinationPath = action === "save_as_copy" ? result?.destinationPath : null;
+        setFeedback({
+          message: destinationPath
+            ? translate("nativeEditStatus.messages.conflictCopyCreated", { path: destinationPath })
+            : translate("nativeEditStatus.messages.actionCompleted"),
+          error: false,
+        });
       }
-      await refresh();
+      await refresh({
+        includeDialogDetails: action === "stop_watching" || action === "remove_local_copy",
+        clearFeedback: false,
+      });
     } catch (error) {
       setFeedback({ message: errorMessage(error), error: true });
     } finally {
@@ -242,8 +297,10 @@ export function NativeEditStatus({ onClose }: NativeEditStatusProps) {
     setBusy(`migration:${migration.migrationId}`);
     setFeedback(null);
     try {
-      await invoke("export_native_edit_migration", { migrationId: migration.migrationId });
-      setFeedback({ message: translate("nativeEditStatus.messages.exportFinished", { name: migration.originalName }), error: false });
+      const exported = await invoke<boolean | undefined>("export_native_edit_migration", { migrationId: migration.migrationId });
+      if (exported !== false) {
+        setFeedback({ message: translate("nativeEditStatus.messages.exportFinished", { name: migration.originalName }), error: false });
+      }
     } catch (error) {
       setFeedback({ message: errorMessage(error), error: true });
     } finally {
@@ -255,7 +312,7 @@ export function NativeEditStatus({ onClose }: NativeEditStatusProps) {
     setBusy(`migration:${migrationId}`);
     try {
       await invoke("discard_native_edit_migration", { migrationId, confirmed: true });
-      await refresh();
+      await refresh({ includeDialogDetails: false });
     } catch (error) {
       setFeedback({ message: errorMessage(error), error: true });
     } finally {
@@ -269,7 +326,7 @@ export function NativeEditStatus({ onClose }: NativeEditStatusProps) {
     setRemovalResult(null);
     try {
       setRemovalResult(await invoke<NativeEditRemovalResult>("remove_stopped_native_edit_copies", { confirmed: true }));
-      await refresh();
+      await refresh({ includeDialogDetails: true });
     } catch (error) {
       setFeedback({ message: errorMessage(error), error: true });
     } finally {
@@ -296,7 +353,9 @@ export function NativeEditStatus({ onClose }: NativeEditStatusProps) {
       <p class="native-edit-status__detail">
         {session.appNames.length > 0
           ? translate("nativeEditStatus.appUse.inUse", { names: session.appNames.join(", ") })
-          : translate(session.appUseAvailable ? "nativeEditStatus.appUse.none" : "nativeEditStatus.appUse.unavailable")}
+          : checkingAppUse && !session.appUseAvailable
+            ? translate("nativeEditStatus.appUse.checking")
+            : translate(session.appUseAvailable ? "nativeEditStatus.appUse.none" : "nativeEditStatus.appUse.unavailable")}
       </p>
       {session.sizeBytes !== null && (
         <p class="native-edit-status__detail">
@@ -361,7 +420,7 @@ export function NativeEditStatus({ onClose }: NativeEditStatusProps) {
                     : translate("nativeEditStatus.windowsOnly")}
               </p>
             </div>
-            <button type="button" onClick={() => void refresh()} disabled={loading}>
+            <button type="button" onClick={() => void refresh({ includeDialogDetails: true, clearFeedback: true })} disabled={loading}>
               {loading ? translate("nativeEditStatus.actions.refreshing") : translate("nativeEditStatus.actions.refresh")}
             </button>
           </section>

@@ -81,7 +81,10 @@ export function CompanionStatusDialog({
   // The scope values intentionally reset stale confirmation state after an account or server change.
   // biome-ignore lint/correctness/useExhaustiveDependencies: The scope values are lifecycle reset keys, not captured data.
   useEffect(() => {
-    if (open) setNavigatingToLocalDrives(false);
+    if (open) {
+      setNavigatingToLocalDrives(false);
+      void status.refresh({ includeAppUse: true });
+    }
     setBusyAction(null);
     setFeedback(null);
     setStorageFeedback(null);
@@ -120,11 +123,9 @@ export function CompanionStatusDialog({
         const result = await status.performAction(session.sessionId, action.id);
         setFeedback({
           sessionId: session.sessionId,
-          message:
-            result.message ??
-            (result.resultPath
-              ? t("fileBrowser.companionStatus.messages.conflictCopyCreated", { path: result.resultPath })
-              : t("fileBrowser.companionStatus.messages.actionCompleted")),
+          message: result.resultPath
+            ? t("fileBrowser.companionStatus.messages.conflictCopyCreated", { path: result.resultPath })
+            : (result.message ?? t("fileBrowser.companionStatus.messages.actionCompleted")),
           error: false,
         });
       }
@@ -210,7 +211,13 @@ export function CompanionStatusDialog({
           <Typography variant="caption" component="div" color={session.localSafety === "unavailable" ? "warning.main" : "text.secondary"}>
             {t(`fileBrowser.companionStatus.localSafety.${session.localSafety}`)}
           </Typography>
-          <Typography variant="caption" component="div" color="text.secondary" sx={{ overflowWrap: "anywhere" }}>
+          <Typography
+            variant="caption"
+            component="div"
+            color="text.secondary"
+            sx={{ display: "flex", alignItems: "center", gap: 0.75, overflowWrap: "anywhere" }}
+          >
+            {session.appUse === "checking" && <CircularProgress size={12} color="inherit" />}
             {session.appUse === "in_use"
               ? t("fileBrowser.companionStatus.appUse.inUse", { names: session.appNames.join(", ") })
               : t(`fileBrowser.companionStatus.appUse.${session.appUse}`)}
@@ -327,7 +334,7 @@ export function CompanionStatusDialog({
                 <Button
                   size="small"
                   startIcon={status.loading ? <CircularProgress size={14} color="inherit" /> : <ReplayOutlinedIcon />}
-                  onClick={() => void status.refresh()}
+                  onClick={() => void status.refresh({ includeAppUse: true })}
                   disabled={status.loading}
                 >
                   {t("fileBrowser.companionStatus.checkAgain")}

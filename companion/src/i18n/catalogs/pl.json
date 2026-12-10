@@ -209,7 +209,8 @@
       "content_conflict": "The SMB file changed after the last verified version. The local edit was kept and the SMB original was not overwritten.",
       "remote_state_unverified": "Companion cannot currently verify the SMB version. It will retry, or you can export the retained copy.",
       "storage_budget_unavailable": "The working-copy storage budget is exhausted. Existing copies can still sync.",
-      "storage_free_space_unavailable": "Free disk space is too low for a new protected copy or snapshot. Existing unresolved data was kept."
+      "storage_free_space_unavailable": "Free disk space is too low for a new protected copy or snapshot. Existing unresolved data was kept.",
+      "write_access_revoked": "Cofnięto uprawnienia do zapisu pliku SMB. Ponowna próba nie przywróci dostępu; skontaktuj się z administratorem i w razie potrzeby pobierz zachowaną edytowaną kopię."
     },
     "localSafety": {
       "verified_safe": "Lokalna edycja jest dostępna i Companion potwierdził jej bezpieczeństwo.",
@@ -217,6 +218,7 @@
       "unavailable": "Companion nie może zweryfikować lokalnej edycji. Nie usuwaj zachowanej kopii."
     },
     "appUse": {
+      "checking": "Sprawdzanie aplikacji używających tej kopii…",
       "inUse": "Używana przez {{names}}",
       "none": "Nie wykryto aplikacji",
       "unavailable": "Sprawdzanie aplikacji jest niedostępne"
@@ -272,7 +274,8 @@
       "uncertainPublication": "The SMB publication result is unknown. Companion can check its receipt without sending another upload.",
       "localOnly": "This copy remains local-only. Later saves are not uploaded automatically.",
       "exportFinished": "Rozpoczęto pobieranie {{name}}.",
-      "actionCompleted": "Companion zaakceptował żądanie. Sprawdź odświeżony stan sesji."
+      "actionCompleted": "Companion zaakceptował żądanie. Sprawdź odświeżony stan sesji.",
+      "conflictCopyCreated": "Kopię konfliktową zapisano w {{path}}."
     },
     "errors": {
       "actionFailed": "Companion nie mógł ukończyć tego działania. Sprawdź stan Companion i spróbuj ponownie.",

@@ -798,12 +798,23 @@ impl SnapshotRecord {
     }
 }
 
+/// Whether a publication attempt targets the original SMB file or a conflict sibling.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PublicationAttemptKind {
+    #[default]
+    Target,
+    SaveAsCopy,
+}
+
 /// Durable identity and destination bound to one publication attempt.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct PublicationAttempt {
     pub save_id: String,
     pub destination_revision: String,
     pub started_at_epoch_seconds: u64,
+    #[serde(default)]
+    pub kind: PublicationAttemptKind,
 }
 
 impl PublicationAttempt {
@@ -812,6 +823,25 @@ impl PublicationAttempt {
         save_id: impl Into<String>,
         destination_revision: impl Into<String>,
         started_at_epoch_seconds: u64,
+    ) -> Result<Self, AutomaticSyncError> {
+        Self::new_with_kind(save_id, destination_revision, started_at_epoch_seconds, PublicationAttemptKind::Target)
+    }
+
+    /// Construct a bounded opaque Save as copy attempt reference.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn new_save_as_copy(
+        save_id: impl Into<String>,
+        destination_revision: impl Into<String>,
+        started_at_epoch_seconds: u64,
+    ) -> Result<Self, AutomaticSyncError> {
+        Self::new_with_kind(save_id, destination_revision, started_at_epoch_seconds, PublicationAttemptKind::SaveAsCopy)
+    }
+
+    fn new_with_kind(
+        save_id: impl Into<String>,
+        destination_revision: impl Into<String>,
+        started_at_epoch_seconds: u64,
+        kind: PublicationAttemptKind,
     ) -> Result<Self, AutomaticSyncError> {
         let save_id = save_id.into();
         let destination_revision = destination_revision.into();
@@ -823,6 +853,7 @@ impl PublicationAttempt {
             save_id,
             destination_revision,
             started_at_epoch_seconds,
+            kind,
         })
     }
 
@@ -874,6 +905,7 @@ pub enum SnapshotCleanupReason {
     DuplicateCapturedContent,
     SavedAsCopy,
     DiscardedForSmbVersion,
+    RetiredLocalOnlyResolved,
 }
 
 /// Journaled authority for safe post-commit snapshot cleanup.
@@ -918,11 +950,14 @@ pub struct LocalOnlyPause {
     pub paused_at_epoch_seconds: u64,
     #[serde(default)]
     pub resume_verified_at_epoch_seconds: Option<u64>,
+    #[serde(default)]
+    pub receipt_outcome: Option<LocalOnlyReceiptOutcome>,
 }
 
 /// Conclusive receipt outcomes that prove a retained publication can no
 /// longer mutate SMB after its local-only retirement.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum LocalOnlyReceiptOutcome {
     Published,
     Failed,
@@ -937,6 +972,7 @@ pub enum AttentionReason {
     WorkingFileUnreadable,
     SnapshotMissing,
     AuthorizationRecoveryRequired,
+    WriteAccessRevoked,
     DestinationRevisionChanged,
     ContentConflict,
     RemoteStateUnverified,
@@ -1104,6 +1140,23 @@ impl SaveGenerationQueue {
         Ok(&entry.snapshot)
     }
 
+    /// Return an in-flight or uncertain save to never-sent after a conclusive
+    /// non-retryable rejection so the snapshot stays exportable and no longer uncertain.
+    pub fn confirm_terminal_failure(&mut self, save_id: &str) -> Result<&SnapshotRecord, AutomaticSyncError> {
+        let entry = self
+            .entries
+            .iter_mut()
+            .find(|entry| match &entry.delivery {
+                SnapshotDeliveryState::InFlight { attempt } | SnapshotDeliveryState::Uncertain { attempt, .. } => {
+                    attempt.save_id == save_id
+                }
+                SnapshotDeliveryState::NeverSent | SnapshotDeliveryState::RetainedLocalOnly { .. } => false,
+            })
+            .ok_or(AutomaticSyncError::MissingRecord("publication to mark failed"))?;
+        entry.delivery = SnapshotDeliveryState::NeverSent;
+        Ok(&entry.snapshot)
+    }
+
     /// Retire an uncertain attempt while retaining its snapshot for export.
     pub fn retain_local_only(&mut self, save_id: &str, now: u64) -> Result<LocalOnlyPause, AutomaticSyncError> {
         let entry = self
@@ -1119,12 +1172,23 @@ impl SaveGenerationQueue {
             attempt: attempt.clone(),
             paused_at_epoch_seconds: now,
             resume_verified_at_epoch_seconds: None,
+            receipt_outcome: None,
         };
         entry.delivery = SnapshotDeliveryState::RetainedLocalOnly {
             attempt,
             retired_at_epoch_seconds: now,
         };
         Ok(pause)
+    }
+
+    /// Remove a retired local-only snapshot once a conclusive receipt allows resume.
+    pub fn remove_retained_local_only(&mut self, save_id: &str) -> Result<SnapshotRecord, AutomaticSyncError> {
+        let index = self
+            .entries
+            .iter()
+            .position(|entry| matches!(&entry.delivery, SnapshotDeliveryState::RetainedLocalOnly { attempt, .. } if attempt.save_id == save_id))
+            .ok_or(AutomaticSyncError::MissingRecord("retired local-only snapshot"))?;
+        Ok(self.entries.remove(index).snapshot)
     }
 
     /// Confirm an in-flight or uncertain save and remove its snapshot from the
@@ -1305,6 +1369,12 @@ pub struct TargetSession {
     pub last_capture_generation: u64,
     #[serde(default)]
     pub state_changed_at_epoch_seconds: u64,
+    #[serde(default)]
+    pub last_confirmed_save_at_epoch_seconds: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confirmed_conflict_copy_digest: Option<ContentDigest>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confirmed_conflict_copy_path: Option<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -1358,6 +1428,9 @@ impl TargetSession {
             pending_snapshot_cleanup: Vec::new(),
             last_capture_generation: 0,
             state_changed_at_epoch_seconds: current_epoch_seconds(),
+            last_confirmed_save_at_epoch_seconds: None,
+            confirmed_conflict_copy_digest: None,
+            confirmed_conflict_copy_path: None,
         })
     }
 
@@ -1459,7 +1532,7 @@ impl TargetSession {
     /// explicit proof that its old publication can no longer take effect.
     pub fn resume_watching(&mut self, request: ResumeWatchingRequest) -> Result<StateTransitionResult, AutomaticSyncError> {
         self.require_active()?;
-        if self.local_only_pause.is_some() {
+        let retired_pause = if let Some(pause) = &self.local_only_pause {
             if request.proof != ResumeWatchingProof::OldPublicationCanNoLongerTakeEffect {
                 return Err(AutomaticSyncError::InvalidTransition(
                     "the local-only pause requires conclusive publication safety proof",
@@ -1470,10 +1543,31 @@ impl TargetSession {
                     "the local-only save receipt has not proved that publication can no longer occur",
                 ));
             }
+            Some(pause.clone())
+        } else {
+            None
+        };
+        let now = current_epoch_seconds();
+        let changed = self.observation == ObservationState::NotWatching || retired_pause.is_some();
+        if let Some(pause) = retired_pause {
+            let retired_snapshot = self.queue.remove_retained_local_only(&pause.attempt.save_id)?;
+            let cleanup_reason = if pause.receipt_outcome == Some(LocalOnlyReceiptOutcome::Published)
+                && pause.attempt.kind == PublicationAttemptKind::Target
+            {
+                self.baseline_digest = Some(retired_snapshot.content_digest.clone());
+                self.last_confirmed_save_at_epoch_seconds = Some(now);
+                SnapshotCleanupReason::ConfirmedOnSmb
+            } else {
+                SnapshotCleanupReason::RetiredLocalOnlyResolved
+            };
+            self.pending_snapshot_cleanup.push(SnapshotCleanupRecord {
+                snapshot: retired_snapshot,
+                reason: cleanup_reason,
+                authorized_at_epoch_seconds: now,
+            });
+            self.local_only_pause = None;
         }
-        let changed = self.observation == ObservationState::NotWatching || self.local_only_pause.is_some();
         self.observation = ObservationState::Watching;
-        self.local_only_pause = None;
         if self.attention.as_ref().is_some_and(|attention| {
             matches!(
                 attention.reason,
@@ -1484,7 +1578,7 @@ impl TargetSession {
         }
         let _ = request.local_observation;
         self.recalculate_phase();
-        self.state_changed_at_epoch_seconds = current_epoch_seconds();
+        self.state_changed_at_epoch_seconds = now;
         Ok(if changed {
             StateTransitionResult::Changed
         } else {
@@ -1534,6 +1628,7 @@ impl TargetSession {
         }
         let pause = self.local_only_pause.as_mut().expect("local-only pause was verified above");
         pause.resume_verified_at_epoch_seconds = Some(now);
+        pause.receipt_outcome = Some(outcome);
         self.state_changed_at_epoch_seconds = now;
         Ok(StateTransitionResult::Changed)
     }
@@ -1700,11 +1795,42 @@ impl TargetSession {
         Ok(())
     }
 
+    /// Resolve a conclusively non-retryable in-flight or uncertain save,
+    /// returning its snapshot to never-sent so it remains exportable and
+    /// recording the specific attention reason without leaving uncertainty stuck.
+    pub fn confirm_terminal_failure(
+        &mut self,
+        save_id: &str,
+        reason: AttentionReason,
+        now: u64,
+    ) -> Result<(), AutomaticSyncError> {
+        self.require_active()?;
+        let snapshot_id = self.queue.confirm_terminal_failure(save_id)?.snapshot_id.clone();
+        if self
+            .uncertain_save
+            .as_ref()
+            .is_some_and(|uncertain| uncertain.attempt.save_id == save_id)
+        {
+            self.uncertain_save = None;
+        }
+        self.attention = Some(AttentionState {
+            reason,
+            snapshot_id: Some(snapshot_id),
+            detected_at_epoch_seconds: now,
+        });
+        self.recalculate_phase();
+        self.state_changed_at_epoch_seconds = now;
+        Ok(())
+    }
+
     /// Confirm a specific save and update the baseline durably before the
     /// snapshot can be cleaned up.
     pub fn confirm_publication(&mut self, save_id: &str, now: u64) -> Result<SnapshotCleanupRecord, AutomaticSyncError> {
         let snapshot = self.queue.confirm(save_id)?;
         self.baseline_digest = Some(snapshot.content_digest.clone());
+        self.last_confirmed_save_at_epoch_seconds = Some(now);
+        self.confirmed_conflict_copy_digest = None;
+        self.confirmed_conflict_copy_path = None;
         if self
             .uncertain_save
             .as_ref()
@@ -1726,7 +1852,27 @@ impl TargetSession {
     /// Confirm a save-as-copy publication without changing the original
     /// destination baseline or resolving an original-target conflict.
     pub fn confirm_save_as_copy(&mut self, save_id: &str, now: u64) -> Result<SnapshotCleanupRecord, AutomaticSyncError> {
+        self.confirm_save_as_copy_at(save_id, None, now)
+    }
+
+    /// Confirm a save-as-copy publication and durably persist proof that this
+    /// local digest was confirmed in an SMB conflict sibling.
+    pub fn confirm_save_as_copy_at(
+        &mut self,
+        save_id: &str,
+        destination_path: Option<String>,
+        now: u64,
+    ) -> Result<SnapshotCleanupRecord, AutomaticSyncError> {
         let snapshot = self.queue.confirm(save_id)?;
+        if self
+            .uncertain_save
+            .as_ref()
+            .is_some_and(|uncertain| uncertain.attempt.save_id == save_id)
+        {
+            self.uncertain_save = None;
+        }
+        self.confirmed_conflict_copy_digest = Some(snapshot.content_digest.clone());
+        self.confirmed_conflict_copy_path = destination_path;
         let cleanup = SnapshotCleanupRecord {
             snapshot,
             reason: SnapshotCleanupReason::SavedAsCopy,
@@ -1823,6 +1969,9 @@ impl TargetSession {
         self.require_active()?;
         let snapshot = self.queue.confirm_never_sent_content(snapshot_id)?;
         self.baseline_digest = Some(snapshot.content_digest.clone());
+        self.last_confirmed_save_at_epoch_seconds = Some(now);
+        self.confirmed_conflict_copy_digest = None;
+        self.confirmed_conflict_copy_path = None;
         let cleanup = SnapshotCleanupRecord {
             snapshot,
             reason: SnapshotCleanupReason::ConfirmedOnSmb,
@@ -2042,6 +2191,9 @@ impl TargetSession {
             }
         }
         if let Some(digest) = &self.baseline_digest {
+            digest.validate()?;
+        }
+        if let Some(digest) = &self.confirmed_conflict_copy_digest {
             digest.validate()?;
         }
         self.grant.validate()?;
@@ -2857,6 +3009,9 @@ impl LegacyOperationImport {
             pending_snapshot_cleanup: Vec::new(),
             last_capture_generation: 0,
             state_changed_at_epoch_seconds: now,
+            last_confirmed_save_at_epoch_seconds: None,
+            confirmed_conflict_copy_digest: None,
+            confirmed_conflict_copy_path: None,
         })
     }
 }
@@ -4126,6 +4281,7 @@ mod tests {
                 proof: ResumeWatchingProof::OldPublicationCanNoLongerTakeEffect,
             })
             .is_err());
+        let published_digest = uncertain.queue.entries()[0].snapshot.content_digest.clone();
         uncertain
             .record_local_only_receipt("save", LocalOnlyReceiptOutcome::Published, 5)
             .unwrap();
@@ -4136,10 +4292,12 @@ mod tests {
             })
             .unwrap();
         assert!(uncertain.local_only_pause.is_none());
-        assert!(matches!(
-            uncertain.queue.entries()[0].delivery,
-            SnapshotDeliveryState::RetainedLocalOnly { .. }
-        ));
+        assert!(uncertain.queue.is_empty());
+        assert_eq!(uncertain.baseline_digest.as_ref(), Some(&published_digest));
+        assert_eq!(uncertain.pending_snapshot_cleanup.len(), 1);
+        uncertain.validate().unwrap();
+        // Stopping again after resuming from a verified local-only pause must remain valid.
+        uncertain.stop_watching().unwrap();
         uncertain.validate().unwrap();
     }
 
@@ -4443,5 +4601,90 @@ mod tests {
             .is_err());
         assert_eq!(accounting.usage().outstanding_reservations, 10);
         accounting.release_reservation("snapshot").unwrap();
+    }
+
+    #[test]
+    fn confirm_terminal_failure_clears_uncertainty_and_keeps_snapshot_exportable() {
+        let mut target = session("/docs/revoked.docx");
+        target.begin_capture("capture-1", 1).unwrap();
+        let snap = snapshot(1, b"edited");
+        target.complete_capture(snap.clone(), 1).unwrap();
+        target
+            .begin_publication(PublicationAttempt::new("save-1", "destination-revision-1", 2).unwrap())
+            .unwrap();
+        target.mark_publication_uncertain("save-1", 3).unwrap();
+
+        target
+            .confirm_terminal_failure("save-1", AttentionReason::WriteAccessRevoked, 4)
+            .unwrap();
+        assert!(target.uncertain_save.is_none());
+        assert_eq!(
+            target.attention.as_ref().map(|attention| &attention.reason),
+            Some(&AttentionReason::WriteAccessRevoked)
+        );
+        assert!(matches!(target.queue.entries()[0].delivery, SnapshotDeliveryState::NeverSent));
+        target.validate().unwrap();
+    }
+
+    #[test]
+    fn confirm_save_as_copy_preserves_original_baseline_and_records_proof() {
+        let mut target = session("/docs/conflict.docx");
+        let original_baseline = target.baseline_digest.clone();
+        target.begin_capture("capture-1", 1).unwrap();
+        let snap = snapshot(1, b"conflict edit");
+        target.complete_capture(snap.clone(), 1).unwrap();
+        target.attention = Some(AttentionState {
+            reason: AttentionReason::ContentConflict,
+            snapshot_id: Some(snap.snapshot_id.clone()),
+            detected_at_epoch_seconds: 2,
+        });
+        target
+            .begin_publication(PublicationAttempt::new_save_as_copy("copy-save-1", "destination-revision-1", 3).unwrap())
+            .unwrap();
+        target.mark_publication_uncertain("copy-save-1", 4).unwrap();
+
+        let cleanup = target
+            .confirm_save_as_copy_at("copy-save-1", Some("docs/conflict (conflict copy).docx".to_string()), 5)
+            .unwrap();
+        assert_eq!(cleanup.snapshot.snapshot_id, snap.snapshot_id);
+        assert!(target.uncertain_save.is_none());
+        assert_eq!(target.baseline_digest, original_baseline);
+        assert_eq!(target.confirmed_conflict_copy_digest.as_ref(), Some(&snap.content_digest));
+        assert_eq!(
+            target.confirmed_conflict_copy_path.as_deref(),
+            Some("docs/conflict (conflict copy).docx")
+        );
+        target.validate().unwrap();
+    }
+
+    #[test]
+    fn resume_after_failed_local_only_receipt_clears_retired_entry_without_advancing_baseline() {
+        let mut target = session("/docs/local-failed.docx");
+        let original_baseline = target.baseline_digest.clone();
+        target.begin_capture("capture-1", 1).unwrap();
+        target.complete_capture(snapshot(1, b"edited"), 1).unwrap();
+        target
+            .begin_publication(PublicationAttempt::new("save-failed", "destination-revision-1", 2).unwrap())
+            .unwrap();
+        target.mark_publication_uncertain("save-failed", 3).unwrap();
+        target.stop_watching().unwrap();
+        target.keep_uncertain_copy_local_only("save-failed", 4).unwrap();
+        target
+            .record_local_only_receipt("save-failed", LocalOnlyReceiptOutcome::Failed, 5)
+            .unwrap();
+
+        target
+            .resume_watching(ResumeWatchingRequest {
+                local_observation: observation(&target),
+                proof: ResumeWatchingProof::OldPublicationCanNoLongerTakeEffect,
+            })
+            .unwrap();
+        assert!(target.local_only_pause.is_none());
+        assert!(target.queue.is_empty());
+        assert_eq!(target.baseline_digest, original_baseline);
+        assert_eq!(target.pending_snapshot_cleanup.len(), 1);
+        target.validate().unwrap();
+        target.stop_watching().unwrap();
+        target.validate().unwrap();
     }
 }

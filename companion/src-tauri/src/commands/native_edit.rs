@@ -250,7 +250,9 @@ fn actions_for(session: &AutomaticSessionView, snapshots: &[AutomaticSnapshotVie
     }
     if session.needs_attention == Some(AttentionReason::ContentConflict) && session.pending_snapshots > 0 {
         actions.push(LocalNativeEditAction::SaveAsCopy);
-        actions.push(LocalNativeEditAction::UseSmbVersion);
+        if crate::native_edit_safety::safe_removal::supports_protected_replacement() {
+            actions.push(LocalNativeEditAction::UseSmbVersion);
+        }
     }
     if removable {
         actions.push(LocalNativeEditAction::RemoveLocalCopy);
@@ -275,6 +277,7 @@ fn retry_sync_is_safe(session: &AutomaticSessionView, snapshots: &[AutomaticSnap
                 AttentionReason::ContentConflict
                     | AttentionReason::DestinationRevisionChanged
                     | AttentionReason::AuthorizationRecoveryRequired
+                    | AttentionReason::WriteAccessRevoked
             )
         )
     {
@@ -412,13 +415,30 @@ pub async fn get_native_edit_status(
     let mut inventory = runtime.local_session_inventory().await;
     let migrations = runtime.unresolved_migrations().await;
     let overall = overall_status(&inventory, migrations.len());
-    let status_window = include_dialog_details.unwrap_or(false).then_some(&window);
+    let status_window = include_dialog_details.unwrap_or(false).then_some(window);
     inventory.sort_by_key(|session| std::cmp::Reverse(session.state_changed_at_epoch_seconds));
     inventory.truncate(MAX_UI_SESSIONS);
-    let mut sessions = Vec::with_capacity(inventory.len());
-    for session in inventory {
-        sessions.push(build_session_status(&runtime, session, status_window).await);
+    const MAX_DIALOG_DETAIL_CONCURRENCY: usize = 4;
+    let concurrency = std::sync::Arc::new(tokio::sync::Semaphore::new(MAX_DIALOG_DETAIL_CONCURRENCY));
+    let mut join_set = tokio::task::JoinSet::new();
+    for (index, session) in inventory.into_iter().enumerate() {
+        let runtime = runtime.clone();
+        let status_window = status_window.clone();
+        let concurrency = std::sync::Arc::clone(&concurrency);
+        join_set.spawn(async move {
+            let _permit = concurrency.acquire_owned().await.ok();
+            let projected = build_session_status(&runtime, session, status_window.as_ref()).await;
+            (index, projected)
+        });
     }
+    let mut indexed = Vec::new();
+    while let Some(joined) = join_set.join_next().await {
+        if let Ok(entry) = joined {
+            indexed.push(entry);
+        }
+    }
+    indexed.sort_by_key(|(index, _)| *index);
+    let sessions = indexed.into_iter().map(|(_, session)| session).collect();
     let migrations = migrations
         .into_iter()
         .map(|migration| LocalNativeEditMigrationStatus {
@@ -621,23 +641,33 @@ pub async fn remove_stopped_native_edit_copies(app: AppHandle, confirmed: bool) 
             continue;
         }
         let scope = scope_for(&session);
-        let preparation = runtime
-            .prepare_safe_removal(&scope, &session.session_id)
-            .await
-            .map_err(|error| error.to_string())?;
-        match preparation.eligibility {
-            RemovalEligibility::Eligible => {
-                runtime
-                    .remove_local_copy(&scope, &session.session_id, true)
-                    .await
-                    .map_err(|error| error.to_string())?;
+        let preparation = match runtime.prepare_safe_removal(&scope, &session.session_id).await {
+            Ok(preparation) => preparation,
+            Err(_) => {
                 outcomes.push(LocalStorageRemovalOutcome {
+                    session_id: session.session_id,
+                    original_name: session.original_name,
+                    result: "kept".to_string(),
+                    reason_code: Some("check_inconclusive".to_string()),
+                });
+                continue;
+            }
+        };
+        match preparation.eligibility {
+            RemovalEligibility::Eligible => match runtime.remove_local_copy(&scope, &session.session_id, true).await {
+                Ok(()) => outcomes.push(LocalStorageRemovalOutcome {
                     session_id: session.session_id,
                     original_name: session.original_name,
                     result: "removed".to_string(),
                     reason_code: None,
-                });
-            }
+                }),
+                Err(_) => outcomes.push(LocalStorageRemovalOutcome {
+                    session_id: session.session_id,
+                    original_name: session.original_name,
+                    result: "kept".to_string(),
+                    reason_code: Some("check_inconclusive".to_string()),
+                }),
+            },
             RemovalEligibility::Blocked(blockers) => outcomes.push(LocalStorageRemovalOutcome {
                 session_id: session.session_id,
                 original_name: session.original_name,
@@ -719,6 +749,7 @@ mod tests {
             has_local_only_pause: false,
             needs_attention: None,
             waiting_for_writer: false,
+            has_confirmed_save: false,
             size_bytes: Some(1),
         }
     }

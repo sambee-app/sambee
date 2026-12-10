@@ -53,7 +53,7 @@ export interface UseCompanionNativeEditStatusResult {
   loading: boolean;
   nativeSmbEditCapability: NativeSmbEditCapability;
   getNativeSmbEditCapability(connectionId: string): NativeSmbEditCapability;
-  refresh(): Promise<void>;
+  refresh(options?: { includeAppUse?: boolean }): Promise<void>;
   performAction(sessionId: string, action: CompanionNativeEditActionId): Promise<CompanionNativeEditActionResult>;
   performStorageAction(action: CompanionNativeEditStorageActionId): Promise<CompanionNativeEditStorageActionResult>;
   download(sessionId: string): Promise<CompanionNativeEditDownload>;
@@ -255,62 +255,71 @@ export function useCompanionNativeEditStatus(companion: CompanionConnectionSnaps
     };
   }, []);
 
-  const requestStatus = useCallback(async () => {
-    if (!enabled || companion.status !== "paired" || !scope) {
+  const requestStatus = useCallback(
+    async (options?: { includeAppUse?: boolean }) => {
+      if (!enabled || companion.status !== "paired" || !scope) {
+        requestRef.current?.abort();
+        requestRef.current = null;
+        setActivity(null);
+        setLoading(false);
+        setFailure(null);
+        setFailureReason(null);
+        return;
+      }
+
+      const requestIdentity = authSession.getIdentity();
+      if (requestIdentity.userId !== scope.accountId || !identityMatches(requestIdentity, identity)) return;
       requestRef.current?.abort();
-      requestRef.current = null;
-      setActivity(null);
-      setLoading(false);
-      setFailure(null);
-      setFailureReason(null);
-      return;
-    }
-
-    const requestIdentity = authSession.getIdentity();
-    if (requestIdentity.userId !== scope.accountId || !identityMatches(requestIdentity, identity)) return;
-    requestRef.current?.abort();
-    const controller = new AbortController();
-    requestRef.current = controller;
-    const requestId = ++requestIdRef.current;
-    setLoading(true);
-    try {
-      const next = await companionService.getNativeEditStatus(scope, { signal: controller.signal });
-      assertCompanionNativeEditStatusCurrent(next, scope);
-      const currentIdentity = authSession.getIdentity();
-      if (
-        !mountedRef.current ||
-        controller.signal.aborted ||
-        requestId !== requestIdRef.current ||
-        !identityMatches(currentIdentity, requestIdentity) ||
-        currentIdentity.userId !== scope.accountId
-      ) {
-        return;
+      const controller = new AbortController();
+      requestRef.current = controller;
+      const requestId = ++requestIdRef.current;
+      setLoading(true);
+      try {
+        const next = await companionService.getNativeEditStatus(scope, {
+          signal: controller.signal,
+          ...(options?.includeAppUse ? { includeAppUse: true } : {}),
+        });
+        assertCompanionNativeEditStatusCurrent(next, scope);
+        const currentIdentity = authSession.getIdentity();
+        if (
+          !mountedRef.current ||
+          controller.signal.aborted ||
+          requestId !== requestIdRef.current ||
+          !identityMatches(currentIdentity, requestIdentity) ||
+          currentIdentity.userId !== scope.accountId
+        ) {
+          return;
+        }
+        setActivity(next);
+        setFailure(null);
+        setFailureReason(null);
+      } catch (error) {
+        if (
+          controller.signal.aborted ||
+          !mountedRef.current ||
+          requestId !== requestIdRef.current ||
+          (typeof error === "object" && error !== null && "name" in error && error.name === "CanceledError")
+        ) {
+          return;
+        }
+        const classified = classifyStatusFailure(error);
+        setActivity(null);
+        setFailure(classified.kind);
+        setFailureReason(classified.reason);
+      } finally {
+        if (mountedRef.current && requestId === requestIdRef.current) setLoading(false);
       }
-      setActivity(next);
-      setFailure(null);
-      setFailureReason(null);
-    } catch (error) {
-      if (
-        controller.signal.aborted ||
-        !mountedRef.current ||
-        requestId !== requestIdRef.current ||
-        (typeof error === "object" && error !== null && "name" in error && error.name === "CanceledError")
-      ) {
-        return;
-      }
-      const classified = classifyStatusFailure(error);
-      setActivity(null);
-      setFailure(classified.kind);
-      setFailureReason(classified.reason);
-    } finally {
-      if (mountedRef.current && requestId === requestIdRef.current) setLoading(false);
-    }
-  }, [companion.status, enabled, identity, scope]);
+    },
+    [companion.status, enabled, identity, scope]
+  );
 
-  const refresh = useCallback(async () => {
-    await companion.refresh();
-    await requestStatus();
-  }, [companion.refresh, requestStatus]);
+  const refresh = useCallback(
+    async (options?: { includeAppUse?: boolean }) => {
+      await companion.refresh();
+      await requestStatus(options);
+    },
+    [companion.refresh, requestStatus]
+  );
 
   useEffect(() => {
     if (!enabled) return;
@@ -369,6 +378,16 @@ export function useCompanionNativeEditStatus(companion: CompanionConnectionSnaps
     );
     return () => window.clearTimeout(timer);
   }, [activity]);
+
+  useEffect(() => {
+    if (!enabled || !activity?.sessions.some((session) => session.appUse === "checking")) return;
+    const timer = window.setTimeout(() => {
+      if (mountedRef.current && document.visibilityState !== "hidden") {
+        void requestStatus();
+      }
+    }, 500);
+    return () => window.clearTimeout(timer);
+  }, [activity, enabled, requestStatus]);
 
   const performAction = useCallback(
     async (sessionId: string, action: CompanionNativeEditActionId) => {

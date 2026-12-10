@@ -209,7 +209,8 @@
       "content_conflict": "The SMB file changed after the last verified version. The local edit was kept and the SMB original was not overwritten.",
       "remote_state_unverified": "Companion cannot currently verify the SMB version. It will retry, or you can export the retained copy.",
       "storage_budget_unavailable": "The working-copy storage budget is exhausted. Existing copies can still sync.",
-      "storage_free_space_unavailable": "Free disk space is too low for a new protected copy or snapshot. Existing unresolved data was kept."
+      "storage_free_space_unavailable": "Free disk space is too low for a new protected copy or snapshot. Existing unresolved data was kept.",
+      "write_access_revoked": "SMB ファイルへの書き込み権限が取り消されました。再試行ではアクセスを復元できません。管理者に連絡し、必要に応じて保持された編集済みコピーをダウンロードしてください。"
     },
     "localSafety": {
       "verified_safe": "ローカル編集は利用でき、Companion により安全と確認されています。",
@@ -217,6 +218,7 @@
       "unavailable": "Companion はローカル編集を確認できません。保持されたコピーを削除しないでください。"
     },
     "appUse": {
+      "checking": "このコピーを使用中のアプリを確認しています…",
       "inUse": "{{names}} が使用中",
       "none": "アプリは検出されませんでした",
       "unavailable": "アプリ確認を利用できません"
@@ -272,7 +274,8 @@
       "uncertainPublication": "The SMB publication result is unknown. Companion can check its receipt without sending another upload.",
       "localOnly": "This copy remains local-only. Later saves are not uploaded automatically.",
       "exportFinished": "{{name}} のダウンロードを開始しました。",
-      "actionCompleted": "Companion がリクエストを受け付けました。更新後のセッション状態を確認してください。"
+      "actionCompleted": "Companion がリクエストを受け付けました。更新後のセッション状態を確認してください。",
+      "conflictCopyCreated": "競合コピーを {{path}} に保存しました。"
     },
     "errors": {
       "actionFailed": "Companion はこの操作を完了できませんでした。Companion の状態を確認して再試行してください。",

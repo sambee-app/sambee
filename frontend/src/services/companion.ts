@@ -702,14 +702,19 @@ class CompanionService {
     return response.data;
   }
 
-  async getNativeEditStatus(scope: CompanionNativeEditScope, options?: { signal?: AbortSignal }): Promise<CompanionNativeEditStatus> {
+  async getNativeEditStatus(
+    scope: CompanionNativeEditScope,
+    options?: { signal?: AbortSignal; includeAppUse?: boolean }
+  ): Promise<CompanionNativeEditStatus> {
     const normalized = normalizeNativeEditScope(scope);
-    const query = new URLSearchParams({ account_id: normalized.accountId, server_url: normalized.serverUrl }).toString();
+    const params: Record<string, string> = { account_id: normalized.accountId, server_url: normalized.serverUrl };
+    if (options?.includeAppUse) params["include_app_use"] = "true";
+    const query = new URLSearchParams(params).toString();
     const path = `${COMPANION_NATIVE_EDIT_ROOT}/status?${query}`;
     const headers = await this.buildNativeEditAuthHeaders("GET", path);
     const response = await this.client.get<unknown>(`${COMPANION_NATIVE_EDIT_ROOT}/status`, {
       headers,
-      params: { account_id: normalized.accountId, server_url: normalized.serverUrl },
+      params,
       ...(options?.signal ? { signal: options.signal } : {}),
     });
     const status = parseCompanionNativeEditStatus(response.data);

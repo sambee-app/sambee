@@ -209,7 +209,8 @@
       "content_conflict": "The SMB file changed after the last verified version. The local edit was kept and the SMB original was not overwritten.",
       "remote_state_unverified": "Companion cannot currently verify the SMB version. It will retry, or you can export the retained copy.",
       "storage_budget_unavailable": "The working-copy storage budget is exhausted. Existing copies can still sync.",
-      "storage_free_space_unavailable": "Free disk space is too low for a new protected copy or snapshot. Existing unresolved data was kept."
+      "storage_free_space_unavailable": "Free disk space is too low for a new protected copy or snapshot. Existing unresolved data was kept.",
+      "write_access_revoked": "O acesso de gravação ao arquivo SMB foi revogado. Tentar novamente não restaura o acesso; entre em contato com o administrador e baixe a cópia editada mantida, se necessário."
     },
     "localSafety": {
       "verified_safe": "A edição local está disponível e o Companion a verificou como segura.",
@@ -217,6 +218,7 @@
       "unavailable": "O Companion não pode verificar a edição local. Não remova a cópia mantida."
     },
     "appUse": {
+      "checking": "Verificando quais aplicativos usam esta cópia…",
       "inUse": "Em uso por {{names}}",
       "none": "Nenhum aplicativo detectado",
       "unavailable": "Verificação de aplicativos indisponível"
@@ -272,7 +274,8 @@
       "uncertainPublication": "The SMB publication result is unknown. Companion can check its receipt without sending another upload.",
       "localOnly": "This copy remains local-only. Later saves are not uploaded automatically.",
       "exportFinished": "Download de {{name}} iniciado.",
-      "actionCompleted": "O Companion aceitou a solicitação. Verifique o estado atualizado da sessão."
+      "actionCompleted": "O Companion aceitou a solicitação. Verifique o estado atualizado da sessão.",
+      "conflictCopyCreated": "Uma cópia de conflito foi salva em {{path}}."
     },
     "errors": {
       "actionFailed": "O Companion não pôde concluir esta ação. Verifique o status do Companion e tente novamente.",

@@ -209,7 +209,8 @@
       "content_conflict": "The SMB file changed after the last verified version. The local edit was kept and the SMB original was not overwritten.",
       "remote_state_unverified": "Companion cannot currently verify the SMB version. It will retry, or you can export the retained copy.",
       "storage_budget_unavailable": "The working-copy storage budget is exhausted. Existing copies can still sync.",
-      "storage_free_space_unavailable": "Free disk space is too low for a new protected copy or snapshot. Existing unresolved data was kept."
+      "storage_free_space_unavailable": "Free disk space is too low for a new protected copy or snapshot. Existing unresolved data was kept.",
+      "write_access_revoked": "Der Schreibzugriff auf die SMB-Datei wurde widerrufen. Ein erneuter Versuch kann den Zugriff nicht wiederherstellen; wenden Sie sich an den Administrator und laden Sie bei Bedarf die gespeicherte bearbeitete Kopie herunter."
     },
     "localSafety": {
       "verified_safe": "Die lokale Bearbeitung ist verfügbar und von Companion als sicher bestätigt.",
@@ -217,6 +218,7 @@
       "unavailable": "Companion kann die lokale Bearbeitung nicht bestätigen. Entfernen Sie die gespeicherte Kopie nicht."
     },
     "appUse": {
+      "checking": "Prüfen, welche Anwendungen diese Kopie verwenden…",
       "inUse": "Wird verwendet von {{names}}",
       "none": "Keine Anwendung erkannt",
       "unavailable": "Anwendungsprüfung nicht verfügbar"
@@ -272,7 +274,8 @@
       "uncertainPublication": "The SMB publication result is unknown. Companion can check its receipt without sending another upload.",
       "localOnly": "This copy remains local-only. Later saves are not uploaded automatically.",
       "exportFinished": "Download für {{name}} gestartet.",
-      "actionCompleted": "Companion hat die Anforderung angenommen. Prüfen Sie den aktualisierten Sitzungsstatus."
+      "actionCompleted": "Companion hat die Anforderung angenommen. Prüfen Sie den aktualisierten Sitzungsstatus.",
+      "conflictCopyCreated": "Eine Konfliktkopie wurde unter {{path}} gespeichert."
     },
     "errors": {
       "actionFailed": "Companion konnte diese Aktion nicht abschließen. Prüfen Sie den Companion-Status und versuchen Sie es erneut.",

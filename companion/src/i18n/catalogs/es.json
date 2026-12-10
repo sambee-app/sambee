@@ -209,7 +209,8 @@
       "content_conflict": "The SMB file changed after the last verified version. The local edit was kept and the SMB original was not overwritten.",
       "remote_state_unverified": "Companion cannot currently verify the SMB version. It will retry, or you can export the retained copy.",
       "storage_budget_unavailable": "The working-copy storage budget is exhausted. Existing copies can still sync.",
-      "storage_free_space_unavailable": "Free disk space is too low for a new protected copy or snapshot. Existing unresolved data was kept."
+      "storage_free_space_unavailable": "Free disk space is too low for a new protected copy or snapshot. Existing unresolved data was kept.",
+      "write_access_revoked": "Se revocó el acceso de escritura al archivo SMB. Reintentar no puede restaurar el acceso; comuníquese con su administrador y descargue la copia editada conservada si es necesario."
     },
     "localSafety": {
       "verified_safe": "La edición local está disponible y Companion la verificó como segura.",
@@ -217,6 +218,7 @@
       "unavailable": "Companion no puede verificar la edición local. No elimine la copia retenida."
     },
     "appUse": {
+      "checking": "Comprobando qué aplicaciones usan esta copia…",
       "inUse": "En uso por {{names}}",
       "none": "No se detectó ninguna aplicación",
       "unavailable": "Comprobación de aplicaciones no disponible"
@@ -272,7 +274,8 @@
       "uncertainPublication": "The SMB publication result is unknown. Companion can check its receipt without sending another upload.",
       "localOnly": "This copy remains local-only. Later saves are not uploaded automatically.",
       "exportFinished": "Se inició la descarga de {{name}}.",
-      "actionCompleted": "Companion aceptó la solicitud. Compruebe el estado actualizado de la sesión."
+      "actionCompleted": "Companion aceptó la solicitud. Compruebe el estado actualizado de la sesión.",
+      "conflictCopyCreated": "Se guardó una copia de conflicto en {{path}}."
     },
     "errors": {
       "actionFailed": "Companion no pudo completar esta acción. Compruebe el estado de Companion e inténtelo de nuevo.",

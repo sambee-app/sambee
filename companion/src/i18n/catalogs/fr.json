@@ -209,7 +209,8 @@
       "content_conflict": "The SMB file changed after the last verified version. The local edit was kept and the SMB original was not overwritten.",
       "remote_state_unverified": "Companion cannot currently verify the SMB version. It will retry, or you can export the retained copy.",
       "storage_budget_unavailable": "The working-copy storage budget is exhausted. Existing copies can still sync.",
-      "storage_free_space_unavailable": "Free disk space is too low for a new protected copy or snapshot. Existing unresolved data was kept."
+      "storage_free_space_unavailable": "Free disk space is too low for a new protected copy or snapshot. Existing unresolved data was kept.",
+      "write_access_revoked": "L’accès en écriture au fichier SMB a été révoqué. Une nouvelle tentative ne peut pas rétablir l’accès ; contactez votre administrateur et téléchargez la copie modifiée conservée si nécessaire."
     },
     "localSafety": {
       "verified_safe": "La modification locale est disponible et Companion l’a vérifiée comme sûre.",
@@ -217,6 +218,7 @@
       "unavailable": "Companion ne peut pas vérifier la modification locale. Ne supprimez pas la copie conservée."
     },
     "appUse": {
+      "checking": "Vérification des applications qui utilisent cette copie…",
       "inUse": "Utilisé par {{names}}",
       "none": "Aucune application détectée",
       "unavailable": "Vérification des applications indisponible"
@@ -272,7 +274,8 @@
       "uncertainPublication": "The SMB publication result is unknown. Companion can check its receipt without sending another upload.",
       "localOnly": "This copy remains local-only. Later saves are not uploaded automatically.",
       "exportFinished": "Le téléchargement de {{name}} a commencé.",
-      "actionCompleted": "Companion a accepté la demande. Vérifiez l’état actualisé de la session."
+      "actionCompleted": "Companion a accepté la demande. Vérifiez l’état actualisé de la session.",
+      "conflictCopyCreated": "Une copie de conflit a été enregistrée dans {{path}}."
     },
     "errors": {
       "actionFailed": "Companion n’a pas pu terminer cette action. Vérifiez son état, puis réessayez.",

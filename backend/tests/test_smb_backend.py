@@ -48,7 +48,11 @@ from app.storage.smb import (
     SMBBackend,
     _resolve_native_edit_rename_destination,
 )
-from app.storage.smb_errors import SMBMutationUncertain, SMBNativeEditPublicationUnsupported
+from app.storage.smb_errors import (
+    SMBMutationUncertain,
+    SMBNativeEditPublicationRejected,
+    SMBNativeEditPublicationUnsupported,
+)
 
 _LIVE_SMB_ENVIRONMENT_VARIABLES = ("TEST_SMB_HOST", "TEST_SMB_SHARE", "TEST_SMB_USERNAME", "TEST_SMB_PASSWORD")
 _LIVE_SMB_ENABLED = all(os.environ.get(name) for name in _LIVE_SMB_ENVIRONMENT_VARIABLES)
@@ -1912,6 +1916,8 @@ class TestTransferPublication:
         (True, NtStatus.STATUS_INVALID_PARAMETER, SMBNativeEditPublicationUnsupported),
         (False, NtStatus.STATUS_OBJECT_NAME_COLLISION, FileExistsError),
         (True, NtStatus.STATUS_ACCESS_DENIED, PermissionError),
+        (True, NtStatus.STATUS_SHARING_VIOLATION, SMBNativeEditPublicationRejected),
+        (True, NtStatus.STATUS_DISK_FULL, SMBNativeEditPublicationRejected),
     ],
 )
 async def test_native_edit_publication_keeps_protected_stage_handle_through_rename(

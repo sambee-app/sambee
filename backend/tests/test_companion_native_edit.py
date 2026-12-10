@@ -26,7 +26,11 @@ from app.models.edit_lock import EditLock
 from app.models.file import FileInfo, FileType
 from app.models.native_edit import NativeEditGrant, NativeEditPublicationReceipt, NativeEditSaveIntent
 from app.services.native_edit_recovery import recover_interrupted_native_edit_saves
-from app.storage.smb_errors import SMBMutationUncertain, SMBNativeEditPublicationUnsupported
+from app.storage.smb_errors import (
+    SMBMutationUncertain,
+    SMBNativeEditPublicationRejected,
+    SMBNativeEditPublicationUnsupported,
+)
 
 DEVICE_ID = "windows-device-01"
 TARGET_PATH = "docs/report.docx"
@@ -1155,3 +1159,189 @@ def test_restart_confirms_interrupted_staging_as_not_published(session: Session)
     assert intent.state == "failed"
     assert receipt.outcome == "failed"
     assert receipt.failure_code == "staging_interrupted"
+
+
+def test_companion_version_check_accepts_major_upgrade_and_post_minimum_betas() -> None:
+    from app.core.native_edit_contract import companion_supports_native_edit
+
+    assert companion_supports_native_edit("3.0.22") is True
+    assert companion_supports_native_edit("3.0.23-beta.1") is True
+    assert companion_supports_native_edit("4.0.0") is True
+    assert companion_supports_native_edit("4.0.0-beta.1") is True
+    assert companion_supports_native_edit("3.0.22-rc.1") is False
+    assert companion_supports_native_edit("3.0.21") is False
+
+
+def test_synchronous_smb_busy_rejection_is_retryable_not_uncertain(
+    client: TestClient,
+    auth_headers_admin: dict[str, str],
+    test_connection: Connection,
+    memory_native_edit_backend: MemoryNativeEditBackend,
+    session: Session,
+) -> None:
+    grant = issue_grant(client, auth_headers_admin, test_connection)
+    lock = acquire_lock(client, grant)
+    content = b"retryable sharing violation"
+    save_id, _intent = create_intent(client, lock, content)
+
+    async def reject_busy(*_args: Any, before_publish: Any, **_kwargs: Any) -> int:
+        await before_publish()
+        raise SMBNativeEditPublicationRejected(
+            "file is busy",
+            code="smb_temporarily_busy",
+            retryable=True,
+        )
+
+    memory_native_edit_backend.stage_and_publish_native_edit_from_stream = reject_busy  # type: ignore[method-assign]
+    failed = upload_content(client, lock, save_id, content)
+    assert failed.status_code == 503
+    assert failed.json()["detail"]["code"] == "smb_temporarily_busy"
+    assert failed.json()["detail"]["recoverable"] is True
+    assert failed.json()["detail"]["mutation_uncertain"] is False
+
+    intent = session.get(NativeEditSaveIntent, save_id)
+    assert intent is not None
+    assert intent.state == "failed"
+    assert intent.failure_retryable is True
+
+    # A subsequent save ID is not blocked because the rejection was conclusive.
+    next_save_id = uuid.uuid4()
+    next_intent = client.post(
+        f"{BASE_URL}/publications/intents",
+        json={
+            "save_id": str(next_save_id),
+            "destination_revision": lock["destination_revision"],
+            "content_sha256": hashlib.sha256(content).hexdigest(),
+            "content_size": len(content),
+            "publication_mode": "replace",
+            "baseline_sha256": lock["remote_content"]["sha256"],
+            "remote_sha256": lock["remote_content"]["sha256"],
+        },
+        headers=operation_headers(lock),
+    )
+    assert next_intent.status_code == 200
+
+
+def test_prepublish_recheck_rejects_lock_loss_during_smb_probe_and_restores_deleted_file(
+    client: TestClient,
+    auth_headers_admin: dict[str, str],
+    test_connection: Connection,
+    memory_native_edit_backend: MemoryNativeEditBackend,
+    session: Session,
+) -> None:
+    grant = issue_grant(client, auth_headers_admin, test_connection)
+    lock = acquire_lock(client, grant)
+    content = b"restored after deletion"
+    save_id, _intent = create_intent(client, lock, content)
+
+    async def missing_during_continuous_lock(_path: str) -> None:
+        raise FileNotFoundError("deleted by direct client")
+
+    memory_native_edit_backend.check_write_access = missing_during_continuous_lock  # type: ignore[method-assign]
+    restored = upload_content(client, lock, save_id, content)
+    assert restored.status_code == 200
+    assert memory_native_edit_backend.published_content == content
+
+    # Now simulate lock removal during the SMB write-access probe.
+    next_content = b"must fail when lock disappears"
+    next_save_id = uuid.uuid4()
+    updated_digest = hashlib.sha256(content).hexdigest()
+    next_intent = client.post(
+        f"{BASE_URL}/publications/intents",
+        headers=operation_headers(lock),
+        json={
+            "save_id": str(next_save_id),
+            "destination_revision": lock["destination_revision"],
+            "content_sha256": hashlib.sha256(next_content).hexdigest(),
+            "content_size": len(next_content),
+            "publication_mode": "replace",
+            "baseline_sha256": updated_digest,
+            "remote_sha256": updated_digest,
+        },
+    )
+    assert next_intent.status_code == 200, next_intent.text
+
+    async def delete_lock_during_probe(_path: str) -> None:
+        active_lock = session.get(EditLock, uuid.UUID(lock["lock_id"]))
+        if active_lock is not None:
+            session.delete(active_lock)
+            session.commit()
+
+    memory_native_edit_backend.check_write_access = delete_lock_during_probe  # type: ignore[method-assign]
+    rejected = upload_content(client, lock, next_save_id, next_content)
+    assert rejected.status_code == 404
+    assert rejected.json()["detail"]["code"] == "lock_lost"
+    assert memory_native_edit_backend.publications == 1
+
+
+def test_lockless_save_as_copy_succeeds_while_another_user_holds_edit_lock(
+    client: TestClient,
+    auth_headers_admin: dict[str, str],
+    test_connection: Connection,
+    memory_native_edit_backend: MemoryNativeEditBackend,
+    session: Session,
+) -> None:
+    grant = issue_grant(client, auth_headers_admin, test_connection)
+    competing_lock = EditLock(
+        file_path=TARGET_PATH,
+        connection_id=test_connection.id,
+        locked_by="other-user",
+        operation_id="other-op",
+        lock_capability="other-cap",
+    )
+    session.add(competing_lock)
+    session.commit()
+
+    content = b"conflict copy while locked"
+    save_id = uuid.uuid4()
+    intent = client.post(
+        f"{BASE_URL}/publications/save-as-copy/intents",
+        json={
+            "save_id": str(save_id),
+            "destination_revision": grant["destination_revision"],
+            "content_sha256": hashlib.sha256(content).hexdigest(),
+            "content_size": len(content),
+            "publication_mode": "save_as_copy",
+        },
+        headers=grant_headers(grant),
+    )
+    assert intent.status_code == 200
+    assert intent.json()["destination"]["publication_path"] == "docs/report (conflict copy).docx"
+
+    upload = client.put(
+        f"{BASE_URL}/publications/save-as-copy/{save_id}/content",
+        content=content,
+        headers={
+            **grant_headers(grant),
+            "Content-Type": "application/octet-stream",
+            "Content-Length": str(len(content)),
+        },
+    )
+    assert upload.status_code == 200
+    assert upload.json()["state"] == "published"
+    assert memory_native_edit_backend.last_destination == "docs/report (conflict copy).docx"
+    assert memory_native_edit_backend.last_replace is False
+
+
+def test_renew_lock_returns_lock_lost_if_lock_deleted_during_reconciliation(
+    client: TestClient,
+    auth_headers_admin: dict[str, str],
+    test_connection: Connection,
+    memory_native_edit_backend: MemoryNativeEditBackend,
+    session: Session,
+) -> None:
+    grant = issue_grant(client, auth_headers_admin, test_connection)
+    lock = acquire_lock(client, grant)
+
+    async def delete_during_read(path: str) -> AsyncIterator[bytes]:
+        del path
+        active = session.get(EditLock, uuid.UUID(lock["lock_id"]))
+        if active is not None:
+            session.delete(active)
+            session.commit()
+        yield memory_native_edit_backend.content
+
+    memory_native_edit_backend.read_file = delete_during_read  # type: ignore[method-assign]
+    renew = client.post(f"{BASE_URL}/locks/{lock['lock_id']}/renew", headers=grant_headers(grant))
+    assert renew.status_code == 404
+    assert renew.json()["detail"]["code"] == "lock_lost"

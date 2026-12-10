@@ -209,7 +209,8 @@
       "content_conflict": "The SMB file changed after the last verified version. The local edit was kept and the SMB original was not overwritten.",
       "remote_state_unverified": "Companion cannot currently verify the SMB version. It will retry, or you can export the retained copy.",
       "storage_budget_unavailable": "The working-copy storage budget is exhausted. Existing copies can still sync.",
-      "storage_free_space_unavailable": "Free disk space is too low for a new protected copy or snapshot. Existing unresolved data was kept."
+      "storage_free_space_unavailable": "Free disk space is too low for a new protected copy or snapshot. Existing unresolved data was kept.",
+      "write_access_revoked": "对该 SMB 文件的写入权限已被撤销。重试无法恢复访问；请联系管理员，并在需要时下载保留的已编辑副本。"
     },
     "localSafety": {
       "verified_safe": "本地编辑可用，Companion 已验证其安全。",
@@ -217,6 +218,7 @@
       "unavailable": "Companion 无法验证本地编辑。请勿删除保留的副本。"
     },
     "appUse": {
+      "checking": "正在检查使用此副本的应用…",
       "inUse": "正由 {{names}} 使用",
       "none": "未检测到应用",
       "unavailable": "应用检查不可用"
@@ -272,7 +274,8 @@
       "uncertainPublication": "The SMB publication result is unknown. Companion can check its receipt without sending another upload.",
       "localOnly": "This copy remains local-only. Later saves are not uploaded automatically.",
       "exportFinished": "已开始下载 {{name}}。",
-      "actionCompleted": "Companion 已接受请求。请检查刷新后的会话状态。"
+      "actionCompleted": "Companion 已接受请求。请检查刷新后的会话状态。",
+      "conflictCopyCreated": "冲突副本已保存至 {{path}}。"
     },
     "errors": {
       "actionFailed": "Companion 无法完成此操作。请检查 Companion 状态并重试。",
