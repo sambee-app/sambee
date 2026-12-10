@@ -643,7 +643,7 @@
       "unsupportedMobileAlert": "Utilisez Sambee dans un navigateur de bureau sous Windows, macOS ou Linux pour installer Companion, associer le navigateur et accéder aux lecteurs locaux.",
       "statusLabelReady": "Prêt",
       "statusLabelActionRequired": "Action nécessaire",
-      "statusLabelUnavailable": "Companion indisponible",
+      "statusLabelUnavailable": "Companion non détecté",
       "summaryReadyTitle": "Les lecteurs locaux sont disponibles",
       "summaryPairingRequiredTitle": "Associez ce navigateur pour accéder aux lecteurs locaux",
       "summaryPendingApprovalTitle": "Confirmez l’association dans Sambee Companion",
@@ -653,6 +653,11 @@
       "summaryVerificationUnavailableTitle": "Impossible de vérifier l’accès aux lecteurs locaux",
       "summaryUnavailableTitle": "Lancez Sambee Companion sur cet ordinateur",
       "companionRunningChecklistLabel": "Companion est en cours d’exécution",
+      "nativeSmbEditAvailability": {
+        "supported": "La modification native des fichiers SMB avec synchronisation en arrière-plan est disponible",
+        "checking": "Vérification de la modification native des fichiers SMB avec synchronisation en arrière-plan",
+        "unavailable": "La modification native des fichiers SMB avec synchronisation en arrière-plan est indisponible"
+      },
       "browserFullyPairedChecklistLabel": "Ce navigateur est associé",
       "accessSectionTitle": "Accès local",
       "accessSectionDescription": "Gérez l’association de ce navigateur et vérifiez si l’accès aux lecteurs locaux est disponible.",
@@ -677,7 +682,7 @@
       "pairingTestFailed": "Companion a refusé la signature de ce navigateur. Rechargez d’abord Sambee. Si le test échoue encore, associez de nouveau ce navigateur.",
       "pairingTestUnavailable": "Impossible de vérifier l’accès aux lecteurs locaux. Vérifiez que Companion est en cours d’exécution, puis relancez le test.",
       "reloadButton": "Recharger Sambee",
-      "statusUnavailable": "Sambee Companion n’est pas en cours d’exécution sur cet ordinateur. Lancez-le, puis revenez ici pour associer le navigateur, tester l’accès local ou ouvrir des fichiers locaux depuis Sambee.",
+      "statusUnavailable": "Si Sambee Companion est installé, lancez-le sur cet ordinateur. Sinon, téléchargez-le ci-dessous.",
       "statusPaired": "Ce navigateur est associé à Sambee Companion. Vous pouvez parcourir et ouvrir des fichiers locaux depuis Sambee.",
       "statusPendingApproval": "Une demande d’association de ce navigateur attend une approbation dans Sambee Companion. Traitez cette demande dans Companion avant de réessayer.",
       "statusRecoverable": "Companion ne peut pas vérifier l’association de ce navigateur. Rechargez Sambee pour appliquer les éventuelles mises à jour. Si l’accès échoue encore, associez de nouveau le navigateur.",
@@ -685,7 +690,7 @@
       "statusBrowserUpdateRequired": "Companion utilise un protocole d’authentification plus récent que celui pris en charge par cette page Sambee. Rechargez Sambee. Si le problème de version persiste, mettez Sambee à jour. Une nouvelle association ne le résoudra pas.",
       "statusVerificationUnavailable": "Companion est joignable, mais l’état de l’association n’a pas pu être vérifié. Réessayez.",
       "statusUnpaired": "Ce navigateur n’est pas associé à Sambee Companion.",
-      "downloadSectionTitle": "Installer Sambee Companion",
+      "downloadSectionTitle": "Téléchargements de Companion",
       "downloadSectionDescription": "Téléchargez Sambee Companion s’il n’est pas installé sur cet ordinateur. Après l’installation, lancez-le et revenez ici pour associer le navigateur ou tester l’accès aux lecteurs locaux.",
       "downloadSectionSourcePrefix": "Source",
       "downloadVersionLabel": "Version disponible",
@@ -1107,7 +1112,7 @@
       "saveFailed": "Impossible d’enregistrer ce paramètre de recherche de dossiers. Vérifiez la valeur et la connexion au serveur, puis réessayez.",
       "backendTitle": "Index de dossiers du serveur",
       "companionTitle": "Index de dossiers de Companion",
-      "deviceTitle": "Recherche de dossiers sur cet appareil",
+      "deviceTitle": "Synchronisation des paramètres de Companion",
       "refresh": "Actualiser l’état"
     },
     "companionSync": {

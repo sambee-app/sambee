@@ -640,7 +640,7 @@
       "unsupportedMobileAlert": "Verwenden Sie Sambee in einem Desktop-Browser unter Windows, macOS oder Linux, um Companion zu installieren, den Browser zu koppeln und auf lokale Laufwerke zuzugreifen.",
       "statusLabelReady": "Bereit",
       "statusLabelActionRequired": "Aktion erforderlich",
-      "statusLabelUnavailable": "Companion nicht verfügbar",
+      "statusLabelUnavailable": "Companion nicht erkannt",
       "summaryReadyTitle": "Lokale Laufwerke sind verfügbar",
       "summaryPairingRequiredTitle": "Diesen Browser für den Zugriff auf lokale Laufwerke koppeln",
       "summaryPendingApprovalTitle": "Kopplung in Sambee Companion bestätigen",
@@ -650,6 +650,11 @@
       "summaryVerificationUnavailableTitle": "Der Zugriff auf lokale Laufwerke konnte nicht geprüft werden",
       "summaryUnavailableTitle": "Sambee Companion auf diesem Computer starten",
       "companionRunningChecklistLabel": "Companion läuft",
+      "nativeSmbEditAvailability": {
+        "supported": "Native SMB-Bearbeitung mit Hintergrundsynchronisierung ist verfügbar",
+        "checking": "Native SMB-Bearbeitung mit Hintergrundsynchronisierung wird geprüft",
+        "unavailable": "Native SMB-Bearbeitung mit Hintergrundsynchronisierung ist nicht verfügbar"
+      },
       "browserFullyPairedChecklistLabel": "Dieser Browser ist gekoppelt",
       "accessSectionTitle": "Lokaler Zugriff",
       "accessSectionDescription": "Verwalten Sie die Kopplung dieses Browsers und prüfen Sie, ob der Zugriff auf lokale Laufwerke derzeit möglich ist.",
@@ -674,7 +679,7 @@
       "pairingTestFailed": "Companion hat die Signatur dieses Browsers abgelehnt. Laden Sie zuerst Sambee neu. Falls der Test erneut fehlschlägt, koppeln Sie den Browser erneut.",
       "pairingTestUnavailable": "Der Zugriff auf lokale Laufwerke konnte nicht geprüft werden. Prüfen Sie, ob Companion läuft, und wiederholen Sie den Test.",
       "reloadButton": "Sambee neu laden",
-      "statusUnavailable": "Sambee Companion läuft nicht auf diesem Computer. Starten Sie die Anwendung und kehren Sie hierher zurück, um den Browser zu koppeln, den lokalen Zugriff zu testen oder lokale Dateien aus Sambee zu öffnen.",
+      "statusUnavailable": "Wenn Sambee Companion installiert ist, starten Sie die Anwendung auf diesem Computer. Andernfalls laden Sie sie unten herunter.",
       "statusPaired": "Dieser Browser ist mit Sambee Companion gekoppelt. Sie können lokale Dateien in Sambee durchsuchen und öffnen.",
       "statusPendingApproval": "Eine Kopplungsanfrage dieses Browsers wartet in Sambee Companion auf Bestätigung. Bearbeiten Sie zuerst diese Anfrage.",
       "statusRecoverable": "Companion kann die Kopplung dieses Browsers nicht bestätigen. Laden Sie Sambee neu, damit mögliche Updates wirksam werden. Falls der Zugriff weiterhin fehlschlägt, koppeln Sie den Browser erneut.",
@@ -682,7 +687,7 @@
       "statusBrowserUpdateRequired": "Companion verwendet ein neueres Authentifizierungsprotokoll, als diese Sambee-Seite unterstützt. Laden Sie Sambee neu. Falls der Versionskonflikt bestehen bleibt, aktualisieren Sie Sambee. Eine erneute Kopplung behebt den Konflikt nicht.",
       "statusVerificationUnavailable": "Companion ist erreichbar, aber die Kopplung konnte nicht bestätigt werden. Versuchen Sie es erneut.",
       "statusUnpaired": "Dieser Browser ist nicht mit Sambee Companion gekoppelt.",
-      "downloadSectionTitle": "Sambee Companion installieren",
+      "downloadSectionTitle": "Companion-Downloads",
       "downloadSectionDescription": "Laden Sie Sambee Companion herunter, falls es nicht auf diesem Computer installiert ist. Starten Sie es nach der Installation und kehren Sie hierher zurück, um den Browser zu koppeln oder den lokalen Zugriff zu testen.",
       "downloadSectionSourcePrefix": "Quelle",
       "downloadVersionLabel": "Verfügbare Version",
@@ -1030,7 +1035,7 @@
       "saveFailed": "Diese Einstellung für die Ordnersuche konnte nicht gespeichert werden. Prüfen Sie den Wert und die Verbindung zum Backend und versuchen Sie es erneut.",
       "backendTitle": "Ordnerindizes des Backends",
       "companionTitle": "Ordnerindizes von Companion",
-      "deviceTitle": "Ordnersuche auf diesem Gerät",
+      "deviceTitle": "Synchronisierung der Companion-Einstellungen",
       "refresh": "Status aktualisieren"
     },
     "companionSync": {

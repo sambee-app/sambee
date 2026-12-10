@@ -410,7 +410,7 @@
       "unsupportedMobileAlert": "Use o Sambee num navegador de computador com Windows, macOS ou Linux para instalar o Companion, emparelhar este navegador e acessar as unidades locais.",
       "statusLabelReady": "Pronto",
       "statusLabelActionRequired": "Ação necessária",
-      "statusLabelUnavailable": "Companion indisponível",
+      "statusLabelUnavailable": "Companion não detectado",
       "summaryReadyTitle": "As unidades locais estão prontas a usar",
       "summaryPairingRequiredTitle": "Emparelhe este navegador para acessar as unidades locais",
       "summaryPendingApprovalTitle": "Conclua a aprovação no Sambee Companion",
@@ -420,6 +420,11 @@
       "summaryVerificationUnavailableTitle": "Não foi possível verificar o acesso às unidades locais",
       "summaryUnavailableTitle": "Inicie o Sambee Companion neste computador",
       "companionRunningChecklistLabel": "O Companion está em execução",
+      "nativeSmbEditAvailability": {
+        "supported": "A edição nativa de arquivos SMB com sincronização em segundo plano está disponível",
+        "checking": "Verificando a edição nativa de arquivos SMB com sincronização em segundo plano",
+        "unavailable": "A edição nativa de arquivos SMB com sincronização em segundo plano está indisponível"
+      },
       "browserFullyPairedChecklistLabel": "Este navegador está emparelhado",
       "accessSectionTitle": "Acesso local",
       "accessSectionDescription": "Gerencie o emparelhamento deste navegador e confirme se o acesso às unidades locais está disponível.",
@@ -444,7 +449,7 @@
       "pairingTestFailed": "O Companion rejeitou a assinatura deste navegador. Recarregue primeiro o Sambee. Se o teste ainda falhar, emparelhe novamente este navegador.",
       "pairingTestUnavailable": "Não foi possível verificar o acesso às unidades locais. Verifique se o Companion está em execução e repita o teste.",
       "reloadButton": "Recarregar o Sambee",
-      "statusUnavailable": "O Sambee Companion não está em execução neste computador. Inicie-o e volte aqui para emparelhar este navegador, testar o acesso às unidades locais ou abrir arquivos locais no Sambee.",
+      "statusUnavailable": "Se o Sambee Companion estiver instalado, inicie-o neste computador. Caso contrário, baixe-o abaixo.",
       "statusPaired": "Este navegador está emparelhado com o Sambee Companion e pode navegar pelas unidades locais e abrir arquivos locais no Sambee.",
       "statusPendingApproval": "Um pedido de emparelhamento deste navegador aguarda aprovação no Sambee Companion. Conclua esse pedido no Companion antes de tentar novamente.",
       "statusRecoverable": "O Companion não consegue verificar o emparelhamento deste navegador. Recarregue primeiro o Sambee para aplicar eventuais atualizações. Se o acesso ainda falhar, emparelhe novamente este navegador.",
@@ -452,7 +457,7 @@
       "statusBrowserUpdateRequired": "O Companion usa um protocolo de autenticação mais recente do que esta página do Sambee suporta. Recarregue o Sambee. Se a incompatibilidade persistir, atualize-o. Repetir o emparelhamento não resolve o problema.",
       "statusVerificationUnavailable": "É possível conectar ao Companion, mas não foi possível verificar o estado do emparelhamento. Tente novamente.",
       "statusUnpaired": "Este navegador não está emparelhado com o Sambee Companion.",
-      "downloadSectionTitle": "Instalar o Sambee Companion",
+      "downloadSectionTitle": "Downloads do Companion",
       "downloadSectionDescription": "Baixe o Sambee Companion se ainda não estiver instalado neste computador. Depois de instalá-lo, inicie-o e volte aqui para emparelhar este navegador ou testar o acesso às unidades locais.",
       "downloadSectionSourcePrefix": "Origem",
       "downloadVersionLabel": "Versão disponível",
@@ -994,7 +999,7 @@
       "saveFailed": "Não foi possível salvar esta configuração de pesquisa de pastas. Verifique o valor e a conexão com o backend e tente novamente.",
       "backendTitle": "Índices de pastas do backend",
       "companionTitle": "Índices de pastas do Companion",
-      "deviceTitle": "Pesquisa de pastas neste dispositivo",
+      "deviceTitle": "Sincronização das configurações do Companion",
       "refresh": "Atualizar estado"
     },
     "connectionsSubgroups": {

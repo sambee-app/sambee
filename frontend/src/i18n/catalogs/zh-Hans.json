@@ -745,7 +745,7 @@
       "unsupportedMobileAlert": "请在 Windows、macOS 或 Linux 的桌面浏览器中使用 Sambee，以便安装 Companion、配对此浏览器并访问本地驱动器。",
       "statusLabelReady": "就绪",
       "statusLabelActionRequired": "需要操作",
-      "statusLabelUnavailable": "Companion 不可用",
+      "statusLabelUnavailable": "未检测到 Companion",
       "summaryReadyTitle": "本地驱动器可用",
       "summaryPairingRequiredTitle": "配对此浏览器以访问本地驱动器",
       "summaryPendingApprovalTitle": "在 Sambee Companion 中完成授权",
@@ -755,6 +755,11 @@
       "summaryVerificationUnavailableTitle": "无法验证本地驱动器的访问权限",
       "summaryUnavailableTitle": "在此计算机上启动 Sambee Companion",
       "companionRunningChecklistLabel": "Companion 正在运行",
+      "nativeSmbEditAvailability": {
+        "supported": "可以使用本机应用编辑 SMB 文件并在后台同步",
+        "checking": "正在检查是否可以使用本机应用编辑 SMB 文件并在后台同步",
+        "unavailable": "无法使用本机应用编辑 SMB 文件并在后台同步"
+      },
       "browserFullyPairedChecklistLabel": "此浏览器已配对",
       "accessSectionTitle": "本地访问",
       "accessSectionDescription": "管理此浏览器的配对，并确认当前能否访问本地驱动器。",
@@ -779,7 +784,7 @@
       "pairingTestFailed": "Companion 拒绝了此浏览器的签名。请先重新加载 Sambee；如果测试仍然失败，请重新配对此浏览器。",
       "pairingTestUnavailable": "无法验证本地驱动器的访问权限。请检查 Companion 是否正在运行，然后重试。",
       "reloadButton": "重新加载 Sambee",
-      "statusUnavailable": "Sambee Companion 未在此计算机上运行。请启动它，然后返回此处配对此浏览器、测试本地访问或从 Sambee 打开本地文件。",
+      "statusUnavailable": "如果已安装 Sambee Companion，请在此计算机上启动它。如果尚未安装，请在下方下载。",
       "statusPaired": "此浏览器已与 Sambee Companion 配对，可以在 Sambee 中浏览和打开本地文件。",
       "statusPendingApproval": "此浏览器的配对请求正在等待 Sambee Companion 批准。请先在 Companion 中处理该请求，再重试。",
       "statusRecoverable": "Companion 无法验证此浏览器的配对。请先重新加载 Sambee 以应用可能存在的更新；如果仍无法访问，请重新配对此浏览器。",
@@ -787,7 +792,7 @@
       "statusBrowserUpdateRequired": "Companion 使用的身份验证协议比此 Sambee 页面支持的版本更新。请重新加载 Sambee；如果问题仍未解决，请更新 Sambee。重新配对无法解决此问题。",
       "statusVerificationUnavailable": "可以连接 Companion，但无法验证配对状态。请重试。",
       "statusUnpaired": "此浏览器尚未与 Sambee Companion 配对。",
-      "downloadSectionTitle": "安装 Sambee Companion",
+      "downloadSectionTitle": "Companion 下载",
       "downloadSectionDescription": "如果此计算机尚未安装 Sambee Companion，请下载并安装。安装后，请启动该应用并返回此处配对此浏览器或测试本地驱动器访问。",
       "downloadSectionSourcePrefix": "来源",
       "downloadVersionLabel": "可用版本",
@@ -1101,7 +1106,7 @@
       "saveFailed": "无法保存此文件夹搜索设置。请检查输入值和后端连接，然后重试。",
       "backendTitle": "后端文件夹索引",
       "companionTitle": "Companion 文件夹索引",
-      "deviceTitle": "此设备上的文件夹搜索",
+      "deviceTitle": "Companion 设置同步",
       "refresh": "刷新状态"
     },
     "companionSync": {

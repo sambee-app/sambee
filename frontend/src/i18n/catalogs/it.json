@@ -474,7 +474,7 @@
       "saveFailed": "Impossibile salvare questa impostazione di ricerca delle cartelle. Controlla il valore e la connessione al backend, poi riprova.",
       "backendTitle": "Indici delle cartelle del backend",
       "companionTitle": "Indici delle cartelle di Companion",
-      "deviceTitle": "Ricerca cartelle su questo dispositivo",
+      "deviceTitle": "Sincronizzazione delle impostazioni di Companion",
       "refresh": "Aggiorna stato"
     },
     "healthMonitoring": {
@@ -653,7 +653,7 @@
       "unsupportedMobileAlert": "Usa Sambee in un browser desktop su Windows, macOS o Linux per installare Companion, associare il browser e accedere alle unità locali.",
       "statusLabelReady": "Pronto",
       "statusLabelActionRequired": "Azione richiesta",
-      "statusLabelUnavailable": "Companion non disponibile",
+      "statusLabelUnavailable": "Companion non rilevato",
       "summaryReadyTitle": "Le unità locali sono pronte",
       "summaryPairingRequiredTitle": "Associa questo browser per accedere alle unità locali",
       "summaryPendingApprovalTitle": "Completa l’approvazione in Sambee Companion",
@@ -663,6 +663,11 @@
       "summaryVerificationUnavailableTitle": "Impossibile verificare l’accesso alle unità locali",
       "summaryUnavailableTitle": "Avvia Sambee Companion su questo computer",
       "companionRunningChecklistLabel": "Companion è in esecuzione",
+      "nativeSmbEditAvailability": {
+        "supported": "La modifica nativa dei file SMB con sincronizzazione in background è disponibile",
+        "checking": "Verifica della modifica nativa dei file SMB con sincronizzazione in background",
+        "unavailable": "La modifica nativa dei file SMB con sincronizzazione in background non è disponibile"
+      },
       "browserFullyPairedChecklistLabel": "Questo browser è associato",
       "accessSectionTitle": "Accesso locale",
       "accessSectionDescription": "Gestisci l’associazione di questo browser e verifica se puoi accedere alle unità locali.",
@@ -687,7 +692,7 @@
       "pairingTestFailed": "Companion ha rifiutato la firma di questo browser. Ricarica prima Sambee. Se la verifica non riesce ancora, associa di nuovo il browser.",
       "pairingTestUnavailable": "Impossibile verificare l’accesso alle unità locali. Controlla che Companion sia in esecuzione, poi ripeti la verifica.",
       "reloadButton": "Ricarica Sambee",
-      "statusUnavailable": "Sambee Companion non è in esecuzione su questo computer. Avvialo, poi torna qui per associare il browser, verificare l’accesso alle unità locali o aprire file locali da Sambee.",
+      "statusUnavailable": "Se Sambee Companion è installato, avvialo su questo computer. In caso contrario, scaricalo qui sotto.",
       "statusPaired": "Questo browser è associato a Sambee Companion ed è pronto per esplorare e aprire file locali da Sambee.",
       "statusPendingApproval": "Una richiesta di associazione di questo browser attende l’approvazione in Sambee Companion. Completa la richiesta in Companion prima di riprovare.",
       "statusRecoverable": "Companion non riesce a verificare l’associazione di questo browser. Ricarica prima Sambee per applicare eventuali aggiornamenti. Se l’accesso non funziona ancora, associa di nuovo il browser.",
@@ -695,7 +700,7 @@
       "statusBrowserUpdateRequired": "Companion usa un protocollo di autenticazione più recente di quello supportato da questa pagina di Sambee. Ricarica Sambee. Se l’incompatibilità persiste, aggiorna Sambee. Ripetere l’associazione non risolve il problema.",
       "statusVerificationUnavailable": "Companion è raggiungibile, ma non è stato possibile verificare lo stato dell’associazione. Riprova.",
       "statusUnpaired": "Questo browser non è associato a Sambee Companion.",
-      "downloadSectionTitle": "Installa Sambee Companion",
+      "downloadSectionTitle": "Download di Companion",
       "downloadSectionDescription": "Scarica Sambee Companion se non è installato su questo computer. Dopo l’installazione, avvia l’app e torna qui per associare il browser o verificare l’accesso alle unità locali.",
       "downloadSectionSourcePrefix": "Origine",
       "downloadVersionLabel": "Versione disponibile",

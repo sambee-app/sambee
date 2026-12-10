@@ -475,7 +475,7 @@
       "saveFailed": "Nie udało się zapisać ustawienia wyszukiwania folderów. Sprawdź wartość i połączenie z serwerem, a następnie spróbuj ponownie.",
       "backendTitle": "Indeksy folderów na serwerze",
       "companionTitle": "Indeksy folderów Companion",
-      "deviceTitle": "Wyszukiwanie folderów na tym urządzeniu",
+      "deviceTitle": "Synchronizacja ustawień aplikacji Companion",
       "refresh": "Odśwież stan"
     },
     "healthMonitoring": {
@@ -654,7 +654,7 @@
       "unsupportedMobileAlert": "Użyj Sambee w przeglądarce na komputerze z systemem Windows, macOS lub Linux, aby zainstalować Companion, sparować przeglądarkę i uzyskać dostęp do dysków lokalnych.",
       "statusLabelReady": "Gotowe",
       "statusLabelActionRequired": "Wymaga działania",
-      "statusLabelUnavailable": "Companion niedostępny",
+      "statusLabelUnavailable": "Nie wykryto aplikacji Companion",
       "summaryReadyTitle": "Dyski lokalne są gotowe do użycia",
       "summaryPairingRequiredTitle": "Sparuj tę przeglądarkę, aby uzyskać dostęp do dysków lokalnych",
       "summaryPendingApprovalTitle": "Dokończ zatwierdzanie w Sambee Companion",
@@ -664,6 +664,11 @@
       "summaryVerificationUnavailableTitle": "Nie udało się potwierdzić dostępu do dysków lokalnych",
       "summaryUnavailableTitle": "Uruchom Sambee Companion na tym komputerze",
       "companionRunningChecklistLabel": "Aplikacja Companion działa",
+      "nativeSmbEditAvailability": {
+        "supported": "Natywna edycja plików SMB z synchronizacją w tle jest dostępna",
+        "checking": "Sprawdzanie natywnej edycji plików SMB z synchronizacją w tle",
+        "unavailable": "Natywna edycja plików SMB z synchronizacją w tle jest niedostępna"
+      },
       "browserFullyPairedChecklistLabel": "Ta przeglądarka jest sparowana",
       "accessSectionTitle": "Dostęp lokalny",
       "accessSectionDescription": "Zarządzaj parowaniem tej przeglądarki i sprawdź, czy ma teraz dostęp do dysków lokalnych.",
@@ -688,7 +693,7 @@
       "pairingTestFailed": "Companion odrzucił podpis tej przeglądarki. Najpierw odśwież Sambee. Jeśli test nadal się nie powiedzie, sparuj przeglądarkę ponownie.",
       "pairingTestUnavailable": "Nie udało się potwierdzić dostępu do dysków lokalnych. Sprawdź, czy Companion działa, i ponów test.",
       "reloadButton": "Odśwież Sambee",
-      "statusUnavailable": "Sambee Companion nie działa na tym komputerze. Uruchom go i wróć tutaj, aby sparować przeglądarkę, sprawdzić dostęp do dysków lokalnych lub otwierać lokalne pliki z Sambee.",
+      "statusUnavailable": "Jeśli aplikacja Sambee Companion jest zainstalowana, uruchom ją na tym komputerze. Jeśli nie, pobierz ją poniżej.",
       "statusPaired": "Ta przeglądarka jest sparowana z Sambee Companion. Możesz przeglądać i otwierać lokalne pliki z Sambee.",
       "statusPendingApproval": "Prośba o parowanie tej przeglądarki czeka na zatwierdzenie w Sambee Companion. Obsłuż ją tam przed kolejną próbą.",
       "statusRecoverable": "Companion nie może zweryfikować parowania tej przeglądarki. Najpierw odśwież Sambee, aby wczytać ewentualną aktualizację. Jeśli nadal nie masz dostępu, sparuj przeglądarkę ponownie.",
@@ -696,7 +701,7 @@
       "statusBrowserUpdateRequired": "Companion używa nowszego protokołu uwierzytelniania, niż obsługuje ta strona Sambee. Odśwież Sambee. Jeśli problem nie ustąpi, zaktualizuj Sambee. Ponowne parowanie nie rozwiąże problemu.",
       "statusVerificationUnavailable": "Companion odpowiada, ale nie udało się zweryfikować stanu parowania. Spróbuj ponownie.",
       "statusUnpaired": "Ta przeglądarka nie jest sparowana z Sambee Companion.",
-      "downloadSectionTitle": "Zainstaluj Sambee Companion",
+      "downloadSectionTitle": "Pliki do pobrania dla aplikacji Companion",
       "downloadSectionDescription": "Pobierz Sambee Companion, jeśli nie jest zainstalowany na tym komputerze. Po instalacji uruchom aplikację i wróć tutaj, aby sparować przeglądarkę lub sprawdzić dostęp do dysków lokalnych.",
       "downloadSectionSourcePrefix": "Źródło",
       "downloadVersionLabel": "Dostępna wersja",

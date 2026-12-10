@@ -611,7 +611,7 @@
       "saveFailed": "Deze instelling voor het zoeken naar mappen kon niet worden opgeslagen. Controleer de waarde en de verbinding met de backend en probeer het opnieuw.",
       "backendTitle": "Mapindexen van de backend",
       "companionTitle": "Mapindexen van Companion",
-      "deviceTitle": "Mappen zoeken op dit apparaat",
+      "deviceTitle": "Synchronisatie van Companion-instellingen",
       "refresh": "Status vernieuwen"
     },
     "userManagement": {
@@ -873,7 +873,7 @@
       "unsupportedMobileAlert": "Gebruik Sambee in een desktopbrowser op Windows, macOS of Linux om Companion te installeren, deze browser te koppelen en lokale schijven te openen.",
       "statusLabelReady": "Gereed",
       "statusLabelActionRequired": "Actie vereist",
-      "statusLabelUnavailable": "Companion niet beschikbaar",
+      "statusLabelUnavailable": "Companion niet gedetecteerd",
       "summaryReadyTitle": "Lokale schijven zijn klaar voor gebruik",
       "summaryPairingRequiredTitle": "Koppel deze browser voor toegang tot lokale schijven",
       "summaryPendingApprovalTitle": "Voltooi de goedkeuring in Sambee Companion",
@@ -883,6 +883,11 @@
       "summaryVerificationUnavailableTitle": "Toegang tot lokale schijven kon niet worden geverifieerd",
       "summaryUnavailableTitle": "Start Sambee Companion op deze computer",
       "companionRunningChecklistLabel": "De Companion-app is actief",
+      "nativeSmbEditAvailability": {
+        "supported": "Native SMB-bewerking met synchronisatie op de achtergrond is beschikbaar",
+        "checking": "Beschikbaarheid van native SMB-bewerking met synchronisatie op de achtergrond controleren",
+        "unavailable": "Native SMB-bewerking met synchronisatie op de achtergrond is niet beschikbaar"
+      },
       "browserFullyPairedChecklistLabel": "Deze browser is gekoppeld",
       "accessSectionTitle": "Lokale toegang",
       "accessSectionDescription": "Beheer de koppeling van deze browser en controleer of lokale schijven momenteel toegankelijk zijn.",
@@ -907,7 +912,7 @@
       "pairingTestFailed": "Companion heeft de handtekening van deze browser afgewezen. Laad Sambee eerst opnieuw. Koppel deze browser opnieuw als de test nog steeds mislukt.",
       "pairingTestUnavailable": "De toegang tot lokale schijven kon niet worden geverifieerd. Controleer of Companion actief is en voer de test opnieuw uit.",
       "reloadButton": "Sambee opnieuw laden",
-      "statusUnavailable": "Sambee Companion is niet actief op deze computer. Start de app en keer hier terug om deze browser te koppelen, de toegang tot lokale schijven te testen of lokale bestanden vanuit Sambee te openen.",
+      "statusUnavailable": "Als Sambee Companion is geïnstalleerd, start je de app op deze computer. Zo niet, download de app dan hieronder.",
       "statusPaired": "Deze browser is gekoppeld aan Sambee Companion. Je kunt vanuit Sambee door lokale bestanden bladeren en ze openen.",
       "statusPendingApproval": "Een koppelverzoek van deze browser wacht op goedkeuring in Sambee Companion. Handel het verzoek daar af voordat je het opnieuw probeert.",
       "statusRecoverable": "Companion kan de koppeling van deze browser niet verifiëren. Laad Sambee eerst opnieuw om een eventuele update toe te passen. Koppel deze browser opnieuw als de toegang nog steeds mislukt.",
@@ -915,7 +920,7 @@
       "statusBrowserUpdateRequired": "Companion gebruikt een nieuwer authenticatieprotocol dan deze Sambee-pagina ondersteunt. Laad Sambee opnieuw. Werk Sambee bij als het verschil blijft bestaan. Opnieuw koppelen lost dit niet op.",
       "statusVerificationUnavailable": "Companion is bereikbaar, maar de koppelstatus kon niet worden geverifieerd. Probeer het opnieuw.",
       "statusUnpaired": "Deze browser is momenteel niet gekoppeld aan Sambee Companion.",
-      "downloadSectionTitle": "Sambee Companion installeren",
+      "downloadSectionTitle": "Companion-downloads",
       "downloadSectionDescription": "Download Sambee Companion als het nog niet op deze computer is geïnstalleerd. Start de app na installatie en keer hier terug om deze browser te koppelen of de toegang tot lokale schijven te testen.",
       "downloadSectionSourcePrefix": "Bron",
       "downloadVersionLabel": "Beschikbare versie",

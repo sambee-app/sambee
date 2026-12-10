@@ -565,6 +565,11 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
   const companion = useCompanion();
   const supportsCompanion = isCompanionDesktopPlatform();
   const companionNativeEdit = useCompanionNativeEditStatus(companion, supportsCompanion);
+  const nativeSmbEditAvailability =
+    companionNativeEdit.nativeSmbEditCapability.state === "checking" &&
+    (!companionNativeEdit.scope || companionNativeEdit.status.status !== "checking")
+      ? "unavailable"
+      : companionNativeEdit.nativeSmbEditCapability.state;
   const nativeEditNoticeOccurrenceRef = React.useRef(0);
   const showCompanionNativeOpenFeedback = useCallback((feedback: CompanionNativeOpenFeedback) => {
     nativeEditNoticeOccurrenceRef.current += 1;
@@ -5282,6 +5287,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
             category={settingsInitialCategory}
             onNavigate={(settings) => workspaceRef.current?.openSettings(settings)}
             onConnectionsChanged={handleConnectionsChanged}
+            nativeSmbEditAvailability={nativeSmbEditAvailability}
           />
         )}
         {/* Settings Drawer (Mobile only) */}
@@ -5290,6 +5296,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
             open={mobileSettingsOpen}
             onClose={handleSettingsClose}
             onConnectionsChanged={handleConnectionsChanged}
+            nativeSmbEditAvailability={nativeSmbEditAvailability}
             initialView={mobileSettingsInitialView}
             view={mobileSettingsInitialView}
             onNavigate={(settings) => workspaceRef.current?.openSettings(settings)}

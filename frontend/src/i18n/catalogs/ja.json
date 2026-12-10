@@ -472,7 +472,7 @@
       "saveFailed": "このフォルダー検索設定を保存できませんでした。設定値とバックエンドへの接続を確認して再試行してください。",
       "backendTitle": "バックエンドのフォルダーインデックス",
       "companionTitle": "Companion のフォルダーインデックス",
-      "deviceTitle": "このデバイスでのフォルダー検索",
+      "deviceTitle": "Companion の設定同期",
       "refresh": "状態を更新"
     },
     "healthMonitoring": {
@@ -651,7 +651,7 @@
       "unsupportedMobileAlert": "Companion をインストールしてブラウザーをペアリングし、ローカルドライブにアクセスするには、Windows、macOS、Linux のいずれかのデスクトップブラウザーで Sambee を使用してください。",
       "statusLabelReady": "準備完了",
       "statusLabelActionRequired": "対応が必要",
-      "statusLabelUnavailable": "Companion を利用できません",
+      "statusLabelUnavailable": "Companion が見つかりません",
       "summaryReadyTitle": "ローカルドライブを利用できます",
       "summaryPairingRequiredTitle": "ローカルドライブにアクセスするには、このブラウザーをペアリングしてください",
       "summaryPendingApprovalTitle": "Sambee Companion で承認を完了してください",
@@ -661,6 +661,11 @@
       "summaryVerificationUnavailableTitle": "ローカルドライブへのアクセスを確認できませんでした",
       "summaryUnavailableTitle": "このコンピューターで Sambee Companion を起動してください",
       "companionRunningChecklistLabel": "Companion アプリは実行中です",
+      "nativeSmbEditAvailability": {
+        "supported": "バックグラウンド同期を使った SMB ファイルのネイティブ編集が利用可能です",
+        "checking": "バックグラウンド同期を使った SMB ファイルのネイティブ編集を確認しています",
+        "unavailable": "バックグラウンド同期を使った SMB ファイルのネイティブ編集は利用できません"
+      },
       "browserFullyPairedChecklistLabel": "このブラウザーはペアリング済みです",
       "accessSectionTitle": "ローカルアクセス",
       "accessSectionDescription": "このブラウザーのペアリングを管理し、現在ローカルドライブにアクセスできるか確認します。",
@@ -685,7 +690,7 @@
       "pairingTestFailed": "Companion がこのブラウザーの署名を拒否しました。まず Sambee を再読み込みしてください。それでもテストに失敗する場合は、このブラウザーを再度ペアリングしてください。",
       "pairingTestUnavailable": "ローカルドライブへのアクセスを確認できませんでした。Companion が実行中であることを確認し、もう一度テストしてください。",
       "reloadButton": "Sambee を再読み込み",
-      "statusUnavailable": "このコンピューターで Sambee Companion が実行されていません。起動してからここに戻り、ブラウザーのペアリング、ローカルドライブへのアクセスのテスト、または Sambee からのローカルファイルの起動を行ってください。",
+      "statusUnavailable": "Sambee Companion がインストールされている場合は、このコンピューターで起動してください。インストールされていない場合は、下からダウンロードしてください。",
       "statusPaired": "このブラウザーは Sambee Companion とペアリング済みです。Sambee からローカルファイルを参照して開けます。",
       "statusPendingApproval": "このブラウザーからのペアリング要求が Sambee Companion で承認待ちです。再試行する前に、Companion でその要求の処理を完了してください。",
       "statusRecoverable": "Companion はこのブラウザーのペアリングを確認できません。まず Sambee を再読み込みして更新を反映してください。それでもアクセスできない場合は、このブラウザーを再度ペアリングしてください。",
@@ -693,7 +698,7 @@
       "statusBrowserUpdateRequired": "Companion は、この Sambee ページが対応しているものより新しい認証プロトコルを使用しています。Sambee を再読み込みし、不一致が解消されない場合は Sambee をアップデートしてください。再ペアリングでは解消されません。",
       "statusVerificationUnavailable": "Companion には接続できましたが、ペアリングの状態を確認できませんでした。もう一度お試しください。",
       "statusUnpaired": "このブラウザーは Sambee Companion とペアリングされていません。",
-      "downloadSectionTitle": "Sambee Companion をインストール",
+      "downloadSectionTitle": "Companion のダウンロード",
       "downloadSectionDescription": "このコンピューターに Sambee Companion がインストールされていない場合は、ダウンロードしてください。インストール後にアプリを起動し、このブラウザーをペアリングするかローカルドライブへのアクセスをテストするために、ここに戻ってください。",
       "downloadSectionSourcePrefix": "配布元",
       "downloadVersionLabel": "利用可能なバージョン",

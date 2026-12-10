@@ -334,7 +334,7 @@ export const EN_TRANSLATIONS = {
       saveFailed: "Could not save this directory-search setting. Check the value and backend connection, then retry.",
       backendTitle: "Backend Directory Indexes",
       companionTitle: "Companion Directory Indexes",
-      deviceTitle: "Directory Search on This Device",
+      deviceTitle: "Companion settings sync",
       refresh: "Refresh Status",
     },
     filesystemSearch: {
@@ -595,7 +595,7 @@ export const EN_TRANSLATIONS = {
         "Use Sambee in a desktop browser on Windows, macOS, or Linux to install Companion, pair this browser, and access local drives.",
       statusLabelReady: "Ready",
       statusLabelActionRequired: "Action required",
-      statusLabelUnavailable: "Companion unavailable",
+      statusLabelUnavailable: "Companion not detected",
       summaryReadyTitle: "Local drives are ready to use",
       summaryPairingRequiredTitle: "Pair this browser for local-drive access",
       summaryPendingApprovalTitle: "Finish approval in Sambee Companion",
@@ -605,6 +605,11 @@ export const EN_TRANSLATIONS = {
       summaryVerificationUnavailableTitle: "Local-drive access could not be verified",
       summaryUnavailableTitle: "Start Sambee Companion on this computer",
       companionRunningChecklistLabel: "Companion app is running",
+      nativeSmbEditAvailability: {
+        supported: "Native SMB editing with background sync is available",
+        checking: "Checking native SMB editing with background sync",
+        unavailable: "Native SMB editing with background sync is unavailable",
+      },
       browserFullyPairedChecklistLabel: "This browser is paired",
       accessSectionTitle: "Local access",
       accessSectionDescription: "Manage pairing for this browser and confirm whether local-drive access is currently available.",
@@ -632,8 +637,7 @@ export const EN_TRANSLATIONS = {
         "Companion rejected this browser's signature. Reload Sambee first; if the test still fails, pair this browser again.",
       pairingTestUnavailable: "Could not verify local-drive access. Check that Companion is running, then try the test again.",
       reloadButton: "Reload Sambee",
-      statusUnavailable:
-        "Sambee Companion is not running on this computer. Start it, then return here to pair this browser, test local-drive access, or launch local files from Sambee.",
+      statusUnavailable: "If Sambee Companion is installed, start it on this computer. If it is not installed, download it below.",
       statusPaired: "This browser is paired with Sambee Companion and ready to browse and launch local files from Sambee.",
       statusPendingApproval:
         "A pairing request from this browser is waiting for approval in Sambee Companion. Finish that request there before trying again.",
@@ -645,7 +649,7 @@ export const EN_TRANSLATIONS = {
         "Companion uses a newer authentication protocol than this Sambee page supports. Reload Sambee; if the mismatch remains, update Sambee. Re-pairing will not fix it.",
       statusVerificationUnavailable: "Companion is reachable, but its pairing status could not be verified. Try again.",
       statusUnpaired: "This browser is not currently paired with Sambee Companion.",
-      downloadSectionTitle: "Install Sambee Companion",
+      downloadSectionTitle: "Companion downloads",
       downloadSectionDescription:
         "Download Sambee Companion if it is not installed on this computer. After installing it, start the app and return here to pair this browser or test local-drive access.",
       downloadSectionSourcePrefix: "Source",

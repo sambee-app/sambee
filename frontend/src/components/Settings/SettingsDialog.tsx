@@ -7,6 +7,7 @@ import { Box, Dialog, Divider, IconButton, Typography } from "@mui/material";
 import { type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { FORM_SURFACE_CSS_VARIABLE, getOverlaySurfaceTokens, OVERLAY_SURFACE_CSS_VARIABLE } from "../../theme/palette";
+import type { NativeSmbEditCapability } from "../../types/companionNativeEdit";
 import { RESIZABLE_DIALOG_VIEWPORT_GUTTER_PX, ResizableDialogHandle, useResizableDialogSize } from "../ResizableDialog";
 import { SettingsCategoryContent } from "./SettingsCategoryContent";
 import { SettingsCategoryList } from "./SettingsCategoryList";
@@ -34,6 +35,7 @@ interface SettingsDialogProps {
   onNavigate?: (item: SettingsNavItem) => void;
   /** Callback when connections are added, updated, or deleted */
   onConnectionsChanged?: () => void;
+  nativeSmbEditAvailability?: NativeSmbEditCapability["state"];
 }
 
 function SettingsCategoryFocus({
@@ -78,6 +80,7 @@ const SettingsDialog: React.FC<SettingsDialogProps> = ({
   onClose,
   initialCategory = DEFAULT_SETTINGS_CATEGORY,
   onConnectionsChanged,
+  nativeSmbEditAvailability,
   category,
   onNavigate,
 }) => {
@@ -266,6 +269,7 @@ const SettingsDialog: React.FC<SettingsDialogProps> = ({
               item={selectedItem}
               isAdmin={isAdmin}
               onConnectionsChanged={onConnectionsChanged}
+              nativeSmbEditAvailability={nativeSmbEditAvailability}
               dialogSafeHeader
               forceDesktopLayout
             />

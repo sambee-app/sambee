@@ -501,7 +501,7 @@
       "saveFailed": "No se pudo guardar este ajuste de búsqueda de carpetas. Comprueba el valor y la conexión al servidor y vuelve a intentarlo.",
       "backendTitle": "Índices de carpetas del servidor",
       "companionTitle": "Índices de carpetas de Companion",
-      "deviceTitle": "Búsqueda de carpetas en este dispositivo",
+      "deviceTitle": "Sincronización de ajustes de Companion",
       "refresh": "Actualizar estado"
     },
     "healthMonitoring": {
@@ -680,7 +680,7 @@
       "unsupportedMobileAlert": "Usa Sambee en un navegador de escritorio en Windows, macOS o Linux para instalar Companion, vincular el navegador y acceder a las unidades locales.",
       "statusLabelReady": "Todo listo",
       "statusLabelActionRequired": "Se requiere una acción",
-      "statusLabelUnavailable": "Companion no disponible",
+      "statusLabelUnavailable": "No se detectó Companion",
       "summaryReadyTitle": "Las unidades locales están listas para usarse",
       "summaryPairingRequiredTitle": "Vincula este navegador para acceder a las unidades locales",
       "summaryPendingApprovalTitle": "Completa la aprobación en Sambee Companion",
@@ -690,6 +690,11 @@
       "summaryVerificationUnavailableTitle": "No se pudo verificar el acceso a las unidades locales",
       "summaryUnavailableTitle": "Abre Sambee Companion en este equipo",
       "companionRunningChecklistLabel": "Companion está en ejecución",
+      "nativeSmbEditAvailability": {
+        "supported": "La edición nativa de SMB con sincronización en segundo plano está disponible",
+        "checking": "Comprobando la edición nativa de SMB con sincronización en segundo plano",
+        "unavailable": "La edición nativa de SMB con sincronización en segundo plano no está disponible"
+      },
       "browserFullyPairedChecklistLabel": "Este navegador está vinculado",
       "accessSectionTitle": "Acceso local",
       "accessSectionDescription": "Gestiona la vinculación de este navegador y comprueba si puedes acceder a las unidades locales.",
@@ -714,7 +719,7 @@
       "pairingTestFailed": "Companion rechazó la firma de este navegador. Recarga primero Sambee. Si la comprobación sigue fallando, vuelve a vincular este navegador.",
       "pairingTestUnavailable": "No se pudo verificar el acceso a las unidades locales. Comprueba que Companion esté en ejecución y repite la prueba.",
       "reloadButton": "Recargar Sambee",
-      "statusUnavailable": "Sambee Companion no está en ejecución en este equipo. Ábrelo y vuelve aquí para vincular este navegador, verificar el acceso a las unidades locales o abrir archivos locales desde Sambee.",
+      "statusUnavailable": "Si Sambee Companion está instalado, ábrelo en este equipo. Si no está instalado, descárgalo a continuación.",
       "statusPaired": "Este navegador está vinculado a Sambee Companion y listo para explorar y abrir archivos locales desde Sambee.",
       "statusPendingApproval": "Hay una solicitud de vinculación de este navegador pendiente de aprobación en Sambee Companion. Complétala allí antes de volver a intentarlo.",
       "statusRecoverable": "Companion no puede verificar la vinculación de este navegador. Recarga primero Sambee para aplicar cualquier actualización. Si el acceso sigue fallando, vuelve a vincular este navegador.",
@@ -722,7 +727,7 @@
       "statusBrowserUpdateRequired": "Companion usa un protocolo de autenticación más reciente que el que admite esta página de Sambee. Recarga Sambee y, si el problema persiste, actualízalo. Volver a vincular el navegador no lo resolverá.",
       "statusVerificationUnavailable": "Se puede conectar con Companion, pero no se pudo verificar la vinculación. Vuelve a intentarlo.",
       "statusUnpaired": "Este navegador no está vinculado a Sambee Companion.",
-      "downloadSectionTitle": "Instalar Sambee Companion",
+      "downloadSectionTitle": "Descargas de Companion",
       "downloadSectionDescription": "Descarga Sambee Companion si no está instalado en este equipo. Tras instalarlo, abre la aplicación y vuelve aquí para vincular este navegador o verificar el acceso a las unidades locales.",
       "downloadSectionSourcePrefix": "Origen",
       "downloadVersionLabel": "Versión disponible",

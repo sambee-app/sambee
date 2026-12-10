@@ -473,7 +473,7 @@
       "saveFailed": "Det gick inte att spara inställningen för mappsökning. Kontrollera värdet och serveranslutningen och försök sedan igen.",
       "backendTitle": "Serverns mappindex",
       "companionTitle": "Companions mappindex",
-      "deviceTitle": "Mappsökning på den här enheten",
+      "deviceTitle": "Synkronisering av Companion-inställningar",
       "refresh": "Uppdatera status"
     },
     "healthMonitoring": {
@@ -652,7 +652,7 @@
       "unsupportedMobileAlert": "Använd Sambee i en webbläsare på Windows, macOS eller Linux för att installera Companion, parkoppla webbläsaren och komma åt lokala enheter.",
       "statusLabelReady": "Klar",
       "statusLabelActionRequired": "Åtgärd krävs",
-      "statusLabelUnavailable": "Companion är inte tillgängligt",
+      "statusLabelUnavailable": "Companion hittades inte",
       "summaryReadyTitle": "Lokala enheter är klara att användas",
       "summaryPairingRequiredTitle": "Parkoppla webbläsaren för att få åtkomst till lokala enheter",
       "summaryPendingApprovalTitle": "Slutför godkännandet i Sambee Companion",
@@ -662,6 +662,11 @@
       "summaryVerificationUnavailableTitle": "Det gick inte att verifiera åtkomsten till lokala enheter",
       "summaryUnavailableTitle": "Starta Sambee Companion på den här datorn",
       "companionRunningChecklistLabel": "Companion körs",
+      "nativeSmbEditAvailability": {
+        "supported": "Redigering av SMB-filer i lokala appar med synkronisering i bakgrunden är tillgänglig",
+        "checking": "Kontrollerar redigering av SMB-filer i lokala appar med synkronisering i bakgrunden",
+        "unavailable": "Redigering av SMB-filer i lokala appar med synkronisering i bakgrunden är inte tillgänglig"
+      },
       "browserFullyPairedChecklistLabel": "Den här webbläsaren är parkopplad",
       "accessSectionTitle": "Lokal åtkomst",
       "accessSectionDescription": "Hantera parkopplingen för webbläsaren och kontrollera om lokala enheter är tillgängliga just nu.",
@@ -686,7 +691,7 @@
       "pairingTestFailed": "Companion avvisade webbläsarens signatur. Läs först in Sambee igen. Parkoppla webbläsaren på nytt om testet fortfarande misslyckas.",
       "pairingTestUnavailable": "Det gick inte att verifiera åtkomsten till lokala enheter. Kontrollera att Companion körs och testa sedan igen.",
       "reloadButton": "Läs in Sambee igen",
-      "statusUnavailable": "Sambee Companion körs inte på den här datorn. Starta programmet och återvänd hit för att parkoppla webbläsaren, testa lokal åtkomst eller öppna lokala filer från Sambee.",
+      "statusUnavailable": "Om Sambee Companion är installerat, starta det på den här datorn. Om inte, ladda ner det nedan.",
       "statusPaired": "Webbläsaren är parkopplad med Sambee Companion. Du kan bläddra bland och öppna lokala filer från Sambee.",
       "statusPendingApproval": "En parkopplingsbegäran från webbläsaren väntar på godkännande i Sambee Companion. Slutför begäran där innan du försöker igen.",
       "statusRecoverable": "Companion kan inte verifiera webbläsarens parkoppling. Läs först in Sambee igen för att få eventuella uppdateringar. Parkoppla webbläsaren på nytt om åtkomsten fortfarande inte fungerar.",
@@ -694,7 +699,7 @@
       "statusBrowserUpdateRequired": "Companion använder ett nyare autentiseringsprotokoll än vad den här Sambee-sidan stöder. Läs in Sambee igen. Uppdatera Sambee om versionskonflikten kvarstår. En ny parkoppling löser inte problemet.",
       "statusVerificationUnavailable": "Companion kan nås, men parkopplingens status kunde inte verifieras. Försök igen.",
       "statusUnpaired": "Den här webbläsaren är inte parkopplad med Sambee Companion.",
-      "downloadSectionTitle": "Installera Sambee Companion",
+      "downloadSectionTitle": "Nedladdningar för Companion",
       "downloadSectionDescription": "Ladda ned Sambee Companion om det inte är installerat på datorn. Starta programmet efter installationen och återvänd hit för att parkoppla webbläsaren eller testa åtkomst till lokala enheter.",
       "downloadSectionSourcePrefix": "Källa",
       "downloadVersionLabel": "Tillgänglig version",

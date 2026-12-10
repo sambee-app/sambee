@@ -21,7 +21,16 @@ interface SettingsInlineAlertProps {
   sx?: SxProps<Theme>;
   action?: ReactNode;
   role?: "alert" | "status";
+  iconOnlyColor?: boolean;
 }
+
+const iconOnlyColorSx = {
+  p: 0,
+  columnGap: 1.25,
+  "&&": { bgcolor: "transparent", color: "text.primary" },
+  "& .MuiAlert-icon": { m: 0, py: 0, fontSize: 20 },
+  "& .MuiAlert-message": { py: 0, overflowWrap: "anywhere" },
+};
 
 export function SettingsNotificationSnackbar({
   notification,
@@ -42,9 +51,14 @@ export function SettingsNotificationSnackbar({
   );
 }
 
-export function SettingsInlineAlert({ children, severity = "error", sx, action, role }: SettingsInlineAlertProps) {
+export function SettingsInlineAlert({ children, severity = "error", sx, action, role, iconOnlyColor }: SettingsInlineAlertProps) {
   return (
-    <Alert role={role} severity={severity} action={action} sx={[{ mb: 2 }, ...(Array.isArray(sx) ? sx : sx ? [sx] : [])]}>
+    <Alert
+      role={role}
+      severity={severity}
+      action={action}
+      sx={[{ mb: 2 }, iconOnlyColor && iconOnlyColorSx, ...(Array.isArray(sx) ? sx : sx ? [sx] : [])]}
+    >
       {children}
     </Alert>
   );

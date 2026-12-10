@@ -15,6 +15,8 @@ Automatic SMB desktop editing requires:
 
 Companion continues to support local-drive editing on other desktop operating systems.
 
+After pairing, **Settings** > **Local Drives** > **Current status** shows whether native SMB editing with background sync is available. The check covers your device and Sambee server, not access to a specific share or file.
+
 Need Companion first? Start with [Install and Pair the Companion App](../install-and-pair-the-companion-app/).
 
 ## Open a File

@@ -18,7 +18,12 @@ export interface VisibleSettingsSection {
 
 interface SettingsCategoryMeta {
   label: string;
-  descriptionKey: Extract<ParseKeys, `settings.categories.${string}.description` | `settings.connectionsSubgroups.${string}.description`>;
+  descriptionKey: Extract<
+    ParseKeys,
+    | `settings.categories.${string}.description`
+    | `settings.connectionsSubgroups.${string}.description`
+    | "settings.localDrives.headerDescription"
+  >;
   route: string;
   section: SettingsSection;
   adminOnly?: boolean;
@@ -110,7 +115,7 @@ export const SETTINGS_CATEGORY_META: Record<SettingsCategory, SettingsCategoryMe
     get label() {
       return translate("settings.connectionsSubgroups.localDrives.label");
     },
-    descriptionKey: "settings.connectionsSubgroups.localDrives.description",
+    descriptionKey: "settings.localDrives.headerDescription",
     route: SETTINGS_ROUTE_BY_CATEGORY["local-drives"],
     section: "personal",
   },
