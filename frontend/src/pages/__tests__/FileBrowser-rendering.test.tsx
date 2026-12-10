@@ -27,6 +27,7 @@ import {
 } from "../../test/helpers";
 import { renderWithStyles as render } from "../../test/utils/renderWithStyles";
 import { SambeeThemeProvider } from "../../theme/ThemeContext";
+import type { CompanionDownloadMetadata } from "../../types";
 import { setCompanionDesktopPlatformForTesting } from "../../utils/platform";
 import { mockConnections, mockDirectoryListing, renderBrowser, renderBrowserAndFlush } from "./FileBrowser.test.utils";
 
@@ -39,6 +40,26 @@ const expectDirectoryLoad = (connectionId: string, path: string) => {
     })
   );
 };
+
+const windowsDownloads: CompanionDownloadMetadata = {
+  source: "feed",
+  version: "1.0.0",
+  notes: "",
+  assets: { "windows-x64": "https://downloads.example.test/Sambee-Companion.exe" },
+};
+
+function mockWindowsArchitecture(architecture: "x86" | "arm") {
+  vi.stubGlobal("navigator", {
+    ...window.navigator,
+    platform: "Win32",
+    userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
+    maxTouchPoints: 0,
+    userAgentData: {
+      platform: "Windows",
+      getHighEntropyValues: async () => ({ architecture, bitness: "64" }),
+    },
+  });
+}
 
 // Mock the API module
 vi.mock("../../services/api");
@@ -205,8 +226,11 @@ describe("Browser Component - Rendering", () => {
 
   it("opens Companion status from command mode and returns focus to the file list", async () => {
     setCompanionDesktopPlatformForTesting("windows");
+    mockWindowsArchitecture("x86");
+    vi.mocked(api.getCompanionDownloads).mockResolvedValueOnce(windowsDownloads);
     try {
       await renderBrowserAndFlush("/browse/smb/test-server-1");
+      expect(await screen.findByRole("button", { name: /^Companion status:/ })).toBeInTheDocument();
       const user = userEvent.setup();
       await user.keyboard("{Control>}p{/Control}");
       await user.type(await screen.findByPlaceholderText("Run a command"), "companion status");
@@ -217,7 +241,24 @@ describe("Browser Component - Rendering", () => {
       await user.keyboard("{Escape}");
       await waitFor(() => expect(screen.getByTestId("file-list-container")).toHaveFocus());
     } finally {
+      vi.unstubAllGlobals();
       setCompanionDesktopPlatformForTesting(undefined);
+    }
+  });
+
+  it("hides the Companion icon and command when the metadata only offers another architecture", async () => {
+    mockWindowsArchitecture("arm");
+    vi.mocked(api.getCompanionDownloads).mockResolvedValueOnce(windowsDownloads);
+    try {
+      await renderBrowserAndFlush("/browse/smb/test-server-1");
+      expect(api.getCompanionDownloads).toHaveBeenCalledOnce();
+      expect(screen.queryByRole("button", { name: /^Companion status:/ })).not.toBeInTheDocument();
+      const user = userEvent.setup();
+      await user.keyboard("{Control>}p{/Control}");
+      await user.type(await screen.findByPlaceholderText("Run a command"), "companion status");
+      expect(screen.queryByText("Open Companion status", { exact: true })).not.toBeInTheDocument();
+    } finally {
+      vi.unstubAllGlobals();
     }
   });
 

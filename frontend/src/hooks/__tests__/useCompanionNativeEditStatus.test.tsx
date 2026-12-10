@@ -130,6 +130,34 @@ describe("useCompanionNativeEditStatus", () => {
     expect(unpairedFallback.status).toBe("not_paired");
   });
 
+  it("does not report checking when there is no account to check", () => {
+    authSession.clear();
+    const request = vi.spyOn(companionService, "getNativeEditStatus");
+    const companion = companionSnapshot("paired");
+    const { result } = renderHook(() => useCompanionNativeEditStatus(companion));
+
+    expect(result.current.loading).toBe(false);
+    expect(result.current.status.status).toBe("unavailable");
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it("lets a slow status check finish and reports an unsupported endpoint as an update requirement", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(companionService, "getNativeEditStatus").mockImplementation(
+      () =>
+        new Promise((_, reject) => {
+          setTimeout(() => reject({ response: { status: 404 } }), 7_000);
+        })
+    );
+    const companion = companionSnapshot("paired");
+    const { result } = renderHook(() => useCompanionNativeEditStatus(companion));
+
+    expect(result.current.status.status).toBe("checking");
+    await act(async () => vi.advanceTimersByTime(7_000));
+    expect(result.current.loading).toBe(false);
+    expect(result.current.status.status).toBe("update_required");
+  });
+
   it("rejects stale and account-mismatched responses instead of showing them as current", async () => {
     const request = vi
       .spyOn(companionService, "getNativeEditStatus")

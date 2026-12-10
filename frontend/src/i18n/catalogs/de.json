@@ -1991,17 +1991,16 @@
         "ready": "Bereit",
         "not_paired": "Nicht gekoppelt",
         "unreachable": "Companion nicht erreichbar",
-        "pairing_required": "Kopplung oder Update erforderlich",
-        "update_required": "Kopplung oder Update erforderlich",
-        "checking": "Companion-Status wird geprüft",
-        "unavailable": "Companion-Status nicht verfügbar"
+        "pairing_required": "Kopplung erforderlich",
+        "update_required": "Companion-Update erforderlich",
+        "checking": "Companion wird geprüft…",
+        "unavailable": "Aktivität nicht verfügbar"
       },
-      "checkAgain": "Erneut prüfen",
       "lastUpdated": "Zuletzt aktualisiert: {{timestamp}}",
-      "liveDataUnavailable": "Prüfen Sie erneut, um die Companion-Aktivität zu laden.",
-      "openLocalDrives": "Einrichtung für lokale Laufwerke öffnen",
-      "pairingHelp": "Koppeln Sie diesen Browser in den Einstellungen für lokale Laufwerke mit Sambee Companion.",
-      "unreachableHelp": "Stellen Sie sicher, dass Sambee Companion läuft, und prüfen Sie erneut.",
+      "liveDataUnavailable": "Sambee konnte keine Bearbeitungs- oder Synchronisierungsaktivität laden.",
+      "openLocalDrives": "Lokale Laufwerke öffnen",
+      "pairingHelp": "Öffnen Sie „Lokale Laufwerke“, um diesen Browser mit Companion zu koppeln.",
+      "unreachableHelp": "Öffnen Sie „Lokale Laufwerke“, um die Verbindung zu prüfen.",
       "workingCopyHelp": "Dies ist die lokale Arbeitskopie. Sie zeigt möglicherweise nicht die neueste SMB-Version. Öffnen Sie die Datei in einer Sambee-Dateiansicht, um die aktuelle SMB-Datei zu sehen, ohne die Arbeitskopie zu ändern.",
       "noActivity": "Keine aktiven oder kürzlichen Bearbeitungen.",
       "sections": {
@@ -2074,7 +2073,7 @@
         "estimatedReclaimed": "Geschätzter freigegebener Speicherplatz: {{size}}",
         "discardWithoutCopyAck": "Ich habe meine lokale Änderung woanders gespeichert oder stimme dem Verwerfen zu."
       },
-      "setUpCompanion": "Companion einrichten"
+      "updateHelp": "Diese Version von Companion meldet keine Bearbeitungs- oder Synchronisierungsaktivität. Öffnen Sie die Einstellungen in der Companion-App, um jetzt nach einem Update zu suchen."
     },
     "confirmDelete": {
       "titleFile": "Datei löschen",

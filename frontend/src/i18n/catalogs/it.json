@@ -1731,17 +1731,16 @@
         "ready": "Pronto",
         "not_paired": "Non associato",
         "unreachable": "Companion non raggiungibile",
-        "pairing_required": "Associazione o aggiornamento necessario",
-        "update_required": "Associazione o aggiornamento necessario",
-        "checking": "Controllo dello stato di Companion",
-        "unavailable": "Stato di Companion non disponibile"
+        "pairing_required": "Associazione necessaria",
+        "update_required": "Aggiornamento di Companion necessario",
+        "checking": "Verifica di Companion…",
+        "unavailable": "Attività non disponibile"
       },
-      "checkAgain": "Controlla di nuovo",
       "lastUpdated": "Ultimo aggiornamento: {{timestamp}}",
-      "liveDataUnavailable": "Controlla di nuovo per ricaricare l’attività di Companion.",
-      "openLocalDrives": "Apri configurazione Unità locali",
-      "pairingHelp": "Associa questo browser a Sambee Companion nelle impostazioni Unità locali.",
-      "unreachableHelp": "Verifica che Sambee Companion sia in esecuzione, poi controlla di nuovo.",
+      "liveDataUnavailable": "Sambee non ha potuto caricare l’attività di modifica o sincronizzazione.",
+      "openLocalDrives": "Apri Unità locali",
+      "pairingHelp": "Apri Unità locali per associare questo browser a Companion.",
+      "unreachableHelp": "Apri Unità locali per controllare la connessione.",
       "workingCopyHelp": "Questa è la copia di lavoro locale. Potrebbe non riflettere la versione SMB più recente. Apri il file in un visualizzatore Sambee per vedere il file SMB corrente senza modificare la copia di lavoro.",
       "noActivity": "Nessuna modifica attiva o recente.",
       "sections": {
@@ -1814,7 +1813,7 @@
         "estimatedReclaimed": "Spazio recuperato stimato: {{size}}",
         "discardWithoutCopyAck": "Ho salvato la modifica locale altrove o accetto di scartarla."
       },
-      "setUpCompanion": "Configura Companion"
+      "updateHelp": "Questa versione di Companion non segnala l’attività di modifica o sincronizzazione. Per verificare subito la disponibilità di un aggiornamento, apri Preferenze nell’app Companion."
     },
     "confirmDelete": {
       "titleFile": "Elimina file",

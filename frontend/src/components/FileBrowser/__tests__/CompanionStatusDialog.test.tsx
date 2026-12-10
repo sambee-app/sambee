@@ -163,12 +163,10 @@ describe("CompanionStatusDialog", () => {
 
     expect(screen.getByRole("dialog", { name: "Companion Status" })).toBeInTheDocument();
     expect(screen.getByText("Companion unreachable")).toBeInTheDocument();
-    expect(screen.getByText("Make sure Sambee Companion is running, then check again.")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Set up Companion" }));
+    expect(screen.getByText("Open Local Drives to check the connection.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Open Local Drives" }));
     expect(openSettings).toHaveBeenCalledOnce();
-    vi.mocked(status.refresh).mockClear();
-    await user.click(screen.getByRole("button", { name: "Check again" }));
-    expect(status.refresh).toHaveBeenCalledWith({ includeAppUse: true });
+    expect(screen.queryByRole("button", { name: "Check again" })).not.toBeInTheDocument();
   });
 
   it("shows original and adjusted local names without exposing local paths or secrets", () => {
@@ -330,9 +328,9 @@ describe("CompanionStatusDialog", () => {
       </SambeeThemeProvider>
     );
     const dialog = within(screen.getByRole("dialog", { name: "Companion Status" }));
-    expect(dialog.getByText("Pair this browser with Sambee Companion in Local Drives settings.")).toBeInTheDocument();
+    expect(dialog.getByText("Open Local Drives to pair this browser with Companion.")).toBeInTheDocument();
     expect(dialog.queryByText("This browser is not paired with Sambee Companion.")).not.toBeInTheDocument();
-    expect(dialog.getByRole("button", { name: "Set up Companion" })).toHaveClass("MuiButton-contained");
+    expect(dialog.getByRole("button", { name: "Open Local Drives" })).toHaveClass("MuiButton-contained");
     expect(dialog.getByRole("button", { name: "Close" })).toHaveClass("MuiButton-outlined");
   });
 
@@ -363,9 +361,30 @@ describe("CompanionStatusDialog", () => {
         />
       </SambeeThemeProvider>
     );
-    expect(screen.getByText("The Companion activity request timed out.")).toBeInTheDocument();
-    expect(screen.getByText("Check again to reload Companion activity.")).toBeInTheDocument();
+    expect(screen.getByText("Activity Unavailable")).toBeInTheDocument();
+    expect(screen.getByText("Sambee could not load edit or sync activity.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Open Local Drives" })).toHaveClass("MuiButton-contained");
     expect(screen.queryByText("No active or recent edits.")).not.toBeInTheDocument();
+  });
+
+  it("shows one checking line, then directs confirmed update requirements to Companion Preferences only", () => {
+    const renderStatus = (state: "checking" | "update_required") => (
+      <SambeeThemeProvider>
+        <CompanionStatusDialog
+          open
+          onClose={vi.fn()}
+          status={result({ status: { status: state, reason: "Test status detail" }, loading: state === "checking", activity: null })}
+          onOpenLocalDrivesSettings={vi.fn()}
+        />
+      </SambeeThemeProvider>
+    );
+    const { rerender } = renderWithStyles(renderStatus("checking"));
+    expect(screen.getByRole("status")).toHaveTextContent(/^Checking Companion…$/);
+    rerender(renderStatus("update_required"));
+    expect(screen.getByRole("status")).toHaveTextContent("Companion Update Required");
+    expect(screen.getByText(/open Preferences in the Companion app/)).toBeInTheDocument();
+    expect(screen.queryByText(/updates automatically/i)).not.toBeInTheDocument();
+    expect(screen.getAllByRole("button")).toEqual([screen.getByRole("button", { name: "Close" })]);
   });
 
   it("uses the drawer Back button without a duplicate footer Close button", async () => {

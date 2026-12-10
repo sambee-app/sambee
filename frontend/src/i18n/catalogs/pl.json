@@ -1753,17 +1753,16 @@
         "ready": "Gotowy",
         "not_paired": "Nie sparowany",
         "unreachable": "Companion jest nieosiągalny",
-        "pairing_required": "Wymagane parowanie lub aktualizacja",
-        "update_required": "Wymagane parowanie lub aktualizacja",
-        "checking": "Sprawdzanie stanu Companion",
-        "unavailable": "Stan Companion jest niedostępny"
+        "pairing_required": "Wymagane parowanie",
+        "update_required": "Wymagana aktualizacja Companion",
+        "checking": "Sprawdzanie Companion…",
+        "unavailable": "Aktywność niedostępna"
       },
-      "checkAgain": "Sprawdź ponownie",
       "lastUpdated": "Ostatnia aktualizacja: {{timestamp}}",
-      "liveDataUnavailable": "Sprawdź ponownie, aby wczytać aktywność Companion.",
-      "openLocalDrives": "Otwórz konfigurację dysków lokalnych",
-      "pairingHelp": "Sparuj tę przeglądarkę z Sambee Companion w ustawieniach Dyski lokalne.",
-      "unreachableHelp": "Upewnij się, że Sambee Companion działa, a następnie sprawdź ponownie.",
+      "liveDataUnavailable": "Sambee nie może wczytać aktywności edycji ani synchronizacji.",
+      "openLocalDrives": "Otwórz Dyski lokalne",
+      "pairingHelp": "Otwórz Dyski lokalne, aby sparować tę przeglądarkę z Companion.",
+      "unreachableHelp": "Otwórz Dyski lokalne, aby sprawdzić połączenie.",
       "workingCopyHelp": "To jest lokalna kopia robocza. Może nie odzwierciedlać najnowszej wersji SMB. Otwórz plik w przeglądarce Sambee, aby zobaczyć bieżący plik SMB bez zmiany kopii roboczej.",
       "noActivity": "Brak aktywnych lub ostatnich edycji.",
       "sections": {
@@ -1836,7 +1835,7 @@
         "estimatedReclaimed": "Szacowane zwolnione miejsce: {{size}}",
         "discardWithoutCopyAck": "Zapisałem(-am) lokalną zmianę w innym miejscu lub zgadzam się na jej odrzucenie."
       },
-      "setUpCompanion": "Skonfiguruj Companion"
+      "updateHelp": "Ta wersja Companion nie zgłasza aktywności edycji ani synchronizacji. Aby teraz sprawdzić dostępność aktualizacji, otwórz Preferencje w aplikacji Companion."
     },
     "confirmDelete": {
       "titleFile": "Usuń plik",

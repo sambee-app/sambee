@@ -1709,17 +1709,16 @@
         "ready": "Klar",
         "not_paired": "Inte parkopplad",
         "unreachable": "Companion kan inte nås",
-        "pairing_required": "Parkoppling eller uppdatering krävs",
-        "update_required": "Parkoppling eller uppdatering krävs",
-        "checking": "Kontrollerar Companion-status",
-        "unavailable": "Companion-status är inte tillgänglig"
+        "pairing_required": "Parkoppling krävs",
+        "update_required": "Companion måste uppdateras",
+        "checking": "Kontrollerar Companion…",
+        "unavailable": "Aktivitet inte tillgänglig"
       },
-      "checkAgain": "Kontrollera igen",
       "lastUpdated": "Senast uppdaterad: {{timestamp}}",
-      "liveDataUnavailable": "Kontrollera igen för att läsa in aktiviteten från Companion på nytt.",
-      "openLocalDrives": "Öppna inställningar för lokala enheter",
-      "pairingHelp": "Parkoppla den här webbläsaren med Sambee Companion i inställningarna för Lokala enheter.",
-      "unreachableHelp": "Kontrollera att Sambee Companion körs och försök sedan igen.",
+      "liveDataUnavailable": "Sambee kunde inte läsa in redigerings- eller synkroniseringsaktivitet.",
+      "openLocalDrives": "Öppna Lokala enheter",
+      "pairingHelp": "Öppna Lokala enheter för att parkoppla den här webbläsaren med Companion.",
+      "unreachableHelp": "Öppna Lokala enheter för att kontrollera anslutningen.",
       "workingCopyHelp": "Det här är den lokala arbetskopian. Den kanske inte visar den senaste SMB-versionen. Öppna filen i en Sambee-visare för att se den aktuella SMB-filen utan att ändra arbetskopian.",
       "noActivity": "Inga aktiva eller senaste redigeringar.",
       "sections": {
@@ -1792,7 +1791,7 @@
         "estimatedReclaimed": "Beräknat frigjort utrymme: {{size}}",
         "discardWithoutCopyAck": "Jag har sparat min lokala ändring någon annanstans eller godkänner att den kastas."
       },
-      "setUpCompanion": "Konfigurera Companion"
+      "updateHelp": "Den här versionen av Companion rapporterar inte redigerings- eller synkroniseringsaktivitet. Öppna Inställningar i Companion-appen för att söka efter en uppdatering nu."
     },
     "confirmDelete": {
       "titleFile": "Ta bort fil",

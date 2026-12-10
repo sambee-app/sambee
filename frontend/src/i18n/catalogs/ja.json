@@ -1687,17 +1687,16 @@
         "ready": "準備完了",
         "not_paired": "ペアリングなし",
         "unreachable": "Companion に接続できません",
-        "pairing_required": "ペアリングまたは更新が必要",
-        "update_required": "ペアリングまたは更新が必要",
-        "checking": "Companion の状態を確認中",
-        "unavailable": "Companion の状態を取得できません"
+        "pairing_required": "ペアリングが必要です",
+        "update_required": "Companion の更新が必要です",
+        "checking": "Companion を確認しています…",
+        "unavailable": "アクティビティを表示できません"
       },
-      "checkAgain": "再確認",
       "lastUpdated": "最終更新: {{timestamp}}",
-      "liveDataUnavailable": "再確認して Companion のアクティビティを読み込み直してください。",
-      "openLocalDrives": "ローカルドライブ設定を開く",
-      "pairingHelp": "ローカルドライブの設定で、このブラウザーを Sambee Companion とペアリングしてください。",
-      "unreachableHelp": "Sambee Companion が起動していることを確認してから、再確認してください。",
+      "liveDataUnavailable": "Sambee は編集や同期のアクティビティを読み込めませんでした。",
+      "openLocalDrives": "ローカルドライブを開く",
+      "pairingHelp": "このブラウザーを Companion とペアリングするには、ローカルドライブを開いてください。",
+      "unreachableHelp": "接続を確認するには、ローカルドライブを開いてください。",
       "workingCopyHelp": "これはローカルの作業コピーです。最新の SMB バージョンを反映していない場合があります。Sambee ビューアーでファイルを開くと、作業コピーを変更せずに現在の SMB ファイルを確認できます。",
       "noActivity": "編集中または最近の編集はありません。",
       "sections": {
@@ -1770,7 +1769,7 @@
         "estimatedReclaimed": "解放される推定容量: {{size}}",
         "discardWithoutCopyAck": "ローカルの編集を別の場所に保存したか、破棄に同意します。"
       },
-      "setUpCompanion": "Companion をセットアップ"
+      "updateHelp": "このバージョンの Companion は編集や同期のアクティビティを報告しません。今すぐ更新を確認するには、Companion アプリの環境設定を開いてください。"
     },
     "confirmDelete": {
       "titleFile": "ファイルを削除",

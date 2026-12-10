@@ -65,6 +65,7 @@ import { getEnabledBrowserCommands } from "../config/browserCommands";
 import { BROWSER_SHORTCUTS, COMMON_SHORTCUTS, COPY_MOVE_SHORTCUTS, PANE_SHORTCUTS, SELECTION_SHORTCUTS } from "../config/keyboardShortcuts";
 import { useCompanion } from "../hooks/useCompanion";
 import { useCompanionNativeEditStatus } from "../hooks/useCompanionNativeEditStatus";
+import { useCompanionStatusAvailability } from "../hooks/useCompanionStatusAvailability";
 import { type KeyboardShortcut, useKeyboardShortcuts } from "../hooks/useKeyboardShortcuts";
 import { type ViewerLeaveGuard, WorkspaceNavigationGuard } from "../hooks/useRoutedViewerEditing";
 import { useSystemHealthMonitoring } from "../hooks/useSystemHealthMonitoring";
@@ -563,8 +564,8 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
 
   // ── Companion detection & drive management ──────────────────────────────
   const companion = useCompanion();
-  const supportsCompanion = isCompanionDesktopPlatform();
-  const companionNativeEdit = useCompanionNativeEditStatus(companion, supportsCompanion);
+  const companionNativeEdit = useCompanionNativeEditStatus(companion, isCompanionDesktopPlatform());
+  const companionStatusAvailable = useCompanionStatusAvailability();
   const nativeSmbEditAvailability =
     companionNativeEdit.nativeSmbEditCapability.state === "checking" &&
     (!companionNativeEdit.scope || companionNativeEdit.status.status !== "checking")
@@ -4201,7 +4202,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
       canOpenLocationInNewTab: !quickBarPane.isSearchTab && canOpenQuickBarLocationInNewTab,
       canMatchPaneLocations: !leftPane.isSearchTab && !rightPane.isSearchTab && canMatchPaneLocations,
       canOpenSystemHealth: systemHealth.visible && !browserOverlayOpen,
-      canOpenCompanionStatus: supportsCompanion && !browserOverlayOpen,
+      canOpenCompanionStatus: companionStatusAvailable && !browserOverlayOpen,
       canCreateTab: !browserOverlayOpen && quickBarPane.connectionId !== "",
       canCloseTab:
         !browserOverlayOpen && quickBarPane.tabs.length > 1 && getLastFolderTabId(quickBarPane.tabs) !== quickBarPane.selectedTabId,
@@ -4289,7 +4290,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
       rightPane.isSearchTab,
       settingsOpen,
       showHelp,
-      supportsCompanion,
+      companionStatusAvailable,
       useCompactLayout,
     ]
   );
@@ -5037,7 +5038,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
                     onOpenDocumentation={handleOpenDocumentation}
                     onOpenSettings={handleOpenSettings}
                     companionStatus={
-                      supportsCompanion
+                      companionStatusAvailable
                         ? {
                             status: companionNativeEdit.status.status,
                             headline: companionNativeEdit.status.reason,

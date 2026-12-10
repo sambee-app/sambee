@@ -1817,17 +1817,16 @@
         "ready": "Prêt",
         "not_paired": "Non jumelé",
         "unreachable": "Companion injoignable",
-        "pairing_required": "Jumelage ou mise à jour requis",
-        "update_required": "Jumelage ou mise à jour requis",
-        "checking": "Vérification de l’état de Companion",
-        "unavailable": "État de Companion indisponible"
+        "pairing_required": "Jumelage requis",
+        "update_required": "Mise à jour de Companion requise",
+        "checking": "Vérification de Companion…",
+        "unavailable": "Activité indisponible"
       },
-      "checkAgain": "Revérifier",
       "lastUpdated": "Dernière mise à jour : {{timestamp}}",
-      "liveDataUnavailable": "Vérifiez à nouveau pour recharger l’activité de Companion.",
-      "openLocalDrives": "Ouvrir la configuration des lecteurs locaux",
-      "pairingHelp": "Jumelez ce navigateur à Sambee Companion dans les paramètres Lecteurs locaux.",
-      "unreachableHelp": "Vérifiez que Sambee Companion est en cours d’exécution, puis lancez une nouvelle vérification.",
+      "liveDataUnavailable": "Sambee n’a pas pu charger l’activité de modification ou de synchronisation.",
+      "openLocalDrives": "Ouvrir Lecteurs locaux",
+      "pairingHelp": "Ouvrez Lecteurs locaux pour jumeler ce navigateur à Companion.",
+      "unreachableHelp": "Ouvrez Lecteurs locaux pour vérifier la connexion.",
       "workingCopyHelp": "Il s’agit de la copie de travail locale. Elle peut ne pas refléter la dernière version SMB. Ouvrez le fichier dans une visionneuse Sambee pour voir le fichier SMB actuel sans modifier la copie de travail.",
       "noActivity": "Aucune modification active ou récente.",
       "sections": {
@@ -1900,7 +1899,7 @@
         "estimatedReclaimed": "Espace récupéré estimé : {{size}}",
         "discardWithoutCopyAck": "J’ai enregistré ma modification locale ailleurs ou j’accepte de la supprimer."
       },
-      "setUpCompanion": "Configurer Companion"
+      "updateHelp": "Cette version de Companion ne signale pas l’activité de modification ou de synchronisation. Pour rechercher une mise à jour maintenant, ouvrez les Préférences de l’application Companion."
     },
     "confirmDelete": {
       "titleFile": "Supprimer le fichier",

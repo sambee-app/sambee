@@ -1246,17 +1246,16 @@
         "ready": "Gereed",
         "not_paired": "Niet gekoppeld",
         "unreachable": "Companion onbereikbaar",
-        "pairing_required": "Koppeling of update vereist",
-        "update_required": "Koppeling of update vereist",
-        "checking": "Companion-status controleren",
-        "unavailable": "Companion-status niet beschikbaar"
+        "pairing_required": "Koppeling vereist",
+        "update_required": "Companion-update vereist",
+        "checking": "Companion controleren…",
+        "unavailable": "Activiteit niet beschikbaar"
       },
-      "checkAgain": "Opnieuw controleren",
       "lastUpdated": "Laatst bijgewerkt: {{timestamp}}",
-      "liveDataUnavailable": "Controleer opnieuw om de activiteit van Companion opnieuw te laden.",
-      "openLocalDrives": "Instellingen voor lokale schijven openen",
-      "pairingHelp": "Koppel deze browser aan Sambee Companion in de instellingen voor Lokale schijven.",
-      "unreachableHelp": "Zorg dat Sambee Companion actief is en controleer opnieuw.",
+      "liveDataUnavailable": "Sambee kon bewerkings- of synchronisatieactiviteit niet laden.",
+      "openLocalDrives": "Lokale schijven openen",
+      "pairingHelp": "Open Lokale schijven om deze browser aan Companion te koppelen.",
+      "unreachableHelp": "Open Lokale schijven om de verbinding te controleren.",
       "workingCopyHelp": "Dit is de lokale werkkopie. Deze bevat mogelijk niet de nieuwste SMB-versie. Open het bestand in een Sambee-viewer om het huidige SMB-bestand te bekijken zonder de werkkopie te wijzigen.",
       "noActivity": "Geen actieve of recente bewerkingen.",
       "sections": {
@@ -1329,7 +1328,7 @@
         "estimatedReclaimed": "Geschatte vrijgemaakte ruimte: {{size}}",
         "discardWithoutCopyAck": "Ik heb mijn lokale wijziging ergens anders opgeslagen of ga akkoord met verwijderen."
       },
-      "setUpCompanion": "Companion instellen"
+      "updateHelp": "Deze versie van Companion meldt geen bewerkings- of synchronisatieactiviteit. Open Voorkeuren in de Companion-app om nu op updates te controleren."
     },
     "confirmDelete": {
       "ariaLabelItem": "Te verwijderen item",

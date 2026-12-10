@@ -95,6 +95,9 @@ function classifyStatusFailure(error: unknown): { kind: Exclude<StatusFailure, n
   }
   if (isApiError(error)) {
     const status = error.response?.status;
+    if ("code" in error && (error.code === "ECONNABORTED" || error.code === "ETIMEDOUT")) {
+      return { kind: "unavailable", reason: "The Companion activity request timed out." };
+    }
     if (!status) return { kind: "unreachable", reason: "Sambee Companion could not be reached." };
     if (status === 404 || status === 405 || status === 501) {
       return { kind: "update_required", reason: "Sambee Companion does not report automatic native-edit status." };
@@ -294,7 +297,10 @@ export function useCompanionNativeEditStatus(companion: CompanionConnectionSnaps
         setFailure(classified.kind);
         setFailureReason(classified.reason);
       } finally {
-        if (mountedRef.current && requestId === requestIdRef.current) setLoading(false);
+        if (mountedRef.current && requestId === requestIdRef.current) {
+          requestRef.current = null;
+          setLoading(false);
+        }
       }
     },
     [companion.status, enabled, identity, scope]
@@ -322,7 +328,9 @@ export function useCompanionNativeEditStatus(companion: CompanionConnectionSnaps
     const startPoll = () => {
       clearPoll();
       if (companion.status === "paired" && document.visibilityState !== "hidden") {
-        pollTimer = window.setInterval(() => void requestStatus(), STATUS_POLL_INTERVAL_MS);
+        pollTimer = window.setInterval(() => {
+          if (!requestRef.current) void requestStatus();
+        }, STATUS_POLL_INTERVAL_MS);
       }
     };
     const handleFocus = () => {
@@ -444,9 +452,10 @@ export function useCompanionNativeEditStatus(companion: CompanionConnectionSnaps
     [activity, requestStatus, scope]
   );
 
-  const display = deriveCompanionNativeEditDisplayStatus(companion.status, activity, failure);
-  if (activity && failure === null) {
-    // A current response is authoritative, including a connection-specific reason.
+  const isChecking = loading || companion.loading;
+  let display = deriveCompanionNativeEditDisplayStatus(companion.status, activity, failure);
+  if (display.status === "checking" && !isChecking) {
+    display = { status: "unavailable", reason: "Sambee could not load edit or sync activity." };
   } else if (failureReason && failure !== null) {
     display.reason = failureReason;
   }
@@ -460,7 +469,7 @@ export function useCompanionNativeEditStatus(companion: CompanionConnectionSnaps
     status: display,
     activity,
     scope,
-    loading: loading || companion.loading,
+    loading: isChecking,
     nativeSmbEditCapability,
     refresh,
     performAction,

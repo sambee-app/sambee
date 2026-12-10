@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   detectApplePlatform,
   detectCompanionDesktopPlatform,
+  detectCompanionDownloadPlatform,
   isApplePlatform,
   isCompanionDesktopPlatform,
   isWindowsPlatform,
@@ -61,5 +62,30 @@ describe("platform", () => {
     expect(isWindowsPlatform()).toBe(false);
     setCompanionDesktopPlatformForTesting(null);
     expect(isCompanionDesktopPlatform()).toBe(false);
+  });
+
+  it("uses Windows ARM64 client hints instead of the reduced x64 user agent", async () => {
+    const browser = {
+      platform: "Win32",
+      userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
+      maxTouchPoints: 0,
+      userAgentData: {
+        platform: "Windows",
+        getHighEntropyValues: async () => ({ architecture: "arm", bitness: "64" }),
+      },
+    };
+    await expect(detectCompanionDownloadPlatform(browser)).resolves.toBe("windows-arm64");
+    await expect(
+      detectCompanionDownloadPlatform({
+        ...browser,
+        userAgentData: { ...browser.userAgentData, getHighEntropyValues: async () => ({}) },
+      })
+    ).resolves.toBeNull();
+  });
+
+  it("matches an explicit legacy x64 user agent without guessing when architecture is missing", async () => {
+    const browser = { platform: "Win32", userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64)", maxTouchPoints: 0 };
+    await expect(detectCompanionDownloadPlatform(browser)).resolves.toBe("windows-x64");
+    await expect(detectCompanionDownloadPlatform({ ...browser, userAgent: "Mozilla/5.0 (Windows NT 10.0)" })).resolves.toBeNull();
   });
 });

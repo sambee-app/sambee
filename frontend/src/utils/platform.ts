@@ -1,6 +1,9 @@
-interface NavigatorWithUserAgentData extends Navigator {
+import type { CompanionDownloadPlatform } from "../types";
+
+interface NavigatorWithUserAgentData extends Pick<Navigator, "platform" | "userAgent" | "maxTouchPoints"> {
   userAgentData?: {
     platform?: string;
+    getHighEntropyValues?: (hints: string[]) => Promise<{ architecture?: string; bitness?: string }>;
   };
 }
 
@@ -57,6 +60,32 @@ export function detectCompanionDesktopPlatform(nav?: NavigatorWithUserAgentData 
   if (WINDOWS_PLATFORM_PATTERN.test(platform)) return "windows";
   if (APPLE_PLATFORM_PATTERN.test(platform)) return "macos";
   if (LINUX_PLATFORM_PATTERN.test(platform)) return "linux";
+  return null;
+}
+
+export async function detectCompanionDownloadPlatform(
+  nav: NavigatorWithUserAgentData | null = typeof navigator === "undefined" ? null : navigator
+): Promise<CompanionDownloadPlatform | null> {
+  const desktop = detectCompanionDesktopPlatform(nav);
+  if (!desktop || !nav) return null;
+
+  let architecture: "arm64" | "x64" | null = null;
+  if (nav.userAgentData?.getHighEntropyValues) {
+    const hints = await nav.userAgentData.getHighEntropyValues(["architecture", "bitness"]);
+    if (hints.bitness === "64") {
+      if (hints.architecture === "arm") architecture = "arm64";
+      if (hints.architecture === "x86") architecture = "x64";
+    }
+  } else {
+    // Chromium can report x64 in its reduced user agent even on ARM.
+    const platformDetails = `${nav.platform} ${nav.userAgent}`;
+    if (/\b(?:arm64|aarch64)\b/i.test(platformDetails)) architecture = "arm64";
+    else if (/\b(?:x64|x86_64|amd64)\b/i.test(platformDetails)) architecture = "x64";
+  }
+
+  if (desktop === "windows" && architecture) return architecture === "arm64" ? "windows-arm64" : "windows-x64";
+  if (desktop === "macos" && architecture === "arm64") return "macos-arm64";
+  if (desktop === "linux" && architecture === "x64") return "linux-x64";
   return null;
 }
 

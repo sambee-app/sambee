@@ -1,6 +1,5 @@
 import DeleteForeverOutlinedIcon from "@mui/icons-material/DeleteForeverOutlined";
 import DownloadOutlinedIcon from "@mui/icons-material/DownloadOutlined";
-import ReplayOutlinedIcon from "@mui/icons-material/ReplayOutlined";
 import SettingsOutlinedIcon from "@mui/icons-material/SettingsOutlined";
 import {
   Box,
@@ -309,17 +308,22 @@ export function CompanionStatusDialog({
   const hasActivity = activeSessions.length > 0 || recentSessions.length > 0 || extraRetainedCopies.length > 0;
   const statusColor = getStatusColor(status.status.status);
   const connectionStatus = status.status.status;
-  const isNotPaired = connectionStatus === "not_paired";
-  const showSetUpCompanion = isNotPaired || connectionStatus === "unreachable";
-  const statusReason = isNotPaired
-    ? t("fileBrowser.companionStatus.pairingHelp")
-    : connectionStatus === "unreachable"
-      ? t("fileBrowser.companionStatus.unreachableHelp")
-      : status.status.reason;
+  const showLocalDrives =
+    connectionStatus === "not_paired" ||
+    connectionStatus === "pairing_required" ||
+    connectionStatus === "unreachable" ||
+    connectionStatus === "unavailable";
+  const statusReasons: Partial<Record<typeof connectionStatus, string>> = {
+    not_paired: t("fileBrowser.companionStatus.pairingHelp"),
+    pairing_required: t("fileBrowser.companionStatus.pairingHelp"),
+    unreachable: t("fileBrowser.companionStatus.unreachableHelp"),
+    unavailable: t("fileBrowser.companionStatus.liveDataUnavailable"),
+    update_required: t("fileBrowser.companionStatus.updateHelp"),
+  };
   const closeButton = !isMobile && (
     <Button
-      variant={isNotPaired ? "outlined" : "contained"}
-      sx={isNotPaired ? settingsUtilityButtonSx : settingsPrimaryButtonSx}
+      variant={showLocalDrives ? "outlined" : "contained"}
+      sx={showLocalDrives ? settingsUtilityButtonSx : settingsPrimaryButtonSx}
       onClick={onClose}
     >
       {t("common.actions.close")}
@@ -348,57 +352,52 @@ export function CompanionStatusDialog({
         maxWidth="sm"
         title={t("fileBrowser.companionStatus.dialogTitle")}
         actions={
-          <>
-            {isNotPaired && closeButton}
-            <Button
-              variant={isNotPaired ? "contained" : "outlined"}
-              sx={isNotPaired ? settingsPrimaryButtonSx : settingsUtilityButtonSx}
-              onClick={() => {
-                setNavigatingToLocalDrives(true);
-                onClose();
-                onOpenLocalDrivesSettings();
-              }}
-              startIcon={<SettingsOutlinedIcon />}
-            >
-              {showSetUpCompanion ? t("fileBrowser.companionStatus.setUpCompanion") : t("fileBrowser.companionStatus.openLocalDrives")}
-            </Button>
-            {!isNotPaired && closeButton}
-          </>
+          showLocalDrives ? (
+            <>
+              {closeButton}
+              <Button
+                variant="contained"
+                sx={settingsPrimaryButtonSx}
+                onClick={() => {
+                  setNavigatingToLocalDrives(true);
+                  onClose();
+                  onOpenLocalDrivesSettings();
+                }}
+                startIcon={<SettingsOutlinedIcon />}
+              >
+                {t("fileBrowser.companionStatus.openLocalDrives")}
+              </Button>
+            </>
+          ) : (
+            closeButton
+          )
         }
       >
         <Stack spacing={1.5}>
           <FormSurface testId="companion-status-summary">
             <Box sx={{ display: "flex", alignItems: "flex-start", gap: 1 }}>
-              <CompanionStatusIcon status={status.status.status} sx={{ color: statusColor, flexShrink: 0 }} />
-              <Stack spacing={1.5} sx={{ minWidth: 0, alignItems: "flex-start" }}>
-                <Box>
-                  <Box role="status">
-                    <Typography variant="subtitle1" sx={{ fontWeight: 700, color: statusColor }}>
-                      {t(`fileBrowser.companionStatus.statuses.${status.status.status}`)}
-                    </Typography>
+              {connectionStatus === "checking" ? (
+                <CircularProgress size={24} color="inherit" aria-hidden sx={{ flexShrink: 0 }} />
+              ) : (
+                <CompanionStatusIcon status={connectionStatus} sx={{ color: statusColor, flexShrink: 0 }} />
+              )}
+              <Box sx={{ minWidth: 0 }}>
+                <Box role="status">
+                  <Typography variant="subtitle1" sx={{ fontWeight: 700, color: statusColor }}>
+                    {t(`fileBrowser.companionStatus.statuses.${status.status.status}`)}
+                  </Typography>
+                  {connectionStatus !== "checking" && (
                     <Typography variant="body2" sx={{ overflowWrap: "anywhere" }}>
-                      {statusReason}
+                      {statusReasons[connectionStatus] ?? status.status.reason}
                     </Typography>
-                    {connectionStatus === "unavailable" && !status.activity && (
-                      <Typography variant="body2">{t("fileBrowser.companionStatus.liveDataUnavailable")}</Typography>
-                    )}
-                  </Box>
+                  )}
                   {status.activity && (
                     <Typography variant="caption" component="div" color="text.secondary" sx={{ mt: 0.5 }}>
                       {t("fileBrowser.companionStatus.lastUpdated", { timestamp: formatDate(status.activity.generatedAt) })}
                     </Typography>
                   )}
                 </Box>
-                <Button
-                  variant="outlined"
-                  sx={settingsFormSurfaceUtilityButtonSx}
-                  startIcon={status.loading ? <CircularProgress size={14} color="inherit" /> : <ReplayOutlinedIcon />}
-                  onClick={() => void status.refresh({ includeAppUse: true })}
-                  disabled={status.loading}
-                >
-                  {t("fileBrowser.companionStatus.checkAgain")}
-                </Button>
-              </Stack>
+              </Box>
             </Box>
           </FormSurface>
 

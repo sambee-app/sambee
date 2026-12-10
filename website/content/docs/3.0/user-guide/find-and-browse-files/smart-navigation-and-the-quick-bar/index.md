@@ -76,4 +76,4 @@ For bulk actions, see [Select Files and Folders](../select-files-and-folders/).
 1. Type part of a command name.
 1. Choose the command to run.
 
-On desktop, use **Open Companion status** to check pairing or see the status of edits that Companion syncs.
+If a Companion download is available for your platform, use **Open Companion status** to check pairing or see the status of edits that Companion syncs.

@@ -1385,17 +1385,16 @@
         "ready": "Pronto",
         "not_paired": "Não pareado",
         "unreachable": "Companion indisponível",
-        "pairing_required": "É necessário parear ou atualizar",
-        "update_required": "É necessário parear ou atualizar",
-        "checking": "Verificando o status do Companion",
-        "unavailable": "Status do Companion indisponível"
+        "pairing_required": "Pareamento obrigatório",
+        "update_required": "Atualização do Companion necessária",
+        "checking": "Verificando o Companion…",
+        "unavailable": "Atividade indisponível"
       },
-      "checkAgain": "Verificar novamente",
       "lastUpdated": "Última atualização: {{timestamp}}",
-      "liveDataUnavailable": "Verifique novamente para recarregar a atividade do Companion.",
-      "openLocalDrives": "Abrir configuração de unidades locais",
-      "pairingHelp": "Pareie este navegador com o Sambee Companion nas configurações de Unidades locais.",
-      "unreachableHelp": "Confirme se o Sambee Companion está em execução e verifique novamente.",
+      "liveDataUnavailable": "O Sambee não conseguiu carregar a atividade de edição ou sincronização.",
+      "openLocalDrives": "Abrir Unidades locais",
+      "pairingHelp": "Abra Unidades locais para parear este navegador com o Companion.",
+      "unreachableHelp": "Abra Unidades locais para verificar a conexão.",
       "workingCopyHelp": "Esta é a cópia de trabalho local. Ela pode não refletir a versão mais recente do SMB. Abra o arquivo em um visualizador do Sambee para ver o arquivo SMB atual sem alterar a cópia de trabalho.",
       "noActivity": "Não há edições ativas ou recentes.",
       "sections": {
@@ -1468,7 +1467,7 @@
         "estimatedReclaimed": "Espaço recuperado estimado: {{size}}",
         "discardWithoutCopyAck": "Salvei minha edição local em outro lugar ou concordo em descartá-la."
       },
-      "setUpCompanion": "Configurar Companion"
+      "updateHelp": "Esta versão do Companion não informa a atividade de edição ou sincronização. Para verificar se há uma atualização agora, abra Preferências no aplicativo Companion."
     },
     "confirmDelete": {
       "ariaLabelItem": "Item a eliminar",

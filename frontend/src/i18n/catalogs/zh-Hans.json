@@ -1513,17 +1513,16 @@
         "ready": "就绪",
         "not_paired": "未配对",
         "unreachable": "无法访问 Companion",
-        "pairing_required": "需要配对或更新",
-        "update_required": "需要配对或更新",
-        "checking": "正在检查 Companion 状态",
-        "unavailable": "Companion 状态不可用"
+        "pairing_required": "需要配对",
+        "update_required": "需要更新 Companion",
+        "checking": "正在检查 Companion…",
+        "unavailable": "活动不可用"
       },
-      "checkAgain": "重新检查",
       "lastUpdated": "上次更新：{{timestamp}}",
-      "liveDataUnavailable": "再次检查以重新加载 Companion 活动。",
-      "openLocalDrives": "打开本地驱动器设置",
-      "pairingHelp": "在本地驱动器设置中将此浏览器与 Sambee Companion 配对。",
-      "unreachableHelp": "确保 Sambee Companion 正在运行，然后再次检查。",
+      "liveDataUnavailable": "Sambee 无法加载编辑或同步活动。",
+      "openLocalDrives": "打开本地驱动器",
+      "pairingHelp": "打开本地驱动器，将此浏览器与 Companion 配对。",
+      "unreachableHelp": "打开本地驱动器以检查连接。",
       "workingCopyHelp": "这是本地工作副本，可能不包含最新的 SMB 版本。请在 Sambee 查看器中打开文件，以便在不更改工作副本的情况下查看当前 SMB 文件。",
       "noActivity": "没有正在进行或最近的编辑。",
       "sections": {
@@ -1596,7 +1595,7 @@
         "estimatedReclaimed": "预计回收空间：{{size}}",
         "discardWithoutCopyAck": "我已将本地编辑保存到其他位置，或同意将其放弃。"
       },
-      "setUpCompanion": "设置 Companion"
+      "updateHelp": "此版本的 Companion 不报告编辑或同步活动。要立即检查更新，请打开 Companion 应用中的偏好设置。"
     },
     "confirmDelete": {
       "titleFile": "删除文件",
