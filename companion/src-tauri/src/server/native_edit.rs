@@ -149,6 +149,8 @@ pub struct NativeEditSession {
     pub size_bytes: Option<u64>,
     pub reclaimable_bytes: Option<u64>,
     pub discard_reclaimable_bytes: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub discard_version: Option<String>,
     pub conflict_copy_confirmed: bool,
     pub confirmed_conflict_copy_path: Option<String>,
     pub actions: Vec<NativeEditAction>,
@@ -274,7 +276,7 @@ enum RuntimeMutation<'a> {
     CheckPublicationStatus,
     KeepLocalCopyOnly(String),
     SaveAsCopy,
-    DiscardLocalEdits(bool),
+    DiscardLocalEdits { version: &'a str, confirmed_without_copy: bool },
     RemoveLocalCopy,
 }
 
@@ -387,9 +389,12 @@ impl NativeEditRuntimePort for AutomaticRuntimePort {
                             return Err(AutomaticRuntimeError::UnsupportedPlatform);
                         }
                     }
-                    RuntimeMutation::DiscardLocalEdits(confirmed_discard_without_copy) => {
+                    RuntimeMutation::DiscardLocalEdits {
+                        version,
+                        confirmed_without_copy,
+                    } => {
                         self.runtime
-                            .discard_local_edits(scope, session_id, confirmed_discard_without_copy)
+                            .discard_local_edits(scope, session_id, version, confirmed_without_copy)
                             .await?;
                     }
                     RuntimeMutation::RemoveLocalCopy => self.runtime.remove_local_copy(scope, session_id, true).await?,
@@ -437,6 +442,7 @@ struct HealthCache {
 struct StatusHealth {
     local_safety: NativeEditLocalSafety,
     app_use: NativeEditAppUse,
+    discard_review: Option<crate::sync::automatic::DiscardReview>,
 }
 
 /// Reusable native-edit status and recovery service used by the localhost API.
@@ -813,7 +819,15 @@ impl NativeEditStatusService {
                     NativeEditAppUse::Unavailable
                 };
 
-                result.insert(session_id, StatusHealth { local_safety, app_use });
+                let discard_review = fresh_safety.and_then(|entry| entry.health.discard_review.clone());
+                result.insert(
+                    session_id,
+                    StatusHealth {
+                        local_safety,
+                        app_use,
+                        discard_review,
+                    },
+                );
             }
         }
 
@@ -833,6 +847,7 @@ impl NativeEditStatusService {
                     let mut value = health.get(&session_id).cloned().unwrap_or(AutomaticSessionHealth {
                         local_safety: AutomaticLocalSafety::Unavailable,
                         app_use: AutomaticApplicationUse::Unavailable,
+                        discard_review: None,
                     });
                     // Passive polling never invokes Restart Manager, but keeps a
                     // still-fresh dialog-open app-use result intact.
@@ -876,6 +891,7 @@ impl NativeEditStatusService {
                     let value = sanitize_runtime_health(health.get(&session_id).cloned().unwrap_or(AutomaticSessionHealth {
                         local_safety: AutomaticLocalSafety::Unavailable,
                         app_use: AutomaticApplicationUse::Unavailable,
+                        discard_review: None,
                     }));
                     cache.entries.insert(
                         key,
@@ -905,7 +921,7 @@ impl NativeEditStatusService {
         bearer: &SensitiveBearer,
         session_id: &str,
         action: NativeEditActionId,
-        confirmed_discard_without_copy: bool,
+        discard_confirmation: Option<(&str, bool)>,
     ) -> Result<NativeEditActionResult, NativeEditApiError> {
         if !valid_session_id(session_id) {
             return Err(NativeEditApiError::invalid_session());
@@ -940,6 +956,7 @@ impl NativeEditStatusService {
                 let value = sanitize_runtime_health(fresh.get(session_id).cloned().unwrap_or(AutomaticSessionHealth {
                     local_safety: AutomaticLocalSafety::Unavailable,
                     app_use: AutomaticApplicationUse::Unavailable,
+                    discard_review: None,
                 }));
                 let status_value = status_health(&value);
                 let mut cache = self.health_cache.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -977,7 +994,15 @@ impl NativeEditStatusService {
                 RuntimeMutation::KeepLocalCopyOnly(save_id)
             }
             NativeEditActionId::SaveAsCopy => RuntimeMutation::SaveAsCopy,
-            NativeEditActionId::DiscardLocalEdits => RuntimeMutation::DiscardLocalEdits(confirmed_discard_without_copy),
+            NativeEditActionId::DiscardLocalEdits => {
+                let (version, confirmed_without_copy) = discard_confirmation.ok_or_else(|| {
+                    NativeEditApiError::action_rejected("Refresh Companion status and confirm the local version before discarding it.")
+                })?;
+                RuntimeMutation::DiscardLocalEdits {
+                    version,
+                    confirmed_without_copy,
+                }
+            }
             NativeEditActionId::ResumeEditingSession if view.needs_attention == Some(AttentionReason::AuthorizationRecoveryRequired) => {
                 RuntimeMutation::RecoverEditingAuthorization(bearer)
             }
@@ -989,11 +1014,9 @@ impl NativeEditStatusService {
                 ));
             }
         };
-        let outcome = runtime
-            .mutate(&runtime_scope, session_id, mutation)
-            .await
-            .map_err(NativeEditApiError::action_rejected)?;
+        let outcome = runtime.mutate(&runtime_scope, session_id, mutation).await;
         self.invalidate_health_cache(scope, session_id);
+        let outcome = outcome.map_err(NativeEditApiError::action_rejected)?;
         let status = self.status(scope, bearer).await.ok();
         Ok(NativeEditActionResult {
             accepted: true,
@@ -1148,6 +1171,7 @@ impl StatusHealth {
         Self {
             local_safety: NativeEditLocalSafety::Unverified,
             app_use: NativeEditAppUse::Unavailable,
+            discard_review: None,
         }
     }
 
@@ -1155,6 +1179,7 @@ impl StatusHealth {
         Self {
             local_safety: NativeEditLocalSafety::Unavailable,
             app_use: NativeEditAppUse::Unavailable,
+            discard_review: None,
         }
     }
 }
@@ -1286,6 +1311,7 @@ fn projected_health_from_status(health: &StatusHealth) -> ProjectedSessionHealth
         local_safety,
         app_use,
         checking,
+        discard_review: health.discard_review.clone(),
     }
 }
 
@@ -1352,7 +1378,11 @@ fn project_session(
         size_bytes: view.size_bytes,
         reclaimable_bytes: projected.reclaimable_bytes,
         discard_reclaimable_bytes: projected.discard_reclaimable_bytes,
-        conflict_copy_confirmed: control.conflict_copy_confirmed,
+        conflict_copy_confirmed: projected
+            .discard_review
+            .as_ref()
+            .map_or(control.conflict_copy_confirmed, |review| review.conflict_copy_confirmed),
+        discard_version: projected.discard_review.map(|review| review.version),
         confirmed_conflict_copy_path: control.confirmed_conflict_copy_path.clone(),
         actions,
     })
@@ -1403,7 +1433,11 @@ fn status_health(value: &AutomaticSessionHealth) -> StatusHealth {
         AutomaticApplicationUse::None => NativeEditAppUse::None,
         AutomaticApplicationUse::Unavailable => NativeEditAppUse::Unavailable,
     };
-    StatusHealth { local_safety, app_use }
+    StatusHealth {
+        local_safety,
+        app_use,
+        discard_review: value.discard_review.clone(),
+    }
 }
 
 fn sanitize_runtime_health(mut value: AutomaticSessionHealth) -> AutomaticSessionHealth {
@@ -1732,6 +1766,7 @@ pub struct NativeEditActionRequest {
     action: NativeEditActionId,
     #[serde(default)]
     confirmed_discard_without_copy: bool,
+    discard_version: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -1798,7 +1833,10 @@ async fn session_action(
             &bearer,
             &session_id,
             request.action,
-            request.confirmed_discard_without_copy,
+            request
+                .discard_version
+                .as_deref()
+                .map(|version| (version, request.confirmed_discard_without_copy)),
         )
         .await
         .map(Json)
@@ -2010,7 +2048,7 @@ mod tests {
                 RuntimeMutation::CheckPublicationStatus => "check_publication_status",
                 RuntimeMutation::KeepLocalCopyOnly(_) => "keep_local_copy_only",
                 RuntimeMutation::SaveAsCopy => "save_as_copy",
-                RuntimeMutation::DiscardLocalEdits(_) => "discard_local_edits",
+                RuntimeMutation::DiscardLocalEdits { .. } => "discard_local_edits",
                 RuntimeMutation::RemoveLocalCopy => "remove_local_copy",
             };
             self.mutations.lock().unwrap().push(format!("{session_id}:{mutation}"));
@@ -2395,6 +2433,7 @@ mod tests {
             AutomaticSessionHealth {
                 local_safety: AutomaticLocalSafety::VerifiedSafe,
                 app_use: AutomaticApplicationUse::None,
+                discard_review: None,
             },
         );
         runtime.controls.lock().unwrap().insert(
@@ -2507,6 +2546,7 @@ mod tests {
             &StatusHealth {
                 local_safety: NativeEditLocalSafety::VerifiedSafe,
                 app_use: NativeEditAppUse::None,
+                discard_review: None,
             },
         );
         let ids = actions.iter().map(|action| action.id).collect::<Vec<_>>();
@@ -2528,6 +2568,7 @@ mod tests {
             &StatusHealth {
                 local_safety: NativeEditLocalSafety::VerifiedSafe,
                 app_use: NativeEditAppUse::None,
+                discard_review: None,
             },
         );
         assert!(clean_actions
@@ -2629,7 +2670,7 @@ mod tests {
                 &SensitiveBearer(ACCESS_TOKEN.to_string()),
                 SESSION_ID,
                 NativeEditActionId::ResumeEditingSession,
-                false,
+                None,
             )
             .await
             .unwrap();
@@ -2760,7 +2801,7 @@ mod tests {
                 &SensitiveBearer(ACCESS_TOKEN.to_string()),
                 SESSION_ID,
                 NativeEditActionId::ResumeEditingSession,
-                false,
+                None,
             )
             .await;
         assert!(rejected.is_err());
@@ -2781,7 +2822,7 @@ mod tests {
                 &SensitiveBearer(ACCESS_TOKEN.to_string()),
                 SESSION_ID,
                 NativeEditActionId::ResumeEditingSession,
-                false,
+                None,
             )
             .await
             .unwrap();
@@ -2797,6 +2838,7 @@ mod tests {
         let invalid = sanitize_runtime_health(AutomaticSessionHealth {
             local_safety: AutomaticLocalSafety::VerifiedSafe,
             app_use: AutomaticApplicationUse::InUse(vec!["C:\\Users\\private\\WINWORD.EXE".to_string()]),
+            discard_review: None,
         });
         let status = status_health(&invalid);
         assert_eq!(status.app_use, NativeEditAppUse::Unavailable);
@@ -2804,6 +2846,7 @@ mod tests {
         let valid = sanitize_runtime_health(AutomaticSessionHealth {
             local_safety: AutomaticLocalSafety::VerifiedSafe,
             app_use: AutomaticApplicationUse::InUse(vec!["Microsoft Word".to_string()]),
+            discard_review: None,
         });
         assert_eq!(
             status_health(&valid).app_use,
@@ -2842,7 +2885,7 @@ mod tests {
                 &SensitiveBearer(ACCESS_TOKEN.to_string()),
                 SESSION_ID,
                 NativeEditActionId::CheckPublicationStatus,
-                false,
+                None,
             )
             .await
             .unwrap();
@@ -2919,6 +2962,7 @@ mod tests {
             AutomaticSessionHealth {
                 local_safety: AutomaticLocalSafety::VerifiedSafe,
                 app_use: AutomaticApplicationUse::None,
+                discard_review: None,
             },
         );
         let service = NativeEditStatusService::for_test(
@@ -2968,6 +3012,7 @@ mod tests {
             app_use: NativeEditAppUse::InUse {
                 names: vec!["Microsoft Word".to_string()],
             },
+            discard_review: None,
         };
         let projected = project_session(&confirmed, &control, &health).unwrap();
         assert_eq!(projected.state, NativeEditSessionState::SyncComplete);
@@ -3002,6 +3047,7 @@ mod tests {
             AutomaticSessionHealth {
                 local_safety: AutomaticLocalSafety::VerifiedSafe,
                 app_use: AutomaticApplicationUse::InUse(vec!["Microsoft Word".to_string()]),
+                discard_review: None,
             },
         );
         let service = NativeEditStatusService::for_test(
@@ -3040,6 +3086,7 @@ mod tests {
             AutomaticSessionHealth {
                 local_safety: AutomaticLocalSafety::VerifiedSafe,
                 app_use: AutomaticApplicationUse::None,
+                discard_review: None,
             },
         );
         let service = NativeEditStatusService::for_test(
@@ -3062,6 +3109,7 @@ mod tests {
                 health: AutomaticSessionHealth {
                     local_safety: AutomaticLocalSafety::Unverified,
                     app_use: AutomaticApplicationUse::Unavailable,
+                    discard_review: None,
                 },
             },
         );
@@ -3072,7 +3120,7 @@ mod tests {
                 &SensitiveBearer(ACCESS_TOKEN.to_string()),
                 SESSION_ID,
                 NativeEditActionId::RemoveLocalCopy,
-                false,
+                None,
             )
             .await
             .unwrap();

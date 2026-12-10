@@ -731,6 +731,20 @@ mod tests {
         }
 
         #[test]
+        fn rejects_a_file_that_grew_past_the_reservation_before_staging() {
+            let workspace = workspace();
+            let mut request = request(&workspace, 1024);
+            request.limits.max_bytes = 4;
+            fs::write(workspace.path().join("selected/document.bin"), b"larger").unwrap();
+
+            assert!(matches!(
+                super::super::capture_protected_file(request),
+                Err(CaptureError::FileTooLarge { byte_len: 6, limit: 4 })
+            ));
+            assert!(fs::read_dir(workspace.path().join("snapshots")).unwrap().next().is_none());
+        }
+
+        #[test]
         fn denies_in_place_write_while_writer_is_mid_save() {
             let workspace = workspace();
             let path = workspace.path().join("selected/document.bin");

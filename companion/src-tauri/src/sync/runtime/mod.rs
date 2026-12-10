@@ -145,6 +145,7 @@ pub struct AutomaticSessionView {
 pub struct AutomaticSessionHealth {
     pub local_safety: AutomaticLocalSafety,
     pub app_use: AutomaticApplicationUse,
+    pub discard_review: Option<super::automatic::DiscardReview>,
 }
 
 /// Whether the retained working copy has passed a bounded local safety check.
@@ -242,6 +243,7 @@ pub struct SafeRemovalPreparation {
     pub check: RemovalCheck,
     pub applications: Vec<String>,
     pub local_safety: AutomaticLocalSafety,
+    pub discard_review: Option<super::automatic::DiscardReview>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -712,7 +714,8 @@ impl AutomaticNativeEditRuntime {
             }
             state.sessions.insert(session.identity.clone(), session.clone());
         }
-        self.persist_storage_accounting().await?;
+        // The target journal is the commit boundary. The worker persists the
+        // derived accounting separately, so a ledger error cannot undo it.
         let _ = self.inner.app.emit("automatic-native-edit-status-changed", ());
         Ok(())
     }
@@ -972,6 +975,7 @@ pub(super) fn inspect_session_health(session: TargetSession, path: Option<PathBu
         return AutomaticSessionHealth {
             local_safety: AutomaticLocalSafety::Unavailable,
             app_use: AutomaticApplicationUse::Unavailable,
+            discard_review: None,
         };
     };
 
@@ -1000,6 +1004,7 @@ pub(super) fn inspect_session_health(session: TargetSession, path: Option<PathBu
             return AutomaticSessionHealth {
                 local_safety: AutomaticLocalSafety::Unavailable,
                 app_use,
+                discard_review: None,
             };
         }
     };
@@ -1013,6 +1018,7 @@ pub(super) fn inspect_session_health(session: TargetSession, path: Option<PathBu
             return AutomaticSessionHealth {
                 local_safety: AutomaticLocalSafety::Unavailable,
                 app_use,
+                discard_review: None,
             };
         }
     };
@@ -1020,6 +1026,7 @@ pub(super) fn inspect_session_health(session: TargetSession, path: Option<PathBu
         return AutomaticSessionHealth {
             local_safety: AutomaticLocalSafety::Unavailable,
             app_use,
+            discard_review: None,
         };
     }
 
@@ -1038,7 +1045,11 @@ pub(super) fn inspect_session_health(session: TargetSession, path: Option<PathBu
         RemovalEligibility::Blocked(_) => AutomaticLocalSafety::Unverified,
     };
 
-    AutomaticSessionHealth { local_safety, app_use }
+    AutomaticSessionHealth {
+        local_safety,
+        app_use,
+        discard_review: session.discard_review(&check),
+    }
 }
 
 pub(super) fn safe_runtime_error_message(error: &AutomaticRuntimeError) -> String {
@@ -1506,28 +1517,6 @@ mod tests {
         session.stop_watching().unwrap();
         assert!(session.queue.in_flight_save().is_some());
         assert_eq!(session.observation, ObservationState::NotWatching);
-    }
-
-    #[test]
-    fn post_intent_cancel_outcome_classifies_failed_published_and_uncertain() {
-        use super::worker::{classify_post_intent_cancel_outcome, PostIntentCancelOutcome};
-
-        assert_eq!(
-            classify_post_intent_cancel_outcome(NativeEditSaveState::Failed, NativeEditPublicationCertainty::Failed),
-            PostIntentCancelOutcome::FencedFailed
-        );
-        assert_eq!(
-            classify_post_intent_cancel_outcome(NativeEditSaveState::Published, NativeEditPublicationCertainty::Published),
-            PostIntentCancelOutcome::AlreadyPublished
-        );
-        assert_eq!(
-            classify_post_intent_cancel_outcome(NativeEditSaveState::Streaming, NativeEditPublicationCertainty::Unknown),
-            PostIntentCancelOutcome::StillUncertain
-        );
-        assert_eq!(
-            classify_post_intent_cancel_outcome(NativeEditSaveState::Ready, NativeEditPublicationCertainty::NotDispatched),
-            PostIntentCancelOutcome::StillUncertain
-        );
     }
 
     #[test]

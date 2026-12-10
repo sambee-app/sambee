@@ -117,7 +117,7 @@ export function App() {
         log.error("Failed to send app selection:", err);
       }
 
-      setView({ kind: "idle" });
+      setView((current) => (current.kind === "app-picker" && current.requestId === view.requestId ? { kind: "idle" } : current));
     },
     [view]
   );
@@ -127,19 +127,18 @@ export function App() {
   //
   /** Called when the user cancels the AppPicker. */
   const handleCancel = useCallback(async () => {
-    if (view.kind === "app-picker") {
-      try {
-        await invoke("respond_app_selection", {
-          requestId: view.requestId,
-          executable: "",
-          appName: "",
-        });
-      } catch (err) {
-        log.error("Failed to send app picker cancellation:", err);
-      }
+    if (view.kind !== "app-picker") return;
+    try {
+      await invoke("respond_app_selection", {
+        requestId: view.requestId,
+        executable: "",
+        appName: "",
+      });
+    } catch (err) {
+      log.error("Failed to send app picker cancellation:", err);
     }
 
-    setView({ kind: "idle" });
+    setView((current) => (current.kind === "app-picker" && current.requestId === view.requestId ? { kind: "idle" } : current));
   }, [view]);
 
   const handleViewClose = useCallback(() => {

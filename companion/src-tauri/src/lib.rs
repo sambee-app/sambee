@@ -42,28 +42,55 @@ pub struct PendingAppPickerRequest {
     pub force_picker: bool,
 }
 
-#[derive(Clone, Default)]
-pub struct PendingMainWindowAppPicker(pub Arc<RwLock<Option<PendingAppPickerRequest>>>);
+#[derive(Default)]
+pub struct PendingMainWindowAppPicker {
+    interaction: tokio::sync::Mutex<()>,
+    request: RwLock<Option<PendingAppPickerRequest>>,
+}
 
 impl PendingMainWindowAppPicker {
-    pub fn set(&self, request: PendingAppPickerRequest) {
-        if let Ok(mut lock) = self.0.write() {
+    async fn begin(
+        &self,
+        pending: &PendingAppSelections,
+        request: PendingAppPickerRequest,
+    ) -> (
+        tokio::sync::MutexGuard<'_, ()>,
+        tokio::sync::oneshot::Receiver<Option<crate::commands::app_picker::SelectedApp>>,
+    ) {
+        let interaction = self.interaction.lock().await;
+        let (sender, receiver) = tokio::sync::oneshot::channel();
+        pending.insert(request.request_id.clone(), sender);
+        if let Ok(mut lock) = self.request.write() {
             *lock = Some(request);
         }
+        (interaction, receiver)
     }
 
     pub fn get(&self) -> Option<PendingAppPickerRequest> {
-        self.0.read().ok().and_then(|lock| lock.clone())
+        self.request.read().ok().and_then(|lock| lock.clone())
     }
 
     pub fn take(&self) -> Option<PendingAppPickerRequest> {
-        self.0.write().ok().and_then(|mut lock| lock.take())
+        self.request.write().ok().and_then(|mut lock| lock.take())
     }
 
-    pub fn clear(&self) {
-        if let Ok(mut lock) = self.0.write() {
-            *lock = None;
+    fn take_if_current(&self, request_id: &str) -> Option<PendingAppPickerRequest> {
+        let mut request = self.request.write().ok()?;
+        if request.as_ref()?.request_id == request_id {
+            request.take()
+        } else {
+            None
         }
+    }
+}
+
+fn show_main_window_view(app: &tauri::AppHandle, event: &'static str) {
+    let replaced_picker = app.try_state::<PendingMainWindowAppPicker>().and_then(|picker| picker.take());
+    if let Err(error) = app.emit_to(MAIN_WINDOW_LABEL, event, ()) {
+        warn!("Could not show Companion's {event} view: {error}");
+    }
+    if let (Some(picker), Some(pending)) = (replaced_picker, app.try_state::<PendingAppSelections>()) {
+        pending.respond(&picker.request_id, None);
     }
 }
 
@@ -369,7 +396,7 @@ pub(crate) fn show_preferences_window(app: &tauri::AppHandle) {
         let _ = win.center();
         let _ = win.show();
         let _ = win.set_focus();
-        let _ = app.emit_to(MAIN_WINDOW_LABEL, "show-preferences", ());
+        show_main_window_view(app, "show-preferences");
         return;
     }
 
@@ -390,7 +417,7 @@ pub(crate) fn show_preferences_window(app: &tauri::AppHandle) {
             let app_handle = app.clone();
             tauri::async_runtime::spawn(async move {
                 tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-                let _ = app_handle.emit_to(MAIN_WINDOW_LABEL, "show-preferences", ());
+                show_main_window_view(&app_handle, "show-preferences");
 
                 // Also send the current theme
                 if let Some(theme_state) = app_handle.try_state::<ThemeState>() {
@@ -452,7 +479,7 @@ pub(crate) fn show_status_window(app: &tauri::AppHandle) {
     let app_handle = app.clone();
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
-        let _ = app_handle.emit_to(MAIN_WINDOW_LABEL, "show-status", ());
+        show_main_window_view(&app_handle, "show-status");
         if let Some(theme) = app_handle.try_state::<ThemeState>().and_then(|state| state.get()) {
             let _ = app_handle.emit_to(MAIN_WINDOW_LABEL, "apply-theme", &theme);
         }
@@ -829,7 +856,7 @@ pub fn run() {
                     if let Some(pending_picker) = window
                         .app_handle()
                         .try_state::<PendingMainWindowAppPicker>()
-                        .and_then(|state| state.get())
+                        .and_then(|state| state.take())
                     {
                         if let Some(pending) = window.app_handle().try_state::<PendingAppSelections>() {
                             if pending.respond(&pending_picker.request_id, None) {
@@ -845,9 +872,6 @@ pub fn run() {
                             }
                         }
 
-                        if let Some(state) = window.app_handle().try_state::<PendingMainWindowAppPicker>() {
-                            state.clear();
-                        }
                     }
 
                     match window.hide() {

@@ -7,7 +7,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::sync::automatic::{AttentionReason, ObservationState, SyncPhase, TargetLifecycle};
+use crate::sync::automatic::{AttentionReason, DiscardReview, ObservationState, SyncPhase, TargetLifecycle};
 use crate::sync::runtime::{
     AutomaticApplicationUse, AutomaticLocalSafety, AutomaticSessionControl, AutomaticSessionView,
 };
@@ -63,6 +63,7 @@ pub struct ProjectedSessionHealth {
     pub local_safety: AutomaticLocalSafety,
     pub app_use: AutomaticApplicationUse,
     pub checking: bool,
+    pub discard_review: Option<DiscardReview>,
 }
 
 impl ProjectedSessionHealth {
@@ -71,14 +72,20 @@ impl ProjectedSessionHealth {
             local_safety: AutomaticLocalSafety::Unavailable,
             app_use: AutomaticApplicationUse::Unavailable,
             checking: false,
+            discard_review: None,
         }
     }
 
-    pub fn from_runtime(local_safety: AutomaticLocalSafety, app_use: AutomaticApplicationUse) -> Self {
+    pub fn from_runtime(
+        local_safety: AutomaticLocalSafety,
+        app_use: AutomaticApplicationUse,
+        discard_review: Option<DiscardReview>,
+    ) -> Self {
         Self {
             local_safety,
             app_use,
             checking: false,
+            discard_review,
         }
     }
 }
@@ -90,6 +97,7 @@ pub struct ProjectedSessionInfo {
     pub reason: &'static str,
     pub reclaimable_bytes: Option<u64>,
     pub discard_reclaimable_bytes: Option<u64>,
+    pub discard_review: Option<DiscardReview>,
     pub actions: Vec<ProjectedAction>,
 }
 
@@ -232,8 +240,11 @@ pub fn project_session_info(
     let removable = is_clean_removal_safe(view, control, health);
     let missing_removable = !removable && is_missing_file_removal_safe(view, control, health);
     let reclaimable_bytes = if removable { view.size_bytes } else { None };
-    let discardable = is_conflict_discard_safe(view, control, health, automatic_smb_supported);
-    let discard_reclaimable_bytes = if discardable {
+    let discard_review = health
+        .discard_review
+        .as_ref()
+        .filter(|_| is_conflict_discard_safe(view, control, health, automatic_smb_supported));
+    let discard_reclaimable_bytes = if discard_review.is_some() {
         Some(view.size_bytes.unwrap_or(0).saturating_add(view.conflict_snapshot_bytes))
     } else {
         None
@@ -241,11 +252,10 @@ pub fn project_session_info(
     let actions = build_projected_actions(
         view,
         control,
-        health,
         automatic_smb_supported,
         removable,
         missing_removable,
-        discardable,
+        discard_review,
         discard_reclaimable_bytes,
     );
     ProjectedSessionInfo {
@@ -254,6 +264,7 @@ pub fn project_session_info(
         reason,
         reclaimable_bytes,
         discard_reclaimable_bytes,
+        discard_review: discard_review.cloned(),
         actions,
     }
 }
@@ -476,11 +487,10 @@ fn retry_sync_is_safe(view: &AutomaticSessionView, control: &AutomaticSessionCon
 fn build_projected_actions(
     view: &AutomaticSessionView,
     control: &AutomaticSessionControl,
-    _health: &ProjectedSessionHealth,
     automatic_smb_supported: bool,
     removable: bool,
     missing_removable: bool,
-    discardable: bool,
+    discard_review: Option<&DiscardReview>,
     discard_reclaimable_bytes: Option<u64>,
 ) -> Vec<ProjectedAction> {
     if matches!(view.lifecycle, TargetLifecycle::Removed { .. }) {
@@ -530,9 +540,9 @@ fn build_projected_actions(
         actions.push(projected_action(ProjectedActionId::SaveAsCopy, false, None));
     }
 
-    if discardable {
+    if let Some(review) = discard_review {
         let reclaimed = format_bytes_human(discard_reclaimable_bytes.unwrap_or(0));
-        let message = if control.conflict_copy_confirmed {
+        let message = if review.conflict_copy_confirmed {
             format!(
                 "Close {} before continuing. Companion will discard the retained local version ({}) and reclaim about {}. An SMB conflict copy of this exact local version was already confirmed.",
                 view.original_name, view.local_name, reclaimed
@@ -548,7 +558,7 @@ fn build_projected_actions(
             safe: true,
             confirmation_required: true,
             confirmation_message: Some(message),
-            requires_explicit_discard_confirmation: !control.conflict_copy_confirmed,
+            requires_explicit_discard_confirmation: !review.conflict_copy_confirmed,
         });
     }
 
@@ -669,8 +679,21 @@ mod tests {
             conflict_copy_confirmed: false,
             ..AutomaticSessionControl::default()
         };
-        let projected = project_session_info(&view, &control, &ProjectedSessionHealth::unavailable(), true);
-        assert!(projected.actions.iter().any(|action| action.id == ProjectedActionId::SaveAsCopy));
+        let unchecked = project_session_info(&view, &control, &ProjectedSessionHealth::unavailable(), true);
+        assert!(unchecked.actions.iter().any(|action| action.id == ProjectedActionId::SaveAsCopy));
+        assert!(!unchecked
+            .actions
+            .iter()
+            .any(|action| action.id == ProjectedActionId::DiscardLocalEdits));
+        let health = ProjectedSessionHealth::from_runtime(
+            AutomaticLocalSafety::Unverified,
+            AutomaticApplicationUse::None,
+            Some(DiscardReview {
+                version: "reviewed".to_string(),
+                conflict_copy_confirmed: false,
+            }),
+        );
+        let projected = project_session_info(&view, &control, &health, true);
         let discard = projected
             .actions
             .iter()

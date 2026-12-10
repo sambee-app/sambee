@@ -11,6 +11,7 @@ import { isApiError } from "../types";
 import {
   COMPANION_NATIVE_EDIT_CONTRACT_VERSION,
   type CompanionNativeEditActionId,
+  type CompanionNativeEditActionOptions,
   type CompanionNativeEditActionResult,
   type CompanionNativeEditDownload,
   type CompanionNativeEditStatus,
@@ -56,7 +57,7 @@ export interface UseCompanionNativeEditStatusResult {
   performAction(
     sessionId: string,
     action: CompanionNativeEditActionId,
-    options?: { confirmedDiscardWithoutCopy?: boolean }
+    options?: CompanionNativeEditActionOptions
   ): Promise<CompanionNativeEditActionResult>;
   performStorageAction(action: CompanionNativeEditStorageActionId): Promise<CompanionNativeEditStorageActionResult>;
   download(sessionId: string): Promise<CompanionNativeEditDownload>;
@@ -376,7 +377,7 @@ export function useCompanionNativeEditStatus(companion: CompanionConnectionSnaps
   }, [activity, enabled, requestStatus]);
 
   const performAction = useCallback(
-    async (sessionId: string, action: CompanionNativeEditActionId, options?: { confirmedDiscardWithoutCopy?: boolean }) => {
+    async (sessionId: string, action: CompanionNativeEditActionId, options?: CompanionNativeEditActionOptions) => {
       if (!scope) throw new Error("No authenticated Companion status scope is available.");
       const session =
         activity?.sessions.find((candidate) => candidate.sessionId === sessionId) ??

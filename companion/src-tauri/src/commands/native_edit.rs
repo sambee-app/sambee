@@ -49,6 +49,7 @@ pub struct LocalNativeEditSessionStatus {
     pub app_use_available: bool,
     pub reclaimable_bytes: Option<u64>,
     pub discard_reclaimable_bytes: Option<u64>,
+    pub discard_version: Option<String>,
     pub conflict_copy_confirmed: bool,
     pub confirmed_conflict_copy_path: Option<String>,
     pub actions: Vec<LocalNativeEditAction>,
@@ -209,7 +210,7 @@ async fn build_session_status(
                 AutomaticLocalSafety::Unavailable => "unavailable",
             };
             (
-                ProjectedSessionHealth::from_runtime(preparation.local_safety, app_use),
+                ProjectedSessionHealth::from_runtime(preparation.local_safety, app_use, preparation.discard_review),
                 preparation.applications,
                 app_use_available,
                 local_safety_label,
@@ -240,7 +241,11 @@ async fn build_session_status(
         app_use_available,
         reclaimable_bytes: projected.reclaimable_bytes,
         discard_reclaimable_bytes: projected.discard_reclaimable_bytes,
-        conflict_copy_confirmed: control.conflict_copy_confirmed,
+        conflict_copy_confirmed: projected
+            .discard_review
+            .as_ref()
+            .map_or(control.conflict_copy_confirmed, |review| review.conflict_copy_confirmed),
+        discard_version: projected.discard_review.map(|review| review.version),
         confirmed_conflict_copy_path: control.confirmed_conflict_copy_path,
         actions: projected.actions.into_iter().map(|action| action.id).collect(),
     }
@@ -470,12 +475,13 @@ pub async fn save_native_edit_as_copy(_app: AppHandle, _session_id: String) -> R
 pub async fn discard_native_edit_local_edits(
     app: AppHandle,
     session_id: String,
+    discard_version: String,
     confirmed_discard_without_copy: bool,
 ) -> Result<(), String> {
     let runtime = runtime(&app)?;
     let session = scoped_session(&runtime, &session_id).await.map_err(|error| error.to_string())?;
     runtime
-        .discard_local_edits(&scope_for(&session), &session_id, confirmed_discard_without_copy)
+        .discard_local_edits(&scope_for(&session), &session_id, &discard_version, confirmed_discard_without_copy)
         .await
         .map_err(|error| error.to_string())
 }

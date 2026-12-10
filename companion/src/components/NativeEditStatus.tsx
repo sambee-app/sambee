@@ -21,7 +21,7 @@ const STATUS_REFRESH_INTERVAL_MS = 5_000;
 
 type ActionFeedback = { message: string; error: boolean } | null;
 type PendingConfirmation =
-  | { kind: "session"; sessionId: string; action: NativeEditAction }
+  | { kind: "session"; session: NativeEditSessionStatus; action: NativeEditAction }
   | { kind: "migration"; migrationId: string }
   | { kind: "storage" }
   | null;
@@ -63,6 +63,9 @@ function actionNeedsConfirmation(session: NativeEditSessionStatus, action: Nativ
 }
 
 function isActionSafeToShow(session: NativeEditSessionStatus, action: NativeEditAction): boolean {
+  if (action === "discard_local_edits") {
+    return !!session.discardVersion;
+  }
   if (action === "keep_local_copy_only") {
     return session.hasUncertainPublication && session.observation === "not_watching";
   }
@@ -156,17 +159,19 @@ function mergeSessionWithDetails(
   ) {
     return session;
   }
-  const actions =
-    prior.actions.includes("remove_local_copy") && !session.actions.includes("remove_local_copy")
-      ? [...session.actions, "remove_local_copy" as const]
-      : session.actions;
+  const detailActions = prior.actions.filter(
+    (action) => (action === "remove_local_copy" || action === "discard_local_edits") && !session.actions.includes(action)
+  );
   return {
     ...session,
     localSafety: prior.localSafety,
     appNames: prior.appNames,
     appUseAvailable: prior.appUseAvailable,
     reclaimableBytes: prior.reclaimableBytes,
-    actions,
+    discardReclaimableBytes: prior.discardReclaimableBytes,
+    discardVersion: prior.discardVersion,
+    conflictCopyConfirmed: prior.discardVersion ? prior.conflictCopyConfirmed : session.conflictCopyConfirmed,
+    actions: [...session.actions, ...detailActions],
   };
 }
 
@@ -284,7 +289,10 @@ export function NativeEditStatus({ onClose }: NativeEditStatusProps) {
         }
       } else {
         const args: Record<string, unknown> = { sessionId: session.sessionId };
-        if (action === "discard_local_edits") args.confirmedDiscardWithoutCopy = confirmedDiscardWithoutCopy;
+        if (action === "discard_local_edits") {
+          args.discardVersion = session.discardVersion;
+          args.confirmedDiscardWithoutCopy = confirmedDiscardWithoutCopy;
+        }
         if (action === "remove_local_copy") args.confirmed = true;
         const result = await invoke<{ destinationPath?: string | null } | undefined>(COMMAND_BY_ACTION[action], args);
         const destinationPath = action === "save_as_copy" ? result?.destinationPath : null;
@@ -301,6 +309,9 @@ export function NativeEditStatus({ onClose }: NativeEditStatusProps) {
       });
     } catch (error) {
       setFeedback({ message: errorMessage(error), error: true });
+      if (action === "discard_local_edits") {
+        await refresh({ includeDialogDetails: true, clearFeedback: false });
+      }
     } finally {
       setBusy(null);
       setPendingConfirmation(null);
@@ -311,7 +322,7 @@ export function NativeEditStatus({ onClose }: NativeEditStatusProps) {
   const requestAction = (session: NativeEditSessionStatus, action: NativeEditAction) => {
     if (actionNeedsConfirmation(session, action)) {
       setDiscardConfirmed(false);
-      setPendingConfirmation({ kind: "session", sessionId: session.sessionId, action });
+      setPendingConfirmation({ kind: "session", session, action });
       return;
     }
     void runAction(session, action);
@@ -420,11 +431,7 @@ export function NativeEditStatus({ onClose }: NativeEditStatusProps) {
   const totalReclaimableBytes =
     status?.reclaimableBytes ?? allRetainedCopies.reduce((sum, session) => sum + (session.reclaimableBytes ?? 0), 0);
 
-  const confirmationSession =
-    pendingConfirmation?.kind === "session"
-      ? (status?.sessions.find((session) => session.sessionId === pendingConfirmation.sessionId) ??
-        allRetainedCopies.find((session) => session.sessionId === pendingConfirmation.sessionId))
-      : undefined;
+  const confirmationSession = pendingConfirmation?.kind === "session" ? pendingConfirmation.session : undefined;
   const requiresExplicitDiscardCheckbox =
     pendingConfirmation?.kind === "session" &&
     pendingConfirmation.action === "discard_local_edits" &&

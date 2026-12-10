@@ -154,13 +154,16 @@ pub async fn prompt_for_app_selection(app: &AppHandle, extension: &str, force_pi
     let pending_picker = app
         .try_state::<crate::PendingMainWindowAppPicker>()
         .ok_or_else(|| "The app picker is unavailable. Restart Companion.".to_string())?;
-    let (sender, receiver) = tokio::sync::oneshot::channel();
-    pending.insert(request_id.clone(), sender);
-    pending_picker.set(crate::PendingAppPickerRequest {
-        extension: extension.to_string(),
-        request_id: request_id.clone(),
-        force_picker,
-    });
+    let (_interaction, receiver) = pending_picker
+        .begin(
+            &pending,
+            crate::PendingAppPickerRequest {
+                extension: extension.to_string(),
+                request_id: request_id.clone(),
+                force_picker,
+            },
+        )
+        .await;
 
     let created = match crate::ensure_main_window(
         app,
@@ -170,47 +173,54 @@ pub async fn prompt_for_app_selection(app: &AppHandle, extension: &str, force_pi
     ) {
         Ok(created) => created,
         Err(error) => {
-            pending_picker.clear();
+            pending_picker.take_if_current(&request_id);
             let _ = pending.respond(&request_id, None);
             return Err(format!("The app picker could not be opened: {error}"));
         }
     };
 
-    let app_for_emit = app.clone();
-    let request_for_emit = request_id.clone();
-    let extension_for_emit = extension.to_string();
-    tauri::async_runtime::spawn(async move {
-        let delay = if created {
-            crate::MAIN_WINDOW_CREATED_EVENT_DELAY_MS
-        } else {
-            crate::MAIN_WINDOW_REUSED_EVENT_DELAY_MS
-        };
-        tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
-        if let Some(window) = app_for_emit.get_webview_window(crate::MAIN_WINDOW_LABEL) {
+    let delay = if created {
+        crate::MAIN_WINDOW_CREATED_EVENT_DELAY_MS
+    } else {
+        crate::MAIN_WINDOW_REUSED_EVENT_DELAY_MS
+    };
+    tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
+    if pending_picker.get().is_some_and(|request| request.request_id == request_id) {
+        if let Some(window) = app.get_webview_window(crate::MAIN_WINDOW_LABEL) {
             let _ = window.set_focus();
         }
-        if let Err(error) = app_for_emit.emit_to(
+        if let Err(error) = app.emit_to(
             crate::MAIN_WINDOW_LABEL,
             "show-app-picker",
             serde_json::json!({
-                "extension": extension_for_emit,
-                "request_id": request_for_emit,
+                "extension": extension,
+                "request_id": request_id,
                 "force_picker": force_picker,
             }),
         ) {
-            warn!("Failed to emit app picker event: {error}");
+            pending.respond(&request_id, None);
+            if pending_picker.take_if_current(&request_id).is_some() {
+                if let Some(window) = app.get_webview_window(crate::MAIN_WINDOW_LABEL) {
+                    let _ = window.hide();
+                }
+            }
+            return Err(format!(
+                "The app picker could not display this request. Reopen the file and try again: {error}"
+            ));
         }
-        if let Some(theme) = app_for_emit.try_state::<crate::ThemeState>().and_then(|state| state.get()) {
-            let _ = app_for_emit.emit_to(crate::MAIN_WINDOW_LABEL, "apply-theme", &theme);
+        if let Some(theme) = app.try_state::<crate::ThemeState>().and_then(|state| state.get()) {
+            let _ = app.emit_to(crate::MAIN_WINDOW_LABEL, "apply-theme", &theme);
         }
-    });
+    }
 
     let selection = receiver.await.unwrap_or_else(|error| {
         warn!("App picker response channel closed for {request_id}: {error}");
         None
     });
-    if let Some(window) = app.get_webview_window(crate::MAIN_WINDOW_LABEL) {
-        let _ = window.hide();
+    if pending_picker.take_if_current(&request_id).is_some() {
+        if let Some(window) = app.get_webview_window(crate::MAIN_WINDOW_LABEL) {
+            let _ = window.hide();
+        }
     }
     Ok(selection)
 }
@@ -227,9 +237,6 @@ pub fn respond_app_selection(
     let pending = app
         .try_state::<PendingAppSelections>()
         .ok_or_else(|| "The app picker is unavailable. Restart Companion.".to_string())?;
-    if let Some(pending_picker) = app.try_state::<crate::PendingMainWindowAppPicker>() {
-        pending_picker.clear();
-    }
     let selection = (!executable.is_empty()).then_some(SelectedApp {
         executable,
         handler_id,
@@ -247,6 +254,36 @@ pub fn respond_app_selection(
 mod tests {
     use super::*;
     use std::path::PathBuf;
+
+    #[tokio::test]
+    async fn concurrent_picker_requests_keep_the_first_response_reachable() {
+        let picker = crate::PendingMainWindowAppPicker::default();
+        let pending = PendingAppSelections::default();
+        let request = |id: &str| crate::PendingAppPickerRequest {
+            extension: "docx".to_string(),
+            request_id: id.to_string(),
+            force_picker: true,
+        };
+        let (first, first_response) = picker.begin(&pending, request("first")).await;
+        let second = picker.begin(&pending, request("second"));
+        tokio::pin!(second);
+        tokio::select! {
+            biased;
+            _ = &mut second => panic!("a second picker displaced the first"),
+            _ = std::future::ready(()) => {}
+        }
+
+        assert_eq!(picker.take().unwrap().request_id, "first");
+        assert!(pending.respond("first", None));
+        assert!(first_response.await.unwrap().is_none());
+        drop(first);
+
+        let (_second, second_response) = second.await;
+        assert!(picker.take_if_current("first").is_none());
+        assert_eq!(picker.take().unwrap().request_id, "second");
+        assert!(pending.respond("second", None));
+        assert!(second_response.await.unwrap().is_none());
+    }
 
     #[test]
     fn preferred_app_matching_normalizes_platform_separators() {

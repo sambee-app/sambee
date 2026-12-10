@@ -418,11 +418,9 @@ impl AutomaticNativeEditRuntime {
         };
 
         let mut renamed = false;
-        let mut session_persisted = false;
         let setup_result: Result<TargetSession, AutomaticRuntimeError> = async {
-            tokio::fs::rename(&partial_path, &working_path).await?;
+            crate::native_edit_safety::file_identity::windows::rename_file_write_through(&partial_path, &working_path)?;
             renamed = true;
-            sync_parent_directory(&working_path).await?;
 
             let baseline = ContentDigest::parse(format!("sha256:{}", download.sha256))?;
             let mut session = TargetSession::new(scope, original_name, local_name, baseline, grant_reference)?;
@@ -437,7 +435,6 @@ impl AutomaticNativeEditRuntime {
                 StorageEntryKind::RetainedWorkingFile { watched: true },
             )
             .await?;
-            session_persisted = true;
             Ok(session)
         }
         .await;
@@ -447,38 +444,26 @@ impl AutomaticNativeEditRuntime {
             Err(error) => {
                 if !renamed {
                     let _ = tokio::fs::remove_file(&partial_path).await;
-                } else if !session_persisted {
+                } else {
                     let _ = tokio::fs::remove_file(&working_path).await;
                 }
                 {
                     let mut state = self.inner.state.lock().await;
                     let _ = state.accounting.release_reservation(&reservation_id);
                 }
-                let _ = self.persist_storage_accounting().await;
                 let _ = client.release_lock(lock.operation()).await;
                 return Err(error);
             }
         };
 
-        // Enable autostart as soon as a new watched session is durable, and
-        // release target_lock before opening the native app picker.
+        // The download is committed. A picker does not need the SMB edit lock.
         self.enable_autostart_if_needed(1);
-        drop(target_guard);
-
-        let launch = self
-            .with_lock_heartbeat(
-                client.clone(),
-                &lock,
-                self.launch_retained_path(&session, working_path, force_picker, false),
-            )
-            .await;
-        let release = client.release_lock(lock.operation()).await;
-        if let Err(error) = &release {
-            warn!("Could not release the initial native-edit lock after shell open; it will expire: {error}");
+        if let Err(error) = client.release_lock(lock.operation()).await {
+            warn!("Could not release the initial native-edit lock after download; it will expire: {error}");
         }
-        self.refresh_working_accounting().await?;
+        drop(target_guard);
         self.wake_worker();
-        launch
+        self.launch_retained_path(&session, working_path, force_picker, false).await
     }
 
     #[cfg(windows)]
@@ -516,8 +501,6 @@ impl AutomaticNativeEditRuntime {
                 .accounting
                 .set_reservation_partial_filename(&reservation_id, &partial_name)?;
         }
-        self.persist_storage_accounting().await?;
-
         let download_result = self
             .with_lock_heartbeat(client.clone(), lock, async { client.download_to_path(lock, &partial_path).await })
             .await;
@@ -529,7 +512,6 @@ impl AutomaticNativeEditRuntime {
                     let mut state = self.inner.state.lock().await;
                     let _ = state.accounting.release_reservation(&reservation_id);
                 }
-                self.persist_storage_accounting().await?;
                 Err(error.into())
             }
         }
@@ -559,6 +541,18 @@ impl AutomaticNativeEditRuntime {
                 message: "The retained copy is ready, but the application picker was cancelled.".to_string(),
             });
         };
+        let target_lock = self.target_lock(&session.identity).await;
+        let _target_guard = target_lock.lock().await;
+        self.require_accepting()?;
+        let current = self
+            .load_session(&session.identity)
+            .await
+            .filter(|current| current.lifecycle == TargetLifecycle::Active && self.working_path(current).as_deref() == Some(path.as_path()))
+            .ok_or_else(|| {
+                AutomaticRuntimeError::Rejected(
+                    "The retained working copy changed while the app picker was open. Reopen the file from Sambee.".to_string(),
+                )
+            })?;
         crate::commands::open_file::open_in_native_app(&self.inner.app, &path, &selection.executable, selection.handler_id.as_deref())
             .await
             .map_err(|error| {
@@ -568,7 +562,7 @@ impl AutomaticNativeEditRuntime {
             session_id: session.identity.stable_hash().to_string(),
             attached,
             opened: true,
-            watching: session.observation == ObservationState::Watching,
+            watching: current.observation == ObservationState::Watching,
             message: if attached {
                 "Opened the existing retained working copy without refreshing its bytes.".to_string()
             } else {
@@ -748,10 +742,4 @@ fn bounded_file_names(directory: &Path, limit: usize) -> Result<Vec<String>, Aut
 #[cfg(windows)]
 fn directory_has_files(directory: &Path) -> Result<bool, AutomaticRuntimeError> {
     Ok(std::fs::read_dir(directory)?.flatten().take(1).next().is_some())
-}
-
-#[cfg(windows)]
-async fn sync_parent_directory(path: &Path) -> Result<(), AutomaticRuntimeError> {
-    let _ = path;
-    Ok(())
 }

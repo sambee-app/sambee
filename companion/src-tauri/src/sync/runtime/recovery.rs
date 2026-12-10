@@ -8,8 +8,6 @@ use log::warn;
 use uuid::Uuid;
 
 #[cfg(windows)]
-use super::worker::{classify_post_intent_cancel_outcome, is_confirmed_non_uncertain_error, PostIntentCancelOutcome};
-#[cfg(windows)]
 use super::{capture_paths_for_working_copy, ActiveWorkGuard, MAX_CAPTURE_BYTES};
 use super::{
     epoch_seconds, observe_working_file, safe_existing_legacy_path, AutomaticLocalSafety, AutomaticNativeEditRuntime,
@@ -22,13 +20,13 @@ use crate::sync::automatic::{
 };
 #[cfg(windows)]
 use crate::sync::automatic::{
-    AttentionReason, AttentionState, AutomaticSyncError, ObservationState, PublicationAttempt, RemovalReason, SnapshotDeliveryState,
+    AttentionReason, AutomaticSyncError, NativeEditPublicationMode, ObservationState, RemovalReason, SnapshotDeliveryState,
     TargetLifecycle, TargetSession, WorkingFileObservation,
 };
 #[cfg(windows)]
 use crate::sync::native_edit_client::{
     NativeEditClient, NativeEditClientError, NativeEditGrantExchangeRequest, NativeEditId, NativeEditPublicationCertainty,
-    NativeEditPublicationMode, NativeEditSaveIntentRequest, NativeEditSaveState, NativeEditSha256,
+    NativeEditSaveIntentRequest, NativeEditSaveState, NativeEditSha256,
 };
 use crate::native_edit_safety::restart_manager;
 #[cfg(windows)]
@@ -171,7 +169,7 @@ impl AutomaticNativeEditRuntime {
         ) {
             self.persist_session(&session).await?;
         }
-        self.process_session_receipt(&identity).await?;
+        self.process_session_receipt(&identity, true).await?;
         self.schedule_publication_now(&identity).await;
         self.wake_worker();
         Ok(())
@@ -183,7 +181,7 @@ impl AutomaticNativeEditRuntime {
         let target_lock = self.target_lock(&identity).await;
         let _target_guard = target_lock.lock().await;
         let session = self.scoped_session(scope, session_id).await?;
-        self.process_session_receipt(&session.identity).await
+        self.process_session_receipt(&session.identity, true).await
     }
 
     /// Retain an uncertain copy for local export and keep its old save unresolved.
@@ -249,15 +247,6 @@ impl AutomaticNativeEditRuntime {
         let client = NativeEditClient::new(self.server_url_for_session(&session)?, &self.inner.http_clients)?;
 
         let save_id = NativeEditId::new(Uuid::new_v4());
-        let attempt = PublicationAttempt::new_save_as_copy(save_id.to_string(), grant.destination_revision.to_string(), epoch_seconds())?;
-        {
-            let mut current = self
-                .load_session(&session.identity)
-                .await
-                .ok_or_else(|| AutomaticRuntimeError::Rejected("The target journal disappeared before Save as copy".to_string()))?;
-            current.begin_publication(attempt)?;
-            self.persist_session(&current).await?;
-        }
         let intent = NativeEditSaveIntentRequest {
             save_id,
             destination_revision: grant.destination_revision,
@@ -270,183 +259,18 @@ impl AutomaticNativeEditRuntime {
                 .and_then(|digest| NativeEditSha256::parse(digest.as_str().trim_start_matches("sha256:")).ok()),
             remote_sha256: None,
         };
-        let snapshot_path = self.inner.store.layout().snapshot_path(&session.identity, &snapshot)?;
-        let (intent_was_created, publication) = match client.create_save_as_copy_intent(&grant, &intent).await {
-            Ok(created_intent) => (
-                true,
-                client
-                    .publish_save_as_copy_content_from_path(&grant, &created_intent, &snapshot_path)
-                    .await,
-            ),
-            Err(error) => (false, Err(error)),
-        };
-        match publication {
-            Ok(response)
-                if response.state == NativeEditSaveState::Published
-                    && response.publication_certainty == NativeEditPublicationCertainty::Published =>
-            {
-                if response.destination.connection_id != grant.connection_id
-                    || response.destination.destination_revision != grant.destination_revision
-                    || response.destination.server_scope != grant.server_scope
-                    || response.destination.canonical_target != grant.canonical_target
-                    || response.destination.publication_path == grant.canonical_target
-                {
-                    {
-                        let mut current = self.load_session(&session.identity).await.ok_or_else(|| {
-                            AutomaticRuntimeError::Rejected(
-                                "The target journal disappeared after a mismatched Save as copy receipt".to_string(),
-                            )
-                        })?;
-                        current.mark_publication_uncertain(&save_id.to_string(), epoch_seconds())?;
-                        current.attention = Some(AttentionState {
-                            reason: AttentionReason::DestinationRevisionChanged,
-                            snapshot_id: Some(snapshot.snapshot_id.clone()),
-                            detected_at_epoch_seconds: epoch_seconds(),
-                        });
-                        current.state_changed_at_epoch_seconds = epoch_seconds();
-                        self.persist_session(&current).await?;
-                    }
-                    Err(AutomaticRuntimeError::Rejected(
-                        "The Save as copy response did not match its protected original destination. Its receipt remains uncertain and was not replayed."
-                            .to_string(),
-                    ))
-                } else {
-                    let destination_path = response.destination.publication_path;
-                    let mut current = self.load_session(&session.identity).await.ok_or_else(|| {
-                        AutomaticRuntimeError::Rejected("The target journal disappeared after Save as copy".to_string())
-                    })?;
-                    // Retain the conflicted snapshot in `queue` while recording
-                    // confirmed conflict-copy proof so Download edited copy and
-                    // Discard local edits stay available and the worker does not
-                    // re-capture the unchanged conflicted file.
-                    current.confirm_save_as_copy_at(
-                        &save_id.to_string(),
-                        Some(destination_path.clone()),
-                        epoch_seconds(),
-                    )?;
-                    self.persist_session(&current).await?;
-                    Ok(AutomaticPublicationOutcome {
-                        session_id: session.identity.stable_hash().to_string(),
-                        snapshot_id: snapshot.snapshot_id.clone(),
-                        save_id: save_id.to_string(),
-                        destination_path,
-                    })
-                }
-            }
-            Ok(response)
-                if response.state == NativeEditSaveState::Failed
-                    && response.publication_certainty == NativeEditPublicationCertainty::Failed =>
-            {
-                let mut current = self.load_session(&session.identity).await.ok_or_else(|| {
-                    AutomaticRuntimeError::Rejected("The target journal disappeared after Save as copy failed".to_string())
-                })?;
-                current.mark_publication_retryable_failure(&save_id.to_string())?;
-                self.persist_session(&current).await?;
-                Err(AutomaticRuntimeError::Rejected(
-                    response
-                        .failure_message
-                        .unwrap_or_else(|| "Save as copy was rejected before publishing. Retry with a fresh save ID.".to_string()),
-                ))
-            }
-            Ok(_) => {
-                let mut current = self.load_session(&session.identity).await.ok_or_else(|| {
-                    AutomaticRuntimeError::Rejected("The target journal disappeared after an inconclusive Save as copy".to_string())
-                })?;
-                current.mark_publication_uncertain(&save_id.to_string(), epoch_seconds())?;
-                self.persist_session(&current).await?;
-                Err(AutomaticRuntimeError::Rejected(
-                    "The Save as copy result is uncertain. Check its receipt before retrying; the body was not replayed.".to_string(),
-                ))
-            }
-            Err(error) if is_confirmed_non_uncertain_error(&error) => {
-                if intent_was_created {
-                    match client.cancel_publication(&grant, save_id).await {
-                        Ok(cancel_response) => match classify_post_intent_cancel_outcome(
-                            cancel_response.state,
-                            cancel_response.publication_certainty,
-                        ) {
-                            PostIntentCancelOutcome::FencedFailed => {}
-                            PostIntentCancelOutcome::AlreadyPublished => {
-                                if cancel_response.destination.connection_id != grant.connection_id
-                                    || cancel_response.destination.destination_revision != grant.destination_revision
-                                    || cancel_response.destination.server_scope != grant.server_scope
-                                    || cancel_response.destination.canonical_target != grant.canonical_target
-                                    || cancel_response.destination.publication_path == grant.canonical_target
-                                {
-                                    let mut current = self.load_session(&session.identity).await.ok_or_else(|| {
-                                        AutomaticRuntimeError::Rejected(
-                                            "The target journal disappeared after a mismatched Save as copy receipt".to_string(),
-                                        )
-                                    })?;
-                                    current.mark_publication_uncertain(&save_id.to_string(), epoch_seconds())?;
-                                    current.attention = Some(AttentionState {
-                                        reason: AttentionReason::DestinationRevisionChanged,
-                                        snapshot_id: Some(snapshot.snapshot_id.clone()),
-                                        detected_at_epoch_seconds: epoch_seconds(),
-                                    });
-                                    current.state_changed_at_epoch_seconds = epoch_seconds();
-                                    self.persist_session(&current).await?;
-                                    return Err(AutomaticRuntimeError::Rejected(
-                                        "The Save as copy response did not match its protected original destination. Its receipt remains uncertain and was not replayed."
-                                            .to_string(),
-                                    ));
-                                }
-                                let destination_path = cancel_response.destination.publication_path;
-                                let mut current = self.load_session(&session.identity).await.ok_or_else(|| {
-                                    AutomaticRuntimeError::Rejected("The target journal disappeared after Save as copy".to_string())
-                                })?;
-                                current.confirm_save_as_copy_at(
-                                    &save_id.to_string(),
-                                    Some(destination_path.clone()),
-                                    epoch_seconds(),
-                                )?;
-                                self.persist_session(&current).await?;
-                                return Ok(AutomaticPublicationOutcome {
-                                    session_id: session.identity.stable_hash().to_string(),
-                                    snapshot_id: snapshot.snapshot_id.clone(),
-                                    save_id: save_id.to_string(),
-                                    destination_path,
-                                });
-                            }
-                            PostIntentCancelOutcome::StillUncertain => {
-                                let mut current = self.load_session(&session.identity).await.ok_or_else(|| {
-                                    AutomaticRuntimeError::Rejected(
-                                        "The target journal disappeared after unfenced Save as copy intent".to_string(),
-                                    )
-                                })?;
-                                current.mark_publication_uncertain(&save_id.to_string(), epoch_seconds())?;
-                                self.persist_session(&current).await?;
-                                return Err(AutomaticRuntimeError::Client(error));
-                            }
-                        },
-                        Err(_) => {
-                            let mut current = self.load_session(&session.identity).await.ok_or_else(|| {
-                                AutomaticRuntimeError::Rejected(
-                                    "The target journal disappeared after Save as copy cancel failure".to_string(),
-                                )
-                            })?;
-                            current.mark_publication_uncertain(&save_id.to_string(), epoch_seconds())?;
-                            self.persist_session(&current).await?;
-                            return Err(AutomaticRuntimeError::Client(error));
-                        }
-                    }
-                }
-                let mut current = self.load_session(&session.identity).await.ok_or_else(|| {
-                    AutomaticRuntimeError::Rejected("The target journal disappeared after Save as copy failed".to_string())
-                })?;
-                current.mark_publication_retryable_failure(&save_id.to_string())?;
-                self.persist_session(&current).await?;
-                Err(AutomaticRuntimeError::Client(error))
-            }
-            Err(error) => {
-                let mut current = self.load_session(&session.identity).await.ok_or_else(|| {
-                    AutomaticRuntimeError::Rejected("The target journal disappeared after Save as copy became uncertain".to_string())
-                })?;
-                current.mark_publication_uncertain(&save_id.to_string(), epoch_seconds())?;
-                self.persist_session(&current).await?;
-                Err(AutomaticRuntimeError::Client(error))
-            }
+        let response = self.publish_snapshot(&session.identity, &client, &grant, None, &intent).await?;
+        if response.state != NativeEditSaveState::Published || response.publication_certainty != NativeEditPublicationCertainty::Published {
+            return Err(AutomaticRuntimeError::Rejected(response.failure_message.unwrap_or_else(|| {
+                "Sambee did not publish the conflict copy. Check Companion status before retrying.".to_string()
+            })));
         }
+        Ok(AutomaticPublicationOutcome {
+            session_id: session.identity.stable_hash().to_string(),
+            snapshot_id: snapshot.snapshot_id,
+            save_id: save_id.to_string(),
+            destination_path: response.destination.publication_path,
+        })
     }
 
     /// Copy one scoped immutable snapshot to a caller-selected destination.
@@ -567,6 +391,7 @@ impl AutomaticNativeEditRuntime {
             check,
             applications,
             local_safety,
+            discard_review: session.discard_review(&safety_check),
         })
     }
 
@@ -700,12 +525,13 @@ impl AutomaticNativeEditRuntime {
         &self,
         scope: &AutomaticRuntimeScope,
         session_id: &str,
+        discard_version: &str,
         confirmed_discard_without_copy: bool,
     ) -> Result<(), AutomaticRuntimeError> {
         self.require_accepting()?;
         #[cfg(not(windows))]
         {
-            let _ = (scope, session_id, confirmed_discard_without_copy);
+            let _ = (scope, session_id, discard_version, confirmed_discard_without_copy);
             Err(AutomaticRuntimeError::UnsupportedPlatform)
         }
         #[cfg(windows)]
@@ -757,20 +583,20 @@ impl AutomaticNativeEditRuntime {
                 .await?
                 .ok_or_else(|| AutomaticRuntimeError::Rejected("The retained working file is missing.".to_string()))?;
 
-            if !session.has_confirmed_conflict_copy_for(&observed.content_digest) && !confirmed_discard_without_copy {
-                return Err(AutomaticRuntimeError::Rejected(
-                    "Confirm that you saved your local edit elsewhere or agree to discard it before continuing.".to_string(),
-                ));
-            }
-
             let check = RemovalCheck {
                 working_file: Some(observed),
                 file_identity_verified: true,
                 app_in_use: Some(false),
             };
-            if session.discard_eligibility(&check) != RemovalEligibility::Eligible {
+            let review = session.discard_review(&check).filter(|review| review.version == discard_version).ok_or_else(|| {
+                AutomaticRuntimeError::Rejected(
+                    "The local version changed since you reviewed it. Check Companion status and confirm the current version before discarding it."
+                        .to_string(),
+                )
+            })?;
+            if !review.conflict_copy_confirmed && !confirmed_discard_without_copy {
                 return Err(AutomaticRuntimeError::Rejected(
-                    "This conflicted copy no longer qualifies for discard. Refresh Companion status and retry.".to_string(),
+                    "Confirm that you saved your local edit elsewhere or agree to discard it before continuing.".to_string(),
                 ));
             }
 

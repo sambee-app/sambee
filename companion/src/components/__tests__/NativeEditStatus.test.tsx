@@ -41,6 +41,7 @@ const STATUS: NativeEditStatusResponse = {
       appUseAvailable: true,
       reclaimableBytes: null,
       discardReclaimableBytes: 4_800_000,
+      discardVersion: "reviewed-local-version",
       conflictCopyConfirmed: false,
       confirmedConflictCopyPath: null,
       actions: ["download_edited_copy", "stop_watching", "save_as_copy", "discard_local_edits"],
@@ -187,6 +188,7 @@ describe("NativeEditStatus", () => {
     await waitFor(() => {
       expect(invokeMock).toHaveBeenCalledWith("discard_native_edit_local_edits", {
         sessionId: "target-1",
+        discardVersion: "reviewed-local-version",
         confirmedDiscardWithoutCopy: true,
       });
     });

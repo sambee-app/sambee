@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use tauri::Emitter;
 
 use super::{
-    AutomaticNativeEditRuntime, AutomaticRuntimeError, AutomaticStorageSummary, DEFAULT_STORAGE_BUDGET_BYTES,
+    AutomaticNativeEditRuntime, AutomaticRuntimeError, AutomaticStorageSummary, RuntimeState, DEFAULT_STORAGE_BUDGET_BYTES,
     STORAGE_LEDGER_JOURNAL,
 };
 use crate::sync::automatic::{
@@ -46,7 +46,7 @@ impl AutomaticNativeEditRuntime {
     }
 
     pub(super) async fn refresh_working_accounting(&self) -> Result<(), AutomaticRuntimeError> {
-        let changed = {
+        {
             let mut state = self.inner.state.lock().await;
             let active_reservations = state.accounting.reservations().cloned().collect::<Vec<_>>();
             let rebuilt = rebuild_storage_accounting_for_layout(
@@ -55,32 +55,39 @@ impl AutomaticNativeEditRuntime {
                 &active_reservations,
                 state.accounting.budget_bytes(),
             );
-            let before = state.accounting.clone();
             state.accounting.replace_retained_from(&rebuilt);
-            state.accounting != before
-        };
-        if changed {
-            self.persist_storage_accounting().await?;
         }
-        Ok(())
+        self.persist_storage_accounting().await
     }
 
     /// Persist `storage-accounting.json` only when accounting values actually changed.
     pub(super) async fn persist_storage_accounting(&self) -> Result<(), AutomaticRuntimeError> {
-        let snapshot = {
-            let state = self.inner.state.lock().await;
-            if state.last_persisted_accounting.as_ref() == Some(&state.accounting) {
-                return Ok(());
-            }
-            state.accounting.clone()
-        };
-        atomic_write_json(&self.storage_ledger_path(), &snapshot)?;
-        {
+        let changed = {
             let mut state = self.inner.state.lock().await;
-            state.last_persisted_accounting = Some(snapshot);
+            let RuntimeState {
+                accounting,
+                last_persisted_accounting,
+                ..
+            } = &mut *state;
+            Self::persist_accounting_if_changed(&self.storage_ledger_path(), accounting, last_persisted_accounting)?
+        };
+        if changed {
+            let _ = self.inner.app.emit("automatic-native-edit-status-changed", ());
         }
-        let _ = self.inner.app.emit("automatic-native-edit-status-changed", ());
         Ok(())
+    }
+
+    fn persist_accounting_if_changed(
+        path: &Path,
+        current: &StorageAccounting,
+        last_persisted: &mut Option<StorageAccounting>,
+    ) -> Result<bool, AutomaticSyncError> {
+        if last_persisted.as_ref() == Some(current) {
+            return Ok(false);
+        }
+        atomic_write_json(path, current)?;
+        *last_persisted = Some(current.clone());
+        Ok(true)
     }
 
     pub(super) fn restore_storage_accounting(
@@ -302,6 +309,27 @@ fn storage_summary(usage: &StorageUsage, budget_bytes: u64) -> AutomaticStorageS
         outstanding_reservations: usage.outstanding_reservations,
         total_charged: usage.total_charged,
         shared_capture_allowance: usage.shared_capture_allowance,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failed_ledger_write_is_retried_without_another_accounting_change() {
+        let directory = tempfile::tempdir().unwrap();
+        let ledger = directory.path().join(STORAGE_LEDGER_JOURNAL);
+        std::fs::create_dir(&ledger).unwrap();
+        let accounting = StorageAccounting::new(1024);
+        let mut last_persisted = None;
+        let persist = |last: &mut _| AutomaticNativeEditRuntime::persist_accounting_if_changed(&ledger, &accounting, last);
+
+        assert!(persist(&mut last_persisted).is_err());
+        std::fs::remove_dir(&ledger).unwrap();
+        assert!(persist(&mut last_persisted).unwrap());
+        let disk: StorageAccounting = serde_json::from_slice(&std::fs::read(ledger).unwrap()).unwrap();
+        assert_eq!(disk, accounting);
     }
 }
 

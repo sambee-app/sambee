@@ -10,6 +10,7 @@ import type { UseCompanionNativeEditStatusResult } from "../../hooks/useCompanio
 import { formatDate, formatFileSize } from "../../pages/FileBrowser/formatters";
 import type {
   CompanionNativeEditAction,
+  CompanionNativeEditActionOptions,
   CompanionNativeEditSession,
   CompanionNativeEditStorageAction,
   CompanionNativeEditStorageActionOutcome,
@@ -112,7 +113,7 @@ export function CompanionStatusDialog({
   const executeAction = async (
     session: CompanionNativeEditSession,
     action: CompanionNativeEditAction,
-    options?: { confirmedDiscardWithoutCopy?: boolean }
+    options?: CompanionNativeEditActionOptions
   ) => {
     const actionKey = `${session.sessionId}:${action.id}`;
     setBusyAction(actionKey);
@@ -143,13 +144,14 @@ export function CompanionStatusDialog({
         message: actionErrorMessage(error, t("fileBrowser.companionStatus.messages.actionFailed")),
         error: true,
       });
+      if (action.id === "discard_local_edits") void status.refresh({ includeAppUse: true });
     } finally {
       setBusyAction(null);
     }
   };
 
   const requestAction = (session: CompanionNativeEditSession, action: CompanionNativeEditAction) => {
-    if (!action.safe) return;
+    if (!action.safe || (action.id === "discard_local_edits" && !session.discardVersion)) return;
     if (action.confirmationRequired) {
       setDiscardConfirmed(false);
       setPendingConfirmation({ kind: "session", session, action });
@@ -191,7 +193,7 @@ export function CompanionStatusDialog({
 
   const renderSession = (session: CompanionNativeEditSession) => {
     const sessionFeedback = feedback?.sessionId === session.sessionId ? feedback : null;
-    const safeActions = session.actions.filter((action) => action.safe);
+    const safeActions = session.actions.filter((action) => action.safe && (action.id !== "discard_local_edits" || session.discardVersion));
     return (
       <FormSurface key={session.sessionId} testId={`companion-session-${session.sessionId}`}>
         <Stack spacing={0.75}>
@@ -562,7 +564,9 @@ export function CompanionStatusDialog({
                   void executeAction(
                     pending.session,
                     pending.action,
-                    pending.action.id === "discard_local_edits" ? { confirmedDiscardWithoutCopy: confirmedWithoutCopy } : undefined
+                    pending.action.id === "discard_local_edits" && pending.session.discardVersion
+                      ? { confirmedDiscardWithoutCopy: confirmedWithoutCopy, discardVersion: pending.session.discardVersion }
+                      : undefined
                   );
                 } else {
                   void executeStorageAction(pending.action);

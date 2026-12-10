@@ -60,6 +60,11 @@ export type CompanionNativeEditStorageAction = Omit<CompanionNativeEditAction, "
   id: CompanionNativeEditStorageActionId;
 };
 
+export interface CompanionNativeEditActionOptions {
+  discardVersion?: string;
+  confirmedDiscardWithoutCopy?: boolean;
+}
+
 export interface CompanionNativeEditSession {
   sessionId: string;
   connectionId: string;
@@ -79,6 +84,7 @@ export interface CompanionNativeEditSession {
   sizeBytes: number | null;
   reclaimableBytes: number | null;
   discardReclaimableBytes?: number | null;
+  discardVersion?: string | null;
   conflictCopyConfirmed?: boolean;
   confirmedConflictCopyPath?: string | null;
   actions: readonly CompanionNativeEditAction[];

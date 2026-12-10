@@ -99,8 +99,9 @@ logger = get_logger(__name__)
 NATIVE_EDIT_PLATFORM = "windows"
 NATIVE_EDIT_URI_TOKEN_CLASS = NATIVE_EDIT_URI_CLASS
 NATIVE_EDIT_GRANT_TOKEN_PREFIX = "sng1"
-SAVE_AS_COPY_LOCK_SENTINEL = uuid.UUID(int=0)
+NO_EDIT_LOCK = uuid.UUID(int=0)
 SAVE_AS_COPY_OPERATION_ID = "save-as-copy"
+CANCELLED_UNSTARTED_OPERATION_ID = "cancelled-before-intent"
 
 _publication_slots = asyncio.Semaphore(NATIVE_EDIT_MAX_CONCURRENT_PUBLICATIONS)
 _grant_transfer_guards: WeakValueDictionary[uuid.UUID, asyncio.Semaphore] = WeakValueDictionary()
@@ -224,20 +225,14 @@ class NativeEditReleaseResponse(NativeEditPayload):
     released: bool
 
 
-class NativeEditSaveIntentRequest(NativeEditPayload):
-    save_id: uuid.UUID
-    destination_revision: int
+class NativeEditPublicationContent(NativeEditPayload):
     content_sha256: str
     content_size: int
     publication_mode: NativeEditPublicationMode
-    baseline_sha256: str | None = None
-    remote_sha256: str | None = None
 
-    @field_validator("content_sha256", "baseline_sha256", "remote_sha256")
+    @field_validator("content_sha256")
     @classmethod
-    def normalize_digest(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
+    def normalize_digest(cls, value: str) -> str:
         return normalize_sha256(value)
 
     @field_validator("content_size")
@@ -246,6 +241,18 @@ class NativeEditSaveIntentRequest(NativeEditPayload):
         if value < 0:
             raise ValueError("content_size cannot be negative")
         return value
+
+
+class NativeEditSaveIntentRequest(NativeEditPublicationContent):
+    save_id: uuid.UUID
+    destination_revision: int
+    baseline_sha256: str | None = None
+    remote_sha256: str | None = None
+
+    @field_validator("baseline_sha256", "remote_sha256")
+    @classmethod
+    def normalize_optional_digest(cls, value: str | None) -> str | None:
+        return normalize_sha256(value) if value is not None else None
 
 
 class NativeEditDestination(NativeEditPayload):
@@ -970,7 +977,7 @@ def _record_failure(
     code: str,
     message: str,
     retryable: bool,
-) -> None:
+) -> NativeEditPublicationReceipt:
     receipt = session.exec(select(NativeEditPublicationReceipt).where(NativeEditPublicationReceipt.save_id == intent.save_id)).first()
     if receipt is None:
         receipt = NativeEditPublicationReceipt(
@@ -1002,6 +1009,7 @@ def _record_failure(
     intent.updated_at = now
     session.add(intent)
     session.commit()
+    return receipt
 
 
 def _record_uncertain(session: Session, intent: NativeEditSaveIntent, message: str) -> None:
@@ -2082,7 +2090,7 @@ async def create_native_edit_save_as_copy_intent(
         content_size=body.content_size,
         baseline_sha256=body.baseline_sha256,
         remote_sha256=body.remote_sha256,
-        lock_id=SAVE_AS_COPY_LOCK_SENTINEL,
+        lock_id=NO_EDIT_LOCK,
         operation_id=SAVE_AS_COPY_OPERATION_ID,
         request_fingerprint=fingerprint,
     )
@@ -2599,67 +2607,80 @@ async def upload_native_edit_save_as_copy_content(
 @router.post("/publications/{save_id}/cancel", response_model=NativeEditPublicationResponse)
 async def cancel_native_edit_publication(
     save_id: uuid.UUID,
+    unstarted: NativeEditPublicationContent | None = None,
     grant_token: str = Depends(oauth2_scheme),
     device_id: str = Header(..., alias=NATIVE_EDIT_DEVICE_HEADER),
     session: Session = Depends(get_session),
 ) -> NativeEditPublicationResponse:
-    """Atomically fence an unstarted READY save intent so a delayed PUT cannot claim it."""
+    """Prevent any future upload for a READY or not-yet-created intent."""
 
+    cancel_code = "cancelled_before_upload"
     context = _authenticate_grant(grant_token, device_id=device_id, session=session)
     intent = session.get(NativeEditSaveIntent, save_id)
+    if intent is None and unstarted is not None:
+        grant = context.grant
+        # Use the same primary key as intent creation so either this fence or
+        # a concurrent POST wins. Never record a failure over a claimed upload.
+        fence = NativeEditSaveIntent(
+            save_id=save_id,
+            grant_id=grant.id,
+            user_id=grant.user_id,
+            device_id=grant.device_id,
+            server_scope=grant.server_scope,
+            connection_id=grant.connection_id,
+            destination_revision=grant.destination_revision,
+            destination_host=grant.destination_host,
+            destination_port=grant.destination_port,
+            destination_share=grant.destination_share,
+            destination_path_prefix=grant.destination_path_prefix,
+            target_path=grant.target_path,
+            destination_path=grant.target_path,
+            publication_mode=unstarted.publication_mode,
+            content_sha256=unstarted.content_sha256,
+            content_size=unstarted.content_size,
+            lock_id=NO_EDIT_LOCK,
+            operation_id=CANCELLED_UNSTARTED_OPERATION_ID,
+            request_fingerprint=CANCELLED_UNSTARTED_OPERATION_ID,
+        )
+        try:
+            receipt = _record_failure(
+                session,
+                fence,
+                code=cancel_code,
+                message="The save ID was fenced before the intent was created",
+                retryable=True,
+            )
+        except IntegrityError:
+            session.rollback()
+            intent = session.get(NativeEditSaveIntent, save_id)
+            if intent is None:
+                raise
+        else:
+            return _publication_response(fence, receipt)
     if intent is None or not _intent_belongs_to_grant_target(intent, context.grant):
         _raise_native_edit_error(
             status_code=status.HTTP_404_NOT_FOUND,
             code="receipt_not_found",
             message="The publication intent is not available for this background grant",
         )
-    cancel_time = _now()
-    cancel_code = "cancelled_before_upload"
-    cancel_message = "The save intent was cancelled before upload started"
-    cancel_result = session.connection().execute(
-        update(NativeEditSaveIntent)
-        .where(col(NativeEditSaveIntent.save_id) == intent.save_id)
-        .where(col(NativeEditSaveIntent.state) == NativeEditSaveState.READY)
-        .values(
-            state=NativeEditSaveState.FAILED,
-            failure_code=cancel_code,
-            failure_message=cancel_message,
-            failure_retryable=True,
-            completed_at=cancel_time,
-            updated_at=cancel_time,
+    if intent.state == NativeEditSaveState.READY:
+        cancel_result = session.connection().execute(
+            update(NativeEditSaveIntent)
+            .where(col(NativeEditSaveIntent.save_id) == intent.save_id)
+            .where(col(NativeEditSaveIntent.state) == NativeEditSaveState.READY)
+            .values(state=NativeEditSaveState.FAILED)
         )
-    )
-    if cancel_result.rowcount == 1:
-        session.refresh(intent)
-        receipt = session.exec(select(NativeEditPublicationReceipt).where(NativeEditPublicationReceipt.save_id == intent.save_id)).first()
-        if receipt is None:
-            receipt = NativeEditPublicationReceipt(
-                save_id=intent.save_id,
-                grant_id=intent.grant_id,
-                user_id=intent.user_id,
-                server_scope=intent.server_scope,
-                connection_id=intent.connection_id,
-                outcome=NativeEditReceiptOutcome.FAILED,
-                destination_host=intent.destination_host,
-                destination_port=intent.destination_port,
-                destination_share=intent.destination_share,
-                destination_path_prefix=intent.destination_path_prefix,
-                target_path=intent.target_path,
-                destination_path=intent.destination_path,
-                destination_revision=intent.destination_revision,
-                content_sha256=intent.content_sha256,
-                content_size=intent.content_size,
-                failure_code=cancel_code,
-                failure_message=cancel_message,
+        if cancel_result.rowcount == 1:
+            receipt = _record_failure(
+                session,
+                intent,
+                code=cancel_code,
+                message="The save intent was cancelled before upload started",
+                retryable=True,
             )
-            session.add(receipt)
-        session.commit()
+            return _publication_response(intent, receipt)
         session.refresh(intent)
-        session.refresh(receipt)
-        return _publication_response(intent, receipt)
 
-    session.rollback()
-    session.refresh(intent)
     receipt = session.exec(select(NativeEditPublicationReceipt).where(NativeEditPublicationReceipt.save_id == intent.save_id)).first()
     return _publication_response(intent, receipt, reused=True)
 

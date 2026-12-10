@@ -91,6 +91,7 @@ export interface NativeEditSessionStatus {
   appUseAvailable: boolean;
   reclaimableBytes: number | null;
   discardReclaimableBytes?: number | null;
+  discardVersion?: string | null;
   conflictCopyConfirmed?: boolean;
   confirmedConflictCopyPath?: string | null;
   actions: NativeEditAction[];

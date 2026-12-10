@@ -18,6 +18,7 @@ use tokio::io::{AsyncWrite, AsyncWriteExt};
 use tokio_util::io::ReaderStream;
 
 use crate::http_client::{classify_proxy_auth_intercept, format_proxy_auth_required_message, SambeeHttpClientStore};
+use crate::sync::automatic::NativeEditPublicationMode;
 
 /// Versioned API base path.
 #[cfg(test)]
@@ -479,15 +480,6 @@ impl fmt::Debug for NativeEditLockContext {
     }
 }
 
-/// The atomic publication behavior requested from the backend.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum NativeEditPublicationMode {
-    Replace,
-    CreateIfMissing,
-    SaveAsCopy,
-}
-
 /// Durable publication state.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -524,6 +516,14 @@ pub struct NativeEditSaveIntentRequest {
     pub publication_mode: NativeEditPublicationMode,
     pub baseline_sha256: Option<NativeEditSha256>,
     pub remote_sha256: Option<NativeEditSha256>,
+}
+
+/// Snapshot facts needed to fence a save ID before its intent exists.
+#[derive(Serialize)]
+pub struct UnstartedPublication {
+    pub publication_mode: NativeEditPublicationMode,
+    pub content_sha256: NativeEditSha256,
+    pub content_size: u64,
 }
 
 impl NativeEditSaveIntentRequest {
@@ -1207,15 +1207,20 @@ impl NativeEditClient {
         validate_publication_response(response, intent.save_id, OPERATION, RequestSemantics::Publication)
     }
 
-    /// Atomically fence an unstarted READY save intent on the server before discarding its save ID.
+    /// Atomically fence a READY intent or, with pre-upload proof, an absent intent.
     pub async fn cancel_publication(
         &self,
         grant: &NativeEditGrantContext,
         save_id: NativeEditId,
+        unstarted: Option<&UnstartedPublication>,
     ) -> Result<NativeEditPublicationResponse, NativeEditClientError> {
         const OPERATION: &str = "publication cancel";
         let save_id_segment = save_id.to_string();
         let request = self.grant_request(Method::POST, &["publications", &save_id_segment, "cancel"], grant);
+        let request = match unstarted {
+            Some(content) => request.json(content),
+            None => request,
+        };
         let response = self
             .send_json(
                 request,

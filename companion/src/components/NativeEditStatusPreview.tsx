@@ -28,6 +28,7 @@ const STATUS: NativeEditStatusResponse = {
       appUseAvailable: true,
       reclaimableBytes: null,
       discardReclaimableBytes: 4_800_000,
+      discardVersion: "preview-local-version",
       conflictCopyConfirmed: false,
       confirmedConflictCopyPath: null,
       actions: ["download_edited_copy", "save_as_copy", "discard_local_edits", "resume_watching"],

@@ -748,6 +748,15 @@ pub enum PublicationAttemptKind {
     SaveAsCopy,
 }
 
+/// Atomic publication behavior requested for a snapshot.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NativeEditPublicationMode {
+    Replace,
+    CreateIfMissing,
+    SaveAsCopy,
+}
+
 /// Durable identity and destination bound to one publication attempt.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct PublicationAttempt {
@@ -756,6 +765,10 @@ pub struct PublicationAttempt {
     pub started_at_epoch_seconds: u64,
     #[serde(default)]
     pub kind: PublicationAttemptKind,
+    /// Present only before Companion durably authorizes its first content PUT.
+    /// Older journals without this proof are treated as possibly having sent it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unstarted_mode: Option<NativeEditPublicationMode>,
 }
 
 impl PublicationAttempt {
@@ -795,12 +808,25 @@ impl PublicationAttempt {
             destination_revision,
             started_at_epoch_seconds,
             kind,
+            unstarted_mode: None,
         })
+    }
+
+    #[cfg(any(windows, test))]
+    pub fn before_upload(mut self, mode: NativeEditPublicationMode) -> Self {
+        self.unstarted_mode = Some(mode);
+        self
     }
 
     fn validate(&self) -> Result<(), AutomaticSyncError> {
         if self.save_id.is_empty() || self.save_id.len() > MAX_GRANT_REFERENCE_BYTES || self.save_id.chars().any(char::is_control) {
             return Err(AutomaticSyncError::Invariant("invalid save reference"));
+        }
+        if self
+            .unstarted_mode
+            .is_some_and(|mode| (mode == NativeEditPublicationMode::SaveAsCopy) != (self.kind == PublicationAttemptKind::SaveAsCopy))
+        {
+            return Err(AutomaticSyncError::Invariant("publication mode does not match the saved attempt"));
         }
         require_identity_value("destination revision", &self.destination_revision)
             .map_err(|_| AutomaticSyncError::Invariant("invalid publication destination revision"))
@@ -1262,6 +1288,12 @@ pub struct WorkingFileObservation {
     pub content_digest: ContentDigest,
     pub byte_length: u64,
     pub observed_at_epoch_seconds: u64,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DiscardReview {
+    pub version: String,
+    pub conflict_copy_confirmed: bool,
 }
 
 /// Removal blockers determined without touching the filesystem.
@@ -1765,6 +1797,21 @@ impl TargetSession {
         Ok(snapshot)
     }
 
+    #[cfg(any(windows, test))]
+    pub fn record_content_upload_possible(&mut self, save_id: &str) -> Result<(), AutomaticSyncError> {
+        let attempt = self
+            .queue
+            .entries
+            .iter_mut()
+            .find_map(|entry| match &mut entry.delivery {
+                SnapshotDeliveryState::InFlight { attempt } if attempt.save_id == save_id => Some(attempt),
+                _ => None,
+            })
+            .ok_or(AutomaticSyncError::MissingRecord("in-flight publication"))?;
+        attempt.unstarted_mode = None;
+        Ok(())
+    }
+
     /// Mark a sent publication uncertain. No replacement capture may overtake
     /// it.
     pub fn mark_publication_uncertain(&mut self, save_id: &str, now: u64) -> Result<(), AutomaticSyncError> {
@@ -1953,6 +2000,30 @@ impl TargetSession {
         self.confirmed_conflict_copy_digest.as_ref() == Some(working_digest)
     }
 
+    pub fn discard_review(&self, check: &RemovalCheck) -> Option<DiscardReview> {
+        if self.discard_eligibility(check) != RemovalEligibility::Eligible {
+            return None;
+        }
+        let working = check.working_file.as_ref()?;
+        let mut hash = Sha256::new();
+        hash.update(self.identity.stable_hash().as_bytes());
+        hash.update(working.content_digest.as_str().as_bytes());
+        hash.update(working.byte_length.to_le_bytes());
+        for entry in self.queue.entries() {
+            hash.update([0]);
+            hash.update(entry.snapshot.snapshot_id.as_bytes());
+        }
+        Some(DiscardReview {
+            version: hex::encode(hash.finalize()),
+            conflict_copy_confirmed: self.has_confirmed_conflict_copy_for(&working.content_digest)
+                && self
+                    .queue
+                    .entries()
+                    .iter()
+                    .all(|entry| entry.snapshot.content_digest == working.content_digest),
+        })
+    }
+
     /// Enter terminal removed state after the verified conflicted working file
     /// has been deleted via `remove_confirmed_file`, scheduling conflicted
     /// snapshot cleanup and wiping the local protected grant secret.
@@ -1976,16 +2047,10 @@ impl TargetSession {
         now: u64,
     ) -> Result<Vec<SnapshotCleanupRecord>, AutomaticSyncError> {
         self.require_active()?;
-        if self.discard_eligibility(check) != RemovalEligibility::Eligible {
-            return Err(AutomaticSyncError::InvalidTransition(
-                "only a stopped conflicted target with no uncertain publication or pending capture can be discarded",
-            ));
-        }
-        let working = check
-            .working_file
-            .as_ref()
-            .ok_or(AutomaticSyncError::InvalidTransition("working file observation is required"))?;
-        if !self.has_confirmed_conflict_copy_for(&working.content_digest) && !confirmed_discard_without_copy {
+        let review = self.discard_review(check).ok_or(AutomaticSyncError::InvalidTransition(
+            "only a stopped conflicted target with no uncertain publication or pending capture can be discarded",
+        ))?;
+        if !review.conflict_copy_confirmed && !confirmed_discard_without_copy {
             return Err(AutomaticSyncError::InvalidTransition(
                 "explicit confirmation is required before discarding uncopied local edits",
             ));
@@ -4249,6 +4314,35 @@ mod tests {
     }
 
     #[test]
+    fn restart_preserves_pre_upload_proof_but_never_infers_it_for_older_journals() {
+        let mut target = session("/docs/restart.docx");
+        target.begin_capture("capture-1", 1).unwrap();
+        let edit = snapshot(1, b"saved edit");
+        target.complete_capture(edit.clone(), 2).unwrap();
+        let attempt = PublicationAttempt::new("save-1", &target.scope.destination_revision, 3).unwrap();
+        let mut older_target = target.clone();
+        older_target.begin_publication(attempt.clone()).unwrap();
+
+        target
+            .begin_publication(attempt.before_upload(NativeEditPublicationMode::Replace))
+            .unwrap();
+        let mut uploaded_target = target.clone();
+        uploaded_target.record_content_upload_possible("save-1").unwrap();
+
+        for (target, expected) in [
+            (target, Some(NativeEditPublicationMode::Replace)),
+            (uploaded_target, None),
+            (older_target, None),
+        ] {
+            let mut restored: TargetSession = serde_json::from_slice(&serde_json::to_vec(&target).unwrap()).unwrap();
+            restored.reconcile_after_restart(Some(&observation(&target)), &BTreeSet::from([edit.snapshot_id.clone()]), 4);
+            assert_eq!(restored.uncertain_save.as_ref().unwrap().attempt.unstarted_mode, expected);
+            assert_eq!(restored.queue.entries()[0].snapshot, edit);
+            restored.validate().unwrap();
+        }
+    }
+
+    #[test]
     fn lock_recovery_confirms_only_exact_never_sent_content() {
         let mut session = session("/docs/already-present.docx");
         session.begin_capture("capture-1", 1).unwrap();
@@ -4542,6 +4636,11 @@ mod tests {
         );
         target.stop_watching().unwrap();
         assert_eq!(target.discard_eligibility(&check), RemovalEligibility::Eligible);
+        let reviewed = target.discard_review(&check).unwrap();
+        let mut unevaluated_save = check.clone();
+        let working = unevaluated_save.working_file.as_mut().unwrap();
+        working.content_digest = ContentDigest::from_bytes(b"new local changes");
+        assert_ne!(target.discard_review(&unevaluated_save).unwrap().version, reviewed.version);
 
         // Without confirmed conflict copy, unconfirmed discard is rejected.
         assert!(target.mark_discarded(&check, false, 4).is_err());

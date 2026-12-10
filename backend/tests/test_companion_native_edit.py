@@ -746,6 +746,17 @@ def test_successful_publication_and_receipt_without_live_lock(
     assert receipt.status_code == 200
     assert receipt.json()["publication_certainty"] == "confirmed_published"
     assert receipt.json()["destination"]["publication_path"] == TARGET_PATH
+    late_cancel = client.post(
+        f"{BASE_URL}/publications/{save_id}/cancel",
+        headers=grant_headers(grant),
+        json={
+            "content_sha256": hashlib.sha256(content).hexdigest(),
+            "content_size": len(content),
+            "publication_mode": "replace",
+        },
+    )
+    assert late_cancel.status_code == 200
+    assert late_cancel.json()["publication_certainty"] == "confirmed_published"
 
 
 def test_duplicate_intent_reuses_but_reused_save_id_with_new_data_conflicts(
@@ -1490,6 +1501,58 @@ def test_ready_intent_blocks_second_intent_until_cancelled_and_fences_delayed_pu
     assert memory_native_edit_backend.published_content == second_content
 
 
+@pytest.mark.parametrize("mode", ["replace", "save_as_copy"])
+def test_fencing_an_unstarted_save_blocks_a_delayed_intent(
+    mode: str,
+    client: TestClient,
+    auth_headers_admin: dict[str, str],
+    test_connection: Connection,
+    memory_native_edit_backend: MemoryNativeEditBackend,
+) -> None:
+    grant = issue_grant(client, auth_headers_admin, test_connection)
+    lock = acquire_lock(client, grant)
+    save_id = uuid.uuid4()
+    receipt_url = f"{BASE_URL}/publications/{save_id}"
+    content = b"saved before the restart"
+    snapshot = {
+        "content_sha256": hashlib.sha256(content).hexdigest(),
+        "content_size": len(content),
+        "publication_mode": mode,
+    }
+
+    assert client.get(receipt_url, headers=grant_headers(grant)).status_code == 404
+    assert client.post(f"{receipt_url}/cancel", headers=grant_headers(grant)).status_code == 404
+    fenced = client.post(f"{receipt_url}/cancel", headers=grant_headers(grant), json=snapshot)
+    assert fenced.status_code == 200
+    assert fenced.json()["publication_certainty"] == "confirmed_failed"
+    assert fenced.json()["receipt_available"] is True
+    assert fenced.json()["failure_retryable"] is True
+
+    if mode == "save_as_copy":
+        intent_url = f"{BASE_URL}/publications/save-as-copy/intents"
+        headers = grant_headers(grant)
+    else:
+        intent_url = f"{BASE_URL}/publications/intents"
+        headers = operation_headers(lock)
+    delayed = client.post(
+        intent_url,
+        headers=headers,
+        json={
+            **snapshot,
+            "save_id": str(save_id),
+            "destination_revision": lock["destination_revision"],
+            "baseline_sha256": hashlib.sha256(b"baseline").hexdigest(),
+            "remote_sha256": hashlib.sha256(b"baseline").hexdigest(),
+        },
+    )
+    assert delayed.status_code == 409
+    assert delayed.json()["detail"]["code"] == "save_id_reused"
+    receipt = client.get(receipt_url, headers=grant_headers(grant))
+    assert receipt.status_code == 200
+    assert receipt.json()["publication_certainty"] == "confirmed_failed"
+    assert memory_native_edit_backend.publications == 0
+
+
 def test_concurrent_intent_integrity_error_returns_existing_receipt(
     client: TestClient,
     auth_headers_admin: dict[str, str],
@@ -1689,5 +1752,3 @@ def test_lock_reconciliation_translates_size_change_and_smb_sharing_violation_to
     assert session.exec(select(EditLock)).all() == []
 
     memory_native_edit_backend.read_file = original_read  # type: ignore[method-assign]
-
-

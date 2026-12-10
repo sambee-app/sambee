@@ -44,6 +44,7 @@ function session(overrides: Partial<CompanionNativeEditSession> = {}): Companion
     ],
     discardReclaimableBytes: 24_690,
     conflictCopyConfirmed: false,
+    discardVersion: "reviewed-local-version",
     confirmedConflictCopyPath: null,
     ...overrides,
   };
@@ -272,7 +273,7 @@ describe("CompanionStatusDialog", () => {
   it("requires explicit discard confirmation and shows local version and estimated reclaimed space", async () => {
     const status = result();
     const user = userEvent.setup();
-    renderWithStyles(
+    const { rerender } = renderWithStyles(
       <SambeeThemeProvider>
         <CompanionStatusDialog open onClose={vi.fn()} status={status} onOpenLocalDrivesSettings={vi.fn()} />
       </SambeeThemeProvider>
@@ -290,11 +291,24 @@ describe("CompanionStatusDialog", () => {
     expect(confirmButton).toBeDisabled();
     expect(status.performAction).not.toHaveBeenCalled();
 
+    rerender(
+      <SambeeThemeProvider>
+        <CompanionStatusDialog
+          open
+          onClose={vi.fn()}
+          status={{ ...status, activity: activity({ sessions: [session({ discardVersion: "later-local-version" })] }) }}
+          onOpenLocalDrivesSettings={vi.fn()}
+        />
+      </SambeeThemeProvider>
+    );
     await user.click(within(confirmation).getByRole("checkbox", { name: /saved my local edit elsewhere/i }));
     expect(confirmButton).toBeEnabled();
     await user.click(confirmButton);
     await waitFor(() =>
-      expect(status.performAction).toHaveBeenCalledWith("session-1", "discard_local_edits", { confirmedDiscardWithoutCopy: true })
+      expect(status.performAction).toHaveBeenCalledWith("session-1", "discard_local_edits", {
+        confirmedDiscardWithoutCopy: true,
+        discardVersion: "reviewed-local-version",
+      })
     );
   });
 

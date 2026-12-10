@@ -17,6 +17,7 @@ import { type CompanionDriveCapacityListing, isApiError } from "../types";
 import {
   COMPANION_NATIVE_EDIT_CONTRACT_VERSION,
   type CompanionNativeEditActionId,
+  type CompanionNativeEditActionOptions,
   type CompanionNativeEditActionResult,
   type CompanionNativeEditDownload,
   type CompanionNativeEditScope,
@@ -327,6 +328,7 @@ function parseNativeEditSession(value: unknown): CompanionNativeEditSession {
     sizeBytes: optionalNumber(record, "size_bytes"),
     reclaimableBytes: optionalNumber(record, "reclaimable_bytes"),
     discardReclaimableBytes: optionalNumber(record, "discard_reclaimable_bytes"),
+    discardVersion: optionalString(record, "discard_version"),
     conflictCopyConfirmed: record["conflict_copy_confirmed"] === true,
     confirmedConflictCopyPath: optionalString(record, "confirmed_conflict_copy_path"),
     actions: actions.map(parseNativeEditAction),
@@ -728,8 +730,11 @@ class CompanionService {
     scope: CompanionNativeEditScope,
     sessionId: string,
     action: CompanionNativeEditActionId,
-    options?: { signal?: AbortSignal; confirmedDiscardWithoutCopy?: boolean }
+    options?: CompanionNativeEditActionOptions & { signal?: AbortSignal }
   ): Promise<CompanionNativeEditActionResult> {
+    if (action === "discard_local_edits" && !options?.discardVersion) {
+      throw new Error("Refresh Companion status and confirm the local version before discarding it.");
+    }
     const normalized = normalizeNativeEditScope(scope);
     const path = `${COMPANION_NATIVE_EDIT_ROOT}/sessions/${encodeURIComponent(sessionId)}/action`;
     const headers = await this.buildNativeEditAuthHeaders("POST", path);
@@ -741,6 +746,7 @@ class CompanionService {
         contract_version: COMPANION_NATIVE_EDIT_CONTRACT_VERSION,
         action,
         ...(options?.confirmedDiscardWithoutCopy ? { confirmed_discard_without_copy: true } : {}),
+        ...(options?.discardVersion ? { discard_version: options.discardVersion } : {}),
       },
       { headers, ...(options?.signal ? { signal: options.signal } : {}) }
     );

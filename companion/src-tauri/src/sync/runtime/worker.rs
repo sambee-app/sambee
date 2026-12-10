@@ -29,13 +29,14 @@ use crate::sync::automatic::{
 };
 #[cfg(windows)]
 use crate::sync::automatic::{
-    digest_file_bounded, CaptureEnqueueOutcome, ContentDigest, ObservationState, PublicationAttempt, PublicationAttemptKind,
-    SnapshotAccountingRetention, SnapshotRecord, StateTransitionResult, StorageEntryKind, TargetLifecycle, WorkingCopyLocation,
+    digest_file_bounded, CaptureEnqueueOutcome, ContentDigest, NativeEditPublicationMode, ObservationState, PublicationAttempt,
+    PublicationAttemptKind, SnapshotAccountingRetention, SnapshotRecord, StateTransitionResult, StorageEntryKind, TargetLifecycle,
+    TargetSession, WorkingCopyLocation,
 };
 #[cfg(windows)]
 use crate::sync::native_edit_client::{
-    NativeEditClient, NativeEditClientError, NativeEditId, NativeEditPublicationMode, NativeEditPublicationResponse,
-    NativeEditRemoteState, NativeEditSaveIntentRequest, NativeEditSha256,
+    NativeEditClient, NativeEditClientError, NativeEditGrantContext, NativeEditId, NativeEditOperationContext,
+    NativeEditPublicationResponse, NativeEditRemoteState, NativeEditSaveIntentRequest, NativeEditSha256, UnstartedPublication,
 };
 #[cfg(any(windows, test))]
 use crate::sync::native_edit_client::{NativeEditPublicationCertainty, NativeEditSaveState};
@@ -160,7 +161,7 @@ impl AutomaticNativeEditRuntime {
                         safe_runtime_error_message(&error)
                     );
                 }
-                if let Err(error) = runtime.process_session_receipt(&identity).await {
+                if let Err(error) = runtime.process_session_receipt(&identity, false).await {
                     warn!(
                         "Automatic receipt reconciliation failed for target {}: {}",
                         identity.stable_hash(),
@@ -320,8 +321,6 @@ impl AutomaticNativeEditRuntime {
                 return Ok(());
             }
         }
-        self.persist_storage_accounting().await?;
-
         // Reservation succeeded: clear any prior storage attention on `session`
         // before calling `begin_capture`.
         if session.attention.as_ref().is_some_and(|attention| {
@@ -353,7 +352,7 @@ impl AutomaticNativeEditRuntime {
                 selected_relative_path: &selected,
                 staging_directory_relative_path: &staging,
                 limits: CaptureLimits {
-                    max_bytes: MAX_CAPTURE_BYTES,
+                    max_bytes: size,
                     ..CaptureLimits::default()
                 },
             })
@@ -363,6 +362,11 @@ impl AutomaticNativeEditRuntime {
 
         let captured = match capture {
             Ok(captured) => captured,
+            Err(CaptureError::FileTooLarge { .. }) => {
+                self.abort_capture_after_error(identity, &reservation_id).await?;
+                self.defer_capture(identity, &CaptureError::ConcurrentWrite).await;
+                return Ok(());
+            }
             Err(
                 error @ (CaptureError::WaitingForWriter
                 | CaptureError::SharingViolation
@@ -549,16 +553,6 @@ impl AutomaticNativeEditRuntime {
             };
 
             let save_id = NativeEditId::new(Uuid::new_v4());
-            let attempt = PublicationAttempt::new(save_id.to_string(), grant.destination_revision.to_string(), epoch_seconds())?;
-            let snapshot = {
-                let mut current = self
-                    .load_session(identity)
-                    .await
-                    .ok_or_else(|| AutomaticRuntimeError::Rejected("Target journal disappeared before publication".to_string()))?;
-                let durable = current.begin_publication(attempt)?;
-                self.persist_session(&current).await?;
-                durable
-            };
             let intent = NativeEditSaveIntentRequest {
                 save_id,
                 destination_revision: grant.destination_revision,
@@ -571,199 +565,105 @@ impl AutomaticNativeEditRuntime {
                     .and_then(|digest| NativeEditSha256::parse(digest.as_str().trim_start_matches("sha256:")).ok()),
                 remote_sha256: lock.remote_content.sha256.clone(),
             };
-            let snapshot_path = self.inner.store.layout().snapshot_path(identity, &snapshot)?;
-            let exchange = self
-                .with_lock_heartbeat(client.clone(), &lock, async {
-                    match client.create_publication_intent(lock.operation(), &intent).await {
-                        Ok(created_intent) => PublicationExchangeResult::UploadCompleted {
-                            result: client
-                                .publish_content_from_path(lock.operation(), &created_intent, &snapshot_path)
-                                .await,
-                        },
-                        Err(error) => PublicationExchangeResult::IntentFailed(error),
-                    }
-                })
-                .await;
-            let publication_result = self
-                .finish_publication_result(identity, save_id, &client, &grant, exchange)
+            let result = self
+                .with_lock_heartbeat(
+                    client.clone(),
+                    &lock,
+                    self.publish_snapshot(identity, &client, &grant, Some(lock.operation()), &intent),
+                )
                 .await;
             if let Err(error) = client.release_lock(lock.operation()).await {
                 warn!("Could not release the publication lock after result handling; it will expire: {error}");
             }
             drop(permit);
-            publication_result
+            result.map(|_| ())
         }
     }
 
     #[cfg(windows)]
-    async fn finish_publication_result(
+    pub(super) async fn publish_snapshot(
         &self,
         identity: &TargetIdentity,
-        save_id: NativeEditId,
         client: &NativeEditClient,
-        grant: &crate::sync::native_edit_client::NativeEditGrantContext,
-        exchange: PublicationExchangeResult,
-    ) -> Result<(), AutomaticRuntimeError> {
-        let (intent_was_created, result) = match exchange {
-            PublicationExchangeResult::IntentFailed(error) => (false, Err(error)),
-            PublicationExchangeResult::UploadCompleted { result } => (true, result),
+        grant: &NativeEditGrantContext,
+        operation: Option<&NativeEditOperationContext>,
+        request: &NativeEditSaveIntentRequest,
+    ) -> Result<NativeEditPublicationResponse, AutomaticRuntimeError> {
+        let save_id = request.save_id;
+        let save_ref = save_id.to_string();
+        let is_copy = request.publication_mode == NativeEditPublicationMode::SaveAsCopy;
+        debug_assert_eq!(is_copy, operation.is_none());
+        let attempt = if is_copy {
+            PublicationAttempt::new_save_as_copy(&save_ref, grant.destination_revision.to_string(), epoch_seconds())?
+        } else {
+            PublicationAttempt::new(&save_ref, grant.destination_revision.to_string(), epoch_seconds())?
         };
-        match result {
-            Ok(response)
-                if response.state == NativeEditSaveState::Published
-                    && response.publication_certainty == NativeEditPublicationCertainty::Published =>
-            {
-                let cleanup = {
-                    let mut session = self
-                        .load_session(identity)
-                        .await
-                        .ok_or_else(|| AutomaticRuntimeError::Rejected("Target journal disappeared after publication".to_string()))?;
-                    let cleanup = session.confirm_publication(&save_id.to_string(), epoch_seconds())?;
-                    self.persist_session(&session).await?;
-                    cleanup
-                };
-                self.cleanup_authorized_snapshot(identity, &cleanup).await?;
-            }
-            Ok(response)
-                if response.state == NativeEditSaveState::Failed
-                    && response.publication_certainty == NativeEditPublicationCertainty::Failed
-                    && response.failure_retryable =>
-            {
-                let mut session = self
-                    .load_session(identity)
-                    .await
-                    .ok_or_else(|| AutomaticRuntimeError::Rejected("Target journal disappeared after confirmed failure".to_string()))?;
-                session.mark_publication_retryable_failure(&save_id.to_string())?;
-                self.persist_session(&session).await?;
-                self.defer_publication(identity, Duration::from_secs(2)).await;
-            }
-            Ok(response)
-                if response.state == NativeEditSaveState::Failed
-                    && response.publication_certainty == NativeEditPublicationCertainty::Failed =>
-            {
-                let mut session = self
-                    .load_session(identity)
-                    .await
-                    .ok_or_else(|| AutomaticRuntimeError::Rejected("Target journal disappeared after confirmed rejection".to_string()))?;
-                if response.failure_code.as_deref() == Some("destination_conflict") {
-                    session.mark_publication_retryable_failure(&save_id.to_string())?;
-                    self.persist_session(&session).await?;
-                    self.schedule_publication_now(identity).await;
-                } else {
-                    session.confirm_terminal_failure(
-                        &save_id.to_string(),
-                        attention_for_failure_code(response.failure_code.as_deref()),
-                        epoch_seconds(),
-                    )?;
-                    self.persist_session(&session).await?;
-                }
-            }
-            Ok(_) => {
-                let mut session = self.load_session(identity).await.ok_or_else(|| {
-                    AutomaticRuntimeError::Rejected("Target journal disappeared after an inconclusive publication".to_string())
-                })?;
-                session.mark_publication_uncertain(&save_id.to_string(), epoch_seconds())?;
-                self.persist_session(&session).await?;
-            }
-            Err(error) => {
-                let can_retry_without_fencing = error.is_request_replay_safe()
-                    || matches!(error, NativeEditClientError::LockConflictOrLost { .. })
-                    || matches!(
-                        &error,
-                        NativeEditClientError::AuthorizationExpiredOrRevoked { problem }
-                            if problem.code.as_deref() == Some("operation_authorization_expired")
-                    );
-                let is_destination_conflict = matches!(
-                    &error,
-                    NativeEditClientError::ContentConflict { problem } if problem.code.as_deref() == Some("destination_conflict")
-                );
-                let confirmed_non_uncertain = can_retry_without_fencing
-                    || is_destination_conflict
-                    || is_confirmed_non_uncertain_error(&error);
+        let mut session = self
+            .load_session(identity)
+            .await
+            .ok_or(AutomaticSyncError::MissingRecord("target journal"))?;
+        let snapshot = session.begin_publication(attempt.before_upload(request.publication_mode))?;
+        let snapshot_path = self.inner.store.layout().snapshot_path(identity, &snapshot)?;
+        self.persist_session(&session).await?;
 
-                if !confirmed_non_uncertain {
-                    let mut session = self.load_session(identity).await.ok_or_else(|| {
-                        AutomaticRuntimeError::Rejected("Target journal disappeared after publication uncertainty".to_string())
-                    })?;
-                    session.mark_publication_uncertain(&save_id.to_string(), epoch_seconds())?;
-                    self.persist_session(&session).await?;
-                    return Err(error.into());
-                }
-
-                // If POST /intents already persisted a READY save intent on the
-                // server, fence it before discarding save_id so a subsequent
-                // attempt cannot deadlock on 409 prior_save_intent_active.
-                if intent_was_created {
-                    match client.cancel_publication(grant, save_id).await {
-                        Ok(cancel_response) => match classify_post_intent_cancel_outcome(
-                            cancel_response.state,
-                            cancel_response.publication_certainty,
-                        ) {
-                            PostIntentCancelOutcome::FencedFailed => {}
-                            PostIntentCancelOutcome::AlreadyPublished => {
-                                let cleanup = {
-                                    let mut session = self.load_session(identity).await.ok_or_else(|| {
-                                        AutomaticRuntimeError::Rejected(
-                                            "Target journal disappeared after publication confirmation".to_string(),
-                                        )
-                                    })?;
-                                    let cleanup = session.confirm_publication(&save_id.to_string(), epoch_seconds())?;
-                                    self.persist_session(&session).await?;
-                                    cleanup
-                                };
-                                self.cleanup_authorized_snapshot(identity, &cleanup).await?;
-                                return Ok(());
-                            }
-                            PostIntentCancelOutcome::StillUncertain => {
-                                let mut session = self.load_session(identity).await.ok_or_else(|| {
-                                    AutomaticRuntimeError::Rejected(
-                                        "Target journal disappeared after unfenced publication intent".to_string(),
-                                    )
-                                })?;
-                                session.mark_publication_uncertain(&save_id.to_string(), epoch_seconds())?;
-                                self.persist_session(&session).await?;
-                                self.defer_publication(identity, Duration::from_secs(5)).await;
-                                return Ok(());
-                            }
-                        },
-                        Err(_) => {
-                            let mut session = self.load_session(identity).await.ok_or_else(|| {
-                                AutomaticRuntimeError::Rejected(
-                                    "Target journal disappeared after cancel failure".to_string(),
-                                )
-                            })?;
-                            session.mark_publication_uncertain(&save_id.to_string(), epoch_seconds())?;
-                            self.persist_session(&session).await?;
-                            self.defer_publication(identity, Duration::from_secs(5)).await;
-                            return Ok(());
-                        }
+        let created = match operation {
+            Some(operation) => client.create_publication_intent(operation, request).await,
+            None => client.create_save_as_copy_intent(grant, request).await,
+        };
+        let mut unstarted_mode = Some(request.publication_mode);
+        let result = match created {
+            Ok(response) if publication_is_ready(&response) => {
+                verify_publication_scope(&response, grant, &snapshot, is_copy)?;
+                session.record_content_upload_possible(&save_ref)?;
+                self.persist_session(&session).await?;
+                unstarted_mode = None;
+                match operation {
+                    Some(operation) => client.publish_content_from_path(operation, &response, &snapshot_path).await,
+                    None => {
+                        client
+                            .publish_save_as_copy_content_from_path(grant, &response, &snapshot_path)
+                            .await
                     }
                 }
-
-                if can_retry_without_fencing {
-                    let mut session = self.load_session(identity).await.ok_or_else(|| {
-                        AutomaticRuntimeError::Rejected("Target journal disappeared after a pre-dispatch failure".to_string())
-                    })?;
-                    session.mark_publication_retryable_failure(&save_id.to_string())?;
-                    self.persist_session(&session).await?;
-                    self.defer_publication(identity, Duration::from_secs(2)).await;
-                } else if is_destination_conflict {
-                    let mut session = self.load_session(identity).await.ok_or_else(|| {
-                        AutomaticRuntimeError::Rejected("Target journal disappeared after destination conflict".to_string())
-                    })?;
-                    session.mark_publication_retryable_failure(&save_id.to_string())?;
-                    self.persist_session(&session).await?;
-                    self.schedule_publication_now(identity).await;
+            }
+            result => result,
+        };
+        let (receipt, original_error) = match result {
+            Ok(response) => (Some(response), None),
+            Err(error) => {
+                let receipt = if unstarted_mode.is_some() || is_confirmed_non_uncertain_error(&error) {
+                    match fence_publication(client, grant, save_id, unstarted_mode, &snapshot).await {
+                        Ok(response) => Some(response),
+                        Err(error) => {
+                            warn!("Could not fence native-edit save {save_id}; will reconcile its receipt: {error}");
+                            None
+                        }
+                    }
                 } else {
-                    let mut session = self.load_session(identity).await.ok_or_else(|| {
-                        AutomaticRuntimeError::Rejected("Target journal disappeared after confirmed publication rejection".to_string())
-                    })?;
-                    session.confirm_terminal_failure(&save_id.to_string(), attention_for_client_error(&error), epoch_seconds())?;
-                    self.persist_session(&session).await?;
-                }
+                    None
+                };
+                (receipt, Some(error))
+            }
+        };
+        if let Some(response) = receipt {
+            verify_publication_scope(&response, grant, &snapshot, is_copy)?;
+            let outcome = self
+                .record_publication_receipt(&mut session, &response, is_copy, original_error.as_ref())
+                .await?;
+            if outcome == LocalOnlyReceiptOutcome::Published {
+                return Ok(response);
+            }
+            if outcome == LocalOnlyReceiptOutcome::Failed {
+                return original_error.map_or(Ok(response), |error| Err(error.into()));
             }
         }
-        Ok(())
+        session.mark_publication_uncertain(&save_ref, epoch_seconds())?;
+        self.persist_session(&session).await?;
+        self.defer_publication(identity, Duration::from_secs(5)).await;
+        Err(original_error.map_or_else(
+            || AutomaticRuntimeError::Rejected("Sambee did not confirm the save. Check publication status before retrying.".to_string()),
+            AutomaticRuntimeError::Client,
+        ))
     }
 
     async fn process_pending_grant_revocation(&self, identity: &TargetIdentity) -> Result<(), AutomaticRuntimeError> {
@@ -801,190 +701,152 @@ impl AutomaticNativeEditRuntime {
         }
     }
 
-    pub(super) async fn process_session_receipt(&self, identity: &TargetIdentity) -> Result<(), AutomaticRuntimeError> {
+    pub(super) async fn process_session_receipt(&self, identity: &TargetIdentity, force: bool) -> Result<(), AutomaticRuntimeError> {
         #[cfg(not(windows))]
         {
-            let _ = identity;
+            let _ = (identity, force);
             Ok(())
         }
         #[cfg(windows)]
         {
-            let session = match self.load_session(identity).await {
+            if !force
+                && self
+                    .retry_state(identity)
+                    .await
+                    .publication_not_before
+                    .is_some_and(|time| time > std::time::Instant::now())
+            {
+                return Ok(());
+            }
+            let mut session = match self.load_session(identity).await {
                 Some(session) => session,
                 None => return Ok(()),
             };
-            if let Some(pause) = session.local_only_pause.clone() {
-                if pause.resume_verified_at_epoch_seconds.is_some() {
-                    return Ok(());
-                }
-                if session.attention.as_ref().is_some_and(|attention| {
-                    attention.reason == AttentionReason::AuthorizationRecoveryRequired
-                }) {
-                    return Ok(());
-                }
-                let save_id = NativeEditId::parse(&pause.attempt.save_id)?;
-                let Some(grant) = self.decrypt_grant_for_background(&session).await? else {
-                    return Ok(());
-                };
-                let client = NativeEditClient::new(self.server_url_for_session(&session)?, &self.inner.http_clients)?;
-                let mut receipt = match client.lookup_publication(&grant, save_id).await {
-                    Ok(receipt) => receipt,
-                    Err(error) if error.is_request_replay_safe() => {
-                        self.defer_publication(identity, Duration::from_secs(5)).await;
-                        return Ok(());
-                    }
-                    Err(error) => return Err(error.into()),
-                };
-                // Fence unstarted READY intents on the server before marking safe to resume.
-                if receipt.state == NativeEditSaveState::Ready
-                    && receipt.publication_certainty == NativeEditPublicationCertainty::NotDispatched
-                {
-                    receipt = match client.cancel_publication(&grant, save_id).await {
-                        Ok(cancelled) => cancelled,
-                        Err(error) if error.is_request_replay_safe() => {
-                            self.defer_publication(identity, Duration::from_secs(5)).await;
-                            return Ok(());
-                        }
-                        Err(error) => return Err(error.into()),
-                    };
-                }
-                let outcome = classify_local_only_receipt(receipt.state, receipt.publication_certainty);
-                if outcome == LocalOnlyReceiptOutcome::Unknown {
-                    self.defer_publication(identity, Duration::from_secs(5)).await;
-                    return Ok(());
-                }
-                let mut current = self.load_session(identity).await.ok_or_else(|| {
-                    AutomaticRuntimeError::Rejected("Target journal disappeared during local-only receipt verification".to_string())
-                })?;
-                if matches!(
-                    current.record_local_only_receipt(&pause.attempt.save_id, outcome, epoch_seconds())?,
-                    StateTransitionResult::Changed
-                ) {
-                    self.persist_session(&current).await?;
-                }
+            if session
+                .attention
+                .as_ref()
+                .is_some_and(|attention| attention.reason == AttentionReason::AuthorizationRecoveryRequired)
+            {
                 return Ok(());
             }
-            let Some(uncertain) = session.uncertain_save.clone() else {
+
+            // The target lock means no request is still running in this process.
+            // Recover an attempt left in flight by a failed local journal write.
+            if let Some(save_id) = session.queue.entries().iter().find_map(|entry| match &entry.delivery {
+                SnapshotDeliveryState::InFlight { attempt } => Some(attempt.save_id.clone()),
+                _ => None,
+            }) {
+                session.mark_publication_uncertain(&save_id, epoch_seconds())?;
+                self.persist_session(&session).await?;
+            }
+            if session
+                .local_only_pause
+                .as_ref()
+                .is_some_and(|pause| pause.resume_verified_at_epoch_seconds.is_some())
+            {
+                return Ok(());
+            }
+            let Some((snapshot, attempt, local_only)) = session.queue.entries().iter().find_map(|entry| match &entry.delivery {
+                SnapshotDeliveryState::Uncertain { attempt, .. } => Some((&entry.snapshot, attempt, false)),
+                SnapshotDeliveryState::RetainedLocalOnly { attempt, .. } => Some((&entry.snapshot, attempt, true)),
+                _ => None,
+            }) else {
                 return Ok(());
             };
-            let is_save_as_copy = uncertain.attempt.kind == PublicationAttemptKind::SaveAsCopy;
-            if session.attention.as_ref().is_some_and(|attention| {
-                matches!(
-                    attention.reason,
-                    AttentionReason::AuthorizationRecoveryRequired
-                        | AttentionReason::WriteAccessRevoked
-                        | AttentionReason::DestinationRevisionChanged
-                        | AttentionReason::RemoteStateUnverified
-                        | AttentionReason::SnapshotMissing
-                ) || (!is_save_as_copy && attention.reason == AttentionReason::ContentConflict)
-            }) {
-                return Ok(());
-            }
-            let save_id = NativeEditId::parse(&uncertain.attempt.save_id)?;
+            let save_id = NativeEditId::parse(&attempt.save_id)?;
+            let is_copy = attempt.kind == PublicationAttemptKind::SaveAsCopy;
             let Some(grant) = self.decrypt_grant_for_background(&session).await? else {
                 return Ok(());
             };
             let client = NativeEditClient::new(self.server_url_for_session(&session)?, &self.inner.http_clients)?;
-            let mut receipt = match client.lookup_publication(&grant, save_id).await {
-                Ok(receipt) => receipt,
-                Err(error) if error.is_request_replay_safe() => {
-                    self.defer_publication(identity, Duration::from_secs(5)).await;
-                    return Ok(());
+            let receipt = match client.lookup_publication(&grant, save_id).await {
+                Ok(receipt) if publication_is_ready(&receipt) => {
+                    verify_publication_scope(&receipt, &grant, snapshot, is_copy)?;
+                    fence_publication(&client, &grant, save_id, None, snapshot).await?
                 }
-                // Never treat 404 receipt_not_found after an upload attempt as
-                // conclusive proof that the save did not publish. Leave it
-                // uncertain unless the server returns a conclusive FAILED receipt.
-                Err(NativeEditClientError::BackendRejected { ref problem, .. })
-                    if problem.code.as_deref() == Some("receipt_not_found") =>
-                {
-                    self.defer_publication(identity, Duration::from_secs(15)).await;
-                    return Ok(());
+                Ok(receipt) => receipt,
+                Err(error) if receipt_not_found(&error) => {
+                    let Some(mode) = attempt.unstarted_mode else {
+                        self.defer_publication(identity, Duration::from_secs(15)).await;
+                        return Ok(());
+                    };
+                    match fence_publication(&client, &grant, save_id, Some(mode), snapshot).await {
+                        Ok(receipt) => receipt,
+                        Err(error) if receipt_not_found(&error) => {
+                            // Older servers cannot fence an absent intent.
+                            self.defer_publication(identity, Duration::from_secs(15)).await;
+                            return Ok(());
+                        }
+                        Err(error) => return Err(error.into()),
+                    }
                 }
                 Err(error) => {
                     self.handle_network_attention(identity, &error).await?;
                     return Ok(());
                 }
             };
-
-            // Before discarding a READY save ID, atomically fence it on the
-            // server (`READY -> FAILED` with a conclusive receipt) so a delayed
-            // PUT can never claim the abandoned intent.
-            if receipt.state == NativeEditSaveState::Ready
-                && receipt.publication_certainty == NativeEditPublicationCertainty::NotDispatched
-            {
-                receipt = match client.cancel_publication(&grant, save_id).await {
-                    Ok(cancelled) => cancelled,
-                    Err(error) if error.is_request_replay_safe() => {
-                        self.defer_publication(identity, Duration::from_secs(5)).await;
-                        return Ok(());
-                    }
-                    Err(error) => {
-                        self.handle_network_attention(identity, &error).await?;
-                        return Ok(());
-                    }
-                };
-            }
-
-            if receipt.publication_certainty == NativeEditPublicationCertainty::Published && receipt.state == NativeEditSaveState::Published
-            {
-                let sibling_publication = is_save_as_copy || receipt.destination.publication_path != grant.canonical_target;
-                if sibling_publication {
-                    let mut current = self.load_session(identity).await.ok_or_else(|| {
-                        AutomaticRuntimeError::Rejected("Target journal disappeared during receipt confirmation".to_string())
-                    })?;
-                    current.confirm_save_as_copy_at(
-                        &save_id.to_string(),
-                        Some(receipt.destination.publication_path.clone()),
-                        epoch_seconds(),
-                    )?;
-                    self.persist_session(&current).await?;
-                } else {
-                    let cleanup = {
-                        let mut current = self.load_session(identity).await.ok_or_else(|| {
-                            AutomaticRuntimeError::Rejected("Target journal disappeared during receipt confirmation".to_string())
-                        })?;
-                        let cleanup = current.confirm_publication(&save_id.to_string(), epoch_seconds())?;
-                        self.persist_session(&current).await?;
-                        cleanup
-                    };
-                    self.cleanup_authorized_snapshot(identity, &cleanup).await?;
+            verify_publication_scope(&receipt, &grant, snapshot, is_copy)?;
+            let outcome = if local_only {
+                let outcome = publication_receipt_outcome(&receipt);
+                if session.record_local_only_receipt(&save_id.to_string(), outcome, epoch_seconds())? == StateTransitionResult::Changed {
+                    self.persist_session(&session).await?;
                 }
-            } else if receipt.publication_certainty == NativeEditPublicationCertainty::Failed
-                && receipt.state == NativeEditSaveState::Failed
-                && receipt.failure_retryable
-            {
-                let mut current = self.load_session(identity).await.ok_or_else(|| {
-                    AutomaticRuntimeError::Rejected("Target journal disappeared during retryable receipt confirmation".to_string())
-                })?;
-                current.confirm_retryable_failure(&save_id.to_string())?;
-                self.persist_session(&current).await?;
-                self.schedule_publication_now(identity).await;
-            } else if receipt.publication_certainty == NativeEditPublicationCertainty::Failed
-                && receipt.state == NativeEditSaveState::Failed
-            {
-                let mut current = self.load_session(identity).await.ok_or_else(|| {
-                    AutomaticRuntimeError::Rejected("Target journal disappeared during terminal receipt confirmation".to_string())
-                })?;
-                if receipt.failure_code.as_deref() == Some("destination_conflict") || is_save_as_copy {
-                    current.confirm_retryable_failure(&save_id.to_string())?;
-                    self.persist_session(&current).await?;
-                    if !is_save_as_copy {
-                        self.schedule_publication_now(identity).await;
-                    }
-                } else {
-                    current.confirm_terminal_failure(
-                        &save_id.to_string(),
-                        attention_for_failure_code(receipt.failure_code.as_deref()),
-                        epoch_seconds(),
-                    )?;
-                    self.persist_session(&current).await?;
-                }
+                outcome
             } else {
-                // STREAMING, DISPATCHING, or UNCERTAIN: defer and poll again.
+                self.record_publication_receipt(&mut session, &receipt, is_copy, None).await?
+            };
+            if outcome == LocalOnlyReceiptOutcome::Unknown {
                 self.defer_publication(identity, Duration::from_secs(5)).await;
             }
             Ok(())
         }
+    }
+
+    #[cfg(windows)]
+    async fn record_publication_receipt(
+        &self,
+        session: &mut TargetSession,
+        receipt: &NativeEditPublicationResponse,
+        is_copy: bool,
+        original_error: Option<&NativeEditClientError>,
+    ) -> Result<LocalOnlyReceiptOutcome, AutomaticRuntimeError> {
+        let save_id = receipt.save_id.to_string();
+        let now = epoch_seconds();
+        let outcome = publication_receipt_outcome(receipt);
+        match outcome {
+            LocalOnlyReceiptOutcome::Published if is_copy => {
+                session.confirm_save_as_copy_at(&save_id, Some(receipt.destination.publication_path.clone()), now)?;
+                self.persist_session(session).await?;
+            }
+            LocalOnlyReceiptOutcome::Published => {
+                let cleanup = session.confirm_publication(&save_id, now)?;
+                self.persist_session(session).await?;
+                self.cleanup_authorized_snapshot(&session.identity, &cleanup).await?;
+            }
+            LocalOnlyReceiptOutcome::Failed => {
+                let failure = receipt.failure_code.as_deref();
+                let fenced_rejection = original_error
+                    .filter(|_| failure == Some("cancelled_before_upload"))
+                    .filter(|error| is_confirmed_non_uncertain_error(error) && !retry_publication_error(error));
+                if !is_copy && (!receipt.failure_retryable && failure != Some("destination_conflict") || fenced_rejection.is_some()) {
+                    let reason = fenced_rejection.map_or_else(|| attention_for_failure_code(failure), attention_for_client_error);
+                    session.confirm_terminal_failure(&save_id, reason, now)?;
+                    self.persist_session(session).await?;
+                } else {
+                    if session.uncertain_save.is_some() {
+                        session.confirm_retryable_failure(&save_id)?;
+                    } else {
+                        session.mark_publication_retryable_failure(&save_id)?;
+                    }
+                    self.persist_session(session).await?;
+                    if !is_copy {
+                        self.defer_publication(&session.identity, Duration::from_secs(2)).await;
+                    }
+                }
+            }
+            LocalOnlyReceiptOutcome::Unknown => {}
+        }
+        Ok(outcome)
     }
 
     pub(super) async fn cleanup_session_snapshots(&self, identity: &TargetIdentity) -> Result<(), AutomaticRuntimeError> {
@@ -1287,31 +1149,81 @@ pub(super) fn select_worker_batch_identities(
 }
 
 #[cfg(windows)]
-enum PublicationExchangeResult {
-    IntentFailed(NativeEditClientError),
-    UploadCompleted {
-        result: Result<NativeEditPublicationResponse, NativeEditClientError>,
-    },
+async fn fence_publication(
+    client: &NativeEditClient,
+    grant: &NativeEditGrantContext,
+    save_id: NativeEditId,
+    unstarted_mode: Option<NativeEditPublicationMode>,
+    snapshot: &SnapshotRecord,
+) -> Result<NativeEditPublicationResponse, NativeEditClientError> {
+    let unstarted = match unstarted_mode {
+        Some(publication_mode) => Some(UnstartedPublication {
+            publication_mode,
+            content_sha256: NativeEditSha256::parse(snapshot.content_digest.as_str().trim_start_matches("sha256:"))?,
+            content_size: snapshot.byte_length,
+        }),
+        None => None,
+    };
+    client.cancel_publication(grant, save_id, unstarted.as_ref()).await
 }
 
-#[cfg(any(windows, test))]
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum PostIntentCancelOutcome {
-    FencedFailed,
-    AlreadyPublished,
-    StillUncertain,
-}
-
-#[cfg(any(windows, test))]
-pub(super) fn classify_post_intent_cancel_outcome(
-    state: NativeEditSaveState,
-    certainty: NativeEditPublicationCertainty,
-) -> PostIntentCancelOutcome {
-    match (state, certainty) {
-        (NativeEditSaveState::Failed, NativeEditPublicationCertainty::Failed) => PostIntentCancelOutcome::FencedFailed,
-        (NativeEditSaveState::Published, NativeEditPublicationCertainty::Published) => PostIntentCancelOutcome::AlreadyPublished,
-        _ => PostIntentCancelOutcome::StillUncertain,
+#[cfg(windows)]
+fn verify_publication_scope(
+    response: &NativeEditPublicationResponse,
+    grant: &NativeEditGrantContext,
+    snapshot: &SnapshotRecord,
+    is_copy: bool,
+) -> Result<(), AutomaticRuntimeError> {
+    let destination = &response.destination;
+    if destination.connection_id != grant.connection_id
+        || destination.destination_revision != grant.destination_revision
+        || destination.server_scope != grant.server_scope
+        || destination.canonical_target != grant.canonical_target
+        || response.content_size != snapshot.byte_length
+        || response.content_sha256.as_str() != snapshot.content_digest.as_str().trim_start_matches("sha256:")
+        || ((publication_is_ready(response) || response.state == NativeEditSaveState::Published)
+            && (destination.publication_path != grant.canonical_target) != is_copy)
+    {
+        return Err(AutomaticRuntimeError::Rejected(
+            "The Sambee publication response did not match this saved version. Companion kept the snapshot for receipt recovery."
+                .to_string(),
+        ));
     }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn publication_is_ready(response: &NativeEditPublicationResponse) -> bool {
+    response.state == NativeEditSaveState::Ready && response.publication_certainty == NativeEditPublicationCertainty::NotDispatched
+}
+
+#[cfg(windows)]
+fn publication_receipt_outcome(response: &NativeEditPublicationResponse) -> LocalOnlyReceiptOutcome {
+    if response.receipt_available {
+        classify_local_only_receipt(response.state, response.publication_certainty)
+    } else {
+        LocalOnlyReceiptOutcome::Unknown
+    }
+}
+
+#[cfg(windows)]
+fn receipt_not_found(error: &NativeEditClientError) -> bool {
+    matches!(error, NativeEditClientError::BackendRejected { problem, .. } if problem.code.as_deref() == Some("receipt_not_found"))
+}
+
+#[cfg(windows)]
+fn retry_publication_error(error: &NativeEditClientError) -> bool {
+    error.is_request_replay_safe()
+        || matches!(error, NativeEditClientError::LockConflictOrLost { .. })
+        || matches!(
+            error,
+            NativeEditClientError::AuthorizationExpiredOrRevoked { problem }
+                if problem.code.as_deref() == Some("operation_authorization_expired")
+        )
+        || matches!(
+            error,
+            NativeEditClientError::ContentConflict { problem } if problem.code.as_deref() == Some("destination_conflict")
+        )
 }
 
 #[cfg(any(windows, test))]
@@ -1327,7 +1239,7 @@ pub(super) fn classify_local_only_receipt(
 }
 
 #[cfg(windows)]
-pub(super) fn is_confirmed_non_uncertain_error(error: &NativeEditClientError) -> bool {
+fn is_confirmed_non_uncertain_error(error: &NativeEditClientError) -> bool {
     matches!(
         error,
         NativeEditClientError::UnsupportedOrUpgrade { .. }
