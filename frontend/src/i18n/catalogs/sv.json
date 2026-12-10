@@ -1750,7 +1750,9 @@
       "storage": {
         "title": "Sparad lokal lagring",
         "usage": "{{used}} av {{budget}} används",
-        "unavailable": "Inte tillgänglig"
+        "unavailable": "Inte tillgänglig",
+        "breakdown": "Relaterade filer: {{siblings}} · Kan frigöras: {{reclaimable}}",
+        "additionalRetainedTitle": "Ytterligare behållna lokala kopior ({{count}})"
       },
       "actions": {
         "stop_watching": "Sluta bevaka",
@@ -1759,11 +1761,11 @@
         "check_publication_status": "Kontrollera publiceringsstatus",
         "download_edited_copy": "Ladda ned redigerad kopia",
         "save_as_copy": "Spara som kopia",
-        "use_smb_version": "Använd SMB-version",
         "keep_local_copy_only": "Behåll bara lokal kopia",
         "resume_editing_session": "Återuppta redigeringssession",
         "remove_local_copy": "Ta bort lokal kopia",
-        "remove_stopped_local_copies": "Ta bort lokala kopior som inte bevakas"
+        "remove_stopped_local_copies": "Ta bort lokala kopior som inte bevakas",
+        "discard_local_edits": "Kasta lokala ändringar"
       },
       "messages": {
         "downloadStarted": "Hämtningen av {{name}} har startat.",
@@ -1779,8 +1781,13 @@
       "confirm": {
         "title": "Bekräfta Companion-åtgärd",
         "description": "Bekräfta att Companion ska utföra den här åtgärden för den sparade lokala redigeringen.",
-        "continue": "Fortsätt"
-      }
+        "continue": "Fortsätt",
+        "closeDocumentsFirst": "Stäng berörda dokument i sina skrivbordsappar innan du fortsätter.",
+        "localVersionToDiscard": "Lokal version att kasta: {{name}}",
+        "estimatedReclaimed": "Beräknat frigjort utrymme: {{size}}",
+        "discardWithoutCopyAck": "Jag har sparat min lokala ändring någon annanstans eller godkänner att den kastas."
+      },
+      "setUpCompanion": "Konfigurera Companion"
     },
     "confirmDelete": {
       "titleFile": "Ta bort fil",

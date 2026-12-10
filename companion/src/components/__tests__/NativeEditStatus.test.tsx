@@ -40,9 +40,14 @@ const STATUS: NativeEditStatusResponse = {
       appNames: ["Word"],
       appUseAvailable: true,
       reclaimableBytes: null,
-      actions: ["download_edited_copy", "stop_watching", "save_as_copy", "use_smb_version"],
+      discardReclaimableBytes: 4_800_000,
+      conflictCopyConfirmed: false,
+      confirmedConflictCopyPath: null,
+      actions: ["download_edited_copy", "stop_watching", "save_as_copy", "discard_local_edits"],
     },
   ],
+  retainedCopies: [],
+  reclaimableBytes: 0,
   migrations: [
     {
       migrationId: "migration-1",
@@ -161,19 +166,28 @@ describe("NativeEditStatus", () => {
     );
   });
 
-  it("requires separate confirmation before replacing the local copy with SMB bytes", async () => {
+  it("requires explicit confirmation before discarding conflicted local edits without a confirmed SMB conflict copy", async () => {
     render(<NativeEditStatus onClose={vi.fn()} />);
     await screen.findByText("Quarterly report.docx");
 
-    fireEvent.click(screen.getByRole("button", { name: "Use SMB version" }));
-    expect(await screen.findByRole("heading", { name: "Confirm Companion action" })).toBeInTheDocument();
-    expect(invokeMock).not.toHaveBeenCalledWith("use_smb_version_for_native_edit", expect.anything());
+    expect(screen.getByText(/Sibling files:/)).toBeInTheDocument();
+    expect(screen.getByText(/Reclaimable:/)).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    fireEvent.click(screen.getByRole("button", { name: "Discard local edits" }));
+    expect(await screen.findByRole("heading", { name: "Confirm Companion action" })).toBeInTheDocument();
+    expect(screen.getByText(/Close any affected documents/)).toBeInTheDocument();
+    expect(screen.getByText(/Local version to discard: Quarterly report\.docx/)).toBeInTheDocument();
+    const continueButton = screen.getByRole("button", { name: "Continue" });
+    expect(continueButton).toBeDisabled();
+    expect(invokeMock).not.toHaveBeenCalledWith("discard_native_edit_local_edits", expect.anything());
+
+    fireEvent.click(screen.getByRole("checkbox"));
+    expect(continueButton).toBeEnabled();
+    fireEvent.click(continueButton);
     await waitFor(() => {
-      expect(invokeMock).toHaveBeenCalledWith("use_smb_version_for_native_edit", {
+      expect(invokeMock).toHaveBeenCalledWith("discard_native_edit_local_edits", {
         sessionId: "target-1",
-        confirmedPreserved: true,
+        confirmedDiscardWithoutCopy: true,
       });
     });
   });
@@ -267,7 +281,7 @@ describe("NativeEditStatus", () => {
 
   it("offers retry only when the runtime declares retryable work for an otherwise safe waiting copy", async () => {
     const status = statusWithSession({
-      state: "waiting",
+      state: "waiting_to_sync",
       syncPhase: "idle",
       needsAttention: null,
       pendingSnapshots: 1,

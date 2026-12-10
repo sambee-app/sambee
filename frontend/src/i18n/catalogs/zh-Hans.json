@@ -1554,7 +1554,9 @@
       "storage": {
         "title": "保留的本地存储",
         "usage": "已使用 {{used}}，共 {{budget}}",
-        "unavailable": "不可用"
+        "unavailable": "不可用",
+        "breakdown": "关联文件：{{siblings}} · 可回收：{{reclaimable}}",
+        "additionalRetainedTitle": "其他保留的本地副本（{{count}}）"
       },
       "actions": {
         "stop_watching": "停止监视",
@@ -1563,11 +1565,11 @@
         "check_publication_status": "检查发布状态",
         "download_edited_copy": "下载编辑后的副本",
         "save_as_copy": "另存为副本",
-        "use_smb_version": "使用 SMB 版本",
         "keep_local_copy_only": "仅保留本地副本",
         "resume_editing_session": "恢复编辑会话",
         "remove_local_copy": "删除本地副本",
-        "remove_stopped_local_copies": "删除已停止监视的本地副本"
+        "remove_stopped_local_copies": "删除已停止监视的本地副本",
+        "discard_local_edits": "放弃本地编辑"
       },
       "messages": {
         "downloadStarted": "已开始下载 {{name}}。",
@@ -1583,8 +1585,13 @@
       "confirm": {
         "title": "确认 Companion 操作",
         "description": "确认 Companion 应对保留的本地编辑执行此操作。",
-        "continue": "继续"
-      }
+        "continue": "继续",
+        "closeDocumentsFirst": "继续前请先在桌面应用中关闭受影响的文档。",
+        "localVersionToDiscard": "要放弃的本地版本：{{name}}",
+        "estimatedReclaimed": "预计回收空间：{{size}}",
+        "discardWithoutCopyAck": "我已将本地编辑保存到其他位置，或同意将其放弃。"
+      },
+      "setUpCompanion": "设置 Companion"
     },
     "confirmDelete": {
       "titleFile": "删除文件",
@@ -1699,39 +1706,108 @@
         "help": "帮助"
       },
       "items": {
-        "quickNav": { "title": "打开导航模式", "description": "通过快捷栏跳转到文件夹" },
-        "fileSearch": { "title": "文件搜索", "description": "搜索最近使用的文件和当前文件夹中的文件" },
-        "commandPalette": { "title": "显示命令", "description": "打开文件浏览器的命令面板" },
-        "open": { "title": "打开焦点所在的项目" },
-        "navigateUp": { "title": "转到上一级文件夹" },
-        "refresh": { "title": "刷新文件列表" },
-        "rename": { "title": "重命名焦点所在的项目" },
-        "delete": { "title": "删除焦点所在的项目" },
-        "newDirectory": { "title": "新建文件夹" },
-        "newFile": { "title": "新建文件" },
-        "createArchive": { "title": "创建 ZIP 归档文件" },
-        "extractArchive": { "title": "从 ZIP 归档文件解压" },
-        "openInApp": { "title": "在本机应用中打开焦点所在的文件" },
-        "openInViewerPicker": { "title": "为焦点所在的文件选择 Sambee 查看器" },
-        "openInNativePicker": { "title": "为焦点所在的文件选择本机应用" },
-        "toggleDualPane": { "title": "切换双窗格视图" },
-        "openLocationInNewTab": { "title": "在新标签页中打开当前位置" },
-        "matchLeftPaneLocation": { "title": "在左侧窗格打开右侧窗格的位置" },
-        "matchRightPaneLocation": { "title": "在右侧窗格打开左侧窗格的位置" },
-        "focusLeftPane": { "title": "将焦点移到左侧窗格" },
-        "focusRightPane": { "title": "将焦点移到右侧窗格" },
-        "switchPane": { "title": "切换活动窗格" },
-        "newTab": { "title": "新建文件夹标签页" },
-        "closeTab": { "title": "关闭文件夹标签页" },
-        "undoCloseTab": { "title": "撤销关闭文件夹标签页" },
-        "previousTab": { "title": "上一个文件夹标签页" },
-        "nextTab": { "title": "下一个文件夹标签页" },
-        "copyToOtherPane": { "title": "复制到另一个窗格" },
-        "moveToOtherPane": { "title": "移动到另一个窗格" },
-        "openSettings": { "title": "打开设置" },
-        "openConnectionsSettings": { "title": "打开连接设置" },
-        "openSystemHealth": { "title": "打开系统健康状况" },
-        "showHelp": { "title": "显示键盘快捷键" }
+        "quickNav": {
+          "title": "打开导航模式",
+          "description": "通过快捷栏跳转到文件夹"
+        },
+        "fileSearch": {
+          "title": "文件搜索",
+          "description": "搜索最近使用的文件和当前文件夹中的文件"
+        },
+        "commandPalette": {
+          "title": "显示命令",
+          "description": "打开文件浏览器的命令面板"
+        },
+        "open": {
+          "title": "打开焦点所在的项目"
+        },
+        "navigateUp": {
+          "title": "转到上一级文件夹"
+        },
+        "refresh": {
+          "title": "刷新文件列表"
+        },
+        "rename": {
+          "title": "重命名焦点所在的项目"
+        },
+        "delete": {
+          "title": "删除焦点所在的项目"
+        },
+        "newDirectory": {
+          "title": "新建文件夹"
+        },
+        "newFile": {
+          "title": "新建文件"
+        },
+        "createArchive": {
+          "title": "创建 ZIP 归档文件"
+        },
+        "extractArchive": {
+          "title": "从 ZIP 归档文件解压"
+        },
+        "openInApp": {
+          "title": "在本机应用中打开焦点所在的文件"
+        },
+        "openInViewerPicker": {
+          "title": "为焦点所在的文件选择 Sambee 查看器"
+        },
+        "openInNativePicker": {
+          "title": "为焦点所在的文件选择本机应用"
+        },
+        "toggleDualPane": {
+          "title": "切换双窗格视图"
+        },
+        "openLocationInNewTab": {
+          "title": "在新标签页中打开当前位置"
+        },
+        "matchLeftPaneLocation": {
+          "title": "在左侧窗格打开右侧窗格的位置"
+        },
+        "matchRightPaneLocation": {
+          "title": "在右侧窗格打开左侧窗格的位置"
+        },
+        "focusLeftPane": {
+          "title": "将焦点移到左侧窗格"
+        },
+        "focusRightPane": {
+          "title": "将焦点移到右侧窗格"
+        },
+        "switchPane": {
+          "title": "切换活动窗格"
+        },
+        "newTab": {
+          "title": "新建文件夹标签页"
+        },
+        "closeTab": {
+          "title": "关闭文件夹标签页"
+        },
+        "undoCloseTab": {
+          "title": "撤销关闭文件夹标签页"
+        },
+        "previousTab": {
+          "title": "上一个文件夹标签页"
+        },
+        "nextTab": {
+          "title": "下一个文件夹标签页"
+        },
+        "copyToOtherPane": {
+          "title": "复制到另一个窗格"
+        },
+        "moveToOtherPane": {
+          "title": "移动到另一个窗格"
+        },
+        "openSettings": {
+          "title": "打开设置"
+        },
+        "openConnectionsSettings": {
+          "title": "打开连接设置"
+        },
+        "openSystemHealth": {
+          "title": "打开系统健康状况"
+        },
+        "showHelp": {
+          "title": "显示键盘快捷键"
+        }
       }
     },
     "shortcuts": {

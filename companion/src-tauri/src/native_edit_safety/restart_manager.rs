@@ -17,6 +17,7 @@ impl UsingApplication {
 
 #[derive(Debug, Error)]
 pub enum RestartManagerError {
+    #[cfg_attr(windows, allow(dead_code))]
     #[error("Restart Manager lookup is unavailable on this platform")]
     UnsupportedPlatform,
     #[error("at least one working path is required")]

@@ -73,7 +73,6 @@ export function DesktopToolbarActions({
       : companionStatus?.status === "pairing_required" ||
           companionStatus?.status === "update_required" ||
           companionStatus?.status === "unreachable" ||
-          companionStatus?.status === "not_paired" ||
           companionStatus?.status === "unavailable"
         ? "warning"
         : undefined;

@@ -124,10 +124,7 @@ describe("getItemActionAvailability", () => {
         ...input,
         environment: {
           ...nativeEnvironment,
-          getNativeSmbEditCapability: (connectionId: string) =>
-            connectionId === "demo"
-              ? { state: "unavailable", code: "connection_unsupported", reason: "This connection is unsupported." }
-              : { state: "supported", contractVersion: 1, reason: "Supported" },
+          nativeSmbEditCapability: { state: "unavailable", code: "connection_unsupported", reason: "This connection is unsupported." },
         } as ContentOperationEnvironment,
       }).canOpenInNativeApp
     ).toBe(false);

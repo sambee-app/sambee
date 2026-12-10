@@ -22,6 +22,8 @@ export type CompanionNativeEditSyncPhase = "idle" | "capturing" | "publishing" |
 export type CompanionNativeEditLocalSafety = "verified_safe" | "unverified" | "unavailable";
 export type CompanionNativeEditAppUse = "checking" | "in_use" | "none" | "unavailable";
 
+export type CompanionNativeEditOverallStatus = "needs_attention" | "syncing" | "waiting" | "watching" | "ready";
+
 export type CompanionNativeEditActionId =
   | "stop_watching"
   | "resume_watching"
@@ -29,7 +31,7 @@ export type CompanionNativeEditActionId =
   | "check_publication_status"
   | "download_edited_copy"
   | "save_as_copy"
-  | "use_smb_version"
+  | "discard_local_edits"
   | "keep_local_copy_only"
   | "resume_editing_session"
   | "remove_local_copy";
@@ -51,9 +53,10 @@ export interface CompanionNativeEditAction {
   safe: boolean;
   confirmationRequired: boolean;
   confirmationMessage: string | null;
+  requiresExplicitDiscardConfirmation?: boolean;
 }
 
-export type CompanionNativeEditStorageAction = Omit<CompanionNativeEditAction, "id"> & {
+export type CompanionNativeEditStorageAction = Omit<CompanionNativeEditAction, "id" | "requiresExplicitDiscardConfirmation"> & {
   id: CompanionNativeEditStorageActionId;
 };
 
@@ -75,15 +78,10 @@ export interface CompanionNativeEditSession {
   appNames: readonly string[];
   sizeBytes: number | null;
   reclaimableBytes: number | null;
+  discardReclaimableBytes?: number | null;
+  conflictCopyConfirmed?: boolean;
+  confirmedConflictCopyPath?: string | null;
   actions: readonly CompanionNativeEditAction[];
-}
-
-export interface CompanionNativeEditConnectionCapability {
-  connectionId: string;
-  automaticSync: boolean;
-  serverContractVersion: number | null;
-  reasonCode: string;
-  reason: string;
 }
 
 export interface CompanionNativeEditStatus {
@@ -92,6 +90,7 @@ export interface CompanionNativeEditStatus {
   serverUrl: string;
   generatedAt: string;
   freshUntil: string;
+  overallStatus?: CompanionNativeEditOverallStatus;
   connection: {
     state: CompanionNativeEditConnectionState;
     reasonCode: string;
@@ -105,12 +104,14 @@ export interface CompanionNativeEditStatus {
     reasonCode: string;
     reason: string;
   };
-  connectionCapabilities: readonly CompanionNativeEditConnectionCapability[];
   sessions: readonly CompanionNativeEditSession[];
   recentSessions: readonly CompanionNativeEditSession[];
   storage: {
     usedBytes: number | null;
     budgetBytes: number | null;
+    siblingsBytes: number;
+    reclaimableBytes: number;
+    retainedCopies: readonly CompanionNativeEditSession[];
     actions: readonly CompanionNativeEditStorageAction[];
   } | null;
 }

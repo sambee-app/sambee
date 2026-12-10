@@ -52,9 +52,12 @@ export interface UseCompanionNativeEditStatusResult {
   scope: { accountId: string; serverUrl: string } | null;
   loading: boolean;
   nativeSmbEditCapability: NativeSmbEditCapability;
-  getNativeSmbEditCapability(connectionId: string): NativeSmbEditCapability;
   refresh(options?: { includeAppUse?: boolean }): Promise<void>;
-  performAction(sessionId: string, action: CompanionNativeEditActionId): Promise<CompanionNativeEditActionResult>;
+  performAction(
+    sessionId: string,
+    action: CompanionNativeEditActionId,
+    options?: { confirmedDiscardWithoutCopy?: boolean }
+  ): Promise<CompanionNativeEditActionResult>;
   performStorageAction(action: CompanionNativeEditStorageActionId): Promise<CompanionNativeEditStorageActionResult>;
   download(sessionId: string): Promise<CompanionNativeEditDownload>;
 }
@@ -106,24 +109,26 @@ export function deriveCompanionNativeEditDisplayStatus(
   failure: StatusFailure
 ): CompanionNativeEditConnectionView {
   if (activity?.connection.state === "connected" && failure === null) {
-    const needsAttention = activity.sessions.find(
-      (session) => session.state === "needs_attention" || session.syncPhase === "needs_attention"
-    );
-    if (needsAttention) {
-      const reason = needsAttention.reason || "A native edit needs attention.";
+    const allActive = [...activity.sessions, ...(activity.storage?.retainedCopies ?? [])];
+    const needsAttention = allActive.find((session) => session.state === "needs_attention" || session.syncPhase === "needs_attention");
+    if (activity.overallStatus === "needs_attention" || needsAttention) {
+      const reason = needsAttention?.reason || "A native edit needs attention.";
       return { status: "needs_attention", reason };
     }
-    if (activity.sessions.some((session) => session.state === "syncing" || session.syncPhase === "publishing")) {
+    if (
+      activity.overallStatus === "syncing" ||
+      allActive.some((session) => session.state === "syncing" || session.syncPhase === "publishing")
+    ) {
       return { status: "syncing", reason: "Companion is syncing a saved local change." };
     }
-    const waiting = activity.sessions.find(
+    const waiting = allActive.find(
       (session) => session.state === "waiting_to_sync" || session.syncPhase === "waiting" || session.syncPhase === "capturing"
     );
-    if (waiting) {
-      const reason = waiting.reason || "A saved local change is waiting to sync.";
+    if (activity.overallStatus === "waiting" || waiting) {
+      const reason = waiting?.reason || "A saved local change is waiting to sync.";
       return { status: "waiting", reason };
     }
-    if (activity.sessions.some((session) => session.observationState === "watching")) {
+    if (activity.overallStatus === "watching" || allActive.some((session) => session.observationState === "watching")) {
       return { status: "watching", reason: "Companion is watching a local working copy." };
     }
     return { status: "ready", reason: "Companion has no pending sync work." };
@@ -194,25 +199,6 @@ export function deriveNativeSmbEditCapability(
     code: activity.capability.reasonCode,
     reason: activity.capability.reason,
   };
-}
-
-export function deriveNativeSmbEditConnectionCapability(
-  activity: CompanionNativeEditStatus | null,
-  platform: CompanionDesktopPlatform | null,
-  connectionId: string
-): NativeSmbEditCapability {
-  const globalCapability = deriveNativeSmbEditCapability(activity, platform);
-  if (globalCapability.state !== "supported") return globalCapability;
-  const connection = activity?.connectionCapabilities.find((candidate) => candidate.connectionId === connectionId);
-  if (!connection) return globalCapability;
-  if (connection.automaticSync && connection.serverContractVersion === COMPANION_NATIVE_EDIT_CONTRACT_VERSION) {
-    return {
-      state: "supported",
-      contractVersion: COMPANION_NATIVE_EDIT_CONTRACT_VERSION,
-      reason: connection.reason,
-    };
-  }
-  return { state: "unavailable", code: connection.reasonCode, reason: connection.reason };
 }
 
 function identityMatches(left: AuthIdentity, right: AuthIdentity): boolean {
@@ -390,16 +376,17 @@ export function useCompanionNativeEditStatus(companion: CompanionConnectionSnaps
   }, [activity, enabled, requestStatus]);
 
   const performAction = useCallback(
-    async (sessionId: string, action: CompanionNativeEditActionId) => {
+    async (sessionId: string, action: CompanionNativeEditActionId, options?: { confirmedDiscardWithoutCopy?: boolean }) => {
       if (!scope) throw new Error("No authenticated Companion status scope is available.");
       const session =
         activity?.sessions.find((candidate) => candidate.sessionId === sessionId) ??
+        activity?.storage?.retainedCopies.find((candidate) => candidate.sessionId === sessionId) ??
         activity?.recentSessions.find((candidate) => candidate.sessionId === sessionId);
       if (!session?.actions.some((candidate) => candidate.id === action && candidate.safe)) {
         throw new Error("Companion did not declare this action safe for the current session.");
       }
       const requestIdentity = authSession.getIdentity();
-      const result = await companionService.performNativeEditAction(scope, sessionId, action);
+      const result = await companionService.performNativeEditAction(scope, sessionId, action, options);
       if (!identityMatches(requestIdentity, authSession.getIdentity()) || authSession.getUserId() !== scope.accountId) {
         throw new CompanionNativeEditResponseError("scope_mismatch", "The account changed before the action completed.");
       }
@@ -419,6 +406,7 @@ export function useCompanionNativeEditStatus(companion: CompanionConnectionSnaps
       if (!scope) throw new Error("No authenticated Companion status scope is available.");
       const session =
         activity?.sessions.find((candidate) => candidate.sessionId === sessionId) ??
+        activity?.storage?.retainedCopies.find((candidate) => candidate.sessionId === sessionId) ??
         activity?.recentSessions.find((candidate) => candidate.sessionId === sessionId);
       if (!session?.actions.some((candidate) => candidate.id === "download_edited_copy" && candidate.safe)) {
         throw new Error("Companion did not declare an edited-copy download safe for the current session.");
@@ -466,10 +454,6 @@ export function useCompanionNativeEditStatus(companion: CompanionConnectionSnaps
     () => deriveNativeSmbEditCapability(activity, desktopPlatform, display.reason),
     [activity, desktopPlatform, display.reason]
   );
-  const getNativeSmbEditCapability = useCallback(
-    (connectionId: string) => deriveNativeSmbEditConnectionCapability(activity, desktopPlatform, connectionId),
-    [activity, desktopPlatform]
-  );
 
   return {
     status: display,
@@ -477,7 +461,6 @@ export function useCompanionNativeEditStatus(companion: CompanionConnectionSnaps
     scope,
     loading: loading || companion.loading,
     nativeSmbEditCapability,
-    getNativeSmbEditCapability,
     refresh,
     performAction,
     performStorageAction,

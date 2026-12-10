@@ -20,6 +20,7 @@ use tokio_util::io::ReaderStream;
 use crate::http_client::{classify_proxy_auth_intercept, format_proxy_auth_required_message, SambeeHttpClientStore};
 
 /// Versioned API base path.
+#[cfg(test)]
 pub const NATIVE_EDIT_API_VERSION_PATH: &str = "/api/companion/native-edit/v1";
 
 /// Wire protocol version returned by the backend.
@@ -80,6 +81,7 @@ impl NativeEditId {
         Self(value)
     }
 
+    #[cfg(test)]
     pub fn as_uuid(&self) -> uuid::Uuid {
         self.0
     }
@@ -270,14 +272,17 @@ impl NativeEditGrantExchangeRequest {
         self.replace_unavailable_grant = replace_unavailable_grant;
     }
 
+    #[cfg(test)]
     pub fn replace_unavailable_grant(&self) -> bool {
         self.replace_unavailable_grant
     }
 
+    #[cfg(test)]
     pub fn device_id(&self) -> &str {
         &self.device_id
     }
 
+    #[cfg(test)]
     pub fn uri_token(&self) -> &NativeEditSecret {
         &self.uri_token
     }
@@ -395,10 +400,12 @@ pub struct NativeEditOperationContext {
 }
 
 impl NativeEditOperationContext {
+    #[cfg(test)]
     pub fn lock_capability(&self) -> &NativeEditSecret {
         &self.lock_capability
     }
 
+    #[cfg(test)]
     pub fn operation_token(&self) -> &NativeEditSecret {
         &self.operation_token
     }
@@ -520,6 +527,7 @@ pub struct NativeEditSaveIntentRequest {
 }
 
 impl NativeEditSaveIntentRequest {
+    #[cfg(test)]
     pub fn new(
         save_id: NativeEditId,
         destination_revision: u64,
@@ -730,6 +738,7 @@ impl NativeEditClientError {
         self.retry_policy() == NativeEditRetryPolicy::SafeToRetry
     }
 
+    #[cfg(test)]
     pub fn requires_receipt_lookup(&self) -> bool {
         self.retry_policy() == NativeEditRetryPolicy::ReceiptLookupRequired
     }
@@ -752,6 +761,7 @@ impl NativeEditClient {
         Ok(Self { server_url, http })
     }
 
+    #[cfg(test)]
     pub fn from_store(http_clients: &SambeeHttpClientStore, server_url: &str) -> Result<Self, NativeEditClientError> {
         Self::new(server_url, http_clients)
     }
@@ -866,28 +876,26 @@ impl NativeEditClient {
         Self::lock_context_from_wire(wire, grant, OPERATION)
     }
 
-    pub async fn renew_lock(
-        &self,
-        grant: &NativeEditGrantContext,
-        lock: &NativeEditLockContext,
-    ) -> Result<NativeEditLockContext, NativeEditClientError> {
-        const OPERATION: &str = "lock renew";
-        let lock_id = lock.lock_id.to_string();
-        let request = self.grant_request_with_timeout(Method::POST, &["locks", &lock_id, "renew"], grant, TRANSFER_TIMEOUT_SECS);
-        let wire: LockResponse = self
-            .send_json(
-                request,
+    /// Revoke the target's own background grant on the Sambee server.
+    pub async fn revoke_grant(&self, grant: &NativeEditGrantContext) -> Result<(), NativeEditClientError> {
+        const OPERATION: &str = "grant revoke";
+        #[derive(Deserialize)]
+        struct RevokeResponse {
+            status: String,
+        }
+        let request = self.grant_request(Method::POST, &["grants", "revoke"], grant);
+        let response: RevokeResponse = self
+            .send_json(request, OPERATION, RequestSemantics::Mutating, None, &[grant.grant_token.as_str()])
+            .await?;
+        if response.status != "revoked" {
+            return Err(uncertain_or_invalid(
                 OPERATION,
                 RequestSemantics::Mutating,
                 None,
-                &[
-                    grant.grant_token.as_str(),
-                    lock.operation.lock_capability.as_str(),
-                    lock.operation.operation_token.as_str(),
-                ],
-            )
-            .await?;
-        Self::lock_context_from_wire(wire, grant, OPERATION)
+                "The grant revocation response did not confirm revocation",
+            ));
+        }
+        Ok(())
     }
 
     pub async fn heartbeat(&self, operation: &NativeEditOperationContext) -> Result<NativeEditHeartbeatResponse, NativeEditClientError> {
@@ -972,8 +980,18 @@ impl NativeEditClient {
             TRANSFER_TIMEOUT_SECS,
         );
         let response = self.send_request(request, OPERATION, RequestSemantics::Read, None).await?;
-        self.download_response(response, lock, destination, expected_size, expected_sha256)
+        let downloaded = self
+            .download_response(response, lock, destination, expected_size, expected_sha256)
+            .await?;
+        destination
+            .sync_all()
             .await
+            .map_err(|source| NativeEditClientError::LocalIo {
+                operation: OPERATION,
+                path: PathBuf::from("<caller-supplied-file-handle>"),
+                source,
+            })?;
+        Ok(downloaded)
     }
 
     /// Safely create a caller-selected file and stream the download into it.
@@ -1187,6 +1205,27 @@ impl NativeEditClient {
             )
             .await?;
         validate_publication_response(response, intent.save_id, OPERATION, RequestSemantics::Publication)
+    }
+
+    /// Atomically fence an unstarted READY save intent on the server before discarding its save ID.
+    pub async fn cancel_publication(
+        &self,
+        grant: &NativeEditGrantContext,
+        save_id: NativeEditId,
+    ) -> Result<NativeEditPublicationResponse, NativeEditClientError> {
+        const OPERATION: &str = "publication cancel";
+        let save_id_segment = save_id.to_string();
+        let request = self.grant_request(Method::POST, &["publications", &save_id_segment, "cancel"], grant);
+        let response = self
+            .send_json(
+                request,
+                OPERATION,
+                RequestSemantics::Mutating,
+                Some(save_id),
+                &[grant.grant_token.as_str()],
+            )
+            .await?;
+        validate_publication_response(response, save_id, OPERATION, RequestSemantics::Mutating)
     }
 
     /// Read a durable publication receipt with the grant.
@@ -1571,30 +1610,29 @@ impl NativeEditClient {
             });
         }
 
-        let declared_size = response
-            .headers()
-            .get(CONTENT_LENGTH)
-            .and_then(|value| value.to_str().ok())
-            .and_then(|value| value.parse::<u64>().ok());
-        let Some(declared_size) = declared_size else {
-            return Err(NativeEditClientError::BodyVerificationFailure {
-                operation: OPERATION,
-                message: "The download did not provide a valid Content-Length".to_string(),
-                expected_size: Some(expected_size),
-                actual_size: None,
-                expected_sha256: Some(expected_sha256.clone()),
-                actual_sha256: None,
-            });
-        };
-        if declared_size != expected_size {
-            return Err(NativeEditClientError::BodyVerificationFailure {
-                operation: OPERATION,
-                message: "The download declared a size different from the reconciled remote file".to_string(),
-                expected_size: Some(expected_size),
-                actual_size: Some(declared_size),
-                expected_sha256: Some(expected_sha256.clone()),
-                actual_sha256: None,
-            });
+        if let Some(raw_length) = response.headers().get(CONTENT_LENGTH) {
+            let declared_size = raw_length
+                .to_str()
+                .ok()
+                .and_then(|value| value.parse::<u64>().ok())
+                .ok_or_else(|| NativeEditClientError::BodyVerificationFailure {
+                    operation: OPERATION,
+                    message: "The download provided an invalid Content-Length".to_string(),
+                    expected_size: Some(expected_size),
+                    actual_size: None,
+                    expected_sha256: Some(expected_sha256.clone()),
+                    actual_sha256: None,
+                })?;
+            if declared_size != expected_size {
+                return Err(NativeEditClientError::BodyVerificationFailure {
+                    operation: OPERATION,
+                    message: "The download declared a size different from the reconciled remote file".to_string(),
+                    expected_size: Some(expected_size),
+                    actual_size: Some(declared_size),
+                    expected_sha256: Some(expected_sha256.clone()),
+                    actual_sha256: None,
+                });
+            }
         }
 
         let mut verifier = DownloadVerifier::new(expected_size, expected_sha256.clone());
@@ -1703,7 +1741,7 @@ struct ErrorEnvelope {
 enum ErrorDetailWire {
     Structured(StructuredErrorDetail),
     Message(String),
-    Other(serde_json::Value),
+    Other(#[allow(dead_code)] serde_json::Value),
 }
 
 #[derive(Deserialize)]
@@ -1995,7 +2033,8 @@ fn classify_backend_problem(
     if code == "destination_revision_mismatch" {
         return NativeEditClientError::DestinationChanged { problem };
     }
-    if matches!(code, "file_access_denied" | "save_scope_mismatch" | "save_not_found") || (problem.status == StatusCode::FORBIDDEN.as_u16())
+    if matches!(code, "file_access_denied" | "smb_access_failure" | "save_scope_mismatch")
+        || (problem.status == StatusCode::FORBIDDEN.as_u16())
     {
         return NativeEditClientError::AccessRevoked { problem };
     }
@@ -2008,10 +2047,6 @@ fn classify_backend_problem(
             | "missing_file_state_changed"
             | "remote_content_unavailable"
             | "destination_conflict"
-            | "save_id_reused"
-            | "save_state_changed"
-            | "content_length_mismatch"
-            | "content_digest_mismatch"
     ) {
         return NativeEditClientError::ContentConflict { problem };
     }
@@ -2682,5 +2717,90 @@ mod tests {
         let error = proxy_intercept_error("lock acquire", StatusCode::TEMPORARY_REDIRECT, &headers, "").unwrap();
         assert!(crate::http_client::is_proxy_auth_required_error(&error.to_string()));
         assert!(!error.to_string().contains("login-token"));
+    }
+
+    #[test]
+    fn client_error_codes_stay_distinct_from_access_revoked_and_conflict() {
+        for (status, code) in [
+            (StatusCode::NOT_FOUND, "save_not_found"),
+            (StatusCode::UNPROCESSABLE_ENTITY, "content_length_mismatch"),
+            (StatusCode::UNPROCESSABLE_ENTITY, "content_digest_mismatch"),
+            (StatusCode::CONFLICT, "save_id_reused"),
+            (StatusCode::CONFLICT, "save_state_changed"),
+            (StatusCode::NOT_FOUND, "remote_path_not_found"),
+            (StatusCode::CONFLICT, "remote_target_is_directory"),
+            (StatusCode::CONFLICT, "remote_parent_not_directory"),
+        ] {
+            let problem = NativeEditBackendProblem {
+                status: status.as_u16(),
+                code: Some(code.to_string()),
+                message: format!("error {code}"),
+                recoverable: false,
+                mutation_uncertain: false,
+                retry_after_ms: None,
+            };
+            let classified = classify_backend_problem("publication", RequestSemantics::Publication, None, problem);
+            assert!(
+                matches!(classified, NativeEditClientError::BackendRejected { .. }),
+                "code {code} should remain BackendRejected, got {classified:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn chunked_download_without_content_length_still_enforces_size_and_digest() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let payload = b"chunked native-edit body";
+        let expected_sha256 = NativeEditSha256::parse(&hex::encode(Sha256::digest(payload))).unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let server = tokio::spawn(async move {
+            for response_body in [payload.as_slice(), b"wrong bytes".as_slice()] {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut req_buf = [0u8; 2048];
+                let _ = socket.read(&mut req_buf).await;
+                let chunk_len = format!("{:x}", response_body.len());
+                let header = format!(
+                    "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nX-Sambee-Native-Edit-Destination-Revision: 3\r\nConnection: close\r\n\r\n{chunk_len}\r\n"
+                );
+                socket.write_all(header.as_bytes()).await.unwrap();
+                socket.write_all(response_body).await.unwrap();
+                socket.write_all(b"\r\n0\r\n\r\n").await.unwrap();
+            }
+        });
+
+        let store = SambeeHttpClientStore::default();
+        let client = NativeEditClient::new(&format!("http://{addr}"), &store).unwrap();
+        let lock = NativeEditLockContext {
+            lock_id: NativeEditId::new(uuid::Uuid::new_v4()),
+            operation: operation_context(),
+            destination_revision: 3,
+            canonical_target: "docs/report.docx".to_string(),
+            operation_expires_in: 900,
+            renew_after_seconds: 600,
+            remote_content: NativeEditRemoteContent {
+                state: NativeEditRemoteState::Present,
+                sha256: Some(expected_sha256.clone()),
+                size: Some(payload.len() as u64),
+                parent_exists: true,
+            },
+            created_at: "2026-01-01T00:00:00Z".to_string(),
+        };
+
+        let temp = tempfile::tempdir().unwrap();
+        let good_path = temp.path().join("good.bin");
+        let downloaded = client.download_to_path(&lock, &good_path).await.unwrap();
+        assert_eq!(downloaded.bytes_written, payload.len() as u64);
+        assert_eq!(downloaded.sha256, expected_sha256);
+        assert_eq!(std::fs::read(&good_path).unwrap(), payload);
+
+        let bad_path = temp.path().join("bad.bin");
+        let err = client.download_to_path(&lock, &bad_path).await.unwrap_err();
+        assert!(matches!(err, NativeEditClientError::BodyVerificationFailure { .. }));
+        assert!(!bad_path.exists());
+
+        server.await.unwrap();
     }
 }

@@ -226,11 +226,6 @@ describe("Browser Component - Rendering", () => {
       scope: { accountId: "account-1", serverUrl: "http://localhost:3000" },
       loading: false,
       nativeSmbEditCapability: { state: "supported", contractVersion: 1, reason: "Automatic sync is supported." },
-      getNativeSmbEditCapability: () => ({
-        state: "supported",
-        contractVersion: 1,
-        reason: "Automatic sync is supported.",
-      }),
       refresh: vi.fn().mockResolvedValue(undefined),
       performAction: vi.fn(),
       performStorageAction: vi.fn(),

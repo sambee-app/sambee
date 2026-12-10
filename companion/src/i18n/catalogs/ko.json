@@ -189,11 +189,12 @@
     },
     "sessionStates": {
       "watching": "감시 중",
-      "waiting": "동기화 대기 중",
       "syncing": "동기화 중",
       "needs_attention": "주의 필요",
       "not_watching": "감시 중지",
-      "removed": "제거됨"
+      "removed": "제거됨",
+      "waiting_to_sync": "동기화 대기 중",
+      "sync_complete": "동기화 완료"
     },
     "session": {
       "localName": "로컬 이름: {{name}}.",
@@ -247,7 +248,9 @@
         "no_confirmed_baseline": "there is no confirmed baseline",
         "already_removed": "it was already removed",
         "unknown": "the copy is not safe to remove"
-      }
+      },
+      "breakdown": "관련 파일: {{siblings}} · 확보 가능: {{reclaimable}}",
+      "additionalRetainedTitle": "추가로 보관된 로컬 복사본({{count}})"
     },
     "migrations": {
       "title": "Legacy edit recovery",
@@ -261,13 +264,14 @@
       "check_publication_status": "게시 상태 확인",
       "download_edited_copy": "편집 사본 다운로드",
       "save_as_copy": "사본으로 저장",
-      "use_smb_version": "SMB 버전 사용",
       "keep_local_copy_only": "로컬 사본만 유지",
       "remove_local_copy": "로컬 사본 제거",
       "remove_stopped_local_copies": "감시 중지된 로컬 사본 제거",
       "refresh": "Refresh",
       "refreshing": "Refreshing…",
-      "working": "Working…"
+      "working": "Working…",
+      "discard_local_edits": "로컬 편집 내용 버리기",
+      "resume_editing_session": "편집 세션 재개"
     },
     "messages": {
       "waitingForApp": "Saved locally · waiting for the app. Sync retries automatically; closing the document can help.",
@@ -283,8 +287,12 @@
     },
     "confirm": {
       "title": "Companion 작업 확인",
-      "body": "보관된 로컬 편집에 대해 Companion이 이 작업을 수행하도록 확인하세요.",
-      "continue": "계속"
+      "body": "이 작업은 보관된 로컬 복사본의 복구 상태를 변경합니다. 제거 또는 버리기를 요청할 때는 먼저 해당 문서를 닫으세요.",
+      "continue": "계속",
+      "closeDocumentsFirst": "계속하기 전에 데스크톱 앱에서 해당 문서를 먼저 닫으세요.",
+      "localVersionToDiscard": "버릴 로컬 버전: {{name}}",
+      "estimatedReclaimed": "예상 확보 공간: {{size}}",
+      "discardWithoutCopyAck": "로컬 편집 내용을 다른 곳에 저장했거나 버리는 데 동의합니다."
     },
     "noActionsNeeded": "No recovery action is currently required for these retained copies."
   }

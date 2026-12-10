@@ -238,7 +238,7 @@ function parseNativeEditAction(value: unknown) {
       "check_publication_status",
       "download_edited_copy",
       "save_as_copy",
-      "use_smb_version",
+      "discard_local_edits",
       "keep_local_copy_only",
       "resume_editing_session",
       "remove_local_copy",
@@ -246,6 +246,7 @@ function parseNativeEditAction(value: unknown) {
     safe: requireBoolean(record, "safe"),
     confirmationRequired: requireBoolean(record, "confirmation_required"),
     confirmationMessage: optionalString(record, "confirmation_message"),
+    requiresExplicitDiscardConfirmation: record["requires_explicit_discard_confirmation"] === true,
   } as const;
 }
 
@@ -325,6 +326,9 @@ function parseNativeEditSession(value: unknown): CompanionNativeEditSession {
     appNames,
     sizeBytes: optionalNumber(record, "size_bytes"),
     reclaimableBytes: optionalNumber(record, "reclaimable_bytes"),
+    discardReclaimableBytes: optionalNumber(record, "discard_reclaimable_bytes"),
+    conflictCopyConfirmed: record["conflict_copy_confirmed"] === true,
+    confirmedConflictCopyPath: optionalString(record, "confirmed_conflict_copy_path"),
     actions: actions.map(parseNativeEditAction),
   };
 }
@@ -338,8 +342,7 @@ export function parseCompanionNativeEditStatus(value: unknown): CompanionNativeE
   const capability = asRecord(record["capability"]);
   const sessions = record["sessions"];
   const recentSessions = record["recent_sessions"];
-  const connectionCapabilities = record["connection_capabilities"];
-  if (!connection || !capability || !Array.isArray(connectionCapabilities) || !Array.isArray(sessions) || !Array.isArray(recentSessions)) {
+  if (!connection || !capability || !Array.isArray(sessions) || !Array.isArray(recentSessions)) {
     throw new CompanionNativeEditResponseError("malformed", "Companion returned an invalid native-edit status.");
   }
   const rawStorage = record["storage"];
@@ -347,12 +350,22 @@ export function parseCompanionNativeEditStatus(value: unknown): CompanionNativeE
   if (rawStorage !== null && rawStorage !== undefined && !storage) {
     throw new CompanionNativeEditResponseError("malformed", "Companion returned invalid native-edit storage data.");
   }
+  const parsedSessions = sessions.map(parseNativeEditSession);
+  const rawRetainedCopies = storage?.["retained_copies"];
+  if (storage && rawRetainedCopies !== undefined && !Array.isArray(rawRetainedCopies)) {
+    throw new CompanionNativeEditResponseError("malformed", "Companion returned invalid retained-copy storage inventory.");
+  }
+  const overallStatus =
+    record["overall_status"] === undefined
+      ? undefined
+      : oneOf(record, "overall_status", ["needs_attention", "syncing", "waiting", "watching", "ready"] as const);
   return {
     contractVersion: COMPANION_NATIVE_EDIT_CONTRACT_VERSION,
     accountId: requireString(record, "account_id"),
     serverUrl: requireString(record, "server_url"),
     generatedAt: requireString(record, "generated_at"),
     freshUntil: requireString(record, "fresh_until"),
+    ...(overallStatus ? { overallStatus } : {}),
     connection: {
       state: oneOf(connection, "state", ["connected", "unpaired", "pairing_required", "update_required", "unavailable"] as const),
       reasonCode: requireString(connection, "reason_code"),
@@ -372,26 +385,15 @@ export function parseCompanionNativeEditStatus(value: unknown): CompanionNativeE
       reasonCode: requireString(capability, "reason_code"),
       reason: requireString(capability, "reason"),
     },
-    connectionCapabilities: connectionCapabilities.map((value) => {
-      const item = asRecord(value);
-      if (!item) throw new CompanionNativeEditResponseError("malformed", "Companion returned invalid connection capability data.");
-      return {
-        connectionId: requireString(item, "connection_id"),
-        automaticSync: item["automatic_sync"] === true,
-        serverContractVersion:
-          item["server_contract_version"] === null || item["server_contract_version"] === undefined
-            ? null
-            : optionalNumber(item, "server_contract_version"),
-        reasonCode: requireString(item, "reason_code"),
-        reason: requireString(item, "reason"),
-      };
-    }),
-    sessions: sessions.map(parseNativeEditSession),
+    sessions: parsedSessions,
     recentSessions: recentSessions.map(parseNativeEditSession),
     storage: storage
       ? {
           usedBytes: optionalNumber(storage, "used_bytes"),
           budgetBytes: optionalNumber(storage, "budget_bytes"),
+          siblingsBytes: optionalNumber(storage, "siblings_bytes") ?? 0,
+          reclaimableBytes: optionalNumber(storage, "reclaimable_bytes") ?? 0,
+          retainedCopies: Array.isArray(rawRetainedCopies) ? rawRetainedCopies.map(parseNativeEditSession) : parsedSessions,
           actions: parseNativeEditStorageActions(storage["actions"]),
         }
       : null,
@@ -726,7 +728,7 @@ class CompanionService {
     scope: CompanionNativeEditScope,
     sessionId: string,
     action: CompanionNativeEditActionId,
-    options?: { signal?: AbortSignal }
+    options?: { signal?: AbortSignal; confirmedDiscardWithoutCopy?: boolean }
   ): Promise<CompanionNativeEditActionResult> {
     const normalized = normalizeNativeEditScope(scope);
     const path = `${COMPANION_NATIVE_EDIT_ROOT}/sessions/${encodeURIComponent(sessionId)}/action`;
@@ -738,6 +740,7 @@ class CompanionService {
         server_url: normalized.serverUrl,
         contract_version: COMPANION_NATIVE_EDIT_CONTRACT_VERSION,
         action,
+        ...(options?.confirmedDiscardWithoutCopy ? { confirmed_discard_without_copy: true } : {}),
       },
       { headers, ...(options?.signal ? { signal: options.signal } : {}) }
     );

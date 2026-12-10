@@ -112,6 +112,7 @@ pub(crate) mod windows {
         open_regular_file(path, FILE_READ_ATTRIBUTES.0, PROBE_SHARE_MODE)
     }
 
+    #[cfg(test)]
     pub(crate) fn open_probe(path: &Path) -> Result<(File, FileState), RegularFileError> {
         open_regular_file(path, GENERIC_READ.0 | FILE_READ_ATTRIBUTES.0, PROBE_SHARE_MODE)
     }

@@ -127,7 +127,6 @@ export interface ContentOperationAvailability {
 export interface ContentOperationEnvironment {
   isCompanionPaired: boolean;
   nativeSmbEditCapability?: NativeSmbEditCapability;
-  getNativeSmbEditCapability?: (connectionId: string) => NativeSmbEditCapability;
   storageRegistry: StorageBackendRegistry;
   history: BrowserHistoryService;
 }
@@ -311,8 +310,7 @@ export function getNativeOpenAvailability(item: ContentItemHandle, environment: 
     return unavailable("companion-unavailable");
   }
   if (!isLocal) {
-    const capability = environment.getNativeSmbEditCapability?.(item.location.connectionId) ?? environment.nativeSmbEditCapability;
-    if (capability?.state !== "supported") {
+    if (environment.nativeSmbEditCapability?.state !== "supported") {
       return unavailable("automatic-sync-unavailable");
     }
   }
@@ -336,10 +334,7 @@ export async function openContentInNativeApp(
       throw new NativeOpenUnavailableError("unsupported-platform", NATIVE_SMB_UNSUPPORTED_PLATFORM_MESSAGE);
     }
     if (availability.reason === "automatic-sync-unavailable") {
-      const capability =
-        request.item.kind === "physical"
-          ? (environment.getNativeSmbEditCapability?.(request.item.location.connectionId) ?? environment.nativeSmbEditCapability)
-          : undefined;
+      const capability = request.item.kind === "physical" ? environment.nativeSmbEditCapability : undefined;
       throw new NativeOpenUnavailableError(
         "automatic-sync-unavailable",
         capability?.reason ?? "The automatic native-edit capability is not ready. Try again when Sambee Companion status is available."

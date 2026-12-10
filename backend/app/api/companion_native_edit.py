@@ -43,10 +43,12 @@ from app.core.native_edit_contract import (
     NATIVE_EDIT_MAX_PER_GRANT_PUBLICATIONS,
     NATIVE_EDIT_MAX_REQUEST_CHUNK_BYTES,
     NATIVE_EDIT_MIN_COMPANION_VERSION,
+    NATIVE_EDIT_OPERATION_CLASS,
     NATIVE_EDIT_OPERATION_PURPOSE,
     NATIVE_EDIT_OPERATION_TOKEN_EXPIRE_MINUTES,
     NATIVE_EDIT_OPERATION_TOKEN_RENEW_AFTER_SECONDS,
     NATIVE_EDIT_STREAM_CHUNK_BYTES,
+    NATIVE_EDIT_TOKEN_CLAIM,
     NATIVE_EDIT_URI_CLASS,
     NATIVE_EDIT_URI_PURPOSE,
     NATIVE_EDIT_URI_TOKEN_EXPIRE_SECONDS,
@@ -59,6 +61,7 @@ from app.core.native_edit_contract import (
     native_edit_publications_enabled,
     native_edit_server_scope,
     normalize_sha256,
+    normalize_smb_destination_fields,
     token_digest,
 )
 from app.core.security import (
@@ -93,7 +96,6 @@ from app.utils.content_disposition import build_content_disposition
 router = APIRouter()
 logger = get_logger(__name__)
 
-NATIVE_EDIT_TOKEN_CLAIM = "native_edit"
 NATIVE_EDIT_PLATFORM = "windows"
 NATIVE_EDIT_URI_TOKEN_CLASS = NATIVE_EDIT_URI_CLASS
 NATIVE_EDIT_GRANT_TOKEN_PREFIX = "sng1"
@@ -362,18 +364,21 @@ def _canonical_target(path: str) -> str:
     return canonical
 
 
-def _destination_prefix(connection: Connection) -> str:
-    raw_prefix = (connection.path_prefix or "").replace("\\", "/")
-    normalized = SMBBackend._normalize_relative_path(raw_prefix)
-    return "/".join(segment for segment in normalized.split("/") if segment)
-
-
 def _destination_fields(connection: Connection) -> tuple[str, int, str, str]:
-    return (
-        connection.host,
-        connection.port,
-        connection.share_name or "",
-        _destination_prefix(connection),
+    return normalize_smb_destination_fields(
+        host=connection.host,
+        port=connection.port,
+        share_name=connection.share_name,
+        path_prefix=connection.path_prefix,
+    )
+
+
+def _grant_destination_fields(grant: NativeEditGrant) -> tuple[str, int, str, str]:
+    return normalize_smb_destination_fields(
+        host=grant.destination_host,
+        port=grant.destination_port,
+        share_name=grant.destination_share,
+        path_prefix=grant.destination_path_prefix,
     )
 
 
@@ -525,12 +530,7 @@ def _require_current_destination(
             code="capability_mismatch",
             message="The saved automatic-edit grant is no longer supported by this server and Companion contract",
         )
-    if connection.destination_revision != grant.destination_revision or _destination_fields(connection) != (
-        grant.destination_host,
-        grant.destination_port,
-        grant.destination_share,
-        grant.destination_path_prefix,
-    ):
+    if connection.destination_revision != grant.destination_revision or _destination_fields(connection) != _grant_destination_fields(grant):
         _raise_native_edit_error(
             status_code=status.HTTP_409_CONFLICT,
             code="destination_revision_mismatch",
@@ -595,7 +595,7 @@ def _create_operation_token(
             "tv": context.user.token_version,
             "jti": uuid.uuid4().hex,
             NATIVE_EDIT_TOKEN_CLAIM: True,
-            "token_class": "native_edit_operation",
+            "token_class": NATIVE_EDIT_OPERATION_CLASS,
             "purpose": NATIVE_EDIT_OPERATION_PURPOSE,
             "contract": NATIVE_EDIT_CONTRACT_VERSION,
             "server_scope": context.grant.server_scope,
@@ -1282,18 +1282,6 @@ async def get_native_edit_contract(
     )
 
 
-@router.post("/capabilities", response_model=NativeEditCapabilityResponse)
-async def get_native_edit_capability(
-    body: NativeEditCapabilityRequest,
-    current_user: User = Depends(get_current_user_with_auth_check),
-    session: Session = Depends(get_session),
-) -> NativeEditCapabilityResponse:
-    """Negotiate the automatic SMB native-edit contract without issuing authorization."""
-
-    connection = get_accessible_connection_or_404(session, current_user, body.connection_id)
-    return _capability(body, connection=connection, current_user=current_user)
-
-
 @router.post("/bootstrap", response_model=NativeEditBootstrapResponse)
 async def create_native_edit_bootstrap(
     body: NativeEditCapabilityRequest,
@@ -1472,12 +1460,7 @@ async def exchange_native_edit_grant(
 
     if existing_grants:
         existing_grant = existing_grants[0]
-        if (
-            existing_grant.destination_host,
-            existing_grant.destination_port,
-            existing_grant.destination_share,
-            existing_grant.destination_path_prefix,
-        ) != (
+        if _grant_destination_fields(existing_grant) != (
             host,
             port,
             share,
@@ -1550,21 +1533,19 @@ async def exchange_native_edit_grant(
     return _grant_exchange_response(grant, grant_token=raw_token, attached=False)
 
 
-@router.delete("/grants/{grant_id}", response_model=dict[str, str])
-async def revoke_native_edit_grant(
-    grant_id: uuid.UUID,
-    current_user: User = Depends(get_current_user_with_auth_check),
+@router.post("/grants/revoke", response_model=dict[str, str])
+async def revoke_current_native_edit_grant(
+    grant_token: str = Depends(oauth2_scheme),
+    device_id: str = Header(..., alias=NATIVE_EDIT_DEVICE_HEADER),
     session: Session = Depends(get_session),
 ) -> dict[str, str]:
-    """Revoke one background grant and its active lock."""
+    """Revoke the authenticated target grant and delete any active locks bound to it."""
 
-    grant = session.get(NativeEditGrant, grant_id)
-    if grant is None or grant.user_id != current_user.id:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Background grant not found")
-    grant.revoked_at = _now()
-    grant.revocation_reason = "revoked_by_user"
-    session.add(grant)
-    for lock in session.exec(select(EditLock).where(EditLock.grant_id == grant.id)).all():
+    context = _authenticate_grant(grant_token, device_id=device_id, session=session)
+    context.grant.revoked_at = _now()
+    context.grant.revocation_reason = "revoked_by_companion"
+    session.add(context.grant)
+    for lock in session.exec(select(EditLock).where(EditLock.grant_id == context.grant.id)).all():
         session.delete(lock)
     session.commit()
     return {"status": "revoked"}
@@ -1667,60 +1648,6 @@ async def acquire_native_edit_lock(
         session=session,
     )
     return response
-
-
-@router.post("/locks/{lock_id}/renew", response_model=NativeEditLockResponse)
-async def renew_native_edit_lock_authorization(
-    lock_id: uuid.UUID,
-    grant_token: str = Depends(oauth2_scheme),
-    device_id: str = Header(..., alias=NATIVE_EDIT_DEVICE_HEADER),
-    session: Session = Depends(get_session),
-) -> NativeEditLockResponse:
-    """Rotate short-lived lock authorization with the existing background grant."""
-
-    context = _authenticate_grant(grant_token, device_id=device_id, session=session)
-    connection = get_accessible_connection_or_404(session, context.user, context.grant.connection_id)
-    _require_current_destination(context.grant, connection, context.user)
-    lock = _get_active_native_lock(session, connection_id=connection.id, lock_id=lock_id)
-    if lock is None or lock.grant_id != context.grant.id or lock.destination_revision != context.grant.destination_revision:
-        _raise_native_edit_error(
-            status_code=status.HTTP_404_NOT_FOUND,
-            code="lock_lost",
-            message="The automatic edit lock is no longer active for this grant",
-            recoverable=True,
-        )
-    try:
-        remote = await _remote_reconciliation(
-            connection,
-            context.grant.target_path,
-            on_progress=lambda: _refresh_lock_heartbeat(session, lock_id),
-        )
-    except (FileNotFoundError, PermissionError, IsADirectoryError, NotADirectoryError, TimeoutError) as error:
-        raise file_target_http_error(error) from error
-    session.expire_all()
-    lock = _get_active_native_lock(session, connection_id=connection.id, lock_id=lock_id)
-    if lock is None or lock.grant_id != context.grant.id or lock.destination_revision != context.grant.destination_revision:
-        _raise_native_edit_error(
-            status_code=status.HTTP_404_NOT_FOUND,
-            code="lock_lost",
-            message="The automatic edit lock is no longer active for this grant",
-            recoverable=True,
-        )
-    lock, raw_capability = _create_lock_authorization(context=context, session=session, existing_lock=lock)
-    _store_remote_reconciliation(lock, remote, session)
-    return NativeEditLockResponse(
-        contract_version=NATIVE_EDIT_CONTRACT_VERSION,
-        lock_id=lock.id,
-        lock_capability=raw_capability,
-        operation_id=lock.operation_id,
-        operation_token=_create_operation_token(context=context, lock=lock),
-        operation_expires_in=NATIVE_EDIT_OPERATION_TOKEN_EXPIRE_MINUTES * 60,
-        renew_after_seconds=NATIVE_EDIT_OPERATION_TOKEN_RENEW_AFTER_SECONDS,
-        destination_revision=context.grant.destination_revision,
-        canonical_target=context.grant.target_path,
-        remote_content=remote,
-        created_at=_as_utc(lock.locked_at),
-    )
 
 
 @router.post("/locks/{lock_id}/heartbeat", response_model=NativeEditHeartbeatResponse)
@@ -1845,6 +1772,12 @@ async def create_native_edit_save_intent(
             message="Automatic native-edit publication is disabled; existing receipts and recovery remain available",
             recoverable=True,
         )
+    if body.publication_mode == NativeEditPublicationMode.SAVE_AS_COPY:
+        _raise_native_edit_error(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            code="save_mode_mismatch",
+            message="Save as copy intents must use the lockless save-as-copy endpoint",
+        )
     context = _authenticate_operation(operation_token, device_id=device_id, session=session)
     connection = get_accessible_connection_or_404(session, context.user, context.connection_id)
     _require_current_destination(context.grant, connection, context.user)
@@ -1879,6 +1812,7 @@ async def create_native_edit_save_intent(
         .where(
             col(NativeEditSaveIntent.state).in_(
                 [
+                    NativeEditSaveState.READY,
                     NativeEditSaveState.STREAMING,
                     NativeEditSaveState.DISPATCHING,
                     NativeEditSaveState.UNCERTAIN,
@@ -1887,6 +1821,14 @@ async def create_native_edit_save_intent(
         )
     ).first()
     if unresolved is not None:
+        if unresolved.state == NativeEditSaveState.READY:
+            _raise_native_edit_error(
+                status_code=status.HTTP_409_CONFLICT,
+                code="prior_save_intent_active",
+                message="A prior save intent is still ready for upload. Upload or cancel it before creating a new save intent.",
+                mutation_uncertain=False,
+                recoverable=True,
+            )
         _raise_native_edit_error(
             status_code=status.HTTP_409_CONFLICT,
             code="publication_result_unknown",
@@ -1929,11 +1871,6 @@ async def create_native_edit_save_intent(
             )
 
     destination_path = context.target_path
-    if body.publication_mode == NativeEditPublicationMode.SAVE_AS_COPY:
-        try:
-            destination_path = await _choose_save_as_copy_destination(connection, context.target_path)
-        except (FileNotFoundError, PermissionError, NotADirectoryError, TimeoutError) as error:
-            raise file_target_http_error(error) from error
 
     intent = NativeEditSaveIntent(
         save_id=body.save_id,
@@ -1972,7 +1909,8 @@ async def create_native_edit_save_intent(
                 code="save_id_reused",
                 message="The save ID was concurrently used with different request data",
             )
-        return _publication_response(winner, None, reused=True)
+        receipt = session.exec(select(NativeEditPublicationReceipt).where(NativeEditPublicationReceipt.save_id == winner.save_id)).first()
+        return _publication_response(winner, receipt, reused=True)
     session.refresh(intent)
     return _publication_response(intent, None)
 
@@ -2115,7 +2053,8 @@ async def create_native_edit_save_as_copy_intent(
                 code="save_id_reused",
                 message="The save ID was concurrently used with different request data",
             )
-        return _publication_response(winner, None, reused=True)
+        receipt = session.exec(select(NativeEditPublicationReceipt).where(NativeEditPublicationReceipt.save_id == winner.save_id)).first()
+        return _publication_response(winner, receipt, reused=True)
     session.refresh(intent)
     return _publication_response(intent, None)
 
@@ -2178,8 +2117,15 @@ async def _execute_native_edit_upload(
     """Claim one ready save intent, stream its body, and record its exact outcome."""
 
     receipt = session.exec(select(NativeEditPublicationReceipt).where(NativeEditPublicationReceipt.save_id == intent.save_id)).first()
+    if intent.state == NativeEditSaveState.FAILED:
+        _raise_native_edit_error(
+            status_code=status.HTTP_409_CONFLICT,
+            code=intent.failure_code or "save_already_failed",
+            message=intent.failure_message or "This save ID has already failed and cannot be uploaded",
+            recoverable=intent.failure_retryable,
+            mutation_uncertain=False,
+        )
     if receipt is not None or intent.state in {
-        NativeEditSaveState.FAILED,
         NativeEditSaveState.DISPATCHING,
         NativeEditSaveState.PUBLISHED,
         NativeEditSaveState.UNCERTAIN,
@@ -2260,6 +2206,15 @@ async def _execute_native_edit_upload(
         )
     if claim_result.rowcount != 1:
         session.refresh(intent)
+        refreshed_state: NativeEditSaveState = NativeEditSaveState(intent.state)
+        if refreshed_state == NativeEditSaveState.FAILED:
+            _raise_native_edit_error(
+                status_code=status.HTTP_409_CONFLICT,
+                code=intent.failure_code or "save_already_failed",
+                message=intent.failure_message or "This save ID has already failed and cannot be uploaded",
+                recoverable=intent.failure_retryable,
+                mutation_uncertain=False,
+            )
         _raise_native_edit_error(
             status_code=status.HTTP_409_CONFLICT,
             code="publication_in_progress",
@@ -2381,8 +2336,17 @@ async def _execute_native_edit_upload(
             code="destination_conflict",
             message="The exact create-only destination appeared before publication",
         )
-    except (PermissionError, FileNotFoundError, IsADirectoryError, NotADirectoryError) as error:
+    except PermissionError as error:
         _record_failure(session, intent, code="smb_access_failure", message=str(error), retryable=False)
+        raise file_target_http_error(error) from error
+    except FileNotFoundError as error:
+        _record_failure(session, intent, code="remote_path_not_found", message=str(error), retryable=False)
+        raise file_target_http_error(error) from error
+    except IsADirectoryError as error:
+        _record_failure(session, intent, code="remote_target_is_directory", message=str(error), retryable=False)
+        raise file_target_http_error(error) from error
+    except NotADirectoryError as error:
+        _record_failure(session, intent, code="remote_parent_not_directory", message=str(error), retryable=False)
         raise file_target_http_error(error) from error
     except (SMBOSError, SMBResponseException) as error:
         ntstatus = error.ntstatus if isinstance(error, SMBOSError) else error.status
@@ -2583,6 +2547,74 @@ async def upload_native_edit_save_as_copy_content(
             backend=backend,
         ),
     )
+
+
+@router.post("/publications/{save_id}/cancel", response_model=NativeEditPublicationResponse)
+async def cancel_native_edit_publication(
+    save_id: uuid.UUID,
+    grant_token: str = Depends(oauth2_scheme),
+    device_id: str = Header(..., alias=NATIVE_EDIT_DEVICE_HEADER),
+    session: Session = Depends(get_session),
+) -> NativeEditPublicationResponse:
+    """Atomically fence an unstarted READY save intent so a delayed PUT cannot claim it."""
+
+    context = _authenticate_grant(grant_token, device_id=device_id, session=session)
+    intent = session.get(NativeEditSaveIntent, save_id)
+    if intent is None or not _intent_belongs_to_grant_target(intent, context.grant):
+        _raise_native_edit_error(
+            status_code=status.HTTP_404_NOT_FOUND,
+            code="receipt_not_found",
+            message="The publication intent is not available for this background grant",
+        )
+    cancel_time = _now()
+    cancel_code = "cancelled_before_upload"
+    cancel_message = "The save intent was cancelled before upload started"
+    cancel_result = session.connection().execute(
+        update(NativeEditSaveIntent)
+        .where(col(NativeEditSaveIntent.save_id) == intent.save_id)
+        .where(col(NativeEditSaveIntent.state) == NativeEditSaveState.READY)
+        .values(
+            state=NativeEditSaveState.FAILED,
+            failure_code=cancel_code,
+            failure_message=cancel_message,
+            failure_retryable=True,
+            completed_at=cancel_time,
+            updated_at=cancel_time,
+        )
+    )
+    if cancel_result.rowcount == 1:
+        session.refresh(intent)
+        receipt = session.exec(select(NativeEditPublicationReceipt).where(NativeEditPublicationReceipt.save_id == intent.save_id)).first()
+        if receipt is None:
+            receipt = NativeEditPublicationReceipt(
+                save_id=intent.save_id,
+                grant_id=intent.grant_id,
+                user_id=intent.user_id,
+                server_scope=intent.server_scope,
+                connection_id=intent.connection_id,
+                outcome=NativeEditReceiptOutcome.FAILED,
+                destination_host=intent.destination_host,
+                destination_port=intent.destination_port,
+                destination_share=intent.destination_share,
+                destination_path_prefix=intent.destination_path_prefix,
+                target_path=intent.target_path,
+                destination_path=intent.destination_path,
+                destination_revision=intent.destination_revision,
+                content_sha256=intent.content_sha256,
+                content_size=intent.content_size,
+                failure_code=cancel_code,
+                failure_message=cancel_message,
+            )
+            session.add(receipt)
+        session.commit()
+        session.refresh(intent)
+        session.refresh(receipt)
+        return _publication_response(intent, receipt)
+
+    session.rollback()
+    session.refresh(intent)
+    receipt = session.exec(select(NativeEditPublicationReceipt).where(NativeEditPublicationReceipt.save_id == intent.save_id)).first()
+    return _publication_response(intent, receipt, reused=True)
 
 
 @router.get("/publications/{save_id}", response_model=NativeEditPublicationResponse)

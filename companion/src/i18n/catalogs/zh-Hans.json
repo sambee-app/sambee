@@ -189,11 +189,12 @@
     },
     "sessionStates": {
       "watching": "正在监视",
-      "waiting": "等待同步",
       "syncing": "正在同步",
       "needs_attention": "需要处理",
       "not_watching": "未监视",
-      "removed": "已删除"
+      "removed": "已删除",
+      "waiting_to_sync": "等待同步",
+      "sync_complete": "同步完成"
     },
     "session": {
       "localName": "本地名称：{{name}}。",
@@ -247,7 +248,9 @@
         "no_confirmed_baseline": "there is no confirmed baseline",
         "already_removed": "it was already removed",
         "unknown": "the copy is not safe to remove"
-      }
+      },
+      "breakdown": "关联文件：{{siblings}} · 可回收：{{reclaimable}}",
+      "additionalRetainedTitle": "其他保留的本地副本（{{count}}）"
     },
     "migrations": {
       "title": "Legacy edit recovery",
@@ -261,13 +264,14 @@
       "check_publication_status": "检查发布状态",
       "download_edited_copy": "下载编辑后的副本",
       "save_as_copy": "另存为副本",
-      "use_smb_version": "使用 SMB 版本",
       "keep_local_copy_only": "仅保留本地副本",
       "remove_local_copy": "删除本地副本",
       "remove_stopped_local_copies": "删除已停止监视的本地副本",
       "refresh": "Refresh",
       "refreshing": "Refreshing…",
-      "working": "Working…"
+      "working": "Working…",
+      "discard_local_edits": "放弃本地编辑",
+      "resume_editing_session": "恢复编辑会话"
     },
     "messages": {
       "waitingForApp": "Saved locally · waiting for the app. Sync retries automatically; closing the document can help.",
@@ -283,8 +287,12 @@
     },
     "confirm": {
       "title": "确认 Companion 操作",
-      "body": "确认 Companion 应对保留的本地编辑执行此操作。",
-      "continue": "继续"
+      "body": "此操作会更改所保留本地副本的恢复状态。请求移除或放弃前，请先关闭受影响的文档。",
+      "continue": "继续",
+      "closeDocumentsFirst": "继续前请先在桌面应用中关闭受影响的文档。",
+      "localVersionToDiscard": "要放弃的本地版本：{{name}}",
+      "estimatedReclaimed": "预计回收空间：{{size}}",
+      "discardWithoutCopyAck": "我已将本地编辑保存到其他位置，或同意将其放弃。"
     },
     "noActionsNeeded": "No recovery action is currently required for these retained copies."
   }

@@ -63,6 +63,7 @@ pub struct CapturedFile {
 }
 
 impl CapturedFile {
+    #[cfg(test)]
     pub fn file_identity(&self) -> FileIdentity {
         self.identity
     }
@@ -70,6 +71,7 @@ impl CapturedFile {
 
 #[derive(Debug, Error)]
 pub enum CaptureError {
+    #[cfg_attr(windows, allow(dead_code))]
     #[error("protected capture is unavailable on this platform")]
     UnsupportedPlatform,
     #[error("the private workspace path must be absolute")]

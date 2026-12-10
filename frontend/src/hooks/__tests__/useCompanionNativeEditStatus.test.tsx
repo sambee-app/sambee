@@ -8,7 +8,6 @@ import type { CompanionStatus } from "../useCompanion";
 import {
   deriveCompanionNativeEditDisplayStatus,
   deriveNativeSmbEditCapability,
-  deriveNativeSmbEditConnectionCapability,
   useCompanionNativeEditStatus,
 } from "../useCompanionNativeEditStatus";
 
@@ -37,6 +36,7 @@ function makeSession(overrides: Partial<CompanionNativeEditSession> = {}): Compa
 }
 
 function makeStatus(overrides: Partial<CompanionNativeEditStatus> = {}): CompanionNativeEditStatus {
+  const defaultSessions = overrides.sessions ?? [makeSession()];
   return {
     contractVersion: 1,
     accountId: "account-1",
@@ -52,20 +52,14 @@ function makeStatus(overrides: Partial<CompanionNativeEditStatus> = {}): Compani
       reasonCode: "supported",
       reason: "Automatic sync is supported.",
     },
-    connectionCapabilities: [
-      {
-        connectionId: "connection-1",
-        automaticSync: true,
-        serverContractVersion: 1,
-        reasonCode: "supported",
-        reason: "Automatic sync is supported for this connection.",
-      },
-    ],
-    sessions: [makeSession()],
+    sessions: defaultSessions,
     recentSessions: [],
     storage: {
       usedBytes: 10,
       budgetBytes: 1_000,
+      siblingsBytes: 0,
+      reclaimableBytes: 10,
+      retainedCopies: defaultSessions,
       actions: [
         {
           id: "remove_stopped_local_copies",
@@ -279,28 +273,31 @@ describe("useCompanionNativeEditStatus", () => {
     ).toEqual({ state: "unavailable", code: "server_update_required", reason: "Update Sambee." });
   });
 
-  it("uses global V1 support when a first-ever connection has no entry and blocks explicit unsupported entries", () => {
+  it("derives aggregate needs_attention from overallStatus even when older attention items are outside the bounded sessions slice", () => {
     const status = makeStatus({
-      connectionCapabilities: [
-        {
-          connectionId: "connection-1",
-          automaticSync: false,
-          serverContractVersion: 1,
-          reasonCode: "connection_unsupported",
-          reason: "This connection does not support automatic native editing.",
-        },
-      ],
+      overallStatus: "needs_attention",
+      sessions: [makeSession({ sessionId: "recent-watching", state: "watching", observationState: "watching" })],
+      storage: {
+        usedBytes: 20,
+        budgetBytes: 1_000,
+        siblingsBytes: 0,
+        reclaimableBytes: 0,
+        retainedCopies: [
+          makeSession({ sessionId: "recent-watching", state: "watching", observationState: "watching" }),
+          makeSession({
+            sessionId: "older-conflict",
+            state: "needs_attention",
+            syncPhase: "needs_attention",
+            reason: "The SMB original changed.",
+          }),
+        ],
+        actions: [],
+      },
     });
 
-    expect(deriveNativeSmbEditConnectionCapability(status, "windows", "connection-1")).toEqual({
-      state: "unavailable",
-      code: "connection_unsupported",
-      reason: "This connection does not support automatic native editing.",
-    });
-    expect(deriveNativeSmbEditConnectionCapability(status, "windows", "first-ever-connection")).toEqual({
-      state: "supported",
-      contractVersion: 1,
-      reason: "Automatic sync is supported.",
+    expect(deriveCompanionNativeEditDisplayStatus("paired", status, null)).toEqual({
+      status: "needs_attention",
+      reason: "The SMB original changed.",
     });
   });
 
@@ -329,6 +326,9 @@ describe("useCompanionNativeEditStatus", () => {
         storage: {
           usedBytes: 10,
           budgetBytes: 1_000,
+          siblingsBytes: 0,
+          reclaimableBytes: 0,
+          retainedCopies: [],
           actions: [
             {
               id: "remove_stopped_local_copies",

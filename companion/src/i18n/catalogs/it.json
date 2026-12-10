@@ -189,11 +189,12 @@
     },
     "sessionStates": {
       "watching": "Monitorata",
-      "waiting": "In attesa di sincronizzazione",
       "syncing": "Sincronizzazione",
       "needs_attention": "Richiede attenzione",
       "not_watching": "Non monitorata",
-      "removed": "Rimossa"
+      "removed": "Rimossa",
+      "waiting_to_sync": "In attesa di sincronizzazione",
+      "sync_complete": "Sincronizzazione completata"
     },
     "session": {
       "localName": "Nome locale: {{name}}.",
@@ -247,7 +248,9 @@
         "no_confirmed_baseline": "there is no confirmed baseline",
         "already_removed": "it was already removed",
         "unknown": "the copy is not safe to remove"
-      }
+      },
+      "breakdown": "File correlati: {{siblings}} · Recuperabile: {{reclaimable}}",
+      "additionalRetainedTitle": "Altre copie locali conservate ({{count}})"
     },
     "migrations": {
       "title": "Legacy edit recovery",
@@ -261,13 +264,14 @@
       "check_publication_status": "Controlla stato di pubblicazione",
       "download_edited_copy": "Scarica copia modificata",
       "save_as_copy": "Salva come copia",
-      "use_smb_version": "Usa versione SMB",
       "keep_local_copy_only": "Mantieni solo la copia locale",
       "remove_local_copy": "Rimuovi copia locale",
       "remove_stopped_local_copies": "Rimuovi copie locali non monitorate",
       "refresh": "Refresh",
       "refreshing": "Refreshing…",
-      "working": "Working…"
+      "working": "Working…",
+      "discard_local_edits": "Scarta modifiche locali",
+      "resume_editing_session": "Riprendi sessione di modifica"
     },
     "messages": {
       "waitingForApp": "Saved locally · waiting for the app. Sync retries automatically; closing the document can help.",
@@ -283,8 +287,12 @@
     },
     "confirm": {
       "title": "Conferma azione di Companion",
-      "body": "Conferma che Companion deve eseguire questa azione sulla modifica locale conservata.",
-      "continue": "Continua"
+      "body": "Questa azione modifica il ripristino della copia locale conservata. Chiudi prima il documento interessato quando viene richiesta la rimozione o lo scarto.",
+      "continue": "Continua",
+      "closeDocumentsFirst": "Chiudi prima i documenti interessati nelle rispettive app desktop.",
+      "localVersionToDiscard": "Versione locale da scartare: {{name}}",
+      "estimatedReclaimed": "Spazio recuperato stimato: {{size}}",
+      "discardWithoutCopyAck": "Ho salvato la modifica locale altrove o accetto di scartarla."
     },
     "noActionsNeeded": "No recovery action is currently required for these retained copies."
   }

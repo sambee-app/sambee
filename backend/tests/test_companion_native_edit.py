@@ -267,7 +267,7 @@ def upload_content(
     )
 
 
-def test_capability_negotiation_fails_closed(
+def test_bootstrap_capability_negotiation_fails_closed(
     client: TestClient,
     auth_headers_admin: dict[str, str],
     test_connection: Connection,
@@ -275,17 +275,18 @@ def test_capability_negotiation_fails_closed(
     request = bootstrap_request(test_connection)
     request["contract_version"] = 1
     request["companion_version"] = "3.0.21"
-    response = client.post(f"{BASE_URL}/capabilities", headers=auth_headers_admin, json=request)
-    assert response.status_code == 200
-    assert response.json()["supported"] is False
-    assert response.json()["reason_code"] == "companion_version_unsupported"
+    removed_capabilities = client.post(f"{BASE_URL}/capabilities", headers=auth_headers_admin, json=request)
+    assert removed_capabilities.status_code == 404
+
+    old_companion = client.post(f"{BASE_URL}/bootstrap", headers=auth_headers_admin, json=request)
+    assert old_companion.status_code == 426
+    assert old_companion.json()["detail"]["code"] == "companion_version_unsupported"
 
     request["companion_version"] = "3.0.22"
     request["platform"] = "linux"
-    response = client.post(f"{BASE_URL}/capabilities", headers=auth_headers_admin, json=request)
-    assert response.json()["reason_code"] == "platform_unsupported"
     bootstrap = client.post(f"{BASE_URL}/bootstrap", headers=auth_headers_admin, json=request)
     assert bootstrap.status_code == 426
+    assert bootstrap.json()["detail"]["code"] == "platform_unsupported"
 
 
 def test_global_native_edit_contract_probe_requires_auth_and_survives_rollback(
@@ -421,8 +422,12 @@ def test_grant_is_scoped_and_revocable(
     )
     assert wrong_device.status_code == 403
 
-    revoked = client.delete(f"{BASE_URL}/grants/{grant['grant_id']}", headers=auth_headers_admin)
+    removed_delete = client.delete(f"{BASE_URL}/grants/{grant['grant_id']}", headers=auth_headers_admin)
+    assert removed_delete.status_code in {404, 405}
+
+    revoked = client.post(f"{BASE_URL}/grants/revoke", headers=grant_headers(grant))
     assert revoked.status_code == 200
+    assert revoked.json() == {"status": "revoked"}
     blocked = client.post(
         f"{BASE_URL}/locks",
         headers=grant_headers(grant),
@@ -982,21 +987,31 @@ def test_missing_original_uses_create_only_and_never_overwrites_collision(
     assert receipt.json()["destination"]["publication_path"] == TARGET_PATH
 
 
-def test_save_as_copy_reserves_unique_create_only_sibling(
+def test_regular_intents_endpoint_rejects_save_as_copy_mode(
     client: TestClient,
     auth_headers_admin: dict[str, str],
     test_connection: Connection,
     memory_native_edit_backend: MemoryNativeEditBackend,
 ) -> None:
+    del memory_native_edit_backend
     grant = issue_grant(client, auth_headers_admin, test_connection)
     lock = acquire_lock(client, grant)
     content = b"copy"
-    save_id, intent = create_intent(client, lock, content, mode="save_as_copy")
-    assert intent["destination"]["publication_path"] == "docs/report (conflict copy).docx"
-    publication = upload_content(client, lock, save_id, content)
-    assert publication.status_code == 200
-    assert memory_native_edit_backend.last_replace is False
-    assert memory_native_edit_backend.last_destination == "docs/report (conflict copy).docx"
+    rejected = client.post(
+        f"{BASE_URL}/publications/intents",
+        headers=operation_headers(lock),
+        json={
+            "save_id": str(uuid.uuid4()),
+            "destination_revision": lock["destination_revision"],
+            "content_sha256": hashlib.sha256(content).hexdigest(),
+            "content_size": len(content),
+            "publication_mode": "save_as_copy",
+            "baseline_sha256": hashlib.sha256(b"baseline").hexdigest(),
+            "remote_sha256": hashlib.sha256(b"baseline").hexdigest(),
+        },
+    )
+    assert rejected.status_code == 422
+    assert rejected.json()["detail"]["code"] == "save_mode_mismatch"
 
 
 def test_rollback_blocks_new_publication_but_preserves_existing_receipt_lookup(
@@ -1323,25 +1338,307 @@ def test_lockless_save_as_copy_succeeds_while_another_user_holds_edit_lock(
     assert memory_native_edit_backend.last_replace is False
 
 
-def test_renew_lock_returns_lock_lost_if_lock_deleted_during_reconciliation(
+def test_removed_lock_renew_endpoint_returns_404(
+    client: TestClient,
+    auth_headers_admin: dict[str, str],
+    test_connection: Connection,
+    memory_native_edit_backend: MemoryNativeEditBackend,
+) -> None:
+    del memory_native_edit_backend
+    grant = issue_grant(client, auth_headers_admin, test_connection)
+    lock = acquire_lock(client, grant)
+    renew = client.post(f"{BASE_URL}/locks/{lock['lock_id']}/renew", headers=grant_headers(grant))
+    assert renew.status_code == 404
+
+
+def test_native_edit_jwts_are_rejected_by_standard_and_admin_browser_endpoints(
+    client: TestClient,
+    auth_headers_admin: dict[str, str],
+    test_connection: Connection,
+    memory_native_edit_backend: MemoryNativeEditBackend,
+) -> None:
+    del memory_native_edit_backend
+    bootstrap = client.post(
+        f"{BASE_URL}/bootstrap",
+        headers=auth_headers_admin,
+        json=bootstrap_request(test_connection),
+    )
+    assert bootstrap.status_code == 200
+    uri_token = bootstrap.json()["uri_token"]
+
+    exchange = client.post(
+        f"{BASE_URL}/grants/exchange",
+        json={"uri_token": uri_token, "device_id": DEVICE_ID},
+    )
+    assert exchange.status_code == 200
+    grant = exchange.json()
+    lock = acquire_lock(client, grant)
+    operation_token = lock["operation_token"]
+
+    for token in (uri_token, operation_token):
+        headers = {"Authorization": f"Bearer {token}"}
+        assert client.get("/api/auth/me", headers=headers).status_code == 401
+        assert client.get("/api/connections", headers=headers).status_code == 401
+        assert client.get("/api/admin/users", headers=headers).status_code == 401
+
+
+def test_destination_normalization_preserves_grants_on_case_and_trailing_dot_and_advances_on_prefix_case(
     client: TestClient,
     auth_headers_admin: dict[str, str],
     test_connection: Connection,
     memory_native_edit_backend: MemoryNativeEditBackend,
     session: Session,
 ) -> None:
+    del memory_native_edit_backend
+    test_connection.host = "FileServer.Local."
+    test_connection.share_name = "TeamShare"
+    test_connection.path_prefix = "Projects/Alpha"
+    session.add(test_connection)
+    session.commit()
+    session.refresh(test_connection)
+
+    grant = issue_grant(client, auth_headers_admin, test_connection)
+    initial_revision = grant["destination_revision"]
+
+    with patch("app.api.connections._test_connection_details", new_callable=AsyncMock, return_value=1):
+        case_update = client.put(
+            f"/api/connections/{test_connection.id}",
+            headers=auth_headers_admin,
+            json={"host": "fileserver.local", "share_name": "teamshare"},
+        )
+    assert case_update.status_code == 200
+    assert case_update.json()["destination_revision"] == initial_revision
+
+    # Existing grant and reopen exchange still match cleanly without active_grant_destination_mismatch.
+    lock = acquire_lock(client, grant)
+    assert lock["destination_revision"] == initial_revision
+    reopened = issue_grant(client, auth_headers_admin, test_connection, attached=True)
+    assert reopened["grant_id"] == grant["grant_id"]
+
+    # Case-sensitive path_prefix change must advance destination_revision and invalidate the old grant.
+    with patch("app.api.connections._test_connection_details", new_callable=AsyncMock, return_value=1):
+        prefix_case_update = client.put(
+            f"/api/connections/{test_connection.id}",
+            headers=auth_headers_admin,
+            json={"path_prefix": "projects/alpha"},
+        )
+    assert prefix_case_update.status_code == 200
+    assert prefix_case_update.json()["destination_revision"] == initial_revision + 1
+
+    stale_lock = client.post(
+        f"{BASE_URL}/locks",
+        headers=grant_headers(grant),
+        json={"destination_revision": initial_revision},
+    )
+    assert stale_lock.status_code == 409
+    assert stale_lock.json()["detail"]["code"] == "destination_revision_mismatch"
+
+
+def test_ready_intent_blocks_second_intent_until_cancelled_and_fences_delayed_put(
+    client: TestClient,
+    auth_headers_admin: dict[str, str],
+    test_connection: Connection,
+    memory_native_edit_backend: MemoryNativeEditBackend,
+) -> None:
     grant = issue_grant(client, auth_headers_admin, test_connection)
     lock = acquire_lock(client, grant)
+    first_content = b"first draft"
+    first_save_id, _ = create_intent(client, lock, first_content)
 
-    async def delete_during_read(path: str) -> AsyncIterator[bytes]:
-        del path
-        active = session.get(EditLock, uuid.UUID(lock["lock_id"]))
-        if active is not None:
-            session.delete(active)
-            session.commit()
-        yield memory_native_edit_backend.content
+    # Second non-copy intent must be blocked while first intent is still READY.
+    second_content = b"second draft"
+    blocked = client.post(
+        f"{BASE_URL}/publications/intents",
+        headers=operation_headers(lock),
+        json={
+            "save_id": str(uuid.uuid4()),
+            "destination_revision": lock["destination_revision"],
+            "content_sha256": hashlib.sha256(second_content).hexdigest(),
+            "content_size": len(second_content),
+            "publication_mode": "replace",
+            "baseline_sha256": hashlib.sha256(b"baseline").hexdigest(),
+            "remote_sha256": hashlib.sha256(b"baseline").hexdigest(),
+        },
+    )
+    assert blocked.status_code == 409
+    assert blocked.json()["detail"]["code"] == "prior_save_intent_active"
 
-    memory_native_edit_backend.read_file = delete_during_read  # type: ignore[method-assign]
-    renew = client.post(f"{BASE_URL}/locks/{lock['lock_id']}/renew", headers=grant_headers(grant))
-    assert renew.status_code == 404
-    assert renew.json()["detail"]["code"] == "lock_lost"
+    # Cancel fences READY -> FAILED (retryable=True) with a conclusive receipt.
+    cancelled = client.post(
+        f"{BASE_URL}/publications/{first_save_id}/cancel",
+        headers=grant_headers(grant),
+    )
+    assert cancelled.status_code == 200
+    cancelled_body = cancelled.json()
+    assert cancelled_body["state"] == "failed"
+    assert cancelled_body["publication_certainty"] == "confirmed_failed"
+    assert cancelled_body["failure_code"] == "cancelled_before_upload"
+    assert cancelled_body["failure_retryable"] is True
+    assert cancelled_body["receipt_available"] is True
+
+    # Delayed PUT for the cancelled save_id must be rejected and never publish.
+    delayed_put = upload_content(client, lock, first_save_id, first_content)
+    assert delayed_put.status_code == 409
+    assert delayed_put.json()["detail"]["code"] == "cancelled_before_upload"
+    assert memory_native_edit_backend.publications == 0
+
+    # After fencing, a new save intent and upload succeed.
+    second_save_id, _ = create_intent(client, lock, second_content)
+    published = upload_content(client, lock, second_save_id, second_content)
+    assert published.status_code == 200
+    assert published.json()["state"] == "published"
+    assert memory_native_edit_backend.published_content == second_content
+
+
+def test_concurrent_intent_integrity_error_returns_existing_receipt(
+    client: TestClient,
+    auth_headers_admin: dict[str, str],
+    test_connection: Connection,
+    memory_native_edit_backend: MemoryNativeEditBackend,
+    session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    del memory_native_edit_backend
+    grant = issue_grant(client, auth_headers_admin, test_connection)
+    lock = acquire_lock(client, grant)
+    content = b"fenced winner"
+    save_id, _ = create_intent(client, lock, content)
+    cancelled = client.post(f"{BASE_URL}/publications/{save_id}/cancel", headers=grant_headers(grant))
+    assert cancelled.status_code == 200
+    assert cancelled.json()["receipt_available"] is True
+
+    # Simulate a race where the initial session.get misses the winner and commit hits IntegrityError.
+    real_get = session.get
+    real_commit = session.commit
+    real_rollback = session.rollback
+    target_save_id = save_id
+    missed_once = False
+
+    def racing_get(entity: Any, ident: Any, *args: Any, **kwargs: Any) -> Any:
+        nonlocal missed_once
+        if entity is NativeEditSaveIntent and ident == target_save_id and not missed_once:
+            missed_once = True
+            return None
+        return real_get(entity, ident, *args, **kwargs)
+
+    def racing_commit() -> None:
+        if missed_once:
+            for pending in list(session.new):
+                session.expunge(pending)
+            raise companion_native_edit.IntegrityError("INSERT", {}, Exception("UNIQUE constraint failed"))
+        real_commit()
+
+    def racing_rollback() -> None:
+        if missed_once:
+            for pending in list(session.new):
+                session.expunge(pending)
+            return
+        real_rollback()
+
+    monkeypatch.setattr(session, "get", racing_get)
+    monkeypatch.setattr(session, "commit", racing_commit)
+    monkeypatch.setattr(session, "rollback", racing_rollback)
+
+    reused = client.post(
+        f"{BASE_URL}/publications/intents",
+        headers=operation_headers(lock),
+        json={
+            "save_id": str(save_id),
+            "destination_revision": lock["destination_revision"],
+            "content_sha256": hashlib.sha256(content).hexdigest(),
+            "content_size": len(content),
+            "publication_mode": "replace",
+            "baseline_sha256": hashlib.sha256(b"baseline").hexdigest(),
+            "remote_sha256": hashlib.sha256(b"baseline").hexdigest(),
+        },
+    )
+    assert reused.status_code == 200
+    assert reused.json()["reused"] is True
+    assert reused.json()["receipt_available"] is True
+    assert reused.json()["publication_certainty"] == "confirmed_failed"
+
+    # Also verify save-as-copy IntegrityError returns an existing PUBLISHED receipt.
+    monkeypatch.setattr(session, "get", real_get)
+    monkeypatch.setattr(session, "commit", real_commit)
+    monkeypatch.setattr(session, "rollback", real_rollback)
+    copy_content = b"copy winner"
+    copy_save_id = uuid.uuid4()
+    copy_payload = {
+        "save_id": str(copy_save_id),
+        "destination_revision": grant["destination_revision"],
+        "content_sha256": hashlib.sha256(copy_content).hexdigest(),
+        "content_size": len(copy_content),
+        "publication_mode": "save_as_copy",
+    }
+    assert (
+        client.post(
+            f"{BASE_URL}/publications/save-as-copy/intents",
+            headers=grant_headers(grant),
+            json=copy_payload,
+        ).status_code
+        == 200
+    )
+    assert (
+        client.put(
+            f"{BASE_URL}/publications/save-as-copy/{copy_save_id}/content",
+            content=copy_content,
+            headers={
+                **grant_headers(grant),
+                "Content-Type": "application/octet-stream",
+                "Content-Length": str(len(copy_content)),
+            },
+        ).status_code
+        == 200
+    )
+
+    target_save_id = copy_save_id
+    missed_once = False
+    monkeypatch.setattr(session, "get", racing_get)
+    monkeypatch.setattr(session, "commit", racing_commit)
+    monkeypatch.setattr(session, "rollback", racing_rollback)
+    reused_copy = client.post(
+        f"{BASE_URL}/publications/save-as-copy/intents",
+        headers=grant_headers(grant),
+        json=copy_payload,
+    )
+    assert reused_copy.status_code == 200
+    assert reused_copy.json()["reused"] is True
+    assert reused_copy.json()["receipt_available"] is True
+    assert reused_copy.json()["publication_certainty"] == "confirmed_published"
+
+
+@pytest.mark.parametrize(
+    ("error", "expected_status", "expected_code"),
+    [
+        (PermissionError("access denied"), 403, "smb_access_failure"),
+        (FileNotFoundError("missing path"), 404, "remote_path_not_found"),
+        (IsADirectoryError("target is a directory"), 409, "remote_target_is_directory"),
+        (NotADirectoryError("parent is not a directory"), 409, "remote_parent_not_directory"),
+    ],
+)
+def test_upload_separates_missing_path_and_directory_errors_from_permission_revocation(
+    client: TestClient,
+    auth_headers_admin: dict[str, str],
+    test_connection: Connection,
+    memory_native_edit_backend: MemoryNativeEditBackend,
+    error: Exception,
+    expected_status: int,
+    expected_code: str,
+) -> None:
+    grant = issue_grant(client, auth_headers_admin, test_connection)
+    lock = acquire_lock(client, grant)
+    content = b"path error test"
+    save_id, _ = create_intent(client, lock, content)
+
+    async def fail_publish(*_args: Any, **_kwargs: Any) -> int:
+        raise error
+
+    memory_native_edit_backend.stage_and_publish_native_edit_from_stream = fail_publish  # type: ignore[method-assign]
+    response = upload_content(client, lock, save_id, content)
+    assert response.status_code == expected_status
+
+    receipt = client.get(f"{BASE_URL}/publications/{save_id}", headers=grant_headers(grant))
+    assert receipt.status_code == 200
+    assert receipt.json()["state"] == "failed"
+    assert receipt.json()["failure_code"] == expected_code
+

@@ -37,7 +37,14 @@ export interface PendingAppPickerRequest {
 }
 
 export type NativeEditOverallStatus = "needs_attention" | "syncing" | "waiting" | "watching" | "ready";
-export type NativeEditSessionState = "watching" | "waiting" | "syncing" | "needs_attention" | "not_watching" | "removed";
+export type NativeEditSessionState =
+  | "watching"
+  | "sync_complete"
+  | "waiting_to_sync"
+  | "syncing"
+  | "needs_attention"
+  | "not_watching"
+  | "removed";
 export type NativeEditObservation = "watching" | "not_watching";
 export type NativeEditSyncPhase = "idle" | "capturing" | "publishing" | "needs_attention";
 export type NativeEditAttentionReason =
@@ -59,8 +66,9 @@ export type NativeEditAction =
   | "check_publication_status"
   | "download_edited_copy"
   | "save_as_copy"
-  | "use_smb_version"
+  | "discard_local_edits"
   | "keep_local_copy_only"
+  | "resume_editing_session"
   | "remove_local_copy";
 
 export interface NativeEditSessionStatus {
@@ -82,6 +90,9 @@ export interface NativeEditSessionStatus {
   appNames: string[];
   appUseAvailable: boolean;
   reclaimableBytes: number | null;
+  discardReclaimableBytes?: number | null;
+  conflictCopyConfirmed?: boolean;
+  confirmedConflictCopyPath?: string | null;
   actions: NativeEditAction[];
 }
 
@@ -108,6 +119,8 @@ export interface NativeEditStatusResponse {
   automaticSmbSupported: boolean;
   overall: NativeEditOverallStatus;
   sessions: NativeEditSessionStatus[];
+  retainedCopies?: NativeEditSessionStatus[];
+  reclaimableBytes?: number;
   migrations: NativeEditMigrationStatus[];
   storage: NativeEditStorageSummary | null;
 }

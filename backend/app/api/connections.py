@@ -7,6 +7,7 @@ from sqlmodel import Session, select
 
 from app.api._smb_helpers import build_smb_backend_from_details, disconnect_backend_safely
 from app.core.logging import get_logger, set_user
+from app.core.native_edit_contract import normalize_smb_destination_fields
 from app.core.security import decrypt_password, encrypt_password, get_current_user_with_auth_check
 from app.db.database import get_session
 from app.models.connection import (
@@ -49,18 +50,11 @@ def _connection_destination_signature(
 ) -> tuple[str, int, str, str]:
     """Return the normalized SMB destination identity used to fence background work."""
 
-    resolved_host = connection.host if host is None else host
-    resolved_port = connection.port if port is None else port
-    resolved_share = connection.share_name if share_name is None else share_name
-    resolved_prefix = connection.path_prefix if path_prefix is None else path_prefix
-    normalized_prefix = "/".join(
-        segment for segment in (resolved_prefix or "").replace("\\", "/").strip("/").split("/") if segment
-    ).casefold()
-    return (
-        resolved_host.strip().rstrip(".").casefold(),
-        resolved_port,
-        (resolved_share or "").strip("/\\").rstrip("\\/").casefold(),
-        normalized_prefix,
+    return normalize_smb_destination_fields(
+        host=connection.host if host is None else host,
+        port=connection.port if port is None else port,
+        share_name=connection.share_name if share_name is None else share_name,
+        path_prefix=connection.path_prefix if path_prefix is None else path_prefix,
     )
 
 

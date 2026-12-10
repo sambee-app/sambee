@@ -1,0 +1,726 @@
+//! Deep-link URI admission, target-session open/reopen, and initial download.
+
+#[cfg(windows)]
+use std::path::{Path, PathBuf};
+
+#[cfg(any(windows, test))]
+use base64::Engine;
+#[cfg(windows)]
+use log::warn;
+#[cfg(any(windows, test))]
+use uuid::Uuid;
+
+#[cfg(windows)]
+use super::accounting::{available_volume_space, storage_reservation_error, working_storage_entry_id};
+#[cfg(windows)]
+use super::{epoch_seconds, observe_working_file, ActiveWorkGuard, MAX_CAPTURE_BYTES};
+use super::{AutomaticNativeEditRuntime, AutomaticRuntimeError, OpenUriOutcome};
+#[cfg(any(windows, test))]
+use crate::sync::automatic::{TargetIdentity, TargetLifecycle, TargetSession};
+#[cfg(windows)]
+use crate::sync::automatic::{
+    resolve_windows_local_name, AttentionReason, AttentionState, ContentDigest, GrantMetadataReference, ObservationState,
+    ProtectedSecretEnvelope, ResumeWatchingProof, ResumeWatchingRequest, StorageEntryKind, VerifiedTargetScope, WindowsPathLimits,
+};
+#[cfg(windows)]
+use crate::sync::native_edit_client::{
+    NativeEditClient, NativeEditDownloadResult, NativeEditGrantContext, NativeEditGrantExchangeRequest, NativeEditId,
+    NativeEditLockContext, NativeEditRemoteState,
+};
+#[cfg(windows)]
+use crate::native_edit_safety::dpapi;
+use crate::uri::SambeeUri;
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) struct NativeEditRoutingHints {
+    pub account_id: String,
+    pub destination_revision: String,
+}
+
+impl AutomaticNativeEditRuntime {
+    /// Open one V1 SMB deep link or attach to its exact retained local copy.
+    ///
+    /// `open_gate` is held only during brief target-session lookup/admission,
+    /// never across downloads or `prompt_for_app_selection`, so concurrent
+    /// opens succeed and storage/recovery commands never block while an app
+    /// picker is open.
+    pub async fn open_uri(&self, uri: SambeeUri) -> Result<OpenUriOutcome, AutomaticRuntimeError> {
+        self.require_accepting()?;
+        self.require_automatic_uri_contract(&uri)?;
+        #[cfg(not(windows))]
+        {
+            let _ = uri;
+            Err(AutomaticRuntimeError::UnsupportedPlatform)
+        }
+
+        #[cfg(windows)]
+        {
+            self.require_accepting()?;
+            let _work = ActiveWorkGuard::new(&self.inner);
+
+            let client = NativeEditClient::new(&uri.server, &self.inner.http_clients)?;
+            let routing_hints = decode_native_edit_routing_hints(&uri.token);
+
+            // Narrow open_gate: hold only during initial routing lookup.
+            let exact_session = {
+                let _open_gate = self.inner.open_gate.lock().await;
+                self.existing_session_for_uri(&uri, &client, routing_hints.as_ref()).await?
+            };
+
+            let mut request = NativeEditGrantExchangeRequest::for_current_companion(&uri.token, &self.inner.device_id)?;
+            if orphan_grant_replacement_required(exact_session.is_some()) {
+                request.set_replace_unavailable_grant(true);
+            }
+            let existing_grant = match exact_session.as_ref() {
+                Some(session) => match self.decrypt_grant(session) {
+                    Ok(grant) => Some(grant),
+                    Err(error) if protected_grant_recovery_is_required(&error) => {
+                        let target_lock = self.target_lock(&session.identity).await;
+                        let _target_guard = target_lock.lock().await;
+                        self.set_attention(&session.identity, AttentionReason::AuthorizationRecoveryRequired, None)
+                            .await?;
+                        request.set_replace_unavailable_grant(true);
+                        None
+                    }
+                    Err(error) => return Err(error),
+                },
+                None => None,
+            };
+
+            let grant = match client.exchange_grant(&request, existing_grant.as_ref()).await {
+                Ok(grant) => grant,
+                Err(error) if error.is_proxy_auth_required() => {
+                    crate::proxy_auth::authenticate_reverse_proxy(&self.inner.app, &uri.server, &self.inner.http_clients)
+                        .await
+                        .map_err(AutomaticRuntimeError::Rejected)?;
+                    client
+                        .exchange_grant(&request, existing_grant.as_ref())
+                        .await
+                        .map_err(|retry_error| {
+                            if retry_error.is_proxy_auth_required() {
+                                AutomaticRuntimeError::Rejected(
+                                    "Authentication completed, but the Sambee V1 grant exchange is still blocked. Check the reverse-proxy cookie domain and retry."
+                                        .to_string(),
+                                )
+                            } else {
+                                AutomaticRuntimeError::Client(retry_error)
+                            }
+                        })?
+                }
+                Err(error) => return Err(error.into()),
+            };
+            self.verify_grant_matches_uri(&uri, &grant)?;
+            let scope = VerifiedTargetScope::new(
+                grant.account_id.to_string(),
+                &client.server_url(),
+                grant.destination_revision.to_string(),
+                grant.connection_id.to_string(),
+                &grant.canonical_target,
+            )?;
+            let identity = scope.identity()?;
+
+            if let Some(existing) = exact_session {
+                if retained_session_disposition(&existing, &identity, grant.attached)? == RetainedSessionDisposition::ReuseExisting {
+                    let replacement = if retained_grant_exchange_action(grant.attached) == RetainedGrantExchangeAction::ReplaceProtectedGrant
+                    {
+                        match self.protect_new_grant(&grant) {
+                            Ok(reference) => Some(reference),
+                            Err(error) => {
+                                let target_lock = self.target_lock(&identity).await;
+                                let _target_guard = target_lock.lock().await;
+                                self.set_attention(&identity, AttentionReason::AuthorizationRecoveryRequired, None)
+                                    .await?;
+                                return Err(error);
+                            }
+                        }
+                    } else {
+                        None
+                    };
+                    return self
+                        .open_existing_session(
+                            &identity,
+                            replacement.map(|reference| {
+                                (
+                                    reference,
+                                    grant.server_scope.clone(),
+                                    grant.max_companion_concurrent_publications.max(1),
+                                )
+                            }),
+                            uri.force_picker,
+                        )
+                        .await;
+                }
+            }
+
+            if grant.attached {
+                return Err(AutomaticRuntimeError::Rejected(
+                    "The server attached a grant that has no matching automatic target journal. No download was started.".to_string(),
+                ));
+            }
+
+            let grant_reference = self.protect_new_grant(&grant)?;
+
+            // Check under target_lock whether a concurrent open already created
+            // an active session for this exact verified target.
+            let target_lock = self.target_lock(&identity).await;
+            let target_guard = target_lock.lock().await;
+            let mut allow_existing_siblings = false;
+            if let Some(mut same_destination) = self.load_session(&identity).await {
+                if matches!(same_destination.lifecycle, TargetLifecycle::Active) {
+                    same_destination.replace_unavailable_protected_grant(
+                        grant_reference,
+                        &grant.server_scope,
+                        grant.max_companion_concurrent_publications.max(1),
+                        epoch_seconds(),
+                    )?;
+                    self.persist_session(&same_destination).await?;
+                    drop(target_guard);
+                    return self.open_existing_session(&identity, None, uri.force_picker).await;
+                }
+                allow_existing_siblings = true;
+            }
+
+            self.open_new_session_locked(
+                target_guard,
+                &client,
+                &grant,
+                grant_reference,
+                scope,
+                identity,
+                client.server_url(),
+                uri.force_picker,
+                allow_existing_siblings,
+            )
+            .await
+        }
+    }
+
+    fn require_automatic_uri_contract(&self, uri: &SambeeUri) -> Result<(), AutomaticRuntimeError> {
+        if uri.native_edit_contract != Some(crate::sync::native_edit_client::NATIVE_EDIT_CONTRACT_NUMBER) {
+            return Err(AutomaticRuntimeError::ContractMismatch("nativeEditContract must be 1"));
+        }
+        if uri.mode.as_deref() != Some("automatic-sync") {
+            return Err(AutomaticRuntimeError::ContractMismatch("mode must be automatic-sync"));
+        }
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    async fn existing_session_for_uri(
+        &self,
+        uri: &SambeeUri,
+        client: &NativeEditClient,
+        routing_hints: Option<&NativeEditRoutingHints>,
+    ) -> Result<Option<TargetSession>, AutomaticRuntimeError> {
+        let canonical = canonical_target_from_uri(&uri.path)?;
+        let connection = NativeEditId::parse(&uri.conn_id)?;
+        let normalized_server = client.server_url();
+        let Some(routing_hints) = routing_hints else {
+            return Ok(None);
+        };
+        let sessions = {
+            let state = self.inner.state.lock().await;
+            state.sessions.values().cloned().collect::<Vec<_>>()
+        };
+        select_existing_session_for_route(&sessions, &normalized_server, &connection.to_string(), &canonical, routing_hints)
+    }
+
+    #[cfg(windows)]
+    fn verify_grant_matches_uri(&self, uri: &SambeeUri, grant: &NativeEditGrantContext) -> Result<(), AutomaticRuntimeError> {
+        let expected_connection = NativeEditId::parse(&uri.conn_id)?;
+        if grant.connection_id != expected_connection {
+            return Err(AutomaticRuntimeError::ContractMismatch("grant connection does not match the URI"));
+        }
+        if grant.canonical_target != canonical_target_from_uri(&uri.path)? {
+            return Err(AutomaticRuntimeError::ContractMismatch("grant target does not match the URI"));
+        }
+        if grant.device_id != self.inner.device_id {
+            return Err(AutomaticRuntimeError::ContractMismatch(
+                "grant device does not match the stable Companion device ID",
+            ));
+        }
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    pub(super) fn protect_new_grant(&self, grant: &NativeEditGrantContext) -> Result<GrantMetadataReference, AutomaticRuntimeError> {
+        let protected = dpapi::protect_current_user(grant.grant_token().as_str().as_bytes())?;
+        let envelope = ProtectedSecretEnvelope::new(format!("dpapi:{}", grant.grant_id), protected.into_inner())?;
+        Ok(GrantMetadataReference::new(grant.grant_id.to_string(), envelope)?)
+    }
+
+    /// Serialize reopen state mutations inside `target_lock` and reload the
+    /// latest `TargetSession` before persisting so concurrent worker state
+    /// (such as in-flight save IDs or uncertain state) is never overwritten.
+    #[cfg(windows)]
+    async fn open_existing_session(
+        &self,
+        identity: &TargetIdentity,
+        replacement_grant: Option<(GrantMetadataReference, String, u32)>,
+        force_picker: bool,
+    ) -> Result<OpenUriOutcome, AutomaticRuntimeError> {
+        let (session, path, resumed_watching) = {
+            let target_lock = self.target_lock(identity).await;
+            let _target_guard = target_lock.lock().await;
+            let mut session = self
+                .load_session(identity)
+                .await
+                .ok_or_else(|| AutomaticRuntimeError::Rejected("The retained target session is no longer available.".to_string()))?;
+            let mut mutated = false;
+            if let Some((grant_reference, server_scope, max_concurrency)) = replacement_grant {
+                session.replace_unavailable_protected_grant(grant_reference, &server_scope, max_concurrency, epoch_seconds())?;
+                mutated = true;
+            }
+            let path = self.working_path(&session).ok_or_else(|| {
+                AutomaticRuntimeError::Rejected("The retained local working path is outside the automatic storage boundary".to_string())
+            })?;
+            match tokio::fs::symlink_metadata(&path).await {
+                Ok(metadata) if metadata.is_file() && !metadata.file_type().is_symlink() => {}
+                Ok(_) => {
+                    session.attention = Some(AttentionState {
+                        reason: AttentionReason::WorkingFileUnreadable,
+                        snapshot_id: None,
+                        detected_at_epoch_seconds: epoch_seconds(),
+                    });
+                    session.state_changed_at_epoch_seconds = epoch_seconds();
+                    self.persist_session(&session).await?;
+                    return Err(AutomaticRuntimeError::Rejected(
+                        "The retained working copy is not one safe regular file. It was not reopened or redownloaded.".to_string(),
+                    ));
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    session.attention = Some(AttentionState {
+                        reason: AttentionReason::WorkingFileMissing,
+                        snapshot_id: None,
+                        detected_at_epoch_seconds: epoch_seconds(),
+                    });
+                    session.state_changed_at_epoch_seconds = epoch_seconds();
+                    self.persist_session(&session).await?;
+                    return Err(AutomaticRuntimeError::Rejected(
+                        "The retained working copy is missing. It was not redownloaded; use recovery actions to continue.".to_string(),
+                    ));
+                }
+                Err(error) => {
+                    session.attention = Some(AttentionState {
+                        reason: AttentionReason::WorkingFileUnreadable,
+                        snapshot_id: None,
+                        detected_at_epoch_seconds: epoch_seconds(),
+                    });
+                    session.state_changed_at_epoch_seconds = epoch_seconds();
+                    self.persist_session(&session).await?;
+                    return Err(error.into());
+                }
+            }
+
+            let mut resumed_watching = false;
+            if session.observation == ObservationState::NotWatching && session.local_only_pause.is_none() {
+                let observation = observe_working_file(Some(&path))
+                    .await?
+                    .ok_or_else(|| AutomaticRuntimeError::Rejected("The retained copy could not be rescanned".to_string()))?;
+                session.resume_watching(ResumeWatchingRequest {
+                    local_observation: observation,
+                    proof: ResumeWatchingProof::LocalRescan,
+                })?;
+                mutated = true;
+                resumed_watching = true;
+            }
+            if mutated {
+                self.persist_session(&session).await?;
+            }
+            (session, path, resumed_watching)
+        };
+
+        if resumed_watching {
+            self.enable_autostart_if_needed(1);
+        }
+        let outcome = self.launch_retained_path(&session, path, force_picker, true).await?;
+        self.wake_worker();
+        Ok(outcome)
+    }
+
+    #[cfg(windows)]
+    #[allow(clippy::too_many_arguments)]
+    async fn open_new_session_locked(
+        &self,
+        target_guard: tokio::sync::MutexGuard<'_, ()>,
+        client: &NativeEditClient,
+        grant: &NativeEditGrantContext,
+        grant_reference: GrantMetadataReference,
+        scope: VerifiedTargetScope,
+        identity: TargetIdentity,
+        server_url: String,
+        force_picker: bool,
+        allow_existing_siblings: bool,
+    ) -> Result<OpenUriOutcome, AutomaticRuntimeError> {
+        let target_working = self.inner.store.layout().target_working_directory(&identity)?;
+        self.inner.store.layout().ensure_target_directories(&identity)?;
+        if !allow_existing_siblings && directory_has_files(&target_working)? {
+            return Err(AutomaticRuntimeError::Rejected(
+                "Automatic target storage exists without a valid journal. Refusing to overwrite or redownload it.".to_string(),
+            ));
+        }
+        let original_name = scope
+            .canonical_target
+            .rsplit('/')
+            .next()
+            .filter(|name| !name.is_empty())
+            .ok_or_else(|| AutomaticRuntimeError::ContractMismatch("grant target has no basename"))?
+            .to_string();
+        let siblings = bounded_file_names(&target_working, 1024)?;
+        let local_name =
+            resolve_windows_local_name(&original_name, &identity, &target_working, siblings, WindowsPathLimits::default())?.basename;
+        let working_path = self.inner.store.layout().managed_working_file_path(&identity, &local_name)?;
+        if working_path.exists() {
+            return Err(AutomaticRuntimeError::Rejected(
+                "The target working filename already exists in private storage. Refusing to overwrite it.".to_string(),
+            ));
+        }
+
+        let lock = client.acquire_lock(grant).await?;
+        let locked_result = self.download_initial_file(client, &lock, &identity).await;
+        let (reservation_id, partial_path, download) = match locked_result {
+            Ok(result) => result,
+            Err(error) => {
+                let _ = client.release_lock(lock.operation()).await;
+                return Err(error);
+            }
+        };
+
+        let mut renamed = false;
+        let mut session_persisted = false;
+        let setup_result: Result<TargetSession, AutomaticRuntimeError> = async {
+            tokio::fs::rename(&partial_path, &working_path).await?;
+            renamed = true;
+            sync_parent_directory(&working_path).await?;
+
+            let baseline = ContentDigest::parse(format!("sha256:{}", download.sha256))?;
+            let mut session = TargetSession::new(scope, original_name, local_name, baseline, grant_reference)?;
+            session.server_url = Some(server_url);
+            session.backend_server_scope = Some(grant.server_scope.clone());
+            session.max_companion_concurrent_publications = grant.max_companion_concurrent_publications.max(1);
+            self.persist_session_and_commit_reservation(
+                &session,
+                &reservation_id,
+                working_storage_entry_id(&session.identity),
+                download.bytes_written,
+                StorageEntryKind::RetainedWorkingFile { watched: true },
+            )
+            .await?;
+            session_persisted = true;
+            Ok(session)
+        }
+        .await;
+
+        let session = match setup_result {
+            Ok(session) => session,
+            Err(error) => {
+                if !renamed {
+                    let _ = tokio::fs::remove_file(&partial_path).await;
+                } else if !session_persisted {
+                    let _ = tokio::fs::remove_file(&working_path).await;
+                }
+                {
+                    let mut state = self.inner.state.lock().await;
+                    let _ = state.accounting.release_reservation(&reservation_id);
+                }
+                let _ = self.persist_storage_accounting().await;
+                let _ = client.release_lock(lock.operation()).await;
+                return Err(error);
+            }
+        };
+
+        // Enable autostart as soon as a new watched session is durable, and
+        // release target_lock before opening the native app picker.
+        self.enable_autostart_if_needed(1);
+        drop(target_guard);
+
+        let launch = self
+            .with_lock_heartbeat(
+                client.clone(),
+                &lock,
+                self.launch_retained_path(&session, working_path, force_picker, false),
+            )
+            .await;
+        let release = client.release_lock(lock.operation()).await;
+        if let Err(error) = &release {
+            warn!("Could not release the initial native-edit lock after shell open; it will expire: {error}");
+        }
+        self.refresh_working_accounting().await?;
+        self.wake_worker();
+        launch
+    }
+
+    #[cfg(windows)]
+    async fn download_initial_file(
+        &self,
+        client: &NativeEditClient,
+        lock: &NativeEditLockContext,
+        identity: &TargetIdentity,
+    ) -> Result<(String, PathBuf, NativeEditDownloadResult), AutomaticRuntimeError> {
+        if lock.remote_content.state != NativeEditRemoteState::Present {
+            return Err(AutomaticRuntimeError::Rejected(
+                "The locked SMB target is missing. A new retained copy was not created.".to_string(),
+            ));
+        }
+        let expected_size = lock
+            .remote_content
+            .size
+            .ok_or_else(|| AutomaticRuntimeError::Rejected("The V1 lock omitted the required remote file size".to_string()))?;
+        if expected_size > MAX_CAPTURE_BYTES {
+            return Err(AutomaticRuntimeError::Rejected(format!(
+                "The SMB file is {expected_size} bytes, which exceeds the automatic capture limit"
+            )));
+        }
+        let free_bytes = available_volume_space(self.inner.store.layout().app_data_directory())?;
+        let reservation_id = format!("download-{}", Uuid::new_v4());
+        let partial_name = format!(".download-{}.partial", Uuid::new_v4());
+        let partial_path = self.inner.store.layout().partial_path(identity, &partial_name)?;
+        {
+            let mut state = self.inner.state.lock().await;
+            state
+                .accounting
+                .reserve_new_working_copy(&reservation_id, identity.clone(), expected_size, expected_size, free_bytes)
+                .map_err(storage_reservation_error)?;
+            state
+                .accounting
+                .set_reservation_partial_filename(&reservation_id, &partial_name)?;
+        }
+        self.persist_storage_accounting().await?;
+
+        let download_result = self
+            .with_lock_heartbeat(client.clone(), lock, async { client.download_to_path(lock, &partial_path).await })
+            .await;
+        match download_result {
+            Ok(result) => Ok((reservation_id, partial_path, result)),
+            Err(error) => {
+                let _ = tokio::fs::remove_file(&partial_path).await;
+                {
+                    let mut state = self.inner.state.lock().await;
+                    let _ = state.accounting.release_reservation(&reservation_id);
+                }
+                self.persist_storage_accounting().await?;
+                Err(error.into())
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    async fn launch_retained_path(
+        &self,
+        session: &TargetSession,
+        path: PathBuf,
+        force_picker: bool,
+        attached: bool,
+    ) -> Result<OpenUriOutcome, AutomaticRuntimeError> {
+        let extension = Path::new(&session.scope.canonical_target)
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .unwrap_or("");
+        let selection = crate::commands::open_file::prompt_for_app_selection(&self.inner.app, extension, force_picker)
+            .await
+            .map_err(AutomaticRuntimeError::Rejected)?;
+        let Some(selection) = selection else {
+            return Ok(OpenUriOutcome {
+                session_id: session.identity.stable_hash().to_string(),
+                attached,
+                opened: false,
+                watching: session.observation == ObservationState::Watching,
+                message: "The retained copy is ready, but the application picker was cancelled.".to_string(),
+            });
+        };
+        crate::commands::open_file::open_in_native_app(&self.inner.app, &path, &selection.executable, selection.handler_id.as_deref())
+            .await
+            .map_err(|error| {
+                AutomaticRuntimeError::Rejected(format!("The native application did not accept the retained copy: {error}"))
+            })?;
+        Ok(OpenUriOutcome {
+            session_id: session.identity.stable_hash().to_string(),
+            attached,
+            opened: true,
+            watching: session.observation == ObservationState::Watching,
+            message: if attached {
+                "Opened the existing retained working copy without refreshing its bytes.".to_string()
+            } else {
+                "Opened the V1 automatic working copy. Companion is now watching that exact path.".to_string()
+            },
+        })
+    }
+}
+
+#[cfg(any(windows, test))]
+pub(super) fn protected_grant_recovery_is_required(error: &AutomaticRuntimeError) -> bool {
+    matches!(error, AutomaticRuntimeError::Credential(_))
+}
+
+#[cfg(any(windows, test))]
+pub(super) fn decode_native_edit_routing_hints(uri_token: &str) -> Option<NativeEditRoutingHints> {
+    const MAX_JWT_PAYLOAD_BYTES: usize = 64 * 1024;
+    let mut segments = uri_token.split('.');
+    let header = segments.next()?;
+    let payload = segments.next()?;
+    let signature = segments.next()?;
+    if header.is_empty() || payload.is_empty() || signature.is_empty() || segments.next().is_some() || payload.len() > MAX_JWT_PAYLOAD_BYTES
+    {
+        return None;
+    }
+    let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(payload).ok()?;
+    let value: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    if value.get("native_edit") != Some(&serde_json::Value::Bool(true))
+        || value.get("contract").and_then(serde_json::Value::as_str) != Some("v1")
+    {
+        return None;
+    }
+    let account_id = value.get("uid").and_then(serde_json::Value::as_str)?;
+    Uuid::parse_str(account_id).ok()?;
+    let destination_revision = value
+        .get("destination_revision")
+        .and_then(serde_json::Value::as_u64)
+        .filter(|revision| *revision > 0)?;
+    Some(NativeEditRoutingHints {
+        account_id: account_id.to_string(),
+        destination_revision: destination_revision.to_string(),
+    })
+}
+
+#[cfg(any(windows, test))]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum RetainedGrantExchangeAction {
+    ReuseAttachedGrant,
+    ReplaceProtectedGrant,
+}
+
+#[cfg(any(windows, test))]
+pub(super) fn retained_grant_exchange_action(attached: bool) -> RetainedGrantExchangeAction {
+    if attached {
+        RetainedGrantExchangeAction::ReuseAttachedGrant
+    } else {
+        RetainedGrantExchangeAction::ReplaceProtectedGrant
+    }
+}
+
+#[cfg(any(windows, test))]
+pub(super) fn orphan_grant_replacement_required(has_exact_session: bool) -> bool {
+    !has_exact_session
+}
+
+#[cfg(any(windows, test))]
+pub(super) fn select_existing_session_for_route(
+    sessions: &[TargetSession],
+    normalized_server: &str,
+    connection_id: &str,
+    canonical_target: &str,
+    routing_hints: &NativeEditRoutingHints,
+) -> Result<Option<TargetSession>, AutomaticRuntimeError> {
+    let candidates = sessions
+        .iter()
+        .filter(|session| {
+            session_matches_normalized_server(session, normalized_server)
+                && session.scope.connection_id == connection_id
+                && session.scope.canonical_target == canonical_target
+                && session.scope.account_scope == routing_hints.account_id
+                && session.scope.destination_revision == routing_hints.destination_revision
+                && matches!(session.lifecycle, TargetLifecycle::Active)
+        })
+        .cloned()
+        .collect::<Vec<_>>();
+    if candidates.len() > 1 {
+        return Err(AutomaticRuntimeError::Rejected(
+            "More than one retained destination revision matches this request. Refusing an ambiguous attached-grant lookup.".to_string(),
+        ));
+    }
+    Ok(candidates.into_iter().next())
+}
+
+#[cfg(any(windows, test))]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum RetainedSessionDisposition {
+    ReuseExisting,
+    OpenDistinctTarget,
+}
+
+#[cfg(any(windows, test))]
+pub(super) fn retained_session_disposition(
+    existing: &TargetSession,
+    verified_identity: &TargetIdentity,
+    attached: bool,
+) -> Result<RetainedSessionDisposition, AutomaticRuntimeError> {
+    if &existing.identity == verified_identity {
+        return Ok(RetainedSessionDisposition::ReuseExisting);
+    }
+    if attached {
+        return Err(AutomaticRuntimeError::ContractMismatch(
+            "attached grant identity does not match the exact protected local session",
+        ));
+    }
+    Ok(RetainedSessionDisposition::OpenDistinctTarget)
+}
+
+#[cfg(any(windows, test))]
+fn session_matches_normalized_server(session: &TargetSession, normalized_server: &str) -> bool {
+    [session.server_url.as_deref(), Some(session.scope.server_scope.as_str())]
+        .into_iter()
+        .flatten()
+        .filter_map(normalize_server_url_for_scope_match)
+        .any(|server| server == normalized_server)
+}
+
+#[cfg(any(windows, test))]
+fn normalize_server_url_for_scope_match(value: &str) -> Option<String> {
+    let mut url = url::Url::parse(value).ok()?;
+    if !matches!(url.scheme(), "http" | "https")
+        || url.host_str().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return None;
+    }
+    let path = url.path().trim_end_matches('/').to_string();
+    url.set_path(&path);
+    Some(url.as_str().trim_end_matches('/').to_string())
+}
+
+#[cfg(any(windows, test))]
+pub(super) fn canonical_target_from_uri(path: &str) -> Result<String, AutomaticRuntimeError> {
+    if path.starts_with("\\\\") || path.chars().any(|character| character.is_control()) {
+        return Err(AutomaticRuntimeError::ContractMismatch(
+            "URI target is not a safe SMB-relative path",
+        ));
+    }
+    let normalized = path.replace('\\', "/");
+    let segments = normalized.trim_matches('/').split('/').collect::<Vec<_>>();
+    if segments.is_empty() || segments.iter().any(|segment| segment.is_empty() || matches!(*segment, "." | "..")) {
+        return Err(AutomaticRuntimeError::ContractMismatch("URI target is not a canonical SMB path"));
+    }
+    Ok(segments.join("/"))
+}
+
+#[cfg(windows)]
+fn bounded_file_names(directory: &Path, limit: usize) -> Result<Vec<String>, AutomaticRuntimeError> {
+    let entries = std::fs::read_dir(directory)?;
+    let mut names = Vec::new();
+    for entry in entries.take(limit + 1) {
+        let entry = entry?;
+        if names.len() == limit {
+            return Err(AutomaticRuntimeError::Rejected(
+                "The private target directory contains too many sibling files to resolve a safe basename".to_string(),
+            ));
+        }
+        if let Some(name) = entry.file_name().to_str() {
+            names.push(name.to_string());
+        }
+    }
+    Ok(names)
+}
+
+#[cfg(windows)]
+fn directory_has_files(directory: &Path) -> Result<bool, AutomaticRuntimeError> {
+    Ok(std::fs::read_dir(directory)?.flatten().take(1).next().is_some())
+}
+
+#[cfg(windows)]
+async fn sync_parent_directory(path: &Path) -> Result<(), AutomaticRuntimeError> {
+    let _ = path;
+    Ok(())
+}

@@ -189,11 +189,12 @@
     },
     "sessionStates": {
       "watching": "Bewaken",
-      "waiting": "Wachten op synchronisatie",
       "syncing": "Synchroniseren",
       "needs_attention": "Aandacht nodig",
       "not_watching": "Niet bewaken",
-      "removed": "Verwijderd"
+      "removed": "Verwijderd",
+      "waiting_to_sync": "Wachten op synchronisatie",
+      "sync_complete": "Synchronisatie voltooid"
     },
     "session": {
       "localName": "Lokale naam: {{name}}.",
@@ -247,7 +248,9 @@
         "no_confirmed_baseline": "there is no confirmed baseline",
         "already_removed": "it was already removed",
         "unknown": "the copy is not safe to remove"
-      }
+      },
+      "breakdown": "Verwante bestanden: {{siblings}} · Vrij te maken: {{reclaimable}}",
+      "additionalRetainedTitle": "Extra bewaarde lokale kopieën ({{count}})"
     },
     "migrations": {
       "title": "Legacy edit recovery",
@@ -261,13 +264,14 @@
       "check_publication_status": "Publicatiestatus controleren",
       "download_edited_copy": "Bewerkte kopie downloaden",
       "save_as_copy": "Opslaan als kopie",
-      "use_smb_version": "SMB-versie gebruiken",
       "keep_local_copy_only": "Alleen lokale kopie bewaren",
       "remove_local_copy": "Lokale kopie verwijderen",
       "remove_stopped_local_copies": "Niet-bewaakte lokale kopieën verwijderen",
       "refresh": "Refresh",
       "refreshing": "Refreshing…",
-      "working": "Working…"
+      "working": "Working…",
+      "discard_local_edits": "Lokale wijzigingen verwijderen",
+      "resume_editing_session": "Bewerkingssessie hervatten"
     },
     "messages": {
       "waitingForApp": "Saved locally · waiting for the app. Sync retries automatically; closing the document can help.",
@@ -283,8 +287,12 @@
     },
     "confirm": {
       "title": "Companion-actie bevestigen",
-      "body": "Bevestig dat Companion deze actie op de bewaarde lokale bewerking moet uitvoeren.",
-      "continue": "Doorgaan"
+      "body": "Deze actie wijzigt het herstel voor de bewaarde lokale kopie. Sluit het betrokken document eerst wanneer verwijderen of weggooien wordt gevraagd.",
+      "continue": "Doorgaan",
+      "closeDocumentsFirst": "Sluit eerst betrokken documenten in hun desktop-apps voordat u doorgaat.",
+      "localVersionToDiscard": "Lokale versie om te verwijderen: {{name}}",
+      "estimatedReclaimed": "Geschatte vrijgemaakte ruimte: {{size}}",
+      "discardWithoutCopyAck": "Ik heb mijn lokale wijziging ergens anders opgeslagen of ga akkoord met verwijderen."
     },
     "noActionsNeeded": "No recovery action is currently required for these retained copies."
   }

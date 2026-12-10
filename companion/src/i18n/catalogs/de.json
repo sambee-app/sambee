@@ -189,11 +189,12 @@
     },
     "sessionStates": {
       "watching": "Wird überwacht",
-      "waiting": "Warten auf Synchronisierung",
       "syncing": "Wird synchronisiert",
       "needs_attention": "Erfordert Aufmerksamkeit",
       "not_watching": "Wird nicht überwacht",
-      "removed": "Entfernt"
+      "removed": "Entfernt",
+      "waiting_to_sync": "Warten auf Synchronisierung",
+      "sync_complete": "Synchronisierung abgeschlossen"
     },
     "session": {
       "localName": "Lokaler Name: {{name}}.",
@@ -247,7 +248,9 @@
         "no_confirmed_baseline": "there is no confirmed baseline",
         "already_removed": "it was already removed",
         "unknown": "the copy is not safe to remove"
-      }
+      },
+      "breakdown": "Begleitdateien: {{siblings}} · Freigebbar: {{reclaimable}}",
+      "additionalRetainedTitle": "Weitere gespeicherte lokale Kopien ({{count}})"
     },
     "migrations": {
       "title": "Legacy edit recovery",
@@ -261,13 +264,14 @@
       "check_publication_status": "Veröffentlichungsstatus prüfen",
       "download_edited_copy": "Bearbeitete Kopie herunterladen",
       "save_as_copy": "Als Kopie speichern",
-      "use_smb_version": "SMB-Version verwenden",
       "keep_local_copy_only": "Nur lokale Kopie behalten",
       "remove_local_copy": "Lokale Kopie entfernen",
       "remove_stopped_local_copies": "Nicht überwachte lokale Kopien entfernen",
       "refresh": "Refresh",
       "refreshing": "Refreshing…",
-      "working": "Working…"
+      "working": "Working…",
+      "discard_local_edits": "Lokale Änderungen verwerfen",
+      "resume_editing_session": "Bearbeitungssitzung fortsetzen"
     },
     "messages": {
       "waitingForApp": "Saved locally · waiting for the app. Sync retries automatically; closing the document can help.",
@@ -283,8 +287,12 @@
     },
     "confirm": {
       "title": "Companion-Aktion bestätigen",
-      "body": "Bestätigen Sie, dass Companion diese Aktion für die gespeicherte lokale Bearbeitung ausführen soll.",
-      "continue": "Fortfahren"
+      "body": "Diese Aktion ändert die Wiederherstellung für die gespeicherte lokale Kopie. Schließen Sie das betroffene Dokument zuerst, wenn Entfernen oder Verwerfen angefordert wird.",
+      "continue": "Fortfahren",
+      "closeDocumentsFirst": "Schließen Sie betroffene Dokumente zuerst in ihren Desktop-Apps.",
+      "localVersionToDiscard": "Zu verwerfende lokale Version: {{name}}",
+      "estimatedReclaimed": "Geschätzter freigegebener Speicherplatz: {{size}}",
+      "discardWithoutCopyAck": "Ich habe meine lokale Änderung woanders gespeichert oder stimme dem Verwerfen zu."
     },
     "noActionsNeeded": "No recovery action is currently required for these retained copies."
   }

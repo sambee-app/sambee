@@ -307,6 +307,7 @@ describe("companionService native-edit status", () => {
     server_url: `${scope.serverUrl}/`,
     generated_at: "2026-12-09T12:00:00Z",
     fresh_until: "2999-12-09T12:05:00Z",
+    overall_status: "watching",
     connection: {
       state: "connected",
       reason_code: "connected",
@@ -320,15 +321,6 @@ describe("companionService native-edit status", () => {
       reason_code: "supported",
       reason: "Automatic sync is supported.",
     },
-    connection_capabilities: [
-      {
-        connection_id: "conn-1",
-        automatic_sync: true,
-        server_contract_version: 1,
-        reason_code: "supported",
-        reason: "Automatic sync is supported for this connection.",
-      },
-    ],
     sessions: [
       {
         session_id: "session-1",
@@ -355,6 +347,9 @@ describe("companionService native-edit status", () => {
     storage: {
       used_bytes: 10,
       budget_bytes: 1000,
+      siblings_bytes: 4,
+      reclaimable_bytes: 10,
+      retained_copies: [],
       actions: [
         {
           id: "remove_stopped_local_copies",

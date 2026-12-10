@@ -78,7 +78,13 @@ Useful states include:
 - **Sync complete**: Companion confirmed the intended version and has no newer local capture pending.
 - **Sync needs attention**: A user or administrator action is required.
 
-The dialog can stop or resume observation, check a publication receipt, download a retained snapshot, create a conflict copy, or use the SMB version only when Companion verifies that action as safe.
+The dialog can stop or resume observation, check a publication receipt, download a retained snapshot, create a conflict copy, remove a stopped confirmed-clean local copy, or discard conflicted local edits on a stopped session only when Companion verifies that action as safe.
+
+### Background Grant Revocation
+
+Whenever a user removes a local copy or discards conflicted local edits, Companion revokes that target's background grant on the server (`POST /api/companion/native-edit/v1/grants/revoke`) and wipes its local DPAPI grant blob.
+
+This release doesn't include a server-side Companion device registry or per-device management page. To revoke background grants for a lost or compromised device, revoke all account sessions (sign out everywhere), change the account password, or disable or reset the account. The server checks `user.is_active`, `expires_at`, and `user.token_version` on every grant and lock request.
 
 ## Preference and State Files
 

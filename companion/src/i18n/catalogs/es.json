@@ -189,11 +189,12 @@
     },
     "sessionStates": {
       "watching": "Vigilando",
-      "waiting": "Esperando para sincronizar",
       "syncing": "Sincronizando",
       "needs_attention": "Requiere atención",
       "not_watching": "No está vigilando",
-      "removed": "Eliminada"
+      "removed": "Eliminada",
+      "waiting_to_sync": "Esperando para sincronizar",
+      "sync_complete": "Sincronización completada"
     },
     "session": {
       "localName": "Nombre local: {{name}}.",
@@ -247,7 +248,9 @@
         "no_confirmed_baseline": "there is no confirmed baseline",
         "already_removed": "it was already removed",
         "unknown": "the copy is not safe to remove"
-      }
+      },
+      "breakdown": "Archivos relacionados: {{siblings}} · Recuperable: {{reclaimable}}",
+      "additionalRetainedTitle": "Copias locales conservadas adicionales ({{count}})"
     },
     "migrations": {
       "title": "Legacy edit recovery",
@@ -261,13 +264,14 @@
       "check_publication_status": "Comprobar estado de publicación",
       "download_edited_copy": "Descargar copia editada",
       "save_as_copy": "Guardar como copia",
-      "use_smb_version": "Usar versión de SMB",
       "keep_local_copy_only": "Conservar solo la copia local",
       "remove_local_copy": "Eliminar copia local",
       "remove_stopped_local_copies": "Eliminar copias locales no vigiladas",
       "refresh": "Refresh",
       "refreshing": "Refreshing…",
-      "working": "Working…"
+      "working": "Working…",
+      "discard_local_edits": "Descartar cambios locales",
+      "resume_editing_session": "Reanudar sesión de edición"
     },
     "messages": {
       "waitingForApp": "Saved locally · waiting for the app. Sync retries automatically; closing the document can help.",
@@ -283,8 +287,12 @@
     },
     "confirm": {
       "title": "Confirmar acción de Companion",
-      "body": "Confirme que Companion debe realizar esta acción para la edición local conservada.",
-      "continue": "Continuar"
+      "body": "Esta acción cambia la recuperación de la copia local conservada. Cierre primero el documento afectado cuando se solicite eliminar o descartar.",
+      "continue": "Continuar",
+      "closeDocumentsFirst": "Cierre primero los documentos afectados en sus aplicaciones de escritorio.",
+      "localVersionToDiscard": "Versión local para descartar: {{name}}",
+      "estimatedReclaimed": "Espacio recuperado estimado: {{size}}",
+      "discardWithoutCopyAck": "He guardado mis cambios locales en otro lugar o acepto descartarlos."
     },
     "noActionsNeeded": "No recovery action is currently required for these retained copies."
   }

@@ -1728,7 +1728,9 @@
       "storage": {
         "title": "보관된 로컬 저장소",
         "usage": "{{budget}} 중 {{used}} 사용",
-        "unavailable": "사용할 수 없음"
+        "unavailable": "사용할 수 없음",
+        "breakdown": "관련 파일: {{siblings}} · 확보 가능: {{reclaimable}}",
+        "additionalRetainedTitle": "추가로 보관된 로컬 복사본({{count}})"
       },
       "actions": {
         "stop_watching": "감시 중지",
@@ -1737,11 +1739,11 @@
         "check_publication_status": "게시 상태 확인",
         "download_edited_copy": "편집 사본 다운로드",
         "save_as_copy": "사본으로 저장",
-        "use_smb_version": "SMB 버전 사용",
         "keep_local_copy_only": "로컬 사본만 유지",
         "resume_editing_session": "편집 세션 재개",
         "remove_local_copy": "로컬 사본 제거",
-        "remove_stopped_local_copies": "감시 중지된 로컬 사본 제거"
+        "remove_stopped_local_copies": "감시 중지된 로컬 사본 제거",
+        "discard_local_edits": "로컬 편집 내용 버리기"
       },
       "messages": {
         "downloadStarted": "{{name}} 다운로드를 시작했습니다.",
@@ -1757,8 +1759,13 @@
       "confirm": {
         "title": "Companion 작업 확인",
         "description": "보관된 로컬 편집에 대해 Companion이 이 작업을 수행하도록 확인하세요.",
-        "continue": "계속"
-      }
+        "continue": "계속",
+        "closeDocumentsFirst": "계속하기 전에 데스크톱 앱에서 해당 문서를 먼저 닫으세요.",
+        "localVersionToDiscard": "버릴 로컬 버전: {{name}}",
+        "estimatedReclaimed": "예상 확보 공간: {{size}}",
+        "discardWithoutCopyAck": "로컬 편집 내용을 다른 곳에 저장했거나 버리는 데 동의합니다."
+      },
+      "setUpCompanion": "Companion 설정"
     },
     "confirmDelete": {
       "titleFile": "파일 삭제",

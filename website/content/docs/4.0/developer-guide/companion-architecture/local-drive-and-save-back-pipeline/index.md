@@ -235,23 +235,23 @@ After a lock release, expiry, restart, or reported lock loss, Companion resolves
 
 SMB rename and the backend receipt are not one transaction. If Companion cannot classify a result, it keeps the immutable snapshot and save ID, pauses later uploads for that target, and polls the receipt. It does not replay the rename.
 
-Receipt lookup is idempotent and does not need a live edit lock. A conclusive receipt confirms only that save ID and digest. A newer local edit remains pending.
+Receipt lookup is idempotent and doesn't need a live edit lock. A conclusive receipt confirms only that save ID and digest. A newer local edit remains pending. Companion never treats `404 receipt_not_found` after an upload attempt as conclusive proof that a save didn't publish. Before discarding an unstarted `READY` intent, Companion calls `POST /api/companion/native-edit/v1/publications/{save_id}/cancel` so the server atomically fences `READY` to `FAILED` (`retryable=True`) with a conclusive receipt and blocks any delayed `PUT`.
 
-If no conclusive receipt becomes available, the user can keep the copy local-only. This does not cancel a rename that was already sent. Explicit resume later requires backend proof that the old rename can no longer take effect, followed by normal lock recovery.
+If no conclusive receipt becomes available, the user can keep the copy local-only. This doesn't cancel a rename that was already sent. Explicit resume later requires backend proof that the old rename can no longer take effect, followed by normal lock recovery.
 
 ## Conflict and Recovery Behavior
 
 Companion retains enough local data to recover without another Save.
 
-- **Download edited copy** streams an already captured snapshot through the authenticated localhost API and does not write to SMB.
-- **Save as copy** creates a unique SMB sibling with create-only semantics and does not change the sync target.
-- **Use SMB version** is a separate local reset. Windows does not provide a verified replacement in this implementation, so Companion leaves the working copy and conflict unchanged. Never release file protection to retry replacement by name. The reset journal records the old and new digests before replacement. On restart, a match with the old digest keeps the conflict, a match with the new version confirms the new baseline, and an unverified result keeps the snapshot and pauses sync.
+- **Download edited copy** streams an already captured snapshot through the authenticated localhost API and doesn't write to SMB.
+- **Save as copy** creates a unique SMB sibling with create-only semantics on both watching and stopped conflicted sessions. It retains the conflicted snapshot in the queue while recording `confirmed_conflict_copy_digest` and `confirmed_conflict_copy_path`, and doesn't change the sync target.
+- **Discard local edits** is available for stopped (`Not watching`) conflicted sessions when no publication is uncertain and no capture is pending. Unless the exact local digest is already confirmed in an SMB conflict copy, the UI requires explicit user confirmation. Companion verifies `FileIdentity`, byte length, and SHA-256 directly on an open protected handle with zero temporary copies, removes only that verified working file via `remove_confirmed_file`, cleans up conflicted snapshots, revokes the target grant on the server, wipes its local DPAPI blob, and marks the session **Removed**.
 - **Stop watching** preserves the working copy and unresolved snapshots but fences new capture attempts.
-- **Remove local copy** is allowed only after stop, safety checks, and serialization with the target worker.
+- **Remove local copy** is allowed only after stop, safety checks, and serialization with the target worker. It verifies directly on an open protected handle with zero temporary copies, deletes via `remove_confirmed_file`, revokes the target grant on the server, and wipes the local DPAPI blob.
 
-The authenticated browser status response and the Companion tray use the same persisted target state and commands.
+The authenticated browser status response, trusted Tauri commands, and the Companion tray share one projection module (`sync/status_projection.rs`).
 
-Passive status polling does not query Windows Restart Manager. Companion checks application use while its status window is visible or when the user requests an explicit removal check.
+Passive status polling doesn't query Windows Restart Manager. Companion checks application use on a blocking worker thread while its status window is visible or when the user requests an explicit removal or discard check. A Restart Manager failure marks app detection unavailable without downgrading verified local file safety.
 
 ## Critical Distinction Contributors Must Preserve
 
@@ -271,10 +271,11 @@ If you blur these paths, you usually break either security assumptions or data-i
 | `companion/src-tauri/src/server/native_edit.rs` | authenticated browser status, recovery commands, app-use state, and snapshot download |
 | `companion/src-tauri/src/commands/open_file.rs` | app picker and native shell launch |
 | `companion/src-tauri/src/sync/automatic.rs` | target identity, durable state, filename mapping, queue, migration, and storage model |
-| `companion/src-tauri/src/sync/automatic_runtime.rs` | watcher, protected capture, lock recovery, publication, restart, and shutdown |
-| `companion/src-tauri/src/sync/native_edit_client.rs` | streamed V1 backend client and receipt-first error contract |
-| `companion/src-tauri/src/native_edit_safety/` | Windows protected capture, DPAPI, Restart Manager, and safe replacement/removal |
-| `backend/app/api/companion_native_edit.py` | grants, lock recovery, streamed publication, save receipts, and capability negotiation |
+| `companion/src-tauri/src/sync/runtime/` | modular runtime (`mod.rs`, `open.rs`, `worker.rs`, `recovery.rs`, `accounting.rs`, `migration.rs`) |
+| `companion/src-tauri/src/sync/status_projection.rs` | shared session state, aggregate status, tray summary, and action projection |
+| `companion/src-tauri/src/sync/native_edit_client.rs` | streamed V1 backend client, cancellation, grant self-revocation, and receipt-first error contract |
+| `companion/src-tauri/src/native_edit_safety/` | Windows protected capture, DPAPI, Restart Manager, and safe handle-verified removal |
+| `backend/app/api/companion_native_edit.py` | bootstrap, grants, lock recovery, streamed publication, cancellation, and save receipts |
 | `backend/app/models/native_edit.py` | durable grants, save intents, and publication receipts |
 | `backend/app/storage/smb.py` | protected SMB staging and atomic publication |
 | `frontend/src/services/backendRouter.ts` | routes browser requests to backend or companion based on connection type |

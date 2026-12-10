@@ -189,11 +189,12 @@
     },
     "sessionStates": {
       "watching": "監視中",
-      "waiting": "同期待機中",
       "syncing": "同期中",
       "needs_attention": "対応が必要",
       "not_watching": "監視停止中",
-      "removed": "削除済み"
+      "removed": "削除済み",
+      "waiting_to_sync": "同期待機中",
+      "sync_complete": "同期完了"
     },
     "session": {
       "localName": "ローカル名: {{name}}。",
@@ -247,7 +248,9 @@
         "no_confirmed_baseline": "there is no confirmed baseline",
         "already_removed": "it was already removed",
         "unknown": "the copy is not safe to remove"
-      }
+      },
+      "breakdown": "関連ファイル: {{siblings}} · 解放可能: {{reclaimable}}",
+      "additionalRetainedTitle": "その他の保持中のローカルコピー ({{count}})"
     },
     "migrations": {
       "title": "Legacy edit recovery",
@@ -261,13 +264,14 @@
       "check_publication_status": "公開状態を確認",
       "download_edited_copy": "編集済みコピーをダウンロード",
       "save_as_copy": "コピーとして保存",
-      "use_smb_version": "SMB バージョンを使用",
       "keep_local_copy_only": "ローカルコピーのみ保持",
       "remove_local_copy": "ローカルコピーを削除",
       "remove_stopped_local_copies": "監視停止中のローカルコピーを削除",
       "refresh": "Refresh",
       "refreshing": "Refreshing…",
-      "working": "Working…"
+      "working": "Working…",
+      "discard_local_edits": "ローカルの編集を破棄",
+      "resume_editing_session": "編集セッションを再開"
     },
     "messages": {
       "waitingForApp": "Saved locally · waiting for the app. Sync retries automatically; closing the document can help.",
@@ -283,8 +287,12 @@
     },
     "confirm": {
       "title": "Companion 操作の確認",
-      "body": "保持中のローカル編集に対して Companion がこの操作を実行することを確認してください。",
-      "continue": "続行"
+      "body": "この操作により、保持中のローカルコピーの回復状態が変更されます。削除または破棄を行う前に、対象のドキュメントを閉じてください。",
+      "continue": "続行",
+      "closeDocumentsFirst": "続行する前に、対象のドキュメントをデスクトップアプリで閉じてください。",
+      "localVersionToDiscard": "破棄するローカルバージョン: {{name}}",
+      "estimatedReclaimed": "解放される推定容量: {{size}}",
+      "discardWithoutCopyAck": "ローカルの編集を別の場所に保存したか、破棄に同意します。"
     },
     "noActionsNeeded": "No recovery action is currently required for these retained copies."
   }

@@ -1426,7 +1426,9 @@
       "storage": {
         "title": "Armazenamento local mantido",
         "usage": "{{used}} usados de {{budget}}",
-        "unavailable": "Indisponível"
+        "unavailable": "Indisponível",
+        "breakdown": "Arquivos relacionados: {{siblings}} · Recuperável: {{reclaimable}}",
+        "additionalRetainedTitle": "Cópias locais mantidas adicionais ({{count}})"
       },
       "actions": {
         "stop_watching": "Parar de observar",
@@ -1435,11 +1437,11 @@
         "check_publication_status": "Verificar status da publicação",
         "download_edited_copy": "Baixar cópia editada",
         "save_as_copy": "Salvar como cópia",
-        "use_smb_version": "Usar versão SMB",
         "keep_local_copy_only": "Manter somente a cópia local",
         "resume_editing_session": "Retomar sessão de edição",
         "remove_local_copy": "Remover cópia local",
-        "remove_stopped_local_copies": "Remover cópias locais sem observação"
+        "remove_stopped_local_copies": "Remover cópias locais sem observação",
+        "discard_local_edits": "Descartar edições locais"
       },
       "messages": {
         "downloadStarted": "Download de {{name}} iniciado.",
@@ -1455,8 +1457,13 @@
       "confirm": {
         "title": "Confirmar ação do Companion",
         "description": "Confirme que o Companion deve executar esta ação na edição local mantida.",
-        "continue": "Continuar"
-      }
+        "continue": "Continuar",
+        "closeDocumentsFirst": "Feche os documentos afetados nos aplicativos de área de trabalho antes de continuar.",
+        "localVersionToDiscard": "Versão local a descartar: {{name}}",
+        "estimatedReclaimed": "Espaço recuperado estimado: {{size}}",
+        "discardWithoutCopyAck": "Salvei minha edição local em outro lugar ou concordo em descartá-la."
+      },
+      "setUpCompanion": "Configurar Companion"
     },
     "confirmDelete": {
       "ariaLabelItem": "Item a eliminar",

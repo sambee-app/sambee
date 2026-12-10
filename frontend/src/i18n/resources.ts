@@ -1663,6 +1663,7 @@ export const EN_TRANSLATIONS = {
       lastUpdated: "Last updated {{timestamp}}",
       liveDataUnavailable: "Live activity is unavailable. The connection state shown above is current.",
       openLocalDrives: "Open Local Drives setup",
+      setUpCompanion: "Set up Companion",
       setupHelp:
         "Open Settings > Local Drives to pair Sambee Companion, start it, or update it. Checking again does not create a native-edit session.",
       workingCopyHelp:
@@ -1702,6 +1703,8 @@ export const EN_TRANSLATIONS = {
       storage: {
         title: "Retained local storage",
         usage: "{{used}} used of {{budget}}",
+        breakdown: "Sibling files: {{siblings}} · Reclaimable: {{reclaimable}}",
+        additionalRetainedTitle: "Additional retained local copies ({{count}})",
         unavailable: "Unavailable",
       },
       actions: {
@@ -1711,7 +1714,7 @@ export const EN_TRANSLATIONS = {
         check_publication_status: "Check publication status",
         download_edited_copy: "Download edited copy",
         save_as_copy: "Save as copy",
-        use_smb_version: "Use SMB version",
+        discard_local_edits: "Discard local edits",
         keep_local_copy_only: "Keep local copy only",
         resume_editing_session: "Resume editing session",
         remove_local_copy: "Remove local copy",
@@ -1731,6 +1734,10 @@ export const EN_TRANSLATIONS = {
       confirm: {
         title: "Confirm Companion action",
         description: "Confirm that Companion should perform this action for the retained local edit.",
+        closeDocumentsFirst: "Close any affected documents in their desktop apps before continuing.",
+        localVersionToDiscard: "Local version to discard: {{name}}",
+        estimatedReclaimed: "Estimated reclaimed space: {{size}}",
+        discardWithoutCopyAck: "I saved my local edit elsewhere or agree to discard it.",
         continue: "Continue",
       },
     },

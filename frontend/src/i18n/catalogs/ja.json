@@ -1728,7 +1728,9 @@
       "storage": {
         "title": "保持中のローカルストレージ",
         "usage": "{{budget}} 中 {{used}} 使用",
-        "unavailable": "利用不可"
+        "unavailable": "利用不可",
+        "breakdown": "関連ファイル: {{siblings}} · 解放可能: {{reclaimable}}",
+        "additionalRetainedTitle": "その他の保持中のローカルコピー ({{count}})"
       },
       "actions": {
         "stop_watching": "監視を停止",
@@ -1737,11 +1739,11 @@
         "check_publication_status": "公開状態を確認",
         "download_edited_copy": "編集済みコピーをダウンロード",
         "save_as_copy": "コピーとして保存",
-        "use_smb_version": "SMB バージョンを使用",
         "keep_local_copy_only": "ローカルコピーのみ保持",
         "resume_editing_session": "編集セッションを再開",
         "remove_local_copy": "ローカルコピーを削除",
-        "remove_stopped_local_copies": "監視停止中のローカルコピーを削除"
+        "remove_stopped_local_copies": "監視停止中のローカルコピーを削除",
+        "discard_local_edits": "ローカルの編集を破棄"
       },
       "messages": {
         "downloadStarted": "{{name}} のダウンロードを開始しました。",
@@ -1757,8 +1759,13 @@
       "confirm": {
         "title": "Companion 操作の確認",
         "description": "保持中のローカル編集に対して Companion がこの操作を実行することを確認してください。",
-        "continue": "続行"
-      }
+        "continue": "続行",
+        "closeDocumentsFirst": "続行する前に、対象のドキュメントをデスクトップアプリで閉じてください。",
+        "localVersionToDiscard": "破棄するローカルバージョン: {{name}}",
+        "estimatedReclaimed": "解放される推定容量: {{size}}",
+        "discardWithoutCopyAck": "ローカルの編集を別の場所に保存したか、破棄に同意します。"
+      },
+      "setUpCompanion": "Companion をセットアップ"
     },
     "confirmDelete": {
       "titleFile": "ファイルを削除",

@@ -189,11 +189,12 @@
     },
     "sessionStates": {
       "watching": "Obserwowana",
-      "waiting": "Oczekiwanie na synchronizację",
       "syncing": "Synchronizacja",
       "needs_attention": "Wymaga uwagi",
       "not_watching": "Nieobserwowana",
-      "removed": "Usunięta"
+      "removed": "Usunięta",
+      "waiting_to_sync": "Oczekiwanie na synchronizację",
+      "sync_complete": "Synchronizacja zakończona"
     },
     "session": {
       "localName": "Nazwa lokalna: {{name}}.",
@@ -247,7 +248,9 @@
         "no_confirmed_baseline": "there is no confirmed baseline",
         "already_removed": "it was already removed",
         "unknown": "the copy is not safe to remove"
-      }
+      },
+      "breakdown": "Pliki powiązane: {{siblings}} · Do zwolnienia: {{reclaimable}}",
+      "additionalRetainedTitle": "Dodatkowe zachowane kopie lokalne ({{count}})"
     },
     "migrations": {
       "title": "Legacy edit recovery",
@@ -261,13 +264,14 @@
       "check_publication_status": "Sprawdź stan publikacji",
       "download_edited_copy": "Pobierz edytowaną kopię",
       "save_as_copy": "Zapisz jako kopię",
-      "use_smb_version": "Użyj wersji SMB",
       "keep_local_copy_only": "Zachowaj tylko kopię lokalną",
       "remove_local_copy": "Usuń kopię lokalną",
       "remove_stopped_local_copies": "Usuń lokalne kopie, których nie obserwujesz",
       "refresh": "Refresh",
       "refreshing": "Refreshing…",
-      "working": "Working…"
+      "working": "Working…",
+      "discard_local_edits": "Odrzuć zmiany lokalne",
+      "resume_editing_session": "Wznów sesję edycji"
     },
     "messages": {
       "waitingForApp": "Saved locally · waiting for the app. Sync retries automatically; closing the document can help.",
@@ -283,8 +287,12 @@
     },
     "confirm": {
       "title": "Potwierdź działanie Companion",
-      "body": "Potwierdź, że Companion ma wykonać to działanie dla zachowanej edycji lokalnej.",
-      "continue": "Kontynuuj"
+      "body": "Ta operacja zmienia sposób odzyskiwania zachowanej kopii lokalnej. Przed usunięciem lub odrzuceniem najpierw zamknij powiązany dokument.",
+      "continue": "Kontynuuj",
+      "closeDocumentsFirst": "Przed kontynuowaniem zamknij wszystkie powiązane dokumenty w aplikacjach komputerowych.",
+      "localVersionToDiscard": "Lokalna wersja do odrzucenia: {{name}}",
+      "estimatedReclaimed": "Szacowane zwolnione miejsce: {{size}}",
+      "discardWithoutCopyAck": "Zapisałem(-am) lokalną zmianę w innym miejscu lub zgadzam się na jej odrzucenie."
     },
     "noActionsNeeded": "No recovery action is currently required for these retained copies."
   }

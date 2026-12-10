@@ -52,6 +52,7 @@ impl AsRef<[u8]> for ProtectedBytes {
 
 #[derive(Debug, Error)]
 pub enum DpapiError {
+    #[cfg_attr(windows, allow(dead_code))]
     #[error("current-user DPAPI is unavailable on this platform")]
     UnsupportedPlatform,
     #[error("the DPAPI input is empty")]

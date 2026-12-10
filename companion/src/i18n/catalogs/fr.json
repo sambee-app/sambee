@@ -189,11 +189,12 @@
     },
     "sessionStates": {
       "watching": "Surveillée",
-      "waiting": "En attente de synchronisation",
       "syncing": "Synchronisation",
       "needs_attention": "Action requise",
       "not_watching": "Non surveillée",
-      "removed": "Supprimée"
+      "removed": "Supprimée",
+      "waiting_to_sync": "En attente de synchronisation",
+      "sync_complete": "Synchronisation terminée"
     },
     "session": {
       "localName": "Nom local : {{name}}.",
@@ -247,7 +248,9 @@
         "no_confirmed_baseline": "there is no confirmed baseline",
         "already_removed": "it was already removed",
         "unknown": "the copy is not safe to remove"
-      }
+      },
+      "breakdown": "Fichiers associés : {{siblings}} · Récupérable : {{reclaimable}}",
+      "additionalRetainedTitle": "Copies locales conservées supplémentaires ({{count}})"
     },
     "migrations": {
       "title": "Legacy edit recovery",
@@ -261,13 +264,14 @@
       "check_publication_status": "Vérifier la publication",
       "download_edited_copy": "Télécharger la copie modifiée",
       "save_as_copy": "Enregistrer comme copie",
-      "use_smb_version": "Utiliser la version SMB",
       "keep_local_copy_only": "Garder uniquement la copie locale",
       "remove_local_copy": "Supprimer la copie locale",
       "remove_stopped_local_copies": "Supprimer les copies locales non surveillées",
       "refresh": "Refresh",
       "refreshing": "Refreshing…",
-      "working": "Working…"
+      "working": "Working…",
+      "discard_local_edits": "Ignorer les modifications locales",
+      "resume_editing_session": "Reprendre la session d’édition"
     },
     "messages": {
       "waitingForApp": "Saved locally · waiting for the app. Sync retries automatically; closing the document can help.",
@@ -283,8 +287,12 @@
     },
     "confirm": {
       "title": "Confirmer l’action de Companion",
-      "body": "Confirmez que Companion doit effectuer cette action sur la modification locale conservée.",
-      "continue": "Continuer"
+      "body": "Cette action modifie la récupération de la copie locale conservée. Fermez d’abord le document concerné lorsqu’une suppression ou un abandon est demandé.",
+      "continue": "Continuer",
+      "closeDocumentsFirst": "Fermez d’abord les documents concernés dans leurs applications de bureau.",
+      "localVersionToDiscard": "Version locale à supprimer : {{name}}",
+      "estimatedReclaimed": "Espace récupéré estimé : {{size}}",
+      "discardWithoutCopyAck": "J’ai enregistré ma modification locale ailleurs ou j’accepte de la supprimer."
     },
     "noActionsNeeded": "No recovery action is currently required for these retained copies."
   }

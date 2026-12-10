@@ -123,7 +123,9 @@ URI exchange and backend requests keep three credentials separate:
 
 Companion must not import external browser cookies or log cookie values. Shared clients remain bound to a normalized server URL and sanitize request diagnostics.
 
-The saved background grant renews only short-lived, target-scoped authorization. The server rechecks account, access, destination revision, capability, and the requested action. A grant does not authorize another target.
+The saved background grant renews only short-lived, target-scoped authorization. The server rechecks account state (`is_active`, `expires_at`, `token_version`), access, destination revision, capability, and the requested action. A grant doesn't authorize another target. Native-edit JWTs (`native_edit_uri_bootstrap` and `native_edit_operation`) are rejected on all standard user and admin browser endpoints.
+
+When Companion removes a local copy or discards conflicted local edits, it revokes that target's grant via `POST /api/companion/native-edit/v1/grants/revoke` and wipes its local DPAPI blob. There is no server-side Companion device registry in V1; revoking a lost device uses account session revocation or a password change.
 
 ## App Selection and Launch
 
@@ -135,45 +137,49 @@ The shell controls whether an app opens, focuses, or creates another document wi
 
 An authenticated localhost activity response scopes status to the verified current account and Sambee origin. It excludes local paths, credentials, and data from another account.
 
-Sambee and the tray use the same target-scoped commands:
+Sambee and the tray use one shared status and action projection (`sync/status_projection.rs`) and the same target-scoped commands:
 
 - stop watching
 - resume watching
+- resume an editing session (verified local-only resume or authorization recovery)
 - retry a safe confirmed failure
 - check publication status
 - download an edited snapshot
-- save as a copy
-- use the current SMB version
+- save as a copy (watching or stopped conflicted sessions)
+- discard conflicted local edits on a stopped session
+- keep an uncertain copy local-only
 - remove a stopped, confirmed-clean local copy
 
 The browser's launch message reports only URI dispatch. It never supplies launch acknowledgement or document state.
 
 ## Legacy Manual Sessions
 
-Startup can perform one bounded import of old manual sidecars. Import is recovery only:
+Startup can perform one bounded read-only import of old manual sidecars (`operation.json`). Import is recovery only:
 
-- It does not reopen a Done Editing window.
-- It does not create a manual operation.
-- It does not call the legacy upload endpoint.
-- It does not rename a path that an old app may still hold.
-- It keeps unverifiable local data available for authenticated export or explicit discard.
+- It doesn't reopen a Done Editing window.
+- It doesn't create a manual operation.
+- It doesn't call the legacy upload endpoint.
+- It doesn't rename a path that an old app may still hold.
+- It doesn't auto-adopt legacy sidecars into an automatic account session because old sidecars lack verifiable account ownership.
+- It keeps legacy items local-only for explicit export or confirmed discard, and surfaces incomplete or truncated scans in recovery status without marking the scan complete.
 
-If migration can verify the old target and authorization, it moves the data into a normal automatic target session. After the documented minimum-version window, remove the remaining read-only sidecar importer.
+After the documented minimum-version window, remove the remaining read-only sidecar importer.
 
 ## Main Code Areas
 
 | Path | Responsibility |
 |---|---|
-| `companion/src-tauri/src/lib.rs` | startup, tray, coordinated shutdown, and deep-link orchestration |
+| `companion/src-tauri/src/lib.rs` | startup, cached tray updates, coordinated shutdown, and deep-link orchestration |
 | `companion/src-tauri/src/commands/open_file.rs` | app selection and native launch |
 | `companion/src-tauri/src/commands/native_edit.rs` | trusted tray/status commands and local export actions |
 | `companion/src-tauri/src/sync/automatic.rs` | durable target identity, queue, storage, and migration model |
-| `companion/src-tauri/src/sync/automatic_runtime.rs` | watcher, capture, publication, recovery, and shutdown |
-| `companion/src-tauri/src/sync/native_edit_client.rs` | V1 backend transfer and receipt client |
+| `companion/src-tauri/src/sync/runtime/` | modular runtime (`mod.rs`, `open.rs`, `worker.rs`, `recovery.rs`, `accounting.rs`, `migration.rs`) |
+| `companion/src-tauri/src/sync/status_projection.rs` | shared session state, overall status, tray summary, and safe action projection |
+| `companion/src-tauri/src/sync/native_edit_client.rs` | V1 backend transfer, cancellation, grant revocation, and receipt client |
 | `companion/src-tauri/src/server/native_edit.rs` | authenticated browser status and recovery routes |
-| `companion/src-tauri/src/native_edit_safety/` | Windows capture, DPAPI, app-use, and removal primitives |
+| `companion/src-tauri/src/native_edit_safety/` | Windows capture, DPAPI, app-use, and safe removal primitives |
 | `companion/src-tauri/src/app_registry/` | native handler discovery and launch |
-| `backend/app/api/companion_native_edit.py` | capability, grant, lock recovery, publication, and receipt API |
+| `backend/app/api/companion_native_edit.py` | bootstrap, grant exchange/self-revoke, lock recovery, publication, cancellation, and receipt API |
 | `backend/app/models/native_edit.py` | durable backend authorization and publication records |
 
 ## Validation Expectations

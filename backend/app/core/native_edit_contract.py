@@ -10,7 +10,9 @@ from app.core import config
 
 NATIVE_EDIT_CONTRACT_NUMBER: Final = 1
 NATIVE_EDIT_CONTRACT_VERSION: Final = f"v{NATIVE_EDIT_CONTRACT_NUMBER}"
+NATIVE_EDIT_TOKEN_CLAIM: Final = "native_edit"
 NATIVE_EDIT_OPERATION_PURPOSE: Final = "native_edit_operation"
+NATIVE_EDIT_OPERATION_CLASS: Final = "native_edit_operation"
 NATIVE_EDIT_URI_PURPOSE: Final = "native_edit_bootstrap"
 NATIVE_EDIT_URI_CLASS: Final = "native_edit_uri_bootstrap"
 NATIVE_EDIT_MIN_COMPANION_VERSION: Final = "3.0.22"
@@ -124,6 +126,26 @@ def canonicalize_native_edit_target(path: str) -> str:
     if not canonical:
         raise ValueError("A canonical file target is required")
     return canonical
+
+
+def normalize_smb_destination_fields(
+    *,
+    host: str,
+    port: int,
+    share_name: str | None,
+    path_prefix: str | None,
+) -> tuple[str, int, str, str]:
+    """Return the canonical SMB destination identity used to fence background work.
+
+    Host and share names are normalized case-insensitively while path_prefix stays
+    case-sensitive so case-sensitive Samba shares are not misclassified.
+    """
+
+    normalized_host = host.strip().rstrip(".").casefold()
+    normalized_share = (share_name or "").strip().strip("/\\").casefold()
+    raw_prefix = (path_prefix or "").replace("\\", "/")
+    normalized_prefix = "/".join(segment for segment in raw_prefix.strip("/").split("/") if segment)
+    return (normalized_host, port, normalized_share, normalized_prefix)
 
 
 def token_digest(token: str) -> str:

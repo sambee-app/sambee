@@ -365,7 +365,6 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
     onCompanionNativeOpenFeedback,
     isCompanionPaired = false,
     nativeSmbEditCapability,
-    getNativeSmbEditCapability,
     onNavigatePath,
     onNavigateConnection,
     onNavigateDirectory,
@@ -590,11 +589,10 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
     () => ({
       isCompanionPaired,
       nativeSmbEditCapability,
-      getNativeSmbEditCapability,
       storageRegistry: storageRegistry ?? UNAVAILABLE_STORAGE_REGISTRY,
       history: history ?? browserHistoryService,
     }),
-    [getNativeSmbEditCapability, history, isCompanionPaired, nativeSmbEditCapability, storageRegistry]
+    [history, isCompanionPaired, nativeSmbEditCapability, storageRegistry]
   );
   const pendingRecentDirectoryVisitRef = React.useRef<{ connectionId: string; path: string } | null>(null);
   const pendingRecentDirectoryRecordRef = React.useRef<{ id: string; connectionId: string; path: string } | null>(null);

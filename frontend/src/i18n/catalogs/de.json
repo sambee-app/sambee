@@ -1744,39 +1744,108 @@
         "help": "Hilfe"
       },
       "items": {
-        "quickNav": { "title": "Navigationsmodus öffnen", "description": "Über die Schnellleiste zu Ordnern wechseln" },
-        "fileSearch": { "title": "Dateisuche", "description": "Zuletzt verwendete Dateien und Dateien im aktiven Ordner suchen" },
-        "commandPalette": { "title": "Befehle anzeigen", "description": "Befehlspalette des Dateibrowsers öffnen" },
-        "open": { "title": "Element mit Fokus öffnen" },
-        "navigateUp": { "title": "Zum übergeordneten Ordner wechseln" },
-        "refresh": { "title": "Dateiliste aktualisieren" },
-        "rename": { "title": "Element mit Fokus umbenennen" },
-        "delete": { "title": "Element mit Fokus löschen" },
-        "newDirectory": { "title": "Neuen Ordner erstellen" },
-        "newFile": { "title": "Neue Datei erstellen" },
-        "createArchive": { "title": "ZIP-Archiv erstellen" },
-        "extractArchive": { "title": "ZIP-Archiv entpacken" },
-        "openInApp": { "title": "Datei mit Fokus in der Desktop-Anwendung öffnen" },
-        "openInViewerPicker": { "title": "Sambee-Dateiansicht für die Datei mit Fokus auswählen" },
-        "openInNativePicker": { "title": "Desktop-Anwendung für die Datei mit Fokus auswählen" },
-        "toggleDualPane": { "title": "Ansicht mit zwei Bereichen umschalten" },
-        "openLocationInNewTab": { "title": "Aktuellen Speicherort in einem neuen Tab öffnen" },
-        "matchLeftPaneLocation": { "title": "Speicherort des rechten Bereichs links öffnen" },
-        "matchRightPaneLocation": { "title": "Speicherort des linken Bereichs rechts öffnen" },
-        "focusLeftPane": { "title": "Fokus auf den linken Bereich setzen" },
-        "focusRightPane": { "title": "Fokus auf den rechten Bereich setzen" },
-        "switchPane": { "title": "Aktiven Bereich wechseln" },
-        "newTab": { "title": "Neuer Ordner-Tab" },
-        "closeTab": { "title": "Ordner-Tab schließen" },
-        "undoCloseTab": { "title": "Geschlossenen Ordner-Tab wieder öffnen" },
-        "previousTab": { "title": "Vorheriger Ordner-Tab" },
-        "nextTab": { "title": "Nächster Ordner-Tab" },
-        "copyToOtherPane": { "title": "In den anderen Bereich kopieren" },
-        "moveToOtherPane": { "title": "In den anderen Bereich verschieben" },
-        "openSettings": { "title": "Einstellungen öffnen" },
-        "openConnectionsSettings": { "title": "Verbindungseinstellungen öffnen" },
-        "openSystemHealth": { "title": "Systemzustand öffnen" },
-        "showHelp": { "title": "Tastenkürzel anzeigen" }
+        "quickNav": {
+          "title": "Navigationsmodus öffnen",
+          "description": "Über die Schnellleiste zu Ordnern wechseln"
+        },
+        "fileSearch": {
+          "title": "Dateisuche",
+          "description": "Zuletzt verwendete Dateien und Dateien im aktiven Ordner suchen"
+        },
+        "commandPalette": {
+          "title": "Befehle anzeigen",
+          "description": "Befehlspalette des Dateibrowsers öffnen"
+        },
+        "open": {
+          "title": "Element mit Fokus öffnen"
+        },
+        "navigateUp": {
+          "title": "Zum übergeordneten Ordner wechseln"
+        },
+        "refresh": {
+          "title": "Dateiliste aktualisieren"
+        },
+        "rename": {
+          "title": "Element mit Fokus umbenennen"
+        },
+        "delete": {
+          "title": "Element mit Fokus löschen"
+        },
+        "newDirectory": {
+          "title": "Neuen Ordner erstellen"
+        },
+        "newFile": {
+          "title": "Neue Datei erstellen"
+        },
+        "createArchive": {
+          "title": "ZIP-Archiv erstellen"
+        },
+        "extractArchive": {
+          "title": "ZIP-Archiv entpacken"
+        },
+        "openInApp": {
+          "title": "Datei mit Fokus in der Desktop-Anwendung öffnen"
+        },
+        "openInViewerPicker": {
+          "title": "Sambee-Dateiansicht für die Datei mit Fokus auswählen"
+        },
+        "openInNativePicker": {
+          "title": "Desktop-Anwendung für die Datei mit Fokus auswählen"
+        },
+        "toggleDualPane": {
+          "title": "Ansicht mit zwei Bereichen umschalten"
+        },
+        "openLocationInNewTab": {
+          "title": "Aktuellen Speicherort in einem neuen Tab öffnen"
+        },
+        "matchLeftPaneLocation": {
+          "title": "Speicherort des rechten Bereichs links öffnen"
+        },
+        "matchRightPaneLocation": {
+          "title": "Speicherort des linken Bereichs rechts öffnen"
+        },
+        "focusLeftPane": {
+          "title": "Fokus auf den linken Bereich setzen"
+        },
+        "focusRightPane": {
+          "title": "Fokus auf den rechten Bereich setzen"
+        },
+        "switchPane": {
+          "title": "Aktiven Bereich wechseln"
+        },
+        "newTab": {
+          "title": "Neuer Ordner-Tab"
+        },
+        "closeTab": {
+          "title": "Ordner-Tab schließen"
+        },
+        "undoCloseTab": {
+          "title": "Geschlossenen Ordner-Tab wieder öffnen"
+        },
+        "previousTab": {
+          "title": "Vorheriger Ordner-Tab"
+        },
+        "nextTab": {
+          "title": "Nächster Ordner-Tab"
+        },
+        "copyToOtherPane": {
+          "title": "In den anderen Bereich kopieren"
+        },
+        "moveToOtherPane": {
+          "title": "In den anderen Bereich verschieben"
+        },
+        "openSettings": {
+          "title": "Einstellungen öffnen"
+        },
+        "openConnectionsSettings": {
+          "title": "Verbindungseinstellungen öffnen"
+        },
+        "openSystemHealth": {
+          "title": "Systemzustand öffnen"
+        },
+        "showHelp": {
+          "title": "Tastenkürzel anzeigen"
+        }
       }
     },
     "shortcuts": {
@@ -1963,7 +2032,9 @@
       "storage": {
         "title": "Gespeicherter lokaler Speicher",
         "usage": "{{used}} von {{budget}} belegt",
-        "unavailable": "Nicht verfügbar"
+        "unavailable": "Nicht verfügbar",
+        "breakdown": "Begleitdateien: {{siblings}} · Freigebbar: {{reclaimable}}",
+        "additionalRetainedTitle": "Weitere gespeicherte lokale Kopien ({{count}})"
       },
       "actions": {
         "stop_watching": "Überwachung stoppen",
@@ -1972,11 +2043,11 @@
         "check_publication_status": "Veröffentlichungsstatus prüfen",
         "download_edited_copy": "Bearbeitete Kopie herunterladen",
         "save_as_copy": "Als Kopie speichern",
-        "use_smb_version": "SMB-Version verwenden",
         "keep_local_copy_only": "Nur lokale Kopie behalten",
         "resume_editing_session": "Bearbeitungssitzung fortsetzen",
         "remove_local_copy": "Lokale Kopie entfernen",
-        "remove_stopped_local_copies": "Nicht überwachte lokale Kopien entfernen"
+        "remove_stopped_local_copies": "Nicht überwachte lokale Kopien entfernen",
+        "discard_local_edits": "Lokale Änderungen verwerfen"
       },
       "messages": {
         "downloadStarted": "Download für {{name}} gestartet.",
@@ -1992,8 +2063,13 @@
       "confirm": {
         "title": "Companion-Aktion bestätigen",
         "description": "Bestätigen Sie, dass Companion diese Aktion für die gespeicherte lokale Bearbeitung ausführen soll.",
-        "continue": "Fortfahren"
-      }
+        "continue": "Fortfahren",
+        "closeDocumentsFirst": "Schließen Sie betroffene Dokumente zuerst in ihren Desktop-Apps.",
+        "localVersionToDiscard": "Zu verwerfende lokale Version: {{name}}",
+        "estimatedReclaimed": "Geschätzter freigegebener Speicherplatz: {{size}}",
+        "discardWithoutCopyAck": "Ich habe meine lokale Änderung woanders gespeichert oder stimme dem Verwerfen zu."
+      },
+      "setUpCompanion": "Companion einrichten"
     },
     "confirmDelete": {
       "titleFile": "Datei löschen",

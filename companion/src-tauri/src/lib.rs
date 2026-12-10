@@ -9,7 +9,7 @@ mod commands;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod http_client;
 mod logging;
-#[allow(dead_code)]
+#[cfg_attr(not(windows), allow(dead_code))]
 mod native_edit_safety;
 mod native_i18n;
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -553,32 +553,15 @@ pub(crate) fn show_pairing_success(app: &tauri::AppHandle) {
     });
 }
 
-fn tray_status_key(status: commands::native_edit::LocalNativeEditOverallStatus) -> &'static str {
-    match status {
-        commands::native_edit::LocalNativeEditOverallStatus::NeedsAttention => "trayStatusAttention",
-        commands::native_edit::LocalNativeEditOverallStatus::Syncing => "trayStatusSyncing",
-        commands::native_edit::LocalNativeEditOverallStatus::Waiting => "trayStatusWaiting",
-        commands::native_edit::LocalNativeEditOverallStatus::Watching => "trayStatusWatching",
-        commands::native_edit::LocalNativeEditOverallStatus::Ready => "trayStatusReady",
-    }
+/// Cached last-rendered tray menu state so the OS tray menu is rebuilt only
+/// when the projected snapshot or effective locale actually changes.
+#[derive(Default)]
+struct TrayMenuCache {
+    last: std::sync::Mutex<Option<(String, Option<sync::status_projection::ProjectedTraySnapshot>)>>,
 }
 
-fn tray_session_key(session: &sync::automatic_runtime::AutomaticSessionView) -> &'static str {
-    use sync::automatic::{ObservationState, SyncPhase};
-    if session.needs_attention.is_some() || session.has_uncertain_publication || session.has_local_only_pause {
-        "traySessionAttention"
-    } else if session.sync_phase == SyncPhase::Publishing {
-        "traySessionSyncing"
-    } else if session.waiting_for_writer || session.sync_phase == SyncPhase::Capturing || session.pending_snapshots > 0 {
-        "traySessionWaiting"
-    } else if session.observation == ObservationState::Watching {
-        "traySessionWatching"
-    } else {
-        "traySessionStopped"
-    }
-}
-
-/// Rebuild the tray from current durable automatic-edit state.
+/// Rebuild the tray from current durable automatic-edit state only when the
+/// projected tray snapshot or locale changed.
 pub(crate) fn refresh_tray_menu(app: &tauri::AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
@@ -587,30 +570,39 @@ pub(crate) fn refresh_tray_menu(app: &tauri::AppHandle) {
         };
         let snapshot = commands::native_edit::tray_runtime_snapshot(&app).await;
         let locale = native_i18n::NativeLocale::from_app(&app);
+        let locale_key = locale.text("trayPreferences").to_string();
+        if let Some(cache) = app.try_state::<TrayMenuCache>() {
+            let mut guard = cache.last.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            if guard.as_ref().is_some_and(|(cached_locale, cached_snapshot)| {
+                cached_locale == &locale_key && cached_snapshot == &snapshot
+            }) {
+                return;
+            }
+            *guard = Some((locale_key, snapshot.clone()));
+        }
+
         let overall = snapshot
             .as_ref()
             .map(|value| value.overall)
-            .unwrap_or(commands::native_edit::LocalNativeEditOverallStatus::Ready);
-        let status_label = locale.text(tray_status_key(overall));
+            .unwrap_or(sync::status_projection::ProjectedOverallStatus::Ready);
+        let status_label = locale.text(sync::status_projection::tray_status_key(overall));
         let Ok(status) = MenuItem::with_id(&app, TRAY_MENU_STATUS, status_label, true, None::<&str>) else {
             return;
         };
         let mut items: Vec<MenuItem<tauri::Wry>> = vec![status];
         if let Some(snapshot) = snapshot.as_ref() {
-            let mut recent = snapshot.sessions.iter().collect::<Vec<_>>();
-            recent.sort_by_key(|session| std::cmp::Reverse(session.state_changed_at_epoch_seconds));
-            for (index, session) in recent.into_iter().take(3).enumerate() {
+            for (index, session) in snapshot.sessions.iter().enumerate() {
                 let item_id = format!("native-edit-session-{index}");
-                let label = locale.format(tray_session_key(session), &[("filename", &session.original_name)]);
+                let label = locale.format(session.state_key, &[("filename", &session.original_name)]);
                 if let Ok(item) = MenuItem::with_id(&app, item_id, label, false, None::<&str>) {
                     items.push(item);
                 }
             }
-            if snapshot.sessions.len() > 3 {
+            if snapshot.extra_count > 0 {
                 if let Ok(item) = MenuItem::with_id(
                     &app,
                     "native-edit-more",
-                    locale.format("trayMoreCopies", &[("count", &(snapshot.sessions.len() - 3).to_string())]),
+                    locale.format("trayMoreCopies", &[("count", &snapshot.extra_count.to_string())]),
                     false,
                     None::<&str>,
                 ) {
@@ -742,6 +734,7 @@ pub fn run() {
         .manage(PendingAppSelections::default())
         .manage(PendingMainWindowAppPicker::default())
         .manage(SambeeHttpClientStore::default())
+        .manage(TrayMenuCache::default())
         .manage(Arc::new(PairingState::new()))
         .manage(Arc::new(LocalizationState::new()))
         .invoke_handler(tauri::generate_handler![
@@ -753,11 +746,12 @@ pub fn run() {
             commands::native_edit::get_native_edit_status,
             commands::native_edit::stop_native_edit_watching,
             commands::native_edit::resume_native_edit_watching,
+            commands::native_edit::resume_native_edit_editing_session,
             commands::native_edit::retry_native_edit_sync,
             commands::native_edit::check_native_edit_receipt,
             commands::native_edit::export_native_edit_copy,
             commands::native_edit::save_native_edit_as_copy,
-            commands::native_edit::use_smb_version_for_native_edit,
+            commands::native_edit::discard_native_edit_local_edits,
             commands::native_edit::keep_native_edit_local_only,
             commands::native_edit::remove_native_edit_local_copy,
             commands::native_edit::remove_stopped_native_edit_copies,
@@ -810,15 +804,6 @@ pub fn run() {
                 let app_handle = app.handle().clone();
                 app.listen_any("automatic-native-edit-status-changed", move |_| {
                     refresh_tray_menu(&app_handle);
-                });
-                let periodic_app = app.handle().clone();
-                tauri::async_runtime::spawn(async move {
-                    let mut interval = tokio::time::interval(std::time::Duration::from_secs(5));
-                    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-                    loop {
-                        interval.tick().await;
-                        refresh_tray_menu(&periodic_app);
-                    }
                 });
             }
 

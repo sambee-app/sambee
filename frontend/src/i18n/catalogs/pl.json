@@ -1794,7 +1794,9 @@
       "storage": {
         "title": "Zachowany magazyn lokalny",
         "usage": "Użyto {{used}} z {{budget}}",
-        "unavailable": "Niedostępne"
+        "unavailable": "Niedostępne",
+        "breakdown": "Pliki powiązane: {{siblings}} · Do zwolnienia: {{reclaimable}}",
+        "additionalRetainedTitle": "Dodatkowe zachowane kopie lokalne ({{count}})"
       },
       "actions": {
         "stop_watching": "Zatrzymaj obserwowanie",
@@ -1803,11 +1805,11 @@
         "check_publication_status": "Sprawdź stan publikacji",
         "download_edited_copy": "Pobierz edytowaną kopię",
         "save_as_copy": "Zapisz jako kopię",
-        "use_smb_version": "Użyj wersji SMB",
         "keep_local_copy_only": "Zachowaj tylko kopię lokalną",
         "resume_editing_session": "Wznów sesję edycji",
         "remove_local_copy": "Usuń kopię lokalną",
-        "remove_stopped_local_copies": "Usuń lokalne kopie, których nie obserwujesz"
+        "remove_stopped_local_copies": "Usuń lokalne kopie, których nie obserwujesz",
+        "discard_local_edits": "Odrzuć zmiany lokalne"
       },
       "messages": {
         "downloadStarted": "Rozpoczęto pobieranie {{name}}.",
@@ -1823,8 +1825,13 @@
       "confirm": {
         "title": "Potwierdź działanie Companion",
         "description": "Potwierdź, że Companion ma wykonać to działanie dla zachowanej edycji lokalnej.",
-        "continue": "Kontynuuj"
-      }
+        "continue": "Kontynuuj",
+        "closeDocumentsFirst": "Przed kontynuowaniem zamknij wszystkie powiązane dokumenty w aplikacjach komputerowych.",
+        "localVersionToDiscard": "Lokalna wersja do odrzucenia: {{name}}",
+        "estimatedReclaimed": "Szacowane zwolnione miejsce: {{size}}",
+        "discardWithoutCopyAck": "Zapisałem(-am) lokalną zmianę w innym miejscu lub zgadzam się na jej odrzucenie."
+      },
+      "setUpCompanion": "Skonfiguruj Companion"
     },
     "confirmDelete": {
       "titleFile": "Usuń plik",

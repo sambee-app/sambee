@@ -41,10 +41,10 @@ After lock recovery, Companion compares the current SMB file with:
 If the SMB file differs from both, Companion stops uploads to that original. It keeps the local edit and opens the recovery actions in **Companion status**.
 
 - **Download edited copy** downloads the retained snapshot without writing to SMB.
-- **Save as copy** creates a uniquely named sibling on the SMB share. It does not clear the conflict or change the normal sync target.
-- **Use SMB version** cannot safely replace the working copy on Windows. Companion keeps the local edit. To view the server version, open the SMB file in a Sambee viewer.
+- **Save as copy** creates a uniquely named sibling on the SMB share. It works even after you stop watching, keeps the conflicted snapshot available for download or discard, and doesn't change the normal sync target.
+- **Discard local edits** is available after you stop watching when no publication is uncertain and no capture is pending. Companion asks you to close the document, shows which local version will be discarded and the estimated reclaimed space, and requires confirmation unless that exact local edit was already saved as an SMB conflict copy. Reopening the file from Sambee starts a fresh session with the current SMB version.
 
-Exporting or saving a conflict copy does not upload later changes to the sibling. The selected original remains the sync target.
+To view the server version without changing your local copy, open the SMB file in a Sambee viewer. Exporting or saving a conflict copy doesn't upload later changes to the sibling. The selected original remains the sync target.
 
 ## If a Publication Result Is Unknown
 

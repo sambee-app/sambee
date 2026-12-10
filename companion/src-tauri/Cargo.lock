@@ -3900,6 +3900,7 @@ dependencies = [
  "tower-http",
  "unicode-casefold",
  "unicode-normalization",
+ "unicode-segmentation",
  "url",
  "uuid",
  "windows 0.61.3",

@@ -3,7 +3,7 @@ import DownloadOutlinedIcon from "@mui/icons-material/DownloadOutlined";
 import InfoOutlinedIcon from "@mui/icons-material/InfoOutlined";
 import ReplayOutlinedIcon from "@mui/icons-material/ReplayOutlined";
 import SettingsOutlinedIcon from "@mui/icons-material/SettingsOutlined";
-import { Box, Button, CircularProgress, Divider, Stack, Typography } from "@mui/material";
+import { Box, Button, Checkbox, CircularProgress, Divider, FormControlLabel, Stack, Typography } from "@mui/material";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { UseCompanionNativeEditStatusResult } from "../../hooks/useCompanionNativeEditStatus";
@@ -37,7 +37,7 @@ const ACTION_LABEL_KEYS = {
   check_publication_status: "fileBrowser.companionStatus.actions.check_publication_status",
   download_edited_copy: "fileBrowser.companionStatus.actions.download_edited_copy",
   save_as_copy: "fileBrowser.companionStatus.actions.save_as_copy",
-  use_smb_version: "fileBrowser.companionStatus.actions.use_smb_version",
+  discard_local_edits: "fileBrowser.companionStatus.actions.discard_local_edits",
   keep_local_copy_only: "fileBrowser.companionStatus.actions.keep_local_copy_only",
   resume_editing_session: "fileBrowser.companionStatus.actions.resume_editing_session",
   remove_local_copy: "fileBrowser.companionStatus.actions.remove_local_copy",
@@ -76,6 +76,7 @@ export function CompanionStatusDialog({
     error: boolean;
   } | null>(null);
   const [pendingConfirmation, setPendingConfirmation] = useState<PendingConfirmation | null>(null);
+  const [discardConfirmed, setDiscardConfirmed] = useState(false);
   const [navigatingToLocalDrives, setNavigatingToLocalDrives] = useState(false);
 
   // The scope values intentionally reset stale confirmation state after an account or server change.
@@ -89,6 +90,7 @@ export function CompanionStatusDialog({
     setFeedback(null);
     setStorageFeedback(null);
     setPendingConfirmation(null);
+    setDiscardConfirmed(false);
   }, [open, status.scope?.accountId, status.scope?.serverUrl]);
 
   const download = async (session: CompanionNativeEditSession) => {
@@ -107,7 +109,11 @@ export function CompanionStatusDialog({
     }
   };
 
-  const executeAction = async (session: CompanionNativeEditSession, action: CompanionNativeEditAction) => {
+  const executeAction = async (
+    session: CompanionNativeEditSession,
+    action: CompanionNativeEditAction,
+    options?: { confirmedDiscardWithoutCopy?: boolean }
+  ) => {
     const actionKey = `${session.sessionId}:${action.id}`;
     setBusyAction(actionKey);
     setFeedback(null);
@@ -120,7 +126,9 @@ export function CompanionStatusDialog({
           error: false,
         });
       } else {
-        const result = await status.performAction(session.sessionId, action.id);
+        const result = options
+          ? await status.performAction(session.sessionId, action.id, options)
+          : await status.performAction(session.sessionId, action.id);
         setFeedback({
           sessionId: session.sessionId,
           message: result.resultPath
@@ -143,6 +151,7 @@ export function CompanionStatusDialog({
   const requestAction = (session: CompanionNativeEditSession, action: CompanionNativeEditAction) => {
     if (!action.safe) return;
     if (action.confirmationRequired) {
+      setDiscardConfirmed(false);
       setPendingConfirmation({ kind: "session", session, action });
       return;
     }
@@ -242,8 +251,8 @@ export function CompanionStatusDialog({
                   <Button
                     key={action.id}
                     size="small"
-                    variant={action.id === "use_smb_version" || action.id === "remove_local_copy" ? "outlined" : "text"}
-                    color={action.id === "use_smb_version" || action.id === "remove_local_copy" ? "error" : "primary"}
+                    variant={action.id === "discard_local_edits" || action.id === "remove_local_copy" ? "outlined" : "text"}
+                    color={action.id === "discard_local_edits" || action.id === "remove_local_copy" ? "error" : "primary"}
                     disabled={busyAction !== null}
                     onClick={() => requestAction(session, action)}
                     startIcon={
@@ -277,8 +286,24 @@ export function CompanionStatusDialog({
 
   const activeSessions = status.activity?.sessions ?? [];
   const recentSessions = status.activity?.recentSessions ?? [];
-  const hasActivity = activeSessions.length > 0 || recentSessions.length > 0;
+  const retainedCopies = status.activity?.storage?.retainedCopies ?? activeSessions;
+  const activeSessionIds = new Set(activeSessions.map((session) => session.sessionId));
+  const extraRetainedCopies = retainedCopies.filter((session) => !activeSessionIds.has(session.sessionId));
+  const hasActivity = activeSessions.length > 0 || recentSessions.length > 0 || extraRetainedCopies.length > 0;
   const statusColor = getStatusColor(status.status.status);
+  const showSetUpCompanion = status.status.status === "not_paired" || status.status.status === "unreachable";
+  const requiresExplicitDiscardCheckbox =
+    pendingConfirmation?.kind === "session" &&
+    pendingConfirmation.action.id === "discard_local_edits" &&
+    (pendingConfirmation.action.requiresExplicitDiscardConfirmation ?? !pendingConfirmation.session.conflictCopyConfirmed);
+  const pendingReclaimedBytes =
+    pendingConfirmation?.kind === "session"
+      ? pendingConfirmation.action.id === "discard_local_edits"
+        ? (pendingConfirmation.session.discardReclaimableBytes ?? pendingConfirmation.session.sizeBytes)
+        : (pendingConfirmation.session.reclaimableBytes ?? pendingConfirmation.session.sizeBytes)
+      : pendingConfirmation?.kind === "storage"
+        ? (status.activity?.storage?.reclaimableBytes ?? null)
+        : null;
 
   return (
     <>
@@ -301,7 +326,7 @@ export function CompanionStatusDialog({
               }}
               startIcon={<SettingsOutlinedIcon />}
             >
-              {t("fileBrowser.companionStatus.openLocalDrives")}
+              {showSetUpCompanion ? t("fileBrowser.companionStatus.setUpCompanion") : t("fileBrowser.companionStatus.openLocalDrives")}
             </Button>
             <Button variant="contained" onClick={onClose}>
               {t("common.actions.close")}
@@ -374,6 +399,22 @@ export function CompanionStatusDialog({
                         : formatFileSize(status.activity.storage.budgetBytes),
                   })}
                 </Typography>
+                <Typography variant="caption" component="div" color="text.secondary">
+                  {t("fileBrowser.companionStatus.storage.breakdown", {
+                    siblings: formatFileSize(status.activity.storage.siblingsBytes),
+                    reclaimable: formatFileSize(status.activity.storage.reclaimableBytes),
+                  })}
+                </Typography>
+                {extraRetainedCopies.length > 0 && (
+                  <Box sx={{ pt: 0.75 }}>
+                    <Typography variant="caption" component="div" sx={{ fontWeight: 700 }}>
+                      {t("fileBrowser.companionStatus.storage.additionalRetainedTitle", { count: extraRetainedCopies.length })}
+                    </Typography>
+                    <Stack spacing={1} sx={{ mt: 0.5 }}>
+                      {extraRetainedCopies.map(renderSession)}
+                    </Stack>
+                  </Box>
+                )}
                 {status.activity.storage.actions.some((action) => action.safe) && (
                   <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1, pt: 0.5 }}>
                     {status.activity.storage.actions
@@ -484,28 +525,48 @@ export function CompanionStatusDialog({
 
       <ResponsiveDialogShell
         open={pendingConfirmation !== null}
-        onClose={() => setPendingConfirmation(null)}
+        onClose={() => {
+          setPendingConfirmation(null);
+          setDiscardConfirmed(false);
+        }}
         maxWidth="xs"
         title={t("fileBrowser.companionStatus.confirm.title")}
         actions={
           <>
-            <Button onClick={() => setPendingConfirmation(null)}>{t("common.actions.cancel")}</Button>
+            <Button
+              variant="outlined"
+              onClick={() => {
+                setPendingConfirmation(null);
+                setDiscardConfirmed(false);
+              }}
+            >
+              {t("common.actions.cancel")}
+            </Button>
             <Button
               variant="contained"
               color={
-                pendingConfirmation?.action.id === "use_smb_version" ||
+                pendingConfirmation?.action.id === "discard_local_edits" ||
                 pendingConfirmation?.action.id === "remove_local_copy" ||
                 pendingConfirmation?.action.id === "remove_stopped_local_copies"
                   ? "error"
                   : "primary"
               }
-              disabled={busyAction !== null}
+              disabled={busyAction !== null || (requiresExplicitDiscardCheckbox && !discardConfirmed)}
               onClick={() => {
                 const pending = pendingConfirmation;
+                const confirmedWithoutCopy = discardConfirmed;
                 if (!pending) return;
                 setPendingConfirmation(null);
-                if (pending.kind === "session") void executeAction(pending.session, pending.action);
-                else void executeStorageAction(pending.action);
+                setDiscardConfirmed(false);
+                if (pending.kind === "session") {
+                  void executeAction(
+                    pending.session,
+                    pending.action,
+                    pending.action.id === "discard_local_edits" ? { confirmedDiscardWithoutCopy: confirmedWithoutCopy } : undefined
+                  );
+                } else {
+                  void executeStorageAction(pending.action);
+                }
               }}
             >
               {pendingConfirmation ? t(actionLabelKey(pendingConfirmation.action.id)) : t("fileBrowser.companionStatus.confirm.continue")}
@@ -513,9 +574,40 @@ export function CompanionStatusDialog({
           </>
         }
       >
-        <Typography variant="body2">
-          {pendingConfirmation?.action.confirmationMessage ?? t("fileBrowser.companionStatus.confirm.description")}
-        </Typography>
+        <Stack spacing={1.25}>
+          <Typography variant="body2">
+            {pendingConfirmation?.action.confirmationMessage ?? t("fileBrowser.companionStatus.confirm.description")}
+          </Typography>
+          {(pendingConfirmation?.action.id === "remove_local_copy" ||
+            pendingConfirmation?.action.id === "remove_stopped_local_copies" ||
+            pendingConfirmation?.action.id === "discard_local_edits") && (
+            <>
+              <Typography variant="body2" color="text.secondary">
+                {t("fileBrowser.companionStatus.confirm.closeDocumentsFirst")}
+              </Typography>
+              {pendingConfirmation?.kind === "session" && pendingConfirmation.action.id === "discard_local_edits" && (
+                <Typography variant="body2">
+                  {t("fileBrowser.companionStatus.confirm.localVersionToDiscard", {
+                    name: pendingConfirmation.session.localName,
+                  })}
+                </Typography>
+              )}
+              {pendingReclaimedBytes !== null && (
+                <Typography variant="body2" color="text.secondary">
+                  {t("fileBrowser.companionStatus.confirm.estimatedReclaimed", {
+                    size: formatFileSize(pendingReclaimedBytes),
+                  })}
+                </Typography>
+              )}
+            </>
+          )}
+          {requiresExplicitDiscardCheckbox && (
+            <FormControlLabel
+              control={<Checkbox checked={discardConfirmed} onChange={(event) => setDiscardConfirmed(event.target.checked)} />}
+              label={t("fileBrowser.companionStatus.confirm.discardWithoutCopyAck")}
+            />
+          )}
+        </Stack>
       </ResponsiveDialogShell>
     </>
   );

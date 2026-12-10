@@ -22,6 +22,7 @@ const AUTOMATIC_FORMAT_VERSION: u16 = 1;
 const AUTOMATIC_ROOT_DIRECTORY: &str = "automatic-native-edit";
 const JOURNALS_DIRECTORY: &str = "journals";
 const TARGET_JOURNALS_DIRECTORY: &str = "targets";
+const ARCHIVED_JOURNALS_DIRECTORY: &str = "archived";
 const WORKING_COPIES_DIRECTORY: &str = "working";
 const SNAPSHOTS_DIRECTORY: &str = "snapshots";
 const PARTIALS_DIRECTORY: &str = "partials";
@@ -454,112 +455,23 @@ fn utf16_len(value: &str) -> usize {
     value.encode_utf16().count()
 }
 
-/// Conservatively truncate only at boundaries that cannot split a common
-/// extended grapheme cluster. Unknown combining marks are retained with the
-/// previous base rather than split.
+/// Truncate at Unicode extended grapheme cluster boundaries without exceeding `max_units` UTF-16 code units.
 fn truncate_utf16_at_grapheme_boundary(value: &str, max_units: usize) -> String {
     if max_units == 0 {
         return String::new();
     }
 
-    let chars = value.char_indices().collect::<Vec<_>>();
-    let mut clusters = Vec::<(usize, usize)>::new();
-    let mut cluster_start = 0;
-    let mut previous_is_joiner = false;
-    let mut regional_indicators_in_cluster = usize::from(chars.first().is_some_and(|(_, ch)| is_regional_indicator(*ch)));
-    for index in 1..chars.len() {
-        let ch = chars[index].1;
-        let previous = chars[index - 1].1;
-        let forced_with_previous = previous_is_joiner
-            || is_grapheme_extend(ch)
-            || ch == '\u{200d}'
-            || hangul_graphemes_are_joined(previous, ch)
-            || (is_regional_indicator(ch) && is_regional_indicator(previous) && regional_indicators_in_cluster % 2 == 1);
-        if !forced_with_previous {
-            clusters.push((cluster_start, chars[index].0));
-            cluster_start = chars[index].0;
-        }
-        previous_is_joiner = ch == '\u{200d}';
-        if is_regional_indicator(ch) {
-            regional_indicators_in_cluster += 1;
-        } else if !is_grapheme_extend(ch) {
-            regional_indicators_in_cluster = 0;
-        }
-    }
-    if !chars.is_empty() {
-        clusters.push((cluster_start, value.len()));
-    }
-
     let mut used_units = 0_usize;
-    let mut end = 0;
-    for (start, cluster_end) in clusters {
-        let cluster_units = utf16_len(&value[start..cluster_end]);
+    let mut end = 0_usize;
+    for grapheme in unicode_segmentation::UnicodeSegmentation::graphemes(value, true) {
+        let cluster_units = utf16_len(grapheme);
         if used_units.saturating_add(cluster_units) > max_units {
             break;
         }
         used_units += cluster_units;
-        end = cluster_end;
+        end += grapheme.len();
     }
     value[..end].to_string()
-}
-
-fn is_grapheme_extend(ch: char) -> bool {
-    unicode_normalization::char::is_combining_mark(ch)
-        || matches!(
-            ch as u32,
-            0x1ab0..=0x1aff
-                | 0x1dc0..=0x1dff
-                | 0x20d0..=0x20ff
-                | 0xfe00..=0xfe0f
-                | 0xfe20..=0xfe2f
-                | 0x1f3fb..=0x1f3ff
-                | 0xe0100..=0xe01ef
-        )
-        || matches!(ch, '\u{200c}' | '\u{200d}')
-}
-
-fn is_regional_indicator(ch: char) -> bool {
-    matches!(ch as u32, 0x1f1e6..=0x1f1ff)
-}
-
-fn hangul_graphemes_are_joined(previous: char, current: char) -> bool {
-    #[derive(Clone, Copy, Eq, PartialEq)]
-    enum HangulClass {
-        Leading,
-        Vowel,
-        Trailing,
-        LeadingVowel,
-        LeadingVowelTrailing,
-        Other,
-    }
-    fn class(ch: char) -> HangulClass {
-        let codepoint = ch as u32;
-        if matches!(codepoint, 0x1100..=0x115f | 0xa960..=0xa97c) {
-            HangulClass::Leading
-        } else if matches!(codepoint, 0x1160..=0x11a7 | 0xd7b0..=0xd7c6) {
-            HangulClass::Vowel
-        } else if matches!(codepoint, 0x11a8..=0x11ff | 0xd7cb..=0xd7fb) {
-            HangulClass::Trailing
-        } else if matches!(codepoint, 0xac00..=0xd7a3) {
-            if (codepoint - 0xac00).is_multiple_of(28) {
-                HangulClass::LeadingVowel
-            } else {
-                HangulClass::LeadingVowelTrailing
-            }
-        } else {
-            HangulClass::Other
-        }
-    }
-    matches!(
-        (class(previous), class(current)),
-        (
-            HangulClass::Leading,
-            HangulClass::Leading | HangulClass::Vowel | HangulClass::LeadingVowel | HangulClass::LeadingVowelTrailing,
-        ) | (
-            HangulClass::LeadingVowel | HangulClass::Vowel,
-            HangulClass::Vowel | HangulClass::Trailing
-        ) | (HangulClass::LeadingVowelTrailing | HangulClass::Trailing, HangulClass::Trailing)
-    )
 }
 
 /// SHA-256 content digest persisted with a target baseline or snapshot.
@@ -626,6 +538,7 @@ impl ProtectedSecretEnvelope {
     }
 
     /// Opaque envelope identifier used by the credential protector.
+    #[cfg(test)]
     pub fn envelope_id(&self) -> &str {
         &self.envelope_id
     }
@@ -635,11 +548,18 @@ impl ProtectedSecretEnvelope {
         &self.protected_bytes
     }
 
-    fn validate(&self) -> Result<(), AutomaticSyncError> {
+    /// Zero and clear the stored protected bytes after the grant is revoked.
+    fn wipe(&mut self) {
+        self.protected_bytes.fill(0);
+        self.protected_bytes.clear();
+        self.envelope_id = "revoked".to_string();
+    }
+
+    fn validate(&self, allow_wiped: bool) -> Result<(), AutomaticSyncError> {
         if self.envelope_id.is_empty()
             || self.envelope_id.len() > MAX_GRANT_REFERENCE_BYTES
             || self.envelope_id.chars().any(char::is_control)
-            || self.protected_bytes.is_empty()
+            || (!allow_wiped && self.protected_bytes.is_empty())
             || self.protected_bytes.len() > MAX_PROTECTED_SECRET_BYTES
         {
             return Err(AutomaticSyncError::Invariant("invalid protected secret envelope"));
@@ -663,6 +583,8 @@ impl fmt::Debug for ProtectedSecretEnvelope {
 pub struct GrantMetadataReference {
     grant_id: String,
     envelope: ProtectedSecretEnvelope,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    revoked: bool,
 }
 
 impl GrantMetadataReference {
@@ -672,7 +594,11 @@ impl GrantMetadataReference {
         if grant_id.is_empty() || grant_id.len() > MAX_GRANT_REFERENCE_BYTES || grant_id.chars().any(char::is_control) {
             return Err(AutomaticSyncError::InvalidIdentity("invalid background grant reference"));
         }
-        Ok(Self { grant_id, envelope })
+        Ok(Self {
+            grant_id,
+            envelope,
+            revoked: false,
+        })
     }
 
     /// Opaque server grant identifier.
@@ -685,11 +611,25 @@ impl GrantMetadataReference {
         &self.envelope
     }
 
-    fn validate(&self) -> Result<(), AutomaticSyncError> {
+    /// Whether the local protected grant blob has been wiped after revocation.
+    pub fn is_revoked(&self) -> bool {
+        self.revoked
+    }
+
+    /// Wipe the local protected grant blob once the session enters terminal removed state.
+    pub fn wipe_secret(&mut self) {
+        self.envelope.wipe();
+        self.revoked = true;
+    }
+
+    fn validate(&self, allow_revoked: bool) -> Result<(), AutomaticSyncError> {
         if self.grant_id.is_empty() || self.grant_id.len() > MAX_GRANT_REFERENCE_BYTES || self.grant_id.chars().any(char::is_control) {
             return Err(AutomaticSyncError::Invariant("invalid background grant reference"));
         }
-        self.envelope.validate()
+        if self.revoked && !allow_revoked {
+            return Err(AutomaticSyncError::Invariant("active session has a wiped grant"));
+        }
+        self.envelope.validate(allow_revoked && self.revoked)
     }
 }
 
@@ -737,6 +677,7 @@ pub enum TargetLifecycle {
 #[serde(rename_all = "snake_case")]
 pub enum RemovalReason {
     UserRequested,
+    ConflictDiscarded,
     AutomaticCleanup,
 }
 
@@ -904,7 +845,7 @@ pub enum SnapshotCleanupReason {
     BaselineAlreadyConfirmed,
     DuplicateCapturedContent,
     SavedAsCopy,
-    DiscardedForSmbVersion,
+    DiscardedLocalConflict,
     RetiredLocalOnlyResolved,
 }
 
@@ -1191,6 +1132,24 @@ impl SaveGenerationQueue {
         Ok(self.entries.remove(index).snapshot)
     }
 
+    /// Complete a Save as copy attempt while keeping the conflicted snapshot
+    /// queued as `NeverSent` so Download edited copy and Discard local edits
+    /// remain available and the worker does not re-capture the unchanged file.
+    pub fn complete_save_as_copy(&mut self, save_id: &str) -> Result<SnapshotRecord, AutomaticSyncError> {
+        let entry = self
+            .entries
+            .iter_mut()
+            .find(|entry| match &entry.delivery {
+                SnapshotDeliveryState::InFlight { attempt } | SnapshotDeliveryState::Uncertain { attempt, .. } => {
+                    attempt.save_id == save_id
+                }
+                SnapshotDeliveryState::NeverSent | SnapshotDeliveryState::RetainedLocalOnly { .. } => false,
+            })
+            .ok_or(AutomaticSyncError::MissingRecord("save-as-copy publication to confirm"))?;
+        entry.delivery = SnapshotDeliveryState::NeverSent;
+        Ok(entry.snapshot.clone())
+    }
+
     /// Confirm an in-flight or uncertain save and remove its snapshot from the
     /// upload queue. The caller must journal the returned cleanup intent with
     /// the baseline update before deleting the file.
@@ -1363,8 +1322,6 @@ pub struct TargetSession {
     pub uncertain_save: Option<UncertainSaveState>,
     pub local_only_pause: Option<LocalOnlyPause>,
     pub attention: Option<AttentionState>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pending_smb_reset: Option<SmbResetIntent>,
     pub pending_snapshot_cleanup: Vec<SnapshotCleanupRecord>,
     pub last_capture_generation: u64,
     #[serde(default)]
@@ -1375,14 +1332,6 @@ pub struct TargetSession {
     pub confirmed_conflict_copy_digest: Option<ContentDigest>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub confirmed_conflict_copy_path: Option<String>,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct SmbResetIntent {
-    snapshot_id: String,
-    old_digest: ContentDigest,
-    new_digest: ContentDigest,
-    new_byte_length: u64,
 }
 
 impl TargetSession {
@@ -1424,7 +1373,6 @@ impl TargetSession {
             uncertain_save: None,
             local_only_pause: None,
             attention: None,
-            pending_smb_reset: None,
             pending_snapshot_cleanup: Vec::new(),
             last_capture_generation: 0,
             state_changed_at_epoch_seconds: current_epoch_seconds(),
@@ -1435,6 +1383,7 @@ impl TargetSession {
     }
 
     /// True only when all confirmed-clean invariants hold.
+    #[cfg(test)]
     pub fn is_confirmed_clean(&self, working_digest: &ContentDigest) -> bool {
         self.format_version == AUTOMATIC_FORMAT_VERSION
             && matches!(self.lifecycle, TargetLifecycle::Active)
@@ -1443,7 +1392,6 @@ impl TargetSession {
             && self.queue.is_empty()
             && self.uncertain_save.is_none()
             && self.local_only_pause.is_none()
-            && self.pending_smb_reset.is_none()
             && self.attention.is_none()
             && self.sync_phase == SyncPhase::Idle
     }
@@ -1482,7 +1430,7 @@ impl TargetSession {
         now: u64,
     ) -> Result<StateTransitionResult, AutomaticSyncError> {
         self.require_active()?;
-        grant.validate()?;
+        grant.validate(false)?;
         let backend_server_scope = backend_server_scope.into();
         require_identity_value("backend server scope", &backend_server_scope)
             .map_err(|_| AutomaticSyncError::InvalidIdentity("backend server scope"))?;
@@ -1645,8 +1593,8 @@ impl TargetSession {
                 "a local-only target cannot capture for automatic upload",
             ));
         }
-        if self.pending_capture.is_some() || self.pending_smb_reset.is_some() {
-            return Err(AutomaticSyncError::InvalidTransition("a capture or SMB reset is already pending"));
+        if self.pending_capture.is_some() {
+            return Err(AutomaticSyncError::InvalidTransition("a capture is already pending"));
         }
         let generation = self
             .last_capture_generation
@@ -1723,17 +1671,39 @@ impl TargetSession {
         StateTransitionResult::Changed
     }
 
-    /// Start one target publication.
+    /// Clear only recoverable transient attention before an explicit retry.
+    ///
+    /// Never clears `ContentConflict`, `WriteAccessRevoked`,
+    /// `DestinationRevisionChanged`, or `AuthorizationRecoveryRequired`.
+    pub fn clear_recoverable_attention_for_retry(&mut self, now: u64) -> StateTransitionResult {
+        let recoverable = self.attention.as_ref().is_some_and(|attention| {
+            matches!(
+                attention.reason,
+                AttentionReason::RemoteStateUnverified
+                    | AttentionReason::WorkingFileMissing
+                    | AttentionReason::WorkingFileUnreadable
+                    | AttentionReason::StorageBudgetUnavailable
+                    | AttentionReason::StorageFreeSpaceUnavailable
+            )
+        });
+        if !recoverable {
+            return StateTransitionResult::Unchanged;
+        }
+        self.attention = None;
+        self.recalculate_phase();
+        self.state_changed_at_epoch_seconds = now;
+        StateTransitionResult::Changed
+    }
+
+    /// Start one target publication (or lockless Save as copy, which is also
+    /// permitted on a stopped conflicted session).
     pub fn begin_publication(&mut self, attempt: PublicationAttempt) -> Result<SnapshotRecord, AutomaticSyncError> {
         self.require_active()?;
-        if self.observation != ObservationState::Watching {
+        if attempt.kind != PublicationAttemptKind::SaveAsCopy && self.observation != ObservationState::Watching {
             return Err(AutomaticSyncError::InvalidTransition("a stopped target cannot begin a publication"));
         }
         if self.local_only_pause.is_some() {
             return Err(AutomaticSyncError::InvalidTransition("local-only targets cannot begin publication"));
-        }
-        if self.pending_smb_reset.is_some() {
-            return Err(AutomaticSyncError::InvalidTransition("a pending SMB reset blocks publication"));
         }
         if attempt.destination_revision != self.scope.destination_revision {
             return Err(AutomaticSyncError::InvalidTransition(
@@ -1849,21 +1819,18 @@ impl TargetSession {
         Ok(cleanup)
     }
 
-    /// Confirm a save-as-copy publication without changing the original
-    /// destination baseline or resolving an original-target conflict.
-    pub fn confirm_save_as_copy(&mut self, save_id: &str, now: u64) -> Result<SnapshotCleanupRecord, AutomaticSyncError> {
-        self.confirm_save_as_copy_at(save_id, None, now)
-    }
-
     /// Confirm a save-as-copy publication and durably persist proof that this
-    /// local digest was confirmed in an SMB conflict sibling.
+    /// local digest was confirmed in an SMB conflict sibling. The conflicted
+    /// snapshot stays queued (`NeverSent`) so Download edited copy and Discard
+    /// local edits remain available and the worker does not re-capture the
+    /// unchanged local file.
     pub fn confirm_save_as_copy_at(
         &mut self,
         save_id: &str,
         destination_path: Option<String>,
         now: u64,
-    ) -> Result<SnapshotCleanupRecord, AutomaticSyncError> {
-        let snapshot = self.queue.confirm(save_id)?;
+    ) -> Result<SnapshotRecord, AutomaticSyncError> {
+        let snapshot = self.queue.complete_save_as_copy(save_id)?;
         if self
             .uncertain_save
             .as_ref()
@@ -1873,94 +1840,117 @@ impl TargetSession {
         }
         self.confirmed_conflict_copy_digest = Some(snapshot.content_digest.clone());
         self.confirmed_conflict_copy_path = destination_path;
-        let cleanup = SnapshotCleanupRecord {
-            snapshot,
-            reason: SnapshotCleanupReason::SavedAsCopy,
-            authorized_at_epoch_seconds: now,
-        };
-        self.pending_snapshot_cleanup.push(cleanup.clone());
         self.recalculate_phase();
         self.state_changed_at_epoch_seconds = now;
-        Ok(cleanup)
+        Ok(snapshot)
     }
 
-    /// Record the reviewed and replacement versions before any local mutation.
-    pub fn begin_smb_reset(
-        &mut self,
-        expected_snapshot_id: &str,
-        remote_digest: ContentDigest,
-        remote_byte_length: u64,
-        now: u64,
-    ) -> Result<(), AutomaticSyncError> {
-        self.require_active()?;
+    /// Evaluate whether a stopped conflicted session qualifies for confirmed
+    /// Discard local edits.
+    pub fn discard_eligibility(&self, check: &RemovalCheck) -> RemovalEligibility {
+        let mut blockers = BTreeSet::new();
+        if matches!(self.lifecycle, TargetLifecycle::Removed { .. }) {
+            blockers.insert(RemovalBlocker::AlreadyRemoved);
+        }
+        if self.observation != ObservationState::NotWatching {
+            blockers.insert(RemovalBlocker::Watching);
+        }
+        if self.pending_capture.is_some() {
+            blockers.insert(RemovalBlocker::PendingCapture);
+        }
         if self.uncertain_save.is_some()
-            || self.local_only_pause.is_some()
-            || self.pending_capture.is_some()
-            || self.pending_smb_reset.is_some()
-            || !self
-                .attention
-                .as_ref()
-                .is_some_and(|attention| attention.reason == AttentionReason::ContentConflict)
             || self
                 .queue
                 .entries
                 .iter()
                 .any(|entry| !matches!(entry.delivery, SnapshotDeliveryState::NeverSent))
         {
+            blockers.insert(RemovalBlocker::UncertainPublication);
+        }
+        if self.local_only_pause.is_some() {
+            blockers.insert(RemovalBlocker::LocalOnlyPause);
+        }
+        if !self
+            .attention
+            .as_ref()
+            .is_some_and(|attention| attention.reason == AttentionReason::ContentConflict)
+        {
+            blockers.insert(RemovalBlocker::NeedsAttention);
+        }
+        if !check.file_identity_verified {
+            blockers.insert(RemovalBlocker::CheckInconclusive);
+        }
+        match check.app_in_use {
+            Some(true) => {
+                blockers.insert(RemovalBlocker::AppInUse);
+            }
+            None => {
+                blockers.insert(RemovalBlocker::CheckInconclusive);
+            }
+            Some(false) => {}
+        }
+        if check.working_file.is_none() {
+            blockers.insert(RemovalBlocker::WorkingFileMissing);
+        }
+        if blockers.is_empty() {
+            RemovalEligibility::Eligible
+        } else {
+            RemovalEligibility::Blocked(blockers.into_iter().collect())
+        }
+    }
+
+    /// True when the exact digest of `working_digest` was already confirmed in
+    /// an SMB conflict copy for this session.
+    pub fn has_confirmed_conflict_copy_for(&self, working_digest: &ContentDigest) -> bool {
+        self.confirmed_conflict_copy_digest.as_ref() == Some(working_digest)
+    }
+
+    /// Enter terminal removed state after the verified conflicted working file
+    /// has been deleted via `remove_confirmed_file`, scheduling conflicted
+    /// snapshot cleanup and wiping the local protected grant secret.
+    pub fn mark_discarded(
+        &mut self,
+        check: &RemovalCheck,
+        confirmed_discard_without_copy: bool,
+        now: u64,
+    ) -> Result<Vec<SnapshotCleanupRecord>, AutomaticSyncError> {
+        self.require_active()?;
+        if self.discard_eligibility(check) != RemovalEligibility::Eligible {
             return Err(AutomaticSyncError::InvalidTransition(
-                "SMB-version recovery requires only never-sent local snapshots",
+                "only a stopped conflicted target with no uncertain publication or pending capture can be discarded",
             ));
         }
-        let reviewed = self
-            .queue
-            .entries
-            .last()
-            .filter(|entry| entry.snapshot.snapshot_id == expected_snapshot_id)
-            .ok_or(AutomaticSyncError::MissingRecord("newest reviewed local snapshot"))?;
-        self.pending_smb_reset = Some(SmbResetIntent {
-            snapshot_id: reviewed.snapshot.snapshot_id.clone(),
-            old_digest: reviewed.snapshot.content_digest.clone(),
-            new_digest: remote_digest,
-            new_byte_length: remote_byte_length,
-        });
-        self.recalculate_phase();
-        self.state_changed_at_epoch_seconds = now;
-        Ok(())
-    }
-
-    /// Discard an intent only when the replacement did not run.
-    pub fn cancel_smb_reset(&mut self, now: u64) {
-        self.pending_smb_reset = None;
-        self.recalculate_phase();
-        self.state_changed_at_epoch_seconds = now;
-    }
-
-    /// Advance the baseline only after the replacement is durable.
-    pub fn complete_smb_reset(&mut self, now: u64) -> Result<(), AutomaticSyncError> {
-        let intent = self
-            .pending_smb_reset
-            .take()
-            .ok_or(AutomaticSyncError::MissingRecord("SMB reset intent"))?;
-        self.finish_smb_reset(intent, now);
-        Ok(())
-    }
-
-    fn finish_smb_reset(&mut self, intent: SmbResetIntent, now: u64) {
+        let working = check
+            .working_file
+            .as_ref()
+            .ok_or(AutomaticSyncError::InvalidTransition("working file observation is required"))?;
+        if !self.has_confirmed_conflict_copy_for(&working.content_digest) && !confirmed_discard_without_copy {
+            return Err(AutomaticSyncError::InvalidTransition(
+                "explicit confirmation is required before discarding uncopied local edits",
+            ));
+        }
         let cleanup = self
             .queue
             .entries
             .drain(..)
             .map(|entry| SnapshotCleanupRecord {
                 snapshot: entry.snapshot,
-                reason: SnapshotCleanupReason::DiscardedForSmbVersion,
+                reason: SnapshotCleanupReason::DiscardedLocalConflict,
                 authorized_at_epoch_seconds: now,
             })
             .collect::<Vec<_>>();
-        self.pending_snapshot_cleanup.extend(cleanup);
-        self.baseline_digest = Some(intent.new_digest);
+        self.pending_snapshot_cleanup.extend(cleanup.clone());
         self.attention = None;
-        self.recalculate_phase();
+        self.confirmed_conflict_copy_digest = None;
+        self.confirmed_conflict_copy_path = None;
+        self.grant.wipe_secret();
+        self.sync_phase = SyncPhase::Idle;
+        self.lifecycle = TargetLifecycle::Removed {
+            removed_at_epoch_seconds: now,
+            reason: RemovalReason::ConflictDiscarded,
+        };
         self.state_changed_at_epoch_seconds = now;
+        Ok(cleanup)
     }
 
     /// Confirm that a pending never-sent snapshot already exists at the live
@@ -2065,6 +2055,7 @@ impl TargetSession {
                 "only a stopped confirmed-clean target can be removed",
             ));
         }
+        self.grant.wipe_secret();
         self.lifecycle = TargetLifecycle::Removed {
             removed_at_epoch_seconds: now,
             reason,
@@ -2089,15 +2080,6 @@ impl TargetSession {
         if self.pending_capture.take().is_some() {
             report.interrupted_capture_rescan_required = true;
             changed = true;
-        }
-        if let Some(intent) = self.pending_smb_reset.take() {
-            match working_file {
-                Some(observed) if observed.content_digest == intent.old_digest => self.cancel_smb_reset(now),
-                Some(observed) if observed.content_digest == intent.new_digest && observed.byte_length == intent.new_byte_length => {
-                    self.finish_smb_reset(intent, now);
-                }
-                _ => self.pending_smb_reset = Some(intent),
-            }
         }
         if working_file.is_none() && self.observation == ObservationState::Watching {
             let attention = AttentionState {
@@ -2196,7 +2178,8 @@ impl TargetSession {
         if let Some(digest) = &self.confirmed_conflict_copy_digest {
             digest.validate()?;
         }
-        self.grant.validate()?;
+        let is_removed = matches!(self.lifecycle, TargetLifecycle::Removed { .. });
+        self.grant.validate(is_removed)?;
         self.queue.validate()?;
         if let Some(pending) = &self.pending_capture {
             if pending.capture_generation != self.last_capture_generation.saturating_add(1) {
@@ -2287,38 +2270,18 @@ impl TargetSession {
             .iter()
             .map(|entry| entry.snapshot.snapshot_id.as_str())
             .collect::<BTreeSet<_>>();
-        if let Some(intent) = &self.pending_smb_reset {
-            intent.new_digest.validate()?;
-            if self.pending_capture.is_some()
-                || self.local_only_pause.is_some()
-                || self.uncertain_save.is_some()
-                || self
-                    .queue
-                    .entries
-                    .iter()
-                    .any(|entry| !matches!(entry.delivery, SnapshotDeliveryState::NeverSent))
-                || !self.queue.entries.last().is_some_and(|entry| {
-                    entry.snapshot.snapshot_id == intent.snapshot_id && entry.snapshot.content_digest == intent.old_digest
-                })
-            {
-                return Err(AutomaticSyncError::Invariant(
-                    "SMB reset intent does not match the reviewed snapshot",
-                ));
-            }
-        }
         for cleanup in &self.pending_snapshot_cleanup {
             if queue_ids.contains(cleanup.snapshot.snapshot_id.as_str()) {
                 return Err(AutomaticSyncError::Invariant("a snapshot cannot be active and cleanup-authorized"));
             }
             cleanup.snapshot.validate()?;
         }
-        if matches!(self.lifecycle, TargetLifecycle::Removed { .. })
+        if is_removed
             && (self.observation != ObservationState::NotWatching
                 || !self.queue.is_empty()
                 || self.pending_capture.is_some()
                 || self.uncertain_save.is_some()
                 || self.local_only_pause.is_some()
-                || self.pending_smb_reset.is_some()
                 || self.attention.is_some())
         {
             return Err(AutomaticSyncError::Invariant("removed target retains unresolved work"));
@@ -2329,11 +2292,7 @@ impl TargetSession {
     fn recalculate_phase(&mut self) {
         if self.pending_capture.is_some() {
             self.sync_phase = SyncPhase::Capturing;
-        } else if self.uncertain_save.is_some()
-            || self.local_only_pause.is_some()
-            || self.pending_smb_reset.is_some()
-            || self.attention.is_some()
-        {
+        } else if self.uncertain_save.is_some() || self.local_only_pause.is_some() || self.attention.is_some() {
             self.sync_phase = SyncPhase::NeedsAttention;
         } else if self.queue.in_flight_save().is_some() {
             self.sync_phase = SyncPhase::Publishing;
@@ -2355,7 +2314,6 @@ impl TargetSession {
             && self.pending_capture.is_none()
             && self.uncertain_save.is_none()
             && self.local_only_pause.is_none()
-            && self.pending_smb_reset.is_none()
             && self.attention.is_none()
             && self.baseline_digest.is_some()
     }
@@ -2386,6 +2344,7 @@ fn validate_relative_filename(value: &str) -> Result<(), AutomaticSyncError> {
 /// Explicit boundaries beneath the private per-user automatic root.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AutomaticStorageArea {
+    #[cfg(test)]
     Root,
     Journals,
     WorkingCopies,
@@ -2396,6 +2355,7 @@ pub enum AutomaticStorageArea {
 impl AutomaticStorageArea {
     pub fn as_str(self) -> &'static str {
         match self {
+            #[cfg(test)]
             Self::Root => "root",
             Self::Journals => "journals",
             Self::WorkingCopies => "working copies",
@@ -2447,6 +2407,7 @@ impl AutomaticStorageLayout {
             self.private_root.clone(),
             self.journals_root(),
             self.target_journals_directory(),
+            self.archived_journals_directory(),
             self.working_root(),
             self.snapshots_root(),
             self.partials_root(),
@@ -2476,9 +2437,15 @@ impl AutomaticStorageLayout {
         self.private_root.join(JOURNALS_DIRECTORY)
     }
 
-    /// Stable per-target journal directory.
+    /// Stable per-target journal directory for active sessions.
     pub fn target_journals_directory(&self) -> PathBuf {
         self.journals_root().join(TARGET_JOURNALS_DIRECTORY)
+    }
+
+    /// Separate journal directory for terminal `Removed` sessions so archived
+    /// history never crowds out active watched sessions at startup.
+    pub fn archived_journals_directory(&self) -> PathBuf {
+        self.journals_root().join(ARCHIVED_JOURNALS_DIRECTORY)
     }
 
     /// Root of editor-visible stable target directories.
@@ -2514,10 +2481,16 @@ impl AutomaticStorageLayout {
         Ok(self.partials_root().join(identity.directory_component()))
     }
 
-    /// Stable journal path for a target.
+    /// Stable journal path for an active target.
     pub fn target_journal_path(&self, identity: &TargetIdentity) -> Result<PathBuf, AutomaticSyncError> {
         identity.validate()?;
         Ok(self.target_journals_directory().join(format!("{}.json", identity.stable_hash())))
+    }
+
+    /// Stable journal path for a terminal `Removed` target.
+    pub fn archived_journal_path(&self, identity: &TargetIdentity) -> Result<PathBuf, AutomaticSyncError> {
+        identity.validate()?;
+        Ok(self.archived_journals_directory().join(format!("{}.json", identity.stable_hash())))
     }
 
     /// Resolve the editor-visible working file from a single validated
@@ -2551,6 +2524,7 @@ impl AutomaticStorageLayout {
     /// Ensure a path is lexically and physically below the named private area.
     pub fn validate_private_path(&self, area: AutomaticStorageArea, candidate: &Path) -> Result<PathBuf, AutomaticSyncError> {
         let area_root = match area {
+            #[cfg(test)]
             AutomaticStorageArea::Root => self.private_root.clone(),
             AutomaticStorageArea::Journals => self.journals_root(),
             AutomaticStorageArea::WorkingCopies => self.working_root(),
@@ -2568,6 +2542,7 @@ impl AutomaticStorageLayout {
     }
 
     /// Whether a path is under the one editor-visible automatic area.
+    #[cfg(test)]
     pub fn is_editor_visible_path(&self, path: &Path) -> bool {
         path.starts_with(self.working_root())
     }
@@ -2709,37 +2684,57 @@ impl AutomaticTargetStore {
         &self.layout
     }
 
-    /// Load one target journal and validate all domain invariants.
-    pub fn load(&self, identity: &TargetIdentity) -> Result<TargetSession, AutomaticSyncError> {
-        let path = self.layout.target_journal_path(identity)?;
-        let bytes = read_bounded_file(&path, MAX_JOURNAL_BYTES).map_err(|error| match error {
+    /// Load one target journal from an explicit path and validate all domain invariants.
+    fn load_from_path(&self, path: &Path, identity: &TargetIdentity) -> Result<TargetSession, AutomaticSyncError> {
+        let bytes = read_bounded_file(path, MAX_JOURNAL_BYTES).map_err(|error| match error {
             BoundedReadError::Io(source) => AutomaticSyncError::Io {
                 operation: "read",
-                path: path.clone(),
+                path: path.to_path_buf(),
                 source,
             },
-            BoundedReadError::TooLarge => AutomaticSyncError::CorruptJournal { path: path.clone() },
-            BoundedReadError::Unsafe => AutomaticSyncError::CorruptJournal { path: path.clone() },
+            BoundedReadError::TooLarge | BoundedReadError::Unsafe => AutomaticSyncError::CorruptJournal {
+                path: path.to_path_buf(),
+            },
         })?;
         let envelope: TargetJournalEnvelope =
-            serde_json::from_slice(&bytes).map_err(|_| AutomaticSyncError::CorruptJournal { path: path.clone() })?;
+            serde_json::from_slice(&bytes).map_err(|_| AutomaticSyncError::CorruptJournal { path: path.to_path_buf() })?;
         if envelope.format_version != AUTOMATIC_FORMAT_VERSION {
             return Err(AutomaticSyncError::UnsupportedVersion);
         }
-        let payload = serde_json::to_vec(&envelope.session).map_err(|_| AutomaticSyncError::CorruptJournal { path: path.clone() })?;
+        let payload = serde_json::to_vec(&envelope.session).map_err(|_| AutomaticSyncError::CorruptJournal { path: path.to_path_buf() })?;
         if ContentDigest::from_bytes(&payload) != envelope.payload_checksum || envelope.session.identity != *identity {
-            return Err(AutomaticSyncError::CorruptJournal { path });
+            return Err(AutomaticSyncError::CorruptJournal { path: path.to_path_buf() });
         }
         envelope.session.validate()?;
         Ok(envelope.session)
     }
 
-    /// Atomically write a validated journal. A failed write leaves the old
-    /// journal intact.
+    /// Load one target journal (checking active targets first, then archived) and validate all domain invariants.
+    #[cfg(test)]
+    pub fn load(&self, identity: &TargetIdentity) -> Result<TargetSession, AutomaticSyncError> {
+        let active_path = self.layout.target_journal_path(identity)?;
+        if active_path.exists() {
+            return self.load_from_path(&active_path, identity);
+        }
+        let archived_path = self.layout.archived_journal_path(identity)?;
+        if archived_path.exists() {
+            return self.load_from_path(&archived_path, identity);
+        }
+        self.load_from_path(&active_path, identity)
+    }
+
+    /// Atomically write a validated journal. Terminal `Removed` journals are
+    /// archived into `journals/archived/` so active target discovery is never
+    /// bounded by historical removals.
     pub fn save(&self, session: &TargetSession) -> Result<(), AutomaticSyncError> {
         session.validate()?;
         self.layout.ensure_private_directories()?;
-        let journal_path = self.layout.target_journal_path(&session.identity)?;
+        let is_removed = matches!(session.lifecycle, TargetLifecycle::Removed { .. });
+        let journal_path = if is_removed {
+            self.layout.archived_journal_path(&session.identity)?
+        } else {
+            self.layout.target_journal_path(&session.identity)?
+        };
         self.layout.validate_private_path(AutomaticStorageArea::Journals, &journal_path)?;
         let payload = serde_json::to_vec(&session).map_err(|_| AutomaticSyncError::Invariant("journal serialization failed"))?;
         let envelope = TargetJournalEnvelope {
@@ -2747,23 +2742,59 @@ impl AutomaticTargetStore {
             payload_checksum: ContentDigest::from_bytes(&payload),
             session: session.clone(),
         };
-        atomic_write_json(&journal_path, &envelope)
+        atomic_write_json(&journal_path, &envelope)?;
+        let stale_path = if is_removed {
+            self.layout.target_journal_path(&session.identity)?
+        } else {
+            self.layout.archived_journal_path(&session.identity)?
+        };
+        if stale_path.exists() {
+            let _ = fs::remove_file(&stale_path);
+        }
+        Ok(())
     }
 
-    /// Load a bounded inventory without letting one corrupt target hide all
-    /// other sessions.
-    pub fn load_inventory(&self, max_sessions: usize) -> TargetInventory {
+    /// Load all active journals without dropping watched sessions, plus up to
+    /// `max_archived_sessions` terminal `Removed` journals from the archive.
+    pub fn load_inventory(&self, max_archived_sessions: usize) -> TargetInventory {
         let mut inventory = TargetInventory::default();
-        let directory = self.layout.target_journals_directory();
-        let entries = match fs::read_dir(&directory) {
+        let mut loaded_identities = BTreeSet::new();
+
+        // Load EVERY journal in the active targets directory (never truncate active sessions).
+        let active_directory = self.layout.target_journals_directory();
+        self.load_directory_into(&active_directory, None, &mut loaded_identities, &mut inventory, true);
+
+        // Load bounded historical Removed journals from the archive directory.
+        if max_archived_sessions > 0 {
+            let archived_directory = self.layout.archived_journals_directory();
+            self.load_directory_into(
+                &archived_directory,
+                Some(max_archived_sessions),
+                &mut loaded_identities,
+                &mut inventory,
+                false,
+            );
+        }
+        inventory
+    }
+
+    fn load_directory_into(
+        &self,
+        directory: &Path,
+        limit: Option<usize>,
+        loaded_identities: &mut BTreeSet<TargetIdentity>,
+        inventory: &mut TargetInventory,
+        migrate_removed_to_archive: bool,
+    ) {
+        let entries = match fs::read_dir(directory) {
             Ok(entries) => entries,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return inventory,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
             Err(_) => {
                 inventory.issues.push(StorageRecoveryIssue {
-                    path: directory,
+                    path: directory.to_path_buf(),
                     kind: RecoveryIssueKind::Io,
                 });
-                return inventory;
+                return;
             }
         };
         let mut paths = entries
@@ -2772,12 +2803,17 @@ impl AutomaticTargetStore {
             .filter(|path| path.extension().is_some_and(|extension| extension == "json"))
             .collect::<Vec<_>>();
         paths.sort();
-        if paths.len() > max_sessions {
-            inventory.issues.push(StorageRecoveryIssue {
-                path: directory,
-                kind: RecoveryIssueKind::ScanLimitReached,
-            });
-            paths.truncate(max_sessions);
+        if let Some(max_entries) = limit {
+            if paths.len() > max_entries {
+                paths.sort_by_key(|path| {
+                    std::cmp::Reverse(
+                        fs::metadata(path)
+                            .and_then(|meta| meta.modified())
+                            .unwrap_or(std::time::SystemTime::UNIX_EPOCH),
+                    )
+                });
+                paths.truncate(max_entries);
+            }
         }
         for path in paths {
             let metadata = match fs::symlink_metadata(&path) {
@@ -2808,8 +2844,17 @@ impl AutomaticTargetStore {
             let identity = TargetIdentity {
                 stable_hash: file_stem.to_string(),
             };
-            match self.load(&identity) {
-                Ok(session) => inventory.sessions.push(session),
+            if loaded_identities.contains(&identity) {
+                continue;
+            }
+            match self.load_from_path(&path, &identity) {
+                Ok(session) => {
+                    if migrate_removed_to_archive && matches!(session.lifecycle, TargetLifecycle::Removed { .. }) {
+                        let _ = self.save(&session);
+                    }
+                    loaded_identities.insert(session.identity.clone());
+                    inventory.sessions.push(session);
+                }
                 Err(AutomaticSyncError::UnsupportedVersion) => inventory.issues.push(StorageRecoveryIssue {
                     path,
                     kind: RecoveryIssueKind::UnsupportedVersion,
@@ -2828,7 +2873,6 @@ impl AutomaticTargetStore {
                 }),
             }
         }
-        inventory
     }
 }
 
@@ -2938,7 +2982,8 @@ impl Default for LegacyImportLimits {
 /// Safe migration-only projection of an old `operation.json`.
 ///
 /// Legacy token, lock-capability, and credential fields are ignored at
-/// deserialization and never retained by this type.
+/// deserialization and never retained by this type. Legacy sidecars lack
+/// verifiable account ownership and remain local-only export/discard items.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LegacyOperationImport {
     pub source_sidecar: PathBuf,
@@ -2952,68 +2997,6 @@ pub struct LegacyOperationImport {
     pub had_legacy_lock_context: bool,
     pub local_digest: Option<ContentDigest>,
     pub local_byte_length: Option<u64>,
-}
-
-impl LegacyOperationImport {
-    /// Attach one verified migration candidate without moving its visible
-    /// legacy path and without copying any old plaintext credentials.
-    pub fn attach_verified(
-        &self,
-        account_scope: impl Into<String>,
-        destination_revision: impl Into<String>,
-        grant: GrantMetadataReference,
-        now: u64,
-    ) -> Result<TargetSession, AutomaticSyncError> {
-        let scope = VerifiedTargetScope::new(
-            account_scope,
-            &self.server_scope,
-            destination_revision,
-            &self.connection_id,
-            &self.canonical_target,
-        )?;
-        let identity = scope.identity()?;
-        validate_local_component(&self.local_name)?;
-        if !self.local_working_path.is_absolute() {
-            return Err(AutomaticSyncError::InvalidTransition(
-                "the adopted legacy working path is not absolute",
-            ));
-        }
-        Ok(TargetSession {
-            format_version: AUTOMATIC_FORMAT_VERSION,
-            scope,
-            identity,
-            server_url: None,
-            backend_server_scope: None,
-            max_companion_concurrent_publications: 1,
-            original_name: self.original_name.clone(),
-            local_name: self.local_name.clone(),
-            local_name_changed: self.original_name != self.local_name,
-            working_copy_location: WorkingCopyLocation::AdoptedLegacy {
-                absolute_path: self.local_working_path.clone(),
-            },
-            observation: ObservationState::Watching,
-            sync_phase: SyncPhase::NeedsAttention,
-            lifecycle: TargetLifecycle::Active,
-            baseline_digest: None,
-            grant,
-            queue: SaveGenerationQueue::new(),
-            pending_capture: None,
-            uncertain_save: None,
-            local_only_pause: None,
-            attention: Some(AttentionState {
-                reason: AttentionReason::RemoteStateUnverified,
-                snapshot_id: None,
-                detected_at_epoch_seconds: now,
-            }),
-            pending_smb_reset: None,
-            pending_snapshot_cleanup: Vec::new(),
-            last_capture_generation: 0,
-            state_changed_at_epoch_seconds: now,
-            last_confirmed_save_at_epoch_seconds: None,
-            confirmed_conflict_copy_digest: None,
-            confirmed_conflict_copy_path: None,
-        })
-    }
 }
 
 #[derive(Deserialize)]
@@ -3447,6 +3430,8 @@ pub struct StorageReservation {
     pub purpose: StorageReservationPurpose,
     pub reserved_bytes: u64,
     pub largest_admitted_working_bytes: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub partial_filename: Option<String>,
 }
 
 /// Current accounting, not a hard promise about editor-created growth.
@@ -3505,13 +3490,18 @@ impl StorageAccounting {
         Ok(())
     }
 
-    /// Apply an externally observed byte-length change to a retained file.
-    pub fn update_retained_bytes(&mut self, entry_id: &str, byte_length: u64) -> Result<(), AutomaticSyncError> {
-        let entry = self
-            .retained
-            .get_mut(entry_id)
-            .ok_or(AutomaticSyncError::MissingRecord("retained storage entry"))?;
-        entry.byte_length = byte_length;
+    /// Record the partial filename owned by an active reservation so disk-based
+    /// accounting rebuilds exclude it from `PartialTransfer` double-counting.
+    pub fn set_reservation_partial_filename(
+        &mut self,
+        reservation_id: &str,
+        filename: impl Into<String>,
+    ) -> Result<(), AutomaticSyncError> {
+        let reservation = self
+            .reservations
+            .get_mut(reservation_id)
+            .ok_or(AutomaticSyncError::MissingRecord("storage reservation"))?;
+        reservation.partial_filename = Some(filename.into());
         Ok(())
     }
 
@@ -3557,27 +3547,9 @@ impl StorageAccounting {
         )
     }
 
-    /// Reserve a generic bounded transfer partial.
-    pub fn reserve_partial_transfer(
-        &mut self,
-        reservation_id: impl Into<String>,
-        target: TargetIdentity,
-        expected_bytes: u64,
-        actual_free_bytes: u64,
-    ) -> Result<StorageReservation, AutomaticSyncError> {
-        self.reserve(
-            reservation_id.into(),
-            target,
-            StorageReservationPurpose::PartialTransfer,
-            expected_bytes,
-            expected_bytes,
-            actual_free_bytes,
-            false,
-        )
-    }
-
     /// Grow an unknown-size reservation as streaming discovers bytes. For a
     /// new working copy, the shared capture allowance is checked again.
+    #[cfg(test)]
     pub fn grow_reservation(
         &mut self,
         reservation_id: &str,
@@ -3678,50 +3650,6 @@ impl StorageAccounting {
         Ok(entry)
     }
 
-    /// Remove a retained non-snapshot entry after the serialized filesystem
-    /// operation completed.
-    pub fn release_retained_non_snapshot(&mut self, entry_id: &str) -> Result<RetainedStorageEntry, AutomaticSyncError> {
-        let entry = self
-            .retained
-            .get(entry_id)
-            .ok_or(AutomaticSyncError::MissingRecord("retained storage entry"))?;
-        if matches!(entry.kind, StorageEntryKind::Snapshot { .. }) {
-            return Err(AutomaticSyncError::UnresolvedSnapshot);
-        }
-        Ok(self.retained.remove(entry_id).expect("entry was present"))
-    }
-
-    /// Release a snapshot only when a matching journaled cleanup record proves
-    /// it is no longer unresolved.
-    pub fn release_cleanup_authorized_snapshot(
-        &mut self,
-        entry_id: &str,
-        target: &TargetIdentity,
-        cleanup: &SnapshotCleanupRecord,
-    ) -> Result<RetainedStorageEntry, AutomaticSyncError> {
-        let entry = self
-            .retained
-            .get(entry_id)
-            .ok_or(AutomaticSyncError::MissingRecord("retained snapshot"))?;
-        let StorageEntryKind::Snapshot { retention } = &entry.kind else {
-            return Err(AutomaticSyncError::UnresolvedSnapshot);
-        };
-        if &entry.target != target
-            || retention
-                != &(SnapshotAccountingRetention::CleanupAuthorized {
-                    snapshot_id: cleanup.snapshot.snapshot_id.clone(),
-                })
-        {
-            return Err(AutomaticSyncError::UnresolvedSnapshot);
-        }
-        Ok(self.retained.remove(entry_id).expect("entry was present"))
-    }
-
-    /// Immutable retained accounting entries.
-    pub fn retained_entries(&self) -> impl Iterator<Item = &RetainedStorageEntry> {
-        self.retained.values()
-    }
-
     /// Immutable outstanding reservations.
     pub fn reservations(&self) -> impl Iterator<Item = &StorageReservation> {
         self.reservations.values()
@@ -3817,6 +3745,7 @@ impl StorageAccounting {
             purpose,
             reserved_bytes,
             largest_admitted_working_bytes,
+            partial_filename: None,
         };
         self.reservations.insert(reservation_id, reservation.clone());
         Ok(reservation)
@@ -4421,69 +4350,100 @@ mod tests {
     }
 
     #[test]
-    fn smb_version_reset_reconciles_a_durable_intent_without_replaying() {
-        let new_content = b"verified smb version";
-        let new_digest = ContentDigest::from_bytes(new_content);
-        for initially_watching in [true, false] {
-            let target = if initially_watching {
-                "/docs/smb-reset-watching.docx"
-            } else {
-                "/docs/smb-reset-stopped.docx"
+    fn conflict_discard_requires_stopped_session_confirmation_and_wipes_grant() {
+        let mut target = session("/docs/discard-conflict.docx");
+        target.begin_capture("capture-1", 1).unwrap();
+        let conflict_snap = snapshot(1, b"local conflict edit");
+        target.complete_capture(conflict_snap.clone(), 2).unwrap();
+        target.attention = Some(AttentionState {
+            reason: AttentionReason::ContentConflict,
+            snapshot_id: Some(conflict_snap.snapshot_id.clone()),
+            detected_at_epoch_seconds: 2,
+        });
+
+        let check = RemovalCheck {
+            working_file: Some(WorkingFileObservation {
+                content_digest: conflict_snap.content_digest.clone(),
+                byte_length: conflict_snap.byte_length,
+                observed_at_epoch_seconds: 3,
+            }),
+            file_identity_verified: true,
+            app_in_use: Some(false),
+        };
+        // Blocked while still watching.
+        assert_eq!(
+            target.discard_eligibility(&check),
+            RemovalEligibility::Blocked(vec![RemovalBlocker::Watching])
+        );
+        target.stop_watching().unwrap();
+        assert_eq!(target.discard_eligibility(&check), RemovalEligibility::Eligible);
+
+        // Without confirmed conflict copy, unconfirmed discard is rejected.
+        assert!(target.mark_discarded(&check, false, 4).is_err());
+
+        // With explicit confirmation, discard cleans up conflicted snapshots,
+        // wipes the local DPAPI secret blob, and transitions to Removed.
+        let cleanup = target.mark_discarded(&check, true, 5).unwrap();
+        assert_eq!(cleanup.len(), 1);
+        assert_eq!(cleanup[0].snapshot, conflict_snap);
+        assert_eq!(cleanup[0].reason, SnapshotCleanupReason::DiscardedLocalConflict);
+        assert!(target.queue.is_empty());
+        assert!(target.attention.is_none());
+        assert!(target.grant.is_revoked());
+        assert!(target.grant.envelope().protected_bytes().is_empty());
+        assert!(matches!(
+            target.lifecycle,
+            TargetLifecycle::Removed {
+                reason: RemovalReason::ConflictDiscarded,
+                ..
+            }
+        ));
+        target.validate().unwrap();
+    }
+
+    #[test]
+    fn load_inventory_never_drops_active_sessions_and_archives_removed_journals() {
+        let directory = test_directory("inventory-archive");
+        let layout = AutomaticStorageLayout::from_app_data_directory(directory.path().canonicalize().unwrap()).unwrap();
+        let store = AutomaticTargetStore::new(layout.clone());
+
+        // Save 5 removed sessions (archived) and 3 active sessions.
+        for index in 0..5 {
+            let mut removed = session(&format!("/docs/removed-{index}.docx"));
+            removed.stop_watching().unwrap();
+            let check = RemovalCheck {
+                working_file: Some(observation(&removed)),
+                file_identity_verified: true,
+                app_in_use: Some(false),
             };
-            let mut succeeded = session(target);
-            succeeded.begin_capture("capture-success", 1).unwrap();
-            let reviewed = snapshot(1, b"reviewed local conflict");
-            succeeded.complete_capture(reviewed.clone(), 2).unwrap();
-            if !initially_watching {
-                succeeded.stop_watching().unwrap();
-            }
-            let original_observation = succeeded.observation;
-            let original_baseline = succeeded.baseline_digest.clone();
-            succeeded.attention = Some(AttentionState {
-                reason: AttentionReason::ContentConflict,
-                snapshot_id: Some(reviewed.snapshot_id.clone()),
-                detected_at_epoch_seconds: 2,
-            });
-
-            assert!(succeeded
-                .begin_smb_reset("snapshot-that-was-not-reviewed", new_digest.clone(), new_content.len() as u64, 3,)
-                .is_err());
-            succeeded
-                .begin_smb_reset(&reviewed.snapshot_id, new_digest.clone(), new_content.len() as u64, 3)
-                .unwrap();
-            let saved = serde_json::to_vec(&succeeded).unwrap();
-            let present = BTreeSet::from([reviewed.snapshot_id.clone()]);
-
-            for (observed, changed_baseline, remains_blocked) in [
-                (Some((reviewed.content_digest.clone(), reviewed.byte_length)), false, false),
-                (Some((new_digest.clone(), new_content.len() as u64)), true, false),
-                (Some((ContentDigest::from_bytes(b"newer edit"), 10)), false, true),
-                (None, false, true),
-            ] {
-                let mut restored: TargetSession = serde_json::from_slice(&saved).unwrap();
-                restored.validate().unwrap();
-                let observation = observed.map(|(content_digest, byte_length)| WorkingFileObservation {
-                    content_digest,
-                    byte_length,
-                    observed_at_epoch_seconds: 4,
-                });
-                restored.reconcile_after_restart(observation.as_ref(), &present, 4);
-                assert_eq!(restored.observation, original_observation);
-                assert_eq!(restored.pending_smb_reset.is_some(), remains_blocked);
-                if changed_baseline {
-                    assert_eq!(restored.baseline_digest, Some(new_digest.clone()));
-                    assert!(restored.attention.is_none());
-                    assert!(restored.queue.is_empty());
-                    assert_eq!(restored.pending_snapshot_cleanup[0].snapshot, reviewed);
-                } else {
-                    assert_eq!(restored.baseline_digest, original_baseline);
-                    assert_eq!(restored.sync_phase, SyncPhase::NeedsAttention);
-                    assert_eq!(restored.queue.entries()[0].snapshot, reviewed);
-                    assert!(restored.pending_snapshot_cleanup.is_empty());
-                }
-                restored.validate().unwrap();
-            }
+            removed.mark_removed(&check, RemovalReason::UserRequested, 10 + index as u64).unwrap();
+            assert!(removed.grant.is_revoked());
+            assert!(removed.grant.envelope().protected_bytes().is_empty());
+            store.save(&removed).unwrap();
+            assert!(layout.archived_journal_path(&removed.identity).unwrap().exists());
+            assert!(!layout.target_journal_path(&removed.identity).unwrap().exists());
         }
+        for index in 0..3 {
+            let active = session(&format!("/docs/active-{index}.docx"));
+            store.save(&active).unwrap();
+            assert!(layout.target_journal_path(&active.identity).unwrap().exists());
+        }
+
+        // Even with max_archived_sessions = 1, ALL 3 active sessions are loaded.
+        let inventory = store.load_inventory(1);
+        assert!(inventory.issues.is_empty());
+        let active_count = inventory
+            .sessions
+            .iter()
+            .filter(|s| matches!(s.lifecycle, TargetLifecycle::Active))
+            .count();
+        let removed_count = inventory
+            .sessions
+            .iter()
+            .filter(|s| matches!(s.lifecycle, TargetLifecycle::Removed { .. }))
+            .count();
+        assert_eq!(active_count, 3);
+        assert_eq!(removed_count, 1);
     }
 
     #[test]
@@ -4521,11 +4481,6 @@ mod tests {
         assert_eq!(batch.operations[0].local_name, "report-copy.docx");
         assert!(!format!("{:?}", batch.operations[0]).contains("never-copy-this"));
         assert_eq!(fs::read(&sidecar).unwrap(), original);
-        let migrated = batch.operations[0]
-            .attach_verified("legacy-account", "legacy-revision", grant(), 10)
-            .unwrap();
-        assert!(matches!(migrated.working_copy_location, WorkingCopyLocation::AdoptedLegacy { .. }));
-        migrated.validate().unwrap();
     }
 
     #[test]
@@ -4560,21 +4515,6 @@ mod tests {
         delete_reconciled_snapshot(&layout, &session, old_item).unwrap();
         assert!(!old_path.exists());
         assert_eq!(fs::read(current_path).unwrap(), b"current");
-
-        let mut accounting = StorageAccounting::new(100);
-        accounting
-            .register_retained(RetainedStorageEntry {
-                entry_id: "snapshot".into(),
-                target: session.identity.clone(),
-                kind: StorageEntryKind::Snapshot {
-                    retention: SnapshotAccountingRetention::Unresolved,
-                },
-                byte_length: 20,
-            })
-            .unwrap();
-        assert!(accounting
-            .release_cleanup_authorized_snapshot("snapshot", &session.identity, session.pending_snapshot_cleanup.first().unwrap(),)
-            .is_err());
     }
 
     #[test]
@@ -4627,7 +4567,7 @@ mod tests {
     }
 
     #[test]
-    fn confirm_save_as_copy_preserves_original_baseline_and_records_proof() {
+    fn confirm_save_as_copy_retains_snapshot_works_when_stopped_and_records_proof() {
         let mut target = session("/docs/conflict.docx");
         let original_baseline = target.baseline_digest.clone();
         target.begin_capture("capture-1", 1).unwrap();
@@ -4638,15 +4578,16 @@ mod tests {
             snapshot_id: Some(snap.snapshot_id.clone()),
             detected_at_epoch_seconds: 2,
         });
+        target.stop_watching().unwrap();
         target
             .begin_publication(PublicationAttempt::new_save_as_copy("copy-save-1", "destination-revision-1", 3).unwrap())
             .unwrap();
         target.mark_publication_uncertain("copy-save-1", 4).unwrap();
 
-        let cleanup = target
+        let confirmed = target
             .confirm_save_as_copy_at("copy-save-1", Some("docs/conflict (conflict copy).docx".to_string()), 5)
             .unwrap();
-        assert_eq!(cleanup.snapshot.snapshot_id, snap.snapshot_id);
+        assert_eq!(confirmed.snapshot_id, snap.snapshot_id);
         assert!(target.uncertain_save.is_none());
         assert_eq!(target.baseline_digest, original_baseline);
         assert_eq!(target.confirmed_conflict_copy_digest.as_ref(), Some(&snap.content_digest));
@@ -4654,6 +4595,28 @@ mod tests {
             target.confirmed_conflict_copy_path.as_deref(),
             Some("docs/conflict (conflict copy).docx")
         );
+        // Snapshot stays queued as NeverSent so Download edited copy and Discard local edits keep working
+        // and the worker does not re-capture the unchanged conflicted file.
+        assert_eq!(target.queue.entries().len(), 1);
+        assert_eq!(target.queue.entries()[0].snapshot.snapshot_id, snap.snapshot_id);
+        assert!(matches!(target.queue.entries()[0].delivery, SnapshotDeliveryState::NeverSent));
+        assert!(target.pending_snapshot_cleanup.is_empty());
+
+        // Because the exact local digest was confirmed in an SMB conflict copy,
+        // Discard local edits succeeds without requiring extra uncopied-edit confirmation.
+        let check = RemovalCheck {
+            working_file: Some(WorkingFileObservation {
+                content_digest: snap.content_digest.clone(),
+                byte_length: snap.byte_length,
+                observed_at_epoch_seconds: 6,
+            }),
+            file_identity_verified: true,
+            app_in_use: Some(false),
+        };
+        assert!(target.has_confirmed_conflict_copy_for(&snap.content_digest));
+        let cleanup = target.mark_discarded(&check, false, 6).unwrap();
+        assert_eq!(cleanup.len(), 1);
+        assert!(target.grant.is_revoked());
         target.validate().unwrap();
     }
 

@@ -558,7 +558,10 @@
         "titleEdit": "Modifier l’utilisateur",
         "titleCreate": "Créer un utilisateur",
         "descriptionEdit": "Modifiez les informations du compte et son niveau d’accès. La réinitialisation du mot de passe se fait séparément.",
-        "sections": { "access": "Accès", "credentials": "Identifiants" },
+        "sections": {
+          "access": "Accès",
+          "credentials": "Identifiants"
+        },
         "usernameLabel": "Nom d’utilisateur",
         "usernameHelp": "Identifiant de connexion unique",
         "usernameTaken": "Ce nom d’utilisateur est déjà utilisé",
@@ -611,7 +614,10 @@
         "createTitle": "Mot de passe temporaire créé",
         "createDescription": "Transmettez ce mot de passe temporaire de manière sécurisée. L’utilisateur devra le changer après sa connexion."
       },
-      "deleteDialog": { "title": "Supprimer l’utilisateur", "descriptionFallback": "Voulez-vous supprimer cet utilisateur ?" },
+      "deleteDialog": {
+        "title": "Supprimer l’utilisateur",
+        "descriptionFallback": "Voulez-vous supprimer cet utilisateur ?"
+      },
       "notifications": {
         "loadFailed": "Impossible de charger les utilisateurs",
         "usernameRequired": "Saisissez un nom d’utilisateur",
@@ -714,8 +720,15 @@
       }
     },
     "connectionDialog": {
-      "titles": { "add": "Ajouter une connexion", "edit": "Modifier la connexion" },
-      "results": { "success": "Connexion réussie", "error": "Échec de la connexion", "errorDialogTitle": "Échec du test de connexion" },
+      "titles": {
+        "add": "Ajouter une connexion",
+        "edit": "Modifier la connexion"
+      },
+      "results": {
+        "success": "Connexion réussie",
+        "error": "Échec de la connexion",
+        "errorDialogTitle": "Échec du test de connexion"
+      },
       "labels": {
         "name": "Nom de la connexion",
         "host": "Hôte",
@@ -726,7 +739,9 @@
         "visibility": "Visibilité",
         "accessMode": "Mode d’accès"
       },
-      "sections": { "access": "Accès" },
+      "sections": {
+        "access": "Accès"
+      },
       "helpers": {
         "name": "Nom qui identifie cette connexion dans Sambee",
         "host": "Adresse IP ou nom d’hôte du serveur SMB",
@@ -748,15 +763,22 @@
         "usernameRequired": "Saisissez un nom d’utilisateur",
         "passwordRequired": "Saisissez un mot de passe"
       },
-      "actions": { "save": "Enregistrer" },
-      "aria": { "togglePassword": "Afficher ou masquer le mot de passe" },
+      "actions": {
+        "save": "Enregistrer"
+      },
+      "aria": {
+        "togglePassword": "Afficher ou masquer le mot de passe"
+      },
       "visibility": {
         "privateLabel": "Visible uniquement par moi",
         "privateDescription": "Seul votre compte peut voir cette connexion. Vous pouvez la gérer entièrement.",
         "sharedLabel": "Partagée avec tout le monde",
         "sharedDescription": "Tous les utilisateurs peuvent voir cette connexion. Seuls les administrateurs peuvent la gérer."
       },
-      "accessMode": { "readWriteLabel": "Lecture et écriture", "readOnlyLabel": "Lecture seule" }
+      "accessMode": {
+        "readWriteLabel": "Lecture et écriture",
+        "readOnlyLabel": "Lecture seule"
+      }
     },
     "connectionManagement": {
       "headerTitle": "Connexions SMB",
@@ -783,7 +805,11 @@
       "ariaTest": "Tester la connexion",
       "ariaEdit": "Modifier la connexion",
       "ariaDelete": "Supprimer la connexion",
-      "columns": { "port": "Port", "type": "Type", "actions": "Actions" },
+      "columns": {
+        "port": "Port",
+        "type": "Type",
+        "actions": "Actions"
+      },
       "deleteDialogTitle": "Supprimer la connexion",
       "deleteDialogDescription": "Voulez-vous supprimer cette connexion ?",
       "notifications": {
@@ -796,7 +822,10 @@
         "testFailed": "Échec du test de connexion",
         "saveFailed": "Impossible d’enregistrer la connexion"
       },
-      "scope": { "sharedChip": "PARTAGÉE", "privateChip": "PRIVÉE" }
+      "scope": {
+        "sharedChip": "PARTAGÉE",
+        "privateChip": "PRIVÉE"
+      }
     },
     "healthMonitoring": {
       "loadFailed": "Impossible de charger les paramètres de surveillance du système. Vérifiez la connexion au serveur, puis réessayez.",
@@ -1000,8 +1029,14 @@
       "excludedExtensionsRemove": "Retirer {{extension}}"
     },
     "categories": {
-      "appearance": { "label": "Apparence", "description": "Personnalisez le thème et la langue de l’application." },
-      "account": { "label": "Compte", "description": "Gérez votre identité, votre mot de passe et vos sessions, ou déconnectez-vous." },
+      "appearance": {
+        "label": "Apparence",
+        "description": "Personnalisez le thème et la langue de l’application."
+      },
+      "account": {
+        "label": "Compte",
+        "description": "Gérez votre identité, votre mot de passe et vos sessions, ou déconnectez-vous."
+      },
       "fileBrowser": {
         "label": "Explorateur de fichiers",
         "description": "Définissez le comportement par défaut de l’explorateur de fichiers."
@@ -1014,7 +1049,10 @@
         "label": "Visionneuse d’images",
         "description": "Réglez les transitions entre les images sur ordinateur. La navigation tactile ne change pas."
       },
-      "connections": { "label": "Connexions", "description": "Gérez les connexions SMB partagées et privées." },
+      "connections": {
+        "label": "Connexions",
+        "description": "Gérez les connexions SMB partagées et privées."
+      },
       "adminUsers": {
         "label": "Gestion des utilisateurs",
         "description": "Créez des comptes, attribuez des rôles et réinitialisez des mots de passe."
@@ -1023,8 +1061,14 @@
         "label": "Authentification",
         "description": "Configurez les méthodes de connexion (voir le <guide>guide de configuration d’OpenID Connect</guide>)."
       },
-      "adminNetwork": { "label": "Réseau", "description": "Configurez l’URL externe de Sambee et les proxys inverses de confiance." },
-      "adminSystem": { "label": "Système", "description": "Gérez les limites de création d’archives." },
+      "adminNetwork": {
+        "label": "Réseau",
+        "description": "Configurez l’URL externe de Sambee et les proxys inverses de confiance."
+      },
+      "adminSystem": {
+        "label": "Système",
+        "description": "Gérez les limites de création d’archives."
+      },
       "adminImageViewer": {
         "label": "Visionneuse d’images",
         "description": "Configurez la conversion des images et les limites de traitement."
@@ -1033,7 +1077,10 @@
         "label": "Visionneuse PDF",
         "description": "Configurez la compatibilité PDF, le cache et les limites de traitement."
       },
-      "adminSmb": { "label": "SMB", "description": "Configurez la politique de sécurité et les limites d’exécution des services SMB." },
+      "adminSmb": {
+        "label": "SMB",
+        "description": "Configurez la politique de sécurité et les limites d’exécution des services SMB."
+      },
       "adminFileSearch": {
         "label": "Fichiers récents",
         "description": "Configurez l'historique des fichiers récents, les limites de navigation rapide et les exclusions."
@@ -1092,7 +1139,10 @@
       "searchUpdateRequired": "Mettez Sambee et Companion à jour pour transmettre les limites de recherche dans le système de fichiers. La dernière politique valide reste active."
     },
     "connectionsSubgroups": {
-      "smb": { "label": "Connexions SMB", "description": "Parcourez les connexions SMB partagées et gérez vos partages privés." },
+      "smb": {
+        "label": "Connexions SMB",
+        "description": "Parcourez les connexions SMB partagées et gérez vos partages privés."
+      },
       "localDrives": {
         "label": "Lecteurs locaux",
         "description": "Associez Sambee Companion, gérez l’accès aux lecteurs locaux et installez l’application de bureau."
@@ -1355,7 +1405,10 @@
         "commands": "commandes",
         "close": "fermer"
       },
-      "itemTypes": { "directory": "Dossier", "file": "Fichier" },
+      "itemTypes": {
+        "directory": "Dossier",
+        "file": "Fichier"
+      },
       "results": {
         "none": "Aucun résultat pour « {{query}} »",
         "failed": "La recherche a échoué. Réessayez.",
@@ -1520,36 +1573,96 @@
           "title": "Afficher les commandes",
           "description": "Ouvrez la palette de commandes de l’explorateur de fichiers"
         },
-        "open": { "title": "Ouvrir l’élément qui a le focus" },
-        "navigateUp": { "title": "Remonter d’un dossier" },
-        "refresh": { "title": "Actualiser la liste des fichiers" },
-        "rename": { "title": "Renommer l’élément qui a le focus" },
-        "delete": { "title": "Supprimer l’élément qui a le focus" },
-        "newDirectory": { "title": "Créer un dossier" },
-        "newFile": { "title": "Créer un fichier" },
-        "createArchive": { "title": "Créer une archive ZIP" },
-        "extractArchive": { "title": "Extraire le contenu d’une archive ZIP" },
-        "openInApp": { "title": "Ouvrir le fichier qui a le focus dans une application native" },
-        "openInViewerPicker": { "title": "Choisir un outil Sambee pour le fichier qui a le focus" },
-        "openInNativePicker": { "title": "Choisir une application native pour le fichier qui a le focus" },
-        "toggleDualPane": { "title": "Activer ou désactiver l’affichage à deux volets" },
-        "openLocationInNewTab": { "title": "Ouvrir l’emplacement actuel dans un nouvel onglet" },
-        "matchLeftPaneLocation": { "title": "Ouvrir l’emplacement du volet droit dans le volet gauche" },
-        "matchRightPaneLocation": { "title": "Ouvrir l’emplacement du volet gauche dans le volet droit" },
-        "focusLeftPane": { "title": "Placer le focus sur le volet gauche" },
-        "focusRightPane": { "title": "Placer le focus sur le volet droit" },
-        "switchPane": { "title": "Changer de volet actif" },
-        "newTab": { "title": "Nouvel onglet de dossier" },
-        "closeTab": { "title": "Fermer l’onglet de dossier" },
-        "undoCloseTab": { "title": "Rouvrir l’onglet de dossier fermé" },
-        "previousTab": { "title": "Onglet de dossier précédent" },
-        "nextTab": { "title": "Onglet de dossier suivant" },
-        "copyToOtherPane": { "title": "Copier dans l’autre volet" },
-        "moveToOtherPane": { "title": "Déplacer vers l’autre volet" },
-        "openSettings": { "title": "Ouvrir les paramètres" },
-        "openConnectionsSettings": { "title": "Ouvrir les paramètres des connexions" },
-        "openSystemHealth": { "title": "Ouvrir l’état du système" },
-        "showHelp": { "title": "Afficher les raccourcis clavier" }
+        "open": {
+          "title": "Ouvrir l’élément qui a le focus"
+        },
+        "navigateUp": {
+          "title": "Remonter d’un dossier"
+        },
+        "refresh": {
+          "title": "Actualiser la liste des fichiers"
+        },
+        "rename": {
+          "title": "Renommer l’élément qui a le focus"
+        },
+        "delete": {
+          "title": "Supprimer l’élément qui a le focus"
+        },
+        "newDirectory": {
+          "title": "Créer un dossier"
+        },
+        "newFile": {
+          "title": "Créer un fichier"
+        },
+        "createArchive": {
+          "title": "Créer une archive ZIP"
+        },
+        "extractArchive": {
+          "title": "Extraire le contenu d’une archive ZIP"
+        },
+        "openInApp": {
+          "title": "Ouvrir le fichier qui a le focus dans une application native"
+        },
+        "openInViewerPicker": {
+          "title": "Choisir un outil Sambee pour le fichier qui a le focus"
+        },
+        "openInNativePicker": {
+          "title": "Choisir une application native pour le fichier qui a le focus"
+        },
+        "toggleDualPane": {
+          "title": "Activer ou désactiver l’affichage à deux volets"
+        },
+        "openLocationInNewTab": {
+          "title": "Ouvrir l’emplacement actuel dans un nouvel onglet"
+        },
+        "matchLeftPaneLocation": {
+          "title": "Ouvrir l’emplacement du volet droit dans le volet gauche"
+        },
+        "matchRightPaneLocation": {
+          "title": "Ouvrir l’emplacement du volet gauche dans le volet droit"
+        },
+        "focusLeftPane": {
+          "title": "Placer le focus sur le volet gauche"
+        },
+        "focusRightPane": {
+          "title": "Placer le focus sur le volet droit"
+        },
+        "switchPane": {
+          "title": "Changer de volet actif"
+        },
+        "newTab": {
+          "title": "Nouvel onglet de dossier"
+        },
+        "closeTab": {
+          "title": "Fermer l’onglet de dossier"
+        },
+        "undoCloseTab": {
+          "title": "Rouvrir l’onglet de dossier fermé"
+        },
+        "previousTab": {
+          "title": "Onglet de dossier précédent"
+        },
+        "nextTab": {
+          "title": "Onglet de dossier suivant"
+        },
+        "copyToOtherPane": {
+          "title": "Copier dans l’autre volet"
+        },
+        "moveToOtherPane": {
+          "title": "Déplacer vers l’autre volet"
+        },
+        "openSettings": {
+          "title": "Ouvrir les paramètres"
+        },
+        "openConnectionsSettings": {
+          "title": "Ouvrir les paramètres des connexions"
+        },
+        "openSystemHealth": {
+          "title": "Ouvrir l’état du système"
+        },
+        "showHelp": {
+          "title": "Afficher les raccourcis clavier"
+        }
       }
     },
     "transfers": {
@@ -1643,7 +1756,10 @@
       "chooseBrowserViewer": "Choisir un outil de visualisation Sambee",
       "openInNativeApp": "Ouvrir dans une application native",
       "chooseNativeApp": "Choisir une application native",
-      "itemTypes": { "folder": "Dossier", "file": "Fichier" },
+      "itemTypes": {
+        "folder": "Dossier",
+        "file": "Fichier"
+      },
       "shortcutSuffix": " (raccourci)",
       "shortcutTargetSuffix": " (cible du raccourci : {{target}})",
       "unsavedLocalDraft": "Brouillon local non enregistré disponible",
@@ -1742,7 +1858,9 @@
       "storage": {
         "title": "Stockage local conservé",
         "usage": "{{used}} utilisés sur {{budget}}",
-        "unavailable": "Indisponible"
+        "unavailable": "Indisponible",
+        "breakdown": "Fichiers associés : {{siblings}} · Récupérable : {{reclaimable}}",
+        "additionalRetainedTitle": "Copies locales conservées supplémentaires ({{count}})"
       },
       "actions": {
         "stop_watching": "Arrêter la surveillance",
@@ -1751,11 +1869,11 @@
         "check_publication_status": "Vérifier la publication",
         "download_edited_copy": "Télécharger la copie modifiée",
         "save_as_copy": "Enregistrer comme copie",
-        "use_smb_version": "Utiliser la version SMB",
         "keep_local_copy_only": "Garder uniquement la copie locale",
         "resume_editing_session": "Reprendre la session d’édition",
         "remove_local_copy": "Supprimer la copie locale",
-        "remove_stopped_local_copies": "Supprimer les copies locales non surveillées"
+        "remove_stopped_local_copies": "Supprimer les copies locales non surveillées",
+        "discard_local_edits": "Ignorer les modifications locales"
       },
       "messages": {
         "downloadStarted": "Le téléchargement de {{name}} a commencé.",
@@ -1771,8 +1889,13 @@
       "confirm": {
         "title": "Confirmer l’action de Companion",
         "description": "Confirmez que Companion doit effectuer cette action sur la modification locale conservée.",
-        "continue": "Continuer"
-      }
+        "continue": "Continuer",
+        "closeDocumentsFirst": "Fermez d’abord les documents concernés dans leurs applications de bureau.",
+        "localVersionToDiscard": "Version locale à supprimer : {{name}}",
+        "estimatedReclaimed": "Espace récupéré estimé : {{size}}",
+        "discardWithoutCopyAck": "J’ai enregistré ma modification locale ailleurs ou j’accepte de la supprimer."
+      },
+      "setUpCompanion": "Configurer Companion"
     },
     "confirmDelete": {
       "titleFile": "Supprimer le fichier",
@@ -1937,7 +2060,9 @@
         "navigateRoot": "Accéder au dossier racine",
         "navigateTo": "Accéder à {{path}}"
       },
-      "connectionSelector": { "placeholder": "Sélectionner une connexion" },
+      "connectionSelector": {
+        "placeholder": "Sélectionner une connexion"
+      },
       "mobileToolbar": {
         "openMenu": "Ouvrir le menu",
         "navigateUpTitle": "Remonter d’un dossier",
@@ -1945,12 +2070,23 @@
       },
       "sort": {
         "ariaLabel": "Options de tri",
-        "fields": { "name": "Nom", "size": "Taille", "modified": "Modifié", "type": "Type" },
-        "direction": { "ascending": "Croissant", "descending": "Décroissant" }
+        "fields": {
+          "name": "Nom",
+          "size": "Taille",
+          "modified": "Modifié",
+          "type": "Type"
+        },
+        "direction": {
+          "ascending": "Croissant",
+          "descending": "Décroissant"
+        }
       },
       "viewMode": {
         "ariaLabel": "Options d’affichage",
-        "options": { "list": "Liste", "details": "Détails" }
+        "options": {
+          "list": "Liste",
+          "details": "Détails"
+        }
       },
       "dualPaneToggle": {
         "ariaLabel": "Activer ou désactiver l’affichage à deux volets",

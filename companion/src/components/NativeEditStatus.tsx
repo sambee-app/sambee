@@ -32,8 +32,9 @@ const COMMAND_BY_ACTION: Record<Exclude<NativeEditAction, "download_edited_copy"
   retry_sync: "retry_native_edit_sync",
   check_publication_status: "check_native_edit_receipt",
   save_as_copy: "save_native_edit_as_copy",
-  use_smb_version: "use_smb_version_for_native_edit",
+  discard_local_edits: "discard_native_edit_local_edits",
   keep_local_copy_only: "keep_native_edit_local_only",
+  resume_editing_session: "resume_native_edit_editing_session",
   remove_local_copy: "remove_native_edit_local_copy",
 };
 
@@ -52,8 +53,13 @@ function formatBytes(bytes: number): string {
   return translate("nativeEditStatus.storage.gib", { value: formatter.format(bytes / 1024 ** 3) });
 }
 
-function actionNeedsConfirmation(action: NativeEditAction): boolean {
-  return action === "use_smb_version" || action === "keep_local_copy_only" || action === "remove_local_copy";
+function actionNeedsConfirmation(session: NativeEditSessionStatus, action: NativeEditAction): boolean {
+  return (
+    action === "discard_local_edits" ||
+    action === "keep_local_copy_only" ||
+    action === "remove_local_copy" ||
+    (action === "resume_editing_session" && session.hasLocalOnlyPause)
+  );
 }
 
 function isActionSafeToShow(session: NativeEditSessionStatus, action: NativeEditAction): boolean {
@@ -69,13 +75,15 @@ function isActionSafeToShow(session: NativeEditSessionStatus, action: NativeEdit
     session.needsAttention === "destination_revision_changed" ||
     session.needsAttention === "authorization_recovery_required" ||
     session.needsAttention === "write_access_revoked";
-  const hasRetryableWork = session.pendingSnapshots > 0 || session.waitingForWriter || session.syncPhase === "capturing";
+  const hasRetryableWork = session.pendingSnapshots > 0 || session.needsAttention === "remote_state_unverified";
   return (
     session.observation === "watching" &&
+    !session.waitingForWriter &&
     !session.hasUncertainPublication &&
     !session.hasLocalOnlyPause &&
     !blockedAttention &&
     session.syncPhase !== "publishing" &&
+    session.syncPhase !== "capturing" &&
     hasRetryableWork
   );
 }
@@ -171,6 +179,7 @@ export function NativeEditStatus({ onClose }: NativeEditStatusProps) {
   const [busy, setBusy] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<ActionFeedback>(null);
   const [pendingConfirmation, setPendingConfirmation] = useState<PendingConfirmation>(null);
+  const [discardConfirmed, setDiscardConfirmed] = useState(false);
   const [removalResult, setRemovalResult] = useState<NativeEditRemovalResult | null>(null);
   const mounted = useRef(false);
   const visibilityEpoch = useRef(0);
@@ -244,7 +253,7 @@ export function NativeEditStatus({ onClose }: NativeEditStatusProps) {
     };
   }, [refresh]);
 
-  const runAction = async (session: NativeEditSessionStatus, action: NativeEditAction) => {
+  const runAction = async (session: NativeEditSessionStatus, action: NativeEditAction, confirmedDiscardWithoutCopy = false) => {
     const key = `${session.sessionId}:${action}`;
     setBusy(key);
     setFeedback(null);
@@ -256,7 +265,7 @@ export function NativeEditStatus({ onClose }: NativeEditStatusProps) {
         }
       } else {
         const args: Record<string, unknown> = { sessionId: session.sessionId };
-        if (action === "use_smb_version") args.confirmedPreserved = true;
+        if (action === "discard_local_edits") args.confirmedDiscardWithoutCopy = confirmedDiscardWithoutCopy;
         if (action === "remove_local_copy") args.confirmed = true;
         const result = await invoke<{ destinationPath?: string | null } | undefined>(COMMAND_BY_ACTION[action], args);
         const destinationPath = action === "save_as_copy" ? result?.destinationPath : null;
@@ -268,7 +277,7 @@ export function NativeEditStatus({ onClose }: NativeEditStatusProps) {
         });
       }
       await refresh({
-        includeDialogDetails: action === "stop_watching" || action === "remove_local_copy",
+        includeDialogDetails: action === "stop_watching" || action === "remove_local_copy" || action === "discard_local_edits",
         clearFeedback: false,
       });
     } catch (error) {
@@ -276,11 +285,13 @@ export function NativeEditStatus({ onClose }: NativeEditStatusProps) {
     } finally {
       setBusy(null);
       setPendingConfirmation(null);
+      setDiscardConfirmed(false);
     }
   };
 
   const requestAction = (session: NativeEditSessionStatus, action: NativeEditAction) => {
-    if (actionNeedsConfirmation(action)) {
+    if (actionNeedsConfirmation(session, action)) {
+      setDiscardConfirmed(false);
       setPendingConfirmation({ kind: "session", sessionId: session.sessionId, action });
       return;
     }
@@ -373,7 +384,7 @@ export function NativeEditStatus({ onClose }: NativeEditStatusProps) {
             <button
               key={action}
               type="button"
-              class={`native-edit-status__action ${["use_smb_version", "remove_local_copy"].includes(action) ? "native-edit-status__action--danger" : ""}`}
+              class={`native-edit-status__action ${["discard_local_edits", "remove_local_copy"].includes(action) ? "native-edit-status__action--danger" : ""}`}
               disabled={busy !== null}
               onClick={() => requestAction(session, action)}
             >
@@ -384,10 +395,30 @@ export function NativeEditStatus({ onClose }: NativeEditStatusProps) {
     </article>
   );
 
+  const allRetainedCopies = status?.retainedCopies ?? status?.sessions ?? [];
+  const listedSessionIds = new Set((status?.sessions ?? []).map((session) => session.sessionId));
+  const extraRetainedCopies = allRetainedCopies.filter((session) => !listedSessionIds.has(session.sessionId));
+  const totalReclaimableBytes =
+    status?.reclaimableBytes ?? allRetainedCopies.reduce((sum, session) => sum + (session.reclaimableBytes ?? 0), 0);
+
   const confirmationSession =
     pendingConfirmation?.kind === "session"
-      ? status?.sessions.find((session) => session.sessionId === pendingConfirmation.sessionId)
+      ? (status?.sessions.find((session) => session.sessionId === pendingConfirmation.sessionId) ??
+        allRetainedCopies.find((session) => session.sessionId === pendingConfirmation.sessionId))
       : undefined;
+  const requiresExplicitDiscardCheckbox =
+    pendingConfirmation?.kind === "session" &&
+    pendingConfirmation.action === "discard_local_edits" &&
+    confirmationSession !== undefined &&
+    !confirmationSession.conflictCopyConfirmed;
+  const pendingEstimatedReclaimedBytes =
+    pendingConfirmation?.kind === "session" && confirmationSession
+      ? pendingConfirmation.action === "discard_local_edits"
+        ? (confirmationSession.discardReclaimableBytes ?? confirmationSession.sizeBytes)
+        : (confirmationSession.reclaimableBytes ?? confirmationSession.sizeBytes)
+      : pendingConfirmation?.kind === "storage"
+        ? totalReclaimableBytes
+        : null;
 
   return (
     <main class="native-edit-status">
@@ -434,11 +465,28 @@ export function NativeEditStatus({ onClose }: NativeEditStatusProps) {
                   budget: formatBytes(status.storage.budgetBytes),
                 })}
               </p>
+              <p class="native-edit-status__detail">
+                {translate("nativeEditStatus.storage.breakdown", {
+                  siblings: formatBytes(status.storage.siblings),
+                  reclaimable: formatBytes(totalReclaimableBytes),
+                })}
+              </p>
+              {extraRetainedCopies.length > 0 && (
+                <div>
+                  <p class="native-edit-status__detail">
+                    {translate("nativeEditStatus.storage.additionalRetainedTitle", { count: extraRetainedCopies.length })}
+                  </p>
+                  {extraRetainedCopies.map(renderSession)}
+                </div>
+              )}
               <button
                 type="button"
                 class="native-edit-status__action native-edit-status__action--danger"
                 disabled={busy !== null}
-                onClick={() => setPendingConfirmation({ kind: "storage" })}
+                onClick={() => {
+                  setDiscardConfirmed(false);
+                  setPendingConfirmation({ kind: "storage" });
+                }}
               >
                 {translate("nativeEditStatus.actions.remove_stopped_local_copies")}
               </button>
@@ -506,23 +554,56 @@ export function NativeEditStatus({ onClose }: NativeEditStatusProps) {
         <ModalDialog
           role="alertdialog"
           titleId="native-edit-confirm-title"
-          onRequestClose={() => setPendingConfirmation(null)}
+          onRequestClose={() => {
+            setPendingConfirmation(null);
+            setDiscardConfirmed(false);
+          }}
           panelClassName="native-edit-status__confirm"
         >
           <h2 id="native-edit-confirm-title">{translate("nativeEditStatus.confirm.title")}</h2>
           <p>{translate("nativeEditStatus.confirm.body")}</p>
+          {(pendingConfirmation.kind === "storage" ||
+            (pendingConfirmation.kind === "session" &&
+              (pendingConfirmation.action === "remove_local_copy" || pendingConfirmation.action === "discard_local_edits"))) && (
+            <>
+              <p class="native-edit-status__detail">{translate("nativeEditStatus.confirm.closeDocumentsFirst")}</p>
+              {pendingConfirmation.kind === "session" && pendingConfirmation.action === "discard_local_edits" && confirmationSession && (
+                <p>{translate("nativeEditStatus.confirm.localVersionToDiscard", { name: confirmationSession.localName })}</p>
+              )}
+              {pendingEstimatedReclaimedBytes !== null && (
+                <p class="native-edit-status__detail">
+                  {translate("nativeEditStatus.confirm.estimatedReclaimed", {
+                    size: formatBytes(pendingEstimatedReclaimedBytes),
+                  })}
+                </p>
+              )}
+            </>
+          )}
           {pendingConfirmation.kind === "session" && confirmationSession && <strong>{confirmationSession.originalName}</strong>}
+          {requiresExplicitDiscardCheckbox && (
+            <label class="native-edit-status__detail">
+              <input type="checkbox" checked={discardConfirmed} onChange={(event) => setDiscardConfirmed(event.currentTarget.checked)} />{" "}
+              {translate("nativeEditStatus.confirm.discardWithoutCopyAck")}
+            </label>
+          )}
           <div class="native-edit-status__actions native-edit-status__actions--end">
-            <button type="button" onClick={() => setPendingConfirmation(null)} disabled={busy !== null}>
+            <button
+              type="button"
+              onClick={() => {
+                setPendingConfirmation(null);
+                setDiscardConfirmed(false);
+              }}
+              disabled={busy !== null}
+            >
               {translate("common.actions.cancel")}
             </button>
             <button
               type="button"
               class="native-edit-status__action--danger"
-              disabled={busy !== null}
+              disabled={busy !== null || (requiresExplicitDiscardCheckbox && !discardConfirmed)}
               onClick={() => {
                 if (pendingConfirmation.kind === "session" && confirmationSession) {
-                  void runAction(confirmationSession, pendingConfirmation.action);
+                  void runAction(confirmationSession, pendingConfirmation.action, discardConfirmed);
                 } else if (pendingConfirmation.kind === "migration") {
                   void discardMigration(pendingConfirmation.migrationId);
                 } else if (pendingConfirmation.kind === "storage") {

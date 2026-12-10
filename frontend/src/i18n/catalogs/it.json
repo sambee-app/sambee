@@ -1772,7 +1772,9 @@
       "storage": {
         "title": "Spazio locale conservato",
         "usage": "{{used}} usati su {{budget}}",
-        "unavailable": "Non disponibile"
+        "unavailable": "Non disponibile",
+        "breakdown": "File correlati: {{siblings}} · Recuperabile: {{reclaimable}}",
+        "additionalRetainedTitle": "Altre copie locali conservate ({{count}})"
       },
       "actions": {
         "stop_watching": "Interrompi monitoraggio",
@@ -1781,11 +1783,11 @@
         "check_publication_status": "Controlla stato di pubblicazione",
         "download_edited_copy": "Scarica copia modificata",
         "save_as_copy": "Salva come copia",
-        "use_smb_version": "Usa versione SMB",
         "keep_local_copy_only": "Mantieni solo la copia locale",
         "resume_editing_session": "Riprendi sessione di modifica",
         "remove_local_copy": "Rimuovi copia locale",
-        "remove_stopped_local_copies": "Rimuovi copie locali non monitorate"
+        "remove_stopped_local_copies": "Rimuovi copie locali non monitorate",
+        "discard_local_edits": "Scarta modifiche locali"
       },
       "messages": {
         "downloadStarted": "Download di {{name}} avviato.",
@@ -1801,8 +1803,13 @@
       "confirm": {
         "title": "Conferma azione di Companion",
         "description": "Conferma che Companion deve eseguire questa azione sulla modifica locale conservata.",
-        "continue": "Continua"
-      }
+        "continue": "Continua",
+        "closeDocumentsFirst": "Chiudi prima i documenti interessati nelle rispettive app desktop.",
+        "localVersionToDiscard": "Versione locale da scartare: {{name}}",
+        "estimatedReclaimed": "Spazio recuperato stimato: {{size}}",
+        "discardWithoutCopyAck": "Ho salvato la modifica locale altrove o accetto di scartarla."
+      },
+      "setUpCompanion": "Configura Companion"
     },
     "confirmDelete": {
       "titleFile": "Elimina file",

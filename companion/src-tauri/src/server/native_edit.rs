@@ -26,9 +26,13 @@ use uuid::Uuid;
 use super::{auth, AppState};
 use crate::http_client::SambeeHttpClientStore;
 use crate::sync::automatic::{AttentionReason, ObservationState, SyncPhase, TargetLifecycle};
-use crate::sync::automatic_runtime::{
+use crate::sync::runtime::{
     AutomaticApplicationUse, AutomaticLocalSafety, AutomaticNativeEditRuntime, AutomaticRuntimeError, AutomaticRuntimeScope,
     AutomaticSessionControl, AutomaticSessionHealth, AutomaticSessionView, AutomaticStorageSummary,
+};
+use crate::sync::status_projection::{
+    project_overall_status, project_session_info, ProjectedActionId, ProjectedOverallStatus, ProjectedSessionHealth,
+    ProjectedSessionState,
 };
 
 const CONTRACT_VERSION: u32 = 1;
@@ -64,18 +68,9 @@ pub enum NativeEditConnectionState {
     Unavailable,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "snake_case")]
-#[allow(dead_code)]
-pub enum NativeEditSessionState {
-    Watching,
-    WaitingToSync,
-    Syncing,
-    SyncComplete,
-    NeedsAttention,
-    NotWatching,
-    Removed,
-}
+pub type NativeEditSessionState = ProjectedSessionState;
+pub type NativeEditOverallStatus = ProjectedOverallStatus;
+pub type NativeEditActionId = ProjectedActionId;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -111,21 +106,6 @@ pub enum NativeEditAppUse {
     Unavailable,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum NativeEditActionId {
-    StopWatching,
-    ResumeWatching,
-    RetrySync,
-    CheckPublicationStatus,
-    DownloadEditedCopy,
-    SaveAsCopy,
-    UseSmbVersion,
-    KeepLocalCopyOnly,
-    ResumeEditingSession,
-    RemoveLocalCopy,
-}
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum NativeEditStorageActionId {
@@ -138,6 +118,7 @@ pub struct NativeEditAction {
     pub safe: bool,
     pub confirmation_required: bool,
     pub confirmation_message: Option<String>,
+    pub requires_explicit_discard_confirmation: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -167,16 +148,10 @@ pub struct NativeEditSession {
     pub app_names: Vec<String>,
     pub size_bytes: Option<u64>,
     pub reclaimable_bytes: Option<u64>,
+    pub discard_reclaimable_bytes: Option<u64>,
+    pub conflict_copy_confirmed: bool,
+    pub confirmed_conflict_copy_path: Option<String>,
     pub actions: Vec<NativeEditAction>,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
-pub struct NativeEditConnectionCapability {
-    pub connection_id: String,
-    pub automatic_sync: bool,
-    pub server_contract_version: Option<u32>,
-    pub reason_code: String,
-    pub reason: String,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -200,6 +175,9 @@ pub struct NativeEditCapabilityStatus {
 pub struct NativeEditStorageStatus {
     pub used_bytes: Option<u64>,
     pub budget_bytes: Option<u64>,
+    pub siblings_bytes: u64,
+    pub reclaimable_bytes: u64,
+    pub retained_copies: Vec<NativeEditSession>,
     pub actions: Vec<NativeEditStorageAction>,
 }
 
@@ -210,9 +188,9 @@ pub struct NativeEditStatus {
     pub server_url: String,
     pub generated_at: String,
     pub fresh_until: String,
+    pub overall_status: NativeEditOverallStatus,
     pub connection: NativeEditConnectionStatus,
     pub capability: NativeEditCapabilityStatus,
-    pub connection_capabilities: Vec<NativeEditConnectionCapability>,
     pub sessions: Vec<NativeEditSession>,
     pub recent_sessions: Vec<NativeEditSession>,
     pub storage: Option<NativeEditStorageStatus>,
@@ -296,7 +274,7 @@ enum RuntimeMutation<'a> {
     CheckPublicationStatus,
     KeepLocalCopyOnly(String),
     SaveAsCopy,
-    UseSmbVersion(String),
+    DiscardLocalEdits(bool),
     RemoveLocalCopy,
 }
 
@@ -409,16 +387,10 @@ impl NativeEditRuntimePort for AutomaticRuntimePort {
                             return Err(AutomaticRuntimeError::UnsupportedPlatform);
                         }
                     }
-                    RuntimeMutation::UseSmbVersion(snapshot_id) => {
-                        #[cfg(windows)]
-                        {
-                            self.runtime.use_smb_version(scope, session_id, &snapshot_id, true).await?;
-                        }
-                        #[cfg(not(windows))]
-                        {
-                            let _ = snapshot_id;
-                            return Err(AutomaticRuntimeError::UnsupportedPlatform);
-                        }
+                    RuntimeMutation::DiscardLocalEdits(confirmed_discard_without_copy) => {
+                        self.runtime
+                            .discard_local_edits(scope, session_id, confirmed_discard_without_copy)
+                            .await?;
                     }
                     RuntimeMutation::RemoveLocalCopy => self.runtime.remove_local_copy(scope, session_id, true).await?,
                 }
@@ -613,32 +585,44 @@ impl NativeEditStatusService {
                 .then_with(|| left.session_id.cmp(&right.session_id))
         });
 
-        let (mut current, removed): (Vec<_>, Vec<_>) = inventory
+        let (all_active, removed): (Vec<_>, Vec<_>) = inventory
             .into_iter()
             .partition(|session| !matches!(session.lifecycle, TargetLifecycle::Removed { .. }));
-        current.truncate(MAX_CURRENT_SESSIONS);
+        // Compute aggregate toolbar status across ALL active sessions before list truncation
+        // so older attention items past session #64 are never hidden.
+        let overall_status = project_overall_status(&all_active, 0);
+
         let mut recent = removed;
         recent.truncate(MAX_RECENT_SESSIONS);
 
-        let health = self
-            .schedule_health(scope, current.iter().map(|session| &session.session_id), include_app_use)
-            .await;
+        let mut health = BTreeMap::new();
+        for chunk in all_active.chunks(MAX_CURRENT_SESSIONS) {
+            health.extend(
+                self.schedule_health(scope, chunk.iter().map(|session| &session.session_id), include_app_use)
+                    .await,
+            );
+        }
         let mut controls = BTreeMap::new();
         if let Some(runtime) = &self.runtime {
-            for session in &current {
+            for session in &all_active {
                 if let Ok(control) = runtime.control(&scope.runtime_scope(), &session.session_id).await {
                     controls.insert(session.session_id.clone(), control);
                 }
             }
         }
 
-        let sessions = current
+        let all_projected_active = all_active
             .iter()
             .filter_map(|session| {
                 let control = controls.get(&session.session_id).cloned().unwrap_or_default();
                 let health = health.get(&session.session_id).cloned().unwrap_or_else(StatusHealth::checking);
                 project_session(session, &control, &health).ok()
             })
+            .collect::<Vec<_>>();
+        let sessions = all_projected_active
+            .iter()
+            .take(MAX_CURRENT_SESSIONS)
+            .cloned()
             .collect::<Vec<_>>();
         let recent_sessions = recent
             .iter()
@@ -659,31 +643,27 @@ impl NativeEditStatusService {
             && runtime_available
             && contract.server_contract_version == Some(CONTRACT_VERSION);
 
-        let mut connection_ids = BTreeSet::new();
-        for session in sessions.iter().chain(recent_sessions.iter()) {
-            connection_ids.insert(session.connection_id.clone());
-        }
-        let connection_capabilities = connection_ids
-            .into_iter()
-            .map(|connection_id| NativeEditConnectionCapability {
-                connection_id,
-                automatic_sync,
-                server_contract_version: contract.server_contract_version,
-                reason_code: capability_reason.0.to_string(),
-                reason: capability_reason.1.clone(),
-            })
-            .collect::<Vec<_>>();
+        let reclaimable_bytes: u64 = all_projected_active
+            .iter()
+            .filter_map(|session| session.reclaimable_bytes)
+            .sum();
 
         let storage = if let Some(runtime) = &self.runtime {
             let summary = runtime.storage_summary().await;
+            let estimated_reclaimed = crate::sync::status_projection::format_bytes_human(reclaimable_bytes);
             Some(NativeEditStorageStatus {
                 used_bytes: Some(summary.total_charged),
                 budget_bytes: Some(summary.budget_bytes),
+                siblings_bytes: summary.siblings,
+                reclaimable_bytes,
+                retained_copies: all_projected_active,
                 actions: vec![NativeEditStorageAction {
                     id: NativeEditStorageActionId::RemoveStoppedLocalCopies,
                     safe: true,
                     confirmation_required: true,
-                    confirmation_message: Some("Only stopped, confirmed-clean local copies will be removed.".to_string()),
+                    confirmation_message: Some(format!(
+                        "Close affected documents before continuing. Only stopped, confirmed-clean local copies will be removed (estimated reclaimed space: {estimated_reclaimed})."
+                    )),
                 }],
             })
         } else {
@@ -697,6 +677,7 @@ impl NativeEditStatusService {
             server_url: scope.server_url.clone(),
             generated_at: format_time(now),
             fresh_until: format_time(now + time::Duration::try_from(STATUS_FRESHNESS).unwrap_or(time::Duration::seconds(30))),
+            overall_status,
             connection: contract.connection_status(),
             capability: NativeEditCapabilityStatus {
                 automatic_sync,
@@ -706,7 +687,6 @@ impl NativeEditStatusService {
                 reason_code: capability_reason.0.to_string(),
                 reason: capability_reason.1,
             },
-            connection_capabilities,
             sessions,
             recent_sessions,
             storage,
@@ -917,6 +897,7 @@ impl NativeEditStatusService {
         bearer: &SensitiveBearer,
         session_id: &str,
         action: NativeEditActionId,
+        confirmed_discard_without_copy: bool,
     ) -> Result<NativeEditActionResult, NativeEditApiError> {
         if !valid_session_id(session_id) {
             return Err(NativeEditApiError::invalid_session());
@@ -965,14 +946,7 @@ impl NativeEditStatusService {
                 RuntimeMutation::KeepLocalCopyOnly(save_id)
             }
             NativeEditActionId::SaveAsCopy => RuntimeMutation::SaveAsCopy,
-            NativeEditActionId::UseSmbVersion => {
-                let Some(snapshot_id) = control.never_sent_snapshot_id.clone() else {
-                    return Err(NativeEditApiError::action_rejected(
-                        "There is no protected local conflict to reset.",
-                    ));
-                };
-                RuntimeMutation::UseSmbVersion(snapshot_id)
-            }
+            NativeEditActionId::DiscardLocalEdits => RuntimeMutation::DiscardLocalEdits(confirmed_discard_without_copy),
             NativeEditActionId::ResumeEditingSession if view.needs_attention == Some(AttentionReason::AuthorizationRecoveryRequired) => {
                 RuntimeMutation::RecoverEditingAuthorization(bearer)
             }
@@ -1190,13 +1164,16 @@ impl ContractAssessment {
     }
 
     fn connection_status(&self) -> NativeEditConnectionStatus {
-        let state = if self.supported {
-            NativeEditConnectionState::Connected
-        } else if matches!(
-            self.code,
-            "companion_server_update_required" | "server_contract_unsupported" | "server_contract_invalid"
-        ) {
+        let state = if !self.companion_version_supported
+            || (!self.supported
+                && matches!(
+                    self.code,
+                    "companion_server_update_required" | "server_contract_unsupported" | "server_contract_invalid"
+                ))
+        {
             NativeEditConnectionState::UpdateRequired
+        } else if self.supported {
+            NativeEditConnectionState::Connected
         } else {
             NativeEditConnectionState::Unavailable
         };
@@ -1205,10 +1182,15 @@ impl ContractAssessment {
             NativeEditConnectionState::UpdateRequired => "update_required",
             _ => "contract_unavailable",
         };
+        let reason = if !self.companion_version_supported && self.supported {
+            "This Sambee server requires a newer compatible Companion release for automatic native editing.".to_string()
+        } else {
+            self.message.to_string()
+        };
         NativeEditConnectionStatus {
             state,
             reason_code: reason_code.to_string(),
-            reason: self.message.to_string(),
+            reason,
         }
     }
 }
@@ -1253,6 +1235,25 @@ fn capability_reason(contract: &ContractAssessment, platform: NativeEditPlatform
     )
 }
 
+fn projected_health_from_status(health: &StatusHealth) -> ProjectedSessionHealth {
+    let local_safety = match health.local_safety {
+        NativeEditLocalSafety::VerifiedSafe => AutomaticLocalSafety::VerifiedSafe,
+        NativeEditLocalSafety::Unverified => AutomaticLocalSafety::Unverified,
+        NativeEditLocalSafety::Unavailable => AutomaticLocalSafety::Unavailable,
+    };
+    let (app_use, checking) = match &health.app_use {
+        NativeEditAppUse::Checking => (AutomaticApplicationUse::Unavailable, true),
+        NativeEditAppUse::InUse { names } => (AutomaticApplicationUse::InUse(names.clone()), false),
+        NativeEditAppUse::None => (AutomaticApplicationUse::None, false),
+        NativeEditAppUse::Unavailable => (AutomaticApplicationUse::Unavailable, false),
+    };
+    ProjectedSessionHealth {
+        local_safety,
+        app_use,
+        checking,
+    }
+}
+
 fn project_session(
     view: &AutomaticSessionView,
     control: &AutomaticSessionControl,
@@ -1261,14 +1262,22 @@ fn project_session(
     if !valid_basename(&view.original_name) || !valid_basename(&view.local_name) {
         return Err(NativeEditApiError::invalid_session());
     }
-    let (state, observation_state, sync_phase, reason_code, reason) = project_session_state(view, control, health);
-    let reclaimable_bytes = if view.observation == ObservationState::NotWatching
-        && matches!(health.local_safety, NativeEditLocalSafety::VerifiedSafe)
-        && !matches!(view.lifecycle, TargetLifecycle::Removed { .. })
-    {
-        view.size_bytes
-    } else {
-        None
+    let projected = project_session_info(
+        view,
+        control,
+        &projected_health_from_status(health),
+        current_platform() == NativeEditPlatform::Windows,
+    );
+    let observation_state = match view.observation {
+        ObservationState::Watching if !matches!(view.lifecycle, TargetLifecycle::Removed { .. }) => NativeEditObservationState::Watching,
+        _ => NativeEditObservationState::NotWatching,
+    };
+    let sync_phase = match projected.state {
+        ProjectedSessionState::NeedsAttention => NativeEditSyncPhase::NeedsAttention,
+        ProjectedSessionState::Syncing => NativeEditSyncPhase::Publishing,
+        ProjectedSessionState::WaitingToSync if view.sync_phase == SyncPhase::Capturing => NativeEditSyncPhase::Capturing,
+        ProjectedSessionState::WaitingToSync => NativeEditSyncPhase::Waiting,
+        _ => NativeEditSyncPhase::Idle,
     };
     let (app_use, app_names) = match &health.app_use {
         NativeEditAppUse::Checking => ("checking".to_string(), Vec::new()),
@@ -1276,6 +1285,17 @@ fn project_session(
         NativeEditAppUse::None => ("none".to_string(), Vec::new()),
         NativeEditAppUse::Unavailable => ("unavailable".to_string(), Vec::new()),
     };
+    let actions = projected
+        .actions
+        .into_iter()
+        .map(|item| NativeEditAction {
+            id: item.id,
+            safe: item.safe,
+            confirmation_required: item.confirmation_required,
+            confirmation_message: item.confirmation_message,
+            requires_explicit_discard_confirmation: item.requires_explicit_discard_confirmation,
+        })
+        .collect();
     Ok(NativeEditSession {
         session_id: view.session_id.clone(),
         connection_id: view.connection_id.clone(),
@@ -1285,292 +1305,41 @@ fn project_session(
         local_name_reason: view
             .local_name_adjusted
             .then(|| "Companion adjusted the local name to avoid unsafe or colliding Windows filename characters.".to_string()),
-        state,
+        state: projected.state,
         observation_state,
         sync_phase,
-        reason_code,
-        reason,
+        reason_code: projected.reason_code.to_string(),
+        reason: projected.reason.to_string(),
         state_changed_at: format_epoch(view.state_changed_at_epoch_seconds),
         local_safety: health.local_safety,
         app_use,
         app_names,
         size_bytes: view.size_bytes,
-        reclaimable_bytes,
-        actions: build_session_actions(view, control, health),
+        reclaimable_bytes: projected.reclaimable_bytes,
+        discard_reclaimable_bytes: projected.discard_reclaimable_bytes,
+        conflict_copy_confirmed: control.conflict_copy_confirmed,
+        confirmed_conflict_copy_path: control.confirmed_conflict_copy_path.clone(),
+        actions,
     })
 }
 
-fn project_session_state(
-    view: &AutomaticSessionView,
-    control: &AutomaticSessionControl,
-    health: &StatusHealth,
-) -> (
-    NativeEditSessionState,
-    NativeEditObservationState,
-    NativeEditSyncPhase,
-    String,
-    String,
-) {
-    let observation = match view.observation {
-        ObservationState::Watching => NativeEditObservationState::Watching,
-        ObservationState::NotWatching => NativeEditObservationState::NotWatching,
-    };
-    if matches!(view.lifecycle, TargetLifecycle::Removed { .. }) {
-        return (
-            NativeEditSessionState::Removed,
-            NativeEditObservationState::NotWatching,
-            NativeEditSyncPhase::Idle,
-            "local_copy_removed".to_string(),
-            "The retained local copy was removed.".to_string(),
-        );
-    }
-    if let Some(reason) = &view.needs_attention {
-        let (code, message) = attention_reason(reason);
-        return (
-            NativeEditSessionState::NeedsAttention,
-            observation,
-            NativeEditSyncPhase::NeedsAttention,
-            code.to_string(),
-            message.to_string(),
-        );
-    }
-    if view.sync_phase == SyncPhase::NeedsAttention
-        || view.has_uncertain_publication
-        || view.has_local_only_pause
-        || control.has_local_only_pause
-    {
-        let (code, message) = if view.has_local_only_pause || control.has_local_only_pause {
-            (
-                "publication_kept_local_only",
-                "The uncertain publication was kept local-only. Export or resume it only after confirming the old save cannot take effect.",
-            )
-        } else {
-            (
-                "publication_receipt_uncertain",
-                "Sambee has not confirmed the save result. Check its publication status before retrying.",
-            )
-        };
-        return (
-            NativeEditSessionState::NeedsAttention,
-            observation,
-            NativeEditSyncPhase::NeedsAttention,
-            code.to_string(),
-            message.to_string(),
-        );
-    }
-    if view.sync_phase == SyncPhase::Publishing {
-        return (
-            NativeEditSessionState::Syncing,
-            observation,
-            NativeEditSyncPhase::Publishing,
-            "syncing".to_string(),
-            "Companion is publishing the latest protected snapshot.".to_string(),
-        );
-    }
-    if view.sync_phase == SyncPhase::Capturing {
-        return (
-            NativeEditSessionState::WaitingToSync,
-            observation,
-            NativeEditSyncPhase::Capturing,
-            "capturing_local_changes".to_string(),
-            "Companion is capturing the latest local changes.".to_string(),
-        );
-    }
-    if view.waiting_for_writer {
-        return (
-            NativeEditSessionState::WaitingToSync,
-            observation,
-            NativeEditSyncPhase::Waiting,
-            "waiting_for_application".to_string(),
-            "Companion is waiting for the application to finish its file update.".to_string(),
-        );
-    }
-    if view.pending_snapshots > 0 || view.has_pending_capture || control.has_pending_capture {
-        return (
-            NativeEditSessionState::WaitingToSync,
-            observation,
-            NativeEditSyncPhase::Waiting,
-            "waiting_to_sync".to_string(),
-            "A protected edit snapshot is waiting for its next safe sync step.".to_string(),
-        );
-    }
-    if view.observation == ObservationState::NotWatching {
-        return (
-            NativeEditSessionState::NotWatching,
-            observation,
-            NativeEditSyncPhase::Idle,
-            "watching_stopped".to_string(),
-            "Companion is retaining the local copy without watching later saves.".to_string(),
-        );
-    }
-    if view.has_confirmed_save && health.local_safety == NativeEditLocalSafety::VerifiedSafe {
-        return (
-            NativeEditSessionState::SyncComplete,
-            observation,
-            NativeEditSyncPhase::Idle,
-            "sync_complete".to_string(),
-            "Companion confirmed the latest saved version on SMB and continues watching for later saves.".to_string(),
-        );
-    }
-    (
-        NativeEditSessionState::Watching,
-        observation,
-        NativeEditSyncPhase::Idle,
-        "watching".to_string(),
-        "Companion is watching the retained local copy for saved changes.".to_string(),
-    )
-}
-
-fn attention_reason(reason: &AttentionReason) -> (&'static str, &'static str) {
-    match reason {
-        AttentionReason::WorkingFileMissing => (
-            "working_file_missing",
-            "The retained working copy is missing. Restore it or remove the stopped local session.",
-        ),
-        AttentionReason::WorkingFileUnreadable => (
-            "working_file_unreadable",
-            "Companion cannot read the retained working copy. Correct access and retry.",
-        ),
-        AttentionReason::SnapshotMissing => (
-            "snapshot_missing",
-            "A protected edit snapshot is missing. Export any needed local data and recover the session.",
-        ),
-        AttentionReason::AuthorizationRecoveryRequired => (
-            "authorization_recovery_required",
-            "Sambee authorization is no longer usable. Reopen the file in Companion to recover it.",
-        ),
-        AttentionReason::WriteAccessRevoked => (
-            "write_access_revoked",
-            "Write access to the SMB file was revoked. Retry cannot restore access; contact your administrator and download the retained edited copy if needed.",
-        ),
-        AttentionReason::DestinationRevisionChanged => (
-            "destination_revision_changed",
-            "The SMB connection or destination changed. Reopen the file before continuing.",
-        ),
-        AttentionReason::ContentConflict => (
-            "content_conflict",
-            "The SMB original changed. Save a copy, use the SMB version, or keep the local copy.",
-        ),
-        AttentionReason::RemoteStateUnverified => (
-            "remote_state_unverified",
-            "Companion cannot verify the SMB original. Check the connection before continuing.",
-        ),
-        AttentionReason::StorageBudgetUnavailable => (
-            "storage_budget_unavailable",
-            "The Companion native-edit storage budget is exhausted. Reclaim stopped local copies and retry.",
-        ),
-        AttentionReason::StorageFreeSpaceUnavailable => (
-            "storage_free_space_unavailable",
-            "The Companion data volume has insufficient free space. Free space and retry.",
-        ),
-    }
-}
-
 fn build_session_actions(view: &AutomaticSessionView, control: &AutomaticSessionControl, health: &StatusHealth) -> Vec<NativeEditAction> {
-    if matches!(view.lifecycle, TargetLifecycle::Removed { .. }) {
-        return Vec::new();
-    }
-    let mut actions = Vec::new();
-    let needs_authorization = view.needs_attention == Some(AttentionReason::AuthorizationRecoveryRequired);
-    if needs_authorization {
-        actions.push(action(NativeEditActionId::ResumeEditingSession, false, None));
-    }
-    if view.observation == ObservationState::Watching {
-        actions.push(action(NativeEditActionId::StopWatching, false, None));
-    } else if !needs_authorization && (view.has_local_only_pause || control.has_local_only_pause) && control.can_resume_local_only {
-        actions.push(action(
-            NativeEditActionId::ResumeEditingSession,
-            true,
-            Some("Resume editing only after confirming that the older uncertain SMB save can no longer take effect.".to_string()),
-        ));
-    } else if !needs_authorization
-        && !view.has_uncertain_publication
-        && control.uncertain_save_id.is_none()
-        && !view.has_local_only_pause
-        && !control.has_local_only_pause
-    {
-        actions.push(action(NativeEditActionId::ResumeWatching, false, None));
-    }
-    if view.has_uncertain_publication
-        || control.uncertain_save_id.is_some()
-        || (control.local_only_save_id.is_some() && !control.can_resume_local_only)
-    {
-        actions.push(action(NativeEditActionId::CheckPublicationStatus, false, None));
-    } else if control.never_sent_snapshot_id.is_some()
-        && view.observation == ObservationState::Watching
-        && !view.has_pending_capture
-        && !control.has_pending_capture
-        && !matches!(
-            view.needs_attention,
-            Some(
-                AttentionReason::ContentConflict
-                    | AttentionReason::DestinationRevisionChanged
-                    | AttentionReason::AuthorizationRecoveryRequired
-                    | AttentionReason::WriteAccessRevoked
-            )
-        )
-        && view.sync_phase != SyncPhase::Publishing
-        && !view.has_local_only_pause
-        && !control.has_local_only_pause
-    {
-        actions.push(action(NativeEditActionId::RetrySync, false, None));
-    }
-    if control.download_snapshot_id.is_some() {
-        actions.push(action(NativeEditActionId::DownloadEditedCopy, false, None));
-    }
-    if current_platform() == NativeEditPlatform::Windows
-        && control.never_sent_snapshot_id.is_some()
-        && view.needs_attention == Some(AttentionReason::ContentConflict)
-        && view.observation == ObservationState::Watching
-        && !view.has_local_only_pause
-        && !control.has_local_only_pause
-        && !view.has_pending_capture
-        && !control.has_pending_capture
-        && !view.has_uncertain_publication
-    {
-        actions.push(action(NativeEditActionId::SaveAsCopy, false, None));
-        if crate::native_edit_safety::safe_removal::supports_protected_replacement() {
-            actions.push(action(
-                NativeEditActionId::UseSmbVersion,
-                true,
-                Some("Replace the reviewed local conflict with the current SMB version. Save a copy of the local edit first.".to_string()),
-            ));
-        }
-    }
-    if view.observation == ObservationState::NotWatching && (view.has_uncertain_publication || control.uncertain_save_id.is_some()) {
-        actions.push(action(
-            NativeEditActionId::KeepLocalCopyOnly,
-            true,
-            Some("Stop automatic upload for the uncertain save and retain its protected snapshot for local export.".to_string()),
-        ));
-    }
-    if view.observation == ObservationState::NotWatching
-        && health.local_safety == NativeEditLocalSafety::VerifiedSafe
-        && !matches!(health.app_use, NativeEditAppUse::InUse { .. })
-        && !view.has_uncertain_publication
-        && !view.has_local_only_pause
-        && !control.has_local_only_pause
-        && !view.has_pending_capture
-        && !control.has_pending_capture
-        && view.pending_snapshots == 0
-        && view.needs_attention.is_none()
-    {
-        actions.push(action(
-            NativeEditActionId::RemoveLocalCopy,
-            true,
-            Some("Remove only this stopped, confirmed-clean retained local copy. Sibling files are not affected.".to_string()),
-        ));
-    }
-    actions
-}
-
-fn action(id: NativeEditActionId, confirmation_required: bool, confirmation_message: Option<String>) -> NativeEditAction {
-    NativeEditAction {
-        id,
-        safe: true,
-        confirmation_required,
-        confirmation_message,
-    }
+    project_session_info(
+        view,
+        control,
+        &projected_health_from_status(health),
+        current_platform() == NativeEditPlatform::Windows,
+    )
+    .actions
+    .into_iter()
+    .map(|item| NativeEditAction {
+        id: item.id,
+        safe: item.safe,
+        confirmation_required: item.confirmation_required,
+        confirmation_message: item.confirmation_message,
+        requires_explicit_discard_confirmation: item.requires_explicit_discard_confirmation,
+    })
+    .collect()
 }
 
 fn action_message(action: NativeEditActionId) -> &'static str {
@@ -1581,7 +1350,7 @@ fn action_message(action: NativeEditActionId) -> &'static str {
         NativeEditActionId::CheckPublicationStatus => "The publication receipt check completed.",
         NativeEditActionId::DownloadEditedCopy => "The protected snapshot is ready for download.",
         NativeEditActionId::SaveAsCopy => "The protected snapshot was published as an SMB sibling copy.",
-        NativeEditActionId::UseSmbVersion => "The retained local copy was reset to the verified SMB version.",
+        NativeEditActionId::DiscardLocalEdits => "The conflicted local edits were discarded and the session was removed.",
         NativeEditActionId::KeepLocalCopyOnly => "The uncertain publication is retained local-only.",
         NativeEditActionId::ResumeEditingSession => "Companion recovered the retained editing session.",
         NativeEditActionId::RemoveLocalCopy => "The stopped local copy was removed.",
@@ -1926,6 +1695,8 @@ pub struct NativeEditActionRequest {
     server_url: String,
     contract_version: u32,
     action: NativeEditActionId,
+    #[serde(default)]
+    confirmed_discard_without_copy: bool,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -1986,7 +1757,16 @@ async fn session_action(
 ) -> Result<Json<NativeEditActionResult>, NativeEditApiError> {
     let (scope, bearer) = service.authorize_scope(&headers, &request.account_id, &request.server_url).await?;
     require_contract_request(request.contract_version)?;
-    service.perform_action(&scope, &bearer, &session_id, request.action).await.map(Json)
+    service
+        .perform_action(
+            &scope,
+            &bearer,
+            &session_id,
+            request.action,
+            request.confirmed_discard_without_copy,
+        )
+        .await
+        .map(Json)
 }
 
 async fn storage_action(
@@ -2195,7 +1975,7 @@ mod tests {
                 RuntimeMutation::CheckPublicationStatus => "check_publication_status",
                 RuntimeMutation::KeepLocalCopyOnly(_) => "keep_local_copy_only",
                 RuntimeMutation::SaveAsCopy => "save_as_copy",
-                RuntimeMutation::UseSmbVersion(_) => "use_smb_version",
+                RuntimeMutation::DiscardLocalEdits(_) => "discard_local_edits",
                 RuntimeMutation::RemoveLocalCopy => "remove_local_copy",
             };
             self.mutations.lock().unwrap().push(format!("{session_id}:{mutation}"));
@@ -2312,6 +2092,9 @@ mod tests {
             waiting_for_writer: false,
             has_confirmed_save: false,
             size_bytes: Some(42),
+            conflict_snapshot_bytes: 0,
+            confirmed_conflict_copy_digest: None,
+            confirmed_conflict_copy_path: None,
         }
     }
 
@@ -2626,15 +2409,19 @@ mod tests {
             "server_url",
             "generated_at",
             "fresh_until",
+            "overall_status",
             "connection",
             "capability",
-            "connection_capabilities",
             "sessions",
             "recent_sessions",
             "storage",
         ] {
             assert!(value.get(key).is_some(), "missing {key}");
         }
+        assert!(value.get("connection_capabilities").is_none());
+        assert!(value["storage"].get("siblings_bytes").is_some());
+        assert!(value["storage"].get("reclaimable_bytes").is_some());
+        assert!(value["storage"].get("retained_copies").is_some());
         let session = &value["sessions"][0];
         for key in [
             "session_id",
@@ -2807,6 +2594,7 @@ mod tests {
                 &SensitiveBearer(ACCESS_TOKEN.to_string()),
                 SESSION_ID,
                 NativeEditActionId::ResumeEditingSession,
+                false,
             )
             .await
             .unwrap();
@@ -2821,12 +2609,12 @@ mod tests {
     #[test]
     fn conflict_recovery_actions_require_content_conflict() {
         let mut view = runtime_session("https://sambee.example");
-        view.observation = ObservationState::Watching;
+        view.observation = ObservationState::NotWatching;
         let control = AutomaticSessionControl {
             never_sent_snapshot_id: Some("snapshot-conflict".to_string()),
             ..AutomaticSessionControl::default()
         };
-        let recovery_actions = [NativeEditActionId::SaveAsCopy, NativeEditActionId::UseSmbVersion];
+        let recovery_actions = [NativeEditActionId::SaveAsCopy, NativeEditActionId::DiscardLocalEdits];
 
         for attention in [
             None,
@@ -2851,8 +2639,59 @@ mod tests {
             .map(|action| action.id)
             .collect::<Vec<_>>();
         for action in recovery_actions {
-            assert!(ids.contains(&action), "{action:?} must be offered for content conflict");
+            assert!(ids.contains(&action), "{action:?} must be offered for stopped content conflict");
         }
+    }
+
+    #[test]
+    fn contract_assessment_returns_update_required_when_companion_version_unsupported() {
+        let assessment = ContractAssessment {
+            server_contract_version: Some(CONTRACT_VERSION),
+            supported: true,
+            new_publications_enabled: true,
+            receipt_lookup_enabled: true,
+            companion_version_supported: false,
+            code: "supported",
+            message: "Supported",
+        };
+        let status = assessment.connection_status();
+        assert_eq!(status.state, NativeEditConnectionState::UpdateRequired);
+        assert_eq!(status.reason_code, "update_required");
+    }
+
+    #[tokio::test]
+    async fn aggregate_status_detects_attention_past_session_64_and_returns_full_storage_inventory() {
+        let (origin, _state, handle) = backend(BackendMode::Valid).await;
+        let mut sessions = (0..70)
+            .map(|index| {
+                let mut item = runtime_session(&origin);
+                item.session_id = format!("{index:064x}");
+                item.original_name = format!("report-{index:02}.docx");
+                item.local_name = format!("report-{index:02}.docx");
+                item.state_changed_at_epoch_seconds = 1_780_000_100 - index as u64;
+                item
+            })
+            .collect::<Vec<_>>();
+        sessions[68].needs_attention = Some(AttentionReason::ContentConflict);
+        let runtime = Arc::new(FakeRuntime::with_session(runtime_session(&origin)));
+        *runtime.sessions.lock().unwrap() = sessions;
+        let service = NativeEditStatusService::for_test(
+            SambeeHttpClientStore::default(),
+            Some(runtime.clone() as Arc<dyn NativeEditRuntimePort>),
+        );
+        let scope = VerifiedNativeEditScope {
+            account_id: ACCOUNT_ID.to_string(),
+            server_url: origin.clone(),
+            browser_origin: origin,
+        };
+        let status = service
+            .status(&scope, &SensitiveBearer(ACCESS_TOKEN.to_string()))
+            .await
+            .unwrap();
+        assert_eq!(status.overall_status, NativeEditOverallStatus::NeedsAttention);
+        assert_eq!(status.sessions.len(), MAX_CURRENT_SESSIONS);
+        assert_eq!(status.storage.as_ref().unwrap().retained_copies.len(), 70);
+        handle.abort();
     }
 
     #[tokio::test]
@@ -2886,6 +2725,7 @@ mod tests {
                 &SensitiveBearer(ACCESS_TOKEN.to_string()),
                 SESSION_ID,
                 NativeEditActionId::ResumeEditingSession,
+                false,
             )
             .await;
         assert!(rejected.is_err());
@@ -2906,6 +2746,7 @@ mod tests {
                 &SensitiveBearer(ACCESS_TOKEN.to_string()),
                 SESSION_ID,
                 NativeEditActionId::ResumeEditingSession,
+                false,
             )
             .await
             .unwrap();
@@ -2966,6 +2807,7 @@ mod tests {
                 &SensitiveBearer(ACCESS_TOKEN.to_string()),
                 SESSION_ID,
                 NativeEditActionId::CheckPublicationStatus,
+                false,
             )
             .await
             .unwrap();

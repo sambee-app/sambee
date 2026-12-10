@@ -1720,7 +1720,6 @@
   "fileBrowser.companionStatus.actions.check_publication_status": "947ca110718a4559b957f60ac07f7d971e73ef03595e653006c373b0e9fc55bc",
   "fileBrowser.companionStatus.actions.download_edited_copy": "2542c3e9c4467602605dd11526e53a2f51ef494ee418ee3c26413b00c414e36f",
   "fileBrowser.companionStatus.actions.save_as_copy": "c27ad18dbc7ae435e84f5b5c8992cd7c8bc3a5691c25858408944f936c61bbac",
-  "fileBrowser.companionStatus.actions.use_smb_version": "e77c16a90c90ba6546a40825f6262761e6142db2f17ee458bf3e1a401293b1bb",
   "fileBrowser.companionStatus.actions.keep_local_copy_only": "0db8cd16434feff8663b2a958da473c6c1706187f919fb0f28955da528c7916b",
   "fileBrowser.companionStatus.actions.resume_editing_session": "c2baa188c5a5bba6273c46e2fed3b1dd7b8336527fd8a30ff11b57cef0f78199",
   "fileBrowser.companionStatus.actions.remove_local_copy": "247948465edc7a1bc5f69eee4cd3433411c764d023fb84053975d69d4ef7dd80",
@@ -1734,5 +1733,13 @@
   "fileBrowser.companionStatus.storageResults.kept": "d76de3dc3515a4369eb721d220d02681ef3f78a31e8d9da36baac398a517491d",
   "fileBrowser.companionStatus.confirm.title": "a2d15402f743395247a74f6045247ae9b1a7c64a3275d9c9f21b67e630ec31a7",
   "fileBrowser.companionStatus.confirm.description": "feae4d920b520d2ac538abe9f34c9ee39aed9be3ca7420fa482ada95f96aa3cd",
-  "fileBrowser.companionStatus.confirm.continue": "4eedce38bf2b0d3ed22a9549257ba68cde94beadcbc727535cd18d943ba6a483"
+  "fileBrowser.companionStatus.confirm.continue": "4eedce38bf2b0d3ed22a9549257ba68cde94beadcbc727535cd18d943ba6a483",
+  "fileBrowser.companionStatus.setUpCompanion": "a1262d584934be7c12ca688b5b6acaf46d007c3629c70629654f9f5f7c42dd08",
+  "fileBrowser.companionStatus.storage.breakdown": "57bda6ce47e2a6526886a496d370a988b09200ffc8b102a1f54897536b607848",
+  "fileBrowser.companionStatus.storage.additionalRetainedTitle": "5be36af9825335d97965e2475894efdcf5cffd9fc512d082f5bb0beb9098b7de",
+  "fileBrowser.companionStatus.actions.discard_local_edits": "367b52b532d443b919df00c7693a5c1145fabc5f051dae5f5ce12cf41a82dac3",
+  "fileBrowser.companionStatus.confirm.closeDocumentsFirst": "605c56835715257039490651b02d81ce541a06c7c67c732a6cb60d11818280cd",
+  "fileBrowser.companionStatus.confirm.localVersionToDiscard": "72b20d9d398dbf6df58f0ad0f83c839148854eed4ea606516b0dd8c69502a165",
+  "fileBrowser.companionStatus.confirm.estimatedReclaimed": "8a448514554e5a673174b59b5ed8e593cf7078d3ebd81c030d757887dd1c47c1",
+  "fileBrowser.companionStatus.confirm.discardWithoutCopyAck": "e921ffedb3b33c02e1f1fe8c825a5c58b7362c192546b166adf6c0cc0220d17b"
 }

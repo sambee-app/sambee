@@ -189,11 +189,12 @@
     },
     "sessionStates": {
       "watching": "Bevakas",
-      "waiting": "Väntar på synkronisering",
       "syncing": "Synkroniserar",
       "needs_attention": "Behöver åtgärd",
       "not_watching": "Bevakas inte",
-      "removed": "Borttagen"
+      "removed": "Borttagen",
+      "waiting_to_sync": "Väntar på synkronisering",
+      "sync_complete": "Synkronisering klar"
     },
     "session": {
       "localName": "Lokalt namn: {{name}}.",
@@ -247,7 +248,9 @@
         "no_confirmed_baseline": "there is no confirmed baseline",
         "already_removed": "it was already removed",
         "unknown": "the copy is not safe to remove"
-      }
+      },
+      "breakdown": "Relaterade filer: {{siblings}} · Kan frigöras: {{reclaimable}}",
+      "additionalRetainedTitle": "Ytterligare behållna lokala kopior ({{count}})"
     },
     "migrations": {
       "title": "Legacy edit recovery",
@@ -261,13 +264,14 @@
       "check_publication_status": "Kontrollera publiceringsstatus",
       "download_edited_copy": "Ladda ned redigerad kopia",
       "save_as_copy": "Spara som kopia",
-      "use_smb_version": "Använd SMB-version",
       "keep_local_copy_only": "Behåll bara lokal kopia",
       "remove_local_copy": "Ta bort lokal kopia",
       "remove_stopped_local_copies": "Ta bort lokala kopior som inte bevakas",
       "refresh": "Refresh",
       "refreshing": "Refreshing…",
-      "working": "Working…"
+      "working": "Working…",
+      "discard_local_edits": "Kasta lokala ändringar",
+      "resume_editing_session": "Återuppta redigeringssession"
     },
     "messages": {
       "waitingForApp": "Saved locally · waiting for the app. Sync retries automatically; closing the document can help.",
@@ -283,8 +287,12 @@
     },
     "confirm": {
       "title": "Bekräfta Companion-åtgärd",
-      "body": "Bekräfta att Companion ska utföra den här åtgärden för den sparade lokala redigeringen.",
-      "continue": "Fortsätt"
+      "body": "Den här åtgärden ändrar återställningen för den behållna lokala kopian. Stäng det berörda dokumentet först när borttagning eller kassering begärs.",
+      "continue": "Fortsätt",
+      "closeDocumentsFirst": "Stäng berörda dokument i sina skrivbordsappar innan du fortsätter.",
+      "localVersionToDiscard": "Lokal version att kasta: {{name}}",
+      "estimatedReclaimed": "Beräknat frigjort utrymme: {{size}}",
+      "discardWithoutCopyAck": "Jag har sparat min lokala ändring någon annanstans eller godkänner att den kastas."
     },
     "noActionsNeeded": "No recovery action is currently required for these retained copies."
   }

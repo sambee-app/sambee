@@ -192,7 +192,6 @@ export interface UseFileBrowserPaneConfig {
   onCompanionNativeOpenFeedback?: (feedback: CompanionNativeOpenFeedback) => void;
   isCompanionPaired?: boolean;
   nativeSmbEditCapability?: NativeSmbEditCapability;
-  getNativeSmbEditCapability?: (connectionId: string) => NativeSmbEditCapability;
 
   /** Called when the pane should navigate to a different path in the same connection. */
   onNavigatePath?: (path: string) => void;

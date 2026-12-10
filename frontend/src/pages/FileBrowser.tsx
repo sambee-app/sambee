@@ -816,7 +816,6 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
     isActive: activePaneId === "left",
     isCompanionPaired: companion.status === "paired",
     nativeSmbEditCapability: companionNativeEdit.nativeSmbEditCapability,
-    getNativeSmbEditCapability: companionNativeEdit.getNativeSmbEditCapability,
     onCompanionNativeOpenFeedback: showCompanionNativeOpenFeedback,
     onNavigatePath: (path) => leftPathNavigateRef.current(path),
     onNavigateConnection: (connectionId) => leftConnectionNavigateRef.current(connectionId),
@@ -849,7 +848,6 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
     isActive: activePaneId === "right" && paneMode === "dual",
     isCompanionPaired: companion.status === "paired",
     nativeSmbEditCapability: companionNativeEdit.nativeSmbEditCapability,
-    getNativeSmbEditCapability: companionNativeEdit.getNativeSmbEditCapability,
     onCompanionNativeOpenFeedback: showCompanionNativeOpenFeedback,
     onNavigatePath: (path) => rightPathNavigateRef.current(path),
     onNavigateConnection: (connectionId) => rightConnectionNavigateRef.current(connectionId),
@@ -908,7 +906,6 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
     () => ({
       isCompanionPaired: companion.status === "paired",
       nativeSmbEditCapability: companionNativeEdit.nativeSmbEditCapability,
-      getNativeSmbEditCapability: companionNativeEdit.getNativeSmbEditCapability,
       storageRegistry: browserContentServices.registry,
       archiveOperations: browserContentServices.archiveOperations,
       history: browserContentServices.history,
@@ -918,7 +915,6 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
       browserContentServices.history,
       browserContentServices.registry,
       companion.status,
-      companionNativeEdit.getNativeSmbEditCapability,
       companionNativeEdit.nativeSmbEditCapability,
     ]
   );

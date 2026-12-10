@@ -3,7 +3,6 @@ use std::path::Path;
 use thiserror::Error;
 
 use super::FileIdentity;
-use crate::native_edit_safety::protected_capture::CapturedFile;
 
 /// A previously verified identity and content digest for a working file.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -21,10 +20,6 @@ impl RemovalExpectation {
             byte_len,
         }
     }
-
-    pub fn from_capture(capture: &CapturedFile) -> Self {
-        Self::new(capture.file_identity(), capture.sha256, capture.byte_len)
-    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -35,6 +30,7 @@ pub struct RemovedFile {
 
 #[derive(Debug, Error)]
 pub enum SafeRemovalError {
+    #[cfg_attr(windows, allow(dead_code))]
     #[error("safe file removal is unavailable on this platform")]
     UnsupportedPlatform,
     #[error("the private workspace path must be absolute")]
@@ -57,8 +53,6 @@ pub enum SafeRemovalError {
     RemoveFailed { code: u32 },
     #[error("Windows did not remove the confirmed file name")]
     RemovalVerificationFailed,
-    #[error("Windows cannot replace the working copy without releasing its protection. Keep or export the local copy and open the SMB version in Sambee.")]
-    AtomicReplacementUnavailable,
 }
 
 /// Removes only the still-unchanged file and never traverses or removes siblings.
@@ -74,31 +68,6 @@ pub fn remove_confirmed_file(
     #[cfg(not(windows))]
     {
         let _ = (private_workspace, selected_relative_path, expectation);
-        Err(SafeRemovalError::UnsupportedPlatform)
-    }
-}
-
-/// Whether this platform supports identity-protected working-copy replacement.
-pub fn supports_protected_replacement() -> bool {
-    false
-}
-
-/// Fail closed when the platform cannot replace a verified destination by
-/// identity while keeping its protection active.
-pub fn replace_confirmed_file(
-    _private_workspace: &Path,
-    _selected_relative_path: &Path,
-    _replacement_path: &Path,
-    _expectation: RemovalExpectation,
-) -> Result<RemovedFile, SafeRemovalError> {
-    #[cfg(windows)]
-    {
-        // ReplaceFileW reopens the destination by name with write and delete
-        // access. Dropping the guard to permit that open loses the identity fence.
-        Err(SafeRemovalError::AtomicReplacementUnavailable)
-    }
-    #[cfg(not(windows))]
-    {
         Err(SafeRemovalError::UnsupportedPlatform)
     }
 }
@@ -248,32 +217,6 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
-    fn unsupported_replacement_does_not_touch_either_file() {
-        let workspace = tempfile::tempdir().unwrap();
-        let selected = Path::new("document.bin");
-        let working = workspace.path().join(selected);
-        let replacement = workspace.path().join("replacement.bin");
-        std::fs::write(&working, b"newer edit").unwrap();
-        std::fs::write(&replacement, b"SMB version").unwrap();
-        let expectation = RemovalExpectation::new(
-            FileIdentity {
-                volume_serial_number: 1,
-                file_id: [2; 16],
-            },
-            [3; 32],
-            4,
-        );
-
-        assert!(matches!(
-            super::replace_confirmed_file(workspace.path(), selected, &replacement, expectation),
-            Err(SafeRemovalError::AtomicReplacementUnavailable)
-        ));
-        assert_eq!(std::fs::read(working).unwrap(), b"newer edit");
-        assert_eq!(std::fs::read(replacement).unwrap(), b"SMB version");
-    }
-
-    #[cfg(windows)]
-    #[test]
     fn removes_only_the_exact_confirmed_file() {
         let workspace = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(workspace.path().join("selected")).unwrap();
@@ -293,7 +236,7 @@ mod tests {
         let removed = remove_confirmed_file(
             workspace.path(),
             Path::new("selected/document.bin"),
-            RemovalExpectation::from_capture(&capture),
+            RemovalExpectation::new(capture.file_identity(), capture.sha256, capture.byte_len),
         )
         .unwrap();
         assert_eq!(removed.byte_len, capture.byte_len);
