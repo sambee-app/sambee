@@ -230,6 +230,7 @@ pub fn project_session_info(
 ) -> ProjectedSessionInfo {
     let (state, reason_code, reason) = project_session_state_and_reason(view, control, health);
     let removable = is_clean_removal_safe(view, control, health);
+    let missing_removable = !removable && is_missing_file_removal_safe(view, control, health);
     let reclaimable_bytes = if removable { view.size_bytes } else { None };
     let discardable = is_conflict_discard_safe(view, control, health, automatic_smb_supported);
     let discard_reclaimable_bytes = if discardable {
@@ -243,6 +244,7 @@ pub fn project_session_info(
         health,
         automatic_smb_supported,
         removable,
+        missing_removable,
         discardable,
         discard_reclaimable_bytes,
     );
@@ -403,6 +405,25 @@ fn is_clean_removal_safe(
         && view.needs_attention.is_none()
 }
 
+fn is_missing_file_removal_safe(
+    view: &AutomaticSessionView,
+    control: &AutomaticSessionControl,
+    health: &ProjectedSessionHealth,
+) -> bool {
+    !matches!(view.lifecycle, TargetLifecycle::Removed { .. })
+        && view.observation == ObservationState::NotWatching
+        && view.needs_attention == Some(AttentionReason::WorkingFileMissing)
+        && view.size_bytes.is_none()
+        && health.local_safety == AutomaticLocalSafety::Unavailable
+        && !view.has_uncertain_publication
+        && control.uncertain_save_id.is_none()
+        && !view.has_local_only_pause
+        && !control.has_local_only_pause
+        && !view.has_pending_capture
+        && !control.has_pending_capture
+        && view.pending_snapshots == 0
+}
+
 fn is_conflict_discard_safe(
     view: &AutomaticSessionView,
     control: &AutomaticSessionControl,
@@ -451,12 +472,14 @@ fn retry_sync_is_safe(view: &AutomaticSessionView, control: &AutomaticSessionCon
     control.never_sent_snapshot_id.is_some() || view.needs_attention == Some(AttentionReason::RemoteStateUnverified)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build_projected_actions(
     view: &AutomaticSessionView,
     control: &AutomaticSessionControl,
     _health: &ProjectedSessionHealth,
     automatic_smb_supported: bool,
     removable: bool,
+    missing_removable: bool,
     discardable: bool,
     discard_reclaimable_bytes: Option<u64>,
 ) -> Vec<ProjectedAction> {
@@ -545,6 +568,15 @@ fn build_projected_actions(
             Some(format!(
                 "Close {} before continuing. Companion will remove only this stopped, confirmed-clean local copy and reclaim about {}. Sibling files are not affected.",
                 view.original_name, reclaimed
+            )),
+        ));
+    } else if missing_removable {
+        actions.push(projected_action(
+            ProjectedActionId::RemoveLocalCopy,
+            true,
+            Some(format!(
+                "The retained local working copy for {} is already missing. Companion will retire this stopped session and revoke its background grant. Sibling files and the SMB file are not affected.",
+                view.original_name
             )),
         ));
     }
@@ -670,5 +702,22 @@ mod tests {
         assert_eq!(tray.overall, ProjectedOverallStatus::NeedsAttention);
         assert_eq!(tray.sessions.len(), 3);
         assert_eq!(tray.extra_count, 66); // 69 active sessions - 3 shown = 66
+    }
+
+    #[test]
+    fn stopped_working_file_missing_without_pending_work_offers_remove_local_copy() {
+        let mut view = sample_view("s-missing");
+        view.observation = ObservationState::NotWatching;
+        view.needs_attention = Some(AttentionReason::WorkingFileMissing);
+        view.size_bytes = None;
+        let control = AutomaticSessionControl::default();
+        let projected = project_session_info(&view, &control, &ProjectedSessionHealth::unavailable(), true);
+        assert!(projected.actions.iter().any(|action| action.id == ProjectedActionId::RemoveLocalCopy));
+        assert_eq!(projected.reclaimable_bytes, None);
+
+        // If an unresolved snapshot exists, missing-file retirement must NOT be offered.
+        view.pending_snapshots = 1;
+        let blocked = project_session_info(&view, &control, &ProjectedSessionHealth::unavailable(), true);
+        assert!(!blocked.actions.iter().any(|action| action.id == ProjectedActionId::RemoveLocalCopy));
     }
 }

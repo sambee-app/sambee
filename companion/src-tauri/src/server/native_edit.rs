@@ -891,6 +891,14 @@ impl NativeEditStatusService {
         result
     }
 
+    fn invalidate_health_cache(&self, scope: &VerifiedNativeEditScope, session_id: &str) {
+        let key = health_key(scope, session_id);
+        let mut cache = self.health_cache.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        cache.entries.remove(&key);
+        cache.pending.remove(&key);
+        cache.pending_app_use.remove(&key);
+    }
+
     pub async fn perform_action(
         &self,
         scope: &VerifiedNativeEditScope,
@@ -915,15 +923,38 @@ impl NativeEditStatusService {
             .control(&runtime_scope, session_id)
             .await
             .map_err(|_| NativeEditApiError::action_rejected("The session state could not be safely inspected."))?;
-        let health = {
+        let cached_health = {
             let key = health_key(scope, session_id);
             self.health_cache
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
                 .entries
                 .get(&key)
+                .filter(|entry| entry.checked_at.elapsed() < HEALTH_FRESHNESS)
                 .map(|entry| status_health(&entry.health))
-                .unwrap_or_else(StatusHealth::checking)
+        };
+        let health = match cached_health {
+            Some(health) => health,
+            None if matches!(action, NativeEditActionId::RemoveLocalCopy | NativeEditActionId::DiscardLocalEdits) => {
+                let fresh = runtime.health(&runtime_scope, &[session_id.to_string()], false).await;
+                let value = sanitize_runtime_health(fresh.get(session_id).cloned().unwrap_or(AutomaticSessionHealth {
+                    local_safety: AutomaticLocalSafety::Unavailable,
+                    app_use: AutomaticApplicationUse::Unavailable,
+                }));
+                let status_value = status_health(&value);
+                let mut cache = self.health_cache.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                let key = health_key(scope, session_id);
+                cache.entries.insert(
+                    key,
+                    CachedHealth {
+                        checked_at: Instant::now(),
+                        app_use_checked_at: None,
+                        health: value,
+                    },
+                );
+                status_value
+            }
+            None => StatusHealth::checking(),
         };
         let offered = build_session_actions(&view, &control, &health);
         if !offered.iter().any(|candidate| candidate.id == action) {
@@ -962,6 +993,7 @@ impl NativeEditStatusService {
             .mutate(&runtime_scope, session_id, mutation)
             .await
             .map_err(NativeEditApiError::action_rejected)?;
+        self.invalidate_health_cache(scope, session_id);
         let status = self.status(scope, bearer).await.ok();
         Ok(NativeEditActionResult {
             accepted: true,
@@ -1072,12 +1104,15 @@ impl NativeEditStatusService {
                 .mutate(&runtime_scope, &session.session_id, RuntimeMutation::RemoveLocalCopy)
                 .await
             {
-                Ok(_) => outcomes.push(NativeEditStorageOutcome {
-                    session_id: session.session_id,
-                    original_name: session.original_name,
-                    result: NativeEditStorageOutcomeResult::Removed,
-                    reason: "The stopped local copy was confirmed clean and removed.".to_string(),
-                }),
+                Ok(_) => {
+                    self.invalidate_health_cache(scope, &session.session_id);
+                    outcomes.push(NativeEditStorageOutcome {
+                        session_id: session.session_id,
+                        original_name: session.original_name,
+                        result: NativeEditStorageOutcomeResult::Removed,
+                        reason: "The stopped local copy was confirmed clean and removed.".to_string(),
+                    });
+                }
                 Err(_) => outcomes.push(NativeEditStorageOutcome {
                     session_id: session.session_id,
                     original_name: session.original_name,
@@ -2991,6 +3026,62 @@ mod tests {
             .unwrap();
         assert_eq!(settled.sessions[0].app_use, "in_use");
         assert_eq!(settled.sessions[0].app_names, vec!["Microsoft Word".to_string()]);
+        handle.abort();
+    }
+
+    #[tokio::test]
+    async fn perform_action_invalidates_health_cache_and_refreshes_expired_removal_health() {
+        let (origin, _state, handle) = backend(BackendMode::Valid).await;
+        let mut session = runtime_session(&origin);
+        session.observation = ObservationState::NotWatching;
+        let runtime = Arc::new(FakeRuntime::with_session(session));
+        runtime.health.lock().unwrap().insert(
+            SESSION_ID.to_string(),
+            AutomaticSessionHealth {
+                local_safety: AutomaticLocalSafety::VerifiedSafe,
+                app_use: AutomaticApplicationUse::None,
+            },
+        );
+        let service = NativeEditStatusService::for_test(
+            SambeeHttpClientStore::default(),
+            Some(runtime.clone() as Arc<dyn NativeEditRuntimePort>),
+        );
+        let scope = VerifiedNativeEditScope {
+            account_id: ACCOUNT_ID.to_string(),
+            server_url: origin.clone(),
+            browser_origin: origin,
+        };
+        let key = health_key(&scope, SESSION_ID);
+        // Seed an expired cache entry showing Unverified; perform_action(RemoveLocalCopy)
+        // must ignore the expired entry, refresh health from runtime, succeed, and invalidate cache.
+        service.health_cache.lock().unwrap().entries.insert(
+            key.clone(),
+            CachedHealth {
+                checked_at: Instant::now() - HEALTH_FRESHNESS - Duration::from_secs(5),
+                app_use_checked_at: None,
+                health: AutomaticSessionHealth {
+                    local_safety: AutomaticLocalSafety::Unverified,
+                    app_use: AutomaticApplicationUse::Unavailable,
+                },
+            },
+        );
+
+        let result = service
+            .perform_action(
+                &scope,
+                &SensitiveBearer(ACCESS_TOKEN.to_string()),
+                SESSION_ID,
+                NativeEditActionId::RemoveLocalCopy,
+                false,
+            )
+            .await
+            .unwrap();
+        assert!(result.accepted);
+        assert_eq!(
+            runtime.mutations.lock().unwrap().as_slice(),
+            &[format!("{SESSION_ID}:remove_local_copy")]
+        );
+        assert!(!service.health_cache.lock().unwrap().entries.contains_key(&key));
         handle.abort();
     }
 }

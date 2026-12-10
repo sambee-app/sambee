@@ -300,4 +300,86 @@ describe("NativeEditStatus", () => {
       expect(invokeMock).toHaveBeenCalledWith("retry_native_edit_sync", { sessionId: "target-1" });
     });
   });
+
+  it("preserves retainedCopies details, remove action, and total reclaimableBytes across basic polls", async () => {
+    let statusChangedListener: (() => void) | undefined;
+    listenMock.mockImplementation(async (event: string, handler: () => void) => {
+      if (event === "automatic-native-edit-status-changed") {
+        statusChangedListener = handler;
+      }
+      return vi.fn();
+    });
+
+    const recentStopped = {
+      ...STATUS.sessions[0]!,
+      sessionId: "target-1",
+      originalName: "Recent.docx",
+      observation: "not_watching" as const,
+      state: "not_watching" as const,
+      needsAttention: null,
+      sizeBytes: 2048,
+      localSafety: "verified_safe" as const,
+      appNames: [],
+      appUseAvailable: true,
+      reclaimableBytes: 2048,
+      actions: ["resume_watching" as const, "remove_local_copy" as const],
+    };
+    const extraStopped = {
+      ...recentStopped,
+      sessionId: "target-33",
+      originalName: "Older Retained.docx",
+      sizeBytes: 4096,
+      reclaimableBytes: 4096,
+    };
+    const stripDetails = (session: typeof recentStopped) => ({
+      ...session,
+      localSafety: "unavailable" as const,
+      appNames: [],
+      appUseAvailable: false,
+      reclaimableBytes: null,
+      actions: ["resume_watching" as const],
+    });
+
+    invokeMock.mockImplementation(async (command: string, args?: { includeDialogDetails?: boolean }) => {
+      if (command !== "get_native_edit_status") return undefined;
+      if (args?.includeDialogDetails) {
+        return {
+          ...STATUS,
+          sessions: [recentStopped],
+          retainedCopies: [recentStopped, extraStopped],
+          reclaimableBytes: 6144,
+        };
+      }
+      return {
+        ...STATUS,
+        sessions: [stripDetails(recentStopped)],
+        retainedCopies: [stripDetails(recentStopped), stripDetails(extraStopped)],
+        reclaimableBytes: 0,
+      };
+    });
+
+    render(<NativeEditStatus onClose={vi.fn()} />);
+
+    // Wait for initial detailed dialog load to complete.
+    await screen.findByText(/Reclaimable: 6 KiB/);
+    const olderArticle = (await screen.findByText("Older Retained.docx")).closest("article");
+    expect(olderArticle).not.toBeNull();
+    expect(within(olderArticle!).getByRole("button", { name: "Remove local copy" })).toBeInTheDocument();
+
+    // Trigger a basic background refresh (includeDialogDetails: false).
+    expect(statusChangedListener).toBeDefined();
+    statusChangedListener!();
+
+    await waitFor(() => {
+      const basicCalls = invokeMock.mock.calls.filter(
+        ([cmd, args]) => cmd === "get_native_edit_status" && !(args as { includeDialogDetails?: boolean })?.includeDialogDetails
+      );
+      expect(basicCalls.length).toBeGreaterThanOrEqual(2);
+    });
+
+    // Reclaimable total and older retained copy's Remove local copy action must remain intact.
+    expect(screen.getByText(/Reclaimable: 6 KiB/)).toBeInTheDocument();
+    const olderAfterPoll = screen.getByText("Older Retained.docx").closest("article");
+    expect(within(olderAfterPoll!).getByRole("button", { name: "Remove local copy" })).toBeInTheDocument();
+  });
 });

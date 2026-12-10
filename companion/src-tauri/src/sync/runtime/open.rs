@@ -20,7 +20,8 @@ use crate::sync::automatic::{TargetIdentity, TargetLifecycle, TargetSession};
 #[cfg(windows)]
 use crate::sync::automatic::{
     resolve_windows_local_name, AttentionReason, AttentionState, ContentDigest, GrantMetadataReference, ObservationState,
-    ProtectedSecretEnvelope, ResumeWatchingProof, ResumeWatchingRequest, StorageEntryKind, VerifiedTargetScope, WindowsPathLimits,
+    ProtectedSecretEnvelope, ResumeWatchingProof, ResumeWatchingRequest, StateTransitionResult, StorageEntryKind, VerifiedTargetScope,
+    WindowsPathLimits,
 };
 #[cfg(windows)]
 use crate::sync::native_edit_client::{
@@ -35,6 +36,20 @@ use crate::uri::SambeeUri;
 pub(super) struct NativeEditRoutingHints {
     pub account_id: String,
     pub destination_revision: String,
+}
+
+#[cfg(windows)]
+enum ExistingSessionGrantUpdate {
+    None,
+    RefreshAttached {
+        server_scope: String,
+        max_concurrency: u32,
+    },
+    ReplaceProtected {
+        grant_reference: GrantMetadataReference,
+        server_scope: String,
+        max_concurrency: u32,
+    },
 }
 
 impl AutomaticNativeEditRuntime {
@@ -121,10 +136,15 @@ impl AutomaticNativeEditRuntime {
 
             if let Some(existing) = exact_session {
                 if retained_session_disposition(&existing, &identity, grant.attached)? == RetainedSessionDisposition::ReuseExisting {
-                    let replacement = if retained_grant_exchange_action(grant.attached) == RetainedGrantExchangeAction::ReplaceProtectedGrant
+                    let grant_update = if retained_grant_exchange_action(grant.attached)
+                        == RetainedGrantExchangeAction::ReplaceProtectedGrant
                     {
                         match self.protect_new_grant(&grant) {
-                            Ok(reference) => Some(reference),
+                            Ok(grant_reference) => ExistingSessionGrantUpdate::ReplaceProtected {
+                                grant_reference,
+                                server_scope: grant.server_scope.clone(),
+                                max_concurrency: grant.max_companion_concurrent_publications.max(1),
+                            },
                             Err(error) => {
                                 let target_lock = self.target_lock(&identity).await;
                                 let _target_guard = target_lock.lock().await;
@@ -134,21 +154,12 @@ impl AutomaticNativeEditRuntime {
                             }
                         }
                     } else {
-                        None
+                        ExistingSessionGrantUpdate::RefreshAttached {
+                            server_scope: grant.server_scope.clone(),
+                            max_concurrency: grant.max_companion_concurrent_publications.max(1),
+                        }
                     };
-                    return self
-                        .open_existing_session(
-                            &identity,
-                            replacement.map(|reference| {
-                                (
-                                    reference,
-                                    grant.server_scope.clone(),
-                                    grant.max_companion_concurrent_publications.max(1),
-                                )
-                            }),
-                            uri.force_picker,
-                        )
-                        .await;
+                    return self.open_existing_session(&identity, grant_update, uri.force_picker).await;
                 }
             }
 
@@ -175,7 +186,9 @@ impl AutomaticNativeEditRuntime {
                     )?;
                     self.persist_session(&same_destination).await?;
                     drop(target_guard);
-                    return self.open_existing_session(&identity, None, uri.force_picker).await;
+                    return self
+                        .open_existing_session(&identity, ExistingSessionGrantUpdate::None, uri.force_picker)
+                        .await;
                 }
                 allow_existing_siblings = true;
             }
@@ -256,7 +269,7 @@ impl AutomaticNativeEditRuntime {
     async fn open_existing_session(
         &self,
         identity: &TargetIdentity,
-        replacement_grant: Option<(GrantMetadataReference, String, u32)>,
+        grant_update: ExistingSessionGrantUpdate,
         force_picker: bool,
     ) -> Result<OpenUriOutcome, AutomaticRuntimeError> {
         let (session, path, resumed_watching) = {
@@ -267,9 +280,27 @@ impl AutomaticNativeEditRuntime {
                 .await
                 .ok_or_else(|| AutomaticRuntimeError::Rejected("The retained target session is no longer available.".to_string()))?;
             let mut mutated = false;
-            if let Some((grant_reference, server_scope, max_concurrency)) = replacement_grant {
-                session.replace_unavailable_protected_grant(grant_reference, &server_scope, max_concurrency, epoch_seconds())?;
-                mutated = true;
+            match grant_update {
+                ExistingSessionGrantUpdate::None => {}
+                ExistingSessionGrantUpdate::RefreshAttached {
+                    server_scope,
+                    max_concurrency,
+                } => {
+                    if matches!(
+                        session.confirm_attached_grant_authorization(&server_scope, max_concurrency, epoch_seconds())?,
+                        StateTransitionResult::Changed
+                    ) {
+                        mutated = true;
+                    }
+                }
+                ExistingSessionGrantUpdate::ReplaceProtected {
+                    grant_reference,
+                    server_scope,
+                    max_concurrency,
+                } => {
+                    session.replace_unavailable_protected_grant(grant_reference, &server_scope, max_concurrency, epoch_seconds())?;
+                    mutated = true;
+                }
             }
             let path = self.working_path(&session).ok_or_else(|| {
                 AutomaticRuntimeError::Rejected("The retained local working path is outside the automatic storage boundary".to_string())

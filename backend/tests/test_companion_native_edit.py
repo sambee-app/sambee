@@ -1642,3 +1642,52 @@ def test_upload_separates_missing_path_and_directory_errors_from_permission_revo
     assert receipt.json()["state"] == "failed"
     assert receipt.json()["failure_code"] == expected_code
 
+
+def test_lock_reconciliation_translates_size_change_and_smb_sharing_violation_to_retryable_503(
+    client: TestClient,
+    session: Session,
+    auth_headers_admin: dict[str, str],
+    test_connection: Connection,
+    memory_native_edit_backend: MemoryNativeEditBackend,
+) -> None:
+    from smbprotocol.exceptions import SMBOSError
+    from smbprotocol.header import NtStatus
+
+    grant = issue_grant(client, auth_headers_admin, test_connection)
+
+    # 1. File size changes while streaming the reconciliation digest.
+    async def short_read(_path: str) -> AsyncIterator[bytes]:
+        yield b"short"
+
+    memory_native_edit_backend.content = b"longer-baseline"
+    original_read = memory_native_edit_backend.read_file
+    memory_native_edit_backend.read_file = short_read  # type: ignore[method-assign]
+    changed_response = client.post(
+        f"{BASE_URL}/locks",
+        headers=grant_headers(grant),
+        json={"destination_revision": grant["destination_revision"]},
+    )
+    assert changed_response.status_code == 503
+    assert changed_response.json()["detail"]["code"] == "smb_temporarily_busy"
+    assert changed_response.json()["detail"]["recoverable"] is True
+    assert session.exec(select(EditLock)).all() == []
+
+    # 2. SMB server returns STATUS_SHARING_VIOLATION while opening/reading for reconciliation.
+    async def sharing_violation_read(_path: str) -> AsyncIterator[bytes]:
+        raise SMBOSError(NtStatus.STATUS_SHARING_VIOLATION, "report.docx")
+        yield b""  # pragma: no cover
+
+    memory_native_edit_backend.read_file = sharing_violation_read  # type: ignore[method-assign]
+    busy_response = client.post(
+        f"{BASE_URL}/locks",
+        headers=grant_headers(grant),
+        json={"destination_revision": grant["destination_revision"]},
+    )
+    assert busy_response.status_code == 503
+    assert busy_response.json()["detail"]["code"] == "smb_temporarily_busy"
+    assert busy_response.json()["detail"]["recoverable"] is True
+    assert session.exec(select(EditLock)).all() == []
+
+    memory_native_edit_backend.read_file = original_read  # type: ignore[method-assign]
+
+

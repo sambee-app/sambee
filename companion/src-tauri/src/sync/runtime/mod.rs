@@ -616,6 +616,26 @@ impl AutomaticNativeEditRuntime {
     }
 
     #[cfg(windows)]
+    pub(super) async fn decrypt_grant_for_background(
+        &self,
+        session: &TargetSession,
+    ) -> Result<Option<NativeEditGrantContext>, AutomaticRuntimeError> {
+        match self.decrypt_grant(session) {
+            Ok(grant) => Ok(Some(grant)),
+            Err(AutomaticRuntimeError::Credential(error)) => {
+                warn!(
+                    "Protected grant decryption failed for target {}; marking authorization recovery required: {error}",
+                    session.identity.stable_hash()
+                );
+                self.set_attention(&session.identity, AttentionReason::AuthorizationRecoveryRequired, None)
+                    .await?;
+                Ok(None)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    #[cfg(windows)]
     pub(super) fn server_url_for_session<'a>(&self, session: &'a TargetSession) -> Result<&'a str, AutomaticRuntimeError> {
         session
             .server_url
@@ -636,9 +656,9 @@ impl AutomaticNativeEditRuntime {
     }
 
     #[cfg(windows)]
-    pub(super) async fn with_lock_heartbeat<F, T, E>(&self, client: NativeEditClient, lock: &NativeEditLockContext, future: F) -> Result<T, E>
+    pub(super) async fn with_lock_heartbeat<F, T>(&self, client: NativeEditClient, lock: &NativeEditLockContext, future: F) -> T
     where
-        F: std::future::Future<Output = Result<T, E>>,
+        F: std::future::Future<Output = T>,
     {
         let heartbeat_client = client.clone();
         let operation = lock.operation().clone();
@@ -667,9 +687,10 @@ impl AutomaticNativeEditRuntime {
         Ok(())
     }
 
-    /// Atomically persist a session and commit its storage reservation under the
-    /// same `state` lock so `rebuild_storage_accounting` cannot race ahead and
-    /// pre-register the `entry_id` before `commit_reservation` runs.
+    /// Atomically commit a storage reservation and persist the session under
+    /// the same `state` lock. Commits the reservation before saving to disk
+    /// (and rolls back accounting if disk save fails) so a reservation error
+    /// never leaves an orphaned `Active` journal on disk.
     #[cfg(windows)]
     pub(super) async fn persist_session_and_commit_reservation(
         &self,
@@ -679,13 +700,17 @@ impl AutomaticNativeEditRuntime {
         committed_bytes: u64,
         kind: super::automatic::StorageEntryKind,
     ) -> Result<(), AutomaticRuntimeError> {
-        self.inner.store.save(session)?;
         {
             let mut state = self.inner.state.lock().await;
-            state.sessions.insert(session.identity.clone(), session.clone());
+            let previous_accounting = state.accounting.clone();
             state
                 .accounting
                 .commit_reservation(reservation_id, entry_id, committed_bytes, kind)?;
+            if let Err(error) = self.inner.store.save(session) {
+                state.accounting = previous_accounting;
+                return Err(error.into());
+            }
+            state.sessions.insert(session.identity.clone(), session.clone());
         }
         self.persist_storage_accounting().await?;
         let _ = self.inner.app.emit("automatic-native-edit-status-changed", ());
@@ -1481,5 +1506,73 @@ mod tests {
         session.stop_watching().unwrap();
         assert!(session.queue.in_flight_save().is_some());
         assert_eq!(session.observation, ObservationState::NotWatching);
+    }
+
+    #[test]
+    fn post_intent_cancel_outcome_classifies_failed_published_and_uncertain() {
+        use super::worker::{classify_post_intent_cancel_outcome, PostIntentCancelOutcome};
+
+        assert_eq!(
+            classify_post_intent_cancel_outcome(NativeEditSaveState::Failed, NativeEditPublicationCertainty::Failed),
+            PostIntentCancelOutcome::FencedFailed
+        );
+        assert_eq!(
+            classify_post_intent_cancel_outcome(NativeEditSaveState::Published, NativeEditPublicationCertainty::Published),
+            PostIntentCancelOutcome::AlreadyPublished
+        );
+        assert_eq!(
+            classify_post_intent_cancel_outcome(NativeEditSaveState::Streaming, NativeEditPublicationCertainty::Unknown),
+            PostIntentCancelOutcome::StillUncertain
+        );
+        assert_eq!(
+            classify_post_intent_cancel_outcome(NativeEditSaveState::Ready, NativeEditPublicationCertainty::NotDispatched),
+            PostIntentCancelOutcome::StillUncertain
+        );
+    }
+
+    #[test]
+    fn rebuild_storage_accounting_excludes_removed_and_new_working_copy_reservation() {
+        let temp = tempfile::tempdir().unwrap();
+        let layout = AutomaticStorageLayout::from_app_data_directory(temp.path().canonicalize().unwrap()).unwrap();
+        layout.ensure_private_directories().unwrap();
+        let mut session = test_retained_session("00000000-0000-0000-0000-000000000001", "https://sambee.example.com", 1);
+        layout.ensure_target_directories(&session.identity).unwrap();
+        let working_path = layout.managed_working_file_path(&session.identity, &session.local_name).unwrap();
+        // Simulate a newly renamed working copy while reopening a previously Removed target.
+        session.stop_watching().unwrap();
+        let check = RemovalCheck {
+            working_file: Some(WorkingFileObservation {
+                content_digest: session.baseline_digest.clone().unwrap(),
+                byte_length: 8,
+                observed_at_epoch_seconds: 1,
+            }),
+            file_identity_verified: true,
+            app_in_use: Some(false),
+        };
+        session.mark_removed(&check, super::super::automatic::RemovalReason::UserRequested, 2).unwrap();
+        std::fs::write(&working_path, vec![b'w'; 128]).unwrap();
+
+        let mut sessions = BTreeMap::new();
+        sessions.insert(session.identity.clone(), session.clone());
+
+        let mut accounting = StorageAccounting::new(10_000);
+        accounting
+            .reserve_new_working_copy("dl-1", session.identity.clone(), 128, 128, 10_000)
+            .unwrap();
+        let active_reservations = accounting.reservations().cloned().collect::<Vec<_>>();
+        let rebuilt = rebuild_storage_accounting_for_layout(&layout, &sessions, &active_reservations, 10_000);
+        accounting.replace_retained_from(&rebuilt);
+
+        // Committing the reservation succeeds cleanly because rebuild did not pre-register the Removed/reserved working path.
+        accounting
+            .commit_reservation(
+                "dl-1",
+                super::accounting::working_storage_entry_id(&session.identity),
+                128,
+                StorageEntryKind::RetainedWorkingFile { watched: true },
+            )
+            .unwrap();
+        assert_eq!(accounting.usage().retained_working_files, 128);
+        assert_eq!(accounting.usage().outstanding_reservations, 0);
     }
 }

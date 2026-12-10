@@ -8,7 +8,7 @@ use log::warn;
 use uuid::Uuid;
 
 #[cfg(windows)]
-use super::worker::is_confirmed_non_uncertain_error;
+use super::worker::{classify_post_intent_cancel_outcome, is_confirmed_non_uncertain_error, PostIntentCancelOutcome};
 #[cfg(windows)]
 use super::{capture_paths_for_working_copy, ActiveWorkGuard, MAX_CAPTURE_BYTES};
 use super::{
@@ -27,8 +27,8 @@ use crate::sync::automatic::{
 };
 #[cfg(windows)]
 use crate::sync::native_edit_client::{
-    NativeEditClient, NativeEditGrantExchangeRequest, NativeEditId, NativeEditPublicationCertainty, NativeEditPublicationMode,
-    NativeEditSaveIntentRequest, NativeEditSaveState, NativeEditSha256,
+    NativeEditClient, NativeEditClientError, NativeEditGrantExchangeRequest, NativeEditId, NativeEditPublicationCertainty,
+    NativeEditPublicationMode, NativeEditSaveIntentRequest, NativeEditSaveState, NativeEditSha256,
 };
 use crate::native_edit_safety::restart_manager;
 #[cfg(windows)]
@@ -237,7 +237,15 @@ impl AutomaticNativeEditRuntime {
             })?;
         self.verify_snapshot_file(&session, &snapshot)?;
 
-        let grant = self.decrypt_grant(&session)?;
+        let grant = match self.decrypt_grant(&session) {
+            Ok(grant) => grant,
+            Err(error @ AutomaticRuntimeError::Credential(_)) => {
+                self.set_attention(&session.identity, AttentionReason::AuthorizationRecoveryRequired, None)
+                    .await?;
+                return Err(error);
+            }
+            Err(error) => return Err(error),
+        };
         let client = NativeEditClient::new(self.server_url_for_session(&session)?, &self.inner.http_clients)?;
 
         let save_id = NativeEditId::new(Uuid::new_v4());
@@ -263,11 +271,15 @@ impl AutomaticNativeEditRuntime {
             remote_sha256: None,
         };
         let snapshot_path = self.inner.store.layout().snapshot_path(&session.identity, &snapshot)?;
-        let publication = async {
-            let intent = client.create_save_as_copy_intent(&grant, &intent).await?;
-            client.publish_save_as_copy_content_from_path(&grant, &intent, &snapshot_path).await
-        }
-        .await;
+        let (intent_was_created, publication) = match client.create_save_as_copy_intent(&grant, &intent).await {
+            Ok(created_intent) => (
+                true,
+                client
+                    .publish_save_as_copy_content_from_path(&grant, &created_intent, &snapshot_path)
+                    .await,
+            ),
+            Err(error) => (false, Err(error)),
+        };
         match publication {
             Ok(response)
                 if response.state == NativeEditSaveState::Published
@@ -347,6 +359,78 @@ impl AutomaticNativeEditRuntime {
                 ))
             }
             Err(error) if is_confirmed_non_uncertain_error(&error) => {
+                if intent_was_created {
+                    match client.cancel_publication(&grant, save_id).await {
+                        Ok(cancel_response) => match classify_post_intent_cancel_outcome(
+                            cancel_response.state,
+                            cancel_response.publication_certainty,
+                        ) {
+                            PostIntentCancelOutcome::FencedFailed => {}
+                            PostIntentCancelOutcome::AlreadyPublished => {
+                                if cancel_response.destination.connection_id != grant.connection_id
+                                    || cancel_response.destination.destination_revision != grant.destination_revision
+                                    || cancel_response.destination.server_scope != grant.server_scope
+                                    || cancel_response.destination.canonical_target != grant.canonical_target
+                                    || cancel_response.destination.publication_path == grant.canonical_target
+                                {
+                                    let mut current = self.load_session(&session.identity).await.ok_or_else(|| {
+                                        AutomaticRuntimeError::Rejected(
+                                            "The target journal disappeared after a mismatched Save as copy receipt".to_string(),
+                                        )
+                                    })?;
+                                    current.mark_publication_uncertain(&save_id.to_string(), epoch_seconds())?;
+                                    current.attention = Some(AttentionState {
+                                        reason: AttentionReason::DestinationRevisionChanged,
+                                        snapshot_id: Some(snapshot.snapshot_id.clone()),
+                                        detected_at_epoch_seconds: epoch_seconds(),
+                                    });
+                                    current.state_changed_at_epoch_seconds = epoch_seconds();
+                                    self.persist_session(&current).await?;
+                                    return Err(AutomaticRuntimeError::Rejected(
+                                        "The Save as copy response did not match its protected original destination. Its receipt remains uncertain and was not replayed."
+                                            .to_string(),
+                                    ));
+                                }
+                                let destination_path = cancel_response.destination.publication_path;
+                                let mut current = self.load_session(&session.identity).await.ok_or_else(|| {
+                                    AutomaticRuntimeError::Rejected("The target journal disappeared after Save as copy".to_string())
+                                })?;
+                                current.confirm_save_as_copy_at(
+                                    &save_id.to_string(),
+                                    Some(destination_path.clone()),
+                                    epoch_seconds(),
+                                )?;
+                                self.persist_session(&current).await?;
+                                return Ok(AutomaticPublicationOutcome {
+                                    session_id: session.identity.stable_hash().to_string(),
+                                    snapshot_id: snapshot.snapshot_id.clone(),
+                                    save_id: save_id.to_string(),
+                                    destination_path,
+                                });
+                            }
+                            PostIntentCancelOutcome::StillUncertain => {
+                                let mut current = self.load_session(&session.identity).await.ok_or_else(|| {
+                                    AutomaticRuntimeError::Rejected(
+                                        "The target journal disappeared after unfenced Save as copy intent".to_string(),
+                                    )
+                                })?;
+                                current.mark_publication_uncertain(&save_id.to_string(), epoch_seconds())?;
+                                self.persist_session(&current).await?;
+                                return Err(AutomaticRuntimeError::Client(error));
+                            }
+                        },
+                        Err(_) => {
+                            let mut current = self.load_session(&session.identity).await.ok_or_else(|| {
+                                AutomaticRuntimeError::Rejected(
+                                    "The target journal disappeared after Save as copy cancel failure".to_string(),
+                                )
+                            })?;
+                            current.mark_publication_uncertain(&save_id.to_string(), epoch_seconds())?;
+                            self.persist_session(&current).await?;
+                            return Err(AutomaticRuntimeError::Client(error));
+                        }
+                    }
+                }
                 let mut current = self.load_session(&session.identity).await.ok_or_else(|| {
                     AutomaticRuntimeError::Rejected("The target journal disappeared after Save as copy failed".to_string())
                 })?;
@@ -518,6 +602,39 @@ impl AutomaticNativeEditRuntime {
                 .working_path(&session)
                 .ok_or_else(|| AutomaticRuntimeError::Rejected("The retained working path is unavailable".to_string()))?;
 
+            // Allow explicitly retiring a stopped `WorkingFileMissing` session
+            // only after confirming the working file is still absent and no
+            // unresolved snapshot or publication exists.
+            if session
+                .attention
+                .as_ref()
+                .is_some_and(|attention| attention.reason == AttentionReason::WorkingFileMissing)
+            {
+                match tokio::fs::symlink_metadata(&path).await {
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                        if session.missing_working_file_removal_eligibility(true) != RemovalEligibility::Eligible {
+                            return Err(AutomaticRuntimeError::Rejected(
+                                "The stopped missing-file session still has unresolved work and cannot be retired yet.".to_string(),
+                            ));
+                        }
+                        let grant_revoked = self.revoke_grant_best_effort(&session).await;
+                        session.mark_removed_missing_working_file(true, grant_revoked, epoch_seconds())?;
+                        self.persist_session(&session).await?;
+                        self.clear_capture_wait(&session.identity).await;
+                        self.reset_storage_backoff_for_all().await;
+                        self.refresh_working_accounting().await?;
+                        self.wake_worker();
+                        return Ok(());
+                    }
+                    Ok(_) => {
+                        return Err(AutomaticRuntimeError::Rejected(
+                            "The working file reappeared on disk. Refresh Companion status and verify it before removing.".to_string(),
+                        ));
+                    }
+                    Err(error) => return Err(error.into()),
+                }
+            }
+
             let rm_path = path.clone();
             let applications = tokio::task::spawn_blocking(move || restart_manager::query_using_applications(&[rm_path]))
                 .await
@@ -560,8 +677,8 @@ impl AutomaticNativeEditRuntime {
                 .await
                 .map_err(|error| AutomaticRuntimeError::Rejected(format!("Protected removal task stopped unexpectedly: {error}")))??;
 
-            self.revoke_grant_best_effort(&session).await;
-            session.mark_removed(&check, RemovalReason::UserRequested, epoch_seconds())?;
+            let grant_revoked = self.revoke_grant_best_effort(&session).await;
+            session.mark_removed_with_revocation(&check, RemovalReason::UserRequested, grant_revoked, epoch_seconds())?;
             self.persist_session(&session).await?;
             self.clear_capture_wait(&session.identity).await;
             self.reset_storage_backoff_for_all().await;
@@ -663,8 +780,8 @@ impl AutomaticNativeEditRuntime {
                 .await
                 .map_err(|error| AutomaticRuntimeError::Rejected(format!("Protected discard task stopped unexpectedly: {error}")))??;
 
-            self.revoke_grant_best_effort(&session).await;
-            session.mark_discarded(&check, confirmed_discard_without_copy, epoch_seconds())?;
+            let grant_revoked = self.revoke_grant_best_effort(&session).await;
+            session.mark_discarded_with_revocation(&check, confirmed_discard_without_copy, grant_revoked, epoch_seconds())?;
             self.persist_session(&session).await?;
             self.cleanup_session_snapshots(&session.identity).await?;
             self.clear_capture_wait(&session.identity).await;
@@ -675,21 +792,44 @@ impl AutomaticNativeEditRuntime {
         }
     }
 
+    /// Revoke the session's server grant. Returns `true` when the server
+    /// confirmed revocation (or already rejected the grant as invalid/revoked),
+    /// or when the local secret is already wiped/unrecoverable. Returns `false`
+    /// on transient/offline failures so the worker can retry revocation later.
     #[cfg(windows)]
-    async fn revoke_grant_best_effort(&self, session: &TargetSession) {
-        let Ok(grant) = self.decrypt_grant(session) else {
-            return;
+    pub(super) async fn revoke_grant_best_effort(&self, session: &TargetSession) -> bool {
+        if session.grant.is_revoked() {
+            return true;
+        }
+        let grant = match self.decrypt_grant(session) {
+            Ok(grant) => grant,
+            Err(error) => {
+                warn!("Could not decrypt background grant for server revocation; wiping unusable local blob: {error}");
+                return true;
+            }
         };
         let Ok(server_url) = self.server_url_for_session(session) else {
-            return;
+            return true;
         };
         let Ok(client) = NativeEditClient::new(server_url, &self.inner.http_clients) else {
-            return;
+            return true;
         };
-        if let Err(error) = client.revoke_grant(&grant).await {
-            warn!(
-                "Could not revoke background grant on server during local copy removal (local DPAPI blob will still be wiped): {error}"
-            );
+        match client.revoke_grant(&grant).await {
+            Ok(()) => true,
+            Err(NativeEditClientError::AuthorizationExpiredOrRevoked { ref problem })
+                if matches!(
+                    problem.code.as_deref(),
+                    Some("grant_invalid" | "grant_revoked" | "server_scope_mismatch")
+                ) =>
+            {
+                true
+            }
+            Err(error) => {
+                warn!(
+                    "Could not revoke background grant on server yet; Companion will retry automatically in the background: {error}"
+                );
+                false
+            }
         }
     }
 

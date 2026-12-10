@@ -12,7 +12,7 @@ use super::{
 use crate::sync::automatic::{
     atomic_write_json, AutomaticStorageLayout, AutomaticSyncError, ObservationState, RetainedStorageEntry,
     SnapshotAccountingRetention, StorageAccounting, StorageEntryKind, StorageReservation, StorageReservationPurpose,
-    StorageUsage, TargetIdentity, TargetSession, WorkingCopyLocation,
+    StorageUsage, TargetIdentity, TargetLifecycle, TargetSession, WorkingCopyLocation,
 };
 
 impl AutomaticNativeEditRuntime {
@@ -134,10 +134,14 @@ pub(super) fn rebuild_storage_accounting_for_layout(
 ) -> StorageAccounting {
     let mut accounting = StorageAccounting::new(budget_bytes);
     let mut active_capture_targets: BTreeSet<&TargetIdentity> = BTreeSet::new();
+    let mut active_new_working_copy_targets: BTreeSet<&TargetIdentity> = BTreeSet::new();
     let mut active_partial_filenames: BTreeMap<&TargetIdentity, BTreeSet<&str>> = BTreeMap::new();
     for reservation in active_reservations {
         if reservation.purpose == StorageReservationPurpose::SnapshotCapture {
             active_capture_targets.insert(&reservation.target);
+        }
+        if reservation.purpose == StorageReservationPurpose::NewWorkingCopy {
+            active_new_working_copy_targets.insert(&reservation.target);
         }
         if let Some(filename) = reservation.partial_filename.as_deref() {
             active_partial_filenames
@@ -153,17 +157,21 @@ pub(super) fn rebuild_storage_accounting_for_layout(
             WorkingCopyLocation::AdoptedLegacy { absolute_path } => Some(absolute_path.clone()),
         };
         let working_directory = working_path.as_ref().and_then(|path| path.parent().map(Path::to_path_buf));
-        if let Some(path) = &working_path {
-            if let Ok(metadata) = std::fs::symlink_metadata(path) {
-                if metadata.is_file() {
-                    let _ = accounting.register_retained(RetainedStorageEntry {
-                        entry_id: working_storage_entry_id(&session.identity),
-                        target: session.identity.clone(),
-                        kind: StorageEntryKind::RetainedWorkingFile {
-                            watched: session.observation == ObservationState::Watching,
-                        },
-                        byte_length: metadata.len(),
-                    });
+        let skip_working_file = matches!(session.lifecycle, TargetLifecycle::Removed { .. })
+            || active_new_working_copy_targets.contains(&session.identity);
+        if !skip_working_file {
+            if let Some(path) = &working_path {
+                if let Ok(metadata) = std::fs::symlink_metadata(path) {
+                    if metadata.is_file() {
+                        let _ = accounting.register_retained(RetainedStorageEntry {
+                            entry_id: working_storage_entry_id(&session.identity),
+                            target: session.identity.clone(),
+                            kind: StorageEntryKind::RetainedWorkingFile {
+                                watched: session.observation == ObservationState::Watching,
+                            },
+                            byte_length: metadata.len(),
+                        });
+                    }
                 }
             }
         }

@@ -1332,6 +1332,12 @@ pub struct TargetSession {
     pub confirmed_conflict_copy_digest: Option<ContentDigest>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub confirmed_conflict_copy_path: Option<String>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub pending_grant_revocation: bool,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 impl TargetSession {
@@ -1379,6 +1385,7 @@ impl TargetSession {
             last_confirmed_save_at_epoch_seconds: None,
             confirmed_conflict_copy_digest: None,
             confirmed_conflict_copy_path: None,
+            pending_grant_revocation: false,
         })
     }
 
@@ -1444,6 +1451,47 @@ impl TargetSession {
             || self.backend_server_scope.as_deref() != Some(backend_server_scope.as_str())
             || self.max_companion_concurrent_publications != max_companion_concurrent_publications;
         self.grant = grant;
+        self.backend_server_scope = Some(backend_server_scope);
+        self.max_companion_concurrent_publications = max_companion_concurrent_publications;
+        let cleared_attention = self
+            .attention
+            .as_ref()
+            .is_some_and(|attention| attention.reason == AttentionReason::AuthorizationRecoveryRequired);
+        if cleared_attention {
+            self.attention = None;
+        }
+        self.recalculate_phase();
+        if changed || cleared_attention {
+            self.state_changed_at_epoch_seconds = now;
+        }
+        Ok(if changed || cleared_attention {
+            StateTransitionResult::Changed
+        } else {
+            StateTransitionResult::Unchanged
+        })
+    }
+
+    /// Record that a verified server grant attachment refreshed authorization
+    /// for the existing local protected grant, clearing only
+    /// `AuthorizationRecoveryRequired` attention.
+    pub fn confirm_attached_grant_authorization(
+        &mut self,
+        backend_server_scope: impl Into<String>,
+        max_companion_concurrent_publications: u32,
+        now: u64,
+    ) -> Result<StateTransitionResult, AutomaticSyncError> {
+        self.require_active()?;
+        let backend_server_scope = backend_server_scope.into();
+        require_identity_value("backend server scope", &backend_server_scope)
+            .map_err(|_| AutomaticSyncError::InvalidIdentity("backend server scope"))?;
+        if max_companion_concurrent_publications == 0 {
+            return Err(AutomaticSyncError::InvalidTransition(
+                "automatic publication concurrency must be positive",
+            ));
+        }
+
+        let changed = self.backend_server_scope.as_deref() != Some(backend_server_scope.as_str())
+            || self.max_companion_concurrent_publications != max_companion_concurrent_publications;
         self.backend_server_scope = Some(backend_server_scope);
         self.max_companion_concurrent_publications = max_companion_concurrent_publications;
         let cleared_attention = self
@@ -1908,10 +1956,23 @@ impl TargetSession {
     /// Enter terminal removed state after the verified conflicted working file
     /// has been deleted via `remove_confirmed_file`, scheduling conflicted
     /// snapshot cleanup and wiping the local protected grant secret.
+    #[cfg(test)]
     pub fn mark_discarded(
         &mut self,
         check: &RemovalCheck,
         confirmed_discard_without_copy: bool,
+        now: u64,
+    ) -> Result<Vec<SnapshotCleanupRecord>, AutomaticSyncError> {
+        self.mark_discarded_with_revocation(check, confirmed_discard_without_copy, true, now)
+    }
+
+    /// Enter terminal removed state after verified conflict discard, keeping
+    /// the DPAPI grant blob only while server revocation retry is pending.
+    pub fn mark_discarded_with_revocation(
+        &mut self,
+        check: &RemovalCheck,
+        confirmed_discard_without_copy: bool,
+        grant_revoked: bool,
         now: u64,
     ) -> Result<Vec<SnapshotCleanupRecord>, AutomaticSyncError> {
         self.require_active()?;
@@ -1943,7 +2004,12 @@ impl TargetSession {
         self.attention = None;
         self.confirmed_conflict_copy_digest = None;
         self.confirmed_conflict_copy_path = None;
-        self.grant.wipe_secret();
+        if grant_revoked {
+            self.grant.wipe_secret();
+            self.pending_grant_revocation = false;
+        } else {
+            self.pending_grant_revocation = !self.grant.is_revoked();
+        }
         self.sync_phase = SyncPhase::Idle;
         self.lifecycle = TargetLifecycle::Removed {
             removed_at_epoch_seconds: now,
@@ -2048,20 +2114,114 @@ impl TargetSession {
 
     /// Enter terminal removed state after the file-removal caller has
     /// successfully completed the checked non-recursive removal.
+    #[cfg(test)]
     pub fn mark_removed(&mut self, check: &RemovalCheck, reason: RemovalReason, now: u64) -> Result<(), AutomaticSyncError> {
+        self.mark_removed_with_revocation(check, reason, true, now)
+    }
+
+    /// Enter terminal removed state after checked removal, keeping the DPAPI
+    /// grant blob only while server revocation retry is pending.
+    pub fn mark_removed_with_revocation(
+        &mut self,
+        check: &RemovalCheck,
+        reason: RemovalReason,
+        grant_revoked: bool,
+        now: u64,
+    ) -> Result<(), AutomaticSyncError> {
         self.require_active()?;
         if self.removal_eligibility(check) != RemovalEligibility::Eligible || !self.is_free_of_unresolved_work() {
             return Err(AutomaticSyncError::InvalidTransition(
                 "only a stopped confirmed-clean target can be removed",
             ));
         }
-        self.grant.wipe_secret();
+        if grant_revoked {
+            self.grant.wipe_secret();
+            self.pending_grant_revocation = false;
+        } else {
+            self.pending_grant_revocation = !self.grant.is_revoked();
+        }
         self.lifecycle = TargetLifecycle::Removed {
             removed_at_epoch_seconds: now,
             reason,
         };
         self.state_changed_at_epoch_seconds = now;
         Ok(())
+    }
+
+    /// Evaluate whether a stopped `WorkingFileMissing` session with no
+    /// unresolved snapshots or publications can be explicitly retired.
+    pub fn missing_working_file_removal_eligibility(&self, working_file_missing: bool) -> RemovalEligibility {
+        let mut blockers = BTreeSet::new();
+        if matches!(self.lifecycle, TargetLifecycle::Removed { .. }) {
+            blockers.insert(RemovalBlocker::AlreadyRemoved);
+        }
+        if self.observation != ObservationState::NotWatching {
+            blockers.insert(RemovalBlocker::Watching);
+        }
+        if self.pending_capture.is_some() {
+            blockers.insert(RemovalBlocker::PendingCapture);
+        }
+        if !self.queue.is_empty() {
+            blockers.insert(RemovalBlocker::PendingSnapshot);
+        }
+        if self.uncertain_save.is_some() {
+            blockers.insert(RemovalBlocker::UncertainPublication);
+        }
+        if self.local_only_pause.is_some() {
+            blockers.insert(RemovalBlocker::LocalOnlyPause);
+        }
+        if !self
+            .attention
+            .as_ref()
+            .is_some_and(|attention| attention.reason == AttentionReason::WorkingFileMissing)
+        {
+            blockers.insert(RemovalBlocker::NeedsAttention);
+        }
+        if !working_file_missing {
+            blockers.insert(RemovalBlocker::CheckInconclusive);
+        }
+        if blockers.is_empty() {
+            RemovalEligibility::Eligible
+        } else {
+            RemovalEligibility::Blocked(blockers.into_iter().collect())
+        }
+    }
+
+    /// Retire a stopped `WorkingFileMissing` session after confirming the
+    /// working file is absent on disk and no unresolved work exists.
+    pub fn mark_removed_missing_working_file(
+        &mut self,
+        working_file_missing: bool,
+        grant_revoked: bool,
+        now: u64,
+    ) -> Result<(), AutomaticSyncError> {
+        self.require_active()?;
+        if self.missing_working_file_removal_eligibility(working_file_missing) != RemovalEligibility::Eligible {
+            return Err(AutomaticSyncError::InvalidTransition(
+                "only a stopped missing-file target with no unresolved work can be retired",
+            ));
+        }
+        self.attention = None;
+        self.sync_phase = SyncPhase::Idle;
+        if grant_revoked {
+            self.grant.wipe_secret();
+            self.pending_grant_revocation = false;
+        } else {
+            self.pending_grant_revocation = !self.grant.is_revoked();
+        }
+        self.lifecycle = TargetLifecycle::Removed {
+            removed_at_epoch_seconds: now,
+            reason: RemovalReason::UserRequested,
+        };
+        self.state_changed_at_epoch_seconds = now;
+        Ok(())
+    }
+
+    /// Wipe the local DPAPI grant blob once deferred server revocation finishes.
+    pub fn complete_pending_grant_revocation(&mut self, now: u64) {
+        self.grant.wipe_secret();
+        self.pending_grant_revocation = false;
+        self.state_changed_at_epoch_seconds = now;
     }
 
     /// Reconcile durable state after an application restart.
@@ -2285,6 +2445,11 @@ impl TargetSession {
                 || self.attention.is_some())
         {
             return Err(AutomaticSyncError::Invariant("removed target retains unresolved work"));
+        }
+        if self.pending_grant_revocation && (!is_removed || self.grant.is_revoked()) {
+            return Err(AutomaticSyncError::Invariant(
+                "pending grant revocation requires a removed session with an unwiped grant",
+            ));
         }
         Ok(())
     }
@@ -4563,6 +4728,84 @@ mod tests {
             Some(&AttentionReason::WriteAccessRevoked)
         );
         assert!(matches!(target.queue.entries()[0].delivery, SnapshotDeliveryState::NeverSent));
+        target.validate().unwrap();
+    }
+
+    #[test]
+    fn confirm_attached_grant_authorization_clears_only_auth_recovery_attention() {
+        let mut auth_blocked = session("/docs/auth.docx");
+        auth_blocked.attention = Some(AttentionState {
+            reason: AttentionReason::AuthorizationRecoveryRequired,
+            snapshot_id: None,
+            detected_at_epoch_seconds: 1,
+        });
+        auth_blocked.sync_phase = SyncPhase::NeedsAttention;
+
+        assert_eq!(
+            auth_blocked
+                .confirm_attached_grant_authorization("server-scope-1", 2, 10)
+                .unwrap(),
+            StateTransitionResult::Changed
+        );
+        assert!(auth_blocked.attention.is_none());
+        assert_eq!(auth_blocked.sync_phase, SyncPhase::Idle);
+        auth_blocked.validate().unwrap();
+
+        let mut conflict = session("/docs/conflict.docx");
+        conflict.attention = Some(AttentionState {
+            reason: AttentionReason::ContentConflict,
+            snapshot_id: None,
+            detected_at_epoch_seconds: 1,
+        });
+        conflict.sync_phase = SyncPhase::NeedsAttention;
+        conflict
+            .confirm_attached_grant_authorization("server-scope-1", 1, 10)
+            .unwrap();
+        assert_eq!(
+            conflict.attention.as_ref().map(|attention| &attention.reason),
+            Some(&AttentionReason::ContentConflict)
+        );
+    }
+
+    #[test]
+    fn missing_working_file_removal_and_deferred_grant_revocation_preserve_invariants() {
+        let mut target = session("/docs/missing.docx");
+        target.attention = Some(AttentionState {
+            reason: AttentionReason::WorkingFileMissing,
+            snapshot_id: None,
+            detected_at_epoch_seconds: 1,
+        });
+        target.sync_phase = SyncPhase::NeedsAttention;
+
+        // Watching session cannot be retired.
+        assert_ne!(
+            target.missing_working_file_removal_eligibility(true),
+            RemovalEligibility::Eligible
+        );
+
+        target.stop_watching().unwrap();
+        // Must confirm the working file is still absent.
+        assert_ne!(
+            target.missing_working_file_removal_eligibility(false),
+            RemovalEligibility::Eligible
+        );
+        assert_eq!(
+            target.missing_working_file_removal_eligibility(true),
+            RemovalEligibility::Eligible
+        );
+
+        // Simulate offline server revocation: grant blob stays protected until retry succeeds.
+        target.mark_removed_missing_working_file(true, false, 20).unwrap();
+        assert!(matches!(target.lifecycle, TargetLifecycle::Removed { .. }));
+        assert!(target.pending_grant_revocation);
+        assert!(!target.grant.is_revoked());
+        target.validate().unwrap();
+
+        // Once server revocation succeeds later, the DPAPI blob is wiped.
+        target.complete_pending_grant_revocation(30);
+        assert!(!target.pending_grant_revocation);
+        assert!(target.grant.is_revoked());
+        assert!(target.grant.envelope().protected_bytes().is_empty());
         target.validate().unwrap();
     }
 

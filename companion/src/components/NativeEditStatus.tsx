@@ -140,35 +140,54 @@ function stateChangedText(session: NativeEditSessionStatus): string {
   });
 }
 
+function mergeSessionWithDetails(
+  session: NativeEditSessionStatus,
+  previousById: Map<string, NativeEditSessionStatus>
+): NativeEditSessionStatus {
+  const prior = previousById.get(session.sessionId);
+  if (!prior) return session;
+  const priorHasDetails = prior.appUseAvailable || prior.localSafety !== "unavailable";
+  const nextHasDetails = session.appUseAvailable || session.localSafety !== "unavailable";
+  if (
+    nextHasDetails ||
+    !priorHasDetails ||
+    prior.observation !== session.observation ||
+    prior.stateChangedAtEpochSeconds !== session.stateChangedAtEpochSeconds
+  ) {
+    return session;
+  }
+  const actions =
+    prior.actions.includes("remove_local_copy") && !session.actions.includes("remove_local_copy")
+      ? [...session.actions, "remove_local_copy" as const]
+      : session.actions;
+  return {
+    ...session,
+    localSafety: prior.localSafety,
+    appNames: prior.appNames,
+    appUseAvailable: prior.appUseAvailable,
+    reclaimableBytes: prior.reclaimableBytes,
+    actions,
+  };
+}
+
 function mergeBasicStatus(previous: NativeEditStatusResponse | null, next: NativeEditStatusResponse): NativeEditStatusResponse {
   if (!previous) return next;
-  const previousById = new Map(previous.sessions.map((session) => [session.sessionId, session]));
+  const previousById = new Map<string, NativeEditSessionStatus>();
+  for (const session of previous.retainedCopies ?? []) {
+    previousById.set(session.sessionId, session);
+  }
+  for (const session of previous.sessions) {
+    previousById.set(session.sessionId, session);
+  }
+  const sessions = next.sessions.map((session) => mergeSessionWithDetails(session, previousById));
+  const retainedCopies = next.retainedCopies?.map((session) => mergeSessionWithDetails(session, previousById));
+  const mergedForTotal = retainedCopies ?? sessions;
+  const reclaimableBytes = mergedForTotal.reduce((sum, session) => sum + (session.reclaimableBytes ?? 0), 0);
   return {
     ...next,
-    sessions: next.sessions.map((session) => {
-      const prior = previousById.get(session.sessionId);
-      if (
-        !prior ||
-        session.appUseAvailable ||
-        !prior.appUseAvailable ||
-        prior.observation !== session.observation ||
-        prior.stateChangedAtEpochSeconds !== session.stateChangedAtEpochSeconds
-      ) {
-        return session;
-      }
-      const actions =
-        prior.actions.includes("remove_local_copy") && !session.actions.includes("remove_local_copy")
-          ? [...session.actions, "remove_local_copy" as const]
-          : session.actions;
-      return {
-        ...session,
-        localSafety: prior.localSafety,
-        appNames: prior.appNames,
-        appUseAvailable: prior.appUseAvailable,
-        reclaimableBytes: prior.reclaimableBytes,
-        actions,
-      };
-    }),
+    sessions,
+    ...(retainedCopies ? { retainedCopies } : {}),
+    reclaimableBytes,
   };
 }
 

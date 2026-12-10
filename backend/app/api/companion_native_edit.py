@@ -335,6 +335,10 @@ class NativeEditBodyError(ValueError):
         self.code = code
 
 
+class _SMBReconciliationChangedError(OSError):
+    """Raised when the SMB file size changes while calculating its reconciliation digest."""
+
+
 def _now() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -814,7 +818,7 @@ async def _remote_reconciliation(
                 on_progress()
                 last_progress = monotonic()
         if file_info.size is not None and size != file_info.size:
-            raise IOError("The SMB file changed while Companion reconciliation calculated its digest")
+            raise _SMBReconciliationChangedError("The SMB file changed while Companion reconciliation calculated its digest")
         return NativeEditRemoteContent(
             state="present",
             sha256=digest.hexdigest(),
@@ -1608,8 +1612,51 @@ async def _acquire_native_lock(
     except Exception as error:
         session.delete(lock)
         session.commit()
-        if isinstance(error, FileNotFoundError | PermissionError | IsADirectoryError | TimeoutError):
+        if isinstance(error, _SMBReconciliationChangedError):
+            _raise_native_edit_error(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                code="smb_temporarily_busy",
+                message=str(error),
+                recoverable=True,
+            )
+        if isinstance(error, SMBOSError | SMBResponseException):
+            ntstatus = error.ntstatus if isinstance(error, SMBOSError) else error.status
+            if ntstatus == NtStatus.STATUS_ACCESS_DENIED:
+                raise file_target_http_error(PermissionError(str(error))) from error
+            if ntstatus in {NtStatus.STATUS_OBJECT_NAME_NOT_FOUND, NtStatus.STATUS_OBJECT_PATH_NOT_FOUND}:
+                raise file_target_http_error(FileNotFoundError(str(error))) from error
+            if ntstatus == NtStatus.STATUS_FILE_IS_A_DIRECTORY:
+                raise file_target_http_error(IsADirectoryError(str(error))) from error
+            if ntstatus == NtStatus.STATUS_NOT_A_DIRECTORY:
+                raise file_target_http_error(NotADirectoryError(str(error))) from error
+            code = (
+                "smb_temporarily_busy"
+                if ntstatus
+                in {
+                    NtStatus.STATUS_SHARING_VIOLATION,
+                    NtStatus.STATUS_DELETE_PENDING,
+                    NtStatus.STATUS_INSUFFICIENT_RESOURCES,
+                }
+                else "file_unavailable"
+            )
+            _raise_native_edit_error(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                code=code,
+                message="The SMB file could not be reconciled right now. Companion will retry automatically.",
+                recoverable=True,
+            )
+        if isinstance(
+            error,
+            FileNotFoundError | PermissionError | IsADirectoryError | NotADirectoryError | TimeoutError | SMBOperationTimeout,
+        ):
             raise file_target_http_error(error) from error
+        if isinstance(error, OSError):
+            _raise_native_edit_error(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                code="file_unavailable",
+                message="The SMB file could not be read for reconciliation. Companion will retry automatically.",
+                recoverable=True,
+            )
         raise
     _store_remote_reconciliation(lock, remote, session)
 
