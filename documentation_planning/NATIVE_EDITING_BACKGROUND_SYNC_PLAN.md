@@ -1,6 +1,6 @@
 # Native Editing Background Sync Plan
 
-Status: Implemented in code. The product decisions below are accepted. Automated backend, browser, Companion, localization, documentation, and Windows cross-compile checks pass. Representative Windows editor, SMB server, mapped-write, Restart Manager, and cross-account DPAPI tests remain required release validation because they need a Windows host.
+Status: Initial implementation complete; post-review fixes and scope refinements are defined in the [Addendum: Post-implementation review fixes and scope decisions](#addendum-post-implementation-review-fixes-and-scope-decisions). Representative Windows editor, SMB server, mapped-write, Restart Manager, and cross-account DPAPI tests remain required release validation because they need a Windows host.
 
 ## Goal and scope
 
@@ -360,3 +360,122 @@ Before starting Phase 2, test a delayed rename with no conclusive receipt. Estab
 14. A new working copy uses the exact SMB basename when the local operating system supports it. Otherwise, Companion persists a deterministic, readable OS-safe local basename. The canonical SMB target never changes, and Companion status shows both names when they differ.
 15. Authorized background sync continues without user action after long idle periods and after Companion or Windows restarts. Normal expiry of short-lived credentials does not require a browser sign-in.
 16. SMB publication does not inspect, preserve, or change ACLs. The replacement can have different permissions, including broader read access. This risk is accepted and does not restrict eligible SMB configurations.
+
+## Addendum: Post-implementation review fixes and scope decisions
+
+A review of commits `a37d0621`, `c0e89f98`, and `50b68bbc` confirmed that the core design (DB schema, protected SMB handle rename in `.sambee`, Windows RH-oplock capture, DPAPI protection, and browser status/toast UX) is sound, but found security, concurrency, storage-accounting, and UX bugs, plus dead code concentrated in the Companion runtime layer.
+
+Keep the existing implementation and apply the scoped decisions, fixes, and targeted cleanup below. Do not rewrite working modules from scratch.
+
+### Accepted scope updates
+
+These two decisions update Sections 4 and 5 of this plan:
+
+1. **Conflict resolution drops `Use SMB version` in favor of confirmed `Discard local edits` (supersedes Section 4, items 2–4 of "Resolve a content conflict"):**
+   - Do not implement in-place Windows file replacement (`Use SMB version`). Remove the unreachable `SmbResetIntent` and `UseSmbVersion` code, commands, routes, UI strings, and tests.
+   - Add an explicit **Discard local edits** action for stopped (`Not watching`) conflicted target sessions when no publication is uncertain and no capture is pending.
+   - Before removal, ask the user to close the affected document, show which local version will be discarded, and show the estimated reclaimed space. Unless Sambee already confirmed that exact local digest in an SMB conflict copy (`confirmed_conflict_copy_digest`), require explicit confirmation that the user saved the edit elsewhere or agrees to discard it.
+   - Verify the working file's identity and digest directly on an open protected handle, delete only that verified working file via `remove_confirmed_file` (never siblings or SMB files), clean up its conflicted snapshot, revoke its target grant, and mark the target session **Removed**. Reopening the file from Sambee then starts a fresh session with the current SMB version.
+2. **Pragmatic v1 grant revocation (refines Section 4, item 1):**
+   - Keep live account-level revocation (`user.is_active`, `expires_at`, and `user.token_version` checks on password change, sign-out-all, OIDC re-linking, and admin disable/reset).
+   - Add grant-authenticated target-session self-revocation (`POST /api/companion/native-edit/v1/grants/revoke`) so Companion revokes a target's grant on the server and wipes its local DPAPI grant blob whenever a local copy is removed (both normal **Remove local copy** and **Discard local edits**).
+   - Remove the unused browser-only `DELETE /api/companion/native-edit/v1/grants/{grant_id}` endpoint. Do not build a server-side Companion device registry or per-device management UI in this release; document that revoking a lost device uses account session revocation or a password change.
+
+### 1. Backend security and contract fixes
+
+Apply these surgical fixes in [security.py](../backend/app/core/security.py), [connections.py](../backend/app/api/connections.py), and [companion_native_edit.py](../backend/app/api/companion_native_edit.py):
+
+1. **Block native-edit JWTs from browser authentication (Critical):** Reject `payload.get("native_edit")` and token classes `native_edit_uri_bootstrap` and `native_edit_operation` in `_reject_non_browser_token`. Add tests proving both token types fail with `401` on standard user and admin endpoints.
+2. **Unify connection destination comparison:** Extract one shared destination-normalization helper used by both `update_connection` and `companion_native_edit.py`. Normalize `host` and `share_name` identically, and keep `path_prefix` case-sensitive so case-sensitive Samba shares are not misclassified. Ensure `destination_revision` increments whenever the canonical destination changes so active grants and reopen checks can never drift into `active_grant_destination_mismatch`.
+3. **Fence `READY` intents before retry and prevent multiple active intents:**
+   - Block creating a new non-copy save intent while any prior non-copy intent for the target is still in `READY`, `STREAMING`, `DISPATCHING`, or `UNCERTAIN`.
+   - Add an explicit server-side atomic cancel/fence step (or fence inside an explicit `POST /publications/{save_id}/cancel` when `state == READY`) that transitions `READY` to `FAILED` (`retryable=True`) with a conclusive receipt before Companion discards the old `save_id`. A delayed `PUT` then cannot claim the abandoned `READY` intent.
+4. **Return existing receipts on concurrent intent conflicts:** On `IntegrityError` in `create_native_edit_save_intent` and `create_native_edit_save_as_copy_intent`, query `NativeEditPublicationReceipt` for the winning `save_id` instead of passing `None`.
+5. **Separate missing-path errors from permission revocation:** Record distinct failure codes for `FileNotFoundError`, `IsADirectoryError`, and `NotADirectoryError` instead of grouping them under `smb_access_failure` (which maps to `WriteAccessRevoked`).
+6. **Remove dead backend paths:** Remove unused `POST /capabilities`, unused browser-only `DELETE /grants/{grant_id}` (replaced by grant self-revoke), unused `POST /locks/{lock_id}/renew` (its current implementation re-hashes the full SMB file and is never called; long transfers can rely on heartbeat + lock recovery if a short-lived token expires), and the leftover `SAVE_AS_COPY` branch inside `POST /publications/intents`.
+
+### 2. Companion runtime correctness, concurrency, and storage fixes
+
+Fix these root causes in [automatic_runtime.rs](../companion/src-tauri/src/sync/automatic_runtime.rs), [automatic.rs](../companion/src-tauri/src/sync/automatic.rs), [native_edit_client.rs](../companion/src-tauri/src/sync/native_edit_client.rs), and [lib.rs](../companion/src-tauri/src/lib.rs):
+
+1. **Serialize all per-target state mutations and narrow `open_gate`:**
+   - Acquire `target_lock(&identity)` in `open_existing_session`, `retry_sync`, `check_receipt`, and `keep_local_only`, and always reload the latest `TargetSession` inside the lock before mutating or persisting.
+   - Hold `open_gate` only during target-session admission/lookup, never across downloads or `prompt_for_app_selection`. Concurrent opens must succeed, and storage or recovery commands must not block while an app picker is open.
+2. **Fix recovery, retry, and `Save as copy` transitions:**
+   - `retry_sync`: clear only recoverable transient attention reasons (such as `RemoteStateUnverified`) inside `target_lock` before waking publication. Never clear `ContentConflict`, `WriteAccessRevoked`, `DestinationRevisionChanged`, or `AuthorizationRecoveryRequired`.
+   - `Save as copy`: keep the conflicted snapshot in `queue` while recording `confirmed_conflict_copy_digest` and `confirmed_conflict_copy_path`, rather than deleting it immediately. This keeps **Download edited copy** and **Discard local edits** working and prevents the worker from re-capturing the unchanged conflicted file 5 seconds later. Allow **Save as copy** on stopped (`NotWatching`) conflicted sessions.
+   - Receipt lookup: never treat `404 receipt_not_found` after a content upload attempt as conclusive proof that the save did not publish. Only transition back to retryable on a conclusive server `FAILED` receipt (including a server-fenced `READY` cancellation).
+   - Client error classification: keep `save_not_found`, `content_length_mismatch`, `content_digest_mismatch`, `save_id_reused`, and `save_state_changed` distinct from `WriteAccessRevoked` and `ContentConflict`.
+3. **Fix capture attention handling and storage backoff:**
+   - In `process_session_capture`, update the local `session` binding after `clear_recoverable_local_attention` so stale `attention` is never re-persisted during `begin_capture`.
+   - Back off failed capture storage reservations instead of clearing attention, hashing the entire working file, failing reservation, and re-writing the journal every 5 seconds.
+4. **Fix local removal and Restart Manager execution:**
+   - In `remove_local_copy` (and **Discard local edits**), verify `FileIdentity`, byte length, and SHA-256 directly on a protected open handle with zero temporary file copies, then delete via `remove_confirmed_file`. Space reclamation must work when the disk or budget is full.
+   - Move all `restart_manager::query_using_applications` calls onto `spawn_blocking`. When Restart Manager fails, mark app detection as `Unavailable` without downgrading verified `local_safety` to `Unavailable`.
+5. **Fix downloads, lock heartbeat, and autostart:**
+   - Accept chunked downloads that omit `Content-Length` while still enforcing reconciled `expected_size` and `expected_sha256` (and wire `grow_reservation` if a download path has no pre-declared size).
+   - Call `sync_all().await` on the downloaded staging file before renaming it to the working path.
+   - Send lock heartbeats every 30 seconds (`HEARTBEAT_INTERVAL_SECONDS`) instead of clamping the 600-second token-renewal hint to 60 seconds.
+   - Call `enable_autostart_if_needed` when a new watched session starts or resumes watching, not only on Companion restart.
+6. **Fix legacy migration isolation and startup bounds:**
+   - Do not auto-adopt legacy `operation.json` sidecars into a Sambee account session without verifiable account ownership; retain them as local-only export/discard migration items so one account on a shared Windows profile cannot adopt another account's unsynced copy.
+   - Remove the `open_uri` overwrite that forced cleared migration `attention` back to `RemoteStateUnverified`.
+   - Do not silently drop watched sessions at `1,024` journals on startup (load all active sessions; separate or archive terminal `Removed` journals). Do not persist `scan_complete = true` if the legacy migration scan hit truncation or I/O errors; surface the incomplete scan in recovery status.
+7. **Fix storage accounting double-counting and idle disk/tray churn:**
+   - Exclude files owned by active `outstanding_reservations` from `PartialTransfer` counts in `rebuild_storage_accounting` so in-flight transfers are never counted twice.
+   - Commit reservations and persist session state under the same accounting synchronization so `rebuild_storage_accounting` cannot pre-register an `entry_id` before `commit_reservation`.
+   - Persist `storage-accounting.json` only when accounting values actually change, not on every 5-second idle tick.
+   - Remove the duplicate 5-second tray rebuild loop in [lib.rs](../companion/src-tauri/src/lib.rs), rebuild the tray menu only when the projected tray snapshot changes, exclude `Removed` sessions from tray session items, and track dirty target identities in a set instead of clearing one boolean `watcher_dirty` flag on a 16-session slice.
+
+### 3. Unified status projection and storage-management UI completeness
+
+1. **One shared Rust projection module:** Extract one projection function in Companion Rust that computes session display state, overall status, tray summary, and allowed actions from `TargetSession` + health. Use it in [commands/native_edit.rs](../companion/src-tauri/src/commands/native_edit.rs), [server/native_edit.rs](../companion/src-tauri/src/server/native_edit.rs), and [lib.rs](../companion/src-tauri/src/lib.rs):
+   - Never offer `retry_sync` while `waiting_for_writer` is true.
+   - Expose verified local-only resume and authorization recovery in both Companion UI and browser UI.
+   - Return `UpdateRequired` from `ContractAssessment::connection_status` when `companion_version_supported == false`.
+2. **Complete storage-management UI details:**
+   - Include `siblings_bytes` and `reclaimable_bytes` in `NativeEditStorageStatus` and render them in both [CompanionStatusDialog.tsx](../frontend/src/components/FileBrowser/CompanionStatusDialog.tsx) and [NativeEditStatus.tsx](../companion/src/components/NativeEditStatus.tsx).
+   - Show estimated reclaimed space and ask the user to close affected documents in every removal and discard confirmation dialog.
+   - Return full retained-copy storage inventory separately from the bounded recent-activity list, and compute aggregate toolbar status across all active sessions so older attention items are never hidden by list truncation.
+3. **Toolbar styling:** Use neutral toolbar icon styling for `not_paired` (reserve warning color for actionable states such as `pairing_required`, `update_required`, and `unreachable`) and show **Set up Companion** when unpaired and unreachable.
+
+### 4. Targeted refactoring and anti-overengineering guardrails
+
+Refactor only where complexity directly caused bugs or dead code:
+
+- **Do refactor:**
+  - Split [automatic_runtime.rs](../companion/src-tauri/src/sync/automatic_runtime.rs) (~4,115 production lines) into small, single-purpose submodules under `companion/src-tauri/src/sync/runtime/` (`mod.rs`, `open.rs`, `worker.rs`, `recovery.rs`, `accounting.rs`, `migration.rs`).
+  - Extract one shared `status_projection.rs` used by the localhost server, Tauri commands, and tray menu.
+  - Remove module-wide `#[allow(dead_code)]` from [sync/mod.rs](../companion/src-tauri/src/sync/mod.rs) and [lib.rs](../companion/src-tauri/src/lib.rs) so the compiler catches dead code automatically.
+  - Delete dead code: the `UseSmbVersion` / `SmbResetIntent` stack, unused `StorageAccounting` methods, unused backend endpoints and client `renew_lock`, and the no-op `connection_capabilities` array threaded across 6 frontend/Companion layers (use the global capability until real per-connection negotiation is needed).
+  - Replace the ~110-line hand-rolled partial grapheme splitter in [automatic.rs](../companion/src-tauri/src/sync/automatic.rs) with the maintained `unicode-segmentation` crate (following the dependency update workflow).
+- **Do not overengineer:**
+  - Do not introduce a generic actor framework, event bus, or abstract storage/repository trait hierarchy over `AutomaticTargetStore` or SQLite.
+  - Do not rewrite working modules (`models/native_edit.py`, `migrations.py`, `storage/smb.py`, `native_edit_safety/*`, frontend dialog shell, or localization infrastructure).
+  - Do not add server-side device-management tables or UI (deferred by Decision 2).
+  - Do not add complex backend auth/contract response caching unless real load testing requires it, and never weaken per-request account isolation.
+
+### 5. Execution order, effort, and risk
+
+| Step | Scope | Effort and risk |
+|---|---|---|
+| 1. Backend security & contract fixes | Block native-edit JWTs in `security.py`, unify destination normalization, fence `READY` intents, fix `IntegrityError` receipts and error codes, add grant self-revoke, remove dead endpoints. | **Low effort, low risk.** High security impact; do first. |
+| 2. Companion runtime fixes & modular split | Split `automatic_runtime.rs`, fix per-target locking, narrow `open_gate`, fix accounting double-counting/race, handle-only removal, `retry_sync`, `Save as copy` snapshot retention, chunked download + `sync_all()`, 30s heartbeat, autostart, migration isolation, and idle 5s churn. Remove `#[allow(dead_code)]`. | **Medium effort, medium risk.** Highest maintenance and reliability payoff. |
+| 3. Option B conflict discard & dead-code removal | Remove `UseSmbVersion` / `SmbResetIntent` (~500 lines), add confirmed **Discard local edits** for stopped conflicted sessions, wire grant self-revoke on removal, remove `connection_capabilities` no-op plumbing, switch grapheme truncation to `unicode-segmentation`. | **Low–medium effort, low risk.** Net code reduction. |
+| 4. Shared projection, UI gaps, i18n, and `4.0` docs | Share one Rust status/action projection across tray/commands/localhost API, finish storage-management UI (siblings, reclaimable space, confirmation estimates, full storage inventory), fix `not_paired` toolbar styling, update 12 locale catalogs and `4.0` docs. | **Low–medium effort, low risk.** |
+| 5. Verification & Windows host testing | Run backend, frontend, Companion, localization (`--release`), and Windows cross-compile checks, then run the required Windows + SMB host tests. | **Medium effort (requires Windows host).** |
+
+### Additional verification cases
+
+Add automated tests for:
+
+- Native-edit URI and operation tokens rejected (`401`) on standard and admin browser APIs.
+- Case-only and trailing-dot connection updates keeping grants valid, and case-sensitive `path_prefix` edits advancing `destination_revision`.
+- Cancelled/fenced `READY` intent rejecting a delayed `PUT`, and concurrent `IntegrityError` returning an existing receipt.
+- `remove_local_copy` and **Discard local edits** succeeding without creating any temporary copy, revoking the target grant, and wiping the DPAPI blob.
+- **Save as copy** retaining the conflict snapshot for download/discard, working on stopped conflicted sessions, and not triggering a duplicate re-capture.
+- `retry_sync` recovering `RemoteStateUnverified` while leaving `ContentConflict` and `WriteAccessRevoked` blocked.
+- Reopen serialized with concurrent worker capture/publication so no save ID or uncertain state is lost.
+- Accounting tests verifying zero double-counting of active partials and zero `commit_reservation` races.
+- Chunked downloads without `Content-Length`, multi-account legacy migration isolation, and aggregate status detecting attention items past session #64.
+
