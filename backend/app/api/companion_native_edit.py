@@ -21,7 +21,7 @@ from joserfc.errors import ExpiredTokenError, JoseError
 from pydantic import StrictBool, field_validator
 from smbprotocol.exceptions import SMBOSError, SMBResponseException
 from smbprotocol.header import NtStatus
-from sqlalchemy import update
+from sqlalchemy import delete, update
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, SQLModel, col, select
 from sqlmodel._compat import SQLModelConfig
@@ -344,6 +344,10 @@ class NativeEditBodyError(ValueError):
 
 class _SMBReconciliationChangedError(OSError):
     """Raised when the SMB file size changes while calculating its reconciliation digest."""
+
+
+class _EditLockVanishedError(RuntimeError):
+    """Raised when an acquired edit lock disappears during reconciliation."""
 
 
 def _now() -> datetime:
@@ -841,23 +845,34 @@ async def _remote_reconciliation(
 
 
 def _refresh_lock_heartbeat(session: Session, lock_id: uuid.UUID) -> None:
-    """Keep an in-progress reconciliation lock alive without extending a deleted lock."""
+    """Keep an in-progress reconciliation lock alive and fail fast if it vanished."""
 
-    lock = session.get(EditLock, lock_id)
-    if lock is None:
-        return
-    lock.last_heartbeat = _now()
-    session.add(lock)
+    result = session.connection().execute(
+        update(EditLock).where(col(EditLock.id) == lock_id).values(last_heartbeat=_now())
+    )
     session.commit()
+    if result.rowcount != 1:
+        raise _EditLockVanishedError("The automatic edit lock was removed during reconciliation")
 
 
-def _store_remote_reconciliation(lock: EditLock, remote: NativeEditRemoteContent, session: Session) -> None:
-    lock.remote_content_state = remote.state
-    lock.remote_content_sha256 = remote.sha256
-    lock.remote_content_size = remote.size
-    session.add(lock)
+def _store_remote_reconciliation(lock_id: uuid.UUID, remote: NativeEditRemoteContent, session: Session) -> EditLock:
+    result = session.connection().execute(
+        update(EditLock)
+        .where(col(EditLock.id) == lock_id)
+        .values(
+            remote_content_state=remote.state,
+            remote_content_sha256=remote.sha256,
+            remote_content_size=remote.size,
+        )
+    )
     session.commit()
-    session.refresh(lock)
+    if result.rowcount != 1:
+        raise _EditLockVanishedError("The automatic edit lock was removed during reconciliation")
+    session.expire_all()
+    refreshed = session.get(EditLock, lock_id)
+    if refreshed is None:
+        raise _EditLockVanishedError("The automatic edit lock was removed during reconciliation")
+    return refreshed
 
 
 async def _choose_save_as_copy_destination(connection: Connection, target_path: str) -> str:
@@ -1484,8 +1499,7 @@ async def exchange_native_edit_grant(
                 message="The existing background grant does not match the verified connection destination",
             )
 
-        if not body.replace_unavailable_grant:
-            existing_grant.user_token_version = user.token_version
+        if not body.replace_unavailable_grant and existing_grant.user_token_version == user.token_version:
             existing_grant.companion_version = companion_version
             existing_grant.platform = platform
             existing_grant.last_used_at = _now()
@@ -1495,7 +1509,11 @@ async def exchange_native_edit_grant(
             return _grant_exchange_response(existing_grant, grant_token=None, attached=True)
 
         existing_grant.revoked_at = _now()
-        existing_grant.revocation_reason = "replaced_unavailable_grant"
+        existing_grant.revocation_reason = (
+            "account_token_version_changed"
+            if existing_grant.user_token_version != user.token_version
+            else "replaced_unavailable_grant"
+        )
         existing_grant.last_used_at = _now()
         session.add(existing_grant)
         session.flush()
@@ -1537,6 +1555,12 @@ async def exchange_native_edit_grant(
         ).one_or_none()
         if attached_grant is None:
             raise
+        if attached_grant.user_token_version != user.token_version:
+            _raise_native_edit_error(
+                status_code=status.HTTP_409_CONFLICT,
+                code="grant_replacement_conflict",
+                message="The active grant was revoked by an account security change. Retry to issue a fresh grant.",
+            )
         attached_grant.last_used_at = _now()
         session.add(attached_grant)
         session.commit()
@@ -1611,15 +1635,30 @@ async def _acquire_native_lock(
                 recoverable=True,
             )
         raise
+    lock_id = lock.id
     try:
         remote = await _remote_reconciliation(
             connection,
             context.grant.target_path,
-            on_progress=lambda: _refresh_lock_heartbeat(session, lock.id),
+            on_progress=lambda: _refresh_lock_heartbeat(session, lock_id),
         )
+        lock = _store_remote_reconciliation(lock_id, remote, session)
     except Exception as error:
-        session.delete(lock)
+        if not session.is_active:
+            session.rollback()
+        session.connection().execute(delete(EditLock).where(col(EditLock.id) == lock_id))
         session.commit()
+        if isinstance(error, _EditLockVanishedError):
+            session.expire_all()
+            current_connection = session.get(Connection, context.grant.connection_id)
+            if current_connection is not None:
+                _require_current_destination(context.grant, current_connection, context.user)
+            _raise_native_edit_error(
+                status_code=status.HTTP_404_NOT_FOUND,
+                code="lock_lost",
+                message="The automatic edit lock was lost during SMB reconciliation. Companion will retry.",
+                recoverable=True,
+            )
         if isinstance(error, _SMBReconciliationChangedError):
             _raise_native_edit_error(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -1666,7 +1705,6 @@ async def _acquire_native_lock(
                 recoverable=True,
             )
         raise
-    _store_remote_reconciliation(lock, remote, session)
 
     token = _create_operation_token(context=context, lock=lock)
     return (
@@ -2330,17 +2368,31 @@ async def _execute_native_edit_upload(
             message=str(error),
         )
     except ClientDisconnect:
+        if before_publish_completed:
+            _record_uncertain(
+                session,
+                intent,
+                "The client disconnected after the protected rename was dispatched",
+            )
+            _raise_native_edit_error(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                code="publication_result_unknown",
+                message="The SMB rename outcome was not confirmed. Check the receipt before retrying.",
+                recoverable=True,
+                mutation_uncertain=True,
+            )
         _record_failure(
             session,
             intent,
             code="request_interrupted",
             message="The native-edit request ended before protected publication was dispatched",
-            retryable=False,
+            retryable=True,
         )
         _raise_native_edit_error(
             status_code=status.HTTP_409_CONFLICT,
             code="request_interrupted",
             message="The native-edit request ended before protected publication was dispatched",
+            recoverable=True,
         )
     except SMBMutationUncertain as error:
         _record_uncertain(session, intent, str(error))
@@ -2464,7 +2516,8 @@ async def _execute_native_edit_upload(
             message=str(error),
         )
     except asyncio.CancelledError:
-        session.rollback()
+        if not session.is_active:
+            session.rollback()
         session.refresh(intent)
         if before_publish_completed:
             _record_uncertain(
@@ -2478,7 +2531,7 @@ async def _execute_native_edit_upload(
                 intent,
                 code="request_cancelled",
                 message="The native-edit request was cancelled before rename dispatch",
-                retryable=False,
+                retryable=True,
             )
         raise
     except Exception as error:

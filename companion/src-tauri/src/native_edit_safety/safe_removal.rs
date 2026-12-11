@@ -78,8 +78,8 @@ mod windows_impl {
     use crate::native_edit_safety::file_identity::{
         resolve_relative_path,
         windows::{
-            expected_resolved_path, final_path, inspect_regular_file, open_regular_file, path_matches, RegularFileError,
-            DELETE_GUARD_SHARE_MODE,
+            attributes, expected_resolved_path, final_path, inspect_regular_file, open_regular_file, path_matches, set_attributes,
+            RegularFileError, DELETE_GUARD_SHARE_MODE,
         },
     };
     use crate::native_edit_safety::WIN32_ERROR_CODE_MASK;
@@ -90,8 +90,8 @@ mod windows_impl {
     use std::path::Path;
     use windows::Win32::Foundation::{ERROR_SHARING_VIOLATION, HANDLE};
     use windows::Win32::Storage::FileSystem::{
-        FileDispositionInfoEx, SetFileInformationByHandle, DELETE, FILE_DISPOSITION_FLAG_DELETE, FILE_DISPOSITION_INFO_EX,
-        FILE_GENERIC_READ,
+        FileDispositionInfoEx, SetFileInformationByHandle, DELETE, FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_READONLY,
+        FILE_DISPOSITION_FLAG_DELETE, FILE_DISPOSITION_INFO_EX, FILE_GENERIC_READ, FILE_READ_ATTRIBUTES, FILE_WRITE_ATTRIBUTES,
     };
 
     const READ_CHUNK_BYTES: usize = 64 * 1024;
@@ -111,8 +111,12 @@ mod windows_impl {
         let expected_path =
             expected_resolved_path(private_workspace, selected_relative_path).map_err(|_| SafeRemovalError::RedirectedPath)?;
 
-        let (mut file, initial) = open_regular_file(&selected_path, FILE_GENERIC_READ.0 | DELETE.0, DELETE_GUARD_SHARE_MODE)
-            .map_err(classify_regular_file_error)?;
+        let (mut file, initial) = open_regular_file(
+            &selected_path,
+            FILE_GENERIC_READ.0 | DELETE.0 | FILE_READ_ATTRIBUTES.0 | FILE_WRITE_ATTRIBUTES.0,
+            DELETE_GUARD_SHARE_MODE,
+        )
+        .map_err(classify_regular_file_error)?;
         let actual_path = final_path(&file).map_err(SafeRemovalError::ReadIo)?;
         if !path_matches(&actual_path, &expected_path) {
             return Err(SafeRemovalError::RedirectedPath);
@@ -150,20 +154,33 @@ mod windows_impl {
             return Err(SafeRemovalError::RedirectedPath);
         }
 
+        let current_attributes = attributes(&file).map_err(SafeRemovalError::ReadIo)?.FileAttributes;
+        let read_only = current_attributes & FILE_ATTRIBUTE_READONLY.0 != 0;
+        if read_only {
+            let writable = current_attributes & !FILE_ATTRIBUTE_READONLY.0;
+            let next_attributes = if writable == 0 { FILE_ATTRIBUTE_NORMAL.0 } else { writable };
+            set_attributes(&file, next_attributes).map_err(SafeRemovalError::ReadIo)?;
+        }
+
         let disposition = FILE_DISPOSITION_INFO_EX {
             Flags: FILE_DISPOSITION_FLAG_DELETE,
         };
-        unsafe {
+        let disposition_result = unsafe {
             SetFileInformationByHandle(
                 HANDLE(file.as_raw_handle()),
                 FileDispositionInfoEx,
                 std::ptr::from_ref(&disposition).cast(),
                 size_of::<FILE_DISPOSITION_INFO_EX>() as u32,
             )
+        };
+        if let Err(error) = disposition_result {
+            if read_only {
+                let _ = set_attributes(&file, current_attributes);
+            }
+            return Err(SafeRemovalError::RemoveFailed {
+                code: (error.code().0 as u32) & WIN32_ERROR_CODE_MASK,
+            });
         }
-        .map_err(|error| SafeRemovalError::RemoveFailed {
-            code: (error.code().0 as u32) & WIN32_ERROR_CODE_MASK,
-        })?;
         drop(file);
 
         match std::fs::symlink_metadata(&selected_path) {
@@ -189,9 +206,12 @@ mod windows_impl {
 
 #[cfg(test)]
 mod tests {
-    use super::{remove_confirmed_file, RemovalExpectation, SafeRemovalError};
+    use super::{remove_confirmed_file, RemovalExpectation};
+    #[cfg(not(windows))]
+    use super::SafeRemovalError;
     #[cfg(windows)]
     use crate::native_edit_safety::protected_capture::{capture_protected_file, CaptureLimits, CaptureRequest};
+    #[cfg(not(windows))]
     use crate::native_edit_safety::FileIdentity;
     use std::path::Path;
 
@@ -242,5 +262,34 @@ mod tests {
         assert_eq!(removed.byte_len, capture.byte_len);
         assert!(!selected.exists());
         assert!(sibling.is_file());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn removes_read_only_confirmed_file() {
+        let workspace = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(workspace.path().join("selected")).unwrap();
+        std::fs::create_dir_all(workspace.path().join("snapshots")).unwrap();
+        let selected = workspace.path().join("selected/readonly.bin");
+        std::fs::write(&selected, b"confirmed readonly").unwrap();
+        let mut permissions = std::fs::metadata(&selected).unwrap().permissions();
+        permissions.set_readonly(true);
+        std::fs::set_permissions(&selected, permissions).unwrap();
+        let capture = capture_protected_file(CaptureRequest {
+            private_workspace: workspace.path(),
+            selected_relative_path: Path::new("selected/readonly.bin"),
+            staging_directory_relative_path: Path::new("snapshots"),
+            limits: CaptureLimits::default(),
+        })
+        .unwrap();
+
+        let removed = remove_confirmed_file(
+            workspace.path(),
+            Path::new("selected/readonly.bin"),
+            RemovalExpectation::new(capture.file_identity(), capture.sha256, capture.byte_len),
+        )
+        .unwrap();
+        assert_eq!(removed.byte_len, capture.byte_len);
+        assert!(!selected.exists());
     }
 }

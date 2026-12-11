@@ -73,7 +73,7 @@ Companion keeps local data while access, connection, lock, or publication status
 - **Temporary connection problem**: Companion retries automatically when it is safe.
 - **Sync result unknown**: Companion checks the publication receipt without sending the change again. The status dialog can download the retained edited copy or keep that copy local-only.
 - **SMB file changed**: Companion keeps the edited copy and doesn't overwrite the changed original. Use **Download edited copy** or **Save as copy** to preserve your edits, or stop watching and use **Discard local edits** before reopening the current SMB version from Sambee. Open the SMB file in a Sambee viewer to see the server version without changing your local copy.
-- **Write access removed**: Companion cannot upload the edit. Download the retained edited copy and contact the access administrator.
-- **SMB destination changed**: Companion keeps the edit attached to the old destination. Export it or open the new destination separately from Sambee.
+- **Write access removed**: Companion cannot upload the edit. Download the retained edited copy and contact the access administrator, or stop watching to remove or discard the local copy.
+- **SMB destination changed**: Companion keeps the edit attached to the old destination. Export it, stop watching to remove or discard the old local copy, and open the new destination separately from Sambee.
 
 For lock and conflict details, see [File Locking and Conflict Resolution](../../view-and-edit-files/file-locking-and-conflict-resolution/).

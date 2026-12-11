@@ -644,7 +644,7 @@ impl NativeEditStatusService {
         let automatic_sync = contract.supported
             && contract.receipt_lookup_enabled
             && contract.new_publications_enabled
-            && contract.companion_version_supported
+            && contract.companion_version_supported == Some(true)
             && platform == NativeEditPlatform::Windows
             && runtime_available
             && contract.server_contract_version == Some(CONTRACT_VERSION);
@@ -746,7 +746,7 @@ impl NativeEditStatusService {
             supported: contract.supported,
             new_publications_enabled: contract.new_publications_enabled,
             receipt_lookup_enabled: contract.receipt_lookup_enabled,
-            companion_version_supported: version_at_least(env!("CARGO_PKG_VERSION"), &contract._minimum_companion_version),
+            companion_version_supported: Some(version_at_least(env!("CARGO_PKG_VERSION"), &contract._minimum_companion_version)),
             code: if contract.supported {
                 "supported"
             } else {
@@ -1205,7 +1205,7 @@ struct ContractAssessment {
     supported: bool,
     new_publications_enabled: bool,
     receipt_lookup_enabled: bool,
-    companion_version_supported: bool,
+    companion_version_supported: Option<bool>,
     code: &'static str,
     message: &'static str,
 }
@@ -1217,14 +1217,14 @@ impl ContractAssessment {
             supported: false,
             new_publications_enabled: false,
             receipt_lookup_enabled: false,
-            companion_version_supported: false,
+            companion_version_supported: None,
             code,
             message,
         }
     }
 
     fn connection_status(&self) -> NativeEditConnectionStatus {
-        let state = if !self.companion_version_supported
+        let state = if self.companion_version_supported == Some(false)
             || (!self.supported
                 && matches!(
                     self.code,
@@ -1242,7 +1242,7 @@ impl ContractAssessment {
             NativeEditConnectionState::UpdateRequired => "update_required",
             _ => "contract_unavailable",
         };
-        let reason = if !self.companion_version_supported && self.supported {
+        let reason = if self.companion_version_supported == Some(false) && self.supported {
             "This Sambee server requires a newer compatible Companion release for automatic native editing.".to_string()
         } else {
             self.message.to_string()
@@ -1271,7 +1271,7 @@ fn capability_reason(contract: &ContractAssessment, platform: NativeEditPlatform
     if contract.server_contract_version != Some(CONTRACT_VERSION) || !contract.supported {
         return (contract.code, contract.message.to_string());
     }
-    if !contract.companion_version_supported {
+    if contract.companion_version_supported == Some(false) {
         return (
             "companion_update_required",
             "This Sambee server requires a newer compatible Companion release for automatic native editing.".to_string(),
@@ -2726,7 +2726,7 @@ mod tests {
             supported: true,
             new_publications_enabled: true,
             receipt_lookup_enabled: true,
-            companion_version_supported: false,
+            companion_version_supported: Some(false),
             code: "supported",
             message: "Supported",
         };
@@ -3131,5 +3131,39 @@ mod tests {
         );
         assert!(!service.health_cache.lock().unwrap().entries.contains_key(&key));
         handle.abort();
+    }
+
+    #[test]
+    fn transient_contract_failures_report_unavailable_not_update_required() {
+        for (code, message) in [
+            ("server_contract_unavailable", "Temporary 503"),
+            ("server_contract_redirected", "Proxy redirect"),
+        ] {
+            let status = ContractAssessment::invalid(code, message).connection_status();
+            assert_eq!(status.state, NativeEditConnectionState::Unavailable, "code={code}");
+            assert_eq!(status.reason_code, "contract_unavailable");
+            assert_eq!(status.reason, message);
+        }
+
+        for code in [
+            "companion_server_update_required",
+            "server_contract_unsupported",
+            "server_contract_invalid",
+        ] {
+            let status = ContractAssessment::invalid(code, "Upgrade required").connection_status();
+            assert_eq!(status.state, NativeEditConnectionState::UpdateRequired, "code={code}");
+            assert_eq!(status.reason_code, "update_required");
+        }
+
+        let outdated_companion = ContractAssessment {
+            server_contract_version: Some(CONTRACT_VERSION),
+            supported: true,
+            new_publications_enabled: true,
+            receipt_lookup_enabled: true,
+            companion_version_supported: Some(false),
+            code: "supported",
+            message: "Supported",
+        };
+        assert_eq!(outdated_companion.connection_status().state, NativeEditConnectionState::UpdateRequired);
     }
 }

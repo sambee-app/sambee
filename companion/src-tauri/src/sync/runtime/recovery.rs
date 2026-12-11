@@ -105,69 +105,80 @@ impl AutomaticNativeEditRuntime {
         #[cfg(windows)]
         {
             let identity = TargetIdentity::from_stable_hash(session_id)?;
-            let target_lock = self.target_lock(&identity).await;
-            let _target_guard = target_lock.lock().await;
+            let network_lock = self.target_network_lock(&identity).await;
+            let _network_guard = network_lock.lock().await;
             self.require_accepting()?;
             let _work = ActiveWorkGuard::new(&self.inner);
-            let mut session = self.scoped_session(scope, session_id).await?;
-            if session.lifecycle != TargetLifecycle::Active
-                || !session
-                    .attention
-                    .as_ref()
-                    .is_some_and(|attention| attention.reason == AttentionReason::AuthorizationRecoveryRequired)
-            {
-                return Err(AutomaticRuntimeError::Rejected(
-                    "This retained copy does not require authorization recovery. Refresh Companion status.".to_string(),
-                ));
-            }
+            let (connection_id, canonical_target, destination_revision) = {
+                let target_lock = self.target_lock(&identity).await;
+                let _target_guard = target_lock.lock().await;
+                let session = self.scoped_session(scope, session_id).await?;
+                if session.lifecycle != TargetLifecycle::Active
+                    || !session
+                        .attention
+                        .as_ref()
+                        .is_some_and(|attention| attention.reason == AttentionReason::AuthorizationRecoveryRequired)
+                {
+                    return Err(AutomaticRuntimeError::Rejected(
+                        "This retained copy does not require authorization recovery. Refresh Companion status.".to_string(),
+                    ));
+                }
+                (
+                    NativeEditId::parse(&session.scope.connection_id)?,
+                    session.scope.canonical_target.clone(),
+                    session.scope.destination_revision.clone(),
+                )
+            };
 
             let client = NativeEditClient::new(&scope.server_scope, &self.inner.http_clients)?;
-            let connection_id = NativeEditId::parse(&session.scope.connection_id)?;
             let token = client
-                .request_recovery_token(
-                    bearer,
-                    connection_id,
-                    &session.scope.canonical_target,
-                    &session.scope.destination_revision,
-                )
+                .request_recovery_token(bearer, connection_id, &canonical_target, &destination_revision)
                 .await?;
             let mut request = NativeEditGrantExchangeRequest::for_current_companion(&token, &self.inner.device_id)?;
             request.set_replace_unavailable_grant(true);
             let grant = client.exchange_grant(&request, None).await?;
             if grant.account_id.to_string() != scope.account_id
                 || grant.connection_id != connection_id
-                || grant.destination_revision.to_string() != session.scope.destination_revision
-                || grant.canonical_target != session.scope.canonical_target
+                || grant.destination_revision.to_string() != destination_revision
+                || grant.canonical_target != canonical_target
             {
                 return Err(AutomaticRuntimeError::ContractMismatch(
                     "the new grant does not match the retained editing target",
                 ));
             }
             let reference = self.protect_new_grant(&grant)?;
-            session.replace_unavailable_protected_grant(
-                reference,
-                &grant.server_scope,
-                grant.max_companion_concurrent_publications.max(1),
-                epoch_seconds(),
-            )?;
-            self.persist_session(&session).await?;
+            {
+                let target_lock = self.target_lock(&identity).await;
+                let _target_guard = target_lock.lock().await;
+                let mut session = self.scoped_session(scope, session_id).await?;
+                session.replace_unavailable_protected_grant(
+                    reference,
+                    &grant.server_scope,
+                    grant.max_companion_concurrent_publications.max(1),
+                    epoch_seconds(),
+                )?;
+                self.persist_session(&session).await?;
+            }
             self.wake_worker();
             Ok(())
         }
     }
 
     /// Clear recoverable transient attention, resolve any uncertain receipt,
-    /// and schedule the oldest never-sent snapshot inside `target_lock`.
+    /// and schedule the oldest never-sent snapshot without holding `target_lock`
+    /// across network I/O.
     pub async fn retry_sync(&self, scope: &AutomaticRuntimeScope, session_id: &str) -> Result<(), AutomaticRuntimeError> {
         let identity = TargetIdentity::from_stable_hash(session_id)?;
-        let target_lock = self.target_lock(&identity).await;
-        let _target_guard = target_lock.lock().await;
-        let mut session = self.scoped_session(scope, session_id).await?;
-        if matches!(
-            session.clear_recoverable_attention_for_retry(epoch_seconds()),
-            StateTransitionResult::Changed
-        ) {
-            self.persist_session(&session).await?;
+        {
+            let target_lock = self.target_lock(&identity).await;
+            let _target_guard = target_lock.lock().await;
+            let mut session = self.scoped_session(scope, session_id).await?;
+            if matches!(
+                session.clear_recoverable_attention_for_retry(epoch_seconds()),
+                StateTransitionResult::Changed
+            ) {
+                self.persist_session(&session).await?;
+            }
         }
         self.process_session_receipt(&identity, true).await?;
         self.schedule_publication_now(&identity).await;
@@ -178,9 +189,11 @@ impl AutomaticNativeEditRuntime {
     /// Look up one uncertain save without ever replaying its content.
     pub async fn check_receipt(&self, scope: &AutomaticRuntimeScope, session_id: &str) -> Result<(), AutomaticRuntimeError> {
         let identity = TargetIdentity::from_stable_hash(session_id)?;
-        let target_lock = self.target_lock(&identity).await;
-        let _target_guard = target_lock.lock().await;
-        let session = self.scoped_session(scope, session_id).await?;
+        let session = {
+            let target_lock = self.target_lock(&identity).await;
+            let _target_guard = target_lock.lock().await;
+            self.scoped_session(scope, session_id).await?
+        };
         self.process_session_receipt(&session.identity, true).await
     }
 
@@ -210,41 +223,53 @@ impl AutomaticNativeEditRuntime {
     ) -> Result<AutomaticPublicationOutcome, AutomaticRuntimeError> {
         self.require_accepting()?;
         let identity = TargetIdentity::from_stable_hash(session_id)?;
-        let target_lock = self.target_lock(&identity).await;
-        let _target_guard = target_lock.lock().await;
+        let network_lock = self.target_network_lock(&identity).await;
+        let _network_guard = network_lock.lock().await;
         let _work = ActiveWorkGuard::new(&self.inner);
         self.require_accepting()?;
-        let session = self.scoped_session(scope, session_id).await?;
-        if session.lifecycle != TargetLifecycle::Active
-            || session.local_only_pause.is_some()
-            || session.uncertain_save.is_some()
-            || session.pending_capture.is_some()
-        {
-            return Err(AutomaticRuntimeError::Rejected(
-                "Save as copy requires an active session with no pending capture or uncertain publication.".to_string(),
-            ));
-        }
-        let snapshot = session
-            .queue
-            .entries()
-            .iter()
-            .find(|entry| matches!(entry.delivery, SnapshotDeliveryState::NeverSent))
-            .map(|entry| entry.snapshot.clone())
-            .ok_or_else(|| {
-                AutomaticRuntimeError::Rejected("There is no immutable conflict snapshot ready for Save as copy.".to_string())
-            })?;
-        self.verify_snapshot_file(&session, &snapshot)?;
 
-        let grant = match self.decrypt_grant(&session) {
-            Ok(grant) => grant,
-            Err(error @ AutomaticRuntimeError::Credential(_)) => {
-                self.set_attention(&session.identity, AttentionReason::AuthorizationRecoveryRequired, None)
-                    .await?;
-                return Err(error);
+        let (snapshot, grant, server_url, baseline_sha256) = {
+            let target_lock = self.target_lock(&identity).await;
+            let _target_guard = target_lock.lock().await;
+            let session = self.scoped_session(scope, session_id).await?;
+            if session.lifecycle != TargetLifecycle::Active
+                || session.local_only_pause.is_some()
+                || session.uncertain_save.is_some()
+                || session.pending_capture.is_some()
+            {
+                return Err(AutomaticRuntimeError::Rejected(
+                    "Save as copy requires an active session with no pending capture or uncertain publication.".to_string(),
+                ));
             }
-            Err(error) => return Err(error),
+            let snapshot = session
+                .queue
+                .entries()
+                .iter()
+                .find(|entry| matches!(entry.delivery, SnapshotDeliveryState::NeverSent))
+                .map(|entry| entry.snapshot.clone())
+                .ok_or_else(|| {
+                    AutomaticRuntimeError::Rejected("There is no immutable conflict snapshot ready for Save as copy.".to_string())
+                })?;
+            self.verify_snapshot_file(&session, &snapshot)?;
+
+            let grant = match self.decrypt_grant(&session) {
+                Ok(grant) => grant,
+                Err(error @ AutomaticRuntimeError::Credential(_)) => {
+                    self.set_attention(&session.identity, AttentionReason::AuthorizationRecoveryRequired, None)
+                        .await?;
+                    return Err(error);
+                }
+                Err(error) => return Err(error),
+            };
+            let server_url = self.server_url_for_session(&session)?.to_string();
+            let baseline_sha256 = session
+                .baseline_digest
+                .as_ref()
+                .and_then(|digest| NativeEditSha256::parse(digest.as_str().trim_start_matches("sha256:")).ok());
+            (snapshot, grant, server_url, baseline_sha256)
         };
-        let client = NativeEditClient::new(self.server_url_for_session(&session)?, &self.inner.http_clients)?;
+
+        let client = NativeEditClient::new(&server_url, &self.inner.http_clients)?;
 
         let save_id = NativeEditId::new(Uuid::new_v4());
         let intent = NativeEditSaveIntentRequest {
@@ -253,20 +278,17 @@ impl AutomaticNativeEditRuntime {
             content_sha256: NativeEditSha256::parse(snapshot.content_digest.as_str().trim_start_matches("sha256:"))?,
             content_size: snapshot.byte_length,
             publication_mode: NativeEditPublicationMode::SaveAsCopy,
-            baseline_sha256: session
-                .baseline_digest
-                .as_ref()
-                .and_then(|digest| NativeEditSha256::parse(digest.as_str().trim_start_matches("sha256:")).ok()),
+            baseline_sha256,
             remote_sha256: None,
         };
-        let response = self.publish_snapshot(&session.identity, &client, &grant, None, &intent).await?;
+        let response = self.publish_snapshot(&identity, &client, &grant, None, &intent).await?;
         if response.state != NativeEditSaveState::Published || response.publication_certainty != NativeEditPublicationCertainty::Published {
             return Err(AutomaticRuntimeError::Rejected(response.failure_message.unwrap_or_else(|| {
                 "Sambee did not publish the conflict copy. Check Companion status before retrying.".to_string()
             })));
         }
         Ok(AutomaticPublicationOutcome {
-            session_id: session.identity.stable_hash().to_string(),
+            session_id: identity.stable_hash().to_string(),
             snapshot_id: snapshot.snapshot_id,
             save_id: save_id.to_string(),
             destination_path: response.destination.publication_path,
@@ -550,10 +572,10 @@ impl AutomaticNativeEditRuntime {
                 || !session
                     .attention
                     .as_ref()
-                    .is_some_and(|attention| attention.reason == AttentionReason::ContentConflict)
+                    .is_some_and(|attention| attention.reason.allows_confirmed_discard())
             {
                 return Err(AutomaticRuntimeError::Rejected(
-                    "Discard local edits requires a stopped conflicted session with no uncertain publication or pending capture."
+                    "Discard local edits requires a stopped session in a discardable attention state with no uncertain publication or pending capture."
                         .to_string(),
                 ));
             }

@@ -20,10 +20,6 @@ use tokio_util::io::ReaderStream;
 use crate::http_client::{classify_proxy_auth_intercept, format_proxy_auth_required_message, SambeeHttpClientStore};
 use crate::sync::automatic::NativeEditPublicationMode;
 
-/// Versioned API base path.
-#[cfg(test)]
-pub const NATIVE_EDIT_API_VERSION_PATH: &str = "/api/companion/native-edit/v1";
-
 /// Wire protocol version returned by the backend.
 pub const NATIVE_EDIT_CONTRACT_VERSION: &str = "v1";
 
@@ -80,11 +76,6 @@ impl NativeEditId {
 
     pub fn new(value: uuid::Uuid) -> Self {
         Self(value)
-    }
-
-    #[cfg(test)]
-    pub fn as_uuid(&self) -> uuid::Uuid {
-        self.0
     }
 }
 
@@ -278,16 +269,6 @@ impl NativeEditGrantExchangeRequest {
         self.replace_unavailable_grant
     }
 
-    #[cfg(test)]
-    pub fn device_id(&self) -> &str {
-        &self.device_id
-    }
-
-    #[cfg(test)]
-    pub fn uri_token(&self) -> &NativeEditSecret {
-        &self.uri_token
-    }
-
     fn wire_body(&self) -> GrantExchangeBody<'_> {
         GrantExchangeBody {
             uri_token: self.uri_token.as_str(),
@@ -398,18 +379,6 @@ pub struct NativeEditOperationContext {
     pub destination_revision: u64,
     lock_capability: NativeEditSecret,
     operation_token: NativeEditSecret,
-}
-
-impl NativeEditOperationContext {
-    #[cfg(test)]
-    pub fn lock_capability(&self) -> &NativeEditSecret {
-        &self.lock_capability
-    }
-
-    #[cfg(test)]
-    pub fn operation_token(&self) -> &NativeEditSecret {
-        &self.operation_token
-    }
 }
 
 impl fmt::Debug for NativeEditOperationContext {
@@ -524,27 +493,6 @@ pub struct UnstartedPublication {
     pub publication_mode: NativeEditPublicationMode,
     pub content_sha256: NativeEditSha256,
     pub content_size: u64,
-}
-
-impl NativeEditSaveIntentRequest {
-    #[cfg(test)]
-    pub fn new(
-        save_id: NativeEditId,
-        destination_revision: u64,
-        content_sha256: NativeEditSha256,
-        content_size: u64,
-        publication_mode: NativeEditPublicationMode,
-    ) -> Self {
-        Self {
-            save_id,
-            destination_revision,
-            content_sha256,
-            content_size,
-            publication_mode,
-            baseline_sha256: None,
-            remote_sha256: None,
-        }
-    }
 }
 
 /// Exact destination fence recorded by the backend.
@@ -759,11 +707,6 @@ impl NativeEditClient {
             .client_for_server_no_redirects(&normalized)
             .map_err(|message| NativeEditClientError::ClientConfiguration { message })?;
         Ok(Self { server_url, http })
-    }
-
-    #[cfg(test)]
-    pub fn from_store(http_clients: &SambeeHttpClientStore, server_url: &str) -> Result<Self, NativeEditClientError> {
-        Self::new(server_url, http_clients)
     }
 
     pub fn server_url(&self) -> String {

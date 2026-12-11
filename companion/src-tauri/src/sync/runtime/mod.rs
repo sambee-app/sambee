@@ -290,6 +290,8 @@ struct RuntimeInner {
     state: Mutex<RuntimeState>,
     open_gate: Mutex<()>,
     target_locks: Mutex<BTreeMap<TargetIdentity, Arc<Mutex<()>>>>,
+    target_network_locks: Mutex<BTreeMap<TargetIdentity, Arc<Mutex<()>>>>,
+    network_tasks: std::sync::Mutex<BTreeMap<TargetIdentity, tokio::task::AbortHandle>>,
     accepting_work: AtomicBool,
     started: AtomicBool,
     dirty_targets: std::sync::Mutex<BTreeSet<TargetIdentity>>,
@@ -338,6 +340,8 @@ impl AutomaticNativeEditRuntime {
                 }),
                 open_gate: Mutex::new(()),
                 target_locks: Mutex::new(BTreeMap::new()),
+                target_network_locks: Mutex::new(BTreeMap::new()),
+                network_tasks: std::sync::Mutex::new(BTreeMap::new()),
                 accepting_work: AtomicBool::new(true),
                 started: AtomicBool::new(false),
                 dirty_targets: std::sync::Mutex::new(BTreeSet::new()),
@@ -444,6 +448,21 @@ impl AutomaticNativeEditRuntime {
 
         let active_deadline = tokio::time::Instant::now() + MAX_SHUTDOWN_SETTLE;
         while self.inner.active_work.load(Ordering::Acquire) != 0 && tokio::time::Instant::now() < active_deadline {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let stalled_network_tasks = {
+            let tasks = self
+                .inner
+                .network_tasks
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            tasks.values().cloned().collect::<Vec<_>>()
+        };
+        if !stalled_network_tasks.is_empty() {
+            for handle in stalled_network_tasks {
+                handle.abort();
+            }
+            warn!("Automatic native-edit network tasks exceeded the shutdown bound and were fenced");
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
 
@@ -582,6 +601,11 @@ impl AutomaticNativeEditRuntime {
 
     pub(super) async fn target_lock(&self, identity: &TargetIdentity) -> Arc<Mutex<()>> {
         let mut locks = self.inner.target_locks.lock().await;
+        Arc::clone(locks.entry(identity.clone()).or_insert_with(|| Arc::new(Mutex::new(()))))
+    }
+
+    pub(super) async fn target_network_lock(&self, identity: &TargetIdentity) -> Arc<Mutex<()>> {
+        let mut locks = self.inner.target_network_locks.lock().await;
         Arc::clone(locks.entry(identity.clone()).or_insert_with(|| Arc::new(Mutex::new(()))))
     }
 
@@ -1151,7 +1175,7 @@ mod tests {
         protected_grant_recovery_is_required, retained_grant_exchange_action, retained_session_disposition,
         select_existing_session_for_route, RetainedGrantExchangeAction, RetainedSessionDisposition,
     };
-    use super::worker::{classify_local_only_receipt, select_worker_batch_identities};
+    use super::worker::{classify_local_only_receipt, select_worker_batch_identities, target_identity_from_working_path};
     use super::*;
     use crate::sync::automatic::{
         GrantMetadataReference, LocalOnlyReceiptOutcome, ProtectedSecretEnvelope, PublicationAttempt, SnapshotRecord,
@@ -1502,6 +1526,51 @@ mod tests {
         let (second_batch, _) = select_worker_batch_identities(&all, &mut cursor, &mut dirty, false, 16);
         assert_eq!(dirty.len(), 0, "remaining 4 dirty targets must be scheduled and cleared in the next batch");
         assert!(second_batch.len() >= 4);
+
+        // Repeated events on the first 16 targets must not starve targets 16..20.
+        let mut cursor = 0_usize;
+        let mut dirty: BTreeSet<TargetIdentity> = all.iter().cloned().collect();
+        let (batch1, _) = select_worker_batch_identities(&all, &mut cursor, &mut dirty, false, 16);
+        assert_eq!(batch1.len(), 16);
+        // Re-mark all first-batch targets dirty again before the second cycle.
+        for (id, _) in &batch1 {
+            dirty.insert(id.clone());
+        }
+        let (batch2, _) = select_worker_batch_identities(&all, &mut cursor, &mut dirty, false, 16);
+        let batch2_ids: BTreeSet<&TargetIdentity> = batch2.iter().map(|(id, _)| id).collect();
+        for tail in &all[16..20] {
+            assert!(batch2_ids.contains(tail), "tail dirty target must not be starved by repeated front events");
+        }
+    }
+
+    #[test]
+    fn observer_path_matcher_extracts_identity_from_target_prefixed_working_directories() {
+        let temp = tempfile::tempdir().unwrap();
+        let layout = AutomaticStorageLayout::from_app_data_directory(temp.path().canonicalize().unwrap()).unwrap();
+        let session = test_retained_session("00000000-0000-0000-0000-000000000001", "https://sambee.example.com", 1);
+        let working_file = layout
+            .managed_working_file_path(&session.identity, &session.local_name)
+            .unwrap();
+        let sibling_file = layout
+            .target_working_directory(&session.identity)
+            .unwrap()
+            .join("~$report.docx");
+
+        assert_eq!(
+            target_identity_from_working_path(&layout.working_root(), &working_file),
+            Some(session.identity.clone())
+        );
+        assert_eq!(
+            target_identity_from_working_path(&layout.working_root(), &sibling_file),
+            Some(session.identity.clone())
+        );
+        // Bare hash without "target-" prefix or paths outside working_root must not match.
+        let bare = layout.working_root().join(session.identity.stable_hash()).join("report.docx");
+        assert_eq!(target_identity_from_working_path(&layout.working_root(), &bare), None);
+        assert_eq!(
+            target_identity_from_working_path(&layout.working_root(), temp.path().join("other.docx").as_path()),
+            None
+        );
     }
 
     #[tokio::test]

@@ -76,6 +76,30 @@ impl AutomaticNativeEditRuntime {
             let client = NativeEditClient::new(&uri.server, &self.inner.http_clients)?;
             let routing_hints = decode_native_edit_routing_hints(&uri.token);
 
+            // Serialize concurrent opens for the same target BEFORE grant exchange
+            // so two first opens cannot revoke each other's grant, while concurrent
+            // opens for different targets and app pickers remain completely unblocked.
+            let pre_identity = match routing_hints.as_ref() {
+                Some(hints) => {
+                    let connection = NativeEditId::parse(&uri.conn_id)?;
+                    let canonical = canonical_target_from_uri(&uri.path)?;
+                    VerifiedTargetScope::new(
+                        hints.account_id.clone(),
+                        &client.server_url(),
+                        hints.destination_revision.clone(),
+                        connection.to_string(),
+                        canonical,
+                    )
+                    .and_then(|scope| scope.identity())
+                    .ok()
+                }
+                None => None,
+            };
+            let mut network_guard = match pre_identity.as_ref() {
+                Some(id) => Some((id.clone(), self.target_network_lock(id).await.lock_owned().await)),
+                None => None,
+            };
+
             // Narrow open_gate: hold only during initial routing lookup.
             let exact_session = {
                 let _open_gate = self.inner.open_gate.lock().await;
@@ -159,6 +183,7 @@ impl AutomaticNativeEditRuntime {
                             max_concurrency: grant.max_companion_concurrent_publications.max(1),
                         }
                     };
+                    drop(network_guard);
                     return self.open_existing_session(&identity, grant_update, uri.force_picker).await;
                 }
             }
@@ -169,32 +194,41 @@ impl AutomaticNativeEditRuntime {
                 ));
             }
 
+            if !network_guard.as_ref().is_some_and(|(held_id, _)| held_id == &identity) {
+                drop(network_guard);
+                network_guard = Some((identity.clone(), self.target_network_lock(&identity).await.lock_owned().await));
+            }
+            let owned_network_guard = network_guard.expect("network guard acquired for verified target").1;
+
             let grant_reference = self.protect_new_grant(&grant)?;
 
             // Check under target_lock whether a concurrent open already created
             // an active session for this exact verified target.
-            let target_lock = self.target_lock(&identity).await;
-            let target_guard = target_lock.lock().await;
             let mut allow_existing_siblings = false;
-            if let Some(mut same_destination) = self.load_session(&identity).await {
-                if matches!(same_destination.lifecycle, TargetLifecycle::Active) {
-                    same_destination.replace_unavailable_protected_grant(
-                        grant_reference,
-                        &grant.server_scope,
-                        grant.max_companion_concurrent_publications.max(1),
-                        epoch_seconds(),
-                    )?;
-                    self.persist_session(&same_destination).await?;
-                    drop(target_guard);
-                    return self
-                        .open_existing_session(&identity, ExistingSessionGrantUpdate::None, uri.force_picker)
-                        .await;
+            {
+                let target_lock = self.target_lock(&identity).await;
+                let _target_guard = target_lock.lock().await;
+                if let Some(mut same_destination) = self.load_session(&identity).await {
+                    if matches!(same_destination.lifecycle, TargetLifecycle::Active) {
+                        same_destination.replace_unavailable_protected_grant(
+                            grant_reference,
+                            &grant.server_scope,
+                            grant.max_companion_concurrent_publications.max(1),
+                            epoch_seconds(),
+                        )?;
+                        self.persist_session(&same_destination).await?;
+                        drop(_target_guard);
+                        drop(owned_network_guard);
+                        return self
+                            .open_existing_session(&identity, ExistingSessionGrantUpdate::None, uri.force_picker)
+                            .await;
+                    }
+                    allow_existing_siblings = true;
                 }
-                allow_existing_siblings = true;
             }
 
             self.open_new_session_locked(
-                target_guard,
+                owned_network_guard,
                 &client,
                 &grant,
                 grant_reference,
@@ -373,7 +407,7 @@ impl AutomaticNativeEditRuntime {
     #[allow(clippy::too_many_arguments)]
     async fn open_new_session_locked(
         &self,
-        target_guard: tokio::sync::MutexGuard<'_, ()>,
+        network_guard: tokio::sync::OwnedMutexGuard<()>,
         client: &NativeEditClient,
         grant: &NativeEditGrantContext,
         grant_reference: GrantMetadataReference,
@@ -383,29 +417,34 @@ impl AutomaticNativeEditRuntime {
         force_picker: bool,
         allow_existing_siblings: bool,
     ) -> Result<OpenUriOutcome, AutomaticRuntimeError> {
-        let target_working = self.inner.store.layout().target_working_directory(&identity)?;
-        self.inner.store.layout().ensure_target_directories(&identity)?;
-        if !allow_existing_siblings && directory_has_files(&target_working)? {
-            return Err(AutomaticRuntimeError::Rejected(
-                "Automatic target storage exists without a valid journal. Refusing to overwrite or redownload it.".to_string(),
-            ));
-        }
-        let original_name = scope
-            .canonical_target
-            .rsplit('/')
-            .next()
-            .filter(|name| !name.is_empty())
-            .ok_or_else(|| AutomaticRuntimeError::ContractMismatch("grant target has no basename"))?
-            .to_string();
-        let siblings = bounded_file_names(&target_working, 1024)?;
-        let local_name =
-            resolve_windows_local_name(&original_name, &identity, &target_working, siblings, WindowsPathLimits::default())?.basename;
-        let working_path = self.inner.store.layout().managed_working_file_path(&identity, &local_name)?;
-        if working_path.exists() {
-            return Err(AutomaticRuntimeError::Rejected(
-                "The target working filename already exists in private storage. Refusing to overwrite it.".to_string(),
-            ));
-        }
+        let (original_name, local_name, working_path) = {
+            let target_lock = self.target_lock(&identity).await;
+            let _target_guard = target_lock.lock().await;
+            let target_working = self.inner.store.layout().target_working_directory(&identity)?;
+            self.inner.store.layout().ensure_target_directories(&identity)?;
+            if !allow_existing_siblings && directory_has_files(&target_working)? {
+                return Err(AutomaticRuntimeError::Rejected(
+                    "Automatic target storage exists without a valid journal. Refusing to overwrite or redownload it.".to_string(),
+                ));
+            }
+            let original_name = scope
+                .canonical_target
+                .rsplit('/')
+                .next()
+                .filter(|name| !name.is_empty())
+                .ok_or_else(|| AutomaticRuntimeError::ContractMismatch("grant target has no basename"))?
+                .to_string();
+            let siblings = bounded_file_names(&target_working, 1024)?;
+            let local_name =
+                resolve_windows_local_name(&original_name, &identity, &target_working, siblings, WindowsPathLimits::default())?.basename;
+            let working_path = self.inner.store.layout().managed_working_file_path(&identity, &local_name)?;
+            if working_path.exists() {
+                return Err(AutomaticRuntimeError::Rejected(
+                    "The target working filename already exists in private storage. Refusing to overwrite it.".to_string(),
+                ));
+            }
+            (original_name, local_name, working_path)
+        };
 
         let lock = client.acquire_lock(grant).await?;
         let locked_result = self.download_initial_file(client, &lock, &identity).await;
@@ -418,26 +457,30 @@ impl AutomaticNativeEditRuntime {
         };
 
         let mut renamed = false;
-        let setup_result: Result<TargetSession, AutomaticRuntimeError> = async {
-            crate::native_edit_safety::file_identity::windows::rename_file_write_through(&partial_path, &working_path)?;
-            renamed = true;
+        let setup_result: Result<TargetSession, AutomaticRuntimeError> = {
+            let target_lock = self.target_lock(&identity).await;
+            let _target_guard = target_lock.lock().await;
+            async {
+                crate::native_edit_safety::file_identity::windows::rename_file_write_through(&partial_path, &working_path)?;
+                renamed = true;
 
-            let baseline = ContentDigest::parse(format!("sha256:{}", download.sha256))?;
-            let mut session = TargetSession::new(scope, original_name, local_name, baseline, grant_reference)?;
-            session.server_url = Some(server_url);
-            session.backend_server_scope = Some(grant.server_scope.clone());
-            session.max_companion_concurrent_publications = grant.max_companion_concurrent_publications.max(1);
-            self.persist_session_and_commit_reservation(
-                &session,
-                &reservation_id,
-                working_storage_entry_id(&session.identity),
-                download.bytes_written,
-                StorageEntryKind::RetainedWorkingFile { watched: true },
-            )
-            .await?;
-            Ok(session)
-        }
-        .await;
+                let baseline = ContentDigest::parse(format!("sha256:{}", download.sha256))?;
+                let mut session = TargetSession::new(scope, original_name, local_name, baseline, grant_reference)?;
+                session.server_url = Some(server_url);
+                session.backend_server_scope = Some(grant.server_scope.clone());
+                session.max_companion_concurrent_publications = grant.max_companion_concurrent_publications.max(1);
+                self.persist_session_and_commit_reservation(
+                    &session,
+                    &reservation_id,
+                    working_storage_entry_id(&session.identity),
+                    download.bytes_written,
+                    StorageEntryKind::RetainedWorkingFile { watched: true },
+                )
+                .await?;
+                Ok(session)
+            }
+            .await
+        };
 
         let session = match setup_result {
             Ok(session) => session,
@@ -456,12 +499,12 @@ impl AutomaticNativeEditRuntime {
             }
         };
 
-        // The download is committed. A picker does not need the SMB edit lock.
+        // The download is committed. A picker does not need the SMB edit lock or target network lock.
         self.enable_autostart_if_needed(1);
         if let Err(error) = client.release_lock(lock.operation()).await {
             warn!("Could not release the initial native-edit lock after download; it will expire: {error}");
         }
-        drop(target_guard);
+        drop(network_guard);
         self.wake_worker();
         self.launch_retained_path(&session, working_path, force_picker, false).await
     }

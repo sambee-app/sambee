@@ -24,14 +24,13 @@ use super::{
 #[cfg(any(windows, test))]
 use crate::sync::automatic::LocalOnlyReceiptOutcome;
 use crate::sync::automatic::{
-    delete_reconciled_snapshot, AttentionReason, AttentionState, AutomaticSyncError, OrphanSnapshotDisposition, ReconciledSnapshot,
-    SnapshotCleanupRecord, SnapshotDeliveryState, SyncPhase, TargetIdentity,
+    delete_reconciled_snapshot, AttentionReason, AttentionState, AutomaticSyncError, ObservationState, OrphanSnapshotDisposition,
+    ReconciledSnapshot, SnapshotCleanupRecord, SnapshotDeliveryState, SyncPhase, TargetIdentity, TargetLifecycle,
 };
 #[cfg(windows)]
 use crate::sync::automatic::{
-    digest_file_bounded, CaptureEnqueueOutcome, ContentDigest, NativeEditPublicationMode, ObservationState, PublicationAttempt,
-    PublicationAttemptKind, SnapshotAccountingRetention, SnapshotRecord, StateTransitionResult, StorageEntryKind, TargetLifecycle,
-    TargetSession, WorkingCopyLocation,
+    digest_file_bounded, CaptureEnqueueOutcome, ContentDigest, NativeEditPublicationMode, PublicationAttempt, PublicationAttemptKind,
+    SnapshotAccountingRetention, SnapshotRecord, StateTransitionResult, StorageEntryKind, TargetSession, WorkingCopyLocation,
 };
 #[cfg(windows)]
 use crate::sync::native_edit_client::{
@@ -149,45 +148,35 @@ impl AutomaticNativeEditRuntime {
             let runtime = self.clone();
             join_set.spawn(async move {
                 let _slot = slot;
-                let target_lock = runtime.target_lock(&identity).await;
-                let _target_guard = target_lock.lock().await;
                 if !runtime.inner.accepting_work.load(Ordering::Acquire) {
                     return;
                 }
-                if let Err(error) = runtime.process_pending_grant_revocation(&identity).await {
-                    warn!(
-                        "Automatic pending grant revocation failed for target {}: {}",
-                        identity.stable_hash(),
-                        safe_runtime_error_message(&error)
-                    );
-                }
-                if let Err(error) = runtime.process_session_receipt(&identity, false).await {
-                    warn!(
-                        "Automatic receipt reconciliation failed for target {}: {}",
-                        identity.stable_hash(),
-                        safe_runtime_error_message(&error)
-                    );
-                }
-                if let Err(error) = runtime.process_session_publication(&identity).await {
-                    warn!(
-                        "Automatic publication reconciliation failed for target {}: {}",
-                        identity.stable_hash(),
-                        safe_runtime_error_message(&error)
-                    );
-                }
-                if let Err(error) = runtime.process_session_capture(&identity, force_hash).await {
-                    warn!(
-                        "Automatic capture reconciliation failed for target {}: {}",
-                        identity.stable_hash(),
-                        safe_runtime_error_message(&error)
-                    );
-                }
-                if let Err(error) = runtime.cleanup_session_snapshots(&identity).await {
-                    warn!(
-                        "Automatic snapshot cleanup failed for target {}: {}",
-                        identity.stable_hash(),
-                        safe_runtime_error_message(&error)
-                    );
+                // Run fast local capture and snapshot cleanup under target_lock
+                // without waiting on network I/O.
+                let needs_network = {
+                    let target_lock = runtime.target_lock(&identity).await;
+                    let _target_guard = target_lock.lock().await;
+                    if !runtime.inner.accepting_work.load(Ordering::Acquire) {
+                        return;
+                    }
+                    if let Err(error) = runtime.process_session_capture(&identity, force_hash).await {
+                        warn!(
+                            "Automatic capture reconciliation failed for target {}: {}",
+                            identity.stable_hash(),
+                            safe_runtime_error_message(&error)
+                        );
+                    }
+                    if let Err(error) = runtime.cleanup_session_snapshots(&identity).await {
+                        warn!(
+                            "Automatic snapshot cleanup failed for target {}: {}",
+                            identity.stable_hash(),
+                            safe_runtime_error_message(&error)
+                        );
+                    }
+                    runtime.session_has_network_work(&identity).await
+                };
+                if needs_network {
+                    runtime.spawn_network_task_for_target(identity);
                 }
             });
         }
@@ -197,6 +186,111 @@ impl AutomaticNativeEditRuntime {
             self.wake_worker();
         }
         Ok(())
+    }
+
+    async fn session_has_network_work(&self, identity: &TargetIdentity) -> bool {
+        let Some(session) = self.load_session(identity).await else {
+            return false;
+        };
+        if matches!(session.lifecycle, TargetLifecycle::Removed { .. }) {
+            return session.pending_grant_revocation;
+        }
+        if session
+            .attention
+            .as_ref()
+            .is_some_and(|attention| attention.reason == AttentionReason::AuthorizationRecoveryRequired)
+        {
+            return false;
+        }
+        let has_receipt_work = session.queue.entries().iter().any(|entry| {
+            matches!(
+                entry.delivery,
+                SnapshotDeliveryState::InFlight { .. }
+                    | SnapshotDeliveryState::Uncertain { .. }
+                    | SnapshotDeliveryState::RetainedLocalOnly { .. }
+            )
+        }) && !session
+            .local_only_pause
+            .as_ref()
+            .is_some_and(|pause| pause.resume_verified_at_epoch_seconds.is_some());
+        let has_publication_work = session.observation == ObservationState::Watching
+            && session.local_only_pause.is_none()
+            && session.uncertain_save.is_none()
+            && !session
+                .attention
+                .as_ref()
+                .is_some_and(|attention| attention.reason.blocks_publication())
+            && session.queue.has_uploadable_work();
+        has_receipt_work || has_publication_work
+    }
+
+    fn spawn_network_task_for_target(&self, identity: TargetIdentity) {
+        if !self.inner.accepting_work.load(Ordering::Acquire) {
+            return;
+        }
+        let mut tasks = self
+            .inner
+            .network_tasks
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if tasks.contains_key(&identity) {
+            return;
+        }
+        let runtime = self.clone();
+        let task_identity = identity.clone();
+        self.inner.active_work.fetch_add(1, Ordering::AcqRel);
+        let handle = tokio::spawn(async move {
+            struct NetworkTaskCleanup {
+                inner: Arc<super::RuntimeInner>,
+                identity: TargetIdentity,
+            }
+            impl Drop for NetworkTaskCleanup {
+                fn drop(&mut self) {
+                    if let Ok(mut tasks) = self.inner.network_tasks.lock() {
+                        tasks.remove(&self.identity);
+                    }
+                    self.inner.active_work.fetch_sub(1, Ordering::AcqRel);
+                }
+            }
+            let _cleanup = NetworkTaskCleanup {
+                inner: Arc::clone(&runtime.inner),
+                identity: task_identity.clone(),
+            };
+            if !runtime.inner.accepting_work.load(Ordering::Acquire) {
+                return;
+            }
+            if let Err(error) = runtime.process_pending_grant_revocation(&task_identity).await {
+                warn!(
+                    "Automatic pending grant revocation failed for target {}: {}",
+                    task_identity.stable_hash(),
+                    safe_runtime_error_message(&error)
+                );
+            }
+            if let Err(error) = runtime.process_session_receipt(&task_identity, false).await {
+                warn!(
+                    "Automatic receipt reconciliation failed for target {}: {}",
+                    task_identity.stable_hash(),
+                    safe_runtime_error_message(&error)
+                );
+            }
+            if let Err(error) = runtime.process_session_publication(&task_identity).await {
+                warn!(
+                    "Automatic publication reconciliation failed for target {}: {}",
+                    task_identity.stable_hash(),
+                    safe_runtime_error_message(&error)
+                );
+            }
+            let target_lock = runtime.target_lock(&task_identity).await;
+            let _target_guard = target_lock.lock().await;
+            if let Err(error) = runtime.cleanup_session_snapshots(&task_identity).await {
+                warn!(
+                    "Automatic snapshot cleanup failed for target {}: {}",
+                    task_identity.stable_hash(),
+                    safe_runtime_error_message(&error)
+                );
+            }
+        });
+        tasks.insert(identity, handle.abort_handle());
     }
 
     #[cfg(windows)]
@@ -224,7 +318,9 @@ impl AutomaticNativeEditRuntime {
         let metadata = match tokio::fs::symlink_metadata(&path).await {
             Ok(metadata) if metadata.is_file() => metadata,
             Ok(_) => {
+                self.clear_capture_wait(identity).await;
                 self.set_attention(identity, AttentionReason::WorkingFileUnreadable, None).await?;
+                self.defer_capture_storage(identity).await;
                 return Ok(());
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -232,29 +328,31 @@ impl AutomaticNativeEditRuntime {
                 self.set_attention(identity, AttentionReason::WorkingFileMissing, None).await?;
                 return Ok(());
             }
-            Err(error) => return Err(error.into()),
+            Err(error) => {
+                warn!(
+                    "Working file metadata check failed for target {}: {error}",
+                    identity.stable_hash()
+                );
+                self.clear_capture_wait(identity).await;
+                self.set_attention(identity, AttentionReason::WorkingFileUnreadable, None).await?;
+                self.defer_capture_storage(identity).await;
+                return Ok(());
+            }
         };
-
-        // Clear only working-file-missing/unreadable attention here and keep
-        // updating the local `session` binding directly so stale attention is
-        // never re-persisted during `begin_capture`. Storage-limit attention is
-        // cleared only after a fresh storage reservation actually succeeds.
-        if session.attention.as_ref().is_some_and(|attention| {
-            matches!(
-                attention.reason,
-                AttentionReason::WorkingFileMissing | AttentionReason::WorkingFileUnreadable
-            )
-        }) && matches!(
-            session.clear_recoverable_local_attention(epoch_seconds()),
-            StateTransitionResult::Changed
-        ) {
-            self.persist_session(&session).await?;
-        }
 
         let current_modified = metadata.modified().ok();
         let current_len = metadata.len();
         if !force_hash
             && session.queue.is_empty()
+            && !session.attention.as_ref().is_some_and(|attention| {
+                matches!(
+                    attention.reason,
+                    AttentionReason::WorkingFileMissing
+                        | AttentionReason::WorkingFileUnreadable
+                        | AttentionReason::StorageBudgetUnavailable
+                        | AttentionReason::StorageFreeSpaceUnavailable
+                )
+            })
             && matches!(session.working_copy_location, WorkingCopyLocation::Managed)
             && session.baseline_digest.as_ref().is_some_and(|baseline| {
                 retry
@@ -276,15 +374,52 @@ impl AutomaticNativeEditRuntime {
                 self.defer_capture(identity, &CaptureError::WaitingForWriter).await;
                 return Ok(());
             }
-            Err(error) => return Err(error.into()),
+            Err(error) => {
+                warn!(
+                    "Working file digest check failed for target {}: {}",
+                    identity.stable_hash(),
+                    safe_runtime_error_message(&error.into())
+                );
+                self.clear_capture_wait(identity).await;
+                self.set_attention(identity, AttentionReason::WorkingFileUnreadable, None).await?;
+                self.defer_capture_storage(identity).await;
+                return Ok(());
+            }
         };
-        let newest_digest = session.queue.entries().last().map(|entry| entry.snapshot.content_digest.clone());
-        if session.baseline_digest.as_ref() == Some(&observed) && session.queue.is_empty() {
-            self.record_clean_stat(identity, current_len, current_modified, observed).await;
-            self.clear_capture_retry(identity).await;
-            return Ok(());
+
+        // Clear working-file-missing/unreadable attention only after the file
+        // has been successfully read and hashed, and update `session` directly
+        // so stale attention is never re-persisted during `begin_capture`.
+        if session.attention.as_ref().is_some_and(|attention| {
+            matches!(
+                attention.reason,
+                AttentionReason::WorkingFileMissing | AttentionReason::WorkingFileUnreadable
+            )
+        }) && matches!(
+            session.clear_recoverable_local_attention(epoch_seconds()),
+            StateTransitionResult::Changed
+        ) {
+            self.persist_session(&session).await?;
         }
-        if newest_digest.as_ref() == Some(&observed) {
+
+        let newest_digest = session.queue.entries().last().map(|entry| entry.snapshot.content_digest.clone());
+        if (session.baseline_digest.as_ref() == Some(&observed) && session.queue.is_empty())
+            || newest_digest.as_ref() == Some(&observed)
+        {
+            if session.attention.as_ref().is_some_and(|attention| {
+                matches!(
+                    attention.reason,
+                    AttentionReason::StorageBudgetUnavailable | AttentionReason::StorageFreeSpaceUnavailable
+                )
+            }) && matches!(
+                session.clear_recoverable_local_attention(epoch_seconds()),
+                StateTransitionResult::Changed
+            ) {
+                self.persist_session(&session).await?;
+            }
+            if session.baseline_digest.as_ref() == Some(&observed) && session.queue.is_empty() {
+                self.record_clean_stat(identity, current_len, current_modified, observed).await;
+            }
             self.clear_capture_retry(identity).await;
             return Ok(());
         }
@@ -437,7 +572,6 @@ impl AutomaticNativeEditRuntime {
         }
         self.clear_capture_retry(identity).await;
         self.cleanup_session_snapshots(identity).await?;
-        self.process_session_publication(identity).await?;
         Ok(())
     }
 
@@ -446,6 +580,8 @@ impl AutomaticNativeEditRuntime {
         Ok(())
     }
 
+    /// Reconcile and publish the oldest queued snapshot for one target without
+    /// holding `target_lock` across network I/O.
     async fn process_session_publication(&self, identity: &TargetIdentity) -> Result<(), AutomaticRuntimeError> {
         #[cfg(not(windows))]
         {
@@ -454,23 +590,53 @@ impl AutomaticNativeEditRuntime {
         }
         #[cfg(windows)]
         {
-            let session = match self.load_session(identity).await {
-                Some(session) => session,
-                None => return Ok(()),
-            };
-            if session.observation != ObservationState::Watching
-                || session.local_only_pause.is_some()
-                || session.uncertain_save.is_some()
-                || session.attention.is_some()
-                || !session.queue.has_uploadable_work()
-            {
-                return Ok(());
-            }
-            if let Some(not_before) = self.retry_state(identity).await.publication_not_before {
-                if std::time::Instant::now() < not_before {
+            let network_lock = self.target_network_lock(identity).await;
+            let _network_guard = network_lock.lock().await;
+
+            // Step 1: check preconditions, verify snapshot, and decrypt grant under target_lock.
+            let (grant, server_url, snapshot) = {
+                let target_lock = self.target_lock(identity).await;
+                let _target_guard = target_lock.lock().await;
+                let session = match self.load_session(identity).await {
+                    Some(session) => session,
+                    None => return Ok(()),
+                };
+                if session.observation != ObservationState::Watching
+                    || session.local_only_pause.is_some()
+                    || session.uncertain_save.is_some()
+                    || session
+                        .attention
+                        .as_ref()
+                        .is_some_and(|attention| attention.reason.blocks_publication())
+                    || !session.queue.has_uploadable_work()
+                {
                     return Ok(());
                 }
-            }
+                if let Some(not_before) = self.retry_state(identity).await.publication_not_before {
+                    if std::time::Instant::now() < not_before {
+                        return Ok(());
+                    }
+                }
+                let oldest = session
+                    .queue
+                    .entries()
+                    .iter()
+                    .find(|entry| matches!(entry.delivery, SnapshotDeliveryState::NeverSent))
+                    .map(|entry| entry.snapshot.clone());
+                let Some(snapshot) = oldest else {
+                    return Ok(());
+                };
+                if let Err(error) = self.verify_snapshot_file(&session, &snapshot) {
+                    self.set_attention(identity, AttentionReason::SnapshotMissing, Some(&snapshot.snapshot_id))
+                        .await?;
+                    return Err(error);
+                }
+                let Some(grant) = self.decrypt_grant_for_background(&session).await? else {
+                    return Ok(());
+                };
+                let server_url = self.server_url_for_session(&session)?.to_string();
+                (grant, server_url, snapshot)
+            };
 
             let permit = self
                 .inner
@@ -479,107 +645,136 @@ impl AutomaticNativeEditRuntime {
                 .acquire_owned()
                 .await
                 .map_err(|_| AutomaticRuntimeError::ShuttingDown)?;
-            let Some(grant) = self.decrypt_grant_for_background(&session).await? else {
-                drop(permit);
-                return Ok(());
-            };
-            let client = NativeEditClient::new(self.server_url_for_session(&session)?, &self.inner.http_clients)?;
+            let client = NativeEditClient::new(&server_url, &self.inner.http_clients)?;
+
+            // Step 2: acquire the SMB lock without holding target_lock.
             let lock = match client.acquire_lock(&grant).await {
                 Ok(lock) => lock,
                 Err(error) => {
+                    let target_lock = self.target_lock(identity).await;
+                    let _target_guard = target_lock.lock().await;
                     self.handle_network_attention(identity, &error).await?;
                     return Ok(());
                 }
             };
-            let oldest = session
-                .queue
-                .entries()
-                .iter()
-                .find(|entry| matches!(entry.delivery, SnapshotDeliveryState::NeverSent))
-                .map(|entry| entry.snapshot.clone());
-            let Some(snapshot) = oldest else {
-                if let Err(error) = client.release_lock(lock.operation()).await {
-                    warn!("Could not release an unused automatic edit lock; it will expire: {error}");
-                }
-                return Ok(());
-            };
-            if let Err(error) = self.verify_snapshot_file(&session, &snapshot) {
-                self.set_attention(identity, AttentionReason::SnapshotMissing, Some(&snapshot.snapshot_id))
-                    .await?;
-                if let Err(release_error) = client.release_lock(lock.operation()).await {
-                    warn!("Could not release the lock after snapshot verification failed; it will expire: {release_error}");
-                }
-                return Err(error);
+
+            // Step 3: reload latest durable state under target_lock to honor stop-watching
+            // and reconcile the remote digest before dispatching any publication intent.
+            enum ReconcileDecision {
+                Abort,
+                AlreadyPresent(SnapshotCleanupRecord),
+                Publish(NativeEditSaveIntentRequest),
             }
-
-            let remote_digest = lock.remote_content.sha256.as_ref().map(|value| format!("sha256:{value}"));
-            let snapshot_digest = snapshot.content_digest.as_str();
-            let baseline_digest = session.baseline_digest.as_ref().map(ContentDigest::as_str);
-            let mode = match lock.remote_content.state {
-                NativeEditRemoteState::Present if remote_digest.as_deref() == Some(snapshot_digest) => {
-                    let cleanup = {
-                        let mut current = self.load_session(identity).await.ok_or_else(|| {
-                            AutomaticRuntimeError::Rejected("Target journal disappeared during lock recovery".to_string())
-                        })?;
-                        let cleanup = current.confirm_never_sent_content(&snapshot.snapshot_id, epoch_seconds())?;
-                        self.persist_session(&current).await?;
-                        cleanup
-                    };
-                    self.cleanup_authorized_snapshot(identity, &cleanup).await?;
-                    if let Err(error) = client.release_lock(lock.operation()).await {
-                        warn!("Could not release the confirmed-clean lock; it will expire: {error}");
+            let decision = {
+                let target_lock = self.target_lock(identity).await;
+                let _target_guard = target_lock.lock().await;
+                match self.load_session(identity).await {
+                    None => ReconcileDecision::Abort,
+                    Some(current)
+                        if !matches!(current.lifecycle, TargetLifecycle::Active)
+                            || current.observation != ObservationState::Watching
+                            || current.local_only_pause.is_some()
+                            || current.uncertain_save.is_some()
+                            || current
+                                .attention
+                                .as_ref()
+                                .is_some_and(|attention| attention.reason.blocks_publication())
+                            || !current.queue.entries().iter().any(|entry| {
+                                entry.snapshot.snapshot_id == snapshot.snapshot_id
+                                    && matches!(entry.delivery, SnapshotDeliveryState::NeverSent)
+                            }) =>
+                    {
+                        ReconcileDecision::Abort
                     }
-                    drop(permit);
-                    return Ok(());
-                }
-                NativeEditRemoteState::Present if remote_digest.as_deref() == baseline_digest => NativeEditPublicationMode::Replace,
-                NativeEditRemoteState::Missing if lock.remote_content.parent_exists => NativeEditPublicationMode::CreateIfMissing,
-                NativeEditRemoteState::Present => {
-                    self.set_attention(identity, AttentionReason::ContentConflict, Some(&snapshot.snapshot_id))
-                        .await?;
-                    if let Err(error) = client.release_lock(lock.operation()).await {
-                        warn!("Could not release the conflicted edit lock; it will expire: {error}");
+                    Some(mut current) => {
+                        let remote_digest = lock.remote_content.sha256.as_ref().map(|value| format!("sha256:{value}"));
+                        let snapshot_digest = snapshot.content_digest.as_str();
+                        let baseline_digest = current.baseline_digest.as_ref().map(ContentDigest::as_str);
+                        match lock.remote_content.state {
+                            NativeEditRemoteState::Present if remote_digest.as_deref() == Some(snapshot_digest) => {
+                                let cleanup = current.confirm_never_sent_content(&snapshot.snapshot_id, epoch_seconds())?;
+                                self.persist_session(&current).await?;
+                                ReconcileDecision::AlreadyPresent(cleanup)
+                            }
+                            NativeEditRemoteState::Present if remote_digest.as_deref() == baseline_digest => {
+                                ReconcileDecision::Publish(NativeEditSaveIntentRequest {
+                                    save_id: NativeEditId::new(Uuid::new_v4()),
+                                    destination_revision: grant.destination_revision,
+                                    content_sha256: NativeEditSha256::parse(
+                                        snapshot.content_digest.as_str().trim_start_matches("sha256:"),
+                                    )?,
+                                    content_size: snapshot.byte_length,
+                                    publication_mode: NativeEditPublicationMode::Replace,
+                                    baseline_sha256: current
+                                        .baseline_digest
+                                        .as_ref()
+                                        .and_then(|digest| NativeEditSha256::parse(digest.as_str().trim_start_matches("sha256:")).ok()),
+                                    remote_sha256: lock.remote_content.sha256.clone(),
+                                })
+                            }
+                            NativeEditRemoteState::Missing if lock.remote_content.parent_exists => {
+                                ReconcileDecision::Publish(NativeEditSaveIntentRequest {
+                                    save_id: NativeEditId::new(Uuid::new_v4()),
+                                    destination_revision: grant.destination_revision,
+                                    content_sha256: NativeEditSha256::parse(
+                                        snapshot.content_digest.as_str().trim_start_matches("sha256:"),
+                                    )?,
+                                    content_size: snapshot.byte_length,
+                                    publication_mode: NativeEditPublicationMode::CreateIfMissing,
+                                    baseline_sha256: current
+                                        .baseline_digest
+                                        .as_ref()
+                                        .and_then(|digest| NativeEditSha256::parse(digest.as_str().trim_start_matches("sha256:")).ok()),
+                                    remote_sha256: lock.remote_content.sha256.clone(),
+                                })
+                            }
+                            NativeEditRemoteState::Present => {
+                                self.set_attention(identity, AttentionReason::ContentConflict, Some(&snapshot.snapshot_id))
+                                    .await?;
+                                ReconcileDecision::Abort
+                            }
+                            NativeEditRemoteState::Missing | NativeEditRemoteState::MissingParent => {
+                                self.set_attention(identity, AttentionReason::RemoteStateUnverified, Some(&snapshot.snapshot_id))
+                                    .await?;
+                                ReconcileDecision::Abort
+                            }
+                        }
                     }
-                    return Ok(());
-                }
-                NativeEditRemoteState::Missing | NativeEditRemoteState::MissingParent => {
-                    self.set_attention(identity, AttentionReason::RemoteStateUnverified, Some(&snapshot.snapshot_id))
-                        .await?;
-                    if let Err(error) = client.release_lock(lock.operation()).await {
-                        warn!("Could not release the unverified edit lock; it will expire: {error}");
-                    }
-                    return Ok(());
                 }
             };
 
-            let save_id = NativeEditId::new(Uuid::new_v4());
-            let intent = NativeEditSaveIntentRequest {
-                save_id,
-                destination_revision: grant.destination_revision,
-                content_sha256: NativeEditSha256::parse(snapshot.content_digest.as_str().trim_start_matches("sha256:"))?,
-                content_size: snapshot.byte_length,
-                publication_mode: mode,
-                baseline_sha256: session
-                    .baseline_digest
-                    .as_ref()
-                    .and_then(|digest| NativeEditSha256::parse(digest.as_str().trim_start_matches("sha256:")).ok()),
-                remote_sha256: lock.remote_content.sha256.clone(),
+            let result = match decision {
+                ReconcileDecision::Abort => Ok(()),
+                ReconcileDecision::AlreadyPresent(cleanup) => {
+                    {
+                        let target_lock = self.target_lock(identity).await;
+                        let _target_guard = target_lock.lock().await;
+                        self.cleanup_authorized_snapshot(identity, &cleanup).await?;
+                    }
+                    self.reset_storage_backoff_for_all().await;
+                    self.wake_worker();
+                    Ok(())
+                }
+                ReconcileDecision::Publish(intent) => self
+                    .with_lock_heartbeat(
+                        client.clone(),
+                        &lock,
+                        self.publish_snapshot(identity, &client, &grant, Some(lock.operation()), &intent),
+                    )
+                    .await
+                    .map(|_| ()),
             };
-            let result = self
-                .with_lock_heartbeat(
-                    client.clone(),
-                    &lock,
-                    self.publish_snapshot(identity, &client, &grant, Some(lock.operation()), &intent),
-                )
-                .await;
             if let Err(error) = client.release_lock(lock.operation()).await {
                 warn!("Could not release the publication lock after result handling; it will expire: {error}");
             }
             drop(permit);
-            result.map(|_| ())
+            result
         }
     }
 
+    /// Execute one publication attempt without holding `target_lock` across
+    /// HTTP requests. Caller must hold `target_network_lock(identity)` and must
+    /// NOT hold `target_lock(identity)`.
     #[cfg(windows)]
     pub(super) async fn publish_snapshot(
         &self,
@@ -598,13 +793,18 @@ impl AutomaticNativeEditRuntime {
         } else {
             PublicationAttempt::new(&save_ref, grant.destination_revision.to_string(), epoch_seconds())?
         };
-        let mut session = self
-            .load_session(identity)
-            .await
-            .ok_or(AutomaticSyncError::MissingRecord("target journal"))?;
-        let snapshot = session.begin_publication(attempt.before_upload(request.publication_mode))?;
-        let snapshot_path = self.inner.store.layout().snapshot_path(identity, &snapshot)?;
-        self.persist_session(&session).await?;
+        let (snapshot, snapshot_path) = {
+            let target_lock = self.target_lock(identity).await;
+            let _target_guard = target_lock.lock().await;
+            let mut session = self
+                .load_session(identity)
+                .await
+                .ok_or(AutomaticSyncError::MissingRecord("target journal"))?;
+            let snapshot = session.begin_publication(attempt.before_upload(request.publication_mode))?;
+            let snapshot_path = self.inner.store.layout().snapshot_path(identity, &snapshot)?;
+            self.persist_session(&session).await?;
+            (snapshot, snapshot_path)
+        };
 
         let created = match operation {
             Some(operation) => client.create_publication_intent(operation, request).await,
@@ -614,8 +814,16 @@ impl AutomaticNativeEditRuntime {
         let result = match created {
             Ok(response) if publication_is_ready(&response) => {
                 verify_publication_scope(&response, grant, &snapshot, is_copy)?;
-                session.record_content_upload_possible(&save_ref)?;
-                self.persist_session(&session).await?;
+                {
+                    let target_lock = self.target_lock(identity).await;
+                    let _target_guard = target_lock.lock().await;
+                    let mut session = self
+                        .load_session(identity)
+                        .await
+                        .ok_or(AutomaticSyncError::MissingRecord("target journal"))?;
+                    session.record_content_upload_possible(&save_ref)?;
+                    self.persist_session(&session).await?;
+                }
                 unstarted_mode = None;
                 match operation {
                     Some(operation) => client.publish_content_from_path(operation, &response, &snapshot_path).await,
@@ -645,25 +853,57 @@ impl AutomaticNativeEditRuntime {
                 (receipt, Some(error))
             }
         };
-        if let Some(response) = receipt {
-            verify_publication_scope(&response, grant, &snapshot, is_copy)?;
-            let outcome = self
-                .record_publication_receipt(&mut session, &response, is_copy, original_error.as_ref())
-                .await?;
-            if outcome == LocalOnlyReceiptOutcome::Published {
-                return Ok(response);
+
+        let mut woke_for_freed_space = false;
+        let final_result = {
+            let target_lock = self.target_lock(identity).await;
+            let _target_guard = target_lock.lock().await;
+            let mut session = self
+                .load_session(identity)
+                .await
+                .ok_or(AutomaticSyncError::MissingRecord("target journal"))?;
+            if let Some(response) = receipt {
+                verify_publication_scope(&response, grant, &snapshot, is_copy)?;
+                let outcome = self
+                    .record_publication_receipt(&mut session, &response, is_copy, original_error.as_ref())
+                    .await?;
+                if outcome == LocalOnlyReceiptOutcome::Published {
+                    woke_for_freed_space = !is_copy;
+                    Ok(response)
+                } else if outcome == LocalOnlyReceiptOutcome::Failed {
+                    original_error.map_or(Ok(response), |error| Err(error.into()))
+                } else {
+                    session.mark_publication_uncertain(&save_ref, epoch_seconds())?;
+                    self.persist_session(&session).await?;
+                    self.defer_publication(identity, Duration::from_secs(5)).await;
+                    Err(original_error.map_or_else(
+                        || {
+                            AutomaticRuntimeError::Rejected(
+                                "Sambee did not confirm the save. Check publication status before retrying.".to_string(),
+                            )
+                        },
+                        AutomaticRuntimeError::Client,
+                    ))
+                }
+            } else {
+                session.mark_publication_uncertain(&save_ref, epoch_seconds())?;
+                self.persist_session(&session).await?;
+                self.defer_publication(identity, Duration::from_secs(5)).await;
+                Err(original_error.map_or_else(
+                    || {
+                        AutomaticRuntimeError::Rejected(
+                            "Sambee did not confirm the save. Check publication status before retrying.".to_string(),
+                        )
+                    },
+                    AutomaticRuntimeError::Client,
+                ))
             }
-            if outcome == LocalOnlyReceiptOutcome::Failed {
-                return original_error.map_or(Ok(response), |error| Err(error.into()));
-            }
+        };
+        if woke_for_freed_space {
+            self.reset_storage_backoff_for_all().await;
+            self.wake_worker();
         }
-        session.mark_publication_uncertain(&save_ref, epoch_seconds())?;
-        self.persist_session(&session).await?;
-        self.defer_publication(identity, Duration::from_secs(5)).await;
-        Err(original_error.map_or_else(
-            || AutomaticRuntimeError::Rejected("Sambee did not confirm the save. Check publication status before retrying.".to_string()),
-            AutomaticRuntimeError::Client,
-        ))
+        final_result
     }
 
     async fn process_pending_grant_revocation(&self, identity: &TargetIdentity) -> Result<(), AutomaticRuntimeError> {
@@ -674,20 +914,29 @@ impl AutomaticNativeEditRuntime {
         }
         #[cfg(windows)]
         {
-            let session = match self.load_session(identity).await {
-                Some(session)
-                    if matches!(session.lifecycle, TargetLifecycle::Removed { .. }) && session.pending_grant_revocation =>
-                {
-                    session
+            let network_lock = self.target_network_lock(identity).await;
+            let _network_guard = network_lock.lock().await;
+            let session = {
+                let target_lock = self.target_lock(identity).await;
+                let _target_guard = target_lock.lock().await;
+                let session = match self.load_session(identity).await {
+                    Some(session)
+                        if matches!(session.lifecycle, TargetLifecycle::Removed { .. }) && session.pending_grant_revocation =>
+                    {
+                        session
+                    }
+                    _ => return Ok(()),
+                };
+                if let Some(not_before) = self.retry_state(identity).await.publication_not_before {
+                    if std::time::Instant::now() < not_before {
+                        return Ok(());
+                    }
                 }
-                _ => return Ok(()),
+                session
             };
-            if let Some(not_before) = self.retry_state(identity).await.publication_not_before {
-                if std::time::Instant::now() < not_before {
-                    return Ok(());
-                }
-            }
             if self.revoke_grant_best_effort(&session).await {
+                let target_lock = self.target_lock(identity).await;
+                let _target_guard = target_lock.lock().await;
                 if let Some(mut current) = self.load_session(identity).await {
                     if matches!(current.lifecycle, TargetLifecycle::Removed { .. }) && current.pending_grant_revocation {
                         current.complete_pending_grant_revocation(epoch_seconds());
@@ -701,6 +950,8 @@ impl AutomaticNativeEditRuntime {
         }
     }
 
+    /// Reconcile an uncertain or retained local-only receipt without holding
+    /// `target_lock` across network I/O. Caller must NOT hold `target_lock`.
     pub(super) async fn process_session_receipt(&self, identity: &TargetIdentity, force: bool) -> Result<(), AutomaticRuntimeError> {
         #[cfg(not(windows))]
         {
@@ -709,60 +960,71 @@ impl AutomaticNativeEditRuntime {
         }
         #[cfg(windows)]
         {
-            if !force
-                && self
-                    .retry_state(identity)
-                    .await
-                    .publication_not_before
-                    .is_some_and(|time| time > std::time::Instant::now())
-            {
-                return Ok(());
-            }
-            let mut session = match self.load_session(identity).await {
-                Some(session) => session,
-                None => return Ok(()),
-            };
-            if session
-                .attention
-                .as_ref()
-                .is_some_and(|attention| attention.reason == AttentionReason::AuthorizationRecoveryRequired)
-            {
-                return Ok(());
-            }
+            let network_lock = self.target_network_lock(identity).await;
+            let _network_guard = network_lock.lock().await;
 
-            // The target lock means no request is still running in this process.
-            // Recover an attempt left in flight by a failed local journal write.
-            if let Some(save_id) = session.queue.entries().iter().find_map(|entry| match &entry.delivery {
-                SnapshotDeliveryState::InFlight { attempt } => Some(attempt.save_id.clone()),
-                _ => None,
-            }) {
-                session.mark_publication_uncertain(&save_id, epoch_seconds())?;
-                self.persist_session(&session).await?;
-            }
-            if session
-                .local_only_pause
-                .as_ref()
-                .is_some_and(|pause| pause.resume_verified_at_epoch_seconds.is_some())
-            {
-                return Ok(());
-            }
-            let Some((snapshot, attempt, local_only)) = session.queue.entries().iter().find_map(|entry| match &entry.delivery {
-                SnapshotDeliveryState::Uncertain { attempt, .. } => Some((&entry.snapshot, attempt, false)),
-                SnapshotDeliveryState::RetainedLocalOnly { attempt, .. } => Some((&entry.snapshot, attempt, true)),
-                _ => None,
-            }) else {
-                return Ok(());
+            let (snapshot, attempt, grant, server_url) = {
+                let target_lock = self.target_lock(identity).await;
+                let _target_guard = target_lock.lock().await;
+                if !force
+                    && self
+                        .retry_state(identity)
+                        .await
+                        .publication_not_before
+                        .is_some_and(|time| time > std::time::Instant::now())
+                {
+                    return Ok(());
+                }
+                let mut session = match self.load_session(identity).await {
+                    Some(session) => session,
+                    None => return Ok(()),
+                };
+                if session
+                    .attention
+                    .as_ref()
+                    .is_some_and(|attention| attention.reason == AttentionReason::AuthorizationRecoveryRequired)
+                {
+                    return Ok(());
+                }
+
+                // Holding `target_network_lock` proves no publication HTTP
+                // request is still running for this target in this process.
+                if let Some(save_id) = session.queue.entries().iter().find_map(|entry| match &entry.delivery {
+                    SnapshotDeliveryState::InFlight { attempt } => Some(attempt.save_id.clone()),
+                    _ => None,
+                }) {
+                    session.mark_publication_uncertain(&save_id, epoch_seconds())?;
+                    self.persist_session(&session).await?;
+                }
+                if session
+                    .local_only_pause
+                    .as_ref()
+                    .is_some_and(|pause| pause.resume_verified_at_epoch_seconds.is_some())
+                {
+                    return Ok(());
+                }
+                let Some((snapshot, attempt)) = session.queue.entries().iter().find_map(|entry| match &entry.delivery {
+                    SnapshotDeliveryState::Uncertain { attempt, .. } | SnapshotDeliveryState::RetainedLocalOnly { attempt, .. } => {
+                        Some((entry.snapshot.clone(), attempt.clone()))
+                    }
+                    _ => None,
+                }) else {
+                    return Ok(());
+                };
+                let Some(grant) = self.decrypt_grant_for_background(&session).await? else {
+                    return Ok(());
+                };
+                let server_url = self.server_url_for_session(&session)?.to_string();
+                (snapshot, attempt, grant, server_url)
             };
+
             let save_id = NativeEditId::parse(&attempt.save_id)?;
             let is_copy = attempt.kind == PublicationAttemptKind::SaveAsCopy;
-            let Some(grant) = self.decrypt_grant_for_background(&session).await? else {
-                return Ok(());
-            };
-            let client = NativeEditClient::new(self.server_url_for_session(&session)?, &self.inner.http_clients)?;
+            let client = NativeEditClient::new(&server_url, &self.inner.http_clients)?;
             let receipt = match client.lookup_publication(&grant, save_id).await {
                 Ok(receipt) if publication_is_ready(&receipt) => {
-                    verify_publication_scope(&receipt, &grant, snapshot, is_copy)?;
-                    fence_publication(&client, &grant, save_id, None, snapshot).await?
+                    verify_publication_scope(&receipt, &grant, &snapshot, is_copy)?;
+                    fence_publication(&client, &grant, save_id, None, &snapshot).await?
                 }
                 Ok(receipt) => receipt,
                 Err(error) if receipt_not_found(&error) => {
@@ -770,7 +1032,7 @@ impl AutomaticNativeEditRuntime {
                         self.defer_publication(identity, Duration::from_secs(15)).await;
                         return Ok(());
                     };
-                    match fence_publication(&client, &grant, save_id, Some(mode), snapshot).await {
+                    match fence_publication(&client, &grant, save_id, Some(mode), &snapshot).await {
                         Ok(receipt) => receipt,
                         Err(error) if receipt_not_found(&error) => {
                             // Older servers cannot fence an absent intent.
@@ -781,22 +1043,50 @@ impl AutomaticNativeEditRuntime {
                     }
                 }
                 Err(error) => {
+                    let target_lock = self.target_lock(identity).await;
+                    let _target_guard = target_lock.lock().await;
                     self.handle_network_attention(identity, &error).await?;
                     return Ok(());
                 }
             };
-            verify_publication_scope(&receipt, &grant, snapshot, is_copy)?;
-            let outcome = if local_only {
-                let outcome = publication_receipt_outcome(&receipt);
-                if session.record_local_only_receipt(&save_id.to_string(), outcome, epoch_seconds())? == StateTransitionResult::Changed {
-                    self.persist_session(&session).await?;
+            verify_publication_scope(&receipt, &grant, &snapshot, is_copy)?;
+
+            let mut freed_space = false;
+            {
+                let target_lock = self.target_lock(identity).await;
+                let _target_guard = target_lock.lock().await;
+                let Some(mut session) = self.load_session(identity).await else {
+                    return Ok(());
+                };
+                let save_ref = save_id.to_string();
+                let current_delivery = session.queue.entries().iter().find_map(|entry| match &entry.delivery {
+                    SnapshotDeliveryState::RetainedLocalOnly { attempt, .. } if attempt.save_id == save_ref => Some(true),
+                    SnapshotDeliveryState::Uncertain { attempt, .. } if attempt.save_id == save_ref => Some(false),
+                    _ => None,
+                });
+                let Some(local_only) = current_delivery else {
+                    return Ok(());
+                };
+                let outcome = if local_only {
+                    let outcome = publication_receipt_outcome(&receipt);
+                    if session.record_local_only_receipt(&save_ref, outcome, epoch_seconds())? == StateTransitionResult::Changed {
+                        self.persist_session(&session).await?;
+                    }
+                    outcome
+                } else {
+                    let outcome = self.record_publication_receipt(&mut session, &receipt, is_copy, None).await?;
+                    if outcome == LocalOnlyReceiptOutcome::Published && !is_copy {
+                        freed_space = true;
+                    }
+                    outcome
+                };
+                if outcome == LocalOnlyReceiptOutcome::Unknown {
+                    self.defer_publication(identity, Duration::from_secs(5)).await;
                 }
-                outcome
-            } else {
-                self.record_publication_receipt(&mut session, &receipt, is_copy, None).await?
-            };
-            if outcome == LocalOnlyReceiptOutcome::Unknown {
-                self.defer_publication(identity, Duration::from_secs(5)).await;
+            }
+            if freed_space {
+                self.reset_storage_backoff_for_all().await;
+                self.wake_worker();
             }
             Ok(())
         }
@@ -1065,6 +1355,8 @@ impl AutomaticNativeEditRuntime {
     pub(super) async fn mark_inflight_uncertain_after_shutdown(&self) -> Result<(), AutomaticRuntimeError> {
         let identities = self.inner.state.lock().await.sessions.keys().cloned().collect::<Vec<_>>();
         for identity in identities {
+            let target_lock = self.target_lock(&identity).await;
+            let _target_guard = target_lock.lock().await;
             let mut session = match self.load_session(&identity).await {
                 Some(session) => session,
                 None => continue,
@@ -1091,15 +1383,20 @@ impl AutomaticNativeEditRuntime {
 }
 
 /// Extract a target identity from a filesystem event path inside `working_root`.
-fn target_identity_from_working_path(working_root: &Path, event_path: &Path) -> Option<TargetIdentity> {
+///
+/// Working directories are named `target-<64-hex-hash>`, so strip the `"target-"`
+/// prefix before validating the stable hash.
+pub(super) fn target_identity_from_working_path(working_root: &Path, event_path: &Path) -> Option<TargetIdentity> {
     let relative = event_path.strip_prefix(working_root).ok()?;
     let first = relative.components().next()?.as_os_str().to_str()?;
-    TargetIdentity::from_stable_hash(first).ok()
+    let hash = first.strip_prefix("target-")?;
+    TargetIdentity::from_stable_hash(hash).ok()
 }
 
 /// Select up to `max_targets` identities to process in this worker cycle,
-/// prioritizing dirty targets and removing each target from `dirty_targets`
-/// only when it is actually included in the returned batch.
+/// prioritizing dirty targets starting from `scan_cursor` so repeated events on
+/// one subset cannot starve other dirty targets, and removing each target from
+/// `dirty_targets` only when it is actually included in the returned batch.
 pub(super) fn select_worker_batch_identities(
     all_identities: &[TargetIdentity],
     scan_cursor: &mut usize,
@@ -1123,16 +1420,19 @@ pub(super) fn select_worker_batch_identities(
         }
     }
 
-    let prioritized = dirty_targets.iter().take(max_targets).cloned().collect::<Vec<_>>();
-    for identity in prioritized {
-        dirty_targets.remove(&identity);
-        selected.insert(identity.clone());
-        batch.push((identity, true));
+    let start = *scan_cursor % all_identities.len();
+    for offset in 0..all_identities.len() {
+        if batch.len() >= max_targets {
+            break;
+        }
+        let candidate = &all_identities[(start + offset) % all_identities.len()];
+        if dirty_targets.remove(candidate) {
+            selected.insert(candidate.clone());
+            batch.push((candidate.clone(), true));
+        }
     }
 
     if batch.len() < max_targets {
-        let start = *scan_cursor % all_identities.len();
-        let remaining_slots = (max_targets - batch.len()).min(all_identities.len());
         for offset in 0..all_identities.len() {
             if batch.len() >= max_targets {
                 break;
@@ -1142,9 +1442,9 @@ pub(super) fn select_worker_batch_identities(
                 batch.push((candidate.clone(), false));
             }
         }
-        *scan_cursor = (start + remaining_slots) % all_identities.len();
     }
 
+    *scan_cursor = (start + batch.len()) % all_identities.len();
     (batch, false)
 }
 

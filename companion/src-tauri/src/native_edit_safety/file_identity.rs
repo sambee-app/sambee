@@ -287,7 +287,7 @@ pub(crate) mod windows {
         Ok(root_path)
     }
 
-    fn attributes(file: &File) -> io::Result<FILE_ATTRIBUTE_TAG_INFO> {
+    pub(crate) fn attributes(file: &File) -> io::Result<FILE_ATTRIBUTE_TAG_INFO> {
         let mut output = FILE_ATTRIBUTE_TAG_INFO::default();
         query_file_information(file, FileAttributeTagInfo, &mut output)?;
         Ok(output)
@@ -326,7 +326,7 @@ pub(crate) mod windows {
         Ok(())
     }
 
-    fn set_attributes(file: &File, attributes: u32) -> io::Result<()> {
+    pub(crate) fn set_attributes(file: &File, attributes: u32) -> io::Result<()> {
         set_file_information(
             file,
             FileBasicInfo,

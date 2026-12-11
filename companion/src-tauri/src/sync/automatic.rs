@@ -947,6 +947,38 @@ pub enum AttentionReason {
     StorageFreeSpaceUnavailable,
 }
 
+impl AttentionReason {
+    /// Whether this attention state must pause background publication of
+    /// already-captured immutable snapshots.
+    pub fn blocks_publication(&self) -> bool {
+        !matches!(
+            self,
+            Self::StorageBudgetUnavailable
+                | Self::StorageFreeSpaceUnavailable
+                | Self::WorkingFileMissing
+                | Self::WorkingFileUnreadable
+        )
+    }
+
+    /// Whether a stopped session with no unsynced local changes or queued
+    /// snapshots can be cleanly removed despite this terminal attention state.
+    pub fn allows_clean_removal(&self) -> bool {
+        matches!(self, Self::DestinationRevisionChanged | Self::WriteAccessRevoked)
+    }
+
+    /// Whether a stopped session with unsynced local edits or blocked
+    /// snapshots can be retired via confirmed `Discard local edits`.
+    pub fn allows_confirmed_discard(&self) -> bool {
+        matches!(
+            self,
+            Self::ContentConflict
+                | Self::DestinationRevisionChanged
+                | Self::WriteAccessRevoked
+                | Self::SnapshotMissing
+        )
+    }
+}
+
 /// Durable attention marker without server response bodies or credentials.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct AttentionState {
@@ -1968,7 +2000,7 @@ impl TargetSession {
         if !self
             .attention
             .as_ref()
-            .is_some_and(|attention| attention.reason == AttentionReason::ContentConflict)
+            .is_some_and(|attention| attention.reason.allows_confirmed_discard())
         {
             blockers.insert(RemovalBlocker::NeedsAttention);
         }
@@ -2142,7 +2174,13 @@ impl TargetSession {
         if self.local_only_pause.is_some() {
             blockers.insert(RemovalBlocker::LocalOnlyPause);
         }
-        if self.attention.is_some() || self.sync_phase == SyncPhase::NeedsAttention {
+        let attention_blocks_clean_removal = self
+            .attention
+            .as_ref()
+            .is_some_and(|attention| !attention.reason.allows_clean_removal());
+        if attention_blocks_clean_removal
+            || (self.sync_phase == SyncPhase::NeedsAttention && self.attention.is_none())
+        {
             blockers.insert(RemovalBlocker::NeedsAttention);
         }
         if !check.file_identity_verified {
@@ -2199,6 +2237,8 @@ impl TargetSession {
                 "only a stopped confirmed-clean target can be removed",
             ));
         }
+        self.attention = None;
+        self.sync_phase = SyncPhase::Idle;
         if grant_revoked {
             self.grant.wipe_secret();
             self.pending_grant_revocation = false;
@@ -2522,10 +2562,10 @@ impl TargetSession {
     fn recalculate_phase(&mut self) {
         if self.pending_capture.is_some() {
             self.sync_phase = SyncPhase::Capturing;
-        } else if self.uncertain_save.is_some() || self.local_only_pause.is_some() || self.attention.is_some() {
-            self.sync_phase = SyncPhase::NeedsAttention;
         } else if self.queue.in_flight_save().is_some() {
             self.sync_phase = SyncPhase::Publishing;
+        } else if self.uncertain_save.is_some() || self.local_only_pause.is_some() || self.attention.is_some() {
+            self.sync_phase = SyncPhase::NeedsAttention;
         } else {
             self.sync_phase = SyncPhase::Idle;
         }
@@ -2544,7 +2584,10 @@ impl TargetSession {
             && self.pending_capture.is_none()
             && self.uncertain_save.is_none()
             && self.local_only_pause.is_none()
-            && self.attention.is_none()
+            && self
+                .attention
+                .as_ref()
+                .is_none_or(|attention| attention.reason.allows_clean_removal())
             && self.baseline_digest.is_some()
     }
 }
@@ -4991,5 +5034,64 @@ mod tests {
         target.validate().unwrap();
         target.stop_watching().unwrap();
         target.validate().unwrap();
+    }
+
+    #[test]
+    fn capture_only_attention_does_not_block_publication_and_terminal_attention_supports_retirement() {
+        assert!(!AttentionReason::StorageBudgetUnavailable.blocks_publication());
+        assert!(!AttentionReason::StorageFreeSpaceUnavailable.blocks_publication());
+        assert!(!AttentionReason::WorkingFileMissing.blocks_publication());
+        assert!(!AttentionReason::WorkingFileUnreadable.blocks_publication());
+        assert!(AttentionReason::ContentConflict.blocks_publication());
+        assert!(AttentionReason::WriteAccessRevoked.blocks_publication());
+        assert!(AttentionReason::DestinationRevisionChanged.blocks_publication());
+
+        // Stopped DestinationRevisionChanged with clean working copy can be removed cleanly.
+        let mut clean = session("/docs/moved-clean.docx");
+        clean.attention = Some(AttentionState {
+            reason: AttentionReason::DestinationRevisionChanged,
+            snapshot_id: None,
+            detected_at_epoch_seconds: 2,
+        });
+        clean.sync_phase = SyncPhase::NeedsAttention;
+        clean.stop_watching().unwrap();
+        let clean_check = RemovalCheck {
+            working_file: Some(observation(&clean)),
+            file_identity_verified: true,
+            app_in_use: Some(false),
+        };
+        assert_eq!(clean.removal_eligibility(&clean_check), RemovalEligibility::Eligible);
+        clean.mark_removed(&clean_check, RemovalReason::UserRequested, 3).unwrap();
+        clean.validate().unwrap();
+
+        // Stopped WriteAccessRevoked with a queued edit requires explicit confirmation to discard.
+        let mut edited = session("/docs/revoked-edited.docx");
+        edited.begin_capture("capture-1", 1).unwrap();
+        let snap = snapshot(1, b"unsynced local edit");
+        edited.complete_capture(snap.clone(), 1).unwrap();
+        edited.attention = Some(AttentionState {
+            reason: AttentionReason::WriteAccessRevoked,
+            snapshot_id: Some(snap.snapshot_id.clone()),
+            detected_at_epoch_seconds: 2,
+        });
+        edited.sync_phase = SyncPhase::NeedsAttention;
+        edited.stop_watching().unwrap();
+        let edit_check = RemovalCheck {
+            working_file: Some(WorkingFileObservation {
+                content_digest: snap.content_digest.clone(),
+                byte_length: snap.byte_length,
+                observed_at_epoch_seconds: 3,
+            }),
+            file_identity_verified: true,
+            app_in_use: Some(false),
+        };
+        assert!(matches!(edited.removal_eligibility(&edit_check), RemovalEligibility::Blocked(_)));
+        let review = edited.discard_review(&edit_check).expect("discard review available");
+        assert!(!review.conflict_copy_confirmed);
+        assert!(edited.mark_discarded(&edit_check, false, 4).is_err());
+        let cleanup = edited.mark_discarded(&edit_check, true, 4).unwrap();
+        assert_eq!(cleanup.len(), 1);
+        assert!(edited.grant.is_revoked());
+        edited.validate().unwrap();
     }
 }

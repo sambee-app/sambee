@@ -387,6 +387,37 @@ describe("CompanionStatusDialog", () => {
     expect(screen.getAllByRole("button")).toEqual([screen.getByRole("button", { name: "Close" })]);
   });
 
+  it("preserves server-update reasons instead of directing users to Companion Preferences", () => {
+    const serverReason =
+      "This Sambee server does not provide the V1 native-edit status contract. Update Sambee to enable automatic editing.";
+    renderWithStyles(
+      <SambeeThemeProvider>
+        <CompanionStatusDialog
+          open
+          onClose={vi.fn()}
+          status={result({
+            status: { status: "update_required", reason: serverReason },
+            activity: activity({
+              connection: { state: "update_required", reasonCode: "update_required", reason: serverReason },
+              capability: {
+                automaticSync: false,
+                platform: "windows",
+                serverContractVersion: null,
+                companionContractVersion: 1,
+                reasonCode: "companion_server_update_required",
+                reason: serverReason,
+              },
+            }),
+            nativeSmbEditCapability: { state: "unavailable", code: "companion_server_update_required", reason: serverReason },
+          })}
+          onOpenLocalDrivesSettings={vi.fn()}
+        />
+      </SambeeThemeProvider>
+    );
+    expect(screen.getByRole("status")).toHaveTextContent(serverReason);
+    expect(screen.queryByText(/open Preferences in the Companion app/)).not.toBeInTheDocument();
+  });
+
   it("uses the drawer Back button without a duplicate footer Close button", async () => {
     const matchMedia = window.matchMedia;
     vi.stubGlobal("matchMedia", (query: string) => ({

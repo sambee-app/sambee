@@ -243,7 +243,7 @@ pub fn project_session_info(
     let discard_review = health
         .discard_review
         .as_ref()
-        .filter(|_| is_conflict_discard_safe(view, control, health, automatic_smb_supported));
+        .filter(|_| !removable && is_conflict_discard_safe(view, control, health, automatic_smb_supported));
     let discard_reclaimable_bytes = if discard_review.is_some() {
         Some(view.size_bytes.unwrap_or(0).saturating_add(view.conflict_snapshot_bytes))
     } else {
@@ -364,7 +364,7 @@ pub fn attention_reason(reason: &AttentionReason) -> (&'static str, &'static str
         ),
         AttentionReason::SnapshotMissing => (
             "snapshot_missing",
-            "A protected edit snapshot is missing. Export any needed local data and recover the session.",
+            "A protected edit snapshot is missing. Export any needed local data, or stop watching and discard local edits.",
         ),
         AttentionReason::AuthorizationRecoveryRequired => (
             "authorization_recovery_required",
@@ -372,11 +372,11 @@ pub fn attention_reason(reason: &AttentionReason) -> (&'static str, &'static str
         ),
         AttentionReason::WriteAccessRevoked => (
             "write_access_revoked",
-            "Write access to the SMB file was revoked. Retry cannot restore access; contact your administrator and download the retained edited copy if needed.",
+            "Write access to the SMB file was revoked. Contact your administrator, download the edited copy if needed, or stop watching to remove or discard this local copy.",
         ),
         AttentionReason::DestinationRevisionChanged => (
             "destination_revision_changed",
-            "The SMB connection or destination changed. Reopen the file before continuing.",
+            "The SMB connection or destination changed. Download the edited copy if needed, stop watching to remove or discard this local copy, and reopen the new destination in Sambee.",
         ),
         AttentionReason::ContentConflict => (
             "content_conflict",
@@ -413,7 +413,10 @@ fn is_clean_removal_safe(
         && !view.has_pending_capture
         && !control.has_pending_capture
         && view.pending_snapshots == 0
-        && view.needs_attention.is_none()
+        && view
+            .needs_attention
+            .as_ref()
+            .is_none_or(AttentionReason::allows_clean_removal)
 }
 
 fn is_missing_file_removal_safe(
@@ -444,7 +447,10 @@ fn is_conflict_discard_safe(
     automatic_smb_supported
         && !matches!(view.lifecycle, TargetLifecycle::Removed { .. })
         && view.observation == ObservationState::NotWatching
-        && view.needs_attention == Some(AttentionReason::ContentConflict)
+        && view
+            .needs_attention
+            .as_ref()
+            .is_some_and(AttentionReason::allows_confirmed_discard)
         && !matches!(health.app_use, AutomaticApplicationUse::InUse(_))
         && !view.has_uncertain_publication
         && control.uncertain_save_id.is_none()
@@ -742,5 +748,64 @@ mod tests {
         view.pending_snapshots = 1;
         let blocked = project_session_info(&view, &control, &ProjectedSessionHealth::unavailable(), true);
         assert!(!blocked.actions.iter().any(|action| action.id == ProjectedActionId::RemoveLocalCopy));
+    }
+
+    #[test]
+    fn stopped_terminal_attention_states_offer_clean_removal_or_confirmed_discard() {
+        // Clean stopped DestinationRevisionChanged offers RemoveLocalCopy (not DiscardLocalEdits or SaveAsCopy).
+        let mut moved_clean = sample_view("s-moved-clean");
+        moved_clean.observation = ObservationState::NotWatching;
+        moved_clean.needs_attention = Some(AttentionReason::DestinationRevisionChanged);
+        let clean_health = ProjectedSessionHealth::from_runtime(
+            AutomaticLocalSafety::VerifiedSafe,
+            AutomaticApplicationUse::None,
+            Some(DiscardReview {
+                version: "reviewed".to_string(),
+                conflict_copy_confirmed: false,
+            }),
+        );
+        let clean_projected = project_session_info(&moved_clean, &AutomaticSessionControl::default(), &clean_health, true);
+        assert!(clean_projected
+            .actions
+            .iter()
+            .any(|action| action.id == ProjectedActionId::RemoveLocalCopy));
+        assert!(!clean_projected
+            .actions
+            .iter()
+            .any(|action| action.id == ProjectedActionId::DiscardLocalEdits));
+        assert!(!clean_projected
+            .actions
+            .iter()
+            .any(|action| action.id == ProjectedActionId::SaveAsCopy));
+
+        // Edited stopped WriteAccessRevoked offers DiscardLocalEdits with mandatory explicit confirmation.
+        let mut revoked_edited = sample_view("s-revoked-edited");
+        revoked_edited.observation = ObservationState::NotWatching;
+        revoked_edited.needs_attention = Some(AttentionReason::WriteAccessRevoked);
+        revoked_edited.pending_snapshots = 1;
+        let control = AutomaticSessionControl {
+            never_sent_snapshot_id: Some("snap-1".to_string()),
+            download_snapshot_id: Some("snap-1".to_string()),
+            ..AutomaticSessionControl::default()
+        };
+        let edited_health = ProjectedSessionHealth::from_runtime(
+            AutomaticLocalSafety::Unverified,
+            AutomaticApplicationUse::None,
+            Some(DiscardReview {
+                version: "reviewed-edit".to_string(),
+                conflict_copy_confirmed: false,
+            }),
+        );
+        let edited_projected = project_session_info(&revoked_edited, &control, &edited_health, true);
+        let discard = edited_projected
+            .actions
+            .iter()
+            .find(|action| action.id == ProjectedActionId::DiscardLocalEdits)
+            .expect("DiscardLocalEdits must be offered");
+        assert!(discard.requires_explicit_discard_confirmation);
+        assert!(!edited_projected
+            .actions
+            .iter()
+            .any(|action| action.id == ProjectedActionId::SaveAsCopy));
     }
 }

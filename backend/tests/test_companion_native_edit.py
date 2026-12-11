@@ -1752,3 +1752,176 @@ def test_lock_reconciliation_translates_size_change_and_smb_sharing_violation_to
     assert session.exec(select(EditLock)).all() == []
 
     memory_native_edit_backend.read_file = original_read  # type: ignore[method-assign]
+
+
+def test_grant_exchange_rotates_token_version_revoked_grant_instead_of_reviving_it(
+    client: TestClient,
+    session: Session,
+    admin_user: Any,
+    auth_headers_admin: dict[str, str],
+    test_connection: Connection,
+    memory_native_edit_backend: MemoryNativeEditBackend,
+) -> None:
+    from app.core.security import create_access_token
+
+    initial_grant = issue_grant(client, auth_headers_admin, test_connection)
+    old_grant_id = uuid.UUID(initial_grant["grant_id"])
+
+    # Simulate password change or sign-out-all incrementing token_version.
+    persisted_admin = session.get(type(admin_user), admin_user.id)
+    assert persisted_admin is not None
+    persisted_admin.token_version += 1
+    session.add(persisted_admin)
+    session.commit()
+
+    # Old grant is rejected after token_version change.
+    old_rejected = client.post(
+        f"{BASE_URL}/locks",
+        headers=grant_headers(initial_grant),
+        json={"destination_revision": initial_grant["destination_revision"]},
+    )
+    assert old_rejected.status_code == 401
+    assert old_rejected.json()["detail"]["code"] == "grant_revoked"
+
+    # Reopen from a fresh browser session with replace_unavailable_grant=False.
+    fresh_browser_token = create_access_token(
+        data={"sub": persisted_admin.username, "tv": persisted_admin.token_version}
+    )
+    fresh_headers = {"Authorization": f"Bearer {fresh_browser_token}"}
+    bootstrap = client.post(
+        f"{BASE_URL}/bootstrap",
+        headers=fresh_headers,
+        json=bootstrap_request(test_connection),
+    )
+    assert bootstrap.status_code == 200
+
+    reopen = client.post(
+        f"{BASE_URL}/grants/exchange",
+        json={
+            "uri_token": bootstrap.json()["uri_token"],
+            "device_id": DEVICE_ID,
+            "replace_unavailable_grant": False,
+        },
+    )
+    assert reopen.status_code == 200
+    rotated = reopen.json()
+    assert rotated["attached"] is False
+    assert rotated["grant_token"] is not None
+    assert rotated["grant_token"] != initial_grant["grant_token"]
+    assert rotated["grant_id"] != initial_grant["grant_id"]
+
+    # Old grant stays permanently revoked even after reopen rotated to a new grant.
+    old_row = session.get(NativeEditGrant, old_grant_id)
+    assert old_row is not None
+    assert old_row.revoked_at is not None
+    assert old_row.revocation_reason == "account_token_version_changed"
+
+    still_rejected = client.post(
+        f"{BASE_URL}/locks",
+        headers=grant_headers(initial_grant),
+        json={"destination_revision": initial_grant["destination_revision"]},
+    )
+    assert still_rejected.status_code == 401
+
+    # Fresh rotated grant works.
+    new_lock = acquire_lock(client, rotated)
+    assert new_lock["lock_id"]
+
+
+def test_pre_dispatch_client_disconnect_and_cancel_record_retryable_failure(
+    client: TestClient,
+    auth_headers_admin: dict[str, str],
+    test_connection: Connection,
+    memory_native_edit_backend: MemoryNativeEditBackend,
+) -> None:
+    import asyncio
+
+    from starlette.requests import ClientDisconnect
+
+    grant = issue_grant(client, auth_headers_admin, test_connection)
+    lock = acquire_lock(client, grant)
+    content = b"interrupted upload"
+
+    # 1. Pre-dispatch ClientDisconnect records a retryable failure receipt.
+    save_id_disconnect, _ = create_intent(client, lock, content)
+
+    async def fail_disconnect(*_args: Any, **_kwargs: Any) -> int:
+        raise ClientDisconnect()
+
+    memory_native_edit_backend.stage_and_publish_native_edit_from_stream = fail_disconnect  # type: ignore[method-assign]
+    disconnect_response = upload_content(client, lock, save_id_disconnect, content)
+    assert disconnect_response.status_code == 409
+    assert disconnect_response.json()["detail"]["code"] == "request_interrupted"
+    assert disconnect_response.json()["detail"]["recoverable"] is True
+
+    receipt_disconnect = client.get(f"{BASE_URL}/publications/{save_id_disconnect}", headers=grant_headers(grant))
+    assert receipt_disconnect.status_code == 200
+    assert receipt_disconnect.json()["state"] == "failed"
+    assert receipt_disconnect.json()["failure_code"] == "request_interrupted"
+    assert receipt_disconnect.json()["failure_retryable"] is True
+
+    # 2. Pre-dispatch CancelledError also records a retryable failure receipt.
+    save_id_cancel, _ = create_intent(client, lock, content)
+
+    async def fail_cancel(*_args: Any, **_kwargs: Any) -> int:
+        raise asyncio.CancelledError()
+
+    memory_native_edit_backend.stage_and_publish_native_edit_from_stream = fail_cancel  # type: ignore[method-assign]
+    with pytest.raises((asyncio.CancelledError, RuntimeError)):
+        upload_content(client, lock, save_id_cancel, content)
+
+    receipt_cancel = client.get(f"{BASE_URL}/publications/{save_id_cancel}", headers=grant_headers(grant))
+    assert receipt_cancel.status_code == 200
+    assert receipt_cancel.json()["state"] == "failed"
+    assert receipt_cancel.json()["failure_code"] == "request_cancelled"
+    assert receipt_cancel.json()["failure_retryable"] is True
+
+
+def test_lock_reconciliation_handles_concurrently_deleted_lock_without_500(
+    client: TestClient,
+    session: Session,
+    auth_headers_admin: dict[str, str],
+    test_connection: Connection,
+    memory_native_edit_backend: MemoryNativeEditBackend,
+) -> None:
+    from sqlalchemy import delete
+
+    grant = issue_grant(client, auth_headers_admin, test_connection)
+    original_read = memory_native_edit_backend.read_file
+
+    # 1. Lock is deleted mid-reconciliation without a destination change -> recoverable 404 lock_lost.
+    async def delete_lock_mid_read(_path: str) -> AsyncIterator[bytes]:
+        session.connection().execute(delete(EditLock).where(col(EditLock.connection_id) == test_connection.id))
+        session.commit()
+        yield b"baseline"
+
+    memory_native_edit_backend.read_file = delete_lock_mid_read  # type: ignore[method-assign]
+    lost_response = client.post(
+        f"{BASE_URL}/locks",
+        headers=grant_headers(grant),
+        json={"destination_revision": grant["destination_revision"]},
+    )
+    assert lost_response.status_code == 404
+    assert lost_response.json()["detail"]["code"] == "lock_lost"
+    assert lost_response.json()["detail"]["recoverable"] is True
+
+    # 2. Lock is deleted because connection destination changed -> 409 destination_revision_mismatch.
+    async def change_destination_mid_read(_path: str) -> AsyncIterator[bytes]:
+        session.connection().execute(delete(EditLock).where(col(EditLock.connection_id) == test_connection.id))
+        current = session.get(Connection, test_connection.id)
+        assert current is not None
+        current.destination_revision += 1
+        session.add(current)
+        session.commit()
+        yield b"baseline"
+
+    memory_native_edit_backend.read_file = change_destination_mid_read  # type: ignore[method-assign]
+    changed_response = client.post(
+        f"{BASE_URL}/locks",
+        headers=grant_headers(grant),
+        json={"destination_revision": grant["destination_revision"]},
+    )
+    assert changed_response.status_code == 409
+    assert changed_response.json()["detail"]["code"] == "destination_revision_mismatch"
+
+    memory_native_edit_backend.read_file = original_read  # type: ignore[method-assign]

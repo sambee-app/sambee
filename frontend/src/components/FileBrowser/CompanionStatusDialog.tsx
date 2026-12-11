@@ -41,6 +41,8 @@ type PendingConfirmation =
   | { kind: "session"; session: CompanionNativeEditSession; action: CompanionNativeEditAction }
   | { kind: "storage"; action: CompanionNativeEditStorageAction };
 
+const SERVER_UPDATE_REASON_CODES = new Set(["companion_server_update_required", "server_contract_unsupported", "server_contract_invalid"]);
+
 const ACTION_LABEL_KEYS = {
   stop_watching: "fileBrowser.companionStatus.actions.stop_watching",
   resume_watching: "fileBrowser.companionStatus.actions.resume_watching",
@@ -313,12 +315,16 @@ export function CompanionStatusDialog({
     connectionStatus === "pairing_required" ||
     connectionStatus === "unreachable" ||
     connectionStatus === "unavailable";
+  const isServerUpdateRequired =
+    connectionStatus === "update_required" &&
+    status.activity?.connection.state === "update_required" &&
+    SERVER_UPDATE_REASON_CODES.has(status.activity.capability.reasonCode);
   const statusReasons: Partial<Record<typeof connectionStatus, string>> = {
     not_paired: t("fileBrowser.companionStatus.pairingHelp"),
     pairing_required: t("fileBrowser.companionStatus.pairingHelp"),
     unreachable: t("fileBrowser.companionStatus.unreachableHelp"),
     unavailable: t("fileBrowser.companionStatus.liveDataUnavailable"),
-    update_required: t("fileBrowser.companionStatus.updateHelp"),
+    update_required: isServerUpdateRequired ? status.status.reason : t("fileBrowser.companionStatus.updateHelp"),
   };
   const closeButton = !isMobile && (
     <Button

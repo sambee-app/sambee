@@ -219,7 +219,7 @@ The sync phases are **Idle**, **Capturing**, **Publishing**, and **Needs attenti
 
 The long-lived grant authorizes short-lived operations for one account, device session, connection destination revision, and canonical target. It does not authorize another target and is not itself an upload token.
 
-The grant survives browser inactivity. Companion protects it with Windows DPAPI in current-user scope. The server rechecks the grant, access, destination revision, permission, and capability when Companion acquires a lock or publishes a snapshot.
+The grant survives browser inactivity. Companion protects it with Windows DPAPI in current-user scope. The server rechecks the grant, access, destination revision, permission, and capability when Companion acquires a lock or publishes a snapshot. If the account's `token_version` changed after a password change or sign-out-all, reopening revokes the stale grant and issues a new grant token instead of reviving the old secret.
 
 After a lock release, expiry, restart, or reported lock loss, Companion resolves any uncertain publication first. It then acquires a fresh lock and hashes the live SMB file.
 
@@ -247,9 +247,10 @@ Companion retains enough local data to recover without another Save.
 
 - **Download edited copy** streams an already captured snapshot through the authenticated localhost API and doesn't write to SMB.
 - **Save as copy** creates a unique SMB sibling with create-only semantics on both watching and stopped conflicted sessions. It retains the conflicted snapshot in the queue while recording `confirmed_conflict_copy_digest` and `confirmed_conflict_copy_path`, and doesn't change the sync target.
-- **Discard local edits** is available for stopped (`Not watching`) conflicted sessions when no publication is uncertain and no capture is pending. The confirmation applies to the reviewed local version and snapshots. If they change, Companion keeps the data and requires a new review. Unless an SMB conflict copy preserves those exact bytes, the UI requires explicit consent to discard. Companion verifies file identity, byte length, and SHA-256 on a protected handle without a temporary copy. It removes only the verified working file, cleans up the conflicted snapshots, revokes the grant, and marks the session **Removed**.
+- **Discard local edits** is available for stopped (`Not watching`) conflicted or non-recoverable sessions (`ContentConflict`, `DestinationRevisionChanged`, `WriteAccessRevoked`, and `SnapshotMissing`) when no publication is uncertain and no capture is pending. The confirmation applies to the reviewed local version and snapshots. If they change, Companion keeps the data and requires a new review. Unless an SMB conflict copy preserves those exact bytes, the UI requires explicit consent to discard. Companion verifies file identity, byte length, and SHA-256 on a protected handle without a temporary copy. It removes only the verified working file, cleans up the queued snapshots, revokes the grant, and marks the session **Removed**.
 - **Stop watching** preserves the working copy and unresolved snapshots but fences new capture attempts.
-- **Remove local copy** is allowed only after stop, safety checks, and serialization with the target worker. It verifies directly on an open protected handle with zero temporary copies, deletes via `remove_confirmed_file`, revokes the target grant on the server, and wipes the local DPAPI blob.
+- **Remove local copy** is allowed only after stop, safety checks, and serialization with the target worker (including stopped `DestinationRevisionChanged` or `WriteAccessRevoked` copies with no unsynced local changes). It verifies directly on an open protected handle with zero temporary copies, deletes via `remove_confirmed_file`, revokes the target grant on the server, and wipes the local DPAPI blob.
+- Capture-only attention states (`StorageBudgetUnavailable`, `StorageFreeSpaceUnavailable`, `WorkingFileMissing`, `WorkingFileUnreadable`) do not block publishing already-captured snapshots, so pending uploads can still complete and free snapshot space.
 
 The authenticated browser status response, trusted Tauri commands, and the Companion tray share one projection module (`sync/status_projection.rs`).
 
