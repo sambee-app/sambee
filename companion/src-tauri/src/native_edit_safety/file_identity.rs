@@ -72,8 +72,9 @@ pub(crate) mod windows {
         GetFinalPathNameByHandleW, MoveFileExW, SetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION, DELETE, FILE_ATTRIBUTE_DIRECTORY,
         FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_READONLY, FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_TAG_INFO, FILE_BASIC_INFO,
         FILE_DISPOSITION_INFO, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_ID_INFO, FILE_INFO_BY_HANDLE_CLASS,
-        FILE_NAME_NORMALIZED, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_MODE, FILE_SHARE_READ, FILE_WRITE_ATTRIBUTES,
-        GETFINALPATHNAMEBYHANDLE_FLAGS, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MOVE_FILE_FLAGS, VOLUME_NAME_DOS,
+        FILE_NAME_NORMALIZED, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_MODE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+        FILE_WRITE_ATTRIBUTES, GETFINALPATHNAMEBYHANDLE_FLAGS, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MOVE_FILE_FLAGS,
+        VOLUME_NAME_DOS,
     };
 
     pub(crate) const CAPTURE_SHARE_MODE: FILE_SHARE_MODE = FILE_SHARE_MODE(FILE_SHARE_READ.0 | FILE_SHARE_DELETE.0);
@@ -112,9 +113,13 @@ pub(crate) mod windows {
         open_regular_file(path, FILE_READ_ATTRIBUTES.0, PROBE_SHARE_MODE)
     }
 
-    #[cfg(test)]
-    pub(crate) fn open_probe(path: &Path) -> Result<(File, FileState), RegularFileError> {
-        open_regular_file(path, GENERIC_READ.0 | FILE_READ_ATTRIBUTES.0, PROBE_SHARE_MODE)
+    pub(crate) fn probe_file_version(path: &Path) -> Result<(FileState, i64), RegularFileError> {
+        let share = FILE_SHARE_MODE(FILE_SHARE_READ.0 | FILE_SHARE_WRITE.0 | FILE_SHARE_DELETE.0);
+        let (file, state) = open_regular_file(path, FILE_READ_ATTRIBUTES.0, share)?;
+        let mut basic = FILE_BASIC_INFO::default();
+        // An editor can preserve the last-write time.
+        query_file_information(&file, FileBasicInfo, &mut basic)?;
+        Ok((state, basic.ChangeTime))
     }
 
     pub(crate) fn open_directory(path: &Path, share_mode: FILE_SHARE_MODE) -> io::Result<File> {

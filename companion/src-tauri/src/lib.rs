@@ -911,9 +911,7 @@ pub fn run() {
                             let runtime = runtime.inner().clone();
                             let app = app_handle.clone();
                             tauri::async_runtime::spawn(async move {
-                                if let Err(error) = runtime.shutdown().await {
-                                    error!("Automatic native-edit shutdown settlement failed: {error}");
-                                }
+                                runtime.shutdown().await;
                                 app.exit(code.unwrap_or(0));
                             });
                         }

@@ -537,12 +537,6 @@ impl ProtectedSecretEnvelope {
         })
     }
 
-    /// Opaque envelope identifier used by the credential protector.
-    #[cfg(test)]
-    pub fn envelope_id(&self) -> &str {
-        &self.envelope_id
-    }
-
     /// Protected bytes only. The automatic domain never interprets them.
     pub fn protected_bytes(&self) -> &[u8] {
         &self.protected_bytes
@@ -1068,8 +1062,20 @@ impl SaveGenerationQueue {
         Ok(CaptureEnqueueOutcome::Queued)
     }
 
-    /// Mark the oldest never-sent snapshot in-flight. Only one target
-    /// publication may be active.
+    fn publication_index(&self, kind: PublicationAttemptKind) -> Option<usize> {
+        let never_sent = |entry: &SaveQueueEntry| matches!(entry.delivery, SnapshotDeliveryState::NeverSent);
+        match kind {
+            PublicationAttemptKind::Target => self.entries.iter().position(never_sent),
+            PublicationAttemptKind::SaveAsCopy => self.entries.iter().rposition(never_sent),
+        }
+    }
+
+    pub fn next_publication_snapshot(&self, kind: PublicationAttemptKind) -> Option<&SnapshotRecord> {
+        self.publication_index(kind).map(|index| &self.entries[index].snapshot)
+    }
+
+    /// Begin publication of the next eligible snapshot. An explicit conflict
+    /// copy uses the most recent protected edit, not an earlier copied version.
     pub fn begin_publication(&mut self, attempt: PublicationAttempt) -> Result<&SnapshotRecord, AutomaticSyncError> {
         if self.entries.iter().any(|entry| {
             matches!(
@@ -1081,11 +1087,10 @@ impl SaveGenerationQueue {
                 "the target already has an in-flight or unresolved publication",
             ));
         }
-        let entry = self
-            .entries
-            .iter_mut()
-            .find(|entry| matches!(entry.delivery, SnapshotDeliveryState::NeverSent))
+        let index = self
+            .publication_index(attempt.kind)
             .ok_or(AutomaticSyncError::MissingRecord("never-sent snapshot"))?;
+        let entry = &mut self.entries[index];
         entry.delivery = SnapshotDeliveryState::InFlight { attempt };
         Ok(&entry.snapshot)
     }
@@ -1451,20 +1456,6 @@ impl TargetSession {
             confirmed_conflict_copy_path: None,
             pending_grant_revocation: false,
         })
-    }
-
-    /// True only when all confirmed-clean invariants hold.
-    #[cfg(test)]
-    pub fn is_confirmed_clean(&self, working_digest: &ContentDigest) -> bool {
-        self.format_version == AUTOMATIC_FORMAT_VERSION
-            && matches!(self.lifecycle, TargetLifecycle::Active)
-            && self.baseline_digest.as_ref() == Some(working_digest)
-            && self.pending_capture.is_none()
-            && self.queue.is_empty()
-            && self.uncertain_save.is_none()
-            && self.local_only_pause.is_none()
-            && self.attention.is_none()
-            && self.sync_phase == SyncPhase::Idle
     }
 
     /// Exact save ID retired into local-only state, when one exists.
@@ -1847,14 +1838,7 @@ impl TargetSession {
                         .as_ref()
                         .is_some_and(|attention| attention.reason.blocks_publication())
             };
-        if !eligible
-            || self
-                .queue
-                .entries()
-                .iter()
-                .find(|entry| matches!(entry.delivery, SnapshotDeliveryState::NeverSent))
-                .is_none_or(|entry| &entry.snapshot != expected)
-        {
+        if !eligible || self.queue.next_publication_snapshot(attempt.kind) != Some(expected) {
             return Ok(false);
         }
         self.begin_publication(attempt)?;
@@ -2395,7 +2379,10 @@ impl TargetSession {
             return report;
         }
 
-        if self.pending_capture.take().is_some() {
+        if let Some(interrupted) = self.pending_capture.take() {
+            // A promoted snapshot can still occupy this generation's path.
+            self.last_capture_generation = interrupted.capture_generation;
+            self.queue.last_enqueued_generation = interrupted.capture_generation;
             report.interrupted_capture_rescan_required = true;
             changed = true;
         }
@@ -2662,8 +2649,6 @@ fn validate_relative_filename(value: &str) -> Result<(), AutomaticSyncError> {
 /// Explicit boundaries beneath the private per-user automatic root.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AutomaticStorageArea {
-    #[cfg(test)]
-    Root,
     Journals,
     WorkingCopies,
     Snapshots,
@@ -2673,8 +2658,6 @@ pub enum AutomaticStorageArea {
 impl AutomaticStorageArea {
     pub fn as_str(self) -> &'static str {
         match self {
-            #[cfg(test)]
-            Self::Root => "root",
             Self::Journals => "journals",
             Self::WorkingCopies => "working copies",
             Self::Snapshots => "snapshots",
@@ -2842,8 +2825,6 @@ impl AutomaticStorageLayout {
     /// Ensure a path is lexically and physically below the named private area.
     pub fn validate_private_path(&self, area: AutomaticStorageArea, candidate: &Path) -> Result<PathBuf, AutomaticSyncError> {
         let area_root = match area {
-            #[cfg(test)]
-            AutomaticStorageArea::Root => self.private_root.clone(),
             AutomaticStorageArea::Journals => self.journals_root(),
             AutomaticStorageArea::WorkingCopies => self.working_root(),
             AutomaticStorageArea::Snapshots => self.snapshots_root(),
@@ -3838,8 +3819,7 @@ impl StorageAccounting {
         Ok(())
     }
 
-    /// Record the partial filename owned by an active reservation so disk-based
-    /// accounting rebuilds exclude it from `PartialTransfer` double-counting.
+    /// Record the transfer or promoted snapshot filename still charged to an active reservation.
     pub fn set_reservation_partial_filename(
         &mut self,
         reservation_id: &str,
@@ -3893,56 +3873,6 @@ impl StorageAccounting {
             actual_free_bytes,
             false,
         )
-    }
-
-    /// Grow an unknown-size reservation as streaming discovers bytes. For a
-    /// new working copy, the shared capture allowance is checked again.
-    #[cfg(test)]
-    pub fn grow_reservation(
-        &mut self,
-        reservation_id: &str,
-        additional_bytes: u64,
-        declared_or_observed_working_bytes: u64,
-        actual_free_bytes: u64,
-    ) -> Result<(), AutomaticSyncError> {
-        let existing = self
-            .reservations
-            .get(reservation_id)
-            .cloned()
-            .ok_or(AutomaticSyncError::MissingRecord("storage reservation"))?;
-        let new_reserved = existing
-            .reserved_bytes
-            .checked_add(additional_bytes)
-            .ok_or(AutomaticSyncError::StorageLimit("integer size limit"))?;
-        let largest = self
-            .largest_watched_bytes()
-            .max(existing.largest_admitted_working_bytes)
-            .max(declared_or_observed_working_bytes);
-        let allowance = if existing.purpose == StorageReservationPurpose::NewWorkingCopy {
-            largest
-        } else {
-            0
-        };
-        let currently_reserved = self.usage().outstanding_reservations;
-        let charged_without_this = self.usage().total_charged.saturating_sub(existing.reserved_bytes);
-        if charged_without_this.saturating_add(new_reserved).saturating_add(allowance) > self.budget_bytes {
-            return Err(AutomaticSyncError::StorageLimit("configured budget"));
-        }
-        if currently_reserved
-            .saturating_sub(existing.reserved_bytes)
-            .saturating_add(new_reserved)
-            .saturating_add(allowance)
-            > actual_free_bytes
-        {
-            return Err(AutomaticSyncError::StorageLimit("actual free space"));
-        }
-        let reservation = self
-            .reservations
-            .get_mut(reservation_id)
-            .ok_or(AutomaticSyncError::MissingRecord("storage reservation"))?;
-        reservation.reserved_bytes = new_reserved;
-        reservation.largest_admitted_working_bytes = largest;
-        Ok(())
     }
 
     /// Safely release all or unused reserved capacity after a failed/partial
@@ -4438,6 +4368,32 @@ mod tests {
             assert!(session.try_begin_verified_publication(&newer, attempt).unwrap());
             assert_eq!(session.queue.entries()[0].snapshot, newer);
         }
+    }
+
+    #[test]
+    fn save_as_copy_selects_the_latest_edit_captured_during_the_previous_copy() {
+        let mut session = session("/docs/report.docx");
+        let first = snapshot(1, b"first");
+        session.begin_capture("capture-1", 1).unwrap();
+        session.complete_capture(first.clone(), 1).unwrap();
+        session.record_attention(AttentionReason::ContentConflict, Some(&first.snapshot_id), 2);
+        let first_copy = PublicationAttempt::new_save_as_copy("copy-1", "destination-revision-1", 2).unwrap();
+        assert!(session.try_begin_verified_publication(&first, first_copy).unwrap());
+
+        let latest = snapshot(2, b"latest");
+        session.begin_capture("capture-2", 3).unwrap();
+        session.complete_capture(latest.clone(), 3).unwrap();
+        session
+            .confirm_save_as_copy_at("copy-1", Some("docs/report (conflict copy).docx".into()), 4)
+            .unwrap();
+
+        let next_copy = PublicationAttempt::new_save_as_copy("copy-2", "destination-revision-1", 5).unwrap();
+        assert!(!session.try_begin_verified_publication(&first, next_copy.clone()).unwrap());
+        assert!(session.try_begin_verified_publication(&latest, next_copy).unwrap());
+        let copied = session
+            .confirm_save_as_copy_at("copy-2", Some("docs/report (conflict copy 2).docx".into()), 6)
+            .unwrap();
+        assert_eq!(copied, latest);
     }
 
     #[test]

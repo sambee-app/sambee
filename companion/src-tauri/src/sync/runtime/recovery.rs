@@ -20,7 +20,7 @@ use crate::sync::automatic::{
 };
 #[cfg(windows)]
 use crate::sync::automatic::{
-    AttentionReason, AutomaticSyncError, NativeEditPublicationMode, ObservationState, RemovalReason, SnapshotDeliveryState,
+    AttentionReason, AutomaticSyncError, NativeEditPublicationMode, ObservationState, PublicationAttemptKind, RemovalReason,
     TargetLifecycle, TargetSession, WorkingFileObservation,
 };
 #[cfg(windows)]
@@ -243,10 +243,8 @@ impl AutomaticNativeEditRuntime {
             }
             let snapshot = session
                 .queue
-                .entries()
-                .iter()
-                .find(|entry| matches!(entry.delivery, SnapshotDeliveryState::NeverSent))
-                .map(|entry| entry.snapshot.clone())
+                .next_publication_snapshot(PublicationAttemptKind::SaveAsCopy)
+                .cloned()
                 .ok_or_else(|| {
                     AutomaticRuntimeError::Rejected("There is no immutable conflict snapshot ready for Save as copy.".to_string())
                 })?;

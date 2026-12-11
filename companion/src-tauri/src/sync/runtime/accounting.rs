@@ -142,10 +142,14 @@ pub(super) fn rebuild_storage_accounting_for_layout(
     let mut accounting = StorageAccounting::new(budget_bytes);
     let mut active_capture_targets: BTreeSet<&TargetIdentity> = BTreeSet::new();
     let mut active_new_working_copy_targets: BTreeSet<&TargetIdentity> = BTreeSet::new();
+    let mut uncommitted_snapshot_names = BTreeMap::new();
     let mut active_partial_filenames: BTreeMap<&TargetIdentity, BTreeSet<&str>> = BTreeMap::new();
     for reservation in active_reservations {
         if reservation.purpose == StorageReservationPurpose::SnapshotCapture {
             active_capture_targets.insert(&reservation.target);
+            if let Some(filename) = reservation.partial_filename.as_deref() {
+                uncommitted_snapshot_names.insert(&reservation.target, filename);
+            }
         }
         if reservation.purpose == StorageReservationPurpose::NewWorkingCopy {
             active_new_working_copy_targets.insert(&reservation.target);
@@ -209,6 +213,9 @@ pub(super) fn rebuild_storage_accounting_for_layout(
                         continue;
                     }
                     let name = entry.file_name().to_string_lossy().to_string();
+                    if uncommitted_snapshot_names.get(&session.identity).copied() == Some(name.as_str()) {
+                        continue;
+                    }
                     let snapshot_id = session
                         .queue
                         .entries()

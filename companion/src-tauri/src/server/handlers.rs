@@ -7275,13 +7275,7 @@ fn rename_noreplace_sync(source: &FsPath, destination: &FsPath) -> Result<(), st
     }
 }
 
-#[cfg(windows)]
-async fn rename_noreplace(source: &FsPath, destination: &FsPath) -> Result<(), std::io::Error> {
-    // Windows rename fails when the destination already exists.
-    tokio::fs::rename(source, destination).await
-}
-
-#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+#[cfg(all(unix, not(any(target_os = "linux", target_os = "macos"))))]
 async fn rename_noreplace(_source: &FsPath, _destination: &FsPath) -> Result<(), std::io::Error> {
     Err(std::io::Error::new(
         std::io::ErrorKind::Unsupported,

@@ -9,17 +9,25 @@ use std::time::{Duration, SystemTime};
 
 use log::{error, warn};
 use notify::{Event, RecursiveMode, Watcher};
+#[cfg(windows)]
+use tauri::Emitter;
 use tokio::sync::Semaphore;
 #[cfg(windows)]
 use uuid::Uuid;
 
 #[cfg(windows)]
-use super::accounting::{available_volume_space, snapshot_storage_entry_id};
+use super::accounting::available_volume_space;
 #[cfg(windows)]
-use super::{capture_paths_for_working_copy, CAPTURE_RETRY_INITIAL, CAPTURE_RETRY_MAX, MAX_CAPTURE_BYTES, STORAGE_RETRY_INITIAL, STORAGE_RETRY_MAX};
+use super::{
+    capture_paths_for_working_copy, CAPTURE_RETRY_INITIAL, CAPTURE_RETRY_MAX, MAX_CAPTURE_BYTES, STORAGE_RETRY_INITIAL, STORAGE_RETRY_MAX,
+};
 use super::{
     epoch_seconds, safe_runtime_error_message, AutomaticNativeEditRuntime, AutomaticRuntimeError, MAX_CONCURRENT_PUBLICATIONS,
     MAX_WORK_TARGETS_PER_CYCLE, OBSERVER_DEBOUNCE, PERIODIC_RECONCILE_INTERVAL,
+};
+#[cfg(windows)]
+use crate::native_edit_safety::protected_capture::{
+    capture_protected_file, remove_immutable_file, rename_snapshot_write_through, CaptureError, CaptureLimits, CaptureRequest,
 };
 #[cfg(any(windows, test))]
 use crate::sync::automatic::LocalOnlyReceiptOutcome;
@@ -29,8 +37,8 @@ use crate::sync::automatic::{
 };
 #[cfg(windows)]
 use crate::sync::automatic::{
-    digest_file_bounded, CaptureEnqueueOutcome, ContentDigest, NativeEditPublicationMode, PublicationAttempt, PublicationAttemptKind,
-    SnapshotAccountingRetention, SnapshotRecord, StorageEntryKind, TargetSession, WorkingCopyLocation,
+    digest_file_bounded, ContentDigest, NativeEditPublicationMode, PublicationAttempt, PublicationAttemptKind, SnapshotRecord,
+    TargetSession, WorkingCopyLocation,
 };
 #[cfg(windows)]
 use crate::sync::native_edit_client::{
@@ -39,35 +47,36 @@ use crate::sync::native_edit_client::{
 };
 #[cfg(any(windows, test))]
 use crate::sync::native_edit_client::{NativeEditPublicationCertainty, NativeEditSaveState};
-#[cfg(windows)]
-use crate::native_edit_safety::protected_capture::{
-    capture_protected_file, remove_immutable_file, rename_snapshot_write_through, CaptureError, CaptureLimits, CaptureRequest,
-};
 
 impl AutomaticNativeEditRuntime {
     pub(super) async fn start_observer(&self) -> Result<(), AutomaticRuntimeError> {
         let wake = self.inner.wake.clone();
-        let inner = Arc::clone(&self.inner);
+        let inner = Arc::downgrade(&self.inner);
         let working_root = self.inner.store.layout().working_root();
-        let mut watcher = notify::recommended_watcher(move |result: Result<Event, notify::Error>| match result {
-            Ok(event) => {
-                let mut matched_any = false;
-                if let Ok(mut dirty) = inner.dirty_targets.lock() {
-                    for path in &event.paths {
-                        if let Some(identity) = target_identity_from_working_path(&working_root, path) {
-                            dirty.insert(identity);
-                            matched_any = true;
+        let mut watcher = notify::recommended_watcher(move |result: Result<Event, notify::Error>| {
+            let Some(inner) = inner.upgrade().filter(|inner| inner.accepting_work.load(Ordering::Acquire)) else {
+                return;
+            };
+            match result {
+                Ok(event) => {
+                    let mut matched_any = false;
+                    if let Ok(mut dirty) = inner.dirty_targets.lock() {
+                        for path in &event.paths {
+                            if let Some(identity) = target_identity_from_working_path(&working_root, path) {
+                                dirty.insert(identity);
+                                matched_any = true;
+                            }
                         }
                     }
+                    if !matched_any {
+                        inner.dirty_all.store(true, Ordering::Release);
+                    }
+                    let _ = wake.try_send(());
                 }
-                if !matched_any {
+                Err(_) => {
                     inner.dirty_all.store(true, Ordering::Release);
+                    let _ = wake.try_send(());
                 }
-                let _ = wake.try_send(());
-            }
-            Err(_) => {
-                inner.dirty_all.store(true, Ordering::Release);
-                let _ = wake.try_send(());
             }
         })
         .map_err(std::io::Error::other)?;
@@ -295,22 +304,35 @@ impl AutomaticNativeEditRuntime {
 
     #[cfg(windows)]
     async fn process_session_capture(&self, identity: &TargetIdentity, force_hash: bool) -> Result<(), AutomaticRuntimeError> {
-        let mut session = match self.load_session(identity).await {
-            Some(session)
-                if session.observation == ObservationState::Watching
-                    && session.local_only_pause.is_none()
-                    && matches!(session.lifecycle, TargetLifecycle::Active)
-                    && session.pending_capture.is_none() =>
-            {
-                session
-            }
-            _ => return Ok(()),
+        let Some(mut session) = self.load_session(identity).await else {
+            return Ok(());
         };
+        if session.lifecycle != TargetLifecycle::Active {
+            return Ok(());
+        }
+        if force_hash {
+            self.invalidate_clean_stat(identity).await;
+        }
         let retry = self.retry_state(identity).await;
-        if let Some(not_before) = retry.capture_not_before {
-            if std::time::Instant::now() < not_before {
-                return Ok(());
+        if retry
+            .capture_not_before
+            .is_some_and(|not_before| std::time::Instant::now() < not_before)
+        {
+            return Ok(());
+        }
+        if let Some(pending) = &session.pending_capture {
+            let result = if retry.uncommitted_snapshot.is_some() {
+                self.commit_captured_snapshot(identity).await
+            } else {
+                self.abort_capture_after_error(identity, &pending.reservation_id).await
+            };
+            if result.is_err() {
+                self.defer_capture_storage(identity).await;
             }
+            return result;
+        }
+        if session.observation != ObservationState::Watching || session.local_only_pause.is_some() {
+            return Ok(());
         }
         let Some(path) = self.working_path(&session) else {
             return Ok(());
@@ -468,111 +490,101 @@ impl AutomaticNativeEditRuntime {
             session.clear_recoverable_local_attention(epoch_seconds());
         }
 
-        let generation = {
-            session.begin_capture(&reservation_id, epoch_seconds())?;
-            let generation = session
-                .pending_capture
-                .as_ref()
-                .expect("pending capture was set")
-                .capture_generation;
+        let capture = async {
+            let generation = session.begin_capture(&reservation_id, epoch_seconds())?;
             self.persist_session(&session).await?;
-            generation
-        };
-
-        let root = capture_paths.workspace;
-        let selected = capture_paths.selected;
-        let staging = capture_paths.staging;
-        let capture = tokio::task::spawn_blocking(move || {
-            capture_protected_file(CaptureRequest {
-                private_workspace: &root,
-                selected_relative_path: &selected,
-                staging_directory_relative_path: &staging,
-                limits: CaptureLimits {
-                    max_bytes: size,
-                    ..CaptureLimits::default()
-                },
+            let captured = tokio::task::spawn_blocking(move || {
+                capture_protected_file(CaptureRequest {
+                    private_workspace: &capture_paths.workspace,
+                    selected_relative_path: &capture_paths.selected,
+                    staging_directory_relative_path: &capture_paths.staging,
+                    limits: CaptureLimits {
+                        max_bytes: size,
+                        ..CaptureLimits::default()
+                    },
+                })
             })
-        })
-        .await
-        .map_err(|error| AutomaticRuntimeError::Rejected(format!("Protected capture task stopped unexpectedly: {error}")))?;
-
-        let captured = match capture {
-            Ok(captured) => captured,
-            Err(CaptureError::FileTooLarge { .. }) => {
-                self.abort_capture_after_error(identity, &reservation_id).await?;
-                self.defer_capture(identity, &CaptureError::ConcurrentWrite).await;
-                return Ok(());
+            .await
+            .map_err(|error| AutomaticRuntimeError::Rejected(format!("Protected capture task stopped unexpectedly: {error}")))??;
+            let result = async {
+                if captured.byte_len != size {
+                    return Err(CaptureError::ConcurrentWrite.into());
+                }
+                let snapshot = SnapshotRecord::new(
+                    generation,
+                    ContentDigest::parse(format!("sha256:{}", hex::encode(captured.sha256)))?,
+                    captured.byte_len,
+                    epoch_seconds(),
+                )?;
+                let destination = self.inner.store.layout().snapshot_path(identity, &snapshot)?;
+                let mut state = self.inner.state.lock().await;
+                state
+                    .accounting
+                    .set_reservation_partial_filename(&reservation_id, &snapshot.relative_filename)?;
+                rename_snapshot_write_through(&captured.staging_path, &destination)?;
+                state.retries.entry(identity.clone()).or_default().uncommitted_snapshot = Some(snapshot);
+                Ok(())
             }
-            Err(
-                error @ (CaptureError::WaitingForWriter
-                | CaptureError::SharingViolation
-                | CaptureError::ConcurrentWrite
-                | CaptureError::ConcurrentReplacement
-                | CaptureError::ProtectionBroken { .. }
-                | CaptureError::MappedWriteDetected
-                | CaptureError::TimedOut),
-            ) => {
-                self.abort_capture_after_error(identity, &reservation_id).await?;
-                self.defer_capture(identity, &error).await;
-                return Ok(());
-            }
-            Err(error) => {
-                self.abort_capture_after_error(identity, &reservation_id).await?;
-                self.set_attention(identity, AttentionReason::WorkingFileUnreadable, None).await?;
-                return Err(error.into());
-            }
-        };
-        if captured.byte_len != size {
-            remove_capture_partial(&captured.staging_path);
-            self.abort_capture_after_error(identity, &reservation_id).await?;
-            return Err(AutomaticRuntimeError::Rejected(
-                "The working file changed after capture admission; the candidate was discarded".to_string(),
-            ));
-        }
-        let snapshot = SnapshotRecord::new(
-            generation,
-            ContentDigest::parse(format!("sha256:{}", hex::encode(captured.sha256)))?,
-            captured.byte_len,
-            epoch_seconds(),
-        )?;
-        let destination = self.inner.store.layout().snapshot_path(identity, &snapshot)?;
-        match rename_snapshot_write_through(&captured.staging_path, &destination) {
-            Ok(()) => {}
-            Err(error) => {
+            .await;
+            if result.is_err() {
                 remove_capture_partial(&captured.staging_path);
-                self.abort_capture_after_error(identity, &reservation_id).await?;
-                return Err(error.into());
             }
+            result
         }
-        let outcome = {
-            let mut current = self
-                .load_session(identity)
-                .await
-                .ok_or_else(|| AutomaticRuntimeError::Rejected("The target journal disappeared during capture".to_string()))?;
-            let outcome = current.complete_capture(snapshot.clone(), epoch_seconds())?;
-            let retention = match &outcome {
-                CaptureEnqueueOutcome::Queued | CaptureEnqueueOutcome::SupersededNeverSent(_) => SnapshotAccountingRetention::Unresolved,
-                CaptureEnqueueOutcome::SkippedBaselineMatch(skipped) | CaptureEnqueueOutcome::SkippedDuplicateCapture(skipped) => {
-                    SnapshotAccountingRetention::CleanupAuthorized {
-                        snapshot_id: skipped.snapshot_id.clone(),
+        .await;
+
+        match capture {
+            Ok(()) => {
+                let result = self.commit_captured_snapshot(identity).await;
+                if result.is_err() {
+                    self.defer_capture_storage(identity).await;
+                }
+                result
+            }
+            Err(error) => {
+                if let Err(abort_error) = self.abort_capture_after_error(identity, &reservation_id).await {
+                    self.defer_capture_storage(identity).await;
+                    warn!("Could not record the aborted native-edit capture: {abort_error}");
+                    return Err(error);
+                }
+                match error {
+                    AutomaticRuntimeError::Capture(CaptureError::FileTooLarge { .. }) => {
+                        self.defer_capture(identity, &CaptureError::ConcurrentWrite).await;
+                        Ok(())
+                    }
+                    AutomaticRuntimeError::Capture(
+                        error @ (CaptureError::WaitingForWriter
+                        | CaptureError::SharingViolation
+                        | CaptureError::ConcurrentWrite
+                        | CaptureError::ConcurrentReplacement
+                        | CaptureError::ProtectionBroken { .. }
+                        | CaptureError::MappedWriteDetected
+                        | CaptureError::TimedOut),
+                    ) => {
+                        self.defer_capture(identity, &error).await;
+                        Ok(())
+                    }
+                    error => {
+                        self.defer_capture_storage(identity).await;
+                        if matches!(error, AutomaticRuntimeError::Capture(_)) {
+                            self.set_attention(identity, AttentionReason::WorkingFileUnreadable, None).await?;
+                        }
+                        Err(error)
                     }
                 }
-            };
-            self.persist_session_and_commit_reservation(
-                &current,
-                &reservation_id,
-                snapshot_storage_entry_id(identity, &snapshot.snapshot_id),
-                snapshot.byte_length,
-                StorageEntryKind::Snapshot { retention },
-            )
-            .await?;
-            outcome
-        };
-        if matches!(outcome, CaptureEnqueueOutcome::SupersededNeverSent(_)) {
-            self.refresh_working_accounting().await?;
+            }
         }
+    }
+
+    #[cfg(windows)]
+    async fn commit_captured_snapshot(&self, identity: &TargetIdentity) -> Result<(), AutomaticRuntimeError> {
+        self.inner
+            .state
+            .lock()
+            .await
+            .commit_captured_snapshot(&self.inner.store, identity)?;
+        let _ = self.inner.app.emit("automatic-native-edit-status-changed", ());
         self.clear_capture_retry(identity).await;
-        self.cleanup_session_snapshots(identity).await?;
         Ok(())
     }
 
@@ -621,12 +633,7 @@ impl AutomaticNativeEditRuntime {
                         return Ok(());
                     }
                 }
-                let oldest = session
-                    .queue
-                    .entries()
-                    .iter()
-                    .find(|entry| matches!(entry.delivery, SnapshotDeliveryState::NeverSent))
-                    .map(|entry| entry.snapshot.clone());
+                let oldest = session.queue.next_publication_snapshot(PublicationAttemptKind::Target).cloned();
                 let Some(snapshot) = oldest else {
                     return Ok(());
                 };
@@ -1343,44 +1350,21 @@ impl AutomaticNativeEditRuntime {
 
     #[cfg(windows)]
     async fn abort_capture_after_error(&self, identity: &TargetIdentity, reservation_id: &str) -> Result<(), AutomaticRuntimeError> {
-        if let Some(mut session) = self.load_session(identity).await {
-            session.abort_capture();
-            self.persist_session(&session).await?;
-        }
         {
             let mut state = self.inner.state.lock().await;
             if state.accounting.reservations().any(|item| item.reservation_id == reservation_id) {
                 state.accounting.release_reservation(reservation_id)?;
             }
         }
-        self.persist_storage_accounting().await
-    }
-
-    pub(super) async fn mark_inflight_uncertain_after_shutdown(&self) -> Result<(), AutomaticRuntimeError> {
-        let identities = self.inner.state.lock().await.sessions.keys().cloned().collect::<Vec<_>>();
-        for identity in identities {
-            let target_lock = self.target_lock(&identity).await;
-            let _target_guard = target_lock.lock().await;
-            let mut session = match self.load_session(&identity).await {
-                Some(session) => session,
-                None => continue,
-            };
-            let save_ids = session
-                .queue
-                .entries()
-                .iter()
-                .filter_map(|entry| match &entry.delivery {
-                    SnapshotDeliveryState::InFlight { attempt } => Some(attempt.save_id.clone()),
-                    _ => None,
-                })
-                .collect::<Vec<_>>();
-            if save_ids.is_empty() {
-                continue;
+        if let Some(mut session) = self.load_session(identity).await {
+            if session
+                .pending_capture
+                .as_ref()
+                .is_some_and(|pending| pending.reservation_id == reservation_id)
+            {
+                session.abort_capture();
+                self.persist_session(&session).await?;
             }
-            for save_id in save_ids {
-                session.mark_publication_uncertain(&save_id, epoch_seconds())?;
-            }
-            self.persist_session(&session).await?;
         }
         Ok(())
     }

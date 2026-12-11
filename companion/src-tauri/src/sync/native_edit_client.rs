@@ -2663,7 +2663,7 @@ mod tests {
         let mut headers = reqwest::header::HeaderMap::new();
         headers.insert(LOCATION, HeaderValue::from_static("https://login.example.test"));
         let error = proxy_intercept_error("lock acquire", StatusCode::TEMPORARY_REDIRECT, &headers, "").unwrap();
-        assert!(crate::http_client::is_proxy_auth_required_error(&error.to_string()));
+        assert!(error.to_string().starts_with(crate::http_client::PROXY_AUTH_REQUIRED_PREFIX));
         assert!(!error.to_string().contains("login-token"));
     }
 

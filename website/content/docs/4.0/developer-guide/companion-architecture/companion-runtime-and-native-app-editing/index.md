@@ -19,8 +19,8 @@ Companion normally runs in the background.
 Closing a transient window must not stop persistent watching. Tray quit uses coordinated shutdown:
 
 1. Stop admission of new target sessions, captures, and publications.
-1. Let in-flight work settle for a bounded time.
-1. Persist conclusive receipts and preserve uncertain saves.
+1. Give the worker and active commands one shared time limit to finish.
+1. Record conclusive receipts before exit when possible. If the time limit expires, leave unresolved saves in the journal for startup recovery.
 1. Let active SMB locks expire.
 1. Exit without discarding working copies or queue state.
 
@@ -87,7 +87,7 @@ The target-session store records:
 
 Secrets are protected with Windows DPAPI before they enter durable state. A protection or recovery failure pauses sync without deleting local data. Status never returns plaintext credentials or local working paths.
 
-Journal writes are atomic. Startup reconciles:
+Journal writes are atomic. If Companion cannot record an already captured snapshot, it keeps the snapshot and its storage reservation and retries the journal write. Startup reconciles:
 
 - sessions restored with or without observation
 - snapshots created before their journal commit
@@ -145,12 +145,14 @@ Sambee and the tray use one shared status and action projection (`sync/status_pr
 - retry a safe confirmed failure
 - check publication status
 - download an edited snapshot
-- save as a copy (watching or stopped conflicted sessions)
+- save the latest captured edit as a copy (watching or stopped conflicted sessions)
 - discard conflicted local edits on a stopped session
 - keep an uncertain copy local-only
 - remove a stopped, confirmed-clean local copy
 
 The browser's launch message reports only URI dispatch. It never supplies launch acknowledgement or document state.
+
+Passive status checks reuse the last digest only if the local file identity and change information still match. Before removal or discard, Companion verifies the file again on a protected handle.
 
 ## Legacy Manual Sessions
 
