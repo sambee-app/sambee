@@ -1,6 +1,6 @@
 # Native Editing Background Sync Plan
 
-Status: Initial implementation complete; post-review fixes and scope refinements are defined in the [Addendum: Post-implementation review fixes and scope decisions](#addendum-post-implementation-review-fixes-and-scope-decisions). Representative Windows editor, SMB server, mapped-write, Restart Manager, and cross-account DPAPI tests remain required release validation because they need a Windows host.
+Status: Initial implementation and Addendum 1 complete; remaining stabilization fixes, dead-code removals, and simplifications are defined in [Addendum 2: Stabilization, dead-code removal, and simplification](#addendum-2-stabilization-dead-code-removal-and-simplification). Representative Windows editor, SMB server, mapped-write, Restart Manager, and cross-account DPAPI tests remain required release validation because they need a Windows host.
 
 ## Goal and scope
 
@@ -478,4 +478,133 @@ Add automated tests for:
 - Reopen serialized with concurrent worker capture/publication so no save ID or uncertain state is lost.
 - Accounting tests verifying zero double-counting of active partials and zero `commit_reservation` races.
 - Chunked downloads without `Content-Length`, multi-account legacy migration isolation, and aggregate status detecting attention items past session #64.
+
+## Addendum 2: Stabilization, dead-code removal, and simplification
+
+A review of HEAD `3347d1a0` confirmed that the core architecture is sound, but found remaining blocking and non-blocking defects, unused machinery left over from earlier review rounds, and places where complex crash-window code can be replaced by simpler invariants.
+
+The goals of this addendum are:
+
+1. Fix all remaining blocking and non-blocking defects.
+2. Remove dead or unused code and redundant machinery.
+3. Simplify existing code by adjusting the design so rare edge cases do not need special recovery layers.
+
+Keep the implementation stable and avoid overengineering. After implementing Addendum 2, stop adding speculative hardening layers and run the required Windows and SMB host validation.
+
+### Design adjustments that avoid edge-case machinery
+
+Apply these five structural adjustments instead of layering new workarounds onto the existing code:
+
+1. **Treat `partials/` strictly as disposable scratch space:** Only a sealed, read-only, digest-verified file promoted into `snapshots/` is durable recovery data. Files in `partials/` exist only during an active download or capture, and capture never modifies the working file. After a crash or restart, no transfer or capture is active. Keep `recover_pending_snapshot` to adopt a snapshot that was already sealed and renamed into `snapshots/` before the journal updated, and delete any remaining `.partial` file after validating that its path stays inside `AutomaticStorageArea::Partials` without following symlinks. Remove `reclaim_redundant_scratch` (~65 lines of dual-handle prefix hashing that leaks unmatched partials permanently).
+2. **Keep `Removed` sessions in `targets/` until grant revocation completes:** `AutomaticTargetStore::save` must archive a `Removed` journal to `archived/` only when `pending_grant_revocation == false`. Keeping unrevoked `Removed` journals in `targets/` ensures startup loads every pending revocation regardless of the `MAX_ARCHIVED_SESSIONS` (256) history limit, with no new removal-intent file or table. This lets `remove_local_copy` and `discard_local_edits` persist `Removed` right after file deletion and run network revocation asynchronously outside `target_lock`.
+3. **Reuse Companion's single-use `DownloadIntent` for browser snapshot exports:** Extend the existing `DownloadIntent` mechanism in [server/mod.rs](../companion/src-tauri/src/server/mod.rs) and [handlers.rs](../companion/src-tauri/src/server/handlers.rs) with a `NativeEditSnapshot` variant instead of buffering snapshots in JavaScript `Blob` memory or inventing a second streaming auth scheme.
+4. **Separate per-target open serialization from upload serialization:** Keep `target_network_locks` for background publication, receipt lookup, and `Save as copy`, and add per-target `target_open_locks` to serialize concurrent opens and grant replacements. Ordinary reopen of an existing retained copy then does not block behind a long upload or risk URI-token expiry.
+5. **Reuse `WorkingFileVersion` for capture skip checks:** Replace `(byte_len, Option<SystemTime>)` in capture stat caching with the existing `working_file_version` helper in [runtime/mod.rs](../companion/src-tauri/src/sync/runtime/mod.rs) so both clean and queued watching sessions avoid repeated full-file hashing while still detecting same-length replacements and rejecting missing timestamps.
+
+### 1. Blocking defect fixes
+
+1. **Streaming browser `Download edited copy` and realistic action timeouts ([companion.ts](../frontend/src/services/companion.ts), [CompanionStatusDialog.tsx](../frontend/src/components/FileBrowser/CompanionStatusDialog.tsx), [server/mod.rs](../companion/src-tauri/src/server/mod.rs), [handlers.rs](../companion/src-tauri/src/server/handlers.rs), [server/native_edit.rs](../companion/src-tauri/src/server/native_edit.rs)):**
+   - Replace `GET /api/native-edit/v1/sessions/{session_id}/download` and the `responseType: "blob"` download path with `POST /api/native-edit/v1/sessions/{session_id}/download-intent` (authenticated with HMAC, Bearer token, and verified account/server scope).
+   - Store `{ origin, account_id, server_url, session_id, snapshot_id, original_name }` in `DownloadIntent` (never a raw filesystem path) with a short TTL (30 seconds). At redemption (`GET /api/download-intents/{token}`), re-verify origin pairing, resolve the snapshot through the runtime for that exact session and snapshot ID, stream with `ReaderStream`, and set `Content-Disposition: attachment; filename*=UTF-8''...` using `original_name`, `Content-Length`, `X-Content-Type-Options: nosniff`, `Cache-Control: private, no-store`, and `Referrer-Policy: no-referrer`.
+   - In the browser, re-verify `authSession.getIdentity()` immediately before starting the native download, and isolate download redemption from top-level SPA navigation so an expired or missing token cannot navigate the user away from Sambee.
+   - Override the shared 10-second Axios timeout per action instead of adding an async job-polling state machine: use `610_000` ms for `save_as_copy` (matching Companion's 600-second transfer limit plus margin), `60_000` ms for `performNativeEditStorageAction`, and `30_000` ms for short session actions. If a `save_as_copy` or bulk storage request times out in the browser, tell the user that the outcome is unknown and refresh Companion status instead of suggesting a blind retry.
+2. **Stop continuous full-file hashing on watching sessions with queued work ([worker.rs](../companion/src-tauri/src/sync/runtime/worker.rs), [runtime/mod.rs](../companion/src-tauri/src/sync/runtime/mod.rs)):**
+   - Replace `last_clean_stat: Option<(u64, Option<SystemTime>, ContentDigest)>` with `last_observed_version: Option<(WorkingFileVersion, ContentDigest, Instant)>`.
+   - Skip full re-hashing on periodic ticks (`!force_hash`) when `working_file_version(&path)` matches the cached version and the cached digest matches either `baseline_digest` (when the queue is empty) or the newest queued snapshot digest (when the queue is non-empty).
+   - Keep `force_hash = true` for filesystem observer events, explicit rescans, and a slower periodic safety-net re-hash (for example, once every 60 seconds) so missed filesystem events are still detected. Never treat missing metadata (`None`) as a match.
+3. **Surface startup recovery issues and corrupt journals ([runtime/mod.rs](../companion/src-tauri/src/sync/runtime/mod.rs), [lib.rs](../companion/src-tauri/src/lib.rs), [status_projection.rs](../companion/src-tauri/src/sync/status_projection.rs), [commands/native_edit.rs](../companion/src-tauri/src/commands/native_edit.rs), [accounting.rs](../companion/src-tauri/src/sync/runtime/accounting.rs), [NativeEditStatus.tsx](../companion/src/components/NativeEditStatus.tsx)):**
+   - Reuse the existing `RuntimeState.recovery_issues` counter (do not add duplicate state). Log startup issue counts and safe `RecoveryIssueKind` summaries at `warn!` in [lib.rs](../companion/src-tauri/src/lib.rs) without logging secrets or raw user paths.
+   - Include `recovery_issues > 0` in `project_overall_status` and `project_tray_snapshot` (matching how `migration_count > 0` already surfaces attention) and expose `startup_recovery_issue_count` in `LocalNativeEditStatus` so Companion's native status window and tray show one clear local recovery warning whenever corrupt journals or startup storage issues exist. Do not leak a device-global corrupt journal count into an unrelated account's scoped browser status.
+   - Count orphan snapshot directories in [accounting.rs](../companion/src-tauri/src/sync/runtime/accounting.rs) by scanning `snapshots/target-*` directly (the same pattern already used for `partials_root()`), so snapshots belonging to a corrupt journal are still charged to storage usage.
+
+### 2. Non-blocking defect fixes
+
+1. **Defer grant revocation until after `Removed` journal persistence ([recovery.rs](../companion/src-tauri/src/sync/runtime/recovery.rs), [automatic.rs](../companion/src-tauri/src/sync/automatic.rs)):**
+   - In `remove_local_copy` (both normal and missing-file branches) and `discard_local_edits`: delete the verified working file via `remove_confirmed_file`, immediately call `mark_removed_with_revocation(..., false, ...)` / `mark_discarded_with_revocation(..., false, ...)` and persist the journal under `target_lock`, then release `target_lock` and wake the worker.
+   - Because `AutomaticTargetStore::save` keeps `Removed` sessions with `pending_grant_revocation == true` in `targets/` and archives them only after `complete_pending_grant_revocation`, `process_pending_grant_revocation` reliably revokes the grant and wipes the DPAPI blob outside `target_lock` even across restarts and beyond 256 archived sessions.
+2. **Decouple `open_uri` reopen from `target_network_lock` ([open.rs](../companion/src-tauri/src/sync/runtime/open.rs), [recovery.rs](../companion/src-tauri/src/sync/runtime/recovery.rs), [runtime/mod.rs](../companion/src-tauri/src/sync/runtime/mod.rs)):**
+   - Add per-target `target_open_locks` with strict lock order: `target_open_lock` -> `target_network_lock` -> `target_lock`.
+   - Acquire `target_open_lock` in both `open_uri` and `recover_editing_authorization` so concurrent opens and authorization recovery cannot race on grant replacement.
+   - For an existing active session with a readable local DPAPI grant, do not acquire `target_network_lock` before `exchange_grant` (ordinary attach never revokes an active grant and must not wait behind a long upload).
+   - If `exchange_grant` returns a replacement grant (`attached == false`, for example after a password change) or when creating a new session, acquire `target_network_lock` before applying the replacement or downloading, and re-verify inside `target_lock` so a delayed response can never overwrite a newer grant.
+3. **Add bounded exponential backoff for publication and receipt retries ([worker.rs](../companion/src-tauri/src/sync/runtime/worker.rs), [runtime/mod.rs](../companion/src-tauri/src/sync/runtime/mod.rs)):**
+   - Add `publication_attempt: u32` to `RetryState`. Start at `PUBLICATION_RETRY_INITIAL` (5 seconds) and double up to `PUBLICATION_RETRY_MAX` (300 seconds).
+   - Clamp any server `retry_after_ms` to `PUBLICATION_RETRY_MAX` and use `max(backoff, clamped_retry_after)`.
+   - Route confirmed-retryable failure retries through the same helper (starting at the initial delay when progress occurred) and reset `publication_attempt = 0` on publication confirmation, receipt resolution, new capture, `retry_sync`, or `check_receipt`.
+   - Keep `process_pending_grant_revocation` at its simple fixed 30-second retry.
+4. **Fix permanent partial leaks by removing `reclaim_redundant_scratch` ([capture_recovery.rs](../companion/src-tauri/src/sync/runtime/capture_recovery.rs), [worker.rs](../companion/src-tauri/src/sync/runtime/worker.rs), [runtime/mod.rs](../companion/src-tauri/src/sync/runtime/mod.rs)):**
+   - Keep `recover_pending_snapshot` to adopt a sealed `.snapshot` already renamed into `snapshots/`.
+   - Delete `reclaim_redundant_scratch`. When no sealed snapshot exists for an interrupted `pending_capture`, validate that the staging path stays inside `AutomaticStorageArea::Partials` without symlinks, delete it with `remove_immutable_file`, and clear `pending_capture`.
+   - On startup, after `recover_initial_opens` succeeds without corrupt recovery records, clean up any remaining unowned `.partial` files inside `partials/` using the same path-validated non-symlink check.
+5. **Localize browser status dialog and remove duplicate confirmation copy ([CompanionStatusDialog.tsx](../frontend/src/components/FileBrowser/CompanionStatusDialog.tsx), [useCompanionNativeEditStatus.ts](../frontend/src/hooks/useCompanionNativeEditStatus.ts), [companion.ts](../frontend/src/services/companion.ts), [status_projection.rs](../companion/src-tauri/src/sync/status_projection.rs), [server/native_edit.rs](../companion/src-tauri/src/server/native_edit.rs)):**
+   - Add stable `reason_code` fields to `NativeEditStorageOutcome` on the localhost API while keeping a concise fallback `reason` string for compatibility.
+   - Render session reasons, local-name adjustment notes, confirmation prompts, storage removal outcomes, and connection fallback states from localized frontend i18n keys keyed by `reasonCode` / `action.id`, preserving exact local-version, conflict-copy, and explicit-discard distinctions.
+   - Remove the duplicate English `confirmation_message` display above localized confirmation lines, and remove `confirmation_message` and `format_bytes_human` generation from [status_projection.rs](../companion/src-tauri/src/sync/status_projection.rs) and [server/native_edit.rs](../companion/src-tauri/src/server/native_edit.rs) (both UIs already receive `confirmation_required`, `requires_explicit_discard_confirmation`, `reclaimable_bytes`, `discard_reclaimable_bytes`, and file names).
+   - Update all 12 frontend locale catalogs and validate with `node scripts/validate-localization.mjs --release`.
+6. **Raise `NATIVE_EDIT_MIN_COMPANION_VERSION` to `"4.0.0"` ([native_edit_contract.py](../backend/app/core/native_edit_contract.py)):**
+   - Update `NATIVE_EDIT_MIN_COMPANION_VERSION` from `"3.0.22"` to `"4.0.0"` because `3.0.22` shipped on `main` without automatic native editing. Update the version-gate tests in [test_companion_native_edit.py](../backend/tests/test_companion_native_edit.py) and [server/native_edit.rs](../companion/src-tauri/src/server/native_edit.rs).
+   - Because `4.0.0` is the first release that creates `NativeEditGrant` rows, no production `3.0.22` grants exist. In prerelease development environments where `3.0.22` grants were created on this branch, receipt lookup and grant revocation remain available, and reopening from Sambee updates `grant.companion_version` to `"4.0.0"`.
+7. **Move blocking filesystem I/O off Tokio async threads ([accounting.rs](../companion/src-tauri/src/sync/runtime/accounting.rs), [worker.rs](../companion/src-tauri/src/sync/runtime/worker.rs), [commands/native_edit.rs](../companion/src-tauri/src/commands/native_edit.rs)):**
+   - Add a monotonic `accounting_generation: u64` counter to `RuntimeState` and increment it on every mutation to `state.accounting` (reserve, partial-filename update, release, commit, budget change) and every session insert, removal, or observation change.
+   - In `refresh_working_accounting`, clone the lightweight scan inputs and generation under `state.lock().await`, drop the lock, run `rebuild_storage_accounting_for_layout` inside `tokio::task::spawn_blocking`, and commit `replace_retained_from` only if `accounting_generation` is unchanged. Skip periodic rebuilds in `reconcile_worker_batch` when no active sessions exist and `accounting_generation` did not change since the last rebuild.
+   - Run `blocking_save_file()` in `choose_export_path` inside `tokio::task::spawn_blocking`.
+8. **Remove per-chunk ASGI size rejection in backend uploads ([companion_native_edit.py](../backend/app/api/companion_native_edit.py), [native_edit_contract.py](../backend/app/core/native_edit_contract.py)):**
+   - Remove `NATIVE_EDIT_MAX_REQUEST_CHUNK_BYTES` and the `request_chunk_too_large` check from `_validated_request_chunks`, matching [archive_operations.py](../backend/app/api/archive_operations.py). Keep total `expected_size`, SHA-256 verification, and 256 KiB chunk slicing, and verify bounded memory and backpressure with slow SMB writes.
+
+### 3. Dead-code removal and targeted simplifications
+
+1. **Simplify snapshot cleanup and startup snapshot checks ([automatic.rs](../companion/src-tauri/src/sync/automatic.rs), [worker.rs](../companion/src-tauri/src/sync/runtime/worker.rs), [runtime/mod.rs](../companion/src-tauri/src/sync/runtime/mod.rs)):**
+   - Replace `delete_reconciled_snapshot` and the synthetic `ReconciledSnapshot` construction in `cleanup_authorized_snapshot` with one direct `delete_authorized_snapshot(layout, session, snapshot)` helper enforcing the exact same `pending_snapshot_cleanup` membership, private-path, non-symlink, and `remove_immutable_file` checks.
+   - Simplify `reconcile_snapshot_files` into a small startup health check that returns only `Vec<StorageRecoveryIssue>` (keeping unreadable-directory, unsafe-object, and scan-limit checks while deleting the unused `OrphanSnapshotDisposition`, `ReconciledSnapshot`, and `SnapshotReconciliationReport` types).
+2. **Remove dead `WorkingCopyLocation::AdoptedLegacy` and unused `MigrationRecord` fields ([automatic.rs](../companion/src-tauri/src/sync/automatic.rs), [runtime/mod.rs](../companion/src-tauri/src/sync/runtime/mod.rs), [accounting.rs](../companion/src-tauri/src/sync/runtime/accounting.rs), [worker.rs](../companion/src-tauri/src/sync/runtime/worker.rs), [recovery.rs](../companion/src-tauri/src/sync/runtime/recovery.rs), [migration.rs](../companion/src-tauri/src/sync/runtime/migration.rs)):**
+   - Remove `WorkingCopyLocation` (`AdoptedLegacy` is never constructed after Addendum 1) and `windows_volume_root`, collapsing `capture_paths_for_working_copy` to managed paths under `layout.root()`.
+   - Trim unused `MigrationRecord` fields (`adopted_session_id`, `legacy_operation_reference`, `server_scope`, `connection_id`, `canonical_target`, `local_name`, `had_legacy_lock_context`).
+   - Note: `4.0.0` is unreleased, so no production journals exist. Pre-Addendum-1 developer test journals containing `adopted_legacy` or removed checksummed fields will fail journal validation and surface as startup recovery issues rather than silently dropping data; clear or re-open those local dev fixtures once.
+3. **Unify bulk removal of stopped local copies ([recovery.rs](../companion/src-tauri/src/sync/runtime/recovery.rs), [server/native_edit.rs](../companion/src-tauri/src/server/native_edit.rs), [commands/native_edit.rs](../companion/src-tauri/src/commands/native_edit.rs)):**
+   - Move the bulk removal loop into one `AutomaticNativeEditRuntime::remove_stopped_local_copies` method returning structured `(session_id, original_name, removed/kept, reason_code)` outcomes.
+   - Require an explicit scope parameter (`BulkRemovalScope::AccountServer(&AutomaticRuntimeScope)` vs `BulkRemovalScope::AllLocal`) so browser requests can never invoke the all-local desktop scope.
+4. **Backend cleanup ([companion_native_edit.py](../backend/app/api/companion_native_edit.py), [companion.py](../backend/app/api/companion.py)):**
+   - Delete `NativeEditCapabilityResponse` and collapse `_capability` + `_require_supported_capability` into one `_require_supported_native_edit(...)` validator.
+   - Remove the redundant `NATIVE_EDIT_URI_TOKEN_CLASS` alias.
+   - Extract one shared `create_native_edit_bootstrap_token(...)` helper called by both `companion.py::create_uri_token` and `companion_native_edit.py::create_native_edit_bootstrap`, preserving both token shapes, single-use `jti`, scope, and expiry.
+5. **Companion cleanup ([server/native_edit.rs](../companion/src-tauri/src/server/native_edit.rs), [native_edit_client.rs](../companion/src-tauri/src/sync/native_edit_client.rs), [NativeEditStatus.tsx](../companion/src/components/NativeEditStatus.tsx)):**
+   - Remove dead `#[allow(dead_code)]` getters (`VerifiedNativeEditScope::{account_id, server_url, browser_origin}`) and unused variants (`NativeEditConnectionState::{Unpaired, PairingRequired}`) after checking Linux and Windows `cfg` builds.
+   - Make `NativeEditClient::download_to_file` private.
+   - Remove the duplicated `isActionSafeToShow` state-machine logic in [NativeEditStatus.tsx](../companion/src/components/NativeEditStatus.tsx), keeping only the `discardVersion` guard (matching [CompanionStatusDialog.tsx](../frontend/src/components/FileBrowser/CompanionStatusDialog.tsx)) and keeping unsafe-action suppression tested in [status_projection.rs](../companion/src-tauri/src/sync/status_projection.rs).
+
+### 4. Anti-overengineering guardrails
+
+Do **not** make these changes in Addendum 2:
+
+- Do not rewrite working modules ([automatic.rs](../companion/src-tauri/src/sync/automatic.rs), [native_edit_client.rs](../companion/src-tauri/src/sync/native_edit_client.rs), [smb.py](../backend/app/storage/smb.py), or [native_edit_safety/](../companion/src-tauri/src/native_edit_safety)).
+- Do not merge `ContentDigest` (`"sha256:..."`) with `NativeEditSha256` (raw hex), or merge the browser and local status DTOs across different trust boundaries.
+- Do not build an async job queue or polling protocol for **Save as copy**.
+- Do not add backend auth or contract response caching (already excluded in Addendum 1).
+- Do not add new crash-recovery sub-protocols before completing real Windows and SMB host validation.
+
+### 5. Execution order, effort, and risk
+
+| Step | Scope | Effort and risk |
+|---|---|---|
+| 1. Backend cleanup and contract fixes | Bump `NATIVE_EDIT_MIN_COMPANION_VERSION` to `"4.0.0"`, remove per-chunk ASGI rejection, remove `NativeEditCapabilityResponse` and alias, share `create_native_edit_bootstrap_token`. | **Low effort, low risk.** Fast to implement and verify. |
+| 2. Companion runtime fixes and design simplifications | `WorkingFileVersion` capture caching, `targets/` retention for unrevoked `Removed` journals + async revocation, `target_open_locks` decoupling, bounded publication/receipt backoff, disposable `partials/` cleanup (remove `reclaim_redundant_scratch`), `spawn_blocking` accounting with full `accounting_generation` invalidation, `spawn_blocking` save dialog, startup `recovery_issues` logging and orphan snapshot accounting, unified scoped bulk removal. | **Medium effort, medium risk.** Highest concurrency care needed around `target_open_locks` ordering and `accounting_generation` invalidation. |
+| 3. Dead-code removal in Companion | Replace `delete_reconciled_snapshot` / unused classification structs, remove `WorkingCopyLocation::AdoptedLegacy` and `windows_volume_root`, trim unused `MigrationRecord` fields, clean dead `#[allow(dead_code)]` items, make `download_to_file` private, trim duplicated UI action checks in `NativeEditStatus.tsx`. | **Low–medium effort, low risk.** Net code reduction; clears obsolete dev-only journal variants. |
+| 4. Streaming browser downloads, timeouts, and localization | Add `DownloadIntentTarget::NativeEditSnapshot` and `POST .../download-intent`, remove buffered Blob download, add per-action Axios timeouts + unknown-outcome timeout handling, surface startup `recovery_issues` in Companion UI/tray, localize `CompanionStatusDialog.tsx` by code, remove duplicate English confirmation copy, update 12 frontend locale catalogs and `4.0` docs if needed. | **Medium effort, low–medium risk.** Security care needed on `DownloadIntent` scope binding and SPA error isolation; repetitive i18n catalog work across 12 locales. |
+| 5. Automated checks and Windows + SMB host testing | Run backend, Companion Rust (Linux + Windows cross-compile), frontend, Companion UI, and `validate-localization.mjs --release`, then execute the Windows host verification matrix. | **Medium effort (requires Windows host).** Required release gate before any further code changes. |
+
+### Addendum 2 verification cases
+
+Add or update automated tests for:
+
+- Streaming `Download edited copy`: single-use 30-second `DownloadIntent` verifies origin pairing and exact `(session_id, snapshot_id)`, streams with `Content-Disposition` using `original_name`, rejects reuse/expiry, and does not navigate the browser SPA on error.
+- Action timeouts: `save_as_copy` uses the extended transfer timeout and surfaces an unknown-outcome message plus status refresh on timeout rather than blind retry.
+- Capture stat caching: unchanged watching sessions with queued work skip repeated full-file hashing while same-length replacements, missing timestamps, watcher events, and periodic safety-net checks still trigger hashing.
+- Deferred grant revocation: `remove_local_copy` and `discard_local_edits` persist `Removed` without network calls under `target_lock`, stay in `targets/` until revocation succeeds (surviving restart even with >256 archived sessions), and move to `archived/` once revoked.
+- Reopen concurrency: `open_uri` attaches to an existing retained session without waiting behind an active upload, while concurrent first opens and `recover_editing_authorization` remain serialized by `target_open_lock`.
+- Publication and receipt backoff: repeated transient failures, lock conflicts, and unknown receipts back off from 5s up to 300s, honor clamped `retry_after_ms`, and reset on progress or explicit retry.
+- Startup recovery and disposable `partials/`: corrupt journals and unreadable snapshot directories increment `recovery_issues` and surface in Companion local status and tray; orphan snapshots under corrupt journals count toward storage usage; abandoned `.partial` files are removed safely on abort/startup while sealed snapshots in `snapshots/` are still adopted by `recover_pending_snapshot`.
+- Async accounting interleaving: concurrent `reserve_*`, `set_reservation_partial_filename`, `release_reservation`, and `commit_reservation` calls invalidate in-flight `spawn_blocking` accounting scans with zero double-counting.
+- Version gate and chunked streaming: `"4.0.0"` is accepted while `"3.0.22"` is rejected; ASGI chunks > 1 MiB stream cleanly with bounded memory and backpressure.
+- Browser localization and scoped bulk removal: confirmation dialogs show no duplicated English copy, session reasons and bulk storage outcomes localize by code, and browser bulk removal never touches sessions outside its verified account/server scope.
+
 
