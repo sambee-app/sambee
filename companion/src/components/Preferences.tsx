@@ -210,7 +210,14 @@ export function Preferences({ onClose, onOpenStatus }: PreferencesProps) {
         setPairedOrigins(origins);
         setSyncedLocalization(localization);
         setStorageSummary(summary);
-        if (summary) setStorageBudget(String(summary.budgetBytes / GIB));
+        if (summary?.budgetBytes === null) {
+          setStorageBudget("");
+          setStorageBudgetError(
+            translate("preferences.storageBudget.invalid", { min: MIN_STORAGE_BUDGET_GIB, max: MAX_STORAGE_BUDGET_GIB })
+          );
+        } else if (summary) {
+          setStorageBudget(String(summary.budgetBytes / GIB));
+        }
         setLoading(false);
 
         if (resolvedPrefs !== storedPrefs) {
@@ -422,6 +429,10 @@ export function Preferences({ onClose, onOpenStatus }: PreferencesProps) {
     setSavingStorageBudget(true);
     try {
       const summary = await invoke<NativeEditStorageSummary>("set_native_edit_storage_budget", { budgetBytes });
+      if (summary.budgetBytes === null) {
+        setStorageBudgetError(translate("preferences.storageBudget.unavailable"));
+        return;
+      }
       setStorageSummary(summary);
       setStorageBudget(String(summary.budgetBytes / GIB));
       setStorageBudgetError(null);
@@ -673,10 +684,11 @@ export function Preferences({ onClose, onOpenStatus }: PreferencesProps) {
           {storageSummary ? (
             <div class="preferences__storage-row">
               <span class="preferences__hint">
-                {translate("preferences.storageBudget.status", {
-                  used: (storageSummary.totalCharged / GIB).toFixed(1),
-                  budget: (storageSummary.budgetBytes / GIB).toFixed(1),
-                })}
+                {storageSummary.budgetBytes !== null &&
+                  translate("preferences.storageBudget.status", {
+                    used: (storageSummary.totalCharged / GIB).toFixed(1),
+                    budget: (storageSummary.budgetBytes / GIB).toFixed(1),
+                  })}
               </span>
               {onOpenStatus && (
                 <button type="button" class="preferences__action-btn preferences__action-btn--secondary" onClick={onOpenStatus}>

@@ -202,6 +202,8 @@
       "storage": "已保留 {{size}}；可安全回收 {{reclaimable}}。"
     },
     "attention": {
+      "local_journal_recovery_required": "Companion 无法恢复此次本地编辑，同步已暂停。请检查本地存储的访问权限，然后重启 Companion。",
+      "storage_budget_invalid": "请在 Companion 偏好设置中设定有效的存储限额，以继续捕获编辑内容。",
       "working_file_missing": "The retained working file is missing. Companion kept the durable edit state and did not start another download.",
       "working_file_unreadable": "Companion cannot read the retained working file. Keep the copy available and check local storage permissions.",
       "snapshot_missing": "A protected snapshot is missing. Companion kept the working copy and paused unsafe sync.",
@@ -274,6 +276,7 @@
       "resume_editing_session": "恢复编辑会话"
     },
     "messages": {
+      "copyChanged": "本地副本已更改。请刷新 Companion 状态并检查当前副本，然后再继续。",
       "waitingForApp": "Saved locally · waiting for the app. Sync retries automatically; closing the document can help.",
       "uncertainPublication": "The SMB publication result is unknown. Companion can check its receipt without sending another upload.",
       "localOnly": "This copy remains local-only. Later saves are not uploaded automatically.",

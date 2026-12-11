@@ -96,6 +96,33 @@ describe("Preferences", () => {
     await setLocale("en");
   });
 
+  it("allows the user to replace an unreadable saved storage budget", async () => {
+    getUserPreferencesMock.mockResolvedValue({
+      allowedServers: [],
+      autoStartOnLogin: false,
+      showNotifications: true,
+      companionUpdateChannel: "stable",
+    });
+    isAutostartEnabledMock.mockResolvedValue(false);
+    invokeMock.mockImplementation(async (command: string) => {
+      if (command === "get_paired_origins") return [];
+      if (command === "get_native_edit_storage_summary") return { budgetBytes: null, totalCharged: 1024 };
+      if (command === "set_native_edit_storage_budget") return { budgetBytes: 16 * 1024 ** 3, totalCharged: 1024 };
+      return null;
+    });
+    render(<Preferences onClose={vi.fn()} />);
+
+    const budget = await screen.findByRole("spinbutton", { name: translate("preferences.storageBudget.label") });
+    expect(await screen.findByText(/Enter a whole or decimal budget/)).toBeInTheDocument();
+    expect(budget).toHaveValue(null);
+    fireEvent.input(budget, { target: { value: "16" } });
+    fireEvent.blur(budget);
+    await waitFor(() => {
+      expect(invokeMock).toHaveBeenCalledWith("set_native_edit_storage_budget", { budgetBytes: 16 * 1024 ** 3 });
+      expect(screen.queryByText(/Enter a whole or decimal budget/)).not.toBeInTheDocument();
+    });
+  });
+
   it("renders translated preferences sections and unpair confirmation", async () => {
     await setLocale("en-XA");
 

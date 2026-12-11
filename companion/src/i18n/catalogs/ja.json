@@ -202,6 +202,8 @@
       "storage": "{{size}} を保持中。{{reclaimable}} は安全に解放できます。"
     },
     "attention": {
+      "local_journal_recovery_required": "Companion がローカルの編集内容を復元できなかったため、同期を一時停止しました。ローカル ストレージへのアクセスを確認し、Companion を再起動してください。",
+      "storage_budget_invalid": "取り込みを再開するには、Companion の設定で有効なストレージ上限を指定してください。",
       "working_file_missing": "The retained working file is missing. Companion kept the durable edit state and did not start another download.",
       "working_file_unreadable": "Companion cannot read the retained working file. Keep the copy available and check local storage permissions.",
       "snapshot_missing": "A protected snapshot is missing. Companion kept the working copy and paused unsafe sync.",
@@ -274,6 +276,7 @@
       "resume_editing_session": "編集セッションを再開"
     },
     "messages": {
+      "copyChanged": "ローカル コピーが変更されました。続行する前に Companion のステータスを更新し、現在のコピーを確認してください。",
       "waitingForApp": "Saved locally · waiting for the app. Sync retries automatically; closing the document can help.",
       "uncertainPublication": "The SMB publication result is unknown. Companion can check its receipt without sending another upload.",
       "localOnly": "This copy remains local-only. Later saves are not uploaded automatically.",

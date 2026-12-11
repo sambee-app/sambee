@@ -48,6 +48,8 @@ export type NativeEditSessionState =
 export type NativeEditObservation = "watching" | "not_watching";
 export type NativeEditSyncPhase = "idle" | "capturing" | "publishing" | "needs_attention";
 export type NativeEditAttentionReason =
+  | "local_journal_recovery_required"
+  | "storage_budget_invalid"
   | "working_file_missing"
   | "working_file_unreadable"
   | "snapshot_missing"
@@ -86,6 +88,7 @@ export interface NativeEditSessionStatus {
   hasUncertainPublication: boolean;
   hasLocalOnlyPause: boolean;
   sizeBytes: number | null;
+  fileVersion?: string | null;
   localSafety: "verified_safe" | "unverified" | "unavailable";
   appNames: string[];
   appUseAvailable: boolean;
@@ -105,7 +108,7 @@ export interface NativeEditMigrationStatus {
 }
 
 export interface NativeEditStorageSummary {
-  budgetBytes: number;
+  budgetBytes: number | null;
   retainedWorkingFiles: number;
   siblings: number;
   snapshots: number;

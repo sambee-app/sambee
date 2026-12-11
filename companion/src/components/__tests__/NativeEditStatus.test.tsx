@@ -303,8 +303,9 @@ describe("NativeEditStatus", () => {
     });
   });
 
-  it("preserves retainedCopies details, remove action, and total reclaimableBytes across basic polls", async () => {
+  it("preserves removal details only until the retained file version changes", async () => {
     let statusChangedListener: (() => void) | undefined;
+    let olderVersion = "checked-older-version";
     listenMock.mockImplementation(async (event: string, handler: () => void) => {
       if (event === "automatic-native-edit-status-changed") {
         statusChangedListener = handler;
@@ -320,6 +321,7 @@ describe("NativeEditStatus", () => {
       state: "not_watching" as const,
       needsAttention: null,
       sizeBytes: 2048,
+      fileVersion: "checked-recent-version",
       localSafety: "verified_safe" as const,
       appNames: [],
       appUseAvailable: true,
@@ -331,6 +333,7 @@ describe("NativeEditStatus", () => {
       sessionId: "target-33",
       originalName: "Older Retained.docx",
       sizeBytes: 4096,
+      fileVersion: olderVersion,
       reclaimableBytes: 4096,
     };
     const stripDetails = (session: typeof recentStopped) => ({
@@ -355,7 +358,7 @@ describe("NativeEditStatus", () => {
       return {
         ...STATUS,
         sessions: [stripDetails(recentStopped)],
-        retainedCopies: [stripDetails(recentStopped), stripDetails(extraStopped)],
+        retainedCopies: [stripDetails(recentStopped), stripDetails({ ...extraStopped, fileVersion: olderVersion })],
         reclaimableBytes: 0,
       };
     });
@@ -383,5 +386,15 @@ describe("NativeEditStatus", () => {
     expect(screen.getByText(/Reclaimable: 6 KiB/)).toBeInTheDocument();
     const olderAfterPoll = screen.getByText("Older Retained.docx").closest("article");
     expect(within(olderAfterPoll!).getByRole("button", { name: "Remove local copy" })).toBeInTheDocument();
+
+    fireEvent.click(within(olderAfterPoll!).getByRole("button", { name: "Remove local copy" }));
+    expect(await screen.findByRole("alertdialog")).toBeInTheDocument();
+    olderVersion = "newer-same-size-version";
+    await act(async () => statusChangedListener!());
+    expect(await screen.findByText(/The local copy changed/)).toBeInTheDocument();
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(screen.getByText(/Reclaimable: 2 KiB/)).toBeInTheDocument();
+    expect(within(olderAfterPoll!).queryByRole("button", { name: "Remove local copy" })).not.toBeInTheDocument();
+    expect(invokeMock).not.toHaveBeenCalledWith("remove_native_edit_local_copy", expect.anything());
   });
 });

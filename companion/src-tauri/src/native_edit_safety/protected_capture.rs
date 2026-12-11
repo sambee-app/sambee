@@ -51,6 +51,7 @@ pub struct CaptureRequest<'a> {
     pub private_workspace: &'a Path,
     pub selected_relative_path: &'a Path,
     pub staging_directory_relative_path: &'a Path,
+    pub staging_basename: Option<&'a str>,
     pub limits: CaptureLimits,
 }
 
@@ -241,7 +242,7 @@ mod windows_impl {
         verify_selected_name(&selected_path, &expected_selected_path, state(initial_state))?;
 
         let oplock = PendingOplock::open(&selected_path, initial_state.identity).map_err(classify_oplock_start_error)?;
-        let mut staging = StagingFile::create(&staging_directory)?;
+        let mut staging = StagingFile::create(&staging_directory, request.staging_basename)?;
         let capture_result = (|| -> Result<CapturedFile, CaptureError> {
             let mut hasher = Sha256::new();
             let mut bytes_read = 0_u64;
@@ -461,24 +462,19 @@ mod windows_impl {
     }
 
     impl StagingFile {
-        fn create(directory: &Path) -> Result<Self, CaptureError> {
+        fn create(directory: &Path, basename: Option<&str>) -> Result<Self, CaptureError> {
+            if let Some(basename) = basename {
+                let relative = Path::new(basename);
+                if relative.file_name() != Some(relative.as_os_str()) {
+                    return Err(CaptureError::RedirectedPath);
+                }
+                let path = resolve_relative_path(directory, relative).map_err(capture_file_error)?;
+                return Self::open_new(path).map_err(CaptureError::StagingIo);
+            }
             for _ in 0..MAX_STAGING_CREATE_ATTEMPTS {
                 let path = directory.join(format!(".sambee-capture-{}.partial", uuid::Uuid::new_v4()));
-                match OpenOptions::new()
-                    .read(true)
-                    .write(true)
-                    .create_new(true)
-                    .share_mode(0)
-                    .custom_flags(FILE_FLAG_WRITE_THROUGH.0)
-                    .open(&path)
-                {
-                    Ok(file) => {
-                        return Ok(Self {
-                            file: Some(file),
-                            path,
-                            committed: false,
-                        });
-                    }
+                match Self::open_new(path) {
+                    Ok(staging) => return Ok(staging),
                     Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
                     Err(error) => return Err(CaptureError::StagingIo(error)),
                 }
@@ -487,6 +483,21 @@ mod windows_impl {
                 io::ErrorKind::AlreadyExists,
                 "could not allocate a unique capture staging path",
             )))
+        }
+
+        fn open_new(path: PathBuf) -> io::Result<Self> {
+            let file = OpenOptions::new()
+                .read(true)
+                .write(true)
+                .create_new(true)
+                .share_mode(0)
+                .custom_flags(FILE_FLAG_WRITE_THROUGH.0)
+                .open(&path)?;
+            Ok(Self {
+                file: Some(file),
+                path,
+                committed: false,
+            })
         }
 
         fn write_all(&mut self, bytes: &[u8]) -> Result<(), CaptureError> {
@@ -663,6 +674,7 @@ mod tests {
                 private_workspace: Path::new("/workspace"),
                 selected_relative_path: Path::new("file"),
                 staging_directory_relative_path: Path::new("staging"),
+                staging_basename: None,
                 limits: CaptureLimits::default(),
             }),
             Err(CaptureError::UnsupportedPlatform)
@@ -704,6 +716,7 @@ mod tests {
                 private_workspace: workspace.path(),
                 selected_relative_path: Path::new("selected/document.bin"),
                 staging_directory_relative_path: Path::new("snapshots"),
+                staging_basename: None,
                 limits: CaptureLimits {
                     chunk_bytes,
                     max_bytes: 1024 * 1024,
@@ -848,6 +861,7 @@ mod tests {
                 private_workspace: Path::new(&workspace),
                 selected_relative_path: Path::new("working/document"),
                 staging_directory_relative_path: Path::new("snapshots"),
+                staging_basename: None,
                 limits: CaptureLimits::default(),
             });
             assert!(

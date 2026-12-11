@@ -247,6 +247,7 @@ mod tests {
             private_workspace: workspace.path(),
             selected_relative_path: Path::new("selected/document.bin"),
             staging_directory_relative_path: Path::new("snapshots"),
+            staging_basename: None,
             limits: CaptureLimits::default(),
         })
         .unwrap();
@@ -279,6 +280,7 @@ mod tests {
             private_workspace: workspace.path(),
             selected_relative_path: Path::new("selected/readonly.bin"),
             staging_directory_relative_path: Path::new("snapshots"),
+            staging_basename: None,
             limits: CaptureLimits::default(),
         })
         .unwrap();

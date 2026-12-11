@@ -109,6 +109,9 @@ impl AutomaticNativeEditRuntime {
                 let _open_gate = self.inner.open_gate.lock().await;
                 self.existing_session_for_uri(&uri, &client, routing_hints.as_ref()).await?
             };
+            if let Some(session) = &exact_session {
+                self.require_reconciled_target(&session.identity).await?;
+            }
 
             let mut request = NativeEditGrantExchangeRequest::for_current_companion(&uri.token, &self.inner.device_id)?;
             if orphan_grant_replacement_required(exact_session.is_some()) {
@@ -161,6 +164,7 @@ impl AutomaticNativeEditRuntime {
                 &grant.canonical_target,
             )?;
             let identity = scope.identity()?;
+            self.require_reconciled_target(&identity).await?;
 
             if let Some(existing) = exact_session {
                 if retained_session_disposition(&existing, &identity, grant.attached)? == RetainedSessionDisposition::ReuseExisting {

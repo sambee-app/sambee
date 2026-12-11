@@ -237,6 +237,19 @@ pub fn project_session_info(
     automatic_smb_supported: bool,
 ) -> ProjectedSessionInfo {
     let (state, reason_code, reason) = project_session_state_and_reason(view, control, health);
+    if view.needs_attention == Some(AttentionReason::LocalJournalRecoveryRequired) {
+        return ProjectedSessionInfo {
+            state,
+            reason_code,
+            reason,
+            reclaimable_bytes: None,
+            discard_reclaimable_bytes: None,
+            discard_review: None,
+            actions: control.download_snapshot_id.as_ref().map_or_else(Vec::new, |_| {
+                vec![projected_action(ProjectedActionId::DownloadEditedCopy, false, None)]
+            }),
+        };
+    }
     let removable = is_clean_removal_safe(view, control, health);
     let missing_removable = !removable && is_missing_file_removal_safe(view, control, health);
     let reclaimable_bytes = if removable { view.size_bytes } else { None };
@@ -366,6 +379,10 @@ pub fn attention_reason(reason: &AttentionReason) -> (&'static str, &'static str
             "snapshot_missing",
             "A protected edit snapshot is missing. Export any needed local data, or stop watching and discard local edits.",
         ),
+        AttentionReason::LocalJournalRecoveryRequired => (
+            "local_journal_recovery_required",
+            "Sync is paused because Companion could not recover this local edit. Check local storage access and restart Companion.",
+        ),
         AttentionReason::AuthorizationRecoveryRequired => (
             "authorization_recovery_required",
             "Sambee authorization is no longer usable. Resume the editing session or reopen the file in Sambee to recover it.",
@@ -389,6 +406,10 @@ pub fn attention_reason(reason: &AttentionReason) -> (&'static str, &'static str
         AttentionReason::StorageBudgetUnavailable => (
             "storage_budget_unavailable",
             "The Companion native-edit storage budget is exhausted. Reclaim stopped local copies and retry.",
+        ),
+        AttentionReason::StorageBudgetInvalid => (
+            "storage_budget_invalid",
+            "Set a valid storage budget in Companion Preferences to resume capture.",
         ),
         AttentionReason::StorageFreeSpaceUnavailable => (
             "storage_free_space_unavailable",
@@ -502,7 +523,6 @@ fn build_projected_actions(
     if matches!(view.lifecycle, TargetLifecycle::Removed { .. }) {
         return Vec::new();
     }
-
     let mut actions = Vec::new();
     let needs_authorization = view.needs_attention == Some(AttentionReason::AuthorizationRecoveryRequired);
     let uncertain = view.has_uncertain_publication || control.uncertain_save_id.is_some();

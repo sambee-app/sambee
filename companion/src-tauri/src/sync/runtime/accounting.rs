@@ -3,17 +3,37 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+use serde::{Deserialize, Serialize};
 use tauri::Emitter;
 
 use super::{
-    AutomaticNativeEditRuntime, AutomaticRuntimeError, AutomaticStorageSummary, RuntimeState, DEFAULT_STORAGE_BUDGET_BYTES,
-    STORAGE_LEDGER_JOURNAL,
+    AutomaticNativeEditRuntime, AutomaticRuntimeError, AutomaticStorageSummary, DEFAULT_STORAGE_BUDGET_BYTES, STORAGE_LEDGER_JOURNAL,
 };
 use crate::sync::automatic::{
     atomic_write_json, AutomaticStorageArea, AutomaticStorageLayout, AutomaticSyncError, ObservationState, RetainedStorageEntry,
-    SnapshotAccountingRetention, StorageAccounting, StorageEntryKind, StorageReservation, StorageReservationPurpose, StorageUsage,
-    TargetIdentity, TargetLifecycle, TargetSession, WorkingCopyLocation,
+    StorageAccounting, StorageEntryKind, StorageReservation, StorageReservationPurpose, StorageUsage, TargetIdentity, TargetLifecycle,
+    TargetSession, WorkingCopyLocation,
 };
+
+// Older versions wrote additional derived fields to the same file.
+#[derive(Deserialize, Serialize)]
+struct StorageBudget {
+    budget_bytes: u64,
+}
+
+fn read_storage_budget(path: &Path) -> Result<u64, AutomaticRuntimeError> {
+    match std::fs::read(path) {
+        Ok(bytes) => {
+            let budget: StorageBudget = serde_json::from_slice(&bytes).map_err(|_| AutomaticSyncError::InvalidStorageBudget)?;
+            if budget.budget_bytes == 0 {
+                return Err(AutomaticSyncError::InvalidStorageBudget.into());
+            }
+            Ok(budget.budget_bytes)
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(DEFAULT_STORAGE_BUDGET_BYTES),
+        Err(error) => Err(error.into()),
+    }
+}
 
 impl AutomaticNativeEditRuntime {
     /// Return one shared storage-budget and reservation summary.
@@ -31,6 +51,10 @@ impl AutomaticNativeEditRuntime {
         }
         {
             let mut state = self.inner.state.lock().await;
+            if state.accounting.budget_bytes() == budget_bytes {
+                return Ok(storage_summary(&state.accounting.usage(), budget_bytes));
+            }
+            atomic_write_json(&self.storage_ledger_path(), &StorageBudget { budget_bytes })?;
             state.accounting.set_budget_bytes(budget_bytes);
             // Reset storage backoff so sessions blocked on budget can retry promptly.
             for retry in state.retries.values_mut() {
@@ -40,13 +64,13 @@ impl AutomaticNativeEditRuntime {
                 }
             }
         }
-        self.persist_storage_accounting().await?;
+        let _ = self.inner.app.emit("automatic-native-edit-status-changed", ());
         self.wake_worker();
         Ok(self.storage_summary().await)
     }
 
-    pub(super) async fn refresh_working_accounting(&self) -> Result<(), AutomaticRuntimeError> {
-        {
+    pub(super) async fn refresh_working_accounting(&self) {
+        let changed = {
             let mut state = self.inner.state.lock().await;
             let active_reservations = state.accounting.reservations().cloned().collect::<Vec<_>>();
             let rebuilt = rebuild_storage_accounting_for_layout(
@@ -55,65 +79,26 @@ impl AutomaticNativeEditRuntime {
                 &active_reservations,
                 state.accounting.budget_bytes(),
             );
-            state.accounting.replace_retained_from(&rebuilt);
-        }
-        self.persist_storage_accounting().await
-    }
-
-    /// Persist `storage-accounting.json` only when accounting values actually changed.
-    pub(super) async fn persist_storage_accounting(&self) -> Result<(), AutomaticRuntimeError> {
-        let changed = {
-            let mut state = self.inner.state.lock().await;
-            let RuntimeState {
-                accounting,
-                last_persisted_accounting,
-                ..
-            } = &mut *state;
-            Self::persist_accounting_if_changed(&self.storage_ledger_path(), accounting, last_persisted_accounting)?
+            state.accounting.replace_retained_from(rebuilt)
         };
         if changed {
             let _ = self.inner.app.emit("automatic-native-edit-status-changed", ());
         }
-        Ok(())
     }
 
-    fn persist_accounting_if_changed(
-        path: &Path,
-        current: &StorageAccounting,
-        last_persisted: &mut Option<StorageAccounting>,
-    ) -> Result<bool, AutomaticSyncError> {
-        if last_persisted.as_ref() == Some(current) {
-            return Ok(false);
-        }
-        atomic_write_json(path, current)?;
-        *last_persisted = Some(current.clone());
-        Ok(true)
-    }
-
-    pub(super) fn restore_storage_accounting(
-        &self,
-        sessions: &BTreeMap<TargetIdentity, TargetSession>,
-    ) -> Result<StorageAccounting, AutomaticRuntimeError> {
-        let path = self.storage_ledger_path();
-        let budget_bytes = if path.exists() {
-            let bytes = std::fs::read(&path)?;
-            let persisted: StorageAccounting = serde_json::from_slice(&bytes).map_err(|_| AutomaticRuntimeError::InvalidJournal)?;
-            if persisted.budget_bytes() == 0 {
-                return Err(AutomaticRuntimeError::InvalidJournal);
+    pub(super) fn restore_storage_accounting(&self, sessions: &BTreeMap<TargetIdentity, TargetSession>) -> StorageAccounting {
+        let budget_bytes = match read_storage_budget(&self.storage_ledger_path()) {
+            Ok(budget) => budget,
+            Err(error) => {
+                log::warn!("Could not restore the Companion storage budget. Set a valid budget in Companion Preferences: {error}");
+                // Zero blocks reservations without blocking recovery or removal.
+                0
             }
-            persisted.budget_bytes()
-        } else {
-            DEFAULT_STORAGE_BUDGET_BYTES
         };
 
         // A process restart proves that no prior reservation is active. Existing
         // partial files are immediately counted as retained recovery data.
-        Ok(rebuild_storage_accounting_for_layout(
-            self.inner.store.layout(),
-            sessions,
-            &[],
-            budget_bytes,
-        ))
+        rebuild_storage_accounting_for_layout(self.inner.store.layout(), sessions, &[], budget_bytes)
     }
 
     pub(super) async fn reset_storage_backoff_for_all(&self) {
@@ -140,14 +125,12 @@ pub(super) fn rebuild_storage_accounting_for_layout(
     budget_bytes: u64,
 ) -> StorageAccounting {
     let mut accounting = StorageAccounting::new(budget_bytes);
-    let mut active_capture_targets: BTreeSet<&TargetIdentity> = BTreeSet::new();
     let mut active_new_working_copy_targets: BTreeSet<&TargetIdentity> = BTreeSet::new();
     let mut uncommitted_snapshot_names = BTreeMap::new();
     let mut active_partial_filenames: BTreeMap<&TargetIdentity, BTreeSet<&str>> = BTreeMap::new();
     for reservation in active_reservations {
         if reservation.purpose == StorageReservationPurpose::SnapshotCapture {
-            active_capture_targets.insert(&reservation.target);
-            if let Some(filename) = reservation.partial_filename.as_deref() {
+            if let Some(filename) = reservation.partial_filename.as_deref().filter(|name| name.ends_with(".snapshot")) {
                 uncommitted_snapshot_names.insert(&reservation.target, filename);
             }
         }
@@ -216,35 +199,10 @@ pub(super) fn rebuild_storage_accounting_for_layout(
                     if uncommitted_snapshot_names.get(&session.identity).copied() == Some(name.as_str()) {
                         continue;
                     }
-                    let snapshot_id = session
-                        .queue
-                        .entries()
-                        .iter()
-                        .find(|queued| queued.snapshot.relative_filename == name)
-                        .map(|queued| queued.snapshot.snapshot_id.clone())
-                        .or_else(|| {
-                            session
-                                .pending_snapshot_cleanup
-                                .iter()
-                                .find(|cleanup| cleanup.snapshot.relative_filename == name)
-                                .map(|cleanup| cleanup.snapshot.snapshot_id.clone())
-                        })
-                        .unwrap_or_else(|| format!("unknown:{name}"));
-                    let retention = if session
-                        .pending_snapshot_cleanup
-                        .iter()
-                        .any(|cleanup| cleanup.snapshot.snapshot_id == snapshot_id)
-                    {
-                        SnapshotAccountingRetention::CleanupAuthorized {
-                            snapshot_id: snapshot_id.clone(),
-                        }
-                    } else {
-                        SnapshotAccountingRetention::Unresolved
-                    };
                     let _ = accounting.register_retained(RetainedStorageEntry {
-                        entry_id: snapshot_storage_entry_id(&session.identity, &snapshot_id),
+                        entry_id: snapshot_storage_entry_id(&session.identity, &name),
                         target: session.identity.clone(),
-                        kind: StorageEntryKind::Snapshot { retention },
+                        kind: StorageEntryKind::Snapshot,
                         byte_length: metadata.len(),
                     });
                 }
@@ -263,9 +221,6 @@ pub(super) fn rebuild_storage_accounting_for_layout(
             else {
                 continue;
             };
-            if active_capture_targets.contains(&identity) {
-                continue;
-            }
             let reserved_names = active_partial_filenames.get(&identity);
             let Ok(path) = layout.validate_private_path(AutomaticStorageArea::Partials, &directory.path()) else {
                 continue;
@@ -296,6 +251,7 @@ pub(super) fn rebuild_storage_accounting_for_layout(
 
 pub(super) fn storage_limit_message(error: &AutomaticSyncError) -> String {
     match error {
+        AutomaticSyncError::InvalidStorageBudget => error.to_string(),
         AutomaticSyncError::StorageLimit("configured budget") => {
             "Not enough automatic native-edit budget is available. Reclaim removable copies in Companion storage management and retry."
                 .to_string()
@@ -319,13 +275,13 @@ pub(super) fn working_storage_entry_id(identity: &TargetIdentity) -> String {
     format!("working:{}", identity.stable_hash())
 }
 
-pub(super) fn snapshot_storage_entry_id(identity: &TargetIdentity, snapshot_id: &str) -> String {
-    format!("snapshot:{}:{snapshot_id}", identity.stable_hash())
+pub(super) fn snapshot_storage_entry_id(identity: &TargetIdentity, filename: &str) -> String {
+    format!("snapshot:{}:{filename}", identity.stable_hash())
 }
 
 fn storage_summary(usage: &StorageUsage, budget_bytes: u64) -> AutomaticStorageSummary {
     AutomaticStorageSummary {
-        budget_bytes,
+        budget_bytes: (budget_bytes != 0).then_some(budget_bytes),
         retained_working_files: usage.retained_working_files,
         siblings: usage.siblings,
         snapshots: usage.snapshots,
@@ -341,19 +297,34 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_failed_ledger_write_is_retried_without_another_accounting_change() {
+    fn storage_budget_reads_old_ledgers_and_rejects_an_invalid_saved_limit() {
         let directory = tempfile::tempdir().unwrap();
         let ledger = directory.path().join(STORAGE_LEDGER_JOURNAL);
-        std::fs::create_dir(&ledger).unwrap();
-        let accounting = StorageAccounting::new(1024);
-        let mut last_persisted = None;
-        let persist = |last: &mut _| AutomaticNativeEditRuntime::persist_accounting_if_changed(&ledger, &accounting, last);
-
-        assert!(persist(&mut last_persisted).is_err());
-        std::fs::remove_dir(&ledger).unwrap();
-        assert!(persist(&mut last_persisted).unwrap());
-        let disk: StorageAccounting = serde_json::from_slice(&std::fs::read(ledger).unwrap()).unwrap();
-        assert_eq!(disk, accounting);
+        assert_eq!(read_storage_budget(&ledger).unwrap(), DEFAULT_STORAGE_BUDGET_BYTES);
+        std::fs::write(&ledger, br#"{"budget_bytes":1024,"retained":{},"reservations":{}}"#).unwrap();
+        assert_eq!(read_storage_budget(&ledger).unwrap(), 1024);
+        std::fs::write(&ledger, br#"{"budget_bytes":0}"#).unwrap();
+        assert!(read_storage_budget(&ledger).is_err());
+        let layout = AutomaticStorageLayout::from_app_data_directory(directory.path()).unwrap();
+        let identity = crate::sync::automatic::VerifiedTargetScope::new("account", "https://sambee.example.com", "1", "connection", "file")
+            .unwrap()
+            .identity()
+            .unwrap();
+        let mut blocked = rebuild_storage_accounting_for_layout(&layout, &BTreeMap::new(), &[], 0);
+        assert!(matches!(
+            blocked.reserve_snapshot_capture("capture", identity.clone(), 0, 10_000),
+            Err(AutomaticSyncError::InvalidStorageBudget)
+        ));
+        assert!(matches!(
+            blocked.reserve_new_working_copy("download", identity, 0, 0, 10_000),
+            Err(AutomaticSyncError::InvalidStorageBudget)
+        ));
+        atomic_write_json(&ledger, &StorageBudget { budget_bytes: 2048 }).unwrap();
+        assert_eq!(read_storage_budget(&ledger).unwrap(), 2048);
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&std::fs::read(ledger).unwrap()).unwrap(),
+            serde_json::json!({"budget_bytes":2048})
+        );
     }
 }
 

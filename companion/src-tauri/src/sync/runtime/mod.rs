@@ -5,6 +5,8 @@
 //! startup restoration, and shutdown coordination.
 
 mod accounting;
+#[cfg(any(windows, test))]
+mod capture_recovery;
 mod migration;
 mod open;
 mod recovery;
@@ -25,13 +27,13 @@ use tokio::sync::{mpsc, Mutex, Notify, Semaphore};
 use uuid::Uuid;
 
 use super::automatic::{
-    atomic_write_json, delete_reconciled_snapshot, digest_file_bounded, reconcile_snapshot_files, AttentionReason, AutomaticStorageLayout,
-    AutomaticSyncError, AutomaticTargetStore, ContentDigest, ObservationState, OrphanSnapshotDisposition, PublicationAttemptKind,
-    RemovalBlocker, RemovalCheck, RemovalEligibility, SnapshotDeliveryState, StorageAccounting, SyncPhase, TargetIdentity, TargetLifecycle,
-    TargetSession, WorkingCopyLocation, WorkingFileObservation,
+    atomic_write_json, digest_file_bounded, reconcile_snapshot_files, AttentionReason, AutomaticStorageLayout, AutomaticSyncError,
+    AutomaticTargetStore, ContentDigest, ObservationState, PublicationAttemptKind, RemovalBlocker, RemovalCheck, RemovalEligibility,
+    SnapshotDeliveryState, StorageAccounting, SyncPhase, TargetIdentity, TargetLifecycle, TargetSession, WorkingCopyLocation,
+    WorkingFileObservation,
 };
 #[cfg(any(windows, test))]
-use super::automatic::{CaptureEnqueueOutcome, SnapshotAccountingRetention, SnapshotRecord, StorageEntryKind};
+use super::automatic::{SnapshotRecord, StorageEntryKind};
 use super::native_edit_client::NativeEditClientError;
 #[cfg(windows)]
 use super::native_edit_client::{NativeEditClient, NativeEditGrantContext, NativeEditId, NativeEditLockContext, NativeEditSecret};
@@ -204,7 +206,7 @@ pub struct AutomaticPublicationOutcome {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AutomaticStorageSummary {
-    pub budget_bytes: u64,
+    pub budget_bytes: Option<u64>,
     pub retained_working_files: u64,
     pub siblings: u64,
     pub snapshots: u64,
@@ -245,6 +247,7 @@ pub struct SafeRemovalPreparation {
     pub applications: Vec<String>,
     pub local_safety: AutomaticLocalSafety,
     pub discard_review: Option<super::automatic::DiscardReview>,
+    pub file_version: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -270,15 +273,13 @@ struct RetryState {
     waiting_for_writer: bool,
     #[cfg_attr(not(windows), allow(dead_code))]
     last_clean_stat: Option<(u64, Option<SystemTime>, ContentDigest)>,
-    #[cfg(any(windows, test))]
-    uncommitted_snapshot: Option<SnapshotRecord>,
     health_observation: Option<CachedWorkingObservation>,
 }
 
 struct RuntimeState {
     sessions: BTreeMap<TargetIdentity, TargetSession>,
+    blocked_journals: BTreeSet<TargetIdentity>,
     accounting: StorageAccounting,
-    last_persisted_accounting: Option<StorageAccounting>,
     migrations: migration::MigrationJournal,
     retries: BTreeMap<TargetIdentity, RetryState>,
     scan_cursor: usize,
@@ -290,8 +291,8 @@ impl RuntimeState {
     fn new() -> Self {
         Self {
             sessions: BTreeMap::new(),
+            blocked_journals: BTreeSet::new(),
             accounting: StorageAccounting::new(DEFAULT_STORAGE_BUDGET_BYTES),
-            last_persisted_accounting: None,
             migrations: migration::MigrationJournal::default(),
             retries: BTreeMap::new(),
             scan_cursor: 0,
@@ -310,6 +311,7 @@ impl RuntimeState {
         committed_bytes: u64,
         kind: StorageEntryKind,
     ) -> Result<(), AutomaticRuntimeError> {
+        self.require_reconciled_target(&session.identity)?;
         let previous_accounting = self.accounting.clone();
         self.accounting
             .commit_reservation(reservation_id, entry_id, committed_bytes, kind)?;
@@ -322,7 +324,13 @@ impl RuntimeState {
     }
 
     #[cfg(any(windows, test))]
-    fn commit_captured_snapshot(&mut self, store: &AutomaticTargetStore, identity: &TargetIdentity) -> Result<(), AutomaticRuntimeError> {
+    fn commit_captured_snapshot(
+        &mut self,
+        store: &AutomaticTargetStore,
+        identity: &TargetIdentity,
+        snapshot: SnapshotRecord,
+    ) -> Result<(), AutomaticRuntimeError> {
+        self.require_reconciled_target(identity)?;
         let mut session = self
             .sessions
             .get(identity)
@@ -334,34 +342,42 @@ impl RuntimeState {
             .ok_or(AutomaticSyncError::MissingRecord("pending capture"))?
             .reservation_id
             .clone();
-        let snapshot = self
-            .retries
-            .get(identity)
-            .and_then(|retry| retry.uncommitted_snapshot.as_ref())
-            .ok_or(AutomaticSyncError::MissingRecord("uncommitted snapshot"))?;
-        let entry_id = accounting::snapshot_storage_entry_id(identity, &snapshot.snapshot_id);
+        let entry_id = accounting::snapshot_storage_entry_id(identity, &snapshot.relative_filename);
         let byte_length = snapshot.byte_length;
-        let outcome = session.complete_capture(snapshot.clone(), epoch_seconds())?;
-        let retention = match outcome {
-            CaptureEnqueueOutcome::Queued | CaptureEnqueueOutcome::SupersededNeverSent(_) => SnapshotAccountingRetention::Unresolved,
-            CaptureEnqueueOutcome::SkippedBaselineMatch(skipped) | CaptureEnqueueOutcome::SkippedDuplicateCapture(skipped) => {
-                SnapshotAccountingRetention::CleanupAuthorized {
-                    snapshot_id: skipped.snapshot_id,
-                }
-            }
-        };
-        // The retry record is consumed only after the journal is durable.
-        self.commit_reserved_session(
-            store,
-            &session,
-            &reservation_id,
-            entry_id,
-            byte_length,
-            StorageEntryKind::Snapshot { retention },
-        )?;
-        if let Some(retry) = self.retries.get_mut(identity) {
-            retry.uncommitted_snapshot = None;
+        session.complete_capture(snapshot, epoch_seconds())?;
+        if !self.accounting.reservations().any(|entry| entry.reservation_id == reservation_id) {
+            // Restart already counted these bytes. Adopt the verified file without reserving them again.
+            store.save(&session)?;
+            self.sessions.insert(identity.clone(), session);
+            return Ok(());
         }
+        self.commit_reserved_session(store, &session, &reservation_id, entry_id, byte_length, StorageEntryKind::Snapshot)
+    }
+
+    fn require_reconciled_target(&self, identity: &TargetIdentity) -> Result<(), AutomaticRuntimeError> {
+        if self.blocked_journals.contains(identity) {
+            return Err(AutomaticRuntimeError::Rejected(
+                "Companion could not recover this local edit. Check local storage access and restart Companion. No edit was removed."
+                    .into(),
+            ));
+        }
+        Ok(())
+    }
+
+    fn restore_reconciled_session(
+        &mut self,
+        store: &AutomaticTargetStore,
+        original: TargetSession,
+        reconciled: TargetSession,
+    ) -> Result<(), AutomaticRuntimeError> {
+        if original != reconciled {
+            if let Err(error) = store.save(&reconciled) {
+                self.blocked_journals.insert(original.identity.clone());
+                self.sessions.insert(original.identity.clone(), original);
+                return Err(error.into());
+            }
+        }
+        self.sessions.insert(reconciled.identity.clone(), reconciled);
         Ok(())
     }
 }
@@ -442,14 +458,18 @@ impl AutomaticNativeEditRuntime {
 
         let initial_open_issues = open::recover_initial_opens(&self.inner.store).await;
         let inventory = self.inner.store.load_inventory(MAX_ARCHIVED_SESSIONS);
-        let mut sessions = BTreeMap::new();
+        let mut restored = RuntimeState::new();
         let mut report = AutomaticStartupReport {
             recovery_issues: inventory.issues.len() + initial_open_issues,
             ..AutomaticStartupReport::default()
         };
-        for mut session in inventory.sessions {
-            let working_path = self.working_path(&session);
-            let observation_result = observe_working_file(working_path.as_deref()).await;
+        for original in inventory.sessions {
+            let mut session = original.clone();
+            let observation_result = if session.lifecycle == TargetLifecycle::Active && session.observation == ObservationState::Watching {
+                startup_working_file_present(self.working_path(&session).as_deref()).await
+            } else {
+                Ok(true)
+            };
             let present_snapshot_ids = present_snapshot_ids(self.inner.store.layout(), &session);
             let (reconciliation, observation_failure) =
                 reconcile_startup_session(&mut session, observation_result, &present_snapshot_ids, epoch_seconds());
@@ -464,17 +484,19 @@ impl AutomaticNativeEditRuntime {
             report.interrupted_captures += usize::from(reconciliation.interrupted_capture_rescan_required);
             report.publications_marked_uncertain += reconciliation.publications_marked_uncertain;
             report.recovery_issues += reconciliation.missing_unresolved_snapshots.len();
-            self.inner.store.save(&session)?;
-            sessions.insert(session.identity.clone(), session);
+            let identity = session.identity.clone();
+            if let Err(error) = restored.restore_reconciled_session(&self.inner.store, original, session) {
+                report.recovery_issues += 1;
+                warn!("Could not record startup recovery for target {}: {error}", identity.stable_hash());
+            }
         }
 
         let reconciliation = reconcile_snapshot_files(
             self.inner.store.layout(),
-            &sessions.values().cloned().collect::<Vec<_>>(),
+            &restored.sessions.values().cloned().collect::<Vec<_>>(),
             MAX_FILES_PER_RECONCILE,
         );
         report.recovery_issues += reconciliation.issues.len();
-        self.delete_authorized_snapshot_reconciliations(&reconciliation, &mut sessions)?;
 
         let (migrations, migration_issue) = self.restore_or_scan_migration();
         if let Some(issue) = &migration_issue {
@@ -482,24 +504,19 @@ impl AutomaticNativeEditRuntime {
             warn!("Legacy native-edit migration recovery requires attention: {issue}");
         }
         report.migration_records = migrations.records.len();
-        let accounting = self.restore_storage_accounting(&sessions)?;
+        restored.accounting = self.restore_storage_accounting(&restored.sessions);
 
-        for session in sessions.values() {
+        for session in restored.sessions.values() {
             if matches!(session.observation, ObservationState::Watching) && matches!(session.lifecycle, TargetLifecycle::Active) {
                 report.watching_sessions += 1;
             }
         }
-        report.restored_sessions = sessions.len();
+        report.restored_sessions = restored.sessions.len();
 
-        {
-            let mut state = self.inner.state.lock().await;
-            state.sessions = sessions;
-            state.accounting = accounting;
-            state.migrations = migrations;
-            state.recovery_issues = report.recovery_issues;
-            state.migration_issue = migration_issue;
-        }
-        self.persist_storage_accounting().await?;
+        restored.migrations = migrations;
+        restored.recovery_issues = report.recovery_issues;
+        restored.migration_issue = migration_issue;
+        *self.inner.state.lock().await = restored;
         self.start_observer().await?;
         self.start_worker().await?;
         self.enable_autostart_if_needed(report.watching_sessions);
@@ -548,7 +565,12 @@ impl AutomaticNativeEditRuntime {
             .filter(|session| session.scope.account_scope == scope.account_id && session.scope.server_scope == scope.server_scope)
             .map(|session| {
                 let waiting_for_writer = state.retries.get(&session.identity).is_some_and(|retry| retry.waiting_for_writer);
-                session_view(self.inner.store.layout(), session, waiting_for_writer)
+                session_view(
+                    self.inner.store.layout(),
+                    session,
+                    waiting_for_writer,
+                    state.blocked_journals.contains(&session.identity),
+                )
             })
             .collect()
     }
@@ -563,7 +585,12 @@ impl AutomaticNativeEditRuntime {
             .values()
             .map(|session| {
                 let waiting_for_writer = state.retries.get(&session.identity).is_some_and(|retry| retry.waiting_for_writer);
-                session_view(self.inner.store.layout(), session, waiting_for_writer)
+                session_view(
+                    self.inner.store.layout(),
+                    session,
+                    waiting_for_writer,
+                    state.blocked_journals.contains(&session.identity),
+                )
             })
             .collect()
     }
@@ -792,8 +819,9 @@ impl AutomaticNativeEditRuntime {
     }
 
     pub(super) async fn persist_session(&self, session: &TargetSession) -> Result<(), AutomaticRuntimeError> {
-        self.inner.store.save(session)?;
         let mut state = self.inner.state.lock().await;
+        state.require_reconciled_target(&session.identity)?;
+        self.inner.store.save(session)?;
         state.sessions.insert(session.identity.clone(), session.clone());
         drop(state);
         let _ = self.inner.app.emit("automatic-native-edit-status-changed", ());
@@ -821,8 +849,7 @@ impl AutomaticNativeEditRuntime {
             committed_bytes,
             kind,
         )?;
-        // The target journal is the commit boundary. The worker persists the
-        // derived accounting separately, so a ledger error cannot undo it.
+        // The target journal is the commit boundary; accounting is in memory only.
         let _ = self.inner.app.emit("automatic-native-edit-status-changed", ());
         Ok(())
     }
@@ -849,6 +876,32 @@ impl AutomaticNativeEditRuntime {
         Ok(session)
     }
 
+    pub(super) async fn editable_session(
+        &self,
+        scope: &AutomaticRuntimeScope,
+        session_id: &str,
+    ) -> Result<TargetSession, AutomaticRuntimeError> {
+        let session = self.scoped_session(scope, session_id).await?;
+        self.require_reconciled_target(&session.identity).await?;
+        Ok(session)
+    }
+
+    pub(super) async fn require_reconciled_target(&self, identity: &TargetIdentity) -> Result<(), AutomaticRuntimeError> {
+        self.inner.state.lock().await.require_reconciled_target(identity)
+    }
+
+    pub(crate) async fn session_file_version(&self, scope: &AutomaticRuntimeScope, session_id: &str) -> Option<String> {
+        let session = self.scoped_session(scope, session_id).await.ok()?;
+        let path = self.working_path(&session)?;
+        match tokio::task::spawn_blocking(move || working_file_version(&path).map(WorkingFileVersion::token)).await {
+            Ok(version) => version,
+            Err(error) => {
+                warn!("Native-edit file version check stopped unexpectedly: {error}");
+                None
+            }
+        }
+    }
+
     pub(super) fn working_path(&self, session: &TargetSession) -> Option<PathBuf> {
         match &session.working_copy_location {
             WorkingCopyLocation::Managed => self
@@ -859,28 +912,6 @@ impl AutomaticNativeEditRuntime {
                 .ok(),
             WorkingCopyLocation::AdoptedLegacy { absolute_path } => Some(absolute_path.clone()),
         }
-    }
-
-    fn delete_authorized_snapshot_reconciliations(
-        &self,
-        reconciliation: &super::automatic::SnapshotReconciliationReport,
-        sessions: &mut BTreeMap<TargetIdentity, TargetSession>,
-    ) -> Result<(), AutomaticRuntimeError> {
-        for item in reconciliation
-            .snapshots
-            .iter()
-            .filter(|item| item.disposition == OrphanSnapshotDisposition::CleanupAuthorized)
-        {
-            let Some(session) = sessions.get_mut(&item.target_identity) else {
-                continue;
-            };
-            delete_reconciled_snapshot(self.inner.store.layout(), session, item)?;
-            if let Some(snapshot_id) = &item.snapshot_id {
-                session.acknowledge_snapshot_cleanup(snapshot_id)?;
-                self.inner.store.save(session)?;
-            }
-        }
-        Ok(())
     }
 
     pub(super) fn enable_autostart_if_needed(&self, watching_sessions: usize) {
@@ -1060,6 +1091,16 @@ pub(super) async fn observe_working_file(path: Option<&Path>) -> Result<Option<W
     }
 }
 
+async fn startup_working_file_present(path: Option<&Path>) -> Result<bool, AutomaticRuntimeError> {
+    let Some(path) = path else { return Ok(false) };
+    match tokio::fs::symlink_metadata(path).await {
+        Ok(metadata) if metadata.is_file() => Ok(true),
+        Ok(_) => Err(AutomaticSyncError::PathBoundary { area: "working copy" }.into()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error.into()),
+    }
+}
+
 fn present_snapshot_ids(layout: &AutomaticStorageLayout, session: &TargetSession) -> BTreeSet<String> {
     let Ok(directory) = layout.target_snapshot_directory(&session.identity) else {
         return BTreeSet::new();
@@ -1094,7 +1135,7 @@ struct CachedWorkingObservation {
     file: WorkingFileObservation,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 struct WorkingFileVersion {
     byte_len: u64,
     #[cfg(windows)]
@@ -1103,6 +1144,16 @@ struct WorkingFileVersion {
     changed_at: i64,
     #[cfg(unix)]
     unix_metadata: (u64, u64, i64, i64, i64, i64),
+}
+
+impl WorkingFileVersion {
+    // This is a local UI invalidation token, not proof for a removal.
+    fn token(self) -> String {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut hasher = DefaultHasher::new();
+        self.hash(&mut hasher);
+        format!("{:016x}", hasher.finish())
+    }
 }
 
 fn working_file_version(path: &Path) -> Option<WorkingFileVersion> {
@@ -1246,7 +1297,12 @@ pub(super) fn safe_runtime_error_message(error: &AutomaticRuntimeError) -> Strin
     }
 }
 
-fn session_view(layout: &AutomaticStorageLayout, session: &TargetSession, waiting_for_writer: bool) -> AutomaticSessionView {
+fn session_view(
+    layout: &AutomaticStorageLayout,
+    session: &TargetSession,
+    waiting_for_writer: bool,
+    journal_blocked: bool,
+) -> AutomaticSessionView {
     let path = match &session.working_copy_location {
         WorkingCopyLocation::Managed => layout.managed_working_file_path(&session.identity, &session.local_name).ok(),
         WorkingCopyLocation::AdoptedLegacy { absolute_path } => Some(absolute_path.clone()),
@@ -1274,7 +1330,11 @@ fn session_view(layout: &AutomaticStorageLayout, session: &TargetSession, waitin
         has_pending_capture: session.pending_capture.is_some(),
         has_uncertain_publication: session.uncertain_save.is_some(),
         has_local_only_pause: session.local_only_pause.is_some(),
-        needs_attention: session.attention.as_ref().map(|attention| attention.reason.clone()),
+        needs_attention: if journal_blocked {
+            Some(AttentionReason::LocalJournalRecoveryRequired)
+        } else {
+            session.attention.as_ref().map(|attention| attention.reason.clone())
+        },
         waiting_for_writer,
         has_confirmed_save: session.last_confirmed_save_at_epoch_seconds.is_some(),
         size_bytes: path.and_then(|path| std::fs::metadata(path).ok().map(|metadata| metadata.len())),
@@ -1289,15 +1349,15 @@ fn session_view(layout: &AutomaticStorageLayout, session: &TargetSession, waitin
 
 fn reconcile_startup_session(
     session: &mut TargetSession,
-    observation: Result<Option<WorkingFileObservation>, AutomaticRuntimeError>,
+    observation: Result<bool, AutomaticRuntimeError>,
     present_snapshot_ids: &BTreeSet<String>,
     now: u64,
 ) -> (super::automatic::RestartReconciliation, Option<String>) {
     let (observation, failure) = match observation {
         Ok(observation) => (observation, None),
-        Err(error) => (None, Some(safe_runtime_error_message(&error))),
+        Err(error) => (false, Some(safe_runtime_error_message(&error))),
     };
-    let reconciliation = session.reconcile_after_restart(observation.as_ref(), present_snapshot_ids, now);
+    let reconciliation = session.reconcile_after_restart(observation, present_snapshot_ids, now);
     if failure.is_some() {
         session.record_attention(AttentionReason::WorkingFileUnreadable, None, now);
     }
@@ -1404,11 +1464,14 @@ mod tests {
         store.layout().ensure_target_directories(&identity).unwrap();
         let bytes = b"saved edit";
         let size = bytes.len() as u64;
-        let reservation = "capture-test";
-        let generation = session.begin_capture(reservation, 1).unwrap();
-        let snapshot = SnapshotRecord::new(generation, ContentDigest::from_bytes(bytes), size, 1).unwrap();
+        let pending = session.begin_protected_capture(Uuid::new_v4(), size, 1).unwrap();
+        let reservation = pending.reservation_id.as_str();
+        let snapshot = SnapshotRecord::from_protected_capture(&pending, ContentDigest::from_bytes(bytes), size).unwrap();
         let working_snapshot = store.layout().snapshot_path(&identity, &snapshot).unwrap();
         std::fs::write(&working_snapshot, bytes).unwrap();
+        let mut permissions = std::fs::metadata(&working_snapshot).unwrap().permissions();
+        permissions.set_readonly(true);
+        std::fs::set_permissions(&working_snapshot, permissions).unwrap();
         state.sessions.insert(identity.clone(), session);
         state
             .accounting
@@ -1418,33 +1481,129 @@ mod tests {
             .accounting
             .set_reservation_partial_filename(reservation, &snapshot.relative_filename)
             .unwrap();
-        state.retries.entry(identity.clone()).or_default().uncommitted_snapshot = Some(snapshot.clone());
-
         let journal_path = store.layout().target_journal_path(&identity).unwrap();
         std::fs::create_dir(&journal_path).unwrap();
-        assert!(state.commit_captured_snapshot(&store, &identity).is_err());
+        assert!(state.commit_captured_snapshot(&store, &identity, snapshot.clone()).is_err());
         assert!(state.sessions[&identity].pending_capture.is_some());
         assert_eq!(state.accounting.usage().outstanding_reservations, size);
         let reservations = state.accounting.reservations().cloned().collect::<Vec<_>>();
         let rebuilt = rebuild_storage_accounting_for_layout(store.layout(), &state.sessions, &reservations, 10_000);
         assert_eq!(rebuilt.usage().snapshots, 0);
 
-        let mut restarted = state.sessions[&identity].clone();
-        let report = restarted.reconcile_after_restart(None, &BTreeSet::new(), 2);
-        assert!(report.interrupted_capture_rescan_required);
-        restarted.validate().unwrap();
-        let generation = restarted.begin_capture("rescan", 3).unwrap();
-        let rescanned = SnapshotRecord::new(generation, ContentDigest::from_bytes(bytes), size, 3).unwrap();
-        assert_ne!(store.layout().snapshot_path(&identity, &rescanned).unwrap(), working_snapshot);
-
         std::fs::remove_dir(&journal_path).unwrap();
-        state.commit_captured_snapshot(&store, &identity).unwrap();
-        assert!(state.retries[&identity].uncommitted_snapshot.is_none());
+        let recovered = capture_recovery::recover_pending_snapshot(store.layout(), &state.sessions[&identity])
+            .unwrap()
+            .unwrap();
+        state.commit_captured_snapshot(&store, &identity, recovered).unwrap();
         assert_eq!(state.accounting.usage().outstanding_reservations, 0);
         assert_eq!(state.accounting.usage().snapshots, size);
         let saved = store.load(&identity).unwrap();
         assert!(saved.pending_capture.is_none());
         assert_eq!(saved.queue.entries()[0].snapshot, snapshot);
+        crate::native_edit_safety::protected_capture::remove_immutable_file(&working_snapshot).unwrap();
+    }
+
+    #[test]
+    fn restart_adopts_only_the_sealed_attempt_with_no_additional_space_reserved() {
+        let temp = tempfile::tempdir().unwrap();
+        let layout = AutomaticStorageLayout::from_app_data_directory(temp.path().canonicalize().unwrap()).unwrap();
+        let store = AutomaticTargetStore::new(layout);
+        let mut session = test_retained_session("account", "https://sambee.example.com", 1);
+        let identity = session.identity.clone();
+        store.layout().ensure_target_directories(&identity).unwrap();
+        let bytes = b"saved edit";
+        let size = bytes.len() as u64;
+        let working = store.layout().managed_working_file_path(&identity, &session.local_name).unwrap();
+        std::fs::write(&working, b"later edit").unwrap();
+        let pending = session.begin_protected_capture(Uuid::new_v4(), size, 1).unwrap();
+        store.save(&session).unwrap();
+        let stage = store
+            .layout()
+            .partial_path(&identity, &pending.staging_basename().unwrap())
+            .unwrap();
+        std::fs::write(&stage, bytes).unwrap();
+        let mut permissions = std::fs::metadata(&stage).unwrap().permissions();
+        permissions.set_readonly(true);
+        std::fs::set_permissions(&stage, permissions).unwrap();
+        assert!(capture_recovery::recover_pending_snapshot(store.layout(), &session)
+            .unwrap()
+            .is_none());
+        assert_eq!(std::fs::read(&stage).unwrap(), bytes);
+
+        let snapshot = SnapshotRecord::from_protected_capture(&pending, ContentDigest::from_bytes(bytes), size).unwrap();
+        let promoted = store.layout().snapshot_path(&identity, &snapshot).unwrap();
+        #[cfg(windows)]
+        crate::native_edit_safety::protected_capture::rename_snapshot_write_through(&stage, &promoted).unwrap();
+        #[cfg(not(windows))]
+        std::fs::rename(&stage, &promoted).unwrap();
+        let unrelated = SnapshotRecord::from_protected_capture(&pending, ContentDigest::from_bytes(b"other edit"), size).unwrap();
+        let ambiguous = store.layout().snapshot_path(&identity, &unrelated).unwrap();
+        std::fs::write(&ambiguous, b"other edit").unwrap();
+        assert!(capture_recovery::recover_pending_snapshot(store.layout(), &session).is_err());
+        assert_eq!(std::fs::read(&ambiguous).unwrap(), b"other edit");
+        std::fs::remove_file(ambiguous).unwrap();
+        let mut restarted = store.load(&identity).unwrap();
+        let report = restarted.reconcile_after_restart(true, &BTreeSet::new(), 2);
+        assert!(report.interrupted_capture_rescan_required);
+        assert_eq!(restarted.pending_capture.as_ref(), Some(&pending));
+        let mut state = RuntimeState::new();
+        state.sessions.insert(identity.clone(), restarted);
+        state.accounting = rebuild_storage_accounting_for_layout(store.layout(), &state.sessions, &[], 2 * size);
+        assert_eq!(state.accounting.usage().total_charged, 2 * size);
+        assert_eq!(state.accounting.usage().outstanding_reservations, 0);
+        let recovered = capture_recovery::recover_pending_snapshot(store.layout(), &state.sessions[&identity])
+            .unwrap()
+            .unwrap();
+        state.commit_captured_snapshot(&store, &identity, recovered).unwrap();
+        assert_eq!(state.accounting.usage().total_charged, 2 * size);
+        let stored = store.load(&identity).unwrap();
+        assert!(stored.pending_capture.is_none());
+        assert_eq!(stored.queue.entries()[0].snapshot, snapshot);
+        assert_eq!(std::fs::read(working).unwrap(), b"later edit");
+        crate::native_edit_safety::protected_capture::remove_immutable_file(&promoted).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn interrupted_scratch_is_reclaimed_only_if_the_protected_working_copy_has_its_bytes() {
+        let temp = tempfile::tempdir().unwrap();
+        let layout = AutomaticStorageLayout::from_app_data_directory(temp.path().canonicalize().unwrap()).unwrap();
+        let mut session = test_retained_session("account", "https://sambee.example.com", 1);
+        layout.ensure_target_directories(&session.identity).unwrap();
+        let pending = session.begin_protected_capture(Uuid::new_v4(), 10, 1).unwrap();
+        let scratch = layout
+            .partial_path(&session.identity, &pending.staging_basename().unwrap())
+            .unwrap();
+        let working = layout.managed_working_file_path(&session.identity, &session.local_name).unwrap();
+        std::fs::write(&working, b"saved edit").unwrap();
+        std::fs::write(&scratch, b"other").unwrap();
+        capture_recovery::reclaim_redundant_scratch(&layout, &session, Some(&working)).unwrap();
+        assert_eq!(std::fs::read(&scratch).unwrap(), b"other");
+        std::fs::write(&scratch, b"saved").unwrap();
+        capture_recovery::reclaim_redundant_scratch(&layout, &session, Some(&working)).unwrap();
+        assert!(!scratch.exists());
+        assert_eq!(std::fs::read(&working).unwrap(), b"saved edit");
+    }
+
+    #[test]
+    fn a_failed_startup_journal_write_blocks_only_the_changed_target() {
+        let temp = tempfile::tempdir().unwrap();
+        let layout = AutomaticStorageLayout::from_app_data_directory(temp.path().canonicalize().unwrap()).unwrap();
+        layout.ensure_private_directories().unwrap();
+        let store = AutomaticTargetStore::new(layout);
+        let mut state = RuntimeState::new();
+        let original = test_retained_session("account", "https://sambee.example.com", 1);
+        let other = test_retained_session("account", "https://sambee.example.com", 2);
+        for session in [&original, &other] {
+            std::fs::create_dir(store.layout().target_journal_path(&session.identity).unwrap()).unwrap();
+        }
+        let mut reconciled = original.clone();
+        reconciled.record_attention(AttentionReason::WorkingFileMissing, None, 2);
+        assert!(state.restore_reconciled_session(&store, original.clone(), reconciled).is_err());
+        assert_eq!(state.sessions[&original.identity], original);
+        assert!(state.require_reconciled_target(&original.identity).is_err());
+        state.restore_reconciled_session(&store, other.clone(), other.clone()).unwrap();
+        assert!(state.require_reconciled_target(&other.identity).is_ok());
     }
 
     #[test]
@@ -1588,12 +1747,7 @@ mod tests {
             &present,
             10,
         );
-        let readable_observation = WorkingFileObservation {
-            content_digest: readable.baseline_digest.clone().unwrap(),
-            byte_length: 8,
-            observed_at_epoch_seconds: 10,
-        };
-        let (_, second_failure) = reconcile_startup_session(&mut readable, Ok(Some(readable_observation)), &present, 10);
+        let (_, second_failure) = reconcile_startup_session(&mut readable, Ok(true), &present, 10);
 
         assert!(failure.is_some());
         assert_eq!(
@@ -1680,7 +1834,7 @@ mod tests {
         let sessions = BTreeMap::from([(session.identity.clone(), session.clone())]);
         let reservations = accounting.reservations().cloned().collect::<Vec<_>>();
         let rebuilt = rebuild_storage_accounting_for_layout(&layout, &sessions, &reservations, 10_000);
-        accounting.replace_retained_from(&rebuilt);
+        accounting.replace_retained_from(rebuilt);
 
         // Active partial is counted ONLY in outstanding_reservations (400), never in partial_transfers.
         // Orphan partial (150) IS counted in partial_transfers.
@@ -1690,13 +1844,17 @@ mod tests {
 
         // Now verify capture reservation excludes active capture partials and commits cleanly without race.
         accounting.release_reservation("res-1").unwrap();
+        std::fs::remove_file(layout.partial_path(&session.identity, active_partial).unwrap()).unwrap();
+        let active_capture = "capture-owned.partial";
+        std::fs::write(layout.partial_path(&session.identity, active_capture).unwrap(), vec![7_u8; 200]).unwrap();
         accounting
             .reserve_snapshot_capture("cap-1", session.identity.clone(), 200, 10_000)
             .unwrap();
+        accounting.set_reservation_partial_filename("cap-1", active_capture).unwrap();
         let reservations = accounting.reservations().cloned().collect::<Vec<_>>();
         let rebuilt_during_capture = rebuild_storage_accounting_for_layout(&layout, &sessions, &reservations, 10_000);
-        accounting.replace_retained_from(&rebuilt_during_capture);
-        assert_eq!(accounting.usage().partial_transfers, 0);
+        accounting.replace_retained_from(rebuilt_during_capture);
+        assert_eq!(accounting.usage().partial_transfers, 150);
         assert_eq!(accounting.usage().outstanding_reservations, 200);
 
         // Committing the snapshot reservation succeeds cleanly because rebuild did not pre-register it.
@@ -1705,9 +1863,7 @@ mod tests {
                 "cap-1",
                 snapshot_storage_entry_id(&session.identity, "snap-1"),
                 200,
-                StorageEntryKind::Snapshot {
-                    retention: super::super::automatic::SnapshotAccountingRetention::Unresolved,
-                },
+                StorageEntryKind::Snapshot,
             )
             .unwrap();
         assert_eq!(accounting.usage().outstanding_reservations, 0);
@@ -1894,7 +2050,7 @@ mod tests {
             .unwrap();
         let active_reservations = accounting.reservations().cloned().collect::<Vec<_>>();
         let rebuilt = rebuild_storage_accounting_for_layout(&layout, &sessions, &active_reservations, 10_000);
-        accounting.replace_retained_from(&rebuilt);
+        accounting.replace_retained_from(rebuilt);
 
         // Committing the reservation succeeds cleanly because rebuild did not pre-register the Removed/reserved working path.
         accounting

@@ -73,6 +73,8 @@ pub enum AutomaticSyncError {
     /// Storage capacity cannot satisfy the requested reservation.
     #[error("The automatic native-edit storage reservation cannot be admitted because of the {0}")]
     StorageLimit(&'static str),
+    #[error("Companion cannot use its saved storage budget. Set a valid budget in Companion Preferences and retry.")]
+    InvalidStorageBudget,
     /// The caller tried to delete an unresolved snapshot without authority.
     #[error("The snapshot is unresolved and cannot be deleted")]
     UnresolvedSnapshot,
@@ -699,6 +701,7 @@ pub struct SnapshotRecord {
 
 impl SnapshotRecord {
     /// Build an immutable record. The filename contains no operation/save ID.
+    #[cfg(test)]
     pub fn new(
         capture_generation: u64,
         content_digest: ContentDigest,
@@ -718,6 +721,31 @@ impl SnapshotRecord {
             relative_filename: format!("capture-{capture_generation:020}-{}.snapshot", &digest_prefix[..16]),
             captured_at_epoch_seconds,
         })
+    }
+
+    #[cfg(any(windows, test))]
+    pub(super) fn from_protected_capture(
+        pending: &PendingCapture,
+        digest: ContentDigest,
+        byte_length: u64,
+    ) -> Result<Self, AutomaticSyncError> {
+        if pending.expected_bytes != Some(byte_length) {
+            return Err(AutomaticSyncError::InvalidTransition(
+                "protected capture length does not match the journal",
+            ));
+        }
+        digest.validate()?;
+        let snapshot_id = format!("{}{}", pending.sealed_prefix()?, digest.as_str().trim_start_matches("sha256:"));
+        let snapshot = Self {
+            relative_filename: format!("{snapshot_id}.snapshot"),
+            snapshot_id,
+            capture_generation: pending.capture_generation,
+            content_digest: digest,
+            byte_length,
+            captured_at_epoch_seconds: pending.started_at_epoch_seconds,
+        };
+        snapshot.validate()?;
+        Ok(snapshot)
     }
 
     fn validate(&self) -> Result<(), AutomaticSyncError> {
@@ -892,6 +920,26 @@ pub struct PendingCapture {
     pub capture_generation: u64,
     pub reservation_id: String,
     pub started_at_epoch_seconds: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_bytes: Option<u64>,
+}
+
+#[cfg(any(windows, test))]
+impl PendingCapture {
+    pub(super) fn attempt_id(&self) -> Result<uuid::Uuid, AutomaticSyncError> {
+        self.reservation_id
+            .strip_prefix("capture-")
+            .and_then(|value| uuid::Uuid::parse_str(value).ok())
+            .ok_or(AutomaticSyncError::Invariant("invalid protected capture attempt"))
+    }
+
+    pub(super) fn staging_basename(&self) -> Result<String, AutomaticSyncError> {
+        Ok(format!("capture-{}.partial", self.attempt_id()?.simple()))
+    }
+
+    pub(super) fn sealed_prefix(&self) -> Result<String, AutomaticSyncError> {
+        Ok(format!("capture-{:020}-{}-", self.capture_generation, self.attempt_id()?.simple()))
+    }
 }
 
 /// Persistent reference to an uncertain publication.
@@ -932,12 +980,14 @@ pub enum AttentionReason {
     WorkingFileMissing,
     WorkingFileUnreadable,
     SnapshotMissing,
+    LocalJournalRecoveryRequired,
     AuthorizationRecoveryRequired,
     WriteAccessRevoked,
     DestinationRevisionChanged,
     ContentConflict,
     RemoteStateUnverified,
     StorageBudgetUnavailable,
+    StorageBudgetInvalid,
     StorageFreeSpaceUnavailable,
 }
 
@@ -948,6 +998,7 @@ impl AttentionReason {
         !matches!(
             self,
             Self::StorageBudgetUnavailable
+                | Self::StorageBudgetInvalid
                 | Self::StorageFreeSpaceUnavailable
                 | Self::WorkingFileMissing
                 | Self::WorkingFileUnreadable
@@ -1707,10 +1758,24 @@ impl TargetSession {
             capture_generation: generation,
             reservation_id: reservation_id.into(),
             started_at_epoch_seconds: now,
+            expected_bytes: None,
         });
         self.sync_phase = SyncPhase::Capturing;
         self.state_changed_at_epoch_seconds = now;
         Ok(generation)
+    }
+
+    #[cfg(any(windows, test))]
+    pub(super) fn begin_protected_capture(
+        &mut self,
+        attempt_id: uuid::Uuid,
+        size: u64,
+        now: u64,
+    ) -> Result<PendingCapture, AutomaticSyncError> {
+        self.begin_capture(format!("capture-{attempt_id}"), now)?;
+        let pending = self.pending_capture.as_mut().expect("begin_capture recorded the pending capture");
+        pending.expected_bytes = Some(size);
+        Ok(pending.clone())
     }
 
     /// Complete a protected capture and apply queue replacement rules.
@@ -1779,6 +1844,7 @@ impl TargetSession {
                 AttentionReason::WorkingFileMissing
                     | AttentionReason::WorkingFileUnreadable
                     | AttentionReason::StorageBudgetUnavailable
+                    | AttentionReason::StorageBudgetInvalid
                     | AttentionReason::StorageFreeSpaceUnavailable
             )
         });
@@ -1803,6 +1869,7 @@ impl TargetSession {
                     | AttentionReason::WorkingFileMissing
                     | AttentionReason::WorkingFileUnreadable
                     | AttentionReason::StorageBudgetUnavailable
+                    | AttentionReason::StorageBudgetInvalid
                     | AttentionReason::StorageFreeSpaceUnavailable
             )
         });
@@ -2369,7 +2436,7 @@ impl TargetSession {
     /// Reconcile durable state after an application restart.
     pub fn reconcile_after_restart(
         &mut self,
-        working_file: Option<&WorkingFileObservation>,
+        working_file_present: bool,
         present_snapshot_ids: &BTreeSet<String>,
         now: u64,
     ) -> RestartReconciliation {
@@ -2379,14 +2446,17 @@ impl TargetSession {
             return report;
         }
 
-        if let Some(interrupted) = self.pending_capture.take() {
-            // A promoted snapshot can still occupy this generation's path.
-            self.last_capture_generation = interrupted.capture_generation;
-            self.queue.last_enqueued_generation = interrupted.capture_generation;
+        if let Some(interrupted) = &self.pending_capture {
             report.interrupted_capture_rescan_required = true;
-            changed = true;
+            if interrupted.expected_bytes.is_none() {
+                // Older journals cannot bind a promoted snapshot to this attempt.
+                self.last_capture_generation = interrupted.capture_generation;
+                self.queue.last_enqueued_generation = interrupted.capture_generation;
+                self.pending_capture = None;
+                changed = true;
+            }
         }
-        if working_file.is_none() && self.observation == ObservationState::Watching {
+        if !working_file_present && self.observation == ObservationState::Watching {
             changed |= self.record_attention(AttentionReason::WorkingFileMissing, None, now) == StateTransitionResult::Changed;
         }
 
@@ -3491,7 +3561,7 @@ pub fn digest_file_bounded(path: &Path, limit: u64) -> Result<(ContentDigest, u6
     digest_open_file_bounded(&mut file, path, limit)
 }
 
-pub(super) fn digest_open_file_bounded(file: &mut File, path: &Path, limit: u64) -> Result<(ContentDigest, u64), AutomaticSyncError> {
+pub(super) fn digest_open_file_bounded(file: &mut impl Read, path: &Path, limit: u64) -> Result<(ContentDigest, u64), AutomaticSyncError> {
     let mut hash = Sha256::new();
     let mut bytes = [0_u8; 64 * 1024];
     let mut length = 0_u64;
@@ -3716,25 +3786,16 @@ pub fn delete_reconciled_snapshot(
 }
 
 /// Categories charged by the shared automatic-native-edit storage budget.
-#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub enum StorageEntryKind {
     RetainedWorkingFile { watched: bool },
     Sibling,
-    Snapshot { retention: SnapshotAccountingRetention },
+    Snapshot,
     PartialTransfer,
 }
 
-/// Whether a retained snapshot can be reclaimed from accounting.
-#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum SnapshotAccountingRetention {
-    Unresolved,
-    CleanupAuthorized { snapshot_id: String },
-}
-
 /// One counted file or partial retained on disk.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RetainedStorageEntry {
     pub entry_id: String,
     pub target: TargetIdentity,
@@ -3743,23 +3804,20 @@ pub struct RetainedStorageEntry {
 }
 
 /// Purpose for one outstanding pre-write reservation.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub enum StorageReservationPurpose {
     NewWorkingCopy,
     SnapshotCapture,
-    PartialTransfer,
 }
 
 /// Outstanding capacity protected before a download or capture starts.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct StorageReservation {
     pub reservation_id: String,
     pub target: TargetIdentity,
     pub purpose: StorageReservationPurpose,
     pub reserved_bytes: u64,
     pub largest_admitted_working_bytes: u64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub partial_filename: Option<String>,
 }
 
@@ -3775,8 +3833,8 @@ pub struct StorageUsage {
     pub shared_capture_allowance: u64,
 }
 
-/// In-memory/persistable shared reservation ledger for runtime coordination.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+/// In-memory accounting for shared storage and active reservations.
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct StorageAccounting {
     budget_bytes: u64,
     retained: BTreeMap<String, RetainedStorageEntry>,
@@ -3909,8 +3967,7 @@ impl StorageAccounting {
             (
                 StorageReservationPurpose::NewWorkingCopy,
                 StorageEntryKind::RetainedWorkingFile { watched: _ }
-            ) | (StorageReservationPurpose::SnapshotCapture, StorageEntryKind::Snapshot { .. })
-                | (StorageReservationPurpose::PartialTransfer, StorageEntryKind::PartialTransfer)
+            ) | (StorageReservationPurpose::SnapshotCapture, StorageEntryKind::Snapshot)
         );
         if !purpose_matches {
             return Err(AutomaticSyncError::InvalidTransition(
@@ -3943,7 +4000,7 @@ impl StorageAccounting {
             match entry.kind {
                 StorageEntryKind::RetainedWorkingFile { .. } => usage.retained_working_files += entry.byte_length,
                 StorageEntryKind::Sibling => usage.siblings += entry.byte_length,
-                StorageEntryKind::Snapshot { .. } => usage.snapshots += entry.byte_length,
+                StorageEntryKind::Snapshot => usage.snapshots += entry.byte_length,
                 StorageEntryKind::PartialTransfer => usage.partial_transfers += entry.byte_length,
             }
         }
@@ -3959,9 +4016,12 @@ impl StorageAccounting {
 
     /// Refresh file accounting from a bounded disk scan while preserving any
     /// atomically journaled outstanding reservation.
-    pub fn replace_retained_from(&mut self, rebuilt: &Self) {
-        self.budget_bytes = rebuilt.budget_bytes;
-        self.retained = rebuilt.retained.clone();
+    pub fn replace_retained_from(&mut self, rebuilt: Self) -> bool {
+        if self.retained == rebuilt.retained {
+            return false;
+        }
+        self.retained = rebuilt.retained;
+        true
     }
 
     fn largest_watched_bytes(&self) -> u64 {
@@ -3990,6 +4050,9 @@ impl StorageAccounting {
         actual_free_bytes: u64,
         include_shared_capture_allowance: bool,
     ) -> Result<StorageReservation, AutomaticSyncError> {
+        if self.budget_bytes == 0 {
+            return Err(AutomaticSyncError::InvalidStorageBudget);
+        }
         target.validate()?;
         if reservation_id.is_empty() {
             return Err(AutomaticSyncError::InvalidTransition("storage reservation ID is empty"));
@@ -4332,7 +4395,7 @@ mod tests {
             .iter()
             .map(|entry| entry.snapshot.snapshot_id.clone())
             .collect();
-        let report = session.reconcile_after_restart(Some(&observation(&session)), &present, 10);
+        let report = session.reconcile_after_restart(true, &present, 10);
         assert_eq!(report.publications_marked_uncertain, 1);
         assert!(matches!(
             session.queue.entries()[0].delivery,
@@ -4408,7 +4471,7 @@ mod tests {
         for warning in [AttentionReason::WorkingFileMissing, AttentionReason::StorageBudgetUnavailable] {
             assert_eq!(session.record_attention(warning, None, 3), StateTransitionResult::Unchanged);
         }
-        session.reconcile_after_restart(None, &BTreeSet::from([edit.snapshot_id.clone()]), 4);
+        session.reconcile_after_restart(false, &BTreeSet::from([edit.snapshot_id.clone()]), 4);
         session.clear_recoverable_local_attention(5);
 
         assert_eq!(session.attention, conflict);
@@ -4457,7 +4520,7 @@ mod tests {
             (older_target, None),
         ] {
             let mut restored: TargetSession = serde_json::from_slice(&serde_json::to_vec(&target).unwrap()).unwrap();
-            restored.reconcile_after_restart(Some(&observation(&target)), &BTreeSet::from([edit.snapshot_id.clone()]), 4);
+            restored.reconcile_after_restart(true, &BTreeSet::from([edit.snapshot_id.clone()]), 4);
             assert_eq!(restored.uncertain_save.as_ref().unwrap().attempt.unstarted_mode, expected);
             assert_eq!(restored.queue.entries()[0].snapshot, edit);
             restored.validate().unwrap();

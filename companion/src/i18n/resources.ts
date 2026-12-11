@@ -98,6 +98,8 @@ export const EN_TRANSLATIONS = {
       working_file_unreadable:
         "Companion cannot read the retained working file. Keep the copy available and check local storage permissions.",
       snapshot_missing: "A protected snapshot is missing. Companion kept the working copy and paused unsafe sync.",
+      local_journal_recovery_required:
+        "Sync is paused because Companion could not recover this local edit. Check local storage access and restart Companion.",
       authorization_recovery_required:
         "Companion paused sync because saved authorization needs renewal. Resume the same editing session from Sambee.",
       write_access_revoked:
@@ -108,6 +110,7 @@ export const EN_TRANSLATIONS = {
         "The SMB file changed after the last verified version. The local edit was kept and the SMB original was not overwritten.",
       remote_state_unverified: "Companion cannot currently verify the SMB version. It will retry, or you can export the retained copy.",
       storage_budget_unavailable: "The working-copy storage budget is exhausted. Existing copies can still sync.",
+      storage_budget_invalid: "Set a valid storage budget in Companion Preferences to resume capture.",
       storage_free_space_unavailable: "Free disk space is too low for a new protected copy or snapshot. Existing unresolved data was kept.",
     },
     localSafety: {
@@ -172,6 +175,7 @@ export const EN_TRANSLATIONS = {
       working: "Working…",
     },
     messages: {
+      copyChanged: "The local copy changed. Refresh Companion status and review the current copy before continuing.",
       waitingForApp: "Saved locally · waiting for the app. Sync retries automatically; closing the document can help.",
       uncertainPublication: "The SMB publication result is unknown. Companion can check its receipt without sending another upload.",
       localOnly: "This copy remains local-only. Later saves are not uploaded automatically.",

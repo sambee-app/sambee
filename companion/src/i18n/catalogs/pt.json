@@ -202,6 +202,8 @@
       "storage": "{{size}} retidos; {{reclaimable}} podem ser recuperados com segurança."
     },
     "attention": {
+      "local_journal_recovery_required": "A sincronização foi suspensa porque o Companion não conseguiu recuperar esta edição local. Verifique o acesso ao armazenamento local e reinicie o Companion.",
+      "storage_budget_invalid": "Defina um limite de armazenamento válido nas preferências do Companion para retomar a captura.",
       "working_file_missing": "The retained working file is missing. Companion kept the durable edit state and did not start another download.",
       "working_file_unreadable": "Companion cannot read the retained working file. Keep the copy available and check local storage permissions.",
       "snapshot_missing": "A protected snapshot is missing. Companion kept the working copy and paused unsafe sync.",
@@ -274,6 +276,7 @@
       "resume_editing_session": "Retomar sessão de edição"
     },
     "messages": {
+      "copyChanged": "A cópia local foi alterada. Atualize o estado do Companion e confira a cópia atual antes de continuar.",
       "waitingForApp": "Saved locally · waiting for the app. Sync retries automatically; closing the document can help.",
       "uncertainPublication": "The SMB publication result is unknown. Companion can check its receipt without sending another upload.",
       "localOnly": "This copy remains local-only. Later saves are not uploaded automatically.",

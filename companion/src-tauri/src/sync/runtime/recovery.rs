@@ -10,7 +10,7 @@ use uuid::Uuid;
 #[cfg(windows)]
 use super::{capture_paths_for_working_copy, ActiveWorkGuard, MAX_CAPTURE_BYTES};
 use super::{
-    epoch_seconds, observe_working_file, safe_existing_legacy_path, AutomaticLocalSafety, AutomaticNativeEditRuntime,
+    epoch_seconds, observe_for_health, observe_working_file, safe_existing_legacy_path, AutomaticLocalSafety, AutomaticNativeEditRuntime,
     AutomaticRuntimeError, AutomaticRuntimeScope, SafeRemovalPreparation,
 };
 #[cfg(windows)]
@@ -38,11 +38,11 @@ impl AutomaticNativeEditRuntime {
         let identity = TargetIdentity::from_stable_hash(session_id)?;
         let target_lock = self.target_lock(&identity).await;
         let _target_guard = target_lock.lock().await;
-        let mut session = self.scoped_session(scope, session_id).await?;
+        let mut session = self.editable_session(scope, session_id).await?;
         session.stop_watching()?;
         self.persist_session(&session).await?;
         self.clear_capture_wait(&session.identity).await;
-        self.refresh_working_accounting().await?;
+        self.refresh_working_accounting().await;
         self.wake_worker();
         Ok(())
     }
@@ -57,7 +57,7 @@ impl AutomaticNativeEditRuntime {
         let identity = TargetIdentity::from_stable_hash(session_id)?;
         let target_lock = self.target_lock(&identity).await;
         let _target_guard = target_lock.lock().await;
-        let mut session = self.scoped_session(scope, session_id).await?;
+        let mut session = self.editable_session(scope, session_id).await?;
         let path = self.working_path(&session).ok_or_else(|| {
             AutomaticRuntimeError::Rejected("The retained working path is missing; no replacement download was started".to_string())
         })?;
@@ -72,7 +72,7 @@ impl AutomaticNativeEditRuntime {
         self.enable_autostart_if_needed(1);
         self.cleanup_session_snapshots(&session.identity).await?;
         self.invalidate_clean_stat(&session.identity).await;
-        self.refresh_working_accounting().await?;
+        self.refresh_working_accounting().await;
         self.wake_worker();
         Ok(())
     }
@@ -112,7 +112,7 @@ impl AutomaticNativeEditRuntime {
             let (connection_id, canonical_target, destination_revision) = {
                 let target_lock = self.target_lock(&identity).await;
                 let _target_guard = target_lock.lock().await;
-                let session = self.scoped_session(scope, session_id).await?;
+                let session = self.editable_session(scope, session_id).await?;
                 if session.lifecycle != TargetLifecycle::Active
                     || !session
                         .attention
@@ -150,7 +150,7 @@ impl AutomaticNativeEditRuntime {
             {
                 let target_lock = self.target_lock(&identity).await;
                 let _target_guard = target_lock.lock().await;
-                let mut session = self.scoped_session(scope, session_id).await?;
+                let mut session = self.editable_session(scope, session_id).await?;
                 session.replace_unavailable_protected_grant(
                     reference,
                     &grant.server_scope,
@@ -172,7 +172,7 @@ impl AutomaticNativeEditRuntime {
         {
             let target_lock = self.target_lock(&identity).await;
             let _target_guard = target_lock.lock().await;
-            let mut session = self.scoped_session(scope, session_id).await?;
+            let mut session = self.editable_session(scope, session_id).await?;
             if matches!(
                 session.clear_recoverable_attention_for_retry(epoch_seconds()),
                 StateTransitionResult::Changed
@@ -192,7 +192,7 @@ impl AutomaticNativeEditRuntime {
         let session = {
             let target_lock = self.target_lock(&identity).await;
             let _target_guard = target_lock.lock().await;
-            self.scoped_session(scope, session_id).await?
+            self.editable_session(scope, session_id).await?
         };
         self.process_session_receipt(&session.identity, true).await
     }
@@ -207,7 +207,7 @@ impl AutomaticNativeEditRuntime {
         let identity = TargetIdentity::from_stable_hash(session_id)?;
         let target_lock = self.target_lock(&identity).await;
         let _target_guard = target_lock.lock().await;
-        let mut session = self.scoped_session(scope, session_id).await?;
+        let mut session = self.editable_session(scope, session_id).await?;
         session.keep_uncertain_copy_local_only(save_id, epoch_seconds())?;
         self.persist_session(&session).await
     }
@@ -231,7 +231,7 @@ impl AutomaticNativeEditRuntime {
         let (snapshot, grant, server_url, baseline_sha256) = {
             let target_lock = self.target_lock(&identity).await;
             let _target_guard = target_lock.lock().await;
-            let session = self.scoped_session(scope, session_id).await?;
+            let session = self.editable_session(scope, session_id).await?;
             if session.lifecycle != TargetLifecycle::Active
                 || session.local_only_pause.is_some()
                 || session.uncertain_save.is_some()
@@ -360,9 +360,17 @@ impl AutomaticNativeEditRuntime {
         session_id: &str,
         can_query_apps: impl Fn() -> bool,
     ) -> Result<SafeRemovalPreparation, AutomaticRuntimeError> {
-        let session = self.scoped_session(scope, session_id).await?;
+        let session = self.editable_session(scope, session_id).await?;
         let path = self.working_path(&session);
-        let observation = observe_working_file(path.as_deref()).await?;
+        let observation = if let Some(path) = path.clone() {
+            tokio::task::spawn_blocking(move || observe_for_health(&path, None, true, crate::sync::automatic::digest_file_bounded))
+                .await
+                .map_err(|error| AutomaticRuntimeError::Rejected(format!("Local copy verification stopped unexpectedly: {error}")))?
+        } else {
+            None
+        };
+        let file_version = observation.as_ref().map(|value| value.version.token());
+        let observation = observation.map(|value| value.file);
         if !can_query_apps() {
             return Err(AutomaticRuntimeError::Rejected(
                 "The Companion status dialog is not visible.".to_string(),
@@ -417,6 +425,7 @@ impl AutomaticNativeEditRuntime {
             applications,
             local_safety,
             discard_review: session.discard_review(&safety_check),
+            file_version,
         })
     }
 
@@ -447,7 +456,7 @@ impl AutomaticNativeEditRuntime {
             let _target_guard = target_lock.lock().await;
             let _work = ActiveWorkGuard::new(&self.inner);
             self.require_accepting()?;
-            let mut session = self.scoped_session(scope, session_id).await?;
+            let mut session = self.editable_session(scope, session_id).await?;
             let path = self
                 .working_path(&session)
                 .ok_or_else(|| AutomaticRuntimeError::Rejected("The retained working path is unavailable".to_string()))?;
@@ -472,7 +481,7 @@ impl AutomaticNativeEditRuntime {
                         self.persist_session(&session).await?;
                         self.clear_capture_wait(&session.identity).await;
                         self.reset_storage_backoff_for_all().await;
-                        self.refresh_working_accounting().await?;
+                        self.refresh_working_accounting().await;
                         self.wake_worker();
                         return Ok(());
                     }
@@ -532,7 +541,7 @@ impl AutomaticNativeEditRuntime {
             self.persist_session(&session).await?;
             self.clear_capture_wait(&session.identity).await;
             self.reset_storage_backoff_for_all().await;
-            self.refresh_working_accounting().await?;
+            self.refresh_working_accounting().await;
             self.wake_worker();
             Ok(())
         }
@@ -566,7 +575,7 @@ impl AutomaticNativeEditRuntime {
             let _target_guard = target_lock.lock().await;
             let _work = ActiveWorkGuard::new(&self.inner);
             self.require_accepting()?;
-            let mut session = self.scoped_session(scope, session_id).await?;
+            let mut session = self.editable_session(scope, session_id).await?;
             if session.lifecycle != TargetLifecycle::Active
                 || session.observation != ObservationState::NotWatching
                 || session.uncertain_save.is_some()
@@ -637,7 +646,7 @@ impl AutomaticNativeEditRuntime {
             self.cleanup_session_snapshots(&session.identity).await?;
             self.clear_capture_wait(&session.identity).await;
             self.reset_storage_backoff_for_all().await;
-            self.refresh_working_accounting().await?;
+            self.refresh_working_accounting().await;
             self.wake_worker();
             Ok(())
         }

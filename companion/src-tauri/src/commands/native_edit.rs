@@ -44,6 +44,7 @@ pub struct LocalNativeEditSessionStatus {
     pub has_uncertain_publication: bool,
     pub has_local_only_pause: bool,
     pub size_bytes: Option<u64>,
+    pub file_version: Option<String>,
     pub local_safety: String,
     pub app_names: Vec<String>,
     pub app_use_available: bool,
@@ -196,6 +197,11 @@ async fn build_session_status(
             .ok(),
         None => None,
     };
+    let file_version = match &preparation {
+        Some(preparation) => preparation.file_version.clone(),
+        None if session.lifecycle == TargetLifecycle::Active => runtime.session_file_version(&scope, &session.session_id).await,
+        None => None,
+    };
     let (health, app_names, app_use_available, local_safety_label) = match preparation {
         Some(preparation) => {
             let app_use_available = preparation.check.app_in_use.is_some();
@@ -236,6 +242,7 @@ async fn build_session_status(
         has_uncertain_publication: session.has_uncertain_publication,
         has_local_only_pause: session.has_local_only_pause,
         size_bytes: session.size_bytes,
+        file_version,
         local_safety: local_safety_label.to_string(),
         app_names,
         app_use_available,

@@ -83,11 +83,13 @@ The target-session store records:
 - scoped encrypted grant and lock-operation context
 - pending and in-flight snapshot journal entries
 - save IDs, destinations, receipts, and uncertain state
-- storage reservations and durable cleanup work
+- durable cleanup work
 
 Secrets are protected with Windows DPAPI before they enter durable state. A protection or recovery failure pauses sync without deleting local data. Status never returns plaintext credentials or local working paths.
 
-Journal writes are atomic. If Companion cannot record an already captured snapshot, it keeps the snapshot and its storage reservation and retries the journal write. Startup reconciles:
+The target journal is the source of truth for local sync state. Windows capture records its attempt before it writes a scratch file. After the protected read, Companion atomically promotes the verified file. The promoted name binds the attempt to the full content digest. On restart, Companion verifies a matching snapshot and records it in the existing queue without allocating space for a second copy. An unsealed or unmatched file never authorizes an upload.
+
+Startup checks working-file metadata and writes only changed journals. If a necessary write fails, Companion pauses only that target. The target's last durable state and bytes stay available for recovery. Startup reconciles:
 
 - sessions restored with or without observation
 - snapshots created before their journal commit
@@ -152,7 +154,9 @@ Sambee and the tray use one shared status and action projection (`sync/status_pr
 
 The browser's launch message reports only URI dispatch. It never supplies launch acknowledgement or document state.
 
-Passive status checks reuse the last digest only if the local file identity and change information still match. Before removal or discard, Companion verifies the file again on a protected handle.
+Passive status checks reuse the last digest only if the local file identity and change information still match. The Companion status dialog invalidates removal details and confirmation if that version changes. Before removal or discard, Companion verifies the file again on a protected handle.
+
+Companion stores only the configured storage budget. It rebuilds storage usage from disk and keeps active reservations in memory. An invalid budget blocks new allocations until the user sets a valid amount in Companion Preferences. It does not block access to existing recovery data.
 
 ## Legacy Manual Sessions
 

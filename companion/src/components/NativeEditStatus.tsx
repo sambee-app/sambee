@@ -143,6 +143,10 @@ function stateChangedText(session: NativeEditSessionStatus): string {
   });
 }
 
+function needsVerifiedLocalCopy(action: NativeEditAction): boolean {
+  return action === "remove_local_copy" || action === "discard_local_edits";
+}
+
 function mergeSessionWithDetails(
   session: NativeEditSessionStatus,
   previousById: Map<string, NativeEditSessionStatus>
@@ -154,14 +158,16 @@ function mergeSessionWithDetails(
   if (
     nextHasDetails ||
     !priorHasDetails ||
+    !session.fileVersion ||
+    prior.fileVersion !== session.fileVersion ||
     prior.observation !== session.observation ||
+    prior.needsAttention !== session.needsAttention ||
+    prior.pendingSnapshots !== session.pendingSnapshots ||
     prior.stateChangedAtEpochSeconds !== session.stateChangedAtEpochSeconds
   ) {
     return session;
   }
-  const detailActions = prior.actions.filter(
-    (action) => (action === "remove_local_copy" || action === "discard_local_edits") && !session.actions.includes(action)
-  );
+  const detailActions = prior.actions.filter((action) => needsVerifiedLocalCopy(action) && !session.actions.includes(action));
   return {
     ...session,
     localSafety: prior.localSafety,
@@ -432,6 +438,25 @@ export function NativeEditStatus({ onClose }: NativeEditStatusProps) {
     status?.reclaimableBytes ?? allRetainedCopies.reduce((sum, session) => sum + (session.reclaimableBytes ?? 0), 0);
 
   const confirmationSession = pendingConfirmation?.kind === "session" ? pendingConfirmation.session : undefined;
+  const confirmationChanged =
+    pendingConfirmation?.kind === "session" &&
+    needsVerifiedLocalCopy(pendingConfirmation.action) &&
+    ![...(status?.retainedCopies ?? []), ...(status?.sessions ?? [])].some(
+      (session) =>
+        session.sessionId === pendingConfirmation.session.sessionId &&
+        session.fileVersion === pendingConfirmation.session.fileVersion &&
+        session.discardVersion === pendingConfirmation.session.discardVersion &&
+        session.conflictCopyConfirmed === pendingConfirmation.session.conflictCopyConfirmed &&
+        session.actions.includes(pendingConfirmation.action)
+    );
+  useEffect(() => {
+    if (confirmationChanged && !busy) {
+      setPendingConfirmation(null);
+      setDiscardConfirmed(false);
+      setFeedback({ message: translate("nativeEditStatus.messages.copyChanged"), error: true });
+    }
+  }, [busy, confirmationChanged]);
+
   const requiresExplicitDiscardCheckbox =
     pendingConfirmation?.kind === "session" &&
     pendingConfirmation.action === "discard_local_edits" &&
@@ -488,7 +513,10 @@ export function NativeEditStatus({ onClose }: NativeEditStatusProps) {
               <p>
                 {translate("nativeEditStatus.storage.usage", {
                   used: formatBytes(status.storage.totalCharged),
-                  budget: formatBytes(status.storage.budgetBytes),
+                  budget:
+                    status.storage.budgetBytes === null
+                      ? translate("nativeEditStatus.storage.unavailable")
+                      : formatBytes(status.storage.budgetBytes),
                 })}
               </p>
               <p class="native-edit-status__detail">
@@ -626,7 +654,7 @@ export function NativeEditStatus({ onClose }: NativeEditStatusProps) {
             <button
               type="button"
               class="native-edit-status__action--danger"
-              disabled={busy !== null || (requiresExplicitDiscardCheckbox && !discardConfirmed)}
+              disabled={busy !== null || confirmationChanged || (requiresExplicitDiscardCheckbox && !discardConfirmed)}
               onClick={() => {
                 if (pendingConfirmation.kind === "session" && confirmationSession) {
                   void runAction(confirmationSession, pendingConfirmation.action, discardConfirmed);

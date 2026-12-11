@@ -202,6 +202,8 @@
       "storage": "{{size}} 보관 중, {{reclaimable}} 안전하게 확보 가능."
     },
     "attention": {
+      "local_journal_recovery_required": "Companion이 로컬 편집 내용을 복구하지 못해 동기화가 일시 중지되었습니다. 로컬 저장소에 액세스할 수 있는지 확인하고 Companion을 다시 시작하세요.",
+      "storage_budget_invalid": "캡처를 재개하려면 Companion 환경 설정에서 올바른 저장 공간 한도를 설정하세요.",
       "working_file_missing": "The retained working file is missing. Companion kept the durable edit state and did not start another download.",
       "working_file_unreadable": "Companion cannot read the retained working file. Keep the copy available and check local storage permissions.",
       "snapshot_missing": "A protected snapshot is missing. Companion kept the working copy and paused unsafe sync.",
@@ -274,6 +276,7 @@
       "resume_editing_session": "편집 세션 재개"
     },
     "messages": {
+      "copyChanged": "로컬 사본이 변경되었습니다. 계속하기 전에 Companion 상태를 새로 고치고 현재 사본을 확인하세요.",
       "waitingForApp": "Saved locally · waiting for the app. Sync retries automatically; closing the document can help.",
       "uncertainPublication": "The SMB publication result is unknown. Companion can check its receipt without sending another upload.",
       "localOnly": "This copy remains local-only. Later saves are not uploaded automatically.",

@@ -2,13 +2,13 @@ use std::path::{Component, Path, PathBuf};
 
 pub(crate) const MAX_NATIVE_PATH_UNITS: usize = 32 * 1024;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct FileIdentity {
     pub volume_serial_number: u64,
     pub file_id: [u8; 16],
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub(crate) struct FileState {
     pub(crate) identity: FileIdentity,
     pub(crate) byte_len: u64,

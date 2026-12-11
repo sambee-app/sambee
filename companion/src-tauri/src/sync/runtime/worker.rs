@@ -165,7 +165,8 @@ impl AutomaticNativeEditRuntime {
                 let needs_network = {
                     let target_lock = runtime.target_lock(&identity).await;
                     let _target_guard = target_lock.lock().await;
-                    if !runtime.inner.accepting_work.load(Ordering::Acquire) {
+                    if !runtime.inner.accepting_work.load(Ordering::Acquire) || runtime.require_reconciled_target(&identity).await.is_err()
+                    {
                         return;
                     }
                     if let Err(error) = runtime.process_session_capture(&identity, force_hash).await {
@@ -174,6 +175,9 @@ impl AutomaticNativeEditRuntime {
                             identity.stable_hash(),
                             safe_runtime_error_message(&error)
                         );
+                    }
+                    if runtime.require_reconciled_target(&identity).await.is_err() {
+                        return;
                     }
                     if let Err(error) = runtime.cleanup_session_snapshots(&identity).await {
                         warn!(
@@ -190,7 +194,7 @@ impl AutomaticNativeEditRuntime {
             });
         }
         while join_set.join_next().await.is_some() {}
-        self.refresh_working_accounting().await?;
+        self.refresh_working_accounting().await;
         if remaining_dirty && self.inner.accepting_work.load(Ordering::Acquire) {
             self.wake_worker();
         }
@@ -223,6 +227,7 @@ impl AutomaticNativeEditRuntime {
             .as_ref()
             .is_some_and(|pause| pause.resume_verified_at_epoch_seconds.is_some());
         let has_publication_work = session.observation == ObservationState::Watching
+            && session.pending_capture.is_none()
             && session.local_only_pause.is_none()
             && session.uncertain_save.is_none()
             && !session
@@ -321,10 +326,31 @@ impl AutomaticNativeEditRuntime {
             return Ok(());
         }
         if let Some(pending) = &session.pending_capture {
-            let result = if retry.uncommitted_snapshot.is_some() {
-                self.commit_captured_snapshot(identity).await
-            } else {
-                self.abort_capture_after_error(identity, &pending.reservation_id).await
+            let reservation_id = pending.reservation_id.clone();
+            let layout = self.inner.store.layout().clone();
+            let working_path = self.working_path(&session);
+            let recovered = tokio::task::spawn_blocking(move || {
+                let snapshot = super::capture_recovery::recover_pending_snapshot(&layout, &session)?;
+                if snapshot.is_none() {
+                    if let Err(error) = super::capture_recovery::reclaim_redundant_scratch(&layout, &session, working_path.as_deref()) {
+                        warn!(
+                            "Kept the unconfirmed scratch file for target {}: {error}",
+                            session.identity.stable_hash()
+                        );
+                    }
+                }
+                Ok::<_, AutomaticRuntimeError>(snapshot)
+            })
+            .await
+            .map_err(|error| AutomaticRuntimeError::Rejected(format!("Capture recovery stopped unexpectedly: {error}")))?;
+            let result = match recovered {
+                Ok(Some(snapshot)) => self.commit_captured_snapshot(identity, snapshot).await,
+                Ok(None) => self.abort_capture_after_error(identity, &reservation_id).await,
+                Err(error) => {
+                    self.inner.state.lock().await.blocked_journals.insert(identity.clone());
+                    let _ = self.inner.app.emit("automatic-native-edit-status-changed", ());
+                    return Err(error);
+                }
             };
             if result.is_err() {
                 self.defer_capture_storage(identity).await;
@@ -372,6 +398,7 @@ impl AutomaticNativeEditRuntime {
                     AttentionReason::WorkingFileMissing
                         | AttentionReason::WorkingFileUnreadable
                         | AttentionReason::StorageBudgetUnavailable
+                        | AttentionReason::StorageBudgetInvalid
                         | AttentionReason::StorageFreeSpaceUnavailable
                 )
             })
@@ -431,7 +458,9 @@ impl AutomaticNativeEditRuntime {
             if session.attention.as_ref().is_some_and(|attention| {
                 matches!(
                     attention.reason,
-                    AttentionReason::StorageBudgetUnavailable | AttentionReason::StorageFreeSpaceUnavailable
+                    AttentionReason::StorageBudgetUnavailable
+                        | AttentionReason::StorageBudgetInvalid
+                        | AttentionReason::StorageFreeSpaceUnavailable
                 )
             }) && matches!(
                 session.clear_recoverable_local_attention(epoch_seconds()),
@@ -465,18 +494,24 @@ impl AutomaticNativeEditRuntime {
             }
         };
 
-        let reservation_id = format!("capture-{}", Uuid::new_v4());
+        let pending = session.begin_protected_capture(Uuid::new_v4(), size, epoch_seconds())?;
+        let reservation_id = &pending.reservation_id;
+        let staging_basename = pending.staging_basename()?;
         let free_bytes = available_volume_space(self.inner.store.layout().app_data_directory())?;
         {
             let mut state = self.inner.state.lock().await;
             if let Err(error) = state
                 .accounting
-                .reserve_snapshot_capture(&reservation_id, identity.clone(), size, free_bytes)
+                .reserve_snapshot_capture(reservation_id, identity.clone(), size, free_bytes)
             {
                 drop(state);
                 self.set_storage_attention(identity, &error).await?;
                 self.defer_capture_storage(identity).await;
                 return Ok(());
+            }
+            if let Err(error) = state.accounting.set_reservation_partial_filename(reservation_id, &staging_basename) {
+                state.accounting.release_reservation(reservation_id)?;
+                return Err(error.into());
             }
         }
         // Reservation succeeded: clear any prior storage attention on `session`
@@ -484,20 +519,22 @@ impl AutomaticNativeEditRuntime {
         if session.attention.as_ref().is_some_and(|attention| {
             matches!(
                 attention.reason,
-                AttentionReason::StorageBudgetUnavailable | AttentionReason::StorageFreeSpaceUnavailable
+                AttentionReason::StorageBudgetUnavailable
+                    | AttentionReason::StorageBudgetInvalid
+                    | AttentionReason::StorageFreeSpaceUnavailable
             )
         }) {
             session.clear_recoverable_local_attention(epoch_seconds());
         }
 
         let capture = async {
-            let generation = session.begin_capture(&reservation_id, epoch_seconds())?;
             self.persist_session(&session).await?;
             let captured = tokio::task::spawn_blocking(move || {
                 capture_protected_file(CaptureRequest {
                     private_workspace: &capture_paths.workspace,
                     selected_relative_path: &capture_paths.selected,
                     staging_directory_relative_path: &capture_paths.staging,
+                    staging_basename: Some(&staging_basename),
                     limits: CaptureLimits {
                         max_bytes: size,
                         ..CaptureLimits::default()
@@ -510,20 +547,18 @@ impl AutomaticNativeEditRuntime {
                 if captured.byte_len != size {
                     return Err(CaptureError::ConcurrentWrite.into());
                 }
-                let snapshot = SnapshotRecord::new(
-                    generation,
+                let snapshot = SnapshotRecord::from_protected_capture(
+                    &pending,
                     ContentDigest::parse(format!("sha256:{}", hex::encode(captured.sha256)))?,
                     captured.byte_len,
-                    epoch_seconds(),
                 )?;
                 let destination = self.inner.store.layout().snapshot_path(identity, &snapshot)?;
                 let mut state = self.inner.state.lock().await;
                 state
                     .accounting
-                    .set_reservation_partial_filename(&reservation_id, &snapshot.relative_filename)?;
+                    .set_reservation_partial_filename(reservation_id, &snapshot.relative_filename)?;
                 rename_snapshot_write_through(&captured.staging_path, &destination)?;
-                state.retries.entry(identity.clone()).or_default().uncommitted_snapshot = Some(snapshot);
-                Ok(())
+                Ok(snapshot)
             }
             .await;
             if result.is_err() {
@@ -534,15 +569,15 @@ impl AutomaticNativeEditRuntime {
         .await;
 
         match capture {
-            Ok(()) => {
-                let result = self.commit_captured_snapshot(identity).await;
+            Ok(snapshot) => {
+                let result = self.commit_captured_snapshot(identity, snapshot).await;
                 if result.is_err() {
                     self.defer_capture_storage(identity).await;
                 }
                 result
             }
             Err(error) => {
-                if let Err(abort_error) = self.abort_capture_after_error(identity, &reservation_id).await {
+                if let Err(abort_error) = self.abort_capture_after_error(identity, reservation_id).await {
                     self.defer_capture_storage(identity).await;
                     warn!("Could not record the aborted native-edit capture: {abort_error}");
                     return Err(error);
@@ -577,12 +612,12 @@ impl AutomaticNativeEditRuntime {
     }
 
     #[cfg(windows)]
-    async fn commit_captured_snapshot(&self, identity: &TargetIdentity) -> Result<(), AutomaticRuntimeError> {
+    async fn commit_captured_snapshot(&self, identity: &TargetIdentity, snapshot: SnapshotRecord) -> Result<(), AutomaticRuntimeError> {
         self.inner
             .state
             .lock()
             .await
-            .commit_captured_snapshot(&self.inner.store, identity)?;
+            .commit_captured_snapshot(&self.inner.store, identity, snapshot)?;
         let _ = self.inner.app.emit("automatic-native-edit-status-changed", ());
         self.clear_capture_retry(identity).await;
         Ok(())
@@ -613,11 +648,13 @@ impl AutomaticNativeEditRuntime {
             let (grant, server_url, snapshot) = {
                 let target_lock = self.target_lock(identity).await;
                 let _target_guard = target_lock.lock().await;
+                self.require_reconciled_target(identity).await?;
                 let session = match self.load_session(identity).await {
                     Some(session) => session,
                     None => return Ok(()),
                 };
                 if session.observation != ObservationState::Watching
+                    || session.pending_capture.is_some()
                     || session.local_only_pause.is_some()
                     || session.uncertain_save.is_some()
                     || session
@@ -991,6 +1028,7 @@ impl AutomaticNativeEditRuntime {
             let (snapshot, attempt, grant, server_url) = {
                 let target_lock = self.target_lock(identity).await;
                 let _target_guard = target_lock.lock().await;
+                self.require_reconciled_target(identity).await?;
                 if !force
                     && self
                         .retry_state(identity)
@@ -1205,7 +1243,8 @@ impl AutomaticNativeEditRuntime {
         }
         session.acknowledge_snapshot_cleanup(&cleanup.snapshot.snapshot_id)?;
         self.persist_session(&session).await?;
-        self.refresh_working_accounting().await
+        self.refresh_working_accounting().await;
+        Ok(())
     }
 
     pub(super) async fn set_attention(
@@ -1227,6 +1266,7 @@ impl AutomaticNativeEditRuntime {
     #[cfg(windows)]
     async fn set_storage_attention(&self, identity: &TargetIdentity, error: &AutomaticSyncError) -> Result<(), AutomaticRuntimeError> {
         let reason = match error {
+            AutomaticSyncError::InvalidStorageBudget => AttentionReason::StorageBudgetInvalid,
             AutomaticSyncError::StorageLimit("configured budget") => AttentionReason::StorageBudgetUnavailable,
             AutomaticSyncError::StorageLimit("actual free space") => AttentionReason::StorageFreeSpaceUnavailable,
             _ => AttentionReason::StorageBudgetUnavailable,

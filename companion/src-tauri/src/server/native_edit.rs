@@ -659,7 +659,7 @@ impl NativeEditStatusService {
             let estimated_reclaimed = crate::sync::status_projection::format_bytes_human(reclaimable_bytes);
             Some(NativeEditStorageStatus {
                 used_bytes: Some(summary.total_charged),
-                budget_bytes: Some(summary.budget_bytes),
+                budget_bytes: summary.budget_bytes,
                 siblings_bytes: summary.siblings,
                 reclaimable_bytes,
                 retained_copies: all_projected_active,
@@ -1966,7 +1966,7 @@ mod tests {
                 snapshot_paths: Arc::new(StdMutex::new(BTreeMap::new())),
                 mutations: Arc::new(StdMutex::new(Vec::new())),
                 storage: Arc::new(StdMutex::new(AutomaticStorageSummary {
-                    budget_bytes: 0,
+                    budget_bytes: None,
                     retained_working_files: 0,
                     siblings: 0,
                     snapshots: 0,
@@ -2444,7 +2444,7 @@ mod tests {
             },
         );
         *runtime.storage.lock().unwrap() = AutomaticStorageSummary {
-            budget_bytes: 1_000,
+            budget_bytes: Some(1_000),
             retained_working_files: 42,
             siblings: 0,
             snapshots: 0,
