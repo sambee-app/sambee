@@ -37,6 +37,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select
 
 from app.api._smb_helpers import build_smb_backend, disconnect_backend_safely, file_target_http_error, prepare_file_streamer
+from app.api.companion_native_edit import resolve_native_edit_bootstrap_target
 from app.core.logging import format_audit_fields, get_logger, set_user
 from app.core.native_edit_contract import (
     NATIVE_EDIT_CONTRACT_NUMBER,
@@ -45,7 +46,6 @@ from app.core.native_edit_contract import (
     NATIVE_EDIT_PROTOCOL_HEADER,
     NATIVE_EDIT_URI_CLASS,
     NATIVE_EDIT_URI_PURPOSE,
-    canonicalize_native_edit_target,
     native_edit_publications_enabled,
     native_edit_server_scope,
 )
@@ -184,6 +184,7 @@ class URITokenResponse(BaseModel):
     expires_in: int
     native_edit_contract_version: int | None = None
     automatic_sync: bool | None = None
+    canonical_target: str | None = None
     reason: str | None = None
 
 
@@ -725,10 +726,7 @@ async def create_uri_token(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail="Automatic native-edit publication is temporarily disabled on this server",
             )
-        try:
-            canonical_path = canonicalize_native_edit_target(body.path)
-        except ValueError as error:
-            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(error)) from error
+        canonical_path = await resolve_native_edit_bootstrap_target(connection, current_user, body.path, session)
         destination_revision = connection.destination_revision
 
     jti = uuid.uuid4().hex
@@ -773,6 +771,7 @@ async def create_uri_token(
         expires_in=URI_TOKEN_EXPIRE_SECONDS,
         native_edit_contract_version=NATIVE_EDIT_CONTRACT_NUMBER if automatic_sync else None,
         automatic_sync=True if automatic_sync else None,
+        canonical_target=canonical_path if automatic_sync else None,
     )
 
 

@@ -30,6 +30,7 @@ from app.storage.smb_errors import (
     SMBMutationUncertain,
     SMBNativeEditPublicationRejected,
     SMBNativeEditPublicationUnsupported,
+    SMBNativeEditTargetUnverified,
 )
 
 DEVICE_ID = "windows-device-01"
@@ -54,12 +55,19 @@ class MemoryNativeEditBackend:
         self.unsupported_after_dispatch = False
         self.conflict_after_dispatch = False
         self.before_publish: Any = None
+        self.canonical_paths: dict[str, str] = {}
 
     async def connect(self) -> None:
         return None
 
     async def disconnect(self) -> None:
         self.disconnects += 1
+
+    async def resolve_native_edit_target(self, path: str) -> str:
+        canonical_target = self.canonical_paths.get(path, path)
+        if canonical_target == TARGET_PATH and not self.remote_file_exists:
+            raise FileNotFoundError(path)
+        return canonical_target
 
     async def get_file_info(self, path: str) -> FileInfo:
         if path == "":
@@ -155,7 +163,7 @@ def bootstrap_request(connection: Connection) -> dict[str, Any]:
     }
 
 
-@pytest.fixture(name="memory_native_edit_backend")
+@pytest.fixture(name="memory_native_edit_backend", autouse=True)
 def memory_native_edit_backend_fixture(monkeypatch: pytest.MonkeyPatch) -> MemoryNativeEditBackend:
     backend = MemoryNativeEditBackend()
     monkeypatch.setattr(
@@ -172,11 +180,12 @@ def issue_grant(
     *,
     attached: bool = False,
     replace_unavailable_grant: bool = False,
+    path: str = TARGET_PATH,
 ) -> dict[str, Any]:
     bootstrap = client.post(
         f"{BASE_URL}/bootstrap",
         headers=auth_headers,
-        json=bootstrap_request(connection),
+        json={**bootstrap_request(connection), "path": path},
     )
     assert bootstrap.status_code == 200
     exchange = client.post(
@@ -320,13 +329,16 @@ def test_browser_uri_token_negotiates_automatic_contract_boundary(
     auth_headers_admin: dict[str, str],
     test_connection: Connection,
     admin_user: Any,
+    memory_native_edit_backend: MemoryNativeEditBackend,
 ) -> None:
+    requested_path = TARGET_PATH.upper()
+    memory_native_edit_backend.canonical_paths[requested_path] = TARGET_PATH
     response = client.post(
         "/api/companion/uri-token",
         headers=auth_headers_admin,
         json={
             "connection_id": str(test_connection.id),
-            "path": f"/{TARGET_PATH}",
+            "path": f"/{requested_path}",
             "native_edit_contract_version": 1,
             "automatic_sync": True,
         },
@@ -334,6 +346,7 @@ def test_browser_uri_token_negotiates_automatic_contract_boundary(
     assert response.status_code == 200
     assert response.json()["native_edit_contract_version"] == 1
     assert response.json()["automatic_sync"] is True
+    assert response.json()["canonical_target"] == TARGET_PATH
 
     exchanged = client.post(
         f"{BASE_URL}/grants/exchange",
@@ -349,6 +362,77 @@ def test_browser_uri_token_negotiates_automatic_contract_boundary(
     assert exchanged.json()["attached"] is False
     assert isinstance(exchanged.json()["grant_token"], str)
     assert exchanged.json()["canonical_target"] == TARGET_PATH
+
+
+def test_smb_aliases_share_a_grant_and_lock_without_folding_distinct_names(
+    client: TestClient,
+    auth_headers_admin: dict[str, str],
+    test_connection: Connection,
+    memory_native_edit_backend: MemoryNativeEditBackend,
+) -> None:
+    alias = TARGET_PATH.upper()
+    memory_native_edit_backend.canonical_paths[alias] = TARGET_PATH
+    grant = issue_grant(client, auth_headers_admin, test_connection, path=alias)
+    attached = issue_grant(client, auth_headers_admin, test_connection, attached=True)
+    assert attached["grant_id"] == grant["grant_id"]
+    lock = acquire_lock(client, grant)
+    assert lock["canonical_target"] == TARGET_PATH
+
+    different_spelling = "docs/Report.docx"
+    distinct = issue_grant(client, auth_headers_admin, test_connection, path=different_spelling)
+    assert distinct["grant_id"] != grant["grant_id"]
+    assert acquire_lock(client, distinct)["canonical_target"] == different_spelling
+
+
+def test_noncanonical_open_grant_cannot_publish_after_smb_name_verification(
+    client: TestClient,
+    auth_headers_admin: dict[str, str],
+    test_connection: Connection,
+    memory_native_edit_backend: MemoryNativeEditBackend,
+) -> None:
+    alias = TARGET_PATH.upper()
+    grant = issue_grant(client, auth_headers_admin, test_connection, path=alias)
+    lock = acquire_lock(client, grant)
+    content = b"old alias edit"
+    save_id, _ = create_intent(client, lock, content)
+    memory_native_edit_backend.canonical_paths[alias] = TARGET_PATH
+
+    response = upload_content(client, lock, save_id, content)
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "target_identity_changed"
+    assert memory_native_edit_backend.publications == 0
+
+    released = client.request(
+        "DELETE",
+        f"{BASE_URL}/locks/{lock['lock_id']}",
+        headers=operation_headers(lock),
+        json={"lock_capability": lock["lock_capability"]},
+    )
+    assert released.status_code == 200
+    reacquired = client.post(
+        f"{BASE_URL}/locks",
+        headers=grant_headers(grant),
+        json={"destination_revision": grant["destination_revision"]},
+    )
+    assert reacquired.status_code == 409
+    assert reacquired.json()["detail"]["code"] == "target_identity_changed"
+
+
+def test_bootstrap_does_not_guess_at_an_unverified_smb_target(
+    client: TestClient,
+    auth_headers_admin: dict[str, str],
+    test_connection: Connection,
+    memory_native_edit_backend: MemoryNativeEditBackend,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        memory_native_edit_backend,
+        "resolve_native_edit_target",
+        AsyncMock(side_effect=SMBNativeEditTargetUnverified("name not available")),
+    )
+    response = client.post(f"{BASE_URL}/bootstrap", headers=auth_headers_admin, json=bootstrap_request(test_connection))
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "smb_target_unverified"
 
 
 def test_grant_exchange_rejects_client_supplied_account_identity(
@@ -980,8 +1064,10 @@ def test_missing_original_uses_create_only_and_never_overwrites_collision(
     test_connection: Connection,
     memory_native_edit_backend: MemoryNativeEditBackend,
 ) -> None:
-    memory_native_edit_backend.remote_file_exists = False
     grant = issue_grant(client, auth_headers_admin, test_connection)
+    memory_native_edit_backend.remote_file_exists = False
+    attached = issue_grant(client, auth_headers_admin, test_connection, attached=True)
+    assert attached["grant_id"] == grant["grant_id"]
     lock = acquire_lock(client, grant)
     assert lock["remote_content"]["state"] == "missing"
     content = b"restore missing original"

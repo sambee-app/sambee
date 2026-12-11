@@ -22,6 +22,7 @@ from smbprotocol.file_info import (
     FileBasicInformation,
     FileDispositionInformation,
     FileInternalInformation,
+    FileNameInformation,
     FileRenameInformation,
     FileStandardInformation,
     InfoType,
@@ -37,7 +38,7 @@ from smbprotocol.open import (
 )
 from smbprotocol.structure import DateTimeField
 
-from app.core.native_edit_contract import NATIVE_EDIT_STREAM_CHUNK_BYTES
+from app.core.native_edit_contract import NATIVE_EDIT_STREAM_CHUNK_BYTES, canonicalize_native_edit_target
 from app.core.system_setting_definitions import SystemSettingKey
 from app.models.file import DirectoryListing, FileInfo, FileType
 from app.services.archive.target_write import TargetExistsBeforeContent, TargetWriteFailure, TargetWriteResult
@@ -50,6 +51,7 @@ from app.storage.smb_errors import (
     SMBMutationUncertain,
     SMBNativeEditPublicationRejected,
     SMBNativeEditPublicationUnsupported,
+    SMBNativeEditTargetUnverified,
     SMBOperationTimeout,
     translate_smb_target_error,
 )
@@ -72,6 +74,7 @@ SMB_EXISTS_TIMEOUT_SECONDS = 10.0
 SMB_DELETE_TIMEOUT_SECONDS = 120.0
 SMB_VOLUME_CAPACITY_TIMEOUT_SECONDS = 10.0
 SMB_FILETIME_TICKS_PER_SECOND = 10_000_000
+SMB_NORMALIZED_NAME_BUFFER_BYTES = 64 * 1024
 
 
 @dataclass(frozen=True)
@@ -85,6 +88,26 @@ class SMBVolumeCapacity:
 
 BlockingResultT = TypeVar("BlockingResultT")
 _MOVE_CLEANUP_TASKS: set[asyncio.Task[None]] = set()
+
+
+class _FileNormalizedNameInformation(FileNameInformation):  # type: ignore[misc]  # Untyped smbprotocol structure.
+    INFO_TYPE = InfoType.SMB2_0_INFO_FILE
+    INFO_CLASS = FileInformationClass.FILE_NORMALIZED_NAME_INFORMATION
+
+
+def _query_normalized_name(handle: SMBRawIO) -> str:
+    try:
+        with SMBFileTransaction(handle) as transaction:
+            query_info(transaction, _FileNormalizedNameInformation, output_buffer_length=SMB_NORMALIZED_NAME_BUFFER_BYTES)
+    except (SMBOSError, SMBResponseException) as error:
+        ntstatus = error.ntstatus if isinstance(error, SMBOSError) else error.status
+        if ntstatus in {NtStatus.STATUS_INVALID_INFO_CLASS, NtStatus.STATUS_NOT_SUPPORTED}:
+            raise SMBNativeEditTargetUnverified("The SMB server does not report normalized filenames") from error
+        raise
+    name = transaction.results[0]["file_name"].get_value()
+    if not isinstance(name, str):
+        raise SMBNativeEditTargetUnverified("The SMB normalized filename was not text")
+    return name
 
 
 def _resolve_native_edit_rename_destination(source_handle: SMBFileIO, destination_handle: SMBRawIO) -> str:
@@ -911,6 +934,63 @@ class SMBBackend(StorageBackend):
                 probe,
                 SMB_FILE_OPEN_TIMEOUT_SECONDS,
                 smb_path=smb_path,
+            )
+
+    async def resolve_native_edit_target(self, path: str) -> str:
+        """Ask the SMB server for the existing file's spelling, not a local case fold."""
+        smb_path = self._build_smb_path(path)
+        smb_root = self._build_smb_path("")
+
+        def resolve() -> str:
+            with (
+                SMBFileIO(
+                    smb_path,
+                    mode="r",
+                    share_access="rwd",
+                    desired_access=FilePipePrinterAccessMask.FILE_READ_ATTRIBUTES,
+                    create_options=CreateOptions.FILE_OPEN_REPARSE_POINT | CreateOptions.FILE_NON_DIRECTORY_FILE,
+                    **self._smb_auth_kwargs(),
+                ) as target,
+                SMBDirectoryIO(
+                    smb_root,
+                    mode="r",
+                    share_access="rwd",
+                    desired_access=DirectoryAccessMask.FILE_READ_ATTRIBUTES,
+                    **self._smb_auth_kwargs(),
+                ) as root,
+            ):
+                file_attributes = target.fd.file_attributes
+                if (
+                    target.fd.connection.server_guid != root.fd.connection.server_guid
+                    or ntpath.basename(target.fd.tree_connect.share_name).casefold()
+                    != ntpath.basename(root.fd.tree_connect.share_name).casefold()
+                    or not isinstance(file_attributes, int)
+                    or file_attributes & FileAttributes.FILE_ATTRIBUTE_REPARSE_POINT
+                ):
+                    raise SMBNativeEditTargetUnverified("The SMB file is not a regular target on the configured share")
+                try:
+                    name = canonicalize_native_edit_target(_query_normalized_name(target))
+                    if not self._path_prefix:
+                        return name
+                    prefix = canonicalize_native_edit_target(_query_normalized_name(root))
+                except ValueError as error:
+                    raise SMBNativeEditTargetUnverified("The SMB server returned an invalid normalized filename") from error
+                relative = name.removeprefix(prefix + "/")
+                if relative == name:
+                    raise SMBNativeEditTargetUnverified("The SMB normalized filename is outside the configured folder")
+                return relative
+
+        pool = await get_connection_pool()
+        async with pool.get_connection(
+            host=self.host,
+            port=self.port,
+            username=self.username,
+            password=self.password,
+            share_name=self.share_name,
+            connection_cache=self._connection_cache,
+        ):
+            return await self._run_blocking_smb_call(
+                "resolve_native_edit_target", resolve, SMB_FILE_INFO_TIMEOUT_SECONDS, smb_path=smb_path
             )
 
     async def get_file_info(self, path: str) -> FileInfo:

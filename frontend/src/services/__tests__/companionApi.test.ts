@@ -153,17 +153,23 @@ describe("Companion API", () => {
       expect(uri).not.toContain("theme=");
     });
 
-    it("builds a sambee:// URI with server, token, connection, and path", async () => {
+    it("builds a sambee:// URI with the server-verified target path", async () => {
       mockAxiosInstance.defaults.baseURL = "/api";
       mockAxiosInstance.post.mockResolvedValueOnce({
-        data: { uri_token: "test-uri-token-123", expires_in: 60, native_edit_contract_version: 1, automatic_sync: true },
+        data: {
+          uri_token: "test-uri-token-123",
+          expires_in: 60,
+          native_edit_contract_version: 1,
+          automatic_sync: true,
+          canonical_target: "Documents/report.docx",
+        },
       } as AxiosResponse);
 
-      const uri = await apiService.getCompanionUri("conn-1", "Documents/report.docx");
+      const uri = await apiService.getCompanionUri("conn-1", "documents/REPORT.DOCX");
 
       expect(mockAxiosInstance.post).toHaveBeenCalledWith("/companion/uri-token", {
         connection_id: "conn-1",
-        path: "Documents/report.docx",
+        path: "documents/REPORT.DOCX",
         native_edit_contract_version: 1,
         automatic_sync: true,
       });

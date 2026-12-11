@@ -86,9 +86,11 @@ from app.services.connection_access import (
 from app.services.lock_manager import remove_expired_file_locks
 from app.storage.smb import SMBBackend
 from app.storage.smb_errors import (
+    SMBConnectionRetired,
     SMBMutationUncertain,
     SMBNativeEditPublicationRejected,
     SMBNativeEditPublicationUnsupported,
+    SMBNativeEditTargetUnverified,
     SMBOperationTimeout,
 )
 from app.utils.content_disposition import build_content_disposition
@@ -414,6 +416,61 @@ def _raise_native_edit_error(
             mutation_uncertain=mutation_uncertain,
         ).model_dump(),
     )
+
+
+async def _resolve_verified_smb_target(backend: SMBBackend, path: str) -> str:
+    try:
+        return await backend.resolve_native_edit_target(path)
+    except SMBNativeEditTargetUnverified as error:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=NativeEditErrorDetail(
+                code="smb_target_unverified",
+                message="Sambee could not verify the file's SMB name. Use the Sambee viewer or check the SMB connection.",
+            ).model_dump(),
+        ) from error
+
+
+async def resolve_native_edit_bootstrap_target(
+    connection: Connection,
+    user: User,
+    requested_path: str,
+    session: Session,
+) -> str:
+    """Resolve the target before a token can establish a grant or lock identity."""
+    path = _canonical_target(requested_path)
+    backend = build_smb_backend(connection, backend_factory=SMBBackend)
+    try:
+        await backend.connect()
+        return await _resolve_verified_smb_target(backend, path)
+    except (FileNotFoundError, ConnectionError, TimeoutError, SMBConnectionRetired) as error:
+        # A retained copy can reopen or need reauthorization while the original is unavailable.
+        # This cannot establish a new spelling or attach to a different target.
+        existing = session.exec(
+            select(NativeEditGrant.id)
+            .where(NativeEditGrant.server_scope == native_edit_server_scope())
+            .where(NativeEditGrant.user_id == user.id)
+            .where(NativeEditGrant.connection_id == connection.id)
+            .where(NativeEditGrant.destination_revision == connection.destination_revision)
+            .where(NativeEditGrant.target_path == path)
+            .limit(1)
+        ).first()
+        if existing is not None:
+            return path
+        raise file_target_http_error(error) from error
+    except (OSError, SMBResponseException) as error:
+        raise file_target_http_error(error) from error
+    finally:
+        await disconnect_backend_safely(backend, logger=logger, context="native-edit target resolution")
+
+
+async def _require_canonical_smb_target(backend: SMBBackend, path: str) -> None:
+    if await _resolve_verified_smb_target(backend, path) != path:
+        _raise_native_edit_error(
+            status_code=status.HTTP_409_CONFLICT,
+            code="target_identity_changed",
+            message="The verified SMB name no longer matches this edit. Recover the local copy, then reopen the file from Sambee.",
+        )
 
 
 def _capability(
@@ -805,6 +862,7 @@ async def _remote_reconciliation(
     try:
         await backend.connect()
         try:
+            await _require_canonical_smb_target(backend, path)
             file_info = await backend.get_file_info(path)
         except FileNotFoundError:
             parent = PurePosixPath(path).parent.as_posix()
@@ -1170,6 +1228,7 @@ async def _probe_smb_publication_access(
             await backend.check_directory_add_file_access(parent_path)
             return
         try:
+            await _require_canonical_smb_target(backend, intent.destination_path)
             await backend.check_write_access(intent.destination_path)
         except FileNotFoundError:
             # A continuous edit lock may restore a file deleted by another client.
@@ -1320,6 +1379,7 @@ async def create_native_edit_bootstrap(
     connection = get_accessible_connection_or_404(session, current_user, body.connection_id)
     capability = _capability(body, connection=connection, current_user=current_user)
     _require_supported_capability(capability)
+    canonical_target = await resolve_native_edit_bootstrap_target(connection, current_user, capability.canonical_target, session)
     jti = uuid.uuid4().hex
     token = create_access_token(
         data={
@@ -1334,7 +1394,7 @@ async def create_native_edit_bootstrap(
             "companion_version": body.companion_version,
             "platform": body.platform.casefold(),
             "conn_id": str(connection.id),
-            "path": capability.canonical_target,
+            "path": canonical_target,
             "destination_revision": connection.destination_revision,
             "server_scope": native_edit_server_scope(),
         },
@@ -1345,7 +1405,7 @@ async def create_native_edit_bootstrap(
         uri_token=token,
         expires_in=NATIVE_EDIT_URI_TOKEN_EXPIRE_SECONDS,
         destination_revision=connection.destination_revision,
-        canonical_target=capability.canonical_target,
+        canonical_target=canonical_target,
     )
 
 
@@ -2734,8 +2794,8 @@ async def cancel_native_edit_publication(
             return _publication_response(intent, receipt)
         session.refresh(intent)
 
-    receipt = session.exec(select(NativeEditPublicationReceipt).where(NativeEditPublicationReceipt.save_id == intent.save_id)).first()
-    return _publication_response(intent, receipt, reused=True)
+    existing_receipt = session.exec(select(NativeEditPublicationReceipt).where(NativeEditPublicationReceipt.save_id == intent.save_id)).first()
+    return _publication_response(intent, existing_receipt, reused=True)
 
 
 @router.get("/publications/{save_id}", response_model=NativeEditPublicationResponse)

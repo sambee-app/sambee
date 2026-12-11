@@ -281,7 +281,12 @@ impl AutomaticNativeEditRuntime {
             baseline_sha256,
             remote_sha256: None,
         };
-        let response = self.publish_snapshot(&identity, &client, &grant, None, &intent).await?;
+        let Some(response) = self.publish_snapshot(&identity, &client, &grant, None, &intent, &snapshot).await? else {
+            self.require_accepting()?;
+            return Err(AutomaticRuntimeError::Rejected(
+                "The local edit changed or is no longer in conflict. Refresh Companion status and review the current version.".to_string(),
+            ));
+        };
         if response.state != NativeEditSaveState::Published || response.publication_certainty != NativeEditPublicationCertainty::Published {
             return Err(AutomaticRuntimeError::Rejected(response.failure_message.unwrap_or_else(|| {
                 "Sambee did not publish the conflict copy. Check Companion status before retrying.".to_string()

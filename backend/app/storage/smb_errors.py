@@ -29,6 +29,10 @@ class SMBNativeEditPublicationUnsupported(OSError):
     """The installed SMB stack or server rejected protected native-edit rename."""
 
 
+class SMBNativeEditTargetUnverified(OSError):
+    """The SMB server did not establish the target's canonical share-relative name."""
+
+
 class SMBNativeEditPublicationRejected(OSError):
     """The SMB server synchronously rejected protected publication without publishing."""
 

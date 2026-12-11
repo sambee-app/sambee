@@ -24,13 +24,13 @@ use super::{
 #[cfg(any(windows, test))]
 use crate::sync::automatic::LocalOnlyReceiptOutcome;
 use crate::sync::automatic::{
-    delete_reconciled_snapshot, AttentionReason, AttentionState, AutomaticSyncError, ObservationState, OrphanSnapshotDisposition,
-    ReconciledSnapshot, SnapshotCleanupRecord, SnapshotDeliveryState, SyncPhase, TargetIdentity, TargetLifecycle,
+    delete_reconciled_snapshot, AttentionReason, AutomaticSyncError, ObservationState, OrphanSnapshotDisposition, ReconciledSnapshot,
+    SnapshotCleanupRecord, SnapshotDeliveryState, StateTransitionResult, TargetIdentity, TargetLifecycle,
 };
 #[cfg(windows)]
 use crate::sync::automatic::{
     digest_file_bounded, CaptureEnqueueOutcome, ContentDigest, NativeEditPublicationMode, PublicationAttempt, PublicationAttemptKind,
-    SnapshotAccountingRetention, SnapshotRecord, StateTransitionResult, StorageEntryKind, TargetSession, WorkingCopyLocation,
+    SnapshotAccountingRetention, SnapshotRecord, StorageEntryKind, TargetSession, WorkingCopyLocation,
 };
 #[cfg(windows)]
 use crate::sync::native_edit_client::{
@@ -436,9 +436,10 @@ impl AutomaticNativeEditRuntime {
             &staging_absolute_path,
         ) {
             Ok(paths) => paths,
-            Err(_) => {
-                self.set_attention(identity, AttentionReason::RemoteStateUnverified, None).await?;
-                return Ok(());
+            Err(error) => {
+                self.set_attention(identity, AttentionReason::WorkingFileUnreadable, None).await?;
+                self.defer_capture_storage(identity).await;
+                return Err(error);
             }
         };
 
@@ -592,6 +593,9 @@ impl AutomaticNativeEditRuntime {
         {
             let network_lock = self.target_network_lock(identity).await;
             let _network_guard = network_lock.lock().await;
+            if !self.inner.accepting_work.load(Ordering::Acquire) {
+                return Ok(());
+            }
 
             // Step 1: check preconditions, verify snapshot, and decrypt grant under target_lock.
             let (grant, server_url, snapshot) = {
@@ -638,13 +642,12 @@ impl AutomaticNativeEditRuntime {
                 (grant, server_url, snapshot)
             };
 
-            let permit = self
-                .inner
-                .publication_slots
-                .clone()
-                .acquire_owned()
-                .await
-                .map_err(|_| AutomaticRuntimeError::ShuttingDown)?;
+            let Ok(permit) = self.inner.publication_slots.clone().acquire_owned().await else {
+                return Ok(());
+            };
+            if !self.inner.accepting_work.load(Ordering::Acquire) {
+                return Ok(());
+            }
             let client = NativeEditClient::new(&server_url, &self.inner.http_clients)?;
 
             // Step 2: acquire the SMB lock without holding target_lock.
@@ -671,7 +674,8 @@ impl AutomaticNativeEditRuntime {
                 match self.load_session(identity).await {
                     None => ReconcileDecision::Abort,
                     Some(current)
-                        if !matches!(current.lifecycle, TargetLifecycle::Active)
+                        if !self.inner.accepting_work.load(Ordering::Acquire)
+                            || !matches!(current.lifecycle, TargetLifecycle::Active)
                             || current.observation != ObservationState::Watching
                             || current.local_only_pause.is_some()
                             || current.uncertain_save.is_some()
@@ -759,7 +763,7 @@ impl AutomaticNativeEditRuntime {
                     .with_lock_heartbeat(
                         client.clone(),
                         &lock,
-                        self.publish_snapshot(identity, &client, &grant, Some(lock.operation()), &intent),
+                        self.publish_snapshot(identity, &client, &grant, Some(lock.operation()), &intent, &snapshot),
                     )
                     .await
                     .map(|_| ()),
@@ -783,7 +787,8 @@ impl AutomaticNativeEditRuntime {
         grant: &NativeEditGrantContext,
         operation: Option<&NativeEditOperationContext>,
         request: &NativeEditSaveIntentRequest,
-    ) -> Result<NativeEditPublicationResponse, AutomaticRuntimeError> {
+        snapshot: &SnapshotRecord,
+    ) -> Result<Option<NativeEditPublicationResponse>, AutomaticRuntimeError> {
         let save_id = request.save_id;
         let save_ref = save_id.to_string();
         let is_copy = request.publication_mode == NativeEditPublicationMode::SaveAsCopy;
@@ -793,17 +798,21 @@ impl AutomaticNativeEditRuntime {
         } else {
             PublicationAttempt::new(&save_ref, grant.destination_revision.to_string(), epoch_seconds())?
         };
-        let (snapshot, snapshot_path) = {
+        let snapshot_path = {
             let target_lock = self.target_lock(identity).await;
             let _target_guard = target_lock.lock().await;
             let mut session = self
                 .load_session(identity)
                 .await
                 .ok_or(AutomaticSyncError::MissingRecord("target journal"))?;
-            let snapshot = session.begin_publication(attempt.before_upload(request.publication_mode))?;
-            let snapshot_path = self.inner.store.layout().snapshot_path(identity, &snapshot)?;
+            if !self.inner.accepting_work.load(Ordering::Acquire)
+                || !session.try_begin_verified_publication(snapshot, attempt.before_upload(request.publication_mode))?
+            {
+                return Ok(None);
+            }
+            let snapshot_path = self.inner.store.layout().snapshot_path(identity, snapshot)?;
             self.persist_session(&session).await?;
-            (snapshot, snapshot_path)
+            snapshot_path
         };
 
         let created = match operation {
@@ -813,25 +822,34 @@ impl AutomaticNativeEditRuntime {
         let mut unstarted_mode = Some(request.publication_mode);
         let result = match created {
             Ok(response) if publication_is_ready(&response) => {
-                verify_publication_scope(&response, grant, &snapshot, is_copy)?;
-                {
+                verify_publication_scope(&response, grant, snapshot, is_copy)?;
+                let can_upload = {
                     let target_lock = self.target_lock(identity).await;
                     let _target_guard = target_lock.lock().await;
-                    let mut session = self
-                        .load_session(identity)
-                        .await
-                        .ok_or(AutomaticSyncError::MissingRecord("target journal"))?;
-                    session.record_content_upload_possible(&save_ref)?;
-                    self.persist_session(&session).await?;
-                }
-                unstarted_mode = None;
-                match operation {
-                    Some(operation) => client.publish_content_from_path(operation, &response, &snapshot_path).await,
-                    None => {
-                        client
-                            .publish_save_as_copy_content_from_path(grant, &response, &snapshot_path)
+                    if self.inner.accepting_work.load(Ordering::Acquire) {
+                        let mut session = self
+                            .load_session(identity)
                             .await
+                            .ok_or(AutomaticSyncError::MissingRecord("target journal"))?;
+                        session.record_content_upload_possible(&save_ref)?;
+                        self.persist_session(&session).await?;
+                        true
+                    } else {
+                        false
                     }
+                };
+                if can_upload && self.inner.accepting_work.load(Ordering::Acquire) {
+                    unstarted_mode = None;
+                    match operation {
+                        Some(operation) => client.publish_content_from_path(operation, &response, &snapshot_path).await,
+                        None => {
+                            client
+                                .publish_save_as_copy_content_from_path(grant, &response, &snapshot_path)
+                                .await
+                        }
+                    }
+                } else {
+                    fence_publication(client, grant, save_id, None, snapshot).await
                 }
             }
             result => result,
@@ -840,7 +858,7 @@ impl AutomaticNativeEditRuntime {
             Ok(response) => (Some(response), None),
             Err(error) => {
                 let receipt = if unstarted_mode.is_some() || is_confirmed_non_uncertain_error(&error) {
-                    match fence_publication(client, grant, save_id, unstarted_mode, &snapshot).await {
+                    match fence_publication(client, grant, save_id, unstarted_mode, snapshot).await {
                         Ok(response) => Some(response),
                         Err(error) => {
                             warn!("Could not fence native-edit save {save_id}; will reconcile its receipt: {error}");
@@ -863,7 +881,7 @@ impl AutomaticNativeEditRuntime {
                 .await
                 .ok_or(AutomaticSyncError::MissingRecord("target journal"))?;
             if let Some(response) = receipt {
-                verify_publication_scope(&response, grant, &snapshot, is_copy)?;
+                verify_publication_scope(&response, grant, snapshot, is_copy)?;
                 let outcome = self
                     .record_publication_receipt(&mut session, &response, is_copy, original_error.as_ref())
                     .await?;
@@ -903,7 +921,7 @@ impl AutomaticNativeEditRuntime {
             self.reset_storage_backoff_for_all().await;
             self.wake_worker();
         }
-        final_result
+        final_result.map(Some)
     }
 
     async fn process_pending_grant_revocation(&self, identity: &TargetIdentity) -> Result<(), AutomaticRuntimeError> {
@@ -1193,24 +1211,10 @@ impl AutomaticNativeEditRuntime {
             Some(session) => session,
             None => return Ok(()),
         };
-        let desired_snapshot_id = snapshot_id.map(str::to_owned);
-        if session
-            .attention
-            .as_ref()
-            .is_some_and(|existing| existing.reason == reason && existing.snapshot_id == desired_snapshot_id)
-        {
-            return Ok(());
+        if session.record_attention(reason, snapshot_id, epoch_seconds()) == StateTransitionResult::Changed {
+            self.persist_session(&session).await?;
         }
-        session.attention = Some(AttentionState {
-            reason,
-            snapshot_id: desired_snapshot_id,
-            detected_at_epoch_seconds: epoch_seconds(),
-        });
-        session.state_changed_at_epoch_seconds = epoch_seconds();
-        if session.sync_phase != SyncPhase::Capturing && session.sync_phase != SyncPhase::Publishing {
-            session.sync_phase = SyncPhase::NeedsAttention;
-        }
-        self.persist_session(&session).await
+        Ok(())
     }
 
     #[cfg(windows)]
@@ -1572,7 +1576,7 @@ fn attention_for_client_error(error: &NativeEditClientError) -> AttentionReason 
 fn attention_for_failure_code(code: Option<&str>) -> AttentionReason {
     match code {
         Some("file_access_denied" | "smb_access_failure") => AttentionReason::WriteAccessRevoked,
-        Some("destination_revision_mismatch") => AttentionReason::DestinationRevisionChanged,
+        Some("destination_revision_mismatch" | "target_identity_changed") => AttentionReason::DestinationRevisionChanged,
         Some("grant_invalid" | "grant_revoked" | "server_scope_mismatch") => AttentionReason::AuthorizationRecoveryRequired,
         Some("content_conflict" | "reconciliation_stale" | "reconciliation_mismatch") => AttentionReason::ContentConflict,
         _ => AttentionReason::RemoteStateUnverified,

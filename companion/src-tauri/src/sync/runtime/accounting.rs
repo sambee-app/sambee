@@ -10,9 +10,9 @@ use super::{
     STORAGE_LEDGER_JOURNAL,
 };
 use crate::sync::automatic::{
-    atomic_write_json, AutomaticStorageLayout, AutomaticSyncError, ObservationState, RetainedStorageEntry,
-    SnapshotAccountingRetention, StorageAccounting, StorageEntryKind, StorageReservation, StorageReservationPurpose,
-    StorageUsage, TargetIdentity, TargetLifecycle, TargetSession, WorkingCopyLocation,
+    atomic_write_json, AutomaticStorageArea, AutomaticStorageLayout, AutomaticSyncError, ObservationState, RetainedStorageEntry,
+    SnapshotAccountingRetention, StorageAccounting, StorageEntryKind, StorageReservation, StorageReservationPurpose, StorageUsage,
+    TargetIdentity, TargetLifecycle, TargetSession, WorkingCopyLocation,
 };
 
 impl AutomaticNativeEditRuntime {
@@ -243,27 +243,44 @@ pub(super) fn rebuild_storage_accounting_for_layout(
                 }
             }
         }
-        if let Ok(partial_directory) = layout.target_partial_directory(&session.identity) {
-            let skip_all_for_capture = active_capture_targets.contains(&session.identity);
-            let reserved_names = active_partial_filenames.get(&session.identity);
-            if let Ok(entries) = std::fs::read_dir(partial_directory) {
-                for entry in entries.flatten().take(1024) {
-                    if let Ok(metadata) = entry.metadata() {
-                        if !metadata.is_file() {
-                            continue;
-                        }
-                        let file_name = entry.file_name().to_string_lossy().to_string();
-                        if skip_all_for_capture || reserved_names.is_some_and(|set| set.contains(file_name.as_str())) {
-                            continue;
-                        }
-                        let _ = accounting.register_retained(RetainedStorageEntry {
-                            entry_id: format!("partial:{}:{file_name}", session.identity.stable_hash()),
-                            target: session.identity.clone(),
-                            kind: StorageEntryKind::PartialTransfer,
-                            byte_length: metadata.len(),
-                        });
-                    }
+    }
+
+    // An interrupted download can leave a private partial without a target journal.
+    if let Ok(directories) = std::fs::read_dir(layout.partials_root()) {
+        for directory in directories.flatten() {
+            let name = directory.file_name();
+            let Some(identity) = name
+                .to_str()
+                .and_then(|name| name.strip_prefix("target-"))
+                .and_then(|hash| TargetIdentity::from_stable_hash(hash).ok())
+            else {
+                continue;
+            };
+            if active_capture_targets.contains(&identity) {
+                continue;
+            }
+            let reserved_names = active_partial_filenames.get(&identity);
+            let Ok(path) = layout.validate_private_path(AutomaticStorageArea::Partials, &directory.path()) else {
+                continue;
+            };
+            let Ok(entries) = std::fs::read_dir(path) else {
+                continue;
+            };
+            for entry in entries.flatten().take(1024) {
+                let Ok(metadata) = entry.metadata() else {
+                    continue;
+                };
+                let file_name = entry.file_name();
+                let file_name = file_name.to_string_lossy();
+                if !metadata.is_file() || reserved_names.is_some_and(|set| set.contains(file_name.as_ref())) {
+                    continue;
                 }
+                let _ = accounting.register_retained(RetainedStorageEntry {
+                    entry_id: format!("partial:{}:{file_name}", identity.stable_hash()),
+                    target: identity.clone(),
+                    kind: StorageEntryKind::PartialTransfer,
+                    byte_length: metadata.len(),
+                });
             }
         }
     }

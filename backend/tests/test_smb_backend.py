@@ -52,6 +52,7 @@ from app.storage.smb_errors import (
     SMBMutationUncertain,
     SMBNativeEditPublicationRejected,
     SMBNativeEditPublicationUnsupported,
+    SMBNativeEditTargetUnverified,
 )
 
 _LIVE_SMB_ENVIRONMENT_VARIABLES = ("TEST_SMB_HOST", "TEST_SMB_SHARE", "TEST_SMB_USERNAME", "TEST_SMB_PASSWORD")
@@ -80,6 +81,30 @@ async def test_write_access_probe_does_not_truncate_or_write() -> None:
     assert open_file.call_args.kwargs["mode"] == "r+b"
     assert open_file.call_args.kwargs["share_access"] == "rwd"
     open_file.return_value.__enter__.return_value.write.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("reported_name", "expected"),
+    [(r"\Projects\Docs\Report.docx", "Docs/Report.docx"), (r"\Other\Docs\Report.docx", None)],
+)
+@pytest.mark.asyncio
+async def test_native_edit_resolves_smb_name_relative_to_verified_prefix(reported_name: str, expected: str | None) -> None:
+    backend = SMBBackend(host="server", share_name="share", username="user", password="pass", path_prefix="PROJECTS")
+    with (
+        patch("app.storage.smb.SMBFileIO") as open_file,
+        patch("app.storage.smb.SMBDirectoryIO") as open_directory,
+        patch("app.storage.smb._query_normalized_name", side_effect=[reported_name, r"\Projects"]),
+    ):
+        for opened in (open_file, open_directory):
+            handle = opened.return_value.__enter__.return_value
+            handle.fd.connection.server_guid = "server-guid"
+            handle.fd.tree_connect.share_name = r"\\server\share"
+            handle.fd.file_attributes = FileAttributes.FILE_ATTRIBUTE_NORMAL
+        if expected is None:
+            with pytest.raises(SMBNativeEditTargetUnverified):
+                await backend.resolve_native_edit_target("docs/REPORT.DOCX")
+        else:
+            assert await backend.resolve_native_edit_target("docs/REPORT.DOCX") == expected
 
 
 SMB_AUTH_KWARGS = {

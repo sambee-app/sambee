@@ -53,6 +53,8 @@ Automatic cleanup is off for the initial release. Companion never removes a watc
 
 ### Server and SMB Requirements
 
+The SMB server must report the normalized filename for an existing file. Sambee uses that name for the native-edit session and lock. If Sambee cannot verify the name, use the Sambee viewer or check the SMB connection.
+
 The server writes each upload to a uniquely named candidate in `.sambee` under the original parent folder. Publication requires a protected SMB handle and an atomic same-destination rename. The supported flow does not fall back to:
 
 - a whole-file server buffer

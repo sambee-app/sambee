@@ -1762,6 +1762,23 @@ impl TargetSession {
         self.state_changed_at_epoch_seconds = current_epoch_seconds();
     }
 
+    pub fn record_attention(&mut self, reason: AttentionReason, snapshot_id: Option<&str>, now: u64) -> StateTransitionResult {
+        if self.attention.as_ref().is_some_and(|existing| {
+            (existing.reason == reason && existing.snapshot_id.as_deref() == snapshot_id)
+                || (existing.reason.blocks_publication() && !reason.blocks_publication())
+        }) {
+            return StateTransitionResult::Unchanged;
+        }
+        self.attention = Some(AttentionState {
+            reason,
+            snapshot_id: snapshot_id.map(str::to_owned),
+            detected_at_epoch_seconds: now,
+        });
+        self.recalculate_phase();
+        self.state_changed_at_epoch_seconds = now;
+        StateTransitionResult::Changed
+    }
+
     /// Clear only local/file/storage attention that a fresh observation has
     /// proved recoverable, without clearing conflicts or authorization issues.
     pub fn clear_recoverable_local_attention(&mut self, now: u64) -> StateTransitionResult {
@@ -1807,9 +1824,45 @@ impl TargetSession {
         StateTransitionResult::Changed
     }
 
-    /// Start one target publication (or lockless Save as copy, which is also
-    /// permitted on a stopped conflicted session).
-    pub fn begin_publication(&mut self, attempt: PublicationAttempt) -> Result<SnapshotRecord, AutomaticSyncError> {
+    /// Admit only the exact snapshot that was checked before acquiring the target lock.
+    #[cfg(any(windows, test))]
+    pub fn try_begin_verified_publication(
+        &mut self,
+        expected: &SnapshotRecord,
+        attempt: PublicationAttempt,
+    ) -> Result<bool, AutomaticSyncError> {
+        let is_copy = attempt.kind == PublicationAttemptKind::SaveAsCopy;
+        let eligible = self.lifecycle == TargetLifecycle::Active
+            && self.pending_capture.is_none()
+            && self.local_only_pause.is_none()
+            && self.uncertain_save.is_none()
+            && if is_copy {
+                self.attention
+                    .as_ref()
+                    .is_some_and(|attention| attention.reason == AttentionReason::ContentConflict)
+            } else {
+                self.observation == ObservationState::Watching
+                    && !self
+                        .attention
+                        .as_ref()
+                        .is_some_and(|attention| attention.reason.blocks_publication())
+            };
+        if !eligible
+            || self
+                .queue
+                .entries()
+                .iter()
+                .find(|entry| matches!(entry.delivery, SnapshotDeliveryState::NeverSent))
+                .is_none_or(|entry| &entry.snapshot != expected)
+        {
+            return Ok(false);
+        }
+        self.begin_publication(attempt)?;
+        Ok(true)
+    }
+
+    #[cfg(any(windows, test))]
+    fn begin_publication(&mut self, attempt: PublicationAttempt) -> Result<SnapshotRecord, AutomaticSyncError> {
         self.require_active()?;
         if attempt.kind != PublicationAttemptKind::SaveAsCopy && self.observation != ObservationState::Watching {
             return Err(AutomaticSyncError::InvalidTransition("a stopped target cannot begin a publication"));
@@ -2347,15 +2400,7 @@ impl TargetSession {
             changed = true;
         }
         if working_file.is_none() && self.observation == ObservationState::Watching {
-            let attention = AttentionState {
-                reason: AttentionReason::WorkingFileMissing,
-                snapshot_id: None,
-                detected_at_epoch_seconds: now,
-            };
-            if self.attention != Some(attention.clone()) {
-                self.attention = Some(attention);
-                changed = true;
-            }
+            changed |= self.record_attention(AttentionReason::WorkingFileMissing, None, now) == StateTransitionResult::Changed;
         }
 
         for entry in &mut self.queue.entries {
@@ -2958,7 +3003,7 @@ impl AutomaticTargetStore {
     }
 
     /// Load one target journal from an explicit path and validate all domain invariants.
-    fn load_from_path(&self, path: &Path, identity: &TargetIdentity) -> Result<TargetSession, AutomaticSyncError> {
+    pub(super) fn load_from_path(&self, path: &Path, identity: &TargetIdentity) -> Result<TargetSession, AutomaticSyncError> {
         let bytes = read_bounded_file(path, MAX_JOURNAL_BYTES).map_err(|error| match error {
             BoundedReadError::Io(source) => AutomaticSyncError::Io {
                 operation: "read",
@@ -3000,22 +3045,13 @@ impl AutomaticTargetStore {
     /// archived into `journals/archived/` so active target discovery is never
     /// bounded by historical removals.
     pub fn save(&self, session: &TargetSession) -> Result<(), AutomaticSyncError> {
-        session.validate()?;
-        self.layout.ensure_private_directories()?;
         let is_removed = matches!(session.lifecycle, TargetLifecycle::Removed { .. });
         let journal_path = if is_removed {
             self.layout.archived_journal_path(&session.identity)?
         } else {
             self.layout.target_journal_path(&session.identity)?
         };
-        self.layout.validate_private_path(AutomaticStorageArea::Journals, &journal_path)?;
-        let payload = serde_json::to_vec(&session).map_err(|_| AutomaticSyncError::Invariant("journal serialization failed"))?;
-        let envelope = TargetJournalEnvelope {
-            format_version: AUTOMATIC_FORMAT_VERSION,
-            payload_checksum: ContentDigest::from_bytes(&payload),
-            session: session.clone(),
-        };
-        atomic_write_json(&journal_path, &envelope)?;
+        self.save_journal(session, &journal_path)?;
         let stale_path = if is_removed {
             self.layout.target_journal_path(&session.identity)?
         } else {
@@ -3027,6 +3063,43 @@ impl AutomaticTargetStore {
         Ok(())
     }
 
+    fn save_journal(&self, session: &TargetSession, path: &Path) -> Result<(), AutomaticSyncError> {
+        session.validate()?;
+        self.layout.ensure_private_directories()?;
+        self.layout.validate_private_path(AutomaticStorageArea::Journals, path)?;
+        let payload = serde_json::to_vec(session).map_err(|_| AutomaticSyncError::Invariant("journal serialization failed"))?;
+        let envelope = TargetJournalEnvelope {
+            format_version: AUTOMATIC_FORMAT_VERSION,
+            payload_checksum: ContentDigest::from_bytes(&payload),
+            session: session.clone(),
+        };
+        atomic_write_json(path, &envelope)
+    }
+
+    pub fn initial_open_path(&self, identity: &TargetIdentity) -> Result<PathBuf, AutomaticSyncError> {
+        let path = self.layout.target_journal_path(identity)?.with_extension("opening");
+        self.layout.validate_private_path(AutomaticStorageArea::Journals, &path)
+    }
+
+    #[cfg(any(windows, test))]
+    pub fn save_initial_open(&self, session: &TargetSession) -> Result<(), AutomaticSyncError> {
+        let path = self.initial_open_path(&session.identity)?;
+        self.save_journal(session, &path)
+    }
+
+    pub fn load_initial_opens(&self) -> TargetInventory {
+        let mut inventory = TargetInventory::default();
+        self.load_directory_into(
+            &self.layout.target_journals_directory(),
+            "opening",
+            None,
+            &mut BTreeSet::new(),
+            &mut inventory,
+            false,
+        );
+        inventory
+    }
+
     /// Load all active journals without dropping watched sessions, plus up to
     /// `max_archived_sessions` terminal `Removed` journals from the archive.
     pub fn load_inventory(&self, max_archived_sessions: usize) -> TargetInventory {
@@ -3035,13 +3108,14 @@ impl AutomaticTargetStore {
 
         // Load EVERY journal in the active targets directory (never truncate active sessions).
         let active_directory = self.layout.target_journals_directory();
-        self.load_directory_into(&active_directory, None, &mut loaded_identities, &mut inventory, true);
+        self.load_directory_into(&active_directory, "json", None, &mut loaded_identities, &mut inventory, true);
 
         // Load bounded historical Removed journals from the archive directory.
         if max_archived_sessions > 0 {
             let archived_directory = self.layout.archived_journals_directory();
             self.load_directory_into(
                 &archived_directory,
+                "json",
                 Some(max_archived_sessions),
                 &mut loaded_identities,
                 &mut inventory,
@@ -3054,6 +3128,7 @@ impl AutomaticTargetStore {
     fn load_directory_into(
         &self,
         directory: &Path,
+        extension: &str,
         limit: Option<usize>,
         loaded_identities: &mut BTreeSet<TargetIdentity>,
         inventory: &mut TargetInventory,
@@ -3073,7 +3148,7 @@ impl AutomaticTargetStore {
         let mut paths = entries
             .flatten()
             .map(|entry| entry.path())
-            .filter(|path| path.extension().is_some_and(|extension| extension == "json"))
+            .filter(|path| path.extension().is_some_and(|value| value == extension))
             .collect::<Vec<_>>();
         paths.sort();
         if let Some(max_entries) = limit {
@@ -4335,6 +4410,54 @@ mod tests {
         ));
         assert!(matches!(session.queue.entries()[1].delivery, SnapshotDeliveryState::NeverSent));
         session.validate().unwrap();
+    }
+
+    #[test]
+    fn publication_does_not_rebind_an_intent_after_its_snapshot_is_superseded() {
+        for is_copy in [false, true] {
+            let mut session = session("/docs/report.docx");
+            let first = snapshot(1, b"first");
+            session.begin_capture("capture-1", 1).unwrap();
+            session.complete_capture(first.clone(), 1).unwrap();
+            if is_copy {
+                session.record_attention(AttentionReason::ContentConflict, Some(&first.snapshot_id), 2);
+            }
+            let attempt = if is_copy {
+                PublicationAttempt::new_save_as_copy("save-1", "destination-revision-1", 2)
+            } else {
+                PublicationAttempt::new("save-1", "destination-revision-1", 2)
+            }
+            .unwrap();
+
+            session.begin_capture("capture-2", 3).unwrap();
+            let newer = snapshot(2, b"newer");
+            session.complete_capture(newer.clone(), 3).unwrap();
+
+            assert!(!session.try_begin_verified_publication(&first, attempt.clone()).unwrap());
+            assert!(session.queue.in_flight_save().is_none());
+            assert!(session.try_begin_verified_publication(&newer, attempt).unwrap());
+            assert_eq!(session.queue.entries()[0].snapshot, newer);
+        }
+    }
+
+    #[test]
+    fn local_capture_warnings_and_restart_do_not_clear_a_conflict() {
+        let mut session = session("/docs/report.docx");
+        let edit = snapshot(1, b"edit");
+        session.begin_capture("capture", 1).unwrap();
+        session.complete_capture(edit.clone(), 1).unwrap();
+        session.record_attention(AttentionReason::ContentConflict, Some(&edit.snapshot_id), 2);
+        let conflict = session.attention.clone();
+
+        for warning in [AttentionReason::WorkingFileMissing, AttentionReason::StorageBudgetUnavailable] {
+            assert_eq!(session.record_attention(warning, None, 3), StateTransitionResult::Unchanged);
+        }
+        session.reconcile_after_restart(None, &BTreeSet::from([edit.snapshot_id.clone()]), 4);
+        session.clear_recoverable_local_attention(5);
+
+        assert_eq!(session.attention, conflict);
+        let attempt = PublicationAttempt::new("save-1", "destination-revision-1", 6).unwrap();
+        assert!(!session.try_begin_verified_publication(&edit, attempt).unwrap());
     }
 
     #[test]

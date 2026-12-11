@@ -25,10 +25,10 @@ use tokio::sync::{mpsc, Mutex, Notify, Semaphore};
 use uuid::Uuid;
 
 use super::automatic::{
-    atomic_write_json, delete_reconciled_snapshot, digest_file_bounded, reconcile_snapshot_files, AttentionReason, AttentionState,
-    AutomaticStorageLayout, AutomaticSyncError, AutomaticTargetStore, ContentDigest, ObservationState, OrphanSnapshotDisposition,
-    RemovalBlocker, RemovalCheck, RemovalEligibility, SnapshotDeliveryState, StorageAccounting, SyncPhase, TargetIdentity,
-    TargetLifecycle, TargetSession, WorkingCopyLocation, WorkingFileObservation,
+    atomic_write_json, delete_reconciled_snapshot, digest_file_bounded, reconcile_snapshot_files, AttentionReason, AutomaticStorageLayout,
+    AutomaticSyncError, AutomaticTargetStore, ContentDigest, ObservationState, OrphanSnapshotDisposition, RemovalBlocker, RemovalCheck,
+    RemovalEligibility, SnapshotDeliveryState, StorageAccounting, SyncPhase, TargetIdentity, TargetLifecycle, TargetSession,
+    WorkingCopyLocation, WorkingFileObservation,
 };
 #[cfg(windows)]
 use super::automatic::SnapshotRecord;
@@ -365,10 +365,11 @@ impl AutomaticNativeEditRuntime {
             ));
         }
 
+        let initial_open_issues = open::recover_initial_opens(&self.inner.store).await;
         let inventory = self.inner.store.load_inventory(MAX_ARCHIVED_SESSIONS);
         let mut sessions = BTreeMap::new();
         let mut report = AutomaticStartupReport {
-            recovery_issues: inventory.issues.len(),
+            recovery_issues: inventory.issues.len() + initial_open_issues,
             ..AutomaticStartupReport::default()
         };
         for mut session in inventory.sessions {
@@ -434,6 +435,7 @@ impl AutomaticNativeEditRuntime {
     /// Stop accepting work, wait briefly, fence the worker, and persist uncertain state.
     pub async fn shutdown(&self) -> Result<(), AutomaticRuntimeError> {
         self.inner.accepting_work.store(false, Ordering::Release);
+        self.inner.publication_slots.close();
         self.inner.shutdown.notify_waiters();
 
         let worker = self.inner.worker.lock().await.take();
@@ -1140,26 +1142,11 @@ fn reconcile_startup_session(
 ) -> (super::automatic::RestartReconciliation, Option<String>) {
     let (observation, failure) = match observation {
         Ok(observation) => (observation, None),
-        Err(error) => {
-            session.attention = Some(AttentionState {
-                reason: AttentionReason::WorkingFileUnreadable,
-                snapshot_id: None,
-                detected_at_epoch_seconds: now,
-            });
-            session.sync_phase = SyncPhase::NeedsAttention;
-            session.state_changed_at_epoch_seconds = now;
-            (None, Some(safe_runtime_error_message(&error)))
-        }
+        Err(error) => (None, Some(safe_runtime_error_message(&error))),
     };
     let reconciliation = session.reconcile_after_restart(observation.as_ref(), present_snapshot_ids, now);
     if failure.is_some() {
-        session.attention = Some(AttentionState {
-            reason: AttentionReason::WorkingFileUnreadable,
-            snapshot_id: None,
-            detected_at_epoch_seconds: now,
-        });
-        session.sync_phase = SyncPhase::NeedsAttention;
-        session.state_changed_at_epoch_seconds = now;
+        session.record_attention(AttentionReason::WorkingFileUnreadable, None, now);
     }
     (reconciliation, failure)
 }
@@ -1178,7 +1165,7 @@ mod tests {
     use super::worker::{classify_local_only_receipt, select_worker_batch_identities, target_identity_from_working_path};
     use super::*;
     use crate::sync::automatic::{
-        GrantMetadataReference, LocalOnlyReceiptOutcome, ProtectedSecretEnvelope, PublicationAttempt, SnapshotRecord,
+        AttentionState, GrantMetadataReference, LocalOnlyReceiptOutcome, ProtectedSecretEnvelope, PublicationAttempt, SnapshotRecord,
         StorageAccounting, StorageEntryKind, VerifiedTargetScope,
     };
     use crate::sync::native_edit_client::{
@@ -1380,6 +1367,56 @@ mod tests {
         assert_eq!(readable.sync_phase, SyncPhase::Idle);
     }
 
+    #[tokio::test]
+    async fn startup_reconciles_initial_downloads_before_loading_active_journals() {
+        let temp = tempfile::tempdir().unwrap();
+        let layout = AutomaticStorageLayout::from_app_data_directory(temp.path().canonicalize().unwrap()).unwrap();
+        let store = AutomaticTargetStore::new(layout.clone());
+        let account = "00000000-0000-0000-0000-000000000001";
+        let server = "https://sambee.example.com";
+        let interrupted = test_retained_session(account, server, 1);
+        let finalized = test_retained_session(account, server, 2);
+        let changed = test_retained_session(account, server, 3);
+        let committed = test_retained_session(account, server, 4);
+        for session in [&interrupted, &finalized, &changed, &committed] {
+            layout.ensure_target_directories(&session.identity).unwrap();
+            store.save_initial_open(session).unwrap();
+        }
+
+        let partial = layout.partial_path(&interrupted.identity, open::INITIAL_DOWNLOAD_PARTIAL).unwrap();
+        std::fs::write(&partial, b"partial download").unwrap();
+        let sibling = layout.target_working_directory(&interrupted.identity).unwrap().join("backup.docx");
+        std::fs::write(&sibling, b"backup").unwrap();
+        for (session, bytes) in [
+            (&finalized, b"baseline".as_slice()),
+            (&changed, b"changed"),
+            (&committed, b"saved edit"),
+        ] {
+            let path = layout.managed_working_file_path(&session.identity, &session.local_name).unwrap();
+            std::fs::write(path, bytes).unwrap();
+        }
+        let mut stopped = committed.clone();
+        stopped.stop_watching().unwrap();
+        store.save(&stopped).unwrap();
+
+        let accounted = rebuild_storage_accounting_for_layout(&layout, &BTreeMap::new(), &[], 10_000);
+        assert_eq!(accounted.usage().partial_transfers, b"partial download".len() as u64);
+
+        assert_eq!(open::recover_initial_opens(&store).await, 0);
+        assert!(store.load_initial_opens().sessions.is_empty());
+        assert!(store.load(&interrupted.identity).is_err());
+        assert!(!partial.exists());
+        assert_eq!(std::fs::read(sibling).unwrap(), b"backup");
+        assert_eq!(store.load(&finalized.identity).unwrap(), finalized);
+        assert_eq!(store.load(&committed.identity).unwrap(), stopped);
+
+        let retained = store.load(&changed.identity).unwrap();
+        assert_eq!(retained.observation, ObservationState::NotWatching);
+        assert_eq!(retained.attention.unwrap().reason, AttentionReason::RemoteStateUnverified);
+        let path = layout.managed_working_file_path(&changed.identity, &changed.local_name).unwrap();
+        assert_eq!(std::fs::read(path).unwrap(), b"changed");
+    }
+
     #[test]
     fn accounting_rebuild_excludes_active_reservation_partials_from_double_counting() {
         let temp = tempfile::tempdir().unwrap();
@@ -1579,10 +1616,9 @@ mod tests {
         let grant = GrantMetadataReference::new("grant", ProtectedSecretEnvelope::new("envelope", vec![1]).unwrap()).unwrap();
         let mut session = TargetSession::new(scope, "report.docx", "report.docx", ContentDigest::from_bytes(b"baseline"), grant).unwrap();
         session.begin_capture("reservation", 1).unwrap();
-        session
-            .complete_capture(SnapshotRecord::new(1, ContentDigest::from_bytes(b"edited"), 6, 1).unwrap(), 1)
-            .unwrap();
-        session.begin_publication(PublicationAttempt::new("save", "1", 2).unwrap()).unwrap();
+        let snapshot = SnapshotRecord::new(1, ContentDigest::from_bytes(b"edited"), 6, 1).unwrap();
+        session.complete_capture(snapshot.clone(), 1).unwrap();
+        assert!(session.try_begin_verified_publication(&snapshot, PublicationAttempt::new("save", "1", 2).unwrap()).unwrap());
         session.stop_watching().unwrap();
         assert!(session.queue.in_flight_save().is_some());
         assert_eq!(session.observation, ObservationState::NotWatching);

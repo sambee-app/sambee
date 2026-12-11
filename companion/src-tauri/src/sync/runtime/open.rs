@@ -1,28 +1,30 @@
 //! Deep-link URI admission, target-session open/reopen, and initial download.
 
+use std::io::ErrorKind;
 #[cfg(windows)]
 use std::path::{Path, PathBuf};
 
 #[cfg(any(windows, test))]
 use base64::Engine;
-#[cfg(windows)]
 use log::warn;
 #[cfg(any(windows, test))]
 use uuid::Uuid;
 
 #[cfg(windows)]
 use super::accounting::{available_volume_space, storage_reservation_error, working_storage_entry_id};
+use super::{
+    epoch_seconds, observe_working_file, safe_runtime_error_message, AutomaticNativeEditRuntime, AutomaticRuntimeError, OpenUriOutcome,
+};
 #[cfg(windows)]
-use super::{epoch_seconds, observe_working_file, ActiveWorkGuard, MAX_CAPTURE_BYTES};
-use super::{AutomaticNativeEditRuntime, AutomaticRuntimeError, OpenUriOutcome};
+use super::{ActiveWorkGuard, MAX_CAPTURE_BYTES};
 #[cfg(any(windows, test))]
-use crate::sync::automatic::{TargetIdentity, TargetLifecycle, TargetSession};
+use crate::sync::automatic::TargetLifecycle;
 #[cfg(windows)]
 use crate::sync::automatic::{
-    resolve_windows_local_name, AttentionReason, AttentionState, ContentDigest, GrantMetadataReference, ObservationState,
-    ProtectedSecretEnvelope, ResumeWatchingProof, ResumeWatchingRequest, StateTransitionResult, StorageEntryKind, VerifiedTargetScope,
-    WindowsPathLimits,
+    resolve_windows_local_name, ContentDigest, GrantMetadataReference, ObservationState, ProtectedSecretEnvelope, ResumeWatchingProof,
+    ResumeWatchingRequest, StateTransitionResult, StorageEntryKind, VerifiedTargetScope, WindowsPathLimits,
 };
+use crate::sync::automatic::{AttentionReason, AutomaticTargetStore, TargetIdentity, TargetSession};
 #[cfg(windows)]
 use crate::sync::native_edit_client::{
     NativeEditClient, NativeEditDownloadResult, NativeEditGrantContext, NativeEditGrantExchangeRequest, NativeEditId,
@@ -31,6 +33,8 @@ use crate::sync::native_edit_client::{
 #[cfg(windows)]
 use crate::native_edit_safety::dpapi;
 use crate::uri::SambeeUri;
+
+pub(super) const INITIAL_DOWNLOAD_PARTIAL: &str = ".initial-download.partial";
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct NativeEditRoutingHints {
@@ -342,36 +346,21 @@ impl AutomaticNativeEditRuntime {
             match tokio::fs::symlink_metadata(&path).await {
                 Ok(metadata) if metadata.is_file() && !metadata.file_type().is_symlink() => {}
                 Ok(_) => {
-                    session.attention = Some(AttentionState {
-                        reason: AttentionReason::WorkingFileUnreadable,
-                        snapshot_id: None,
-                        detected_at_epoch_seconds: epoch_seconds(),
-                    });
-                    session.state_changed_at_epoch_seconds = epoch_seconds();
+                    session.record_attention(AttentionReason::WorkingFileUnreadable, None, epoch_seconds());
                     self.persist_session(&session).await?;
                     return Err(AutomaticRuntimeError::Rejected(
                         "The retained working copy is not one safe regular file. It was not reopened or redownloaded.".to_string(),
                     ));
                 }
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                    session.attention = Some(AttentionState {
-                        reason: AttentionReason::WorkingFileMissing,
-                        snapshot_id: None,
-                        detected_at_epoch_seconds: epoch_seconds(),
-                    });
-                    session.state_changed_at_epoch_seconds = epoch_seconds();
+                    session.record_attention(AttentionReason::WorkingFileMissing, None, epoch_seconds());
                     self.persist_session(&session).await?;
                     return Err(AutomaticRuntimeError::Rejected(
                         "The retained working copy is missing. It was not redownloaded; use recovery actions to continue.".to_string(),
                     ));
                 }
                 Err(error) => {
-                    session.attention = Some(AttentionState {
-                        reason: AttentionReason::WorkingFileUnreadable,
-                        snapshot_id: None,
-                        detected_at_epoch_seconds: epoch_seconds(),
-                    });
-                    session.state_changed_at_epoch_seconds = epoch_seconds();
+                    session.record_attention(AttentionReason::WorkingFileUnreadable, None, epoch_seconds());
                     self.persist_session(&session).await?;
                     return Err(error.into());
                 }
@@ -447,28 +436,42 @@ impl AutomaticNativeEditRuntime {
         };
 
         let lock = client.acquire_lock(grant).await?;
-        let locked_result = self.download_initial_file(client, &lock, &identity).await;
-        let (reservation_id, partial_path, download) = match locked_result {
+        let locked_result = async {
+            self.require_accepting()?;
+            if lock.remote_content.state != NativeEditRemoteState::Present {
+                return Err(AutomaticRuntimeError::Rejected(
+                    "The locked SMB target is missing. A new retained copy was not created.".to_string(),
+                ));
+            }
+            let sha256 = lock.remote_content.sha256.as_ref().ok_or(AutomaticRuntimeError::ContractMismatch(
+                "the locked SMB file has no reconciled digest",
+            ))?;
+            let baseline = ContentDigest::parse(format!("sha256:{sha256}"))?;
+            let mut session = TargetSession::new(scope, original_name, local_name, baseline, grant_reference)?;
+            session.server_url = Some(server_url);
+            session.backend_server_scope = Some(grant.server_scope.clone());
+            session.max_companion_concurrent_publications = grant.max_companion_concurrent_publications.max(1);
+            let (reservation_id, partial_path, download) = self.download_initial_file(client, &lock, &session).await?;
+            Ok((session, reservation_id, partial_path, download))
+        }
+        .await;
+        let (session, reservation_id, partial_path, download) = match locked_result {
             Ok(result) => result,
             Err(error) => {
-                let _ = client.release_lock(lock.operation()).await;
+                if let Err(release_error) = client.release_lock(lock.operation()).await {
+                    warn!("Could not release the initial native-edit lock; it will expire: {release_error}");
+                }
                 return Err(error);
             }
         };
 
         let mut renamed = false;
-        let setup_result: Result<TargetSession, AutomaticRuntimeError> = {
+        let setup_result: Result<(), AutomaticRuntimeError> = {
             let target_lock = self.target_lock(&identity).await;
             let _target_guard = target_lock.lock().await;
             async {
                 crate::native_edit_safety::file_identity::windows::rename_file_write_through(&partial_path, &working_path)?;
                 renamed = true;
-
-                let baseline = ContentDigest::parse(format!("sha256:{}", download.sha256))?;
-                let mut session = TargetSession::new(scope, original_name, local_name, baseline, grant_reference)?;
-                session.server_url = Some(server_url);
-                session.backend_server_scope = Some(grant.server_scope.clone());
-                session.max_companion_concurrent_publications = grant.max_companion_concurrent_publications.max(1);
                 self.persist_session_and_commit_reservation(
                     &session,
                     &reservation_id,
@@ -476,34 +479,32 @@ impl AutomaticNativeEditRuntime {
                     download.bytes_written,
                     StorageEntryKind::RetainedWorkingFile { watched: true },
                 )
-                .await?;
-                Ok(session)
+                .await
             }
             .await
         };
 
-        let session = match setup_result {
-            Ok(session) => session,
-            Err(error) => {
-                if !renamed {
-                    let _ = tokio::fs::remove_file(&partial_path).await;
-                } else {
-                    let _ = tokio::fs::remove_file(&working_path).await;
-                }
-                {
-                    let mut state = self.inner.state.lock().await;
-                    let _ = state.accounting.release_reservation(&reservation_id);
-                }
-                let _ = client.release_lock(lock.operation()).await;
-                return Err(error);
-            }
-        };
-
-        // The download is committed. A picker does not need the SMB edit lock or target network lock.
-        self.enable_autostart_if_needed(1);
         if let Err(error) = client.release_lock(lock.operation()).await {
             warn!("Could not release the initial native-edit lock after download; it will expire: {error}");
         }
+        if let Err(error) = setup_result {
+            self.release_initial_reservation(&reservation_id).await;
+            if renamed {
+                warn!(
+                    "Could not commit the initial native-edit journal: {}",
+                    safe_runtime_error_message(&error)
+                );
+                return Err(AutomaticRuntimeError::Rejected(
+                    "Companion kept the downloaded copy. Restart Companion to recover it before reopening the file.".to_string(),
+                ));
+            }
+            self.clean_up_initial_open(&identity).await;
+            return Err(error);
+        }
+
+        self.clean_up_initial_open(&identity).await;
+        // A picker does not need the SMB edit lock or target network lock.
+        self.enable_autostart_if_needed(1);
         drop(network_guard);
         self.wake_worker();
         self.launch_retained_path(&session, working_path, force_picker, false).await
@@ -514,13 +515,9 @@ impl AutomaticNativeEditRuntime {
         &self,
         client: &NativeEditClient,
         lock: &NativeEditLockContext,
-        identity: &TargetIdentity,
+        session: &TargetSession,
     ) -> Result<(String, PathBuf, NativeEditDownloadResult), AutomaticRuntimeError> {
-        if lock.remote_content.state != NativeEditRemoteState::Present {
-            return Err(AutomaticRuntimeError::Rejected(
-                "The locked SMB target is missing. A new retained copy was not created.".to_string(),
-            ));
-        }
+        let identity = &session.identity;
         let expected_size = lock
             .remote_content
             .size
@@ -532,17 +529,29 @@ impl AutomaticNativeEditRuntime {
         }
         let free_bytes = available_volume_space(self.inner.store.layout().app_data_directory())?;
         let reservation_id = format!("download-{}", Uuid::new_v4());
-        let partial_name = format!(".download-{}.partial", Uuid::new_v4());
-        let partial_path = self.inner.store.layout().partial_path(identity, &partial_name)?;
+        let partial_path = self.inner.store.layout().partial_path(identity, INITIAL_DOWNLOAD_PARTIAL)?;
+        if self.inner.store.initial_open_path(identity)?.try_exists()? || partial_path.try_exists()? {
+            return Err(AutomaticRuntimeError::Rejected(
+                "A previous download still needs recovery. Restart Companion before reopening this file.".to_string(),
+            ));
+        }
         {
             let mut state = self.inner.state.lock().await;
             state
                 .accounting
                 .reserve_new_working_copy(&reservation_id, identity.clone(), expected_size, expected_size, free_bytes)
                 .map_err(storage_reservation_error)?;
-            state
+            if let Err(error) = state
                 .accounting
-                .set_reservation_partial_filename(&reservation_id, &partial_name)?;
+                .set_reservation_partial_filename(&reservation_id, INITIAL_DOWNLOAD_PARTIAL)
+            {
+                state.accounting.release_reservation(&reservation_id)?;
+                return Err(error.into());
+            }
+        }
+        if let Err(error) = self.inner.store.save_initial_open(session) {
+            self.release_initial_reservation(&reservation_id).await;
+            return Err(error.into());
         }
         let download_result = self
             .with_lock_heartbeat(client.clone(), lock, async { client.download_to_path(lock, &partial_path).await })
@@ -550,13 +559,27 @@ impl AutomaticNativeEditRuntime {
         match download_result {
             Ok(result) => Ok((reservation_id, partial_path, result)),
             Err(error) => {
-                let _ = tokio::fs::remove_file(&partial_path).await;
-                {
-                    let mut state = self.inner.state.lock().await;
-                    let _ = state.accounting.release_reservation(&reservation_id);
-                }
+                self.clean_up_initial_open(identity).await;
+                self.release_initial_reservation(&reservation_id).await;
                 Err(error.into())
             }
+        }
+    }
+
+    #[cfg(windows)]
+    async fn clean_up_initial_open(&self, identity: &TargetIdentity) {
+        if let Err(error) = remove_initial_open_files(&self.inner.store, identity).await {
+            warn!(
+                "Could not clean up the initial native-edit download; startup will check it: {}",
+                safe_runtime_error_message(&error)
+            );
+        }
+    }
+
+    #[cfg(windows)]
+    async fn release_initial_reservation(&self, reservation_id: &str) {
+        if let Err(error) = self.inner.state.lock().await.accounting.release_reservation(reservation_id) {
+            warn!("Could not release the initial native-edit download reservation: {error}");
         }
     }
 
@@ -613,6 +636,66 @@ impl AutomaticNativeEditRuntime {
             },
         })
     }
+}
+
+pub(super) async fn recover_initial_opens(store: &AutomaticTargetStore) -> usize {
+    let inventory = store.load_initial_opens();
+    let mut issues = inventory.issues.len();
+    for mut session in inventory.sessions {
+        if let Err(error) = recover_initial_open(store, &mut session).await {
+            issues += 1;
+            warn!(
+                "Could not recover an interrupted native-edit download for {}: {}",
+                session.identity.stable_hash(),
+                safe_runtime_error_message(&error)
+            );
+        }
+    }
+    issues
+}
+
+async fn recover_initial_open(store: &AutomaticTargetStore, session: &mut TargetSession) -> Result<(), AutomaticRuntimeError> {
+    let layout = store.layout();
+    let journal = layout.target_journal_path(&session.identity)?;
+    let path = layout.managed_working_file_path(&session.identity, &session.local_name)?;
+    if journal.try_exists()? {
+        store.load_from_path(&journal, &session.identity)?;
+    } else if path.try_exists()? {
+        // The rename follows a verified download, but nothing proves that an
+        // uncommitted path still contains those bytes after a restart.
+        match observe_working_file(Some(&path)).await {
+            Ok(Some(observation)) if session.baseline_digest.as_ref() == Some(&observation.content_digest) => {}
+            Ok(Some(_)) => {
+                session.stop_watching()?;
+                session.record_attention(AttentionReason::RemoteStateUnverified, None, epoch_seconds());
+            }
+            result => {
+                if let Err(error) = result {
+                    warn!(
+                        "Could not verify an interrupted native-edit working file: {}",
+                        safe_runtime_error_message(&error)
+                    );
+                }
+                session.stop_watching()?;
+                session.record_attention(AttentionReason::WorkingFileUnreadable, None, epoch_seconds());
+            }
+        }
+        store.save(session)?;
+    }
+    remove_initial_open_files(store, &session.identity).await
+}
+
+async fn remove_initial_open_files(store: &AutomaticTargetStore, identity: &TargetIdentity) -> Result<(), AutomaticRuntimeError> {
+    let partial = store.layout().partial_path(identity, INITIAL_DOWNLOAD_PARTIAL)?;
+    let journal = store.initial_open_path(identity)?;
+    for path in [partial, journal] {
+        match tokio::fs::remove_file(path).await {
+            Ok(()) => {}
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Ok(())
 }
 
 #[cfg(any(windows, test))]

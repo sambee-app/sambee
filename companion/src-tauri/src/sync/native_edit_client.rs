@@ -1978,7 +1978,7 @@ fn classify_backend_problem(
     ) {
         return NativeEditClientError::LockConflictOrLost { problem };
     }
-    if code == "destination_revision_mismatch" {
+    if matches!(code, "destination_revision_mismatch" | "target_identity_changed") {
         return NativeEditClientError::DestinationChanged { problem };
     }
     if matches!(code, "file_access_denied" | "smb_access_failure" | "save_scope_mismatch")

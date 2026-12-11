@@ -181,16 +181,18 @@ This is why local drives can participate in the same dual-pane and refresh workf
 
 For SMB-backed native-app editing, Companion coordinates a backend-governed target session. The session owns durable local state, not the app window. Automatic SMB native editing is available only on Windows when the server and Companion expose the compatible save contract.
 
-1. The browser launches a versioned `sambee://` deep link.
+1. Sambee asks the SMB server for the normalized filename before it admits a new target. The browser uses that verified path in the versioned `sambee://` deep link. Alternate spellings of the same native-edit target use the same session and lock. Distinct filenames on a case-sensitive share remain separate.
 1. Companion exchanges the URI token and verifies the operating system, server contract, connection capability, account, and target.
 1. Companion derives one stable target identity from the account, server origin, destination revision, connection, and canonical SMB target.
-1. Companion streams the first download to private persistent storage. It verifies the byte count and digest, flushes the file, and installs it with a write-through rename at the exact SMB basename or its OS-safe local name.
+1. Companion records the initial open before it downloads to private persistent storage. It verifies the byte count and digest, flushes the file, and installs it with a write-through rename at the exact SMB basename or its OS-safe local name.
 1. Companion commits the target journal, then releases the initial SMB lock before it waits for the app picker. A storage ledger write failure does not undo the committed journal or remove the working copy. Picker prompts wait for the preceding prompt, but downloads and recovery actions do not wait for a prompt.
 1. Companion watches only the selected local path. App-created siblings stay local.
 1. A notification starts protected capture after a quiet period. A safe capture becomes an immutable disk snapshot with a durable journal entry.
 1. Companion acquires or recovers the SMB edit lock, reconciles the current SMB content after required lock recovery, and streams one snapshot to the versioned publication endpoint.
 1. The backend stages the upload under the original parent folder and publishes through a protected SMB operation. It stores a durable receipt for the save ID.
 1. Companion records the confirmed save and baseline before it removes the superseded snapshot. A confirmed-clean target stays **Watching**, and the lock can be released.
+
+After an interrupted first open, Companion removes an unfinished download and lets the user open the original again. If the file was already installed but the target journal was not committed, Companion verifies the file against the initial download digest. It restores a verified copy and keeps any changed or unreadable copy without starting sync.
 
 ## Protected Capture
 
@@ -211,7 +213,7 @@ Observation state is separate from sync phase.
 | Watching | Companion observes the selected path. The app can be open, closed, or unknown. |
 | Not watching | Companion retains the copy and ignores later file changes. |
 
-Only the explicit stop-watching action creates **Not watching**. A released lock, idle period, app exit, missing handle, failed app check, or clean sync does not stop observation.
+After a working copy starts watching, only the explicit stop-watching action changes it to **Not watching**. A released lock, idle period, app exit, missing handle, failed app check, or clean sync does not stop observation.
 
 The sync phases are **Idle**, **Capturing**, **Publishing**, and **Needs attention**. They do not replace observation state.
 
@@ -235,6 +237,8 @@ After a lock release, expiry, restart, or reported lock loss, Companion resolves
 
 SMB rename and the backend receipt are not one transaction. If Companion cannot classify a result, it keeps the immutable snapshot and save ID, pauses later uploads for that target, and polls the receipt. It does not replay the rename.
 
+Companion checks that the same snapshot is still queued before it starts a publication. If capture replaced that snapshot, the old intent does not start. Quit stops new publications and gives uploads already in progress time to finish. If Quit starts after intent creation but before the upload, Companion fences the unused intent.
+
 Receipt lookup is idempotent and doesn't need a live edit lock. A conclusive receipt confirms only that save ID and digest. A newer local edit remains pending. Before Companion sends a content `PUT`, it records that the upload can start. If there is no intent after a restart and the journal proves that no upload could start, Companion asks the server to reserve that save ID as failed. This prevents a delayed intent request from reserving the same ID. A missing receipt is not proof of failure if an upload could have started or the journal lacks pre-upload proof.
 
 Companion uses `POST /api/companion/native-edit/v1/publications/{save_id}/cancel` to change a `READY` intent to a retryable failure or to reserve an absent ID with pre-upload proof. Both cases produce a conclusive receipt. Neither case cancels an upload that already started.
@@ -250,7 +254,7 @@ Companion retains enough local data to recover without another Save.
 - **Discard local edits** is available for stopped (`Not watching`) conflicted or non-recoverable sessions (`ContentConflict`, `DestinationRevisionChanged`, `WriteAccessRevoked`, and `SnapshotMissing`) when no publication is uncertain and no capture is pending. The confirmation applies to the reviewed local version and snapshots. If they change, Companion keeps the data and requires a new review. Unless an SMB conflict copy preserves those exact bytes, the UI requires explicit consent to discard. Companion verifies file identity, byte length, and SHA-256 on a protected handle without a temporary copy. It removes only the verified working file, cleans up the queued snapshots, revokes the grant, and marks the session **Removed**.
 - **Stop watching** preserves the working copy and unresolved snapshots but fences new capture attempts.
 - **Remove local copy** is allowed only after stop, safety checks, and serialization with the target worker (including stopped `DestinationRevisionChanged` or `WriteAccessRevoked` copies with no unsynced local changes). It verifies directly on an open protected handle with zero temporary copies, deletes via `remove_confirmed_file`, revokes the target grant on the server, and wipes the local DPAPI blob.
-- Capture-only attention states (`StorageBudgetUnavailable`, `StorageFreeSpaceUnavailable`, `WorkingFileMissing`, `WorkingFileUnreadable`) do not block publishing already-captured snapshots, so pending uploads can still complete and free snapshot space.
+- Capture-only attention states (`StorageBudgetUnavailable`, `StorageFreeSpaceUnavailable`, `WorkingFileMissing`, `WorkingFileUnreadable`) do not block publishing already-captured snapshots. They do not replace a conflict or another issue that already paused publication.
 
 The authenticated browser status response, trusted Tauri commands, and the Companion tray share one projection module (`sync/status_projection.rs`).
 

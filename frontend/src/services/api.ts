@@ -2899,6 +2899,7 @@ class ApiService {
       expires_in: number;
       native_edit_contract_version?: number;
       automatic_sync?: boolean;
+      canonical_target?: string | null;
       reason?: string;
     }>("/companion/uri-token", {
       connection_id: connectionId,
@@ -2916,7 +2917,7 @@ class ApiService {
 
     const { uri_token } = response.data;
     const serverUrl = encodeURIComponent(getSambeeServerUrl(this.api.defaults.baseURL));
-    const encodedPath = encodeURIComponent(path);
+    const encodedPath = encodeURIComponent(response.data.canonical_target ?? path);
 
     let uri = `sambee://open?server=${serverUrl}&token=${uri_token}&connId=${connectionId}&path=${encodedPath}&nativeEditContract=${COMPANION_NATIVE_EDIT_CONTRACT_VERSION}&mode=automatic-sync`;
 
