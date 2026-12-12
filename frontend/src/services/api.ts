@@ -86,6 +86,15 @@ import { clearBrowserRecoverySnapshot } from "./browserRecoverySnapshot";
 import { COMPANION_BASE_URL } from "./companion";
 import { companionSession } from "./companionSession";
 import { notifyCompanionSettingsChanged } from "./companionSettingsEvents";
+import {
+  buildTransferWebSocketUrl,
+  INACTIVITY_TIMEOUT_MS,
+  MAX_BINARY_BLOCK_BYTES,
+  SOURCE_FINGERPRINT_HEADER,
+  type TransferErrorCategory,
+  VERIFIED_DELETE_CONFIRMED_UNCHANGED_CODES,
+  VERIFIED_DELETE_UNCERTAIN_CODES,
+} from "./crossBackendTransferContract";
 import { snapshotRegisteredDrafts } from "./draftRecovery";
 import { COMPANION_SEARCH_UPDATE_REQUIRED, type FilesystemSearchRecord, type FilesystemSearchRequest } from "./filesystemSearchContract";
 import { consumeFilesystemSearchStream } from "./filesystemSearchStream";
@@ -170,25 +179,6 @@ function isExpiredEditLockResponse(status: number | undefined, body: string): bo
   try {
     const response = JSON.parse(body) as { code?: unknown; detail?: { code?: unknown } };
     return response.code === EXPIRED_EDIT_LOCK_CODE || response.detail?.code === EXPIRED_EDIT_LOCK_CODE;
-  } catch {
-    return false;
-  }
-}
-
-function supportsStreamUploadRequestBodies(): boolean {
-  if (typeof Request === "undefined" || typeof ReadableStream === "undefined") return false;
-
-  let duplexAccessed = false;
-  try {
-    const request = new Request("https://sambee.invalid", {
-      method: "POST",
-      body: new ReadableStream(),
-      get duplex() {
-        duplexAccessed = true;
-        return "half";
-      },
-    } as RequestInit & { duplex: "half" });
-    return duplexAccessed && !request.headers.has("Content-Type");
   } catch {
     return false;
   }
@@ -1889,26 +1879,12 @@ class ApiService {
       };
     }
 
-    let sourceResponse: Response;
-    try {
-      sourceResponse = await this.fetchRawFileStream(sourceConnectionId, sourcePath, { signal: options.signal });
-    } catch (error) {
-      if (options.signal?.aborted) {
-        return { status: "cancelled", replaced: false, effects: { source: "unchanged", destination: "unchanged" } };
-      }
-      throw error;
-    }
-    if (!sourceResponse.body) {
-      return {
-        status: "outcome_unknown",
-        replaced: false,
-        effects: { source: "unknown", destination: "unknown" },
-      };
-    }
-    const result = await this.publishTransferStream(
-      sourceResponse.body,
+    const direction = isLocalDrive(sourceConnectionId) ? "local-to-smb" : "smb-to-local";
+    const { result, sourceFingerprint } = await this.publishTransferOverWebSocket(
+      direction,
+      sourceConnectionId,
+      sourcePath,
       sourceSize,
-      sourceInfo.modified_at,
       sourceInfo,
       destinationConnectionId,
       destinationPath,
@@ -1918,20 +1894,7 @@ class ApiService {
     if (kind !== "move" || result.status !== "completed") {
       return result;
     }
-    try {
-      await this.deleteItem(sourceConnectionId, sourcePath);
-      return { ...result, effects: { source: "mutated", destination: "mutated" } };
-    } catch (error) {
-      return {
-        status: "completed_with_source_retained",
-        replaced: result.replaced,
-        effects: { source: "unchanged", destination: "mutated" },
-        error: {
-          code: "source_delete_failed",
-          detail: `Destination was created but the original could not be removed: ${error instanceof Error ? error.message : "unknown error"}`,
-        },
-      };
-    }
+    return this.removeVerifiedSourceFile(direction, sourceConnectionId, sourcePath, sourceFingerprint, result, options.signal);
   }
 
   async publishBrowserFile(
@@ -2027,82 +1990,643 @@ class ApiService {
     }
   }
 
-  private async publishTransferStream(
-    sourceStream: ReadableStream<Uint8Array>,
+  private async parseErrorResponse(response: Response): Promise<{ detail: unknown; code?: string; message?: string }> {
+    const text = await response.text().catch(() => "");
+    let payload: unknown;
+    try {
+      payload = text ? JSON.parse(text) : undefined;
+    } catch {
+      payload = undefined;
+    }
+    const obj = payload && typeof payload === "object" ? (payload as Record<string, unknown>) : undefined;
+    const detail = obj && "detail" in obj ? obj["detail"] : text || undefined;
+    const nested = detail && typeof detail === "object" ? (detail as Record<string, unknown>) : undefined;
+    const code = typeof obj?.["code"] === "string" ? obj["code"] : typeof nested?.["code"] === "string" ? nested["code"] : undefined;
+    const message =
+      typeof nested?.["message"] === "string"
+        ? nested["message"]
+        : typeof detail === "string"
+          ? detail
+          : typeof obj?.["message"] === "string"
+            ? obj["message"]
+            : response.statusText || undefined;
+    return { detail, code, message };
+  }
+
+  private async publishTransferOverWebSocket(
+    direction: "smb-to-local" | "local-to-smb",
+    sourceConnectionId: string,
+    sourcePath: string,
     expectedSize: number,
-    modifiedAt: string | undefined,
     sourceInfo: FileInfo,
     destinationConnectionId: string,
     destinationPath: string,
     targetResolutionPolicy: TargetResolutionPolicy,
     options: CrossBackendTransferOptions
-  ): Promise<ContentTransferResult> {
-    const sourceModifiedAt = modifiedAt ? `&source_modified_at=${encodeURIComponent(modifiedAt)}` : "";
-    const destinationUrl = `${getBaseUrl(destinationConnectionId)}/browse/${getBrowseSegment(destinationConnectionId)}/transfer-stream?path=${encodeURIComponent(destinationPath)}&target_resolution_policy=${encodeURIComponent(targetResolutionPolicy)}&expected_size=${expectedSize}${sourceModifiedAt}`;
-    const destinationHeaders = await this.getTransferFetchHeaders(destinationConnectionId, "POST", destinationUrl);
-    let bytesTransferred = 0;
-    const relayStream = options.onProgress
-      ? sourceStream.pipeThrough(
-          new TransformStream<Uint8Array, Uint8Array>({
-            transform: (chunk, controller) => {
-              bytesTransferred += chunk.byteLength;
-              options.onProgress?.(bytesTransferred, expectedSize);
-              controller.enqueue(chunk);
-            },
-          })
-        )
-      : sourceStream;
-    let destinationBody: ReadableStream<Uint8Array> | Blob = relayStream;
-    if (!supportsStreamUploadRequestBodies()) {
-      let bufferedBody: Blob;
+  ): Promise<{ result: ContentTransferResult; sourceFingerprint: string | null }> {
+    const failed = (
+      category: TransferErrorCategory,
+      detail: string,
+      phase: string,
+      retryable = false
+    ): { result: ContentTransferResult; sourceFingerprint: string | null } => {
+      logger.warn("Cross-backend transfer failed", { direction, phase, category }, "file-browser");
+      return {
+        sourceFingerprint: null,
+        result: {
+          status: "failed",
+          replaced: false,
+          effects: { source: "unchanged", destination: "unchanged" },
+          error: { code: "transport", detail, category, retryable },
+        },
+      };
+    };
+
+    const cancelled = (): { result: ContentTransferResult; sourceFingerprint: string | null } => ({
+      sourceFingerprint: null,
+      result: { status: "cancelled", replaced: false, effects: { source: "unchanged", destination: "unchanged" } },
+    });
+
+    if (options.signal?.aborted) {
+      return cancelled();
+    }
+
+    // Refresh browser credentials before the destination ticket request.
+    try {
+      await authSession.refreshIfNeeded();
+    } catch (error) {
+      return failed("auth_failed", error instanceof Error ? error.message : "Authentication refresh failed.", "ticket");
+    }
+
+    if (options.signal?.aborted) {
+      return cancelled();
+    }
+
+    const destBaseUrl = getBaseUrl(destinationConnectionId);
+    const destSegment = getBrowseSegment(destinationConnectionId);
+    const ticketUrl = `${destBaseUrl}/browse/${destSegment}/transfer-ws/v1/ticket`;
+
+    let ticketResponse: Response;
+    try {
+      const headers = await this.getTransferFetchHeaders(destinationConnectionId, "POST", ticketUrl);
+      ticketResponse = await fetch(ticketUrl, { method: "POST", headers, signal: options.signal });
+    } catch {
+      if (options.signal?.aborted) return cancelled();
+      return failed("connection_failed", "Could not connect to the transfer destination.", "ticket");
+    }
+
+    if (!ticketResponse.ok) {
+      const { detail, message } = await this.parseErrorResponse(ticketResponse);
+      const isOlderCompanion =
+        isLocalDrive(destinationConnectionId) && ticketResponse.status === 404 && (detail === undefined || detail === "Not Found");
+      if (isOlderCompanion) {
+        logger.warn(
+          "Cross-backend transfer destination requires Companion update",
+          { direction, phase: "ticket", category: "companion_update_required" },
+          "file-browser"
+        );
+        return {
+          sourceFingerprint: null,
+          result: {
+            status: "failed",
+            replaced: false,
+            effects: { source: "unchanged", destination: "unchanged" },
+            error: { code: "unavailable", reason: "companion-update-required" },
+          },
+        };
+      }
+      if (ticketResponse.status === 401) {
+        return failed("auth_failed", message ?? "Authentication failed.", "ticket");
+      }
+      if (ticketResponse.status === 403) {
+        return failed("permission_denied", message ?? "Write access to the destination was denied.", "ticket");
+      }
+      if (ticketResponse.status === 503) {
+        return failed("destination_busy", message ?? "Too many active transfers on the destination.", "ticket", true);
+      }
+      return failed("destination_write_failed", message ?? `Transfer destination rejected request (${ticketResponse.status}).`, "ticket");
+    }
+
+    let ticketPayload: { ticket?: unknown; max_block_size?: unknown };
+    try {
+      ticketPayload = (await ticketResponse.json()) as { ticket?: unknown; max_block_size?: unknown };
+    } catch {
+      return failed("protocol_error", "Transfer destination returned an invalid ticket response.", "ticket");
+    }
+    if (typeof ticketPayload.ticket !== "string" || !ticketPayload.ticket) {
+      return failed("protocol_error", "Transfer destination returned an empty transfer ticket.", "ticket");
+    }
+
+    const wsUrl = buildTransferWebSocketUrl(destBaseUrl, destSegment, ticketPayload.ticket);
+    const ws = new WebSocket(wsUrl);
+    ws.binaryType = "arraybuffer";
+
+    type SocketEvent =
+      | { kind: "message"; data: Record<string, unknown> }
+      | { kind: "protocol_error"; detail: string }
+      | { kind: "closed"; code?: number }
+      | { kind: "timeout" }
+      | { kind: "aborted" };
+
+    const incomingQueue: SocketEvent[] = [];
+    let waiter: ((event: SocketEvent) => void) | null = null;
+    let socketClosed = false;
+    let opened = false;
+    let finishSent = false;
+
+    const pushEvent = (event: SocketEvent) => {
+      if (waiter) {
+        const resolve = waiter;
+        waiter = null;
+        resolve(event);
+      } else {
+        incomingQueue.push(event);
+      }
+    };
+
+    const nextSocketEvent = (timeoutMs: number): Promise<SocketEvent> => {
+      const queued = incomingQueue.shift();
+      if (queued) return Promise.resolve(queued);
+      if (socketClosed) return Promise.resolve({ kind: "closed" });
+      return new Promise<SocketEvent>((resolve) => {
+        const timer = window.setTimeout(() => {
+          if (waiter === onEvent) {
+            waiter = null;
+            resolve({ kind: "timeout" });
+          }
+        }, timeoutMs);
+        const onEvent = (event: SocketEvent) => {
+          window.clearTimeout(timer);
+          resolve(event);
+        };
+        waiter = onEvent;
+      });
+    };
+
+    const closeSocketSafely = (sendCancel = false) => {
       try {
-        bufferedBody = await new Response(relayStream).blob();
+        if (sendCancel && ws.readyState === WebSocket.OPEN && !finishSent) {
+          ws.send(JSON.stringify({ type: "cancel" }));
+        }
+      } catch {
+        // Best-effort cancellation before closing.
+      }
+      try {
+        if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
+          ws.close();
+        }
+      } catch {
+        // Ignore close errors during teardown.
+      }
+    };
+
+    const sourceAbortController = new AbortController();
+    const onAbort = () => {
+      sourceAbortController.abort();
+      if (!finishSent) {
+        pushEvent({ kind: "aborted" });
+        closeSocketSafely(true);
+      }
+    };
+    options.signal?.addEventListener("abort", onAbort, { once: true });
+
+    const openPromise = new Promise<boolean>((resolve) => {
+      ws.onopen = () => {
+        opened = true;
+        resolve(true);
+      };
+      ws.onmessage = (event: MessageEvent) => {
+        if (typeof event.data !== "string") {
+          pushEvent({ kind: "protocol_error", detail: "Unexpected binary response from transfer destination." });
+          return;
+        }
+        try {
+          const parsed = JSON.parse(event.data) as unknown;
+          if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+            pushEvent({ kind: "protocol_error", detail: "Invalid control message from transfer destination." });
+            return;
+          }
+          if ((parsed as Record<string, unknown>)["type"] === "result") {
+            sourceAbortController.abort();
+          }
+          pushEvent({ kind: "message", data: parsed as Record<string, unknown> });
+        } catch {
+          pushEvent({ kind: "protocol_error", detail: "Malformed JSON message from transfer destination." });
+        }
+      };
+      ws.onerror = () => {
+        if (!opened) {
+          socketClosed = true;
+          resolve(false);
+        }
+      };
+      ws.onclose = (closeEvent: CloseEvent) => {
+        socketClosed = true;
+        if (!finishSent) {
+          sourceAbortController.abort();
+        }
+        if (!opened) {
+          resolve(false);
+        } else {
+          pushEvent({ kind: "closed", code: closeEvent.code });
+        }
+      };
+    });
+
+    const handleServerTerminalMessage = async (
+      msg: Record<string, unknown>,
+      sourceFingerprint: string | null
+    ): Promise<{ result: ContentTransferResult; sourceFingerprint: string | null }> => {
+      const rawResult = msg["result"] as ContentTransferResult | undefined;
+      const httpStatus = typeof msg["http_status"] === "number" ? msg["http_status"] : undefined;
+      const category = typeof msg["category"] === "string" ? (msg["category"] as TransferErrorCategory) : undefined;
+      const retryable = typeof msg["retryable"] === "boolean" ? msg["retryable"] : undefined;
+      if (!rawResult || typeof rawResult !== "object") {
+        return failed("protocol_error", "Transfer destination returned an invalid result.", "finish");
+      }
+      if (httpStatus === 409 || (rawResult.status === "failed" && rawResult.error.code === "conflict")) {
+        const existingFile = await this.getFileInfo(destinationConnectionId, destinationPath).catch(() => null);
+        if (existingFile) {
+          throw this.createTransferConflictError(existingFile, sourceInfo);
+        }
+      }
+      const normalized = this.normalizeTransferResult(rawResult);
+      if (normalized.status === "failed" && normalized.error.code === "transport" && (category || retryable !== undefined)) {
+        logger.warn(
+          "Cross-backend transfer failed",
+          { direction, phase: "destination", category: category ?? "destination_write_failed" },
+          "file-browser"
+        );
+        return {
+          sourceFingerprint,
+          result: {
+            ...normalized,
+            error: {
+              ...normalized.error,
+              ...(category ? { category } : {}),
+              ...(retryable !== undefined ? { retryable } : {}),
+            },
+          },
+        };
+      }
+      return { sourceFingerprint, result: normalized };
+    };
+
+    try {
+      const connected = await openPromise;
+      if (!connected) {
+        if (options.signal?.aborted) return cancelled();
+        return failed(
+          "websocket_upgrade_blocked",
+          "The WebSocket transfer connection could not be established after ticket issuance.",
+          "connect"
+        );
+      }
+      if (options.signal?.aborted) {
+        closeSocketSafely(true);
+        return cancelled();
+      }
+
+      ws.send(
+        JSON.stringify({
+          type: "start",
+          path: destinationPath,
+          expected_size: expectedSize,
+          source_modified_at: sourceInfo.modified_at ?? null,
+          target_resolution_policy: targetResolutionPolicy,
+        })
+      );
+
+      const startReply = await nextSocketEvent(INACTIVITY_TIMEOUT_MS);
+      if (startReply.kind === "aborted" || options.signal?.aborted) return cancelled();
+      if (startReply.kind === "timeout") return failed("destination_write_failed", "Transfer destination timed out before start.", "start");
+      if (startReply.kind === "closed") return failed("connection_failed", "Transfer connection closed before ready.", "start");
+      if (startReply.kind === "protocol_error") return failed("protocol_error", startReply.detail, "start");
+
+      if (startReply.data["type"] === "result") {
+        return await handleServerTerminalMessage(startReply.data, null);
+      }
+      if (startReply.data["type"] !== "ready") {
+        return failed("protocol_error", "Unexpected start response from transfer destination.", "start");
+      }
+      const advertisedLimit = startReply.data["max_block_size"];
+      if (typeof advertisedLimit !== "number" || !Number.isSafeInteger(advertisedLimit) || advertisedLimit < 1) {
+        return failed("protocol_error", "Transfer destination advertised an invalid block size.", "start");
+      }
+      const maxBlockSize = Math.min(advertisedLimit, MAX_BINARY_BLOCK_BYTES);
+
+      // Refresh credentials again if needed before opening the source download stream.
+      try {
+        await authSession.refreshIfNeeded();
+      } catch (error) {
+        closeSocketSafely(true);
+        return failed("auth_failed", error instanceof Error ? error.message : "Authentication refresh failed.", "download");
+      }
+      if (options.signal?.aborted) {
+        closeSocketSafely(true);
+        return cancelled();
+      }
+
+      const resolveEarlyDestinationEvent = async (
+        fingerprint: string | null
+      ): Promise<{ result: ContentTransferResult; sourceFingerprint: string | null } | null> => {
+        if (incomingQueue.length === 0 && !socketClosed) {
+          return null;
+        }
+        const early = await nextSocketEvent(0);
+        if (early.kind === "message" && early.data["type"] === "result") {
+          return await handleServerTerminalMessage(early.data, fingerprint);
+        }
+        if (early.kind === "protocol_error") {
+          return failed("protocol_error", early.detail, "stream");
+        }
+        return failed("connection_failed", "Transfer connection closed unexpectedly.", "stream");
+      };
+
+      let sourceResponse: Response;
+      try {
+        sourceResponse = await this.fetchRawFileStream(sourceConnectionId, sourcePath, {
+          signal: sourceAbortController.signal,
+        });
       } catch (error) {
         if (options.signal?.aborted) {
-          return { status: "cancelled", replaced: false, effects: { source: "unchanged", destination: "unchanged" } };
+          closeSocketSafely(true);
+          return cancelled();
         }
-        return {
-          status: "failed",
-          replaced: false,
-          effects: { source: "unchanged", destination: "unchanged" },
-          error: {
-            code: "transport",
-            detail: `Transfer source stream failed: ${error instanceof Error ? error.message : "unknown error"}`,
-          },
-        };
+        const earlyOnDownloadError = await resolveEarlyDestinationEvent(null);
+        if (earlyOnDownloadError) {
+          closeSocketSafely(false);
+          return earlyOnDownloadError;
+        }
+        closeSocketSafely(true);
+        return failed(
+          "source_read_failed",
+          `Transfer source download failed: ${error instanceof Error ? error.message : "unknown error"}`,
+          "download"
+        );
       }
-      if (bufferedBody.size !== expectedSize) {
-        return {
-          status: "failed",
-          replaced: false,
-          effects: { source: "unchanged", destination: "unchanged" },
-          error: {
-            code: "transport",
-            detail: `Transfer source size mismatch: expected ${expectedSize} bytes but received ${bufferedBody.size} bytes`,
-          },
-        };
+
+      const sourceFingerprint = sourceResponse.headers.get(SOURCE_FINGERPRINT_HEADER);
+      if (!sourceResponse.body) {
+        closeSocketSafely(true);
+        return failed("source_read_failed", "Transfer source did not return a readable stream.", "download");
       }
+
+      const reader = sourceResponse.body.getReader();
+      let bytesSent = 0;
+      const pendingParts: Uint8Array[] = [];
+      let pendingBytes = 0;
+
+      const sendBlockAndAwaitAck = async (
+        block: Uint8Array
+      ): Promise<{ result: ContentTransferResult; sourceFingerprint: string | null } | null> => {
+        if (block.byteLength === 0 || block.byteLength > maxBlockSize) {
+          return failed("protocol_error", "Internal transfer block size out of bounds.", "stream");
+        }
+        if (bytesSent + block.byteLength > expectedSize) {
+          return failed("source_read_failed", `Transfer source size mismatch: expected ${expectedSize} bytes but received more.`, "stream");
+        }
+        bytesSent += block.byteLength;
+        ws.send(block.buffer instanceof ArrayBuffer ? (block as Uint8Array<ArrayBuffer>) : new Uint8Array(block));
+        const reply = await nextSocketEvent(INACTIVITY_TIMEOUT_MS);
+        if (reply.kind === "aborted" || options.signal?.aborted) return cancelled();
+        if (reply.kind === "timeout")
+          return failed("destination_write_failed", "Transfer destination timed out acknowledging data.", "stream");
+        if (reply.kind === "closed") return failed("connection_failed", "Transfer connection closed before completion.", "stream");
+        if (reply.kind === "protocol_error") return failed("protocol_error", reply.detail, "stream");
+        if (reply.data["type"] === "result") {
+          return await handleServerTerminalMessage(reply.data, sourceFingerprint);
+        }
+        if (reply.data["type"] !== "ack" || reply.data["bytes_received"] !== bytesSent) {
+          return failed("protocol_error", "Transfer destination returned an invalid byte acknowledgment.", "stream");
+        }
+        options.onProgress?.(bytesSent, expectedSize);
+        return null;
+      };
+
+      const assemblePending = (): Uint8Array => {
+        if (pendingParts.length === 1) {
+          const single = pendingParts[0]!;
+          pendingParts.length = 0;
+          pendingBytes = 0;
+          return single;
+        }
+        const merged = new Uint8Array(pendingBytes);
+        let offset = 0;
+        for (const part of pendingParts) {
+          merged.set(part, offset);
+          offset += part.byteLength;
+        }
+        pendingParts.length = 0;
+        pendingBytes = 0;
+        return merged;
+      };
+
+      try {
+        while (true) {
+          if (options.signal?.aborted) {
+            closeSocketSafely(true);
+            return cancelled();
+          }
+          // Check if the destination already sent an early terminal message or closed.
+          const earlyBeforeRead = await resolveEarlyDestinationEvent(sourceFingerprint);
+          if (earlyBeforeRead) return earlyBeforeRead;
+
+          let readResult: ReadableStreamReadResult<Uint8Array>;
+          try {
+            readResult = await reader.read();
+          } catch (error) {
+            if (options.signal?.aborted) {
+              closeSocketSafely(true);
+              return cancelled();
+            }
+            const earlyOnReadError = await resolveEarlyDestinationEvent(sourceFingerprint);
+            if (earlyOnReadError) {
+              closeSocketSafely(false);
+              return earlyOnReadError;
+            }
+            closeSocketSafely(true);
+            return failed(
+              "source_read_failed",
+              `Transfer source stream failed: ${error instanceof Error ? error.message : "unknown error"}`,
+              "stream"
+            );
+          }
+
+          if (readResult.done) {
+            break;
+          }
+          const chunk = readResult.value;
+          if (!chunk || chunk.byteLength === 0) {
+            continue;
+          }
+
+          let offset = 0;
+          while (offset < chunk.byteLength) {
+            const space = maxBlockSize - pendingBytes;
+            const take = Math.min(space, chunk.byteLength - offset);
+            const slice = offset === 0 && take === chunk.byteLength ? chunk : chunk.subarray(offset, offset + take);
+            offset += take;
+
+            if (pendingBytes === 0 && slice.byteLength === maxBlockSize) {
+              const earlyResult = await sendBlockAndAwaitAck(slice);
+              if (earlyResult) return earlyResult;
+            } else {
+              pendingParts.push(slice);
+              pendingBytes += slice.byteLength;
+              if (pendingBytes === maxBlockSize) {
+                const earlyResult = await sendBlockAndAwaitAck(assemblePending());
+                if (earlyResult) return earlyResult;
+              }
+            }
+          }
+        }
+
+        if (pendingBytes > 0) {
+          const earlyResult = await sendBlockAndAwaitAck(assemblePending());
+          if (earlyResult) return earlyResult;
+        }
+      } finally {
+        await reader.cancel().catch(() => undefined);
+      }
+
+      if (bytesSent !== expectedSize) {
+        closeSocketSafely(true);
+        return failed(
+          "source_read_failed",
+          `Transfer source size mismatch: expected ${expectedSize} bytes but received ${bytesSent} bytes.`,
+          "finish"
+        );
+      }
+
       if (options.signal?.aborted) {
-        return { status: "cancelled", replaced: false, effects: { source: "unchanged", destination: "unchanged" } };
+        closeSocketSafely(true);
+        return cancelled();
       }
-      destinationBody = bufferedBody;
+
+      finishSent = true;
+      ws.send(JSON.stringify({ type: "finish", bytes_sent: bytesSent }));
+
+      const finalEvent = await nextSocketEvent(INACTIVITY_TIMEOUT_MS);
+      if (finalEvent.kind !== "message" || finalEvent.data["type"] !== "result") {
+        logger.warn(
+          "Cross-backend transfer publication confirmation lost",
+          { direction, phase: "finish", category: "destination_write_failed" },
+          "file-browser"
+        );
+        return {
+          sourceFingerprint,
+          result: {
+            status: "outcome_unknown",
+            replaced: false,
+            effects: { source: "unchanged", destination: "unknown" },
+            uncertainPhase: "publication",
+          },
+        };
+      }
+      return await handleServerTerminalMessage(finalEvent.data, sourceFingerprint);
+    } finally {
+      options.signal?.removeEventListener("abort", onAbort);
+      sourceAbortController.abort();
+      closeSocketSafely(false);
     }
-    let destinationResponse: Response;
+  }
+
+  private async removeVerifiedSourceFile(
+    direction: "smb-to-local" | "local-to-smb",
+    sourceConnectionId: string,
+    sourcePath: string,
+    sourceFingerprint: string | null,
+    destinationResult: Extract<ContentTransferResult, { status: "completed" }>,
+    signal?: AbortSignal
+  ): Promise<ContentTransferResult> {
+    const retained = (detail: string): ContentTransferResult => ({
+      status: "completed_with_source_retained",
+      replaced: destinationResult.replaced,
+      effects: { source: "unchanged", destination: "mutated" },
+      error: { code: "source_delete_failed", detail },
+    });
+
+    const uncertain = (): ContentTransferResult => {
+      logger.warn(
+        "Cross-backend move source deletion outcome uncertain",
+        { direction, phase: "remove_source", category: "source_read_failed" },
+        "file-browser"
+      );
+      return {
+        status: "outcome_unknown",
+        replaced: destinationResult.replaced,
+        effects: { source: "unknown", destination: "mutated" },
+        uncertainPhase: "source_delete",
+      };
+    };
+
+    if (signal?.aborted) {
+      return retained("Move was cancelled after destination publication; the original file was kept.");
+    }
+    if (!sourceFingerprint) {
+      return retained("The copy succeeded, but the original file could not be verified for removal.");
+    }
+
+    if (!isLocalDrive(sourceConnectionId)) {
+      try {
+        await authSession.refreshIfNeeded();
+      } catch {
+        return retained("The copy succeeded, and the original file was kept because authentication could not be refreshed.");
+      }
+      if (signal?.aborted) {
+        return retained("Move was cancelled after destination publication; the original file was kept.");
+      }
+    }
+
+    const deleteUrl = `${getBaseUrl(sourceConnectionId)}/browse/${getBrowseSegment(sourceConnectionId)}/remove-verified-file`;
+    let headers: Record<string, string>;
     try {
-      destinationResponse = await fetch(destinationUrl, {
-        method: "POST",
-        headers: { ...destinationHeaders, "Content-Type": "application/octet-stream" },
-        body: destinationBody,
-        duplex: "half",
-        signal: options.signal,
-      } as RequestInit & { duplex: "half" });
+      headers = await this.getTransferFetchHeaders(sourceConnectionId, "POST", deleteUrl);
     } catch {
-      if (options.signal?.aborted) {
-        return { status: "outcome_unknown", replaced: false, effects: { source: "unchanged", destination: "unknown" } };
-      }
-      return { status: "outcome_unknown", replaced: false, effects: { source: "unknown", destination: "unknown" } };
+      return retained("The copy succeeded, and the original file was kept because deletion could not be signed.");
     }
-    return this.resolveTransferResponse(destinationResponse, destinationConnectionId, destinationPath, sourceInfo);
+    if (signal?.aborted) {
+      return retained("Move was cancelled after destination publication; the original file was kept.");
+    }
+
+    let response: Response;
+    try {
+      response = await fetch(deleteUrl, {
+        method: "POST",
+        redirect: "manual",
+        headers: { ...headers, "Content-Type": "application/json" },
+        body: JSON.stringify({ path: sourcePath, fingerprint: sourceFingerprint }),
+      });
+    } catch {
+      return uncertain();
+    }
+
+    if (response.status === 204 && response.type !== "opaqueredirect") {
+      return { ...destinationResult, effects: { source: "mutated", destination: "mutated" } };
+    }
+    if (response.type === "opaqueredirect" || response.ok || (response.status >= 300 && response.status < 400)) {
+      return uncertain();
+    }
+
+    const { detail, code, message } = await this.parseErrorResponse(response);
+    const isOlderCompanionMissingRoute =
+      isLocalDrive(sourceConnectionId) && response.status === 404 && (detail === undefined || detail === "Not Found");
+    if (isOlderCompanionMissingRoute) {
+      return retained("The copy succeeded, and the original file was kept because Companion needs an update.");
+    }
+    if (response.status === 403 || response.status === 401 || response.status === 400) {
+      return retained(message ?? "The copy succeeded, and the original file was kept.");
+    }
+    if (response.status === 409) {
+      if (code && VERIFIED_DELETE_UNCERTAIN_CODES.has(code)) {
+        return uncertain();
+      }
+      if (code && VERIFIED_DELETE_CONFIRMED_UNCHANGED_CODES.has(code)) {
+        return retained(message ?? "The copy succeeded, and the original file was kept because it changed.");
+      }
+    }
+    return uncertain();
   }
 
   private async resolveTransferResponse(

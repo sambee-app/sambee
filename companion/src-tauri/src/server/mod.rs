@@ -7,6 +7,7 @@
 pub mod archive;
 pub mod archive_sessions;
 pub mod auth;
+pub mod cross_backend_transfer_contract;
 pub mod directory_index;
 mod directory_manager;
 pub mod directory_policy;
@@ -73,6 +74,12 @@ pub enum DownloadIntentTarget {
 pub struct DownloadIntent {
     pub origin: String,
     pub target: DownloadIntentTarget,
+    pub expires_at: Instant,
+}
+
+pub struct TransferWsTicket {
+    pub origin: String,
+    pub drive: String,
     pub expires_at: Instant,
 }
 
@@ -179,7 +186,10 @@ fn build_router(state: Arc<AppState>) -> Router {
             header::ORIGIN,
             header::HeaderName::from_static("x-companion-secret"),
             header::HeaderName::from_static("x-companion-timestamp"),
-        ]);
+        ])
+        .expose_headers([header::HeaderName::from_static(
+            cross_backend_transfer_contract::SOURCE_FINGERPRINT_HEADER,
+        )]);
 
     let public_routes = Router::new()
         .route(
@@ -233,6 +243,10 @@ fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/browse/{drive}/rename", axum::routing::post(handlers::browse_rename))
         .route("/api/browse/{drive}/create", axum::routing::post(handlers::browse_create))
         .merge(transfer_routes())
+        .route(
+            "/api/browse/{drive}/transfer-ws/v1/ticket",
+            axum::routing::post(handlers::create_transfer_ws_ticket),
+        )
         .route("/api/browse/{drive}/open", axum::routing::post(handlers::browse_open))
         .route(
             "/api/browse/{drive}/directories",
@@ -310,8 +324,11 @@ fn build_router(state: Arc<AppState>) -> Router {
         )
         .layer(axum::middleware::from_fn_with_state(state.clone(), auth::require_auth_or_query));
 
-    // WebSocket route — uses query-param auth (browser WS API has no custom headers).
-    let ws_routes = Router::new().route("/api/ws", axum::routing::get(handlers::ws_upgrade));
+    // WebSocket routes — use query-param auth or single-use ticket (browser WS API has no custom headers).
+    let ws_routes = Router::new().route("/api/ws", axum::routing::get(handlers::ws_upgrade)).route(
+        "/api/browse/{drive}/transfer-ws/v1",
+        axum::routing::get(handlers::browse_transfer_ws_upgrade),
+    );
 
     let router = Router::new()
         .merge(public_routes)
@@ -362,6 +379,10 @@ where
     Router::new()
         .route("/api/browse/{drive}/item", axum::routing::delete(handlers::browse_delete))
         .route("/api/browse/{drive}/file", axum::routing::delete(handlers::browse_delete_file))
+        .route(
+            "/api/browse/{drive}/remove-verified-file",
+            axum::routing::post(handlers::browse_remove_verified_file),
+        )
         .route(
             "/api/browse/{drive}/empty-directory",
             axum::routing::delete(handlers::browse_delete_empty_directory),
@@ -653,5 +674,268 @@ mod tests {
             .expect("router should handle the request");
 
         assert_eq!(response.status(), axum::http::StatusCode::METHOD_NOT_ALLOWED);
+    }
+
+    async fn ws_client_connect(
+        addr: std::net::SocketAddr,
+        path_and_query: &str,
+        origin: Option<&str>,
+    ) -> Result<tokio::net::TcpStream, String> {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+        let origin_line = origin.map(|o| format!("Origin: {o}\r\n")).unwrap_or_default();
+        let request = format!(
+            "GET {path_and_query} HTTP/1.1\r\nHost: {addr}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n{origin_line}\r\n"
+        );
+        stream.write_all(request.as_bytes()).await.unwrap();
+        let mut header_buf = Vec::new();
+        let mut byte = [0u8; 1];
+        while !header_buf.ends_with(b"\r\n\r\n") {
+            let n = stream.read(&mut byte).await.unwrap();
+            assert!(n > 0, "unexpected EOF during handshake");
+            header_buf.push(byte[0]);
+        }
+        let response_head = String::from_utf8_lossy(&header_buf).to_string();
+        if response_head.starts_with("HTTP/1.1 101 ") {
+            Ok(stream)
+        } else {
+            Err(response_head)
+        }
+    }
+
+    async fn ws_send_masked_frame(stream: &mut tokio::net::TcpStream, opcode: u8, payload: &[u8]) {
+        use tokio::io::AsyncWriteExt;
+        let mask = [0x37u8, 0xfa, 0x21, 0x3d];
+        let mut frame = Vec::with_capacity(payload.len() + 14);
+        frame.push(0x80 | opcode);
+        if payload.len() < 126 {
+            frame.push(0x80 | (payload.len() as u8));
+        } else if payload.len() <= u16::MAX as usize {
+            frame.push(0x80 | 126);
+            frame.extend_from_slice(&(payload.len() as u16).to_be_bytes());
+        } else {
+            frame.push(0x80 | 127);
+            frame.extend_from_slice(&(payload.len() as u64).to_be_bytes());
+        }
+        frame.extend_from_slice(&mask);
+        for (idx, b) in payload.iter().enumerate() {
+            frame.push(b ^ mask[idx & 3]);
+        }
+        stream.write_all(&frame).await.unwrap();
+    }
+
+    async fn ws_read_server_frame(stream: &mut tokio::net::TcpStream) -> Option<(u8, Vec<u8>)> {
+        use tokio::io::AsyncReadExt;
+        let mut hdr = [0u8; 2];
+        if stream.read_exact(&mut hdr).await.is_err() {
+            return None;
+        }
+        let opcode = hdr[0] & 0x0f;
+        let len_byte = hdr[1] & 0x7f;
+        let payload_len = match len_byte {
+            0..=125 => len_byte as usize,
+            126 => {
+                let mut ext = [0u8; 2];
+                stream.read_exact(&mut ext).await.ok()?;
+                u16::from_be_bytes(ext) as usize
+            }
+            _ => {
+                let mut ext = [0u8; 8];
+                stream.read_exact(&mut ext).await.ok()?;
+                u64::from_be_bytes(ext) as usize
+            }
+        };
+        let mut payload = vec![0u8; payload_len];
+        stream.read_exact(&mut payload).await.ok()?;
+        Some((opcode, payload))
+    }
+
+    async fn ws_read_json(stream: &mut tokio::net::TcpStream) -> serde_json::Value {
+        loop {
+            let (opcode, payload) = ws_read_server_frame(stream).await.expect("expected WS frame");
+            if opcode == 0x9 {
+                // Reply to ping with pong.
+                ws_send_masked_frame(stream, 0xA, &payload).await;
+                continue;
+            }
+            assert_eq!(opcode, 0x1, "expected text frame, got opcode {opcode}");
+            return serde_json::from_slice(&payload).unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn companion_transfer_ws_and_verified_delete_end_to_end() {
+        use super::{cross_backend_transfer_contract, handlers, PairingState};
+        use std::sync::Arc;
+
+        let (temporary, drive, _delete_router) = deletion_fixture();
+        let root = temporary.path().join("drive");
+        let pairing = Arc::new(PairingState::new_with_memory_keychain());
+        let origin = "https://sambee.example";
+        pairing.set_test_secret(origin, "test-secret");
+        pairing.set_test_authority(Some("https://other.example"));
+
+        let indexes = super::directory_manager::LocalDirectoryManager::new(temporary.path().join("ws-private")).unwrap();
+        let ws_state = handlers::TransferWsState {
+            pairing: Arc::clone(&pairing),
+            directory_indexes: Arc::clone(&indexes),
+        };
+        let app = Router::new()
+            .route(
+                "/api/browse/{drive}/transfer-ws/v1/ticket",
+                axum::routing::post(handlers::create_transfer_ws_ticket),
+            )
+            .route(
+                "/api/browse/{drive}/transfer-ws/v1",
+                axum::routing::get(handlers::browse_transfer_ws_upgrade),
+            )
+            .with_state(ws_state)
+            .merge(
+                Router::new()
+                    .route("/api/viewer/{drive}/download", axum::routing::get(handlers::viewer_download))
+                    .merge(delete_routes().with_state(handlers::DirectoryMutationState(indexes))),
+            );
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server_task = tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+
+        let client = reqwest::Client::new();
+        let issue_ticket = |client: &reqwest::Client, drive: &str| {
+            let url = format!("http://{addr}/api/browse/{drive}/transfer-ws/v1/ticket");
+            client.post(url).header("Origin", origin).send()
+        };
+
+        // 1. Unknown drive returns structured JSON 404 (distinct from unregistered route 404).
+        let unknown = issue_ticket(&client, "no-such-drive").await.unwrap();
+        assert_eq!(unknown.status(), StatusCode::NOT_FOUND);
+        let unknown_body: serde_json::Value = unknown.json().await.unwrap();
+        assert_eq!(unknown_body["code"], errors::FILE_UNAVAILABLE_CODE);
+
+        // 2. Origin mismatch rejected before WebSocket upgrade (HTTP 403).
+        let t_origin: serde_json::Value = issue_ticket(&client, &drive).await.unwrap().json().await.unwrap();
+        let ticket_str = t_origin["ticket"].as_str().unwrap();
+        let rejected = ws_client_connect(
+            addr,
+            &format!("/api/browse/{drive}/transfer-ws/v1?ticket={ticket_str}"),
+            Some("https://evil.example"),
+        )
+        .await
+        .unwrap_err();
+        assert!(rejected.starts_with("HTTP/1.1 403 "));
+
+        // 3. Multi-block WebSocket transfer succeeds with ready/ack/result.
+        let mut ws = ws_client_connect(
+            addr,
+            &format!("/api/browse/{drive}/transfer-ws/v1?ticket={ticket_str}"),
+            Some(origin),
+        )
+        .await
+        .unwrap();
+        ws_send_masked_frame(
+            &mut ws,
+            0x1,
+            br#"{"type":"start","path":"hello.txt","expected_size":11,"source_modified_at":"2026-09-07T12:00:00Z","target_resolution_policy":"ask"}"#,
+        )
+        .await;
+        assert_eq!(ws_read_json(&mut ws).await["type"], "ready");
+        ws_send_masked_frame(&mut ws, 0x2, b"hello ").await;
+        assert_eq!(ws_read_json(&mut ws).await, serde_json::json!({"type": "ack", "bytes_received": 6}));
+        ws_send_masked_frame(&mut ws, 0x2, b"world").await;
+        assert_eq!(
+            ws_read_json(&mut ws).await,
+            serde_json::json!({"type": "ack", "bytes_received": 11})
+        );
+        ws_send_masked_frame(&mut ws, 0x1, br#"{"type":"finish","bytes_sent":11}"#).await;
+        let done = ws_read_json(&mut ws).await;
+        assert_eq!(done["result"]["status"], "completed");
+        assert_eq!(std::fs::read(root.join("hello.txt")).unwrap(), b"hello world");
+
+        // 4. viewer_download emits handle-derived X-Sambee-Source-Fingerprint, and remove-verified-file deletes it.
+        let dl = client
+            .get(format!("http://{addr}/api/viewer/{drive}/download?path=hello.txt"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(dl.status(), StatusCode::OK);
+        let fp = dl
+            .headers()
+            .get(cross_backend_transfer_contract::SOURCE_FINGERPRINT_HEADER)
+            .expect("source fingerprint header present")
+            .to_str()
+            .unwrap()
+            .to_string();
+        assert_eq!(dl.bytes().await.unwrap().as_ref(), b"hello world");
+
+        let del = client
+            .post(format!("http://{addr}/api/browse/{drive}/remove-verified-file"))
+            .json(&serde_json::json!({"path": "hello.txt", "fingerprint": fp}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(del.status(), StatusCode::NO_CONTENT);
+        assert!(!root.join("hello.txt").exists());
+
+        // 5. Premature disconnect after sending all bytes without finish discards stage and never commits.
+        let t_premature: serde_json::Value = issue_ticket(&client, &drive).await.unwrap().json().await.unwrap();
+        let mut ws2 = ws_client_connect(
+            addr,
+            &format!(
+                "/api/browse/{drive}/transfer-ws/v1?ticket={}",
+                t_premature["ticket"].as_str().unwrap()
+            ),
+            Some(origin),
+        )
+        .await
+        .unwrap();
+        ws_send_masked_frame(&mut ws2, 0x1, br#"{"type":"start","path":"uncommitted.txt","expected_size":4}"#).await;
+        assert_eq!(ws_read_json(&mut ws2).await["type"], "ready");
+        ws_send_masked_frame(&mut ws2, 0x2, b"1234").await;
+        assert_eq!(ws_read_json(&mut ws2).await["bytes_received"], 4);
+        drop(ws2);
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        assert!(!root.join("uncommitted.txt").exists());
+
+        // 6. Oversized binary frame (> 1 MiB) is rejected by Axum WebSocketUpgrade limit and never commits.
+        let t_big: serde_json::Value = issue_ticket(&client, &drive).await.unwrap().json().await.unwrap();
+        let mut ws3 = ws_client_connect(
+            addr,
+            &format!("/api/browse/{drive}/transfer-ws/v1?ticket={}", t_big["ticket"].as_str().unwrap()),
+            Some(origin),
+        )
+        .await
+        .unwrap();
+        ws_send_masked_frame(&mut ws3, 0x1, br#"{"type":"start","path":"too-big.bin","expected_size":1048577}"#).await;
+        assert_eq!(ws_read_json(&mut ws3).await["type"], "ready");
+        let oversized = vec![0xABu8; 1_048_577];
+        ws_send_masked_frame(&mut ws3, 0x2, &oversized).await;
+        let _ = ws_read_server_frame(&mut ws3).await;
+        drop(ws3);
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        assert!(!root.join("too-big.bin").exists());
+
+        // 7. Mid-transfer unpair rejects commit with auth_failed and discards stage.
+        let t_unpair: serde_json::Value = issue_ticket(&client, &drive).await.unwrap().json().await.unwrap();
+        let mut ws4 = ws_client_connect(
+            addr,
+            &format!("/api/browse/{drive}/transfer-ws/v1?ticket={}", t_unpair["ticket"].as_str().unwrap()),
+            Some(origin),
+        )
+        .await
+        .unwrap();
+        ws_send_masked_frame(&mut ws4, 0x1, br#"{"type":"start","path":"unpaired.txt","expected_size":3}"#).await;
+        assert_eq!(ws_read_json(&mut ws4).await["type"], "ready");
+        ws_send_masked_frame(&mut ws4, 0x2, b"abc").await;
+        assert_eq!(ws_read_json(&mut ws4).await["bytes_received"], 3);
+        pairing.unpair_for_test(origin).unwrap();
+        ws_send_masked_frame(&mut ws4, 0x1, br#"{"type":"finish","bytes_sent":3}"#).await;
+        let revoked = ws_read_json(&mut ws4).await;
+        assert_eq!(revoked["http_status"], 401);
+        assert_eq!(revoked["category"], "auth_failed");
+        assert!(!root.join("unpaired.txt").exists());
+
+        server_task.abort();
     }
 }

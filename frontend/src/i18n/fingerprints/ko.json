@@ -1750,5 +1750,14 @@
   "fileBrowser.companionStatus.confirm.conflictCopyAlreadyConfirmed": "7ca635544b481eb6195cf1bf9a89f492ac5c5657f6b808e564c6754ea3a7e8ea",
   "fileBrowser.companionStatus.confirm.conflictCopyAlreadyConfirmedAtPath": "5c1397eaad91ac14baf62f7d543a6694a7a7e507df2dfce5ca158767847c3545",
   "fileBrowser.companionStatus.confirm.keepLocalCopyOnly": "4d5774a8d760e66956528ca87e5eb4e9ccbaae4fda020593a65ddef95e62f234",
-  "fileBrowser.companionStatus.confirm.resumeEditingSession": "992d0de7d516f8a73c2b6b7d3bbfbfe7fb80490a93883b128f69a2ffc0e03a5a"
+  "fileBrowser.companionStatus.confirm.resumeEditingSession": "992d0de7d516f8a73c2b6b7d3bbfbfe7fb80490a93883b128f69a2ffc0e03a5a",
+  "fileBrowser.copyMove.errorCompanionUpdateRequired": "cf7312b37c2fdd7b9d6e14cc0b44c84b2c14fc95aa4ae5ae6cc5e90bcb505c01",
+  "fileBrowser.copyMove.errorWebSocketUpgradeBlocked": "fb295f985fcad700bc5b0c9c845de5abf1716cf80751aa64a2f41727c976c2a7",
+  "fileBrowser.copyMove.errorConnectionFailed": "9bf17f419cf75d005dd9def91286a9e6638efb763478c1b19e28ebe45d4f9798",
+  "fileBrowser.copyMove.errorDestinationBusy": "f950cdcc722b9cbda4f8f49f311c906e833f316141e79f3c7248ad5d3e0e09e7",
+  "fileBrowser.copyMove.errorAuthFailed": "ee1b526688b2845eb8005ce57aba9cf6c7872ba143f3daf5e3f866fb9c3647b5",
+  "fileBrowser.copyMove.errorPermissionDenied": "390a2f1fe5947670f7b9b2dc0f6edabb04675b3df2fcbdafcf3da84fe2474824",
+  "fileBrowser.copyMove.warningSourceRetained": "b89777d818a823659a2b09816966ac08b5ae5c23e1ab90aaef27a8cd84855bbe",
+  "fileBrowser.copyMove.errorOutcomeUnknownPublication": "25625fc6eddfe0794b7226943de11a7dc070037b4799976fef4075c060f836dd",
+  "fileBrowser.copyMove.errorOutcomeUnknownSourceDelete": "eed5b8263d3aeadccf7e1b1ca87c25d6491f3a4e889aef12727baf8d21034ca2"
 }

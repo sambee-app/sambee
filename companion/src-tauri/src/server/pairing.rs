@@ -12,7 +12,7 @@ use log::{info, warn};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use super::DownloadIntent;
+use super::{DownloadIntent, TransferWsTicket};
 
 #[derive(Clone, Copy)]
 pub enum VerifiedOriginRecordReason {
@@ -75,6 +75,7 @@ pub struct PairingState {
     paired_origins: Mutex<Vec<String>>,
     authority: Mutex<SettingsAuthority>,
     pub(crate) download_intents: Mutex<HashMap<String, DownloadIntent>>,
+    pub(crate) transfer_ws_tickets: Mutex<HashMap<String, TransferWsTicket>>,
 
     pairing_window_cooldown: Duration,
     max_pending_pairings: usize,
@@ -162,6 +163,7 @@ impl PairingState {
             paired_origins: Mutex::new(Vec::new()),
             authority: Mutex::new(SettingsAuthority::default()),
             download_intents: Mutex::new(HashMap::new()),
+            transfer_ws_tickets: Mutex::new(HashMap::new()),
             pairing_window_cooldown: PAIRING_WINDOW_COOLDOWN,
             max_pending_pairings: MAX_PENDING_PAIRINGS,
             #[cfg(test)]
@@ -214,6 +216,7 @@ impl PairingState {
             paired_origins: Mutex::new(Vec::new()),
             authority: Mutex::new(SettingsAuthority::default()),
             download_intents: Mutex::new(HashMap::new()),
+            transfer_ws_tickets: Mutex::new(HashMap::new()),
             pairing_window_cooldown,
             max_pending_pairings,
             test_secrets: None,
@@ -572,6 +575,7 @@ impl PairingState {
         *cached_origins = remaining;
         drop(cached_origins);
         self.download_intents.lock().unwrap().retain(|_, intent| intent.origin != origin);
+        self.transfer_ws_tickets.lock().unwrap().retain(|_, ticket| ticket.origin != origin);
 
         info!("Unpaired origin: {origin}");
         Ok(())

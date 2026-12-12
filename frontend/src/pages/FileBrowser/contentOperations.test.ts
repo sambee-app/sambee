@@ -932,6 +932,54 @@ describe("content operations", () => {
     }
   );
 
+  it("preserves uncertainPhase source_delete when an earlier file already mutated source", async () => {
+    const root = { name: "root", path: "root", type: "directory" };
+    const sourceBackend = {
+      getInfo: vi.fn(async () => root),
+      list: vi.fn().mockResolvedValue({
+        items: [
+          { name: "first.txt", path: "root/first.txt", type: "file" },
+          { name: "second.txt", path: "root/second.txt", type: "file" },
+        ],
+      }),
+      moveWithinBackend: vi
+        .fn()
+        .mockResolvedValueOnce({ status: "completed", replaced: false, effects: { source: "mutated", destination: "mutated" } })
+        .mockResolvedValueOnce({
+          status: "outcome_unknown",
+          replaced: false,
+          effects: { source: "unknown", destination: "mutated" },
+          uncertainPhase: "source_delete",
+        }),
+      removeEmptyDirectory: vi.fn(),
+    };
+    const destinationBackend = {
+      getInfo: vi.fn(async ({ path }: { path: string }) => (path === "output/root" ? root : null)),
+      list: vi.fn().mockResolvedValue({ items: [] }),
+    };
+    const storageRegistry = {
+      resolveItem: vi.fn(({ connectionId, path }) => ({ target: { connectionId }, path })),
+      resolveDirectory: vi.fn(({ connectionId, path }) => ({ target: { connectionId }, path })),
+      getCapabilities: vi.fn(() => ({ writable: true })),
+      getBackend: vi.fn((target: { connectionId: string }) => (target.connectionId === "source" ? sourceBackend : destinationBackend)),
+    };
+    await expect(
+      executeTransferTree(
+        {
+          kind: "move",
+          source: physicalItemHandle("source", "root"),
+          destination: physicalLocation("destination", "output"),
+          onConflict: vi.fn(),
+        },
+        { ...environment, storageRegistry } as never
+      )
+    ).resolves.toMatchObject({
+      status: "outcome_unknown",
+      effects: { source: "mutated", destination: "mutated" },
+      uncertainPhase: "source_delete",
+    });
+  });
+
   it("leaves destination-only merge entries untouched", async () => {
     const root = { name: "root", path: "root", type: "directory" };
     const sourceBackend = {

@@ -17,13 +17,20 @@ from pydantic import BaseModel
 from sqlalchemy import delete
 from sqlmodel import Session, col, select
 
-from app.api._smb_helpers import build_smb_backend, disconnect_backend_safely, file_target_http_error, prepare_file_streamer
+from app.api._smb_helpers import (
+    build_smb_backend,
+    disconnect_backend_safely,
+    file_target_http_error,
+    prepare_download_stream_with_fingerprint,
+    prepare_file_streamer,
+)
 from app.api.companion import (
     COMPANION_ERROR_LOCK_LOST,
     _get_current_companion_operation_user,
     _raise_companion_operation_error,
     _validate_operation_lock_scope,
 )
+from app.core.cross_backend_transfer_contract import SOURCE_FINGERPRINT_HEADER
 from app.core.logging import get_logger, set_user
 from app.core.security import get_current_user_for_token, get_current_user_with_auth_check, oauth2_scheme_optional
 from app.core.system_setting_definitions import SystemSettingKey
@@ -1150,14 +1157,18 @@ async def _stream_download_file(connection_id: uuid.UUID, path: str, current_use
             await disconnect_backend_safely(backend, logger=logger, context=f"download directory check for '{path}'")
             raise file_target_http_error(IsADirectoryError())
 
-        # Stream the file
+        # Stream the file from one opened handle so headers reflect the exact opened object.
+        stream, source_fingerprint, opened_size = await prepare_download_stream_with_fingerprint(backend, path)
         headers = {"Content-Disposition": build_content_disposition("attachment", file_info.name)}
-        if file_info.size:
-            headers["Content-Length"] = str(file_info.size)
+        content_length = opened_size if opened_size is not None else file_info.size
+        if content_length is not None:
+            headers["Content-Length"] = str(content_length)
+        if source_fingerprint is not None:
+            headers[SOURCE_FINGERPRINT_HEADER] = source_fingerprint
 
-        logger.info(f"Streaming file for download: connection_id={connection_id}, path='{path}', size={file_info.size}")
+        logger.info(f"Streaming file for download: connection_id={connection_id}, path='{path}', size={content_length}")
         return StreamingResponse(
-            await prepare_file_streamer(backend, path),
+            stream,
             media_type="application/octet-stream",
             headers=headers,
         )

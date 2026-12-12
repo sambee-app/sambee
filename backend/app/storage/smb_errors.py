@@ -57,6 +57,18 @@ class SMBMutationUncertain(SMBConnectionRetired):
         super().__init__("SMB change confirmation was lost. Check the source before retrying; the change may already be applied.")
 
 
+class SMBTransferStageError(OSError):
+    """A pre-commit stage error left the visible destination unchanged."""
+
+
+class SMBSourceChangedError(OSError):
+    """The source file changed after it was read and was not deleted."""
+
+
+class SMBNotARegularFileError(OSError):
+    """The verified-delete target is a directory or reparse point, not a regular file."""
+
+
 def translate_smb_target_error(error: Exception, path: str) -> Exception:
     """Keep connection failures distinct from missing or inaccessible items."""
     if not isinstance(error, (SMBOSError, SMBResponseException)):

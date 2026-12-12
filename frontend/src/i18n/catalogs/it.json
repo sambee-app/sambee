@@ -2060,7 +2060,16 @@
       "buttonMoving": "Spostamento in corso…",
       "progressCopy": "Copia in corso: {{current}} di {{total}}…",
       "progressMove": "Spostamento in corso: {{current}} di {{total}}…",
-      "errorGeneric": "Operazione non riuscita. Alcuni elementi potrebbero non essere stati elaborati."
+      "errorGeneric": "Operazione non riuscita. Alcuni elementi potrebbero non essere stati elaborati.",
+      "errorCompanionUpdateRequired": "Sambee Companion deve essere aggiornato per trasferire file tra unità locali e condivisioni SMB. Aggiorna Companion e riprova.",
+      "errorWebSocketUpgradeBlocked": "La connessione di trasferimento WebSocket è stata bloccata. Controlla il reverse proxy o la configurazione di rete e inoltra gli upgrade WebSocket per /api/browse/*/transfer-ws/v1.",
+      "errorConnectionFailed": "Impossibile connettersi al provider di archiviazione. Verifica che il server e Sambee Companion siano in esecuzione e riprova.",
+      "errorDestinationBusy": "La condivisione di destinazione ha troppi trasferimenti attivi. Attendi il completamento di un trasferimento e riprova.",
+      "errorAuthFailed": "L'autenticazione o l'associazione di Companion è scaduta. Accedi di nuovo o associa nuovamente Companion e riprova.",
+      "errorPermissionDenied": "Permesso negato sulla destinazione. Controlla i permessi di scrittura e riprova.",
+      "warningSourceRetained": "La copia è stata creata nella destinazione e il file originale è stato mantenuto.",
+      "errorOutcomeUnknownPublication": "L'esito del trasferimento è sconosciuto. Entrambe le posizioni sono state aggiornate. Controlla la destinazione prima di riprovare.",
+      "errorOutcomeUnknownSourceDelete": "L'esito del trasferimento è sconosciuto: la copia è riuscita, ma non è stato possibile confermare la rimozione del file originale. Entrambe le posizioni sono state aggiornate. Verifica se il file originale è stato rimosso."
     },
     "overwriteConflict": {
       "title": "La destinazione esiste già",

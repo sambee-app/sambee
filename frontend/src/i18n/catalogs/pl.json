@@ -2090,7 +2090,16 @@
       "buttonMoving": "Przenoszenie…",
       "progressCopy": "Kopiowanie {{current}} z {{total}}…",
       "progressMove": "Przenoszenie {{current}} z {{total}}…",
-      "errorGeneric": "Operacja się nie powiodła. Niektóre elementy mogły nie zostać przetworzone."
+      "errorGeneric": "Operacja się nie powiodła. Niektóre elementy mogły nie zostać przetworzone.",
+      "errorCompanionUpdateRequired": "Aby przesyłać pliki między dyskami lokalnymi a udziałami SMB, należy zaktualizować Sambee Companion. Zaktualizuj Companion i spróbuj ponownie.",
+      "errorWebSocketUpgradeBlocked": "Połączenie transferu WebSocket zostało zablokowane. Sprawdź konfigurację odwrotnego serwera proxy lub sieci i przekieruj uaktualnienia WebSocket dla /api/browse/*/transfer-ws/v1.",
+      "errorConnectionFailed": "Nie można połączyć się z dostawcą pamięci masowej. Sprawdź, czy serwer i Sambee Companion działają, i spróbuj ponownie.",
+      "errorDestinationBusy": "Docelowy udział ma zbyt wiele aktywnych transferów. Poczekaj na zakończenie transferu i spróbuj ponownie.",
+      "errorAuthFailed": "Uwierzytelnianie lub parowanie Companion wygasło. Zaloguj się lub sparuj Companion ponownie i spróbuj jeszcze raz.",
+      "errorPermissionDenied": "Odmowa dostępu w miejscu docelowym. Sprawdź uprawnienia do zapisu i spróbuj ponownie.",
+      "warningSourceRetained": "Kopia została utworzona w miejscu docelowym, a oryginalny plik został zachowany.",
+      "errorOutcomeUnknownPublication": "Wynik transferu jest nieznany. Odświeżono obie lokalizacje. Sprawdź miejsce docelowe przed ponowną próbą.",
+      "errorOutcomeUnknownSourceDelete": "Wynik transferu jest nieznany: kopiowanie zakończyło się powodzeniem, ale nie można potwierdzić usunięcia oryginalnego pliku. Odświeżono obie lokalizacje. Sprawdź, czy oryginalny plik został usunięty."
     },
     "overwriteConflict": {
       "title": "Element docelowy już istnieje",

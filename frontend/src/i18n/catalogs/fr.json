@@ -2042,7 +2042,16 @@
       "buttonMoving": "Déplacement en cours…",
       "progressCopy": "Copie de l’élément {{current}} sur {{total}}…",
       "progressMove": "Déplacement de l’élément {{current}} sur {{total}}…",
-      "errorGeneric": "L’opération a échoué. Il se peut que certains éléments n’aient pas été traités."
+      "errorGeneric": "L’opération a échoué. Il se peut que certains éléments n’aient pas été traités.",
+      "errorCompanionUpdateRequired": "Sambee Companion doit être mis à jour pour transférer des fichiers entre les lecteurs locaux et les partages SMB. Mettez à jour Companion puis réessayez.",
+      "errorWebSocketUpgradeBlocked": "La connexion de transfert WebSocket a été bloquée. Vérifiez la configuration de votre proxy inverse ou de votre réseau et transférez les mises à niveau WebSocket pour /api/browse/*/transfer-ws/v1.",
+      "errorConnectionFailed": "Impossible de se connecter au fournisseur de stockage. Vérifiez que le serveur et Sambee Companion fonctionnent, puis réessayez.",
+      "errorDestinationBusy": "Le partage de destination compte trop de transferts actifs. Attendez qu'un transfert se termine et réessayez.",
+      "errorAuthFailed": "L'authentification ou l'association de Companion a expiré. Reconnectez-vous ou associez Companion à nouveau, puis réessayez.",
+      "errorPermissionDenied": "Autorisation refusée à la destination. Vérifiez les droits d'écriture et réessayez.",
+      "warningSourceRetained": "La copie a été créée à la destination et le fichier d'origine a été conservé.",
+      "errorOutcomeUnknownPublication": "Le résultat du transfert est inconnu. Les deux emplacements ont été actualisés. Vérifiez la destination avant de réessayer.",
+      "errorOutcomeUnknownSourceDelete": "Le résultat du transfert est inconnu : la copie a réussi, mais la suppression du fichier d'origine n'a pas pu être confirmée. Les deux emplacements ont été actualisés. Vérifiez si le fichier d'origine a été supprimé."
     },
     "overwriteConflict": {
       "title": "La cible existe déjà",

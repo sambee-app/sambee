@@ -100,6 +100,8 @@ def main() -> int:
         host="0.0.0.0",
         port=BACKEND_PORT,
         proxy_headers=False,
+        ws_max_size=1_048_576,
+        ws_per_message_deflate=False,
         reload=True,
         reload_dirs=[str(APP_DIRECTORY)],
     )

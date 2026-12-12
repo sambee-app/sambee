@@ -2087,7 +2087,16 @@
       "buttonMoving": "Moviendo…",
       "progressCopy": "Copiando {{current}} de {{total}}…",
       "progressMove": "Moviendo {{current}} de {{total}}…",
-      "errorGeneric": "Falló la operación. Es posible que no se hayan procesado todos los elementos."
+      "errorGeneric": "Falló la operación. Es posible que no se hayan procesado todos los elementos.",
+      "errorCompanionUpdateRequired": "Debe actualizar Sambee Companion para transferir archivos entre unidades locales y recursos compartidos SMB. Actualice Companion e inténtelo de nuevo.",
+      "errorWebSocketUpgradeBlocked": "Se bloqueó la conexión de transferencia WebSocket. Compruebe la configuración del proxy inverso o de la red y asegúrese de reenviar las actualizaciones WebSocket para /api/browse/*/transfer-ws/v1.",
+      "errorConnectionFailed": "No se pudo conectar con el proveedor de almacenamiento. Compruebe que el servidor y Sambee Companion estén en ejecución e inténtelo de nuevo.",
+      "errorDestinationBusy": "El recurso compartido de destino tiene demasiadas transferencias activas. Espere a que termine una transferencia e inténtelo de nuevo.",
+      "errorAuthFailed": "La autenticación o el emparejamiento de Companion ha caducado. Inicie sesión o empareje Companion de nuevo y vuelva a intentarlo.",
+      "errorPermissionDenied": "Permiso denegado en el destino. Compruebe los permisos de escritura e inténtelo de nuevo.",
+      "warningSourceRetained": "La copia se creó en el destino y el archivo original se conservó.",
+      "errorOutcomeUnknownPublication": "Se desconoce el resultado de la transferencia. Se actualizaron ambas ubicaciones. Compruebe el destino antes de volver a intentarlo.",
+      "errorOutcomeUnknownSourceDelete": "Se desconoce el resultado de la transferencia: la copia se completó, pero no se pudo confirmar la eliminación del archivo original. Se actualizaron ambas ubicaciones. Compruebe si se eliminó el archivo original."
     },
     "overwriteConflict": {
       "title": "El destino ya existe",

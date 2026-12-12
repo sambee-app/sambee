@@ -4,15 +4,16 @@ import secrets
 import threading
 import unicodedata
 import uuid
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path, PurePosixPath
 from time import monotonic
 from typing import Annotated, Literal, NoReturn, Optional
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile, status
-from fastapi.responses import StreamingResponse
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile, WebSocket, WebSocketDisconnect, status
+from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select
@@ -26,11 +27,30 @@ from app.api.companion import (
     _raise_companion_operation_error,
     _validate_operation_lock_scope,
 )
+from app.core.cross_backend_transfer_contract import (
+    INACTIVITY_TIMEOUT_SECONDS,
+    INVALID_REQUEST_CODE,
+    MAX_BINARY_BLOCK_BYTES,
+    MAX_CONTROL_MESSAGE_BYTES,
+    MAX_QUEUED_WRITE_BLOCKS,
+    MUTATION_UNCERTAIN_CODE,
+    NOT_A_FILE_CODE,
+    SOURCE_CHANGED_CODE,
+    TICKET_TTL_SECONDS,
+    TransferCancelMessage,
+    TransferFinishMessage,
+    TransferProtocolError,
+    TransferStartMessage,
+    parse_start_message,
+    parse_streaming_control_message,
+)
 from app.core.directory_index_contract import CONTRACT_VERSION
 from app.core.logging import get_logger, set_user
 from app.core.search_scope import parse_search_scope
 from app.core.security import (
+    BrowserAuthentication,
     decrypt_password,
+    get_current_browser_authentication_with_auth_check,
     get_current_user_for_token,
     get_current_user_with_auth_check,
     oauth2_scheme_optional,
@@ -95,6 +115,11 @@ from app.services.content_transfer import (
     TargetCollisionError,
     resolve_regular_file_transfer,
 )
+from app.services.cross_backend_transfer import (
+    reverify_live_transfer_authorization,
+    transfer_ticket_store,
+    validate_browser_origin,
+)
 from app.services.cross_connection import (
     RegularFileTransferRequiredError,
     TransferCancelled,
@@ -131,7 +156,14 @@ from app.services.recent_files import (
 from app.services.system_settings import get_integer_setting_value
 from app.services.target_resolution import TargetResolutionDisposition, TargetResolutionPolicy, TargetSnapshot, resolve_target_mutation
 from app.storage.smb import SMBBackend
-from app.storage.smb_errors import SMB_RECOVERY_RETRY_SECONDS, SMBConnectionRetired
+from app.storage.smb_errors import (
+    SMB_RECOVERY_RETRY_SECONDS,
+    SMBConnectionRetired,
+    SMBMutationUncertain,
+    SMBNotARegularFileError,
+    SMBSourceChangedError,
+    SMBTransferStageError,
+)
 
 router = APIRouter()
 logger = get_logger(__name__)
@@ -1634,6 +1666,159 @@ def _parse_transfer_stream_source_modified_at(value: str | None) -> datetime | N
     return parsed
 
 
+class TransferTicketResponse(BaseModel):
+    ticket: str
+    expires_in_seconds: int
+    max_block_size: int
+
+
+class RemoveVerifiedFileRequest(BaseModel):
+    path: str
+    fingerprint: str
+
+
+class _SkipDestinationCommit(Exception):
+    """Stop staged publication when replace-older no longer authorizes it."""
+
+
+class _TransferStreamEof:
+    """Marker emitted only after a valid WebSocket finish message with exact byte count."""
+
+
+class _TransferStreamCancelled(Exception):
+    """Raised when the browser cancels an in-flight WebSocket transfer."""
+
+
+class _TransferStreamDisconnected(Exception):
+    """Raised when the WebSocket closes before finish is acknowledged."""
+
+
+class _TransferStreamTimeout(TimeoutError):
+    """Raised when no WebSocket message arrives within the inactivity timeout."""
+
+
+@contextmanager
+def _open_websocket_session(websocket: WebSocket) -> Iterator[Session]:
+    """Open a database session honoring FastAPI dependency overrides for tests."""
+    provider = websocket.app.dependency_overrides.get(get_session, get_session)
+    provided = provider()
+    if isinstance(provided, Session):
+        provided.expire_all()
+        yield provided
+        return
+    session = next(provided)
+    try:
+        yield session
+    finally:
+        try:
+            next(provided)
+        except StopIteration:
+            pass
+
+
+async def _publish_staged_destination_stream(
+    *,
+    connection_id: uuid.UUID,
+    connection: Connection,
+    current_user: User,
+    target_path: str,
+    expected_size: int,
+    target_resolution_policy: TargetResolutionPolicy,
+    parsed_source_modified_at: datetime | None,
+    byte_stream: AsyncIterator[bytes],
+    get_received_size: Callable[[], int],
+    before_commit_auth_check: Callable[[], Awaitable[None]] | None = None,
+    on_stage_ready: Callable[[], Awaitable[None]] | None = None,
+    on_block_written: Callable[[int], Awaitable[None]] | None = None,
+) -> ContentTransferResult:
+    """Share staging, conflict policy evaluation, publication, and cache update across HTTP and WS routes."""
+    committed_replaced = False
+    backend = build_smb_backend(connection, backend_factory=SMBBackend)
+
+    async def before_commit() -> bool:
+        nonlocal committed_replaced
+        received_size = get_received_size()
+        if received_size != expected_size:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=f"Transfer source size mismatch: expected {expected_size} bytes but received {received_size} bytes",
+            )
+        if before_commit_auth_check is not None:
+            await before_commit_auth_check()
+        try:
+            current_target = await backend.get_file_info(target_path)
+        except FileNotFoundError:
+            current_target = None
+        disposition = resolve_target_mutation(
+            target_resolution_policy,
+            parsed_source_modified_at,
+            TargetSnapshot.missing() if current_target is None else TargetSnapshot.from_file_info(current_target),
+        )
+        if disposition == TargetResolutionDisposition.SKIP:
+            raise _SkipDestinationCommit()
+        if disposition == TargetResolutionDisposition.AWAIT_COLLISION:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=f"Destination already exists: {target_path}")
+        committed_replaced = disposition == TargetResolutionDisposition.REPLACE_EXISTING
+        return committed_replaced
+
+    await backend.connect()
+    try:
+        try:
+            existing_target = await backend.get_file_info(target_path)
+        except FileNotFoundError:
+            existing_target = None
+        disposition = resolve_target_mutation(
+            target_resolution_policy,
+            parsed_source_modified_at,
+            TargetSnapshot.missing() if existing_target is None else TargetSnapshot.from_file_info(existing_target),
+        )
+        if disposition == TargetResolutionDisposition.SKIP:
+            return ContentTransferResult(
+                status="skipped",
+                effects=ContentTransferEffects(source="unchanged", destination="unchanged"),
+            )
+        if disposition == TargetResolutionDisposition.AWAIT_COLLISION:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=f"Destination already exists: {target_path}")
+        stage_kwargs: dict[str, object] = {}
+        if on_stage_ready is not None:
+            stage_kwargs["on_stage_ready"] = on_stage_ready
+        if on_block_written is not None:
+            stage_kwargs["on_block_written"] = on_block_written
+        bytes_written = await backend.stage_and_commit_new_file_from_stream(
+            target_path,
+            byte_stream,
+            before_commit=before_commit,
+            source_mtime=parsed_source_modified_at,
+            overwrite=disposition == TargetResolutionDisposition.REPLACE_EXISTING,
+            **stage_kwargs,  # type: ignore[arg-type]
+        )
+    except _SkipDestinationCommit:
+        return ContentTransferResult(
+            status="skipped",
+            effects=ContentTransferEffects(source="unchanged", destination="unchanged"),
+        )
+    finally:
+        await disconnect_backend_safely(
+            backend,
+            logger=logger,
+            context=f"cross-provider destination stream: connection_id={connection_id}, path='{target_path}'",
+        )
+
+    _add_to_directory_cache(str(connection_id), target_path)
+    logger.info(
+        "Published cross-provider transfer destination: connection_id=%s, path='%s', bytes=%s, user=%s",
+        connection_id,
+        target_path,
+        bytes_written,
+        current_user.username,
+    )
+    return ContentTransferResult(
+        status="completed",
+        effects=ContentTransferEffects(source="unchanged", destination="mutated"),
+        replaced=committed_replaced,
+    )
+
+
 @router.post("/{connection_id}/transfer-stream", response_model=ContentTransferResult)
 async def stream_transfer_to_new_item(
     connection_id: uuid.UUID,
@@ -1674,85 +1859,27 @@ async def stream_transfer_to_new_item(
                     )
                 yield chunk
 
-    class SkipDestinationCommit(Exception):
-        """Stop staged publication when replace-older no longer authorizes it."""
-
-    committed_replaced = False
-
-    async def before_commit() -> bool:
-        nonlocal committed_replaced
-        if received_size != expected_size:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                detail=f"Transfer source size mismatch: expected {expected_size} bytes but received {received_size} bytes",
-            )
-        try:
-            current_target = await backend.get_file_info(target_path)
-        except FileNotFoundError:
-            current_target = None
-        disposition = resolve_target_mutation(
-            target_resolution_policy,
-            parsed_source_modified_at,
-            TargetSnapshot.missing() if current_target is None else TargetSnapshot.from_file_info(current_target),
-        )
-        if disposition == TargetResolutionDisposition.SKIP:
-            raise SkipDestinationCommit()
-        if disposition == TargetResolutionDisposition.AWAIT_COLLISION:
-            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=f"Destination already exists: {target_path}")
-        committed_replaced = disposition == TargetResolutionDisposition.REPLACE_EXISTING
-        return committed_replaced
-
-    backend = build_smb_backend(connection, backend_factory=SMBBackend)
     try:
-        await backend.connect()
-        try:
-            try:
-                existing_target = await backend.get_file_info(target_path)
-            except FileNotFoundError:
-                existing_target = None
-            disposition = resolve_target_mutation(
-                target_resolution_policy,
-                parsed_source_modified_at,
-                TargetSnapshot.missing() if existing_target is None else TargetSnapshot.from_file_info(existing_target),
-            )
-            if disposition == TargetResolutionDisposition.SKIP:
-                return ContentTransferResult(
-                    status="skipped",
-                    effects=ContentTransferEffects(source="unchanged", destination="unchanged"),
-                )
-            if disposition == TargetResolutionDisposition.AWAIT_COLLISION:
-                raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=f"Destination already exists: {target_path}")
-            bytes_written = await backend.stage_and_commit_new_file_from_stream(
-                target_path,
-                request_stream(),
-                before_commit=before_commit,
-                source_mtime=parsed_source_modified_at,
-                overwrite=disposition == TargetResolutionDisposition.REPLACE_EXISTING,
-            )
-        finally:
-            await disconnect_backend_safely(
-                backend,
-                logger=logger,
-                context=f"cross-provider destination stream: connection_id={connection_id}, path='{target_path}'",
-            )
-        _add_to_directory_cache(str(connection_id), target_path)
-        logger.info(
-            "Published cross-provider transfer destination: connection_id=%s, path='%s', bytes=%s, user=%s",
-            connection_id,
-            target_path,
-            bytes_written,
-            current_user.username,
+        return await _publish_staged_destination_stream(
+            connection_id=connection_id,
+            connection=connection,
+            current_user=current_user,
+            target_path=target_path,
+            expected_size=expected_size,
+            target_resolution_policy=target_resolution_policy,
+            parsed_source_modified_at=parsed_source_modified_at,
+            byte_stream=request_stream(),
+            get_received_size=lambda: received_size,
         )
+    except SMBMutationUncertain:
         return ContentTransferResult(
-            status="completed",
-            effects=ContentTransferEffects(source="unchanged", destination="mutated"),
-            replaced=committed_replaced,
+            status="outcome_unknown",
+            effects=ContentTransferEffects(source="unchanged", destination="unknown"),
         )
-    except SkipDestinationCommit:
-        return ContentTransferResult(
-            status="skipped",
-            effects=ContentTransferEffects(source="unchanged", destination="unchanged"),
-        )
+    except SMBTransferStageError as error:
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(error)) from error
+    except SMBConnectionRetired as error:
+        raise file_target_http_error(error) from error
     except FileExistsError:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=f"Destination already exists: {target_path}") from None
     except TimeoutError as error:
@@ -1760,6 +1887,460 @@ async def stream_transfer_to_new_item(
     except OSError as error:
         logger.error("Failed to publish cross-provider destination '%s': %s", target_path, error, exc_info=True)
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"Transfer destination failed: {error}") from error
+
+
+@router.post("/{connection_id}/transfer-ws/v1/ticket", response_model=TransferTicketResponse)
+async def create_transfer_ws_ticket(
+    connection_id: uuid.UUID,
+    request: Request,
+    authentication: BrowserAuthentication = Depends(get_current_browser_authentication_with_auth_check),
+    session: Session = Depends(get_session),
+) -> TransferTicketResponse:
+    """Issue a single-use short-lived WebSocket transfer ticket after auth, Origin, write, and concurrency checks."""
+    origin = validate_browser_origin(
+        request.headers.get("origin"),
+        host_header=request.headers.get("host"),
+        url_netloc=request.url.netloc,
+        session=session,
+    )
+    set_user(authentication.user.username)
+    connection = _get_connection_or_404(session, authentication.user, connection_id)
+    require_connection_write_access(authentication.user, connection, action="transfer_destination", path="")
+    ticket = transfer_ticket_store.issue_ticket(origin=origin, connection=connection, authentication=authentication)
+    return TransferTicketResponse(
+        ticket=ticket.ticket_id,
+        expires_in_seconds=TICKET_TTL_SECONDS,
+        max_block_size=MAX_BINARY_BLOCK_BYTES,
+    )
+
+
+async def _send_ws_transfer_result(
+    websocket: WebSocket,
+    result: ContentTransferResult,
+    *,
+    http_status: int | None = None,
+    retryable: bool | None = None,
+    category: str | None = None,
+) -> None:
+    payload: dict[str, object] = {"type": "result", "result": result.model_dump(mode="json", exclude_none=True)}
+    if http_status is not None:
+        payload["http_status"] = http_status
+    if retryable is not None:
+        payload["retryable"] = retryable
+    if category is not None:
+        payload["category"] = category
+    try:
+        await websocket.send_json(payload)
+    except Exception:
+        pass
+
+
+def _ws_failed_result(
+    code: Literal["conflict", "source_changed", "source_delete_failed", "transport", "unavailable"], detail: str
+) -> ContentTransferResult:
+    return ContentTransferResult(
+        status="failed",
+        effects=ContentTransferEffects(source="unchanged", destination="unchanged"),
+        error=ContentTransferError(code=code, detail=detail),
+    )
+
+
+def _http_exception_detail_text(error: HTTPException) -> str:
+    detail: object = error.detail
+    if isinstance(detail, dict):
+        return str(detail.get("message") or detail.get("code") or "Request failed")
+    return str(detail)
+
+
+@router.websocket("/{connection_id}/transfer-ws/v1")
+async def transfer_ws_endpoint(websocket: WebSocket, connection_id: uuid.UUID) -> None:
+    """Stream one regular file over a dedicated WebSocket into a staged SMB destination."""
+    ticket_id = websocket.query_params.get("ticket")
+    try:
+        with _open_websocket_session(websocket) as session:
+            origin = validate_browser_origin(
+                websocket.headers.get("origin"),
+                host_header=websocket.headers.get("host"),
+                url_netloc=websocket.url.netloc,
+                session=session,
+            )
+    except HTTPException:
+        await websocket.close(code=1008, reason="Origin not allowed")
+        return
+
+    consumed = transfer_ticket_store.consume_ticket(ticket_id, connection_id=connection_id, origin=origin) if ticket_id else None
+    if consumed is None:
+        await websocket.close(code=1008, reason="Invalid or expired transfer ticket")
+        return
+
+    ticket, release_slot = consumed
+    await websocket.accept()
+    disconnected = False
+    reader_task: asyncio.Task[None] | None = None
+    try:
+        try:
+            first_event = await asyncio.wait_for(websocket.receive(), timeout=INACTIVITY_TIMEOUT_SECONDS)
+        except asyncio.TimeoutError:
+            await _send_ws_transfer_result(
+                websocket,
+                _ws_failed_result("transport", "Transfer timed out waiting for start message."),
+                http_status=504,
+                category="destination_write_failed",
+            )
+            return
+        except WebSocketDisconnect:
+            disconnected = True
+            return
+
+        if first_event.get("type") == "websocket.disconnect":
+            disconnected = True
+            return
+        if first_event.get("bytes") is not None or first_event.get("text") is None:
+            await _send_ws_transfer_result(
+                websocket,
+                _ws_failed_result("transport", "First transfer message must be a JSON start control frame."),
+                http_status=422,
+                category="protocol_error",
+            )
+            return
+
+        try:
+            parsed_first = parse_start_message(first_event["text"])
+        except TransferProtocolError as error:
+            await _send_ws_transfer_result(
+                websocket,
+                _ws_failed_result("transport", str(error)),
+                http_status=422,
+                category="protocol_error",
+            )
+            return
+
+        if isinstance(parsed_first, TransferCancelMessage):
+            await _send_ws_transfer_result(
+                websocket,
+                ContentTransferResult(
+                    status="cancelled",
+                    effects=ContentTransferEffects(source="unchanged", destination="unchanged"),
+                ),
+            )
+            return
+
+        assert isinstance(parsed_first, TransferStartMessage)
+        target_path = _canonicalize_destination_path(parsed_first.path)
+        if not target_path:
+            await _send_ws_transfer_result(
+                websocket,
+                _ws_failed_result("transport", "Destination path must not be empty"),
+                http_status=400,
+                category="protocol_error",
+            )
+            return
+
+        try:
+            with _open_websocket_session(websocket) as session:
+                current_user, connection = reverify_live_transfer_authorization(session, ticket, target_path=target_path)
+        except HTTPException as error:
+            category = "auth_failed" if error.status_code == status.HTTP_401_UNAUTHORIZED else "permission_denied"
+            await _send_ws_transfer_result(
+                websocket,
+                _ws_failed_result("transport", _http_exception_detail_text(error)),
+                http_status=error.status_code,
+                category=category,
+            )
+            return
+
+        set_user(current_user.username)
+        queue: asyncio.Queue[bytes | _TransferStreamEof | BaseException] = asyncio.Queue(maxsize=MAX_QUEUED_WRITE_BLOCKS)
+        received_size = 0
+
+        async def _read_transfer_frames() -> None:
+            nonlocal received_size, disconnected
+            try:
+                while True:
+                    try:
+                        event = await asyncio.wait_for(websocket.receive(), timeout=INACTIVITY_TIMEOUT_SECONDS)
+                    except asyncio.TimeoutError:
+                        await queue.put(_TransferStreamTimeout("Transfer timed out waiting for data."))
+                        return
+                    except WebSocketDisconnect:
+                        disconnected = True
+                        await queue.put(_TransferStreamDisconnected("WebSocket closed before finish."))
+                        return
+
+                    if event.get("type") == "websocket.disconnect":
+                        disconnected = True
+                        await queue.put(_TransferStreamDisconnected("WebSocket closed before finish."))
+                        return
+
+                    raw_bytes = event.get("bytes")
+                    if raw_bytes is not None:
+                        block_len = len(raw_bytes)
+                        if block_len == 0:
+                            await queue.put(TransferProtocolError("Binary transfer blocks must not be empty"))
+                            return
+                        if block_len > MAX_BINARY_BLOCK_BYTES:
+                            await queue.put(TransferProtocolError(f"Binary transfer block exceeds {MAX_BINARY_BLOCK_BYTES} bytes"))
+                            return
+                        if received_size + block_len > parsed_first.expected_size:
+                            await queue.put(
+                                TransferProtocolError(
+                                    f"Transfer source size mismatch: expected {parsed_first.expected_size} bytes but received more"
+                                )
+                            )
+                            return
+                        received_size += block_len
+                        await queue.put(raw_bytes)
+                        continue
+
+                    raw_text = event.get("text")
+                    if raw_text is None:
+                        await queue.put(TransferProtocolError("Unsupported WebSocket frame during transfer"))
+                        return
+                    if len(raw_text.encode("utf-8")) > MAX_CONTROL_MESSAGE_BYTES:
+                        await queue.put(TransferProtocolError(f"Control message exceeds {MAX_CONTROL_MESSAGE_BYTES} bytes"))
+                        return
+                    try:
+                        control = parse_streaming_control_message(raw_text)
+                    except TransferProtocolError as error:
+                        await queue.put(error)
+                        return
+
+                    if isinstance(control, TransferCancelMessage):
+                        await queue.put(_TransferStreamCancelled("Transfer cancelled by client"))
+                        return
+                    assert isinstance(control, TransferFinishMessage)
+                    if control.bytes_sent != parsed_first.expected_size or received_size != parsed_first.expected_size:
+                        await queue.put(
+                            TransferProtocolError(
+                                f"Transfer source size mismatch: expected {parsed_first.expected_size} bytes, "
+                                f"received {received_size} bytes, finish reported {control.bytes_sent} bytes"
+                            )
+                        )
+                        return
+                    await queue.put(_TransferStreamEof())
+                    return
+            except asyncio.CancelledError:
+                raise
+            except Exception as error:
+                await queue.put(error)
+
+        async def ws_byte_stream() -> AsyncIterator[bytes]:
+            while True:
+                item = await queue.get()
+                if isinstance(item, bytes):
+                    yield item
+                elif isinstance(item, _TransferStreamEof):
+                    return
+                else:
+                    raise item
+
+        async def on_stage_ready() -> None:
+            nonlocal reader_task
+            await websocket.send_json({"type": "ready", "max_block_size": MAX_BINARY_BLOCK_BYTES})
+            reader_task = asyncio.create_task(_read_transfer_frames())
+
+        async def on_block_written(bytes_written: int) -> None:
+            await websocket.send_json({"type": "ack", "bytes_received": bytes_written})
+
+        async def before_commit_auth_check() -> None:
+            with _open_websocket_session(websocket) as session:
+                reverify_live_transfer_authorization(session, ticket, target_path=target_path)
+
+        try:
+            result = await _publish_staged_destination_stream(
+                connection_id=connection_id,
+                connection=connection,
+                current_user=current_user,
+                target_path=target_path,
+                expected_size=parsed_first.expected_size,
+                target_resolution_policy=parsed_first.target_resolution_policy,
+                parsed_source_modified_at=parsed_first.source_modified_at,
+                byte_stream=ws_byte_stream(),
+                get_received_size=lambda: received_size,
+                before_commit_auth_check=before_commit_auth_check,
+                on_stage_ready=on_stage_ready,
+                on_block_written=on_block_written,
+            )
+            await _send_ws_transfer_result(websocket, result)
+        except _TransferStreamDisconnected:
+            disconnected = True
+        except _TransferStreamCancelled:
+            await _send_ws_transfer_result(
+                websocket,
+                ContentTransferResult(
+                    status="cancelled",
+                    effects=ContentTransferEffects(source="unchanged", destination="unchanged"),
+                ),
+            )
+        except TransferProtocolError as error:
+            await _send_ws_transfer_result(
+                websocket,
+                _ws_failed_result("transport", str(error)),
+                http_status=422,
+                retryable=False,
+                category="protocol_error",
+            )
+        except SMBMutationUncertain:
+            await _send_ws_transfer_result(
+                websocket,
+                ContentTransferResult(
+                    status="outcome_unknown",
+                    effects=ContentTransferEffects(source="unchanged", destination="unknown"),
+                ),
+                retryable=False,
+            )
+        except SMBTransferStageError as error:
+            await _send_ws_transfer_result(
+                websocket,
+                _ws_failed_result("transport", str(error)),
+                http_status=500,
+                retryable=False,
+                category="destination_write_failed",
+            )
+        except SMBConnectionRetired as error:
+            await _send_ws_transfer_result(
+                websocket,
+                _ws_failed_result("transport", str(error)),
+                http_status=503,
+                retryable=True,
+                category="destination_busy",
+            )
+        except FileExistsError:
+            await _send_ws_transfer_result(
+                websocket,
+                _ws_failed_result("conflict", f"Destination already exists: {target_path}"),
+                http_status=409,
+                retryable=False,
+            )
+        except HTTPException as error:
+            if error.status_code == status.HTTP_409_CONFLICT:
+                await _send_ws_transfer_result(
+                    websocket,
+                    _ws_failed_result("conflict", _http_exception_detail_text(error)),
+                    http_status=409,
+                    retryable=False,
+                )
+            elif error.status_code == status.HTTP_401_UNAUTHORIZED:
+                await _send_ws_transfer_result(
+                    websocket,
+                    _ws_failed_result("transport", _http_exception_detail_text(error)),
+                    http_status=401,
+                    retryable=False,
+                    category="auth_failed",
+                )
+            elif error.status_code == status.HTTP_403_FORBIDDEN:
+                await _send_ws_transfer_result(
+                    websocket,
+                    _ws_failed_result("transport", _http_exception_detail_text(error)),
+                    http_status=403,
+                    retryable=False,
+                    category="permission_denied",
+                )
+            elif error.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT:
+                await _send_ws_transfer_result(
+                    websocket,
+                    _ws_failed_result("transport", _http_exception_detail_text(error)),
+                    http_status=422,
+                    retryable=False,
+                    category="protocol_error",
+                )
+            else:
+                await _send_ws_transfer_result(
+                    websocket,
+                    _ws_failed_result("transport", _http_exception_detail_text(error)),
+                    http_status=error.status_code,
+                    retryable=False,
+                    category="destination_write_failed",
+                )
+        except (_TransferStreamTimeout, TimeoutError):
+            await _send_ws_transfer_result(
+                websocket,
+                _ws_failed_result("transport", "Transfer destination timed out."),
+                http_status=504,
+                retryable=False,
+                category="destination_write_failed",
+            )
+        except OSError as error:
+            logger.error("Failed to publish WebSocket transfer destination '%s': %s", target_path, error, exc_info=True)
+            await _send_ws_transfer_result(
+                websocket,
+                _ws_failed_result("transport", f"Transfer destination failed: {error}"),
+                http_status=500,
+                retryable=False,
+                category="destination_write_failed",
+            )
+        finally:
+            if reader_task is not None and not reader_task.done():
+                reader_task.cancel()
+                try:
+                    await reader_task
+                except (asyncio.CancelledError, Exception):
+                    pass
+    finally:
+        release_slot()
+        if not disconnected:
+            try:
+                await websocket.close(code=1000)
+            except Exception:
+                pass
+
+
+@router.post("/{connection_id}/remove-verified-file", status_code=status.HTTP_204_NO_CONTENT)
+async def remove_verified_file(
+    connection_id: uuid.UUID,
+    body: RemoveVerifiedFileRequest,
+    authentication: BrowserAuthentication = Depends(get_current_browser_authentication_with_auth_check),
+    session: Session = Depends(get_session),
+) -> Response:
+    """Remove one regular SMB file only when its handle-derived fingerprint still matches."""
+    target_path = _canonicalize_destination_path(body.path)
+    if not target_path or not body.fingerprint.strip():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"code": INVALID_REQUEST_CODE, "message": "A file path and source fingerprint are required."},
+        )
+    set_user(authentication.user.username)
+    connection = _get_connection_or_404(session, authentication.user, connection_id)
+    require_connection_write_access(authentication.user, connection, action="delete", path=target_path)
+
+    backend = build_smb_backend(connection, backend_factory=SMBBackend)
+    await backend.connect()
+    try:
+        await backend.remove_verified_file(target_path, body.fingerprint)
+    except ValueError as error:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"code": INVALID_REQUEST_CODE, "message": str(error)},
+        ) from error
+    except SMBSourceChangedError as error:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"code": SOURCE_CHANGED_CODE, "message": str(error)},
+        ) from error
+    except SMBNotARegularFileError as error:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"code": NOT_A_FILE_CODE, "message": str(error)},
+        ) from error
+    except SMBMutationUncertain as error:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"code": MUTATION_UNCERTAIN_CODE, "message": str(error), "mutation_uncertain": True},
+        ) from error
+    except (FileNotFoundError, PermissionError, IsADirectoryError, NotADirectoryError, TimeoutError, SMBConnectionRetired) as error:
+        raise file_target_http_error(error) from error
+    except OSError as error:
+        logger.error("Failed to remove verified SMB file '%s': %s", target_path, error, exc_info=True)
+        raise file_target_http_error(error) from error
+    finally:
+        await disconnect_backend_safely(
+            backend,
+            logger=logger,
+            context=f"remove verified file: connection_id={connection_id}, path='{target_path}'",
+        )
+
+    _remove_from_directory_cache(str(connection_id), target_path)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 def _transfer_operation_fingerprint(body: TransferOperationCreate, destination_connection_id: uuid.UUID) -> str:

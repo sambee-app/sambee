@@ -2030,7 +2030,16 @@
       "buttonMoving": "Flyttar…",
       "progressCopy": "Kopierar {{current}} av {{total}}…",
       "progressMove": "Flyttar {{current}} av {{total}}…",
-      "errorGeneric": "Åtgärden misslyckades. Vissa objekt kan ha lämnats obearbetade."
+      "errorGeneric": "Åtgärden misslyckades. Vissa objekt kan ha lämnats obearbetade.",
+      "errorCompanionUpdateRequired": "Sambee Companion måste uppdateras för att överföra filer mellan lokala enheter och SMB-resurser. Uppdatera Companion och försök igen.",
+      "errorWebSocketUpgradeBlocked": "WebSocket-överföringsanslutningen blockerades. Kontrollera din omvända proxy eller nätverkskonfiguration och vidarebefordra WebSocket-uppgraderingar för /api/browse/*/transfer-ws/v1.",
+      "errorConnectionFailed": "Det gick inte att ansluta till lagringsleverantören. Kontrollera att servern och Sambee Companion körs och försök igen.",
+      "errorDestinationBusy": "Målresursen har för många aktiva överföringar. Vänta tills en överföring är klar och försök igen.",
+      "errorAuthFailed": "Autentiseringen eller Companion-parkopplingen har gått ut. Logga in eller parkoppla Companion igen och försök på nytt.",
+      "errorPermissionDenied": "Åtkomst nekades vid målet. Kontrollera skrivbehörigheterna och försök igen.",
+      "warningSourceRetained": "Kopian skapades på målet och originalfilen behölls.",
+      "errorOutcomeUnknownPublication": "Överföringens resultat är okänt. Båda platserna har uppdaterats. Kontrollera målet innan du försöker igen.",
+      "errorOutcomeUnknownSourceDelete": "Överföringens resultat är okänt: kopieringen lyckades, men borttagningen av originalfilen kunde inte bekräftas. Båda platserna har uppdaterats. Kontrollera om originalfilen togs bort."
     },
     "overwriteConflict": {
       "title": "Målet finns redan",

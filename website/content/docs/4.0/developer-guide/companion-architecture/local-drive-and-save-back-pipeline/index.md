@@ -47,6 +47,9 @@ Representative endpoints include:
 - `POST /api/browse/{drive}/create`: create a file or directory
 - `POST /api/browse/{drive}/copy`: copy within or across local drives
 - `POST /api/browse/{drive}/move`: move within or across local drives
+- `POST /api/browse/{drive}/transfer-ws/v1/ticket`: issue a single-use 30-second ticket for a cross-backend WebSocket transfer
+- `WS /api/browse/{drive}/transfer-ws/v1`: dedicated single-file WebSocket destination upload (1 MiB max frame/message size)
+- `POST /api/browse/{drive}/remove-verified-file`: remove a regular file only if its handle-derived identity, size, and modification time still match `X-Sambee-Source-Fingerprint`
 - `WS /api/ws`: companion-side directory change notifications
 
 Response shapes intentionally follow the backend contract so the browser can reuse models such as directory listings and file info instead of maintaining a separate local-drive UI protocol.
@@ -64,7 +67,7 @@ Additional rules that matter in practice:
 - image conversion is not part of the companion local-drive path; raw local files are served directly
 - local-drive browsing has no SMB edit-lock semantics
 - same-drive copy and move use local filesystem operations directly
-- cross-backend transfers between SMB and local storage are browser-mediated rather than hidden inside the companion's direct-open flow
+- cross-backend transfers between SMB and local storage are browser-mediated over a dedicated single-file WebSocket (`/api/browse/{drive}/transfer-ws/v1`) with an RAII stage cleanup guard, live pairing re-checks at `start` and `before_commit`, unpair ticket revocation, and handle-verified source removal (`POST /api/browse/{drive}/remove-verified-file`) for moves
 
 That direct local-open path is intentionally different from SMB-backed native-app editing.
 

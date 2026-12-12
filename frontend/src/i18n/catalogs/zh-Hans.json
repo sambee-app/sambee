@@ -1702,7 +1702,16 @@
       "buttonMoving": "正在移动…",
       "progressCopy": "正在复制第 {{current}} 项，共 {{total}} 项…",
       "progressMove": "正在移动第 {{current}} 项，共 {{total}} 项…",
-      "errorGeneric": "操作失败。可能有部分项目未处理。"
+      "errorGeneric": "操作失败。可能有部分项目未处理。",
+      "errorCompanionUpdateRequired": "需要更新 Sambee Companion 才能在本地驱动器和 SMB 共享之间传输文件。请更新 Companion 后重试。",
+      "errorWebSocketUpgradeBlocked": "WebSocket 传输连接已被阻止。请检查反向代理或网络配置，并确保转发 /api/browse/*/transfer-ws/v1 的 WebSocket 升级请求。",
+      "errorConnectionFailed": "无法连接到存储提供程序。请检查服务器和 Sambee Companion 是否正在运行，然后重试。",
+      "errorDestinationBusy": "目标共享上的活动传输过多。请等待某个传输完成后重试。",
+      "errorAuthFailed": "身份验证或 Companion 配对已过期。请重新登录或重新配对 Companion 后重试。",
+      "errorPermissionDenied": "目标位置拒绝访问。请检查写入权限后重试。",
+      "warningSourceRetained": "已在目标位置创建副本，原文件已保留。",
+      "errorOutcomeUnknownPublication": "传输结果未知。两个位置均已刷新。请先检查目标位置再重试。",
+      "errorOutcomeUnknownSourceDelete": "传输结果未知：副本已完成，但无法确认原文件是否已删除。两个位置均已刷新。请检查原文件是否已被移除。"
     },
     "createItem": {
       "titleFile": "新建文件",

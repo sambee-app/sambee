@@ -562,35 +562,52 @@ describe("API Service", () => {
     );
   });
 
-  it("relays a cross-provider regular file", async () => {
-    mockAxiosInstance.get.mockResolvedValue({
-      data: {
-        name: "source.txt",
-        path: "source.txt",
-        type: FileType.FILE,
-        size: 0,
-        modified_at: "2026-09-07T12:00:00Z",
-        is_readable: true,
-        is_hidden: false,
-      },
-    } as AxiosResponse);
-    const sourceResponse = new Response(new ReadableStream({ start: (controller) => controller.close() }));
-    fetchMock.mockResolvedValueOnce(sourceResponse).mockResolvedValueOnce(
-      new Response(JSON.stringify({ status: "completed", replaced: false, effects: { source: "unchanged", destination: "mutated" } }), {
-        status: 200,
-      })
-    );
+  it("relays a cross-provider regular file over WebSocket after ticket issuance", async () => {
+    const sockets = installTransferSocketMock();
+    try {
+      const refreshSpy = vi.spyOn(authSession, "refreshIfNeeded").mockResolvedValue(undefined);
+      mockAxiosInstance.get.mockResolvedValue({
+        data: {
+          name: "source.txt",
+          path: "source.txt",
+          type: FileType.FILE,
+          size: 0,
+          modified_at: "2026-09-07T12:00:00Z",
+          is_readable: true,
+          is_hidden: false,
+        },
+      } as AxiosResponse);
+      fetchMock
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ ticket: "ticket-1", expires_in_seconds: 30, max_block_size: 1048576 }), { status: 200 })
+        )
+        .mockResolvedValueOnce(new Response(new ReadableStream({ start: (controller) => controller.close() })));
 
-    await expect(apiService.transferAcrossBackends("copy", "source", "source.txt", "destination", "target.txt")).resolves.toMatchObject({
-      status: "completed",
-    });
+      await expect(apiService.transferAcrossBackends("copy", "source", "source.txt", "destination", "target.txt")).resolves.toMatchObject({
+        status: "completed",
+      });
 
-    expect(fetchMock).toHaveBeenNthCalledWith(1, "http://localhost:3000/api/viewer/source/download?path=source.txt", expect.anything());
-    expect(fetchMock).toHaveBeenNthCalledWith(
-      2,
-      "http://localhost:3000/api/browse/destination/transfer-stream?path=target.txt&target_resolution_policy=ask&expected_size=0&source_modified_at=2026-09-07T12%3A00%3A00Z",
-      expect.objectContaining({ body: expect.anything(), duplex: "half" })
-    );
+      expect(refreshSpy).toHaveBeenCalledTimes(2);
+      expect(fetchMock).toHaveBeenNthCalledWith(
+        1,
+        "http://localhost:3000/api/browse/destination/transfer-ws/v1/ticket",
+        expect.objectContaining({ method: "POST" })
+      );
+      expect(fetchMock).toHaveBeenNthCalledWith(2, "http://localhost:3000/api/viewer/source/download?path=source.txt", expect.anything());
+      expect(sockets).toHaveLength(1);
+      expect(sockets[0]!.url).toBe("ws://localhost:3000/api/browse/destination/transfer-ws/v1?ticket=ticket-1");
+      expect(JSON.parse(sockets[0]!.sent[0] as string)).toEqual({
+        type: "start",
+        path: "target.txt",
+        expected_size: 0,
+        source_modified_at: "2026-09-07T12:00:00Z",
+        target_resolution_policy: "ask",
+      });
+      expect(JSON.parse(sockets[0]!.sent[1] as string)).toEqual({ type: "finish", bytes_sent: 0 });
+      refreshSpy.mockRestore();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("publishes a browser file through the staged destination endpoint", async () => {
@@ -854,259 +871,668 @@ describe("API Service", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("buffers a cross-provider source when stream upload is unavailable", async () => {
-    class UnsupportedStreamUploadRequest {
-      headers = new Headers({ "Content-Type": "text/plain" });
+  interface MockTransferWs {
+    url: string;
+    sent: Array<string | Uint8Array>;
+    receivedBytes: number;
+    emit(payload: Record<string, unknown>): void;
+    close(code?: number): void;
+  }
+
+  function installTransferSocketMock(
+    handlers: {
+      blockOpen?: boolean;
+      maxBlockSize?: number;
+      onStart?: (socket: MockTransferWs, msg: Record<string, unknown>) => void;
+      onBinary?: (socket: MockTransferWs, bytes: Uint8Array, total: number) => void;
+      onFinish?: (socket: MockTransferWs, msg: Record<string, unknown>, total: number) => void;
+    } = {}
+  ) {
+    const sockets: MockTransferWs[] = [];
+    class MockWs implements MockTransferWs {
+      static CONNECTING = 0;
+      static OPEN = 1;
+      static CLOSING = 2;
+      static CLOSED = 3;
+      readyState = MockWs.CONNECTING;
+      binaryType = "blob";
+      onopen: (() => void) | null = null;
+      onmessage: ((event: MessageEvent) => void) | null = null;
+      onerror: (() => void) | null = null;
+      onclose: ((event: CloseEvent) => void) | null = null;
+      sent: Array<string | Uint8Array> = [];
+      receivedBytes = 0;
+      constructor(public url: string) {
+        sockets.push(this);
+        queueMicrotask(() => {
+          if (handlers.blockOpen) {
+            this.readyState = MockWs.CLOSED;
+            this.onerror?.();
+            this.onclose?.({ code: 1006 } as CloseEvent);
+            return;
+          }
+          this.readyState = MockWs.OPEN;
+          this.onopen?.();
+        });
+      }
+      emit(payload: Record<string, unknown>) {
+        queueMicrotask(() => this.onmessage?.(new MessageEvent("message", { data: JSON.stringify(payload) })));
+      }
+      send(data: string | Uint8Array) {
+        this.sent.push(data);
+        if (typeof data === "string") {
+          const msg = JSON.parse(data) as Record<string, unknown>;
+          if (msg["type"] === "start") {
+            if (handlers.onStart) handlers.onStart(this, msg);
+            else this.emit({ type: "ready", max_block_size: handlers.maxBlockSize ?? 1048576 });
+          } else if (msg["type"] === "finish") {
+            if (handlers.onFinish) handlers.onFinish(this, msg, this.receivedBytes);
+            else
+              this.emit({
+                type: "result",
+                result: { status: "completed", replaced: false, effects: { source: "unchanged", destination: "mutated" } },
+              });
+          }
+        } else {
+          this.receivedBytes += data.byteLength;
+          if (handlers.onBinary) handlers.onBinary(this, data, this.receivedBytes);
+          else this.emit({ type: "ack", bytes_received: this.receivedBytes });
+        }
+      }
+      close(code = 1000) {
+        if (this.readyState === MockWs.CLOSED) return;
+        this.readyState = MockWs.CLOSED;
+        this.onclose?.({ code } as CloseEvent);
+      }
     }
+    vi.stubGlobal("WebSocket", MockWs);
+    return sockets;
+  }
 
-    vi.stubGlobal("Request", UnsupportedStreamUploadRequest);
-    mockAxiosInstance.get.mockResolvedValue({
-      data: { name: "source.txt", path: "source.txt", type: FileType.FILE, size: 3, is_readable: true, is_hidden: false },
-    } as AxiosResponse);
-    fetchMock
-      .mockResolvedValueOnce(
-        new Response(
-          new ReadableStream({
-            start: (controller) => {
-              controller.enqueue(new Uint8Array([1, 2, 3]));
-              controller.close();
-            },
-          })
+  it("coalesces small chunks, splits large chunks, and reports progress only from acknowledged bytes", async () => {
+    const sockets = installTransferSocketMock({ maxBlockSize: 4 });
+    try {
+      mockAxiosInstance.get.mockResolvedValueOnce({
+        data: { name: "source.bin", path: "source.bin", type: FileType.FILE, size: 7, is_readable: true, is_hidden: false },
+      } as AxiosResponse);
+      fetchMock
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ ticket: "t-split", expires_in_seconds: 30, max_block_size: 4 }), { status: 200 })
         )
-      )
-      .mockResolvedValueOnce(
-        new Response(JSON.stringify({ status: "completed", replaced: false, effects: { source: "unchanged", destination: "mutated" } }), {
-          status: 200,
+        .mockResolvedValueOnce(
+          new Response(
+            new ReadableStream({
+              start: (controller) => {
+                controller.enqueue(new Uint8Array([1, 2]));
+                controller.enqueue(new Uint8Array([3, 4, 5, 6, 7]));
+                controller.close();
+              },
+            })
+          )
+        );
+
+      const progress: Array<[number, number | null]> = [];
+      await expect(
+        apiService.transferAcrossBackends("copy", "source", "source.bin", "destination", "target.bin", "ask", {
+          onProgress: (bytesTransferred, totalBytes) => progress.push([bytesTransferred, totalBytes]),
         })
-      );
+      ).resolves.toMatchObject({ status: "completed" });
 
-    await expect(apiService.transferAcrossBackends("copy", "source", "source.txt", "destination", "target.txt")).resolves.toMatchObject({
-      status: "completed",
-    });
-
-    const destinationRequest = fetchMock.mock.calls[1]?.[1] as RequestInit;
-    expect(destinationRequest.body).toBeInstanceOf(Blob);
-    expect(await new Response(destinationRequest.body).arrayBuffer()).toEqual(new Uint8Array([1, 2, 3]).buffer);
+      const binaryBlocks = sockets[0]!.sent.filter((item): item is Uint8Array => item instanceof Uint8Array);
+      expect(binaryBlocks.map((b) => Array.from(b))).toEqual([
+        [1, 2, 3, 4],
+        [5, 6, 7],
+      ]);
+      expect(progress).toEqual([
+        [4, 7],
+        [7, 7],
+      ]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
-  it("returns a failed result when buffering a cross-provider source fails", async () => {
-    class UnsupportedStreamUploadRequest {
-      headers = new Headers({ "Content-Type": "text/plain" });
-    }
-
-    vi.stubGlobal("Request", UnsupportedStreamUploadRequest);
-    mockAxiosInstance.get.mockResolvedValue({
-      data: { name: "source.txt", path: "source.txt", type: FileType.FILE, size: 3, is_readable: true, is_hidden: false },
+  it("reports Companion update required on older Companion 404 without buffering or deleting source", async () => {
+    localStorage.setItem("companion_secret", "test-companion-secret");
+    mockAxiosInstance.get.mockResolvedValueOnce({
+      data: { name: "source.txt", path: "source.txt", type: FileType.FILE, size: 5, is_readable: true, is_hidden: false },
     } as AxiosResponse);
-    fetchMock.mockResolvedValueOnce(
-      new Response(
-        new ReadableStream({
-          start: (controller) => controller.error(new Error("source connection lost")),
-        })
-      )
-    );
+    fetchMock.mockResolvedValueOnce(new Response("Not Found", { status: 404 }));
+
+    await expect(apiService.transferAcrossBackends("move", "source", "source.txt", "local-drive:c", "target.txt")).resolves.toEqual({
+      status: "failed",
+      replaced: false,
+      effects: { source: "unchanged", destination: "unchanged" },
+      error: { code: "unavailable", reason: "companion-update-required" },
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(mockAxiosInstance.delete).not.toHaveBeenCalled();
+  });
+
+  it("reports blocked WebSocket upgrades when ticket returns 200 and WebSocket closes with 1006", async () => {
+    installTransferSocketMock({ blockOpen: true });
+    try {
+      mockAxiosInstance.get.mockResolvedValueOnce({
+        data: { name: "source.txt", path: "source.txt", type: FileType.FILE, size: 5, is_readable: true, is_hidden: false },
+      } as AxiosResponse);
+      fetchMock.mockResolvedValueOnce(
+        new Response(JSON.stringify({ ticket: "t-blocked", expires_in_seconds: 30, max_block_size: 1048576 }), { status: 200 })
+      );
+
+      await expect(apiService.transferAcrossBackends("move", "source", "source.txt", "destination", "target.txt")).resolves.toMatchObject({
+        status: "failed",
+        effects: { source: "unchanged", destination: "unchanged" },
+        error: { code: "transport", category: "websocket_upgrade_blocked" },
+      });
+      // Source download was never started and source was never deleted.
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(mockAxiosInstance.delete).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("reports generic connection failure when ticket endpoint is unreachable", async () => {
+    mockAxiosInstance.get.mockResolvedValueOnce({
+      data: { name: "source.txt", path: "source.txt", type: FileType.FILE, size: 5, is_readable: true, is_hidden: false },
+    } as AxiosResponse);
+    fetchMock.mockRejectedValueOnce(new TypeError("Failed to fetch"));
 
     await expect(apiService.transferAcrossBackends("copy", "source", "source.txt", "destination", "target.txt")).resolves.toMatchObject({
       status: "failed",
       effects: { source: "unchanged", destination: "unchanged" },
-      error: { code: "transport", detail: "Transfer source stream failed: source connection lost" },
+      error: { code: "transport", category: "connection_failed" },
     });
-    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  it("cancels without publishing when buffering a cross-provider source is aborted", async () => {
-    class UnsupportedStreamUploadRequest {
-      headers = new Headers({ "Content-Type": "text/plain" });
-    }
-
-    vi.stubGlobal("Request", UnsupportedStreamUploadRequest);
+  it("cancels before finish without publishing or deleting the source, and cancels the source reader", async () => {
     const abortController = new AbortController();
-    mockAxiosInstance.get.mockResolvedValue({
-      data: { name: "source.txt", path: "source.txt", type: FileType.FILE, size: 3, is_readable: true, is_hidden: false },
-    } as AxiosResponse);
-    fetchMock.mockImplementationOnce(async () => {
-      abortController.abort();
-      return new Response(
-        new ReadableStream({
-          start: (controller) => controller.error(new DOMException("The operation was aborted", "AbortError")),
-        })
-      );
-    });
-
-    await expect(
-      apiService.transferAcrossBackends("copy", "source", "source.txt", "destination", "target.txt", "ask", {
-        signal: abortController.signal,
-      })
-    ).resolves.toMatchObject({ status: "cancelled", effects: { source: "unchanged", destination: "unchanged" } });
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-  });
-
-  it("cancels without publishing when buffering completes after an abort", async () => {
-    class UnsupportedStreamUploadRequest {
-      headers = new Headers({ "Content-Type": "text/plain" });
-    }
-
-    vi.stubGlobal("Request", UnsupportedStreamUploadRequest);
-    const abortController = new AbortController();
-    mockAxiosInstance.get.mockResolvedValue({
-      data: { name: "source.txt", path: "source.txt", type: FileType.FILE, size: 3, is_readable: true, is_hidden: false },
-    } as AxiosResponse);
-    fetchMock.mockResolvedValueOnce(
-      new Response(
-        new ReadableStream({
-          start: (controller) => {
-            controller.enqueue(new Uint8Array([1, 2, 3]));
-            controller.close();
-            abortController.abort();
-          },
-        })
-      )
-    );
-
-    await expect(
-      apiService.transferAcrossBackends("copy", "source", "source.txt", "destination", "target.txt", "ask", {
-        signal: abortController.signal,
-      })
-    ).resolves.toMatchObject({ status: "cancelled", effects: { source: "unchanged", destination: "unchanged" } });
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-  });
-
-  it("reports byte progress while relaying a cross-provider stream", async () => {
-    mockAxiosInstance.get.mockResolvedValue({
-      data: { name: "source.txt", path: "source.txt", type: FileType.FILE, size: 3, is_readable: true, is_hidden: false },
-    } as AxiosResponse);
-    const progress: Array<[number, number | null]> = [];
-    fetchMock
-      .mockResolvedValueOnce(
-        new Response(
-          new ReadableStream({
-            start: (controller) => {
-              controller.enqueue(new Uint8Array([1, 2, 3]));
-              controller.close();
-            },
-          })
-        )
-      )
-      .mockImplementationOnce(async (_url: string, request: RequestInit) => {
-        await new Response(request.body).arrayBuffer();
-        return new Response(
-          JSON.stringify({ status: "completed", replaced: false, effects: { source: "unchanged", destination: "mutated" } }),
-          {
-            status: 200,
-          }
-        );
-      });
-
-    await apiService.transferAcrossBackends("copy", "source", "source.txt", "destination", "target.txt", "ask", {
-      onProgress: (bytesTransferred, totalBytes) => progress.push([bytesTransferred, totalBytes]),
-    });
-
-    expect(progress).toEqual([[3, 3]]);
-  });
-
-  it("cancels before publication without deleting the source", async () => {
-    mockAxiosInstance.get.mockResolvedValue({
-      data: { name: "source.txt", path: "source.txt", type: FileType.FILE, size: 0, is_readable: true, is_hidden: false },
-    } as AxiosResponse);
-    const abortController = new AbortController();
-    abortController.abort();
-    fetchMock.mockRejectedValueOnce(new DOMException("The operation was aborted", "AbortError"));
-
-    await expect(
-      apiService.transferAcrossBackends("move", "source", "source.txt", "destination", "target.txt", "ask", {
-        signal: abortController.signal,
-      })
-    ).resolves.toMatchObject({ status: "cancelled", effects: { source: "unchanged", destination: "unchanged" } });
-
-    expect(mockAxiosInstance.delete).not.toHaveBeenCalled();
-  });
-
-  it("reports an aborted destination acknowledgement as an unknown outcome", async () => {
-    mockAxiosInstance.get.mockResolvedValue({
-      data: { name: "source.txt", path: "source.txt", type: FileType.FILE, size: 0, is_readable: true, is_hidden: false },
-    } as AxiosResponse);
-    const abortController = new AbortController();
-    fetchMock
-      .mockResolvedValueOnce(new Response(new ReadableStream({ start: (controller) => controller.close() })))
-      .mockImplementationOnce(async () => {
+    let readerCancelled = false;
+    installTransferSocketMock({
+      maxBlockSize: 2,
+      onBinary: (socket) => {
         abortController.abort();
-        throw new DOMException("The operation was aborted", "AbortError");
-      });
-
-    await expect(
-      apiService.transferAcrossBackends("move", "source", "source.txt", "destination", "target.txt", "ask", {
-        signal: abortController.signal,
-      })
-    ).resolves.toMatchObject({
-      status: "outcome_unknown",
-      effects: { source: "unchanged", destination: "unknown" },
+        socket.emit({ type: "ack", bytes_received: 2 });
+      },
     });
-    expect(mockAxiosInstance.delete).not.toHaveBeenCalled();
+    try {
+      mockAxiosInstance.get.mockResolvedValueOnce({
+        data: { name: "source.txt", path: "source.txt", type: FileType.FILE, size: 6, is_readable: true, is_hidden: false },
+      } as AxiosResponse);
+      fetchMock
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ ticket: "t-cancel", expires_in_seconds: 30, max_block_size: 2 }), { status: 200 })
+        )
+        .mockResolvedValueOnce(
+          new Response(
+            new ReadableStream({
+              start: (controller) => {
+                controller.enqueue(new Uint8Array([1, 2]));
+              },
+              cancel: () => {
+                readerCancelled = true;
+              },
+            })
+          )
+        );
+
+      await expect(
+        apiService.transferAcrossBackends("move", "source", "source.txt", "destination", "target.txt", "ask", {
+          signal: abortController.signal,
+        })
+      ).resolves.toMatchObject({ status: "cancelled", effects: { source: "unchanged", destination: "unchanged" } });
+      expect(readerCancelled).toBe(true);
+      expect(mockAxiosInstance.delete).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
-  it("converts a relay target conflict into existing conflict-dialog metadata", async () => {
+  it("reports connection loss after finish was sent as outcome_unknown without deleting source", async () => {
+    installTransferSocketMock({
+      onFinish: (socket) => {
+        socket.close(1006);
+      },
+    });
+    try {
+      mockAxiosInstance.get.mockResolvedValueOnce({
+        data: { name: "source.txt", path: "source.txt", type: FileType.FILE, size: 0, is_readable: true, is_hidden: false },
+      } as AxiosResponse);
+      fetchMock
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ ticket: "t-lost", expires_in_seconds: 30, max_block_size: 1048576 }), { status: 200 })
+        )
+        .mockResolvedValueOnce(new Response(new ReadableStream({ start: (controller) => controller.close() })));
+
+      await expect(apiService.transferAcrossBackends("move", "source", "source.txt", "destination", "target.txt")).resolves.toMatchObject({
+        status: "outcome_unknown",
+        effects: { source: "unchanged", destination: "unknown" },
+      });
+      expect(mockAxiosInstance.delete).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("converts a relay target conflict at start into conflict-dialog metadata without downloading source", async () => {
     const source = { name: "source.txt", path: "source.txt", type: FileType.FILE, size: 3, is_readable: true, is_hidden: false };
     const existing = { name: "target.txt", path: "target.txt", type: FileType.FILE, size: 4, is_readable: true, is_hidden: false };
-    mockAxiosInstance.get
-      .mockResolvedValueOnce({ data: source } as AxiosResponse)
-      .mockResolvedValueOnce({ data: existing } as AxiosResponse);
-    fetchMock.mockResolvedValueOnce(new Response("abc")).mockResolvedValueOnce(new Response("Destination already exists", { status: 409 }));
-
-    await expect(apiService.transferAcrossBackends("copy", "source", "source.txt", "destination", "target.txt")).rejects.toMatchObject({
-      response: { status: 409, data: { detail: { existing_file: existing, incoming_file: source } } },
+    installTransferSocketMock({
+      onStart: (socket) => {
+        socket.emit({
+          type: "result",
+          http_status: 409,
+          result: {
+            status: "failed",
+            replaced: false,
+            effects: { source: "unchanged", destination: "unchanged" },
+            error: { code: "conflict", detail: "Destination already exists" },
+          },
+        });
+      },
     });
-  });
+    try {
+      mockAxiosInstance.get
+        .mockResolvedValueOnce({ data: source } as AxiosResponse)
+        .mockResolvedValueOnce({ data: existing } as AxiosResponse);
+      fetchMock.mockResolvedValueOnce(
+        new Response(JSON.stringify({ ticket: "t-conflict", expires_in_seconds: 30, max_block_size: 1048576 }), { status: 200 })
+      );
 
-  it.each(["copy", "move"] as const)("routes a mixed-provider %s facade call through the staged relay", async (operation) => {
-    localStorage.setItem("companion_secret", "test-companion-secret");
-    mockAxiosInstance.delete.mockResolvedValue({});
-    mockAxiosInstance.get.mockResolvedValue({
-      data: { name: "source.txt", path: "source.txt", type: FileType.FILE, size: 0, is_readable: true, is_hidden: false },
-    } as AxiosResponse);
-    fetchMock.mockResolvedValueOnce(new Response(new ReadableStream({ start: (controller) => controller.close() }))).mockResolvedValueOnce(
-      new Response(JSON.stringify({ status: "completed", replaced: false, effects: { source: "unchanged", destination: "mutated" } }), {
-        status: 200,
-      })
-    );
-
-    await expect(
-      apiService[operation === "copy" ? "copyItem" : "moveItem"](
-        "local-drive:c",
-        "source.txt",
-        "target.txt",
-        "00000000-0000-4000-8000-000000000008",
-        "destination"
-      )
-    ).resolves.toMatchObject({ status: "completed" });
-
-    expect(fetchMock).toHaveBeenNthCalledWith(
-      2,
-      expect.stringContaining("/browse/destination/transfer-stream?path=target.txt"),
-      expect.objectContaining({ duplex: "half" })
-    );
-    if (operation === "move") {
-      expect(mockAxiosInstance.delete).toHaveBeenCalledWith("/browse/c/item", expect.objectContaining({ params: { path: "source.txt" } }));
+      await expect(apiService.transferAcrossBackends("copy", "source", "source.txt", "destination", "target.txt")).rejects.toMatchObject({
+        response: { status: 409, data: { detail: { existing_file: existing, incoming_file: source } } },
+      });
+      // Ticket was requested, but source download was never started because start returned conflict.
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
     }
   });
 
-  it("retains a mixed-provider source when deletion fails after destination publication", async () => {
-    localStorage.setItem("companion_secret", "test-companion-secret");
-    mockAxiosInstance.get.mockResolvedValue({
-      data: { name: "source.txt", path: "source.txt", type: FileType.FILE, size: 0, is_readable: true, is_hidden: false },
-    } as AxiosResponse);
-    mockAxiosInstance.delete.mockRejectedValue(new Error("Source is read-only"));
-    fetchMock.mockResolvedValueOnce(new Response(new ReadableStream({ start: (controller) => controller.close() }))).mockResolvedValueOnce(
-      new Response(JSON.stringify({ status: "completed", replaced: false, effects: { source: "unchanged", destination: "mutated" } }), {
-        status: 200,
-      })
-    );
+  it.each(["copy", "move"] as const)(
+    "routes a mixed-provider %s facade call over WebSocket and uses remove-verified-file for move",
+    async (operation) => {
+      localStorage.setItem("companion_secret", "test-companion-secret");
+      installTransferSocketMock();
+      try {
+        mockAxiosInstance.get.mockResolvedValueOnce({
+          data: { name: "source.txt", path: "source.txt", type: FileType.FILE, size: 0, is_readable: true, is_hidden: false },
+        } as AxiosResponse);
+        fetchMock
+          .mockResolvedValueOnce(
+            new Response(JSON.stringify({ ticket: "t-facade", expires_in_seconds: 30, max_block_size: 1048576 }), { status: 200 })
+          )
+          .mockResolvedValueOnce(
+            new Response(new ReadableStream({ start: (controller) => controller.close() }), {
+              headers: { "X-Sambee-Source-Fingerprint": "v1:unix:1:2:0:100" },
+            })
+          );
+        if (operation === "move") {
+          fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }));
+        }
 
-    await expect(
-      apiService.transferAcrossBackends("move", "local-drive:c", "source.txt", "destination", "target.txt")
-    ).resolves.toMatchObject({
-      status: "completed_with_source_retained",
-      effects: { source: "unchanged", destination: "mutated" },
+        await expect(
+          apiService[operation === "copy" ? "copyItem" : "moveItem"](
+            "local-drive:c",
+            "source.txt",
+            "target.txt",
+            "00000000-0000-4000-8000-000000000008",
+            "destination"
+          )
+        ).resolves.toMatchObject({
+          status: "completed",
+          effects: { source: operation === "move" ? "mutated" : "unchanged", destination: "mutated" },
+        });
+
+        expect(mockAxiosInstance.delete).not.toHaveBeenCalled();
+        if (operation === "move") {
+          expect(fetchMock).toHaveBeenNthCalledWith(
+            3,
+            expect.stringContaining("/browse/c/remove-verified-file"),
+            expect.objectContaining({
+              method: "POST",
+              body: JSON.stringify({ path: "source.txt", fingerprint: "v1:unix:1:2:0:100" }),
+            })
+          );
+        }
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    }
+  );
+
+  it.each([
+    {
+      label: "409 source_changed",
+      status: 409,
+      body: JSON.stringify({ detail: { code: "source_changed", message: "Changed" } }),
+      expectedStatus: "completed_with_source_retained",
+      expectedSource: "unchanged",
+    },
+    {
+      label: "409 not_a_file",
+      status: 409,
+      body: JSON.stringify({ detail: { code: "not_a_file", message: "Directory" } }),
+      expectedStatus: "completed_with_source_retained",
+      expectedSource: "unchanged",
+    },
+    {
+      label: "403 forbidden",
+      status: 403,
+      body: JSON.stringify({ detail: { code: "file_access_denied", message: "Denied" } }),
+      expectedStatus: "completed_with_source_retained",
+      expectedSource: "unchanged",
+    },
+    {
+      label: "older Companion 404",
+      status: 404,
+      body: "Not Found",
+      expectedStatus: "completed_with_source_retained",
+      expectedSource: "unchanged",
+    },
+    {
+      label: "409 mutation_uncertain",
+      status: 409,
+      body: JSON.stringify({ detail: { code: "mutation_uncertain", message: "Uncertain" } }),
+      expectedStatus: "outcome_unknown",
+      expectedSource: "unknown",
+    },
+    { label: "500 server error", status: 500, body: "Internal error", expectedStatus: "outcome_unknown", expectedSource: "unknown" },
+  ])("classifies move remove-verified-file outcome: $label", async ({ status, body, expectedStatus, expectedSource }) => {
+    localStorage.setItem("companion_secret", "test-companion-secret");
+    installTransferSocketMock();
+    try {
+      mockAxiosInstance.get.mockResolvedValueOnce({
+        data: { name: "source.txt", path: "source.txt", type: FileType.FILE, size: 0, is_readable: true, is_hidden: false },
+      } as AxiosResponse);
+      fetchMock
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ ticket: "t-del", expires_in_seconds: 30, max_block_size: 1048576 }), { status: 200 })
+        )
+        .mockResolvedValueOnce(
+          new Response(new ReadableStream({ start: (controller) => controller.close() }), {
+            headers: { "X-Sambee-Source-Fingerprint": "v1:unix:1:2:0:100" },
+          })
+        )
+        .mockResolvedValueOnce(new Response(body, { status }));
+
+      await expect(
+        apiService.transferAcrossBackends("move", "local-drive:c", "source.txt", "destination", "target.txt")
+      ).resolves.toMatchObject({
+        status: expectedStatus,
+        effects: { source: expectedSource, destination: "mutated" },
+      });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("retains source when move is cancelled after destination confirmation before delete runs", async () => {
+    localStorage.setItem("companion_secret", "test-companion-secret");
+    const abortController = new AbortController();
+    installTransferSocketMock({
+      onFinish: (socket) => {
+        abortController.abort();
+        socket.emit({
+          type: "result",
+          result: { status: "completed", replaced: false, effects: { source: "unchanged", destination: "mutated" } },
+        });
+      },
     });
+    try {
+      mockAxiosInstance.get.mockResolvedValueOnce({
+        data: { name: "source.txt", path: "source.txt", type: FileType.FILE, size: 0, is_readable: true, is_hidden: false },
+      } as AxiosResponse);
+      fetchMock
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ ticket: "t-cancel-del", expires_in_seconds: 30, max_block_size: 1048576 }), { status: 200 })
+        )
+        .mockResolvedValueOnce(
+          new Response(new ReadableStream({ start: (controller) => controller.close() }), {
+            headers: { "X-Sambee-Source-Fingerprint": "v1:unix:1:2:0:100" },
+          })
+        );
+
+      await expect(
+        apiService.transferAcrossBackends("move", "local-drive:c", "source.txt", "destination", "target.txt", "ask", {
+          signal: abortController.signal,
+        })
+      ).resolves.toMatchObject({
+        status: "completed_with_source_retained",
+        effects: { source: "unchanged", destination: "mutated" },
+      });
+      // remove-verified-file was NEVER called because abort happened before delete dispatch.
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("retains local source when move is cancelled while signing remove-verified-file headers", async () => {
+    localStorage.setItem("companion_secret", "test-companion-secret");
+    const abortController = new AbortController();
+    installTransferSocketMock();
+    const signSpy = vi.spyOn(companionSession, "getSigningHeaders").mockImplementation(async (_method, url) => {
+      if (url.includes("/remove-verified-file")) {
+        abortController.abort();
+      }
+      return { "X-Companion-Secret": "hmac", "X-Companion-Timestamp": "1700000000" };
+    });
+    try {
+      mockAxiosInstance.get.mockResolvedValueOnce({
+        data: { name: "source.txt", path: "source.txt", type: FileType.FILE, size: 0, is_readable: true, is_hidden: false },
+      } as AxiosResponse);
+      fetchMock
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ ticket: "t-sign-cancel", expires_in_seconds: 30, max_block_size: 1048576 }), { status: 200 })
+        )
+        .mockResolvedValueOnce(
+          new Response(new ReadableStream({ start: (controller) => controller.close() }), {
+            headers: { "X-Sambee-Source-Fingerprint": "v1:unix:1:2:0:100" },
+          })
+        );
+
+      await expect(
+        apiService.transferAcrossBackends("move", "local-drive:c", "source.txt", "destination", "target.txt", "ask", {
+          signal: abortController.signal,
+        })
+      ).resolves.toMatchObject({
+        status: "completed_with_source_retained",
+        effects: { source: "unchanged", destination: "mutated" },
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    } finally {
+      signSpy.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("refreshes SMB auth before remove-verified-file and retains source if cancelled during refresh", async () => {
+    localStorage.setItem("companion_secret", "test-companion-secret");
+    installTransferSocketMock();
+    const refreshSpy = vi.spyOn(authSession, "refreshIfNeeded").mockResolvedValue(undefined);
+    try {
+      // 1. Happy path: refreshIfNeeded is called before ticket, before download, AND before SMB remove-verified-file (3 times).
+      mockAxiosInstance.get.mockResolvedValueOnce({
+        data: { name: "source.txt", path: "source.txt", type: FileType.FILE, size: 0, is_readable: true, is_hidden: false },
+      } as AxiosResponse);
+      fetchMock
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ ticket: "t-smb-move", expires_in_seconds: 30, max_block_size: 1048576 }), { status: 200 })
+        )
+        .mockResolvedValueOnce(
+          new Response(new ReadableStream({ start: (controller) => controller.close() }), {
+            headers: { "X-Sambee-Source-Fingerprint": "v1:smb:7:0:100" },
+          })
+        )
+        .mockResolvedValueOnce(new Response(null, { status: 204 }));
+
+      await expect(
+        apiService.transferAcrossBackends("move", "smb-source", "source.txt", "local-drive:c", "target.txt")
+      ).resolves.toMatchObject({
+        status: "completed",
+        effects: { source: "mutated", destination: "mutated" },
+      });
+      expect(refreshSpy).toHaveBeenCalledTimes(3);
+
+      // 2. Abort while refreshIfNeeded runs before remove-verified-file retains source without sending delete.
+      refreshSpy.mockClear();
+      const abortController = new AbortController();
+      let calls = 0;
+      refreshSpy.mockImplementation(async () => {
+        calls += 1;
+        if (calls === 3) abortController.abort();
+      });
+      mockAxiosInstance.get.mockResolvedValueOnce({
+        data: { name: "source.txt", path: "source.txt", type: FileType.FILE, size: 0, is_readable: true, is_hidden: false },
+      } as AxiosResponse);
+      fetchMock
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ ticket: "t-smb-move-2", expires_in_seconds: 30, max_block_size: 1048576 }), { status: 200 })
+        )
+        .mockResolvedValueOnce(
+          new Response(new ReadableStream({ start: (controller) => controller.close() }), {
+            headers: { "X-Sambee-Source-Fingerprint": "v1:smb:7:0:100" },
+          })
+        );
+
+      await expect(
+        apiService.transferAcrossBackends("move", "smb-source", "source.txt", "local-drive:c", "target.txt", "ask", {
+          signal: abortController.signal,
+        })
+      ).resolves.toMatchObject({
+        status: "completed_with_source_retained",
+        effects: { source: "unchanged", destination: "mutated" },
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(5); // 3 from run 1 + 2 from run 2 (no 3rd delete call)
+    } finally {
+      refreshSpy.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("reports the destination terminal result instead of source_read_failed when destination aborts a pending read", async () => {
+    let activeSocket: MockTransferWs | null = null;
+    installTransferSocketMock({
+      onStart: (socket) => {
+        activeSocket = socket;
+        socket.emit({ type: "ready", max_block_size: 1048576 });
+      },
+    });
+    try {
+      mockAxiosInstance.get.mockResolvedValueOnce({
+        data: { name: "source.bin", path: "source.bin", type: FileType.FILE, size: 10, is_readable: true, is_hidden: false },
+      } as AxiosResponse);
+      fetchMock
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ ticket: "t-early-fail", expires_in_seconds: 30, max_block_size: 1048576 }), { status: 200 })
+        )
+        .mockImplementationOnce(async (_url: string, init?: RequestInit) => {
+          const stream = new ReadableStream<Uint8Array>({
+            pull: (controller) => {
+              init?.signal?.addEventListener("abort", () => {
+                controller.error(new DOMException("Aborted", "AbortError"));
+              });
+              // Simulate destination failing with destination_busy while source read is pending.
+              activeSocket?.emit({
+                type: "result",
+                http_status: 503,
+                retryable: true,
+                category: "destination_busy",
+                result: {
+                  status: "failed",
+                  replaced: false,
+                  effects: { source: "unchanged", destination: "unchanged" },
+                  error: { code: "transport", detail: "SMB connection retired" },
+                },
+              });
+            },
+          });
+          return new Response(stream);
+        });
+
+      await expect(apiService.transferAcrossBackends("copy", "source", "source.bin", "destination", "target.bin")).resolves.toMatchObject({
+        status: "failed",
+        effects: { source: "unchanged", destination: "unchanged" },
+        error: { code: "transport", category: "destination_busy", retryable: true },
+      });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("reports the destination error instead of source_read_failed when destination closes while awaiting download headers", async () => {
+    let activeSocket: MockTransferWs | null = null;
+    installTransferSocketMock({
+      onStart: (socket) => {
+        activeSocket = socket;
+        socket.emit({ type: "ready", max_block_size: 1048576 });
+      },
+    });
+    try {
+      mockAxiosInstance.get.mockResolvedValueOnce({
+        data: { name: "source.bin", path: "source.bin", type: FileType.FILE, size: 10, is_readable: true, is_hidden: false },
+      } as AxiosResponse);
+      fetchMock
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ ticket: "t-hdr-fail", expires_in_seconds: 30, max_block_size: 1048576 }), { status: 200 })
+        )
+        .mockImplementationOnce(
+          (_url: string, init?: RequestInit) =>
+            new Promise<Response>((_resolve, reject) => {
+              init?.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")));
+              activeSocket?.close(1006);
+            })
+        );
+
+      await expect(apiService.transferAcrossBackends("copy", "source", "source.bin", "destination", "target.bin")).resolves.toMatchObject({
+        status: "failed",
+        effects: { source: "unchanged", destination: "unchanged" },
+        error: { code: "transport", category: "connection_failed" },
+      });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it.each([
+    { label: "200 login HTML", response: () => new Response("<html>Login</html>", { status: 200 }) },
+    { label: "302 redirect", response: () => new Response(null, { status: 302, headers: { Location: "/login" } }) },
+    { label: "opaqueredirect", response: () => ({ status: 0, ok: false, type: "opaqueredirect", text: async () => "" }) as Response },
+  ])("does not treat $label from remove-verified-file as deleted and sends redirect: manual", async ({ response }) => {
+    localStorage.setItem("companion_secret", "test-companion-secret");
+    installTransferSocketMock();
+    try {
+      mockAxiosInstance.get.mockResolvedValueOnce({
+        data: { name: "source.txt", path: "source.txt", type: FileType.FILE, size: 0, is_readable: true, is_hidden: false },
+      } as AxiosResponse);
+      fetchMock
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ ticket: "t-redir", expires_in_seconds: 30, max_block_size: 1048576 }), { status: 200 })
+        )
+        .mockResolvedValueOnce(
+          new Response(new ReadableStream({ start: (controller) => controller.close() }), {
+            headers: { "X-Sambee-Source-Fingerprint": "v1:smb:9:0:100" },
+          })
+        )
+        .mockResolvedValueOnce(response());
+
+      await expect(
+        apiService.transferAcrossBackends("move", "smb-source", "source.txt", "local-drive:c", "target.txt")
+      ).resolves.toMatchObject({
+        status: "outcome_unknown",
+        effects: { source: "unknown", destination: "mutated" },
+        uncertainPhase: "source_delete",
+      });
+
+      expect(fetchMock).toHaveBeenNthCalledWith(
+        3,
+        expect.stringContaining("/browse/smb-source/remove-verified-file"),
+        expect.objectContaining({ method: "POST", redirect: "manual" })
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("rejects directory sources at the regular-file relay boundary", async () => {
