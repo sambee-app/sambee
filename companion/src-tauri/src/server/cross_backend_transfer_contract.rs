@@ -511,7 +511,8 @@ pub fn remove_verified_regular_file(target: &Path, fingerprint: &str) -> Result<
     };
     use windows::Win32::Storage::FileSystem::{
         CreateFileW, FileDispositionInfo, SetFileInformationByHandle, DELETE, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT,
-        FILE_DISPOSITION_INFO, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ, OPEN_EXISTING,
+        FILE_DISPOSITION_INFO, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE,
+        FILE_SHARE_READ, OPEN_EXISTING,
     };
 
     let LocalSourceFingerprint::Windows {
@@ -529,7 +530,8 @@ pub fn remove_verified_regular_file(target: &Path, fingerprint: &str) -> Result<
             FILE_SHARE_READ | FILE_SHARE_DELETE,
             None,
             OPEN_EXISTING,
-            FILE_FLAG_OPEN_REPARSE_POINT,
+            // Open directories and reparse points themselves so their attributes can be rejected.
+            FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
             None,
         )
     }
@@ -691,10 +693,8 @@ mod tests {
         drop(file);
         std::fs::remove_file(&dir_target).unwrap();
         std::fs::create_dir(&dir_target).unwrap();
-        assert!(matches!(
-            remove_verified_regular_file(&dir_target, &fp_dir),
-            Err(VerifiedDeleteError::NotAFile)
-        ));
+        let result = remove_verified_regular_file(&dir_target, &fp_dir);
+        assert!(matches!(result, Err(VerifiedDeleteError::NotAFile)), "{result:?}");
         assert!(dir_target.is_dir());
 
         // 5. Replaced by a symlink is rejected with NotAFile without deleting link or target.
@@ -717,6 +717,35 @@ mod tests {
             remove_verified_regular_file(&modified, "not-a-valid-fp"),
             Err(VerifiedDeleteError::InvalidFingerprint(_))
         ));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_verified_delete_rejects_directory_junction_without_following_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let original = dir.path().join("original.txt");
+        std::fs::write(&original, b"original").unwrap();
+        let file = File::open(&original).unwrap();
+        let fingerprint = fingerprint_from_opened_file(&file, &file.metadata().unwrap()).unwrap();
+        drop(file);
+
+        let target = dir.path().join("target");
+        std::fs::create_dir(&target).unwrap();
+        let contents = target.join("contents.txt");
+        std::fs::write(&contents, b"keep").unwrap();
+        let junction = dir.path().join("junction");
+        let output = std::process::Command::new("cmd")
+            .args(["/d", "/c", "mklink", "/J"])
+            .arg(&junction)
+            .arg(&target)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "mklink failed: {output:?}");
+
+        let result = remove_verified_regular_file(&junction, &fingerprint);
+        assert!(matches!(result, Err(VerifiedDeleteError::NotAFile)), "{result:?}");
+        assert!(junction.symlink_metadata().is_ok());
+        assert_eq!(std::fs::read(&contents).unwrap(), b"keep");
     }
 
     #[cfg(unix)]
