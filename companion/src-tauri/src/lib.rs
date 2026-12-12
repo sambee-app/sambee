@@ -647,6 +647,17 @@ pub(crate) fn refresh_tray_menu(app: &tauri::AppHandle) {
                     items.push(item);
                 }
             }
+            if snapshot.recovery_issue_count > 0 {
+                if let Ok(item) = MenuItem::with_id(
+                    &app,
+                    "native-edit-recovery",
+                    locale.text("trayRecoveryAttention"),
+                    false,
+                    None::<&str>,
+                ) {
+                    items.push(item);
+                }
+            }
         }
         if let Ok(preferences) = MenuItem::with_id(&app, TRAY_MENU_PREFERENCES, locale.text("trayPreferences"), true, None::<&str>) {
             items.push(preferences);
@@ -817,6 +828,12 @@ pub fn run() {
                             "Automatic native-edit restored {} target(s), {} watched, {} migration record(s)",
                             startup.restored_sessions, startup.watching_sessions, startup.migration_records
                         );
+                        if startup.recovery_issues > 0 {
+                            warn!(
+                                "Automatic native-edit startup reported {} local recovery issue(s): {:?}",
+                                startup.recovery_issues, startup.recovery_issue_kinds
+                            );
+                        }
                     }
                     Err(error) => error!("Automatic native-edit startup is unavailable; local-drive support remains active: {error}"),
                 },

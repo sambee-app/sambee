@@ -62,6 +62,7 @@ Open **Companion status**.
 - **Saved locally · waiting for the app**: Companion will retry. Closing the document can help.
 - **Waiting to sync**: Companion keeps the local edit and waits for a safe connection, access, or lock recovery.
 - **Sync result unknown**: Companion checks the publication receipt without sending the change again.
-- **Needs attention**: Use the listed recovery action. Do not discard the working copy until you preserve any local changes you need.
+- **Needs attention**: Use the listed recovery action. Don't discard the working copy until you preserve any local changes you need.
+- **Local recovery attention** (Companion window or tray): Companion kept an unverified local capture or found a local storage recovery issue at startup and paused automatic upload for it. Check the Companion logs and follow [Manual Local Recovery](../../../admin-guide/reference/companion-support-reference/#manual-local-recovery) to inspect and clear retained `*.unverified` files safely.
 
 See [File Locking & Conflict Resolution](../../view-and-edit-files/file-locking-and-conflict-resolution/) and [Edit Files in Desktop Apps](../../use-local-drives-and-desktop-apps/edit-files-in-desktop-apps/).

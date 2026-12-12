@@ -1820,11 +1820,15 @@
         "conflictCopyCreated": "Kopię konfliktową zapisano w {{path}}.",
         "actionCompleted": "Companion zaakceptował żądanie. Sprawdź odświeżony stan sesji.",
         "actionFailed": "Companion nie mógł ukończyć tego działania. Sprawdź stan Companion i spróbuj ponownie.",
-        "storageActionCompleted": "Companion zakończył porządkowanie magazynu. Sprawdź wyniki poniżej."
+        "storageActionCompleted": "Companion zakończył porządkowanie magazynu. Sprawdź wyniki poniżej.",
+        "downloadAccountChanged": "Twoje konto Sambee zmieniło się przed rozpoczęciem pobierania. Odśwież status Companion i spróbuj ponownie.",
+        "saveAsCopyTimeoutOutcomeUnknown": "Przekroczono limit czasu żądania Zapisz jako kopię, zanim Companion zwrócił końcowy wynik. Kopia konfliktu może już istnieć na SMB. Status Companion jest odświeżany; sprawdź folder SMB przed ponowną próbą.",
+        "storageActionTimeoutOutcomeUnknown": "Przekroczono limit czasu czyszczenia, zanim Companion zwrócił końcowy wynik. Część nieobserwowanych kopii lokalnych mogła już zostać usunięta. Status Companion jest odświeżany."
       },
       "storageResults": {
         "removed": "Usunięto {{name}}.",
-        "kept": "Zachowano {{name}}. {{reason}}"
+        "kept": "Zachowano {{name}}. {{reason}}",
+        "summary": "Usunięto {{removed}} nieobserwowaną kopię / nieobserwowane kopie lokalne i zachowano {{kept}}."
       },
       "confirm": {
         "title": "Potwierdź działanie Companion",
@@ -1833,9 +1837,84 @@
         "closeDocumentsFirst": "Przed kontynuowaniem zamknij wszystkie powiązane dokumenty w aplikacjach komputerowych.",
         "localVersionToDiscard": "Lokalna wersja do odrzucenia: {{name}}",
         "estimatedReclaimed": "Szacowane zwolnione miejsce: {{size}}",
-        "discardWithoutCopyAck": "Zapisałem(-am) lokalną zmianę w innym miejscu lub zgadzam się na jej odrzucenie."
+        "discardWithoutCopyAck": "Zapisałem(-am) lokalną zmianę w innym miejscu lub zgadzam się na jej odrzucenie.",
+        "removeLocalCopy": "Companion usunie tylko tę nieobserwowaną, potwierdzoną jako czystą kopię lokalną pliku {{name}}. Powiązane pliki i plik SMB pozostaną bez zmian.",
+        "removeMissingLocalCopy": "Zachowana lokalna kopia robocza pliku {{name}} już nie istnieje. Companion zamknie tę zatrzymaną sesję i cofnie jej uprawnienia w tle. Powiązane pliki i plik SMB pozostaną bez zmian.",
+        "removeStoppedLocalCopies": "Usunięte zostaną tylko nieobserwowane, potwierdzone jako czyste kopie lokalne. Powiązane pliki i pliki SMB pozostaną bez zmian.",
+        "discardLocalEdits": "Companion odrzuci zachowane lokalne zmiany pliku {{name}} i usunie tę sesję lokalną. Plik SMB nie zostanie zmieniony.",
+        "conflictCopyAlreadyConfirmed": "Potwierdzono już kopię konfliktu SMB dokładnie tej wersji lokalnej.",
+        "conflictCopyAlreadyConfirmedAtPath": "Potwierdzono już kopię konfliktu SMB dokładnie tej wersji lokalnej w lokalizacji {{path}}.",
+        "keepLocalCopyOnly": "Zatrzymuje automatyczne przesyłanie dla niepewnego zapisu i zachowuje jego chronioną migawkę do lokalnego eksportu.",
+        "resumeEditingSession": "Wznów edycję dopiero po potwierdzeniu, że starszy niepewny zapis SMB nie może już zadziałać."
       },
-      "updateHelp": "Ta wersja Companion nie zgłasza aktywności edycji ani synchronizacji. Aby teraz sprawdzić dostępność aktualizacji, otwórz Preferencje w aplikacji Companion."
+      "updateHelp": "Ta wersja Companion nie zgłasza aktywności edycji ani synchronizacji. Aby teraz sprawdzić dostępność aktualizacji, otwórz Preferencje w aplikacji Companion.",
+      "actionMessages": {
+        "stop_watching": "Automatyczne obserwowanie zostało zatrzymane.",
+        "resume_watching": "Automatyczne obserwowanie zostało wznowione.",
+        "retry_sync": "Zaakceptowano bezpieczną ponowną próbę.",
+        "check_publication_status": "Zakończono sprawdzanie potwierdzenia publikacji.",
+        "save_as_copy": "Chroniona migawka została opublikowana jako kopia w tym samym folderze SMB.",
+        "discard_local_edits": "Odrzucono lokalne zmiany w konflikcie i usunięto sesję.",
+        "keep_local_copy_only": "Niepewna publikacja jest zachowana tylko lokalnie.",
+        "resume_editing_session": "Companion odzyskał zachowaną sesję edycji.",
+        "remove_local_copy": "Usunięto nieobserwowaną kopię lokalną."
+      },
+      "sessionReasons": {
+        "local_copy_removed": "Zachowana kopia lokalna została usunięta.",
+        "working_file_missing": "Brakuje zachowanej kopii roboczej. Przywróć ją lub usuń zatrzymaną sesję lokalną.",
+        "working_file_unreadable": "Companion nie może odczytać zachowanej kopii roboczej. Popraw dostęp i spróbuj ponownie.",
+        "snapshot_missing": "Brakuje chronionej migawki edycji. Wyeksportuj potrzebne dane lokalne lub zatrzymaj obserwowanie i odrzuć lokalne zmiany.",
+        "local_journal_recovery_required": "Synchronizacja została wstrzymana, ponieważ Companion nie mógł odzyskać tej lokalnej edycji. Sprawdź dostęp do pamięci lokalnej i uruchom ponownie Companion.",
+        "authorization_recovery_required": "Autoryzacja Sambee nie nadaje się już do użytku. Wznów sesję edycji lub otwórz plik ponownie w Sambee, aby ją odzyskać.",
+        "write_access_revoked": "Dostęp do zapisu pliku SMB został cofnięty. Skontaktuj się z administratorem, pobierz edytowaną kopię w razie potrzeby albo zatrzymaj obserwowanie, aby usunąć lub odrzucić tę kopię lokalną.",
+        "destination_revision_changed": "Zmieniono połączenie lub miejsce docelowe SMB. W razie potrzeby pobierz edytowaną kopię, zatrzymaj obserwowanie, aby usunąć lub odrzucić tę kopię lokalną, i otwórz nowe miejsce docelowe w Sambee.",
+        "content_conflict": "Oryginał SMB uległ zmianie. Zapisz jako kopię, pobierz edytowaną kopię albo zatrzymaj obserwowanie i odrzuć lokalne zmiany.",
+        "remote_state_unverified": "Companion nie może zweryfikować oryginału SMB. Sprawdź połączenie i ponów synchronizację.",
+        "storage_budget_unavailable": "Wyczerpano limit pamięci Companion dla edycji natywnej. Zwolnij nieobserwowane kopie lokalne i spróbuj ponownie.",
+        "storage_budget_invalid": "Ustaw prawidłowy limit pamięci w preferencjach Companion, aby wznowić przechwytywanie.",
+        "storage_free_space_unavailable": "Na woluminie danych Companion jest za mało wolnego miejsca. Zwolnij miejsce i spróbuj ponownie.",
+        "publication_kept_local_only": "Niepewna publikacja została zachowana tylko lokalnie. Wyeksportuj ją lub wznów dopiero po potwierdzeniu, że poprzedni zapis nie może już zadziałać.",
+        "publication_receipt_uncertain": "Sambee nie potwierdził wyniku zapisu. Sprawdź status publikacji przed ponowną próbą.",
+        "syncing": "Companion publikuje najnowszą chronioną migawkę.",
+        "capturing_local_changes": "Companion przechwytuje najnowsze zmiany lokalne.",
+        "waiting_for_application": "Companion czeka, aż aplikacja zakończy aktualizację pliku.",
+        "waiting_to_sync": "Chroniona migawka edycji czeka na kolejny bezpieczny krok synchronizacji.",
+        "watching_stopped": "Companion zachowuje kopię lokalną bez obserwowania kolejnych zapisów.",
+        "sync_complete": "Companion potwierdził najnowszą zapisaną wersję na SMB i nadal obserwuje kolejne zapisy.",
+        "watching": "Companion obserwuje zachowaną kopię lokalną pod kątem zapisanych zmian."
+      },
+      "summaryReasons": {
+        "needs_attention": "Edycja natywna wymaga uwagi.",
+        "syncing": "Companion synchronizuje zapisaną zmianę lokalną.",
+        "waiting": "Zapisana zmiana lokalna czeka na synchronizację.",
+        "watching": "Companion obserwuje lokalną kopię roboczą.",
+        "ready": "Companion nie ma oczekujących zadań synchronizacji."
+      },
+      "capabilityReasons": {
+        "companion_server_update_required": "Ten serwer Sambee nie udostępnia kontraktu statusu V1 dla edycji natywnej. Zaktualizuj Sambee, aby włączyć automatyczną edycję.",
+        "server_contract_unsupported": "Ten serwer Sambee wymaga innego kontraktu edycji natywnej. Zaktualizuj Companion lub Sambee.",
+        "server_contract_invalid": "Odpowiedź kontraktu edycji natywnej Sambee jest nieprawidłowa. Automatyczna edycja jest wyłączona.",
+        "server_contract_unavailable": "Kontrakt edycji natywnej Sambee jest niedostępny. Odzyskiwanie pozostaje dostępne.",
+        "server_contract_redirected": "Kontrakt edycji natywnej Sambee odrzucił przekierowanie. Odzyskiwanie pozostaje dostępne.",
+        "companion_update_required": "Ten serwer Sambee wymaga nowszej, zgodnej wersji Companion do automatycznej edycji natywnej.",
+        "new_publications_disabled": "Nowe automatyczne zapisy są tymczasowo wyłączone na serwerze Sambee. Istniejące akcje odzyskiwania pozostają dostępne.",
+        "receipt_lookup_unavailable": "Serwer Sambee nie może weryfikować niepewnych zapisów. Automatyczna edycja pozostaje wyłączona do czasu udostępnienia sprawdzania potwierdzeń.",
+        "runtime_unavailable": "Środowisko automatycznej edycji natywnej Companion jest niedostępne. Uruchom ponownie Companion i spróbuj ponownie."
+      },
+      "storageReasons": {
+        "watching": "Kopia lokalna jest nadal obserwowana pod kątem zmian.",
+        "working_file_missing": "Brakuje zachowanej kopii roboczej.",
+        "digest_mismatch": "Kopia lokalna zawiera niepotwierdzone zmiany.",
+        "app_in_use": "Natywna aplikacja nadal używa kopii lokalnej.",
+        "check_inconclusive": "Nie udało się zweryfikować kopii lokalnej do bezpiecznego usunięcia.",
+        "pending_capture": "Trwa chronione przechwytywanie lokalne.",
+        "pending_snapshot": "Przechwycona migawka edycji nadal czeka na synchronizację.",
+        "uncertain_publication": "Wynik poprzedniego zapisu jest nadal niepewny.",
+        "local_only_pause": "Kopia lokalna jest wstrzymana w trybie tylko lokalnym.",
+        "needs_attention": "Ta kopia lokalna wymaga uwagi przed usunięciem.",
+        "no_confirmed_baseline": "Companion nie ma potwierdzonej wersji bazowej SMB dla tej kopii.",
+        "already_removed": "Kopia lokalna została już usunięta."
+      }
     },
     "confirmDelete": {
       "titleFile": "Usuń plik",

@@ -19,7 +19,8 @@
     "trayMoreCopies": "+{{count}} more retained copies",
     "trayMigrationAttention": "Legacy edit recovery needs attention",
     "statusTitle": "Sambee Companion — Companion-status",
-    "nativeExportDialogTitle": "Export edited copy"
+    "nativeExportDialogTitle": "Export edited copy",
+    "trayRecoveryAttention": "Lokala återställningsproblem kräver åtgärd"
   },
   "pairing": {
     "title": "Bekräfta ursprunget till webbläsarens begäran",
@@ -297,6 +298,10 @@
       "estimatedReclaimed": "Beräknat frigjort utrymme: {{size}}",
       "discardWithoutCopyAck": "Jag har sparat min lokala ändring någon annanstans eller godkänner att den kastas."
     },
-    "noActionsNeeded": "No recovery action is currently required for these retained copies."
+    "noActionsNeeded": "No recovery action is currently required for these retained copies.",
+    "recovery": {
+      "title": "Lokal återställning kräver åtgärd",
+      "description": "Companion hittade {{count}} lokalt återställningsproblem vid start (till exempel en skadad journal, en overifierad fångst eller ett lagringsåtkomstfel). Kontrollera Companion-loggarna och följ den manuella lokala återställningsproceduren i Sambee Companion Support Reference."
+    }
   }
 }

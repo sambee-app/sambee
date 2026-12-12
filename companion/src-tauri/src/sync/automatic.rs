@@ -677,17 +677,6 @@ pub enum RemovalReason {
     AutomaticCleanup,
 }
 
-/// Where the editor-visible working copy lives.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum WorkingCopyLocation {
-    /// A new automatic target in its stable private target directory.
-    Managed,
-    /// A bounded migration temporarily keeps the old path visible to an
-    /// already-open editor. The persisted value is never a folder to search.
-    AdoptedLegacy { absolute_path: PathBuf },
-}
-
 /// An immutable local snapshot of a successfully protected capture.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SnapshotRecord {
@@ -1431,7 +1420,6 @@ pub struct TargetSession {
     pub original_name: String,
     pub local_name: String,
     pub local_name_changed: bool,
-    pub working_copy_location: WorkingCopyLocation,
     pub observation: ObservationState,
     pub sync_phase: SyncPhase,
     pub lifecycle: TargetLifecycle,
@@ -1488,7 +1476,6 @@ impl TargetSession {
             local_name_changed: original_name != local_name,
             original_name,
             local_name,
-            working_copy_location: WorkingCopyLocation::Managed,
             observation: ObservationState::Watching,
             sync_phase: SyncPhase::Idle,
             lifecycle: TargetLifecycle::Active,
@@ -2534,11 +2521,6 @@ impl TargetSession {
         if self.local_name_changed != (self.original_name != self.local_name) {
             return Err(AutomaticSyncError::Invariant("local filename change flag is inconsistent"));
         }
-        if let WorkingCopyLocation::AdoptedLegacy { absolute_path } = &self.working_copy_location {
-            if !absolute_path.is_absolute() {
-                return Err(AutomaticSyncError::Invariant("adopted legacy path is not absolute"));
-            }
-        }
         if let Some(digest) = &self.baseline_digest {
             digest.validate()?;
         }
@@ -3093,17 +3075,18 @@ impl AutomaticTargetStore {
     }
 
     /// Atomically write a validated journal. Terminal `Removed` journals are
-    /// archived into `journals/archived/` so active target discovery is never
-    /// bounded by historical removals.
+    /// archived into `journals/archived/` only after grant revocation completes
+    /// (`pending_grant_revocation == false`), so pending revocations stay in
+    /// `targets/` and are never truncated by `MAX_ARCHIVED_SESSIONS`.
     pub fn save(&self, session: &TargetSession) -> Result<(), AutomaticSyncError> {
-        let is_removed = matches!(session.lifecycle, TargetLifecycle::Removed { .. });
-        let journal_path = if is_removed {
+        let should_archive = matches!(session.lifecycle, TargetLifecycle::Removed { .. }) && !session.pending_grant_revocation;
+        let journal_path = if should_archive {
             self.layout.archived_journal_path(&session.identity)?
         } else {
             self.layout.target_journal_path(&session.identity)?
         };
         self.save_journal(session, &journal_path)?;
-        let stale_path = if is_removed {
+        let stale_path = if should_archive {
             self.layout.target_journal_path(&session.identity)?
         } else {
             self.layout.archived_journal_path(&session.identity)?
@@ -3248,7 +3231,10 @@ impl AutomaticTargetStore {
             }
             match self.load_from_path(&path, &identity) {
                 Ok(session) => {
-                    if migrate_removed_to_archive && matches!(session.lifecycle, TargetLifecycle::Removed { .. }) {
+                    if migrate_removed_to_archive
+                        && matches!(session.lifecycle, TargetLifecycle::Removed { .. })
+                        && !session.pending_grant_revocation
+                    {
                         let _ = self.save(&session);
                     }
                     loaded_identities.insert(session.identity.clone());
@@ -3585,68 +3571,50 @@ pub(super) fn digest_open_file_bounded(file: &mut impl Read, path: &Path, limit:
     Ok((ContentDigest(format!("sha256:{}", hex::encode(hash.finalize()))), length))
 }
 
-/// Classify a snapshot found during startup reconciliation.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum OrphanSnapshotDisposition {
-    ReferencedUnresolved,
-    CleanupAuthorized,
-    UnknownRetainedForRecovery,
-}
-
-/// One private snapshot and its safe reconciliation disposition.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ReconciledSnapshot {
-    pub path: PathBuf,
-    pub target_identity: TargetIdentity,
-    pub snapshot_id: Option<String>,
-    pub byte_length: u64,
-    pub disposition: OrphanSnapshotDisposition,
-}
-
-/// Bounded snapshot reconciliation report.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct SnapshotReconciliationReport {
-    pub snapshots: Vec<ReconciledSnapshot>,
-    pub issues: Vec<StorageRecoveryIssue>,
-    pub truncated: bool,
-}
-
-/// Reconcile private snapshot files with durable sessions.
+/// Startup health check for private snapshot directories.
 ///
-/// Unknown snapshots are always retained. Only `CleanupAuthorized` entries
-/// may be passed to the deletion helper.
-pub fn reconcile_snapshot_files(
-    layout: &AutomaticStorageLayout,
-    sessions: &[TargetSession],
-    max_files: usize,
-) -> SnapshotReconciliationReport {
-    let mut report = SnapshotReconciliationReport::default();
-    let sessions_by_identity = sessions
-        .iter()
-        .map(|session| (session.identity.clone(), session))
-        .collect::<BTreeMap<_, _>>();
+/// Reports unreadable directories, unexpected target folders, unsafe
+/// filesystem objects (such as symlinks), and scan-limit truncation without
+/// deleting any files.
+pub fn reconcile_snapshot_files(layout: &AutomaticStorageLayout, max_files: usize) -> Vec<StorageRecoveryIssue> {
+    let mut issues = Vec::new();
     let roots = match fs::read_dir(layout.snapshots_root()) {
         Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return report,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return issues,
         Err(_) => {
-            report.issues.push(StorageRecoveryIssue {
+            issues.push(StorageRecoveryIssue {
                 path: layout.snapshots_root(),
                 kind: RecoveryIssueKind::Io,
             });
-            return report;
+            return issues;
         }
     };
-    let mut target_directories = roots
-        .flatten()
-        .filter_map(|entry| {
-            let file_type = entry.file_type().ok()?;
-            if file_type.is_dir() && !file_type.is_symlink() {
-                Some(entry.path())
-            } else {
-                None
-            }
-        })
-        .collect::<Vec<_>>();
+    let mut target_directories = Vec::new();
+    for entry in roots {
+        let Ok(entry) = entry else {
+            issues.push(StorageRecoveryIssue {
+                path: layout.snapshots_root(),
+                kind: RecoveryIssueKind::Io,
+            });
+            continue;
+        };
+        let path = entry.path();
+        let Ok(metadata) = fs::symlink_metadata(&path) else {
+            issues.push(StorageRecoveryIssue {
+                path,
+                kind: RecoveryIssueKind::Io,
+            });
+            continue;
+        };
+        if metadata.file_type().is_symlink() || !metadata.is_dir() {
+            issues.push(StorageRecoveryIssue {
+                path,
+                kind: RecoveryIssueKind::UnsafeFilesystemObject,
+            });
+            continue;
+        }
+        target_directories.push(path);
+    }
     target_directories.sort();
     let mut processed = 0;
     for target_directory in target_directories {
@@ -3656,7 +3624,7 @@ pub fn reconcile_snapshot_files(
             .and_then(|relative| relative.as_os_str().to_str())
             .and_then(|name| name.strip_prefix("target-"))
         else {
-            report.issues.push(StorageRecoveryIssue {
+            issues.push(StorageRecoveryIssue {
                 path: target_directory,
                 kind: RecoveryIssueKind::UnsafeFilesystemObject,
             });
@@ -3666,17 +3634,16 @@ pub fn reconcile_snapshot_files(
             stable_hash: stable_hash.to_string(),
         };
         if identity.validate().is_err() {
-            report.issues.push(StorageRecoveryIssue {
+            issues.push(StorageRecoveryIssue {
                 path: target_directory,
                 kind: RecoveryIssueKind::InconsistentState,
             });
             continue;
         }
-        let session = sessions_by_identity.get(&identity);
         let files = match fs::read_dir(&target_directory) {
             Ok(files) => files,
             Err(_) => {
-                report.issues.push(StorageRecoveryIssue {
+                issues.push(StorageRecoveryIssue {
                     path: target_directory,
                     kind: RecoveryIssueKind::Io,
                 });
@@ -3687,18 +3654,17 @@ pub fn reconcile_snapshot_files(
         paths.sort();
         for path in paths {
             if processed >= max_files {
-                report.truncated = true;
-                report.issues.push(StorageRecoveryIssue {
+                issues.push(StorageRecoveryIssue {
                     path: target_directory,
                     kind: RecoveryIssueKind::ScanLimitReached,
                 });
-                return report;
+                return issues;
             }
             processed += 1;
             let metadata = match fs::symlink_metadata(&path) {
                 Ok(metadata) => metadata,
                 Err(_) => {
-                    report.issues.push(StorageRecoveryIssue {
+                    issues.push(StorageRecoveryIssue {
                         path,
                         kind: RecoveryIssueKind::Io,
                     });
@@ -3706,81 +3672,40 @@ pub fn reconcile_snapshot_files(
                 }
             };
             if metadata.file_type().is_symlink() || !metadata.is_file() {
-                report.issues.push(StorageRecoveryIssue {
+                issues.push(StorageRecoveryIssue {
                     path,
                     kind: RecoveryIssueKind::UnsafeFilesystemObject,
                 });
-                continue;
             }
-            let filename = path.file_name().and_then(|name| name.to_str());
-            let unresolved = session.and_then(|session| {
-                session
-                    .queue
-                    .entries
-                    .iter()
-                    .find(|entry| Some(entry.snapshot.relative_filename.as_str()) == filename)
-            });
-            let cleanup = session.and_then(|session| {
-                session
-                    .pending_snapshot_cleanup
-                    .iter()
-                    .find(|record| Some(record.snapshot.relative_filename.as_str()) == filename)
-            });
-            let (snapshot_id, disposition) = if let Some(entry) = unresolved {
-                (
-                    Some(entry.snapshot.snapshot_id.clone()),
-                    OrphanSnapshotDisposition::ReferencedUnresolved,
-                )
-            } else if let Some(record) = cleanup {
-                (
-                    Some(record.snapshot.snapshot_id.clone()),
-                    OrphanSnapshotDisposition::CleanupAuthorized,
-                )
-            } else {
-                (None, OrphanSnapshotDisposition::UnknownRetainedForRecovery)
-            };
-            report.snapshots.push(ReconciledSnapshot {
-                path,
-                target_identity: identity.clone(),
-                snapshot_id,
-                byte_length: metadata.len(),
-                disposition,
-            });
         }
     }
-    report
+    issues
 }
 
-/// Delete only a snapshot specifically authorized by a durably loaded session
-/// journal. Unknown and unresolved files are never accepted.
-pub fn delete_reconciled_snapshot(
+/// Delete only a snapshot specifically authorized in `session.pending_snapshot_cleanup`.
+/// Unknown and unresolved files are never accepted.
+pub fn delete_authorized_snapshot(
     layout: &AutomaticStorageLayout,
     session: &TargetSession,
-    reconciled: &ReconciledSnapshot,
+    snapshot: &SnapshotRecord,
 ) -> Result<(), AutomaticSyncError> {
-    if reconciled.target_identity != session.identity
-        || reconciled.disposition != OrphanSnapshotDisposition::CleanupAuthorized
-        || reconciled.snapshot_id.as_ref().is_none_or(|id| {
-            !session
-                .pending_snapshot_cleanup
-                .iter()
-                .any(|record| &record.snapshot.snapshot_id == id)
-        })
-    {
+    if !session.pending_snapshot_cleanup.iter().any(|record| {
+        record.snapshot.snapshot_id == snapshot.snapshot_id && record.snapshot.relative_filename == snapshot.relative_filename
+    }) {
         return Err(AutomaticSyncError::UnresolvedSnapshot);
     }
-    layout.validate_private_path(AutomaticStorageArea::Snapshots, &reconciled.path)?;
-    let metadata = fs::symlink_metadata(&reconciled.path).map_err(|source| AutomaticSyncError::Io {
+    let path = layout.snapshot_path(&session.identity, snapshot)?;
+    let metadata = fs::symlink_metadata(&path).map_err(|source| AutomaticSyncError::Io {
         operation: "inspect",
-        path: reconciled.path.clone(),
+        path: path.clone(),
         source,
     })?;
     if metadata.file_type().is_symlink() || !metadata.is_file() {
         return Err(AutomaticSyncError::UnresolvedSnapshot);
     }
-    crate::native_edit_safety::protected_capture::remove_immutable_file(&reconciled.path).map_err(|source| AutomaticSyncError::Io {
+    crate::native_edit_safety::protected_capture::remove_immutable_file(&path).map_err(|source| AutomaticSyncError::Io {
         operation: "remove",
-        path: reconciled.path.clone(),
+        path,
         source,
     })
 }
@@ -4955,13 +4880,10 @@ mod tests {
             fs::set_permissions(&old_path, permissions).unwrap();
         }
 
-        let report = reconcile_snapshot_files(&layout, std::slice::from_ref(&session), 10);
-        let old_item = report.snapshots.iter().find(|item| item.path == old_path).unwrap();
-        let current_item = report.snapshots.iter().find(|item| item.path == current_path).unwrap();
-        assert_eq!(old_item.disposition, OrphanSnapshotDisposition::CleanupAuthorized);
-        assert_eq!(current_item.disposition, OrphanSnapshotDisposition::ReferencedUnresolved);
-        assert!(delete_reconciled_snapshot(&layout, &session, current_item).is_err());
-        delete_reconciled_snapshot(&layout, &session, old_item).unwrap();
+        let issues = reconcile_snapshot_files(&layout, 10);
+        assert!(issues.is_empty());
+        assert!(delete_authorized_snapshot(&layout, &session, &current).is_err());
+        delete_authorized_snapshot(&layout, &session, &old).unwrap();
         assert!(!old_path.exists());
         assert_eq!(fs::read(current_path).unwrap(), b"current");
     }

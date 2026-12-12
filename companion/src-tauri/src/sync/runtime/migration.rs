@@ -24,17 +24,10 @@ use crate::sync::automatic::{
 pub(super) struct MigrationRecord {
     pub migration_id: String,
     pub source_sidecar: PathBuf,
-    pub legacy_operation_reference: Option<String>,
-    pub server_scope: String,
-    pub connection_id: String,
-    pub canonical_target: String,
     pub local_working_path: PathBuf,
     pub original_name: String,
-    pub local_name: String,
-    pub had_legacy_lock_context: bool,
     pub state: MigrationState,
     pub reason: String,
-    pub adopted_session_id: Option<String>,
 }
 
 impl MigrationRecord {
@@ -42,18 +35,11 @@ impl MigrationRecord {
         Self {
             migration_id: Uuid::new_v4().to_string(),
             source_sidecar: value.source_sidecar,
-            legacy_operation_reference: value.legacy_operation_reference,
-            server_scope: value.server_scope,
-            connection_id: value.connection_id,
-            canonical_target: value.canonical_target,
             local_working_path: value.local_working_path,
             original_name: value.original_name,
-            local_name: value.local_name,
-            had_legacy_lock_context: value.had_legacy_lock_context,
             state: MigrationState::NeedsRecovery,
             reason: "Legacy edits cannot be auto-attached to an account without verifiable ownership. Export or discard the retained file to resolve this item."
                 .to_string(),
-            adopted_session_id: None,
         }
     }
 }

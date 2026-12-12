@@ -41,11 +41,19 @@ import { normalizeSambeeServerUrl } from "./sambeeServerScope";
 export const COMPANION_BASE_URL = "http://localhost:21549/api";
 export const COMPANION_AUTH_PROTOCOL_VERSION = 2;
 const COMPANION_NATIVE_EDIT_ROOT = `/native-edit/v${COMPANION_NATIVE_EDIT_CONTRACT_VERSION}`;
+// Full sequential action budget: 30s intent + 600s upload + 30s cancel/receipt + 40s lock/status margin.
+export const SAVE_AS_COPY_ACTION_TIMEOUT_MS = 700_000;
+export const BULK_STORAGE_ACTION_TIMEOUT_MS = 60_000;
+export const SHORT_NATIVE_EDIT_ACTION_TIMEOUT_MS = 30_000;
 const COMPANION_AUTH_SIGNATURE_MISMATCH_CODE = "companion_auth_signature_mismatch";
 const COMPANION_BROWSER_UPDATE_REQUIRED_CODE = "companion_browser_update_required";
 const COMPANION_PAIRING_NOT_FOUND_CODE = "companion_pairing_not_found";
 export type CompanionAuthProtocolStatus = "compatible" | "companion_update_required" | "browser_update_required";
 export type CompanionPairingErrorKind = "signature" | "pairing_required";
+
+export function isCompanionTimeoutError(error: unknown): boolean {
+  return isApiError(error) && "code" in error && (error.code === "ECONNABORTED" || error.code === "ETIMEDOUT");
+}
 
 export function isCompanionAuthSignatureMismatch(error: unknown): boolean {
   if (!isApiError(error) || error.response?.status !== 403) return false;
@@ -246,7 +254,6 @@ function parseNativeEditAction(value: unknown) {
     ] as const),
     safe: requireBoolean(record, "safe"),
     confirmationRequired: requireBoolean(record, "confirmation_required"),
-    confirmationMessage: optionalString(record, "confirmation_message"),
     requiresExplicitDiscardConfirmation: record["requires_explicit_discard_confirmation"] === true,
   } as const;
 }
@@ -258,7 +265,6 @@ function parseNativeEditStorageAction(value: unknown): CompanionNativeEditStorag
     id: oneOf(record, "id", ["remove_stopped_local_copies"] as const) satisfies CompanionNativeEditStorageActionId,
     safe: requireBoolean(record, "safe"),
     confirmationRequired: requireBoolean(record, "confirmation_required"),
-    confirmationMessage: optionalString(record, "confirmation_message"),
   };
   if (!action.confirmationRequired) {
     throw new CompanionNativeEditResponseError("malformed", "Companion returned a destructive storage action without confirmation.");
@@ -738,6 +744,7 @@ class CompanionService {
     const normalized = normalizeNativeEditScope(scope);
     const path = `${COMPANION_NATIVE_EDIT_ROOT}/sessions/${encodeURIComponent(sessionId)}/action`;
     const headers = await this.buildNativeEditAuthHeaders("POST", path);
+    const timeout = action === "save_as_copy" ? SAVE_AS_COPY_ACTION_TIMEOUT_MS : SHORT_NATIVE_EDIT_ACTION_TIMEOUT_MS;
     const response = await this.client.post<unknown>(
       path,
       {
@@ -748,7 +755,7 @@ class CompanionService {
         ...(options?.confirmedDiscardWithoutCopy ? { confirmed_discard_without_copy: true } : {}),
         ...(options?.discardVersion ? { discard_version: options.discardVersion } : {}),
       },
-      { headers, ...(options?.signal ? { signal: options.signal } : {}) }
+      { headers, timeout, ...(options?.signal ? { signal: options.signal } : {}) }
     );
     const record = asRecord(response.data);
     if (!record) {
@@ -785,7 +792,7 @@ class CompanionService {
         contract_version: COMPANION_NATIVE_EDIT_CONTRACT_VERSION,
         action,
       },
-      { headers, ...(options?.signal ? { signal: options.signal } : {}) }
+      { headers, timeout: BULK_STORAGE_ACTION_TIMEOUT_MS, ...(options?.signal ? { signal: options.signal } : {}) }
     );
     const record = asRecord(response.data);
     if (!record) {
@@ -806,6 +813,7 @@ class CompanionService {
         sessionId: requireString(outcome, "session_id"),
         originalName: requireBasename(outcome, "original_name"),
         result: oneOf(outcome, "result", ["removed", "kept"] as const),
+        reasonCode: optionalString(outcome, "reason_code"),
         reason: requireString(outcome, "reason"),
       };
     });
@@ -829,22 +837,32 @@ class CompanionService {
       throw new Error("Companion returned an invalid original file name.");
     }
     const normalized = normalizeNativeEditScope(scope);
-    const query = new URLSearchParams({ account_id: normalized.accountId, server_url: normalized.serverUrl }).toString();
-    const path = `${COMPANION_NATIVE_EDIT_ROOT}/sessions/${encodeURIComponent(session.sessionId)}/download?${query}`;
-    const headers = await this.buildNativeEditAuthHeaders("GET", path);
-    const response = await this.client.get<Blob>(
-      `${COMPANION_NATIVE_EDIT_ROOT}/sessions/${encodeURIComponent(session.sessionId)}/download`,
+    const path = `${COMPANION_NATIVE_EDIT_ROOT}/sessions/${encodeURIComponent(session.sessionId)}/download-intent`;
+    const headers = await this.buildNativeEditAuthHeaders("POST", path);
+    const response = await this.client.post<unknown>(
+      path,
+      {
+        account_id: normalized.accountId,
+        server_url: normalized.serverUrl,
+        contract_version: COMPANION_NATIVE_EDIT_CONTRACT_VERSION,
+      },
       {
         headers,
-        params: { account_id: normalized.accountId, server_url: normalized.serverUrl },
-        responseType: "blob",
+        timeout: SHORT_NATIVE_EDIT_ACTION_TIMEOUT_MS,
         ...(options?.signal ? { signal: options.signal } : {}),
       }
     );
-    if (!(response.data instanceof Blob)) {
+    const record = asRecord(response.data);
+    const rawUrl = record ? optionalString(record, "url") : null;
+    if (!rawUrl?.startsWith("/api/download-intents/") || hasControlCharacter(rawUrl)) {
       throw new CompanionNativeEditResponseError("malformed", "Companion returned an invalid edited-copy download.");
     }
-    return { blob: response.data, fileName: session.originalName };
+    const companionOrigin = new URL(COMPANION_BASE_URL).origin;
+    const resolved = new URL(rawUrl, companionOrigin);
+    if (resolved.origin !== companionOrigin || !resolved.pathname.startsWith("/api/download-intents/")) {
+      throw new CompanionNativeEditResponseError("malformed", "Companion returned an invalid edited-copy download.");
+    }
+    return { url: resolved.href, fileName: session.originalName };
   }
 
   // ── Browse ───────────────────────────────────────────────────────────────

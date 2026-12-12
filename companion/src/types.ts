@@ -122,6 +122,7 @@ export interface NativeEditStatusResponse {
   runtimeAvailable: boolean;
   automaticSmbSupported: boolean;
   overall: NativeEditOverallStatus;
+  startupRecoveryIssueCount?: number;
   sessions: NativeEditSessionStatus[];
   retainedCopies?: NativeEditSessionStatus[];
   reclaimableBytes?: number;

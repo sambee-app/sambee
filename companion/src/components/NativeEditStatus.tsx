@@ -63,32 +63,7 @@ function actionNeedsConfirmation(session: NativeEditSessionStatus, action: Nativ
 }
 
 function isActionSafeToShow(session: NativeEditSessionStatus, action: NativeEditAction): boolean {
-  if (action === "discard_local_edits") {
-    return !!session.discardVersion;
-  }
-  if (action === "keep_local_copy_only") {
-    return session.hasUncertainPublication && session.observation === "not_watching";
-  }
-  if (action !== "retry_sync") {
-    return true;
-  }
-
-  const blockedAttention =
-    session.needsAttention === "content_conflict" ||
-    session.needsAttention === "destination_revision_changed" ||
-    session.needsAttention === "authorization_recovery_required" ||
-    session.needsAttention === "write_access_revoked";
-  const hasRetryableWork = session.pendingSnapshots > 0 || session.needsAttention === "remote_state_unverified";
-  return (
-    session.observation === "watching" &&
-    !session.waitingForWriter &&
-    !session.hasUncertainPublication &&
-    !session.hasLocalOnlyPause &&
-    !blockedAttention &&
-    session.syncPhase !== "publishing" &&
-    session.syncPhase !== "capturing" &&
-    hasRetryableWork
-  );
+  return action !== "discard_local_edits" || Boolean(session.discardVersion);
 }
 
 function actionLabel(action: NativeEditAction): string {
@@ -506,6 +481,13 @@ export function NativeEditStatus({ onClose }: NativeEditStatusProps) {
               {loading ? translate("nativeEditStatus.actions.refreshing") : translate("nativeEditStatus.actions.refresh")}
             </button>
           </section>
+
+          {(status?.startupRecoveryIssueCount ?? 0) > 0 && (
+            <section class="native-edit-status__recovery-warning" role="alert">
+              <h2>{translate("nativeEditStatus.recovery.title")}</h2>
+              <p>{translate("nativeEditStatus.recovery.description", { count: status?.startupRecoveryIssueCount ?? 0 })}</p>
+            </section>
+          )}
 
           {status?.storage && (
             <section class="native-edit-status__storage">

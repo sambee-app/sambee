@@ -19,7 +19,8 @@
     "trayMoreCopies": "+{{count}} more retained copies",
     "trayMigrationAttention": "Legacy edit recovery needs attention",
     "statusTitle": "Sambee Companion — Companion 状态",
-    "nativeExportDialogTitle": "Export edited copy"
+    "nativeExportDialogTitle": "Export edited copy",
+    "trayRecoveryAttention": "本地恢复问题需要处理"
   },
   "pairing": {
     "idleMessage": "正在等待配对请求。",
@@ -297,6 +298,10 @@
       "estimatedReclaimed": "预计回收空间：{{size}}",
       "discardWithoutCopyAck": "我已将本地编辑保存到其他位置，或同意将其放弃。"
     },
-    "noActionsNeeded": "No recovery action is currently required for these retained copies."
+    "noActionsNeeded": "No recovery action is currently required for these retained copies.",
+    "recovery": {
+      "title": "需要本地恢复处理",
+      "description": "Companion 在启动时发现 {{count}} 个本地恢复问题（例如损坏的日志、未验证的捕获或存储访问错误）。请查看 Companion 日志，并按照 Sambee Companion 支持参考中的手动本地恢复步骤操作。"
+    }
   }
 }

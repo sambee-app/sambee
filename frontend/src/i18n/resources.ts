@@ -1725,18 +1725,111 @@ export const EN_TRANSLATIONS = {
       },
       messages: {
         downloadStarted: "Download started for {{name}}.",
+        downloadAccountChanged: "Your Sambee account changed before the download started. Refresh Companion status and try again.",
         conflictCopyCreated: "A conflict copy was saved at {{path}}.",
         actionCompleted: "Companion accepted the request. Check the refreshed session state.",
         actionFailed: "Companion could not complete this action. Check Companion status and try again.",
         storageActionCompleted: "Companion finished the storage cleanup. Review the results below.",
+        saveAsCopyTimeoutOutcomeUnknown:
+          "The Save as copy request timed out before Companion returned a final result. The conflict copy may already exist on SMB. Companion status is refreshing; check the SMB folder before retrying.",
+        storageActionTimeoutOutcomeUnknown:
+          "The cleanup request timed out before Companion returned a final result. Some stopped local copies may already have been removed. Companion status is refreshing.",
+      },
+      actionMessages: {
+        stop_watching: "Automatic watching stopped.",
+        resume_watching: "Automatic watching resumed.",
+        retry_sync: "The safe retry was accepted.",
+        check_publication_status: "The publication receipt check completed.",
+        save_as_copy: "The protected snapshot was published as an SMB sibling copy.",
+        discard_local_edits: "The conflicted local edits were discarded and the session was removed.",
+        keep_local_copy_only: "The uncertain publication is retained local-only.",
+        resume_editing_session: "Companion recovered the retained editing session.",
+        remove_local_copy: "The stopped local copy was removed.",
+      },
+      sessionReasons: {
+        local_copy_removed: "The retained local copy was removed.",
+        working_file_missing: "The retained working copy is missing. Restore it or remove the stopped local session.",
+        working_file_unreadable: "Companion cannot read the retained working copy. Correct access and retry.",
+        snapshot_missing: "A protected edit snapshot is missing. Export any needed local data, or stop watching and discard local edits.",
+        local_journal_recovery_required:
+          "Sync is paused because Companion could not recover this local edit. Check local storage access and restart Companion.",
+        authorization_recovery_required:
+          "Sambee authorization is no longer usable. Resume the editing session or reopen the file in Sambee to recover it.",
+        write_access_revoked:
+          "Write access to the SMB file was revoked. Contact your administrator, download the edited copy if needed, or stop watching to remove or discard this local copy.",
+        destination_revision_changed:
+          "The SMB connection or destination changed. Download the edited copy if needed, stop watching to remove or discard this local copy, and reopen the new destination in Sambee.",
+        content_conflict: "The SMB original changed. Save as copy, download the edited copy, or stop watching and discard local edits.",
+        remote_state_unverified: "Companion cannot verify the SMB original. Check the connection and retry sync.",
+        storage_budget_unavailable: "The Companion native-edit storage budget is exhausted. Reclaim stopped local copies and retry.",
+        storage_budget_invalid: "Set a valid storage budget in Companion Preferences to resume capture.",
+        storage_free_space_unavailable: "The Companion data volume has insufficient free space. Free space and retry.",
+        publication_kept_local_only:
+          "The uncertain publication was kept local-only. Export or resume it only after confirming the old save cannot take effect.",
+        publication_receipt_uncertain: "Sambee has not confirmed the save result. Check its publication status before retrying.",
+        syncing: "Companion is publishing the latest protected snapshot.",
+        capturing_local_changes: "Companion is capturing the latest local changes.",
+        waiting_for_application: "Companion is waiting for the application to finish its file update.",
+        waiting_to_sync: "A protected edit snapshot is waiting for its next safe sync step.",
+        watching_stopped: "Companion is retaining the local copy without watching later saves.",
+        sync_complete: "Companion confirmed the latest saved version on SMB and continues watching for later saves.",
+        watching: "Companion is watching the retained local copy for saved changes.",
+      },
+      summaryReasons: {
+        needs_attention: "A native edit needs attention.",
+        syncing: "Companion is syncing a saved local change.",
+        waiting: "A saved local change is waiting to sync.",
+        watching: "Companion is watching a local working copy.",
+        ready: "Companion has no pending sync work.",
+      },
+      capabilityReasons: {
+        companion_server_update_required:
+          "This Sambee server does not provide the V1 native-edit status contract. Update Sambee to enable automatic editing.",
+        server_contract_unsupported: "This Sambee server requires another native-edit contract. Update Companion or Sambee.",
+        server_contract_invalid: "The Sambee native-edit contract response is malformed. Automatic editing is disabled.",
+        server_contract_unavailable: "The Sambee native-edit contract is unavailable. Recovery remains available.",
+        server_contract_redirected: "The Sambee native-edit contract rejected a redirect. Recovery remains available.",
+        companion_update_required: "This Sambee server requires a newer compatible Companion release for automatic native editing.",
+        new_publications_disabled:
+          "New automatic saves are temporarily disabled on the Sambee server. Existing recovery actions remain available.",
+        receipt_lookup_unavailable:
+          "The Sambee server cannot verify uncertain saves. Automatic editing is disabled until receipt lookup is available.",
+        runtime_unavailable: "Companion's automatic native-edit runtime is unavailable. Restart Companion and retry.",
+      },
+      storageReasons: {
+        watching: "The local copy is still watching for edits.",
+        working_file_missing: "The retained working copy is missing.",
+        digest_mismatch: "The local copy has unconfirmed changes.",
+        app_in_use: "A native application is still using the local copy.",
+        check_inconclusive: "The local copy could not be verified for safe removal.",
+        pending_capture: "A protected local capture is still in progress.",
+        pending_snapshot: "A captured edit snapshot is still waiting to sync.",
+        uncertain_publication: "A previous save result is still uncertain.",
+        local_only_pause: "The local copy is paused local-only.",
+        needs_attention: "This local copy requires attention before removal.",
+        no_confirmed_baseline: "Companion has no confirmed SMB baseline for this copy.",
+        already_removed: "The local copy was already removed.",
       },
       storageResults: {
+        summary: "Removed {{removed}} stopped local copy/copies and kept {{kept}}.",
         removed: "Removed {{name}}.",
         kept: "Kept {{name}}. {{reason}}",
       },
       confirm: {
         title: "Confirm Companion action",
         description: "Confirm that Companion should perform this action for the retained local edit.",
+        removeLocalCopy:
+          "Companion will remove only this stopped, confirmed-clean local copy for {{name}}. Sibling files and the SMB file are not affected.",
+        removeMissingLocalCopy:
+          "The retained local working copy for {{name}} is already missing. Companion will retire this stopped session and revoke its background grant. Sibling files and the SMB file are not affected.",
+        removeStoppedLocalCopies:
+          "Only stopped, confirmed-clean local copies will be removed. Sibling files and SMB files are not affected.",
+        discardLocalEdits:
+          "Companion will discard the retained local edits for {{name}} and remove this local session. The SMB file is not changed.",
+        conflictCopyAlreadyConfirmed: "An SMB conflict copy of this exact local version was already confirmed.",
+        conflictCopyAlreadyConfirmedAtPath: "An SMB conflict copy of this exact local version was already confirmed at {{path}}.",
+        keepLocalCopyOnly: "Stop automatic upload for the uncertain save and retain its protected snapshot for local export.",
+        resumeEditingSession: "Resume editing only after confirming that the older uncertain SMB save can no longer take effect.",
         closeDocumentsFirst: "Close any affected documents in their desktop apps before continuing.",
         localVersionToDiscard: "Local version to discard: {{name}}",
         estimatedReclaimed: "Estimated reclaimed space: {{size}}",

@@ -13,10 +13,11 @@ mod recovery;
 mod worker;
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use log::warn;
 use notify::RecommendedWatcher;
@@ -27,10 +28,10 @@ use tokio::sync::{mpsc, Mutex, Notify, Semaphore};
 use uuid::Uuid;
 
 use super::automatic::{
-    atomic_write_json, digest_file_bounded, reconcile_snapshot_files, AttentionReason, AutomaticStorageLayout, AutomaticSyncError,
-    AutomaticTargetStore, ContentDigest, ObservationState, PublicationAttemptKind, RemovalBlocker, RemovalCheck, RemovalEligibility,
-    SnapshotDeliveryState, StorageAccounting, SyncPhase, TargetIdentity, TargetLifecycle, TargetSession, WorkingCopyLocation,
-    WorkingFileObservation,
+    atomic_write_json, digest_file_bounded, reconcile_snapshot_files, AttentionReason, AutomaticStorageArea, AutomaticStorageLayout,
+    AutomaticSyncError, AutomaticTargetStore, ContentDigest, ObservationState, PublicationAttemptKind, RecoveryIssueKind, RemovalBlocker,
+    RemovalCheck, RemovalEligibility, SnapshotDeliveryState, StorageAccounting, StorageRecoveryIssue, SyncPhase, TargetIdentity,
+    TargetLifecycle, TargetSession, WorkingFileObservation,
 };
 #[cfg(any(windows, test))]
 use super::automatic::{SnapshotRecord, StorageEntryKind};
@@ -60,6 +61,13 @@ const SHUTDOWN_POLL_INTERVAL: Duration = Duration::from_millis(50);
 pub(super) const MAX_CONCURRENT_PUBLICATIONS: usize = 4;
 pub(super) const CAPTURE_RETRY_INITIAL: Duration = Duration::from_millis(500);
 pub(super) const CAPTURE_RETRY_MAX: Duration = Duration::from_secs(15);
+#[cfg(any(windows, test))]
+pub(super) const CAPTURE_STAT_SAFETY_REHASH_INTERVAL: Duration = Duration::from_secs(60);
+#[cfg(any(windows, test))]
+pub(super) const PUBLICATION_RETRY_INITIAL: Duration = Duration::from_secs(5);
+#[cfg(any(windows, test))]
+pub(super) const PUBLICATION_RETRY_MAX: Duration = Duration::from_secs(300);
+pub(super) const ACCOUNTING_IDLE_REFRESH_INTERVAL: Duration = Duration::from_secs(60);
 #[cfg(windows)]
 pub(super) const STORAGE_RETRY_INITIAL: Duration = Duration::from_secs(5);
 #[cfg(windows)]
@@ -227,6 +235,30 @@ pub struct UnresolvedMigrationView {
     pub recoverable: bool,
 }
 
+/// Explicit scope boundary for bulk removal of stopped local copies.
+///
+/// Browser API callers must always pass `AccountServer`; only trusted desktop
+/// Tauri commands may pass `AllLocal`.
+#[derive(Clone, Copy, Debug)]
+pub enum BulkRemovalScope<'a> {
+    AccountServer(&'a AutomaticRuntimeScope),
+    AllLocal,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum BulkRemovalOutcomeStatus {
+    Removed,
+    Kept,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BulkRemovalOutcome {
+    pub session_id: String,
+    pub original_name: String,
+    pub status: BulkRemovalOutcomeStatus,
+    pub reason_code: Option<&'static str>,
+}
+
 /// Startup restoration and non-fatal recovery report.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -237,6 +269,7 @@ pub struct AutomaticStartupReport {
     pub interrupted_captures: usize,
     pub migration_records: usize,
     pub recovery_issues: usize,
+    pub recovery_issue_kinds: BTreeMap<String, usize>,
 }
 
 /// Current applicability of one safe-removal check.
@@ -265,21 +298,39 @@ struct DeviceIdJournal {
 }
 
 #[derive(Clone, Default)]
-struct RetryState {
-    capture_attempt: u8,
-    capture_not_before: Option<std::time::Instant>,
-    storage_backoff_attempt: u8,
-    publication_not_before: Option<std::time::Instant>,
-    waiting_for_writer: bool,
+pub(super) struct RetryState {
+    pub(super) capture_attempt: u8,
+    pub(super) capture_not_before: Option<Instant>,
+    pub(super) storage_backoff_attempt: u8,
+    pub(super) publication_attempt: u32,
+    pub(super) publication_not_before: Option<Instant>,
+    pub(super) waiting_for_writer: bool,
     #[cfg_attr(not(windows), allow(dead_code))]
-    last_clean_stat: Option<(u64, Option<SystemTime>, ContentDigest)>,
-    health_observation: Option<CachedWorkingObservation>,
+    pub(super) last_observed_version: Option<(WorkingFileVersion, ContentDigest, Instant)>,
+    pub(super) health_observation: Option<CachedWorkingObservation>,
+}
+
+impl RetryState {
+    #[cfg(any(windows, test))]
+    pub(super) fn defer_publication_backoff(&mut self, server_retry_after_ms: Option<u64>, now: Instant) -> Duration {
+        let delay = compute_publication_backoff(self.publication_attempt, server_retry_after_ms);
+        self.publication_attempt = self.publication_attempt.saturating_add(1);
+        self.publication_not_before = Some(now + delay);
+        delay
+    }
+
+    pub(super) fn reset_publication_backoff(&mut self) {
+        self.publication_attempt = 0;
+        self.publication_not_before = None;
+    }
 }
 
 struct RuntimeState {
     sessions: BTreeMap<TargetIdentity, TargetSession>,
     blocked_journals: BTreeSet<TargetIdentity>,
     accounting: StorageAccounting,
+    accounting_generation: u64,
+    last_accounting_refresh: Option<Instant>,
     migrations: migration::MigrationJournal,
     retries: BTreeMap<TargetIdentity, RetryState>,
     scan_cursor: usize,
@@ -293,12 +344,31 @@ impl RuntimeState {
             sessions: BTreeMap::new(),
             blocked_journals: BTreeSet::new(),
             accounting: StorageAccounting::new(DEFAULT_STORAGE_BUDGET_BYTES),
+            accounting_generation: 0,
+            last_accounting_refresh: None,
             migrations: migration::MigrationJournal::default(),
             retries: BTreeMap::new(),
             scan_cursor: 0,
             recovery_issues: 0,
             migration_issue: None,
         }
+    }
+
+    pub(super) fn bump_accounting_generation(&mut self) {
+        self.accounting_generation = self.accounting_generation.wrapping_add(1);
+    }
+
+    pub(super) fn commit_accounting_refresh(
+        &mut self,
+        expected_generation: u64,
+        rebuilt: StorageAccounting,
+        now: Instant,
+    ) -> bool {
+        if self.accounting_generation != expected_generation {
+            return false;
+        }
+        self.last_accounting_refresh = Some(now);
+        self.accounting.replace_retained_from(rebuilt)
     }
 
     #[cfg(any(windows, test))]
@@ -320,6 +390,7 @@ impl RuntimeState {
             return Err(error.into());
         }
         self.sessions.insert(session.identity.clone(), session.clone());
+        self.bump_accounting_generation();
         Ok(())
     }
 
@@ -345,13 +416,21 @@ impl RuntimeState {
         let entry_id = accounting::snapshot_storage_entry_id(identity, &snapshot.relative_filename);
         let byte_length = snapshot.byte_length;
         session.complete_capture(snapshot, epoch_seconds())?;
+        let keep_unresolved_backoff = has_unresolved_receipt(&session);
         if !self.accounting.reservations().any(|entry| entry.reservation_id == reservation_id) {
             // Restart already counted these bytes. Adopt the verified file without reserving them again.
             store.save(&session)?;
             self.sessions.insert(identity.clone(), session);
-            return Ok(());
+            self.bump_accounting_generation();
+        } else {
+            self.commit_reserved_session(store, &session, &reservation_id, entry_id, byte_length, StorageEntryKind::Snapshot)?;
         }
-        self.commit_reserved_session(store, &session, &reservation_id, entry_id, byte_length, StorageEntryKind::Snapshot)
+        if !keep_unresolved_backoff {
+            if let Some(retry) = self.retries.get_mut(identity) {
+                retry.reset_publication_backoff();
+            }
+        }
+        Ok(())
     }
 
     fn require_reconciled_target(&self, identity: &TargetIdentity) -> Result<(), AutomaticRuntimeError> {
@@ -374,10 +453,12 @@ impl RuntimeState {
             if let Err(error) = store.save(&reconciled) {
                 self.blocked_journals.insert(original.identity.clone());
                 self.sessions.insert(original.identity.clone(), original);
+                self.bump_accounting_generation();
                 return Err(error.into());
             }
         }
         self.sessions.insert(reconciled.identity.clone(), reconciled);
+        self.bump_accounting_generation();
         Ok(())
     }
 }
@@ -389,6 +470,7 @@ struct RuntimeInner {
     device_id: String,
     state: Mutex<RuntimeState>,
     open_gate: Mutex<()>,
+    target_open_locks: Mutex<BTreeMap<TargetIdentity, Arc<Mutex<()>>>>,
     target_locks: Mutex<BTreeMap<TargetIdentity, Arc<Mutex<()>>>>,
     target_network_locks: Mutex<BTreeMap<TargetIdentity, Arc<Mutex<()>>>>,
     network_tasks: std::sync::Mutex<BTreeMap<TargetIdentity, tokio::task::AbortHandle>>,
@@ -396,6 +478,8 @@ struct RuntimeInner {
     started: AtomicBool,
     dirty_targets: std::sync::Mutex<BTreeSet<TargetIdentity>>,
     dirty_all: AtomicBool,
+    working_root_dirty: AtomicBool,
+    last_worker_accounting_generation: AtomicU64,
     active_work: AtomicUsize,
     observer: Mutex<Option<RecommendedWatcher>>,
     wake: mpsc::Sender<()>,
@@ -430,6 +514,7 @@ impl AutomaticNativeEditRuntime {
                 device_id,
                 state: Mutex::new(RuntimeState::new()),
                 open_gate: Mutex::new(()),
+                target_open_locks: Mutex::new(BTreeMap::new()),
                 target_locks: Mutex::new(BTreeMap::new()),
                 target_network_locks: Mutex::new(BTreeMap::new()),
                 network_tasks: std::sync::Mutex::new(BTreeMap::new()),
@@ -437,6 +522,8 @@ impl AutomaticNativeEditRuntime {
                 started: AtomicBool::new(false),
                 dirty_targets: std::sync::Mutex::new(BTreeSet::new()),
                 dirty_all: AtomicBool::new(true),
+                working_root_dirty: AtomicBool::new(false),
+                last_worker_accounting_generation: AtomicU64::new(0),
                 active_work: AtomicUsize::new(0),
                 observer: Mutex::new(None),
                 wake,
@@ -456,13 +543,18 @@ impl AutomaticNativeEditRuntime {
             ));
         }
 
-        let initial_open_issues = open::recover_initial_opens(&self.inner.store).await;
+        let initial_open_report = open::recover_initial_opens(&self.inner.store).await;
         let inventory = self.inner.store.load_inventory(MAX_ARCHIVED_SESSIONS);
         let mut restored = RuntimeState::new();
-        let mut report = AutomaticStartupReport {
-            recovery_issues: inventory.issues.len() + initial_open_issues,
-            ..AutomaticStartupReport::default()
-        };
+        let mut report = AutomaticStartupReport::default();
+        for issue in initial_open_report.issues.iter().chain(inventory.issues.iter()) {
+            report.recovery_issues += 1;
+            record_recovery_issue_kind(&mut report.recovery_issue_kinds, recovery_issue_kind_label(issue.kind));
+        }
+        for _ in &initial_open_report.failed_identities {
+            report.recovery_issues += 1;
+            record_recovery_issue_kind(&mut report.recovery_issue_kinds, "initial_open_recovery");
+        }
         for original in inventory.sessions {
             let mut session = original.clone();
             let observation_result = if session.lifecycle == TargetLifecycle::Active && session.observation == ObservationState::Watching {
@@ -475,6 +567,7 @@ impl AutomaticNativeEditRuntime {
                 reconcile_startup_session(&mut session, observation_result, &present_snapshot_ids, epoch_seconds());
             if let Some(message) = observation_failure {
                 report.recovery_issues += 1;
+                record_recovery_issue_kind(&mut report.recovery_issue_kinds, "startup_observation");
                 warn!(
                     "Automatic startup observation failed for target {}; other sessions will continue: {}",
                     session.identity.stable_hash(),
@@ -483,28 +576,55 @@ impl AutomaticNativeEditRuntime {
             }
             report.interrupted_captures += usize::from(reconciliation.interrupted_capture_rescan_required);
             report.publications_marked_uncertain += reconciliation.publications_marked_uncertain;
-            report.recovery_issues += reconciliation.missing_unresolved_snapshots.len();
+            for _ in &reconciliation.missing_unresolved_snapshots {
+                report.recovery_issues += 1;
+                record_recovery_issue_kind(&mut report.recovery_issue_kinds, "missing_snapshot");
+            }
             let identity = session.identity.clone();
             if let Err(error) = restored.restore_reconciled_session(&self.inner.store, original, session) {
                 report.recovery_issues += 1;
+                record_recovery_issue_kind(&mut report.recovery_issue_kinds, "journal_save");
                 warn!("Could not record startup recovery for target {}: {error}", identity.stable_hash());
             }
         }
 
-        let reconciliation = reconcile_snapshot_files(
-            self.inner.store.layout(),
-            &restored.sessions.values().cloned().collect::<Vec<_>>(),
+        let snapshot_issues = reconcile_snapshot_files(self.inner.store.layout(), MAX_FILES_PER_RECONCILE);
+        for issue in &snapshot_issues {
+            report.recovery_issues += 1;
+            record_recovery_issue_kind(&mut report.recovery_issue_kinds, recovery_issue_kind_label(issue.kind));
+        }
+
+        // Sweep partials only AFTER both recover_initial_opens and load_inventory finish.
+        let partials_sweep = sweep_startup_partials(
+            &self.inner.store,
+            &restored.sessions,
+            &restored.blocked_journals,
+            &initial_open_report.issues,
+            &initial_open_report.failed_identities,
+            &inventory.issues,
             MAX_FILES_PER_RECONCILE,
         );
-        report.recovery_issues += reconciliation.issues.len();
+        if partials_sweep.unverified_files > 0 {
+            report.recovery_issues += partials_sweep.unverified_files;
+            *report
+                .recovery_issue_kinds
+                .entry("unverified_capture".to_string())
+                .or_insert(0) += partials_sweep.unverified_files;
+        }
+        for issue in &partials_sweep.issues {
+            report.recovery_issues += 1;
+            record_recovery_issue_kind(&mut report.recovery_issue_kinds, recovery_issue_kind_label(issue.kind));
+        }
 
         let (migrations, migration_issue) = self.restore_or_scan_migration();
         if let Some(issue) = &migration_issue {
             report.recovery_issues += 1;
+            record_recovery_issue_kind(&mut report.recovery_issue_kinds, "legacy_migration");
             warn!("Legacy native-edit migration recovery requires attention: {issue}");
         }
         report.migration_records = migrations.records.len();
         restored.accounting = self.restore_storage_accounting(&restored.sessions);
+        restored.last_accounting_refresh = Some(Instant::now());
 
         for session in restored.sessions.values() {
             if matches!(session.observation, ObservationState::Watching) && matches!(session.lifecycle, TargetLifecycle::Active) {
@@ -516,12 +636,22 @@ impl AutomaticNativeEditRuntime {
         restored.migrations = migrations;
         restored.recovery_issues = report.recovery_issues;
         restored.migration_issue = migration_issue;
+        let restored_gen = restored.accounting_generation;
         *self.inner.state.lock().await = restored;
+        self.inner
+            .last_worker_accounting_generation
+            .store(restored_gen, Ordering::Release);
         self.start_observer().await?;
         self.start_worker().await?;
         self.enable_autostart_if_needed(report.watching_sessions);
         self.wake_worker();
         Ok(report)
+    }
+
+    /// Return the current device-local startup/storage recovery issue count.
+    /// Never expose this device-global value in scoped browser status APIs.
+    pub async fn recovery_issue_count(&self) -> usize {
+        self.inner.state.lock().await.recovery_issues
     }
 
     /// Stop accepting work and allow active tasks one shared settlement window.
@@ -713,11 +843,18 @@ impl AutomaticNativeEditRuntime {
         }
     }
 
+    #[cfg(windows)]
+    pub(super) async fn target_open_lock(&self, identity: &TargetIdentity) -> Arc<Mutex<()>> {
+        let mut locks = self.inner.target_open_locks.lock().await;
+        Arc::clone(locks.entry(identity.clone()).or_insert_with(|| Arc::new(Mutex::new(()))))
+    }
+
     pub(super) async fn target_lock(&self, identity: &TargetIdentity) -> Arc<Mutex<()>> {
         let mut locks = self.inner.target_locks.lock().await;
         Arc::clone(locks.entry(identity.clone()).or_insert_with(|| Arc::new(Mutex::new(()))))
     }
 
+    #[cfg(windows)]
     pub(super) async fn target_network_lock(&self, identity: &TargetIdentity) -> Arc<Mutex<()>> {
         let mut locks = self.inner.target_network_locks.lock().await;
         Arc::clone(locks.entry(identity.clone()).or_insert_with(|| Arc::new(Mutex::new(()))))
@@ -823,6 +960,7 @@ impl AutomaticNativeEditRuntime {
         state.require_reconciled_target(&session.identity)?;
         self.inner.store.save(session)?;
         state.sessions.insert(session.identity.clone(), session.clone());
+        state.bump_accounting_generation();
         drop(state);
         let _ = self.inner.app.emit("automatic-native-edit-status-changed", ());
         Ok(())
@@ -903,15 +1041,11 @@ impl AutomaticNativeEditRuntime {
     }
 
     pub(super) fn working_path(&self, session: &TargetSession) -> Option<PathBuf> {
-        match &session.working_copy_location {
-            WorkingCopyLocation::Managed => self
-                .inner
-                .store
-                .layout()
-                .managed_working_file_path(&session.identity, &session.local_name)
-                .ok(),
-            WorkingCopyLocation::AdoptedLegacy { absolute_path } => Some(absolute_path.clone()),
-        }
+        self.inner
+            .store
+            .layout()
+            .managed_working_file_path(&session.identity, &session.local_name)
+            .ok()
     }
 
     pub(super) fn enable_autostart_if_needed(&self, watching_sessions: usize) {
@@ -1010,29 +1144,10 @@ pub(super) struct ProtectedCapturePaths {
 #[cfg(windows)]
 pub(super) fn capture_paths_for_working_copy(
     layout: &AutomaticStorageLayout,
-    location: &WorkingCopyLocation,
     selected_path: &Path,
     staging_directory: &Path,
 ) -> Result<ProtectedCapturePaths, AutomaticRuntimeError> {
-    let workspace = match location {
-        WorkingCopyLocation::Managed => layout.root().to_path_buf(),
-        WorkingCopyLocation::AdoptedLegacy { .. } => {
-            let selected_root = windows_volume_root(selected_path)
-                .ok_or_else(|| AutomaticRuntimeError::Rejected("The adopted path has no verifiable Windows volume root".to_string()))?;
-            let staging_root = windows_volume_root(staging_directory).ok_or_else(|| {
-                AutomaticRuntimeError::Rejected("The automatic staging path has no verifiable Windows volume root".to_string())
-            })?;
-            if !selected_root
-                .to_string_lossy()
-                .eq_ignore_ascii_case(&staging_root.to_string_lossy())
-            {
-                return Err(AutomaticRuntimeError::Rejected(
-                    "The adopted working copy and automatic snapshot area are on different volumes".to_string(),
-                ));
-            }
-            selected_root
-        }
-    };
+    let workspace = layout.root().to_path_buf();
     let selected = selected_path.strip_prefix(&workspace).map_err(|_| {
         AutomaticRuntimeError::Rejected("The selected path cannot be safely related to its protection workspace".to_string())
     })?;
@@ -1049,24 +1164,6 @@ pub(super) fn capture_paths_for_working_copy(
         selected: selected.to_path_buf(),
         staging: staging.to_path_buf(),
     })
-}
-
-#[cfg(windows)]
-fn windows_volume_root(path: &Path) -> Option<PathBuf> {
-    use std::path::Component;
-
-    let mut root = PathBuf::new();
-    for component in path.components() {
-        match component {
-            Component::Prefix(prefix) => root.push(prefix.as_os_str()),
-            Component::RootDir => {
-                root.push(Path::new(std::path::MAIN_SEPARATOR_STR));
-                return Some(root);
-            }
-            _ => return None,
-        }
-    }
-    None
 }
 
 pub(super) async fn observe_working_file(path: Option<&Path>) -> Result<Option<WorkingFileObservation>, AutomaticRuntimeError> {
@@ -1130,14 +1227,14 @@ fn present_snapshot_ids(layout: &AutomaticStorageLayout, session: &TargetSession
 }
 
 #[derive(Clone, Debug)]
-struct CachedWorkingObservation {
-    version: WorkingFileVersion,
-    file: WorkingFileObservation,
+pub(super) struct CachedWorkingObservation {
+    pub(super) version: WorkingFileVersion,
+    pub(super) file: WorkingFileObservation,
 }
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-struct WorkingFileVersion {
-    byte_len: u64,
+pub(super) struct WorkingFileVersion {
+    pub(super) byte_len: u64,
     #[cfg(windows)]
     state: crate::native_edit_safety::file_identity::FileState,
     #[cfg(windows)]
@@ -1156,7 +1253,7 @@ impl WorkingFileVersion {
     }
 }
 
-fn working_file_version(path: &Path) -> Option<WorkingFileVersion> {
+pub(super) fn working_file_version(path: &Path) -> Option<WorkingFileVersion> {
     #[cfg(windows)]
     {
         let (state, changed_at) = crate::native_edit_safety::file_identity::windows::probe_file_version(path).ok()?;
@@ -1303,10 +1400,7 @@ fn session_view(
     waiting_for_writer: bool,
     journal_blocked: bool,
 ) -> AutomaticSessionView {
-    let path = match &session.working_copy_location {
-        WorkingCopyLocation::Managed => layout.managed_working_file_path(&session.identity, &session.local_name).ok(),
-        WorkingCopyLocation::AdoptedLegacy { absolute_path } => Some(absolute_path.clone()),
-    };
+    let path = layout.managed_working_file_path(&session.identity, &session.local_name).ok();
     let conflict_snapshot_bytes = session
         .queue
         .entries()
@@ -1362,6 +1456,300 @@ fn reconcile_startup_session(
         session.record_attention(AttentionReason::WorkingFileUnreadable, None, now);
     }
     (reconciliation, failure)
+}
+
+#[cfg(any(windows, test))]
+pub(super) fn compute_publication_backoff(attempt: u32, server_retry_after_ms: Option<u64>) -> Duration {
+    let shift = attempt.min(10);
+    let factor = 1_u32 << shift;
+    let backoff = PUBLICATION_RETRY_INITIAL.saturating_mul(factor).min(PUBLICATION_RETRY_MAX);
+    let clamped_server = server_retry_after_ms
+        .map(Duration::from_millis)
+        .map(|delay| delay.min(PUBLICATION_RETRY_MAX));
+    match clamped_server {
+        Some(server_delay) => backoff.max(server_delay),
+        None => backoff,
+    }
+}
+
+#[cfg(any(windows, test))]
+pub(super) fn has_unresolved_receipt(session: &TargetSession) -> bool {
+    session.uncertain_save.is_some()
+        || session.queue.entries().iter().any(|entry| {
+            matches!(
+                entry.delivery,
+                SnapshotDeliveryState::InFlight { .. }
+                    | SnapshotDeliveryState::Uncertain { .. }
+                    | SnapshotDeliveryState::RetainedLocalOnly { .. }
+            )
+        })
+}
+
+#[cfg(any(windows, test))]
+pub(super) fn can_skip_capture_hash(
+    session: &TargetSession,
+    force_hash: bool,
+    current_version: Option<WorkingFileVersion>,
+    cached: Option<&(WorkingFileVersion, ContentDigest, Instant)>,
+    now: Instant,
+) -> bool {
+    if force_hash {
+        return false;
+    }
+    if session.attention.as_ref().is_some_and(|attention| {
+        matches!(
+            attention.reason,
+            AttentionReason::WorkingFileMissing
+                | AttentionReason::WorkingFileUnreadable
+                | AttentionReason::StorageBudgetUnavailable
+                | AttentionReason::StorageBudgetInvalid
+                | AttentionReason::StorageFreeSpaceUnavailable
+        )
+    }) {
+        return false;
+    }
+    let Some(current_version) = current_version else {
+        return false;
+    };
+    let Some((cached_version, cached_digest, cached_at)) = cached else {
+        return false;
+    };
+    if *cached_version != current_version {
+        return false;
+    }
+    if now.saturating_duration_since(*cached_at) >= CAPTURE_STAT_SAFETY_REHASH_INTERVAL {
+        return false;
+    }
+    let expected_digest = if session.queue.is_empty() {
+        session.baseline_digest.as_ref()
+    } else {
+        session.queue.entries().last().map(|entry| &entry.snapshot.content_digest)
+    };
+    expected_digest == Some(cached_digest)
+}
+
+fn recovery_issue_kind_label(kind: RecoveryIssueKind) -> &'static str {
+    match kind {
+        RecoveryIssueKind::Io => "io",
+        RecoveryIssueKind::CorruptJournal => "corrupt_journal",
+        RecoveryIssueKind::UnsupportedVersion => "unsupported_version",
+        RecoveryIssueKind::InconsistentState => "inconsistent_state",
+        RecoveryIssueKind::UnsafeFilesystemObject => "unsafe_filesystem_object",
+        RecoveryIssueKind::Oversized => "oversized",
+        RecoveryIssueKind::ScanLimitReached => "scan_limit_reached",
+    }
+}
+
+fn record_recovery_issue_kind(summary: &mut BTreeMap<String, usize>, label: &str) {
+    *summary.entry(label.to_string()).or_insert(0) += 1;
+}
+
+#[derive(Default)]
+pub(super) struct StartupPartialsSweepReport {
+    pub unverified_files: usize,
+    pub deleted_partials: usize,
+    pub issues: Vec<StorageRecoveryIssue>,
+}
+
+fn is_file_read_only(metadata: &std::fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_READONLY;
+        metadata.file_attributes() & FILE_ATTRIBUTE_READONLY.0 != 0
+    }
+    #[cfg(not(windows))]
+    {
+        metadata.permissions().readonly()
+    }
+}
+
+/// Sweep `partials/` strictly AFTER both `recover_initial_opens` and `load_inventory`.
+///
+/// - Counts every `*.unverified` file into `unverified_files` (never deletes them).
+/// - Never deletes read-only (`FILE_ATTRIBUTE_READONLY`) files.
+/// - Deletes writable `*.partial` files only when both inventories had no directory
+///   or scan-limit errors, the target `<hash>` has no `StorageRecoveryIssue` and no
+///   unreadable `.json` or `.opening` file on disk, and `<hash>` has no loaded
+///   `pending_capture`.
+pub(super) fn sweep_startup_partials(
+    store: &AutomaticTargetStore,
+    sessions: &BTreeMap<TargetIdentity, TargetSession>,
+    blocked_journals: &BTreeSet<TargetIdentity>,
+    initial_open_issues: &[StorageRecoveryIssue],
+    initial_open_failed_identities: &BTreeSet<TargetIdentity>,
+    inventory_issues: &[StorageRecoveryIssue],
+    max_files: usize,
+) -> StartupPartialsSweepReport {
+    let mut report = StartupPartialsSweepReport::default();
+    let layout = store.layout();
+    let targets_dir = layout.target_journals_directory();
+    let archived_dir = layout.archived_journals_directory();
+
+    let mut had_directory_or_limit_error = false;
+    let mut issue_identities: BTreeSet<TargetIdentity> = blocked_journals.clone();
+    issue_identities.extend(initial_open_failed_identities.iter().cloned());
+
+    for issue in initial_open_issues.iter().chain(inventory_issues.iter()) {
+        if issue.kind == RecoveryIssueKind::ScanLimitReached || issue.path == targets_dir || issue.path == archived_dir {
+            had_directory_or_limit_error = true;
+            continue;
+        }
+        match issue
+            .path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .and_then(|stem| TargetIdentity::from_stable_hash(stem).ok())
+        {
+            Some(identity) => {
+                issue_identities.insert(identity);
+            }
+            None => {
+                had_directory_or_limit_error = true;
+            }
+        }
+    }
+
+    let roots = match std::fs::read_dir(layout.partials_root()) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == ErrorKind::NotFound => return report,
+        Err(_) => {
+            report.issues.push(StorageRecoveryIssue {
+                path: layout.partials_root(),
+                kind: RecoveryIssueKind::Io,
+            });
+            return report;
+        }
+    };
+
+    let mut target_dirs = Vec::new();
+    for entry in roots {
+        let Ok(entry) = entry else {
+            report.issues.push(StorageRecoveryIssue {
+                path: layout.partials_root(),
+                kind: RecoveryIssueKind::Io,
+            });
+            continue;
+        };
+        let path = entry.path();
+        let Ok(metadata) = std::fs::symlink_metadata(&path) else {
+            report.issues.push(StorageRecoveryIssue {
+                path,
+                kind: RecoveryIssueKind::Io,
+            });
+            continue;
+        };
+        if metadata.file_type().is_symlink() || !metadata.is_dir() {
+            report.issues.push(StorageRecoveryIssue {
+                path,
+                kind: RecoveryIssueKind::UnsafeFilesystemObject,
+            });
+            continue;
+        }
+        target_dirs.push(path);
+    }
+    target_dirs.sort();
+
+    let mut processed = 0;
+    for target_dir in target_dirs {
+        let Some(identity) = target_dir
+            .file_name()
+            .and_then(|name| name.to_str())
+            .and_then(|name| name.strip_prefix("target-"))
+            .and_then(|hash| TargetIdentity::from_stable_hash(hash).ok())
+        else {
+            report.issues.push(StorageRecoveryIssue {
+                path: target_dir,
+                kind: RecoveryIssueKind::UnsafeFilesystemObject,
+            });
+            continue;
+        };
+        let Ok(validated_dir) = layout.validate_private_path(AutomaticStorageArea::Partials, &target_dir) else {
+            report.issues.push(StorageRecoveryIssue {
+                path: target_dir,
+                kind: RecoveryIssueKind::UnsafeFilesystemObject,
+            });
+            continue;
+        };
+
+        let opening_absent = store
+            .initial_open_path(&identity)
+            .is_ok_and(|path| matches!(std::fs::symlink_metadata(&path), Err(error) if error.kind() == ErrorKind::NotFound));
+        let journal_clean = layout.target_journal_path(&identity).is_ok_and(|path| match std::fs::symlink_metadata(&path) {
+            Err(error) if error.kind() == ErrorKind::NotFound => true,
+            Ok(meta) if meta.is_file() && !meta.file_type().is_symlink() => sessions.contains_key(&identity),
+            _ => false,
+        });
+        let target_eligible_for_partial_cleanup = !had_directory_or_limit_error
+            && !issue_identities.contains(&identity)
+            && opening_absent
+            && journal_clean
+            && !sessions.get(&identity).is_some_and(|session| session.pending_capture.is_some());
+
+        let entries = match std::fs::read_dir(&validated_dir) {
+            Ok(entries) => entries,
+            Err(_) => {
+                report.issues.push(StorageRecoveryIssue {
+                    path: validated_dir,
+                    kind: RecoveryIssueKind::Io,
+                });
+                continue;
+            }
+        };
+        let mut paths = entries.flatten().map(|entry| entry.path()).collect::<Vec<_>>();
+        paths.sort();
+        for file_path in paths {
+            if processed >= max_files {
+                report.issues.push(StorageRecoveryIssue {
+                    path: validated_dir,
+                    kind: RecoveryIssueKind::ScanLimitReached,
+                });
+                return report;
+            }
+            processed += 1;
+            let metadata = match std::fs::symlink_metadata(&file_path) {
+                Ok(metadata) => metadata,
+                Err(_) => {
+                    report.issues.push(StorageRecoveryIssue {
+                        path: file_path,
+                        kind: RecoveryIssueKind::Io,
+                    });
+                    continue;
+                }
+            };
+            if metadata.file_type().is_symlink() || !metadata.is_file() {
+                report.issues.push(StorageRecoveryIssue {
+                    path: file_path,
+                    kind: RecoveryIssueKind::UnsafeFilesystemObject,
+                });
+                continue;
+            }
+            let Some(name) = file_path.file_name().and_then(|value| value.to_str()) else {
+                continue;
+            };
+            if name.ends_with(".unverified") {
+                report.unverified_files += 1;
+                continue;
+            }
+            if name.ends_with(".partial") && !is_file_read_only(&metadata) && target_eligible_for_partial_cleanup {
+                let Ok(validated_file) = layout.validate_private_path(AutomaticStorageArea::Partials, &file_path) else {
+                    report.issues.push(StorageRecoveryIssue {
+                        path: file_path,
+                        kind: RecoveryIssueKind::UnsafeFilesystemObject,
+                    });
+                    continue;
+                };
+                match crate::native_edit_safety::protected_capture::remove_immutable_file(&validated_file) {
+                    Ok(()) => report.deleted_partials += 1,
+                    Err(_) => report.issues.push(StorageRecoveryIssue {
+                        path: file_path,
+                        kind: RecoveryIssueKind::Io,
+                    }),
+                }
+            }
+        }
+    }
+    report
 }
 
 #[cfg(test)]
@@ -1491,9 +1879,11 @@ mod tests {
         assert_eq!(rebuilt.usage().snapshots, 0);
 
         std::fs::remove_dir(&journal_path).unwrap();
-        let recovered = capture_recovery::recover_pending_snapshot(store.layout(), &state.sessions[&identity])
-            .unwrap()
-            .unwrap();
+        let capture_recovery::PendingCaptureRecovery::Recovered(recovered) =
+            capture_recovery::recover_pending_snapshot(store.layout(), &state.sessions[&identity]).unwrap()
+        else {
+            panic!("expected promoted snapshot recovery");
+        };
         state.commit_captured_snapshot(&store, &identity, recovered).unwrap();
         assert_eq!(state.accounting.usage().outstanding_reservations, 0);
         assert_eq!(state.accounting.usage().snapshots, size);
@@ -1504,7 +1894,7 @@ mod tests {
     }
 
     #[test]
-    fn restart_adopts_only_the_sealed_attempt_with_no_additional_space_reserved() {
+    fn restart_promotes_sealed_partial_and_adopts_without_extra_space_reserved() {
         let temp = tempfile::tempdir().unwrap();
         let layout = AutomaticStorageLayout::from_app_data_directory(temp.path().canonicalize().unwrap()).unwrap();
         let store = AutomaticTargetStore::new(layout);
@@ -1525,23 +1915,29 @@ mod tests {
         let mut permissions = std::fs::metadata(&stage).unwrap().permissions();
         permissions.set_readonly(true);
         std::fs::set_permissions(&stage, permissions).unwrap();
-        assert!(capture_recovery::recover_pending_snapshot(store.layout(), &session)
-            .unwrap()
-            .is_none());
-        assert_eq!(std::fs::read(&stage).unwrap(), bytes);
 
+        // Removing the working file still promotes the sealed read-only partial.
+        std::fs::remove_file(&working).unwrap();
         let snapshot = SnapshotRecord::from_protected_capture(&pending, ContentDigest::from_bytes(bytes), size).unwrap();
         let promoted = store.layout().snapshot_path(&identity, &snapshot).unwrap();
-        #[cfg(windows)]
-        crate::native_edit_safety::protected_capture::rename_snapshot_write_through(&stage, &promoted).unwrap();
-        #[cfg(not(windows))]
-        std::fs::rename(&stage, &promoted).unwrap();
+        let capture_recovery::PendingCaptureRecovery::Recovered(promoted_record) =
+            capture_recovery::recover_pending_snapshot(store.layout(), &session).unwrap()
+        else {
+            panic!("expected read-only full-size partial to promote into snapshots/");
+        };
+        assert_eq!(promoted_record, snapshot);
+        assert!(!stage.exists());
+        assert!(promoted.exists());
+
+        // Ambiguous duplicate promoted snapshot fails closed without deleting anything.
         let unrelated = SnapshotRecord::from_protected_capture(&pending, ContentDigest::from_bytes(b"other edit"), size).unwrap();
         let ambiguous = store.layout().snapshot_path(&identity, &unrelated).unwrap();
         std::fs::write(&ambiguous, b"other edit").unwrap();
         assert!(capture_recovery::recover_pending_snapshot(store.layout(), &session).is_err());
         assert_eq!(std::fs::read(&ambiguous).unwrap(), b"other edit");
         std::fs::remove_file(ambiguous).unwrap();
+
+        std::fs::write(&working, b"later edit").unwrap();
         let mut restarted = store.load(&identity).unwrap();
         let report = restarted.reconcile_after_restart(true, &BTreeSet::new(), 2);
         assert!(report.interrupted_capture_rescan_required);
@@ -1551,9 +1947,11 @@ mod tests {
         state.accounting = rebuild_storage_accounting_for_layout(store.layout(), &state.sessions, &[], 2 * size);
         assert_eq!(state.accounting.usage().total_charged, 2 * size);
         assert_eq!(state.accounting.usage().outstanding_reservations, 0);
-        let recovered = capture_recovery::recover_pending_snapshot(store.layout(), &state.sessions[&identity])
-            .unwrap()
-            .unwrap();
+        let capture_recovery::PendingCaptureRecovery::Recovered(recovered) =
+            capture_recovery::recover_pending_snapshot(store.layout(), &state.sessions[&identity]).unwrap()
+        else {
+            panic!("expected promoted snapshot recovery after restart");
+        };
         state.commit_captured_snapshot(&store, &identity, recovered).unwrap();
         assert_eq!(state.accounting.usage().total_charged, 2 * size);
         let stored = store.load(&identity).unwrap();
@@ -1561,28 +1959,6 @@ mod tests {
         assert_eq!(stored.queue.entries()[0].snapshot, snapshot);
         assert_eq!(std::fs::read(working).unwrap(), b"later edit");
         crate::native_edit_safety::protected_capture::remove_immutable_file(&promoted).unwrap();
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn interrupted_scratch_is_reclaimed_only_if_the_protected_working_copy_has_its_bytes() {
-        let temp = tempfile::tempdir().unwrap();
-        let layout = AutomaticStorageLayout::from_app_data_directory(temp.path().canonicalize().unwrap()).unwrap();
-        let mut session = test_retained_session("account", "https://sambee.example.com", 1);
-        layout.ensure_target_directories(&session.identity).unwrap();
-        let pending = session.begin_protected_capture(Uuid::new_v4(), 10, 1).unwrap();
-        let scratch = layout
-            .partial_path(&session.identity, &pending.staging_basename().unwrap())
-            .unwrap();
-        let working = layout.managed_working_file_path(&session.identity, &session.local_name).unwrap();
-        std::fs::write(&working, b"saved edit").unwrap();
-        std::fs::write(&scratch, b"other").unwrap();
-        capture_recovery::reclaim_redundant_scratch(&layout, &session, Some(&working)).unwrap();
-        assert_eq!(std::fs::read(&scratch).unwrap(), b"other");
-        std::fs::write(&scratch, b"saved").unwrap();
-        capture_recovery::reclaim_redundant_scratch(&layout, &session, Some(&working)).unwrap();
-        assert!(!scratch.exists());
-        assert_eq!(std::fs::read(&working).unwrap(), b"saved edit");
     }
 
     #[test]
@@ -1795,7 +2171,9 @@ mod tests {
         let accounted = rebuild_storage_accounting_for_layout(&layout, &BTreeMap::new(), &[], 10_000);
         assert_eq!(accounted.usage().partial_transfers, b"partial download".len() as u64);
 
-        assert_eq!(open::recover_initial_opens(&store).await, 0);
+        let open_report = open::recover_initial_opens(&store).await;
+        assert!(open_report.issues.is_empty());
+        assert!(open_report.failed_identities.is_empty());
         assert!(store.load_initial_opens().sessions.is_empty());
         assert!(store.load(&interrupted.identity).is_err());
         assert!(!partial.exists());
@@ -2063,5 +2441,424 @@ mod tests {
             .unwrap();
         assert_eq!(accounting.usage().retained_working_files, 128);
         assert_eq!(accounting.usage().outstanding_reservations, 0);
+    }
+
+    #[test]
+    fn capture_stat_caching_skips_clean_and_queued_but_catches_replacements_missing_and_safety_net() {
+        let temp = tempfile::tempdir().unwrap();
+        let file_a = temp.path().join("doc.docx");
+        std::fs::write(&file_a, b"baseline").unwrap();
+        let version_a = working_file_version(&file_a).unwrap();
+
+        let mut session = test_retained_session("account", "https://sambee.example.com", 1);
+        let baseline = session.baseline_digest.clone().unwrap();
+        let now = Instant::now();
+        let cached_clean = (version_a, baseline.clone(), now);
+
+        // Clean watching session skips re-hash on periodic tick.
+        assert!(can_skip_capture_hash(&session, false, Some(version_a), Some(&cached_clean), now));
+        // Watcher event / explicit rescan (force_hash = true) always hashes.
+        assert!(!can_skip_capture_hash(&session, true, Some(version_a), Some(&cached_clean), now));
+        // Missing metadata (None) never matches.
+        assert!(!can_skip_capture_hash(&session, false, None, Some(&cached_clean), now));
+        // Safety-net periodic re-hash triggers after 60s.
+        assert!(!can_skip_capture_hash(
+            &session,
+            false,
+            Some(version_a),
+            Some(&cached_clean),
+            now + CAPTURE_STAT_SAFETY_REHASH_INTERVAL
+        ));
+
+        // Queued watching session skips re-hash when cached digest matches newest queued snapshot.
+        let edited_bytes = b"edited!!";
+        let edited_digest = ContentDigest::from_bytes(edited_bytes);
+        session.begin_capture("res-1", 1).unwrap();
+        let snap = SnapshotRecord::new(1, edited_digest.clone(), edited_bytes.len() as u64, 1).unwrap();
+        session.complete_capture(snap, 1).unwrap();
+        let cached_queued = (version_a, edited_digest.clone(), now);
+        assert!(can_skip_capture_hash(
+            &session,
+            false,
+            Some(version_a),
+            Some(&cached_queued),
+            now + Duration::from_secs(10)
+        ));
+        // Stale baseline digest must NOT match when queue is non-empty.
+        assert!(!can_skip_capture_hash(&session, false, Some(version_a), Some(&cached_clean), now));
+
+        // Same-length atomic replacement changes file identity (inode/FileId) -> must re-hash.
+        let replacement = temp.path().join("doc.tmp");
+        std::fs::write(&replacement, b"REPLACED").unwrap();
+        std::fs::rename(&replacement, &file_a).unwrap();
+        let version_b = working_file_version(&file_a).unwrap();
+        assert_ne!(version_a, version_b);
+        assert!(!can_skip_capture_hash(&session, false, Some(version_b), Some(&cached_queued), now));
+    }
+
+    #[tokio::test]
+    async fn unrevoked_removed_journals_stay_in_targets_survive_archive_cap_and_allow_reopen_recovery() {
+        let temp = tempfile::tempdir().unwrap();
+        let layout = AutomaticStorageLayout::from_app_data_directory(temp.path().canonicalize().unwrap()).unwrap();
+        let store = AutomaticTargetStore::new(layout.clone());
+
+        // Populate 260 archived sessions (> MAX_ARCHIVED_SESSIONS = 256).
+        for index in 0..260 {
+            let scope = VerifiedTargetScope::new(
+                "00000000-0000-0000-0000-000000000001",
+                "https://sambee.example.com",
+                "1",
+                "00000000-0000-0000-0000-000000000003",
+                format!("docs/old-{index:03}.docx"),
+            )
+            .unwrap();
+            let mut old = TargetSession::new(
+                scope,
+                format!("old-{index:03}.docx"),
+                format!("old-{index:03}.docx"),
+                ContentDigest::from_bytes(b"baseline"),
+                test_grant(&format!("old-{index}")),
+            )
+            .unwrap();
+            old.stop_watching().unwrap();
+            let check = RemovalCheck {
+                working_file: Some(WorkingFileObservation {
+                    content_digest: old.baseline_digest.clone().unwrap(),
+                    byte_length: 8,
+                    observed_at_epoch_seconds: 1,
+                }),
+                file_identity_verified: true,
+                app_in_use: Some(false),
+            };
+            old.mark_removed_with_revocation(&check, super::super::automatic::RemovalReason::UserRequested, true, 10)
+                .unwrap();
+            store.save(&old).unwrap();
+        }
+
+        // Create a Removed session with pending_grant_revocation = true.
+        let mut pending_revocation = test_retained_session("00000000-0000-0000-0000-000000000001", "https://sambee.example.com", 1);
+        let id = pending_revocation.identity.clone();
+        pending_revocation.stop_watching().unwrap();
+        let check = RemovalCheck {
+            working_file: Some(WorkingFileObservation {
+                content_digest: pending_revocation.baseline_digest.clone().unwrap(),
+                byte_length: 8,
+                observed_at_epoch_seconds: 1,
+            }),
+            file_identity_verified: true,
+            app_in_use: Some(false),
+        };
+        pending_revocation
+            .mark_removed_with_revocation(&check, super::super::automatic::RemovalReason::UserRequested, false, 10)
+            .unwrap();
+        assert!(pending_revocation.pending_grant_revocation);
+        store.save(&pending_revocation).unwrap();
+
+        // Must remain in targets/ (not archived/) and survive load_inventory(MAX_ARCHIVED_SESSIONS).
+        assert!(layout.target_journal_path(&id).unwrap().exists());
+        assert!(!layout.archived_journal_path(&id).unwrap().exists());
+        let inventory = store.load_inventory(MAX_ARCHIVED_SESSIONS);
+        assert!(inventory
+            .sessions
+            .iter()
+            .any(|session| session.identity == id && session.pending_grant_revocation));
+        // load_directory_into must NOT have archived it while pending_grant_revocation is true.
+        assert!(layout.target_journal_path(&id).unwrap().exists());
+
+        // Reopen-after-remove crash recovery: targets/<hash>.json is Removed { pending_grant_revocation: true },
+        // targets/<hash>.opening is Active, and renamed working file is on disk -> commits new Active session!
+        let reopened = test_retained_session("00000000-0000-0000-0000-000000000001", "https://sambee.example.com", 1);
+        layout.ensure_target_directories(&id).unwrap();
+        let working_path = layout.managed_working_file_path(&id, &reopened.local_name).unwrap();
+        std::fs::write(&working_path, b"baseline").unwrap();
+        store.save_initial_open(&reopened).unwrap();
+        let report = open::recover_initial_opens(&store).await;
+        assert!(report.issues.is_empty());
+        assert!(report.failed_identities.is_empty());
+        let recovered = store.load(&id).unwrap();
+        assert_eq!(recovered.lifecycle, TargetLifecycle::Active);
+        assert!(!store.initial_open_path(&id).unwrap().exists());
+
+        // Completing pending grant revocation archives the Removed journal out of targets/.
+        pending_revocation.complete_pending_grant_revocation(20);
+        store.save(&pending_revocation).unwrap();
+        assert!(!layout.target_journal_path(&id).unwrap().exists());
+        assert!(layout.archived_journal_path(&id).unwrap().exists());
+    }
+
+    #[test]
+    fn publication_backoff_doubles_honors_clamped_retry_after_and_preserves_unresolved_receipt() {
+        assert_eq!(compute_publication_backoff(0, None), Duration::from_secs(5));
+        assert_eq!(compute_publication_backoff(1, None), Duration::from_secs(10));
+        assert_eq!(compute_publication_backoff(2, None), Duration::from_secs(20));
+        assert_eq!(compute_publication_backoff(3, None), Duration::from_secs(40));
+        assert_eq!(compute_publication_backoff(4, None), Duration::from_secs(80));
+        assert_eq!(compute_publication_backoff(5, None), Duration::from_secs(160));
+        assert_eq!(compute_publication_backoff(6, None), Duration::from_secs(300));
+        assert_eq!(compute_publication_backoff(20, None), Duration::from_secs(300));
+        // Server retry_after_ms overrides smaller backoff and is clamped to 300s.
+        assert_eq!(compute_publication_backoff(0, Some(45_000)), Duration::from_secs(45));
+        assert_eq!(compute_publication_backoff(0, Some(900_000)), Duration::from_secs(300));
+        assert_eq!(compute_publication_backoff(3, Some(10_000)), Duration::from_secs(40));
+
+        // commit_captured_snapshot keeps backoff intact when an unresolved receipt exists,
+        // and resets it when no unresolved receipt exists.
+        let temp = tempfile::tempdir().unwrap();
+        let layout = AutomaticStorageLayout::from_app_data_directory(temp.path().canonicalize().unwrap()).unwrap();
+        let store = AutomaticTargetStore::new(layout.clone());
+        let mut state = RuntimeState::new();
+        let mut session = test_retained_session("account", "https://sambee.example.com", 1);
+        let id = session.identity.clone();
+        layout.ensure_target_directories(&id).unwrap();
+
+        // Enqueue snap1 and mark it uncertain.
+        session.begin_capture("r1", 1).unwrap();
+        let snap1 = SnapshotRecord::new(1, ContentDigest::from_bytes(b"v1"), 2, 1).unwrap();
+        session.complete_capture(snap1.clone(), 1).unwrap();
+        session
+            .try_begin_verified_publication(&snap1, PublicationAttempt::new("save-1", "1", 2).unwrap())
+            .unwrap();
+        session.mark_publication_uncertain("save-1", 3).unwrap();
+
+        // Start a second capture while snap1 is still uncertain and backoff is elevated.
+        let pending2 = session.begin_protected_capture(Uuid::new_v4(), 2, 4).unwrap();
+        let snap2 = SnapshotRecord::from_protected_capture(&pending2, ContentDigest::from_bytes(b"v2"), 2).unwrap();
+        state.sessions.insert(id.clone(), session);
+        let now = Instant::now();
+        state.retries.entry(id.clone()).or_default().defer_publication_backoff(None, now);
+        state.retries.entry(id.clone()).or_default().defer_publication_backoff(None, now);
+        assert_eq!(state.retries[&id].publication_attempt, 2);
+
+        state.commit_captured_snapshot(&store, &id, snap2).unwrap();
+        assert_eq!(
+            state.retries[&id].publication_attempt, 2,
+            "unresolved receipt backoff must stay intact when a new capture commits"
+        );
+
+        // Once the uncertain receipt resolves (no unresolved receipt left), a new capture commit resets backoff.
+        let mut clean_session = test_retained_session("account", "https://sambee.example.com", 2);
+        let clean_id = clean_session.identity.clone();
+        layout.ensure_target_directories(&clean_id).unwrap();
+        let pending_clean = clean_session.begin_protected_capture(Uuid::new_v4(), 2, 1).unwrap();
+        let snap_clean = SnapshotRecord::from_protected_capture(&pending_clean, ContentDigest::from_bytes(b"v3"), 2).unwrap();
+        state.sessions.insert(clean_id.clone(), clean_session);
+        state
+            .retries
+            .entry(clean_id.clone())
+            .or_default()
+            .defer_publication_backoff(None, now);
+        assert_eq!(state.retries[&clean_id].publication_attempt, 1);
+        state.commit_captured_snapshot(&store, &clean_id, snap_clean).unwrap();
+        assert_eq!(state.retries[&clean_id].publication_attempt, 0);
+        assert!(state.retries[&clean_id].publication_not_before.is_none());
+    }
+
+    #[test]
+    fn writable_partial_recovery_and_startup_sweep_handle_incomplete_unverified_and_corrupt_journals() {
+        let temp = tempfile::tempdir().unwrap();
+        let layout = AutomaticStorageLayout::from_app_data_directory(temp.path().canonicalize().unwrap()).unwrap();
+        let store = AutomaticTargetStore::new(layout.clone());
+
+        // 1. Writable incomplete partial is safely deleted.
+        let mut incomplete_session = test_retained_session("account", "https://sambee.example.com", 1);
+        let inc_id = incomplete_session.identity.clone();
+        layout.ensure_target_directories(&inc_id).unwrap();
+        let inc_pending = incomplete_session.begin_protected_capture(Uuid::new_v4(), 10, 1).unwrap();
+        let inc_partial = layout.partial_path(&inc_id, &inc_pending.staging_basename().unwrap()).unwrap();
+        std::fs::write(&inc_partial, b"short").unwrap();
+        assert_eq!(
+            capture_recovery::recover_pending_snapshot(&layout, &incomplete_session).unwrap(),
+            capture_recovery::PendingCaptureRecovery::Aborted {
+                retained_unverified: false
+            }
+        );
+        assert!(!inc_partial.exists());
+
+        // 2. Writable full-size partial is renamed to *.unverified before clearing pending_capture,
+        // survives a stop right after rename (before clearing pending_capture) and two restarts after clearing.
+        let mut full_session = test_retained_session("account", "https://sambee.example.com", 2);
+        let full_id = full_session.identity.clone();
+        layout.ensure_target_directories(&full_id).unwrap();
+        let full_pending = full_session.begin_protected_capture(Uuid::new_v4(), 10, 1).unwrap();
+        let full_basename = full_pending.staging_basename().unwrap();
+        let full_partial = layout.partial_path(&full_id, &full_basename).unwrap();
+        let full_unverified = layout
+            .partial_path(&full_id, &format!("{}.unverified", full_basename.strip_suffix(".partial").unwrap()))
+            .unwrap();
+        std::fs::write(&full_partial, b"0123456789").unwrap();
+        store.save(&full_session).unwrap();
+
+        assert_eq!(
+            capture_recovery::recover_pending_snapshot(&layout, &full_session).unwrap(),
+            capture_recovery::PendingCaptureRecovery::Aborted {
+                retained_unverified: true
+            }
+        );
+        assert!(!full_partial.exists());
+        assert_eq!(std::fs::read(&full_unverified).unwrap(), b"0123456789");
+
+        // (a) Simulated crash immediately after rename, before pending_capture is cleared:
+        let sessions_before_clear = BTreeMap::from([(full_id.clone(), full_session.clone())]);
+        let sweep_a = sweep_startup_partials(&store, &sessions_before_clear, &BTreeSet::new(), &[], &BTreeSet::new(), &[], 1024);
+        assert_eq!(sweep_a.unverified_files, 1);
+        assert!(full_unverified.exists());
+        // Next recovery pass clears pending_capture without queuing an upload.
+        assert_eq!(
+            capture_recovery::recover_pending_snapshot(&layout, &full_session).unwrap(),
+            capture_recovery::PendingCaptureRecovery::Aborted {
+                retained_unverified: false
+            }
+        );
+        full_session.abort_capture();
+        store.save(&full_session).unwrap();
+        assert!(full_session.queue.is_empty());
+
+        // (b) Two consecutive restarts after pending_capture is cleared keep *.unverified and recovery_issues > 0.
+        let sessions_after_clear = BTreeMap::from([(full_id.clone(), full_session.clone())]);
+        for _ in 0..2 {
+            let sweep = sweep_startup_partials(&store, &sessions_after_clear, &BTreeSet::new(), &[], &BTreeSet::new(), &[], 1024);
+            assert_eq!(sweep.unverified_files, 1);
+            assert!(full_unverified.exists());
+        }
+
+        // 3. Corrupt targets/<hash>.json next to a sealed .partial AND a writable .partial keeps both intact,
+        // while a confirmed-orphan writable .partial under a clean target is deleted.
+        let corrupt_session = test_retained_session("account", "https://sambee.example.com", 3);
+        let corrupt_id = corrupt_session.identity.clone();
+        layout.ensure_target_directories(&corrupt_id).unwrap();
+        let corrupt_journal = layout.target_journal_path(&corrupt_id).unwrap();
+        std::fs::write(&corrupt_journal, b"{corrupt-json").unwrap();
+        let sealed_under_corrupt = layout.partial_path(&corrupt_id, "capture-1.partial").unwrap();
+        std::fs::write(&sealed_under_corrupt, b"sealed").unwrap();
+        let mut perms = std::fs::metadata(&sealed_under_corrupt).unwrap().permissions();
+        perms.set_readonly(true);
+        std::fs::set_permissions(&sealed_under_corrupt, perms).unwrap();
+        let writable_under_corrupt = layout.partial_path(&corrupt_id, "capture-2.partial").unwrap();
+        std::fs::write(&writable_under_corrupt, b"writable").unwrap();
+
+        // Also place an orphan snapshot under the corrupt journal and verify accounting charges it.
+        let orphan_snap = layout.target_snapshot_directory(&corrupt_id).unwrap().join("orphan.snapshot");
+        std::fs::write(&orphan_snap, vec![1_u8; 321]).unwrap();
+
+        // Place an orphan writable .partial under a healthy target with no pending_capture.
+        let orphan_writable = layout.partial_path(&full_id, "stale-orphan.partial").unwrap();
+        std::fs::write(&orphan_writable, b"stale").unwrap();
+
+        let inventory = store.load_inventory(MAX_ARCHIVED_SESSIONS);
+        assert_eq!(inventory.issues.len(), 1);
+        let loaded_map: BTreeMap<TargetIdentity, TargetSession> = inventory
+            .sessions
+            .into_iter()
+            .map(|session| (session.identity.clone(), session))
+            .collect();
+        let sweep = sweep_startup_partials(&store, &loaded_map, &BTreeSet::new(), &[], &BTreeSet::new(), &inventory.issues, 1024);
+        assert_eq!(sweep.unverified_files, 1);
+        assert_eq!(sweep.deleted_partials, 1);
+        assert!(!orphan_writable.exists(), "confirmed-orphan writable partial must be deleted");
+        assert!(sealed_under_corrupt.exists(), "sealed partial next to corrupt journal must stay intact");
+        assert!(
+            writable_under_corrupt.exists(),
+            "writable partial next to corrupt journal must stay intact"
+        );
+        assert!(full_unverified.exists());
+
+        let accounted = rebuild_storage_accounting_for_layout(&layout, &loaded_map, &[], 10_000);
+        assert_eq!(
+            accounted.usage().snapshots,
+            321,
+            "orphan snapshots under corrupt journals must be charged to storage usage"
+        );
+
+        crate::native_edit_safety::protected_capture::remove_immutable_file(&sealed_under_corrupt).unwrap();
+    }
+
+    #[test]
+    fn async_accounting_generation_invalidates_stale_scans_and_idle_refresh_checks_60s() {
+        let temp = tempfile::tempdir().unwrap();
+        let layout = AutomaticStorageLayout::from_app_data_directory(temp.path().canonicalize().unwrap()).unwrap();
+        let session = test_retained_session("account", "https://sambee.example.com", 1);
+        let id = session.identity.clone();
+        layout.ensure_target_directories(&id).unwrap();
+
+        let mut state = RuntimeState::new();
+        state.sessions.insert(id.clone(), session);
+        let scan_gen = state.accounting_generation;
+        // Simulate an in-flight spawn_blocking scan finishing after a concurrent reservation bumped generation.
+        let stale_scan = rebuild_storage_accounting_for_layout(&layout, &state.sessions, &[], 10_000);
+        state
+            .accounting
+            .reserve_snapshot_capture("res-concurrent", id.clone(), 500, 10_000)
+            .unwrap();
+        state.bump_accounting_generation();
+        let now = Instant::now();
+        assert!(
+            !state.commit_accounting_refresh(scan_gen, stale_scan, now),
+            "stale scan must be discarded when accounting_generation changed"
+        );
+        assert!(state.last_accounting_refresh.is_none());
+        assert_eq!(state.accounting.usage().outstanding_reservations, 500);
+
+        // Fresh scan at current generation commits cleanly.
+        let fresh_gen = state.accounting_generation;
+        let active_reservations = state.accounting.reservations().cloned().collect::<Vec<_>>();
+        let fresh_scan = rebuild_storage_accounting_for_layout(&layout, &state.sessions, &active_reservations, 10_000);
+        let _ = state.commit_accounting_refresh(fresh_gen, fresh_scan, now);
+        assert_eq!(state.last_accounting_refresh, Some(now));
+
+        // Idle refresh triggers after 60s when total_charged > 0, or on working_root event.
+        assert!(!worker::should_refresh_worker_accounting(
+            fresh_gen,
+            fresh_gen,
+            false,
+            false,
+            500,
+            Some(now),
+            now + Duration::from_secs(30)
+        ));
+        assert!(worker::should_refresh_worker_accounting(
+            fresh_gen,
+            fresh_gen,
+            false,
+            false,
+            500,
+            Some(now),
+            now + Duration::from_secs(60)
+        ));
+        assert!(worker::should_refresh_worker_accounting(
+            fresh_gen,
+            fresh_gen,
+            false,
+            true,
+            0,
+            Some(now),
+            now + Duration::from_secs(5)
+        ));
+    }
+
+    #[test]
+    fn snapshot_export_allows_only_active_queued_snapshots_and_rejects_cleanup_and_removed() {
+        let mut session = test_retained_session("account", "https://sambee.example.com", 1);
+        session.begin_capture("r1", 1).unwrap();
+        let snap1 = SnapshotRecord::new(1, ContentDigest::from_bytes(b"v1"), 2, 1).unwrap();
+        session.complete_capture(snap1.clone(), 1).unwrap();
+        // Second capture supersedes snap1 into pending_snapshot_cleanup.
+        session.begin_capture("r2", 2).unwrap();
+        let snap2 = SnapshotRecord::new(2, ContentDigest::from_bytes(b"v2"), 2, 2).unwrap();
+        session.complete_capture(snap2.clone(), 2).unwrap();
+
+        assert_eq!(recovery::exportable_snapshot(&session, &snap2.snapshot_id).unwrap(), &snap2);
+        assert!(
+            recovery::exportable_snapshot(&session, &snap1.snapshot_id).is_err(),
+            "snapshots moved to pending_snapshot_cleanup must not be exportable"
+        );
+
+        session.lifecycle = TargetLifecycle::Removed {
+            removed_at_epoch_seconds: 3,
+            reason: super::super::automatic::RemovalReason::UserRequested,
+        };
+        assert!(
+            recovery::exportable_snapshot(&session, &snap2.snapshot_id).is_err(),
+            "removed sessions must never export snapshots"
+        );
     }
 }

@@ -19,7 +19,8 @@
     "trayMoreCopies": "+{{count}} more retained copies",
     "trayMigrationAttention": "Legacy edit recovery needs attention",
     "statusTitle": "Sambee Companion — Stato di Companion",
-    "nativeExportDialogTitle": "Export edited copy"
+    "nativeExportDialogTitle": "Export edited copy",
+    "trayRecoveryAttention": "I problemi di ripristino locale richiedono attenzione"
   },
   "pairing": {
     "title": "Conferma l’origine di questa richiesta del browser",
@@ -297,6 +298,10 @@
       "estimatedReclaimed": "Spazio recuperato stimato: {{size}}",
       "discardWithoutCopyAck": "Ho salvato la modifica locale altrove o accetto di scartarla."
     },
-    "noActionsNeeded": "No recovery action is currently required for these retained copies."
+    "noActionsNeeded": "No recovery action is currently required for these retained copies.",
+    "recovery": {
+      "title": "Ripristino locale richiesto",
+      "description": "Companion ha rilevato {{count}} problema/i di ripristino locale all’avvio (ad esempio un registro danneggiato, un’acquisizione non verificata o un errore di accesso allo spazio di archiviazione). Controlla i log di Companion e segui la procedura manuale di ripristino locale nel riferimento di supporto di Sambee Companion."
+    }
   }
 }

@@ -52,6 +52,7 @@
 }
 
 .native-edit-status__summary,
+.native-edit-status__recovery-warning,
 .native-edit-status__storage,
 .native-edit-status__session,
 .native-edit-status__migration,
@@ -59,6 +60,15 @@
   padding: 0.85rem;
   border-radius: 8px;
   background: var(--surface-secondary, #f4f2ec);
+}
+
+.native-edit-status__recovery-warning {
+  border-left: 4px solid var(--error-color, #b42318);
+  background: var(--error-surface, #fef3f2);
+}
+
+.native-edit-status .native-edit-status__recovery-warning > h2 {
+  color: var(--error-color, #b42318);
 }
 
 .native-edit-status__summary--needs_attention {

@@ -1754,11 +1754,15 @@
         "conflictCopyCreated": "競合コピーを {{path}} に保存しました。",
         "actionCompleted": "Companion がリクエストを受け付けました。更新後のセッション状態を確認してください。",
         "actionFailed": "Companion はこの操作を完了できませんでした。Companion の状態を確認して再試行してください。",
-        "storageActionCompleted": "Companion がストレージの整理を完了しました。以下の結果を確認してください。"
+        "storageActionCompleted": "Companion がストレージの整理を完了しました。以下の結果を確認してください。",
+        "downloadAccountChanged": "ダウンロード開始前に Sambee アカウントが切り替わりました。Companion の状態を更新して再試行してください。",
+        "saveAsCopyTimeoutOutcomeUnknown": "Companion が最終結果を返す前に「コピーとして保存」がタイムアウトしました。競合コピーがすでに SMB 上に作成されている可能性があります。Companion の状態を更新しています。再試行する前に SMB フォルダーを確認してください。",
+        "storageActionTimeoutOutcomeUnknown": "Companion が最終結果を返す前にクリーンアップがタイムアウトしました。監視停止中のローカルコピーの一部がすでに削除されている可能性があります。Companion の状態を更新しています。"
       },
       "storageResults": {
         "removed": "{{name}} を削除しました。",
-        "kept": "{{name}} を保持しました。{{reason}}"
+        "kept": "{{name}} を保持しました。{{reason}}",
+        "summary": "監視停止中のローカルコピー {{removed}} 件を削除し、{{kept}} 件を保持しました。"
       },
       "confirm": {
         "title": "Companion 操作の確認",
@@ -1767,9 +1771,84 @@
         "closeDocumentsFirst": "続行する前に、対象のドキュメントをデスクトップアプリで閉じてください。",
         "localVersionToDiscard": "破棄するローカルバージョン: {{name}}",
         "estimatedReclaimed": "解放される推定容量: {{size}}",
-        "discardWithoutCopyAck": "ローカルの編集を別の場所に保存したか、破棄に同意します。"
+        "discardWithoutCopyAck": "ローカルの編集を別の場所に保存したか、破棄に同意します。",
+        "removeLocalCopy": "Companion は {{name}} の監視停止中で同期確認済みのローカルコピーのみを削除します。関連ファイルおよび SMB ファイルには影響しません。",
+        "removeMissingLocalCopy": "{{name}} のローカル作業コピーはすでに存在しません。Companion はこの停止中セッションを終了し、バックグラウンド権限を取り消します。関連ファイルおよび SMB ファイルには影響しません。",
+        "removeStoppedLocalCopies": "監視停止中で同期確認済みのローカルコピーのみを削除します。関連ファイルおよび SMB ファイルには影響しません。",
+        "discardLocalEdits": "Companion は {{name}} の保持されているローカル編集を破棄し、このローカルセッションを削除します。SMB ファイルは変更されません。",
+        "conflictCopyAlreadyConfirmed": "この正確なローカルバージョンの SMB 競合コピーはすでに確認済みです。",
+        "conflictCopyAlreadyConfirmedAtPath": "この正確なローカルバージョンの SMB 競合コピーはすでに {{path}} で確認済みです。",
+        "keepLocalCopyOnly": "結果不明の保存に対する自動アップロードを停止し、ローカルエクスポート用に保護スナップショットを保持します。",
+        "resumeEditingSession": "以前の結果不明な SMB 保存が反映されないことを確認してから編集を再開してください。"
       },
-      "updateHelp": "このバージョンの Companion は編集や同期のアクティビティを報告しません。今すぐ更新を確認するには、Companion アプリの環境設定を開いてください。"
+      "updateHelp": "このバージョンの Companion は編集や同期のアクティビティを報告しません。今すぐ更新を確認するには、Companion アプリの環境設定を開いてください。",
+      "actionMessages": {
+        "stop_watching": "自動監視を停止しました。",
+        "resume_watching": "自動監視を再開しました。",
+        "retry_sync": "安全な再試行を受け付けました。",
+        "check_publication_status": "公開結果の確認が完了しました。",
+        "save_as_copy": "保護されたスナップショットを SMB の同じフォルダーに別コピーとして公開しました。",
+        "discard_local_edits": "競合したローカル編集を破棄し、セッションを削除しました。",
+        "keep_local_copy_only": "結果不明の公開をローカル専用として保持します。",
+        "resume_editing_session": "保持していた編集セッションを Companion で回復しました。",
+        "remove_local_copy": "監視停止中のローカルコピーを削除しました。"
+      },
+      "sessionReasons": {
+        "local_copy_removed": "保持されていたローカルコピーは削除されました。",
+        "working_file_missing": "保持されていた作業コピーが見つかりません。復元するか、停止中のローカルセッションを削除してください。",
+        "working_file_unreadable": "Companion は保持されている作業コピーを読み取れません。アクセス権を修正して再試行してください。",
+        "snapshot_missing": "保護された編集スナップショットが見つかりません。必要なローカルデータをエクスポートするか、監視を停止してローカル編集を破棄してください。",
+        "local_journal_recovery_required": "Companion がこのローカル編集を回復できなかったため同期を一時停止しています。ローカルストレージへのアクセスを確認し、Companion を再起動してください。",
+        "authorization_recovery_required": "Sambee の認証が使用できなくなりました。編集セッションを再開するか、Sambee でファイルを再度開いて認証を回復してください。",
+        "write_access_revoked": "SMB ファイルへの書き込み権限が取り消されました。管理者に連絡するか、必要に応じて編集済みコピーをダウンロード、または監視を停止してこのローカルコピーを削除または破棄してください。",
+        "destination_revision_changed": "SMB 接続または保存先が変更されました。必要に応じて編集済みコピーをダウンロードし、監視を停止してこのローカルコピーを削除または破棄してから、新しい保存先を Sambee で開き直してください。",
+        "content_conflict": "SMB の元のファイルが変更されました。コピーとして保存するか、編集済みコピーをダウンロードするか、監視を停止してローカル編集を破棄してください。",
+        "remote_state_unverified": "Companion は SMB の元のファイルを確認できません。接続を確認して同期を再試行してください。",
+        "storage_budget_unavailable": "Companion のネイティブ編集用ストレージ上限に達しました。監視停止中のローカルコピーを削除して再試行してください。",
+        "storage_budget_invalid": "キャプチャを再開するには、Companion の環境設定で有効なストレージ上限を設定してください。",
+        "storage_free_space_unavailable": "Companion のデータボリュームに十分な空き容量がありません。空き容量を確保して再試行してください。",
+        "publication_kept_local_only": "結果不明の公開はローカル専用として保持されています。以前の保存が反映されないことを確認してからエクスポートまたは再開してください。",
+        "publication_receipt_uncertain": "Sambee は保存結果を確認できていません。再試行する前に公開状態を確認してください。",
+        "syncing": "Companion は最新の保護スナップショットを公開しています。",
+        "capturing_local_changes": "Companion は最新のローカル変更をキャプチャしています。",
+        "waiting_for_application": "Companion はアプリによるファイル更新の完了を待っています。",
+        "waiting_to_sync": "保護された編集スナップショットが次の安全な同期手順を待っています。",
+        "watching_stopped": "Companion は以降の保存を監視せずにローカルコピーを保持しています。",
+        "sync_complete": "Companion は SMB 上の最新保存バージョンを確認し、以降の保存を引き続き監視しています。",
+        "watching": "Companion は保持しているローカルコピーの保存変更を監視しています。"
+      },
+      "summaryReasons": {
+        "needs_attention": "ネイティブ編集で対応が必要です。",
+        "syncing": "Companion が保存済みのローカル変更を同期しています。",
+        "waiting": "保存済みのローカル変更が同期を待っています。",
+        "watching": "Companion がローカル作業コピーを監視しています。",
+        "ready": "Companion に保留中の同期作業はありません。"
+      },
+      "capabilityReasons": {
+        "companion_server_update_required": "この Sambee サーバーはネイティブ編集 V1 ステータス契約を提供していません。自動編集を有効にするには Sambee を更新してください。",
+        "server_contract_unsupported": "この Sambee サーバーには別のネイティブ編集契約が必要です。Companion または Sambee を更新してください。",
+        "server_contract_invalid": "Sambee ネイティブ編集契約の応答が不正です。自動編集は無効になっています。",
+        "server_contract_unavailable": "Sambee ネイティブ編集契約を利用できません。回復操作は引き続き利用できます。",
+        "server_contract_redirected": "Sambee ネイティブ編集契約でリダイレクトが拒否されました。回復操作は引き続き利用できます。",
+        "companion_update_required": "自動ネイティブ編集を使用するには、この Sambee サーバーに対応する新しいバージョンの Companion が必要です。",
+        "new_publications_disabled": "Sambee サーバーで新しい自動保存が一時的に無効化されています。既存の回復操作は引き続き利用できます。",
+        "receipt_lookup_unavailable": "Sambee サーバーが結果不明の保存を確認できません。確認機能が利用可能になるまで自動編集は無効です。",
+        "runtime_unavailable": "Companion の自動ネイティブ編集ランタイムを利用できません。Companion を再起動して再試行してください。"
+      },
+      "storageReasons": {
+        "watching": "ローカルコピーはまだ編集監視中です。",
+        "working_file_missing": "保持されている作業コピーが見つかりません。",
+        "digest_mismatch": "ローカルコピーに未確認の変更があります。",
+        "app_in_use": "ネイティブアプリがこのローカルコピーを使用中です。",
+        "check_inconclusive": "ローカルコピーを安全に削除できるか確認できませんでした。",
+        "pending_capture": "保護されたローカルキャプチャが進行中です。",
+        "pending_snapshot": "キャプチャ済みの編集スナップショットが同期待ちです。",
+        "uncertain_publication": "以前の保存結果がまだ確認できていません。",
+        "local_only_pause": "ローカルコピーはローカル専用として一時停止しています。",
+        "needs_attention": "削除する前にこのローカルコピーへの対応が必要です。",
+        "no_confirmed_baseline": "このコピーには確認済みの SMB ベースラインがありません。",
+        "already_removed": "ローカルコピーはすでに削除されています。"
+      }
     },
     "confirmDelete": {
       "titleFile": "ファイルを削除",

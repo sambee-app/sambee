@@ -54,7 +54,6 @@ pub struct ProjectedAction {
     pub id: ProjectedActionId,
     pub safe: bool,
     pub confirmation_required: bool,
-    pub confirmation_message: Option<String>,
     pub requires_explicit_discard_confirmation: bool,
 }
 
@@ -113,11 +112,16 @@ pub struct ProjectedTraySnapshot {
     pub sessions: Vec<ProjectedTraySession>,
     pub extra_count: usize,
     pub migration_count: usize,
+    pub recovery_issue_count: usize,
 }
 
 /// Compute aggregate status across ALL active sessions (never truncated) so
 /// older attention items are never hidden by recent-activity list bounds.
-pub fn project_overall_status(sessions: &[AutomaticSessionView], migration_count: usize) -> ProjectedOverallStatus {
+pub fn project_overall_status(
+    sessions: &[AutomaticSessionView],
+    migration_count: usize,
+    recovery_issue_count: usize,
+) -> ProjectedOverallStatus {
     let active = || {
         sessions
             .iter()
@@ -125,6 +129,7 @@ pub fn project_overall_status(sessions: &[AutomaticSessionView], migration_count
     };
 
     if migration_count > 0
+        || recovery_issue_count > 0
         || active().any(|session| {
             session.needs_attention.is_some()
                 || session.has_uncertain_publication
@@ -150,8 +155,12 @@ pub fn project_overall_status(sessions: &[AutomaticSessionView], migration_count
 }
 
 /// Project the tray menu snapshot from all sessions, excluding terminal `Removed` sessions.
-pub fn project_tray_snapshot(sessions: &[AutomaticSessionView], migration_count: usize) -> ProjectedTraySnapshot {
-    let overall = project_overall_status(sessions, migration_count);
+pub fn project_tray_snapshot(
+    sessions: &[AutomaticSessionView],
+    migration_count: usize,
+    recovery_issue_count: usize,
+) -> ProjectedTraySnapshot {
+    let overall = project_overall_status(sessions, migration_count, recovery_issue_count);
     let mut active = sessions
         .iter()
         .filter(|session| !matches!(session.lifecycle, TargetLifecycle::Removed { .. }))
@@ -179,6 +188,7 @@ pub fn project_tray_snapshot(sessions: &[AutomaticSessionView], migration_count:
         sessions: items,
         extra_count,
         migration_count,
+        recovery_issue_count,
     }
 }
 
@@ -246,7 +256,7 @@ pub fn project_session_info(
             discard_reclaimable_bytes: None,
             discard_review: None,
             actions: control.download_snapshot_id.as_ref().map_or_else(Vec::new, |_| {
-                vec![projected_action(ProjectedActionId::DownloadEditedCopy, false, None)]
+                vec![projected_action(ProjectedActionId::DownloadEditedCopy, false)]
             }),
         };
     }
@@ -269,7 +279,6 @@ pub fn project_session_info(
         removable,
         missing_removable,
         discard_review,
-        discard_reclaimable_bytes,
     );
     ProjectedSessionInfo {
         state,
@@ -510,7 +519,6 @@ fn retry_sync_is_safe(view: &AutomaticSessionView, control: &AutomaticSessionCon
     control.never_sent_snapshot_id.is_some() || view.needs_attention == Some(AttentionReason::RemoteStateUnverified)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn build_projected_actions(
     view: &AutomaticSessionView,
     control: &AutomaticSessionControl,
@@ -518,7 +526,6 @@ fn build_projected_actions(
     removable: bool,
     missing_removable: bool,
     discard_review: Option<&DiscardReview>,
-    discard_reclaimable_bytes: Option<u64>,
 ) -> Vec<ProjectedAction> {
     if matches!(view.lifecycle, TargetLifecycle::Removed { .. }) {
         return Vec::new();
@@ -529,29 +536,25 @@ fn build_projected_actions(
     let local_only = view.has_local_only_pause || control.has_local_only_pause;
 
     if needs_authorization {
-        actions.push(projected_action(ProjectedActionId::ResumeEditingSession, false, None));
+        actions.push(projected_action(ProjectedActionId::ResumeEditingSession, false));
     }
 
     if view.observation == ObservationState::Watching {
-        actions.push(projected_action(ProjectedActionId::StopWatching, false, None));
+        actions.push(projected_action(ProjectedActionId::StopWatching, false));
     } else if !needs_authorization && local_only && control.can_resume_local_only {
-        actions.push(projected_action(
-            ProjectedActionId::ResumeEditingSession,
-            true,
-            Some("Resume editing only after confirming that the older uncertain SMB save can no longer take effect.".to_string()),
-        ));
+        actions.push(projected_action(ProjectedActionId::ResumeEditingSession, true));
     } else if !needs_authorization && !uncertain && !local_only {
-        actions.push(projected_action(ProjectedActionId::ResumeWatching, false, None));
+        actions.push(projected_action(ProjectedActionId::ResumeWatching, false));
     }
 
     if uncertain || (control.local_only_save_id.is_some() && !control.can_resume_local_only) {
-        actions.push(projected_action(ProjectedActionId::CheckPublicationStatus, false, None));
+        actions.push(projected_action(ProjectedActionId::CheckPublicationStatus, false));
     } else if retry_sync_is_safe(view, control) {
-        actions.push(projected_action(ProjectedActionId::RetrySync, false, None));
+        actions.push(projected_action(ProjectedActionId::RetrySync, false));
     }
 
     if control.download_snapshot_id.is_some() {
-        actions.push(projected_action(ProjectedActionId::DownloadEditedCopy, false, None));
+        actions.push(projected_action(ProjectedActionId::DownloadEditedCopy, false));
     }
 
     // Allow Save as copy on both watching and stopped (`NotWatching`) conflicted sessions.
@@ -563,86 +566,35 @@ fn build_projected_actions(
         && !control.has_pending_capture
         && !uncertain
     {
-        actions.push(projected_action(ProjectedActionId::SaveAsCopy, false, None));
+        actions.push(projected_action(ProjectedActionId::SaveAsCopy, false));
     }
 
     if let Some(review) = discard_review {
-        let reclaimed = format_bytes_human(discard_reclaimable_bytes.unwrap_or(0));
-        let message = if review.conflict_copy_confirmed {
-            format!(
-                "Close {} before continuing. Companion will discard the retained local version ({}) and reclaim about {}. An SMB conflict copy of this exact local version was already confirmed.",
-                view.original_name, view.local_name, reclaimed
-            )
-        } else {
-            format!(
-                "Close {} before continuing. Companion will discard the retained local version ({}) and reclaim about {}. Confirm that you saved your local edit elsewhere or agree to discard it.",
-                view.original_name, view.local_name, reclaimed
-            )
-        };
         actions.push(ProjectedAction {
             id: ProjectedActionId::DiscardLocalEdits,
             safe: true,
             confirmation_required: true,
-            confirmation_message: Some(message),
             requires_explicit_discard_confirmation: !review.conflict_copy_confirmed,
         });
     }
 
     if view.observation == ObservationState::NotWatching && uncertain {
-        actions.push(projected_action(
-            ProjectedActionId::KeepLocalCopyOnly,
-            true,
-            Some("Stop automatic upload for the uncertain save and retain its protected snapshot for local export.".to_string()),
-        ));
+        actions.push(projected_action(ProjectedActionId::KeepLocalCopyOnly, true));
     }
 
-    if removable {
-        let reclaimed = format_bytes_human(view.size_bytes.unwrap_or(0));
-        actions.push(projected_action(
-            ProjectedActionId::RemoveLocalCopy,
-            true,
-            Some(format!(
-                "Close {} before continuing. Companion will remove only this stopped, confirmed-clean local copy and reclaim about {}. Sibling files are not affected.",
-                view.original_name, reclaimed
-            )),
-        ));
-    } else if missing_removable {
-        actions.push(projected_action(
-            ProjectedActionId::RemoveLocalCopy,
-            true,
-            Some(format!(
-                "The retained local working copy for {} is already missing. Companion will retire this stopped session and revoke its background grant. Sibling files and the SMB file are not affected.",
-                view.original_name
-            )),
-        ));
+    if removable || missing_removable {
+        actions.push(projected_action(ProjectedActionId::RemoveLocalCopy, true));
     }
 
     actions
 }
 
-fn projected_action(id: ProjectedActionId, confirmation_required: bool, confirmation_message: Option<String>) -> ProjectedAction {
+fn projected_action(id: ProjectedActionId, confirmation_required: bool) -> ProjectedAction {
     ProjectedAction {
         id,
         safe: true,
         confirmation_required,
-        confirmation_message,
         requires_explicit_discard_confirmation: false,
-    }
-}
-
-pub fn format_bytes_human(bytes: u64) -> String {
-    const KIB: f64 = 1024.0;
-    const MIB: f64 = 1024.0 * 1024.0;
-    const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
-    let value = bytes as f64;
-    if value >= GIB {
-        format!("{:.1} GiB", value / GIB)
-    } else if value >= MIB {
-        format!("{:.1} MiB", value / MIB)
-    } else if value >= KIB {
-        format!("{:.1} KiB", value / KIB)
-    } else {
-        format!("{bytes} B")
     }
 }
 
@@ -746,11 +698,18 @@ mod tests {
         };
         sessions[0].observation = ObservationState::NotWatching;
 
-        assert_eq!(project_overall_status(&sessions, 0), ProjectedOverallStatus::NeedsAttention);
-        let tray = project_tray_snapshot(&sessions, 0);
+        assert_eq!(project_overall_status(&sessions, 0, 0), ProjectedOverallStatus::NeedsAttention);
+        let tray = project_tray_snapshot(&sessions, 0, 0);
         assert_eq!(tray.overall, ProjectedOverallStatus::NeedsAttention);
         assert_eq!(tray.sessions.len(), 3);
         assert_eq!(tray.extra_count, 66); // 69 active sessions - 3 shown = 66
+        assert_eq!(tray.recovery_issue_count, 0);
+
+        let ready_only = vec![sample_view("s-clean")];
+        assert_eq!(project_overall_status(&ready_only, 0, 1), ProjectedOverallStatus::NeedsAttention);
+        let recovery_tray = project_tray_snapshot(&ready_only, 0, 2);
+        assert_eq!(recovery_tray.overall, ProjectedOverallStatus::NeedsAttention);
+        assert_eq!(recovery_tray.recovery_issue_count, 2);
     }
 
     #[test]

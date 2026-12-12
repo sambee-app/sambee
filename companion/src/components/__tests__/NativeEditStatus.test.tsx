@@ -194,11 +194,10 @@ describe("NativeEditStatus", () => {
     });
   });
 
-  it("does not offer retry or local-only while an uncertain publication is still watching", async () => {
+  it("hides discard_local_edits until a reviewed discardVersion is present", async () => {
     const status = statusWithSession({
-      hasUncertainPublication: true,
-      needsAttention: null,
-      actions: ["stop_watching", "check_publication_status", "download_edited_copy", "keep_local_copy_only", "retry_sync"],
+      discardVersion: null,
+      actions: ["download_edited_copy", "save_as_copy", "discard_local_edits"],
     });
     invokeMock.mockImplementation(async (command: string) => {
       if (command === "get_native_edit_status") return status;
@@ -210,54 +209,23 @@ describe("NativeEditStatus", () => {
     expect(article).not.toBeNull();
     const scoped = within(article!);
 
-    expect(scoped.getByRole("button", { name: "Check publication status" })).toBeInTheDocument();
-    expect(scoped.getByRole("button", { name: "Download edited copy" })).toBeInTheDocument();
-    expect(scoped.getByRole("button", { name: "Stop watching" })).toBeInTheDocument();
-    expect(scoped.queryByRole("button", { name: "Retry sync" })).not.toBeInTheDocument();
-    expect(scoped.queryByRole("button", { name: "Keep local copy only" })).not.toBeInTheDocument();
+    expect(scoped.getByRole("button", { name: "Save as copy" })).toBeInTheDocument();
+    expect(scoped.queryByRole("button", { name: "Discard local edits" })).not.toBeInTheDocument();
   });
 
-  it("offers keep local-only after an uncertain publication is stopped, without retry", async () => {
-    const status = statusWithSession({
-      observation: "not_watching",
-      state: "not_watching",
-      hasUncertainPublication: true,
-      needsAttention: null,
-      actions: ["check_publication_status", "download_edited_copy", "keep_local_copy_only", "retry_sync"],
-    });
+  it("shows a local recovery warning when startup recovery issues exist", async () => {
+    const status = { ...statusWithSession({}), startupRecoveryIssueCount: 2 };
     invokeMock.mockImplementation(async (command: string) => {
       if (command === "get_native_edit_status") return status;
       return undefined;
     });
 
     render(<NativeEditStatus onClose={vi.fn()} />);
-    const article = (await screen.findByText("Quarterly report.docx")).closest("article");
-    expect(article).not.toBeNull();
-    const scoped = within(article!);
-
-    expect(scoped.getByRole("button", { name: "Keep local copy only" })).toBeInTheDocument();
-    expect(scoped.queryByRole("button", { name: "Retry sync" })).not.toBeInTheDocument();
+    const warning = await screen.findByRole("alert");
+    expect(within(warning).getByRole("heading", { name: "Local recovery attention" })).toBeInTheDocument();
+    expect(within(warning).getByText(/Companion found 2 local recovery issue\(s\) at startup/)).toBeInTheDocument();
+    expect(within(warning).getByText(/Companion logs/)).toBeInTheDocument();
   });
-
-  it.each(["content_conflict", "destination_revision_changed", "authorization_recovery_required", "write_access_revoked"] as const)(
-    "does not offer retry for %s even when a pending snapshot is reported",
-    async (reason) => {
-      const status = statusWithSession({
-        needsAttention: reason,
-        pendingSnapshots: 1,
-        actions: ["download_edited_copy", "retry_sync"],
-      });
-      invokeMock.mockImplementation(async (command: string) => {
-        if (command === "get_native_edit_status") return status;
-        return undefined;
-      });
-
-      render(<NativeEditStatus onClose={vi.fn()} />);
-      const article = (await screen.findByText("Quarterly report.docx")).closest("article");
-      expect(article).not.toBeNull();
-      expect(within(article!).queryByRole("button", { name: "Retry sync" })).not.toBeInTheDocument();
-    }
-  );
 
   it("displays the conflict-copy path after save_as_copy and ignores cancelled exports", async () => {
     invokeMock.mockImplementation(async (command: string) => {

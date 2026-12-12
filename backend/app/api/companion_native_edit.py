@@ -18,7 +18,7 @@ from weakref import WeakValueDictionary
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from fastapi.responses import StreamingResponse
 from joserfc.errors import ExpiredTokenError, JoseError
-from pydantic import StrictBool, field_validator
+from pydantic import StrictBool, field_validator, model_validator
 from smbprotocol.exceptions import SMBOSError, SMBResponseException
 from smbprotocol.header import NtStatus
 from sqlalchemy import delete, update
@@ -41,7 +41,6 @@ from app.core.native_edit_contract import (
     NATIVE_EDIT_LOCK_CAPABILITY_HEADER,
     NATIVE_EDIT_MAX_CONCURRENT_PUBLICATIONS,
     NATIVE_EDIT_MAX_PER_GRANT_PUBLICATIONS,
-    NATIVE_EDIT_MAX_REQUEST_CHUNK_BYTES,
     NATIVE_EDIT_MIN_COMPANION_VERSION,
     NATIVE_EDIT_OPERATION_CLASS,
     NATIVE_EDIT_OPERATION_PURPOSE,
@@ -99,7 +98,6 @@ router = APIRouter()
 logger = get_logger(__name__)
 
 NATIVE_EDIT_PLATFORM = "windows"
-NATIVE_EDIT_URI_TOKEN_CLASS = NATIVE_EDIT_URI_CLASS
 NATIVE_EDIT_GRANT_TOKEN_PREFIX = "sng1"
 NO_EDIT_LOCK = uuid.UUID(int=0)
 SAVE_AS_COPY_OPERATION_ID = "save-as-copy"
@@ -121,21 +119,6 @@ class NativeEditCapabilityRequest(NativeEditPayload):
     platform: str
     connection_id: uuid.UUID
     path: str
-
-
-class NativeEditCapabilityResponse(NativeEditPayload):
-    contract_version: str
-    supported: bool
-    reason_code: str | None = None
-    message: str | None = None
-    minimum_companion_version: str = NATIVE_EDIT_MIN_COMPANION_VERSION
-    connection_id: uuid.UUID
-    destination_revision: int
-    canonical_target: str
-    new_publications_enabled: bool
-    receipt_lookup_enabled: bool = True
-    max_server_concurrent_publications: int = NATIVE_EDIT_MAX_CONCURRENT_PUBLICATIONS
-    max_companion_concurrent_publications: int = NATIVE_EDIT_MAX_PER_GRANT_PUBLICATIONS
 
 
 class NativeEditContractResponse(NativeEditPayload):
@@ -163,6 +146,8 @@ class NativeEditGrantExchangeRequest(NativeEditPayload):
     companion_version: str | None = None
     platform: str | None = None
     replace_unavailable_grant: StrictBool = False
+    attach_only: StrictBool = False
+    expected_grant_id: uuid.UUID | None = None
 
     @field_validator("device_id")
     @classmethod
@@ -171,6 +156,15 @@ class NativeEditGrantExchangeRequest(NativeEditPayload):
         if not 8 <= len(normalized) <= 128 or any(ord(character) < 32 for character in normalized):
             raise ValueError("device_id must contain 8 to 128 printable characters")
         return normalized
+
+    @model_validator(mode="after")
+    def validate_attach_only(self) -> "NativeEditGrantExchangeRequest":
+        if self.attach_only:
+            if self.expected_grant_id is None:
+                raise ValueError("expected_grant_id is required when attach_only is true")
+            if self.replace_unavailable_grant:
+                raise ValueError("replace_unavailable_grant cannot be true when attach_only is true")
+        return self
 
 
 class NativeEditGrantResponse(NativeEditPayload):
@@ -473,55 +467,91 @@ async def _require_canonical_smb_target(backend: SMBBackend, path: str) -> None:
         )
 
 
-def _capability(
-    body: NativeEditCapabilityRequest,
+def _require_supported_native_edit(
     *,
+    contract_version: str | int,
+    companion_version: str,
+    platform: str,
+    path: str,
     connection: Connection,
     current_user: User,
-) -> NativeEditCapabilityResponse:
-    canonical_target = _canonical_target(body.path)
-    reason_code: str | None = None
-    message: str | None = None
+) -> str:
+    canonical_target = _canonical_target(path)
 
-    if str(body.contract_version).removeprefix("v") != str(NATIVE_EDIT_CONTRACT_NUMBER):
-        reason_code = "contract_version_unsupported"
-        message = f"Sambee requires native-edit contract {NATIVE_EDIT_CONTRACT_VERSION}"
-    elif body.platform.casefold() != NATIVE_EDIT_PLATFORM:
-        reason_code = "platform_unsupported"
-        message = "Automatic native SMB editing is supported only on Windows"
-    elif not companion_supports_native_edit(body.companion_version):
-        reason_code = "companion_version_unsupported"
-        message = f"Companion {NATIVE_EDIT_MIN_COMPANION_VERSION} or newer in the V1 contract line is required"
-    elif connection.type.casefold() != "smb" or not connection.share_name:
-        reason_code = "connection_unsupported"
-        message = "The selected connection does not support SMB native-edit publication"
-    elif not get_effective_connection_access(current_user, connection).allows_write:
-        reason_code = "write_access_unavailable"
-        message = "The selected connection does not grant write access"
-    elif not native_edit_publications_enabled():
-        reason_code = "new_publications_disabled"
-        message = "Automatic native-edit publication is temporarily disabled by the server"
+    if str(contract_version).removeprefix("v") != str(NATIVE_EDIT_CONTRACT_NUMBER):
+        _raise_native_edit_error(
+            status_code=status.HTTP_426_UPGRADE_REQUIRED,
+            code="contract_version_unsupported",
+            message=f"Sambee requires native-edit contract {NATIVE_EDIT_CONTRACT_VERSION}",
+        )
+    if platform.casefold() != NATIVE_EDIT_PLATFORM:
+        _raise_native_edit_error(
+            status_code=status.HTTP_426_UPGRADE_REQUIRED,
+            code="platform_unsupported",
+            message="Automatic native SMB editing is supported only on Windows",
+        )
+    if not companion_supports_native_edit(companion_version):
+        _raise_native_edit_error(
+            status_code=status.HTTP_426_UPGRADE_REQUIRED,
+            code="companion_version_unsupported",
+            message=f"Companion {NATIVE_EDIT_MIN_COMPANION_VERSION} or newer in the V1 contract line is required",
+        )
+    if connection.type.casefold() != "smb" or not connection.share_name:
+        _raise_native_edit_error(
+            status_code=status.HTTP_426_UPGRADE_REQUIRED,
+            code="connection_unsupported",
+            message="The selected connection does not support SMB native-edit publication",
+        )
+    if not get_effective_connection_access(current_user, connection).allows_write:
+        _raise_native_edit_error(
+            status_code=status.HTTP_426_UPGRADE_REQUIRED,
+            code="write_access_unavailable",
+            message="The selected connection does not grant write access",
+        )
+    if not native_edit_publications_enabled():
+        _raise_native_edit_error(
+            status_code=status.HTTP_426_UPGRADE_REQUIRED,
+            code="new_publications_disabled",
+            message="Automatic native-edit publication is temporarily disabled by the server",
+        )
+    return canonical_target
 
-    return NativeEditCapabilityResponse(
-        contract_version=NATIVE_EDIT_CONTRACT_VERSION,
-        supported=reason_code is None,
-        reason_code=reason_code,
-        message=message,
-        connection_id=connection.id,
-        destination_revision=connection.destination_revision,
-        canonical_target=canonical_target,
-        new_publications_enabled=native_edit_publications_enabled(),
+
+def create_native_edit_bootstrap_token(
+    *,
+    user: User,
+    connection: Connection,
+    canonical_target: str,
+    expires_in_seconds: int = NATIVE_EDIT_URI_TOKEN_EXPIRE_SECONDS,
+    companion_version: str | None = None,
+    platform: str | None = None,
+) -> tuple[str, str]:
+    """Mint one single-use V1 native-edit URI bootstrap token and return (token, jti)."""
+
+    jti = uuid.uuid4().hex
+    claims: dict[str, Any] = {
+        "sub": user.username,
+        "uid": str(user.id),
+        "tv": user.token_version,
+        "jti": jti,
+        NATIVE_EDIT_TOKEN_CLAIM: True,
+        "token_class": NATIVE_EDIT_URI_CLASS,
+        "purpose": NATIVE_EDIT_URI_PURPOSE,
+        "contract": NATIVE_EDIT_CONTRACT_VERSION,
+        "conn_id": str(connection.id),
+        "path": canonical_target,
+        "destination_revision": connection.destination_revision,
+        "server_scope": native_edit_server_scope(),
+    }
+    if companion_version is not None:
+        claims["companion_version"] = companion_version
+    if platform is not None:
+        claims["platform"] = platform.casefold()
+    token = create_access_token(
+        data=claims,
+        expires_delta=timedelta(seconds=expires_in_seconds),
     )
-
-
-def _require_supported_capability(capability: NativeEditCapabilityResponse) -> None:
-    if capability.supported:
-        return
-    _raise_native_edit_error(
-        status_code=status.HTTP_426_UPGRADE_REQUIRED,
-        code=capability.reason_code or "native_edit_unavailable",
-        message=capability.message or "Automatic SMB native editing is unavailable",
-    )
+    return token, jti
 
 
 def _get_active_native_lock(
@@ -1377,28 +1407,22 @@ async def create_native_edit_bootstrap(
     """Issue a single-use V1 URI token for a supported automatic target."""
 
     connection = get_accessible_connection_or_404(session, current_user, body.connection_id)
-    capability = _capability(body, connection=connection, current_user=current_user)
-    _require_supported_capability(capability)
-    canonical_target = await resolve_native_edit_bootstrap_target(connection, current_user, capability.canonical_target, session)
-    jti = uuid.uuid4().hex
-    token = create_access_token(
-        data={
-            "sub": current_user.username,
-            "uid": str(current_user.id),
-            "tv": current_user.token_version,
-            "jti": jti,
-            NATIVE_EDIT_TOKEN_CLAIM: True,
-            "token_class": NATIVE_EDIT_URI_TOKEN_CLASS,
-            "purpose": NATIVE_EDIT_URI_PURPOSE,
-            "contract": NATIVE_EDIT_CONTRACT_VERSION,
-            "companion_version": body.companion_version,
-            "platform": body.platform.casefold(),
-            "conn_id": str(connection.id),
-            "path": canonical_target,
-            "destination_revision": connection.destination_revision,
-            "server_scope": native_edit_server_scope(),
-        },
-        expires_delta=timedelta(seconds=NATIVE_EDIT_URI_TOKEN_EXPIRE_SECONDS),
+    validated_target = _require_supported_native_edit(
+        contract_version=body.contract_version,
+        companion_version=body.companion_version,
+        platform=body.platform,
+        path=body.path,
+        connection=connection,
+        current_user=current_user,
+    )
+    canonical_target = await resolve_native_edit_bootstrap_target(connection, current_user, validated_target, session)
+    token, _jti = create_native_edit_bootstrap_token(
+        user=current_user,
+        connection=connection,
+        canonical_target=canonical_target,
+        expires_in_seconds=NATIVE_EDIT_URI_TOKEN_EXPIRE_SECONDS,
+        companion_version=body.companion_version,
+        platform=body.platform,
     )
     return NativeEditBootstrapResponse(
         contract_version=NATIVE_EDIT_CONTRACT_VERSION,
@@ -1432,7 +1456,7 @@ async def exchange_native_edit_grant(
         )
     if (
         not payload.get(NATIVE_EDIT_TOKEN_CLAIM)
-        or payload.get("token_class") != NATIVE_EDIT_URI_TOKEN_CLASS
+        or payload.get("token_class") != NATIVE_EDIT_URI_CLASS
         or payload.get("purpose") != NATIVE_EDIT_URI_PURPOSE
         or payload.get("contract") != NATIVE_EDIT_CONTRACT_VERSION
         or payload.get("server_scope") != native_edit_server_scope()
@@ -1473,24 +1497,81 @@ async def exchange_native_edit_grant(
     connection = get_accessible_connection_or_404(session, user, connection_id)
     companion_version = str(body.companion_version or payload.get("companion_version") or "")
     platform = str(body.platform or payload.get("platform") or "")
-    capability = _capability(
-        NativeEditCapabilityRequest(
-            contract_version=str(payload.get("contract") or ""),
-            companion_version=companion_version,
-            platform=platform,
-            connection_id=connection_id,
-            path=target_path,
-        ),
+    _require_supported_native_edit(
+        contract_version=str(payload.get("contract") or ""),
+        companion_version=companion_version,
+        platform=platform,
+        path=target_path,
         connection=connection,
         current_user=user,
     )
-    _require_supported_capability(capability)
     if connection.destination_revision != destination_revision:
         _raise_native_edit_error(
             status_code=status.HTTP_409_CONFLICT,
             code="destination_revision_mismatch",
             message="The connection destination changed before Companion exchanged the native-edit token",
         )
+
+    host, port, share, prefix = _destination_fields(connection)
+    server_scope = native_edit_server_scope()
+
+    def load_active_grants() -> list[NativeEditGrant]:
+        return list(
+            session.exec(
+                select(NativeEditGrant)
+                .where(NativeEditGrant.server_scope == server_scope)
+                .where(NativeEditGrant.user_id == user.id)
+                .where(NativeEditGrant.device_id == body.device_id)
+                .where(NativeEditGrant.connection_id == connection.id)
+                .where(NativeEditGrant.destination_revision == connection.destination_revision)
+                .where(NativeEditGrant.target_path == target_path)
+                .where(col(NativeEditGrant.revoked_at).is_(None))
+            ).all()
+        )
+
+    if body.attach_only:
+        already_used = session.exec(select(CompanionUriTokenJti.jti).where(CompanionUriTokenJti.jti == jti)).first()
+        if already_used is not None:
+            _raise_native_edit_error(
+                status_code=status.HTTP_409_CONFLICT,
+                code="bootstrap_replayed",
+                message="The automatic native-edit bootstrap token was already used",
+            )
+        existing_grants = load_active_grants()
+        if len(existing_grants) != 1:
+            _raise_native_edit_error(
+                status_code=status.HTTP_409_CONFLICT,
+                code="grant_replacement_required",
+                message="The local background grant must be replaced before reopening this target.",
+            )
+        existing_grant = existing_grants[0]
+        if (
+            existing_grant.id != body.expected_grant_id
+            or _grant_destination_fields(existing_grant) != (host, port, share, prefix)
+            or existing_grant.user_token_version != user.token_version
+            or existing_grant.platform.casefold() != NATIVE_EDIT_PLATFORM
+            or not companion_supports_native_edit(existing_grant.companion_version)
+        ):
+            _raise_native_edit_error(
+                status_code=status.HTTP_409_CONFLICT,
+                code="grant_replacement_required",
+                message="The local background grant must be replaced before reopening this target.",
+            )
+        if not _mark_native_edit_uri_used(
+            session,
+            jti=jti,
+            expires_at=token_expires_at,
+            user=user,
+            connection_id=connection_id,
+            path=target_path,
+        ):
+            _raise_native_edit_error(
+                status_code=status.HTTP_409_CONFLICT,
+                code="bootstrap_replayed",
+                message="The automatic native-edit bootstrap token was already used",
+            )
+        session.refresh(existing_grant)
+        return _grant_exchange_response(existing_grant, grant_token=None, attached=True)
 
     if not _mark_native_edit_uri_used(
         session,
@@ -1506,18 +1587,7 @@ async def exchange_native_edit_grant(
             message="The automatic native-edit bootstrap token was already used",
         )
 
-    host, port, share, prefix = _destination_fields(connection)
-    server_scope = native_edit_server_scope()
-    existing_grants = session.exec(
-        select(NativeEditGrant)
-        .where(NativeEditGrant.server_scope == server_scope)
-        .where(NativeEditGrant.user_id == user.id)
-        .where(NativeEditGrant.device_id == body.device_id)
-        .where(NativeEditGrant.connection_id == connection.id)
-        .where(NativeEditGrant.destination_revision == connection.destination_revision)
-        .where(NativeEditGrant.target_path == target_path)
-        .where(col(NativeEditGrant.revoked_at).is_(None))
-    ).all()
+    existing_grants = load_active_grants()
     if len(existing_grants) > 1:
         _raise_native_edit_error(
             status_code=status.HTTP_409_CONFLICT,
@@ -2229,11 +2299,6 @@ async def _validated_request_chunks(
     received = 0
     digest = hashlib.sha256()
     async for request_chunk in request.stream():
-        if len(request_chunk) > NATIVE_EDIT_MAX_REQUEST_CHUNK_BYTES:
-            raise NativeEditBodyError(
-                "request_chunk_too_large",
-                f"Native-edit request chunks are limited to {NATIVE_EDIT_MAX_REQUEST_CHUNK_BYTES} bytes",
-            )
         offset = 0
         while offset < len(request_chunk):
             chunk = request_chunk[offset : offset + NATIVE_EDIT_STREAM_CHUNK_BYTES]

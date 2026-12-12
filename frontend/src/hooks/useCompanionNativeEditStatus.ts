@@ -38,6 +38,7 @@ export type CompanionNativeEditDisplayStatus =
 
 export interface CompanionNativeEditConnectionView {
   status: CompanionNativeEditDisplayStatus;
+  reasonCode?: string;
   reason: string;
 }
 
@@ -117,60 +118,91 @@ export function deriveCompanionNativeEditDisplayStatus(
     const needsAttention = allActive.find((session) => session.state === "needs_attention" || session.syncPhase === "needs_attention");
     if (activity.overallStatus === "needs_attention" || needsAttention) {
       const reason = needsAttention?.reason || "A native edit needs attention.";
-      return { status: "needs_attention", reason };
+      return { status: "needs_attention", reasonCode: needsAttention?.reasonCode ?? "needs_attention", reason };
     }
     if (
       activity.overallStatus === "syncing" ||
       allActive.some((session) => session.state === "syncing" || session.syncPhase === "publishing")
     ) {
-      return { status: "syncing", reason: "Companion is syncing a saved local change." };
+      return { status: "syncing", reasonCode: "syncing", reason: "Companion is syncing a saved local change." };
     }
     const waiting = allActive.find(
       (session) => session.state === "waiting_to_sync" || session.syncPhase === "waiting" || session.syncPhase === "capturing"
     );
     if (activity.overallStatus === "waiting" || waiting) {
       const reason = waiting?.reason || "A saved local change is waiting to sync.";
-      return { status: "waiting", reason };
+      return { status: "waiting", reasonCode: waiting?.reasonCode ?? "waiting_to_sync", reason };
     }
     if (activity.overallStatus === "watching" || allActive.some((session) => session.observationState === "watching")) {
-      return { status: "watching", reason: "Companion is watching a local working copy." };
+      return { status: "watching", reasonCode: "watching", reason: "Companion is watching a local working copy." };
     }
-    return { status: "ready", reason: "Companion has no pending sync work." };
+    return { status: "ready", reasonCode: "ready", reason: "Companion has no pending sync work." };
   }
 
   if (activity && failure === null) {
-    if (activity.connection.state === "unpaired") return { status: "not_paired", reason: activity.connection.reason };
+    if (activity.connection.state === "unpaired") {
+      return { status: "not_paired", reasonCode: activity.connection.reasonCode, reason: activity.connection.reason };
+    }
     if (activity.connection.state === "pairing_required") {
-      return { status: "pairing_required", reason: activity.connection.reason };
+      return { status: "pairing_required", reasonCode: activity.connection.reasonCode, reason: activity.connection.reason };
     }
     if (activity.connection.state === "update_required") {
-      return { status: "update_required", reason: activity.connection.reason };
+      return {
+        status: "update_required",
+        reasonCode: activity.capability.reasonCode || activity.connection.reasonCode,
+        reason: activity.connection.reason,
+      };
     }
-    return { status: "unavailable", reason: activity.connection.reason };
+    return {
+      status: "unavailable",
+      reasonCode: activity.capability.reasonCode || activity.connection.reasonCode,
+      reason: activity.connection.reason,
+    };
   }
 
-  if (failure === "pairing_required") return { status: "pairing_required", reason: "Pair this browser with Sambee Companion again." };
-  if (failure === "update_required")
-    return { status: "update_required", reason: "Update Sambee Companion to show current native-edit status." };
-  if (failure === "unreachable") return { status: "unreachable", reason: "Sambee Companion could not be reached." };
-  if (failure === "unavailable") return { status: "unavailable", reason: "Current Companion activity is unavailable." };
+  if (failure === "pairing_required") {
+    return { status: "pairing_required", reasonCode: "pairing_required", reason: "Pair this browser with Sambee Companion again." };
+  }
+  if (failure === "update_required") {
+    return {
+      status: "update_required",
+      reasonCode: "update_required",
+      reason: "Update Sambee Companion to show current native-edit status.",
+    };
+  }
+  if (failure === "unreachable") {
+    return { status: "unreachable", reasonCode: "unreachable", reason: "Sambee Companion could not be reached." };
+  }
+  if (failure === "unavailable") {
+    return { status: "unavailable", reasonCode: "unavailable", reason: "Current Companion activity is unavailable." };
+  }
 
   if (companionStatus === "update_required") {
-    return { status: "update_required", reason: "Sambee and Companion use incompatible protocol versions." };
+    return {
+      status: "update_required",
+      reasonCode: "update_required",
+      reason: "Sambee and Companion use incompatible protocol versions.",
+    };
   }
   if (companionStatus === "needs_repair" || companionStatus === "pending_local_approval") {
-    return { status: "pairing_required", reason: "Pairing or local approval is required." };
+    return { status: "pairing_required", reasonCode: "pairing_required", reason: "Pairing or local approval is required." };
   }
   if (companionStatus === "unavailable" || companionStatus === "reconnecting") {
     return hasStoredSecret()
-      ? { status: "unreachable", reason: "A saved pairing exists, but Sambee Companion could not be reached." }
-      : { status: "not_paired", reason: "This browser is not paired with Sambee Companion." };
+      ? {
+          status: "unreachable",
+          reasonCode: "unreachable",
+          reason: "A saved pairing exists, but Sambee Companion could not be reached.",
+        }
+      : { status: "not_paired", reasonCode: "not_paired", reason: "This browser is not paired with Sambee Companion." };
   }
   if (companionStatus === "unpaired") {
-    return { status: "not_paired", reason: "This browser is not paired with Sambee Companion." };
+    return { status: "not_paired", reasonCode: "not_paired", reason: "This browser is not paired with Sambee Companion." };
   }
-  if (companionStatus === "paired") return { status: "checking", reason: "Checking Companion activity." };
-  return { status: "checking", reason: "Checking Sambee Companion availability." };
+  if (companionStatus === "paired") {
+    return { status: "checking", reasonCode: "checking", reason: "Checking Companion activity." };
+  }
+  return { status: "checking", reasonCode: "checking", reason: "Checking Sambee Companion availability." };
 }
 
 export function deriveNativeSmbEditCapability(
@@ -455,7 +487,7 @@ export function useCompanionNativeEditStatus(companion: CompanionConnectionSnaps
   const isChecking = loading || companion.loading;
   let display = deriveCompanionNativeEditDisplayStatus(companion.status, activity, failure);
   if (display.status === "checking" && !isChecking) {
-    display = { status: "unavailable", reason: "Sambee could not load edit or sync activity." };
+    display = { status: "unavailable", reasonCode: "unavailable", reason: "Sambee could not load edit or sync activity." };
   } else if (failureReason && failure !== null) {
     display.reason = failureReason;
   }

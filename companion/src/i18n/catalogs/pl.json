@@ -19,7 +19,8 @@
     "trayMoreCopies": "+{{count}} more retained copies",
     "trayMigrationAttention": "Legacy edit recovery needs attention",
     "statusTitle": "Sambee Companion — Stan Companion",
-    "nativeExportDialogTitle": "Export edited copy"
+    "nativeExportDialogTitle": "Export edited copy",
+    "trayRecoveryAttention": "Lokalne problemy z odzyskiwaniem wymagają uwagi"
   },
   "pairing": {
     "title": "Potwierdź źródło żądania z przeglądarki",
@@ -297,6 +298,10 @@
       "estimatedReclaimed": "Szacowane zwolnione miejsce: {{size}}",
       "discardWithoutCopyAck": "Zapisałem(-am) lokalną zmianę w innym miejscu lub zgadzam się na jej odrzucenie."
     },
-    "noActionsNeeded": "No recovery action is currently required for these retained copies."
+    "noActionsNeeded": "No recovery action is currently required for these retained copies.",
+    "recovery": {
+      "title": "Wymagane lokalne odzyskiwanie",
+      "description": "Companion wykrył przy uruchomieniu {{count}} lokalny problem / lokalne problemy z odzyskiwaniem (np. uszkodzony dziennik, niezweryfikowane przechwycenie lub błąd dostępu do pamięci). Sprawdź dzienniki Companion i wykonaj ręczną procedurę lokalnego odzyskiwania w dokumentacji Sambee Companion Support Reference."
+    }
   }
 }

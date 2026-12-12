@@ -19,7 +19,8 @@
     "trayMoreCopies": "+{{count}} more retained copies",
     "trayMigrationAttention": "Legacy edit recovery needs attention",
     "statusTitle": "Sambee Companion — Companion 상태",
-    "nativeExportDialogTitle": "Export edited copy"
+    "nativeExportDialogTitle": "Export edited copy",
+    "trayRecoveryAttention": "로컬 복구 문제에 주의가 필요합니다"
   },
   "pairing": {
     "title": "브라우저 요청의 출처 확인",
@@ -297,6 +298,10 @@
       "estimatedReclaimed": "예상 확보 공간: {{size}}",
       "discardWithoutCopyAck": "로컬 편집 내용을 다른 곳에 저장했거나 버리는 데 동의합니다."
     },
-    "noActionsNeeded": "No recovery action is currently required for these retained copies."
+    "noActionsNeeded": "No recovery action is currently required for these retained copies.",
+    "recovery": {
+      "title": "로컬 복구 확인 필요",
+      "description": "Companion이 시작 시 {{count}}개의 로컬 복구 문제를 발견했습니다(손상된 저널, 미확인 캡처 또는 저장소 액세스 오류 등). Companion 로그를 확인하고 Sambee Companion 지원 참조의 수동 로컬 복구 절차를 따르세요."
+    }
   }
 }

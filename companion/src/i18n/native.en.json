@@ -17,6 +17,7 @@
   "traySessionStopped": "Not watching: {{filename}}",
   "trayMoreCopies": "+{{count}} more retained copies",
   "trayMigrationAttention": "Legacy edit recovery needs attention",
+  "trayRecoveryAttention": "Local recovery issues need attention",
   "statusTitle": "Sambee Companion — Status",
   "nativeExportDialogTitle": "Export edited copy"
 }

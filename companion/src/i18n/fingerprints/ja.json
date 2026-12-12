@@ -226,5 +226,8 @@
   "nativeEditStatus.confirm.closeDocumentsFirst": "605c56835715257039490651b02d81ce541a06c7c67c732a6cb60d11818280cd",
   "nativeEditStatus.confirm.localVersionToDiscard": "72b20d9d398dbf6df58f0ad0f83c839148854eed4ea606516b0dd8c69502a165",
   "nativeEditStatus.confirm.estimatedReclaimed": "8a448514554e5a673174b59b5ed8e593cf7078d3ebd81c030d757887dd1c47c1",
-  "nativeEditStatus.confirm.discardWithoutCopyAck": "e921ffedb3b33c02e1f1fe8c825a5c58b7362c192546b166adf6c0cc0220d17b"
+  "nativeEditStatus.confirm.discardWithoutCopyAck": "e921ffedb3b33c02e1f1fe8c825a5c58b7362c192546b166adf6c0cc0220d17b",
+  "native.trayRecoveryAttention": "97b7e8b65ff6d996ca0bad7237cf972a868e3addbb95a89edb063dfdbc13a091",
+  "nativeEditStatus.recovery.title": "4bfa4fff2d00b8b5b7dd20f744c23188e1cf74193a97ddea605cb51c07e8d669",
+  "nativeEditStatus.recovery.description": "4ba813660c0096626ca80f204473f0c4f0fed49f1da0012afd157804085fc9e9"
 }

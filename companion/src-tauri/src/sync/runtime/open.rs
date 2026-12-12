@@ -1,5 +1,6 @@
 //! Deep-link URI admission, target-session open/reopen, and initial download.
 
+use std::collections::BTreeSet;
 use std::io::ErrorKind;
 #[cfg(windows)]
 use std::path::{Path, PathBuf};
@@ -17,24 +18,28 @@ use super::{
 };
 #[cfg(windows)]
 use super::{ActiveWorkGuard, MAX_CAPTURE_BYTES};
-#[cfg(any(windows, test))]
-use crate::sync::automatic::TargetLifecycle;
+#[cfg(windows)]
+use crate::native_edit_safety::dpapi;
 #[cfg(windows)]
 use crate::sync::automatic::{
     resolve_windows_local_name, ContentDigest, GrantMetadataReference, ObservationState, ProtectedSecretEnvelope, ResumeWatchingProof,
     ResumeWatchingRequest, StateTransitionResult, StorageEntryKind, VerifiedTargetScope, WindowsPathLimits,
 };
-use crate::sync::automatic::{AttentionReason, AutomaticTargetStore, TargetIdentity, TargetSession};
+use crate::sync::automatic::{AttentionReason, AutomaticTargetStore, StorageRecoveryIssue, TargetIdentity, TargetLifecycle, TargetSession};
 #[cfg(windows)]
 use crate::sync::native_edit_client::{
     NativeEditClient, NativeEditDownloadResult, NativeEditGrantContext, NativeEditGrantExchangeRequest, NativeEditId,
     NativeEditLockContext, NativeEditRemoteState,
 };
-#[cfg(windows)]
-use crate::native_edit_safety::dpapi;
 use crate::uri::SambeeUri;
 
 pub(super) const INITIAL_DOWNLOAD_PARTIAL: &str = ".initial-download.partial";
+
+#[derive(Default)]
+pub(super) struct InitialOpenRecoveryReport {
+    pub issues: Vec<StorageRecoveryIssue>,
+    pub failed_identities: BTreeSet<TargetIdentity>,
+}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct NativeEditRoutingHints {
@@ -49,20 +54,16 @@ enum ExistingSessionGrantUpdate {
         server_scope: String,
         max_concurrency: u32,
     },
-    ReplaceProtected {
-        grant_reference: GrantMetadataReference,
-        server_scope: String,
-        max_concurrency: u32,
-    },
 }
 
 impl AutomaticNativeEditRuntime {
     /// Open one V1 SMB deep link or attach to its exact retained local copy.
     ///
-    /// `open_gate` is held only during brief target-session lookup/admission,
-    /// never across downloads or `prompt_for_app_selection`, so concurrent
-    /// opens succeed and storage/recovery commands never block while an app
-    /// picker is open.
+    /// Uses `target_open_lock` -> `target_network_lock` -> `target_lock`.
+    /// Ordinary reopen of an active session with a readable local DPAPI grant
+    /// holds only `target_open_lock` and calls `attach_only = true` so it never
+    /// waits behind a long upload and never mutates grants outside
+    /// `target_network_lock`.
     pub async fn open_uri(&self, uri: SambeeUri) -> Result<OpenUriOutcome, AutomaticRuntimeError> {
         self.require_accepting()?;
         self.require_automatic_uri_contract(&uri)?;
@@ -80,16 +81,15 @@ impl AutomaticNativeEditRuntime {
             let client = NativeEditClient::new(&uri.server, &self.inner.http_clients)?;
             let routing_hints = decode_native_edit_routing_hints(&uri.token);
 
-            // Serialize concurrent opens for the same target BEFORE grant exchange
-            // so two first opens cannot revoke each other's grant, while concurrent
-            // opens for different targets and app pickers remain completely unblocked.
+            // Serialize concurrent opens and authorization recovery for the same
+            // target with `target_open_lock` without blocking on active uploads.
             let pre_identity = match routing_hints.as_ref() {
                 Some(hints) => {
                     let connection = NativeEditId::parse(&uri.conn_id)?;
                     let canonical = canonical_target_from_uri(&uri.path)?;
                     VerifiedTargetScope::new(
                         hints.account_id.clone(),
-                        &client.server_url(),
+                        client.server_url(),
                         hints.destination_revision.clone(),
                         connection.to_string(),
                         canonical,
@@ -99,8 +99,8 @@ impl AutomaticNativeEditRuntime {
                 }
                 None => None,
             };
-            let mut network_guard = match pre_identity.as_ref() {
-                Some(id) => Some((id.clone(), self.target_network_lock(id).await.lock_owned().await)),
+            let mut open_guard = match pre_identity.as_ref() {
+                Some(id) => Some((id.clone(), self.target_open_lock(id).await.lock_owned().await)),
                 None => None,
             };
 
@@ -110,108 +110,117 @@ impl AutomaticNativeEditRuntime {
                 self.existing_session_for_uri(&uri, &client, routing_hints.as_ref()).await?
             };
             if let Some(session) = &exact_session {
+                if !open_guard.as_ref().is_some_and(|(held_id, _)| held_id == &session.identity) {
+                    drop(open_guard);
+                    open_guard = Some((
+                        session.identity.clone(),
+                        self.target_open_lock(&session.identity).await.lock_owned().await,
+                    ));
+                }
                 self.require_reconciled_target(&session.identity).await?;
-            }
 
-            let mut request = NativeEditGrantExchangeRequest::for_current_companion(&uri.token, &self.inner.device_id)?;
-            if orphan_grant_replacement_required(exact_session.is_some()) {
-                request.set_replace_unavailable_grant(true);
-            }
-            let existing_grant = match exact_session.as_ref() {
-                Some(session) => match self.decrypt_grant(session) {
-                    Ok(grant) => Some(grant),
+                match self.decrypt_grant(session) {
+                    Ok(local_grant) => {
+                        let mut attach_request = NativeEditGrantExchangeRequest::for_current_companion(&uri.token, &self.inner.device_id)?;
+                        attach_request.set_attach_only(local_grant.grant_id);
+                        match self
+                            .exchange_grant_with_proxy_auth(&client, &uri.server, &attach_request, Some(&local_grant))
+                            .await
+                        {
+                            Ok(grant) => {
+                                self.verify_grant_matches_uri(&uri, &grant)?;
+                                let scope = VerifiedTargetScope::new(
+                                    grant.account_id.to_string(),
+                                    client.server_url(),
+                                    grant.destination_revision.to_string(),
+                                    grant.connection_id.to_string(),
+                                    &grant.canonical_target,
+                                )?;
+                                let identity = scope.identity()?;
+                                self.require_reconciled_target(&identity).await?;
+                                if retained_session_disposition(session, &identity, grant.attached)?
+                                    == RetainedSessionDisposition::ReuseExisting
+                                {
+                                    let grant_update = ExistingSessionGrantUpdate::RefreshAttached {
+                                        server_scope: grant.server_scope.clone(),
+                                        max_concurrency: grant.max_companion_concurrent_publications.max(1),
+                                    };
+                                    return self
+                                        .open_existing_session(&identity, grant_update, uri.force_picker, open_guard)
+                                        .await;
+                                }
+                            }
+                            Err(AutomaticRuntimeError::Client(ref error)) if error.is_grant_replacement_required() => {
+                                // Backend did not consume `jti` or modify grants; fall through to
+                                // locked replacement under `target_network_lock`.
+                            }
+                            Err(error) => return Err(error),
+                        }
+                    }
                     Err(error) if protected_grant_recovery_is_required(&error) => {
                         let target_lock = self.target_lock(&session.identity).await;
                         let _target_guard = target_lock.lock().await;
                         self.set_attention(&session.identity, AttentionReason::AuthorizationRecoveryRequired, None)
                             .await?;
-                        request.set_replace_unavailable_grant(true);
-                        None
                     }
                     Err(error) => return Err(error),
-                },
+                }
+            }
+
+            // First open, unreadable DPAPI grant, or 409 grant_replacement_required:
+            // acquire `target_network_lock` (strictly after `target_open_lock`)
+            // before issuing a replacing grant exchange.
+            let locked_identity = exact_session.as_ref().map(|session| session.identity.clone()).or(pre_identity);
+            let mut network_guard = match locked_identity.as_ref() {
+                Some(id) => Some((id.clone(), self.target_network_lock(id).await.lock_owned().await)),
                 None => None,
             };
 
-            let grant = match client.exchange_grant(&request, existing_grant.as_ref()).await {
-                Ok(grant) => grant,
-                Err(error) if error.is_proxy_auth_required() => {
-                    crate::proxy_auth::authenticate_reverse_proxy(&self.inner.app, &uri.server, &self.inner.http_clients)
-                        .await
-                        .map_err(AutomaticRuntimeError::Rejected)?;
-                    client
-                        .exchange_grant(&request, existing_grant.as_ref())
-                        .await
-                        .map_err(|retry_error| {
-                            if retry_error.is_proxy_auth_required() {
-                                AutomaticRuntimeError::Rejected(
-                                    "Authentication completed, but the Sambee V1 grant exchange is still blocked. Check the reverse-proxy cookie domain and retry."
-                                        .to_string(),
-                                )
-                            } else {
-                                AutomaticRuntimeError::Client(retry_error)
-                            }
-                        })?
-                }
-                Err(error) => return Err(error.into()),
-            };
+            let mut request = NativeEditGrantExchangeRequest::for_current_companion(&uri.token, &self.inner.device_id)?;
+            request.set_replace_unavailable_grant(true);
+            let grant = self.exchange_grant_with_proxy_auth(&client, &uri.server, &request, None).await?;
             self.verify_grant_matches_uri(&uri, &grant)?;
             let scope = VerifiedTargetScope::new(
                 grant.account_id.to_string(),
-                &client.server_url(),
+                client.server_url(),
                 grant.destination_revision.to_string(),
                 grant.connection_id.to_string(),
                 &grant.canonical_target,
             )?;
             let identity = scope.identity()?;
-            self.require_reconciled_target(&identity).await?;
-
-            if let Some(existing) = exact_session {
-                if retained_session_disposition(&existing, &identity, grant.attached)? == RetainedSessionDisposition::ReuseExisting {
-                    let grant_update = if retained_grant_exchange_action(grant.attached)
-                        == RetainedGrantExchangeAction::ReplaceProtectedGrant
-                    {
-                        match self.protect_new_grant(&grant) {
-                            Ok(grant_reference) => ExistingSessionGrantUpdate::ReplaceProtected {
-                                grant_reference,
-                                server_scope: grant.server_scope.clone(),
-                                max_concurrency: grant.max_companion_concurrent_publications.max(1),
-                            },
-                            Err(error) => {
-                                let target_lock = self.target_lock(&identity).await;
-                                let _target_guard = target_lock.lock().await;
-                                self.set_attention(&identity, AttentionReason::AuthorizationRecoveryRequired, None)
-                                    .await?;
-                                return Err(error);
-                            }
-                        }
-                    } else {
-                        ExistingSessionGrantUpdate::RefreshAttached {
-                            server_scope: grant.server_scope.clone(),
-                            max_concurrency: grant.max_companion_concurrent_publications.max(1),
-                        }
-                    };
-                    drop(network_guard);
-                    return self.open_existing_session(&identity, grant_update, uri.force_picker).await;
-                }
-            }
-
-            if grant.attached {
-                return Err(AutomaticRuntimeError::Rejected(
-                    "The server attached a grant that has no matching automatic target journal. No download was started.".to_string(),
-                ));
-            }
-
-            if !network_guard.as_ref().is_some_and(|(held_id, _)| held_id == &identity) {
+            if !open_guard.as_ref().is_some_and(|(held_id, _)| held_id == &identity) {
+                drop(network_guard);
+                drop(open_guard);
+                open_guard = Some((identity.clone(), self.target_open_lock(&identity).await.lock_owned().await));
+                network_guard = Some((identity.clone(), self.target_network_lock(&identity).await.lock_owned().await));
+            } else if !network_guard.as_ref().is_some_and(|(held_id, _)| held_id == &identity) {
                 drop(network_guard);
                 network_guard = Some((identity.clone(), self.target_network_lock(&identity).await.lock_owned().await));
             }
             let owned_network_guard = network_guard.expect("network guard acquired for verified target").1;
+            self.require_reconciled_target(&identity).await?;
 
-            let grant_reference = self.protect_new_grant(&grant)?;
+            if grant.attached {
+                return Err(AutomaticRuntimeError::Rejected(
+                    "The server attached a grant without issuing a replacement token. No download was started.".to_string(),
+                ));
+            }
 
-            // Check under target_lock whether a concurrent open already created
-            // an active session for this exact verified target.
+            let grant_reference = match self.protect_new_grant(&grant) {
+                Ok(reference) => reference,
+                Err(error) => {
+                    if exact_session.as_ref().is_some_and(|session| session.identity == identity) {
+                        let target_lock = self.target_lock(&identity).await;
+                        let _target_guard = target_lock.lock().await;
+                        self.set_attention(&identity, AttentionReason::AuthorizationRecoveryRequired, None)
+                            .await?;
+                    }
+                    return Err(error);
+                }
+            };
+
+            // Re-verify inside `target_lock` before persisting whether an active
+            // session exists for this exact verified target.
             let mut allow_existing_siblings = false;
             {
                 let target_lock = self.target_lock(&identity).await;
@@ -228,7 +237,7 @@ impl AutomaticNativeEditRuntime {
                         drop(_target_guard);
                         drop(owned_network_guard);
                         return self
-                            .open_existing_session(&identity, ExistingSessionGrantUpdate::None, uri.force_picker)
+                            .open_existing_session(&identity, ExistingSessionGrantUpdate::None, uri.force_picker, open_guard)
                             .await;
                     }
                     allow_existing_siblings = true;
@@ -236,6 +245,7 @@ impl AutomaticNativeEditRuntime {
             }
 
             self.open_new_session_locked(
+                open_guard,
                 owned_network_guard,
                 &client,
                 &grant,
@@ -247,6 +257,38 @@ impl AutomaticNativeEditRuntime {
                 allow_existing_siblings,
             )
             .await
+        }
+    }
+
+    #[cfg(windows)]
+    async fn exchange_grant_with_proxy_auth(
+        &self,
+        client: &NativeEditClient,
+        server: &str,
+        request: &NativeEditGrantExchangeRequest,
+        existing_grant: Option<&NativeEditGrantContext>,
+    ) -> Result<NativeEditGrantContext, AutomaticRuntimeError> {
+        match client.exchange_grant(request, existing_grant).await {
+            Ok(grant) => Ok(grant),
+            Err(error) if error.is_proxy_auth_required() => {
+                crate::proxy_auth::authenticate_reverse_proxy(&self.inner.app, server, &self.inner.http_clients)
+                    .await
+                    .map_err(AutomaticRuntimeError::Rejected)?;
+                client
+                    .exchange_grant(request, existing_grant)
+                    .await
+                    .map_err(|retry_error| {
+                        if retry_error.is_proxy_auth_required() {
+                            AutomaticRuntimeError::Rejected(
+                                "Authentication completed, but the Sambee V1 grant exchange is still blocked. Check the reverse-proxy cookie domain and retry."
+                                    .to_string(),
+                            )
+                        } else {
+                            AutomaticRuntimeError::Client(retry_error)
+                        }
+                    })
+            }
+            Err(error) => Err(error.into()),
         }
     }
 
@@ -313,6 +355,7 @@ impl AutomaticNativeEditRuntime {
         identity: &TargetIdentity,
         grant_update: ExistingSessionGrantUpdate,
         force_picker: bool,
+        open_guard: Option<(TargetIdentity, tokio::sync::OwnedMutexGuard<()>)>,
     ) -> Result<OpenUriOutcome, AutomaticRuntimeError> {
         let (session, path, resumed_watching) = {
             let target_lock = self.target_lock(identity).await;
@@ -334,14 +377,6 @@ impl AutomaticNativeEditRuntime {
                     ) {
                         mutated = true;
                     }
-                }
-                ExistingSessionGrantUpdate::ReplaceProtected {
-                    grant_reference,
-                    server_scope,
-                    max_concurrency,
-                } => {
-                    session.replace_unavailable_protected_grant(grant_reference, &server_scope, max_concurrency, epoch_seconds())?;
-                    mutated = true;
                 }
             }
             let path = self.working_path(&session).ok_or_else(|| {
@@ -388,6 +423,7 @@ impl AutomaticNativeEditRuntime {
             (session, path, resumed_watching)
         };
 
+        drop(open_guard);
         if resumed_watching {
             self.enable_autostart_if_needed(1);
         }
@@ -400,6 +436,7 @@ impl AutomaticNativeEditRuntime {
     #[allow(clippy::too_many_arguments)]
     async fn open_new_session_locked(
         &self,
+        open_guard: Option<(TargetIdentity, tokio::sync::OwnedMutexGuard<()>)>,
         network_guard: tokio::sync::OwnedMutexGuard<()>,
         client: &NativeEditClient,
         grant: &NativeEditGrantContext,
@@ -507,9 +544,10 @@ impl AutomaticNativeEditRuntime {
         }
 
         self.clean_up_initial_open(&identity).await;
-        // A picker does not need the SMB edit lock or target network lock.
+        // A picker does not need the SMB edit lock, target network lock, or target open lock.
         self.enable_autostart_if_needed(1);
         drop(network_guard);
+        drop(open_guard);
         self.wake_worker();
         self.launch_retained_path(&session, working_path, force_picker, false).await
     }
@@ -545,13 +583,16 @@ impl AutomaticNativeEditRuntime {
                 .accounting
                 .reserve_new_working_copy(&reservation_id, identity.clone(), expected_size, expected_size, free_bytes)
                 .map_err(storage_reservation_error)?;
+            state.bump_accounting_generation();
             if let Err(error) = state
                 .accounting
                 .set_reservation_partial_filename(&reservation_id, INITIAL_DOWNLOAD_PARTIAL)
             {
-                state.accounting.release_reservation(&reservation_id)?;
+                let _ = state.accounting.release_reservation(&reservation_id);
+                state.bump_accounting_generation();
                 return Err(error.into());
             }
+            state.bump_accounting_generation();
         }
         if let Err(error) = self.inner.store.save_initial_open(session) {
             self.release_initial_reservation(&reservation_id).await;
@@ -582,8 +623,11 @@ impl AutomaticNativeEditRuntime {
 
     #[cfg(windows)]
     async fn release_initial_reservation(&self, reservation_id: &str) {
-        if let Err(error) = self.inner.state.lock().await.accounting.release_reservation(reservation_id) {
+        let mut state = self.inner.state.lock().await;
+        if let Err(error) = state.accounting.release_reservation(reservation_id) {
             warn!("Could not release the initial native-edit download reservation: {error}");
+        } else {
+            state.bump_accounting_generation();
         }
     }
 
@@ -642,12 +686,15 @@ impl AutomaticNativeEditRuntime {
     }
 }
 
-pub(super) async fn recover_initial_opens(store: &AutomaticTargetStore) -> usize {
+pub(super) async fn recover_initial_opens(store: &AutomaticTargetStore) -> InitialOpenRecoveryReport {
     let inventory = store.load_initial_opens();
-    let mut issues = inventory.issues.len();
+    let mut report = InitialOpenRecoveryReport {
+        issues: inventory.issues,
+        failed_identities: BTreeSet::new(),
+    };
     for mut session in inventory.sessions {
         if let Err(error) = recover_initial_open(store, &mut session).await {
-            issues += 1;
+            report.failed_identities.insert(session.identity.clone());
             warn!(
                 "Could not recover an interrupted native-edit download for {}: {}",
                 session.identity.stable_hash(),
@@ -655,16 +702,20 @@ pub(super) async fn recover_initial_opens(store: &AutomaticTargetStore) -> usize
             );
         }
     }
-    issues
+    report
 }
 
 async fn recover_initial_open(store: &AutomaticTargetStore, session: &mut TargetSession) -> Result<(), AutomaticRuntimeError> {
     let layout = store.layout();
     let journal = layout.target_journal_path(&session.identity)?;
     let path = layout.managed_working_file_path(&session.identity, &session.local_name)?;
-    if journal.try_exists()? {
-        store.load_from_path(&journal, &session.identity)?;
-    } else if path.try_exists()? {
+    let already_committed_active = if journal.try_exists()? {
+        let existing = store.load_from_path(&journal, &session.identity)?;
+        existing.lifecycle == TargetLifecycle::Active
+    } else {
+        false
+    };
+    if !already_committed_active && path.try_exists()? {
         // The rename follows a verified download, but nothing proves that an
         // uncommitted path still contains those bytes after a restart.
         match observe_working_file(Some(&path)).await {
@@ -737,14 +788,14 @@ pub(super) fn decode_native_edit_routing_hints(uri_token: &str) -> Option<Native
     })
 }
 
-#[cfg(any(windows, test))]
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum RetainedGrantExchangeAction {
     ReuseAttachedGrant,
     ReplaceProtectedGrant,
 }
 
-#[cfg(any(windows, test))]
+#[cfg(test)]
 pub(super) fn retained_grant_exchange_action(attached: bool) -> RetainedGrantExchangeAction {
     if attached {
         RetainedGrantExchangeAction::ReuseAttachedGrant
@@ -753,7 +804,7 @@ pub(super) fn retained_grant_exchange_action(attached: bool) -> RetainedGrantExc
     }
 }
 
-#[cfg(any(windows, test))]
+#[cfg(test)]
 pub(super) fn orphan_grant_replacement_required(has_exact_session: bool) -> bool {
     !has_exact_session
 }

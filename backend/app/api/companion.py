@@ -37,21 +37,18 @@ from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select
 
 from app.api._smb_helpers import build_smb_backend, disconnect_backend_safely, file_target_http_error, prepare_file_streamer
-from app.api.companion_native_edit import resolve_native_edit_bootstrap_target
+from app.api.companion_native_edit import create_native_edit_bootstrap_token, resolve_native_edit_bootstrap_target
 from app.core.logging import format_audit_fields, get_logger, set_user
 from app.core.native_edit_contract import (
     NATIVE_EDIT_CONTRACT_NUMBER,
-    NATIVE_EDIT_CONTRACT_VERSION,
     NATIVE_EDIT_LEGACY_MANUAL_PROTOCOL,
     NATIVE_EDIT_PROTOCOL_HEADER,
-    NATIVE_EDIT_URI_CLASS,
-    NATIVE_EDIT_URI_PURPOSE,
     native_edit_publications_enabled,
-    native_edit_server_scope,
 )
 from app.core.security import create_access_token, decode_access_token, get_current_user_with_auth_check, is_user_expired, oauth2_scheme
 from app.db.database import get_session
 from app.models.companion_uri_token_jti import CompanionUriTokenJti
+from app.models.connection import Connection
 from app.models.edit_lock import HEARTBEAT_TIMEOUT_SECONDS, EditLock
 from app.models.file import FileInfo, FileType
 from app.models.user import User, UserRole
@@ -699,9 +696,8 @@ async def create_uri_token(
 
     set_user(current_user.username)
     automatic_sync = body.native_edit_contract_version is not None or body.automatic_sync is not None
-    connection_id: uuid.UUID | None = None
+    connection: Connection | None = None
     canonical_path = body.path
-    destination_revision: int | None = None
     if automatic_sync:
         if body.native_edit_contract_version != NATIVE_EDIT_CONTRACT_NUMBER or body.automatic_sync is not True:
             raise HTTPException(
@@ -727,29 +723,18 @@ async def create_uri_token(
                 detail="Automatic native-edit publication is temporarily disabled on this server",
             )
         canonical_path = await resolve_native_edit_bootstrap_target(connection, current_user, body.path, session)
-        destination_revision = connection.destination_revision
 
-    jti = uuid.uuid4().hex
-    expires_delta = timedelta(seconds=URI_TOKEN_EXPIRE_SECONDS)
     if automatic_sync:
-        token = create_access_token(
-            data={
-                "sub": current_user.username,
-                "uid": str(current_user.id),
-                "tv": current_user.token_version,
-                "jti": jti,
-                "native_edit": True,
-                "token_class": NATIVE_EDIT_URI_CLASS,
-                "purpose": NATIVE_EDIT_URI_PURPOSE,
-                "contract": NATIVE_EDIT_CONTRACT_VERSION,
-                "conn_id": str(connection_id),
-                "path": canonical_path,
-                "destination_revision": destination_revision,
-                "server_scope": native_edit_server_scope(),
-            },
-            expires_delta=expires_delta,
+        assert connection is not None
+        token, jti = create_native_edit_bootstrap_token(
+            user=current_user,
+            connection=connection,
+            canonical_target=canonical_path,
+            expires_in_seconds=URI_TOKEN_EXPIRE_SECONDS,
         )
     else:
+        jti = uuid.uuid4().hex
+        expires_delta = timedelta(seconds=URI_TOKEN_EXPIRE_SECONDS)
         token = create_access_token(
             data={
                 "sub": current_user.username,

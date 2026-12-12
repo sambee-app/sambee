@@ -30,7 +30,7 @@ function makeSession(overrides: Partial<CompanionNativeEditSession> = {}): Compa
     appNames: ["Microsoft Word"],
     sizeBytes: 10,
     reclaimableBytes: 10,
-    actions: [{ id: "stop_watching", safe: true, confirmationRequired: false, confirmationMessage: null }],
+    actions: [{ id: "stop_watching", safe: true, confirmationRequired: false }],
     ...overrides,
   };
 }
@@ -65,7 +65,6 @@ function makeStatus(overrides: Partial<CompanionNativeEditStatus> = {}): Compani
           id: "remove_stopped_local_copies",
           safe: true,
           confirmationRequired: true,
-          confirmationMessage: "Only stopped, confirmed-clean copies will be removed.",
         },
       ],
     },
@@ -125,6 +124,7 @@ describe("useCompanionNativeEditStatus", () => {
 
     expect(pairedFallback).toEqual({
       status: "unreachable",
+      reasonCode: "unreachable",
       reason: "A saved pairing exists, but Sambee Companion could not be reached.",
     });
     expect(unpairedFallback.status).toBe("not_paired");
@@ -325,6 +325,7 @@ describe("useCompanionNativeEditStatus", () => {
 
     expect(deriveCompanionNativeEditDisplayStatus("paired", status, null)).toEqual({
       status: "needs_attention",
+      reasonCode: "watching",
       reason: "The SMB original changed.",
     });
   });
@@ -334,7 +335,7 @@ describe("useCompanionNativeEditStatus", () => {
       makeStatus({
         sessions: [
           makeSession({
-            actions: [{ id: "stop_watching", safe: false, confirmationRequired: false, confirmationMessage: null }],
+            actions: [{ id: "stop_watching", safe: false, confirmationRequired: false }],
           }),
         ],
       })
@@ -362,7 +363,6 @@ describe("useCompanionNativeEditStatus", () => {
               id: "remove_stopped_local_copies",
               safe: false,
               confirmationRequired: true,
-              confirmationMessage: "No safe copies can be removed.",
             },
           ],
         },

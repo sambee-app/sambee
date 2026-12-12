@@ -19,7 +19,8 @@
     "trayMoreCopies": "+{{count}} more retained copies",
     "trayMigrationAttention": "Legacy edit recovery needs attention",
     "statusTitle": "Sambee Companion — Companion-status",
-    "nativeExportDialogTitle": "Export edited copy"
+    "nativeExportDialogTitle": "Export edited copy",
+    "trayRecoveryAttention": "Lokale herstelproblemen vereisen aandacht"
   },
   "pairing": {
     "title": "Bevestig de herkomst van dit browserverzoek",
@@ -297,6 +298,10 @@
       "estimatedReclaimed": "Geschatte vrijgemaakte ruimte: {{size}}",
       "discardWithoutCopyAck": "Ik heb mijn lokale wijziging ergens anders opgeslagen of ga akkoord met verwijderen."
     },
-    "noActionsNeeded": "No recovery action is currently required for these retained copies."
+    "noActionsNeeded": "No recovery action is currently required for these retained copies.",
+    "recovery": {
+      "title": "Lokaal herstel vereist aandacht",
+      "description": "Companion heeft bij het opstarten {{count}} lokaal herstelprobleem of lokale herstelproblemen gevonden (zoals een beschadigd journaal, een niet-geverifieerde vastlegging of een opslagtoegangsfout). Controleer de Companion-logboeken en volg de handmatige lokale herstelprocedure in de Sambee Companion Support Reference."
+    }
   }
 }

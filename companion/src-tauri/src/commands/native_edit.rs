@@ -1,18 +1,17 @@
 //! Trusted Companion commands for durable automatic native-edit recovery.
 
 use std::path::PathBuf;
+use std::time::Duration;
 
 use serde::Serialize;
 use tauri::{AppHandle, Manager, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 
-use crate::sync::automatic::{
-    AttentionReason, ObservationState, RemovalBlocker, RemovalEligibility, ResumeWatchingProof, SnapshotDeliveryState, SyncPhase,
-    TargetLifecycle,
-};
+use crate::sync::automatic::{AttentionReason, ObservationState, ResumeWatchingProof, SnapshotDeliveryState, SyncPhase, TargetLifecycle};
 use crate::sync::runtime::{
     AutomaticApplicationUse, AutomaticLocalSafety, AutomaticNativeEditRuntime, AutomaticRuntimeError, AutomaticRuntimeScope,
-    AutomaticSessionControl, AutomaticSessionView, AutomaticSnapshotView, AutomaticStorageSummary,
+    AutomaticSessionControl, AutomaticSessionView, AutomaticSnapshotView, AutomaticStorageSummary, BulkRemovalOutcomeStatus,
+    BulkRemovalScope,
 };
 use crate::sync::status_projection::{
     project_overall_status, project_session_info, project_tray_snapshot, ProjectedActionId, ProjectedOverallStatus,
@@ -20,6 +19,7 @@ use crate::sync::status_projection::{
 };
 
 const MAX_UI_SESSIONS: usize = 32;
+const STATUS_ACCOUNTING_REFRESH_MAX_AGE: Duration = Duration::from_secs(5);
 const MIN_STORAGE_BUDGET_BYTES: u64 = 1024 * 1024 * 1024;
 const MAX_STORAGE_BUDGET_BYTES: u64 = 4 * 1024 * 1024 * 1024 * 1024;
 
@@ -71,6 +71,7 @@ pub struct LocalNativeEditStatus {
     pub runtime_available: bool,
     pub automatic_smb_supported: bool,
     pub overall: LocalNativeEditOverallStatus,
+    pub startup_recovery_issue_count: usize,
     pub sessions: Vec<LocalNativeEditSessionStatus>,
     pub retained_copies: Vec<LocalNativeEditSessionStatus>,
     pub reclaimable_bytes: u64,
@@ -133,7 +134,8 @@ pub(crate) async fn tray_runtime_snapshot(app: &AppHandle) -> Option<ProjectedTr
     let runtime = app.try_state::<AutomaticNativeEditRuntime>()?.inner().clone();
     let sessions = runtime.local_session_inventory().await;
     let migrations = runtime.unresolved_migrations().await;
-    Some(project_tray_snapshot(&sessions, migrations.len()))
+    let recovery_issue_count = runtime.recovery_issue_count().await;
+    Some(project_tray_snapshot(&sessions, migrations.len(), recovery_issue_count))
 }
 
 fn latest_snapshot(
@@ -154,23 +156,6 @@ fn choose_export_snapshot(snapshots: &[AutomaticSnapshotView]) -> Option<&Automa
         )
     })
     .or_else(|| latest_snapshot(snapshots, |_| true))
-}
-
-fn removal_reason_code(blocker: RemovalBlocker) -> &'static str {
-    match blocker {
-        RemovalBlocker::Watching => "watching",
-        RemovalBlocker::WorkingFileMissing => "working_file_missing",
-        RemovalBlocker::DigestMismatch => "digest_mismatch",
-        RemovalBlocker::AppInUse => "app_in_use",
-        RemovalBlocker::CheckInconclusive => "check_inconclusive",
-        RemovalBlocker::PendingCapture => "pending_capture",
-        RemovalBlocker::PendingSnapshot => "pending_snapshot",
-        RemovalBlocker::UncertainPublication => "uncertain_publication",
-        RemovalBlocker::LocalOnlyPause => "local_only_pause",
-        RemovalBlocker::NeedsAttention => "needs_attention",
-        RemovalBlocker::NoConfirmedBaseline => "no_confirmed_baseline",
-        RemovalBlocker::AlreadyRemoved => "already_removed",
-    }
 }
 
 fn status_window_visible(window: &WebviewWindow) -> bool {
@@ -269,6 +254,7 @@ pub async fn get_native_edit_status(
             runtime_available: false,
             automatic_smb_supported: cfg!(windows),
             overall: LocalNativeEditOverallStatus::Ready,
+            startup_recovery_issue_count: 0,
             sessions: Vec::new(),
             retained_copies: Vec::new(),
             reclaimable_bytes: 0,
@@ -277,10 +263,14 @@ pub async fn get_native_edit_status(
         });
     };
     let runtime = runtime_state.inner().clone();
+    runtime
+        .refresh_working_accounting_if_stale(STATUS_ACCOUNTING_REFRESH_MAX_AGE)
+        .await;
     let mut inventory = runtime.local_session_inventory().await;
     let migrations = runtime.unresolved_migrations().await;
+    let startup_recovery_issue_count = runtime.recovery_issue_count().await;
     // Compute aggregate status across ALL sessions before truncating the recent-activity list.
-    let overall = project_overall_status(&inventory, migrations.len());
+    let overall = project_overall_status(&inventory, migrations.len(), startup_recovery_issue_count);
     let status_window = include_dialog_details.unwrap_or(false).then_some(window);
     inventory.sort_by_key(|session| std::cmp::Reverse(session.state_changed_at_epoch_seconds));
 
@@ -335,6 +325,7 @@ pub async fn get_native_edit_status(
         runtime_available: true,
         automatic_smb_supported: cfg!(windows),
         overall,
+        startup_recovery_issue_count,
         sessions,
         retained_copies,
         reclaimable_bytes,
@@ -421,20 +412,28 @@ pub async fn check_native_edit_receipt(app: AppHandle, session_id: String) -> Re
         .map_err(|error| error.to_string())
 }
 
-fn choose_export_path(app: &AppHandle, original_name: &str) -> Result<Option<PathBuf>, String> {
+async fn choose_export_path(app: &AppHandle, original_name: &str) -> Result<Option<PathBuf>, String> {
     if std::path::Path::new(original_name).file_name().and_then(|name| name.to_str()) != Some(original_name) {
         return Err("The retained original file name cannot be used safely for export.".to_string());
     }
-    let locale = crate::native_i18n::NativeLocale::from_app(app);
-    let selection = app
-        .dialog()
-        .file()
-        .set_title(locale.text("nativeExportDialogTitle"))
-        .set_file_name(original_name)
-        .blocking_save_file();
-    selection
-        .map(|path| path.into_path().map_err(|error| error.to_string()))
-        .transpose()
+    let app = app.clone();
+    let original_name = original_name.to_string();
+    let title = crate::native_i18n::NativeLocale::from_app(&app)
+        .text("nativeExportDialogTitle")
+        .to_string();
+    tokio::task::spawn_blocking(move || {
+        let selection = app
+            .dialog()
+            .file()
+            .set_title(title)
+            .set_file_name(original_name)
+            .blocking_save_file();
+        selection
+            .map(|path| path.into_path().map_err(|error| error.to_string()))
+            .transpose()
+    })
+    .await
+    .map_err(|error| format!("The export file dialog stopped unexpectedly: {error}"))?
 }
 
 #[tauri::command]
@@ -448,7 +447,7 @@ pub async fn export_native_edit_copy(app: AppHandle, session_id: String) -> Resu
         .map_err(|error| error.to_string())?;
     let snapshot =
         choose_export_snapshot(&snapshots).ok_or_else(|| "No immutable edited copy is currently available for export.".to_string())?;
-    let Some(destination) = choose_export_path(&app, &session.original_name)? else {
+    let Some(destination) = choose_export_path(&app, &session.original_name).await? else {
         return Ok(false);
     };
     runtime
@@ -535,48 +534,21 @@ pub async fn remove_stopped_native_edit_copies(app: AppHandle, confirmed: bool) 
     if !confirmed {
         return Err("Confirm removal before Companion removes stopped local copies.".to_string());
     }
-    let inventory = runtime.local_session_inventory().await;
-    let mut outcomes = Vec::new();
-    for session in inventory {
-        if matches!(session.lifecycle, TargetLifecycle::Removed { .. }) || session.observation != ObservationState::NotWatching {
-            continue;
-        }
-        let scope = scope_for(&session);
-        let preparation = match runtime.prepare_safe_removal(&scope, &session.session_id).await {
-            Ok(preparation) => preparation,
-            Err(_) => {
-                outcomes.push(LocalStorageRemovalOutcome {
-                    session_id: session.session_id,
-                    original_name: session.original_name,
-                    result: "kept".to_string(),
-                    reason_code: Some("check_inconclusive".to_string()),
-                });
-                continue;
-            }
-        };
-        match preparation.eligibility {
-            RemovalEligibility::Eligible => match runtime.remove_local_copy(&scope, &session.session_id, true).await {
-                Ok(()) => outcomes.push(LocalStorageRemovalOutcome {
-                    session_id: session.session_id,
-                    original_name: session.original_name,
-                    result: "removed".to_string(),
-                    reason_code: None,
-                }),
-                Err(_) => outcomes.push(LocalStorageRemovalOutcome {
-                    session_id: session.session_id,
-                    original_name: session.original_name,
-                    result: "kept".to_string(),
-                    reason_code: Some("check_inconclusive".to_string()),
-                }),
+    let outcomes = runtime
+        .remove_stopped_local_copies(BulkRemovalScope::AllLocal)
+        .await
+        .map_err(|error| error.to_string())?
+        .into_iter()
+        .map(|outcome| LocalStorageRemovalOutcome {
+            session_id: outcome.session_id,
+            original_name: outcome.original_name,
+            result: match outcome.status {
+                BulkRemovalOutcomeStatus::Removed => "removed".to_string(),
+                BulkRemovalOutcomeStatus::Kept => "kept".to_string(),
             },
-            RemovalEligibility::Blocked(blockers) => outcomes.push(LocalStorageRemovalOutcome {
-                session_id: session.session_id,
-                original_name: session.original_name,
-                result: "kept".to_string(),
-                reason_code: blockers.first().copied().map(removal_reason_code).map(str::to_string),
-            }),
-        }
-    }
+            reason_code: outcome.reason_code.map(str::to_string),
+        })
+        .collect();
     Ok(LocalStorageRemovalResult { outcomes })
 }
 
@@ -608,7 +580,7 @@ pub async fn export_native_edit_migration(app: AppHandle, migration_id: String) 
         .into_iter()
         .find(|migration| migration.migration_id == migration_id && migration.recoverable)
         .ok_or_else(|| "The legacy recovery item is no longer available.".to_string())?;
-    let Some(destination) = choose_export_path(&app, &migration.original_name)? else {
+    let Some(destination) = choose_export_path(&app, &migration.original_name).await? else {
         return Ok(false);
     };
     runtime
@@ -746,7 +718,7 @@ mod tests {
             waiting_for_writer: true,
             ..test_session()
         };
-        assert_eq!(project_overall_status(&[session], 0), LocalNativeEditOverallStatus::NeedsAttention);
+        assert_eq!(project_overall_status(&[session], 0, 0), LocalNativeEditOverallStatus::NeedsAttention);
     }
 
     #[test]
@@ -756,7 +728,7 @@ mod tests {
             ..test_session()
         };
         assert_eq!(
-            project_overall_status(std::slice::from_ref(&session), 0),
+            project_overall_status(std::slice::from_ref(&session), 0, 0),
             LocalNativeEditOverallStatus::Ready
         );
         assert_eq!(project_session_state_only(&session), LocalNativeEditSessionState::NotWatching);

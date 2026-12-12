@@ -52,7 +52,6 @@ export interface CompanionNativeEditAction {
   id: CompanionNativeEditActionId;
   safe: boolean;
   confirmationRequired: boolean;
-  confirmationMessage: string | null;
   requiresExplicitDiscardConfirmation?: boolean;
 }
 
@@ -133,6 +132,7 @@ export interface CompanionNativeEditStorageActionOutcome {
   sessionId: string;
   originalName: string;
   result: "removed" | "kept";
+  reasonCode: string | null;
   reason: string;
 }
 
@@ -144,6 +144,6 @@ export interface CompanionNativeEditStorageActionResult {
 }
 
 export interface CompanionNativeEditDownload {
-  blob: Blob;
+  url: string;
   fileName: string;
 }

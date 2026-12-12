@@ -158,6 +158,11 @@ export const EN_TRANSLATIONS = {
         "A previous manual edit was imported without uploading or opening the old Done Editing window. Export it for safety, or explicitly discard it.",
       discard: "Discard legacy copy",
     },
+    recovery: {
+      title: "Local recovery attention",
+      description:
+        "Companion found {{count}} local recovery issue(s) at startup (such as a corrupt journal, an unverified capture, or a storage access error). Check Companion logs and follow the manual local-recovery procedure in the Sambee Companion Support Reference.",
+    },
     actions: {
       stop_watching: "Stop watching",
       resume_watching: "Resume watching",

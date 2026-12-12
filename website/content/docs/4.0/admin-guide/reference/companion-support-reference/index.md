@@ -88,6 +88,21 @@ Whenever a user removes a local copy or discards conflicted local edits, Compani
 
 This release doesn't include a server-side Companion device registry or per-device management page. To revoke background grants for a lost or compromised device, revoke all account sessions (sign out everywhere), change the account password, or disable or reset the account. The server checks `user.is_active`, `expires_at`, and `user.token_version` on every grant and lock request.
 
+### Manual Local Recovery
+
+Companion shows a **Local recovery attention** warning in its native status window and system tray whenever startup finds corrupt journals, unreadable storage folders, or retained `*.unverified` captures. Companion keeps `*.unverified` files out of the automatic upload queue because their integrity couldn't be confirmed before an unexpected shutdown.
+
+Follow these steps to inspect and clear retained local recovery files safely:
+
+1. Quit Sambee Companion from the system tray so no background worker touches the storage directory while you inspect it.
+1. Check the Companion log file (`%LOCALAPPDATA%\Sambee\Companion\logs\sambee-companion.log`) for startup recovery warnings and issue kinds.
+1. Open the private automatic-edit storage folder under `%APPDATA%\app.sambee.companion\automatic-native-edit\`:
+   - Inspect `partials\target-<hash>\` for any `*.unverified` files.
+   - Inspect `journals\targets\` if the log reports a corrupt journal. Don't edit or delete healthy session journals.
+1. If you might need the data inside a `*.unverified` file, copy it to a folder outside `%APPDATA%\app.sambee.companion\`, rename the copy with the document's original file extension, and inspect it in the appropriate app.
+1. After you confirm that a `*.unverified` file is no longer needed (or after you've saved its contents elsewhere), delete only that `*.unverified` file from `partials\target-<hash>\`. Don't delete working copies, healthy journals, or verified snapshots under `snapshots\`.
+1. Start Sambee Companion again. Companion recounts startup issues on every launch, clears the warning once no issues remain, and reclaims the deleted file's storage usage.
+
 ## Preference and State Files
 
 | Platform | Application location |

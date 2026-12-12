@@ -156,7 +156,7 @@ def operation_headers(lock: dict[str, Any]) -> dict[str, str]:
 def bootstrap_request(connection: Connection) -> dict[str, Any]:
     return {
         "contract_version": NATIVE_EDIT_CONTRACT_VERSION,
-        "companion_version": "3.0.22",
+        "companion_version": "4.0.0",
         "platform": "windows",
         "connection_id": str(connection.id),
         "path": f"/{TARGET_PATH}",
@@ -283,7 +283,7 @@ def test_bootstrap_capability_negotiation_fails_closed(
 ) -> None:
     request = bootstrap_request(test_connection)
     request["contract_version"] = 1
-    request["companion_version"] = "3.0.21"
+    request["companion_version"] = "3.0.22"
     removed_capabilities = client.post(f"{BASE_URL}/capabilities", headers=auth_headers_admin, json=request)
     assert removed_capabilities.status_code == 404
 
@@ -291,7 +291,7 @@ def test_bootstrap_capability_negotiation_fails_closed(
     assert old_companion.status_code == 426
     assert old_companion.json()["detail"]["code"] == "companion_version_unsupported"
 
-    request["companion_version"] = "3.0.22"
+    request["companion_version"] = "4.0.0"
     request["platform"] = "linux"
     bootstrap = client.post(f"{BASE_URL}/bootstrap", headers=auth_headers_admin, json=request)
     assert bootstrap.status_code == 426
@@ -312,7 +312,7 @@ def test_global_native_edit_contract_probe_requires_auth_and_survives_rollback(
         "contract_version": NATIVE_EDIT_CONTRACT_VERSION,
         "supported": True,
         "new_publications_enabled": True,
-        "minimum_companion_version": "3.0.22",
+        "minimum_companion_version": "4.0.0",
         "receipt_lookup_enabled": True,
     }
 
@@ -353,7 +353,7 @@ def test_browser_uri_token_negotiates_automatic_contract_boundary(
         json={
             "uri_token": response.json()["uri_token"],
             "device_id": DEVICE_ID,
-            "companion_version": "3.0.22",
+            "companion_version": "4.0.0",
             "platform": "windows",
         },
     )
@@ -451,7 +451,7 @@ def test_grant_exchange_rejects_client_supplied_account_identity(
         json={
             "uri_token": bootstrap.json()["uri_token"],
             "device_id": DEVICE_ID,
-            "companion_version": "3.0.22",
+            "companion_version": "4.0.0",
             "platform": "windows",
             "account_id": str(uuid.uuid4()),
         },
@@ -1276,11 +1276,11 @@ def test_restart_confirms_interrupted_staging_as_not_published(session: Session)
 def test_companion_version_check_accepts_major_upgrade_and_post_minimum_betas() -> None:
     from app.core.native_edit_contract import companion_supports_native_edit
 
-    assert companion_supports_native_edit("3.0.22") is True
-    assert companion_supports_native_edit("3.0.23-beta.1") is True
     assert companion_supports_native_edit("4.0.0") is True
-    assert companion_supports_native_edit("4.0.0-beta.1") is True
-    assert companion_supports_native_edit("3.0.22-rc.1") is False
+    assert companion_supports_native_edit("4.0.1-beta.1") is True
+    assert companion_supports_native_edit("5.0.0") is True
+    assert companion_supports_native_edit("4.0.0-rc.1") is False
+    assert companion_supports_native_edit("3.0.22") is False
     assert companion_supports_native_edit("3.0.21") is False
 
 
@@ -2011,3 +2011,250 @@ def test_lock_reconciliation_handles_concurrently_deleted_lock_without_500(
     assert changed_response.json()["detail"]["code"] == "destination_revision_mismatch"
 
     memory_native_edit_backend.read_file = original_read  # type: ignore[method-assign]
+
+
+def test_attach_only_grant_exchange_checks_exact_grant_without_burning_jti(
+    client: TestClient,
+    session: Session,
+    admin_user: Any,
+    auth_headers_admin: dict[str, str],
+    test_connection: Connection,
+    memory_native_edit_backend: MemoryNativeEditBackend,
+) -> None:
+    from app.core.security import create_access_token
+    from app.models.companion_uri_token_jti import CompanionUriTokenJti
+
+    del memory_native_edit_backend
+
+    def fresh_bootstrap_token(headers: dict[str, str] = auth_headers_admin) -> str:
+        response = client.post(
+            f"{BASE_URL}/bootstrap",
+            headers=headers,
+            json=bootstrap_request(test_connection),
+        )
+        assert response.status_code == 200
+        return response.json()["uri_token"]
+
+    # Validation requires expected_grant_id and forbids replace_unavailable_grant with attach_only.
+    invalid_missing_id = client.post(
+        f"{BASE_URL}/grants/exchange",
+        json={"uri_token": fresh_bootstrap_token(), "device_id": DEVICE_ID, "attach_only": True},
+    )
+    assert invalid_missing_id.status_code == 422
+
+    invalid_replace = client.post(
+        f"{BASE_URL}/grants/exchange",
+        json={
+            "uri_token": fresh_bootstrap_token(),
+            "device_id": DEVICE_ID,
+            "attach_only": True,
+            "expected_grant_id": str(uuid.uuid4()),
+            "replace_unavailable_grant": True,
+        },
+    )
+    assert invalid_replace.status_code == 422
+
+    # 1. No active grant exists -> 409 grant_replacement_required, jti stays unconsumed.
+    missing_token = fresh_bootstrap_token()
+    missing_attach = client.post(
+        f"{BASE_URL}/grants/exchange",
+        json={
+            "uri_token": missing_token,
+            "device_id": DEVICE_ID,
+            "attach_only": True,
+            "expected_grant_id": str(uuid.uuid4()),
+        },
+    )
+    assert missing_attach.status_code == 409
+    assert missing_attach.json()["detail"]["code"] == "grant_replacement_required"
+    assert session.exec(select(CompanionUriTokenJti)).all() == []
+
+    # Reusing the same token with attach_only=False issues the initial grant.
+    created = client.post(
+        f"{BASE_URL}/grants/exchange",
+        json={"uri_token": missing_token, "device_id": DEVICE_ID},
+    )
+    assert created.status_code == 200
+    grant = created.json()
+    grant_id = uuid.UUID(grant["grant_id"])
+
+    # 2. Exact match attaches without modifying the grant and consumes jti.
+    persisted = session.get(NativeEditGrant, grant_id)
+    assert persisted is not None
+    original_last_used = persisted.last_used_at
+    match_token = fresh_bootstrap_token()
+    attached = client.post(
+        f"{BASE_URL}/grants/exchange",
+        json={
+            "uri_token": match_token,
+            "device_id": DEVICE_ID,
+            "companion_version": "4.1.0",
+            "attach_only": True,
+            "expected_grant_id": grant["grant_id"],
+        },
+    )
+    assert attached.status_code == 200
+    assert attached.json()["attached"] is True
+    assert attached.json()["grant_token"] is None
+    assert attached.json()["grant_id"] == grant["grant_id"]
+    session.refresh(persisted)
+    assert persisted.companion_version == "4.0.0"
+    assert persisted.last_used_at == original_last_used
+
+    replayed = client.post(
+        f"{BASE_URL}/grants/exchange",
+        json={
+            "uri_token": match_token,
+            "device_id": DEVICE_ID,
+            "attach_only": True,
+            "expected_grant_id": grant["grant_id"],
+        },
+    )
+    assert replayed.status_code == 409
+    assert replayed.json()["detail"]["code"] == "bootstrap_replayed"
+
+    # 3. Wrong expected_grant_id -> 409 grant_replacement_required, jti not consumed, grant untouched.
+    wrong_id_token = fresh_bootstrap_token()
+    wrong_id = client.post(
+        f"{BASE_URL}/grants/exchange",
+        json={
+            "uri_token": wrong_id_token,
+            "device_id": DEVICE_ID,
+            "attach_only": True,
+            "expected_grant_id": str(uuid.uuid4()),
+        },
+    )
+    assert wrong_id.status_code == 409
+    assert wrong_id.json()["detail"]["code"] == "grant_replacement_required"
+    session.refresh(persisted)
+    assert persisted.revoked_at is None
+    # Same token still works for exact match.
+    assert (
+        client.post(
+            f"{BASE_URL}/grants/exchange",
+            json={
+                "uri_token": wrong_id_token,
+                "device_id": DEVICE_ID,
+                "attach_only": True,
+                "expected_grant_id": grant["grant_id"],
+            },
+        ).status_code
+        == 200
+    )
+
+    # 4. Pre-4.0.0 stored grant -> 409 grant_replacement_required without burning jti,
+    # then fallback replace_unavailable_grant=True upgrades grant to 4.0.0 and acquire_lock succeeds.
+    persisted.companion_version = "3.0.22"
+    session.add(persisted)
+    session.commit()
+    upgrade_token = fresh_bootstrap_token()
+    rejected_old = client.post(
+        f"{BASE_URL}/grants/exchange",
+        json={
+            "uri_token": upgrade_token,
+            "device_id": DEVICE_ID,
+            "attach_only": True,
+            "expected_grant_id": grant["grant_id"],
+        },
+    )
+    assert rejected_old.status_code == 409
+    assert rejected_old.json()["detail"]["code"] == "grant_replacement_required"
+    session.refresh(persisted)
+    assert persisted.revoked_at is None
+
+    upgraded = client.post(
+        f"{BASE_URL}/grants/exchange",
+        json={
+            "uri_token": upgrade_token,
+            "device_id": DEVICE_ID,
+            "attach_only": False,
+            "replace_unavailable_grant": True,
+        },
+    )
+    assert upgraded.status_code == 200
+    upgraded_grant = upgraded.json()
+    assert upgraded_grant["attached"] is False
+    assert upgraded_grant["grant_id"] != grant["grant_id"]
+    assert upgraded_grant["grant_token"]
+    session.refresh(persisted)
+    assert persisted.revoked_at is not None
+    upgraded_lock = acquire_lock(client, upgraded_grant)
+    assert upgraded_lock["lock_id"]
+
+    # 5. Stale user_token_version -> 409 grant_replacement_required without burning jti.
+    persisted_admin = session.get(type(admin_user), admin_user.id)
+    assert persisted_admin is not None
+    persisted_admin.token_version += 1
+    session.add(persisted_admin)
+    session.commit()
+    fresh_headers = {
+        "Authorization": f"Bearer {create_access_token(data={'sub': persisted_admin.username, 'tv': persisted_admin.token_version})}"
+    }
+    stale_tv_token = fresh_bootstrap_token(fresh_headers)
+    stale_tv_resp = client.post(
+        f"{BASE_URL}/grants/exchange",
+        json={
+            "uri_token": stale_tv_token,
+            "device_id": DEVICE_ID,
+            "attach_only": True,
+            "expected_grant_id": upgraded_grant["grant_id"],
+        },
+    )
+    assert stale_tv_resp.status_code == 409
+    assert stale_tv_resp.json()["detail"]["code"] == "grant_replacement_required"
+
+    # Same token still works for locked replacement.
+    replaced_tv = client.post(
+        f"{BASE_URL}/grants/exchange",
+        json={
+            "uri_token": stale_tv_token,
+            "device_id": DEVICE_ID,
+            "replace_unavailable_grant": True,
+        },
+    )
+    assert replaced_tv.status_code == 200
+    assert replaced_tv.json()["attached"] is False
+    assert replaced_tv.json()["grant_token"]
+
+
+@pytest.mark.anyio
+async def test_validated_request_chunks_slices_large_asgi_chunks_with_backpressure() -> None:
+    import asyncio
+
+    from app.api.companion_native_edit import _validated_request_chunks
+    from app.core.native_edit_contract import NATIVE_EDIT_STREAM_CHUNK_BYTES
+
+    # Deliver two oversized ASGI chunks (> 1 MiB each) and verify bounded 256 KiB slices and pull backpressure.
+    large_chunk_a = b"a" * (1_500_000)
+    large_chunk_b = b"b" * (1_100_000)
+    payload = large_chunk_a + large_chunk_b
+    produced_chunks = 0
+
+    class FakeLargeChunkRequest:
+        async def stream(self) -> AsyncIterator[bytes]:
+            nonlocal produced_chunks
+            produced_chunks += 1
+            yield large_chunk_a
+            produced_chunks += 1
+            yield large_chunk_b
+
+    slices: list[bytes] = []
+    stream = _validated_request_chunks(
+        FakeLargeChunkRequest(),  # type: ignore[arg-type]
+        expected_size=len(payload),
+        expected_sha256=hashlib.sha256(payload).hexdigest(),
+    )
+    first_slice = await anext(stream)
+    slices.append(first_slice)
+    assert len(first_slice) == NATIVE_EDIT_STREAM_CHUNK_BYTES
+    # Backpressure: second oversized ASGI chunk must not be pulled until the first is drained.
+    assert produced_chunks == 1
+
+    async for chunk in stream:
+        assert 0 < len(chunk) <= NATIVE_EDIT_STREAM_CHUNK_BYTES
+        await asyncio.sleep(0)
+        slices.append(chunk)
+
+    assert produced_chunks == 2
+    assert b"".join(slices) == payload
+

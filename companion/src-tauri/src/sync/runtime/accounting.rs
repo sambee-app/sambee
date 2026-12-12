@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use tauri::Emitter;
@@ -12,8 +13,27 @@ use super::{
 use crate::sync::automatic::{
     atomic_write_json, AutomaticStorageArea, AutomaticStorageLayout, AutomaticSyncError, ObservationState, RetainedStorageEntry,
     StorageAccounting, StorageEntryKind, StorageReservation, StorageReservationPurpose, StorageUsage, TargetIdentity, TargetLifecycle,
-    TargetSession, WorkingCopyLocation,
+    TargetSession,
 };
+
+#[derive(Clone)]
+pub(super) struct AccountingScanSession {
+    pub identity: TargetIdentity,
+    pub local_name: String,
+    pub lifecycle: TargetLifecycle,
+    pub observation: ObservationState,
+}
+
+impl AccountingScanSession {
+    pub(super) fn from_session(session: &TargetSession) -> Self {
+        Self {
+            identity: session.identity.clone(),
+            local_name: session.local_name.clone(),
+            lifecycle: session.lifecycle.clone(),
+            observation: session.observation,
+        }
+    }
+}
 
 // Older versions wrote additional derived fields to the same file.
 #[derive(Deserialize, Serialize)]
@@ -56,6 +76,7 @@ impl AutomaticNativeEditRuntime {
             }
             atomic_write_json(&self.storage_ledger_path(), &StorageBudget { budget_bytes })?;
             state.accounting.set_budget_bytes(budget_bytes);
+            state.bump_accounting_generation();
             // Reset storage backoff so sessions blocked on budget can retry promptly.
             for retry in state.retries.values_mut() {
                 if retry.storage_backoff_attempt > 0 {
@@ -69,20 +90,53 @@ impl AutomaticNativeEditRuntime {
         Ok(self.storage_summary().await)
     }
 
+    /// Run a blocking filesystem accounting scan off the Tokio async runtime
+    /// and commit its retained entries only if `accounting_generation` did not
+    /// advance while the scan was in flight.
     pub(super) async fn refresh_working_accounting(&self) {
+        let (generation, layout, scan_sessions, active_reservations, budget_bytes) = {
+            let state = self.inner.state.lock().await;
+            let scan_sessions = state
+                .sessions
+                .values()
+                .map(AccountingScanSession::from_session)
+                .collect::<Vec<_>>();
+            let active_reservations = state.accounting.reservations().cloned().collect::<Vec<_>>();
+            (
+                state.accounting_generation,
+                self.inner.store.layout().clone(),
+                scan_sessions,
+                active_reservations,
+                state.accounting.budget_bytes(),
+            )
+        };
+        let Ok(rebuilt) = tokio::task::spawn_blocking(move || {
+            rebuild_storage_accounting_for_scan(&layout, &scan_sessions, &active_reservations, budget_bytes)
+        })
+        .await
+        else {
+            return;
+        };
         let changed = {
             let mut state = self.inner.state.lock().await;
-            let active_reservations = state.accounting.reservations().cloned().collect::<Vec<_>>();
-            let rebuilt = rebuild_storage_accounting_for_layout(
-                self.inner.store.layout(),
-                &state.sessions,
-                &active_reservations,
-                state.accounting.budget_bytes(),
-            );
-            state.accounting.replace_retained_from(rebuilt)
+            state.commit_accounting_refresh(generation, rebuilt, Instant::now())
         };
         if changed {
             let _ = self.inner.app.emit("automatic-native-edit-status-changed", ());
+        }
+    }
+
+    /// Refresh accounting off-lock when Companion status opens if the last
+    /// scan is older than `max_age`.
+    pub async fn refresh_working_accounting_if_stale(&self, max_age: Duration) {
+        let stale = {
+            let state = self.inner.state.lock().await;
+            state
+                .last_accounting_refresh
+                .is_none_or(|last| last.elapsed() >= max_age)
+        };
+        if stale {
+            self.refresh_working_accounting().await;
         }
     }
 
@@ -124,14 +178,30 @@ pub(super) fn rebuild_storage_accounting_for_layout(
     active_reservations: &[StorageReservation],
     budget_bytes: u64,
 ) -> StorageAccounting {
+    let scan_sessions = sessions
+        .values()
+        .map(AccountingScanSession::from_session)
+        .collect::<Vec<_>>();
+    rebuild_storage_accounting_for_scan(layout, &scan_sessions, active_reservations, budget_bytes)
+}
+
+pub(super) fn rebuild_storage_accounting_for_scan(
+    layout: &AutomaticStorageLayout,
+    sessions: &[AccountingScanSession],
+    active_reservations: &[StorageReservation],
+    budget_bytes: u64,
+) -> StorageAccounting {
     let mut accounting = StorageAccounting::new(budget_bytes);
     let mut active_new_working_copy_targets: BTreeSet<&TargetIdentity> = BTreeSet::new();
-    let mut uncommitted_snapshot_names = BTreeMap::new();
+    let mut uncommitted_snapshot_names: BTreeMap<&TargetIdentity, BTreeSet<&str>> = BTreeMap::new();
     let mut active_partial_filenames: BTreeMap<&TargetIdentity, BTreeSet<&str>> = BTreeMap::new();
     for reservation in active_reservations {
         if reservation.purpose == StorageReservationPurpose::SnapshotCapture {
             if let Some(filename) = reservation.partial_filename.as_deref().filter(|name| name.ends_with(".snapshot")) {
-                uncommitted_snapshot_names.insert(&reservation.target, filename);
+                uncommitted_snapshot_names
+                    .entry(&reservation.target)
+                    .or_default()
+                    .insert(filename);
             }
         }
         if reservation.purpose == StorageReservationPurpose::NewWorkingCopy {
@@ -145,11 +215,10 @@ pub(super) fn rebuild_storage_accounting_for_layout(
         }
     }
 
-    for session in sessions.values() {
-        let working_path = match &session.working_copy_location {
-            WorkingCopyLocation::Managed => layout.managed_working_file_path(&session.identity, &session.local_name).ok(),
-            WorkingCopyLocation::AdoptedLegacy { absolute_path } => Some(absolute_path.clone()),
-        };
+    let mut visited_working_targets = BTreeSet::new();
+    for session in sessions {
+        visited_working_targets.insert(session.identity.clone());
+        let working_path = layout.managed_working_file_path(&session.identity, &session.local_name).ok();
         let working_directory = working_path.as_ref().and_then(|path| path.parent().map(Path::to_path_buf));
         let skip_working_file = matches!(session.lifecycle, TargetLifecycle::Removed { .. })
             || active_new_working_copy_targets.contains(&session.identity);
@@ -186,23 +255,38 @@ pub(super) fn rebuild_storage_accounting_for_layout(
                 }
             }
         }
-        if let Ok(snapshot_directory) = layout.target_snapshot_directory(&session.identity) {
-            if let Ok(entries) = std::fs::read_dir(snapshot_directory) {
-                for entry in entries.flatten().take(4096) {
-                    let Ok(metadata) = entry.metadata() else {
-                        continue;
-                    };
-                    if !metadata.is_file() {
-                        continue;
-                    }
-                    let name = entry.file_name().to_string_lossy().to_string();
-                    if uncommitted_snapshot_names.get(&session.identity).copied() == Some(name.as_str()) {
-                        continue;
-                    }
+    }
+
+    // Count siblings or retained files under working/target-* even when the
+    // owning journal is corrupt or archived beyond MAX_ARCHIVED_SESSIONS.
+    if let Ok(directories) = std::fs::read_dir(layout.working_root()) {
+        for directory in directories.flatten() {
+            let name = directory.file_name();
+            let Some(identity) = name
+                .to_str()
+                .and_then(|name| name.strip_prefix("target-"))
+                .and_then(|hash| TargetIdentity::from_stable_hash(hash).ok())
+            else {
+                continue;
+            };
+            if visited_working_targets.contains(&identity) || active_new_working_copy_targets.contains(&identity) {
+                continue;
+            }
+            let Ok(path) = layout.validate_private_path(AutomaticStorageArea::WorkingCopies, &directory.path()) else {
+                continue;
+            };
+            let Ok(entries) = std::fs::read_dir(path) else {
+                continue;
+            };
+            for entry in entries.flatten().take(1024) {
+                let Ok(metadata) = entry.metadata() else {
+                    continue;
+                };
+                if metadata.is_file() {
                     let _ = accounting.register_retained(RetainedStorageEntry {
-                        entry_id: snapshot_storage_entry_id(&session.identity, &name),
-                        target: session.identity.clone(),
-                        kind: StorageEntryKind::Snapshot,
+                        entry_id: format!("sibling:{}:{}", identity.stable_hash(), entry.path().to_string_lossy()),
+                        target: identity.clone(),
+                        kind: StorageEntryKind::Sibling,
                         byte_length: metadata.len(),
                     });
                 }
@@ -210,7 +294,48 @@ pub(super) fn rebuild_storage_accounting_for_layout(
         }
     }
 
-    // An interrupted download can leave a private partial without a target journal.
+    // Scan snapshots/target-* directly so orphan snapshots belonging to corrupt
+    // or missing journals are still charged to storage usage.
+    if let Ok(directories) = std::fs::read_dir(layout.snapshots_root()) {
+        for directory in directories.flatten() {
+            let name = directory.file_name();
+            let Some(identity) = name
+                .to_str()
+                .and_then(|name| name.strip_prefix("target-"))
+                .and_then(|hash| TargetIdentity::from_stable_hash(hash).ok())
+            else {
+                continue;
+            };
+            let uncommitted = uncommitted_snapshot_names.get(&identity);
+            let Ok(path) = layout.validate_private_path(AutomaticStorageArea::Snapshots, &directory.path()) else {
+                continue;
+            };
+            let Ok(entries) = std::fs::read_dir(path) else {
+                continue;
+            };
+            for entry in entries.flatten().take(4096) {
+                let Ok(metadata) = entry.metadata() else {
+                    continue;
+                };
+                if !metadata.is_file() {
+                    continue;
+                }
+                let file_name = entry.file_name();
+                let file_name = file_name.to_string_lossy();
+                if uncommitted.is_some_and(|set| set.contains(file_name.as_ref())) {
+                    continue;
+                }
+                let _ = accounting.register_retained(RetainedStorageEntry {
+                    entry_id: snapshot_storage_entry_id(&identity, &file_name),
+                    target: identity.clone(),
+                    kind: StorageEntryKind::Snapshot,
+                    byte_length: metadata.len(),
+                });
+            }
+        }
+    }
+
+    // An interrupted download or unverified capture can leave private files without a target journal.
     if let Ok(directories) = std::fs::read_dir(layout.partials_root()) {
         for directory in directories.flatten() {
             let name = directory.file_name();
@@ -292,6 +417,19 @@ fn storage_summary(usage: &StorageUsage, budget_bytes: u64) -> AutomaticStorageS
     }
 }
 
+#[cfg(windows)]
+pub(super) fn available_volume_space(path: &Path) -> Result<u64, AutomaticRuntimeError> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::core::PCWSTR;
+    use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+
+    let wide = path.as_os_str().encode_wide().chain(std::iter::once(0)).collect::<Vec<_>>();
+    let mut available = 0_u64;
+    unsafe { GetDiskFreeSpaceExW(PCWSTR(wide.as_ptr()), Some(&mut available), None, None) }
+        .map_err(|error| std::io::Error::other(error.to_string()))?;
+    Ok(available)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -326,17 +464,4 @@ mod tests {
             serde_json::json!({"budget_bytes":2048})
         );
     }
-}
-
-#[cfg(windows)]
-pub(super) fn available_volume_space(path: &Path) -> Result<u64, AutomaticRuntimeError> {
-    use std::os::windows::ffi::OsStrExt;
-    use windows::core::PCWSTR;
-    use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
-
-    let wide = path.as_os_str().encode_wide().chain(std::iter::once(0)).collect::<Vec<_>>();
-    let mut available = 0_u64;
-    unsafe { GetDiskFreeSpaceExW(PCWSTR(wide.as_ptr()), Some(&mut available), None, None) }
-        .map_err(|error| std::io::Error::other(error.to_string()))?;
-    Ok(available)
 }

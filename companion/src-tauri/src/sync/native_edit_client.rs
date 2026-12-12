@@ -219,6 +219,8 @@ pub struct NativeEditGrantExchangeRequest {
     companion_version: String,
     platform: String,
     replace_unavailable_grant: bool,
+    attach_only: bool,
+    expected_grant_id: Option<NativeEditId>,
 }
 
 impl NativeEditGrantExchangeRequest {
@@ -255,6 +257,8 @@ impl NativeEditGrantExchangeRequest {
             companion_version,
             platform,
             replace_unavailable_grant: false,
+            attach_only: false,
+            expected_grant_id: None,
         })
     }
 
@@ -262,6 +266,18 @@ impl NativeEditGrantExchangeRequest {
     /// plaintext token is unavailable to Companion.
     pub fn set_replace_unavailable_grant(&mut self, replace_unavailable_grant: bool) {
         self.replace_unavailable_grant = replace_unavailable_grant;
+        if replace_unavailable_grant {
+            self.attach_only = false;
+            self.expected_grant_id = None;
+        }
+    }
+
+    /// Require exact-grant attachment without mutating or revoking grants on the server.
+    #[cfg(any(windows, test))]
+    pub fn set_attach_only(&mut self, expected_grant_id: NativeEditId) {
+        self.attach_only = true;
+        self.expected_grant_id = Some(expected_grant_id);
+        self.replace_unavailable_grant = false;
     }
 
     #[cfg(test)]
@@ -277,6 +293,8 @@ impl NativeEditGrantExchangeRequest {
             companion_version: Some(&self.companion_version),
             platform: Some(&self.platform),
             replace_unavailable_grant: self.replace_unavailable_grant,
+            attach_only: self.attach_only,
+            expected_grant_id: self.expected_grant_id,
         }
     }
 }
@@ -290,6 +308,8 @@ impl fmt::Debug for NativeEditGrantExchangeRequest {
             .field("companion_version", &self.companion_version)
             .field("platform", &self.platform)
             .field("replace_unavailable_grant", &self.replace_unavailable_grant)
+            .field("attach_only", &self.attach_only)
+            .field("expected_grant_id", &self.expected_grant_id)
             .finish()
     }
 }
@@ -671,6 +691,32 @@ impl NativeEditClientError {
         matches!(self, Self::ProxyAuthenticationRequired { .. })
     }
 
+    #[cfg(any(windows, test))]
+    pub fn is_grant_replacement_required(&self) -> bool {
+        matches!(
+            self,
+            Self::BackendRejected { problem, .. }
+                if problem.status == StatusCode::CONFLICT.as_u16()
+                    && problem.code.as_deref() == Some("grant_replacement_required")
+        )
+    }
+
+    #[cfg(any(windows, test))]
+    pub fn retry_after_ms(&self) -> Option<u64> {
+        match self {
+            Self::RetryablePreDispatch { retry_after_ms, .. } => *retry_after_ms,
+            Self::LockConflictOrLost { problem }
+            | Self::BackendRejected { problem, .. }
+            | Self::ContentConflict { problem }
+            | Self::AuthorizationExpiredOrRevoked { problem }
+            | Self::DestinationChanged { problem }
+            | Self::AccessRevoked { problem }
+            | Self::UnsupportedOrUpgrade { problem }
+            | Self::UnsupportedSmbPublication { problem } => problem.retry_after_ms,
+            _ => None,
+        }
+    }
+
     pub fn retry_policy(&self) -> NativeEditRetryPolicy {
         match self {
             Self::ProxyAuthenticationRequired { .. } | Self::RetryablePreDispatch { .. } => NativeEditRetryPolicy::SafeToRetry,
@@ -894,7 +940,7 @@ impl NativeEditClient {
     }
 
     /// Stream the initial or renewed SMB original into a caller-owned file.
-    pub async fn download_to_file(
+    async fn download_to_file(
         &self,
         lock: &NativeEditLockContext,
         destination: &mut tokio::fs::File,
@@ -1633,6 +1679,10 @@ struct GrantExchangeBody<'a> {
     companion_version: Option<&'a str>,
     platform: Option<&'a str>,
     replace_unavailable_grant: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    attach_only: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    expected_grant_id: Option<NativeEditId>,
 }
 
 #[derive(Deserialize)]
@@ -2294,7 +2344,7 @@ mod tests {
     #[test]
     fn serializes_strict_grant_exchange_request_and_redacts_debug_output() {
         let uri_token = "uri-token-that-must-not-appear-in-debug";
-        let mut request = NativeEditGrantExchangeRequest::new(uri_token, "windows-device-01", "3.0.22", "windows").unwrap();
+        let mut request = NativeEditGrantExchangeRequest::new(uri_token, "windows-device-01", "4.0.0", "windows").unwrap();
         assert!(!request.replace_unavailable_grant());
         assert_eq!(
             serde_json::to_value(request.wire_body()).unwrap(),
@@ -2302,9 +2352,24 @@ mod tests {
                 "uri_token": uri_token,
                 "device_id": "windows-device-01",
                 "contract_version": 1,
-                "companion_version": "3.0.22",
+                "companion_version": "4.0.0",
                 "platform": "windows",
                 "replace_unavailable_grant": false
+            })
+        );
+
+        request.set_attach_only(id(2));
+        assert_eq!(
+            serde_json::to_value(request.wire_body()).unwrap(),
+            serde_json::json!({
+                "uri_token": uri_token,
+                "device_id": "windows-device-01",
+                "contract_version": 1,
+                "companion_version": "4.0.0",
+                "platform": "windows",
+                "replace_unavailable_grant": false,
+                "attach_only": true,
+                "expected_grant_id": "00000000-0000-0000-0000-000000000002"
             })
         );
 
@@ -2316,7 +2381,7 @@ mod tests {
                 "uri_token": uri_token,
                 "device_id": "windows-device-01",
                 "contract_version": 1,
-                "companion_version": "3.0.22",
+                "companion_version": "4.0.0",
                 "platform": "windows",
                 "replace_unavailable_grant": true
             })

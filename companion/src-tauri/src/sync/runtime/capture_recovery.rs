@@ -1,67 +1,149 @@
 //! Recover a durable snapshot owned by an interrupted capture journal.
 
 use super::{AutomaticRuntimeError, MAX_CAPTURE_BYTES, MAX_FILES_PER_RECONCILE};
+use crate::native_edit_safety::protected_capture::remove_immutable_file;
 use crate::sync::automatic::{AutomaticStorageArea, AutomaticStorageLayout, ContentDigest, SnapshotRecord, TargetSession};
 use std::io::ErrorKind;
 use std::path::Path;
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) enum PendingCaptureRecovery {
+    Recovered(SnapshotRecord),
+    Aborted { retained_unverified: bool },
+}
+
 pub(super) fn recover_pending_snapshot(
     layout: &AutomaticStorageLayout,
     session: &TargetSession,
-) -> Result<Option<SnapshotRecord>, AutomaticRuntimeError> {
+) -> Result<PendingCaptureRecovery, AutomaticRuntimeError> {
     let Some(pending) = session.pending_capture.as_ref() else {
-        return Ok(None);
+        return Ok(PendingCaptureRecovery::Aborted {
+            retained_unverified: false,
+        });
     };
     let Some(expected_bytes) = pending.expected_bytes else {
-        return Ok(None);
+        return Ok(PendingCaptureRecovery::Aborted {
+            retained_unverified: false,
+        });
     };
     let prefix = pending.sealed_prefix()?;
     let directory = layout.validate_private_path(
         AutomaticStorageArea::Snapshots,
         &layout.target_snapshot_directory(&session.identity)?,
     )?;
-    let entries = match std::fs::read_dir(directory) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error.into()),
-    };
     let mut matching = None;
-    for (index, entry) in entries.enumerate() {
-        if index >= MAX_FILES_PER_RECONCILE {
-            return Err(AutomaticRuntimeError::Rejected(
-                "The capture's snapshot directory exceeds the recovery limit.".into(),
-            ));
+    match std::fs::read_dir(&directory) {
+        Ok(entries) => {
+            for (index, entry) in entries.enumerate() {
+                if index >= MAX_FILES_PER_RECONCILE {
+                    return Err(AutomaticRuntimeError::Rejected(
+                        "The capture's snapshot directory exceeds the recovery limit.".into(),
+                    ));
+                }
+                let name = entry?.file_name();
+                let Some(name) = name.to_str() else { continue };
+                let Some(digest) = name.strip_prefix(&prefix) else { continue };
+                if matching.is_some() {
+                    return Err(AutomaticRuntimeError::Rejected(
+                        "More than one snapshot matches the interrupted capture.".into(),
+                    ));
+                }
+                let digest = digest
+                    .strip_suffix(".snapshot")
+                    .ok_or_else(|| AutomaticRuntimeError::Rejected("The interrupted capture's snapshot name is invalid.".into()))?;
+                let record =
+                    SnapshotRecord::from_protected_capture(pending, ContentDigest::parse(format!("sha256:{digest}"))?, expected_bytes)?;
+                if record.relative_filename != name {
+                    return Err(AutomaticRuntimeError::Rejected(
+                        "The interrupted capture's snapshot name is not canonical.".into(),
+                    ));
+                }
+                matching = Some(record);
+            }
         }
-        let name = entry?.file_name();
-        let Some(name) = name.to_str() else { continue };
-        let Some(digest) = name.strip_prefix(&prefix) else { continue };
-        if matching.is_some() {
-            return Err(AutomaticRuntimeError::Rejected(
-                "More than one snapshot matches the interrupted capture.".into(),
-            ));
-        }
-        let digest = digest
-            .strip_suffix(".snapshot")
-            .ok_or_else(|| AutomaticRuntimeError::Rejected("The interrupted capture's snapshot name is invalid.".into()))?;
-        let record = SnapshotRecord::from_protected_capture(pending, ContentDigest::parse(format!("sha256:{digest}"))?, expected_bytes)?;
-        if record.relative_filename != name {
-            return Err(AutomaticRuntimeError::Rejected(
-                "The interrupted capture's snapshot name is not canonical.".into(),
-            ));
-        }
-        matching = Some(record);
+        Err(error) if error.kind() == ErrorKind::NotFound => {}
+        Err(error) => return Err(error.into()),
     }
 
-    if let Some(record) = &matching {
-        let path = layout.snapshot_path(&session.identity, record)?;
+    if let Some(record) = matching {
+        let path = layout.snapshot_path(&session.identity, &record)?;
         let (digest, size) = sealed_file_digest(&path, expected_bytes.min(MAX_CAPTURE_BYTES))?;
         if size != expected_bytes || digest != record.content_digest {
             return Err(AutomaticRuntimeError::Rejected(
                 "The interrupted capture's snapshot did not pass integrity verification.".into(),
             ));
         }
+        return Ok(PendingCaptureRecovery::Recovered(record));
     }
-    Ok(matching)
+
+    let basename = pending.staging_basename()?;
+    let partial_path = layout.partial_path(&session.identity, &basename)?;
+    match inspect_partial_capture(&partial_path, expected_bytes.min(MAX_CAPTURE_BYTES))? {
+        PartialInspection::NotFound => Ok(PendingCaptureRecovery::Aborted {
+            retained_unverified: false,
+        }),
+        PartialInspection::ReadOnly { byte_len, digest } => {
+            if byte_len != expected_bytes {
+                return Err(AutomaticRuntimeError::Rejected(
+                    "The sealed partial capture size does not match the journaled byte length.".into(),
+                ));
+            }
+            let record = SnapshotRecord::from_protected_capture(pending, digest, expected_bytes)?;
+            layout.ensure_target_directories(&session.identity)?;
+            let destination = layout.snapshot_path(&session.identity, &record)?;
+            promote_file_without_overwrite(&partial_path, &destination)?;
+            Ok(PendingCaptureRecovery::Recovered(record))
+        }
+        PartialInspection::Writable { byte_len } if byte_len != expected_bytes || expected_bytes == 0 => {
+            // Incomplete or empty writable partial never passed oplock.finish_capture().
+            let validated = layout.validate_private_path(AutomaticStorageArea::Partials, &partial_path)?;
+            let metadata = std::fs::symlink_metadata(&validated)?;
+            if metadata.file_type().is_symlink() || !metadata.is_file() {
+                return Err(AutomaticRuntimeError::Rejected(
+                    "The interrupted partial capture is not a safe regular file.".into(),
+                ));
+            }
+            remove_immutable_file(&validated)?;
+            Ok(PendingCaptureRecovery::Aborted {
+                retained_unverified: false,
+            })
+        }
+        PartialInspection::Writable { .. } => {
+            // Ambiguous writable full-size partial: durably retain as *.unverified
+            // before pending_capture is cleared, and never queue it for upload.
+            let unverified_name = basename
+                .strip_suffix(".partial")
+                .map(|stem| format!("{stem}.unverified"))
+                .ok_or_else(|| AutomaticRuntimeError::Rejected("The partial capture filename is invalid.".into()))?;
+            let unverified_path = layout.partial_path(&session.identity, &unverified_name)?;
+            promote_file_without_overwrite(&partial_path, &unverified_path)?;
+            Ok(PendingCaptureRecovery::Aborted {
+                retained_unverified: true,
+            })
+        }
+    }
+}
+
+enum PartialInspection {
+    NotFound,
+    ReadOnly { byte_len: u64, digest: ContentDigest },
+    Writable { byte_len: u64 },
+}
+
+fn promote_file_without_overwrite(source: &Path, destination: &Path) -> Result<(), AutomaticRuntimeError> {
+    #[cfg(windows)]
+    {
+        crate::native_edit_safety::protected_capture::rename_snapshot_write_through(source, destination)?;
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        if destination.try_exists()? {
+            return Err(std::io::Error::new(ErrorKind::AlreadyExists, "destination already exists").into());
+        }
+        std::fs::rename(source, destination)?;
+        Ok(())
+    }
 }
 
 #[cfg(windows)]
@@ -86,6 +168,36 @@ fn open_protected_file(path: &Path) -> Result<(std::fs::File, crate::native_edit
 }
 
 #[cfg(windows)]
+fn inspect_partial_capture(path: &Path, limit: u64) -> Result<PartialInspection, AutomaticRuntimeError> {
+    use crate::native_edit_safety::file_identity::windows::{attributes, inspect_regular_file};
+    use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_READONLY;
+
+    let (mut file, initial) = match open_protected_file(path) {
+        Ok(opened) => opened,
+        Err(AutomaticRuntimeError::Io(error)) if error.kind() == ErrorKind::NotFound => return Ok(PartialInspection::NotFound),
+        Err(error) => return Err(error),
+    };
+    let is_read_only = attributes(&file)?.FileAttributes & FILE_ATTRIBUTE_READONLY.0 != 0;
+    if !is_read_only {
+        return Ok(PartialInspection::Writable {
+            byte_len: initial.byte_len,
+        });
+    }
+    if initial.byte_len > limit {
+        return Err(AutomaticRuntimeError::Rejected(
+            "The sealed partial capture exceeds the expected byte length.".into(),
+        ));
+    }
+    let (digest, byte_len) = crate::sync::automatic::digest_open_file_bounded(&mut file, path, limit)?;
+    if !inspect_regular_file(&file).is_ok_and(|state| state == initial) || byte_len != initial.byte_len {
+        return Err(AutomaticRuntimeError::Rejected(
+            "The sealed partial capture changed during verification.".into(),
+        ));
+    }
+    Ok(PartialInspection::ReadOnly { byte_len, digest })
+}
+
+#[cfg(windows)]
 fn sealed_file_digest(path: &Path, limit: u64) -> Result<(ContentDigest, u64), AutomaticRuntimeError> {
     use crate::native_edit_safety::file_identity::windows::{attributes, inspect_regular_file};
     use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_READONLY;
@@ -105,69 +217,28 @@ fn sealed_file_digest(path: &Path, limit: u64) -> Result<(ContentDigest, u64), A
     Ok(result)
 }
 
-#[cfg(windows)]
-pub(super) fn reclaim_redundant_scratch(
-    layout: &AutomaticStorageLayout,
-    session: &TargetSession,
-    working_path: Option<&Path>,
-) -> Result<(), AutomaticRuntimeError> {
-    use crate::native_edit_safety::file_identity::windows::inspect_regular_file;
-    use crate::native_edit_safety::safe_removal::{remove_confirmed_file, RemovalExpectation};
-    use crate::sync::automatic::{digest_open_file_bounded, WorkingCopyLocation};
-    use std::io::Read;
-
-    let Some(pending) = session.pending_capture.as_ref() else {
-        return Ok(());
+#[cfg(all(test, not(windows)))]
+fn inspect_partial_capture(path: &Path, limit: u64) -> Result<PartialInspection, AutomaticRuntimeError> {
+    let metadata = match std::fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(PartialInspection::NotFound),
+        Err(error) => return Err(error.into()),
     };
-    let Some(expected_bytes) = pending.expected_bytes else {
-        return Ok(());
-    };
-    let basename = pending.staging_basename()?;
-    let partial = layout.partial_path(&session.identity, &basename)?;
-    let (mut scratch, initial) = match open_protected_file(&partial) {
-        Ok(opened) => opened,
-        Err(AutomaticRuntimeError::Io(error)) if error.kind() == ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(error),
-    };
-    let Some(working_path) = working_path.filter(|_| matches!(session.working_copy_location, WorkingCopyLocation::Managed)) else {
-        log::info!(
-            "Kept the unconfirmed scratch file for target {} without a verified working copy",
-            session.identity.stable_hash()
-        );
-        return Ok(());
-    };
-    let (mut working, original) = open_protected_file(working_path)?;
-    if initial.byte_len > expected_bytes.min(MAX_CAPTURE_BYTES) || initial.byte_len > original.byte_len {
-        log::info!(
-            "Kept the unconfirmed scratch file for target {}; its length could not be reconciled",
-            session.identity.stable_hash()
-        );
-        return Ok(());
+    if metadata.file_type().is_symlink() || !metadata.is_file() {
+        return Err(AutomaticRuntimeError::Rejected(
+            "The interrupted partial capture is not a regular file.".into(),
+        ));
     }
-    let (scratch_digest, size) = digest_open_file_bounded(&mut scratch, &partial, initial.byte_len)?;
-    let working_prefix = digest_open_file_bounded(&mut (&mut working).take(size), working_path, size)?;
-    if size != initial.byte_len
-        || working_prefix != (scratch_digest.clone(), size)
-        || !inspect_regular_file(&working).is_ok_and(|state| state == original)
-        || !inspect_regular_file(&scratch).is_ok_and(|state| state == initial)
-    {
-        log::info!(
-            "Kept the unconfirmed scratch file for target {}; its bytes could not be confirmed as redundant",
-            session.identity.stable_hash()
-        );
-        return Ok(());
+    if !metadata.permissions().readonly() {
+        return Ok(PartialInspection::Writable { byte_len: metadata.len() });
     }
-    let mut sha256 = [0; 32];
-    hex::decode_to_slice(scratch_digest.as_str().trim_start_matches("sha256:"), &mut sha256)
-        .map_err(|_| crate::sync::automatic::AutomaticSyncError::Invariant("invalid verified capture digest"))?;
-    drop(scratch);
-    // Keep the duplicate source protected while deleting only the same, verified scratch file.
-    remove_confirmed_file(
-        &layout.target_partial_directory(&session.identity)?,
-        Path::new(&basename),
-        RemovalExpectation::new(initial.identity, sha256, size),
-    )?;
-    Ok(())
+    if metadata.len() > limit {
+        return Err(AutomaticRuntimeError::Rejected(
+            "The sealed partial capture exceeds the expected byte length.".into(),
+        ));
+    }
+    let (digest, byte_len) = crate::sync::automatic::digest_file_bounded(path, limit)?;
+    Ok(PartialInspection::ReadOnly { byte_len, digest })
 }
 
 #[cfg(all(test, not(windows)))]

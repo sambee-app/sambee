@@ -2058,11 +2058,15 @@
         "conflictCopyCreated": "Eine Konfliktkopie wurde unter {{path}} gespeichert.",
         "actionCompleted": "Companion hat die Anforderung angenommen. Prüfen Sie den aktualisierten Sitzungsstatus.",
         "actionFailed": "Companion konnte diese Aktion nicht abschließen. Prüfen Sie den Companion-Status und versuchen Sie es erneut.",
-        "storageActionCompleted": "Companion hat die Speicherbereinigung abgeschlossen. Prüfen Sie die Ergebnisse unten."
+        "storageActionCompleted": "Companion hat die Speicherbereinigung abgeschlossen. Prüfen Sie die Ergebnisse unten.",
+        "downloadAccountChanged": "Ihr Sambee-Konto wurde geändert, bevor das Herunterladen begann. Aktualisieren Sie den Companion-Status und versuchen Sie es erneut.",
+        "saveAsCopyTimeoutOutcomeUnknown": "Zeitüberschreitung bei „Als Kopie speichern“, bevor Companion ein Endergebnis geliefert hat. Die Konfliktkopie existiert möglicherweise bereits auf SMB. Der Companion-Status wird aktualisiert; prüfen Sie den SMB-Ordner vor einem neuen Versuch.",
+        "storageActionTimeoutOutcomeUnknown": "Zeitüberschreitung bei der Bereinigung, bevor Companion ein Endergebnis geliefert hat. Einige nicht überwachte lokale Kopien wurden möglicherweise bereits entfernt. Der Companion-Status wird aktualisiert."
       },
       "storageResults": {
         "removed": "{{name}} entfernt.",
-        "kept": "{{name}} beibehalten. {{reason}}"
+        "kept": "{{name}} beibehalten. {{reason}}",
+        "summary": "{{removed}} nicht überwachte lokale Kopie(n) entfernt und {{kept}} beibehalten."
       },
       "confirm": {
         "title": "Companion-Aktion bestätigen",
@@ -2071,9 +2075,84 @@
         "closeDocumentsFirst": "Schließen Sie betroffene Dokumente zuerst in ihren Desktop-Apps.",
         "localVersionToDiscard": "Zu verwerfende lokale Version: {{name}}",
         "estimatedReclaimed": "Geschätzter freigegebener Speicherplatz: {{size}}",
-        "discardWithoutCopyAck": "Ich habe meine lokale Änderung woanders gespeichert oder stimme dem Verwerfen zu."
+        "discardWithoutCopyAck": "Ich habe meine lokale Änderung woanders gespeichert oder stimme dem Verwerfen zu.",
+        "removeLocalCopy": "Companion entfernt nur diese nicht überwachte, als sauber bestätigte lokale Kopie für {{name}}. Begleitdateien und die SMB-Datei bleiben unverändert.",
+        "removeMissingLocalCopy": "Die gespeicherte lokale Arbeitskopie für {{name}} fehlt bereits. Companion beendet diese nicht überwachte Sitzung und widerruft ihre Hintergrundberechtigung. Begleitdateien und die SMB-Datei bleiben unverändert.",
+        "removeStoppedLocalCopies": "Es werden nur nicht überwachte, als sauber bestätigte lokale Kopien entfernt. Begleitdateien und SMB-Dateien bleiben unverändert.",
+        "discardLocalEdits": "Companion verwirft die gespeicherten lokalen Änderungen für {{name}} und entfernt diese lokale Sitzung. Die SMB-Datei wird nicht geändert.",
+        "conflictCopyAlreadyConfirmed": "Eine SMB-Konfliktkopie genau dieser lokalen Version wurde bereits bestätigt.",
+        "conflictCopyAlreadyConfirmedAtPath": "Eine SMB-Konfliktkopie genau dieser lokalen Version wurde bereits unter {{path}} bestätigt.",
+        "keepLocalCopyOnly": "Stoppt das automatische Hochladen für die unsichere Speicherung und behält ihren geschützten Schnappschuss für den lokalen Export.",
+        "resumeEditingSession": "Setzen Sie die Bearbeitung erst fort, nachdem Sie bestätigt haben, dass die ältere unsichere SMB-Speicherung nicht mehr wirksam werden kann."
       },
-      "updateHelp": "Diese Version von Companion meldet keine Bearbeitungs- oder Synchronisierungsaktivität. Öffnen Sie die Einstellungen in der Companion-App, um jetzt nach einem Update zu suchen."
+      "updateHelp": "Diese Version von Companion meldet keine Bearbeitungs- oder Synchronisierungsaktivität. Öffnen Sie die Einstellungen in der Companion-App, um jetzt nach einem Update zu suchen.",
+      "actionMessages": {
+        "stop_watching": "Automatische Überwachung gestoppt.",
+        "resume_watching": "Automatische Überwachung fortgesetzt.",
+        "retry_sync": "Der sichere Wiederholungsversuch wurde angenommen.",
+        "check_publication_status": "Die Prüfung der Veröffentlichungsbestätigung wurde abgeschlossen.",
+        "save_as_copy": "Der geschützte Schnappschuss wurde als SMB-Kopie im selben Ordner veröffentlicht.",
+        "discard_local_edits": "Die lokalen Änderungen im Konflikt wurden verworfen und die Sitzung wurde entfernt.",
+        "keep_local_copy_only": "Die unsichere Veröffentlichung wird nur lokal behalten.",
+        "resume_editing_session": "Companion hat die gespeicherte Bearbeitungssitzung wiederhergestellt.",
+        "remove_local_copy": "Die nicht überwachte lokale Kopie wurde entfernt."
+      },
+      "sessionReasons": {
+        "local_copy_removed": "Die gespeicherte lokale Kopie wurde entfernt.",
+        "working_file_missing": "Die gespeicherte Arbeitskopie fehlt. Stellen Sie sie wieder her oder entfernen Sie die nicht überwachte lokale Sitzung.",
+        "working_file_unreadable": "Companion kann die gespeicherte Arbeitskopie nicht lesen. Korrigieren Sie den Zugriff und versuchen Sie es erneut.",
+        "snapshot_missing": "Ein geschützter Bearbeitungsschnappschuss fehlt. Exportieren Sie benötigte lokale Daten oder stoppen Sie die Überwachung und verwerfen Sie die lokalen Änderungen.",
+        "local_journal_recovery_required": "Die Synchronisierung ist angehalten, weil Companion diese lokale Bearbeitung nicht wiederherstellen konnte. Prüfen Sie den Zugriff auf den lokalen Speicher und starten Sie Companion neu.",
+        "authorization_recovery_required": "Die Sambee-Autorisierung ist nicht mehr gültig. Setzen Sie die Bearbeitungssitzung fort oder öffnen Sie die Datei erneut in Sambee, um sie wiederherzustellen.",
+        "write_access_revoked": "Der Schreibzugriff auf die SMB-Datei wurde widerrufen. Wenden Sie sich an Ihren Administrator, laden Sie bei Bedarf die bearbeitete Kopie herunter oder stoppen Sie die Überwachung, um diese lokale Kopie zu entfernen oder zu verwerfen.",
+        "destination_revision_changed": "Die SMB-Verbindung oder das Ziel hat sich geändert. Laden Sie bei Bedarf die bearbeitete Kopie herunter, stoppen Sie die Überwachung zum Entfernen oder Verwerfen dieser lokalen Kopie und öffnen Sie das neue Ziel in Sambee.",
+        "content_conflict": "Die SMB-Originaldatei wurde geändert. Speichern Sie als Kopie, laden Sie die bearbeitete Kopie herunter oder stoppen Sie die Überwachung und verwerfen Sie die lokalen Änderungen.",
+        "remote_state_unverified": "Companion kann die SMB-Originaldatei nicht prüfen. Überprüfen Sie die Verbindung und wiederholen Sie die Synchronisierung.",
+        "storage_budget_unavailable": "Das Speicherbudget von Companion für native Bearbeitungen ist erschöpft. Geben Sie nicht überwachte lokale Kopien frei und versuchen Sie es erneut.",
+        "storage_budget_invalid": "Legen Sie in den Companion-Einstellungen ein gültiges Speicherbudget fest, um die Erfassung fortzusetzen.",
+        "storage_free_space_unavailable": "Auf dem Companion-Datenträger ist nicht genügend freier Speicherplatz vorhanden. Geben Sie Speicherplatz frei und versuchen Sie es erneut.",
+        "publication_kept_local_only": "Die unsichere Veröffentlichung wird nur lokal behalten. Exportieren oder setzen Sie sie erst fort, nachdem bestätigt wurde, dass die ältere Speicherung nicht mehr wirksam werden kann.",
+        "publication_receipt_uncertain": "Sambee hat das Speicherergebnis nicht bestätigt. Prüfen Sie vor einem erneuten Versuch den Veröffentlichungsstatus.",
+        "syncing": "Companion veröffentlicht den neuesten geschützten Schnappschuss.",
+        "capturing_local_changes": "Companion erfasst die neuesten lokalen Änderungen.",
+        "waiting_for_application": "Companion wartet darauf, dass die Anwendung ihre Dateiaktualisierung abschließt.",
+        "waiting_to_sync": "Ein geschützter Bearbeitungsschnappschuss wartet auf den nächsten sicheren Synchronisierungsschritt.",
+        "watching_stopped": "Companion behält die lokale Kopie, überwacht aber keine weiteren Speicherungen.",
+        "sync_complete": "Companion hat die neueste gespeicherte Version auf SMB bestätigt und überwacht weiterhin spätere Speicherungen.",
+        "watching": "Companion überwacht die gespeicherte lokale Kopie auf gespeicherte Änderungen."
+      },
+      "summaryReasons": {
+        "needs_attention": "Eine native Bearbeitung erfordert Aufmerksamkeit.",
+        "syncing": "Companion synchronisiert eine gespeicherte lokale Änderung.",
+        "waiting": "Eine gespeicherte lokale Änderung wartet auf die Synchronisierung.",
+        "watching": "Companion überwacht eine lokale Arbeitskopie.",
+        "ready": "Companion hat keine ausstehenden Synchronisierungsaufgaben."
+      },
+      "capabilityReasons": {
+        "companion_server_update_required": "Dieser Sambee-Server bietet keinen V1-Statusvertrag für native Bearbeitung. Aktualisieren Sie Sambee, um die automatische Bearbeitung zu aktivieren.",
+        "server_contract_unsupported": "Dieser Sambee-Server erfordert einen anderen Vertrag für native Bearbeitung. Aktualisieren Sie Companion oder Sambee.",
+        "server_contract_invalid": "Die Antwort des Sambee-Vertrags für native Bearbeitung ist ungültig. Die automatische Bearbeitung ist deaktiviert.",
+        "server_contract_unavailable": "Der Sambee-Vertrag für native Bearbeitung ist nicht verfügbar. Die Wiederherstellung bleibt verfügbar.",
+        "server_contract_redirected": "Der Sambee-Vertrag für native Bearbeitung hat eine Weiterleitung abgelehnt. Die Wiederherstellung bleibt verfügbar.",
+        "companion_update_required": "Dieser Sambee-Server erfordert eine neuere kompatible Companion-Version für die automatische native Bearbeitung.",
+        "new_publications_disabled": "Neue automatische Speicherungen sind auf dem Sambee-Server vorübergehend deaktiviert. Vorhandene Wiederherstellungsaktionen bleiben verfügbar.",
+        "receipt_lookup_unavailable": "Der Sambee-Server kann unsichere Speicherungen nicht prüfen. Die automatische Bearbeitung bleibt deaktiviert, bis die Bestätigungsprüfung verfügbar ist.",
+        "runtime_unavailable": "Die automatische Laufzeit für native Bearbeitung in Companion ist nicht verfügbar. Starten Sie Companion neu und versuchen Sie es erneut."
+      },
+      "storageReasons": {
+        "watching": "Die lokale Kopie wird noch auf Änderungen überwacht.",
+        "working_file_missing": "Die gespeicherte Arbeitskopie fehlt.",
+        "digest_mismatch": "Die lokale Kopie enthält unbestätigte Änderungen.",
+        "app_in_use": "Eine native Anwendung verwendet die lokale Kopie noch.",
+        "check_inconclusive": "Die lokale Kopie konnte nicht für eine sichere Entfernung geprüft werden.",
+        "pending_capture": "Eine geschützte lokale Erfassung läuft noch.",
+        "pending_snapshot": "Ein erfasster Bearbeitungsschnappschuss wartet noch auf die Synchronisierung.",
+        "uncertain_publication": "Das Ergebnis einer früheren Speicherung ist noch unsicher.",
+        "local_only_pause": "Die lokale Kopie ist auf Nur-Lokal pausiert.",
+        "needs_attention": "Diese lokale Kopie erfordert vor dem Entfernen Aufmerksamkeit.",
+        "no_confirmed_baseline": "Companion hat keine bestätigte SMB-Basisversion für diese Kopie.",
+        "already_removed": "Die lokale Kopie wurde bereits entfernt."
+      }
     },
     "confirmDelete": {
       "titleFile": "Datei löschen",

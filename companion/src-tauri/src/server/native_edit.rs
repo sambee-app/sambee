@@ -23,12 +23,14 @@ use tokio_util::io::ReaderStream;
 use url::Url;
 use uuid::Uuid;
 
-use super::{auth, AppState};
+use super::pairing::PairingState;
+use super::{auth, AppState, DownloadIntent, DownloadIntentTarget};
 use crate::http_client::SambeeHttpClientStore;
 use crate::sync::automatic::{AttentionReason, ObservationState, SyncPhase, TargetLifecycle};
 use crate::sync::runtime::{
     AutomaticApplicationUse, AutomaticLocalSafety, AutomaticNativeEditRuntime, AutomaticRuntimeError, AutomaticRuntimeScope,
-    AutomaticSessionControl, AutomaticSessionHealth, AutomaticSessionView, AutomaticStorageSummary,
+    AutomaticSessionControl, AutomaticSessionHealth, AutomaticSessionView, AutomaticStorageSummary, BulkRemovalOutcome,
+    BulkRemovalOutcomeStatus, BulkRemovalScope,
 };
 use crate::sync::status_projection::{
     project_overall_status, project_session_info, ProjectedActionId, ProjectedOverallStatus, ProjectedSessionHealth,
@@ -41,6 +43,9 @@ const CONTRACT_PATH: &str = "/api/companion/native-edit/v1/contract";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 const STATUS_FRESHNESS: Duration = Duration::from_secs(30);
 const HEALTH_FRESHNESS: Duration = Duration::from_secs(15);
+const STATUS_ACCOUNTING_REFRESH_MAX_AGE: Duration = Duration::from_secs(5);
+const NATIVE_EDIT_DOWNLOAD_INTENT_TTL: Duration = Duration::from_secs(30);
+const MAX_DOWNLOAD_INTENTS: usize = 1024;
 const MAX_CURRENT_SESSIONS: usize = 64;
 const MAX_RECENT_SESSIONS: usize = 32;
 const MAX_JSON_BYTES: usize = 64 * 1024;
@@ -59,11 +64,8 @@ pub enum NativeEditPlatform {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
-#[allow(dead_code)]
 pub enum NativeEditConnectionState {
     Connected,
-    Unpaired,
-    PairingRequired,
     UpdateRequired,
     Unavailable,
 }
@@ -117,7 +119,6 @@ pub struct NativeEditAction {
     pub id: NativeEditActionId,
     pub safe: bool,
     pub confirmation_required: bool,
-    pub confirmation_message: Option<String>,
     pub requires_explicit_discard_confirmation: bool,
 }
 
@@ -126,7 +127,6 @@ pub struct NativeEditStorageAction {
     pub id: NativeEditStorageActionId,
     pub safe: bool,
     pub confirmation_required: bool,
-    pub confirmation_message: Option<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -218,6 +218,7 @@ pub struct NativeEditStorageOutcome {
     pub session_id: String,
     pub original_name: String,
     pub result: NativeEditStorageOutcomeResult,
+    pub reason_code: Option<String>,
     pub reason: String,
 }
 
@@ -229,6 +230,11 @@ pub struct NativeEditStorageActionResult {
     pub status: Option<NativeEditStatus>,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct NativeEditDownloadIntentResponse {
+    pub url: String,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct VerifiedNativeEditScope {
     account_id: String,
@@ -237,21 +243,6 @@ pub struct VerifiedNativeEditScope {
 }
 
 impl VerifiedNativeEditScope {
-    #[allow(dead_code)]
-    pub fn account_id(&self) -> &str {
-        &self.account_id
-    }
-
-    #[allow(dead_code)]
-    pub fn server_url(&self) -> &str {
-        &self.server_url
-    }
-
-    #[allow(dead_code)]
-    pub fn browser_origin(&self) -> &str {
-        &self.browser_origin
-    }
-
     fn runtime_scope(&self) -> AutomaticRuntimeScope {
         AutomaticRuntimeScope {
             account_id: self.account_id.clone(),
@@ -300,6 +291,11 @@ trait NativeEditRuntimePort: Send + Sync {
         snapshot_id: &'a str,
     ) -> RuntimeFuture<'a, Result<PathBuf, String>>;
     fn storage_summary<'a>(&'a self) -> RuntimeFuture<'a, AutomaticStorageSummary>;
+    fn refresh_working_accounting_if_stale<'a>(&'a self, max_age: Duration) -> RuntimeFuture<'a, ()>;
+    fn remove_stopped_local_copies<'a>(
+        &'a self,
+        scope: &'a AutomaticRuntimeScope,
+    ) -> RuntimeFuture<'a, Result<Vec<BulkRemovalOutcome>, String>>;
     fn mutate<'a>(
         &'a self,
         scope: &'a AutomaticRuntimeScope,
@@ -350,6 +346,22 @@ impl NativeEditRuntimePort for AutomaticRuntimePort {
 
     fn storage_summary<'a>(&'a self) -> RuntimeFuture<'a, AutomaticStorageSummary> {
         Box::pin(self.runtime.storage_summary())
+    }
+
+    fn refresh_working_accounting_if_stale<'a>(&'a self, max_age: Duration) -> RuntimeFuture<'a, ()> {
+        Box::pin(self.runtime.refresh_working_accounting_if_stale(max_age))
+    }
+
+    fn remove_stopped_local_copies<'a>(
+        &'a self,
+        scope: &'a AutomaticRuntimeScope,
+    ) -> RuntimeFuture<'a, Result<Vec<BulkRemovalOutcome>, String>> {
+        Box::pin(async move {
+            self.runtime
+                .remove_stopped_local_copies(BulkRemovalScope::AccountServer(scope))
+                .await
+                .map_err(safe_runtime_error)
+        })
     }
 
     fn mutate<'a>(
@@ -574,6 +586,11 @@ impl NativeEditStatusService {
         include_app_use: bool,
     ) -> Result<NativeEditStatus, NativeEditApiError> {
         let contract = self.probe_contract(scope, bearer).await;
+        if let Some(runtime) = &self.runtime {
+            runtime
+                .refresh_working_accounting_if_stale(STATUS_ACCOUNTING_REFRESH_MAX_AGE)
+                .await;
+        }
         let inventory = if let Some(runtime) = &self.runtime {
             runtime.inventory(&scope.runtime_scope()).await
         } else {
@@ -595,8 +612,9 @@ impl NativeEditStatusService {
             .into_iter()
             .partition(|session| !matches!(session.lifecycle, TargetLifecycle::Removed { .. }));
         // Compute aggregate toolbar status across ALL active sessions before list truncation
-        // so older attention items past session #64 are never hidden.
-        let overall_status = project_overall_status(&all_active, 0);
+        // so older attention items past session #64 are never hidden. Never leak device-global
+        // recovery or migration counts into one account's scoped browser status.
+        let overall_status = project_overall_status(&all_active, 0, 0);
 
         let mut recent = removed;
         recent.truncate(MAX_RECENT_SESSIONS);
@@ -656,7 +674,6 @@ impl NativeEditStatusService {
 
         let storage = if let Some(runtime) = &self.runtime {
             let summary = runtime.storage_summary().await;
-            let estimated_reclaimed = crate::sync::status_projection::format_bytes_human(reclaimable_bytes);
             Some(NativeEditStorageStatus {
                 used_bytes: Some(summary.total_charged),
                 budget_bytes: summary.budget_bytes,
@@ -667,9 +684,6 @@ impl NativeEditStatusService {
                     id: NativeEditStorageActionId::RemoveStoppedLocalCopies,
                     safe: true,
                     confirmation_required: true,
-                    confirmation_message: Some(format!(
-                        "Close affected documents before continuing. Only stopped, confirmed-clean local copies will be removed (estimated reclaimed space: {estimated_reclaimed})."
-                    )),
                 }],
             })
         } else {
@@ -1026,7 +1040,12 @@ impl NativeEditStatusService {
         })
     }
 
-    pub async fn download(&self, scope: &VerifiedNativeEditScope, session_id: &str) -> Result<(PathBuf, String, u64), NativeEditApiError> {
+    pub async fn create_download_intent(
+        &self,
+        pairing: &PairingState,
+        scope: &VerifiedNativeEditScope,
+        session_id: &str,
+    ) -> Result<NativeEditDownloadIntentResponse, NativeEditApiError> {
         if !valid_session_id(session_id) {
             return Err(NativeEditApiError::invalid_session());
         }
@@ -1039,6 +1058,9 @@ impl NativeEditStatusService {
             .find(|session| session.session_id == session_id)
             .ok_or_else(NativeEditApiError::session_not_found)?;
         require_session_server(scope, &view)?;
+        if view.lifecycle != TargetLifecycle::Active {
+            return Err(NativeEditApiError::snapshot_unavailable());
+        }
         if !valid_basename(&view.original_name) {
             return Err(NativeEditApiError::invalid_session());
         }
@@ -1057,7 +1079,102 @@ impl NativeEditStatusService {
         if !metadata.is_file() {
             return Err(NativeEditApiError::snapshot_unavailable());
         }
-        Ok((path, view.original_name, metadata.len()))
+
+        let token = Uuid::new_v4().to_string();
+        let mut intents = pairing
+            .download_intents
+            .lock()
+            .map_err(|_| NativeEditApiError::runtime_unavailable())?;
+        intents.retain(|_, intent| intent.expires_at > Instant::now());
+        if intents.len() >= MAX_DOWNLOAD_INTENTS {
+            return Err(NativeEditApiError::new(
+                StatusCode::TOO_MANY_REQUESTS,
+                "native_edit_too_many_download_intents",
+                "Too many active download intents.",
+            ));
+        }
+        intents.insert(
+            token.clone(),
+            DownloadIntent {
+                origin: scope.browser_origin.clone(),
+                target: DownloadIntentTarget::NativeEditSnapshot {
+                    account_id: scope.account_id.clone(),
+                    server_url: scope.server_url.clone(),
+                    session_id: session_id.to_string(),
+                    snapshot_id,
+                    original_name: view.original_name,
+                },
+                expires_at: Instant::now() + NATIVE_EDIT_DOWNLOAD_INTENT_TTL,
+            },
+        );
+        Ok(NativeEditDownloadIntentResponse {
+            url: format!("/api/download-intents/{token}"),
+        })
+    }
+
+    /// Stream one exact `(scope, session_id, snapshot_id)` snapshot during
+    /// single-use `DownloadIntent` redemption. Never substitutes a newer
+    /// snapshot and fails closed with `404` if discarded, superseded, or removed.
+    pub async fn stream_snapshot_download(
+        &self,
+        account_id: &str,
+        server_url: &str,
+        session_id: &str,
+        snapshot_id: &str,
+        original_name: &str,
+    ) -> Result<Response, NativeEditApiError> {
+        if !valid_session_id(session_id) || !valid_basename(original_name) || snapshot_id.is_empty() {
+            return Err(NativeEditApiError::snapshot_unavailable());
+        }
+        let runtime = self.runtime.as_ref().ok_or_else(NativeEditApiError::snapshot_unavailable)?;
+        let normalized_server = normalize_server_url(server_url).map_err(|_| NativeEditApiError::snapshot_unavailable())?;
+        let runtime_scope = AutomaticRuntimeScope {
+            account_id: account_id.to_string(),
+            server_scope: normalized_server.clone(),
+        };
+        let view = runtime
+            .inventory(&runtime_scope)
+            .await
+            .into_iter()
+            .find(|session| session.session_id == session_id)
+            .ok_or_else(NativeEditApiError::snapshot_unavailable)?;
+        if view.lifecycle != TargetLifecycle::Active
+            || normalize_server_url(&view.server_url).ok().as_deref() != Some(normalized_server.as_str())
+        {
+            return Err(NativeEditApiError::snapshot_unavailable());
+        }
+        let path = runtime
+            .snapshot_path(&runtime_scope, session_id, snapshot_id)
+            .await
+            .map_err(|_| NativeEditApiError::snapshot_unavailable())?;
+        let file = File::open(&path).await.map_err(|_| NativeEditApiError::snapshot_unavailable())?;
+        let metadata = file.metadata().await.map_err(|_| NativeEditApiError::snapshot_unavailable())?;
+        if !metadata.is_file() {
+            return Err(NativeEditApiError::snapshot_unavailable());
+        }
+        let disposition = content_disposition(original_name);
+        let mut response = Response::new(Body::from_stream(ReaderStream::new(file)));
+        response
+            .headers_mut()
+            .insert(header::CONTENT_TYPE, HeaderValue::from_static("application/octet-stream"));
+        response.headers_mut().insert(
+            header::CONTENT_DISPOSITION,
+            HeaderValue::from_str(&disposition).map_err(|_| NativeEditApiError::snapshot_unavailable())?,
+        );
+        response.headers_mut().insert(
+            header::CONTENT_LENGTH,
+            HeaderValue::from_str(&metadata.len().to_string()).map_err(|_| NativeEditApiError::snapshot_unavailable())?,
+        );
+        response
+            .headers_mut()
+            .insert(header::CACHE_CONTROL, HeaderValue::from_static("private, no-store"));
+        response
+            .headers_mut()
+            .insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+        response
+            .headers_mut()
+            .insert(header::REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
+        Ok(response)
     }
 
     pub async fn perform_storage_action(
@@ -1073,76 +1190,42 @@ impl NativeEditStatusService {
         }
         let runtime = self.runtime.as_ref().ok_or_else(NativeEditApiError::runtime_unavailable)?;
         let runtime_scope = scope.runtime_scope();
-        let mut sessions = runtime
-            .inventory(&runtime_scope)
+        let raw_outcomes = runtime
+            .remove_stopped_local_copies(&runtime_scope)
             .await
-            .into_iter()
-            .filter(|session| !matches!(session.lifecycle, TargetLifecycle::Removed { .. }))
-            .collect::<Vec<_>>();
-        sessions.sort_by_key(|session| std::cmp::Reverse(session.state_changed_at_epoch_seconds));
-
-        let stopped_ids = sessions
-            .iter()
-            .filter(|session| session.observation == ObservationState::NotWatching)
-            .map(|session| session.session_id.clone())
-            .collect::<Vec<_>>();
-        let mut health = BTreeMap::new();
-        for ids in stopped_ids.chunks(MAX_CURRENT_SESSIONS) {
-            health.extend(runtime.health(&runtime_scope, ids, true).await);
-        }
-        let mut outcomes = Vec::with_capacity(sessions.len());
-        for session in sessions {
-            require_session_server(scope, &session)?;
-            if !valid_basename(&session.original_name) {
-                outcomes.push(NativeEditStorageOutcome {
-                    session_id: session.session_id,
-                    original_name: "Unavailable".to_string(),
-                    result: NativeEditStorageOutcomeResult::Kept,
-                    reason: "The retained name could not be safely presented.".to_string(),
-                });
-                continue;
-            }
-            if session.observation != ObservationState::NotWatching {
-                outcomes.push(kept_outcome(&session, "The local copy is still watching for edits."));
-                continue;
-            }
-            let Some(health) = health.get(&session.session_id) else {
-                outcomes.push(kept_outcome(&session, "The local copy could not be verified for safe removal."));
-                continue;
+            .map_err(NativeEditApiError::action_rejected)?;
+        let mut outcomes = Vec::with_capacity(raw_outcomes.len());
+        for outcome in raw_outcomes {
+            let safe_name = if valid_basename(&outcome.original_name) {
+                outcome.original_name
+            } else {
+                "Unavailable".to_string()
             };
-            let health = sanitize_runtime_health(health.clone());
-            if health.local_safety != AutomaticLocalSafety::VerifiedSafe {
-                outcomes.push(kept_outcome(&session, "The local copy is not confirmed clean."));
-                continue;
-            }
-            if matches!(health.app_use, AutomaticApplicationUse::InUse(_)) {
-                outcomes.push(kept_outcome(&session, "A native application is still using the local copy."));
-                continue;
-            }
-            if matches!(health.app_use, AutomaticApplicationUse::Unavailable) {
-                outcomes.push(kept_outcome(&session, "Application use could not be safely verified."));
-                continue;
-            }
-            match runtime
-                .mutate(&runtime_scope, &session.session_id, RuntimeMutation::RemoveLocalCopy)
-                .await
-            {
-                Ok(_) => {
-                    self.invalidate_health_cache(scope, &session.session_id);
-                    outcomes.push(NativeEditStorageOutcome {
-                        session_id: session.session_id,
-                        original_name: session.original_name,
-                        result: NativeEditStorageOutcomeResult::Removed,
-                        reason: "The stopped local copy was confirmed clean and removed.".to_string(),
-                    });
+            let (result, reason_code, reason) = match outcome.status {
+                BulkRemovalOutcomeStatus::Removed => {
+                    self.invalidate_health_cache(scope, &outcome.session_id);
+                    (
+                        NativeEditStorageOutcomeResult::Removed,
+                        None,
+                        "The stopped local copy was confirmed clean and removed.".to_string(),
+                    )
                 }
-                Err(_) => outcomes.push(NativeEditStorageOutcome {
-                    session_id: session.session_id,
-                    original_name: session.original_name,
-                    result: NativeEditStorageOutcomeResult::Kept,
-                    reason: "The local copy could not be safely removed; no other file was changed.".to_string(),
-                }),
-            }
+                BulkRemovalOutcomeStatus::Kept => {
+                    let code = outcome.reason_code.unwrap_or("check_inconclusive");
+                    (
+                        NativeEditStorageOutcomeResult::Kept,
+                        Some(code.to_string()),
+                        storage_outcome_fallback_reason(code).to_string(),
+                    )
+                }
+            };
+            outcomes.push(NativeEditStorageOutcome {
+                session_id: outcome.session_id,
+                original_name: safe_name,
+                result,
+                reason_code,
+                reason,
+            });
         }
 
         let removed = outcomes
@@ -1160,9 +1243,18 @@ impl NativeEditStatusService {
     }
 }
 
+#[derive(Clone)]
+pub struct NativeEditPairingState(pub Arc<PairingState>);
+
 impl FromRef<Arc<AppState>> for NativeEditStatusService {
     fn from_ref(state: &Arc<AppState>) -> Self {
         state.native_edit_status.clone()
+    }
+}
+
+impl FromRef<Arc<AppState>> for NativeEditPairingState {
+    fn from_ref(state: &Arc<AppState>) -> Self {
+        Self(Arc::clone(&state.pairing))
     }
 }
 
@@ -1353,7 +1445,6 @@ fn project_session(
             id: item.id,
             safe: item.safe,
             confirmation_required: item.confirmation_required,
-            confirmation_message: item.confirmation_message,
             requires_explicit_discard_confirmation: item.requires_explicit_discard_confirmation,
         })
         .collect();
@@ -1401,7 +1492,6 @@ fn build_session_actions(view: &AutomaticSessionView, control: &AutomaticSession
         id: item.id,
         safe: item.safe,
         confirmation_required: item.confirmation_required,
-        confirmation_message: item.confirmation_message,
         requires_explicit_discard_confirmation: item.requires_explicit_discard_confirmation,
     })
     .collect()
@@ -1479,12 +1569,20 @@ fn require_session_server(scope: &VerifiedNativeEditScope, view: &AutomaticSessi
     Ok(())
 }
 
-fn kept_outcome(session: &AutomaticSessionView, reason: &str) -> NativeEditStorageOutcome {
-    NativeEditStorageOutcome {
-        session_id: session.session_id.clone(),
-        original_name: session.original_name.clone(),
-        result: NativeEditStorageOutcomeResult::Kept,
-        reason: reason.to_string(),
+fn storage_outcome_fallback_reason(reason_code: &str) -> &'static str {
+    match reason_code {
+        "watching" => "The local copy is still watching for edits.",
+        "working_file_missing" => "The retained working copy is missing.",
+        "digest_mismatch" => "The local copy has unconfirmed changes.",
+        "app_in_use" => "A native application is still using the local copy.",
+        "pending_capture" => "A protected local capture is still in progress.",
+        "pending_snapshot" => "A captured edit snapshot is still waiting to sync.",
+        "uncertain_publication" => "A previous save result is still uncertain.",
+        "local_only_pause" => "The local copy is paused local-only.",
+        "needs_attention" => "This local copy requires attention before removal.",
+        "no_confirmed_baseline" => "Companion has no confirmed SMB baseline for this copy.",
+        "already_removed" => "The local copy was already removed.",
+        _ => "The local copy could not be verified for safe removal.",
     }
 }
 
@@ -1778,15 +1876,27 @@ pub struct NativeEditStorageActionRequest {
     action: NativeEditStorageActionId,
 }
 
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NativeEditDownloadIntentRequest {
+    account_id: String,
+    server_url: String,
+    contract_version: u32,
+}
+
 pub fn routes<S>() -> Router<S>
 where
     S: Clone + Send + Sync + 'static,
     NativeEditStatusService: FromRef<S>,
+    NativeEditPairingState: FromRef<S>,
 {
     Router::new()
         .route("/api/native-edit/v1/status", get(status))
         .route("/api/native-edit/v1/sessions/{session_id}/action", post(session_action))
-        .route("/api/native-edit/v1/sessions/{session_id}/download", get(download))
+        .route(
+            "/api/native-edit/v1/sessions/{session_id}/download-intent",
+            post(create_download_intent),
+        )
         .route("/api/native-edit/v1/storage/action", post(storage_action))
         .layer(axum::middleware::from_fn(require_bearer_header))
 }
@@ -1852,35 +1962,19 @@ async fn storage_action(
     service.perform_storage_action(&scope, &bearer, request.action).await.map(Json)
 }
 
-async fn download(
+async fn create_download_intent(
     State(service): State<NativeEditStatusService>,
+    State(NativeEditPairingState(pairing)): State<NativeEditPairingState>,
     headers: HeaderMap,
     Path(session_id): Path<String>,
-    Query(query): Query<NativeEditScopeQuery>,
-) -> Result<Response, NativeEditApiError> {
-    let (scope, _) = service.authorize_scope(&headers, &query.account_id, &query.server_url).await?;
-    let (path, original_name, length) = service.download(&scope, &session_id).await?;
-    let file = File::open(&path).await.map_err(|_| NativeEditApiError::snapshot_unavailable())?;
-    let disposition = content_disposition(&original_name);
-    let mut response = Response::new(Body::from_stream(ReaderStream::new(file)));
-    response
-        .headers_mut()
-        .insert(header::CONTENT_TYPE, HeaderValue::from_static("application/octet-stream"));
-    response.headers_mut().insert(
-        header::CONTENT_DISPOSITION,
-        HeaderValue::from_str(&disposition).map_err(|_| NativeEditApiError::snapshot_unavailable())?,
-    );
-    response.headers_mut().insert(
-        header::CONTENT_LENGTH,
-        HeaderValue::from_str(&length.to_string()).map_err(|_| NativeEditApiError::snapshot_unavailable())?,
-    );
-    response
-        .headers_mut()
-        .insert(header::CACHE_CONTROL, HeaderValue::from_static("private, no-store"));
-    response
-        .headers_mut()
-        .insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
-    Ok(response)
+    Json(request): Json<NativeEditDownloadIntentRequest>,
+) -> Result<Json<NativeEditDownloadIntentResponse>, NativeEditApiError> {
+    let (scope, _) = service.authorize_scope(&headers, &request.account_id, &request.server_url).await?;
+    require_contract_request(request.contract_version)?;
+    service
+        .create_download_intent(&pairing, &scope, &session_id)
+        .await
+        .map(Json)
 }
 
 fn require_contract_request(version: u32) -> Result<(), NativeEditApiError> {
@@ -2033,6 +2127,75 @@ mod tests {
             Box::pin(async move { storage })
         }
 
+        fn refresh_working_accounting_if_stale<'a>(&'a self, _max_age: Duration) -> RuntimeFuture<'a, ()> {
+            Box::pin(async {})
+        }
+
+        fn remove_stopped_local_copies<'a>(
+            &'a self,
+            scope: &'a AutomaticRuntimeScope,
+        ) -> RuntimeFuture<'a, Result<Vec<BulkRemovalOutcome>, String>> {
+            let sessions = self
+                .sessions
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|session| {
+                    session.account_id == scope.account_id
+                        && session.server_scope == scope.server_scope
+                        && !matches!(session.lifecycle, TargetLifecycle::Removed { .. })
+                })
+                .cloned()
+                .collect::<Vec<_>>();
+            let health_map = self.health.lock().unwrap().clone();
+            let mut outcomes = Vec::new();
+            for session in sessions {
+                if session.observation != ObservationState::NotWatching {
+                    outcomes.push(BulkRemovalOutcome {
+                        session_id: session.session_id,
+                        original_name: session.original_name,
+                        status: BulkRemovalOutcomeStatus::Kept,
+                        reason_code: Some("watching"),
+                    });
+                    continue;
+                }
+                match health_map.get(&session.session_id) {
+                    Some(health)
+                        if health.local_safety == AutomaticLocalSafety::VerifiedSafe
+                            && matches!(health.app_use, AutomaticApplicationUse::None) =>
+                    {
+                        self.mutations
+                            .lock()
+                            .unwrap()
+                            .push(format!("{}:remove_local_copy", session.session_id));
+                        outcomes.push(BulkRemovalOutcome {
+                            session_id: session.session_id,
+                            original_name: session.original_name,
+                            status: BulkRemovalOutcomeStatus::Removed,
+                            reason_code: None,
+                        });
+                    }
+                    Some(health) if matches!(health.app_use, AutomaticApplicationUse::InUse(_)) => {
+                        outcomes.push(BulkRemovalOutcome {
+                            session_id: session.session_id,
+                            original_name: session.original_name,
+                            status: BulkRemovalOutcomeStatus::Kept,
+                            reason_code: Some("app_in_use"),
+                        });
+                    }
+                    _ => {
+                        outcomes.push(BulkRemovalOutcome {
+                            session_id: session.session_id,
+                            original_name: session.original_name,
+                            status: BulkRemovalOutcomeStatus::Kept,
+                            reason_code: Some("check_inconclusive"),
+                        });
+                    }
+                }
+            }
+            Box::pin(async move { Ok(outcomes) })
+        }
+
         fn mutate<'a>(
             &'a self,
             _scope: &'a AutomaticRuntimeScope,
@@ -2105,7 +2268,7 @@ mod tests {
                 "contract_version": "v1",
                 "supported": true,
                 "new_publications_enabled": true,
-                "minimum_companion_version": "3.0.22",
+                "minimum_companion_version": "4.0.0",
                 "receipt_lookup_enabled": true
             }))
             .into_response(),
@@ -2135,11 +2298,18 @@ mod tests {
     #[derive(Clone)]
     struct RouteState {
         service: NativeEditStatusService,
+        pairing: Arc<PairingState>,
     }
 
     impl FromRef<RouteState> for NativeEditStatusService {
         fn from_ref(state: &RouteState) -> Self {
             state.service.clone()
+        }
+    }
+
+    impl FromRef<RouteState> for NativeEditPairingState {
+        fn from_ref(state: &RouteState) -> Self {
+            Self(Arc::clone(&state.pairing))
         }
     }
 
@@ -2213,12 +2383,54 @@ mod tests {
         format!("/api/native-edit/v1/status?{query}").parse().unwrap()
     }
 
-    fn test_router(service: NativeEditStatusService, origin: &str) -> Router {
+    fn test_router_with_pairing(service: NativeEditStatusService, origin: &str) -> (Router, Arc<PairingState>) {
         let pairing = Arc::new(PairingState::new_with_memory_keychain());
         pairing.set_test_secret(origin, HMAC_SECRET);
-        routes::<RouteState>()
-            .layer(middleware::from_fn_with_state(Arc::clone(&pairing), auth::require_auth))
-            .with_state(RouteState { service })
+        let router = Router::new()
+            .route(
+                "/api/download-intents/{token}",
+                get(|State(state): State<RouteState>, Path(token): Path<String>| async move {
+                    let intent = state
+                        .pairing
+                        .download_intents
+                        .lock()
+                        .unwrap()
+                        .remove(&token)
+                        .filter(|intent| intent.expires_at > Instant::now());
+                    let Some(intent) = intent else {
+                        return StatusCode::NOT_FOUND.into_response();
+                    };
+                    if !state.pairing.is_origin_paired(&intent.origin) {
+                        return StatusCode::NOT_FOUND.into_response();
+                    }
+                    match intent.target {
+                        DownloadIntentTarget::NativeEditSnapshot {
+                            account_id,
+                            server_url,
+                            session_id,
+                            snapshot_id,
+                            original_name,
+                        } => state
+                            .service
+                            .stream_snapshot_download(&account_id, &server_url, &session_id, &snapshot_id, &original_name)
+                            .await
+                            .map_or_else(|_| StatusCode::NOT_FOUND.into_response(), IntoResponse::into_response),
+                        DownloadIntentTarget::LocalDrive { .. } => StatusCode::NOT_FOUND.into_response(),
+                    }
+                }),
+            )
+            .merge(
+                routes::<RouteState>().layer(middleware::from_fn_with_state(Arc::clone(&pairing), auth::require_auth)),
+            )
+            .with_state(RouteState {
+                service,
+                pairing: Arc::clone(&pairing),
+            });
+        (router, pairing)
+    }
+
+    fn test_router(service: NativeEditStatusService, origin: &str) -> Router {
+        test_router_with_pairing(service, origin).0
     }
 
     #[test]
@@ -2302,11 +2514,16 @@ mod tests {
                 ),
             ),
             (
-                format!("/api/native-edit/v1/sessions/{SESSION_ID}/download?{}", uri.query().unwrap())
-                    .parse()
+                format!("/api/native-edit/v1/sessions/{SESSION_ID}/download-intent").parse().unwrap(),
+                Method::POST,
+                Body::from(
+                    serde_json::to_vec(&serde_json::json!({
+                        "account_id": ACCOUNT_ID,
+                        "server_url": origin,
+                        "contract_version": 1
+                    }))
                     .unwrap(),
-                Method::GET,
-                Body::empty(),
+                ),
             ),
             (
                 "/api/native-edit/v1/storage/action".parse().unwrap(),
@@ -2897,37 +3114,87 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn download_streams_authorized_snapshot_with_original_basename() {
+    async fn download_intent_streams_exact_snapshot_once_and_rejects_reuse_expiry_unpaired_and_stale() {
         let (origin, _state, handle) = backend(BackendMode::Valid).await;
         let temporary = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
-        let snapshot = temporary.path().join("private-snapshot");
-        tokio::fs::write(&snapshot, b"edited-copy").await.unwrap();
+        let snapshot_v1 = temporary.path().join("private-snapshot-v1");
+        let snapshot_v2 = temporary.path().join("private-snapshot-v2");
+        tokio::fs::write(&snapshot_v1, b"edited-copy").await.unwrap();
+        tokio::fs::write(&snapshot_v2, b"newer-copy").await.unwrap();
         let runtime = Arc::new(FakeRuntime::with_session(runtime_session(&origin)));
         runtime.controls.lock().unwrap().insert(
             SESSION_ID.to_string(),
             AutomaticSessionControl {
-                download_snapshot_id: Some("snapshot-safe".to_string()),
+                download_snapshot_id: Some("snapshot-v1".to_string()),
                 ..AutomaticSessionControl::default()
             },
         );
-        runtime.snapshot_paths.lock().unwrap().insert("snapshot-safe".to_string(), snapshot);
-        let service = NativeEditStatusService::for_test(SambeeHttpClientStore::default(), Some(runtime as Arc<dyn NativeEditRuntimePort>));
-        let router = test_router(service, &origin);
-        let download_uri: Uri = format!(
+        runtime
+            .snapshot_paths
+            .lock()
+            .unwrap()
+            .insert("snapshot-v1".to_string(), snapshot_v1.clone());
+        let service = NativeEditStatusService::for_test(
+            SambeeHttpClientStore::default(),
+            Some(runtime.clone() as Arc<dyn NativeEditRuntimePort>),
+        );
+        let (router, pairing) = test_router_with_pairing(service, &origin);
+
+        // Old buffered GET /download route no longer exists.
+        let legacy_download_uri: Uri = format!(
             "/api/native-edit/v1/sessions/{SESSION_ID}/download?{}",
             status_uri(&origin, ACCOUNT_ID).query().unwrap()
         )
         .parse()
         .unwrap();
-        let response = router
+        let legacy_resp = router
+            .clone()
             .oneshot(sign_request(
                 Method::GET,
-                &download_uri,
+                &legacy_download_uri,
                 &origin,
                 HMAC_SECRET,
                 Some(ACCESS_TOKEN),
                 Body::empty(),
             ))
+            .await
+            .unwrap();
+        assert_eq!(legacy_resp.status(), StatusCode::NOT_FOUND);
+
+        let intent_uri: Uri = format!("/api/native-edit/v1/sessions/{SESSION_ID}/download-intent")
+            .parse()
+            .unwrap();
+        let make_intent_request = || {
+            sign_request(
+                Method::POST,
+                &intent_uri,
+                &origin,
+                HMAC_SECRET,
+                Some(ACCESS_TOKEN),
+                Body::from(
+                    serde_json::to_vec(&serde_json::json!({
+                        "account_id": ACCOUNT_ID,
+                        "server_url": origin,
+                        "contract_version": 1
+                    }))
+                    .unwrap(),
+                ),
+            )
+        };
+
+        // 1. Mint intent and redeem once -> streams exact bytes with safe download headers.
+        let intent_response = router.clone().oneshot(make_intent_request()).await.unwrap();
+        assert_eq!(intent_response.status(), StatusCode::OK);
+        let intent_body: serde_json::Value = serde_json::from_slice(
+            &to_bytes(intent_response.into_body(), usize::MAX).await.unwrap(),
+        )
+        .unwrap();
+        let download_url = intent_body["url"].as_str().unwrap().to_string();
+        assert!(download_url.starts_with("/api/download-intents/"));
+
+        let response = router
+            .clone()
+            .oneshot(Request::builder().uri(&download_url).body(Body::empty()).unwrap())
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::OK);
@@ -2936,7 +3203,108 @@ mod tests {
             "attachment; filename*=UTF-8''Original%20Report.docx"
         );
         assert_eq!(response.headers()[header::CONTENT_LENGTH], "11");
+        assert_eq!(response.headers()[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
+        assert_eq!(response.headers()[header::CACHE_CONTROL], "private, no-store");
+        assert_eq!(response.headers()[header::REFERRER_POLICY], "no-referrer");
         assert_eq!(to_bytes(response.into_body(), usize::MAX).await.unwrap().as_ref(), b"edited-copy");
+
+        // 2. Single-use: redeeming the same token a second time returns 404.
+        let replay = router
+            .clone()
+            .oneshot(Request::builder().uri(&download_url).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(replay.status(), StatusCode::NOT_FOUND);
+
+        // 3. Exact snapshot binding: if snapshot-v1 is superseded by snapshot-v2, redemption returns 404 (never substitutes v2).
+        let intent2_resp = router.clone().oneshot(make_intent_request()).await.unwrap();
+        let intent2_url = serde_json::from_slice::<serde_json::Value>(
+            &to_bytes(intent2_resp.into_body(), usize::MAX).await.unwrap(),
+        )
+        .unwrap()["url"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        runtime.snapshot_paths.lock().unwrap().remove("snapshot-v1");
+        runtime
+            .snapshot_paths
+            .lock()
+            .unwrap()
+            .insert("snapshot-v2".to_string(), snapshot_v2);
+        runtime.controls.lock().unwrap().insert(
+            SESSION_ID.to_string(),
+            AutomaticSessionControl {
+                download_snapshot_id: Some("snapshot-v2".to_string()),
+                ..AutomaticSessionControl::default()
+            },
+        );
+        let superseded = router
+            .clone()
+            .oneshot(Request::builder().uri(&intent2_url).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(superseded.status(), StatusCode::NOT_FOUND);
+
+        // 4. Expired intent returns 404.
+        let intent3_resp = router.clone().oneshot(make_intent_request()).await.unwrap();
+        let intent3_url = serde_json::from_slice::<serde_json::Value>(
+            &to_bytes(intent3_resp.into_body(), usize::MAX).await.unwrap(),
+        )
+        .unwrap()["url"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let token3 = intent3_url.strip_prefix("/api/download-intents/").unwrap().to_string();
+        pairing
+            .download_intents
+            .lock()
+            .unwrap()
+            .get_mut(&token3)
+            .unwrap()
+            .expires_at = Instant::now() - Duration::from_secs(1);
+        let expired = router
+            .clone()
+            .oneshot(Request::builder().uri(&intent3_url).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(expired.status(), StatusCode::NOT_FOUND);
+
+        // 5. Removed session returns 404 even if intent was minted while active.
+        let intent4_resp = router.clone().oneshot(make_intent_request()).await.unwrap();
+        let intent4_url = serde_json::from_slice::<serde_json::Value>(
+            &to_bytes(intent4_resp.into_body(), usize::MAX).await.unwrap(),
+        )
+        .unwrap()["url"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        runtime.sessions.lock().unwrap()[0].lifecycle = TargetLifecycle::Removed {
+            removed_at_epoch_seconds: 1_780_000_001,
+            reason: crate::sync::automatic::RemovalReason::UserRequested,
+        };
+        let removed = router
+            .clone()
+            .oneshot(Request::builder().uri(&intent4_url).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(removed.status(), StatusCode::NOT_FOUND);
+
+        // 6. Unpaired origin rejects redemption with 404.
+        runtime.sessions.lock().unwrap()[0].lifecycle = TargetLifecycle::Active;
+        let intent5_resp = router.clone().oneshot(make_intent_request()).await.unwrap();
+        let intent5_url = serde_json::from_slice::<serde_json::Value>(
+            &to_bytes(intent5_resp.into_body(), usize::MAX).await.unwrap(),
+        )
+        .unwrap()["url"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        pairing.unpair_for_test(&origin).unwrap();
+        let unpaired = router
+            .oneshot(Request::builder().uri(&intent5_url).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(unpaired.status(), StatusCode::NOT_FOUND);
         handle.abort();
     }
 
@@ -2955,10 +3323,27 @@ mod tests {
             session.local_name = "Keep Me.docx".to_string();
             session
         };
+        let other_account_stopped = {
+            let mut session = runtime_session(&origin);
+            session.session_id = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc".to_string();
+            session.account_id = OTHER_ACCOUNT_ID.to_string();
+            session.original_name = "Other Account.docx".to_string();
+            session.local_name = "Other Account.docx".to_string();
+            session.observation = ObservationState::NotWatching;
+            session
+        };
         let runtime = Arc::new(FakeRuntime::default());
-        *runtime.sessions.lock().unwrap() = vec![stopped, watching];
+        *runtime.sessions.lock().unwrap() = vec![stopped, watching, other_account_stopped];
         runtime.health.lock().unwrap().insert(
             SESSION_ID.to_string(),
+            AutomaticSessionHealth {
+                local_safety: AutomaticLocalSafety::VerifiedSafe,
+                app_use: AutomaticApplicationUse::None,
+                discard_review: None,
+            },
+        );
+        runtime.health.lock().unwrap().insert(
+            "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc".to_string(),
             AutomaticSessionHealth {
                 local_safety: AutomaticLocalSafety::VerifiedSafe,
                 app_use: AutomaticApplicationUse::None,
@@ -2984,7 +3369,9 @@ mod tests {
             .unwrap();
         assert_eq!(result.outcomes.len(), 2);
         assert_eq!(result.outcomes[0].result, NativeEditStorageOutcomeResult::Removed);
+        assert_eq!(result.outcomes[0].reason_code, None);
         assert_eq!(result.outcomes[1].result, NativeEditStorageOutcomeResult::Kept);
+        assert_eq!(result.outcomes[1].reason_code.as_deref(), Some("watching"));
         assert_eq!(
             runtime.mutations.lock().unwrap().as_slice(),
             &[format!("{SESSION_ID}:remove_local_copy")]
@@ -2994,12 +3381,12 @@ mod tests {
 
     #[test]
     fn version_comparison_matches_backend_major_and_prerelease_rules() {
-        assert!(version_at_least("3.0.22", "3.0.22"));
-        assert!(version_at_least("3.0.23-beta.1", "3.0.22"));
-        assert!(version_at_least("4.0.0", "3.0.22"));
-        assert!(version_at_least("4.0.0-beta.1", "3.0.22"));
-        assert!(!version_at_least("3.0.22-rc.1", "3.0.22"));
-        assert!(!version_at_least("3.0.21", "3.0.22"));
+        assert!(version_at_least("4.0.0", "4.0.0"));
+        assert!(version_at_least("4.0.1-beta.1", "4.0.0"));
+        assert!(version_at_least("5.0.0", "4.0.0"));
+        assert!(!version_at_least("4.0.0-rc.1", "4.0.0"));
+        assert!(!version_at_least("3.0.22", "4.0.0"));
+        assert!(!version_at_least("3.0.21", "4.0.0"));
     }
 
     #[test]

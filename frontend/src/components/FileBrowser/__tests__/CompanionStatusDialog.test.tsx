@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { useRef, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { UseCompanionNativeEditStatusResult } from "../../../hooks/useCompanionNativeEditStatus";
+import { authSession } from "../../../services/authSession";
 import { renderWithStyles } from "../../../test/utils/renderWithStyles";
 import { SambeeThemeProvider } from "../../../theme/ThemeContext";
 import type { CompanionNativeEditSession, CompanionNativeEditStatus } from "../../../types/companionNativeEdit";
@@ -28,19 +29,18 @@ function session(overrides: Partial<CompanionNativeEditSession> = {}): Companion
     sizeBytes: 12_345,
     reclaimableBytes: 12_345,
     actions: [
-      { id: "stop_watching", safe: true, confirmationRequired: false, confirmationMessage: null },
-      { id: "retry_sync", safe: true, confirmationRequired: false, confirmationMessage: null },
-      { id: "check_publication_status", safe: true, confirmationRequired: false, confirmationMessage: null },
-      { id: "download_edited_copy", safe: true, confirmationRequired: false, confirmationMessage: null },
-      { id: "save_as_copy", safe: true, confirmationRequired: false, confirmationMessage: null },
+      { id: "stop_watching", safe: true, confirmationRequired: false },
+      { id: "retry_sync", safe: true, confirmationRequired: false },
+      { id: "check_publication_status", safe: true, confirmationRequired: false },
+      { id: "download_edited_copy", safe: true, confirmationRequired: false },
+      { id: "save_as_copy", safe: true, confirmationRequired: false },
       {
         id: "discard_local_edits",
         safe: true,
         confirmationRequired: true,
-        confirmationMessage: "Close Report 2026.final.docx before continuing. Companion will discard the retained local version.",
         requiresExplicitDiscardConfirmation: true,
       },
-      { id: "resume_watching", safe: false, confirmationRequired: false, confirmationMessage: null },
+      { id: "resume_watching", safe: false, confirmationRequired: false },
     ],
     discardReclaimableBytes: 24_690,
     conflictCopyConfirmed: false,
@@ -81,7 +81,6 @@ function activity(overrides: Partial<CompanionNativeEditStatus> = {}): Companion
           id: "remove_stopped_local_copies",
           safe: true,
           confirmationRequired: true,
-          confirmationMessage: "Only stopped, confirmed-clean copies will be removed. This action does not delete backups or SMB files.",
         },
       ],
     },
@@ -91,33 +90,38 @@ function activity(overrides: Partial<CompanionNativeEditStatus> = {}): Companion
 
 function result(overrides: Partial<UseCompanionNativeEditStatusResult> = {}): UseCompanionNativeEditStatusResult {
   return {
-    status: { status: "watching", reason: "Companion is watching a local working copy." },
+    status: { status: "watching", reasonCode: "watching", reason: "Companion is watching a local working copy." },
     activity: activity(),
     scope: { accountId: "account-1", serverUrl: "https://sambee.example.com" },
     loading: false,
     nativeSmbEditCapability: { state: "supported", contractVersion: 1, reason: "Supported" },
     refresh: vi.fn().mockResolvedValue(undefined),
-    performAction: vi.fn().mockResolvedValue({ accepted: true, message: "Watching stopped.", resultPath: null, status: null }),
+    performAction: vi.fn().mockResolvedValue({ accepted: true, message: "Automatic watching stopped.", resultPath: null, status: null }),
     performStorageAction: vi.fn().mockResolvedValue({
       accepted: true,
-      message: "Removed 1 stopped local copy and kept 1 copy.",
+      message: "Removed 1 stopped local copy/copies and kept 1.",
       outcomes: [
         {
           sessionId: "session-1",
           originalName: "Report 2026.final.docx",
           result: "removed",
+          reasonCode: null,
           reason: "The copy was stopped and confirmed clean.",
         },
         {
           sessionId: "session-2",
           originalName: "Draft.docx",
           result: "kept",
+          reasonCode: "needs_attention",
           reason: "The local edit needs attention.",
         },
       ],
       status: null,
     }),
-    download: vi.fn().mockResolvedValue({ blob: new Blob(["edited"]), fileName: "Report 2026.final.docx" }),
+    download: vi.fn().mockResolvedValue({
+      url: "http://localhost:21549/api/download-intents/intent-token-1",
+      fileName: "Report 2026.final.docx",
+    }),
     ...overrides,
   };
 }
@@ -240,19 +244,11 @@ describe("CompanionStatusDialog", () => {
 
     await user.click(screen.getByRole("button", { name: "Stop watching" }));
     await waitFor(() => expect(status.performAction).toHaveBeenCalledWith("session-1", "stop_watching"));
-    expect(await screen.findByText("Watching stopped.")).toBeInTheDocument();
+    expect(await screen.findByText("Automatic watching stopped.")).toBeInTheDocument();
   });
 
-  it("downloads a snapshot with its original SMB file name", async () => {
-    const createObjectUrl = vi.fn(() => "blob:edited-copy");
-    const revokeObjectUrl = vi.fn();
-    vi.stubGlobal(
-      "URL",
-      class extends URL {
-        static createObjectURL = createObjectUrl;
-        static revokeObjectURL = revokeObjectUrl;
-      }
-    );
+  it("redeems a streaming snapshot download intent inside an isolated hidden iframe without navigating the SPA", async () => {
+    vi.spyOn(authSession, "getIdentity").mockReturnValue({ epoch: 1, userId: "account-1" });
     const anchorClick = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
     const status = result();
     const user = userEvent.setup();
@@ -265,10 +261,66 @@ describe("CompanionStatusDialog", () => {
     await user.click(screen.getByRole("button", { name: "Download edited copy" }));
 
     await waitFor(() => expect(status.download).toHaveBeenCalledWith("session-1"));
-    expect(anchorClick).toHaveBeenCalledOnce();
-    const anchor = anchorClick.mock.instances[0] as HTMLAnchorElement;
-    expect(anchor.download).toBe("Report 2026.final.docx");
-    expect(revokeObjectUrl).toHaveBeenCalledWith("blob:edited-copy");
+    expect(anchorClick).not.toHaveBeenCalled();
+    const iframe = document.querySelector("iframe[sandbox='allow-downloads']") as HTMLIFrameElement | null;
+    expect(iframe).not.toBeNull();
+    expect(iframe?.src).toBe("http://localhost:21549/api/download-intents/intent-token-1");
+    expect(iframe?.referrerPolicy).toBe("no-referrer");
+    expect(iframe?.hidden).toBe(true);
+  });
+
+  it("aborts streaming download redemption if the active account changes mid-flight", async () => {
+    const identitySpy = vi.spyOn(authSession, "getIdentity").mockReturnValue({ epoch: 1, userId: "account-1" });
+    let resolveDownload: ((value: { url: string; fileName: string }) => void) | undefined;
+    const status = result({
+      download: vi.fn(
+        () =>
+          new Promise<{ url: string; fileName: string }>((resolve) => {
+            resolveDownload = resolve;
+          })
+      ),
+    });
+    const user = userEvent.setup();
+    renderWithStyles(
+      <SambeeThemeProvider>
+        <CompanionStatusDialog open onClose={vi.fn()} status={status} onOpenLocalDrivesSettings={vi.fn()} />
+      </SambeeThemeProvider>
+    );
+
+    await user.click(screen.getByRole("button", { name: "Download edited copy" }));
+    identitySpy.mockReturnValue({ epoch: 2, userId: "account-2" });
+    resolveDownload?.({ url: "http://localhost:21549/api/download-intents/intent-token-2", fileName: "Report 2026.final.docx" });
+
+    expect(await screen.findByText(/Your Sambee account changed before the download started/)).toBeInTheDocument();
+    expect(document.querySelector("iframe[sandbox='allow-downloads']")).toBeNull();
+  });
+
+  it("surfaces an unknown-outcome notice and refreshes status when Save as copy or storage cleanup times out", async () => {
+    const timeoutError = { code: "ECONNABORTED", isAxiosError: true, message: "timeout of 700000ms exceeded" };
+    const status = result({
+      performAction: vi.fn().mockRejectedValue(timeoutError),
+      performStorageAction: vi.fn().mockRejectedValue(timeoutError),
+    });
+    const user = userEvent.setup();
+    renderWithStyles(
+      <SambeeThemeProvider>
+        <CompanionStatusDialog open onClose={vi.fn()} status={status} onOpenLocalDrivesSettings={vi.fn()} />
+      </SambeeThemeProvider>
+    );
+    vi.mocked(status.refresh).mockClear();
+
+    await user.click(screen.getByRole("button", { name: "Save as copy" }));
+    expect(
+      await screen.findByText(/timed out before Companion returned a final result.*conflict copy may already exist on SMB/i)
+    ).toBeInTheDocument();
+    expect(status.refresh).toHaveBeenCalledWith({ includeAppUse: true });
+
+    vi.mocked(status.refresh).mockClear();
+    await user.click(screen.getByRole("button", { name: "Remove stopped local copies" }));
+    const confirmation = await screen.findByRole("dialog", { name: "Confirm Companion action" });
+    await user.click(within(confirmation).getByRole("button", { name: "Remove stopped local copies" }));
+    expect(await screen.findByText(/cleanup request timed out before Companion returned a final result/i)).toBeInTheDocument();
+    expect(status.refresh).toHaveBeenCalledWith({ includeAppUse: true });
   });
 
   it("requires explicit discard confirmation and shows local version and estimated reclaimed space", async () => {
@@ -285,7 +337,8 @@ describe("CompanionStatusDialog", () => {
 
     await user.click(screen.getByRole("button", { name: "Discard local edits" }));
     const confirmation = await screen.findByRole("dialog", { name: "Confirm Companion action" });
-    expect(within(confirmation).getByText(/Close any affected documents/)).toBeInTheDocument();
+    // Localized confirmation appears once with no duplicated English confirmationMessage line.
+    expect(within(confirmation).getAllByText(/Close any affected documents/)).toHaveLength(1);
     expect(within(confirmation).getByText(/Local version to discard: Report 2026\.final\.docx/)).toBeInTheDocument();
     expect(within(confirmation).getByText(/Estimated reclaimed space:/)).toBeInTheDocument();
     const confirmButton = within(confirmation).getByRole("button", { name: "Discard local edits" });
@@ -471,14 +524,14 @@ describe("CompanionStatusDialog", () => {
     const remove = screen.getByRole("button", { name: "Remove stopped local copies" });
     await user.click(remove);
     const confirmation = await screen.findByRole("dialog", { name: "Confirm Companion action" });
-    expect(within(confirmation).getByText(/Only stopped, confirmed-clean copies will be removed/)).toBeInTheDocument();
+    expect(within(confirmation).getByText(/Only stopped, confirmed-clean local copies will be removed/)).toBeInTheDocument();
     expect(status.performStorageAction).not.toHaveBeenCalled();
 
     await user.click(within(confirmation).getByRole("button", { name: "Remove stopped local copies" }));
     await waitFor(() => expect(status.performStorageAction).toHaveBeenCalledWith("remove_stopped_local_copies"));
-    expect(await screen.findByText("Removed 1 stopped local copy and kept 1 copy.")).toBeInTheDocument();
+    expect(await screen.findByText("Removed 1 stopped local copy/copies and kept 1.")).toBeInTheDocument();
     expect(screen.getByText(/Removed Report 2026.final.docx/)).toBeInTheDocument();
-    expect(screen.getByText(/Kept Draft.docx. The local edit needs attention/)).toBeInTheDocument();
+    expect(screen.getByText(/Kept Draft\.docx\. This local copy requires attention before removal\./)).toBeInTheDocument();
     expect(screen.queryByText(/C:\\|\\\\|local path/i)).not.toBeInTheDocument();
   });
 
@@ -501,7 +554,6 @@ describe("CompanionStatusDialog", () => {
                     id: "remove_stopped_local_copies",
                     safe: false,
                     confirmationRequired: true,
-                    confirmationMessage: "No safe copy can be removed.",
                   },
                 ],
               },

@@ -279,10 +279,13 @@ mod windows_impl {
                 return Err(error);
             }
             verify_selected_name(&selected_path, &expected_selected_path, state(initial_state))?;
+            // Flush staged bytes while still writable so FILE_ATTRIBUTE_READONLY is
+            // never made durable unless oplock.finish_capture() succeeds.
+            staging.sync_writable()?;
             oplock.finish_capture()?;
+            staging.seal_read_only()?;
             drop(source);
 
-            staging.sync_and_make_immutable()?;
             let staging_path = staging.finish();
 
             Ok(CapturedFile {
@@ -508,7 +511,12 @@ mod windows_impl {
                 .map_err(CaptureError::StagingIo)
         }
 
-        fn sync_and_make_immutable(&mut self) -> Result<(), CaptureError> {
+        fn sync_writable(&mut self) -> Result<(), CaptureError> {
+            let file = self.file.as_mut().expect("staging file remains open before durability");
+            file.sync_all().map_err(CaptureError::StagingIo)
+        }
+
+        fn seal_read_only(&mut self) -> Result<(), CaptureError> {
             let file = self.file.as_mut().expect("staging file remains open before durability");
             mark_read_only(file).map_err(CaptureError::StagingIo)?;
             // Windows flushes data and metadata through the writable file handle.

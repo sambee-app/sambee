@@ -1798,11 +1798,15 @@
         "conflictCopyCreated": "Una copia di conflitto è stata salvata in {{path}}.",
         "actionCompleted": "Companion ha accettato la richiesta. Controlla lo stato aggiornato della sessione.",
         "actionFailed": "Companion non ha potuto completare questa azione. Controlla lo stato di Companion e riprova.",
-        "storageActionCompleted": "Companion ha completato la pulizia dello spazio. Controlla i risultati qui sotto."
+        "storageActionCompleted": "Companion ha completato la pulizia dello spazio. Controlla i risultati qui sotto.",
+        "downloadAccountChanged": "Il tuo account Sambee è cambiato prima dell’avvio del download. Aggiorna lo stato di Companion e riprova.",
+        "saveAsCopyTimeoutOutcomeUnknown": "La richiesta Salva come copia è scaduta prima che Companion restituisse un risultato finale. La copia di conflitto potrebbe esistere già su SMB. Lo stato di Companion si sta aggiornando; controlla la cartella SMB prima di riprovare.",
+        "storageActionTimeoutOutcomeUnknown": "La richiesta di pulizia è scaduta prima che Companion restituisse un risultato finale. Alcune copie locali non monitorate potrebbero essere già state rimosse. Lo stato di Companion si sta aggiornando."
       },
       "storageResults": {
         "removed": "{{name}} rimossa.",
-        "kept": "{{name}} conservata. {{reason}}"
+        "kept": "{{name}} conservata. {{reason}}",
+        "summary": "Rimosse {{removed}} copie locali non monitorate e mantenute {{kept}}."
       },
       "confirm": {
         "title": "Conferma azione di Companion",
@@ -1811,9 +1815,84 @@
         "closeDocumentsFirst": "Chiudi prima i documenti interessati nelle rispettive app desktop.",
         "localVersionToDiscard": "Versione locale da scartare: {{name}}",
         "estimatedReclaimed": "Spazio recuperato stimato: {{size}}",
-        "discardWithoutCopyAck": "Ho salvato la modifica locale altrove o accetto di scartarla."
+        "discardWithoutCopyAck": "Ho salvato la modifica locale altrove o accetto di scartarla.",
+        "removeLocalCopy": "Companion rimuoverà solo questa copia locale non monitorata e confermata pulita per {{name}}. I file correlati e il file SMB non sono interessati.",
+        "removeMissingLocalCopy": "La copia di lavoro locale mantenuta per {{name}} è già assente. Companion ritirerà questa sessione interrotta e revocherà la sua autorizzazione in background. I file correlati e il file SMB non sono interessati.",
+        "removeStoppedLocalCopies": "Verranno rimosse solo le copie locali non monitorate e confermate pulite. I file correlati e i file SMB non sono interessati.",
+        "discardLocalEdits": "Companion scarterà le modifiche locali mantenute per {{name}} e rimuoverà questa sessione locale. Il file SMB non verrà modificato.",
+        "conflictCopyAlreadyConfirmed": "Una copia di conflitto SMB di questa esatta versione locale è già stata confermata.",
+        "conflictCopyAlreadyConfirmedAtPath": "Una copia di conflitto SMB di questa esatta versione locale è già stata confermata in {{path}}.",
+        "keepLocalCopyOnly": "Interrompe il caricamento automatico per il salvataggio incerto e mantiene il relativo snapshot protetto per l’esportazione locale.",
+        "resumeEditingSession": "Riprendi la modifica solo dopo aver confermato che il salvataggio SMB incerto precedente non può più avere effetto."
       },
-      "updateHelp": "Questa versione di Companion non segnala l’attività di modifica o sincronizzazione. Per verificare subito la disponibilità di un aggiornamento, apri Preferenze nell’app Companion."
+      "updateHelp": "Questa versione di Companion non segnala l’attività di modifica o sincronizzazione. Per verificare subito la disponibilità di un aggiornamento, apri Preferenze nell’app Companion.",
+      "actionMessages": {
+        "stop_watching": "Monitoraggio automatico interrotto.",
+        "resume_watching": "Monitoraggio automatico ripreso.",
+        "retry_sync": "Nuovo tentativo sicuro accettato.",
+        "check_publication_status": "Controllo della ricevuta di pubblicazione completato.",
+        "save_as_copy": "Lo snapshot protetto è stato pubblicato come copia nella stessa cartella SMB.",
+        "discard_local_edits": "Le modifiche locali in conflitto sono state scartate e la sessione è stata rimossa.",
+        "keep_local_copy_only": "La pubblicazione incerta è mantenuta solo localmente.",
+        "resume_editing_session": "Companion ha ripristinato la sessione di modifica mantenuta.",
+        "remove_local_copy": "La copia locale non monitorata è stata rimossa."
+      },
+      "sessionReasons": {
+        "local_copy_removed": "La copia locale mantenuta è stata rimossa.",
+        "working_file_missing": "La copia di lavoro mantenuta manca. Ripristinala o rimuovi la sessione locale interrotta.",
+        "working_file_unreadable": "Companion non riesce a leggere la copia di lavoro mantenuta. Correggi l’accesso e riprova.",
+        "snapshot_missing": "Manca uno snapshot protetto di modifica. Esporta i dati locali necessari oppure interrompi il monitoraggio e scarta le modifiche locali.",
+        "local_journal_recovery_required": "La sincronizzazione è in pausa perché Companion non è riuscito a recuperare questa modifica locale. Controlla l’accesso all’archiviazione locale e riavvia Companion.",
+        "authorization_recovery_required": "L’autorizzazione Sambee non è più utilizzabile. Riprendi la sessione di modifica o riapri il file in Sambee per ripristinarla.",
+        "write_access_revoked": "L’accesso in scrittura al file SMB è stato revocato. Contatta l’amministratore, scarica la copia modificata se necessario oppure interrompi il monitoraggio per rimuovere o scartare questa copia locale.",
+        "destination_revision_changed": "La connessione o la destinazione SMB è cambiata. Scarica la copia modificata se necessario, interrompi il monitoraggio per rimuovere o scartare questa copia locale e riapri la nuova destinazione in Sambee.",
+        "content_conflict": "Il file originale SMB è cambiato. Salva come copia, scarica la copia modificata oppure interrompi il monitoraggio e scarta le modifiche locali.",
+        "remote_state_unverified": "Companion non può verificare l’originale SMB. Controlla la connessione e riprova a sincronizzare.",
+        "storage_budget_unavailable": "Il budget di archiviazione di Companion per la modifica nativa è esaurito. Rimuovi le copie locali non monitorate e riprova.",
+        "storage_budget_invalid": "Imposta un budget di archiviazione valido nelle preferenze di Companion per riprendere l’acquisizione.",
+        "storage_free_space_unavailable": "Il volume dati di Companion non ha abbastanza spazio libero. Libera spazio e riprova.",
+        "publication_kept_local_only": "La pubblicazione incerta è stata mantenuta solo localmente. Esportala o riprendila solo dopo aver confermato che il salvataggio precedente non può più avere effetto.",
+        "publication_receipt_uncertain": "Sambee non ha confermato il risultato del salvataggio. Controlla lo stato di pubblicazione prima di riprovare.",
+        "syncing": "Companion sta pubblicando l’ultimo snapshot protetto.",
+        "capturing_local_changes": "Companion sta acquisendo le ultime modifiche locali.",
+        "waiting_for_application": "Companion sta aspettando che l’applicazione termini l’aggiornamento del file.",
+        "waiting_to_sync": "Uno snapshot protetto di modifica è in attesa del prossimo passaggio sicuro di sincronizzazione.",
+        "watching_stopped": "Companion mantiene la copia locale senza monitorare i salvataggi successivi.",
+        "sync_complete": "Companion ha confermato l’ultima versione salvata su SMB e continua a monitorare i salvataggi successivi.",
+        "watching": "Companion sta monitorando la copia locale mantenuta per rilevare modifiche salvate."
+      },
+      "summaryReasons": {
+        "needs_attention": "Una modifica nativa richiede attenzione.",
+        "syncing": "Companion sta sincronizzando una modifica locale salvata.",
+        "waiting": "Una modifica locale salvata è in attesa di sincronizzazione.",
+        "watching": "Companion sta monitorando una copia di lavoro locale.",
+        "ready": "Companion non ha sincronizzazioni in sospeso."
+      },
+      "capabilityReasons": {
+        "companion_server_update_required": "Questo server Sambee non fornisce il contratto di stato V1 per la modifica nativa. Aggiorna Sambee per abilitare la modifica automatica.",
+        "server_contract_unsupported": "Questo server Sambee richiede un altro contratto di modifica nativa. Aggiorna Companion o Sambee.",
+        "server_contract_invalid": "La risposta del contratto di modifica nativa di Sambee non è valida. La modifica automatica è disabilitata.",
+        "server_contract_unavailable": "Il contratto di modifica nativa di Sambee non è disponibile. Il ripristino rimane disponibile.",
+        "server_contract_redirected": "Il contratto di modifica nativa di Sambee ha rifiutato un reindirizzamento. Il ripristino rimane disponibile.",
+        "companion_update_required": "Questo server Sambee richiede una versione compatibile più recente di Companion per la modifica nativa automatica.",
+        "new_publications_disabled": "I nuovi salvataggi automatici sono temporaneamente disabilitati sul server Sambee. Le azioni di ripristino esistenti restano disponibili.",
+        "receipt_lookup_unavailable": "Il server Sambee non può verificare i salvataggi incerti. La modifica automatica è disabilitata finché la verifica delle ricevute non è disponibile.",
+        "runtime_unavailable": "Il runtime di modifica nativa automatica di Companion non è disponibile. Riavvia Companion e riprova."
+      },
+      "storageReasons": {
+        "watching": "La copia locale è ancora monitorata per le modifiche.",
+        "working_file_missing": "La copia di lavoro mantenuta manca.",
+        "digest_mismatch": "La copia locale contiene modifiche non confermate.",
+        "app_in_use": "Un’applicazione nativa sta ancora usando la copia locale.",
+        "check_inconclusive": "Impossibile verificare la copia locale per una rimozione sicura.",
+        "pending_capture": "È ancora in corso un’acquisizione locale protetta.",
+        "pending_snapshot": "Uno snapshot di modifica acquisito è ancora in attesa di sincronizzazione.",
+        "uncertain_publication": "L’esito di un salvataggio precedente è ancora incerto.",
+        "local_only_pause": "La copia locale è in pausa in modalità solo locale.",
+        "needs_attention": "Questa copia locale richiede attenzione prima della rimozione.",
+        "no_confirmed_baseline": "Companion non dispone di una base SMB confermata per questa copia.",
+        "already_removed": "La copia locale è già stata rimossa."
+      }
     },
     "confirmDelete": {
       "titleFile": "Elimina file",

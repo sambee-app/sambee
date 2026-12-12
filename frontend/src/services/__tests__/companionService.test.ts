@@ -340,7 +340,7 @@ describe("companionService native-edit status", () => {
         app_names: ["Microsoft Word"],
         size_bytes: 10,
         reclaimable_bytes: 10,
-        actions: [{ id: "stop_watching", safe: true, confirmation_required: false, confirmation_message: null }],
+        actions: [{ id: "stop_watching", safe: true, confirmation_required: false }],
       },
     ],
     recent_sessions: [],
@@ -355,7 +355,6 @@ describe("companionService native-edit status", () => {
           id: "remove_stopped_local_copies",
           safe: true,
           confirmation_required: true,
-          confirmation_message: "Only stopped, confirmed-clean copies will be removed.",
         },
       ],
     },
@@ -410,7 +409,7 @@ describe("companionService native-edit status", () => {
     await expect(companionService.getNativeEditStatus(scope)).rejects.toMatchObject({ code: "stale" });
   });
 
-  it("sends session actions through the authenticated v1 action endpoint", async () => {
+  it("sends session actions through the authenticated v1 action endpoint with per-action timeouts", async () => {
     mockAxiosInstance.post.mockResolvedValueOnce({
       data: {
         accepted: true,
@@ -436,30 +435,68 @@ describe("companionService native-edit status", () => {
           "X-Companion-Timestamp": expect.any(String),
           Authorization: "Bearer sambee-browser-token",
         }),
+        timeout: 30_000,
       }
     );
     expect(result.message).toBe("Watching stopped.");
+
+    mockAxiosInstance.post.mockResolvedValueOnce({
+      data: {
+        accepted: true,
+        message: "Published conflict copy.",
+        smb_result_path: "docs/report (conflict copy).docx",
+        status: rawStatus,
+      },
+    });
+    const copyResult = await companionService.performNativeEditAction(scope, "session-1", "save_as_copy");
+    expect(mockAxiosInstance.post).toHaveBeenLastCalledWith(
+      "/native-edit/v1/sessions/session-1/action",
+      expect.objectContaining({ action: "save_as_copy" }),
+      expect.objectContaining({ timeout: 700_000 })
+    );
+    expect(copyResult.resultPath).toBe("docs/report (conflict copy).docx");
   });
 
-  it("downloads an authorized snapshot with the original SMB file name", async () => {
-    const blob = new Blob(["edited"], { type: "application/octet-stream" });
-    mockAxiosInstance.get.mockResolvedValueOnce({ data: blob });
+  it("mints a single-use streaming download intent URL with the original SMB file name", async () => {
+    mockAxiosInstance.post.mockResolvedValueOnce({
+      data: { url: "/api/download-intents/intent-token-123" },
+    });
 
     const result = await companionService.downloadNativeEditSnapshot(scope, {
       sessionId: "session-1",
       originalName: "Original Report.docx",
     });
 
-    expect(mockAxiosInstance.get).toHaveBeenCalledWith("/native-edit/v1/sessions/session-1/download", {
-      headers: expect.objectContaining({
-        "X-Companion-Secret": expect.any(String),
-        "X-Companion-Timestamp": expect.any(String),
-        Authorization: "Bearer sambee-browser-token",
-      }),
-      params: { account_id: "account-1", server_url: "https://sambee.example.com" },
-      responseType: "blob",
+    expect(mockAxiosInstance.post).toHaveBeenCalledWith(
+      "/native-edit/v1/sessions/session-1/download-intent",
+      {
+        account_id: "account-1",
+        server_url: "https://sambee.example.com",
+        contract_version: 1,
+      },
+      {
+        headers: expect.objectContaining({
+          "X-Companion-Secret": expect.any(String),
+          "X-Companion-Timestamp": expect.any(String),
+          Authorization: "Bearer sambee-browser-token",
+        }),
+        timeout: 30_000,
+      }
+    );
+    expect(result).toEqual({
+      url: "http://localhost:21549/api/download-intents/intent-token-123",
+      fileName: "Original Report.docx",
     });
-    expect(result).toEqual({ blob, fileName: "Original Report.docx" });
+
+    mockAxiosInstance.post.mockResolvedValueOnce({
+      data: { url: "https://evil.example/steal" },
+    });
+    await expect(
+      companionService.downloadNativeEditSnapshot(scope, {
+        sessionId: "session-1",
+        originalName: "Original Report.docx",
+      })
+    ).rejects.toMatchObject({ code: "malformed" });
   });
 
   it("rejects application paths instead of returning them as display names", async () => {
@@ -508,12 +545,14 @@ describe("companionService native-edit status", () => {
             session_id: "session-1",
             original_name: "report.docx",
             result: "removed",
+            reason_code: null,
             reason: "The copy was stopped and confirmed clean.",
           },
           {
             session_id: "session-2",
             original_name: "draft.docx",
             result: "kept",
+            reason_code: "needs_attention",
             reason: "The local edit needs attention.",
           },
         ],
@@ -537,6 +576,7 @@ describe("companionService native-edit status", () => {
           "X-Companion-Timestamp": expect.any(String),
           Authorization: "Bearer sambee-browser-token",
         }),
+        timeout: 60_000,
       }
     );
     expect(result.outcomes).toEqual([
@@ -544,12 +584,14 @@ describe("companionService native-edit status", () => {
         sessionId: "session-1",
         originalName: "report.docx",
         result: "removed",
+        reasonCode: null,
         reason: "The copy was stopped and confirmed clean.",
       },
       {
         sessionId: "session-2",
         originalName: "draft.docx",
         result: "kept",
+        reasonCode: "needs_attention",
         reason: "The local edit needs attention.",
       },
     ]);

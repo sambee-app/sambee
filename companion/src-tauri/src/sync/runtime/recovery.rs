@@ -11,17 +11,18 @@ use uuid::Uuid;
 use super::{capture_paths_for_working_copy, ActiveWorkGuard, MAX_CAPTURE_BYTES};
 use super::{
     epoch_seconds, observe_for_health, observe_working_file, safe_existing_legacy_path, AutomaticLocalSafety, AutomaticNativeEditRuntime,
-    AutomaticRuntimeError, AutomaticRuntimeScope, SafeRemovalPreparation,
+    AutomaticRuntimeError, AutomaticRuntimeScope, BulkRemovalOutcome, BulkRemovalOutcomeStatus, BulkRemovalScope, SafeRemovalPreparation,
 };
 #[cfg(windows)]
 use super::AutomaticPublicationOutcome;
 use crate::sync::automatic::{
-    RemovalBlocker, RemovalCheck, RemovalEligibility, ResumeWatchingProof, ResumeWatchingRequest, StateTransitionResult, TargetIdentity,
+    ObservationState, RemovalBlocker, RemovalCheck, RemovalEligibility, ResumeWatchingProof, ResumeWatchingRequest, StateTransitionResult,
+    TargetIdentity, TargetLifecycle,
 };
 #[cfg(windows)]
 use crate::sync::automatic::{
-    AttentionReason, AutomaticSyncError, NativeEditPublicationMode, ObservationState, PublicationAttemptKind, RemovalReason,
-    TargetLifecycle, TargetSession, WorkingFileObservation,
+    AttentionReason, AutomaticSyncError, NativeEditPublicationMode, PublicationAttemptKind, RemovalReason, TargetSession,
+    WorkingFileObservation,
 };
 #[cfg(windows)]
 use crate::sync::native_edit_client::{
@@ -71,7 +72,7 @@ impl AutomaticNativeEditRuntime {
         self.persist_session(&session).await?;
         self.enable_autostart_if_needed(1);
         self.cleanup_session_snapshots(&session.identity).await?;
-        self.invalidate_clean_stat(&session.identity).await;
+        self.invalidate_observed_version(&session.identity).await;
         self.refresh_working_accounting().await;
         self.wake_worker();
         Ok(())
@@ -105,6 +106,9 @@ impl AutomaticNativeEditRuntime {
         #[cfg(windows)]
         {
             let identity = TargetIdentity::from_stable_hash(session_id)?;
+            // Strict lock order: target_open_lock -> target_network_lock -> target_lock.
+            let open_lock = self.target_open_lock(&identity).await;
+            let _open_guard = open_lock.lock().await;
             let network_lock = self.target_network_lock(&identity).await;
             let _network_guard = network_lock.lock().await;
             self.require_accepting()?;
@@ -180,6 +184,7 @@ impl AutomaticNativeEditRuntime {
                 self.persist_session(&session).await?;
             }
         }
+        self.reset_publication_backoff(&identity).await;
         self.process_session_receipt(&identity, true).await?;
         self.schedule_publication_now(&identity).await;
         self.wake_worker();
@@ -194,6 +199,7 @@ impl AutomaticNativeEditRuntime {
             let _target_guard = target_lock.lock().await;
             self.editable_session(scope, session_id).await?
         };
+        self.reset_publication_backoff(&identity).await;
         self.process_session_receipt(&session.identity, true).await
     }
 
@@ -317,6 +323,9 @@ impl AutomaticNativeEditRuntime {
     }
 
     /// Resolve a scoped snapshot path for Rust-only callers. Never serialize this value.
+    ///
+    /// Export is restricted strictly to snapshots currently in `session.queue.entries()`
+    /// on an `Active` session; superseded, pending-cleanup, and `Removed` sessions fail closed.
     pub async fn snapshot_path(
         &self,
         scope: &AutomaticRuntimeScope,
@@ -324,21 +333,8 @@ impl AutomaticNativeEditRuntime {
         snapshot_id: &str,
     ) -> Result<PathBuf, AutomaticRuntimeError> {
         let session = self.scoped_session(scope, session_id).await?;
-        let snapshot = session
-            .queue
-            .entries()
-            .iter()
-            .find(|entry| entry.snapshot.snapshot_id == snapshot_id)
-            .map(|entry| entry.snapshot.clone())
-            .or_else(|| {
-                session
-                    .pending_snapshot_cleanup
-                    .iter()
-                    .find(|record| record.snapshot.snapshot_id == snapshot_id)
-                    .map(|record| record.snapshot.clone())
-            })
-            .ok_or_else(|| AutomaticRuntimeError::Rejected("The requested snapshot is not part of this session".to_string()))?;
-        Ok(self.inner.store.layout().snapshot_path(&session.identity, &snapshot)?)
+        let snapshot = exportable_snapshot(&session, snapshot_id)?;
+        Ok(self.inner.store.layout().snapshot_path(&session.identity, snapshot)?)
     }
 
     /// Prepare safe-removal inputs without deleting any working or sibling file.
@@ -452,95 +448,100 @@ impl AutomaticNativeEditRuntime {
         #[cfg(windows)]
         {
             let identity = TargetIdentity::from_stable_hash(session_id)?;
-            let target_lock = self.target_lock(&identity).await;
-            let _target_guard = target_lock.lock().await;
-            let _work = ActiveWorkGuard::new(&self.inner);
-            self.require_accepting()?;
-            let mut session = self.editable_session(scope, session_id).await?;
-            let path = self
-                .working_path(&session)
-                .ok_or_else(|| AutomaticRuntimeError::Rejected("The retained working path is unavailable".to_string()))?;
-
-            // Allow explicitly retiring a stopped `WorkingFileMissing` session
-            // only after confirming the working file is still absent and no
-            // unresolved snapshot or publication exists.
-            if session
-                .attention
-                .as_ref()
-                .is_some_and(|attention| attention.reason == AttentionReason::WorkingFileMissing)
             {
-                match tokio::fs::symlink_metadata(&path).await {
-                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                        if session.missing_working_file_removal_eligibility(true) != RemovalEligibility::Eligible {
+                let target_lock = self.target_lock(&identity).await;
+                let _target_guard = target_lock.lock().await;
+                let _work = ActiveWorkGuard::new(&self.inner);
+                self.require_accepting()?;
+                let mut session = self.editable_session(scope, session_id).await?;
+                let path = self
+                    .working_path(&session)
+                    .ok_or_else(|| AutomaticRuntimeError::Rejected("The retained working path is unavailable".to_string()))?;
+
+                // Allow explicitly retiring a stopped `WorkingFileMissing` session
+                // only after confirming the working file is still absent and no
+                // unresolved snapshot or publication exists. Persist Removed with
+                // `grant_revoked = false` so network revocation runs asynchronously
+                // outside `target_lock`.
+                if session
+                    .attention
+                    .as_ref()
+                    .is_some_and(|attention| attention.reason == AttentionReason::WorkingFileMissing)
+                {
+                    match tokio::fs::symlink_metadata(&path).await {
+                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                            if session.missing_working_file_removal_eligibility(true) != RemovalEligibility::Eligible {
+                                return Err(AutomaticRuntimeError::Rejected(
+                                    "The stopped missing-file session still has unresolved work and cannot be retired yet.".to_string(),
+                                ));
+                            }
+                            session.mark_removed_missing_working_file(true, false, epoch_seconds())?;
+                            self.persist_session(&session).await?;
+                            self.clear_capture_wait(&session.identity).await;
+                            self.reset_storage_backoff_for_all().await;
+                        }
+                        Ok(_) => {
                             return Err(AutomaticRuntimeError::Rejected(
-                                "The stopped missing-file session still has unresolved work and cannot be retired yet.".to_string(),
+                                "The working file reappeared on disk. Refresh Companion status and verify it before removing.".to_string(),
                             ));
                         }
-                        let grant_revoked = self.revoke_grant_best_effort(&session).await;
-                        session.mark_removed_missing_working_file(true, grant_revoked, epoch_seconds())?;
-                        self.persist_session(&session).await?;
-                        self.clear_capture_wait(&session.identity).await;
-                        self.reset_storage_backoff_for_all().await;
-                        self.refresh_working_accounting().await;
-                        self.wake_worker();
-                        return Ok(());
+                        Err(error) => return Err(error.into()),
                     }
-                    Ok(_) => {
+                } else {
+                    let rm_path = path.clone();
+                    let applications = tokio::task::spawn_blocking(move || restart_manager::query_using_applications(&[rm_path]))
+                        .await
+                        .map_err(|error| {
+                            AutomaticRuntimeError::Rejected(format!("Application-use verification stopped unexpectedly: {error}"))
+                        })?
+                        .map_err(|error| {
+                            AutomaticRuntimeError::Rejected(format!(
+                                "Application-use verification failed; no file was removed: {error}"
+                            ))
+                        })?;
+                    if !applications.is_empty() {
                         return Err(AutomaticRuntimeError::Rejected(
-                            "The working file reappeared on disk. Refresh Companion status and verify it before removing.".to_string(),
+                            "A native application is still reported to use this working copy. Close it and retry.".to_string(),
                         ));
                     }
-                    Err(error) => return Err(error.into()),
+
+                    let staging_directory = self.inner.store.layout().target_partial_directory(&session.identity)?;
+                    let capture_paths = capture_paths_for_working_copy(self.inner.store.layout(), &path, &staging_directory)?;
+
+                    // Verify FileIdentity, byte length, and SHA-256 directly on a
+                    // protected open handle with zero temporary file copies so space
+                    // reclamation works even when the disk or storage budget is full.
+                    let (observed, expectation) = self
+                        .verify_removal_candidate(&session, &path)
+                        .await?
+                        .ok_or_else(|| AutomaticRuntimeError::Rejected("The retained working file is missing.".to_string()))?;
+
+                    let check = RemovalCheck {
+                        working_file: Some(observed),
+                        file_identity_verified: true,
+                        app_in_use: Some(false),
+                    };
+                    if session.removal_eligibility(&check) != RemovalEligibility::Eligible {
+                        return Err(AutomaticRuntimeError::Rejected(
+                            "The local copy no longer qualifies for removal. Resolve pending sync or the changed file before retrying."
+                                .to_string(),
+                        ));
+                    }
+
+                    let workspace = capture_paths.workspace;
+                    let selected_relative = capture_paths.selected;
+                    tokio::task::spawn_blocking(move || remove_confirmed_file(&workspace, &selected_relative, expectation))
+                        .await
+                        .map_err(|error| {
+                            AutomaticRuntimeError::Rejected(format!("Protected removal task stopped unexpectedly: {error}"))
+                        })??;
+
+                    session.mark_removed_with_revocation(&check, RemovalReason::UserRequested, false, epoch_seconds())?;
+                    self.persist_session(&session).await?;
+                    self.clear_capture_wait(&session.identity).await;
+                    self.reset_storage_backoff_for_all().await;
                 }
             }
-
-            let rm_path = path.clone();
-            let applications = tokio::task::spawn_blocking(move || restart_manager::query_using_applications(&[rm_path]))
-                .await
-                .map_err(|error| AutomaticRuntimeError::Rejected(format!("Application-use verification stopped unexpectedly: {error}")))?
-                .map_err(|error| {
-                    AutomaticRuntimeError::Rejected(format!("Application-use verification failed; no file was removed: {error}"))
-                })?;
-            if !applications.is_empty() {
-                return Err(AutomaticRuntimeError::Rejected(
-                    "A native application is still reported to use this working copy. Close it and retry.".to_string(),
-                ));
-            }
-
-            let staging_directory = self.inner.store.layout().target_partial_directory(&session.identity)?;
-            let capture_paths =
-                capture_paths_for_working_copy(self.inner.store.layout(), &session.working_copy_location, &path, &staging_directory)?;
-
-            // Verify FileIdentity, byte length, and SHA-256 directly on a
-            // protected open handle with zero temporary file copies so space
-            // reclamation works even when the disk or storage budget is full.
-            let (observed, expectation) = self
-                .verify_removal_candidate(&session, &path)
-                .await?
-                .ok_or_else(|| AutomaticRuntimeError::Rejected("The retained working file is missing.".to_string()))?;
-
-            let check = RemovalCheck {
-                working_file: Some(observed),
-                file_identity_verified: true,
-                app_in_use: Some(false),
-            };
-            if session.removal_eligibility(&check) != RemovalEligibility::Eligible {
-                return Err(AutomaticRuntimeError::Rejected(
-                    "The local copy no longer qualifies for removal. Resolve pending sync or the changed file before retrying.".to_string(),
-                ));
-            }
-
-            let workspace = capture_paths.workspace;
-            let selected_relative = capture_paths.selected;
-            tokio::task::spawn_blocking(move || remove_confirmed_file(&workspace, &selected_relative, expectation))
-                .await
-                .map_err(|error| AutomaticRuntimeError::Rejected(format!("Protected removal task stopped unexpectedly: {error}")))??;
-
-            let grant_revoked = self.revoke_grant_best_effort(&session).await;
-            session.mark_removed_with_revocation(&check, RemovalReason::UserRequested, grant_revoked, epoch_seconds())?;
-            self.persist_session(&session).await?;
-            self.clear_capture_wait(&session.identity).await;
-            self.reset_storage_backoff_for_all().await;
             self.refresh_working_accounting().await;
             self.wake_worker();
             Ok(())
@@ -552,9 +553,9 @@ impl AutomaticNativeEditRuntime {
     ///
     /// Verifies identity and digest directly on a protected open handle (zero
     /// temporary copies), deletes only the verified working file via
-    /// `remove_confirmed_file`, cleans up its conflicted snapshots, revokes its
-    /// target grant on the server, wipes its local DPAPI grant blob, and marks
-    /// the session `Removed`.
+    /// `remove_confirmed_file`, marks the session `Removed` with deferred grant
+    /// revocation, cleans up its conflicted snapshots, and wakes the worker to
+    /// complete server grant revocation asynchronously outside `target_lock`.
     pub async fn discard_local_edits(
         &self,
         scope: &AutomaticRuntimeScope,
@@ -571,85 +572,176 @@ impl AutomaticNativeEditRuntime {
         #[cfg(windows)]
         {
             let identity = TargetIdentity::from_stable_hash(session_id)?;
-            let target_lock = self.target_lock(&identity).await;
-            let _target_guard = target_lock.lock().await;
-            let _work = ActiveWorkGuard::new(&self.inner);
-            self.require_accepting()?;
-            let mut session = self.editable_session(scope, session_id).await?;
-            if session.lifecycle != TargetLifecycle::Active
-                || session.observation != ObservationState::NotWatching
-                || session.uncertain_save.is_some()
-                || session.pending_capture.is_some()
-                || session.local_only_pause.is_some()
-                || !session
-                    .attention
-                    .as_ref()
-                    .is_some_and(|attention| attention.reason.allows_confirmed_discard())
             {
-                return Err(AutomaticRuntimeError::Rejected(
-                    "Discard local edits requires a stopped session in a discardable attention state with no uncertain publication or pending capture."
-                        .to_string(),
-                ));
+                let target_lock = self.target_lock(&identity).await;
+                let _target_guard = target_lock.lock().await;
+                let _work = ActiveWorkGuard::new(&self.inner);
+                self.require_accepting()?;
+                let mut session = self.editable_session(scope, session_id).await?;
+                if session.lifecycle != TargetLifecycle::Active
+                    || session.observation != ObservationState::NotWatching
+                    || session.uncertain_save.is_some()
+                    || session.pending_capture.is_some()
+                    || session.local_only_pause.is_some()
+                    || !session
+                        .attention
+                        .as_ref()
+                        .is_some_and(|attention| attention.reason.allows_confirmed_discard())
+                {
+                    return Err(AutomaticRuntimeError::Rejected(
+                        "Discard local edits requires a stopped session in a discardable attention state with no uncertain publication or pending capture."
+                            .to_string(),
+                    ));
+                }
+                let path = self
+                    .working_path(&session)
+                    .ok_or_else(|| AutomaticRuntimeError::Rejected("The retained working path is unavailable.".to_string()))?;
+
+                let rm_path = path.clone();
+                let applications = tokio::task::spawn_blocking(move || restart_manager::query_using_applications(&[rm_path]))
+                    .await
+                    .map_err(|error| {
+                        AutomaticRuntimeError::Rejected(format!("Application-use verification stopped unexpectedly: {error}"))
+                    })?
+                    .map_err(|error| {
+                        AutomaticRuntimeError::Rejected(format!("Application-use verification failed; no file was discarded: {error}"))
+                    })?;
+                if !applications.is_empty() {
+                    return Err(AutomaticRuntimeError::Rejected(
+                        "A native application is still using this working copy. Close the document and retry.".to_string(),
+                    ));
+                }
+
+                let staging_directory = self.inner.store.layout().target_partial_directory(&session.identity)?;
+                let capture_paths = capture_paths_for_working_copy(self.inner.store.layout(), &path, &staging_directory)?;
+
+                let (observed, expectation) = self
+                    .verify_removal_candidate(&session, &path)
+                    .await?
+                    .ok_or_else(|| AutomaticRuntimeError::Rejected("The retained working file is missing.".to_string()))?;
+
+                let check = RemovalCheck {
+                    working_file: Some(observed),
+                    file_identity_verified: true,
+                    app_in_use: Some(false),
+                };
+                let review = session
+                    .discard_review(&check)
+                    .filter(|review| review.version == discard_version)
+                    .ok_or_else(|| {
+                        AutomaticRuntimeError::Rejected(
+                            "The local version changed since you reviewed it. Check Companion status and confirm the current version before discarding it."
+                                .to_string(),
+                        )
+                    })?;
+                if !review.conflict_copy_confirmed && !confirmed_discard_without_copy {
+                    return Err(AutomaticRuntimeError::Rejected(
+                        "Confirm that you saved your local edit elsewhere or agree to discard it before continuing.".to_string(),
+                    ));
+                }
+
+                let workspace = capture_paths.workspace;
+                let selected_relative = capture_paths.selected;
+                tokio::task::spawn_blocking(move || remove_confirmed_file(&workspace, &selected_relative, expectation))
+                    .await
+                    .map_err(|error| {
+                        AutomaticRuntimeError::Rejected(format!("Protected discard task stopped unexpectedly: {error}"))
+                    })??;
+
+                session.mark_discarded_with_revocation(&check, confirmed_discard_without_copy, false, epoch_seconds())?;
+                self.persist_session(&session).await?;
+                self.cleanup_session_snapshots(&session.identity).await?;
+                self.clear_capture_wait(&session.identity).await;
+                self.reset_storage_backoff_for_all().await;
             }
-            let path = self
-                .working_path(&session)
-                .ok_or_else(|| AutomaticRuntimeError::Rejected("The retained working path is unavailable.".to_string()))?;
-
-            let rm_path = path.clone();
-            let applications = tokio::task::spawn_blocking(move || restart_manager::query_using_applications(&[rm_path]))
-                .await
-                .map_err(|error| AutomaticRuntimeError::Rejected(format!("Application-use verification stopped unexpectedly: {error}")))?
-                .map_err(|error| {
-                    AutomaticRuntimeError::Rejected(format!("Application-use verification failed; no file was discarded: {error}"))
-                })?;
-            if !applications.is_empty() {
-                return Err(AutomaticRuntimeError::Rejected(
-                    "A native application is still using this working copy. Close the document and retry.".to_string(),
-                ));
-            }
-
-            let staging_directory = self.inner.store.layout().target_partial_directory(&session.identity)?;
-            let capture_paths =
-                capture_paths_for_working_copy(self.inner.store.layout(), &session.working_copy_location, &path, &staging_directory)?;
-
-            let (observed, expectation) = self
-                .verify_removal_candidate(&session, &path)
-                .await?
-                .ok_or_else(|| AutomaticRuntimeError::Rejected("The retained working file is missing.".to_string()))?;
-
-            let check = RemovalCheck {
-                working_file: Some(observed),
-                file_identity_verified: true,
-                app_in_use: Some(false),
-            };
-            let review = session.discard_review(&check).filter(|review| review.version == discard_version).ok_or_else(|| {
-                AutomaticRuntimeError::Rejected(
-                    "The local version changed since you reviewed it. Check Companion status and confirm the current version before discarding it."
-                        .to_string(),
-                )
-            })?;
-            if !review.conflict_copy_confirmed && !confirmed_discard_without_copy {
-                return Err(AutomaticRuntimeError::Rejected(
-                    "Confirm that you saved your local edit elsewhere or agree to discard it before continuing.".to_string(),
-                ));
-            }
-
-            let workspace = capture_paths.workspace;
-            let selected_relative = capture_paths.selected;
-            tokio::task::spawn_blocking(move || remove_confirmed_file(&workspace, &selected_relative, expectation))
-                .await
-                .map_err(|error| AutomaticRuntimeError::Rejected(format!("Protected discard task stopped unexpectedly: {error}")))??;
-
-            let grant_revoked = self.revoke_grant_best_effort(&session).await;
-            session.mark_discarded_with_revocation(&check, confirmed_discard_without_copy, grant_revoked, epoch_seconds())?;
-            self.persist_session(&session).await?;
-            self.cleanup_session_snapshots(&session.identity).await?;
-            self.clear_capture_wait(&session.identity).await;
-            self.reset_storage_backoff_for_all().await;
             self.refresh_working_accounting().await;
             self.wake_worker();
             Ok(())
         }
+    }
+
+    /// Remove every eligible stopped, confirmed-clean local copy within the
+    /// explicit caller scope. Browser callers must always pass
+    /// `BulkRemovalScope::AccountServer`.
+    pub async fn remove_stopped_local_copies(
+        &self,
+        scope: BulkRemovalScope<'_>,
+    ) -> Result<Vec<BulkRemovalOutcome>, AutomaticRuntimeError> {
+        self.require_accepting()?;
+        let mut sessions = match scope {
+            BulkRemovalScope::AccountServer(account_scope) => self.session_inventory(account_scope).await,
+            BulkRemovalScope::AllLocal => self.local_session_inventory().await,
+        };
+        sessions.retain(|session| !matches!(session.lifecycle, TargetLifecycle::Removed { .. }));
+        sessions.sort_by(|left, right| {
+            right
+                .state_changed_at_epoch_seconds
+                .cmp(&left.state_changed_at_epoch_seconds)
+                .then_with(|| left.session_id.cmp(&right.session_id))
+        });
+
+        let mut outcomes = Vec::with_capacity(sessions.len());
+        for session in sessions {
+            if session.observation != ObservationState::NotWatching {
+                if matches!(scope, BulkRemovalScope::AccountServer(_)) {
+                    outcomes.push(BulkRemovalOutcome {
+                        session_id: session.session_id,
+                        original_name: session.original_name,
+                        status: BulkRemovalOutcomeStatus::Kept,
+                        reason_code: Some("watching"),
+                    });
+                }
+                continue;
+            }
+            let session_scope = AutomaticRuntimeScope {
+                account_id: session.account_id,
+                server_scope: session.server_scope,
+            };
+            if let BulkRemovalScope::AccountServer(expected) = scope {
+                if &session_scope != expected {
+                    continue;
+                }
+            }
+            let preparation = match self.prepare_safe_removal(&session_scope, &session.session_id).await {
+                Ok(preparation) => preparation,
+                Err(_) => {
+                    outcomes.push(BulkRemovalOutcome {
+                        session_id: session.session_id,
+                        original_name: session.original_name,
+                        status: BulkRemovalOutcomeStatus::Kept,
+                        reason_code: Some("check_inconclusive"),
+                    });
+                    continue;
+                }
+            };
+            match preparation.eligibility {
+                RemovalEligibility::Eligible => match self.remove_local_copy(&session_scope, &session.session_id, true).await {
+                    Ok(()) => outcomes.push(BulkRemovalOutcome {
+                        session_id: session.session_id,
+                        original_name: session.original_name,
+                        status: BulkRemovalOutcomeStatus::Removed,
+                        reason_code: None,
+                    }),
+                    Err(_) => outcomes.push(BulkRemovalOutcome {
+                        session_id: session.session_id,
+                        original_name: session.original_name,
+                        status: BulkRemovalOutcomeStatus::Kept,
+                        reason_code: Some("check_inconclusive"),
+                    }),
+                },
+                RemovalEligibility::Blocked(blockers) => outcomes.push(BulkRemovalOutcome {
+                    session_id: session.session_id,
+                    original_name: session.original_name,
+                    status: BulkRemovalOutcomeStatus::Kept,
+                    reason_code: blockers
+                        .first()
+                        .copied()
+                        .map(removal_blocker_reason_code)
+                        .or(Some("check_inconclusive")),
+                }),
+            }
+        }
+        Ok(outcomes)
     }
 
     /// Revoke the session's server grant. Returns `true` when the server
@@ -709,7 +801,7 @@ impl AutomaticNativeEditRuntime {
 
         let layout = self.inner.store.layout();
         let staging = layout.target_partial_directory(&session.identity)?;
-        let paths = capture_paths_for_working_copy(layout, &session.working_copy_location, path, &staging)?;
+        let paths = capture_paths_for_working_copy(layout, path, &staging)?;
         let path = path.to_owned();
         tokio::task::spawn_blocking(move || {
             let expected = expected_resolved_path(&paths.workspace, &paths.selected)?;
@@ -747,5 +839,40 @@ impl AutomaticNativeEditRuntime {
         })
         .await
         .map_err(|error| AutomaticRuntimeError::Rejected(format!("The removal verification task stopped unexpectedly: {error}")))?
+    }
+}
+
+pub(super) fn exportable_snapshot<'a>(
+    session: &'a crate::sync::automatic::TargetSession,
+    snapshot_id: &str,
+) -> Result<&'a crate::sync::automatic::SnapshotRecord, AutomaticRuntimeError> {
+    if session.lifecycle != TargetLifecycle::Active {
+        return Err(AutomaticRuntimeError::Rejected(
+            "The requested snapshot belongs to a removed session".to_string(),
+        ));
+    }
+    session
+        .queue
+        .entries()
+        .iter()
+        .find(|entry| entry.snapshot.snapshot_id == snapshot_id)
+        .map(|entry| &entry.snapshot)
+        .ok_or_else(|| AutomaticRuntimeError::Rejected("The requested snapshot is not part of this session".to_string()))
+}
+
+pub(crate) fn removal_blocker_reason_code(blocker: RemovalBlocker) -> &'static str {
+    match blocker {
+        RemovalBlocker::Watching => "watching",
+        RemovalBlocker::WorkingFileMissing => "working_file_missing",
+        RemovalBlocker::DigestMismatch => "digest_mismatch",
+        RemovalBlocker::AppInUse => "app_in_use",
+        RemovalBlocker::CheckInconclusive => "check_inconclusive",
+        RemovalBlocker::PendingCapture => "pending_capture",
+        RemovalBlocker::PendingSnapshot => "pending_snapshot",
+        RemovalBlocker::UncertainPublication => "uncertain_publication",
+        RemovalBlocker::LocalOnlyPause => "local_only_pause",
+        RemovalBlocker::NeedsAttention => "needs_attention",
+        RemovalBlocker::NoConfirmedBaseline => "no_confirmed_baseline",
+        RemovalBlocker::AlreadyRemoved => "already_removed",
     }
 }

@@ -55,11 +55,24 @@ use self::watcher::DirectoryWatcher;
 /// The port the local HTTP server listens on.
 pub const SERVER_PORT: u16 = 21549;
 
+pub enum DownloadIntentTarget {
+    LocalDrive {
+        drive: String,
+        path: String,
+        member_path: Option<String>,
+    },
+    NativeEditSnapshot {
+        account_id: String,
+        server_url: String,
+        session_id: String,
+        snapshot_id: String,
+        original_name: String,
+    },
+}
+
 pub struct DownloadIntent {
     pub origin: String,
-    pub drive: String,
-    pub path: String,
-    pub member_path: Option<String>,
+    pub target: DownloadIntentTarget,
     pub expires_at: Instant,
 }
 
