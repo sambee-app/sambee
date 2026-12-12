@@ -12,6 +12,7 @@ import type { FilesystemSearchRequest } from "../../services/filesystemSearchCon
 import type { CompanionPairingErrorKind } from "../../services/localDrivePairing";
 import type { StorageBackendRegistry } from "../../services/storageContracts";
 import type { Connection, FileEntry, FileType } from "../../types";
+import type { NativeSmbEditCapability } from "../../types/companionNativeEdit";
 import type { ViewerId } from "../../utils/FileTypeRegistry";
 import type {
   BrowserItem,
@@ -38,6 +39,7 @@ export type PaneId = "left" | "right";
 
 /** Whether the file browser shows one or two panes. */
 export type PaneMode = "single" | "dual";
+export type CompanionNativeOpenFeedback = { kind: "success" } | { kind: "error"; reason: string; unsupportedPlatformOrContract?: boolean };
 
 export interface ViewInfo {
   connectionId?: string;
@@ -186,8 +188,10 @@ export interface UseFileBrowserPaneConfig {
    */
   isActive?: boolean;
 
-  /** Called when the pane wants to show the companion-app hint snackbar. */
-  onCompanionHint?: () => void;
+  /** Reports whether an automatic SMB native-edit request was dispatched or why it could not start. */
+  onCompanionNativeOpenFeedback?: (feedback: CompanionNativeOpenFeedback) => void;
+  isCompanionPaired?: boolean;
+  nativeSmbEditCapability?: NativeSmbEditCapability;
 
   /** Called when the pane should navigate to a different path in the same connection. */
   onNavigatePath?: (path: string) => void;

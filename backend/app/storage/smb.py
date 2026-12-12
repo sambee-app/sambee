@@ -1,6 +1,8 @@
 import asyncio
 import errno
+import hashlib
 import logging
+import ntpath
 import stat
 import uuid
 from collections.abc import AsyncIterator, Callable
@@ -12,20 +14,31 @@ from time import monotonic
 from typing import TYPE_CHECKING, Any, Awaitable, BinaryIO, TypeVar, cast
 
 import smbclient
-from smbclient._io import SMBFileIO, SMBFileTransaction, query_info
+from smbclient._io import SMBDirectoryIO, SMBFileIO, SMBFileTransaction, SMBRawIO, query_info, set_info
 from smbclient._os import FileAttributes
+from smbprotocol._text import to_text
 from smbprotocol.exceptions import SMBOSError, SMBResponseException
 from smbprotocol.file_info import (
     FileBasicInformation,
     FileDispositionInformation,
     FileInternalInformation,
+    FileNameInformation,
+    FileRenameInformation,
     FileStandardInformation,
     InfoType,
 )
 from smbprotocol.header import NtStatus
-from smbprotocol.open import FileInformationClass, FilePipePrinterAccessMask, SMB2SetInfoRequest, SMB2SetInfoResponse
+from smbprotocol.open import (
+    CreateOptions,
+    DirectoryAccessMask,
+    FileInformationClass,
+    FilePipePrinterAccessMask,
+    SMB2SetInfoRequest,
+    SMB2SetInfoResponse,
+)
 from smbprotocol.structure import DateTimeField
 
+from app.core.native_edit_contract import NATIVE_EDIT_STREAM_CHUNK_BYTES, canonicalize_native_edit_target
 from app.core.system_setting_definitions import SystemSettingKey
 from app.models.file import DirectoryListing, FileInfo, FileType
 from app.services.archive.target_write import TargetExistsBeforeContent, TargetWriteFailure, TargetWriteResult
@@ -33,7 +46,15 @@ from app.services.archive.zip_reader import ArchiveSourceUnavailableError
 from app.services.content_transfer import SourceDeleteError, SourceDeletionOutcomeUnknown
 from app.services.system_settings import get_integer_setting_value, get_smbclient_policy_kwargs
 from app.storage.base import ExclusiveWriter, MoveSourceReader, ProgressCallback, RandomAccessReader, StorageBackend
-from app.storage.smb_errors import SMBConnectionRetired, SMBMutationUncertain, SMBOperationTimeout, translate_smb_target_error
+from app.storage.smb_errors import (
+    SMBConnectionRetired,
+    SMBMutationUncertain,
+    SMBNativeEditPublicationRejected,
+    SMBNativeEditPublicationUnsupported,
+    SMBNativeEditTargetUnverified,
+    SMBOperationTimeout,
+    translate_smb_target_error,
+)
 from app.storage.smb_pool import get_connection_pool, get_smb_connection_cache
 from app.utils.file_type_registry import get_mime_type
 from app.utils.worker_wait import wait_for_worker
@@ -53,6 +74,7 @@ SMB_EXISTS_TIMEOUT_SECONDS = 10.0
 SMB_DELETE_TIMEOUT_SECONDS = 120.0
 SMB_VOLUME_CAPACITY_TIMEOUT_SECONDS = 10.0
 SMB_FILETIME_TICKS_PER_SECOND = 10_000_000
+SMB_NORMALIZED_NAME_BUFFER_BYTES = 64 * 1024
 
 
 @dataclass(frozen=True)
@@ -66,6 +88,43 @@ class SMBVolumeCapacity:
 
 BlockingResultT = TypeVar("BlockingResultT")
 _MOVE_CLEANUP_TASKS: set[asyncio.Task[None]] = set()
+
+
+class _FileNormalizedNameInformation(FileNameInformation):  # type: ignore[misc]  # Untyped smbprotocol structure.
+    INFO_TYPE = InfoType.SMB2_0_INFO_FILE
+    INFO_CLASS = FileInformationClass.FILE_NORMALIZED_NAME_INFORMATION
+
+
+def _query_normalized_name(handle: SMBRawIO) -> str:
+    try:
+        with SMBFileTransaction(handle) as transaction:
+            query_info(transaction, _FileNormalizedNameInformation, output_buffer_length=SMB_NORMALIZED_NAME_BUFFER_BYTES)
+    except (SMBOSError, SMBResponseException) as error:
+        ntstatus = error.ntstatus if isinstance(error, SMBOSError) else error.status
+        if ntstatus in {NtStatus.STATUS_INVALID_INFO_CLASS, NtStatus.STATUS_NOT_SUPPORTED}:
+            raise SMBNativeEditTargetUnverified("The SMB server does not report normalized filenames") from error
+        raise
+    name = transaction.results[0]["file_name"].get_value()
+    if not isinstance(name, str):
+        raise SMBNativeEditTargetUnverified("The SMB normalized filename was not text")
+    return name
+
+
+def _resolve_native_edit_rename_destination(source_handle: SMBFileIO, destination_handle: SMBRawIO) -> str:
+    """Resolve a rename name with the same DFS and share checks as smbclient."""
+
+    source_guid = source_handle.fd.connection.server_guid
+    source_share = ntpath.normpath(source_handle.fd.tree_connect.share_name).split("\\")[-1]
+    destination_guid = destination_handle.fd.connection.server_guid
+    destination_share = ntpath.normpath(destination_handle.fd.tree_connect.share_name).split("\\")[-1]
+    if source_guid != destination_guid or source_share.lower() != destination_share.lower():
+        raise ValueError("Native-edit candidate and destination are not on the same SMB share")
+
+    destination_tree = destination_handle.fd.tree_connect
+    destination_path = destination_handle.fd.file_name
+    if destination_tree.is_dfs_share and destination_path.startswith(destination_tree.share_name[2:]):
+        destination_path = destination_path[len(destination_tree.share_name) - 1 :]
+    return cast(str, to_text(destination_path))
 
 
 def _retain_move_cleanup(task: asyncio.Task[None]) -> None:
@@ -845,6 +904,94 @@ class SMBBackend(StorageBackend):
                     pass
 
             await self._run_blocking_smb_call("check_write_access", probe, SMB_FILE_OPEN_TIMEOUT_SECONDS, smb_path=smb_path)
+
+    async def check_directory_add_file_access(self, path: str) -> None:
+        """Verify that the current SMB identity can create an entry in a directory."""
+
+        smb_path = self._build_smb_path(path)
+        pool = await get_connection_pool()
+        async with pool.get_connection(
+            host=self.host,
+            port=self.port,
+            username=self.username,
+            password=self.password,
+            share_name=self.share_name,
+            connection_cache=self._connection_cache,
+        ):
+
+            def probe() -> None:
+                with SMBDirectoryIO(
+                    smb_path,
+                    mode="r",
+                    share_access="rwd",
+                    desired_access=DirectoryAccessMask.FILE_ADD_FILE,
+                    **self._smb_auth_kwargs(),
+                ):
+                    pass
+
+            await self._run_blocking_smb_call(
+                "check_directory_add_file_access",
+                probe,
+                SMB_FILE_OPEN_TIMEOUT_SECONDS,
+                smb_path=smb_path,
+            )
+
+    async def resolve_native_edit_target(self, path: str) -> str:
+        """Ask the SMB server for the existing file's spelling, not a local case fold."""
+        smb_path = self._build_smb_path(path)
+        smb_root = self._build_smb_path("")
+
+        def resolve() -> str:
+            with (
+                SMBFileIO(
+                    smb_path,
+                    mode="r",
+                    share_access="rwd",
+                    desired_access=FilePipePrinterAccessMask.FILE_READ_ATTRIBUTES,
+                    create_options=CreateOptions.FILE_OPEN_REPARSE_POINT | CreateOptions.FILE_NON_DIRECTORY_FILE,
+                    **self._smb_auth_kwargs(),
+                ) as target,
+                SMBDirectoryIO(
+                    smb_root,
+                    mode="r",
+                    share_access="rwd",
+                    desired_access=DirectoryAccessMask.FILE_READ_ATTRIBUTES,
+                    **self._smb_auth_kwargs(),
+                ) as root,
+            ):
+                file_attributes = target.fd.file_attributes
+                if (
+                    target.fd.connection.server_guid != root.fd.connection.server_guid
+                    or ntpath.basename(target.fd.tree_connect.share_name).casefold()
+                    != ntpath.basename(root.fd.tree_connect.share_name).casefold()
+                    or not isinstance(file_attributes, int)
+                    or file_attributes & FileAttributes.FILE_ATTRIBUTE_REPARSE_POINT
+                ):
+                    raise SMBNativeEditTargetUnverified("The SMB file is not a regular target on the configured share")
+                try:
+                    name = canonicalize_native_edit_target(_query_normalized_name(target))
+                    if not self._path_prefix:
+                        return name
+                    prefix = canonicalize_native_edit_target(_query_normalized_name(root))
+                except ValueError as error:
+                    raise SMBNativeEditTargetUnverified("The SMB server returned an invalid normalized filename") from error
+                relative = name.removeprefix(prefix + "/")
+                if relative == name:
+                    raise SMBNativeEditTargetUnverified("The SMB normalized filename is outside the configured folder")
+                return relative
+
+        pool = await get_connection_pool()
+        async with pool.get_connection(
+            host=self.host,
+            port=self.port,
+            username=self.username,
+            password=self.password,
+            share_name=self.share_name,
+            connection_cache=self._connection_cache,
+        ):
+            return await self._run_blocking_smb_call(
+                "resolve_native_edit_target", resolve, SMB_FILE_INFO_TIMEOUT_SECONDS, smb_path=smb_path
+            )
 
     async def get_file_info(self, path: str) -> FileInfo:
         """Get information about a specific file or directory"""
@@ -2296,6 +2443,368 @@ class SMBBackend(StorageBackend):
                 (monotonic() - started_at) * 1000,
                 committed,
             )
+
+    async def stage_and_publish_native_edit_from_stream(
+        self,
+        path: str,
+        stream: AsyncIterator[bytes],
+        *,
+        expected_size: int,
+        expected_sha256: str,
+        replace: bool,
+        before_publish: Callable[[], Awaitable[None]],
+    ) -> int:
+        """Stage and publish a native edit through one protected candidate handle.
+
+        The candidate is created in ``.sambee`` below the target parent. The
+        handle remains open with write and delete sharing denied while bytes
+        are read back, authorization is rechecked, and the handle itself is
+        renamed to the destination. A path-based rename fallback is
+        intentionally not available.
+        """
+
+        target_path = self._normalize_relative_path(path)
+        if not target_path:
+            raise ValueError("Native-edit publication requires a file target")
+        target_parts = PurePosixPath(target_path)
+        parent_path = "" if target_parts.parent == PurePosixPath(".") else target_parts.parent.as_posix()
+        stage_directory = "/".join(part for part in (parent_path, ".sambee") if part)
+        stage_path = f"{stage_directory}/native-edit-{uuid.uuid4().hex}.candidate"
+        smb_target_path = self._build_smb_path(target_path)
+        smb_stage_directory = self._build_smb_path(stage_directory)
+        smb_stage_path = self._build_smb_path(stage_path)
+        bytes_written = 0
+        published = False
+        publication_uncertain = False
+        rename_dispatched = False
+        stage_handle: BinaryIO | None = None
+        stage_directory_handle: SMBDirectoryIO | None = None
+
+        desired_access = (
+            FilePipePrinterAccessMask.FILE_READ_DATA
+            | FilePipePrinterAccessMask.FILE_READ_ATTRIBUTES
+            | FilePipePrinterAccessMask.FILE_WRITE_DATA
+            | FilePipePrinterAccessMask.FILE_WRITE_ATTRIBUTES
+            | FilePipePrinterAccessMask.DELETE
+        )
+
+        def create_stage_directory() -> None:
+            try:
+                smbclient.mkdir(smb_stage_directory, **self._smb_auth_kwargs())
+            except FileExistsError:
+                return
+            except SMBOSError as error:
+                if error.ntstatus != NtStatus.STATUS_OBJECT_NAME_COLLISION:
+                    raise
+
+        def open_verified_stage_directory() -> SMBDirectoryIO:
+            raw = SMBDirectoryIO(
+                smb_stage_directory,
+                mode="r",
+                share_access="rw",
+                desired_access=DirectoryAccessMask.FILE_READ_ATTRIBUTES,
+                create_options=CreateOptions.FILE_OPEN_REPARSE_POINT,
+                **self._smb_auth_kwargs(),
+            )
+            try:
+                raw.open()
+                file_attributes = raw.fd.file_attributes
+                if not isinstance(file_attributes, int):
+                    raise SMBNativeEditPublicationUnsupported("The SMB native-edit staging directory could not be verified")
+                if file_attributes & FileAttributes.FILE_ATTRIBUTE_REPARSE_POINT:
+                    raise SMBNativeEditPublicationUnsupported("The SMB native-edit staging directory cannot be a reparse point")
+                if not file_attributes & FileAttributes.FILE_ATTRIBUTE_DIRECTORY:
+                    raise SMBNativeEditPublicationUnsupported("The SMB native-edit staging path is not a verified directory")
+                return raw
+            except BaseException:
+                try:
+                    raw.close()
+                except Exception:
+                    logger.warning(
+                        "Unverified native-edit staging directory close failed.",
+                        extra={"operation": "close_unverified_native_edit_stage_directory"},
+                        exc_info=True,
+                    )
+                raise
+
+        def delete_opened_stage() -> None:
+            if stage_handle is None:
+                return
+            raw = cast(SMBFileIO, stage_handle)
+            disposition = FileDispositionInformation()
+            disposition["delete_pending"] = True
+            with SMBFileTransaction(raw) as transaction:
+                set_info(transaction, disposition)
+
+        async def close_stage_handle(*, delete_owned: bool) -> None:
+            if stage_handle is None:
+                return
+            if delete_owned:
+                try:
+                    await self._run_blocking_smb_call(
+                        "delete protected native-edit stage",
+                        delete_opened_stage,
+                        SMB_DELETE_TIMEOUT_SECONDS,
+                        smb_path=smb_stage_path,
+                    )
+                except Exception:
+                    logger.warning(
+                        "Owned native-edit candidate could not be marked for deletion.",
+                        extra={"operation": "delete_native_edit_stage"},
+                        exc_info=True,
+                    )
+            try:
+                await self._run_blocking_smb_call(
+                    "close protected native-edit stage",
+                    stage_handle.close,
+                    SMB_FILE_CLOSE_TIMEOUT_SECONDS,
+                    smb_path=smb_stage_path,
+                )
+            except Exception:
+                logger.warning(
+                    "Protected native-edit candidate close was not confirmed.",
+                    extra={"operation": "close_native_edit_stage"},
+                    exc_info=True,
+                )
+
+        async def close_stage_directory_handle() -> None:
+            if stage_directory_handle is None:
+                return
+            try:
+                await self._run_blocking_smb_call(
+                    "close native-edit stage directory",
+                    stage_directory_handle.close,
+                    SMB_FILE_CLOSE_TIMEOUT_SECONDS,
+                    smb_path=smb_stage_directory,
+                )
+            except Exception:
+                logger.warning(
+                    "Native-edit staging directory close was not confirmed.",
+                    extra={"operation": "close_native_edit_stage_directory"},
+                    exc_info=True,
+                )
+
+        pool = await get_connection_pool()
+        async with pool.get_connection(
+            host=self.host,
+            port=self.port,
+            username=self.username,
+            password=self.password,
+            share_name=self.share_name,
+            connection_cache=self._connection_cache,
+        ):
+            try:
+                await self._run_blocking_smb_call(
+                    "create native-edit stage directory",
+                    create_stage_directory,
+                    SMB_FILE_OPEN_TIMEOUT_SECONDS,
+                    smb_path=smb_stage_directory,
+                )
+                stage_directory_handle = await self._run_blocking_smb_call(
+                    "open verified native-edit stage directory",
+                    open_verified_stage_directory,
+                    SMB_FILE_OPEN_TIMEOUT_SECONDS,
+                    smb_path=smb_stage_directory,
+                )
+                stage_handle = await self._run_blocking_smb_call(
+                    "open protected native-edit stage",
+                    lambda: smbclient.open_file(
+                        smb_stage_path,
+                        mode="x+b",
+                        buffering=0,
+                        share_access="r",
+                        desired_access=desired_access,
+                        create_options=CreateOptions.FILE_NON_DIRECTORY_FILE,
+                        **self._smb_auth_kwargs(),
+                    ),
+                    SMB_FILE_OPEN_TIMEOUT_SECONDS,
+                    smb_path=smb_stage_path,
+                )
+
+                async for chunk in stream:
+                    if not isinstance(chunk, bytes):
+                        raise TypeError("Native-edit source stream returned non-byte data")
+                    offset = 0
+                    while offset < len(chunk):
+                        remaining = chunk[offset:]
+                        accepted = await self._run_blocking_smb_call(
+                            "write protected native-edit stage",
+                            lambda: cast(BinaryIO, stage_handle).write(remaining),
+                            SMB_WRITE_FILE_TIMEOUT_SECONDS,
+                            smb_path=smb_stage_path,
+                        )
+                        if not isinstance(accepted, int) or not 0 < accepted <= len(remaining):
+                            raise OSError("SMB write returned an invalid byte count for native-edit candidate")
+                        offset += accepted
+                        bytes_written += accepted
+
+                if bytes_written != expected_size:
+                    raise ValueError(f"Native-edit body length mismatch: expected {expected_size}, received {bytes_written}")
+
+                await self._run_blocking_smb_call(
+                    "flush protected native-edit stage",
+                    cast(BinaryIO, stage_handle).flush,
+                    SMB_WRITE_FILE_TIMEOUT_SECONDS,
+                    smb_path=smb_stage_path,
+                )
+
+                handle = cast(BinaryIO, stage_handle)
+                await self._run_blocking_smb_call(
+                    "rewind protected native-edit stage",
+                    lambda: handle.seek(0),
+                    SMB_READ_CHUNK_TIMEOUT_SECONDS,
+                    smb_path=smb_stage_path,
+                )
+                digest = hashlib.sha256()
+                verified_size = 0
+                while True:
+                    data = await self._run_blocking_smb_call(
+                        "read protected native-edit stage chunk",
+                        lambda: handle.read(NATIVE_EDIT_STREAM_CHUNK_BYTES),
+                        SMB_READ_CHUNK_TIMEOUT_SECONDS,
+                        smb_path=smb_stage_path,
+                    )
+                    if not data:
+                        break
+                    verified_size += len(data)
+                    if verified_size > expected_size:
+                        break
+                    digest.update(data)
+                if verified_size != expected_size or digest.hexdigest() != expected_sha256:
+                    raise ValueError("Native-edit candidate verification failed")
+
+                def translate_native_edit_smb_error(error: SMBOSError | SMBResponseException) -> Exception:
+                    ntstatus = error.ntstatus if isinstance(error, SMBOSError) else error.status
+                    if ntstatus in {
+                        NtStatus.STATUS_NOT_SUPPORTED,
+                        NtStatus.STATUS_INVALID_PARAMETER,
+                    }:
+                        return SMBNativeEditPublicationUnsupported(
+                            "The SMB server does not support protected handle-based native-edit publication"
+                        )
+                    if ntstatus == NtStatus.STATUS_OBJECT_NAME_COLLISION:
+                        return FileExistsError(smb_target_path)
+                    if ntstatus == NtStatus.STATUS_ACCESS_DENIED:
+                        return PermissionError(errno.EACCES, "SMB denied protected publication", smb_target_path)
+                    if ntstatus in {
+                        NtStatus.STATUS_OBJECT_NAME_NOT_FOUND,
+                        NtStatus.STATUS_OBJECT_PATH_NOT_FOUND,
+                    }:
+                        return FileNotFoundError(errno.ENOENT, "The SMB destination or parent folder was not found", smb_target_path)
+                    if ntstatus == NtStatus.STATUS_FILE_IS_A_DIRECTORY:
+                        return IsADirectoryError(errno.EISDIR, "The SMB destination is a directory", smb_target_path)
+                    if ntstatus == NtStatus.STATUS_NOT_A_DIRECTORY:
+                        return NotADirectoryError(
+                            errno.ENOTDIR, "A parent component of the SMB destination is not a directory", smb_target_path
+                        )
+                    if ntstatus in {
+                        NtStatus.STATUS_SHARING_VIOLATION,
+                        NtStatus.STATUS_DELETE_PENDING,
+                        NtStatus.STATUS_INSUFFICIENT_RESOURCES,
+                    }:
+                        return SMBNativeEditPublicationRejected(
+                            "The SMB file is temporarily busy or locked by another client; publication was not applied",
+                            code="smb_temporarily_busy",
+                            retryable=True,
+                            ntstatus=ntstatus,
+                        )
+                    if ntstatus == NtStatus.STATUS_DISK_FULL:
+                        return SMBNativeEditPublicationRejected(
+                            "The SMB share does not have enough free space to publish the file",
+                            code="smb_disk_full",
+                            retryable=False,
+                            ntstatus=ntstatus,
+                        )
+                    return SMBNativeEditPublicationRejected(
+                        f"The SMB server rejected protected native-edit publication ({error})",
+                        code="smb_publication_rejected",
+                        retryable=False,
+                        ntstatus=ntstatus,
+                    )
+
+                def resolve_destination_name() -> str:
+                    if stage_handle is None:
+                        raise RuntimeError("Protected native-edit candidate handle is unavailable")
+                    raw = cast(SMBFileIO, stage_handle)
+                    destination_raw = SMBRawIO(
+                        smb_target_path,
+                        mode="r",
+                        share_access="rwd",
+                        desired_access=FilePipePrinterAccessMask.FILE_EXECUTE,
+                        create_options=CreateOptions.FILE_OPEN_REPARSE_POINT,
+                        **self._smb_auth_kwargs(),
+                    )
+                    try:
+                        try:
+                            SMBFileTransaction(destination_raw).commit()
+                        except (SMBOSError, SMBResponseException) as error:
+                            if not (isinstance(error, SMBOSError) and error.errno == errno.ENOENT):
+                                raise translate_native_edit_smb_error(error) from error
+
+                        return _resolve_native_edit_rename_destination(raw, destination_raw)
+                    finally:
+                        destination_raw.close()
+
+                destination_name = await self._run_blocking_smb_call(
+                    "resolve native-edit rename destination",
+                    resolve_destination_name,
+                    SMB_FILE_OPEN_TIMEOUT_SECONDS,
+                    smb_path=smb_target_path,
+                )
+
+                await before_publish()
+
+                def rename_opened_stage() -> None:
+                    nonlocal rename_dispatched
+                    if stage_handle is None:
+                        raise RuntimeError("Protected native-edit candidate handle is unavailable")
+                    raw = cast(SMBFileIO, stage_handle)
+
+                    rename = FileRenameInformation()
+                    rename["replace_if_exists"] = replace
+                    rename["file_name"] = destination_name
+                    rename_dispatched = True
+                    try:
+                        with SMBFileTransaction(raw) as transaction:
+                            set_info(transaction, rename)
+                    except (SMBOSError, SMBResponseException) as error:
+                        raise translate_native_edit_smb_error(error) from error
+
+                try:
+                    await self._run_blocking_smb_call(
+                        "publish protected native-edit candidate",
+                        rename_opened_stage,
+                        SMB_FILE_OPEN_TIMEOUT_SECONDS,
+                        smb_path=smb_target_path,
+                        mutation_paths=(smb_stage_path, smb_target_path),
+                    )
+                except SMBMutationUncertain:
+                    publication_uncertain = True
+                    raise
+                except asyncio.CancelledError:
+                    if rename_dispatched:
+                        publication_uncertain = True
+                    raise
+                except (
+                    SMBNativeEditPublicationUnsupported,
+                    SMBNativeEditPublicationRejected,
+                    FileExistsError,
+                    FileNotFoundError,
+                    IsADirectoryError,
+                    NotADirectoryError,
+                    PermissionError,
+                ):
+                    raise
+                except Exception:
+                    if rename_dispatched:
+                        publication_uncertain = True
+                    raise
+                published = True
+                return bytes_written
+            finally:
+                if stage_handle is not None:
+                    await close_stage_handle(delete_owned=not published and not publication_uncertain)
+                await close_stage_directory_handle()
 
     async def get_volume_capacity(
         self,

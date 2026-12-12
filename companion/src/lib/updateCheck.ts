@@ -2,10 +2,9 @@
  * Auto-update check for the Sambee Companion.
  *
  * Uses a Rust-side Tauri updater command to poll the promoted feed for the
- * currently selected update channel on startup.
- * If an update is available and no file-editing operation is in progress,
- * the update is silently downloaded and installed. If an editing session is
- * active, the install is deferred until the user finishes.
+ * currently selected update channel on startup. Installation waits for active
+ * automatic captures and publications, but does not require watched files to
+ * be stopped.
  */
 
 import { invoke } from "@tauri-apps/api/core";
@@ -27,22 +26,19 @@ export interface CompanionUpdateStatus {
 /** How long to wait after app launch before checking (ms). */
 const INITIAL_CHECK_DELAY_MS = 10_000;
 
-/** How often to re-check whether editing has finished (ms). */
+/** How often to re-check active automatic work (ms). */
 const IDLE_POLL_INTERVAL_MS = 30_000;
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Helpers
 // ─────────────────────────────────────────────────────────────────────────────
 
-//
-// isEditing
-//
-/** Returns true if any file-editing operation is currently active. */
-async function isEditing(): Promise<boolean> {
+async function isNativeEditWorkActive(): Promise<boolean> {
   try {
-    return await invoke<boolean>("has_active_operations");
+    const status = await invoke<{ overall: string }>("get_native_edit_status");
+    return status.overall === "syncing" || status.overall === "waiting";
   } catch {
-    // If the command is unavailable, assume idle to avoid blocking updates.
+    // The status command is absent on an older build or unavailable on startup.
     return false;
   }
 }
@@ -58,7 +54,7 @@ async function isEditing(): Promise<boolean> {
 function waitForIdle(): Promise<void> {
   return new Promise((resolve) => {
     const timer = setInterval(async () => {
-      if (!(await isEditing())) {
+      if (!(await isNativeEditWorkActive())) {
         clearInterval(timer);
         resolve();
       }
@@ -114,10 +110,10 @@ export async function checkForUpdate(): Promise<boolean> {
     );
 
     // Wait for any active editing sessions to finish before installing.
-    if (await isEditing()) {
-      log.info("Editing in progress — deferring update install until idle.");
+    if (await isNativeEditWorkActive()) {
+      log.info("Native-edit work is in progress — deferring update install until idle.");
       await waitForIdle();
-      log.info("Editing finished — proceeding with update install.");
+      log.info("Native-edit work is idle — proceeding with update install.");
     }
 
     await installCompanionUpdate(prefs.companionUpdateChannel);

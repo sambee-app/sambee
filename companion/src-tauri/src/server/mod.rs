@@ -26,6 +26,7 @@ pub mod handlers;
 pub mod links;
 pub mod localization;
 pub mod models;
+pub mod native_edit;
 pub mod pairing;
 #[cfg(feature = "recovery-verification")]
 mod recovery_verification;
@@ -54,11 +55,24 @@ use self::watcher::DirectoryWatcher;
 /// The port the local HTTP server listens on.
 pub const SERVER_PORT: u16 = 21549;
 
+pub enum DownloadIntentTarget {
+    LocalDrive {
+        drive: String,
+        path: String,
+        member_path: Option<String>,
+    },
+    NativeEditSnapshot {
+        account_id: String,
+        server_url: String,
+        session_id: String,
+        snapshot_id: String,
+        original_name: String,
+    },
+}
+
 pub struct DownloadIntent {
     pub origin: String,
-    pub drive: String,
-    pub path: String,
-    pub member_path: Option<String>,
+    pub target: DownloadIntentTarget,
     pub expires_at: Instant,
 }
 
@@ -75,6 +89,7 @@ pub struct AppState {
     pub directory_indexes: Arc<LocalDirectoryManager>,
     pub directory_policy: Arc<directory_policy::DirectoryPolicyState>,
     pub drive_capacity: Arc<drive_capacity::DriveCapacityCoordinator>,
+    pub native_edit_status: native_edit::NativeEditStatusService,
     filesystem_search_admission: filesystem_search_admission::SearchAdmission,
 }
 
@@ -125,6 +140,7 @@ async fn run_server(
                 "Approved policy storage cannot be protected. Correct private configuration storage and restart the companion.",
             )
         })?;
+    let native_edit_status = native_edit::NativeEditStatusService::from_app(&app);
     let state = Arc::new(AppState {
         app,
         pairing,
@@ -136,6 +152,7 @@ async fn run_server(
         directory_indexes,
         directory_policy,
         drive_capacity: drive_capacity::DriveCapacityCoordinator::new(),
+        native_edit_status,
         filesystem_search_admission: filesystem_search_admission::SearchAdmission::default(),
     });
 
@@ -279,6 +296,7 @@ fn build_router(state: Arc<AppState>) -> Router {
             "/api/browse/{drive}/archive/v2/relay/extraction/{operation_id}/status",
             axum::routing::get(handlers::browse_get_v2_relay_extraction_status),
         )
+        .merge(native_edit::routes())
         .layer(axum::middleware::from_fn_with_state(state.pairing.clone(), auth::require_auth));
 
     // Viewer routes support both header-based and query-param auth so that

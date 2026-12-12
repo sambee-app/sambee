@@ -1,3 +1,4 @@
+import { isLocalDrive } from "../../services/backendRouter";
 import type { BrowserHistoryService } from "../../services/browserHistoryService";
 import { logger } from "../../services/logger";
 import { publishRecentFilesChanged } from "../../services/recentFilesSync";
@@ -12,6 +13,9 @@ import {
   transferAcrossStorageBackends,
 } from "../../services/storageTransferOperations";
 import { type ConflictInfo, type DirectoryListing, type FileInfo, FileType, isApiError } from "../../types";
+import type { NativeSmbEditCapability } from "../../types/companionNativeEdit";
+import { NATIVE_SMB_UNSUPPORTED_PLATFORM_MESSAGE } from "../../types/companionNativeEdit";
+import { isWindowsPlatform } from "../../utils/platform";
 import { randomUuid } from "../../utils/randomUuid";
 import { startZipArchiveExtraction } from "./archiveExtractionExecution";
 import type {
@@ -111,7 +115,9 @@ export type ContentOperationReason =
   | "unsupported-source"
   | "unsupported-destination"
   | "read-only"
-  | "companion-unavailable";
+  | "companion-unavailable"
+  | "unsupported-platform"
+  | "automatic-sync-unavailable";
 
 export interface ContentOperationAvailability {
   available: boolean;
@@ -120,6 +126,7 @@ export interface ContentOperationAvailability {
 
 export interface ContentOperationEnvironment {
   isCompanionPaired: boolean;
+  nativeSmbEditCapability?: NativeSmbEditCapability;
   storageRegistry: StorageBackendRegistry;
   history: BrowserHistoryService;
 }
@@ -182,6 +189,16 @@ export interface NativeOpenRequest {
 export interface NativeOpenResult {
   companionUri: string | null;
   resolvedDirectory: PhysicalLocation | null;
+}
+
+export class NativeOpenUnavailableError extends Error {
+  constructor(
+    readonly reason: ContentOperationReason,
+    message: string
+  ) {
+    super(message);
+    this.name = "NativeOpenUnavailableError";
+  }
 }
 
 function normalizeDirectoryPath(path: string): string {
@@ -283,6 +300,20 @@ export function getNativeOpenAvailability(item: ContentItemHandle, environment: 
   if (!isPhysicalItem(item)) {
     return unavailable("unsupported-source");
   }
+  const isLocal = isLocalDrive(item.location.connectionId);
+  if (!isLocal) {
+    if (!isWindowsPlatform()) {
+      return unavailable("unsupported-platform");
+    }
+  }
+  if (!environment.isCompanionPaired) {
+    return unavailable("companion-unavailable");
+  }
+  if (!isLocal) {
+    if (environment.nativeSmbEditCapability?.state !== "supported") {
+      return unavailable("automatic-sync-unavailable");
+    }
+  }
   try {
     const resolved = environment.storageRegistry.resolveItem({ connectionId: item.location.connectionId, path: item.path });
     return environment.storageRegistry.getCapabilities(resolved.resolvedTarget).canOpenInNativeApp
@@ -299,7 +330,26 @@ export async function openContentInNativeApp(
 ): Promise<NativeOpenResult> {
   const availability = getNativeOpenAvailability(request.item, environment);
   if (!availability.available || !isPhysicalItem(request.item)) {
-    throw new Error(`Native app opening is unavailable: ${availability.reason ?? "unsupported"}`);
+    if (availability.reason === "unsupported-platform") {
+      throw new NativeOpenUnavailableError("unsupported-platform", NATIVE_SMB_UNSUPPORTED_PLATFORM_MESSAGE);
+    }
+    if (availability.reason === "automatic-sync-unavailable") {
+      const capability = request.item.kind === "physical" ? environment.nativeSmbEditCapability : undefined;
+      throw new NativeOpenUnavailableError(
+        "automatic-sync-unavailable",
+        capability?.reason ?? "The automatic native-edit capability is not ready. Try again when Sambee Companion status is available."
+      );
+    }
+    if (availability.reason === "companion-unavailable") {
+      throw new NativeOpenUnavailableError(
+        "companion-unavailable",
+        "Pair this browser with Sambee Companion in Settings > Local Drives before trying again."
+      );
+    }
+    throw new NativeOpenUnavailableError(
+      availability.reason ?? "unsupported-source",
+      `Native app opening is unavailable: ${availability.reason ?? "unsupported"}`
+    );
   }
 
   try {
@@ -320,7 +370,13 @@ export async function openContentInNativeApp(
       themeJson: request.themeJson,
     });
     if (!launch || launch.kind === "unavailable" || launch.kind === "failed") {
-      throw new Error("Native app launch failed");
+      const detail =
+        launch && "error" in launch && launch.error.code === "transport"
+          ? launch.error.detail
+          : launch && "error" in launch
+            ? launch.error.code
+            : "Sambee Companion did not return a launch request.";
+      throw new Error(detail);
     }
     return { companionUri: launch.kind === "browser-launch" ? launch.uri : null, resolvedDirectory: null };
   } catch (error) {

@@ -29,6 +29,7 @@ pub struct SambeeUri {
     pub server: String,
 
     /// Short-lived JWT token for companion authentication
+    #[cfg_attr(not(windows), allow(dead_code))]
     pub token: String,
 
     /// UUID of the SMB connection to use
@@ -42,7 +43,14 @@ pub struct SambeeUri {
     pub theme: Option<String>,
 
     /// Whether the companion should always show the native app picker.
+    #[cfg_attr(not(windows), allow(dead_code))]
     pub force_picker: bool,
+
+    /// Negotiated native-edit contract version. Automatic SMB opens require V1.
+    pub native_edit_contract: Option<u8>,
+
+    /// Requested native-edit mode. Automatic SMB opens require `automatic-sync`.
+    pub mode: Option<String>,
 }
 
 impl SambeeUri {
@@ -97,6 +105,8 @@ impl SambeeUri {
         let force_picker = params
             .get("forcePicker")
             .is_some_and(|value| value == "1" || value.eq_ignore_ascii_case("true"));
+        let native_edit_contract = params.get("nativeEditContract").and_then(|value| value.parse::<u8>().ok());
+        let mode = params.get("mode").cloned();
 
         Ok(Self {
             server,
@@ -105,6 +115,8 @@ impl SambeeUri {
             path,
             theme,
             force_picker,
+            native_edit_contract,
+            mode,
         })
     }
 }

@@ -190,6 +190,22 @@ impl PairingState {
     }
 
     #[cfg(test)]
+    pub(crate) fn set_test_secret(&self, origin: &str, secret: &str) {
+        let secrets = self
+            .test_secrets
+            .as_ref()
+            .expect("test pairing state should use the memory keychain");
+        secrets
+            .lock()
+            .expect("test pairing secrets should be available")
+            .insert(origin.to_string(), secret.to_string());
+        let mut paired = self.paired_origins.lock().expect("paired origins should be available");
+        if !paired.iter().any(|existing| existing == origin) {
+            paired.push(origin.to_string());
+        }
+    }
+
+    #[cfg(test)]
     fn new_with_limits(pairing_window_cooldown: Duration, max_pending_pairings: usize) -> Self {
         Self {
             pending: Mutex::new(HashMap::new()),

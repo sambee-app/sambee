@@ -43,11 +43,12 @@ import { getAllViewerIds, getCompatibleViewerIds, getFileTypeByExtension, isImag
 import { getArchiveMemberUnavailableMessageKey, getFileRowIdentity, isShortcutFile } from "../../utils/fileEntries";
 import { compareLocalizedStrings } from "../../utils/localeFormatting";
 import { getConnectionById, isConnectionReadOnly } from "./access";
+import { dispatchCompanionUri } from "./companionUriDispatch";
 import {
   createContentItem,
   deleteContentItems,
   getCreateContentItemAvailability,
-  getNativeOpenAvailability,
+  NativeOpenUnavailableError,
   openContentInNativeApp,
   renameContentItem,
 } from "./contentOperations";
@@ -172,6 +173,26 @@ function joinRoutePath(...parts: string[]): string {
 
 function getResponseStatus(error: unknown): number | undefined {
   return isApiError(error) ? error.response?.status : undefined;
+}
+
+function getNativeLaunchFailureReason(error: unknown): string {
+  if (error instanceof NativeOpenUnavailableError) return error.message;
+  if (isApiError(error)) {
+    const detail = error.response?.data?.detail;
+    if (typeof detail === "string" && detail.trim()) return detail;
+    if (
+      typeof detail === "object" &&
+      detail !== null &&
+      "message" in detail &&
+      typeof detail.message === "string" &&
+      detail.message.trim()
+    ) {
+      return detail.message;
+    }
+    if (typeof error.response?.data?.code === "string") return error.response.data.code;
+  }
+  if (error instanceof Error && error.message.trim()) return error.message;
+  return "Sambee Companion could not create or dispatch the native-edit request.";
 }
 
 export function shouldLoadNextVirtualPage({
@@ -341,7 +362,9 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
     linkTargets,
     disabled = false,
     isActive = true,
-    onCompanionHint,
+    onCompanionNativeOpenFeedback,
+    isCompanionPaired = false,
+    nativeSmbEditCapability,
     onNavigatePath,
     onNavigateConnection,
     onNavigateDirectory,
@@ -564,11 +587,12 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
     : providerCapabilities;
   const contentOperationEnvironment = useMemo(
     () => ({
-      isCompanionPaired: false,
+      isCompanionPaired,
+      nativeSmbEditCapability,
       storageRegistry: storageRegistry ?? UNAVAILABLE_STORAGE_REGISTRY,
       history: history ?? browserHistoryService,
     }),
-    [history, storageRegistry]
+    [history, isCompanionPaired, nativeSmbEditCapability, storageRegistry]
   );
   const pendingRecentDirectoryVisitRef = React.useRef<{ connectionId: string; path: string } | null>(null);
   const pendingRecentDirectoryRecordRef = React.useRef<{ id: string; connectionId: string; path: string } | null>(null);
@@ -2568,7 +2592,7 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
             : connectionIdRef.current
               ? physicalItemHandle(connectionIdRef.current, currentPathRef.current ? `${currentPathRef.current}/${file.name}` : file.name)
               : null;
-      if (!targetItem || !getNativeOpenAvailability(targetItem, contentOperationEnvironment).available) return;
+      if (!targetItem) return;
 
       const requestId = ++latestLocalActivationRequestIdRef.current;
       failedNavigationRetryRef.current = undefined;
@@ -2598,10 +2622,10 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
           return;
         }
         if (companionUri) {
-          window.location.href = companionUri;
-          onCompanionHint?.();
+          dispatchCompanionUri(companionUri);
+          onCompanionNativeOpenFeedback?.({ kind: "success" });
         }
-        logger.info("Opened file in native app", { file: file.name, forcePicker: options?.forcePicker ?? false }, "companion");
+        logger.info("Attempted native app dispatch", { file: file.name, forcePicker: options?.forcePicker ?? false }, "companion");
       } catch (err: unknown) {
         if (requestId !== latestLocalActivationRequestIdRef.current) return;
         const failure = classifyFileFailure(err, targetItem.path);
@@ -2609,22 +2633,31 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
         if (failure.kind === "missing" && targetItem.kind === "physical") {
           publishMissingPhysicalFile({ connectionId: targetItem.location.connectionId, path: targetItem.path });
         }
-        failedNavigationRetryRef.current = () => {
-          void openNativeFile(file, options, {
-            item: targetItem,
-            recentRecordId: target?.recentRecordId,
-            onResolvedDirectory: target?.onResolvedDirectory,
+        const isSmbTarget = targetItem.kind === "physical" && !isLocalDrive(targetItem.location.connectionId);
+        if (isSmbTarget && onCompanionNativeOpenFeedback) {
+          onCompanionNativeOpenFeedback({
+            kind: "error",
+            reason: getNativeLaunchFailureReason(err),
+            unsupportedPlatformOrContract: err instanceof NativeOpenUnavailableError && err.reason === "unsupported-platform",
           });
-        };
-        if (targetItem.kind === "physical")
-          identifyFailedTarget(targetItem.location.connectionId, targetItem.path, getFileToastSummary(failure.kind));
-        setError(failure.message);
+        } else {
+          failedNavigationRetryRef.current = () => {
+            void openNativeFile(file, options, {
+              item: targetItem,
+              recentRecordId: target?.recentRecordId,
+              onResolvedDirectory: target?.onResolvedDirectory,
+            });
+          };
+          if (targetItem.kind === "physical")
+            identifyFailedTarget(targetItem.location.connectionId, targetItem.path, getFileToastSummary(failure.kind));
+          setError(failure.message);
+        }
         logger.error(`Open in app failed: ${file.name}`, { error: err }, "companion");
       } finally {
         if (requestId === latestLocalActivationRequestIdRef.current) setOpenInAppLoading(false);
       }
     },
-    [contentOperationEnvironment, currentTheme, identifyFailedTarget, onCompanionHint, setError]
+    [contentOperationEnvironment, currentTheme, identifyFailedTarget, onCompanionNativeOpenFeedback, setError]
   );
 
   const openBrowserViewerPicker = useCallback(
@@ -3842,41 +3875,26 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
       const file = filesRef.current[focusedIndex];
       if (!file || file.type === "directory") return;
       const item = getItemForEntry(file);
-      if (!item || !getNativeOpenAvailability(item.handle, contentOperationEnvironment).available) return;
+      if (!item) return;
       await openNativeFile(file, options, {
         item: item.handle,
         onResolvedDirectory: (location) => navigateToResolvedDirectory(file, location.connectionId, location.path),
       });
     },
-    [
-      connectionId,
-      contentCapabilities.openInNativeApp,
-      contentOperationEnvironment,
-      focusedIndex,
-      getItemForEntry,
-      navigateToResolvedDirectory,
-      openNativeFile,
-    ]
+    [connectionId, contentCapabilities.openInNativeApp, focusedIndex, getItemForEntry, navigateToResolvedDirectory, openNativeFile]
   );
 
   const handleOpenInAppForFile = useCallback(
     async (file: FileEntry, _index: number, options?: { forcePicker?: boolean }) => {
       if (!contentCapabilities.openInNativeApp || !connectionId || file.type === "directory") return;
       const item = getItemForEntry(file);
-      if (!item || !getNativeOpenAvailability(item.handle, contentOperationEnvironment).available) return;
+      if (!item) return;
       await openNativeFile(file, options, {
         item: item.handle,
         onResolvedDirectory: (location) => navigateToResolvedDirectory(file, location.connectionId, location.path),
       });
     },
-    [
-      connectionId,
-      contentCapabilities.openInNativeApp,
-      contentOperationEnvironment,
-      getItemForEntry,
-      navigateToResolvedDirectory,
-      openNativeFile,
-    ]
+    [connectionId, contentCapabilities.openInNativeApp, getItemForEntry, navigateToResolvedDirectory, openNativeFile]
   );
 
   const closeBrowserViewerPicker = useCallback(() => {

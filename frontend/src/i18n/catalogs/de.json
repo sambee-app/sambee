@@ -640,7 +640,7 @@
       "unsupportedMobileAlert": "Verwenden Sie Sambee in einem Desktop-Browser unter Windows, macOS oder Linux, um Companion zu installieren, den Browser zu koppeln und auf lokale Laufwerke zuzugreifen.",
       "statusLabelReady": "Bereit",
       "statusLabelActionRequired": "Aktion erforderlich",
-      "statusLabelUnavailable": "Companion nicht verfügbar",
+      "statusLabelUnavailable": "Companion nicht erkannt",
       "summaryReadyTitle": "Lokale Laufwerke sind verfügbar",
       "summaryPairingRequiredTitle": "Diesen Browser für den Zugriff auf lokale Laufwerke koppeln",
       "summaryPendingApprovalTitle": "Kopplung in Sambee Companion bestätigen",
@@ -650,6 +650,11 @@
       "summaryVerificationUnavailableTitle": "Der Zugriff auf lokale Laufwerke konnte nicht geprüft werden",
       "summaryUnavailableTitle": "Sambee Companion auf diesem Computer starten",
       "companionRunningChecklistLabel": "Companion läuft",
+      "nativeSmbEditAvailability": {
+        "supported": "Native SMB-Bearbeitung mit Hintergrundsynchronisierung ist verfügbar",
+        "checking": "Native SMB-Bearbeitung mit Hintergrundsynchronisierung wird geprüft",
+        "unavailable": "Native SMB-Bearbeitung mit Hintergrundsynchronisierung ist nicht verfügbar"
+      },
       "browserFullyPairedChecklistLabel": "Dieser Browser ist gekoppelt",
       "accessSectionTitle": "Lokaler Zugriff",
       "accessSectionDescription": "Verwalten Sie die Kopplung dieses Browsers und prüfen Sie, ob der Zugriff auf lokale Laufwerke derzeit möglich ist.",
@@ -674,7 +679,7 @@
       "pairingTestFailed": "Companion hat die Signatur dieses Browsers abgelehnt. Laden Sie zuerst Sambee neu. Falls der Test erneut fehlschlägt, koppeln Sie den Browser erneut.",
       "pairingTestUnavailable": "Der Zugriff auf lokale Laufwerke konnte nicht geprüft werden. Prüfen Sie, ob Companion läuft, und wiederholen Sie den Test.",
       "reloadButton": "Sambee neu laden",
-      "statusUnavailable": "Sambee Companion läuft nicht auf diesem Computer. Starten Sie die Anwendung und kehren Sie hierher zurück, um den Browser zu koppeln, den lokalen Zugriff zu testen oder lokale Dateien aus Sambee zu öffnen.",
+      "statusUnavailable": "Wenn Sambee Companion installiert ist, starten Sie die Anwendung auf diesem Computer. Andernfalls laden Sie sie unten herunter.",
       "statusPaired": "Dieser Browser ist mit Sambee Companion gekoppelt. Sie können lokale Dateien in Sambee durchsuchen und öffnen.",
       "statusPendingApproval": "Eine Kopplungsanfrage dieses Browsers wartet in Sambee Companion auf Bestätigung. Bearbeiten Sie zuerst diese Anfrage.",
       "statusRecoverable": "Companion kann die Kopplung dieses Browsers nicht bestätigen. Laden Sie Sambee neu, damit mögliche Updates wirksam werden. Falls der Zugriff weiterhin fehlschlägt, koppeln Sie den Browser erneut.",
@@ -682,7 +687,7 @@
       "statusBrowserUpdateRequired": "Companion verwendet ein neueres Authentifizierungsprotokoll, als diese Sambee-Seite unterstützt. Laden Sie Sambee neu. Falls der Versionskonflikt bestehen bleibt, aktualisieren Sie Sambee. Eine erneute Kopplung behebt den Konflikt nicht.",
       "statusVerificationUnavailable": "Companion ist erreichbar, aber die Kopplung konnte nicht bestätigt werden. Versuchen Sie es erneut.",
       "statusUnpaired": "Dieser Browser ist nicht mit Sambee Companion gekoppelt.",
-      "downloadSectionTitle": "Sambee Companion installieren",
+      "downloadSectionTitle": "Companion-Downloads",
       "downloadSectionDescription": "Laden Sie Sambee Companion herunter, falls es nicht auf diesem Computer installiert ist. Starten Sie es nach der Installation und kehren Sie hierher zurück, um den Browser zu koppeln oder den lokalen Zugriff zu testen.",
       "downloadSectionSourcePrefix": "Quelle",
       "downloadVersionLabel": "Verfügbare Version",
@@ -1030,7 +1035,7 @@
       "saveFailed": "Diese Einstellung für die Ordnersuche konnte nicht gespeichert werden. Prüfen Sie den Wert und die Verbindung zum Backend und versuchen Sie es erneut.",
       "backendTitle": "Ordnerindizes des Backends",
       "companionTitle": "Ordnerindizes von Companion",
-      "deviceTitle": "Ordnersuche auf diesem Gerät",
+      "deviceTitle": "Synchronisierung der Companion-Einstellungen",
       "refresh": "Status aktualisieren"
     },
     "companionSync": {
@@ -1454,7 +1459,10 @@
         "backendUnavailable": "Die Verbindung zum Backend wurde unterbrochen. Die Oberfläche bleibt verfügbar, aber Neuladen und Live-Aktualisierungen können fehlschlagen, bis die Verbindung wiederhergestellt ist.",
         "backendReconnecting": "Die Verbindung zum Backend wird wiederhergestellt. Live-Aktualisierungen können sich kurz verzögern.",
         "loadingConnections": "Verbindungen werden geladen…",
-        "companionLaunchHint": "Die Datei wird in Sambee Companion geöffnet. Falls nichts passiert, prüfen Sie, ob Companion installiert ist und läuft. Falls eine Anmeldung oder Wiederherstellung erforderlich ist, öffnet sich Sambee hier erneut und zeigt den nächsten Schritt an.",
+        "companionLaunchHint": "Native-Bearbeitungsanforderung an Sambee Companion gesendet.",
+        "nativeEditFailed": "Native Bearbeitung konnte nicht gestartet werden: {{reason}}.",
+        "nativeSmbEditingUnsupported": "Die native SMB-Bearbeitung ist nur unter Windows mit einem kompatiblen Sambee Companion verfügbar. Öffnen Sie die Datei in einer Sambee-Dateiansicht oder verwenden Sie ein unterstütztes System.",
+        "openCompanionStatus": "Companion-Status öffnen",
         "companionLifecycle": {
           "renewal_required": "Die Bearbeitungssitzung von Companion ist abgelaufen, bevor die Bearbeitung abgeschlossen werden konnte. Öffnen Sie die Datei erneut aus Sambee, um die Bearbeitung fortzusetzen.",
           "auth_failed": "Companion konnte die Anmeldung beim Sambee-Backend nicht abschließen. Melden Sie sich in Companion an, wenn Sie dazu aufgefordert werden. Öffnen Sie dann die Datei erneut aus Sambee.",
@@ -1741,39 +1749,108 @@
         "help": "Hilfe"
       },
       "items": {
-        "quickNav": { "title": "Navigationsmodus öffnen", "description": "Über die Schnellleiste zu Ordnern wechseln" },
-        "fileSearch": { "title": "Dateisuche", "description": "Zuletzt verwendete Dateien und Dateien im aktiven Ordner suchen" },
-        "commandPalette": { "title": "Befehle anzeigen", "description": "Befehlspalette des Dateibrowsers öffnen" },
-        "open": { "title": "Element mit Fokus öffnen" },
-        "navigateUp": { "title": "Zum übergeordneten Ordner wechseln" },
-        "refresh": { "title": "Dateiliste aktualisieren" },
-        "rename": { "title": "Element mit Fokus umbenennen" },
-        "delete": { "title": "Element mit Fokus löschen" },
-        "newDirectory": { "title": "Neuen Ordner erstellen" },
-        "newFile": { "title": "Neue Datei erstellen" },
-        "createArchive": { "title": "ZIP-Archiv erstellen" },
-        "extractArchive": { "title": "ZIP-Archiv entpacken" },
-        "openInApp": { "title": "Datei mit Fokus in der Desktop-Anwendung öffnen" },
-        "openInViewerPicker": { "title": "Sambee-Dateiansicht für die Datei mit Fokus auswählen" },
-        "openInNativePicker": { "title": "Desktop-Anwendung für die Datei mit Fokus auswählen" },
-        "toggleDualPane": { "title": "Ansicht mit zwei Bereichen umschalten" },
-        "openLocationInNewTab": { "title": "Aktuellen Speicherort in einem neuen Tab öffnen" },
-        "matchLeftPaneLocation": { "title": "Speicherort des rechten Bereichs links öffnen" },
-        "matchRightPaneLocation": { "title": "Speicherort des linken Bereichs rechts öffnen" },
-        "focusLeftPane": { "title": "Fokus auf den linken Bereich setzen" },
-        "focusRightPane": { "title": "Fokus auf den rechten Bereich setzen" },
-        "switchPane": { "title": "Aktiven Bereich wechseln" },
-        "newTab": { "title": "Neuer Ordner-Tab" },
-        "closeTab": { "title": "Ordner-Tab schließen" },
-        "undoCloseTab": { "title": "Geschlossenen Ordner-Tab wieder öffnen" },
-        "previousTab": { "title": "Vorheriger Ordner-Tab" },
-        "nextTab": { "title": "Nächster Ordner-Tab" },
-        "copyToOtherPane": { "title": "In den anderen Bereich kopieren" },
-        "moveToOtherPane": { "title": "In den anderen Bereich verschieben" },
-        "openSettings": { "title": "Einstellungen öffnen" },
-        "openConnectionsSettings": { "title": "Verbindungseinstellungen öffnen" },
-        "openSystemHealth": { "title": "Systemzustand öffnen" },
-        "showHelp": { "title": "Tastenkürzel anzeigen" }
+        "quickNav": {
+          "title": "Navigationsmodus öffnen",
+          "description": "Über die Schnellleiste zu Ordnern wechseln"
+        },
+        "fileSearch": {
+          "title": "Dateisuche",
+          "description": "Zuletzt verwendete Dateien und Dateien im aktiven Ordner suchen"
+        },
+        "commandPalette": {
+          "title": "Befehle anzeigen",
+          "description": "Befehlspalette des Dateibrowsers öffnen"
+        },
+        "open": {
+          "title": "Element mit Fokus öffnen"
+        },
+        "navigateUp": {
+          "title": "Zum übergeordneten Ordner wechseln"
+        },
+        "refresh": {
+          "title": "Dateiliste aktualisieren"
+        },
+        "rename": {
+          "title": "Element mit Fokus umbenennen"
+        },
+        "delete": {
+          "title": "Element mit Fokus löschen"
+        },
+        "newDirectory": {
+          "title": "Neuen Ordner erstellen"
+        },
+        "newFile": {
+          "title": "Neue Datei erstellen"
+        },
+        "createArchive": {
+          "title": "ZIP-Archiv erstellen"
+        },
+        "extractArchive": {
+          "title": "ZIP-Archiv entpacken"
+        },
+        "openInApp": {
+          "title": "Datei mit Fokus in der Desktop-Anwendung öffnen"
+        },
+        "openInViewerPicker": {
+          "title": "Sambee-Dateiansicht für die Datei mit Fokus auswählen"
+        },
+        "openInNativePicker": {
+          "title": "Desktop-Anwendung für die Datei mit Fokus auswählen"
+        },
+        "toggleDualPane": {
+          "title": "Ansicht mit zwei Bereichen umschalten"
+        },
+        "openLocationInNewTab": {
+          "title": "Aktuellen Speicherort in einem neuen Tab öffnen"
+        },
+        "matchLeftPaneLocation": {
+          "title": "Speicherort des rechten Bereichs links öffnen"
+        },
+        "matchRightPaneLocation": {
+          "title": "Speicherort des linken Bereichs rechts öffnen"
+        },
+        "focusLeftPane": {
+          "title": "Fokus auf den linken Bereich setzen"
+        },
+        "focusRightPane": {
+          "title": "Fokus auf den rechten Bereich setzen"
+        },
+        "switchPane": {
+          "title": "Aktiven Bereich wechseln"
+        },
+        "newTab": {
+          "title": "Neuer Ordner-Tab"
+        },
+        "closeTab": {
+          "title": "Ordner-Tab schließen"
+        },
+        "undoCloseTab": {
+          "title": "Geschlossenen Ordner-Tab wieder öffnen"
+        },
+        "previousTab": {
+          "title": "Vorheriger Ordner-Tab"
+        },
+        "nextTab": {
+          "title": "Nächster Ordner-Tab"
+        },
+        "copyToOtherPane": {
+          "title": "In den anderen Bereich kopieren"
+        },
+        "moveToOtherPane": {
+          "title": "In den anderen Bereich verschieben"
+        },
+        "openSettings": {
+          "title": "Einstellungen öffnen"
+        },
+        "openConnectionsSettings": {
+          "title": "Verbindungseinstellungen öffnen"
+        },
+        "openSystemHealth": {
+          "title": "Systemzustand öffnen"
+        },
+        "showHelp": {
+          "title": "Tastenkürzel anzeigen"
+        }
       }
     },
     "shortcuts": {
@@ -1901,6 +1978,181 @@
       "continue": "Fortfahren",
       "progressContext_one": "Element {{current}} von {{total}} • bisher {{count}} Konflikt",
       "progressContext_other": "Element {{current}} von {{total}} • bisher {{count}} Konflikte"
+    },
+    "companionStatus": {
+      "toolbarTooltip": "Companion-Status: {{status}}. {{headline}}",
+      "dialogTitle": "Companion-Status",
+      "nativeEditUnavailableTitle": "Native SMB-Bearbeitung nicht verfügbar",
+      "statuses": {
+        "needs_attention": "Synchronisierung erfordert Aufmerksamkeit",
+        "syncing": "Wird synchronisiert",
+        "waiting": "Warten auf Synchronisierung",
+        "watching": "Lokale Kopie wird überwacht",
+        "ready": "Bereit",
+        "not_paired": "Nicht gekoppelt",
+        "unreachable": "Companion nicht erreichbar",
+        "pairing_required": "Kopplung erforderlich",
+        "update_required": "Companion-Update erforderlich",
+        "checking": "Companion wird geprüft…",
+        "unavailable": "Aktivität nicht verfügbar"
+      },
+      "lastUpdated": "Zuletzt aktualisiert: {{timestamp}}",
+      "liveDataUnavailable": "Sambee konnte keine Bearbeitungs- oder Synchronisierungsaktivität laden.",
+      "openLocalDrives": "Lokale Laufwerke öffnen",
+      "pairingHelp": "Öffnen Sie „Lokale Laufwerke“, um diesen Browser mit Companion zu koppeln.",
+      "unreachableHelp": "Öffnen Sie „Lokale Laufwerke“, um die Verbindung zu prüfen.",
+      "workingCopyHelp": "Dies ist die lokale Arbeitskopie. Sie zeigt möglicherweise nicht die neueste SMB-Version. Öffnen Sie die Datei in einer Sambee-Dateiansicht, um die aktuelle SMB-Datei zu sehen, ohne die Arbeitskopie zu ändern.",
+      "noActivity": "Keine aktiven oder kürzlichen Bearbeitungen.",
+      "sections": {
+        "current": "Aktive Bearbeitungen",
+        "recent": "Kürzliche Bearbeitungen"
+      },
+      "sessionStates": {
+        "watching": "Wird überwacht",
+        "waiting_to_sync": "Warten auf Synchronisierung",
+        "syncing": "Wird synchronisiert",
+        "sync_complete": "Synchronisierung abgeschlossen",
+        "needs_attention": "Erfordert Aufmerksamkeit",
+        "not_watching": "Wird nicht überwacht",
+        "removed": "Entfernt"
+      },
+      "session": {
+        "localName": "Lokaler Name: {{name}}. {{reason}}",
+        "localNameGenericReason": "Companion hat den lokalen Namen für das Betriebssystem angepasst.",
+        "changedAt": "Status geändert: {{timestamp}}",
+        "storage": "{{size}} gespeichert; {{reclaimable}} können sicher freigegeben werden."
+      },
+      "localSafety": {
+        "verified_safe": "Die lokale Bearbeitung ist verfügbar und von Companion als sicher bestätigt.",
+        "unverified": "Die Bearbeitung bleibt lokal, aber Companion hat nicht bestätigt, dass sie sicher entfernt werden kann.",
+        "unavailable": "Companion kann die lokale Bearbeitung nicht bestätigen. Entfernen Sie die gespeicherte Kopie nicht."
+      },
+      "appUse": {
+        "checking": "Prüfen, welche Anwendungen diese Kopie verwenden…",
+        "inUse": "Wird verwendet von {{names}}",
+        "none": "Keine Anwendung erkannt",
+        "unavailable": "Anwendungsprüfung nicht verfügbar"
+      },
+      "storage": {
+        "title": "Gespeicherter lokaler Speicher",
+        "usage": "{{used}} von {{budget}} belegt",
+        "unavailable": "Nicht verfügbar",
+        "breakdown": "Begleitdateien: {{siblings}} · Freigebbar: {{reclaimable}}",
+        "additionalRetainedTitle": "Weitere gespeicherte lokale Kopien ({{count}})"
+      },
+      "actions": {
+        "stop_watching": "Überwachung stoppen",
+        "resume_watching": "Überwachung fortsetzen",
+        "retry_sync": "Synchronisierung wiederholen",
+        "check_publication_status": "Veröffentlichungsstatus prüfen",
+        "download_edited_copy": "Bearbeitete Kopie herunterladen",
+        "save_as_copy": "Als Kopie speichern",
+        "keep_local_copy_only": "Nur lokale Kopie behalten",
+        "resume_editing_session": "Bearbeitungssitzung fortsetzen",
+        "remove_local_copy": "Lokale Kopie entfernen",
+        "remove_stopped_local_copies": "Nicht überwachte lokale Kopien entfernen",
+        "discard_local_edits": "Lokale Änderungen verwerfen"
+      },
+      "messages": {
+        "downloadStarted": "Download für {{name}} gestartet.",
+        "conflictCopyCreated": "Eine Konfliktkopie wurde unter {{path}} gespeichert.",
+        "actionCompleted": "Companion hat die Anforderung angenommen. Prüfen Sie den aktualisierten Sitzungsstatus.",
+        "actionFailed": "Companion konnte diese Aktion nicht abschließen. Prüfen Sie den Companion-Status und versuchen Sie es erneut.",
+        "storageActionCompleted": "Companion hat die Speicherbereinigung abgeschlossen. Prüfen Sie die Ergebnisse unten.",
+        "downloadAccountChanged": "Ihr Sambee-Konto wurde geändert, bevor das Herunterladen begann. Aktualisieren Sie den Companion-Status und versuchen Sie es erneut.",
+        "saveAsCopyTimeoutOutcomeUnknown": "Zeitüberschreitung bei „Als Kopie speichern“, bevor Companion ein Endergebnis geliefert hat. Die Konfliktkopie existiert möglicherweise bereits auf SMB. Der Companion-Status wird aktualisiert; prüfen Sie den SMB-Ordner vor einem neuen Versuch.",
+        "storageActionTimeoutOutcomeUnknown": "Zeitüberschreitung bei der Bereinigung, bevor Companion ein Endergebnis geliefert hat. Einige nicht überwachte lokale Kopien wurden möglicherweise bereits entfernt. Der Companion-Status wird aktualisiert."
+      },
+      "storageResults": {
+        "removed": "{{name}} entfernt.",
+        "kept": "{{name}} beibehalten. {{reason}}",
+        "summary": "{{removed}} nicht überwachte lokale Kopie(n) entfernt und {{kept}} beibehalten."
+      },
+      "confirm": {
+        "title": "Companion-Aktion bestätigen",
+        "description": "Bestätigen Sie, dass Companion diese Aktion für die gespeicherte lokale Bearbeitung ausführen soll.",
+        "continue": "Fortfahren",
+        "closeDocumentsFirst": "Schließen Sie betroffene Dokumente zuerst in ihren Desktop-Apps.",
+        "localVersionToDiscard": "Zu verwerfende lokale Version: {{name}}",
+        "estimatedReclaimed": "Geschätzter freigegebener Speicherplatz: {{size}}",
+        "discardWithoutCopyAck": "Ich habe meine lokale Änderung woanders gespeichert oder stimme dem Verwerfen zu.",
+        "removeLocalCopy": "Companion entfernt nur diese nicht überwachte, als sauber bestätigte lokale Kopie für {{name}}. Begleitdateien und die SMB-Datei bleiben unverändert.",
+        "removeMissingLocalCopy": "Die gespeicherte lokale Arbeitskopie für {{name}} fehlt bereits. Companion beendet diese nicht überwachte Sitzung und widerruft ihre Hintergrundberechtigung. Begleitdateien und die SMB-Datei bleiben unverändert.",
+        "removeStoppedLocalCopies": "Es werden nur nicht überwachte, als sauber bestätigte lokale Kopien entfernt. Begleitdateien und SMB-Dateien bleiben unverändert.",
+        "discardLocalEdits": "Companion verwirft die gespeicherten lokalen Änderungen für {{name}} und entfernt diese lokale Sitzung. Die SMB-Datei wird nicht geändert.",
+        "conflictCopyAlreadyConfirmed": "Eine SMB-Konfliktkopie genau dieser lokalen Version wurde bereits bestätigt.",
+        "conflictCopyAlreadyConfirmedAtPath": "Eine SMB-Konfliktkopie genau dieser lokalen Version wurde bereits unter {{path}} bestätigt.",
+        "keepLocalCopyOnly": "Stoppt das automatische Hochladen für die unsichere Speicherung und behält ihren geschützten Schnappschuss für den lokalen Export.",
+        "resumeEditingSession": "Setzen Sie die Bearbeitung erst fort, nachdem Sie bestätigt haben, dass die ältere unsichere SMB-Speicherung nicht mehr wirksam werden kann."
+      },
+      "updateHelp": "Diese Version von Companion meldet keine Bearbeitungs- oder Synchronisierungsaktivität. Öffnen Sie die Einstellungen in der Companion-App, um jetzt nach einem Update zu suchen.",
+      "actionMessages": {
+        "stop_watching": "Automatische Überwachung gestoppt.",
+        "resume_watching": "Automatische Überwachung fortgesetzt.",
+        "retry_sync": "Der sichere Wiederholungsversuch wurde angenommen.",
+        "check_publication_status": "Die Prüfung der Veröffentlichungsbestätigung wurde abgeschlossen.",
+        "save_as_copy": "Der geschützte Schnappschuss wurde als SMB-Kopie im selben Ordner veröffentlicht.",
+        "discard_local_edits": "Die lokalen Änderungen im Konflikt wurden verworfen und die Sitzung wurde entfernt.",
+        "keep_local_copy_only": "Die unsichere Veröffentlichung wird nur lokal behalten.",
+        "resume_editing_session": "Companion hat die gespeicherte Bearbeitungssitzung wiederhergestellt.",
+        "remove_local_copy": "Die nicht überwachte lokale Kopie wurde entfernt."
+      },
+      "sessionReasons": {
+        "local_copy_removed": "Die gespeicherte lokale Kopie wurde entfernt.",
+        "working_file_missing": "Die gespeicherte Arbeitskopie fehlt. Stellen Sie sie wieder her oder entfernen Sie die nicht überwachte lokale Sitzung.",
+        "working_file_unreadable": "Companion kann die gespeicherte Arbeitskopie nicht lesen. Korrigieren Sie den Zugriff und versuchen Sie es erneut.",
+        "snapshot_missing": "Ein geschützter Bearbeitungsschnappschuss fehlt. Exportieren Sie benötigte lokale Daten oder stoppen Sie die Überwachung und verwerfen Sie die lokalen Änderungen.",
+        "local_journal_recovery_required": "Die Synchronisierung ist angehalten, weil Companion diese lokale Bearbeitung nicht wiederherstellen konnte. Prüfen Sie den Zugriff auf den lokalen Speicher und starten Sie Companion neu.",
+        "authorization_recovery_required": "Die Sambee-Autorisierung ist nicht mehr gültig. Setzen Sie die Bearbeitungssitzung fort oder öffnen Sie die Datei erneut in Sambee, um sie wiederherzustellen.",
+        "write_access_revoked": "Der Schreibzugriff auf die SMB-Datei wurde widerrufen. Wenden Sie sich an Ihren Administrator, laden Sie bei Bedarf die bearbeitete Kopie herunter oder stoppen Sie die Überwachung, um diese lokale Kopie zu entfernen oder zu verwerfen.",
+        "destination_revision_changed": "Die SMB-Verbindung oder das Ziel hat sich geändert. Laden Sie bei Bedarf die bearbeitete Kopie herunter, stoppen Sie die Überwachung zum Entfernen oder Verwerfen dieser lokalen Kopie und öffnen Sie das neue Ziel in Sambee.",
+        "content_conflict": "Die SMB-Originaldatei wurde geändert. Speichern Sie als Kopie, laden Sie die bearbeitete Kopie herunter oder stoppen Sie die Überwachung und verwerfen Sie die lokalen Änderungen.",
+        "remote_state_unverified": "Companion kann die SMB-Originaldatei nicht prüfen. Überprüfen Sie die Verbindung und wiederholen Sie die Synchronisierung.",
+        "storage_budget_unavailable": "Das Speicherbudget von Companion für native Bearbeitungen ist erschöpft. Geben Sie nicht überwachte lokale Kopien frei und versuchen Sie es erneut.",
+        "storage_budget_invalid": "Legen Sie in den Companion-Einstellungen ein gültiges Speicherbudget fest, um die Erfassung fortzusetzen.",
+        "storage_free_space_unavailable": "Auf dem Companion-Datenträger ist nicht genügend freier Speicherplatz vorhanden. Geben Sie Speicherplatz frei und versuchen Sie es erneut.",
+        "publication_kept_local_only": "Die unsichere Veröffentlichung wird nur lokal behalten. Exportieren oder setzen Sie sie erst fort, nachdem bestätigt wurde, dass die ältere Speicherung nicht mehr wirksam werden kann.",
+        "publication_receipt_uncertain": "Sambee hat das Speicherergebnis nicht bestätigt. Prüfen Sie vor einem erneuten Versuch den Veröffentlichungsstatus.",
+        "syncing": "Companion veröffentlicht den neuesten geschützten Schnappschuss.",
+        "capturing_local_changes": "Companion erfasst die neuesten lokalen Änderungen.",
+        "waiting_for_application": "Companion wartet darauf, dass die Anwendung ihre Dateiaktualisierung abschließt.",
+        "waiting_to_sync": "Ein geschützter Bearbeitungsschnappschuss wartet auf den nächsten sicheren Synchronisierungsschritt.",
+        "watching_stopped": "Companion behält die lokale Kopie, überwacht aber keine weiteren Speicherungen.",
+        "sync_complete": "Companion hat die neueste gespeicherte Version auf SMB bestätigt und überwacht weiterhin spätere Speicherungen.",
+        "watching": "Companion überwacht die gespeicherte lokale Kopie auf gespeicherte Änderungen."
+      },
+      "summaryReasons": {
+        "needs_attention": "Eine native Bearbeitung erfordert Aufmerksamkeit.",
+        "syncing": "Companion synchronisiert eine gespeicherte lokale Änderung.",
+        "waiting": "Eine gespeicherte lokale Änderung wartet auf die Synchronisierung.",
+        "watching": "Companion überwacht eine lokale Arbeitskopie.",
+        "ready": "Companion hat keine ausstehenden Synchronisierungsaufgaben."
+      },
+      "capabilityReasons": {
+        "companion_server_update_required": "Dieser Sambee-Server bietet keinen V1-Statusvertrag für native Bearbeitung. Aktualisieren Sie Sambee, um die automatische Bearbeitung zu aktivieren.",
+        "server_contract_unsupported": "Dieser Sambee-Server erfordert einen anderen Vertrag für native Bearbeitung. Aktualisieren Sie Companion oder Sambee.",
+        "server_contract_invalid": "Die Antwort des Sambee-Vertrags für native Bearbeitung ist ungültig. Die automatische Bearbeitung ist deaktiviert.",
+        "server_contract_unavailable": "Der Sambee-Vertrag für native Bearbeitung ist nicht verfügbar. Die Wiederherstellung bleibt verfügbar.",
+        "server_contract_redirected": "Der Sambee-Vertrag für native Bearbeitung hat eine Weiterleitung abgelehnt. Die Wiederherstellung bleibt verfügbar.",
+        "companion_update_required": "Dieser Sambee-Server erfordert eine neuere kompatible Companion-Version für die automatische native Bearbeitung.",
+        "new_publications_disabled": "Neue automatische Speicherungen sind auf dem Sambee-Server vorübergehend deaktiviert. Vorhandene Wiederherstellungsaktionen bleiben verfügbar.",
+        "receipt_lookup_unavailable": "Der Sambee-Server kann unsichere Speicherungen nicht prüfen. Die automatische Bearbeitung bleibt deaktiviert, bis die Bestätigungsprüfung verfügbar ist.",
+        "runtime_unavailable": "Die automatische Laufzeit für native Bearbeitung in Companion ist nicht verfügbar. Starten Sie Companion neu und versuchen Sie es erneut."
+      },
+      "storageReasons": {
+        "watching": "Die lokale Kopie wird noch auf Änderungen überwacht.",
+        "working_file_missing": "Die gespeicherte Arbeitskopie fehlt.",
+        "digest_mismatch": "Die lokale Kopie enthält unbestätigte Änderungen.",
+        "app_in_use": "Eine native Anwendung verwendet die lokale Kopie noch.",
+        "check_inconclusive": "Die lokale Kopie konnte nicht für eine sichere Entfernung geprüft werden.",
+        "pending_capture": "Eine geschützte lokale Erfassung läuft noch.",
+        "pending_snapshot": "Ein erfasster Bearbeitungsschnappschuss wartet noch auf die Synchronisierung.",
+        "uncertain_publication": "Das Ergebnis einer früheren Speicherung ist noch unsicher.",
+        "local_only_pause": "Die lokale Kopie ist auf Nur-Lokal pausiert.",
+        "needs_attention": "Diese lokale Kopie erfordert vor dem Entfernen Aufmerksamkeit.",
+        "no_confirmed_baseline": "Companion hat keine bestätigte SMB-Basisversion für diese Kopie.",
+        "already_removed": "Die lokale Kopie wurde bereits entfernt."
+      }
     },
     "confirmDelete": {
       "titleFile": "Datei löschen",

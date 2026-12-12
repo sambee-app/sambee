@@ -94,6 +94,11 @@ def init_db() -> None:
     from app.models.companion_uri_token_jti import CompanionDirectoryPolicyGrant, CompanionUriTokenJti  # noqa: F401 - Required for table creation
     from app.models.download_intent import DownloadIntent  # noqa: F401 - Required for table creation
     from app.models.edit_lock import EditLock  # noqa: F401 - Required for table creation
+    from app.models.native_edit import (  # noqa: F401 - Required for table creation
+        NativeEditGrant,
+        NativeEditPublicationReceipt,
+        NativeEditSaveIntent,
+    )
     from app.models.oidc import (  # noqa: F401 - Required for table creation
         OidcBrowserSession,
         OidcFlow,
@@ -121,6 +126,10 @@ def init_db() -> None:
         # (These will be accessed by security.py and other modules)
         settings.secret_key = app_secret.secret_key
         settings.encryption_key = app_secret.encryption_key
+
+        from app.services.native_edit_recovery import recover_interrupted_native_edit_saves
+
+        recover_interrupted_native_edit_saves(session)
 
 
 #

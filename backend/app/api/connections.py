@@ -7,6 +7,7 @@ from sqlmodel import Session, select
 
 from app.api._smb_helpers import build_smb_backend_from_details, disconnect_backend_safely
 from app.core.logging import get_logger, set_user
+from app.core.native_edit_contract import normalize_smb_destination_fields
 from app.core.security import decrypt_password, encrypt_password, get_current_user_with_auth_check
 from app.db.database import get_session
 from app.models.connection import (
@@ -17,6 +18,7 @@ from app.models.connection import (
     ConnectionVisibilityOptionRead,
     generate_unique_connection_slug,
 )
+from app.models.edit_lock import EditLock
 from app.models.user import User
 from app.services.connection_access import (
     build_connection_read,
@@ -36,6 +38,24 @@ from app.storage.smb_pool import retire_smb_connection_context
 
 router = APIRouter()
 logger = get_logger(__name__)
+
+
+def _connection_destination_signature(
+    connection: Connection,
+    *,
+    host: str | None = None,
+    port: int | None = None,
+    share_name: str | None = None,
+    path_prefix: str | None = None,
+) -> tuple[str, int, str, str]:
+    """Return the normalized SMB destination identity used to fence background work."""
+
+    return normalize_smb_destination_fields(
+        host=connection.host if host is None else host,
+        port=connection.port if port is None else port,
+        share_name=connection.share_name if share_name is None else share_name,
+        path_prefix=connection.path_prefix if path_prefix is None else path_prefix,
+    )
 
 
 async def _test_connection_details(
@@ -263,6 +283,7 @@ async def update_connection(
     update_dict = connection_data.model_dump(exclude_unset=True)
     requested_scope = update_dict.pop("scope", None)
     new_password = update_dict.pop("password", None) if "password" in update_dict else None
+    previous_destination = _connection_destination_signature(connection)
 
     if any(key in update_dict for key in ["host", "share_name", "username", "port", "path_prefix"]) or new_password is not None:
         try:
@@ -298,6 +319,11 @@ async def update_connection(
 
     connection.scope = next_scope
     connection.owner_user_id = next_owner_user_id
+    destination_changed = _connection_destination_signature(connection) != previous_destination
+    if destination_changed:
+        connection.destination_revision += 1
+        for active_lock in session.exec(select(EditLock).where(EditLock.connection_id == connection.id)).all():
+            session.delete(active_lock)
     connection.updated_at = datetime.now(timezone.utc)
 
     try:

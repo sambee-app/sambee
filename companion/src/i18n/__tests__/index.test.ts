@@ -20,9 +20,9 @@ describe("companion i18n", () => {
     expect(translate("pairing.title")).toBe("Confirm this browser origin");
     expect(translate("pairing.eyebrow")).toBe("Approve Browser Origin");
     expect(translate("preferences.sections.pairedBrowsers")).toBe("Trusted Browser Origins");
-    expect(translate("doneEditing.buttons.doneUpload")).toBe("✓ Done Editing — Hold to Upload");
-    expect(translate("doneEditing.buttons.retryUpload")).toBe("✓ Done Editing — Hold to Retry Upload");
-    expect(translate("recovery.actions.retryUpload")).toBe("Retry Upload");
+    expect(translate("nativeEditStatus.actions.retry_sync")).toBe("Retry sync");
+    expect(translate("nativeEditStatus.actions.check_publication_status")).toBe("Check publication status");
+    expect(translate("nativeEditStatus.actions.resume_watching")).toBe("Resume watching");
     expect(translate("appPicker.title", { extension: "docx" })).toBe("Choose an app to open this .docx file");
     expect(translate("preferences.title")).toBe("Preferences");
 
@@ -31,9 +31,9 @@ describe("companion i18n", () => {
     expect(translate("pairing.title")).toBe("[Ćóńƒíŕḿ ťħíš ƀŕóŵšéŕ óŕíğíń]");
     expect(translate("pairing.eyebrow")).toBe("[Åṕṕŕóṽé Ɓŕóŵšéŕ Óŕíğíń]");
     expect(translate("preferences.sections.pairedBrowsers")).toBe("[Ťŕúšťéď Ɓŕóŵšéŕ Óŕíğíńš]");
-    expect(translate("doneEditing.buttons.doneUpload")).toBe("[✓ Ďóńé Éďíťíńğ — Ħóĺď ťó Úṕĺóåď]");
-    expect(translate("doneEditing.buttons.retryUpload")).toBe("[✓ Ďóńé Éďíťíńğ — Ħóĺď ťó Ŕéťŕý Úṕĺóåď]");
-    expect(translate("recovery.actions.retryUpload")).toBe("[Ŕéťŕý Úṕĺóåď]");
+    expect(translate("nativeEditStatus.actions.retry_sync")).toBe("[Ŕéťŕý šýńć]");
+    expect(translate("nativeEditStatus.actions.check_publication_status")).toBe("[Ćħéćķ ṕúƀĺíćåťíóń šťåťúš]");
+    expect(translate("nativeEditStatus.actions.resume_watching")).toBe("[Ŕéšúḿé ŵåťćħíńğ]");
     expect(translate("appPicker.title", { extension: "docx" })).toBe("[Ćħóóšé åń åṕṕ ťó óṕéń ťħíš .docx ƒíĺé]");
     expect(translate("preferences.title")).toBe("[Ṕŕéƒéŕéńćéš]");
     expect(document.documentElement.lang).toBe("en-XA");
@@ -91,7 +91,7 @@ describe("companion i18n", () => {
     vi.resetModules();
     const offline = await import("../index");
     expect(offline.getCurrentLanguage()).toBe("ja");
-    expect(offline.translate("recovery.subtitle", { count: 2 })).not.toBe(translate("recovery.subtitle", { count: 2 }));
+    expect(offline.translate("nativeEditStatus.title")).not.toBe(translate("nativeEditStatus.title"));
     expect(offline.getCurrentRegionalLocale()).toBe("pt-BR");
   });
 });

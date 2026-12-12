@@ -15,9 +15,6 @@ use reqwest::cookie::Jar;
 use reqwest::{redirect, Client, StatusCode, Url};
 use tauri::webview::Cookie;
 
-/// Default HTTP request timeout for short backend API requests.
-pub const DEFAULT_REQUEST_TIMEOUT_SECS: u64 = 30;
-
 /// TCP/TLS connection timeout for backend HTTP requests.
 pub const CONNECT_TIMEOUT_SECS: u64 = 15;
 
@@ -34,16 +31,10 @@ pub struct SambeeHttpClientStore {
 
 struct ServerHttpState {
     jar: Arc<Jar>,
-    default_client: Client,
     no_redirect_client: Client,
 }
 
 impl SambeeHttpClientStore {
-    /// Return a cached backend HTTP client for the given server.
-    pub fn client_for_server(&self, server_url: &str) -> Result<Client, String> {
-        Ok(self.state_for_server(server_url)?.default_client.clone())
-    }
-
     /// Return a cached backend HTTP client with redirects disabled.
     pub fn client_for_server_no_redirects(&self, server_url: &str) -> Result<Client, String> {
         Ok(self.state_for_server(server_url)?.no_redirect_client.clone())
@@ -99,35 +90,19 @@ impl SambeeHttpClientStore {
 impl ServerHttpState {
     fn new() -> Result<Self, String> {
         let jar = Arc::new(Jar::default());
-        let default_client = build_client_with_jar(jar.clone(), true)?;
-        let no_redirect_client = build_client_with_jar(jar.clone(), false)?;
+        let no_redirect_client = Client::builder()
+            .connect_timeout(Duration::from_secs(CONNECT_TIMEOUT_SECS))
+            .cookie_provider(jar.clone())
+            .redirect(redirect::Policy::none())
+            .build()
+            .map_err(|error| format!("Failed to create HTTP client: {error}"))?;
 
-        Ok(Self {
-            jar,
-            default_client,
-            no_redirect_client,
-        })
+        Ok(Self { jar, no_redirect_client })
     }
-}
-
-fn build_client_with_jar(jar: Arc<Jar>, follow_redirects: bool) -> Result<Client, String> {
-    let mut builder = Client::builder()
-        .connect_timeout(Duration::from_secs(CONNECT_TIMEOUT_SECS))
-        .cookie_provider(jar);
-
-    if !follow_redirects {
-        builder = builder.redirect(redirect::Policy::none());
-    }
-
-    builder.build().map_err(|error| format!("Failed to create HTTP client: {error}"))
 }
 
 pub fn format_proxy_auth_required_message(endpoint: &str, detail: &str) -> String {
     format!("{PROXY_AUTH_REQUIRED_PREFIX} {endpoint} appears to have been intercepted by a reverse proxy or SSO login flow. {detail}")
-}
-
-pub fn is_proxy_auth_required_error(message: &str) -> bool {
-    message.starts_with(PROXY_AUTH_REQUIRED_PREFIX)
 }
 
 pub fn classify_proxy_auth_intercept(endpoint: &str, status: Option<StatusCode>, content_type: Option<&str>, body: &str) -> Option<String> {
@@ -153,14 +128,6 @@ pub fn classify_proxy_auth_intercept(endpoint: &str, status: Option<StatusCode>,
     }
 
     None
-}
-
-/// Build a plain client for call sites that do not have managed state.
-pub fn plain_client() -> Result<Client, String> {
-    Client::builder()
-        .connect_timeout(Duration::from_secs(CONNECT_TIMEOUT_SECS))
-        .build()
-        .map_err(|error| format!("Failed to create HTTP client: {error}"))
 }
 
 pub fn log_request_error(operation: &str, method: &str, url: &str, error: &reqwest::Error) -> String {
@@ -320,7 +287,7 @@ mod tests {
         let count = store.store_webview_cookies("https://sambee.example.com", vec![cookie]).unwrap();
 
         assert_eq!(count, 1);
-        assert!(store.client_for_server("https://sambee.example.com").is_ok());
+        assert!(store.client_for_server_no_redirects("https://sambee.example.com").is_ok());
     }
 
     #[test]
@@ -328,7 +295,7 @@ mod tests {
         use reqwest::cookie::CookieStore;
 
         let store = SambeeHttpClientStore::default();
-        assert!(store.client_for_server("https://sambee.example.com").is_ok());
+        assert!(store.client_for_server_no_redirects("https://sambee.example.com").is_ok());
 
         let cookie = Cookie::build(("proxy_session", "secret"))
             .domain("sambee.example.com")

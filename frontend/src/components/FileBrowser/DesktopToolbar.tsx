@@ -1,7 +1,7 @@
 import { Box, Typography } from "@mui/material";
 import type React from "react";
 import { SambeeLogo } from "../SambeeLogo";
-import { DesktopToolbarActions, type ToolbarSystemHealthAction } from "./DesktopToolbarActions";
+import { DesktopToolbarActions, type ToolbarCompanionStatusAction, type ToolbarSystemHealthAction } from "./DesktopToolbarActions";
 import type { LiveSearchOptions } from "./LiveSearchOptions";
 import type { SearchProvider } from "./search/types";
 import type { UnifiedSearchBarModeOption, UnifiedSearchBarNavigationControls } from "./UnifiedSearchBar";
@@ -36,6 +36,7 @@ interface DesktopToolbarProps extends ToolbarQuickBarProps {
   onOpenHelp: () => void;
   onOpenDocumentation: () => void;
   onOpenSettings: () => void;
+  companionStatus?: ToolbarCompanionStatusAction;
   systemHealth?: ToolbarSystemHealthAction;
 }
 
@@ -51,6 +52,7 @@ export function DesktopToolbar({
   onOpenHelp,
   onOpenDocumentation,
   onOpenSettings,
+  companionStatus,
   systemHealth,
   onBlurToFileList,
   searchQueryValue,
@@ -104,6 +106,7 @@ export function DesktopToolbar({
           onOpenHelp={onOpenHelp}
           onOpenDocumentation={onOpenDocumentation}
           onOpenSettings={onOpenSettings}
+          companionStatus={companionStatus}
           systemHealth={systemHealth}
           onEscape={onBlurToFileList}
           disableTabFocus={disableTabFocus}

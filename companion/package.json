@@ -1,6 +1,6 @@
 {
   "name": "sambee-companion",
-  "version": "3.0.22",
+  "version": "4.0.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -10,7 +10,7 @@
     "tauri": "tauri",
     "clean": "npm run clean:rust && rm -rf dist",
     "clean:rust": "cargo clean --manifest-path src-tauri/Cargo.toml",
-    "check:rust:windows": "mkdir -p src-tauri/target/windows-gnu-check && CARGO_TARGET_DIR=src-tauri/target/windows-gnu-check RUSTFLAGS='-A dead_code' cargo check --manifest-path src-tauri/Cargo.toml --target x86_64-pc-windows-gnu",
+    "check:rust:windows": "CARGO_TARGET_DIR=src-tauri/target/windows-gnu-check cargo check --manifest-path src-tauri/Cargo.toml --target x86_64-pc-windows-gnu --all-targets",
     "test": "vitest run",
     "check:biome": "node ../frontend/scripts/dependency-state.mjs --check-biome companion",
     "prelint": "npm run check:biome",

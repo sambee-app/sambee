@@ -14,6 +14,7 @@ import {
   mobileScrollableContentSx,
 } from "../../theme/mobileShell";
 import { FORM_SURFACE_CSS_VARIABLE, getOverlaySurfaceTokens, OVERLAY_SURFACE_CSS_VARIABLE } from "../../theme/palette";
+import type { NativeSmbEditCapability } from "../../types/companionNativeEdit";
 import { DirectionalBackButton } from "../DirectionalBackButton";
 import { SettingsCategoryContent } from "../Settings/SettingsCategoryContent";
 import { SettingsCategoryList } from "../Settings/SettingsCategoryList";
@@ -28,6 +29,7 @@ interface MobileSettingsDrawerProps {
   onClose: () => void;
   /** Callback when connections are added, updated, or deleted */
   onConnectionsChanged?: () => void;
+  nativeSmbEditAvailability?: NativeSmbEditCapability["state"];
   /** Initial view to show when drawer opens */
   initialView?: MobileSettingsView;
   view?: MobileSettingsView;
@@ -45,6 +47,7 @@ export const MobileSettingsDrawer: React.FC<MobileSettingsDrawerProps> = ({
   open,
   onClose,
   onConnectionsChanged,
+  nativeSmbEditAvailability,
   initialView = "main",
   view,
   onNavigate,
@@ -131,7 +134,12 @@ export const MobileSettingsDrawer: React.FC<MobileSettingsDrawerProps> = ({
           )}
 
           {currentView !== "main" && (
-            <SettingsCategoryContent item={currentView} isAdmin={isAdmin} onConnectionsChanged={onConnectionsChanged} />
+            <SettingsCategoryContent
+              item={currentView}
+              isAdmin={isAdmin}
+              onConnectionsChanged={onConnectionsChanged}
+              nativeSmbEditAvailability={nativeSmbEditAvailability}
+            />
           )}
         </Box>
       </Box>

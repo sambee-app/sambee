@@ -100,18 +100,6 @@ export const LOCAL_DRIVES_PAGE_COPY = {
   get pairingSectionRepair() {
     return translate("settings.localDrives.pairingSectionRepair");
   },
-  get verificationSectionTitle() {
-    return translate("settings.localDrives.verificationSectionTitle");
-  },
-  get verificationSectionDescription() {
-    return translate("settings.localDrives.verificationSectionDescription");
-  },
-  get verificationSectionReady() {
-    return translate("settings.localDrives.verificationSectionReady");
-  },
-  get verificationSectionBlocked() {
-    return translate("settings.localDrives.verificationSectionBlocked");
-  },
   get troubleshootingSectionTitle() {
     return translate("settings.localDrives.troubleshootingSectionTitle");
   },
@@ -133,20 +121,11 @@ export const LOCAL_DRIVES_PAGE_COPY = {
   get pairingRemoveFailed() {
     return translate("settings.localDrives.pairingRemoveFailed");
   },
-  get pairingTestFailed() {
-    return translate("settings.localDrives.pairingTestFailed");
-  },
-  get pairingTestUnavailable() {
-    return translate("settings.localDrives.pairingTestUnavailable");
-  },
   get reloadButton() {
     return translate("settings.localDrives.reloadButton");
   },
   get retryButton() {
     return translate("common.actions.retry");
-  },
-  get pairingTestSucceeded() {
-    return translate("settings.localDrives.pairingTestSucceeded");
   },
   get statusUnavailable() {
     return translate("settings.localDrives.statusUnavailable");
@@ -172,7 +151,7 @@ export const LOCAL_DRIVES_PAGE_COPY = {
   get statusUnpaired() {
     return translate("settings.localDrives.statusUnpaired");
   },
-  get downloadSectionTitle() {
+  get companionDownloads() {
     return translate("settings.localDrives.downloadSectionTitle");
   },
   get downloadSectionDescription() {
@@ -196,17 +175,11 @@ export const LOCAL_DRIVES_PAGE_COPY = {
   get downloadOtherPlatformsLabel() {
     return translate("settings.localDrives.downloadOtherPlatformsLabel");
   },
-  get downloadRecommendedLabel() {
-    return translate("settings.localDrives.downloadRecommendedLabel");
-  },
   get downloadUnavailable() {
     return translate("settings.localDrives.downloadUnavailable");
   },
   get downloadLoadFailed() {
     return translate("settings.localDrives.downloadLoadFailed");
-  },
-  get testCurrentPairingButton() {
-    return translate("settings.localDrives.testCurrentPairingButton");
   },
   get pairThisBrowserButton() {
     return translate("settings.localDrives.pairThisBrowserButton");
@@ -216,9 +189,6 @@ export const LOCAL_DRIVES_PAGE_COPY = {
   },
   get unpairThisBrowserButton() {
     return translate("settings.localDrives.unpairThisBrowserButton");
-  },
-  get testingButton() {
-    return translate("settings.localDrives.testingButton");
   },
   get unpairingButton() {
     return translate("settings.localDrives.unpairingButton");

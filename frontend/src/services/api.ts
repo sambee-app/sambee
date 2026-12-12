@@ -69,6 +69,7 @@ import type {
   User,
 } from "../types";
 import { FileType } from "../types";
+import { COMPANION_NATIVE_EDIT_CONTRACT_VERSION } from "../types/companionNativeEdit";
 import type { CompanionSettingsGrant, CompanionSettingsGrantBinding, CompanionSettingsMetadata } from "../types/companionSettings";
 import { randomUuid } from "../utils/randomUuid";
 import { AuthSessionError, authSession } from "./authSession";
@@ -91,6 +92,7 @@ import { consumeFilesystemSearchStream } from "./filesystemSearchStream";
 import { logger } from "./logger";
 import { sanitizeReturnPath } from "./oidcAuth";
 import { setPasswordChangeRequired } from "./passwordChange";
+import { getSambeeServerUrl } from "./sambeeServerScope";
 import { type ContentTransferResult, ExpiredEditLockError, type TargetResolutionPolicy } from "./storageContracts";
 
 export { ExpiredEditLockError } from "./storageContracts";
@@ -193,7 +195,6 @@ function supportsStreamUploadRequestBodies(): boolean {
 }
 
 const CONNECTIONS_API_BASE = "/connections";
-const API_PATH_SUFFIX = "/api";
 const DIRECTORY_LIST_REQUEST_TIMEOUT_MS = 40_000;
 const LOCAL_LINK_TARGET_REQUEST_TIMEOUT_MS = 15_000;
 const LOCAL_ARCHIVE_EXECUTION_POLL_INTERVAL_MS = 200;
@@ -393,26 +394,6 @@ function normalizeUser(user: User): User {
 
 function getResponseContentType(value: unknown, fallback: string): string {
   return typeof value === "string" ? value : fallback;
-}
-
-function getCompanionServerUrl(apiBaseUrl: string | undefined): string {
-  if (!apiBaseUrl || apiBaseUrl === API_PATH_SUFFIX) {
-    return window.location.origin;
-  }
-
-  const resolvedUrl = new URL(apiBaseUrl, window.location.origin);
-  const normalizedPath = resolvedUrl.pathname.replace(/\/+$/, "");
-
-  if (normalizedPath === API_PATH_SUFFIX) {
-    resolvedUrl.pathname = "";
-  } else if (normalizedPath.endsWith(API_PATH_SUFFIX)) {
-    resolvedUrl.pathname = normalizedPath.slice(0, -API_PATH_SUFFIX.length) || "/";
-  }
-
-  resolvedUrl.search = "";
-  resolvedUrl.hash = "";
-
-  return resolvedUrl.toString().replace(/\/$/, "");
 }
 
 class ApiService {
@@ -1558,7 +1539,7 @@ class ApiService {
       {
         contract_version: "v2",
         target_path: targetPath,
-        server_url: getCompanionServerUrl(this.api.defaults.baseURL),
+        server_url: getSambeeServerUrl(this.api.defaults.baseURL),
         operation_id: operationId,
         operation_token: operationToken,
       },
@@ -1582,7 +1563,7 @@ class ApiService {
         contract_version: "v2",
         source_paths: sourcePaths,
         target_path: targetPath,
-        server_url: getCompanionServerUrl(this.api.defaults.baseURL),
+        server_url: getSambeeServerUrl(this.api.defaults.baseURL),
         operation_id: operationId,
         operation_token: operationToken,
       },
@@ -2913,16 +2894,32 @@ class ApiService {
    * and (optionally) the current UI theme so the companion can match it.
    */
   async getCompanionUri(connectionId: string, path: string, themeJson?: string, options?: { forcePicker?: boolean }): Promise<string> {
-    const response = await this.api.post<{ uri_token: string; expires_in: number }>("/companion/uri-token", {
+    const response = await this.api.post<{
+      uri_token: string;
+      expires_in: number;
+      native_edit_contract_version?: number;
+      automatic_sync?: boolean;
+      canonical_target?: string | null;
+      reason?: string;
+    }>("/companion/uri-token", {
       connection_id: connectionId,
       path,
+      native_edit_contract_version: COMPANION_NATIVE_EDIT_CONTRACT_VERSION,
+      automatic_sync: true,
     });
 
-    const { uri_token } = response.data;
-    const serverUrl = encodeURIComponent(getCompanionServerUrl(this.api.defaults.baseURL));
-    const encodedPath = encodeURIComponent(path);
+    if (response.data.native_edit_contract_version !== COMPANION_NATIVE_EDIT_CONTRACT_VERSION || response.data.automatic_sync !== true) {
+      throw new Error(
+        response.data.reason?.trim() ||
+          "The Sambee server does not support the required automatic native-edit save contract. Update Sambee before retrying."
+      );
+    }
 
-    let uri = `sambee://open?server=${serverUrl}&token=${uri_token}&connId=${connectionId}&path=${encodedPath}`;
+    const { uri_token } = response.data;
+    const serverUrl = encodeURIComponent(getSambeeServerUrl(this.api.defaults.baseURL));
+    const encodedPath = encodeURIComponent(response.data.canonical_target ?? path);
+
+    let uri = `sambee://open?server=${serverUrl}&token=${uri_token}&connId=${connectionId}&path=${encodedPath}&nativeEditContract=${COMPANION_NATIVE_EDIT_CONTRACT_VERSION}&mode=automatic-sync`;
 
     if (themeJson && !companionSession.hasSecret()) {
       uri += `&theme=${btoa(themeJson)}`;

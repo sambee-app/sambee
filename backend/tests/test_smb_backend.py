@@ -12,6 +12,7 @@ Tests cover:
 """
 
 import asyncio
+import hashlib
 import io
 import os
 import stat as stat_module
@@ -41,8 +42,18 @@ from app.services.archive.extraction import extract_archive_to_new_paths
 from app.services.archive.target_write import TargetWriteFailure
 from app.services.content_transfer import SourceDeleteError, SourceDeletionOutcomeUnknown
 from app.services.cross_connection import cross_connection_move
-from app.storage.smb import SMB_FILETIME_TICKS_PER_SECOND, SMBBackend
-from app.storage.smb_errors import SMBMutationUncertain
+from app.storage.smb import (
+    SMB_FILETIME_TICKS_PER_SECOND,
+    SMB_READ_CHUNK_TIMEOUT_SECONDS,
+    SMBBackend,
+    _resolve_native_edit_rename_destination,
+)
+from app.storage.smb_errors import (
+    SMBMutationUncertain,
+    SMBNativeEditPublicationRejected,
+    SMBNativeEditPublicationUnsupported,
+    SMBNativeEditTargetUnverified,
+)
 
 _LIVE_SMB_ENVIRONMENT_VARIABLES = ("TEST_SMB_HOST", "TEST_SMB_SHARE", "TEST_SMB_USERNAME", "TEST_SMB_PASSWORD")
 _LIVE_SMB_ENABLED = all(os.environ.get(name) for name in _LIVE_SMB_ENVIRONMENT_VARIABLES)
@@ -70,6 +81,30 @@ async def test_write_access_probe_does_not_truncate_or_write() -> None:
     assert open_file.call_args.kwargs["mode"] == "r+b"
     assert open_file.call_args.kwargs["share_access"] == "rwd"
     open_file.return_value.__enter__.return_value.write.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("reported_name", "expected"),
+    [(r"\Projects\Docs\Report.docx", "Docs/Report.docx"), (r"\Other\Docs\Report.docx", None)],
+)
+@pytest.mark.asyncio
+async def test_native_edit_resolves_smb_name_relative_to_verified_prefix(reported_name: str, expected: str | None) -> None:
+    backend = SMBBackend(host="server", share_name="share", username="user", password="pass", path_prefix="PROJECTS")
+    with (
+        patch("app.storage.smb.SMBFileIO") as open_file,
+        patch("app.storage.smb.SMBDirectoryIO") as open_directory,
+        patch("app.storage.smb._query_normalized_name", side_effect=[reported_name, r"\Projects"]),
+    ):
+        for opened in (open_file, open_directory):
+            handle = opened.return_value.__enter__.return_value
+            handle.fd.connection.server_guid = "server-guid"
+            handle.fd.tree_connect.share_name = r"\\server\share"
+            handle.fd.file_attributes = FileAttributes.FILE_ATTRIBUTE_NORMAL
+        if expected is None:
+            with pytest.raises(SMBNativeEditTargetUnverified):
+                await backend.resolve_native_edit_target("docs/REPORT.DOCX")
+        else:
+            assert await backend.resolve_native_edit_target("docs/REPORT.DOCX") == expected
 
 
 SMB_AUTH_KWARGS = {
@@ -1894,6 +1929,159 @@ class TestTransferPublication:
         replace.assert_called_once_with(r"\\server.local\share\source.txt", r"\\server.local\share\target.txt", **SMB_AUTH_KWARGS)
         renames.assert_not_called()
         remove.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("replace", "rejection", "expected_error"),
+    [
+        (False, None, None),
+        (True, None, None),
+        (True, NtStatus.STATUS_NOT_SUPPORTED, SMBNativeEditPublicationUnsupported),
+        (True, NtStatus.STATUS_INVALID_PARAMETER, SMBNativeEditPublicationUnsupported),
+        (False, NtStatus.STATUS_OBJECT_NAME_COLLISION, FileExistsError),
+        (True, NtStatus.STATUS_ACCESS_DENIED, PermissionError),
+        (True, NtStatus.STATUS_SHARING_VIOLATION, SMBNativeEditPublicationRejected),
+        (True, NtStatus.STATUS_DISK_FULL, SMBNativeEditPublicationRejected),
+    ],
+)
+async def test_native_edit_publication_keeps_protected_stage_handle_through_rename(
+    replace: bool, rejection: int | None, expected_error: type[Exception] | None
+) -> None:
+    backend = SMBBackend(host="server.local", share_name="share", username="user", password="pass")
+    candidate_handle = MagicMock()
+    candidate_handle.write.side_effect = [3]
+    candidate_handle.read.side_effect = [b"n", b"ew", b""]
+    candidate_handle.fd.connection.server_guid = "server-guid"
+    candidate_handle.fd.tree_connect.share_name = r"\share"
+
+    destination_raw = MagicMock()
+    destination_raw.fd.connection.server_guid = "server-guid"
+    destination_raw.fd.tree_connect.share_name = r"\share"
+    destination_raw.fd.tree_connect.is_dfs_share = False
+    destination_raw.fd.file_name = r"\docs\report.docx"
+    stage_directory_handle = MagicMock()
+    stage_directory_handle.fd.file_attributes = FileAttributes.FILE_ATTRIBUTE_DIRECTORY
+    transaction = MagicMock()
+    transaction.__enter__.return_value = transaction
+    if rejection is not None:
+        transaction.__exit__.side_effect = [SMBOSError(rejection, "candidate"), None]
+
+    handle_was_open_at_fence = False
+
+    async def before_publish() -> None:
+        nonlocal handle_was_open_at_fence
+        handle_was_open_at_fence = candidate_handle.close.call_count == 0
+
+    async def chunks() -> AsyncIterator[bytes]:
+        yield b"new"
+
+    with (
+        patch("app.storage.smb.smbclient.mkdir"),
+        patch("app.storage.smb.SMBDirectoryIO", return_value=stage_directory_handle) as directory_open,
+        patch("app.storage.smb.smbclient.open_file", return_value=candidate_handle) as open_file,
+        patch("app.storage.smb.SMBRawIO", return_value=destination_raw),
+        patch("app.storage.smb.SMBFileTransaction", return_value=transaction),
+        patch("app.storage.smb.set_info") as set_info,
+        patch("app.storage.smb.smbclient.replace") as path_replace,
+        patch("app.storage.smb.smbclient.rename") as path_rename,
+        patch.object(backend, "_run_blocking_smb_call", wraps=backend._run_blocking_smb_call) as blocking,
+    ):
+        publish = backend.stage_and_publish_native_edit_from_stream(
+            "docs/report.docx",
+            chunks(),
+            expected_size=3,
+            expected_sha256=hashlib.sha256(b"new").hexdigest(),
+            replace=replace,
+            before_publish=before_publish,
+        )
+        if expected_error is None:
+            assert await publish == 3
+        else:
+            with pytest.raises(expected_error):
+                await publish
+
+    reads = [entry for entry in blocking.await_args_list if entry.args[0] == "read protected native-edit stage chunk"]
+    assert len(reads) == 3
+    assert all(entry.args[2] == SMB_READ_CHUNK_TIMEOUT_SECONDS for entry in reads)
+    assert handle_was_open_at_fence
+    open_path = open_file.call_args.args[0]
+    assert "\\docs\\.sambee\\" in open_path
+    assert open_file.call_args.kwargs["share_access"] == "r"
+    assert open_file.call_args.kwargs["desired_access"] & FilePipePrinterAccessMask.DELETE
+    assert directory_open.call_args.args[0].endswith(r"\docs\.sambee")
+    assert directory_open.call_args.kwargs["create_options"] & CreateOptions.FILE_OPEN_REPARSE_POINT
+    assert "d" not in directory_open.call_args.kwargs["share_access"]
+    stage_directory_handle.open.assert_called_once()
+    stage_directory_handle.close.assert_called_once()
+    rename_information = set_info.call_args_list[0].args[1]
+    assert rename_information["replace_if_exists"].get_value() is replace
+    assert rename_information["file_name"].get_value() == r"\docs\report.docx"
+    if expected_error is None:
+        assert set_info.call_count == 1
+    else:
+        assert set_info.call_count == 2
+        disposition = set_info.call_args_list[1].args[1]
+        assert isinstance(disposition, FileDispositionInformation)
+        assert disposition["delete_pending"].get_value() is True
+    candidate_handle.close.assert_called_once()
+    destination_raw.close.assert_called_once()
+    path_replace.assert_not_called()
+    path_rename.assert_not_called()
+
+
+def test_native_edit_rename_destination_matches_smbclient_dfs_adjustment() -> None:
+    source_handle = MagicMock()
+    source_handle.fd.connection.server_guid = "server-guid"
+    source_handle.fd.tree_connect.share_name = r"\\server\share"
+    destination_handle = MagicMock()
+    destination_handle.fd.connection.server_guid = "server-guid"
+    destination_handle.fd.tree_connect.share_name = r"\\server\share"
+    destination_handle.fd.tree_connect.is_dfs_share = True
+    destination_handle.fd.file_name = r"server\share\docs\report.docx"
+
+    assert _resolve_native_edit_rename_destination(source_handle, destination_handle) == r"docs\report.docx"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "file_attributes",
+    [
+        FileAttributes.FILE_ATTRIBUTE_DIRECTORY | FileAttributes.FILE_ATTRIBUTE_REPARSE_POINT,
+        FileAttributes.FILE_ATTRIBUTE_NORMAL,
+        None,
+    ],
+)
+async def test_native_edit_stage_directory_rejects_unverified_reparse(file_attributes: int | None) -> None:
+    backend = SMBBackend(host="server.local", share_name="share", username="user", password="pass")
+    stage_directory_handle = MagicMock()
+    stage_directory_handle.fd.file_attributes = file_attributes
+
+    async def chunks() -> AsyncIterator[bytes]:
+        yield b"new"
+
+    with (
+        patch("app.storage.smb.smbclient.mkdir", side_effect=FileExistsError),
+        patch("app.storage.smb.SMBDirectoryIO", return_value=stage_directory_handle) as directory_open,
+        patch("app.storage.smb.smbclient.open_file") as open_file,
+        patch("app.storage.smb.smbclient.replace") as path_replace,
+        patch("app.storage.smb.smbclient.rename") as path_rename,
+    ):
+        with pytest.raises(SMBNativeEditPublicationUnsupported, match="staging"):
+            await backend.stage_and_publish_native_edit_from_stream(
+                "docs/report.docx",
+                chunks(),
+                expected_size=3,
+                expected_sha256=hashlib.sha256(b"new").hexdigest(),
+                replace=True,
+                before_publish=AsyncMock(),
+            )
+
+    assert directory_open.call_args.kwargs["create_options"] & CreateOptions.FILE_OPEN_REPARSE_POINT
+    stage_directory_handle.close.assert_called_once()
+    open_file.assert_not_called()
+    path_replace.assert_not_called()
+    path_rename.assert_not_called()
 
 
 class TestFileExistence:

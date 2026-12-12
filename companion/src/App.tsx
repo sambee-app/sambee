@@ -2,14 +2,10 @@
  * Root application component for Sambee Companion.
  *
  * The companion app runs primarily as a system tray application. This webview
- * component serves as a minimal UI surface for the "Done Editing" window and
- * the app picker dialog. In tray-only mode (no active edit operations), the
- * webview may not be visible at all.
+ * provides app selection, preferences, and durable automatic-edit recovery.
  *
  * The app listens for Tauri events to determine which view to show:
  * - "show-app-picker" → displays the AppPicker for a given file extension
- * - "leftover-operations" → displays recovery dialogs for previous sessions
- * - "confirm-large-file" → displays a large-file warning dialog
  */
 
 import { invoke } from "@tauri-apps/api/core";
@@ -17,11 +13,8 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useCallback, useEffect, useState } from "preact/hooks";
 import { AppPicker } from "./components/AppPicker";
-import type { LargeFileInfo } from "./components/LargeFileWarning";
-import { LargeFileWarning } from "./components/LargeFileWarning";
+import { NativeEditStatus } from "./components/NativeEditStatus";
 import { Preferences } from "./components/Preferences";
-import type { LeftoverInfo } from "./components/RecoveryDialog";
-import { RecoveryDialog } from "./components/RecoveryDialog";
 import { useI18n } from "./i18n/useI18n";
 import { log } from "./lib/logger";
 import type { NativeApp } from "./types";
@@ -37,7 +30,11 @@ interface AppPickerEventPayload {
 }
 
 /** Possible view states for the companion webview. */
-type ViewState = { kind: "idle" } | { kind: "app-picker"; extension: string; requestId: string } | { kind: "preferences" };
+type ViewState =
+  | { kind: "idle" }
+  | { kind: "app-picker"; extension: string; requestId: string }
+  | { kind: "preferences" }
+  | { kind: "status" };
 
 //
 // App
@@ -48,8 +45,6 @@ type ViewState = { kind: "idle" } | { kind: "app-picker"; extension: string; req
 export function App() {
   const { t } = useI18n();
   const [view, setView] = useState<ViewState>({ kind: "idle" });
-  const [leftovers, setLeftovers] = useState<LeftoverInfo[] | null>(null);
-  const [largeFile, setLargeFile] = useState<LargeFileInfo | null>(null);
 
   // Listen for Tauri events from the Rust backend
   useEffect(() => {
@@ -63,21 +58,19 @@ export function App() {
       });
     });
 
-    const unlistenRecovery = listen<LeftoverInfo[]>("leftover-operations", (event) => {
-      if (event.payload.length > 0) {
-        setLeftovers(event.payload);
-      }
-    });
-
-    const unlistenLargeFile = listen<LargeFileInfo>("confirm-large-file", (event) => {
-      setLargeFile(event.payload);
-    });
-
     const unlistenPreferences = listen("show-preferences", () => {
       setView({ kind: "preferences" });
     });
 
-    void Promise.all([unlistenPicker, unlistenRecovery, unlistenLargeFile, unlistenPreferences]).then(async () => {
+    const unlistenStatus = listen("show-status", () => {
+      setView({ kind: "status" });
+    });
+
+    const unlistenHidden = listen("companion-main-window-hidden", () => {
+      setView((current) => (current.kind === "status" ? { kind: "idle" } : current));
+    });
+
+    void Promise.all([unlistenPicker, unlistenPreferences, unlistenStatus, unlistenHidden]).then(async () => {
       if (disposed) {
         return;
       }
@@ -99,9 +92,9 @@ export function App() {
     return () => {
       disposed = true;
       unlistenPicker.then((fn) => fn());
-      unlistenRecovery.then((fn) => fn());
-      unlistenLargeFile.then((fn) => fn());
       unlistenPreferences.then((fn) => fn());
+      unlistenStatus.then((fn) => fn());
+      unlistenHidden.then((fn) => fn());
     };
   }, []);
 
@@ -124,7 +117,7 @@ export function App() {
         log.error("Failed to send app selection:", err);
       }
 
-      setView({ kind: "idle" });
+      setView((current) => (current.kind === "app-picker" && current.requestId === view.requestId ? { kind: "idle" } : current));
     },
     [view]
   );
@@ -134,66 +127,38 @@ export function App() {
   //
   /** Called when the user cancels the AppPicker. */
   const handleCancel = useCallback(async () => {
-    if (view.kind === "app-picker") {
-      try {
-        await invoke("respond_app_selection", {
-          requestId: view.requestId,
-          executable: "",
-          appName: "",
-        });
-      } catch (err) {
-        log.error("Failed to send app picker cancellation:", err);
-      }
+    if (view.kind !== "app-picker") return;
+    try {
+      await invoke("respond_app_selection", {
+        requestId: view.requestId,
+        executable: "",
+        appName: "",
+      });
+    } catch (err) {
+      log.error("Failed to send app picker cancellation:", err);
     }
 
-    setView({ kind: "idle" });
+    setView((current) => (current.kind === "app-picker" && current.requestId === view.requestId ? { kind: "idle" } : current));
   }, [view]);
 
-  //
-  // handleRecoveryDone
-  //
-  /** Called when all leftover recovery items have been handled. */
-  const handleRecoveryDone = useCallback(() => {
-    setLeftovers(null);
+  const handleViewClose = useCallback(() => {
+    void invoke("hide_window", { label: getCurrentWindow().label })
+      .then(() => {
+        setView((current) => (current.kind === "status" ? { kind: "idle" } : current));
+      })
+      .catch((err) => {
+        log.warn("Failed to hide Companion window:", err);
+        setView({ kind: "idle" });
+      });
   }, []);
 
-  //
-  // handleLargeFileResolved
-  //
-  /** Called after the user responds to the large-file warning. */
-  const handleLargeFileResolved = useCallback(() => {
-    setLargeFile(null);
-  }, []);
-
-  //
-  // handlePreferencesClose
-  //
-  /** Called when the user closes the preferences panel. */
-  const handlePreferencesClose = useCallback(() => {
-    void invoke("hide_window", { label: getCurrentWindow().label }).catch((err) => {
-      log.warn("Failed to hide preferences window:", err);
-      setView({ kind: "idle" });
-    });
-  }, []);
-
-  // ── Render overlays (recovery + large file) ───────────────────────────
-
-  // Large-file warning takes priority (it blocks a lifecycle)
-  if (largeFile) {
-    return <LargeFileWarning info={largeFile} onResolved={handleLargeFileResolved} />;
-  }
-
-  // Recovery dialog (shown at startup over the idle/main view)
-  if (leftovers && leftovers.length > 0) {
-    return <RecoveryDialog leftovers={leftovers} onDone={handleRecoveryDone} />;
-  }
-
-  // Render the current view
   switch (view.kind) {
     case "app-picker":
       return <AppPicker extension={view.extension} onSelect={handleAppSelected} onCancel={handleCancel} />;
     case "preferences":
-      return <Preferences onClose={handlePreferencesClose} />;
+      return <Preferences onClose={handleViewClose} onOpenStatus={() => setView({ kind: "status" })} />;
+    case "status":
+      return <NativeEditStatus onClose={handleViewClose} />;
     default:
       return (
         <div class="app">

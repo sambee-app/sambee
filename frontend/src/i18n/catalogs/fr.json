@@ -558,7 +558,10 @@
         "titleEdit": "Modifier l’utilisateur",
         "titleCreate": "Créer un utilisateur",
         "descriptionEdit": "Modifiez les informations du compte et son niveau d’accès. La réinitialisation du mot de passe se fait séparément.",
-        "sections": { "access": "Accès", "credentials": "Identifiants" },
+        "sections": {
+          "access": "Accès",
+          "credentials": "Identifiants"
+        },
         "usernameLabel": "Nom d’utilisateur",
         "usernameHelp": "Identifiant de connexion unique",
         "usernameTaken": "Ce nom d’utilisateur est déjà utilisé",
@@ -611,7 +614,10 @@
         "createTitle": "Mot de passe temporaire créé",
         "createDescription": "Transmettez ce mot de passe temporaire de manière sécurisée. L’utilisateur devra le changer après sa connexion."
       },
-      "deleteDialog": { "title": "Supprimer l’utilisateur", "descriptionFallback": "Voulez-vous supprimer cet utilisateur ?" },
+      "deleteDialog": {
+        "title": "Supprimer l’utilisateur",
+        "descriptionFallback": "Voulez-vous supprimer cet utilisateur ?"
+      },
       "notifications": {
         "loadFailed": "Impossible de charger les utilisateurs",
         "usernameRequired": "Saisissez un nom d’utilisateur",
@@ -637,7 +643,7 @@
       "unsupportedMobileAlert": "Utilisez Sambee dans un navigateur de bureau sous Windows, macOS ou Linux pour installer Companion, associer le navigateur et accéder aux lecteurs locaux.",
       "statusLabelReady": "Prêt",
       "statusLabelActionRequired": "Action nécessaire",
-      "statusLabelUnavailable": "Companion indisponible",
+      "statusLabelUnavailable": "Companion non détecté",
       "summaryReadyTitle": "Les lecteurs locaux sont disponibles",
       "summaryPairingRequiredTitle": "Associez ce navigateur pour accéder aux lecteurs locaux",
       "summaryPendingApprovalTitle": "Confirmez l’association dans Sambee Companion",
@@ -647,6 +653,11 @@
       "summaryVerificationUnavailableTitle": "Impossible de vérifier l’accès aux lecteurs locaux",
       "summaryUnavailableTitle": "Lancez Sambee Companion sur cet ordinateur",
       "companionRunningChecklistLabel": "Companion est en cours d’exécution",
+      "nativeSmbEditAvailability": {
+        "supported": "La modification native des fichiers SMB avec synchronisation en arrière-plan est disponible",
+        "checking": "Vérification de la modification native des fichiers SMB avec synchronisation en arrière-plan",
+        "unavailable": "La modification native des fichiers SMB avec synchronisation en arrière-plan est indisponible"
+      },
       "browserFullyPairedChecklistLabel": "Ce navigateur est associé",
       "accessSectionTitle": "Accès local",
       "accessSectionDescription": "Gérez l’association de ce navigateur et vérifiez si l’accès aux lecteurs locaux est disponible.",
@@ -671,7 +682,7 @@
       "pairingTestFailed": "Companion a refusé la signature de ce navigateur. Rechargez d’abord Sambee. Si le test échoue encore, associez de nouveau ce navigateur.",
       "pairingTestUnavailable": "Impossible de vérifier l’accès aux lecteurs locaux. Vérifiez que Companion est en cours d’exécution, puis relancez le test.",
       "reloadButton": "Recharger Sambee",
-      "statusUnavailable": "Sambee Companion n’est pas en cours d’exécution sur cet ordinateur. Lancez-le, puis revenez ici pour associer le navigateur, tester l’accès local ou ouvrir des fichiers locaux depuis Sambee.",
+      "statusUnavailable": "Si Sambee Companion est installé, lancez-le sur cet ordinateur. Sinon, téléchargez-le ci-dessous.",
       "statusPaired": "Ce navigateur est associé à Sambee Companion. Vous pouvez parcourir et ouvrir des fichiers locaux depuis Sambee.",
       "statusPendingApproval": "Une demande d’association de ce navigateur attend une approbation dans Sambee Companion. Traitez cette demande dans Companion avant de réessayer.",
       "statusRecoverable": "Companion ne peut pas vérifier l’association de ce navigateur. Rechargez Sambee pour appliquer les éventuelles mises à jour. Si l’accès échoue encore, associez de nouveau le navigateur.",
@@ -679,7 +690,7 @@
       "statusBrowserUpdateRequired": "Companion utilise un protocole d’authentification plus récent que celui pris en charge par cette page Sambee. Rechargez Sambee. Si le problème de version persiste, mettez Sambee à jour. Une nouvelle association ne le résoudra pas.",
       "statusVerificationUnavailable": "Companion est joignable, mais l’état de l’association n’a pas pu être vérifié. Réessayez.",
       "statusUnpaired": "Ce navigateur n’est pas associé à Sambee Companion.",
-      "downloadSectionTitle": "Installer Sambee Companion",
+      "downloadSectionTitle": "Téléchargements de Companion",
       "downloadSectionDescription": "Téléchargez Sambee Companion s’il n’est pas installé sur cet ordinateur. Après l’installation, lancez-le et revenez ici pour associer le navigateur ou tester l’accès aux lecteurs locaux.",
       "downloadSectionSourcePrefix": "Source",
       "downloadVersionLabel": "Version disponible",
@@ -714,8 +725,15 @@
       }
     },
     "connectionDialog": {
-      "titles": { "add": "Ajouter une connexion", "edit": "Modifier la connexion" },
-      "results": { "success": "Connexion réussie", "error": "Échec de la connexion", "errorDialogTitle": "Échec du test de connexion" },
+      "titles": {
+        "add": "Ajouter une connexion",
+        "edit": "Modifier la connexion"
+      },
+      "results": {
+        "success": "Connexion réussie",
+        "error": "Échec de la connexion",
+        "errorDialogTitle": "Échec du test de connexion"
+      },
       "labels": {
         "name": "Nom de la connexion",
         "host": "Hôte",
@@ -726,7 +744,9 @@
         "visibility": "Visibilité",
         "accessMode": "Mode d’accès"
       },
-      "sections": { "access": "Accès" },
+      "sections": {
+        "access": "Accès"
+      },
       "helpers": {
         "name": "Nom qui identifie cette connexion dans Sambee",
         "host": "Adresse IP ou nom d’hôte du serveur SMB",
@@ -748,15 +768,22 @@
         "usernameRequired": "Saisissez un nom d’utilisateur",
         "passwordRequired": "Saisissez un mot de passe"
       },
-      "actions": { "save": "Enregistrer" },
-      "aria": { "togglePassword": "Afficher ou masquer le mot de passe" },
+      "actions": {
+        "save": "Enregistrer"
+      },
+      "aria": {
+        "togglePassword": "Afficher ou masquer le mot de passe"
+      },
       "visibility": {
         "privateLabel": "Visible uniquement par moi",
         "privateDescription": "Seul votre compte peut voir cette connexion. Vous pouvez la gérer entièrement.",
         "sharedLabel": "Partagée avec tout le monde",
         "sharedDescription": "Tous les utilisateurs peuvent voir cette connexion. Seuls les administrateurs peuvent la gérer."
       },
-      "accessMode": { "readWriteLabel": "Lecture et écriture", "readOnlyLabel": "Lecture seule" }
+      "accessMode": {
+        "readWriteLabel": "Lecture et écriture",
+        "readOnlyLabel": "Lecture seule"
+      }
     },
     "connectionManagement": {
       "headerTitle": "Connexions SMB",
@@ -783,7 +810,11 @@
       "ariaTest": "Tester la connexion",
       "ariaEdit": "Modifier la connexion",
       "ariaDelete": "Supprimer la connexion",
-      "columns": { "port": "Port", "type": "Type", "actions": "Actions" },
+      "columns": {
+        "port": "Port",
+        "type": "Type",
+        "actions": "Actions"
+      },
       "deleteDialogTitle": "Supprimer la connexion",
       "deleteDialogDescription": "Voulez-vous supprimer cette connexion ?",
       "notifications": {
@@ -796,7 +827,10 @@
         "testFailed": "Échec du test de connexion",
         "saveFailed": "Impossible d’enregistrer la connexion"
       },
-      "scope": { "sharedChip": "PARTAGÉE", "privateChip": "PRIVÉE" }
+      "scope": {
+        "sharedChip": "PARTAGÉE",
+        "privateChip": "PRIVÉE"
+      }
     },
     "healthMonitoring": {
       "loadFailed": "Impossible de charger les paramètres de surveillance du système. Vérifiez la connexion au serveur, puis réessayez.",
@@ -1000,8 +1034,14 @@
       "excludedExtensionsRemove": "Retirer {{extension}}"
     },
     "categories": {
-      "appearance": { "label": "Apparence", "description": "Personnalisez le thème et la langue de l’application." },
-      "account": { "label": "Compte", "description": "Gérez votre identité, votre mot de passe et vos sessions, ou déconnectez-vous." },
+      "appearance": {
+        "label": "Apparence",
+        "description": "Personnalisez le thème et la langue de l’application."
+      },
+      "account": {
+        "label": "Compte",
+        "description": "Gérez votre identité, votre mot de passe et vos sessions, ou déconnectez-vous."
+      },
       "fileBrowser": {
         "label": "Explorateur de fichiers",
         "description": "Définissez le comportement par défaut de l’explorateur de fichiers."
@@ -1014,7 +1054,10 @@
         "label": "Visionneuse d’images",
         "description": "Réglez les transitions entre les images sur ordinateur. La navigation tactile ne change pas."
       },
-      "connections": { "label": "Connexions", "description": "Gérez les connexions SMB partagées et privées." },
+      "connections": {
+        "label": "Connexions",
+        "description": "Gérez les connexions SMB partagées et privées."
+      },
       "adminUsers": {
         "label": "Gestion des utilisateurs",
         "description": "Créez des comptes, attribuez des rôles et réinitialisez des mots de passe."
@@ -1023,8 +1066,14 @@
         "label": "Authentification",
         "description": "Configurez les méthodes de connexion (voir le <guide>guide de configuration d’OpenID Connect</guide>)."
       },
-      "adminNetwork": { "label": "Réseau", "description": "Configurez l’URL externe de Sambee et les proxys inverses de confiance." },
-      "adminSystem": { "label": "Système", "description": "Gérez les limites de création d’archives." },
+      "adminNetwork": {
+        "label": "Réseau",
+        "description": "Configurez l’URL externe de Sambee et les proxys inverses de confiance."
+      },
+      "adminSystem": {
+        "label": "Système",
+        "description": "Gérez les limites de création d’archives."
+      },
       "adminImageViewer": {
         "label": "Visionneuse d’images",
         "description": "Configurez la conversion des images et les limites de traitement."
@@ -1033,7 +1082,10 @@
         "label": "Visionneuse PDF",
         "description": "Configurez la compatibilité PDF, le cache et les limites de traitement."
       },
-      "adminSmb": { "label": "SMB", "description": "Configurez la politique de sécurité et les limites d’exécution des services SMB." },
+      "adminSmb": {
+        "label": "SMB",
+        "description": "Configurez la politique de sécurité et les limites d’exécution des services SMB."
+      },
       "adminFileSearch": {
         "label": "Fichiers récents",
         "description": "Configurez l'historique des fichiers récents, les limites de navigation rapide et les exclusions."
@@ -1060,7 +1112,7 @@
       "saveFailed": "Impossible d’enregistrer ce paramètre de recherche de dossiers. Vérifiez la valeur et la connexion au serveur, puis réessayez.",
       "backendTitle": "Index de dossiers du serveur",
       "companionTitle": "Index de dossiers de Companion",
-      "deviceTitle": "Recherche de dossiers sur cet appareil",
+      "deviceTitle": "Synchronisation des paramètres de Companion",
       "refresh": "Actualiser l’état"
     },
     "companionSync": {
@@ -1092,7 +1144,10 @@
       "searchUpdateRequired": "Mettez Sambee et Companion à jour pour transmettre les limites de recherche dans le système de fichiers. La dernière politique valide reste active."
     },
     "connectionsSubgroups": {
-      "smb": { "label": "Connexions SMB", "description": "Parcourez les connexions SMB partagées et gérez vos partages privés." },
+      "smb": {
+        "label": "Connexions SMB",
+        "description": "Parcourez les connexions SMB partagées et gérez vos partages privés."
+      },
       "localDrives": {
         "label": "Lecteurs locaux",
         "description": "Associez Sambee Companion, gérez l’accès aux lecteurs locaux et installez l’application de bureau."
@@ -1355,7 +1410,10 @@
         "commands": "commandes",
         "close": "fermer"
       },
-      "itemTypes": { "directory": "Dossier", "file": "Fichier" },
+      "itemTypes": {
+        "directory": "Dossier",
+        "file": "Fichier"
+      },
       "results": {
         "none": "Aucun résultat pour « {{query}} »",
         "failed": "La recherche a échoué. Réessayez.",
@@ -1520,36 +1578,96 @@
           "title": "Afficher les commandes",
           "description": "Ouvrez la palette de commandes de l’explorateur de fichiers"
         },
-        "open": { "title": "Ouvrir l’élément qui a le focus" },
-        "navigateUp": { "title": "Remonter d’un dossier" },
-        "refresh": { "title": "Actualiser la liste des fichiers" },
-        "rename": { "title": "Renommer l’élément qui a le focus" },
-        "delete": { "title": "Supprimer l’élément qui a le focus" },
-        "newDirectory": { "title": "Créer un dossier" },
-        "newFile": { "title": "Créer un fichier" },
-        "createArchive": { "title": "Créer une archive ZIP" },
-        "extractArchive": { "title": "Extraire le contenu d’une archive ZIP" },
-        "openInApp": { "title": "Ouvrir le fichier qui a le focus dans une application native" },
-        "openInViewerPicker": { "title": "Choisir un outil Sambee pour le fichier qui a le focus" },
-        "openInNativePicker": { "title": "Choisir une application native pour le fichier qui a le focus" },
-        "toggleDualPane": { "title": "Activer ou désactiver l’affichage à deux volets" },
-        "openLocationInNewTab": { "title": "Ouvrir l’emplacement actuel dans un nouvel onglet" },
-        "matchLeftPaneLocation": { "title": "Ouvrir l’emplacement du volet droit dans le volet gauche" },
-        "matchRightPaneLocation": { "title": "Ouvrir l’emplacement du volet gauche dans le volet droit" },
-        "focusLeftPane": { "title": "Placer le focus sur le volet gauche" },
-        "focusRightPane": { "title": "Placer le focus sur le volet droit" },
-        "switchPane": { "title": "Changer de volet actif" },
-        "newTab": { "title": "Nouvel onglet de dossier" },
-        "closeTab": { "title": "Fermer l’onglet de dossier" },
-        "undoCloseTab": { "title": "Rouvrir l’onglet de dossier fermé" },
-        "previousTab": { "title": "Onglet de dossier précédent" },
-        "nextTab": { "title": "Onglet de dossier suivant" },
-        "copyToOtherPane": { "title": "Copier dans l’autre volet" },
-        "moveToOtherPane": { "title": "Déplacer vers l’autre volet" },
-        "openSettings": { "title": "Ouvrir les paramètres" },
-        "openConnectionsSettings": { "title": "Ouvrir les paramètres des connexions" },
-        "openSystemHealth": { "title": "Ouvrir l’état du système" },
-        "showHelp": { "title": "Afficher les raccourcis clavier" }
+        "open": {
+          "title": "Ouvrir l’élément qui a le focus"
+        },
+        "navigateUp": {
+          "title": "Remonter d’un dossier"
+        },
+        "refresh": {
+          "title": "Actualiser la liste des fichiers"
+        },
+        "rename": {
+          "title": "Renommer l’élément qui a le focus"
+        },
+        "delete": {
+          "title": "Supprimer l’élément qui a le focus"
+        },
+        "newDirectory": {
+          "title": "Créer un dossier"
+        },
+        "newFile": {
+          "title": "Créer un fichier"
+        },
+        "createArchive": {
+          "title": "Créer une archive ZIP"
+        },
+        "extractArchive": {
+          "title": "Extraire le contenu d’une archive ZIP"
+        },
+        "openInApp": {
+          "title": "Ouvrir le fichier qui a le focus dans une application native"
+        },
+        "openInViewerPicker": {
+          "title": "Choisir un outil Sambee pour le fichier qui a le focus"
+        },
+        "openInNativePicker": {
+          "title": "Choisir une application native pour le fichier qui a le focus"
+        },
+        "toggleDualPane": {
+          "title": "Activer ou désactiver l’affichage à deux volets"
+        },
+        "openLocationInNewTab": {
+          "title": "Ouvrir l’emplacement actuel dans un nouvel onglet"
+        },
+        "matchLeftPaneLocation": {
+          "title": "Ouvrir l’emplacement du volet droit dans le volet gauche"
+        },
+        "matchRightPaneLocation": {
+          "title": "Ouvrir l’emplacement du volet gauche dans le volet droit"
+        },
+        "focusLeftPane": {
+          "title": "Placer le focus sur le volet gauche"
+        },
+        "focusRightPane": {
+          "title": "Placer le focus sur le volet droit"
+        },
+        "switchPane": {
+          "title": "Changer de volet actif"
+        },
+        "newTab": {
+          "title": "Nouvel onglet de dossier"
+        },
+        "closeTab": {
+          "title": "Fermer l’onglet de dossier"
+        },
+        "undoCloseTab": {
+          "title": "Rouvrir l’onglet de dossier fermé"
+        },
+        "previousTab": {
+          "title": "Onglet de dossier précédent"
+        },
+        "nextTab": {
+          "title": "Onglet de dossier suivant"
+        },
+        "copyToOtherPane": {
+          "title": "Copier dans l’autre volet"
+        },
+        "moveToOtherPane": {
+          "title": "Déplacer vers l’autre volet"
+        },
+        "openSettings": {
+          "title": "Ouvrir les paramètres"
+        },
+        "openConnectionsSettings": {
+          "title": "Ouvrir les paramètres des connexions"
+        },
+        "openSystemHealth": {
+          "title": "Ouvrir l’état du système"
+        },
+        "showHelp": {
+          "title": "Afficher les raccourcis clavier"
+        }
       }
     },
     "transfers": {
@@ -1643,7 +1761,10 @@
       "chooseBrowserViewer": "Choisir un outil de visualisation Sambee",
       "openInNativeApp": "Ouvrir dans une application native",
       "chooseNativeApp": "Choisir une application native",
-      "itemTypes": { "folder": "Dossier", "file": "Fichier" },
+      "itemTypes": {
+        "folder": "Dossier",
+        "file": "Fichier"
+      },
       "shortcutSuffix": " (raccourci)",
       "shortcutTargetSuffix": " (cible du raccourci : {{target}})",
       "unsavedLocalDraft": "Brouillon local non enregistré disponible",
@@ -1683,6 +1804,181 @@
       "selectedAnnouncement": "{{name}}, onglet {{index}} sur {{total}}",
       "listInstructions": "Utilisez les flèches gauche et droite pour passer d’un onglet à l’autre, {{newTabShortcut}} pour ouvrir un nouvel onglet et {{closeTabShortcut}} pour fermer l’onglet sélectionné.",
       "restorationUnavailableNotice": "Sambee n’a pas pu enregistrer les dernières modifications de vos onglets de dossiers. Vérifiez que le stockage des données du site est autorisé et qu’il reste de l’espace."
+    },
+    "companionStatus": {
+      "toolbarTooltip": "État de Companion : {{status}}. {{headline}}",
+      "dialogTitle": "État de Companion",
+      "nativeEditUnavailableTitle": "Édition SMB native indisponible",
+      "statuses": {
+        "needs_attention": "La synchronisation demande votre attention",
+        "syncing": "Synchronisation",
+        "waiting": "En attente de synchronisation",
+        "watching": "Copie locale surveillée",
+        "ready": "Prêt",
+        "not_paired": "Non jumelé",
+        "unreachable": "Companion injoignable",
+        "pairing_required": "Jumelage requis",
+        "update_required": "Mise à jour de Companion requise",
+        "checking": "Vérification de Companion…",
+        "unavailable": "Activité indisponible"
+      },
+      "lastUpdated": "Dernière mise à jour : {{timestamp}}",
+      "liveDataUnavailable": "Sambee n’a pas pu charger l’activité de modification ou de synchronisation.",
+      "openLocalDrives": "Ouvrir Lecteurs locaux",
+      "pairingHelp": "Ouvrez Lecteurs locaux pour jumeler ce navigateur à Companion.",
+      "unreachableHelp": "Ouvrez Lecteurs locaux pour vérifier la connexion.",
+      "workingCopyHelp": "Il s’agit de la copie de travail locale. Elle peut ne pas refléter la dernière version SMB. Ouvrez le fichier dans une visionneuse Sambee pour voir le fichier SMB actuel sans modifier la copie de travail.",
+      "noActivity": "Aucune modification active ou récente.",
+      "sections": {
+        "current": "Modifications actives",
+        "recent": "Modifications récentes"
+      },
+      "sessionStates": {
+        "watching": "Surveillée",
+        "waiting_to_sync": "En attente de synchronisation",
+        "syncing": "Synchronisation",
+        "sync_complete": "Synchronisation terminée",
+        "needs_attention": "Action requise",
+        "not_watching": "Non surveillée",
+        "removed": "Supprimée"
+      },
+      "session": {
+        "localName": "Nom local : {{name}}. {{reason}}",
+        "localNameGenericReason": "Companion a adapté le nom local au système d’exploitation.",
+        "changedAt": "État modifié le {{timestamp}}",
+        "storage": "{{size}} conservés ; {{reclaimable}} peuvent être libérés sans risque."
+      },
+      "localSafety": {
+        "verified_safe": "La modification locale est disponible et Companion l’a vérifiée comme sûre.",
+        "unverified": "La modification est conservée localement, mais Companion n’a pas vérifié qu’elle peut être supprimée sans risque.",
+        "unavailable": "Companion ne peut pas vérifier la modification locale. Ne supprimez pas la copie conservée."
+      },
+      "appUse": {
+        "checking": "Vérification des applications qui utilisent cette copie…",
+        "inUse": "Utilisé par {{names}}",
+        "none": "Aucune application détectée",
+        "unavailable": "Vérification des applications indisponible"
+      },
+      "storage": {
+        "title": "Stockage local conservé",
+        "usage": "{{used}} utilisés sur {{budget}}",
+        "unavailable": "Indisponible",
+        "breakdown": "Fichiers associés : {{siblings}} · Récupérable : {{reclaimable}}",
+        "additionalRetainedTitle": "Copies locales conservées supplémentaires ({{count}})"
+      },
+      "actions": {
+        "stop_watching": "Arrêter la surveillance",
+        "resume_watching": "Reprendre la surveillance",
+        "retry_sync": "Relancer la synchronisation",
+        "check_publication_status": "Vérifier la publication",
+        "download_edited_copy": "Télécharger la copie modifiée",
+        "save_as_copy": "Enregistrer comme copie",
+        "keep_local_copy_only": "Garder uniquement la copie locale",
+        "resume_editing_session": "Reprendre la session d’édition",
+        "remove_local_copy": "Supprimer la copie locale",
+        "remove_stopped_local_copies": "Supprimer les copies locales non surveillées",
+        "discard_local_edits": "Ignorer les modifications locales"
+      },
+      "messages": {
+        "downloadStarted": "Le téléchargement de {{name}} a commencé.",
+        "conflictCopyCreated": "Une copie de conflit a été enregistrée dans {{path}}.",
+        "actionCompleted": "Companion a accepté la demande. Vérifiez l’état actualisé de la session.",
+        "actionFailed": "Companion n’a pas pu terminer cette action. Vérifiez son état, puis réessayez.",
+        "storageActionCompleted": "Companion a terminé le nettoyage du stockage. Consultez les résultats ci-dessous.",
+        "downloadAccountChanged": "Votre compte Sambee a changé avant le début du téléchargement. Actualisez l’état de Companion et réessayez.",
+        "saveAsCopyTimeoutOutcomeUnknown": "La demande « Enregistrer comme copie » a expiré avant que Companion ne renvoie un résultat final. La copie de conflit existe peut-être déjà sur SMB. L’état de Companion est en cours d’actualisation ; vérifiez le dossier SMB avant de réessayer.",
+        "storageActionTimeoutOutcomeUnknown": "La demande de nettoyage a expiré avant que Companion ne renvoie un résultat final. Certaines copies locales non surveillées ont peut-être déjà été supprimées. L’état de Companion est en cours d’actualisation."
+      },
+      "storageResults": {
+        "removed": "{{name}} a été supprimé.",
+        "kept": "{{name}} a été conservé. {{reason}}",
+        "summary": "{{removed}} copie(s) locale(s) non surveillée(s) supprimée(s) et {{kept}} conservée(s)."
+      },
+      "confirm": {
+        "title": "Confirmer l’action de Companion",
+        "description": "Confirmez que Companion doit effectuer cette action sur la modification locale conservée.",
+        "continue": "Continuer",
+        "closeDocumentsFirst": "Fermez d’abord les documents concernés dans leurs applications de bureau.",
+        "localVersionToDiscard": "Version locale à supprimer : {{name}}",
+        "estimatedReclaimed": "Espace récupéré estimé : {{size}}",
+        "discardWithoutCopyAck": "J’ai enregistré ma modification locale ailleurs ou j’accepte de la supprimer.",
+        "removeLocalCopy": "Companion supprimera uniquement cette copie locale non surveillée et confirmée propre pour {{name}}. Les fichiers associés et le fichier SMB ne sont pas affectés.",
+        "removeMissingLocalCopy": "La copie de travail locale conservée pour {{name}} est déjà absente. Companion retirera cette session arrêtée et révoquera son autorisation en arrière-plan. Les fichiers associés et le fichier SMB ne sont pas affectés.",
+        "removeStoppedLocalCopies": "Seules les copies locales non surveillées et confirmées propres seront supprimées. Les fichiers associés et les fichiers SMB ne sont pas affectés.",
+        "discardLocalEdits": "Companion ignorera les modifications locales conservées pour {{name}} et supprimera cette session locale. Le fichier SMB n’est pas modifié.",
+        "conflictCopyAlreadyConfirmed": "Une copie de conflit SMB de cette version locale exacte a déjà été confirmée.",
+        "conflictCopyAlreadyConfirmedAtPath": "Une copie de conflit SMB de cette version locale exacte a déjà été confirmée à l’emplacement {{path}}.",
+        "keepLocalCopyOnly": "Arrête le téléversement automatique pour l’enregistrement incertain et conserve son instantané protégé pour un export local.",
+        "resumeEditingSession": "Reprenez la modification uniquement après avoir confirmé que l’ancien enregistrement SMB incertain ne peut plus s’appliquer."
+      },
+      "updateHelp": "Cette version de Companion ne signale pas l’activité de modification ou de synchronisation. Pour rechercher une mise à jour maintenant, ouvrez les Préférences de l’application Companion.",
+      "actionMessages": {
+        "stop_watching": "La surveillance automatique a été arrêtée.",
+        "resume_watching": "La surveillance automatique a repris.",
+        "retry_sync": "La nouvelle tentative sûre a été acceptée.",
+        "check_publication_status": "La vérification du reçu de publication est terminée.",
+        "save_as_copy": "L’instantané protégé a été publié comme copie voisine sur SMB.",
+        "discard_local_edits": "Les modifications locales en conflit ont été ignorées et la session a été supprimée.",
+        "keep_local_copy_only": "La publication incertaine est conservée uniquement en local.",
+        "resume_editing_session": "Companion a récupéré la session de modification conservée.",
+        "remove_local_copy": "La copie locale non surveillée a été supprimée."
+      },
+      "sessionReasons": {
+        "local_copy_removed": "La copie locale conservée a été supprimée.",
+        "working_file_missing": "La copie de travail conservée est manquante. Restaurez-la ou supprimez la session locale arrêtée.",
+        "working_file_unreadable": "Companion ne peut pas lire la copie de travail conservée. Corrigez l’accès et réessayez.",
+        "snapshot_missing": "Un instantané de modification protégé est manquant. Exportez les données locales nécessaires ou arrêtez la surveillance et ignorez les modifications locales.",
+        "local_journal_recovery_required": "La synchronisation est suspendue, car Companion n’a pas pu récupérer cette modification locale. Vérifiez l’accès au stockage local et redémarrez Companion.",
+        "authorization_recovery_required": "L’autorisation Sambee n’est plus utilisable. Reprenez la session de modification ou rouvrez le fichier dans Sambee pour la rétablir.",
+        "write_access_revoked": "L’accès en écriture au fichier SMB a été révoqué. Contactez votre administrateur, téléchargez la copie modifiée si nécessaire, ou arrêtez la surveillance pour supprimer ou ignorer cette copie locale.",
+        "destination_revision_changed": "La connexion ou la destination SMB a changé. Téléchargez la copie modifiée si nécessaire, arrêtez la surveillance pour supprimer ou ignorer cette copie locale, puis rouvrez la nouvelle destination dans Sambee.",
+        "content_conflict": "L’original SMB a changé. Enregistrez comme copie, téléchargez la copie modifiée, ou arrêtez la surveillance et ignorez les modifications locales.",
+        "remote_state_unverified": "Companion ne peut pas vérifier l’original SMB. Vérifiez la connexion et relancez la synchronisation.",
+        "storage_budget_unavailable": "Le budget de stockage de Companion pour la modification native est épuisé. Libérez les copies locales non surveillées et réessayez.",
+        "storage_budget_invalid": "Définissez une limite de stockage valide dans les préférences de Companion pour reprendre la capture.",
+        "storage_free_space_unavailable": "Le volume de données de Companion manque d’espace libre. Libérez de l’espace et réessayez.",
+        "publication_kept_local_only": "La publication incertaine a été conservée uniquement en local. Exportez-la ou reprenez-la seulement après avoir confirmé que l’ancien enregistrement ne peut plus s’appliquer.",
+        "publication_receipt_uncertain": "Sambee n’a pas confirmé le résultat de l’enregistrement. Vérifiez son statut de publication avant de réessayer.",
+        "syncing": "Companion publie le dernier instantané protégé.",
+        "capturing_local_changes": "Companion capture les dernières modifications locales.",
+        "waiting_for_application": "Companion attend que l’application termine la mise à jour du fichier.",
+        "waiting_to_sync": "Un instantané de modification protégé attend la prochaine étape de synchronisation sûre.",
+        "watching_stopped": "Companion conserve la copie locale sans surveiller les enregistrements ultérieurs.",
+        "sync_complete": "Companion a confirmé la dernière version enregistrée sur SMB et continue de surveiller les enregistrements ultérieurs.",
+        "watching": "Companion surveille la copie locale conservée pour détecter les modifications enregistrées."
+      },
+      "summaryReasons": {
+        "needs_attention": "Une modification native nécessite votre attention.",
+        "syncing": "Companion synchronise une modification locale enregistrée.",
+        "waiting": "Une modification locale enregistrée attend d’être synchronisée.",
+        "watching": "Companion surveille une copie de travail locale.",
+        "ready": "Companion n’a aucune synchronisation en attente."
+      },
+      "capabilityReasons": {
+        "companion_server_update_required": "Ce serveur Sambee ne fournit pas le contrat d’état V1 pour la modification native. Mettez Sambee à jour pour activer la modification automatique.",
+        "server_contract_unsupported": "Ce serveur Sambee nécessite un autre contrat de modification native. Mettez Companion ou Sambee à jour.",
+        "server_contract_invalid": "La réponse du contrat de modification native Sambee est mal formée. La modification automatique est désactivée.",
+        "server_contract_unavailable": "Le contrat de modification native Sambee est indisponible. La récupération reste disponible.",
+        "server_contract_redirected": "Le contrat de modification native Sambee a rejeté une redirection. La récupération reste disponible.",
+        "companion_update_required": "Ce serveur Sambee nécessite une version compatible plus récente de Companion pour la modification native automatique.",
+        "new_publications_disabled": "Les nouveaux enregistrements automatiques sont temporairement désactivés sur le serveur Sambee. Les actions de récupération existantes restent disponibles.",
+        "receipt_lookup_unavailable": "Le serveur Sambee ne peut pas vérifier les enregistrements incertains. La modification automatique est désactivée jusqu’à ce que la vérification des reçus soit disponible.",
+        "runtime_unavailable": "Le moteur de modification native automatique de Companion est indisponible. Redémarrez Companion et réessayez."
+      },
+      "storageReasons": {
+        "watching": "La copie locale est encore surveillée pour les modifications.",
+        "working_file_missing": "La copie de travail conservée est manquante.",
+        "digest_mismatch": "La copie locale comporte des modifications non confirmées.",
+        "app_in_use": "Une application native utilise encore la copie locale.",
+        "check_inconclusive": "La copie locale n’a pas pu être vérifiée pour une suppression sûre.",
+        "pending_capture": "Une capture locale protégée est encore en cours.",
+        "pending_snapshot": "Un instantané de modification capturé attend encore la synchronisation.",
+        "uncertain_publication": "Le résultat d’un enregistrement précédent est encore incertain.",
+        "local_only_pause": "La copie locale est mise en pause en mode local uniquement.",
+        "needs_attention": "Cette copie locale nécessite votre attention avant suppression.",
+        "no_confirmed_baseline": "Companion ne dispose d’aucune base SMB confirmée pour cette copie.",
+        "already_removed": "La copie locale a déjà été supprimée."
+      }
     },
     "confirmDelete": {
       "titleFile": "Supprimer le fichier",
@@ -1847,7 +2143,9 @@
         "navigateRoot": "Accéder au dossier racine",
         "navigateTo": "Accéder à {{path}}"
       },
-      "connectionSelector": { "placeholder": "Sélectionner une connexion" },
+      "connectionSelector": {
+        "placeholder": "Sélectionner une connexion"
+      },
       "mobileToolbar": {
         "openMenu": "Ouvrir le menu",
         "navigateUpTitle": "Remonter d’un dossier",
@@ -1855,12 +2153,23 @@
       },
       "sort": {
         "ariaLabel": "Options de tri",
-        "fields": { "name": "Nom", "size": "Taille", "modified": "Modifié", "type": "Type" },
-        "direction": { "ascending": "Croissant", "descending": "Décroissant" }
+        "fields": {
+          "name": "Nom",
+          "size": "Taille",
+          "modified": "Modifié",
+          "type": "Type"
+        },
+        "direction": {
+          "ascending": "Croissant",
+          "descending": "Décroissant"
+        }
       },
       "viewMode": {
         "ariaLabel": "Options d’affichage",
-        "options": { "list": "Liste", "details": "Détails" }
+        "options": {
+          "list": "Liste",
+          "details": "Détails"
+        }
       },
       "dualPaneToggle": {
         "ariaLabel": "Activer ou désactiver l’affichage à deux volets",
@@ -1898,7 +2207,10 @@
         "backendUnavailable": "Connexion au serveur perdue. L’interface actuelle reste disponible, mais l’actualisation et les mises à jour en direct peuvent échouer jusqu’au rétablissement de la connexion.",
         "backendReconnecting": "Reconnexion au serveur. Les mises à jour en direct peuvent prendre un peu de retard.",
         "loadingConnections": "Chargement des connexions…",
-        "companionLaunchHint": "Ouverture dans Sambee Companion. Si rien ne se passe, vérifiez que Companion est installé et en cours d’exécution. Si Companion nécessite une connexion ou une récupération, Sambee se rouvrira ici pour vous indiquer la marche à suivre.",
+        "companionLaunchHint": "Demande d’édition native envoyée à Sambee Companion.",
+        "nativeEditFailed": "Impossible de démarrer l’édition native : {{reason}}.",
+        "nativeSmbEditingUnsupported": "L’édition SMB native est disponible uniquement sous Windows avec une version compatible de Sambee Companion. Ouvrez le fichier dans une visionneuse Sambee ou utilisez un système pris en charge.",
+        "openCompanionStatus": "Ouvrir l’état de Companion",
         "companionLifecycle": {
           "renewal_required": "La session de modification dans Companion a expiré avant la fin du travail sur le fichier. Rouvrez le fichier depuis Sambee pour continuer.",
           "auth_failed": "Companion n’a pas pu terminer la connexion au serveur Sambee. Si Companion vous le demande, terminez la connexion, puis rouvrez le fichier depuis Sambee.",

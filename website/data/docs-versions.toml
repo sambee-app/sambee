@@ -78,5 +78,12 @@ searchable = false
 slug = "3.0"
 label = "3.0"
 visible = true
-searchable = true
 status = "current"
+searchable = true
+
+[[versions]]
+slug = "4.0"
+label = "4.0"
+visible = true
+status = "preview"
+searchable = false

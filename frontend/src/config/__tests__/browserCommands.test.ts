@@ -22,6 +22,7 @@ function createContext(): BrowserCommandContext {
     canOpenLocationInNewTab: true,
     canMatchPaneLocations: true,
     canOpenSystemHealth: false,
+    canOpenCompanionStatus: false,
     openLocationInNewTab: () => {},
     matchLeftPaneLocation: () => {},
     matchRightPaneLocation: () => {},
@@ -31,6 +32,7 @@ function createContext(): BrowserCommandContext {
     openSettings: () => {},
     openConnectionsSettings: () => {},
     openSystemHealth: () => {},
+    openCompanionStatus: () => {},
     openHelp: () => {},
     refresh: () => {},
     navigateUp: () => {},
@@ -70,6 +72,10 @@ describe("browserCommands", () => {
     expect(command).toMatchObject({ title: "Open System Health", selectionFocusTarget: "none" });
     command?.run(availableContext);
     expect(openSystemHealth).toHaveBeenCalledOnce();
+  });
+
+  it("omits Companion status when unavailable", () => {
+    expect(getEnabledBrowserCommands(createContext()).map((command) => command.id)).not.toContain("browser.openCompanionStatus");
   });
 
   it("localizes command titles and categories", async () => {

@@ -7,6 +7,8 @@ import { StorageArchiveOperationCoordinator } from "../../services/storageArchiv
 import type { StorageBackendRegistry } from "../../services/storageContracts";
 import { requireTestValue } from "../../test/helpers/assertions";
 import { FileType } from "../../types";
+import { NATIVE_SMB_UNSUPPORTED_PLATFORM_MESSAGE } from "../../types/companionNativeEdit";
+import { setCompanionDesktopPlatformForTesting } from "../../utils/platform";
 import {
   createContentItem,
   downloadContentSelection,
@@ -44,6 +46,7 @@ vi.mock("../../services/api", () => ({
 
 const environment = {
   isCompanionPaired: true,
+  nativeSmbEditCapability: { state: "supported", contractVersion: 1, reason: "Automatic sync is supported." } as const,
   storageRegistry: {} as never,
   archiveOperations: {} as never,
   history: browserHistoryService,
@@ -55,6 +58,7 @@ describe("content operations", () => {
 
   afterEach(() => {
     vi.clearAllMocks();
+    setCompanionDesktopPlatformForTesting(undefined);
   });
 
   it("keeps one download active until its request settles, including after cancellation", async () => {
@@ -251,6 +255,76 @@ describe("content operations", () => {
     await expect(openContentInNativeApp({ item: archiveItem, themeJson: "{}" }, environment)).rejects.toThrow("unsupported-source");
     expect(api.openLocalFile).not.toHaveBeenCalled();
     expect(api.getCompanionUri).not.toHaveBeenCalled();
+  });
+
+  it("fails SMB native open with the exact unsupported-platform message and no fallback", async () => {
+    setCompanionDesktopPlatformForTesting("macos");
+    const smbRegistry = {
+      resolveItem: vi.fn(() => ({
+        target: { kind: "smb", connectionId: "source" },
+        path: "report.txt",
+        resolvedTarget: { target: { kind: "smb", connectionId: "source" } },
+      })),
+      getCapabilities: vi.fn(() => ({ canOpenInNativeApp: true })),
+      getBackend: vi.fn(),
+    };
+    const nativeEnvironment = { ...environment, storageRegistry: smbRegistry } as never;
+
+    expect(getNativeOpenAvailability(physicalSource, nativeEnvironment)).toEqual({
+      available: false,
+      reason: "unsupported-platform",
+    });
+    await expect(openContentInNativeApp({ item: physicalSource, themeJson: "{}" }, nativeEnvironment)).rejects.toThrow(
+      NATIVE_SMB_UNSUPPORTED_PLATFORM_MESSAGE
+    );
+    expect(api.getCompanionUri).not.toHaveBeenCalled();
+    expect(api.openLocalFile).not.toHaveBeenCalled();
+  });
+
+  it("keeps local-drive native open available on non-Windows platforms", async () => {
+    setCompanionDesktopPlatformForTesting("linux");
+    const openLocal = vi.fn().mockResolvedValue({ kind: "opened-locally" });
+    const localItem = physicalItemHandle("local-drive:c", "report.txt");
+    const localRegistry = {
+      resolveItem: vi.fn(() => ({
+        target: { kind: "local", driveId: "c" },
+        path: "report.txt",
+        resolvedTarget: { target: { kind: "local", driveId: "c" } },
+      })),
+      getCapabilities: vi.fn(() => ({ canOpenInNativeApp: true })),
+      getBackend: vi.fn(() => ({ openInNativeApp: openLocal })),
+    };
+    const nativeEnvironment = { ...environment, storageRegistry: localRegistry } as never;
+
+    expect(getNativeOpenAvailability(localItem, nativeEnvironment)).toEqual({ available: true });
+    await expect(openContentInNativeApp({ item: localItem, themeJson: "{}" }, nativeEnvironment)).resolves.toEqual({
+      companionUri: null,
+      resolvedDirectory: null,
+    });
+    expect(openLocal).toHaveBeenCalledOnce();
+  });
+
+  it("rejects SMB native open when the automatic-sync contract was not negotiated", async () => {
+    setCompanionDesktopPlatformForTesting("windows");
+    const smbRegistry = {
+      resolveItem: vi.fn(() => ({
+        target: { kind: "smb", connectionId: "source" },
+        path: "report.txt",
+        resolvedTarget: { target: { kind: "smb", connectionId: "source" } },
+      })),
+      getCapabilities: vi.fn(() => ({ canOpenInNativeApp: true })),
+      getBackend: vi.fn(),
+    };
+    const nativeEnvironment = {
+      ...environment,
+      storageRegistry: smbRegistry,
+      nativeSmbEditCapability: { state: "unavailable", code: "server_update_required", reason: "Update the Sambee server." },
+    } as never;
+
+    await expect(openContentInNativeApp({ item: physicalSource, themeJson: "{}" }, nativeEnvironment)).rejects.toThrow(
+      "Update the Sambee server."
+    );
+    expect(smbRegistry.getBackend).not.toHaveBeenCalled();
   });
 
   it("delegates same-backend transfers to the resolved storage adapter", async () => {
