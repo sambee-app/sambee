@@ -18,7 +18,6 @@ import { useTranslation } from "react-i18next";
 import type { UseCompanionNativeEditStatusResult } from "../../hooks/useCompanionNativeEditStatus";
 import { formatDate, formatFileSize } from "../../pages/FileBrowser/formatters";
 import { authSession } from "../../services/authSession";
-import { isCompanionTimeoutError } from "../../services/companion";
 import type {
   CompanionNativeEditAction,
   CompanionNativeEditActionOptions,
@@ -26,6 +25,7 @@ import type {
   CompanionNativeEditStorageAction,
   CompanionNativeEditStorageActionOutcome,
 } from "../../types/companionNativeEdit";
+import { isCompanionTimeoutError } from "../../utils/companionErrors";
 import { ResponsiveDialogShell } from "../Dialog/ResponsiveDialogShell";
 import { FormSurface } from "../Form/FormLayout";
 import { settingsFormSurfaceUtilityButtonSx, settingsPrimaryButtonSx, settingsUtilityButtonSx } from "../Settings/settingsButtonStyles";

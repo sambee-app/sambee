@@ -295,33 +295,36 @@ describe("CompanionStatusDialog", () => {
     expect(document.querySelector("iframe[sandbox='allow-downloads']")).toBeNull();
   });
 
-  it("surfaces an unknown-outcome notice and refreshes status when Save as copy or storage cleanup times out", async () => {
-    const timeoutError = { code: "ECONNABORTED", isAxiosError: true, message: "timeout of 700000ms exceeded" };
-    const status = result({
-      performAction: vi.fn().mockRejectedValue(timeoutError),
-      performStorageAction: vi.fn().mockRejectedValue(timeoutError),
-    });
-    const user = userEvent.setup();
-    renderWithStyles(
-      <SambeeThemeProvider>
-        <CompanionStatusDialog open onClose={vi.fn()} status={status} onOpenLocalDrivesSettings={vi.fn()} />
-      </SambeeThemeProvider>
-    );
-    vi.mocked(status.refresh).mockClear();
+  it.each(["ECONNABORTED", "ETIMEDOUT"])(
+    "surfaces an unknown-outcome notice and refreshes status when Save as copy or storage cleanup times out with %s",
+    async (code) => {
+      const timeoutError = { code, isAxiosError: true, message: "timeout of 700000ms exceeded" };
+      const status = result({
+        performAction: vi.fn().mockRejectedValue(timeoutError),
+        performStorageAction: vi.fn().mockRejectedValue(timeoutError),
+      });
+      const user = userEvent.setup();
+      renderWithStyles(
+        <SambeeThemeProvider>
+          <CompanionStatusDialog open onClose={vi.fn()} status={status} onOpenLocalDrivesSettings={vi.fn()} />
+        </SambeeThemeProvider>
+      );
+      vi.mocked(status.refresh).mockClear();
 
-    await user.click(screen.getByRole("button", { name: "Save as copy" }));
-    expect(
-      await screen.findByText(/timed out before Companion returned a final result.*conflict copy may already exist on SMB/i)
-    ).toBeInTheDocument();
-    expect(status.refresh).toHaveBeenCalledWith({ includeAppUse: true });
+      await user.click(screen.getByRole("button", { name: "Save as copy" }));
+      expect(
+        await screen.findByText(/timed out before Companion returned a final result.*conflict copy may already exist on SMB/i)
+      ).toBeInTheDocument();
+      expect(status.refresh).toHaveBeenCalledWith({ includeAppUse: true });
 
-    vi.mocked(status.refresh).mockClear();
-    await user.click(screen.getByRole("button", { name: "Remove stopped local copies" }));
-    const confirmation = await screen.findByRole("dialog", { name: "Confirm Companion action" });
-    await user.click(within(confirmation).getByRole("button", { name: "Remove stopped local copies" }));
-    expect(await screen.findByText(/cleanup request timed out before Companion returned a final result/i)).toBeInTheDocument();
-    expect(status.refresh).toHaveBeenCalledWith({ includeAppUse: true });
-  });
+      vi.mocked(status.refresh).mockClear();
+      await user.click(screen.getByRole("button", { name: "Remove stopped local copies" }));
+      const confirmation = await screen.findByRole("dialog", { name: "Confirm Companion action" });
+      await user.click(within(confirmation).getByRole("button", { name: "Remove stopped local copies" }));
+      expect(await screen.findByText(/cleanup request timed out before Companion returned a final result/i)).toBeInTheDocument();
+      expect(status.refresh).toHaveBeenCalledWith({ includeAppUse: true });
+    }
+  );
 
   it("requires explicit discard confirmation and shows local version and estimated reclaimed space", async () => {
     const status = result();

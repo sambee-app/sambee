@@ -35,6 +35,8 @@ import { notifyCompanionSettingsChanged } from "./companionSettingsEvents";
 import { logger } from "./logger";
 import { normalizeSambeeServerUrl } from "./sambeeServerScope";
 
+export { isCompanionTimeoutError } from "../utils/companionErrors";
+
 // ── Constants ────────────────────────────────────────────────────────────────
 
 /** The base URL for the companion's local API server. */
@@ -50,10 +52,6 @@ const COMPANION_BROWSER_UPDATE_REQUIRED_CODE = "companion_browser_update_require
 const COMPANION_PAIRING_NOT_FOUND_CODE = "companion_pairing_not_found";
 export type CompanionAuthProtocolStatus = "compatible" | "companion_update_required" | "browser_update_required";
 export type CompanionPairingErrorKind = "signature" | "pairing_required";
-
-export function isCompanionTimeoutError(error: unknown): boolean {
-  return isApiError(error) && "code" in error && (error.code === "ECONNABORTED" || error.code === "ETIMEDOUT");
-}
 
 export function isCompanionAuthSignatureMismatch(error: unknown): boolean {
   if (!isApiError(error) || error.response?.status !== 403) return false;
