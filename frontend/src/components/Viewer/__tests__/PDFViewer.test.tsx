@@ -1713,11 +1713,14 @@ describe("PDFViewer", () => {
       });
 
       await waitForPageNavigationReady();
+      await waitFor(() => expect(screen.getByTestId("pdf-viewer-content")).toHaveFocus());
 
-      const pageInput = screen.getByRole("textbox");
+      const pageInput = screen.getByRole("textbox", { name: "Page number" });
+      await user.click(pageInput);
+      expect(pageInput).toHaveFocus();
       await user.clear(pageInput);
       await user.type(pageInput, "3");
-      fireEvent.blur(pageInput);
+      await user.tab();
 
       await waitFor(() => {
         expect(screen.getByTestId("pdf-page")).toHaveAttribute("data-page", "3");
@@ -1733,8 +1736,11 @@ describe("PDFViewer", () => {
       });
 
       await waitForPageNavigationReady();
+      await waitFor(() => expect(screen.getByTestId("pdf-viewer-content")).toHaveFocus());
 
-      const pageInput = screen.getByRole("textbox");
+      const pageInput = screen.getByRole("textbox", { name: "Page number" });
+      await user.click(pageInput);
+      expect(pageInput).toHaveFocus();
       await user.clear(pageInput);
       await user.type(pageInput, "4");
       expect(pageInput).toHaveValue("4");
