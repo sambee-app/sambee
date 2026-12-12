@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import filesystemSearchContract from "../../shared/filesystem-search/contract.json" with { type: "json" };
 import { CI_BROWSER_WIDTHS, CI_MARKDOWN_PRINT_MODES, CI_SOURCE_EDITORS, markdownPrintCaseTitle, sourceEditorScrollCaseTitle } from "../scripts/ci-test-policy.mjs";
 import type { StoredTheme } from "../src/services/api";
+import type { CompanionDownloadMetadata } from "../src/types";
 import type { HealthMonitoringClientPolicy } from "../src/types/healthMonitoring";
 import { editableDefinition } from "../src/theme/themeDefinition";
 import { builtInThemes } from "../src/theme/themes";
@@ -46,6 +47,12 @@ const MIN_TEXT_CONTRAST_RATIO = 4.5;
 const CACHE_PROOF_ORIGIN = "http://localhost:3000";
 const CACHE_PROOF_ASSET_MAX_AGE_SECONDS = 31_536_000;
 const PRODUCTION_ASSET_CONTENT_TYPES: Record<string, string> = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".json": "application/json", ".woff2": "font/woff2" };
+const COMPANION_DOWNLOADS: CompanionDownloadMetadata = {
+  source: "feed",
+  version: "1.0.0",
+  notes: "",
+  assets: { "windows-x64": "https://downloads.example.test/Sambee-Companion.exe" },
+};
 const DISABLED_HEALTH_MONITORING_POLICY: HealthMonitoringClientPolicy = {
   enabled: false,
   permitted: false,
@@ -252,6 +259,11 @@ function createMarkdownViewerApiHandler({ initialMarkdown, filePath = DEMO_PATH,
 
     if (pathname === "/api/health-monitoring/policy" && request.method() === "GET") {
       await fulfillJson(route, DISABLED_HEALTH_MONITORING_POLICY);
+      return;
+    }
+
+    if (pathname === "/api/companion/downloads" && request.method() === "GET") {
+      await fulfillJson(route, COMPANION_DOWNLOADS);
       return;
     }
 
