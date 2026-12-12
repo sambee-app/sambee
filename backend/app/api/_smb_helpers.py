@@ -109,14 +109,11 @@ async def prepare_file_streamer(backend: SMBBackend, path: str) -> AsyncGenerato
     return prepared_stream()
 
 
-async def prepare_download_stream_with_fingerprint(
-    backend: Any, path: str
-) -> tuple[AsyncGenerator[bytes], str | None, int | None]:
+async def prepare_download_stream_with_fingerprint(backend: Any, path: str) -> tuple[AsyncGenerator[bytes], str | None, int | None]:
     """Open a physical file once for download, returning its stream, handle-derived fingerprint, and size."""
     open_download_stream = getattr(backend, "open_download_stream", None)
     if not (
-        callable(open_download_stream)
-        and (isinstance(backend, SMBBackend) or "open_download_stream" in getattr(backend, "__dict__", {}))
+        callable(open_download_stream) and (isinstance(backend, SMBBackend) or "open_download_stream" in getattr(backend, "__dict__", {}))
     ):
         return await prepare_file_streamer(backend, path), None, None
 

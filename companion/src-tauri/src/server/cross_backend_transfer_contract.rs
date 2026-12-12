@@ -176,12 +176,7 @@ pub fn parse_streaming_control_message(raw_text: &str) -> Result<StreamingContro
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LocalSourceFingerprint {
     #[cfg(unix)]
-    Unix {
-        dev: u64,
-        ino: u64,
-        size: u64,
-        mtime_ns: i128,
-    },
+    Unix { dev: u64, ino: u64, size: u64, mtime_ns: i128 },
     #[cfg(windows)]
     Windows {
         volume_serial: u64,
@@ -207,17 +202,26 @@ pub enum VerifiedDeleteError {
 pub fn fingerprint_from_opened_file(_file: &File, metadata: &Metadata) -> Result<String, std::io::Error> {
     use std::os::unix::fs::MetadataExt;
     let mtime_ns = (metadata.mtime() as i128) * 1_000_000_000 + (metadata.mtime_nsec() as i128);
-    Ok(format!("v1:unix:{}:{}:{}:{mtime_ns}", metadata.dev(), metadata.ino(), metadata.len()))
+    Ok(format!(
+        "v1:unix:{}:{}:{}:{mtime_ns}",
+        metadata.dev(),
+        metadata.ino(),
+        metadata.len()
+    ))
 }
 
 #[cfg(unix)]
 pub fn parse_local_source_fingerprint(raw: &str) -> Result<LocalSourceFingerprint, VerifiedDeleteError> {
     let Some(rest) = raw.strip_prefix("v1:unix:") else {
-        return Err(VerifiedDeleteError::InvalidFingerprint("Invalid local source fingerprint".to_string()));
+        return Err(VerifiedDeleteError::InvalidFingerprint(
+            "Invalid local source fingerprint".to_string(),
+        ));
     };
     let parts: Vec<&str> = rest.split(':').collect();
     if parts.len() != 4 {
-        return Err(VerifiedDeleteError::InvalidFingerprint("Invalid local source fingerprint".to_string()));
+        return Err(VerifiedDeleteError::InvalidFingerprint(
+            "Invalid local source fingerprint".to_string(),
+        ));
     }
     let dev = parts[0]
         .parse::<u64>()
@@ -280,14 +284,20 @@ fn stat_matches_unix_fingerprint(
 
 #[cfg(unix)]
 pub fn remove_verified_regular_file(target: &Path, fingerprint: &str) -> Result<(), VerifiedDeleteError> {
-    remove_verified_regular_file_with_hooks(target, fingerprint, || {}, || {}, |parent_fd, name| {
-        let rc = unsafe { libc::unlinkat(parent_fd, name.as_ptr(), 0) };
-        if rc == 0 {
-            Ok(())
-        } else {
-            Err(std::io::Error::last_os_error())
-        }
-    })
+    remove_verified_regular_file_with_hooks(
+        target,
+        fingerprint,
+        || {},
+        || {},
+        |parent_fd, name| {
+            let rc = unsafe { libc::unlinkat(parent_fd, name.as_ptr(), 0) };
+            if rc == 0 {
+                Ok(())
+            } else {
+                Err(std::io::Error::last_os_error())
+            }
+        },
+    )
 }
 
 #[cfg(unix)]
@@ -321,7 +331,12 @@ fn remove_verified_regular_file_with_hooks(
     let name_cstr = CString::new(file_name.as_bytes())
         .map_err(|_| VerifiedDeleteError::Io(std::io::Error::new(std::io::ErrorKind::InvalidInput, "Invalid filename")))?;
 
-    let raw_parent_fd = unsafe { libc::open(parent_cstr.as_ptr(), libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC) };
+    let raw_parent_fd = unsafe {
+        libc::open(
+            parent_cstr.as_ptr(),
+            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+        )
+    };
     if raw_parent_fd < 0 {
         return Err(map_unix_errno(std::io::Error::last_os_error()));
     }
@@ -347,7 +362,14 @@ fn remove_verified_regular_file_with_hooks(
 
     // 3. Re-verify the quarantined entry; delete only if it still matches, otherwise restore it without deleting.
     let mut quarantined_stat: libc::stat = unsafe { std::mem::zeroed() };
-    let q_rc = unsafe { libc::fstatat(parent_fd.as_raw_fd(), quarantine_cstr.as_ptr(), &mut quarantined_stat, libc::AT_SYMLINK_NOFOLLOW) };
+    let q_rc = unsafe {
+        libc::fstatat(
+            parent_fd.as_raw_fd(),
+            quarantine_cstr.as_ptr(),
+            &mut quarantined_stat,
+            libc::AT_SYMLINK_NOFOLLOW,
+        )
+    };
     if q_rc != 0 {
         return Err(VerifiedDeleteError::MutationUncertain(
             "Could not verify the source file before deletion. Check the source folder.".to_string(),
@@ -394,8 +416,7 @@ fn query_windows_handle_identity(handle: windows::Win32::Foundation::HANDLE) -> 
     };
 
     let mut basic = BY_HANDLE_FILE_INFORMATION::default();
-    unsafe { GetFileInformationByHandle(handle, &mut basic) }
-        .map_err(|e| std::io::Error::from_raw_os_error(e.code().0))?;
+    unsafe { GetFileInformationByHandle(handle, &mut basic) }.map_err(|e| std::io::Error::from_raw_os_error(e.code().0))?;
 
     let size = ((basic.nFileSizeHigh as u64) << 32) | (basic.nFileSizeLow as u64);
     let last_write_time = ((basic.ftLastWriteTime.dwHighDateTime as u64) << 32) | (basic.ftLastWriteTime.dwLowDateTime as u64);
@@ -449,16 +470,20 @@ pub fn fingerprint_from_opened_file(file: &File, _metadata: &Metadata) -> Result
 #[cfg(windows)]
 pub fn parse_local_source_fingerprint(raw: &str) -> Result<LocalSourceFingerprint, VerifiedDeleteError> {
     let Some(rest) = raw.strip_prefix("v1:win:") else {
-        return Err(VerifiedDeleteError::InvalidFingerprint("Invalid local source fingerprint".to_string()));
+        return Err(VerifiedDeleteError::InvalidFingerprint(
+            "Invalid local source fingerprint".to_string(),
+        ));
     };
     let parts: Vec<&str> = rest.split(':').collect();
     if parts.len() != 4 {
-        return Err(VerifiedDeleteError::InvalidFingerprint("Invalid local source fingerprint".to_string()));
+        return Err(VerifiedDeleteError::InvalidFingerprint(
+            "Invalid local source fingerprint".to_string(),
+        ));
     }
     let volume_serial = u64::from_str_radix(parts[0], 16)
         .map_err(|_| VerifiedDeleteError::InvalidFingerprint("Invalid volume serial in fingerprint".to_string()))?;
-    let id_bytes = hex::decode(parts[1])
-        .map_err(|_| VerifiedDeleteError::InvalidFingerprint("Invalid file id in fingerprint".to_string()))?;
+    let id_bytes =
+        hex::decode(parts[1]).map_err(|_| VerifiedDeleteError::InvalidFingerprint("Invalid file id in fingerprint".to_string()))?;
     let file_id: [u8; 16] = id_bytes
         .try_into()
         .map_err(|_| VerifiedDeleteError::InvalidFingerprint("Invalid file id length in fingerprint".to_string()))?;
@@ -485,9 +510,8 @@ pub fn remove_verified_regular_file(target: &Path, fingerprint: &str) -> Result<
         CloseHandle, ERROR_ACCESS_DENIED, ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND, ERROR_SHARING_VIOLATION, HANDLE,
     };
     use windows::Win32::Storage::FileSystem::{
-        CreateFileW, FileDispositionInfo, SetFileInformationByHandle, DELETE, FILE_ATTRIBUTE_DIRECTORY,
-        FILE_ATTRIBUTE_REPARSE_POINT, FILE_DISPOSITION_INFO, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES,
-        FILE_SHARE_DELETE, FILE_SHARE_READ, OPEN_EXISTING,
+        CreateFileW, FileDispositionInfo, SetFileInformationByHandle, DELETE, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT,
+        FILE_DISPOSITION_INFO, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ, OPEN_EXISTING,
     };
 
     let LocalSourceFingerprint::Windows {

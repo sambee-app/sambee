@@ -575,10 +575,7 @@ impl PairingState {
         *cached_origins = remaining;
         drop(cached_origins);
         self.download_intents.lock().unwrap().retain(|_, intent| intent.origin != origin);
-        self.transfer_ws_tickets
-            .lock()
-            .unwrap()
-            .retain(|_, ticket| ticket.origin != origin);
+        self.transfer_ws_tickets.lock().unwrap().retain(|_, ticket| ticket.origin != origin);
 
         info!("Unpaired origin: {origin}");
         Ok(())

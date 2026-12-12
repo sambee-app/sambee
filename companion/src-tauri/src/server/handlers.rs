@@ -1152,8 +1152,7 @@ pub async fn viewer_download(Path(drive): Path<String>, Query(query): Query<View
     }
 
     let std_file = file.into_std().await;
-    let source_fingerprint = fingerprint_from_opened_file(&std_file, &metadata)
-        .map_err(|error| map_file_io_error(error, &full_path))?;
+    let source_fingerprint = fingerprint_from_opened_file(&std_file, &metadata).map_err(|error| map_file_io_error(error, &full_path))?;
     let file = File::from_std(std_file);
     let stream = ReaderStream::new(file);
     let body = Body::from_stream(stream);
@@ -1581,13 +1580,12 @@ pub async fn browse_remove_verified_file(
         ));
     }
     let base_path = drives::resolve_drive_path(&drive).ok_or_else(file_delete_location_unavailable)?;
-    let full_path = resolve_final_entry_path(&base_path, &drive, &body.path, map_file_delete_location_io_error).map_err(|error| {
-        match error {
+    let full_path =
+        resolve_final_entry_path(&base_path, &drive, &body.path, map_file_delete_location_io_error).map_err(|error| match error {
             ApiError::NotFound(_) => file_delete_location_unavailable(),
             ApiError::Forbidden(message) => ApiError::forbidden_code(message, FILE_ACCESS_DENIED_CODE),
             error => error,
-        }
-    })?;
+        })?;
     super::directory_policy::ensure_entry_mutation_allowed(&full_path).map_err(|error| match error {
         ApiError::Io(error) => map_file_delete_location_io_error(error, &full_path),
         error => error,
@@ -1599,15 +1597,9 @@ pub async fn browse_remove_verified_file(
         indexes.run_observed_operation(&drive, &base_path, &target, || {
             remove_verified_regular_file(&target, &fingerprint).map_err(|error| match error {
                 VerifiedDeleteError::InvalidFingerprint(message) => ApiError::bad_request_code(message, INVALID_REQUEST_CODE),
-                VerifiedDeleteError::NotFound => {
-                    ApiError::not_found_code("The source file was not found.", ITEM_NOT_FOUND_CODE)
-                }
-                VerifiedDeleteError::AccessDenied => {
-                    ApiError::forbidden_code("Access to this file was denied.", FILE_ACCESS_DENIED_CODE)
-                }
-                VerifiedDeleteError::NotAFile => {
-                    ApiError::conflict_code("This target is not a regular file.", NOT_A_FILE_CODE)
-                }
+                VerifiedDeleteError::NotFound => ApiError::not_found_code("The source file was not found.", ITEM_NOT_FOUND_CODE),
+                VerifiedDeleteError::AccessDenied => ApiError::forbidden_code("Access to this file was denied.", FILE_ACCESS_DENIED_CODE),
+                VerifiedDeleteError::NotAFile => ApiError::conflict_code("This target is not a regular file.", NOT_A_FILE_CODE),
                 VerifiedDeleteError::SourceChanged => {
                     ApiError::conflict_code("The source file changed after it was read.", SOURCE_CHANGED_CODE)
                 }
@@ -2616,10 +2608,7 @@ impl Drop for LocalStageFileGuard {
         if !self.disarmed {
             if let Err(cleanup_error) = std::fs::remove_file(&self.path) {
                 if cleanup_error.kind() != std::io::ErrorKind::NotFound {
-                    warn!(
-                        "Failed to discard local transfer stage '{}': {cleanup_error}",
-                        self.path.display()
-                    );
+                    warn!("Failed to discard local transfer stage '{}': {cleanup_error}", self.path.display());
                 }
             }
         }
@@ -2743,8 +2732,7 @@ impl LocalStageSession {
             }
             None => self.replace_existing,
         };
-        let outcome =
-            promote_staged_local_file_with_recovery(self.guard.path(), &self.destination, final_replace_existing).await;
+        let outcome = promote_staged_local_file_with_recovery(self.guard.path(), &self.destination, final_replace_existing).await;
         match outcome {
             Ok(promoted) => {
                 // On Windows (and non-Unix fallback), new-file promotion uses a hard link that leaves
@@ -2827,10 +2815,7 @@ pub async fn create_transfer_ws_ticket(
         return Err(ApiError::Forbidden("Origin is not paired".to_string()));
     }
     if drives::resolve_drive_path(&drive).is_none() {
-        return Err(ApiError::not_found_code(
-            format!("Unknown drive: {drive}"),
-            FILE_UNAVAILABLE_CODE,
-        ));
+        return Err(ApiError::not_found_code(format!("Unknown drive: {drive}"), FILE_UNAVAILABLE_CODE));
     }
     let limits = contract_limits();
     let token = uuid::Uuid::new_v4().to_string();
@@ -3330,14 +3315,7 @@ async fn handle_transfer_ws_connection(mut socket: WebSocket, state: TransferWsS
                             return;
                         }
                         Err(LocalTransferWriteError::OutcomeUnknown) => {
-                            send_ws_transfer_result(
-                                &mut socket,
-                                outcome_unknown_transfer_result(),
-                                None,
-                                Some(false),
-                                None,
-                            )
-                            .await;
+                            send_ws_transfer_result(&mut socket, outcome_unknown_transfer_result(), None, Some(false), None).await;
                             return;
                         }
                         Err(LocalTransferWriteError::Io(error)) if error.kind() == std::io::ErrorKind::PermissionDenied => {

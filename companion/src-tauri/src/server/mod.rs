@@ -325,12 +325,10 @@ fn build_router(state: Arc<AppState>) -> Router {
         .layer(axum::middleware::from_fn_with_state(state.clone(), auth::require_auth_or_query));
 
     // WebSocket routes — use query-param auth or single-use ticket (browser WS API has no custom headers).
-    let ws_routes = Router::new()
-        .route("/api/ws", axum::routing::get(handlers::ws_upgrade))
-        .route(
-            "/api/browse/{drive}/transfer-ws/v1",
-            axum::routing::get(handlers::browse_transfer_ws_upgrade),
-        );
+    let ws_routes = Router::new().route("/api/ws", axum::routing::get(handlers::ws_upgrade)).route(
+        "/api/browse/{drive}/transfer-ws/v1",
+        axum::routing::get(handlers::browse_transfer_ws_upgrade),
+    );
 
     let router = Router::new()
         .merge(public_routes)
@@ -767,8 +765,8 @@ mod tests {
 
     #[tokio::test]
     async fn companion_transfer_ws_and_verified_delete_end_to_end() {
-        use std::sync::Arc;
         use super::{cross_backend_transfer_contract, handlers, PairingState};
+        use std::sync::Arc;
 
         let (temporary, drive, _delete_router) = deletion_fixture();
         let root = temporary.path().join("drive");
@@ -846,7 +844,10 @@ mod tests {
         ws_send_masked_frame(&mut ws, 0x2, b"hello ").await;
         assert_eq!(ws_read_json(&mut ws).await, serde_json::json!({"type": "ack", "bytes_received": 6}));
         ws_send_masked_frame(&mut ws, 0x2, b"world").await;
-        assert_eq!(ws_read_json(&mut ws).await, serde_json::json!({"type": "ack", "bytes_received": 11}));
+        assert_eq!(
+            ws_read_json(&mut ws).await,
+            serde_json::json!({"type": "ack", "bytes_received": 11})
+        );
         ws_send_masked_frame(&mut ws, 0x1, br#"{"type":"finish","bytes_sent":11}"#).await;
         let done = ws_read_json(&mut ws).await;
         assert_eq!(done["result"]["status"], "completed");
@@ -881,7 +882,10 @@ mod tests {
         let t_premature: serde_json::Value = issue_ticket(&client, &drive).await.unwrap().json().await.unwrap();
         let mut ws2 = ws_client_connect(
             addr,
-            &format!("/api/browse/{drive}/transfer-ws/v1?ticket={}", t_premature["ticket"].as_str().unwrap()),
+            &format!(
+                "/api/browse/{drive}/transfer-ws/v1?ticket={}",
+                t_premature["ticket"].as_str().unwrap()
+            ),
             Some(origin),
         )
         .await

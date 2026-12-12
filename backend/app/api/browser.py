@@ -1935,7 +1935,9 @@ async def _send_ws_transfer_result(
         pass
 
 
-def _ws_failed_result(code: Literal["conflict", "source_changed", "source_delete_failed", "transport", "unavailable"], detail: str) -> ContentTransferResult:
+def _ws_failed_result(
+    code: Literal["conflict", "source_changed", "source_delete_failed", "transport", "unavailable"], detail: str
+) -> ContentTransferResult:
     return ContentTransferResult(
         status="failed",
         effects=ContentTransferEffects(source="unchanged", destination="unchanged"),
@@ -1966,11 +1968,7 @@ async def transfer_ws_endpoint(websocket: WebSocket, connection_id: uuid.UUID) -
         await websocket.close(code=1008, reason="Origin not allowed")
         return
 
-    consumed = (
-        transfer_ticket_store.consume_ticket(ticket_id, connection_id=connection_id, origin=origin)
-        if ticket_id
-        else None
-    )
+    consumed = transfer_ticket_store.consume_ticket(ticket_id, connection_id=connection_id, origin=origin) if ticket_id else None
     if consumed is None:
         await websocket.close(code=1008, reason="Invalid or expired transfer ticket")
         return
@@ -2081,9 +2079,7 @@ async def transfer_ws_endpoint(websocket: WebSocket, connection_id: uuid.UUID) -
                             await queue.put(TransferProtocolError("Binary transfer blocks must not be empty"))
                             return
                         if block_len > MAX_BINARY_BLOCK_BYTES:
-                            await queue.put(
-                                TransferProtocolError(f"Binary transfer block exceeds {MAX_BINARY_BLOCK_BYTES} bytes")
-                            )
+                            await queue.put(TransferProtocolError(f"Binary transfer block exceeds {MAX_BINARY_BLOCK_BYTES} bytes"))
                             return
                         if received_size + block_len > parsed_first.expected_size:
                             await queue.put(
@@ -2101,9 +2097,7 @@ async def transfer_ws_endpoint(websocket: WebSocket, connection_id: uuid.UUID) -
                         await queue.put(TransferProtocolError("Unsupported WebSocket frame during transfer"))
                         return
                     if len(raw_text.encode("utf-8")) > MAX_CONTROL_MESSAGE_BYTES:
-                        await queue.put(
-                            TransferProtocolError(f"Control message exceeds {MAX_CONTROL_MESSAGE_BYTES} bytes")
-                        )
+                        await queue.put(TransferProtocolError(f"Control message exceeds {MAX_CONTROL_MESSAGE_BYTES} bytes"))
                         return
                     try:
                         control = parse_streaming_control_message(raw_text)

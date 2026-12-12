@@ -1788,6 +1788,7 @@ class SMBBackend(StorageBackend):
             share_name=self.share_name,
             connection_cache=self._connection_cache,
         ):
+
             def _open_for_verified_delete() -> SMBFileIO:
                 opened = SMBFileIO(
                     smb_path,
@@ -1844,6 +1845,7 @@ class SMBBackend(StorageBackend):
                 raise translate_smb_target_error(error, path) from error
 
             if pool.generation_aborting(self._connection_cache):
+
                 async def _close_aborted_delete_handle() -> None:
                     await loop.run_in_executor(None, handle.close)
 
@@ -1856,6 +1858,7 @@ class SMBBackend(StorageBackend):
                 raise SMBConnectionRetired("SMB connection changed during verified delete open. Retry the request.")
 
             try:
+
                 def _verify_opened_handle() -> None:
                     file_attributes = getattr(handle.fd, "file_attributes", None)
                     if isinstance(file_attributes, int) and (file_attributes & FileAttributes.FILE_ATTRIBUTE_REPARSE_POINT):
@@ -2724,7 +2727,9 @@ class SMBBackend(StorageBackend):
                         try:
                             await close_stage_handle_shielded(file_handle)
                         except SMBMutationUncertain as error:
-                            raise SMBTransferStageError("SMB transfer stage close lost confirmation; destination was not modified.") from error
+                            raise SMBTransferStageError(
+                                "SMB transfer stage close lost confirmation; destination was not modified."
+                            ) from error
 
                 if source_mtime is not None:
                     mtime_ns = int(source_mtime.timestamp() * 1_000_000_000)
