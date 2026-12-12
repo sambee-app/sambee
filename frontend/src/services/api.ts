@@ -2327,14 +2327,38 @@ class ApiService {
         return cancelled();
       }
 
+      const resolveEarlyDestinationEvent = async (
+        fingerprint: string | null
+      ): Promise<{ result: ContentTransferResult; sourceFingerprint: string | null } | null> => {
+        if (incomingQueue.length === 0 && !socketClosed) {
+          return null;
+        }
+        const early = await nextSocketEvent(0);
+        if (early.kind === "message" && early.data["type"] === "result") {
+          return await handleServerTerminalMessage(early.data, fingerprint);
+        }
+        if (early.kind === "protocol_error") {
+          return failed("protocol_error", early.detail, "stream");
+        }
+        return failed("connection_failed", "Transfer connection closed unexpectedly.", "stream");
+      };
+
       let sourceResponse: Response;
       try {
         sourceResponse = await this.fetchRawFileStream(sourceConnectionId, sourcePath, {
           signal: sourceAbortController.signal,
         });
       } catch (error) {
+        if (options.signal?.aborted) {
+          closeSocketSafely(true);
+          return cancelled();
+        }
+        const earlyOnDownloadError = await resolveEarlyDestinationEvent(null);
+        if (earlyOnDownloadError) {
+          closeSocketSafely(false);
+          return earlyOnDownloadError;
+        }
         closeSocketSafely(true);
-        if (options.signal?.aborted) return cancelled();
         return failed(
           "source_read_failed",
           `Transfer source download failed: ${error instanceof Error ? error.message : "unknown error"}`,
@@ -2398,23 +2422,6 @@ class ApiService {
         return merged;
       };
 
-      const resolveEarlyDestinationEvent = async (): Promise<{
-        result: ContentTransferResult;
-        sourceFingerprint: string | null;
-      } | null> => {
-        if (incomingQueue.length === 0 && !socketClosed) {
-          return null;
-        }
-        const early = await nextSocketEvent(0);
-        if (early.kind === "message" && early.data["type"] === "result") {
-          return await handleServerTerminalMessage(early.data, sourceFingerprint);
-        }
-        if (early.kind === "protocol_error") {
-          return failed("protocol_error", early.detail, "stream");
-        }
-        return failed("connection_failed", "Transfer connection closed unexpectedly.", "stream");
-      };
-
       try {
         while (true) {
           if (options.signal?.aborted) {
@@ -2422,7 +2429,7 @@ class ApiService {
             return cancelled();
           }
           // Check if the destination already sent an early terminal message or closed.
-          const earlyBeforeRead = await resolveEarlyDestinationEvent();
+          const earlyBeforeRead = await resolveEarlyDestinationEvent(sourceFingerprint);
           if (earlyBeforeRead) return earlyBeforeRead;
 
           let readResult: ReadableStreamReadResult<Uint8Array>;
@@ -2433,7 +2440,7 @@ class ApiService {
               closeSocketSafely(true);
               return cancelled();
             }
-            const earlyOnReadError = await resolveEarlyDestinationEvent();
+            const earlyOnReadError = await resolveEarlyDestinationEvent(sourceFingerprint);
             if (earlyOnReadError) {
               closeSocketSafely(false);
               return earlyOnReadError;
@@ -2587,6 +2594,7 @@ class ApiService {
     try {
       response = await fetch(deleteUrl, {
         method: "POST",
+        redirect: "manual",
         headers: { ...headers, "Content-Type": "application/json" },
         body: JSON.stringify({ path: sourcePath, fingerprint: sourceFingerprint }),
       });
@@ -2594,8 +2602,11 @@ class ApiService {
       return uncertain();
     }
 
-    if (response.ok) {
+    if (response.status === 204 && response.type !== "opaqueredirect") {
       return { ...destinationResult, effects: { source: "mutated", destination: "mutated" } };
+    }
+    if (response.type === "opaqueredirect" || response.ok || (response.status >= 300 && response.status < 400)) {
+      return uncertain();
     }
 
     const { detail, code, message } = await this.parseErrorResponse(response);

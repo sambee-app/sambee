@@ -1461,6 +1461,80 @@ describe("API Service", () => {
     }
   });
 
+  it("reports the destination error instead of source_read_failed when destination closes while awaiting download headers", async () => {
+    let activeSocket: MockTransferWs | null = null;
+    installTransferSocketMock({
+      onStart: (socket) => {
+        activeSocket = socket;
+        socket.emit({ type: "ready", max_block_size: 1048576 });
+      },
+    });
+    try {
+      mockAxiosInstance.get.mockResolvedValueOnce({
+        data: { name: "source.bin", path: "source.bin", type: FileType.FILE, size: 10, is_readable: true, is_hidden: false },
+      } as AxiosResponse);
+      fetchMock
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ ticket: "t-hdr-fail", expires_in_seconds: 30, max_block_size: 1048576 }), { status: 200 })
+        )
+        .mockImplementationOnce(
+          (_url: string, init?: RequestInit) =>
+            new Promise<Response>((_resolve, reject) => {
+              init?.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")));
+              activeSocket?.close(1006);
+            })
+        );
+
+      await expect(apiService.transferAcrossBackends("copy", "source", "source.bin", "destination", "target.bin")).resolves.toMatchObject({
+        status: "failed",
+        effects: { source: "unchanged", destination: "unchanged" },
+        error: { code: "transport", category: "connection_failed" },
+      });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it.each([
+    { label: "200 login HTML", response: () => new Response("<html>Login</html>", { status: 200 }) },
+    { label: "302 redirect", response: () => new Response(null, { status: 302, headers: { Location: "/login" } }) },
+    { label: "opaqueredirect", response: () => ({ status: 0, ok: false, type: "opaqueredirect", text: async () => "" }) as Response },
+  ])("does not treat $label from remove-verified-file as deleted and sends redirect: manual", async ({ response }) => {
+    localStorage.setItem("companion_secret", "test-companion-secret");
+    installTransferSocketMock();
+    try {
+      mockAxiosInstance.get.mockResolvedValueOnce({
+        data: { name: "source.txt", path: "source.txt", type: FileType.FILE, size: 0, is_readable: true, is_hidden: false },
+      } as AxiosResponse);
+      fetchMock
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ ticket: "t-redir", expires_in_seconds: 30, max_block_size: 1048576 }), { status: 200 })
+        )
+        .mockResolvedValueOnce(
+          new Response(new ReadableStream({ start: (controller) => controller.close() }), {
+            headers: { "X-Sambee-Source-Fingerprint": "v1:smb:9:0:100" },
+          })
+        )
+        .mockResolvedValueOnce(response());
+
+      await expect(
+        apiService.transferAcrossBackends("move", "smb-source", "source.txt", "local-drive:c", "target.txt")
+      ).resolves.toMatchObject({
+        status: "outcome_unknown",
+        effects: { source: "unknown", destination: "mutated" },
+        uncertainPhase: "source_delete",
+      });
+
+      expect(fetchMock).toHaveBeenNthCalledWith(
+        3,
+        expect.stringContaining("/browse/smb-source/remove-verified-file"),
+        expect.objectContaining({ method: "POST", redirect: "manual" })
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("rejects directory sources at the regular-file relay boundary", async () => {
     mockAxiosInstance.get.mockResolvedValue({
       data: { name: "source", path: "source", type: FileType.DIRECTORY, is_readable: true, is_hidden: false },

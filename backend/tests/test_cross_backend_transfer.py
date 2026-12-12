@@ -929,3 +929,82 @@ async def test_smb_remove_verified_file_opens_handle_once_and_deletes_while_open
         with pytest.raises(SMBSourceChangedError):
             await backend.remove_verified_file("doc.txt", expected_fp)
     assert case_busy["events"] == []
+
+
+@pytest.mark.asyncio
+async def test_smb_remove_verified_file_closes_late_handle_after_cancel_during_open() -> None:
+    """Cancelling while verified-delete open is blocked still closes the handle returned later."""
+    import threading
+
+    from smbprotocol.open import SMB2CreateRequest
+
+    backend = SMBBackend(host="smb.local", share_name="share", username="u", password="p")
+    expected_fp = format_smb_source_fingerprint(777, 128, 134000000000000000)
+
+    open_entered = threading.Event()
+    allow_open_finish = threading.Event()
+    late_closed = threading.Event()
+
+    class _FakeConnection:
+        def send_compound(self, msgs: list[Any], sid: int, tid: int, related: bool = True) -> list[Any]:
+            return list(msgs)
+
+    fake_tree = MagicMock()
+    fake_tree.session.session_id = 1
+    fake_tree.tree_connect_id = 2
+
+    class _SlowFakeOpen:
+        def __init__(self, tree: Any, name: str) -> None:
+            self.tree_connect = tree
+            self.connection = _FakeConnection()
+            self.connected = False
+            self.file_id = b"\x00" * 16
+            self.file_attributes: int | None = None
+
+        def create(self, *args: Any, send: bool = True, **kwargs: Any) -> Any:
+            req = SMB2CreateRequest()
+
+            def _unpack(_resp: Any) -> None:
+                open_entered.set()
+                allow_open_finish.wait(timeout=5.0)
+                self.connected = True
+                self.file_id = b"\x01" * 16
+
+            if not send:
+                return (req, _unpack)
+            _unpack(None)
+            return None
+
+        def close(self, send: bool = True) -> None:
+            self.connected = False
+            late_closed.set()
+
+    fake_open = _SlowFakeOpen(fake_tree, "doc.txt")
+    fake_pool = MagicMock()
+    fake_pool.connection_diagnostics.return_value = {}
+    fake_pool.generation_aborting.return_value = False
+    fake_pool.retain_connection_until_future_complete = AsyncMock()
+
+    class _Lease:
+        async def __aenter__(self) -> None:
+            return None
+
+        async def __aexit__(self, *args: object) -> None:
+            return None
+
+    fake_pool.get_connection.return_value = _Lease()
+
+    with (
+        patch("app.storage.smb.get_connection_pool", AsyncMock(return_value=fake_pool)),
+        patch("smbclient._io.get_smb_tree", return_value=(fake_tree, "doc.txt")),
+        patch("smbclient._io.Open", return_value=fake_open),
+    ):
+        task = asyncio.create_task(backend.remove_verified_file("doc.txt", expected_fp))
+        assert await asyncio.to_thread(open_entered.wait, 5.0)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        allow_open_finish.set()
+        assert await asyncio.to_thread(late_closed.wait, 5.0)
+
+    fake_pool.retain_connection_until_future_complete.assert_awaited_once()

@@ -1800,13 +1800,39 @@ class SMBBackend(StorageBackend):
                 opened.open()
                 return opened
 
+            loop = asyncio.get_running_loop()
+            open_future = loop.run_in_executor(
+                None,
+                lambda: self._run_observed_operation(_open_for_verified_delete, ()),
+            )
             try:
-                handle = await self._run_blocking_smb_call(
-                    "open_verified_delete_target",
-                    _open_for_verified_delete,
-                    SMB_FILE_OPEN_TIMEOUT_SECONDS,
+                handle = await self._wait_for_blocking_smb_operation(
+                    open_future,
+                    operation_name="open_verified_delete_target",
                     smb_path=smb_path,
+                    timeout_seconds=SMB_FILE_OPEN_TIMEOUT_SECONDS,
+                    diagnostics=pool.connection_diagnostics(self._connection_cache),
                 )
+            except (asyncio.TimeoutError, asyncio.CancelledError) as error:
+                await pool.retain_connection_until_future_complete(self._connection_cache, open_future)
+
+                async def _dispose_late_delete_open() -> None:
+                    try:
+                        late_handle = await wait_for_worker(open_future)
+                    except Exception:
+                        return
+                    try:
+                        await loop.run_in_executor(None, late_handle.close)
+                    except Exception:
+                        logger.warning("Failed to close late SMB verified-delete handle.", exc_info=True)
+
+                _retain_move_cleanup(asyncio.create_task(_dispose_late_delete_open()))
+                if isinstance(error, asyncio.TimeoutError):
+                    try:
+                        await self._invalidate_pooled_connection("timeout during open_verified_delete_target", abort=True)
+                    except Exception:
+                        logger.warning("Failed to invalidate pooled SMB connection after verified-delete open timeout.", exc_info=True)
+                raise
             except (SMBOSError, SMBResponseException) as error:
                 error_status = error.ntstatus if isinstance(error, SMBOSError) else error.status
                 if error_status == NtStatus.STATUS_DELETE_PENDING:
@@ -1816,6 +1842,18 @@ class SMBBackend(StorageBackend):
                 if error_status == NtStatus.STATUS_FILE_IS_A_DIRECTORY:
                     raise SMBNotARegularFileError("The source target is a directory, not a regular file.") from error
                 raise translate_smb_target_error(error, path) from error
+
+            if pool.generation_aborting(self._connection_cache):
+                async def _close_aborted_delete_handle() -> None:
+                    await loop.run_in_executor(None, handle.close)
+
+                close_aborted_task = asyncio.create_task(_close_aborted_delete_handle())
+                _retain_move_cleanup(close_aborted_task)
+                try:
+                    await asyncio.shield(close_aborted_task)
+                except Exception:
+                    logger.warning("Failed to close SMB verified-delete handle on retired connection.", exc_info=True)
+                raise SMBConnectionRetired("SMB connection changed during verified delete open. Retry the request.")
 
             try:
                 def _verify_opened_handle() -> None:
