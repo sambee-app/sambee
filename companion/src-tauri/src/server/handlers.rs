@@ -2651,8 +2651,17 @@ impl LocalStageSession {
             .and_then(|value| value.to_str())
             .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "Transfer target name is not valid UTF-8"))?;
         let stage = parent.join(format!(".{target_name}.sambee-stage-{}", uuid::Uuid::new_v4()));
-        let output = OpenOptions::new().write(true).create_new(true).open(&stage).await?;
-        let guard = LocalStageFileGuard::new(stage);
+        // Create the stage file and arm its RAII cleanup guard inside the same blocking call.
+        // If this async task is dropped mid-open, Tokio drops `(File, LocalStageFileGuard)` in
+        // tuple order (closing the handle first, then deleting the stage file).
+        let (std_file, guard) = tokio::task::spawn_blocking(move || -> std::io::Result<(std::fs::File, LocalStageFileGuard)> {
+            let file = std::fs::OpenOptions::new().write(true).create_new(true).open(&stage)?;
+            let guard = LocalStageFileGuard::new(stage);
+            Ok((file, guard))
+        })
+        .await
+        .map_err(|error| std::io::Error::other(format!("Transfer stage open task failed: {error}")))??;
+        let output = File::from_std(std_file);
         Ok(Self {
             destination: destination.to_path_buf(),
             guard,
@@ -9146,6 +9155,49 @@ mod tests {
             .collect();
         assert!(stage_files_after.is_empty());
         assert!(!destination.exists());
+    }
+
+    #[tokio::test]
+    async fn dropped_stage_open_future_cleans_up_stage_file_created_in_blocking_pool() {
+        use std::future::Future;
+        let dir = tempfile::tempdir().unwrap();
+        let destination = dir.path().join("cancelled-during-open.bin");
+
+        // Poll `LocalStageSession::open` once so `spawn_blocking` starts creating the file, then drop the future.
+        let mut open_fut = Box::pin(super::LocalStageSession::open(&destination, 10, false, None));
+        let waker = futures_noop_waker();
+        let mut cx = std::task::Context::from_waker(&waker);
+        let _ = open_fut.as_mut().poll(&mut cx);
+        drop(open_fut);
+
+        // Give the blocking worker a moment to finish creating and immediately dropping `(File, LocalStageFileGuard)`.
+        for _ in 0..50 {
+            let remaining: Vec<_> = std::fs::read_dir(dir.path())
+                .unwrap()
+                .filter_map(Result::ok)
+                .filter(|entry| entry.file_name().to_string_lossy().contains(".sambee-stage-"))
+                .collect();
+            if remaining.is_empty() {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        let remaining: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|entry| entry.file_name().to_string_lossy().contains(".sambee-stage-"))
+            .collect();
+        assert!(remaining.is_empty(), "stage file leaked after dropped open future: {remaining:?}");
+    }
+
+    fn futures_noop_waker() -> std::task::Waker {
+        use std::task::{RawWaker, RawWakerVTable, Waker};
+        unsafe fn clone(_: *const ()) -> RawWaker {
+            RawWaker::new(std::ptr::null(), &VTABLE)
+        }
+        unsafe fn noop(_: *const ()) {}
+        static VTABLE: RawWakerVTable = RawWakerVTable::new(clone, noop, noop, noop);
+        unsafe { Waker::from_raw(RawWaker::new(std::ptr::null(), &VTABLE)) }
     }
 
     #[tokio::test]

@@ -2398,6 +2398,23 @@ class ApiService {
         return merged;
       };
 
+      const resolveEarlyDestinationEvent = async (): Promise<{
+        result: ContentTransferResult;
+        sourceFingerprint: string | null;
+      } | null> => {
+        if (incomingQueue.length === 0 && !socketClosed) {
+          return null;
+        }
+        const early = await nextSocketEvent(0);
+        if (early.kind === "message" && early.data["type"] === "result") {
+          return await handleServerTerminalMessage(early.data, sourceFingerprint);
+        }
+        if (early.kind === "protocol_error") {
+          return failed("protocol_error", early.detail, "stream");
+        }
+        return failed("connection_failed", "Transfer connection closed unexpectedly.", "stream");
+      };
+
       try {
         while (true) {
           if (options.signal?.aborted) {
@@ -2405,20 +2422,23 @@ class ApiService {
             return cancelled();
           }
           // Check if the destination already sent an early terminal message or closed.
-          if (incomingQueue.length > 0 || socketClosed) {
-            const early = await nextSocketEvent(0);
-            if (early.kind === "message" && early.data["type"] === "result") {
-              return await handleServerTerminalMessage(early.data, sourceFingerprint);
-            }
-            return failed("connection_failed", "Transfer connection closed unexpectedly.", "stream");
-          }
+          const earlyBeforeRead = await resolveEarlyDestinationEvent();
+          if (earlyBeforeRead) return earlyBeforeRead;
 
           let readResult: ReadableStreamReadResult<Uint8Array>;
           try {
             readResult = await reader.read();
           } catch (error) {
+            if (options.signal?.aborted) {
+              closeSocketSafely(true);
+              return cancelled();
+            }
+            const earlyOnReadError = await resolveEarlyDestinationEvent();
+            if (earlyOnReadError) {
+              closeSocketSafely(false);
+              return earlyOnReadError;
+            }
             closeSocketSafely(true);
-            if (options.signal?.aborted) return cancelled();
             return failed(
               "source_read_failed",
               `Transfer source stream failed: ${error instanceof Error ? error.message : "unknown error"}`,
@@ -2539,6 +2559,17 @@ class ApiService {
     }
     if (!sourceFingerprint) {
       return retained("The copy succeeded, but the original file could not be verified for removal.");
+    }
+
+    if (!isLocalDrive(sourceConnectionId)) {
+      try {
+        await authSession.refreshIfNeeded();
+      } catch {
+        return retained("The copy succeeded, and the original file was kept because authentication could not be refreshed.");
+      }
+      if (signal?.aborted) {
+        return retained("Move was cancelled after destination publication; the original file was kept.");
+      }
     }
 
     const deleteUrl = `${getBaseUrl(sourceConnectionId)}/browse/${getBrowseSegment(sourceConnectionId)}/remove-verified-file`;

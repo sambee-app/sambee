@@ -1347,6 +1347,120 @@ describe("API Service", () => {
     }
   });
 
+  it("refreshes SMB auth before remove-verified-file and retains source if cancelled during refresh", async () => {
+    localStorage.setItem("companion_secret", "test-companion-secret");
+    installTransferSocketMock();
+    const refreshSpy = vi.spyOn(authSession, "refreshIfNeeded").mockResolvedValue(undefined);
+    try {
+      // 1. Happy path: refreshIfNeeded is called before ticket, before download, AND before SMB remove-verified-file (3 times).
+      mockAxiosInstance.get.mockResolvedValueOnce({
+        data: { name: "source.txt", path: "source.txt", type: FileType.FILE, size: 0, is_readable: true, is_hidden: false },
+      } as AxiosResponse);
+      fetchMock
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ ticket: "t-smb-move", expires_in_seconds: 30, max_block_size: 1048576 }), { status: 200 })
+        )
+        .mockResolvedValueOnce(
+          new Response(new ReadableStream({ start: (controller) => controller.close() }), {
+            headers: { "X-Sambee-Source-Fingerprint": "v1:smb:7:0:100" },
+          })
+        )
+        .mockResolvedValueOnce(new Response(null, { status: 204 }));
+
+      await expect(
+        apiService.transferAcrossBackends("move", "smb-source", "source.txt", "local-drive:c", "target.txt")
+      ).resolves.toMatchObject({
+        status: "completed",
+        effects: { source: "mutated", destination: "mutated" },
+      });
+      expect(refreshSpy).toHaveBeenCalledTimes(3);
+
+      // 2. Abort while refreshIfNeeded runs before remove-verified-file retains source without sending delete.
+      refreshSpy.mockClear();
+      const abortController = new AbortController();
+      let calls = 0;
+      refreshSpy.mockImplementation(async () => {
+        calls += 1;
+        if (calls === 3) abortController.abort();
+      });
+      mockAxiosInstance.get.mockResolvedValueOnce({
+        data: { name: "source.txt", path: "source.txt", type: FileType.FILE, size: 0, is_readable: true, is_hidden: false },
+      } as AxiosResponse);
+      fetchMock
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ ticket: "t-smb-move-2", expires_in_seconds: 30, max_block_size: 1048576 }), { status: 200 })
+        )
+        .mockResolvedValueOnce(
+          new Response(new ReadableStream({ start: (controller) => controller.close() }), {
+            headers: { "X-Sambee-Source-Fingerprint": "v1:smb:7:0:100" },
+          })
+        );
+
+      await expect(
+        apiService.transferAcrossBackends("move", "smb-source", "source.txt", "local-drive:c", "target.txt", "ask", {
+          signal: abortController.signal,
+        })
+      ).resolves.toMatchObject({
+        status: "completed_with_source_retained",
+        effects: { source: "unchanged", destination: "mutated" },
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(5); // 3 from run 1 + 2 from run 2 (no 3rd delete call)
+    } finally {
+      refreshSpy.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("reports the destination terminal result instead of source_read_failed when destination aborts a pending read", async () => {
+    let activeSocket: MockTransferWs | null = null;
+    installTransferSocketMock({
+      onStart: (socket) => {
+        activeSocket = socket;
+        socket.emit({ type: "ready", max_block_size: 1048576 });
+      },
+    });
+    try {
+      mockAxiosInstance.get.mockResolvedValueOnce({
+        data: { name: "source.bin", path: "source.bin", type: FileType.FILE, size: 10, is_readable: true, is_hidden: false },
+      } as AxiosResponse);
+      fetchMock
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ ticket: "t-early-fail", expires_in_seconds: 30, max_block_size: 1048576 }), { status: 200 })
+        )
+        .mockImplementationOnce(async (_url: string, init?: RequestInit) => {
+          const stream = new ReadableStream<Uint8Array>({
+            pull: (controller) => {
+              init?.signal?.addEventListener("abort", () => {
+                controller.error(new DOMException("Aborted", "AbortError"));
+              });
+              // Simulate destination failing with destination_busy while source read is pending.
+              activeSocket?.emit({
+                type: "result",
+                http_status: 503,
+                retryable: true,
+                category: "destination_busy",
+                result: {
+                  status: "failed",
+                  replaced: false,
+                  effects: { source: "unchanged", destination: "unchanged" },
+                  error: { code: "transport", detail: "SMB connection retired" },
+                },
+              });
+            },
+          });
+          return new Response(stream);
+        });
+
+      await expect(apiService.transferAcrossBackends("copy", "source", "source.bin", "destination", "target.bin")).resolves.toMatchObject({
+        status: "failed",
+        effects: { source: "unchanged", destination: "unchanged" },
+        error: { code: "transport", category: "destination_busy", retryable: true },
+      });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("rejects directory sources at the regular-file relay boundary", async () => {
     mockAxiosInstance.get.mockResolvedValue({
       data: { name: "source", path: "source", type: FileType.DIRECTORY, is_readable: true, is_hidden: false },

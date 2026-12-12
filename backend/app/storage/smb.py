@@ -1792,7 +1792,7 @@ class SMBBackend(StorageBackend):
                 opened = SMBFileIO(
                     smb_path,
                     mode="r",
-                    share_access="rwd",
+                    share_access="rd",
                     desired_access=FilePipePrinterAccessMask.FILE_READ_ATTRIBUTES | FilePipePrinterAccessMask.DELETE,
                     create_options=CreateOptions.FILE_OPEN_REPARSE_POINT | CreateOptions.FILE_NON_DIRECTORY_FILE,
                     **self._smb_auth_kwargs(),
@@ -1811,6 +1811,8 @@ class SMBBackend(StorageBackend):
                 error_status = error.ntstatus if isinstance(error, SMBOSError) else error.status
                 if error_status == NtStatus.STATUS_DELETE_PENDING:
                     return
+                if error_status == NtStatus.STATUS_SHARING_VIOLATION:
+                    raise SMBSourceChangedError("The source file is open for writing by another process and was kept.") from error
                 if error_status == NtStatus.STATUS_FILE_IS_A_DIRECTORY:
                     raise SMBNotARegularFileError("The source target is a directory, not a regular file.") from error
                 raise translate_smb_target_error(error, path) from error

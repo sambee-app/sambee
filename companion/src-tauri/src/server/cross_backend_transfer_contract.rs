@@ -279,7 +279,14 @@ fn stat_matches_unix_fingerprint(
 
 #[cfg(unix)]
 pub fn remove_verified_regular_file(target: &Path, fingerprint: &str) -> Result<(), VerifiedDeleteError> {
-    remove_verified_regular_file_with_hooks(target, fingerprint, || {}, || {})
+    remove_verified_regular_file_with_hooks(target, fingerprint, || {}, || {}, |parent_fd, name| {
+        let rc = unsafe { libc::unlinkat(parent_fd, name.as_ptr(), 0) };
+        if rc == 0 {
+            Ok(())
+        } else {
+            Err(std::io::Error::last_os_error())
+        }
+    })
 }
 
 #[cfg(unix)]
@@ -288,6 +295,7 @@ fn remove_verified_regular_file_with_hooks(
     fingerprint: &str,
     after_precheck: impl FnOnce(),
     after_quarantine: impl FnOnce(),
+    unlink_fn: impl FnOnce(std::os::fd::RawFd, &std::ffi::CStr) -> std::io::Result<()>,
 ) -> Result<(), VerifiedDeleteError> {
     use std::ffi::CString;
     use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
@@ -356,9 +364,13 @@ fn remove_verified_regular_file_with_hooks(
         };
     }
 
-    let unlink_rc = unsafe { libc::unlinkat(parent_fd.as_raw_fd(), quarantine_cstr.as_ptr(), 0) };
-    if unlink_rc != 0 {
-        return Err(map_unix_errno(std::io::Error::last_os_error()));
+    if let Err(unlink_err) = unlink_fn(parent_fd.as_raw_fd(), &quarantine_cstr) {
+        return match renameat_noreplace(parent_fd.as_raw_fd(), &quarantine_cstr, &name_cstr) {
+            Ok(()) => Err(map_unix_errno(unlink_err)),
+            Err(_) => Err(VerifiedDeleteError::MutationUncertain(
+                "The source file could not be removed or restored automatically. Check the source folder.".to_string(),
+            )),
+        };
     }
     Ok(())
 }
@@ -468,11 +480,13 @@ pub fn remove_verified_regular_file(target: &Path, fingerprint: &str) -> Result<
     use std::mem::size_of;
     use std::os::windows::ffi::OsStrExt;
     use windows::core::PCWSTR;
-    use windows::Win32::Foundation::{CloseHandle, ERROR_ACCESS_DENIED, ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND, HANDLE};
+    use windows::Win32::Foundation::{
+        CloseHandle, ERROR_ACCESS_DENIED, ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND, ERROR_SHARING_VIOLATION, HANDLE,
+    };
     use windows::Win32::Storage::FileSystem::{
         CreateFileW, FileDispositionInfo, SetFileInformationByHandle, DELETE, FILE_ATTRIBUTE_DIRECTORY,
         FILE_ATTRIBUTE_REPARSE_POINT, FILE_DISPOSITION_INFO, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES,
-        FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
+        FILE_SHARE_DELETE, FILE_SHARE_READ, OPEN_EXISTING,
     };
 
     let LocalSourceFingerprint::Windows {
@@ -487,7 +501,7 @@ pub fn remove_verified_regular_file(target: &Path, fingerprint: &str) -> Result<
         CreateFileW(
             PCWSTR(wide.as_ptr()),
             DELETE.0 | FILE_READ_ATTRIBUTES.0,
-            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            FILE_SHARE_READ | FILE_SHARE_DELETE,
             None,
             OPEN_EXISTING,
             FILE_FLAG_OPEN_REPARSE_POINT,
@@ -498,6 +512,8 @@ pub fn remove_verified_regular_file(target: &Path, fingerprint: &str) -> Result<
         let code = error.code().0 as u32 & 0xFFFF;
         if code == ERROR_FILE_NOT_FOUND.0 || code == ERROR_PATH_NOT_FOUND.0 {
             VerifiedDeleteError::NotFound
+        } else if code == ERROR_SHARING_VIOLATION.0 {
+            VerifiedDeleteError::SourceChanged
         } else if code == ERROR_ACCESS_DENIED.0 {
             VerifiedDeleteError::AccessDenied
         } else {
@@ -694,6 +710,14 @@ mod tests {
 
         let replacement = dir.path().join("replacement.tmp");
         let target_clone = target.clone();
+        let real_unlink = |parent_fd: std::os::fd::RawFd, name: &std::ffi::CStr| {
+            let rc = unsafe { libc::unlinkat(parent_fd, name.as_ptr(), 0) };
+            if rc == 0 {
+                Ok(())
+            } else {
+                Err(std::io::Error::last_os_error())
+            }
+        };
         let err = remove_verified_regular_file_with_hooks(
             &target,
             &fp,
@@ -702,6 +726,7 @@ mod tests {
                 std::fs::rename(&replacement, &target_clone).unwrap();
             },
             || {},
+            real_unlink,
         )
         .unwrap_err();
         assert!(matches!(err, VerifiedDeleteError::SourceChanged));
@@ -735,6 +760,7 @@ mod tests {
             || {
                 std::fs::write(&t2_b, b"replacement-v2").unwrap();
             },
+            real_unlink,
         )
         .unwrap_err();
         assert!(matches!(err2, VerifiedDeleteError::MutationUncertain(_)));
@@ -746,5 +772,59 @@ mod tests {
             .collect();
         assert_eq!(quarantined.len(), 1);
         assert_eq!(std::fs::read(quarantined[0].path()).unwrap(), b"replacement-v1");
+        std::fs::remove_file(quarantined[0].path()).unwrap();
+
+        // Case C: unlink fails with EACCES -> original filename is restored and AccessDenied is returned.
+        let target3 = dir.path().join("unlink-denied.txt");
+        std::fs::write(&target3, b"keep-me").unwrap();
+        let file3 = File::open(&target3).unwrap();
+        let meta3 = file3.metadata().unwrap();
+        let fp3 = fingerprint_from_opened_file(&file3, &meta3).unwrap();
+        drop(file3);
+
+        let err3 = remove_verified_regular_file_with_hooks(
+            &target3,
+            &fp3,
+            || {},
+            || {},
+            |_, _| Err(std::io::Error::from_raw_os_error(libc::EACCES)),
+        )
+        .unwrap_err();
+        assert!(matches!(err3, VerifiedDeleteError::AccessDenied));
+        assert_eq!(std::fs::read(&target3).unwrap(), b"keep-me");
+        let leftover3: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|e| e.file_name().to_string_lossy().starts_with(".sambee-del-"))
+            .collect();
+        assert!(leftover3.is_empty());
+
+        // Case D: unlink fails with EACCES AND another file took `target` so restore fails -> MutationUncertain, zero data lost.
+        let target4 = dir.path().join("unlink-denied-raced.txt");
+        std::fs::write(&target4, b"original-4").unwrap();
+        let file4 = File::open(&target4).unwrap();
+        let meta4 = file4.metadata().unwrap();
+        let fp4 = fingerprint_from_opened_file(&file4, &meta4).unwrap();
+        drop(file4);
+        let t4_clone = target4.clone();
+        let err4 = remove_verified_regular_file_with_hooks(
+            &target4,
+            &fp4,
+            || {},
+            || {
+                std::fs::write(&t4_clone, b"newcomer-4").unwrap();
+            },
+            |_, _| Err(std::io::Error::from_raw_os_error(libc::EACCES)),
+        )
+        .unwrap_err();
+        assert!(matches!(err4, VerifiedDeleteError::MutationUncertain(_)));
+        assert_eq!(std::fs::read(&target4).unwrap(), b"newcomer-4");
+        let leftover4: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|e| e.file_name().to_string_lossy().starts_with(".sambee-del-"))
+            .collect();
+        assert_eq!(leftover4.len(), 1);
+        assert_eq!(std::fs::read(leftover4[0].path()).unwrap(), b"original-4");
     }
 }

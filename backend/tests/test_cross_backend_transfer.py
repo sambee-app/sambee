@@ -756,16 +756,30 @@ async def test_smb_stage_cleanup_on_cancellation_and_precommit_vs_commit_uncerta
 async def test_smb_remove_verified_file_opens_handle_once_and_deletes_while_open() -> None:
     """Confirm SMBFileIO is opened before SMBFileTransaction so delete runs on the same open file_id."""
     from smbclient._os import FileAttributes
+    from smbprotocol.exceptions import SMBOSError
     from smbprotocol.file_info import FileBasicInformation, FileInternalInformation, FileStandardInformation
-    from smbprotocol.open import SMB2CreateRequest, SMB2QueryInfoRequest, SMB2SetInfoRequest, SMB2SetInfoResponse
+    from smbprotocol.header import NtStatus
+    from smbprotocol.open import (
+        ShareAccess,
+        SMB2CreateRequest,
+        SMB2QueryInfoRequest,
+        SMB2SetInfoRequest,
+        SMB2SetInfoResponse,
+    )
 
     backend = SMBBackend(host="smb.local", share_name="share", username="u", password="p")
     expected_fp = format_smb_source_fingerprint(777, 128, 134000000000000000)
 
-    def _run_case(*, file_attributes: int = FileAttributes.FILE_ATTRIBUTE_NORMAL, index_number: int = 777) -> dict[str, Any]:
+    def _run_case(
+        *,
+        file_attributes: int = FileAttributes.FILE_ATTRIBUTE_NORMAL,
+        index_number: int = 777,
+        open_error: Exception | None = None,
+    ) -> dict[str, Any]:
         events: list[str] = []
         set_info_called_while_open: list[bool] = []
         compound_request_types: list[list[type]] = []
+        share_access_seen: list[int] = []
 
         class _FakeConnection:
             def send_compound(self, msgs: list[Any], sid: int, tid: int, related: bool = True) -> list[Any]:
@@ -820,9 +834,12 @@ async def test_smb_remove_verified_file_opens_handle_once_and_deletes_while_open
                 self.file_attributes: int | None = None
 
             def create(self, *args: Any, send: bool = True, **kwargs: Any) -> Any:
+                share_access_seen.append(int(kwargs.get("share_access", args[3] if len(args) > 3 else 0)))
                 req = SMB2CreateRequest()
 
                 def _unpack(_resp: Any) -> None:
+                    if open_error is not None:
+                        raise open_error
                     events.append("open")
                     self.connected = True
                     self.file_id = b"\x01" * 16
@@ -857,12 +874,13 @@ async def test_smb_remove_verified_file_opens_handle_once_and_deletes_while_open
             "events": events,
             "set_info_called_while_open": set_info_called_while_open,
             "compound_request_types": compound_request_types,
+            "share_access_seen": share_access_seen,
             "fake_open": fake_open,
             "fake_tree": fake_tree,
             "fake_pool": fake_pool,
         }
 
-    # 1. Happy path: open -> compound query_info (NO internal create/close) -> set_info while open -> close once.
+    # 1. Happy path: open (denying write sharing) -> compound query_info -> set_info while open -> close once.
     case_ok = _run_case()
     with (
         patch("app.storage.smb.get_connection_pool", AsyncMock(return_value=case_ok["fake_pool"])),
@@ -873,6 +891,7 @@ async def test_smb_remove_verified_file_opens_handle_once_and_deletes_while_open
 
     assert case_ok["events"] == ["open", "set_info", "close"]
     assert case_ok["set_info_called_while_open"] == [True]
+    assert case_ok["share_access_seen"] == [ShareAccess.FILE_SHARE_READ | ShareAccess.FILE_SHARE_DELETE]
     # Compound 0 is opened.open() [SMB2CreateRequest]; compound 1 is query_info [3x SMB2QueryInfoRequest] without Create/Close.
     assert len(case_ok["compound_request_types"]) == 2
     assert case_ok["compound_request_types"][0] == [SMB2CreateRequest]
@@ -899,3 +918,14 @@ async def test_smb_remove_verified_file_opens_handle_once_and_deletes_while_open
         with pytest.raises(SMBSourceChangedError):
             await backend.remove_verified_file("doc.txt", expected_fp)
     assert case_changed["events"] == ["open", "close"]
+
+    # 4. Concurrent writer (STATUS_SHARING_VIOLATION) raises SMBSourceChangedError so the source is kept.
+    case_busy = _run_case(open_error=SMBOSError(NtStatus.STATUS_SHARING_VIOLATION, "doc.txt"))
+    with (
+        patch("app.storage.smb.get_connection_pool", AsyncMock(return_value=case_busy["fake_pool"])),
+        patch("smbclient._io.get_smb_tree", return_value=(case_busy["fake_tree"], "doc.txt")),
+        patch("smbclient._io.Open", return_value=case_busy["fake_open"]),
+    ):
+        with pytest.raises(SMBSourceChangedError):
+            await backend.remove_verified_file("doc.txt", expected_fp)
+    assert case_busy["events"] == []
