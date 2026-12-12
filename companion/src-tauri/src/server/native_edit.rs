@@ -2886,30 +2886,40 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
-    fn conflict_recovery_actions_require_content_conflict() {
+    fn recovery_actions_follow_attention_and_discard_review() {
         let mut view = runtime_session("https://sambee.example");
         view.observation = ObservationState::NotWatching;
+        view.pending_snapshots = 1;
         let control = AutomaticSessionControl {
             never_sent_snapshot_id: Some("snapshot-conflict".to_string()),
             ..AutomaticSessionControl::default()
         };
-        let recovery_actions = [NativeEditActionId::SaveAsCopy, NativeEditActionId::DiscardLocalEdits];
+        let reviewed = StatusHealth {
+            local_safety: NativeEditLocalSafety::Unverified,
+            app_use: NativeEditAppUse::None,
+            discard_review: Some(crate::sync::automatic::DiscardReview {
+                version: "reviewed".to_string(),
+                conflict_copy_confirmed: false,
+            }),
+        };
 
-        for attention in [
-            None,
-            Some(AttentionReason::AuthorizationRecoveryRequired),
-            Some(AttentionReason::DestinationRevisionChanged),
-            Some(AttentionReason::RemoteStateUnverified),
-            Some(AttentionReason::StorageBudgetUnavailable),
+        for (attention, save_as_copy, discard) in [
+            (None, false, false),
+            (Some(AttentionReason::AuthorizationRecoveryRequired), false, false),
+            (Some(AttentionReason::RemoteStateUnverified), false, false),
+            (Some(AttentionReason::StorageBudgetUnavailable), false, false),
+            (Some(AttentionReason::ContentConflict), true, true),
+            (Some(AttentionReason::DestinationRevisionChanged), false, true),
+            (Some(AttentionReason::WriteAccessRevoked), false, true),
+            (Some(AttentionReason::SnapshotMissing), false, true),
         ] {
             view.needs_attention = attention.clone();
-            let ids = build_session_actions(&view, &control, &StatusHealth::unavailable())
+            let ids = build_session_actions(&view, &control, &reviewed)
                 .into_iter()
                 .map(|action| action.id)
                 .collect::<Vec<_>>();
-            for action in recovery_actions {
-                assert!(!ids.contains(&action), "{action:?} must be hidden for {attention:?}");
-            }
+            assert_eq!(ids.contains(&NativeEditActionId::SaveAsCopy), save_as_copy, "{attention:?}");
+            assert_eq!(ids.contains(&NativeEditActionId::DiscardLocalEdits), discard, "{attention:?}");
         }
 
         view.needs_attention = Some(AttentionReason::ContentConflict);
@@ -2917,9 +2927,8 @@ mod tests {
             .into_iter()
             .map(|action| action.id)
             .collect::<Vec<_>>();
-        for action in recovery_actions {
-            assert!(ids.contains(&action), "{action:?} must be offered for stopped content conflict");
-        }
+        assert!(ids.contains(&NativeEditActionId::SaveAsCopy));
+        assert!(!ids.contains(&NativeEditActionId::DiscardLocalEdits));
     }
 
     #[test]

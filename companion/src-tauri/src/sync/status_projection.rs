@@ -657,6 +657,59 @@ mod tests {
     }
 
     #[test]
+    fn discard_review_is_required_and_only_eligible_attention_states_allow_discard() {
+        let mut view = sample_view("s1");
+        view.observation = ObservationState::NotWatching;
+        view.pending_snapshots = 1;
+        let control = AutomaticSessionControl {
+            never_sent_snapshot_id: Some("snap-1".to_string()),
+            ..AutomaticSessionControl::default()
+        };
+        let health = ProjectedSessionHealth::from_runtime(
+            AutomaticLocalSafety::Unverified,
+            AutomaticApplicationUse::None,
+            Some(DiscardReview {
+                version: "reviewed".to_string(),
+                conflict_copy_confirmed: false,
+            }),
+        );
+
+        for (attention, save_as_copy, discard) in [
+            (None, false, false),
+            (Some(AttentionReason::AuthorizationRecoveryRequired), false, false),
+            (Some(AttentionReason::RemoteStateUnverified), false, false),
+            (Some(AttentionReason::StorageBudgetUnavailable), false, false),
+            (Some(AttentionReason::ContentConflict), true, true),
+            (Some(AttentionReason::DestinationRevisionChanged), false, true),
+            (Some(AttentionReason::WriteAccessRevoked), false, true),
+            (Some(AttentionReason::SnapshotMissing), false, true),
+        ] {
+            view.needs_attention = attention.clone();
+            let actions = project_session_info(&view, &control, &health, true).actions;
+            assert_eq!(
+                actions.iter().any(|action| action.id == ProjectedActionId::SaveAsCopy),
+                save_as_copy,
+                "{attention:?}"
+            );
+            assert_eq!(
+                actions.iter().any(|action| action.id == ProjectedActionId::DiscardLocalEdits),
+                discard,
+                "{attention:?}"
+            );
+        }
+
+        view.needs_attention = Some(AttentionReason::ContentConflict);
+        assert!(!project_session_info(&view, &control, &ProjectedSessionHealth::unavailable(), true)
+            .actions
+            .iter()
+            .any(|action| action.id == ProjectedActionId::DiscardLocalEdits));
+        assert!(!project_session_info(&view, &control, &health, false)
+            .actions
+            .iter()
+            .any(|action| action.id == ProjectedActionId::DiscardLocalEdits));
+    }
+
+    #[test]
     fn aggregate_status_detects_attention_past_session_64_and_tray_excludes_removed() {
         let mut sessions = (0..70)
             .map(|index| {
