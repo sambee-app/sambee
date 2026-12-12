@@ -614,4 +614,28 @@ describe("CompanionStatusDialog", () => {
     await user.click(screen.getByRole("button", { name: "Save as copy" }));
     expect(await screen.findByText("A conflict copy was saved at docs/Report 2026.final (conflict copy).docx.")).toBeInTheDocument();
   });
+
+  it("falls back safely to the server reason string for unknown or prototype-like reason codes", () => {
+    renderWithStyles(
+      <SambeeThemeProvider>
+        <CompanionStatusDialog
+          open
+          onClose={vi.fn()}
+          status={result({
+            activity: activity({
+              sessions: [
+                session({
+                  reasonCode: "toString",
+                  reason: "Custom fallback reason from Companion.",
+                }),
+              ],
+            }),
+          })}
+          onOpenLocalDrivesSettings={vi.fn()}
+        />
+      </SambeeThemeProvider>
+    );
+
+    expect(screen.getByText("Custom fallback reason from Companion.")).toBeInTheDocument();
+  });
 });

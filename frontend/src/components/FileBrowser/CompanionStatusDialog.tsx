@@ -60,7 +60,7 @@ const ACTION_LABEL_KEYS = {
   remove_stopped_local_copies: "fileBrowser.companionStatus.actions.remove_stopped_local_copies",
 } as const;
 
-const SESSION_REASON_KEYS: Record<string, string> = {
+const SESSION_REASON_KEYS = {
   local_copy_removed: "fileBrowser.companionStatus.sessionReasons.local_copy_removed",
   working_file_missing: "fileBrowser.companionStatus.sessionReasons.working_file_missing",
   working_file_unreadable: "fileBrowser.companionStatus.sessionReasons.working_file_unreadable",
@@ -83,17 +83,17 @@ const SESSION_REASON_KEYS: Record<string, string> = {
   watching_stopped: "fileBrowser.companionStatus.sessionReasons.watching_stopped",
   sync_complete: "fileBrowser.companionStatus.sessionReasons.sync_complete",
   watching: "fileBrowser.companionStatus.sessionReasons.watching",
-};
+} as const;
 
-const SUMMARY_REASON_KEYS: Record<string, string> = {
+const SUMMARY_REASON_KEYS = {
   needs_attention: "fileBrowser.companionStatus.summaryReasons.needs_attention",
   syncing: "fileBrowser.companionStatus.summaryReasons.syncing",
   waiting: "fileBrowser.companionStatus.summaryReasons.waiting",
   watching: "fileBrowser.companionStatus.summaryReasons.watching",
   ready: "fileBrowser.companionStatus.summaryReasons.ready",
-};
+} as const;
 
-const CAPABILITY_REASON_KEYS: Record<string, string> = {
+const CAPABILITY_REASON_KEYS = {
   companion_server_update_required: "fileBrowser.companionStatus.capabilityReasons.companion_server_update_required",
   server_contract_unsupported: "fileBrowser.companionStatus.capabilityReasons.server_contract_unsupported",
   server_contract_invalid: "fileBrowser.companionStatus.capabilityReasons.server_contract_invalid",
@@ -103,9 +103,9 @@ const CAPABILITY_REASON_KEYS: Record<string, string> = {
   new_publications_disabled: "fileBrowser.companionStatus.capabilityReasons.new_publications_disabled",
   receipt_lookup_unavailable: "fileBrowser.companionStatus.capabilityReasons.receipt_lookup_unavailable",
   runtime_unavailable: "fileBrowser.companionStatus.capabilityReasons.runtime_unavailable",
-};
+} as const;
 
-const STORAGE_REASON_KEYS: Record<string, string> = {
+const STORAGE_REASON_KEYS = {
   watching: "fileBrowser.companionStatus.storageReasons.watching",
   working_file_missing: "fileBrowser.companionStatus.storageReasons.working_file_missing",
   digest_mismatch: "fileBrowser.companionStatus.storageReasons.digest_mismatch",
@@ -118,9 +118,9 @@ const STORAGE_REASON_KEYS: Record<string, string> = {
   needs_attention: "fileBrowser.companionStatus.storageReasons.needs_attention",
   no_confirmed_baseline: "fileBrowser.companionStatus.storageReasons.no_confirmed_baseline",
   already_removed: "fileBrowser.companionStatus.storageReasons.already_removed",
-};
+} as const;
 
-const ACTION_SUCCESS_KEYS: Partial<Record<CompanionNativeEditAction["id"], string>> = {
+const ACTION_SUCCESS_KEYS = {
   stop_watching: "fileBrowser.companionStatus.actionMessages.stop_watching",
   resume_watching: "fileBrowser.companionStatus.actionMessages.resume_watching",
   retry_sync: "fileBrowser.companionStatus.actionMessages.retry_sync",
@@ -130,7 +130,12 @@ const ACTION_SUCCESS_KEYS: Partial<Record<CompanionNativeEditAction["id"], strin
   keep_local_copy_only: "fileBrowser.companionStatus.actionMessages.keep_local_copy_only",
   resume_editing_session: "fileBrowser.companionStatus.actionMessages.resume_editing_session",
   remove_local_copy: "fileBrowser.companionStatus.actionMessages.remove_local_copy",
-};
+} as const;
+
+function lookupTranslationKey<T extends Record<string, string>>(map: T, code: string | null | undefined): T[keyof T] | undefined {
+  if (!code || !Object.hasOwn(map, code)) return undefined;
+  return map[code as keyof T];
+}
 
 function actionLabelKey(
   action: CompanionNativeEditAction["id"] | CompanionNativeEditStorageAction["id"]
@@ -197,7 +202,7 @@ export function CompanionStatusDialog({
   }, [open, status.scope?.accountId, status.scope?.serverUrl]);
 
   const localizeSessionReason = (reasonCode: string, fallback: string): string => {
-    const key = SESSION_REASON_KEYS[reasonCode];
+    const key = lookupTranslationKey(SESSION_REASON_KEYS, reasonCode);
     return key ? t(key) : fallback;
   };
 
@@ -205,12 +210,12 @@ export function CompanionStatusDialog({
     if (reasonCode === "unsupported_platform") {
       return t("fileBrowser.chrome.alerts.nativeSmbEditingUnsupported");
     }
-    const key = CAPABILITY_REASON_KEYS[reasonCode];
+    const key = lookupTranslationKey(CAPABILITY_REASON_KEYS, reasonCode);
     return key ? t(key) : fallback;
   };
 
   const localizeStorageOutcomeReason = (outcome: CompanionNativeEditStorageActionOutcome): string => {
-    const key = outcome.reasonCode ? STORAGE_REASON_KEYS[outcome.reasonCode] : undefined;
+    const key = lookupTranslationKey(STORAGE_REASON_KEYS, outcome.reasonCode);
     return key ? t(key) : outcome.reason;
   };
 
@@ -270,7 +275,7 @@ export function CompanionStatusDialog({
         const result = options
           ? await status.performAction(session.sessionId, action.id, options)
           : await status.performAction(session.sessionId, action.id);
-        const successKey = ACTION_SUCCESS_KEYS[action.id];
+        const successKey = lookupTranslationKey(ACTION_SUCCESS_KEYS, action.id);
         setFeedback({
           sessionId: session.sessionId,
           message: result.resultPath
@@ -472,10 +477,11 @@ export function CompanionStatusDialog({
     status.activity?.connection.state === "update_required" &&
     SERVER_UPDATE_REASON_CODES.has(status.activity.capability.reasonCode);
   const localizedConnectedSummaryReason = (() => {
-    const code = status.status.reasonCode;
-    if (code && SESSION_REASON_KEYS[code]) return t(SESSION_REASON_KEYS[code]);
-    if (code && SUMMARY_REASON_KEYS[code]) return t(SUMMARY_REASON_KEYS[code]);
-    const statusKey = SUMMARY_REASON_KEYS[connectionStatus];
+    const sessionKey = lookupTranslationKey(SESSION_REASON_KEYS, status.status.reasonCode);
+    if (sessionKey) return t(sessionKey);
+    const summaryKey = lookupTranslationKey(SUMMARY_REASON_KEYS, status.status.reasonCode);
+    if (summaryKey) return t(summaryKey);
+    const statusKey = lookupTranslationKey(SUMMARY_REASON_KEYS, connectionStatus);
     return statusKey ? t(statusKey) : status.status.reason;
   })();
   const statusReasons: Partial<Record<typeof connectionStatus, string>> = {

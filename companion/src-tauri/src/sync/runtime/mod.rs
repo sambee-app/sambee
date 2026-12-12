@@ -15,7 +15,7 @@ mod worker;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -325,11 +325,18 @@ impl RetryState {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) struct AccountingRefreshOutcome {
+    pub(super) committed: bool,
+    pub(super) changed: bool,
+}
+
 struct RuntimeState {
     sessions: BTreeMap<TargetIdentity, TargetSession>,
     blocked_journals: BTreeSet<TargetIdentity>,
     accounting: StorageAccounting,
     accounting_generation: u64,
+    last_committed_accounting_generation: Option<u64>,
     last_accounting_refresh: Option<Instant>,
     migrations: migration::MigrationJournal,
     retries: BTreeMap<TargetIdentity, RetryState>,
@@ -345,6 +352,7 @@ impl RuntimeState {
             blocked_journals: BTreeSet::new(),
             accounting: StorageAccounting::new(DEFAULT_STORAGE_BUDGET_BYTES),
             accounting_generation: 0,
+            last_committed_accounting_generation: None,
             last_accounting_refresh: None,
             migrations: migration::MigrationJournal::default(),
             retries: BTreeMap::new(),
@@ -363,12 +371,17 @@ impl RuntimeState {
         expected_generation: u64,
         rebuilt: StorageAccounting,
         now: Instant,
-    ) -> bool {
+    ) -> AccountingRefreshOutcome {
         if self.accounting_generation != expected_generation {
-            return false;
+            return AccountingRefreshOutcome {
+                committed: false,
+                changed: false,
+            };
         }
+        self.last_committed_accounting_generation = Some(expected_generation);
         self.last_accounting_refresh = Some(now);
-        self.accounting.replace_retained_from(rebuilt)
+        let changed = self.accounting.replace_retained_from(rebuilt);
+        AccountingRefreshOutcome { committed: true, changed }
     }
 
     #[cfg(any(windows, test))]
@@ -479,7 +492,6 @@ struct RuntimeInner {
     dirty_targets: std::sync::Mutex<BTreeSet<TargetIdentity>>,
     dirty_all: AtomicBool,
     working_root_dirty: AtomicBool,
-    last_worker_accounting_generation: AtomicU64,
     active_work: AtomicUsize,
     observer: Mutex<Option<RecommendedWatcher>>,
     wake: mpsc::Sender<()>,
@@ -523,7 +535,6 @@ impl AutomaticNativeEditRuntime {
                 dirty_targets: std::sync::Mutex::new(BTreeSet::new()),
                 dirty_all: AtomicBool::new(true),
                 working_root_dirty: AtomicBool::new(false),
-                last_worker_accounting_generation: AtomicU64::new(0),
                 active_work: AtomicUsize::new(0),
                 observer: Mutex::new(None),
                 wake,
@@ -624,6 +635,7 @@ impl AutomaticNativeEditRuntime {
         }
         report.migration_records = migrations.records.len();
         restored.accounting = self.restore_storage_accounting(&restored.sessions);
+        restored.last_committed_accounting_generation = Some(restored.accounting_generation);
         restored.last_accounting_refresh = Some(Instant::now());
 
         for session in restored.sessions.values() {
@@ -636,11 +648,7 @@ impl AutomaticNativeEditRuntime {
         restored.migrations = migrations;
         restored.recovery_issues = report.recovery_issues;
         restored.migration_issue = migration_issue;
-        let restored_gen = restored.accounting_generation;
         *self.inner.state.lock().await = restored;
-        self.inner
-            .last_worker_accounting_generation
-            .store(restored_gen, Ordering::Release);
         self.start_observer().await?;
         self.start_worker().await?;
         self.enable_autostart_if_needed(report.watching_sessions);
@@ -2791,24 +2799,39 @@ mod tests {
             .unwrap();
         state.bump_accounting_generation();
         let now = Instant::now();
+        let discarded = state.commit_accounting_refresh(scan_gen, stale_scan, now);
         assert!(
-            !state.commit_accounting_refresh(scan_gen, stale_scan, now),
+            !discarded.committed && !discarded.changed,
             "stale scan must be discarded when accounting_generation changed"
         );
         assert!(state.last_accounting_refresh.is_none());
+        assert_eq!(state.last_committed_accounting_generation, None);
         assert_eq!(state.accounting.usage().outstanding_reservations, 500);
+        // Even with zero active sessions and zero charged bytes, a discarded scan
+        // must NOT mark the new generation as scanned.
+        assert!(worker::should_refresh_worker_accounting(
+            state.accounting_generation,
+            state.last_committed_accounting_generation,
+            false,
+            false,
+            0,
+            state.last_accounting_refresh,
+            now
+        ));
 
-        // Fresh scan at current generation commits cleanly.
+        // Fresh scan at current generation commits cleanly and records the committed generation.
         let fresh_gen = state.accounting_generation;
         let active_reservations = state.accounting.reservations().cloned().collect::<Vec<_>>();
         let fresh_scan = rebuild_storage_accounting_for_layout(&layout, &state.sessions, &active_reservations, 10_000);
-        let _ = state.commit_accounting_refresh(fresh_gen, fresh_scan, now);
+        let committed = state.commit_accounting_refresh(fresh_gen, fresh_scan, now);
+        assert!(committed.committed);
+        assert_eq!(state.last_committed_accounting_generation, Some(fresh_gen));
         assert_eq!(state.last_accounting_refresh, Some(now));
 
         // Idle refresh triggers after 60s when total_charged > 0, or on working_root event.
         assert!(!worker::should_refresh_worker_accounting(
             fresh_gen,
-            fresh_gen,
+            Some(fresh_gen),
             false,
             false,
             500,
@@ -2817,7 +2840,7 @@ mod tests {
         ));
         assert!(worker::should_refresh_worker_accounting(
             fresh_gen,
-            fresh_gen,
+            Some(fresh_gen),
             false,
             false,
             500,
@@ -2826,12 +2849,123 @@ mod tests {
         ));
         assert!(worker::should_refresh_worker_accounting(
             fresh_gen,
-            fresh_gen,
+            Some(fresh_gen),
             false,
             true,
             0,
             Some(now),
             now + Duration::from_secs(5)
+        ));
+    }
+
+    #[tokio::test]
+    async fn receipt_fence_errors_route_to_backoff_instead_of_bypassing_delay() {
+        use crate::sync::automatic::NativeEditPublicationMode;
+        use crate::sync::native_edit_client::{
+            NativeEditBackendProblem, NativeEditDestination, NativeEditId, NativeEditPublicationResponse, NativeEditSha256,
+        };
+
+        let ready_receipt = NativeEditPublicationResponse {
+            contract_version: "v1".to_string(),
+            save_id: NativeEditId::new(Uuid::new_v4()),
+            state: NativeEditSaveState::Ready,
+            publication_certainty: NativeEditPublicationCertainty::NotDispatched,
+            destination: NativeEditDestination {
+                connection_id: NativeEditId::new(Uuid::new_v4()),
+                destination_revision: 1,
+                server_scope: "scope".to_string(),
+                host: "files.local".to_string(),
+                port: 445,
+                share: "share".to_string(),
+                path_prefix: String::new(),
+                canonical_target: "docs/report.docx".to_string(),
+                publication_path: "docs/report.docx".to_string(),
+            },
+            content_sha256: NativeEditSha256::parse(&"a".repeat(64)).unwrap(),
+            content_size: 4,
+            created_at: "2026-01-01T00:00:00Z".to_string(),
+            updated_at: "2026-01-01T00:00:00Z".to_string(),
+            reused: false,
+            completed_at: None,
+            failure_code: None,
+            failure_message: None,
+            failure_retryable: false,
+            receipt_available: false,
+        };
+
+        // 1. Ready lookup -> transient fence failure returns Failed with retry_after_ms intact.
+        let ready_fence_outcome = worker::resolve_receipt_fetch(
+            Ok(ready_receipt),
+            None,
+            |_| Ok(()),
+            |mode| async move {
+                assert!(mode.is_none());
+                Err(NativeEditClientError::RetryablePreDispatch {
+                    operation: "publication cancel",
+                    message: "busy".to_string(),
+                    retry_after_ms: Some(45_000),
+                    source: None,
+                })
+            },
+        )
+        .await
+        .unwrap();
+        match ready_fence_outcome {
+            worker::ReceiptFetchAction::Failed(error) => {
+                assert_eq!(error.retry_after_ms(), Some(45_000));
+                assert_eq!(compute_publication_backoff(0, error.retry_after_ms()), Duration::from_secs(45));
+            }
+            _ => panic!("expected transient ready-fence error to route through handle_network_attention/backoff"),
+        }
+
+        // 2. receipt_not_found lookup with unstarted_mode -> transient fence failure returns Failed with retry_after_ms intact.
+        let not_found_error = || NativeEditClientError::BackendRejected {
+            operation: "receipt lookup",
+            problem: NativeEditBackendProblem {
+                status: 404,
+                code: Some("receipt_not_found".to_string()),
+                message: "not found".to_string(),
+                recoverable: false,
+                mutation_uncertain: false,
+                retry_after_ms: None,
+            },
+        };
+        let absent_fence_outcome = worker::resolve_receipt_fetch(
+            Err(not_found_error()),
+            Some(NativeEditPublicationMode::Replace),
+            |_| Ok(()),
+            |mode| async move {
+                assert_eq!(mode, Some(NativeEditPublicationMode::Replace));
+                Err(NativeEditClientError::RetryablePreDispatch {
+                    operation: "publication cancel",
+                    message: "rate limited".to_string(),
+                    retry_after_ms: Some(90_000),
+                    source: None,
+                })
+            },
+        )
+        .await
+        .unwrap();
+        match absent_fence_outcome {
+            worker::ReceiptFetchAction::Failed(error) => {
+                assert_eq!(error.retry_after_ms(), Some(90_000));
+                assert_eq!(compute_publication_backoff(0, error.retry_after_ms()), Duration::from_secs(90));
+            }
+            _ => panic!("expected transient absent-fence error to route through handle_network_attention/backoff"),
+        }
+
+        // 3. receipt_not_found on fence (older server) defers via backoff.
+        let older_server_outcome = worker::resolve_receipt_fetch(
+            Err(not_found_error()),
+            Some(NativeEditPublicationMode::Replace),
+            |_| Ok(()),
+            |_| async move { Err(not_found_error()) },
+        )
+        .await
+        .unwrap();
+        assert!(matches!(
+            older_server_outcome,
+            worker::ReceiptFetchAction::Deferred { retry_after_ms: None }
         ));
     }
 

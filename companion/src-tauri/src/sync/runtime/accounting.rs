@@ -92,8 +92,9 @@ impl AutomaticNativeEditRuntime {
 
     /// Run a blocking filesystem accounting scan off the Tokio async runtime
     /// and commit its retained entries only if `accounting_generation` did not
-    /// advance while the scan was in flight.
-    pub(super) async fn refresh_working_accounting(&self) {
+    /// advance while the scan was in flight. Returns `true` only when the scan
+    /// was actually committed.
+    pub(super) async fn refresh_working_accounting(&self) -> bool {
         let (generation, layout, scan_sessions, active_reservations, budget_bytes) = {
             let state = self.inner.state.lock().await;
             let scan_sessions = state
@@ -115,15 +116,16 @@ impl AutomaticNativeEditRuntime {
         })
         .await
         else {
-            return;
+            return false;
         };
-        let changed = {
+        let outcome = {
             let mut state = self.inner.state.lock().await;
             state.commit_accounting_refresh(generation, rebuilt, Instant::now())
         };
-        if changed {
+        if outcome.changed {
             let _ = self.inner.app.emit("automatic-native-edit-status-changed", ());
         }
+        outcome.committed
     }
 
     /// Refresh accounting off-lock when Companion status opens if the last

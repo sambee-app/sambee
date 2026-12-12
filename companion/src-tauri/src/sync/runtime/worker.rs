@@ -33,23 +33,24 @@ use crate::native_edit_safety::protected_capture::{
     capture_protected_file, remove_immutable_file, rename_snapshot_write_through, CaptureError, CaptureLimits, CaptureRequest,
 };
 #[cfg(any(windows, test))]
-use crate::sync::automatic::LocalOnlyReceiptOutcome;
+use crate::sync::automatic::{LocalOnlyReceiptOutcome, NativeEditPublicationMode};
 use crate::sync::automatic::{
     delete_authorized_snapshot, AttentionReason, AutomaticSyncError, ObservationState, SnapshotCleanupRecord, SnapshotDeliveryState,
     StateTransitionResult, TargetIdentity, TargetLifecycle,
 };
 #[cfg(windows)]
 use crate::sync::automatic::{
-    digest_file_bounded, ContentDigest, NativeEditPublicationMode, PublicationAttempt, PublicationAttemptKind, SnapshotRecord,
-    TargetSession,
+    digest_file_bounded, ContentDigest, PublicationAttempt, PublicationAttemptKind, SnapshotRecord, TargetSession,
 };
 #[cfg(windows)]
 use crate::sync::native_edit_client::{
-    NativeEditClient, NativeEditClientError, NativeEditGrantContext, NativeEditId, NativeEditOperationContext,
-    NativeEditPublicationResponse, NativeEditRemoteState, NativeEditSaveIntentRequest, NativeEditSha256, UnstartedPublication,
+    NativeEditClient, NativeEditGrantContext, NativeEditId, NativeEditOperationContext, NativeEditRemoteState,
+    NativeEditSaveIntentRequest, NativeEditSha256, UnstartedPublication,
 };
 #[cfg(any(windows, test))]
-use crate::sync::native_edit_client::{NativeEditPublicationCertainty, NativeEditSaveState};
+use crate::sync::native_edit_client::{
+    NativeEditClientError, NativeEditPublicationCertainty, NativeEditPublicationResponse, NativeEditSaveState,
+};
 
 impl AutomaticNativeEditRuntime {
     pub(super) async fn start_observer(&self) -> Result<(), AutomaticRuntimeError> {
@@ -202,10 +203,9 @@ impl AutomaticNativeEditRuntime {
         while join_set.join_next().await.is_some() {}
         let should_refresh_accounting = {
             let state = self.inner.state.lock().await;
-            let last_refreshed_gen = self.inner.last_worker_accounting_generation.load(Ordering::Acquire);
             should_refresh_worker_accounting(
                 state.accounting_generation,
-                last_refreshed_gen,
+                state.last_committed_accounting_generation,
                 state.sessions.values().any(|session| matches!(session.lifecycle, TargetLifecycle::Active)),
                 working_root_event,
                 state.accounting.usage().total_charged,
@@ -213,14 +213,14 @@ impl AutomaticNativeEditRuntime {
                 std::time::Instant::now(),
             )
         };
-        if should_refresh_accounting {
-            self.refresh_working_accounting().await;
-            let current_gen = self.inner.state.lock().await.accounting_generation;
-            self.inner
-                .last_worker_accounting_generation
-                .store(current_gen, Ordering::Release);
+        let mut retry_discarded_accounting = false;
+        if should_refresh_accounting && !self.refresh_working_accounting().await {
+            if working_root_event {
+                self.inner.working_root_dirty.store(true, Ordering::Release);
+            }
+            retry_discarded_accounting = true;
         }
-        if remaining_dirty && self.inner.accepting_work.load(Ordering::Acquire) {
+        if (remaining_dirty || retry_discarded_accounting) && self.inner.accepting_work.load(Ordering::Acquire) {
             self.wake_worker();
         }
         Ok(())
@@ -1104,28 +1104,21 @@ impl AutomaticNativeEditRuntime {
             let save_id = NativeEditId::parse(&attempt.save_id)?;
             let is_copy = attempt.kind == PublicationAttemptKind::SaveAsCopy;
             let client = NativeEditClient::new(&server_url, &self.inner.http_clients)?;
-            let receipt = match client.lookup_publication(&grant, save_id).await {
-                Ok(receipt) if publication_is_ready(&receipt) => {
-                    verify_publication_scope(&receipt, &grant, &snapshot, is_copy)?;
-                    fence_publication(&client, &grant, save_id, None, &snapshot).await?
+            let lookup = client.lookup_publication(&grant, save_id).await;
+            let fetched = resolve_receipt_fetch(
+                lookup,
+                attempt.unstarted_mode,
+                |ready_receipt| verify_publication_scope(ready_receipt, &grant, &snapshot, is_copy),
+                |mode| fence_publication(&client, &grant, save_id, mode, &snapshot),
+            )
+            .await?;
+            let receipt = match fetched {
+                ReceiptFetchAction::Received(receipt) => *receipt,
+                ReceiptFetchAction::Deferred { retry_after_ms } => {
+                    self.defer_publication_backoff(identity, retry_after_ms).await;
+                    return Ok(());
                 }
-                Ok(receipt) => receipt,
-                Err(error) if receipt_not_found(&error) => {
-                    let Some(mode) = attempt.unstarted_mode else {
-                        self.defer_publication_backoff(identity, error.retry_after_ms()).await;
-                        return Ok(());
-                    };
-                    match fence_publication(&client, &grant, save_id, Some(mode), &snapshot).await {
-                        Ok(receipt) => receipt,
-                        Err(fence_error) if receipt_not_found(&fence_error) => {
-                            // Older servers cannot fence an absent intent.
-                            self.defer_publication_backoff(identity, fence_error.retry_after_ms()).await;
-                            return Ok(());
-                        }
-                        Err(fence_error) => return Err(fence_error.into()),
-                    }
-                }
-                Err(error) => {
+                ReceiptFetchAction::Failed(error) => {
                     let target_lock = self.target_lock(identity).await;
                     let _target_guard = target_lock.lock().await;
                     self.handle_network_attention(identity, &error).await?;
@@ -1459,18 +1452,65 @@ impl AutomaticNativeEditRuntime {
 
 pub(super) fn should_refresh_worker_accounting(
     current_generation: u64,
-    last_refreshed_generation: u64,
+    last_committed_generation: Option<u64>,
     has_active_sessions: bool,
     working_root_event: bool,
     total_charged: u64,
     last_refresh: Option<std::time::Instant>,
     now: std::time::Instant,
 ) -> bool {
-    current_generation != last_refreshed_generation
+    last_committed_generation != Some(current_generation)
         || has_active_sessions
         || working_root_event
         || (total_charged > 0
             && last_refresh.is_none_or(|last| now.saturating_duration_since(last) >= ACCOUNTING_IDLE_REFRESH_INTERVAL))
+}
+
+#[cfg(any(windows, test))]
+pub(super) enum ReceiptFetchAction {
+    Received(Box<NativeEditPublicationResponse>),
+    Deferred { retry_after_ms: Option<u64> },
+    Failed(NativeEditClientError),
+}
+
+/// Resolve a receipt lookup and any required cancellation fence, ensuring
+/// every network or server error from either step routes through the unified
+/// attention/backoff handler.
+#[cfg(any(windows, test))]
+pub(super) async fn resolve_receipt_fetch<Verify, Fence, FenceFut>(
+    lookup: Result<NativeEditPublicationResponse, NativeEditClientError>,
+    unstarted_mode: Option<NativeEditPublicationMode>,
+    verify_ready: Verify,
+    fence: Fence,
+) -> Result<ReceiptFetchAction, AutomaticRuntimeError>
+where
+    Verify: FnOnce(&NativeEditPublicationResponse) -> Result<(), AutomaticRuntimeError>,
+    Fence: FnOnce(Option<NativeEditPublicationMode>) -> FenceFut,
+    FenceFut: std::future::Future<Output = Result<NativeEditPublicationResponse, NativeEditClientError>>,
+{
+    match lookup {
+        Ok(receipt) if publication_is_ready(&receipt) => {
+            verify_ready(&receipt)?;
+            match fence(None).await {
+                Ok(fenced) => Ok(ReceiptFetchAction::Received(Box::new(fenced))),
+                Err(error) => Ok(ReceiptFetchAction::Failed(error)),
+            }
+        }
+        Ok(receipt) => Ok(ReceiptFetchAction::Received(Box::new(receipt))),
+        Err(error) if receipt_not_found(&error) => match unstarted_mode {
+            Some(mode) => match fence(Some(mode)).await {
+                Ok(fenced) => Ok(ReceiptFetchAction::Received(Box::new(fenced))),
+                Err(fence_error) if receipt_not_found(&fence_error) => Ok(ReceiptFetchAction::Deferred {
+                    retry_after_ms: fence_error.retry_after_ms(),
+                }),
+                Err(fence_error) => Ok(ReceiptFetchAction::Failed(fence_error)),
+            },
+            None => Ok(ReceiptFetchAction::Deferred {
+                retry_after_ms: error.retry_after_ms(),
+            }),
+        },
+        Err(error) => Ok(ReceiptFetchAction::Failed(error)),
+    }
 }
 
 /// Extract a target identity from a filesystem event path inside `working_root`.
@@ -1583,7 +1623,7 @@ fn verify_publication_scope(
     Ok(())
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 fn publication_is_ready(response: &NativeEditPublicationResponse) -> bool {
     response.state == NativeEditSaveState::Ready && response.publication_certainty == NativeEditPublicationCertainty::NotDispatched
 }
@@ -1597,7 +1637,7 @@ fn publication_receipt_outcome(response: &NativeEditPublicationResponse) -> Loca
     }
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 fn receipt_not_found(error: &NativeEditClientError) -> bool {
     matches!(error, NativeEditClientError::BackendRejected { problem, .. } if problem.code.as_deref() == Some("receipt_not_found"))
 }
