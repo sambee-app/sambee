@@ -3164,6 +3164,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
       let conflictCount = 0;
       let operationCancelled = false;
       let outcomeUnknown = false;
+      let outcomeUnknownMessage: string = t("fileBrowser.copyMove.errorOutcomeUnknownPublication");
 
       for (let index = 0; index < copyMoveItems.length; index += 1) {
         const item = copyMoveItems[index]!;
@@ -3227,18 +3228,47 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
                 contentOperationEnvironment
               )
             : executeTransfer({ ...request, targetName, targetResolutionPolicy }, contentOperationEnvironment);
+        const formatTransferFailure = (result: Extract<ContentTransferResult, { status: "failed" }>): string => {
+          if (result.error.code === "unavailable" && result.error.reason === "companion-update-required") {
+            return t("fileBrowser.copyMove.errorCompanionUpdateRequired");
+          }
+          if (result.error.code === "transport" && result.error.category) {
+            switch (result.error.category) {
+              case "websocket_upgrade_blocked":
+                return t("fileBrowser.copyMove.errorWebSocketUpgradeBlocked");
+              case "connection_failed":
+                return t("fileBrowser.copyMove.errorConnectionFailed");
+              case "destination_busy":
+                return t("fileBrowser.copyMove.errorDestinationBusy");
+              case "auth_failed":
+                return t("fileBrowser.copyMove.errorAuthFailed");
+              case "permission_denied":
+                return t("fileBrowser.copyMove.errorPermissionDenied");
+              default:
+                return result.error.detail || t("fileBrowser.copyMove.errorGeneric");
+            }
+          }
+          return `Content transfer failed: ${result.error.code}`;
+        };
         const applyTransferResult = (result: ContentTransferResult) => {
           if (result.status === "completed" || result.status === "skipped") return;
           if (result.status === "completed_with_source_retained") {
-            warnings.push(`${item.entry.name}: ${result.error.detail}`);
+            const warningText = result.error.detail
+              ? `${t("fileBrowser.copyMove.warningSourceRetained")} ${result.error.detail}`
+              : t("fileBrowser.copyMove.warningSourceRetained");
+            warnings.push(`${item.entry.name}: ${warningText}`);
             return;
           }
           if (result.status === "outcome_unknown") {
             outcomeUnknown = true;
-            throw new Error("The transfer outcome is unknown. Both locations were refreshed.");
+            outcomeUnknownMessage =
+              result.effects.destination === "mutated" && result.effects.source === "unknown"
+                ? t("fileBrowser.copyMove.errorOutcomeUnknownSourceDelete")
+                : t("fileBrowser.copyMove.errorOutcomeUnknownPublication");
+            throw new Error(outcomeUnknownMessage);
           }
           if (result.status === "failed") {
-            throw new Error(`Content transfer failed: ${result.error.code}`);
+            throw new Error(formatTransferFailure(result));
           }
           throw new Error("Content transfer was cancelled");
         };
@@ -3248,7 +3278,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
           applyTransferResult(await execute());
         } catch (error) {
           if (outcomeUnknown) {
-            errors.push("The transfer outcome is unknown. Both locations were refreshed.");
+            errors.push(outcomeUnknownMessage);
             break;
           }
           if (abortController.signal.aborted) {
@@ -3369,6 +3399,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
       leftPane,
       refreshCapturedContentLocation,
       rightPane,
+      t,
     ]
   );
 

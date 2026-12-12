@@ -1558,7 +1558,16 @@
       "buttonMoving": "Wird verschoben…",
       "progressCopy": "Element {{current}} von {{total}} wird kopiert…",
       "progressMove": "Element {{current}} von {{total}} wird verschoben…",
-      "errorGeneric": "Der Vorgang ist fehlgeschlagen. Einige Elemente wurden möglicherweise nicht verarbeitet."
+      "errorGeneric": "Der Vorgang ist fehlgeschlagen. Einige Elemente wurden möglicherweise nicht verarbeitet.",
+      "errorCompanionUpdateRequired": "Sambee Companion muss aktualisiert werden, um Dateien zwischen lokalen Laufwerken und SMB-Freigaben zu übertragen. Aktualisieren Sie Companion und versuchen Sie es erneut.",
+      "errorWebSocketUpgradeBlocked": "Die WebSocket-Übertragungsverbindung wurde blockiert. Prüfen Sie Ihre Reverse-Proxy- oder Netzwerkkonfiguration und leiten Sie WebSocket-Upgrades für /api/browse/*/transfer-ws/v1 weiter.",
+      "errorConnectionFailed": "Verbindung zum Speicheranbieter fehlgeschlagen. Prüfen Sie, ob der Server und Sambee Companion laufen, und versuchen Sie es erneut.",
+      "errorDestinationBusy": "Auf der Zielfreigabe laufen zu viele Übertragungen gleichzeitig. Warten Sie, bis eine Übertragung abgeschlossen ist, und versuchen Sie es erneut.",
+      "errorAuthFailed": "Die Anmeldung oder Companion-Kopplung ist abgelaufen. Melden Sie sich erneut an oder koppeln Sie Companion erneut und versuchen Sie es noch einmal.",
+      "errorPermissionDenied": "Zugriff am Ziel verweigert. Prüfen Sie die Schreibberechtigungen und versuchen Sie es erneut.",
+      "warningSourceRetained": "Die Kopie wurde am Ziel erstellt und die Originaldatei wurde behalten.",
+      "errorOutcomeUnknownPublication": "Das Übertragungsergebnis ist unbekannt. Beide Speicherorte wurden aktualisiert. Prüfen Sie das Ziel, bevor Sie es erneut versuchen.",
+      "errorOutcomeUnknownSourceDelete": "Das Übertragungsergebnis ist unbekannt: Die Kopie wurde erstellt, aber das Entfernen der Originaldatei konnte nicht bestätigt werden. Beide Speicherorte wurden aktualisiert. Prüfen Sie, ob die Originaldatei entfernt wurde."
     },
     "tabs": {
       "groupAriaLabel": "Ordner-Tabs",

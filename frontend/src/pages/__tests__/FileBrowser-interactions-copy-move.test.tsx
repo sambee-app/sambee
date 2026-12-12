@@ -327,6 +327,65 @@ describe("Browser Component - Interactions", () => {
       await waitFor(() => expect(screen.getByText("Content transfer failed: transport")).toBeInTheDocument());
     });
 
+    it.each([
+      {
+        label: "Companion update required",
+        result: {
+          status: "failed" as const,
+          replaced: false,
+          effects: { source: "unchanged" as const, destination: "unchanged" as const },
+          error: { code: "unavailable" as const, reason: "companion-update-required" as const },
+        },
+        expectedText: /Sambee Companion must be updated/i,
+      },
+      {
+        label: "blocked WebSocket upgrade",
+        result: {
+          status: "failed" as const,
+          replaced: false,
+          effects: { source: "unchanged" as const, destination: "unchanged" as const },
+          error: { code: "transport" as const, category: "websocket_upgrade_blocked" as const, detail: "blocked" },
+        },
+        expectedText: /WebSocket transfer connection was blocked/i,
+      },
+      {
+        label: "generic connection failure",
+        result: {
+          status: "failed" as const,
+          replaced: false,
+          effects: { source: "unchanged" as const, destination: "unchanged" as const },
+          error: { code: "transport" as const, category: "connection_failed" as const, detail: "unreachable" },
+        },
+        expectedText: /Could not connect to the storage provider/i,
+      },
+      {
+        label: "uncertain source deletion",
+        result: {
+          status: "outcome_unknown" as const,
+          replaced: false,
+          effects: { source: "unknown" as const, destination: "mutated" as const },
+        },
+        expectedText: /original file removal could not be confirmed/i,
+      },
+    ])("shows localized actionable copy/move message for $label", async ({ result, expectedText }) => {
+      const user = userEvent.setup();
+      setupRegularFileTransferListing();
+      vi.mocked(api.copyItem).mockResolvedValueOnce(result);
+
+      await renderBrowserAndFlush("/browse/smb/test-server-1?p2=smb/test-server-2/Documents");
+      await waitFor(() => {
+        expectDirectoryLoad("conn-1", "");
+        expectDirectoryLoad("conn-2", "Documents");
+      });
+
+      const listContainer = (await screen.findAllByTestId("virtual-list"))[0];
+      await user.click(requireTestValue(listContainer));
+      await user.keyboard("{F5}");
+      await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Copy" }));
+
+      await waitFor(() => expect(screen.getByText(expectedText)).toBeInTheDocument());
+    });
+
     it("offers all regular-file conflict actions when replacement is available", async () => {
       const user = userEvent.setup();
       setupRegularFileTransferListing();

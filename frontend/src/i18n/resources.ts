@@ -1996,6 +1996,20 @@ export const EN_TRANSLATIONS = {
       progressCopy: "Copying {{current}} of {{total}}…",
       progressMove: "Moving {{current}} of {{total}}…",
       errorGeneric: "Operation failed. Some items may not have been processed.",
+      errorCompanionUpdateRequired:
+        "Sambee Companion must be updated to transfer files between local drives and SMB shares. Update Companion and try again.",
+      errorWebSocketUpgradeBlocked:
+        "The WebSocket transfer connection was blocked. Check your reverse proxy or network configuration and forward WebSocket upgrades for /api/browse/*/transfer-ws/v1.",
+      errorConnectionFailed:
+        "Could not connect to the storage provider. Check that the server and Sambee Companion are running and try again.",
+      errorDestinationBusy: "The destination share has too many active transfers. Wait for a transfer to finish and try again.",
+      errorAuthFailed: "Authentication or Companion pairing expired. Sign in or pair Companion again and retry.",
+      errorPermissionDenied: "Permission denied at the destination. Check write permissions and try again.",
+      warningSourceRetained: "The copy was created at the destination, and the original file was kept.",
+      errorOutcomeUnknownPublication:
+        "The transfer outcome is unknown. Both locations were refreshed. Check the destination before trying again.",
+      errorOutcomeUnknownSourceDelete:
+        "The transfer outcome is unknown: the copy succeeded, but original file removal could not be confirmed. Both locations were refreshed. Check whether the original file was removed.",
     },
     overwriteConflict: {
       title: "Target already exists",

@@ -56,6 +56,11 @@ use super::archive_sessions::{
     RelayLiveSourceDetails, ARCHIVE_SESSION_TIMEOUT,
 };
 use super::auth;
+use super::cross_backend_transfer_contract::{
+    contract_limits, fingerprint_from_opened_file, parse_start_message, parse_streaming_control_message, remove_verified_regular_file,
+    StartControlMessage, StreamingControlMessage, VerifiedDeleteError, INVALID_REQUEST_CODE, SOURCE_CHANGED_CODE,
+    SOURCE_FINGERPRINT_HEADER,
+};
 use super::drives;
 use super::edit_locks::EDIT_LOCK_LOST_CODE;
 use super::errors::{
@@ -1137,11 +1142,19 @@ pub async fn viewer_file(Path(drive): Path<String>, Query(query): Query<ViewerQu
 pub async fn viewer_download(Path(drive): Path<String>, Query(query): Query<ViewerQuery>) -> Result<Response<Body>, ApiError> {
     let (full_path, mime_type) = resolve_viewer_path(&drive, &query)?;
 
-    let metadata = tokio::fs::metadata(&full_path)
-        .await
-        .map_err(|error| map_file_io_error(error, &full_path))?;
-
     let file = File::open(&full_path).await.map_err(|error| map_file_io_error(error, &full_path))?;
+    let metadata = file.metadata().await.map_err(|error| map_file_io_error(error, &full_path))?;
+    if !metadata.is_file() {
+        return Err(ApiError::conflict_code(
+            "This target is not a regular file. Select another file.",
+            NOT_A_FILE_CODE,
+        ));
+    }
+
+    let std_file = file.into_std().await;
+    let source_fingerprint = fingerprint_from_opened_file(&std_file, &metadata)
+        .map_err(|error| map_file_io_error(error, &full_path))?;
+    let file = File::from_std(std_file);
     let stream = ReaderStream::new(file);
     let body = Body::from_stream(stream);
 
@@ -1158,6 +1171,11 @@ pub async fn viewer_download(Path(drive): Path<String>, Query(query): Query<View
             HeaderValue::from_str(&disposition).unwrap_or_else(|_| HeaderValue::from_static("attachment")),
         )
         .header("Content-Length", content_length)
+        .header(
+            SOURCE_FINGERPRINT_HEADER,
+            HeaderValue::from_str(&source_fingerprint)
+                .map_err(|e| ApiError::Internal(format!("Failed to build source fingerprint header: {e}")))?,
+        )
         .body(body)
         .map_err(|e| ApiError::Internal(format!("Failed to build response: {e}")))
 }
@@ -1541,6 +1559,73 @@ fn file_delete_location_unavailable() -> ApiError {
         "The file location is unavailable. Check the drive and select the file again.",
         FILE_UNAVAILABLE_CODE,
     )
+}
+
+#[derive(Deserialize)]
+pub struct RemoveVerifiedFileRequest {
+    pub path: String,
+    pub fingerprint: String,
+}
+
+/// `POST /api/browse/{drive}/remove-verified-file` — remove one regular file only when its
+/// handle-derived identity, size, and modification time still match the source fingerprint.
+pub async fn browse_remove_verified_file(
+    State(DirectoryMutationState(indexes)): State<DirectoryMutationState>,
+    Path(drive): Path<String>,
+    Json(body): Json<RemoveVerifiedFileRequest>,
+) -> Result<StatusCode, ApiError> {
+    if body.path.trim().is_empty() || body.fingerprint.trim().is_empty() {
+        return Err(ApiError::bad_request_code(
+            "A file path and source fingerprint are required.",
+            INVALID_REQUEST_CODE,
+        ));
+    }
+    let base_path = drives::resolve_drive_path(&drive).ok_or_else(file_delete_location_unavailable)?;
+    let full_path = resolve_final_entry_path(&base_path, &drive, &body.path, map_file_delete_location_io_error).map_err(|error| {
+        match error {
+            ApiError::NotFound(_) => file_delete_location_unavailable(),
+            ApiError::Forbidden(message) => ApiError::forbidden_code(message, FILE_ACCESS_DENIED_CODE),
+            error => error,
+        }
+    })?;
+    super::directory_policy::ensure_entry_mutation_allowed(&full_path).map_err(|error| match error {
+        ApiError::Io(error) => map_file_delete_location_io_error(error, &full_path),
+        error => error,
+    })?;
+
+    let target = full_path.clone();
+    let fingerprint = body.fingerprint;
+    tokio::task::spawn_blocking(move || {
+        indexes.run_observed_operation(&drive, &base_path, &target, || {
+            remove_verified_regular_file(&target, &fingerprint).map_err(|error| match error {
+                VerifiedDeleteError::InvalidFingerprint(message) => ApiError::bad_request_code(message, INVALID_REQUEST_CODE),
+                VerifiedDeleteError::NotFound => {
+                    ApiError::not_found_code("The source file was not found.", ITEM_NOT_FOUND_CODE)
+                }
+                VerifiedDeleteError::AccessDenied => {
+                    ApiError::forbidden_code("Access to this file was denied.", FILE_ACCESS_DENIED_CODE)
+                }
+                VerifiedDeleteError::NotAFile => {
+                    ApiError::conflict_code("This target is not a regular file.", NOT_A_FILE_CODE)
+                }
+                VerifiedDeleteError::SourceChanged => {
+                    ApiError::conflict_code("The source file changed after it was read.", SOURCE_CHANGED_CODE)
+                }
+                VerifiedDeleteError::Io(io_error) => map_file_delete_io_error(io_error, &target),
+            })
+        })
+    })
+    .await
+    .map_err(|error| {
+        log::error!("Verified file deletion task failed: {error}");
+        ApiError::internal_code(
+            "Could not confirm file deletion. Check the drive before retrying.",
+            FILE_UNAVAILABLE_CODE,
+        )
+    })??;
+
+    log::info!("Verified local file deletion completed");
+    Ok(StatusCode::NO_CONTENT)
 }
 
 fn map_file_delete_location_io_error(error: std::io::Error, path: &FsPath) -> ApiError {
@@ -2504,53 +2589,133 @@ async fn stage_local_request_body(
     )
 }
 
-async fn stage_local_request_body_with_target_policy(
-    destination: &FsPath,
-    mut body: Body,
-    expected_size: u64,
-    replace_existing: bool,
-    target_policy: Option<(TargetResolutionPolicy, Option<UtcTimestamp>)>,
-) -> Result<(u64, bool), LocalTransferWriteError> {
-    let parent = destination
-        .parent()
-        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "Transfer target has no parent"))?;
-    let target_name = destination
-        .file_name()
-        .and_then(|value| value.to_str())
-        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "Transfer target name is not valid UTF-8"))?;
-    let stage = parent.join(format!(".{target_name}.sambee-stage-{}", uuid::Uuid::new_v4()));
+/// RAII guard that synchronously deletes an uncommitted sibling stage file if dropped early
+/// (for example on client disconnect, cancellation, or runtime shutdown).
+struct LocalStageFileGuard {
+    path: PathBuf,
+    disarmed: bool,
+}
 
-    let result: Result<(u64, bool), LocalTransferWriteError> = async {
-        let mut output = OpenOptions::new().write(true).create_new(true).open(&stage).await?;
-        let mut bytes_written = 0;
-        while let Some(frame) = body.frame().await {
-            let frame = frame.map_err(|error| std::io::Error::other(format!("Transfer request body failed: {error}")))?;
-            if let Ok(data) = frame.into_data() {
-                if data.len() as u64 > expected_size.saturating_sub(bytes_written) {
-                    return Err(LocalTransferWriteError::Io(std::io::Error::new(
-                        std::io::ErrorKind::InvalidData,
-                        format!("Transfer source size mismatch: expected {expected_size} bytes but received more"),
-                    )));
+impl LocalStageFileGuard {
+    fn new(path: PathBuf) -> Self {
+        Self { path, disarmed: false }
+    }
+
+    fn path(&self) -> &FsPath {
+        &self.path
+    }
+
+    fn disarm(&mut self) {
+        self.disarmed = true;
+    }
+}
+
+impl Drop for LocalStageFileGuard {
+    fn drop(&mut self) {
+        if !self.disarmed {
+            if let Err(cleanup_error) = std::fs::remove_file(&self.path) {
+                if cleanup_error.kind() != std::io::ErrorKind::NotFound {
+                    warn!(
+                        "Failed to discard local transfer stage '{}': {cleanup_error}",
+                        self.path.display()
+                    );
                 }
-                output.write_all(&data).await?;
-                bytes_written += data.len() as u64;
             }
         }
-        if bytes_written != expected_size {
+    }
+}
+
+struct LocalStageSession {
+    destination: PathBuf,
+    guard: LocalStageFileGuard,
+    output: Option<File>,
+    expected_size: u64,
+    bytes_written: u64,
+    replace_existing: bool,
+    target_policy: Option<(TargetResolutionPolicy, Option<UtcTimestamp>)>,
+}
+
+impl LocalStageSession {
+    async fn open(
+        destination: &FsPath,
+        expected_size: u64,
+        replace_existing: bool,
+        target_policy: Option<(TargetResolutionPolicy, Option<UtcTimestamp>)>,
+    ) -> Result<Self, LocalTransferWriteError> {
+        let parent = destination
+            .parent()
+            .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "Transfer target has no parent"))?;
+        let target_name = destination
+            .file_name()
+            .and_then(|value| value.to_str())
+            .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "Transfer target name is not valid UTF-8"))?;
+        let stage = parent.join(format!(".{target_name}.sambee-stage-{}", uuid::Uuid::new_v4()));
+        let output = OpenOptions::new().write(true).create_new(true).open(&stage).await?;
+        let guard = LocalStageFileGuard::new(stage);
+        Ok(Self {
+            destination: destination.to_path_buf(),
+            guard,
+            output: Some(output),
+            expected_size,
+            bytes_written: 0,
+            replace_existing,
+            target_policy,
+        })
+    }
+
+    fn bytes_written(&self) -> u64 {
+        self.bytes_written
+    }
+
+    async fn write_block(&mut self, data: &[u8]) -> Result<u64, LocalTransferWriteError> {
+        if data.len() as u64 > self.expected_size.saturating_sub(self.bytes_written) {
             return Err(LocalTransferWriteError::Io(std::io::Error::new(
                 std::io::ErrorKind::InvalidData,
-                format!("Transfer source size mismatch: expected {expected_size} bytes but received {bytes_written} bytes"),
+                format!(
+                    "Transfer source size mismatch: expected {} bytes but received more",
+                    self.expected_size
+                ),
             )));
         }
-        output.flush().await?;
-        output.sync_data().await?;
-        drop(output);
-        let target_metadata = match tokio::fs::symlink_metadata(destination).await {
+        let output = self
+            .output
+            .as_mut()
+            .ok_or_else(|| std::io::Error::other("Transfer stage writer is already closed"))?;
+        output.write_all(data).await?;
+        self.bytes_written += data.len() as u64;
+        Ok(self.bytes_written)
+    }
+
+    async fn finish_and_commit<F>(mut self, before_commit: F) -> Result<(u64, bool), LocalTransferWriteError>
+    where
+        F: FnOnce() -> Result<(), std::io::Error>,
+    {
+        if self.bytes_written != self.expected_size {
+            return Err(LocalTransferWriteError::Io(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!(
+                    "Transfer source size mismatch: expected {} bytes but received {} bytes",
+                    self.expected_size, self.bytes_written
+                ),
+            )));
+        }
+        if let Some(mut output) = self.output.take() {
+            output.flush().await?;
+            output.sync_data().await?;
+            if let Some((_, Some(source_modified_at))) = self.target_policy {
+                if let Ok(system_time) = source_modified_at.to_system_time() {
+                    let std_file = output.into_std().await;
+                    let _ = tokio::task::spawn_blocking(move || std_file.set_modified(system_time)).await;
+                }
+            }
+        }
+        before_commit()?;
+        let target_metadata = match tokio::fs::symlink_metadata(&self.destination).await {
             Ok(metadata) => Some(metadata),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
             Err(error) => return Err(error.into()),
         };
-        let final_replace_existing = match target_policy {
+        let final_replace_existing = match self.target_policy {
             Some((policy, source_modified_at)) => {
                 match resolve_target_mutation(policy, source_modified_at, target_snapshot(target_metadata.as_ref())) {
                     TargetResolutionDisposition::CreateNew => false,
@@ -2566,19 +2731,645 @@ async fn stage_local_request_body_with_target_policy(
                     }
                 }
             }
-            None => replace_existing,
+            None => self.replace_existing,
         };
-        let outcome = promote_staged_local_file_with_recovery(&stage, destination, final_replace_existing).await?;
-        Ok((bytes_written, outcome.replaced()))
-    }
-    .await;
-
-    if let Err(cleanup_error) = tokio::fs::remove_file(&stage).await {
-        if cleanup_error.kind() != std::io::ErrorKind::NotFound {
-            warn!("Failed to discard local transfer stage '{}': {cleanup_error}", stage.display());
+        let outcome =
+            promote_staged_local_file_with_recovery(self.guard.path(), &self.destination, final_replace_existing).await;
+        match outcome {
+            Ok(promoted) => {
+                self.guard.disarm();
+                Ok((self.bytes_written, promoted.replaced()))
+            }
+            Err(LocalTransferWriteError::OutcomeUnknown) => {
+                self.guard.disarm();
+                Err(LocalTransferWriteError::OutcomeUnknown)
+            }
+            Err(error) => Err(error),
         }
     }
-    result
+}
+
+async fn stage_local_request_body_with_target_policy(
+    destination: &FsPath,
+    mut body: Body,
+    expected_size: u64,
+    replace_existing: bool,
+    target_policy: Option<(TargetResolutionPolicy, Option<UtcTimestamp>)>,
+) -> Result<(u64, bool), LocalTransferWriteError> {
+    let mut session = LocalStageSession::open(destination, expected_size, replace_existing, target_policy).await?;
+    while let Some(frame) = body.frame().await {
+        let frame = frame.map_err(|error| std::io::Error::other(format!("Transfer request body failed: {error}")))?;
+        if let Ok(data) = frame.into_data() {
+            if !data.is_empty() {
+                session.write_block(&data).await?;
+            }
+        }
+    }
+    session.finish_and_commit(|| Ok(())).await
+}
+
+#[derive(Serialize)]
+pub struct TransferWsTicketResponse {
+    pub ticket: String,
+    pub expires_in_seconds: u64,
+    pub max_block_size: usize,
+}
+
+#[derive(Deserialize)]
+pub struct TransferWsQuery {
+    pub ticket: Option<String>,
+}
+
+#[derive(Clone)]
+pub struct TransferWsState {
+    pub pairing: Arc<PairingState>,
+    pub directory_indexes: Arc<super::directory_manager::LocalDirectoryManager>,
+}
+
+impl axum::extract::FromRef<Arc<AppState>> for TransferWsState {
+    fn from_ref(state: &Arc<AppState>) -> Self {
+        Self {
+            pairing: Arc::clone(&state.pairing),
+            directory_indexes: Arc::clone(&state.directory_indexes),
+        }
+    }
+}
+
+/// `POST /api/browse/{drive}/transfer-ws/v1/ticket` — issue a single-use short-lived WebSocket
+/// ticket after HMAC authentication, Origin validation, and drive lookup.
+pub async fn create_transfer_ws_ticket(
+    State(state): State<TransferWsState>,
+    Path(drive): Path<String>,
+    headers: HeaderMap,
+) -> Result<Json<TransferWsTicketResponse>, ApiError> {
+    let origin = extract_origin(&headers)?;
+    if !state.pairing.is_origin_paired(&origin) {
+        return Err(ApiError::Forbidden("Origin is not paired".to_string()));
+    }
+    if drives::resolve_drive_path(&drive).is_none() {
+        return Err(ApiError::not_found_code(
+            format!("Unknown drive: {drive}"),
+            FILE_UNAVAILABLE_CODE,
+        ));
+    }
+    let limits = contract_limits();
+    let token = uuid::Uuid::new_v4().to_string();
+    let now = Instant::now();
+    let mut tickets = state
+        .pairing
+        .transfer_ws_tickets
+        .lock()
+        .map_err(|_| ApiError::Internal("Transfer tickets unavailable".to_string()))?;
+    tickets.retain(|_, ticket| ticket.expires_at > now);
+    if tickets.len() >= limits.max_pending_tickets {
+        return Err(ApiError::TooManyRequests("Too many active transfer tickets".to_string()));
+    }
+    tickets.insert(
+        token.clone(),
+        super::TransferWsTicket {
+            origin,
+            drive,
+            expires_at: now + Duration::from_secs(limits.ticket_ttl_seconds),
+        },
+    );
+    Ok(Json(TransferWsTicketResponse {
+        ticket: token,
+        expires_in_seconds: limits.ticket_ttl_seconds,
+        max_block_size: limits.max_binary_block_bytes,
+    }))
+}
+
+fn consume_transfer_ws_ticket(
+    tickets: &Mutex<HashMap<String, super::TransferWsTicket>>,
+    token: &str,
+    expected_drive: &str,
+    expected_origin: &str,
+) -> Result<(), ApiError> {
+    let now = Instant::now();
+    let mut map = tickets
+        .lock()
+        .map_err(|_| ApiError::Internal("Transfer tickets unavailable".to_string()))?;
+    map.retain(|_, ticket| ticket.expires_at > now);
+    let matches = map
+        .get(token)
+        .is_some_and(|ticket| ticket.drive == expected_drive && ticket.origin == expected_origin);
+    if !matches {
+        return Err(ApiError::Forbidden("Invalid or expired transfer ticket".to_string()));
+    }
+    map.remove(token);
+    Ok(())
+}
+
+/// `GET /api/browse/{drive}/transfer-ws/v1?ticket=<ticket>` — dedicated WebSocket upload for one
+/// regular file into a staged local-drive destination.
+pub async fn browse_transfer_ws_upgrade(
+    ws: WebSocketUpgrade,
+    State(state): State<TransferWsState>,
+    Path(drive): Path<String>,
+    Query(query): Query<TransferWsQuery>,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    let origin = extract_origin(&headers)?;
+    if !state.pairing.is_origin_paired(&origin) {
+        return Err(ApiError::Forbidden("Origin is not paired".to_string()));
+    }
+    let token = query
+        .ticket
+        .as_deref()
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| ApiError::Forbidden("Missing transfer ticket".to_string()))?;
+    consume_transfer_ws_ticket(&state.pairing.transfer_ws_tickets, token, &drive, &origin)?;
+
+    let limits = contract_limits();
+    Ok(ws
+        .max_message_size(limits.max_binary_block_bytes)
+        .max_frame_size(limits.max_binary_block_bytes)
+        .on_upgrade(move |socket| handle_transfer_ws_connection(socket, state, drive, origin)))
+}
+
+async fn send_ws_transfer_result(
+    socket: &mut WebSocket,
+    result: ContentTransferResult,
+    http_status: Option<u16>,
+    retryable: Option<bool>,
+    category: Option<&str>,
+) {
+    let mut payload = serde_json::json!({
+        "type": "result",
+        "result": result,
+    });
+    if let Some(code) = http_status {
+        payload["http_status"] = serde_json::json!(code);
+    }
+    if let Some(flag) = retryable {
+        payload["retryable"] = serde_json::json!(flag);
+    }
+    if let Some(cat) = category {
+        payload["category"] = serde_json::json!(cat);
+    }
+    let _ = socket.send(Message::Text(payload.to_string().into())).await;
+    let _ = socket.send(Message::Close(None)).await;
+}
+
+fn ws_failed_transfer_result(code: &'static str, detail: String) -> ContentTransferResult {
+    ContentTransferResult {
+        status: "failed",
+        effects: ContentTransferEffects {
+            source: "unchanged",
+            destination: "unchanged",
+        },
+        replaced: false,
+        error: Some(ContentTransferError { code, detail }),
+    }
+}
+
+fn ws_cancelled_transfer_result() -> ContentTransferResult {
+    ContentTransferResult {
+        status: "cancelled",
+        effects: ContentTransferEffects {
+            source: "unchanged",
+            destination: "unchanged",
+        },
+        replaced: false,
+        error: None,
+    }
+}
+
+async fn recv_ws_transfer_message(socket: &mut WebSocket, timeout_secs: u64) -> Result<Option<Result<Message, axum::Error>>, ()> {
+    tokio::time::timeout(Duration::from_secs(timeout_secs), socket.recv())
+        .await
+        .map_err(|_| ())
+}
+
+async fn handle_transfer_ws_connection(mut socket: WebSocket, state: TransferWsState, drive: String, origin: String) {
+    let limits = contract_limits();
+
+    // 1. Wait for the opening JSON control message (`start` or `cancel`).
+    let first_text = loop {
+        match recv_ws_transfer_message(&mut socket, limits.inactivity_timeout_seconds).await {
+            Err(()) => {
+                send_ws_transfer_result(
+                    &mut socket,
+                    ws_failed_transfer_result("transport", "Transfer timed out waiting for start message.".to_string()),
+                    Some(504),
+                    Some(false),
+                    Some("destination_write_failed"),
+                )
+                .await;
+                return;
+            }
+            Ok(Some(Ok(Message::Ping(_) | Message::Pong(_)))) => continue,
+            Ok(Some(Ok(Message::Text(text)))) => break text.to_string(),
+            Ok(Some(Ok(Message::Binary(_)))) => {
+                send_ws_transfer_result(
+                    &mut socket,
+                    ws_failed_transfer_result(
+                        "transport",
+                        "First transfer message must be a JSON start control frame.".to_string(),
+                    ),
+                    Some(422),
+                    Some(false),
+                    Some("protocol_error"),
+                )
+                .await;
+                return;
+            }
+            Ok(Some(Ok(Message::Close(_)))) | Ok(None) | Ok(Some(Err(_))) => return,
+        }
+    };
+
+    let (req_path, expected_size, source_modified_at, target_policy) = match parse_start_message(&first_text) {
+        Ok(StartControlMessage::Cancel) => {
+            send_ws_transfer_result(&mut socket, ws_cancelled_transfer_result(), None, None, None).await;
+            return;
+        }
+        Ok(StartControlMessage::Start {
+            path,
+            expected_size,
+            source_modified_at,
+            target_resolution_policy,
+        }) => (path, expected_size, source_modified_at, target_resolution_policy),
+        Err(message) => {
+            send_ws_transfer_result(
+                &mut socket,
+                ws_failed_transfer_result("transport", message),
+                Some(422),
+                Some(false),
+                Some("protocol_error"),
+            )
+            .await;
+            return;
+        }
+    };
+
+    // 2. Re-verify live pairing authorization at `start`.
+    if !state.pairing.is_origin_paired(&origin) {
+        send_ws_transfer_result(
+            &mut socket,
+            ws_failed_transfer_result("transport", "Companion pairing for this origin was revoked.".to_string()),
+            Some(401),
+            Some(false),
+            Some("auth_failed"),
+        )
+        .await;
+        return;
+    }
+
+    // 3. Validate drive, destination path, filename, and initial target policy.
+    let Some(base_path) = drives::resolve_drive_path(&drive) else {
+        send_ws_transfer_result(
+            &mut socket,
+            ws_failed_transfer_result("transport", format!("Unknown drive: {drive}")),
+            Some(404),
+            Some(false),
+            Some("destination_write_failed"),
+        )
+        .await;
+        return;
+    };
+    let destination = match resolve_safe_path_for_new(&base_path, &drive, &req_path) {
+        Ok(path) => path,
+        Err(error) => {
+            send_ws_transfer_result(
+                &mut socket,
+                ws_failed_transfer_result("transport", format!("Transfer destination is invalid: {error:?}")),
+                Some(400),
+                Some(false),
+                Some("protocol_error"),
+            )
+            .await;
+            return;
+        }
+    };
+    let Some(name) = destination.file_name().and_then(|value| value.to_str()) else {
+        send_ws_transfer_result(
+            &mut socket,
+            ws_failed_transfer_result("transport", "Transfer destination is invalid".to_string()),
+            Some(400),
+            Some(false),
+            Some("protocol_error"),
+        )
+        .await;
+        return;
+    };
+    if let Err(error) = validate_name(name) {
+        send_ws_transfer_result(
+            &mut socket,
+            ws_failed_transfer_result("transport", format!("Transfer destination name is invalid: {error:?}")),
+            Some(400),
+            Some(false),
+            Some("protocol_error"),
+        )
+        .await;
+        return;
+    }
+    let target_metadata = match tokio::fs::symlink_metadata(&destination).await {
+        Ok(metadata) => Some(metadata),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => {
+            send_ws_transfer_result(
+                &mut socket,
+                ws_failed_transfer_result("transport", format!("Transfer destination failed: {error}")),
+                Some(500),
+                Some(false),
+                Some("destination_write_failed"),
+            )
+            .await;
+            return;
+        }
+    };
+    let disposition = resolve_target_mutation(target_policy, source_modified_at, target_snapshot(target_metadata.as_ref()));
+    match disposition {
+        TargetResolutionDisposition::Skip => {
+            send_ws_transfer_result(&mut socket, skipped_transfer_result(), None, None, None).await;
+            return;
+        }
+        TargetResolutionDisposition::AwaitCollision => {
+            send_ws_transfer_result(
+                &mut socket,
+                ws_failed_transfer_result("conflict", format!("Destination already exists: {req_path}")),
+                Some(409),
+                Some(false),
+                None,
+            )
+            .await;
+            return;
+        }
+        TargetResolutionDisposition::CreateNew | TargetResolutionDisposition::ReplaceExisting => {}
+    }
+
+    let indexes = DirectoryMutationState(Arc::clone(&state.directory_indexes));
+    if let Err(error) = indexes.create_parent(&drive, &base_path, &destination).await {
+        send_ws_transfer_result(
+            &mut socket,
+            ws_failed_transfer_result("transport", format!("Failed to prepare destination directory: {error}")),
+            Some(500),
+            Some(false),
+            Some("destination_write_failed"),
+        )
+        .await;
+        return;
+    }
+
+    let mut stage_session = match LocalStageSession::open(
+        &destination,
+        expected_size,
+        disposition == TargetResolutionDisposition::ReplaceExisting,
+        Some((target_policy, source_modified_at)),
+    )
+    .await
+    {
+        Ok(session) => session,
+        Err(error) => {
+            send_ws_transfer_result(
+                &mut socket,
+                ws_failed_transfer_result("transport", format!("Failed to open transfer stage: {error:?}")),
+                Some(500),
+                Some(false),
+                Some("destination_write_failed"),
+            )
+            .await;
+            return;
+        }
+    };
+
+    // 4. Stage is ready; send `ready` with max block size.
+    let ready_payload = serde_json::json!({
+        "type": "ready",
+        "max_block_size": limits.max_binary_block_bytes,
+    });
+    if socket.send(Message::Text(ready_payload.to_string().into())).await.is_err() {
+        return;
+    }
+
+    // 5. Stream binary blocks and acknowledge each accepted block; commit ONLY on valid `finish`.
+    loop {
+        let message = match recv_ws_transfer_message(&mut socket, limits.inactivity_timeout_seconds).await {
+            Err(()) => {
+                send_ws_transfer_result(
+                    &mut socket,
+                    ws_failed_transfer_result("transport", "Transfer timed out waiting for data.".to_string()),
+                    Some(504),
+                    Some(false),
+                    Some("destination_write_failed"),
+                )
+                .await;
+                return;
+            }
+            Ok(Some(Ok(msg))) => msg,
+            // Premature close or transport error before `finish`: drop stage_session (RAII removes stage) and NEVER commit.
+            Ok(None) | Ok(Some(Err(_))) => return,
+        };
+
+        match message {
+            Message::Ping(_) | Message::Pong(_) => continue,
+            Message::Close(_) => return,
+            Message::Binary(data) => {
+                if data.is_empty() {
+                    send_ws_transfer_result(
+                        &mut socket,
+                        ws_failed_transfer_result("transport", "Binary transfer blocks must not be empty".to_string()),
+                        Some(422),
+                        Some(false),
+                        Some("protocol_error"),
+                    )
+                    .await;
+                    return;
+                }
+                if data.len() > limits.max_binary_block_bytes {
+                    send_ws_transfer_result(
+                        &mut socket,
+                        ws_failed_transfer_result(
+                            "transport",
+                            format!("Binary transfer block exceeds {} bytes", limits.max_binary_block_bytes),
+                        ),
+                        Some(422),
+                        Some(false),
+                        Some("protocol_error"),
+                    )
+                    .await;
+                    return;
+                }
+                match stage_session.write_block(&data).await {
+                    Ok(bytes_received) => {
+                        let ack_payload = serde_json::json!({
+                            "type": "ack",
+                            "bytes_received": bytes_received,
+                        });
+                        if socket.send(Message::Text(ack_payload.to_string().into())).await.is_err() {
+                            return;
+                        }
+                    }
+                    Err(LocalTransferWriteError::Io(error)) if error.kind() == std::io::ErrorKind::InvalidData => {
+                        send_ws_transfer_result(
+                            &mut socket,
+                            ws_failed_transfer_result("transport", error.to_string()),
+                            Some(422),
+                            Some(false),
+                            Some("protocol_error"),
+                        )
+                        .await;
+                        return;
+                    }
+                    Err(error) => {
+                        send_ws_transfer_result(
+                            &mut socket,
+                            ws_failed_transfer_result("transport", format!("Transfer destination write failed: {error:?}")),
+                            Some(500),
+                            Some(false),
+                            Some("destination_write_failed"),
+                        )
+                        .await;
+                        return;
+                    }
+                }
+            }
+            Message::Text(text) => match parse_streaming_control_message(&text) {
+                Ok(StreamingControlMessage::Cancel) => {
+                    drop(stage_session);
+                    send_ws_transfer_result(&mut socket, ws_cancelled_transfer_result(), None, None, None).await;
+                    return;
+                }
+                Ok(StreamingControlMessage::Finish { bytes_sent }) => {
+                    let received = stage_session.bytes_written();
+                    if bytes_sent != expected_size || received != expected_size {
+                        drop(stage_session);
+                        send_ws_transfer_result(
+                            &mut socket,
+                            ws_failed_transfer_result(
+                                "transport",
+                                format!(
+                                    "Transfer source size mismatch: expected {expected_size} bytes, received {received} bytes, finish reported {bytes_sent} bytes"
+                                ),
+                            ),
+                            Some(422),
+                            Some(false),
+                            Some("protocol_error"),
+                        )
+                        .await;
+                        return;
+                    }
+
+                    let pairing = Arc::clone(&state.pairing);
+                    let origin_for_commit = origin.clone();
+                    match stage_session
+                        .finish_and_commit(move || {
+                            if !pairing.is_origin_paired(&origin_for_commit) {
+                                return Err(std::io::Error::new(
+                                    std::io::ErrorKind::PermissionDenied,
+                                    "Companion pairing for this origin was revoked.",
+                                ));
+                            }
+                            Ok(())
+                        })
+                        .await
+                    {
+                        Ok((bytes_written, replaced)) => {
+                            log::info!(
+                                "Published cross-provider WebSocket transfer destination: {} ({} bytes)",
+                                destination.display(),
+                                bytes_written
+                            );
+                            send_ws_transfer_result(
+                                &mut socket,
+                                ContentTransferResult {
+                                    replaced,
+                                    ..completed_transfer_result("unchanged", "mutated")
+                                },
+                                None,
+                                None,
+                                None,
+                            )
+                            .await;
+                            return;
+                        }
+                        Err(LocalTransferWriteError::Io(error)) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                            send_ws_transfer_result(&mut socket, skipped_transfer_result(), None, None, None).await;
+                            return;
+                        }
+                        Err(LocalTransferWriteError::Io(error)) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                            send_ws_transfer_result(
+                                &mut socket,
+                                ws_failed_transfer_result("conflict", format!("Destination already exists: {req_path}")),
+                                Some(409),
+                                Some(false),
+                                None,
+                            )
+                            .await;
+                            return;
+                        }
+                        Err(LocalTransferWriteError::TargetChanged) => {
+                            send_ws_transfer_result(
+                                &mut socket,
+                                ws_failed_transfer_result("conflict", format!("Destination already exists: {req_path}")),
+                                Some(409),
+                                Some(false),
+                                None,
+                            )
+                            .await;
+                            return;
+                        }
+                        Err(LocalTransferWriteError::OutcomeUnknown) => {
+                            send_ws_transfer_result(
+                                &mut socket,
+                                outcome_unknown_transfer_result(),
+                                None,
+                                Some(false),
+                                None,
+                            )
+                            .await;
+                            return;
+                        }
+                        Err(LocalTransferWriteError::Io(error)) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+                            send_ws_transfer_result(
+                                &mut socket,
+                                ws_failed_transfer_result("transport", error.to_string()),
+                                Some(401),
+                                Some(false),
+                                Some("auth_failed"),
+                            )
+                            .await;
+                            return;
+                        }
+                        Err(LocalTransferWriteError::Io(error)) if error.kind() == std::io::ErrorKind::InvalidData => {
+                            send_ws_transfer_result(
+                                &mut socket,
+                                ws_failed_transfer_result("transport", error.to_string()),
+                                Some(422),
+                                Some(false),
+                                Some("protocol_error"),
+                            )
+                            .await;
+                            return;
+                        }
+                        Err(error) => {
+                            send_ws_transfer_result(
+                                &mut socket,
+                                ws_failed_transfer_result("transport", format!("Transfer destination failed: {error:?}")),
+                                Some(500),
+                                Some(false),
+                                Some("destination_write_failed"),
+                            )
+                            .await;
+                            return;
+                        }
+                    }
+                }
+                Err(message) => {
+                    drop(stage_session);
+                    send_ws_transfer_result(
+                        &mut socket,
+                        ws_failed_transfer_result("transport", message),
+                        Some(422),
+                        Some(false),
+                        Some("protocol_error"),
+                    )
+                    .await;
+                    return;
+                }
+            },
+        }
+    }
 }
 
 // ─── Direct Open ─────────────────────────────────────────────────────────────
@@ -6960,6 +7751,7 @@ fn target_snapshot(metadata: Option<&std::fs::Metadata>) -> TargetSnapshot {
     }
 }
 
+#[derive(Debug)]
 enum LocalTransferWriteError {
     Io(std::io::Error),
     SourceChanged,
@@ -8266,6 +9058,93 @@ mod tests {
             Err(ApiError::NotFound(_))
         ));
         assert!(super::consume_download_intent(&pairing.download_intents, "kept").is_ok());
+    }
+
+    #[test]
+    fn unpair_revokes_only_its_transfer_ws_tickets_and_enforces_single_use_and_expiry() {
+        let pairing = PairingState::new();
+        pairing.set_test_authority(Some("https://first.example"));
+        pairing.set_test_authority(Some("https://second.example"));
+        *pairing.transfer_ws_tickets.lock().unwrap() = std::collections::HashMap::from([
+            (
+                "revoked".to_string(),
+                crate::server::TransferWsTicket {
+                    origin: "https://first.example".to_string(),
+                    drive: "d".to_string(),
+                    expires_at: std::time::Instant::now() + std::time::Duration::from_secs(30),
+                },
+            ),
+            (
+                "kept".to_string(),
+                crate::server::TransferWsTicket {
+                    origin: "https://second.example".to_string(),
+                    drive: "d".to_string(),
+                    expires_at: std::time::Instant::now() + std::time::Duration::from_secs(30),
+                },
+            ),
+            (
+                "expired".to_string(),
+                crate::server::TransferWsTicket {
+                    origin: "https://second.example".to_string(),
+                    drive: "d".to_string(),
+                    expires_at: std::time::Instant::now() - std::time::Duration::from_secs(1),
+                },
+            ),
+        ]);
+
+        pairing.unpair_for_test("https://first.example").unwrap();
+        // Revoked origin's ticket is removed.
+        assert!(matches!(
+            super::consume_transfer_ws_ticket(&pairing.transfer_ws_tickets, "revoked", "d", "https://first.example"),
+            Err(ApiError::Forbidden(_))
+        ));
+        // Wrong origin rejected without consuming valid ticket.
+        assert!(matches!(
+            super::consume_transfer_ws_ticket(&pairing.transfer_ws_tickets, "kept", "d", "https://wrong.example"),
+            Err(ApiError::Forbidden(_))
+        ));
+        // Wrong drive rejected without consuming valid ticket.
+        assert!(matches!(
+            super::consume_transfer_ws_ticket(&pairing.transfer_ws_tickets, "kept", "other", "https://second.example"),
+            Err(ApiError::Forbidden(_))
+        ));
+        // Expired ticket rejected.
+        assert!(matches!(
+            super::consume_transfer_ws_ticket(&pairing.transfer_ws_tickets, "expired", "d", "https://second.example"),
+            Err(ApiError::Forbidden(_))
+        ));
+        // Matching ticket succeeds once and cannot be reused.
+        assert!(super::consume_transfer_ws_ticket(&pairing.transfer_ws_tickets, "kept", "d", "https://second.example").is_ok());
+        assert!(matches!(
+            super::consume_transfer_ws_ticket(&pairing.transfer_ws_tickets, "kept", "d", "https://second.example"),
+            Err(ApiError::Forbidden(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn dropped_local_stage_session_cleans_up_uncommitted_stage_via_raii_drop() {
+        let dir = tempfile::tempdir().unwrap();
+        let destination = dir.path().join("report.bin");
+        let mut session = super::LocalStageSession::open(&destination, 10, false, None).await.unwrap();
+        session.write_block(b"12345").await.unwrap();
+
+        let stage_files_before: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|entry| entry.file_name().to_string_lossy().contains(".sambee-stage-"))
+            .collect();
+        assert_eq!(stage_files_before.len(), 1);
+
+        // Dropping the session (simulating dropped future / client disconnect before finish) removes stage.
+        drop(session);
+
+        let stage_files_after: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|entry| entry.file_name().to_string_lossy().contains(".sambee-stage-"))
+            .collect();
+        assert!(stage_files_after.is_empty());
+        assert!(!destination.exists());
     }
 
     #[tokio::test]

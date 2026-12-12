@@ -1,0 +1,184 @@
+{
+  "version": 1,
+  "protocol_cases": [
+    {
+      "id": "zero_byte_file",
+      "description": "Empty file succeeds when finish follows ready with zero bytes sent",
+      "expected_size": 0,
+      "blocks": [],
+      "finish_bytes_sent": 0,
+      "expected_status": "completed",
+      "expected_effects": { "source": "unchanged", "destination": "mutated" }
+    },
+    {
+      "id": "over_4gib_size_metadata",
+      "description": "Exact byte counts above 2^32 (4 GiB) must not wrap or lose precision",
+      "expected_size": 4294967313,
+      "ack_checkpoints": [1048576, 4294967296, 4294967313],
+      "max_safe_integer": 9007199254740991
+    },
+    {
+      "id": "premature_disconnect_after_last_byte",
+      "description": "Closing socket after sending all expected bytes without finish must discard stage and never publish",
+      "expected_size": 5,
+      "blocks_bytes": [5],
+      "send_finish": false,
+      "expected_published": false,
+      "expected_stage_discarded": true
+    },
+    {
+      "id": "empty_binary_block_rejected",
+      "description": "Zero-length binary WebSocket frame is rejected as a protocol error",
+      "expected_size": 5,
+      "blocks_bytes": [0],
+      "expected_status": "failed",
+      "expected_category": "protocol_error",
+      "expected_effects": { "source": "unchanged", "destination": "unchanged" }
+    },
+    {
+      "id": "oversized_binary_block_rejected",
+      "description": "Binary frame larger than 1048576 bytes is rejected",
+      "block_size": 1048577,
+      "expected_published": false
+    },
+    {
+      "id": "oversized_control_message_rejected",
+      "description": "Control JSON text message larger than 16384 bytes is rejected",
+      "control_size": 16385,
+      "expected_published": false
+    },
+    {
+      "id": "imprecise_expected_size_rejected",
+      "description": "Float, negative, boolean, or string expected_size values are rejected rather than rounded",
+      "invalid_expected_sizes": [-1, 1.5, true, "10", null],
+      "expected_status": "failed",
+      "expected_category": "protocol_error"
+    },
+    {
+      "id": "invalid_message_order_binary_before_start",
+      "description": "Binary frame before start is rejected",
+      "expected_status": "failed",
+      "expected_category": "protocol_error",
+      "expected_effects": { "source": "unchanged", "destination": "unchanged" }
+    },
+    {
+      "id": "finish_size_mismatch_rejected",
+      "description": "Finish with fewer bytes than expected_size discards stage and reports failure",
+      "expected_size": 10,
+      "blocks_bytes": [4],
+      "finish_bytes_sent": 4,
+      "expected_status": "failed",
+      "expected_category": "protocol_error",
+      "expected_published": false,
+      "expected_effects": { "source": "unchanged", "destination": "unchanged" }
+    },
+    {
+      "id": "conflict_at_publication",
+      "description": "Target appearing between ready and finish under ask policy returns conflict and discards stage",
+      "target_resolution_policy": "ask",
+      "expected_status": "failed",
+      "expected_error_code": "conflict",
+      "expected_http_status": 409,
+      "expected_effects": { "source": "unchanged", "destination": "unchanged" }
+    }
+  ],
+  "smb_error_mapping_cases": [
+    {
+      "id": "pre_commit_stage_open_uncertain",
+      "phase": "stage_open",
+      "error": "SMBMutationUncertain",
+      "expected_status": "failed",
+      "expected_effects": { "source": "unchanged", "destination": "unchanged" },
+      "expected_retryable": false
+    },
+    {
+      "id": "commit_phase_uncertain",
+      "phase": "commit",
+      "error": "SMBMutationUncertain",
+      "expected_status": "outcome_unknown",
+      "expected_effects": { "source": "unchanged", "destination": "unknown" },
+      "expected_retryable": false
+    },
+    {
+      "id": "connection_retired_retryable",
+      "phase": "write",
+      "error": "SMBConnectionRetired",
+      "expected_status": "failed",
+      "expected_effects": { "source": "unchanged", "destination": "unchanged" },
+      "expected_retryable": true
+    }
+  ],
+  "auth_lifecycle_cases": [
+    {
+      "id": "oidc_access_token_expires_mid_transfer_session_valid",
+      "description": "Access token expires after ticket issuance while OIDC browser session remains valid",
+      "expected_commit_allowed": true
+    },
+    {
+      "id": "user_token_version_or_session_revoked_mid_transfer",
+      "description": "Token version changed, user deactivated/expired, or OIDC session revoked before commit",
+      "expected_commit_allowed": false,
+      "expected_status": "failed",
+      "expected_category": "auth_failed",
+      "expected_effects": { "source": "unchanged", "destination": "unchanged" }
+    },
+    {
+      "id": "companion_origin_unpaired_mid_transfer",
+      "description": "Origin unpaired between start and before_commit discards stage and fails",
+      "expected_commit_allowed": false,
+      "expected_status": "failed",
+      "expected_category": "auth_failed",
+      "expected_effects": { "source": "unchanged", "destination": "unchanged" }
+    }
+  ],
+  "move_source_guard_cases": [
+    {
+      "id": "source_modified_before_delete",
+      "http_status": 409,
+      "error_code": "source_changed",
+      "expected_result_status": "completed_with_source_retained",
+      "expected_effects": { "source": "unchanged", "destination": "mutated" }
+    },
+    {
+      "id": "source_replaced_by_directory",
+      "http_status": 409,
+      "error_code": "not_a_file",
+      "expected_result_status": "completed_with_source_retained",
+      "expected_effects": { "source": "unchanged", "destination": "mutated" }
+    },
+    {
+      "id": "source_delete_forbidden",
+      "http_status": 403,
+      "error_code": "file_access_denied",
+      "expected_result_status": "completed_with_source_retained",
+      "expected_effects": { "source": "unchanged", "destination": "mutated" }
+    },
+    {
+      "id": "older_companion_missing_verified_delete_route",
+      "http_status": 404,
+      "error_code": null,
+      "expected_result_status": "completed_with_source_retained",
+      "expected_effects": { "source": "unchanged", "destination": "mutated" }
+    },
+    {
+      "id": "source_delete_mutation_uncertain",
+      "http_status": 409,
+      "error_code": "mutation_uncertain",
+      "expected_result_status": "outcome_unknown",
+      "expected_effects": { "source": "unknown", "destination": "mutated" }
+    },
+    {
+      "id": "source_delete_server_error",
+      "http_status": 500,
+      "error_code": "file_unavailable",
+      "expected_result_status": "outcome_unknown",
+      "expected_effects": { "source": "unknown", "destination": "mutated" }
+    },
+    {
+      "id": "source_delete_cancelled_after_destination_confirm",
+      "cancelled_before_delete": true,
+      "expected_result_status": "completed_with_source_retained",
+      "expected_effects": { "source": "unchanged", "destination": "mutated" }
+    }
+  ]
+}

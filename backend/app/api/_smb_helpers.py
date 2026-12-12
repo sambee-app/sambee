@@ -109,6 +109,53 @@ async def prepare_file_streamer(backend: SMBBackend, path: str) -> AsyncGenerato
     return prepared_stream()
 
 
+async def prepare_download_stream_with_fingerprint(
+    backend: Any, path: str
+) -> tuple[AsyncGenerator[bytes], str | None, int | None]:
+    """Open a physical file once for download, returning its stream, handle-derived fingerprint, and size."""
+    open_download_stream = getattr(backend, "open_download_stream", None)
+    if not (
+        callable(open_download_stream)
+        and (isinstance(backend, SMBBackend) or "open_download_stream" in getattr(backend, "__dict__", {}))
+    ):
+        return await prepare_file_streamer(backend, path), None, None
+
+    try:
+        raw_stream, fingerprint, size = await open_download_stream(path)
+    except Exception as error:
+        await disconnect_backend_safely(backend, logger=logging.getLogger(__name__), context="download file open failure")
+        raise file_target_http_error(error) from error
+
+    async def wrapped_stream() -> AsyncGenerator[bytes]:
+        try:
+            async for chunk in raw_stream:
+                yield chunk
+        finally:
+            try:
+                if hasattr(raw_stream, "aclose"):
+                    await raw_stream.aclose()
+            finally:
+                await disconnect_backend_safely(backend, logger=logging.getLogger(__name__), context="download file stream")
+
+    stream = wrapped_stream()
+    try:
+        first_chunk = await anext(stream, None)
+    except Exception as error:
+        await stream.aclose()
+        raise file_target_http_error(error) from error
+
+    async def prepared_stream() -> AsyncGenerator[bytes]:
+        try:
+            if first_chunk is not None:
+                yield first_chunk
+            async for chunk in stream:
+                yield chunk
+        finally:
+            await stream.aclose()
+
+    return prepared_stream(), fingerprint, size
+
+
 def require_share_name(connection: Connection) -> str:
     """Return a validated share name for SMB backend construction."""
 

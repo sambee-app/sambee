@@ -38,6 +38,7 @@ from smbprotocol.open import (
 )
 from smbprotocol.structure import DateTimeField
 
+from app.core.cross_backend_transfer_contract import format_smb_source_fingerprint, parse_smb_source_fingerprint
 from app.core.native_edit_contract import NATIVE_EDIT_STREAM_CHUNK_BYTES, canonicalize_native_edit_target
 from app.core.system_setting_definitions import SystemSettingKey
 from app.models.file import DirectoryListing, FileInfo, FileType
@@ -52,7 +53,10 @@ from app.storage.smb_errors import (
     SMBNativeEditPublicationRejected,
     SMBNativeEditPublicationUnsupported,
     SMBNativeEditTargetUnverified,
+    SMBNotARegularFileError,
     SMBOperationTimeout,
+    SMBSourceChangedError,
+    SMBTransferStageError,
     translate_smb_target_error,
 )
 from app.storage.smb_pool import get_connection_pool, get_smb_connection_cache
@@ -207,6 +211,31 @@ class _SMBRandomAccessReader:
                 return self._handle.read(length)
 
             return await self._operate(_read_at, SMB_READ_CHUNK_TIMEOUT_SECONDS)
+
+    async def get_source_fingerprint_and_size(self) -> tuple[str | None, int | None]:
+        """Inspect the opened SMB handle once for exact size and source fingerprint."""
+
+        async with self._lock:
+            if self._closed:
+                raise ValueError("SMB random-access reader is closed")
+
+            def _observe() -> tuple[str | None, int | None]:
+                raw = getattr(self._handle, "raw", self._handle)
+                if not isinstance(raw, SMBFileIO):
+                    return None, None
+                with SMBFileTransaction(raw) as transaction:
+                    query_info(transaction, FileBasicInformation)
+                    query_info(transaction, FileInternalInformation)
+                    query_info(transaction, FileStandardInformation)
+                basic, internal, standard = transaction.results
+                if standard["directory"].get_value():
+                    raise IsADirectoryError(errno.EISDIR, "The item is a directory", self._smb_path)
+                size = int(standard["end_of_file"].get_value())
+                index_number = int(internal["index_number"].get_value())
+                last_write_time = int(basic["last_write_time"].get_value())
+                return format_smb_source_fingerprint(index_number, size, last_write_time), size
+
+            return await self._operate(_observe, SMB_FILE_INFO_TIMEOUT_SECONDS)
 
     async def close(self) -> None:
         async with self._lock:
@@ -1137,6 +1166,69 @@ class SMBBackend(StorageBackend):
             logger.error("SMB read failed.", extra={"operation": "read_file", "error_type": type(e).__name__})
             raise
 
+    async def open_download_stream(self, path: str) -> tuple[AsyncIterator[bytes], str | None, int | None]:
+        """Open an SMB file once and return its byte stream, handle-derived fingerprint, and size."""
+
+        chunk_size = get_integer_setting_value(SystemSettingKey.SMB_READ_CHUNK_SIZE_BYTES)
+        max_retries = 3
+        retry_delay = 0.1
+        file_handle: _SMBRandomAccessReader | None = None
+
+        for attempt in range(max_retries):
+            try:
+                file_handle = cast(
+                    _SMBRandomAccessReader,
+                    await self._open_random_access_reader(
+                        path,
+                        share_access="rwd",
+                        operation_name="open_file_for_download",
+                        buffering=None,
+                    ),
+                )
+                break
+            except Exception as error:
+                error_str = str(error)
+                is_lock_error = "0xc0000043" in error_str or "being used by another process" in error_str
+                is_credit_error = "credits" in error_str.lower() and "available" in error_str.lower()
+                if (is_lock_error or is_credit_error) and attempt < max_retries - 1:
+                    await asyncio.sleep(retry_delay)
+                    retry_delay *= 2
+                else:
+                    raise
+
+        if file_handle is None:
+            raise RuntimeError(f"Failed to open file after {max_retries} attempts")
+
+        try:
+            fingerprint, size = await file_handle.get_source_fingerprint_and_size()
+        except BaseException:
+            try:
+                await file_handle.close()
+            except Exception:
+                logger.warning("SMB download reader cleanup failed after fingerprint inspection.", exc_info=True)
+            raise
+
+        async def _stream() -> AsyncIterator[bytes]:
+            try:
+                while True:
+                    chunk = await file_handle._operate(
+                        lambda: file_handle._handle.read(chunk_size),
+                        SMB_READ_CHUNK_TIMEOUT_SECONDS,
+                    )
+                    if not chunk:
+                        break
+                    yield chunk
+            finally:
+                try:
+                    await file_handle.close()
+                except Exception as close_error:
+                    logger.warning(
+                        "SMB download reader cleanup failed.",
+                        extra={"operation": "close_download_reader", "error_type": type(close_error).__name__},
+                    )
+
+        return _stream(), fingerprint, size
+
     async def _open_random_access_reader(
         self, path: str, *, share_access: str, operation_name: str, buffering: int | None = 0
     ) -> RandomAccessReader:
@@ -1681,6 +1773,112 @@ class SMBBackend(StorageBackend):
                 if error_status == NtStatus.STATUS_FILE_IS_A_DIRECTORY:
                     raise IsADirectoryError(errno.EISDIR, "The item is a directory", smb_path) from error
                 raise
+
+    async def remove_verified_file(self, path: str, expected_fingerprint: str) -> None:
+        """Delete a regular file only if the exact opened SMB handle matches the source fingerprint."""
+
+        expected_index, expected_size, expected_write_time = parse_smb_source_fingerprint(expected_fingerprint)
+        smb_path = self._build_smb_path(path)
+        pool = await get_connection_pool()
+        async with pool.get_connection(
+            host=self.host,
+            port=self.port,
+            username=self.username,
+            password=self.password,
+            share_name=self.share_name,
+            connection_cache=self._connection_cache,
+        ):
+            def _open_for_verified_delete() -> SMBFileIO:
+                return SMBFileIO(
+                    smb_path,
+                    mode="r",
+                    share_access="rwd",
+                    desired_access=FilePipePrinterAccessMask.FILE_READ_ATTRIBUTES | FilePipePrinterAccessMask.DELETE,
+                    create_options=CreateOptions.FILE_OPEN_REPARSE_POINT | CreateOptions.FILE_NON_DIRECTORY_FILE,
+                    **self._smb_auth_kwargs(),
+                )
+
+            try:
+                handle = await self._run_blocking_smb_call(
+                    "open_verified_delete_target",
+                    _open_for_verified_delete,
+                    SMB_FILE_OPEN_TIMEOUT_SECONDS,
+                    smb_path=smb_path,
+                )
+            except (SMBOSError, SMBResponseException) as error:
+                error_status = error.ntstatus if isinstance(error, SMBOSError) else error.status
+                if error_status == NtStatus.STATUS_DELETE_PENDING:
+                    return
+                if error_status == NtStatus.STATUS_FILE_IS_A_DIRECTORY:
+                    raise SMBNotARegularFileError("The source target is a directory, not a regular file.") from error
+                raise translate_smb_target_error(error, path) from error
+
+            try:
+                def _verify_opened_handle() -> None:
+                    file_attributes = getattr(handle.fd, "file_attributes", None)
+                    if isinstance(file_attributes, int) and (file_attributes & FileAttributes.FILE_ATTRIBUTE_REPARSE_POINT):
+                        raise SMBNotARegularFileError("The source target is a reparse point, not a regular file.")
+                    with SMBFileTransaction(handle) as transaction:
+                        query_info(transaction, FileBasicInformation)
+                        query_info(transaction, FileInternalInformation)
+                        query_info(transaction, FileStandardInformation)
+                    basic, internal, standard = transaction.results
+                    if standard["directory"].get_value():
+                        raise SMBNotARegularFileError("The source target is a directory, not a regular file.")
+                    current_identity = (
+                        int(internal["index_number"].get_value()),
+                        int(standard["end_of_file"].get_value()),
+                        int(basic["last_write_time"].get_value()),
+                    )
+                    if current_identity != (expected_index, expected_size, expected_write_time):
+                        raise SMBSourceChangedError("The source file changed after it was read.")
+
+                await self._run_blocking_smb_call(
+                    "verify_delete_target",
+                    _verify_opened_handle,
+                    SMB_FILE_INFO_TIMEOUT_SECONDS,
+                    smb_path=smb_path,
+                )
+
+                def _mark_delete_pending() -> None:
+                    request = SMB2SetInfoRequest()
+                    request["info_type"] = InfoType.SMB2_0_INFO_FILE
+                    request["file_info_class"] = FileInformationClass.FILE_DISPOSITION_INFORMATION
+                    request["file_id"] = handle.fd.file_id
+                    disposition = FileDispositionInformation()
+                    disposition["delete_pending"] = True
+                    request["buffer"] = disposition.pack()
+                    connection = handle.fd.connection
+                    pending = connection.send(
+                        request,
+                        handle.fd.tree_connect.session.session_id,
+                        handle.fd.tree_connect.tree_connect_id,
+                    )
+                    response = connection.receive(pending)
+                    parsed = SMB2SetInfoResponse()
+                    parsed.unpack(response["data"].get_value())
+
+                await self._run_blocking_smb_operation(
+                    "mark_verified_file_deleted",
+                    _mark_delete_pending,
+                    SMB_DELETE_TIMEOUT_SECONDS,
+                    smb_path=smb_path,
+                    mutation_paths=(smb_path,),
+                )
+            finally:
+                close_task = asyncio.create_task(
+                    self._run_blocking_smb_operation(
+                        "close_verified_delete_target",
+                        handle.close,
+                        SMB_FILE_CLOSE_TIMEOUT_SECONDS,
+                        smb_path=smb_path,
+                    )
+                )
+                _retain_move_cleanup(close_task)
+                try:
+                    await asyncio.shield(close_task)
+                except Exception:
+                    logger.warning("Failed to close SMB verified-delete handle cleanly.", exc_info=True)
 
     async def remove_empty_directory(self, path: str) -> None:
         """Remove one empty directory without recursively deleting its contents."""
@@ -2309,6 +2507,8 @@ class SMBBackend(StorageBackend):
         *,
         before_commit: Callable[[], Awaitable[bool | None]],
         on_progress: ProgressCallback | None = None,
+        on_stage_ready: Callable[[], Awaitable[None]] | None = None,
+        on_block_written: Callable[[int], Awaitable[None]] | None = None,
         source_mtime: datetime | None = None,
         overwrite: bool = False,
     ) -> int:
@@ -2328,13 +2528,22 @@ class SMBBackend(StorageBackend):
         smb_stage_path = self._build_smb_path(stage_path)
         bytes_written = 0
         committed = False
+        in_commit_phase = False
+        publication_uncertain = False
+        stage_opened = False
+        close_stage_task: asyncio.Task[None] | None = None
         started_at = monotonic()
         write_calls = 0
         write_seconds = 0.0
 
         async def remove_stage() -> None:
-            if committed:
+            if committed or publication_uncertain or not stage_opened:
                 return
+            if close_stage_task is not None and not close_stage_task.done():
+                try:
+                    await asyncio.shield(close_stage_task)
+                except Exception:
+                    pass
             try:
                 await self._run_blocking_smb_operation(
                     "discard transfer stage",
@@ -2343,12 +2552,27 @@ class SMBBackend(StorageBackend):
                     smb_path=smb_stage_path,
                     mutation_paths=(smb_stage_path,),
                 )
+            except FileNotFoundError:
+                return
             except Exception as cleanup_error:
                 logger.warning(
                     "SMB transfer stage cleanup failed.",
                     extra={"operation": "discard_transfer_stage", "error_type": type(cleanup_error).__name__},
                     exc_info=True,
                 )
+
+        async def close_stage_handle_shielded(handle: BinaryIO) -> None:
+            nonlocal close_stage_task
+            close_stage_task = asyncio.create_task(
+                self._run_blocking_smb_operation(
+                    "close transfer stage",
+                    handle.close,
+                    SMB_FILE_CLOSE_TIMEOUT_SECONDS,
+                    smb_path=smb_stage_path,
+                )
+            )
+            _retain_move_cleanup(close_stage_task)
+            await asyncio.shield(close_stage_task)
 
         try:
             pool = await get_connection_pool()
@@ -2360,19 +2584,75 @@ class SMBBackend(StorageBackend):
                 share_name=self.share_name,
                 connection_cache=self._connection_cache,
             ):
-                file_handle = await self._run_blocking_smb_operation(
-                    "open transfer stage",
-                    lambda: smbclient.open_file(
-                        smb_stage_path,
-                        mode="x+b",
-                        share_access="r",
-                        **self._smb_auth_kwargs(),
+                loop = asyncio.get_running_loop()
+                open_future = loop.run_in_executor(
+                    None,
+                    lambda: self._run_observed_operation(
+                        lambda: smbclient.open_file(
+                            smb_stage_path,
+                            mode="x+b",
+                            share_access="r",
+                            **self._smb_auth_kwargs(),
+                        ),
+                        (smb_stage_path,),
                     ),
-                    SMB_FILE_OPEN_TIMEOUT_SECONDS,
-                    smb_path=smb_stage_path,
-                    mutation_paths=(smb_stage_path,),
                 )
                 try:
+                    file_handle = await self._wait_for_blocking_smb_operation(
+                        open_future,
+                        operation_name="open transfer stage",
+                        smb_path=smb_stage_path,
+                        timeout_seconds=SMB_FILE_OPEN_TIMEOUT_SECONDS,
+                        diagnostics=pool.connection_diagnostics(self._connection_cache),
+                    )
+                except (asyncio.TimeoutError, asyncio.CancelledError) as error:
+                    await pool.retain_connection_until_future_complete(self._connection_cache, open_future)
+
+                    async def _dispose_late_stage_open() -> None:
+                        try:
+                            late_handle = await wait_for_worker(open_future)
+                        except Exception:
+                            return
+                        try:
+                            await loop.run_in_executor(None, late_handle.close)
+                        except Exception:
+                            logger.warning("Late SMB transfer stage handle close failed.", exc_info=True)
+                        try:
+                            await loop.run_in_executor(
+                                None,
+                                lambda: smbclient.remove(smb_stage_path, **self._smb_auth_kwargs()),
+                            )
+                        except FileNotFoundError:
+                            pass
+                        except Exception:
+                            logger.warning("Late SMB transfer stage removal failed.", exc_info=True)
+
+                    _retain_move_cleanup(asyncio.create_task(_dispose_late_stage_open()))
+                    if isinstance(error, asyncio.TimeoutError):
+                        try:
+                            await self._invalidate_pooled_connection("timeout during open transfer stage", abort=True)
+                        except Exception:
+                            logger.warning("Failed to invalidate pooled SMB connection after stage open timeout.", exc_info=True)
+                        raise SMBTransferStageError("SMB transfer stage open timed out; destination was not modified.") from error
+                    raise
+                except Exception as error:
+                    if pool.generation_aborting(self._connection_cache):
+                        raise SMBTransferStageError("SMB transfer stage open lost confirmation; destination was not modified.") from error
+                    raise
+
+                if pool.generation_aborting(self._connection_cache):
+                    stage_opened = True
+                    try:
+                        await close_stage_handle_shielded(file_handle)
+                    except Exception:
+                        logger.warning("Failed to close aborted SMB transfer stage handle.", exc_info=True)
+                    raise SMBTransferStageError("SMB transfer stage open lost confirmation; destination was not modified.")
+
+                stage_opened = True
+                handle_closed = False
+                try:
+                    if on_stage_ready is not None:
+                        await on_stage_ready()
                     async for chunk in stream:
                         offset = 0
                         while offset < len(chunk):
@@ -2394,13 +2674,15 @@ class SMBBackend(StorageBackend):
                             bytes_written += accepted
                             if on_progress:
                                 on_progress(bytes_written, None)
+                        if on_block_written is not None:
+                            await on_block_written(bytes_written)
                 finally:
-                    await self._run_blocking_smb_operation(
-                        "close transfer stage",
-                        file_handle.close,
-                        SMB_FILE_CLOSE_TIMEOUT_SECONDS,
-                        smb_path=smb_stage_path,
-                    )
+                    if not handle_closed:
+                        handle_closed = True
+                        try:
+                            await close_stage_handle_shielded(file_handle)
+                        except SMBMutationUncertain as error:
+                            raise SMBTransferStageError("SMB transfer stage close lost confirmation; destination was not modified.") from error
 
                 if source_mtime is not None:
                     mtime_ns = int(source_mtime.timestamp() * 1_000_000_000)
@@ -2418,6 +2700,7 @@ class SMBBackend(StorageBackend):
                 final_overwrite = await before_commit()
                 commit_with_replacement = overwrite if final_overwrite is None else final_overwrite
                 commit_stage = smbclient.replace if commit_with_replacement else smbclient.rename
+                in_commit_phase = True
                 await self._run_blocking_smb_operation(
                     "replace transfer destination" if commit_with_replacement else "commit transfer stage",
                     lambda: commit_stage(smb_stage_path, smb_path, **self._smb_auth_kwargs()),
@@ -2428,13 +2711,24 @@ class SMBBackend(StorageBackend):
                 committed = True
                 logger.debug("Staged SMB transfer committed.", extra={"operation": "commit_transfer_stage"})
                 return bytes_written
+        except SMBMutationUncertain as error:
+            if in_commit_phase:
+                publication_uncertain = True
+                raise
+            raise SMBTransferStageError("SMB pre-commit stage operation lost confirmation; destination was not modified.") from error
         except OSError as error:
             error_text = str(error)
             if isinstance(error, FileExistsError) or "0xc0000035" in error_text:
                 raise FileExistsError(f"Destination already exists: {path}") from error
             raise
         finally:
-            await remove_stage()
+            if not committed and not publication_uncertain and stage_opened:
+                cleanup_task = asyncio.create_task(remove_stage())
+                _retain_move_cleanup(cleanup_task)
+                try:
+                    await asyncio.shield(cleanup_task)
+                except asyncio.CancelledError:
+                    pass
             logger.info(
                 "SMB transfer staging: bytes=%s, write_calls=%s, smb_write_ms=%.0f, total_ms=%.0f, committed=%s",
                 bytes_written,

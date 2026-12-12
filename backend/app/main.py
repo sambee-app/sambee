@@ -39,6 +39,7 @@ from app.api import (
 )
 from app.api.archive_v2_errors import archive_v2_http_exception_handler, archive_v2_request_validation_exception_handler
 from app.core.config import consume_unsupported_config_settings, settings, static
+from app.core.cross_backend_transfer_contract import SOURCE_FINGERPRINT_HEADER
 from app.core.environment import DEV_CORS_ORIGINS, IS_DEVELOPMENT, IS_PRODUCTION
 from app.core.exceptions import ConfigurationError, SambeeError
 from app.core.logging import (
@@ -518,6 +519,7 @@ if IS_DEVELOPMENT:
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
+        expose_headers=[SOURCE_FINGERPRINT_HEADER],
     )
 else:
     logger.info("CORS disabled (production mode - frontend served from same origin)")

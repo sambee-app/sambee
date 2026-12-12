@@ -1902,7 +1902,16 @@
       "buttonMoving": "Verplaatsen…",
       "progressCopy": "Kopiëren: {{current}} van {{total}}…",
       "progressMove": "Verplaatsen: {{current}} van {{total}}…",
-      "errorGeneric": "De bewerking is mislukt. Sommige items zijn mogelijk niet verwerkt."
+      "errorGeneric": "De bewerking is mislukt. Sommige items zijn mogelijk niet verwerkt.",
+      "errorCompanionUpdateRequired": "Sambee Companion moet worden bijgewerkt om bestanden tussen lokale schijven en SMB-shares over te dragen. Werk Companion bij en probeer het opnieuw.",
+      "errorWebSocketUpgradeBlocked": "De WebSocket-overdrachtsverbinding is geblokkeerd. Controleer uw reverse proxy- of netwerkconfiguratie en stuur WebSocket-upgrades door voor /api/browse/*/transfer-ws/v1.",
+      "errorConnectionFailed": "Kan geen verbinding maken met de opslagprovider. Controleer of de server en Sambee Companion actief zijn en probeer het opnieuw.",
+      "errorDestinationBusy": "De doelshare heeft te veel actieve overdrachten. Wacht tot een overdracht is voltooid en probeer het opnieuw.",
+      "errorAuthFailed": "Verificatie of Companion-koppeling is verlopen. Meld u opnieuw aan of koppel Companion opnieuw en probeer het nogmaals.",
+      "errorPermissionDenied": "Toegang geweigerd op de bestemming. Controleer de schrijfrechten en probeer het opnieuw.",
+      "warningSourceRetained": "De kopie is op de bestemming gemaakt en het oorspronkelijke bestand is behouden.",
+      "errorOutcomeUnknownPublication": "Het resultaat van de overdracht is onbekend. Beide locaties zijn vernieuwd. Controleer de bestemming voordat u het opnieuw probeert.",
+      "errorOutcomeUnknownSourceDelete": "Het resultaat van de overdracht is onbekend: het kopiëren is gelukt, maar het verwijderen van het oorspronkelijke bestand kon niet worden bevestigd. Beide locaties zijn vernieuwd. Controleer of het oorspronkelijke bestand is verwijderd."
     },
     "row": {
       "itemTypes": {

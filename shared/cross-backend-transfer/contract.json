@@ -1,0 +1,73 @@
+{
+  "version": 1,
+  "routes": {
+    "ticket": "/api/browse/{target}/transfer-ws/v1/ticket",
+    "websocket": "/api/browse/{target}/transfer-ws/v1",
+    "remove_verified_file": "/api/browse/{target}/remove-verified-file"
+  },
+  "headers": {
+    "source_fingerprint": "X-Sambee-Source-Fingerprint"
+  },
+  "limits": {
+    "max_binary_block_bytes": 1048576,
+    "max_control_message_bytes": 16384,
+    "ticket_ttl_seconds": 30,
+    "max_pending_tickets": 256,
+    "max_active_transfers_per_share": 4,
+    "inactivity_timeout_seconds": 180,
+    "max_queued_write_blocks": 2,
+    "max_safe_integer": 9007199254740991
+  },
+  "client_messages": {
+    "start": {
+      "type": "start",
+      "required_fields": ["type", "path", "expected_size"],
+      "optional_fields": ["source_modified_at", "target_resolution_policy"]
+    },
+    "finish": {
+      "type": "finish",
+      "required_fields": ["type", "bytes_sent"]
+    },
+    "cancel": {
+      "type": "cancel",
+      "required_fields": ["type"]
+    }
+  },
+  "server_messages": {
+    "ready": {
+      "type": "ready",
+      "required_fields": ["type", "max_block_size"]
+    },
+    "ack": {
+      "type": "ack",
+      "required_fields": ["type", "bytes_received"]
+    },
+    "result": {
+      "type": "result",
+      "required_fields": ["type", "result"],
+      "optional_fields": ["http_status", "retryable", "category"]
+    }
+  },
+  "target_resolution_policies": ["ask", "skip", "replace", "replace_older"],
+  "error_categories": [
+    "connection_failed",
+    "websocket_upgrade_blocked",
+    "protocol_error",
+    "destination_busy",
+    "auth_failed",
+    "permission_denied",
+    "source_read_failed",
+    "destination_write_failed"
+  ],
+  "verified_delete": {
+    "request_fields": ["path", "fingerprint"],
+    "confirmed_unchanged_codes": ["source_changed", "not_a_file", "file_access_denied", "invalid_request"],
+    "uncertain_codes": ["mutation_uncertain", "smb_mutation_uncertain"]
+  },
+  "states": [
+    "awaiting_start",
+    "streaming",
+    "committing",
+    "closed"
+  ]
+}

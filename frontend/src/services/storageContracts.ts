@@ -1,4 +1,5 @@
 import type { ArchiveDirectoryListing, Connection, DirectoryListing, FileInfo } from "../types";
+import type { TransferErrorCategory } from "./crossBackendTransferContract";
 
 export type StorageTarget = { kind: "smb"; connectionId: string } | { kind: "local"; driveId: string };
 
@@ -165,12 +166,15 @@ export type ContentTransferResult =
   | { status: "cancelled"; replaced: boolean; effects: StorageMutationEffects };
 
 export type StorageOperationError =
-  | { code: "unavailable"; reason: "read-only" | "unpaired" | "unsupported" | "missing-target" | "source_size_unknown" }
+  | {
+      code: "unavailable";
+      reason: "read-only" | "unpaired" | "unsupported" | "missing-target" | "source_size_unknown" | "companion-update-required";
+    }
   | { code: "validation"; reason: "heterogeneous-source-target" | "invalid-directory-listing" | "invalid-name" | "target-inside-source" }
   | { code: "stale-capability"; expectedRevision: number; actualRevision: number }
   | { code: "conflict"; detail: string }
   | { code: "source_changed"; detail: string }
-  | { code: "transport"; detail: string };
+  | { code: "transport"; detail: string; category?: TransferErrorCategory; retryable?: boolean };
 
 export type StorageOperationResult =
   | { status: "completed"; effects: StorageMutationEffects }
