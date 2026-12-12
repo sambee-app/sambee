@@ -2747,6 +2747,16 @@ impl LocalStageSession {
             promote_staged_local_file_with_recovery(self.guard.path(), &self.destination, final_replace_existing).await;
         match outcome {
             Ok(promoted) => {
+                // On Windows (and non-Unix fallback), new-file promotion uses a hard link that leaves
+                // the private stage name on disk. Remove it before returning so only the visible target remains.
+                if let Err(cleanup_error) = tokio::fs::remove_file(self.guard.path()).await {
+                    if cleanup_error.kind() != std::io::ErrorKind::NotFound {
+                        warn!(
+                            "Failed to remove local transfer stage '{}': {cleanup_error}",
+                            self.guard.path().display()
+                        );
+                    }
+                }
                 self.guard.disarm();
                 Ok((self.bytes_written, promoted.replaced()))
             }

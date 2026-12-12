@@ -198,6 +198,7 @@ pub enum VerifiedDeleteError {
     AccessDenied,
     NotAFile,
     SourceChanged,
+    #[cfg_attr(not(unix), allow(dead_code))]
     MutationUncertain(String),
     Io(std::io::Error),
 }
@@ -539,7 +540,7 @@ pub fn remove_verified_regular_file(target: &Path, fingerprint: &str) -> Result<
         return Err(VerifiedDeleteError::SourceChanged);
     }
 
-    let disposition = FILE_DISPOSITION_INFO { DeleteFile: true.into() };
+    let disposition = FILE_DISPOSITION_INFO { DeleteFile: true };
     unsafe {
         SetFileInformationByHandle(
             handle,
