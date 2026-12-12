@@ -1,11 +1,16 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { createTheme, ThemeProvider } from "@mui/material/styles";
+import { fireEvent, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
+import { renderWithStyles } from "../../../test/utils/renderWithStyles";
+import { resolveHealthIndicatorColors } from "../../../theme/healthIndicatorColors";
+import { resolveThemePalette } from "../../../theme/palette";
 import { SambeeThemeProvider } from "../../../theme/ThemeContext";
+import { getDefaultTheme } from "../../../theme/themes";
 import { DesktopToolbarActions } from "../DesktopToolbarActions";
 
 function renderWithProvider(component: React.ReactElement) {
-  return render(<SambeeThemeProvider>{component}</SambeeThemeProvider>);
+  return renderWithStyles(<SambeeThemeProvider>{component}</SambeeThemeProvider>);
 }
 
 describe("DesktopToolbarActions", () => {
@@ -104,5 +109,103 @@ describe("DesktopToolbarActions", () => {
       </SambeeThemeProvider>
     );
     expect(screen.queryByLabelText(/System health:/)).not.toBeInTheDocument();
+  });
+
+  it("places Companion status immediately before System health and keeps it when health is hidden", async () => {
+    const onOpenCompanion = vi.fn();
+    const { rerender } = renderWithProvider(
+      <DesktopToolbarActions
+        onOpenHelp={vi.fn()}
+        onOpenDocumentation={vi.fn()}
+        onOpenSettings={vi.fn()}
+        companionStatus={{
+          status: "syncing",
+          headline: "Companion is syncing a saved local change.",
+          onOpen: onOpenCompanion,
+        }}
+        systemHealth={{
+          visible: true,
+          severity: "ok",
+          headline: "All checks are OK.",
+          onOpen: vi.fn(),
+        }}
+      />
+    );
+
+    const buttons = screen.getAllByRole("button");
+    expect(buttons.map((button) => button.getAttribute("aria-label"))).toEqual([
+      "Help",
+      "Open settings",
+      "Companion status: Syncing. Companion is syncing a saved local change.",
+      "System health: OK. All checks are OK.",
+    ]);
+    const companionButton = screen.getByRole("button", { name: /^Companion status:/ });
+    expect(companionButton.querySelector('[data-companion-symbol="plug"][data-companion-shape="circle-sync"]')).toBeInTheDocument();
+    expect(buttons[3]?.querySelector('[data-health-symbol="monitor-pulse"]')).toBeInTheDocument();
+    fireEvent.click(companionButton);
+    expect(onOpenCompanion).toHaveBeenCalledWith(companionButton);
+
+    rerender(
+      <SambeeThemeProvider>
+        <DesktopToolbarActions
+          onOpenHelp={vi.fn()}
+          onOpenDocumentation={vi.fn()}
+          onOpenSettings={vi.fn()}
+          companionStatus={{
+            status: "ready",
+            headline: "Companion has no pending sync work.",
+            onOpen: onOpenCompanion,
+          }}
+          systemHealth={{ visible: false, severity: "unknown", headline: "", onOpen: vi.fn() }}
+        />
+      </SambeeThemeProvider>
+    );
+    expect(screen.getByRole("button", { name: /^Companion status: Ready/ })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^System health:/ })).not.toBeInTheDocument();
+  });
+
+  it("uses neutral styling for not_paired and warning styling for actionable unreachable state", () => {
+    const config = getDefaultTheme("light");
+    const theme = createTheme({ palette: resolveThemePalette(config) });
+    const colors = resolveHealthIndicatorColors(config, theme.palette);
+    theme.palette.healthIndicator = colors;
+
+    const first = renderWithStyles(
+      <ThemeProvider theme={theme}>
+        <DesktopToolbarActions
+          onOpenHelp={vi.fn()}
+          onOpenDocumentation={vi.fn()}
+          onOpenSettings={vi.fn()}
+          companionStatus={{
+            status: "not_paired",
+            headline: "This browser is not paired with Sambee Companion.",
+            onOpen: vi.fn(),
+          }}
+        />
+      </ThemeProvider>
+    );
+    const notPairedButton = screen.getByRole("button", { name: /^Companion status: Not paired/ });
+    expect(getComputedStyle(notPairedButton).backgroundColor).toBe("rgba(0, 0, 0, 0)");
+    first.unmount();
+
+    renderWithStyles(
+      <ThemeProvider theme={theme}>
+        <DesktopToolbarActions
+          onOpenHelp={vi.fn()}
+          onOpenDocumentation={vi.fn()}
+          onOpenSettings={vi.fn()}
+          companionStatus={{
+            status: "unreachable",
+            headline: "Sambee Companion could not be reached.",
+            onOpen: vi.fn(),
+          }}
+        />
+      </ThemeProvider>
+    );
+    const unreachableButton = screen.getByRole("button", { name: /^Companion status: Companion unreachable/ });
+    expect(unreachableButton).toHaveStyle({
+      "background-color": colors.warning.background,
+      color: colors.warning.foreground,
+    });
   });
 });

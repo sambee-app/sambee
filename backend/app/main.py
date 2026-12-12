@@ -27,6 +27,7 @@ from app.api import (
     auth,
     browser,
     companion,
+    companion_native_edit,
     connections,
     filesystem_search,
     health_monitoring,
@@ -533,6 +534,11 @@ app.include_router(filesystem_search.router, prefix="/api/browse", tags=["browse
 app.include_router(viewer.router, prefix="/api/viewer", tags=["viewer"])
 app.include_router(archive_operations.v2_router, prefix="/api/archive", tags=["archive"])
 app.include_router(companion.router, prefix="/api/companion", tags=["companion"])
+app.include_router(
+    companion_native_edit.router,
+    prefix="/api/companion/native-edit/v1",
+    tags=["companion-native-edit"],
+)
 app.include_router(health_monitoring.router, prefix="/api/health-monitoring", tags=["health-monitoring"])
 app.include_router(logs.router, prefix="/api/logs", tags=["logs"])
 app.include_router(websocket.router, prefix="/api", tags=["websocket"])

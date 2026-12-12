@@ -321,6 +321,7 @@ pub(super) fn volume_evidence(root: &Path) -> std::io::Result<VolumeEvidence> {
 }
 
 /// Filesystem types to exclude (pseudo/virtual system filesystems).
+#[cfg(target_os = "linux")]
 const EXCLUDED_FS_TYPES: &[&str] = &[
     "proc",
     "sysfs",
@@ -349,6 +350,7 @@ const EXCLUDED_FS_TYPES: &[&str] = &[
 ];
 
 /// Mount points to exclude (always system paths).
+#[cfg(target_os = "linux")]
 const EXCLUDED_MOUNT_POINTS: &[&str] = &["/proc", "/sys", "/dev", "/run", "/snap", "/boot/efi"];
 
 #[derive(Clone, Debug, Default)]
@@ -639,20 +641,9 @@ pub fn drive_for_path(path: &Path) -> Option<(String, PathBuf)> {
 }
 
 /// Derive a stable, URL-safe ID from a mount point path.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn path_to_drive_id(path: &Path) -> String {
     let path_str = path.to_string_lossy();
-
-    // Windows: use the drive letter
-    #[cfg(target_os = "windows")]
-    {
-        if let Some(letter) = path_str.chars().next() {
-            if letter.is_ascii_alphabetic() && path_str.starts_with(&format!("{letter}:")) {
-                return letter.to_lowercase().to_string();
-            }
-        }
-    }
-
-    // Unix: create a slug from the path
     if path_str == "/" {
         return "root".to_string();
     }
@@ -858,6 +849,7 @@ fn enumerate_platform_drives_with_roots() -> Vec<(DriveInfo, PathBuf)> {
 // ─── Helper functions ────────────────────────────────────────────────────────
 
 /// Derive a human-readable name from a mount point.
+#[cfg(target_os = "linux")]
 fn derive_drive_name(mount_point: &str, drive_type: &DriveType) -> String {
     let type_label = match drive_type {
         DriveType::Fixed => "Disk",
@@ -881,6 +873,7 @@ fn derive_drive_name(mount_point: &str, drive_type: &DriveType) -> String {
 }
 
 /// Fallback root drive for Linux when /proc/mounts is unreadable.
+#[cfg(target_os = "linux")]
 fn default_root_drive() -> DriveInfo {
     DriveInfo {
         id: "root".to_string(),

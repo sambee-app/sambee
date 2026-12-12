@@ -781,6 +781,7 @@ impl NativeRoot {
         Ok(files)
     }
 
+    #[cfg(test)]
     pub fn parent_identity(&self, parent: &str) -> Result<NativeIdentity, IndexError> {
         identity(last(&self.parent(parent, true)?)?)
     }
@@ -815,6 +816,7 @@ impl NativeRoot {
         Ok(found)
     }
 
+    #[cfg(test)]
     fn has_directory_child_from_handles(
         &self,
         parent: &str,

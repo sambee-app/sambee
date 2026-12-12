@@ -1,9 +1,11 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LOCAL_DRIVES_PAGE_COPY } from "../../components/Settings/localDrivesCopy";
 import { clearCachedAsyncData } from "../../hooks/useCachedAsyncData";
+import { renderWithStyles } from "../../test/utils/renderWithStyles";
 import { SambeeThemeProvider } from "../../theme";
+import type { NativeSmbEditCapability } from "../../types/companionNativeEdit";
 import { LocalDrivesSettings } from "../LocalDrivesSettings";
 
 const { mockCheckHealth, mockGetPairStatus, mockGetCompanionDownloads, mockHasStoredSecret, mockTestPairing, mockUnpairCurrentOrigin } =
@@ -110,10 +112,10 @@ describe("LocalDrivesSettings", () => {
     vi.useRealTimers();
   });
 
-  const renderSettings = () => {
-    return render(
+  const renderSettings = (nativeSmbEditAvailability?: NativeSmbEditCapability["state"]) => {
+    return renderWithStyles(
       <SambeeThemeProvider>
-        <LocalDrivesSettings />
+        <LocalDrivesSettings nativeSmbEditAvailability={nativeSmbEditAvailability} />
       </SambeeThemeProvider>
     );
   };
@@ -130,6 +132,21 @@ describe("LocalDrivesSettings", () => {
     expect(screen.getByRole("progressbar")).toBeInTheDocument();
   });
 
+  it.each([
+    ["supported", "Native SMB editing with background sync is available", "CheckCircleOutlinedIcon"],
+    ["checking", "Checking native SMB editing with background sync", "RadioButtonUncheckedIcon"],
+    ["unavailable", "Native SMB editing with background sync is unavailable", "RadioButtonUncheckedIcon"],
+  ] as const)("shows native edit state %s separately from Ready", async (availability, message, icon) => {
+    mockGetPairStatus.mockResolvedValue({ current_origin: window.location.origin, current_origin_paired: true, status: "paired" });
+    mockHasStoredSecret.mockReturnValue(true);
+    renderSettings(availability);
+
+    const summary = within(screen.getByTestId("local-drives-summary-surface"));
+    const row = (await summary.findByText(message)).parentElement;
+    expect(row?.querySelector(`[data-testid="${icon}"]`)).toBeInTheDocument();
+    expect(summary.getByRole("status")).toHaveTextContent(LOCAL_DRIVES_PAGE_COPY.statusPaired);
+  });
+
   it("requires HTTPS for companion actions on an insecure origin", async () => {
     vi.stubGlobal("isSecureContext", false);
     mockHasStoredSecret.mockReturnValue(true);
@@ -137,12 +154,12 @@ describe("LocalDrivesSettings", () => {
     renderSettings();
 
     expect(await screen.findByText(LOCAL_DRIVES_PAGE_COPY.secureContextMessage)).toBeInTheDocument();
-    expect(screen.getByTestId("local-drives-download-surface")).toBeInTheDocument();
+    expect(screen.queryByTestId("local-drives-download-surface")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: LOCAL_DRIVES_PAGE_COPY.pairThisBrowserButton })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: LOCAL_DRIVES_PAGE_COPY.testCurrentPairingButton })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: LOCAL_DRIVES_PAGE_COPY.unpairThisBrowserButton })).not.toBeInTheDocument();
     expect(mockCheckHealth).not.toHaveBeenCalled();
     expect(mockGetPairStatus).not.toHaveBeenCalled();
+    expect(mockGetCompanionDownloads).not.toHaveBeenCalled();
   });
 
   it("explains missing Web Crypto on a secure origin", async () => {
@@ -171,74 +188,18 @@ describe("LocalDrivesSettings", () => {
 
     expect(screen.queryByRole("button", { name: LOCAL_DRIVES_PAGE_COPY.pairThisBrowserButton })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: LOCAL_DRIVES_PAGE_COPY.unpairThisBrowserButton })).toBeEnabled();
-    expect(screen.getByRole("button", { name: LOCAL_DRIVES_PAGE_COPY.testCurrentPairingButton })).toHaveClass("MuiButton-outlined");
     expect(screen.getByRole("button", { name: LOCAL_DRIVES_PAGE_COPY.unpairThisBrowserButton })).toHaveClass("MuiButton-colorError");
     expect(screen.getByTestId("local-drives-summary-surface")).toBeInTheDocument();
-    expect(screen.getByTestId("local-drives-verification-surface")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Verify local access" })).not.toBeInTheDocument();
     expect(screen.getByTestId("local-drives-troubleshooting-surface")).toBeInTheDocument();
     expect(screen.getByTestId("local-drives-summary-surface").firstElementChild).toHaveClass("MuiStack-root");
-    expect(screen.getByTestId("local-drives-verification-surface").firstElementChild?.firstElementChild?.children).toHaveLength(2);
     expect(screen.getByTestId("local-drives-troubleshooting-surface").firstElementChild?.children).toHaveLength(2);
-    expect(screen.getByText(LOCAL_DRIVES_PAGE_COPY.verificationSectionTitle)).toBeInTheDocument();
     expect(screen.queryByTestId("local-drives-download-surface")).not.toBeInTheDocument();
+    expect(screen.queryByText(LOCAL_DRIVES_PAGE_COPY.companionDownloads)).not.toBeInTheDocument();
+    expect(within(screen.getByTestId("local-drives-summary-surface")).queryByRole("button")).not.toBeInTheDocument();
     expect(screen.queryByText(LOCAL_DRIVES_PAGE_COPY.pairingSectionTitle)).not.toBeInTheDocument();
     expect(screen.getByText(LOCAL_DRIVES_PAGE_COPY.statusPaired)).toBeInTheDocument();
-  });
-
-  it("offers download links when a paired user needs to update Companion", async () => {
-    const user = userEvent.setup();
-    mockGetPairStatus.mockResolvedValue({
-      current_origin: window.location.origin,
-      current_origin_paired: true,
-      status: "paired",
-    });
-    mockHasStoredSecret.mockReturnValue(true);
-    renderSettings();
-    await user.click(await screen.findByRole("button", { name: LOCAL_DRIVES_PAGE_COPY.downloadSectionTitle }));
-    expect(await screen.findByTestId("local-drives-download-surface")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: /windows/i })).toHaveAttribute("href", "https://downloads.example.test/Sambee-Companion.exe");
-  });
-
-  it("shows a persistent inline success status after testing the current pairing", async () => {
-    const user = userEvent.setup();
-    mockGetPairStatus.mockResolvedValue({
-      current_origin: window.location.origin,
-      current_origin_paired: true,
-      status: "paired",
-    });
-    mockHasStoredSecret.mockReturnValue(true);
-    mockTestPairing.mockResolvedValue({ message: "Pairing with http://localhost:3000 is working." });
-
-    renderSettings();
-
-    await user.click(await screen.findByRole("button", { name: LOCAL_DRIVES_PAGE_COPY.testCurrentPairingButton }));
-
-    const successStatus = await screen.findByText(LOCAL_DRIVES_PAGE_COPY.pairingTestSucceeded);
-    expect(successStatus.closest('[role="status"]')).toBeInTheDocument();
-    expect(successStatus).toHaveTextContent(LOCAL_DRIVES_PAGE_COPY.pairingTestSucceeded);
-    expect(screen.queryByText("Pairing with http://localhost:3000 is working.")).not.toBeInTheDocument();
-  });
-
-  it("shows an inline recovery action when testing the current pairing fails", async () => {
-    const user = userEvent.setup();
-    mockGetPairStatus.mockResolvedValue({
-      current_origin: window.location.origin,
-      current_origin_paired: true,
-      status: "paired",
-    });
-    mockHasStoredSecret.mockReturnValue(true);
-    mockTestPairing.mockResolvedValueOnce({ status: "success" }).mockRejectedValue({
-      response: { status: 403, data: { detail: "Invalid authentication" } },
-    });
-
-    renderSettings();
-
-    await user.click(await screen.findByRole("button", { name: LOCAL_DRIVES_PAGE_COPY.testCurrentPairingButton }));
-
-    const errorAlert = await screen.findByRole("alert");
-    expect(errorAlert).toHaveTextContent(LOCAL_DRIVES_PAGE_COPY.pairingTestFailed);
-    expect(screen.getByRole("button", { name: LOCAL_DRIVES_PAGE_COPY.pairThisBrowserButton })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: LOCAL_DRIVES_PAGE_COPY.reloadButton })).toBeInTheDocument();
+    expect(mockGetCompanionDownloads).not.toHaveBeenCalled();
   });
 
   it("does not claim readiness when the stored pairing fails verification on load", async () => {
@@ -250,6 +211,7 @@ describe("LocalDrivesSettings", () => {
 
     expect(await screen.findByText(LOCAL_DRIVES_PAGE_COPY.statusRecoverable)).toBeInTheDocument();
     expect(screen.queryByText(LOCAL_DRIVES_PAGE_COPY.statusPaired)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: LOCAL_DRIVES_PAGE_COPY.pairThisBrowserButton })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: LOCAL_DRIVES_PAGE_COPY.reloadButton })).toBeInTheDocument();
   });
 
@@ -261,7 +223,8 @@ describe("LocalDrivesSettings", () => {
     renderSettings();
 
     expect(await screen.findByText(LOCAL_DRIVES_PAGE_COPY.statusUpdateRequired)).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: /Download for this computer/i })).toBeInTheDocument();
+    expect(screen.queryByTestId("local-drives-download-surface")).not.toBeInTheDocument();
+    expect(mockGetCompanionDownloads).not.toHaveBeenCalled();
     expect(screen.queryByRole("button", { name: LOCAL_DRIVES_PAGE_COPY.pairThisBrowserButton })).not.toBeInTheDocument();
     expect(mockTestPairing).not.toHaveBeenCalled();
   });
@@ -279,16 +242,21 @@ describe("LocalDrivesSettings", () => {
     expect(mockGetPairStatus).not.toHaveBeenCalled();
   });
 
-  it("does not suggest re-pairing after a temporary verification failure", async () => {
+  it("retries a temporary verification failure from Current status without re-pairing", async () => {
+    const user = userEvent.setup();
     mockGetPairStatus.mockResolvedValue({ current_origin: window.location.origin, current_origin_paired: true, status: "paired" });
     mockHasStoredSecret.mockReturnValue(true);
     mockTestPairing.mockRejectedValue(new Error("Connection interrupted"));
 
     renderSettings();
 
-    expect(await screen.findByText(LOCAL_DRIVES_PAGE_COPY.statusVerificationUnavailable)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: LOCAL_DRIVES_PAGE_COPY.testCurrentPairingButton })).toBeInTheDocument();
+    const summary = within(screen.getByTestId("local-drives-summary-surface"));
+    expect(await summary.findByText(LOCAL_DRIVES_PAGE_COPY.statusVerificationUnavailable)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: LOCAL_DRIVES_PAGE_COPY.pairThisBrowserButton })).not.toBeInTheDocument();
+    mockTestPairing.mockResolvedValue({ status: "success" });
+    await user.click(summary.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(summary.getByRole("status")).toHaveTextContent(LOCAL_DRIVES_PAGE_COPY.statusPaired));
+    expect(summary.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
   });
 
   it("offers retry instead of re-pairing when the pairing status request fails", async () => {
@@ -324,10 +292,8 @@ describe("LocalDrivesSettings", () => {
     expect(screen.getByTestId("local-drives-pairing-surface")).toBeInTheDocument();
     expect(screen.getByTestId("local-drives-pairing-surface").firstElementChild?.children).toHaveLength(2);
     expect(screen.queryByRole("button", { name: LOCAL_DRIVES_PAGE_COPY.unpairThisBrowserButton })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: LOCAL_DRIVES_PAGE_COPY.testCurrentPairingButton })).not.toBeInTheDocument();
     expect(screen.getByText(LOCAL_DRIVES_PAGE_COPY.pairingSectionTitle)).toBeInTheDocument();
-    expect(screen.queryByText(LOCAL_DRIVES_PAGE_COPY.downloadSectionTitle)).not.toBeInTheDocument();
-    expect(screen.queryByText(LOCAL_DRIVES_PAGE_COPY.verificationSectionTitle)).not.toBeInTheDocument();
+    expect(screen.queryByText(LOCAL_DRIVES_PAGE_COPY.companionDownloads)).not.toBeInTheDocument();
     expect(screen.getByText(LOCAL_DRIVES_PAGE_COPY.statusRecoverable)).toBeInTheDocument();
     expect(screen.getByText(LOCAL_DRIVES_PAGE_COPY.pairingSectionRepair)).toBeInTheDocument();
   });
@@ -349,7 +315,6 @@ describe("LocalDrivesSettings", () => {
     expect(screen.getByText(LOCAL_DRIVES_PAGE_COPY.statusPendingApproval)).toBeInTheDocument();
     expect(screen.getByText(LOCAL_DRIVES_PAGE_COPY.pairingSectionPendingApproval)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: LOCAL_DRIVES_PAGE_COPY.waitingForApprovalButton })).toBeDisabled();
-    expect(screen.queryByRole("button", { name: LOCAL_DRIVES_PAGE_COPY.testCurrentPairingButton })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: LOCAL_DRIVES_PAGE_COPY.unpairThisBrowserButton })).not.toBeInTheDocument();
   });
 
@@ -384,10 +349,12 @@ describe("LocalDrivesSettings", () => {
 
     renderSettings();
 
-    expect(await screen.findByText(LOCAL_DRIVES_PAGE_COPY.downloadSectionTitle)).toBeInTheDocument();
+    expect(await screen.findByText(LOCAL_DRIVES_PAGE_COPY.statusUnavailable)).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: LOCAL_DRIVES_PAGE_COPY.companionDownloads })).toBeInTheDocument();
     const downloadLink = screen.getByRole("link", { name: /Download for this computer/i });
     expect(downloadLink).toHaveAttribute("href", "https://downloads.example.test/Sambee-Companion.exe");
     expect(downloadLink).toHaveClass("MuiButton-contained");
+    expect(screen.queryByLabelText("Recommended for this computer")).not.toBeInTheDocument();
     expect(screen.getByTestId("local-drives-download-surface")).toBeInTheDocument();
     expect(screen.getByTestId("local-drives-download-surface").firstElementChild?.children).toHaveLength(2);
   });
@@ -444,9 +411,8 @@ describe("LocalDrivesSettings", () => {
     expect(await screen.findByText(LOCAL_DRIVES_PAGE_COPY.unsupportedMobileTitle)).toBeInTheDocument();
     expect(screen.getByText(LOCAL_DRIVES_PAGE_COPY.unsupportedMobileAlert)).toBeInTheDocument();
     expect(screen.queryByText(LOCAL_DRIVES_PAGE_COPY.summaryTitle)).not.toBeInTheDocument();
-    expect(screen.queryByText(LOCAL_DRIVES_PAGE_COPY.downloadSectionTitle)).not.toBeInTheDocument();
+    expect(screen.queryByText(LOCAL_DRIVES_PAGE_COPY.companionDownloads)).not.toBeInTheDocument();
     expect(screen.queryByText(LOCAL_DRIVES_PAGE_COPY.pairingSectionTitle)).not.toBeInTheDocument();
-    expect(screen.queryByText(LOCAL_DRIVES_PAGE_COPY.verificationSectionTitle)).not.toBeInTheDocument();
     expect(mockCheckHealth).not.toHaveBeenCalled();
     expect(mockGetCompanionDownloads).not.toHaveBeenCalled();
     expect(mockGetPairStatus).not.toHaveBeenCalled();

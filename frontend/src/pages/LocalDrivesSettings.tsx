@@ -1,5 +1,4 @@
 import CheckCircleOutlineIcon from "@mui/icons-material/CheckCircleOutlined";
-import ComputerIcon from "@mui/icons-material/Computer";
 import DownloadIcon from "@mui/icons-material/Download";
 import LinkOffIcon from "@mui/icons-material/LinkOff";
 import OpenInNewIcon from "@mui/icons-material/OpenInNew";
@@ -9,6 +8,7 @@ import RestartAltIcon from "@mui/icons-material/RestartAlt";
 import UsbIcon from "@mui/icons-material/Usb";
 import { alpha, Box, Button, Stack, Typography } from "@mui/material";
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { CompactBadge as Chip } from "../components/CompactBadge";
 import CompanionPairingDialog from "../components/FileBrowser/CompanionPairingDialog";
 import { FormRow, FormSurface } from "../components/Form/FormLayout";
@@ -31,10 +31,11 @@ import {
   SETTINGS_DATA_CACHE_KEYS,
 } from "../components/Settings/settingsDataSources";
 import { useCachedAsyncData } from "../hooks/useCachedAsyncData";
-import companionService, { clearStoredSecret, hasStoredSecret, isCompanionAuthSignatureMismatch } from "../services/companion";
+import companionService, { clearStoredSecret, hasStoredSecret } from "../services/companion";
 import { canSignCompanionRequests } from "../services/companionSession";
 import { logger } from "../services/logger";
 import type { CompanionDownloadPlatform } from "../types";
+import type { NativeSmbEditCapability } from "../types/companionNativeEdit";
 
 const COMPANION_PLATFORM_LABELS: Record<CompanionDownloadPlatform, string> = {
   "windows-x64": "Windows (x64)",
@@ -95,6 +96,7 @@ function isUnsupportedMobileCompanionPlatform(): boolean {
 interface LocalDrivesSettingsProps {
   isAdmin?: boolean;
   onConnectionsChanged?: () => void;
+  nativeSmbEditAvailability?: NativeSmbEditCapability["state"];
   sectionTitle?: string;
   sectionDescription?: ReactNode;
 }
@@ -109,11 +111,6 @@ type LocalDrivesViewState =
   | "update_required"
   | "browser_update_required"
   | "paired";
-type PairingTestResult = {
-  severity: "success" | "error";
-  message: string;
-  authMismatch?: boolean;
-};
 
 const EMPTY_LOCAL_DRIVES_STATE: LocalDrivesSettingsData = {
   companionAvailable: false,
@@ -130,12 +127,16 @@ const EMPTY_LOCAL_DRIVES_STATE: LocalDrivesSettingsData = {
  * Browser-side management UI for the Sambee Companion pairing that exposes
  * local drives inside the file browser.
  */
-export function LocalDrivesSettings({ isAdmin = false, onConnectionsChanged, sectionTitle, sectionDescription }: LocalDrivesSettingsProps) {
+export function LocalDrivesSettings({
+  isAdmin = false,
+  onConnectionsChanged,
+  nativeSmbEditAvailability,
+  sectionTitle,
+  sectionDescription,
+}: LocalDrivesSettingsProps) {
+  const { t } = useTranslation();
   const companionUnsupportedOnCurrentDevice = useMemo(() => isUnsupportedMobileCompanionPlatform(), []);
   const companionSigningAvailable = canSignCompanionRequests();
-  const [testing, setTesting] = useState(false);
-  const [showPairedDownloads, setShowPairedDownloads] = useState(false);
-  const [pairingTestResult, setPairingTestResult] = useState<PairingTestResult | null>(null);
   const [pairingDialogOpen, setPairingDialogOpen] = useState(false);
   const [unpairing, setUnpairing] = useState(false);
   const [notification, setNotification] = useState<SettingsNotificationState>({
@@ -150,6 +151,7 @@ export function LocalDrivesSettings({ isAdmin = false, onConnectionsChanged, sec
   const {
     data: cachedState,
     loading,
+    refreshing,
     hasResolved,
     refresh,
   } = useCachedAsyncData<LocalDrivesSettingsData>({
@@ -215,7 +217,6 @@ export function LocalDrivesSettings({ isAdmin = false, onConnectionsChanged, sec
   const handleConfirmPairing = useCallback(
     async (pairingId: string) => {
       await companionService.confirmPairing(pairingId);
-      setPairingTestResult(null);
       await refresh();
       onConnectionsChanged?.();
       showNotification(LOCAL_DRIVES_PAGE_COPY.pairingCreated, "success");
@@ -234,26 +235,6 @@ export function LocalDrivesSettings({ isAdmin = false, onConnectionsChanged, sec
     },
     [refresh]
   );
-
-  const handleTestPairing = useCallback(async () => {
-    setTesting(true);
-    setPairingTestResult(null);
-    try {
-      await companionService.testPairing();
-      await refresh();
-      setPairingTestResult({ severity: "success", message: LOCAL_DRIVES_PAGE_COPY.pairingTestSucceeded });
-    } catch (error) {
-      logger.error("Companion pairing test failed", { error }, "companion");
-      const authMismatch = isCompanionAuthSignatureMismatch(error);
-      setPairingTestResult({
-        severity: "error",
-        message: authMismatch ? LOCAL_DRIVES_PAGE_COPY.pairingTestFailed : LOCAL_DRIVES_PAGE_COPY.pairingTestUnavailable,
-        authMismatch,
-      });
-    } finally {
-      setTesting(false);
-    }
-  }, [refresh]);
 
   const handleUnpairCurrentBrowser = useCallback(async () => {
     setUnpairing(true);
@@ -295,8 +276,8 @@ export function LocalDrivesSettings({ isAdmin = false, onConnectionsChanged, sec
     }
 
     if (state.currentPairStatus?.status === "paired") {
-      if (!browserHasStoredSecret || state.pairingVerified === false || pairingTestResult?.authMismatch) return "needs_repair";
-      if (state.pairingVerified !== true || pairingTestResult?.severity === "error") return "verification_unavailable";
+      if (!browserHasStoredSecret || state.pairingVerified === false) return "needs_repair";
+      if (state.pairingVerified !== true) return "verification_unavailable";
       return "paired";
     }
 
@@ -304,7 +285,6 @@ export function LocalDrivesSettings({ isAdmin = false, onConnectionsChanged, sec
   }, [
     companionSigningAvailable,
     browserHasStoredSecret,
-    pairingTestResult,
     state.authProtocolStatus,
     state.companionAvailable,
     state.currentPairStatus,
@@ -347,19 +327,16 @@ export function LocalDrivesSettings({ isAdmin = false, onConnectionsChanged, sec
     state.downloadMetadata?.source === "pin"
       ? LOCAL_DRIVES_PAGE_COPY.downloadPinSourceLabel
       : LOCAL_DRIVES_PAGE_COPY.downloadFeedSourceLabel;
-  const statusChecklist = useMemo(
-    () => [
-      {
-        label: LOCAL_DRIVES_PAGE_COPY.companionRunningChecklistLabel,
-        complete: viewState !== "unavailable",
-      },
-      {
-        label: LOCAL_DRIVES_PAGE_COPY.browserFullyPairedChecklistLabel,
-        complete: viewState === "paired",
-      },
-    ],
-    [viewState]
-  );
+  const statusChecklist = [
+    { label: LOCAL_DRIVES_PAGE_COPY.companionRunningChecklistLabel, complete: viewState !== "unavailable" },
+    { label: LOCAL_DRIVES_PAGE_COPY.browserFullyPairedChecklistLabel, complete: viewState === "paired" },
+  ];
+  if (viewState === "paired" && nativeSmbEditAvailability) {
+    statusChecklist.push({
+      label: t(`settings.localDrives.nativeSmbEditAvailability.${nativeSmbEditAvailability}`),
+      complete: nativeSmbEditAvailability === "supported",
+    });
+  }
   const summaryState = useMemo(() => {
     switch (viewState) {
       case "secure_context_required":
@@ -439,14 +416,9 @@ export function LocalDrivesSettings({ isAdmin = false, onConnectionsChanged, sec
               ? alpha(theme.palette.success.main, theme.palette.mode === "dark" ? 0.16 : 0.08)
               : alpha(theme.palette.warning.main, theme.palette.mode === "dark" ? 0.16 : 0.08),
         };
-  const shouldShowInstallSection =
-    showStatusContent &&
-    !loading &&
-    (["secure_context_required", "unavailable", "update_required"].includes(viewState) || (viewState === "paired" && showPairedDownloads));
+  const showDownloadSurface = showStatusContent && !loading && viewState === "unavailable";
   const shouldShowPairingSection =
     showStatusContent && !loading && ["unpaired", "pending_local_approval", "needs_repair"].includes(viewState);
-  const shouldShowVerificationSection =
-    showStatusContent && !loading && browserHasStoredSecret && ["paired", "needs_repair", "verification_unavailable"].includes(viewState);
 
   return (
     <SettingsPage
@@ -456,7 +428,7 @@ export function LocalDrivesSettings({ isAdmin = false, onConnectionsChanged, sec
     >
       {companionUnsupportedOnCurrentDevice ? (
         <SettingsGroup title={LOCAL_DRIVES_PAGE_COPY.unsupportedMobileTitle} sx={{ mb: 0 }}>
-          <SettingsInlineAlert severity="info" sx={{ mb: 0 }}>
+          <SettingsInlineAlert severity="info" iconOnlyColor sx={{ mb: 0 }}>
             {LOCAL_DRIVES_PAGE_COPY.unsupportedMobileAlert}
           </SettingsInlineAlert>
         </SettingsGroup>
@@ -470,12 +442,12 @@ export function LocalDrivesSettings({ isAdmin = false, onConnectionsChanged, sec
                     <Chip label={summaryState.badgeLabel} size="small" variant="outlined" sx={summaryBadgeSx} />
                   </Stack>
 
-                  <Box>
+                  <Box role={viewState === "secure_context_required" ? undefined : "status"}>
                     <Typography variant="subtitle1" sx={{ fontWeight: 500 }}>
                       {summaryState.title}
                     </Typography>
                     {viewState === "secure_context_required" ? (
-                      <SettingsInlineAlert severity="warning" sx={{ mt: 1 }}>
+                      <SettingsInlineAlert severity="warning" iconOnlyColor sx={{ mt: 1, mb: 0 }}>
                         {summaryState.message}
                       </SettingsInlineAlert>
                     ) : (
@@ -501,13 +473,13 @@ export function LocalDrivesSettings({ isAdmin = false, onConnectionsChanged, sec
                       ))}
                     </Stack>
                   )}
-                  {viewState === "verification_unavailable" && !browserHasStoredSecret && (
+                  {viewState === "verification_unavailable" && (
                     <Button
                       variant="outlined"
                       startIcon={<RefreshIcon />}
                       onClick={() => void refresh()}
-                      disabled={loading}
-                      sx={settingsFormSurfaceUtilityButtonSx}
+                      disabled={loading || refreshing}
+                      sx={[settingsFormSurfaceUtilityButtonSx, { alignSelf: "flex-start" }]}
                     >
                       {LOCAL_DRIVES_PAGE_COPY.retryButton}
                     </Button>
@@ -522,16 +494,6 @@ export function LocalDrivesSettings({ isAdmin = false, onConnectionsChanged, sec
                       {LOCAL_DRIVES_PAGE_COPY.reloadButton}
                     </Button>
                   )}
-                  {viewState === "paired" && !showPairedDownloads && (
-                    <Button
-                      variant="outlined"
-                      startIcon={<DownloadIcon />}
-                      onClick={() => setShowPairedDownloads(true)}
-                      sx={settingsFormSurfaceUtilityButtonSx}
-                    >
-                      {LOCAL_DRIVES_PAGE_COPY.downloadSectionTitle}
-                    </Button>
-                  )}
                 </Stack>
               ) : (
                 <SettingsLoadingState compact />
@@ -541,8 +503,8 @@ export function LocalDrivesSettings({ isAdmin = false, onConnectionsChanged, sec
 
           <CompanionDirectoryStatus isAdmin={isAdmin} />
 
-          {shouldShowInstallSection && (
-            <SettingsGroup title={LOCAL_DRIVES_PAGE_COPY.downloadSectionTitle}>
+          {showDownloadSurface && (
+            <SettingsGroup title={LOCAL_DRIVES_PAGE_COPY.companionDownloads}>
               <FormSurface testId="local-drives-download-surface">
                 {state.downloadMetadata ? (
                   <>
@@ -557,13 +519,7 @@ export function LocalDrivesSettings({ isAdmin = false, onConnectionsChanged, sec
                       </Stack>
 
                       {primaryDownload && (
-                        <Stack spacing={1} sx={{ alignItems: { md: "flex-end" }, mt: { xs: 2, md: 0 }, minWidth: 0 }}>
-                          <Chip
-                            label={LOCAL_DRIVES_PAGE_COPY.downloadRecommendedLabel}
-                            size="small"
-                            variant="outlined"
-                            sx={settingsMetadataChipSx}
-                          />
+                        <Box sx={actionControlSx}>
                           <Button
                             component="a"
                             href={primaryDownload[1]}
@@ -571,11 +527,11 @@ export function LocalDrivesSettings({ isAdmin = false, onConnectionsChanged, sec
                             rel="noopener noreferrer"
                             variant="contained"
                             startIcon={<DownloadIcon />}
-                            sx={[settingsPrimaryButtonSx, { whiteSpace: "normal", textAlign: "center" }]}
+                            sx={[settingsPrimaryButtonSx, { maxWidth: "100%", whiteSpace: "normal", textAlign: "center" }]}
                           >
                             {LOCAL_DRIVES_PAGE_COPY.downloadPrimaryButton} ({COMPANION_PLATFORM_LABELS[primaryDownload[0]]})
                           </Button>
-                        </Stack>
+                        </Box>
                       )}
                     </FormRow>
 
@@ -604,7 +560,7 @@ export function LocalDrivesSettings({ isAdmin = false, onConnectionsChanged, sec
                     )}
                   </>
                 ) : state.downloadError ? (
-                  <SettingsInlineAlert severity="warning" sx={{ mb: 0 }}>
+                  <SettingsInlineAlert severity="warning" iconOnlyColor sx={{ mb: 0 }}>
                     {state.downloadError}
                   </SettingsInlineAlert>
                 ) : (
@@ -651,40 +607,6 @@ export function LocalDrivesSettings({ isAdmin = false, onConnectionsChanged, sec
                     </Button>
                   </Box>
                 </FormRow>
-              </FormSurface>
-            </SettingsGroup>
-          )}
-
-          {shouldShowVerificationSection && (
-            <SettingsGroup title={LOCAL_DRIVES_PAGE_COPY.verificationSectionTitle}>
-              <FormSurface testId="local-drives-verification-surface">
-                <Stack spacing={2}>
-                  <FormRow sx={{ py: 0 }}>
-                    <Typography variant="body2" sx={{ color: "text.secondary" }}>
-                      {LOCAL_DRIVES_PAGE_COPY.verificationSectionReady}
-                    </Typography>
-                    <Box sx={actionControlSx}>
-                      <Button
-                        variant="outlined"
-                        startIcon={<ComputerIcon />}
-                        onClick={() => void handleTestPairing()}
-                        disabled={testing}
-                        sx={settingsFormSurfaceUtilityButtonSx}
-                      >
-                        {testing ? LOCAL_DRIVES_PAGE_COPY.testingButton : LOCAL_DRIVES_PAGE_COPY.testCurrentPairingButton}
-                      </Button>
-                    </Box>
-                  </FormRow>
-                  {pairingTestResult && (
-                    <SettingsInlineAlert
-                      role={pairingTestResult.severity === "success" ? "status" : "alert"}
-                      severity={pairingTestResult.severity}
-                      sx={{ mb: 0 }}
-                    >
-                      {pairingTestResult.message}
-                    </SettingsInlineAlert>
-                  )}
-                </Stack>
               </FormSurface>
             </SettingsGroup>
           )}

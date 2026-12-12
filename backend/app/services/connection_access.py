@@ -215,6 +215,7 @@ def build_connection_read(connection: Connection, current_user: User) -> Connect
         share_name=connection.share_name,
         username=connection.username,
         path_prefix=connection.path_prefix,
+        destination_revision=connection.destination_revision,
         scope=connection.scope,
         access_mode=effective_access.access_mode,
         can_manage=can_manage_connection(current_user, connection),

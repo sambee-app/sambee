@@ -73,7 +73,7 @@ use super::target_resolution::{
     TargetResolutionPolicy, TargetSnapshot,
 };
 use super::timestamp::UtcTimestamp;
-use super::{AppState, DownloadIntent};
+use super::{AppState, DownloadIntent, DownloadIntentTarget};
 
 /// Shared directory-index coordinator for directory reads and namespace mutations.
 #[derive(Clone)]
@@ -984,9 +984,11 @@ pub async fn create_download_intent(
         token.clone(),
         DownloadIntent {
             origin,
-            drive: request.drive,
-            path: request.path,
-            member_path: request.member_path,
+            target: DownloadIntentTarget::LocalDrive {
+                drive: request.drive,
+                path: request.path,
+                member_path: request.member_path,
+            },
             expires_at: Instant::now() + DOWNLOAD_INTENT_TTL,
         },
     );
@@ -1009,27 +1011,49 @@ pub async fn redeem_download_intent(State(state): State<Arc<AppState>>, Path(tok
     if !state.pairing.is_origin_paired(&intent.origin) {
         return Err(ApiError::NotFound("Download expired or unavailable".to_string()));
     }
-    let mut response = if let Some(member_path) = intent.member_path {
-        viewer_archive_member(
-            Path(intent.drive),
-            Query(ArchiveMemberQuery {
-                archive_path: intent.path,
-                member_path,
-                download: true,
-            }),
-        )
-        .await?
-    } else {
-        viewer_download(
-            Path(intent.drive),
-            Query(ViewerQuery {
-                path: Some(intent.path),
-                viewport_width: None,
-                viewport_height: None,
-                no_resizing: None,
-            }),
-        )
-        .await?
+    let mut response = match intent.target {
+        DownloadIntentTarget::LocalDrive {
+            drive,
+            path,
+            member_path: Some(member_path),
+        } => {
+            viewer_archive_member(
+                Path(drive),
+                Query(ArchiveMemberQuery {
+                    archive_path: path,
+                    member_path,
+                    download: true,
+                }),
+            )
+            .await?
+        }
+        DownloadIntentTarget::LocalDrive {
+            drive,
+            path,
+            member_path: None,
+        } => {
+            viewer_download(
+                Path(drive),
+                Query(ViewerQuery {
+                    path: Some(path),
+                    viewport_width: None,
+                    viewport_height: None,
+                    no_resizing: None,
+                }),
+            )
+            .await?
+        }
+        DownloadIntentTarget::NativeEditSnapshot {
+            account_id,
+            server_url,
+            session_id,
+            snapshot_id,
+            original_name,
+        } => state
+            .native_edit_status
+            .stream_snapshot_download(&account_id, &server_url, &session_id, &snapshot_id, &original_name)
+            .await
+            .map_err(|_| ApiError::NotFound("Download expired or unavailable".to_string()))?,
     };
     response
         .headers_mut()
@@ -7275,13 +7299,7 @@ fn rename_noreplace_sync(source: &FsPath, destination: &FsPath) -> Result<(), st
     }
 }
 
-#[cfg(windows)]
-async fn rename_noreplace(source: &FsPath, destination: &FsPath) -> Result<(), std::io::Error> {
-    // Windows rename fails when the destination already exists.
-    tokio::fs::rename(source, destination).await
-}
-
-#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+#[cfg(all(unix, not(any(target_os = "linux", target_os = "macos"))))]
 async fn rename_noreplace(_source: &FsPath, _destination: &FsPath) -> Result<(), std::io::Error> {
     Err(std::io::Error::new(
         std::io::ErrorKind::Unsupported,
@@ -8193,9 +8211,11 @@ mod tests {
             "ticket".to_string(),
             crate::server::DownloadIntent {
                 origin: "https://example.com".to_string(),
-                drive: "test".to_string(),
-                path: "report.txt".to_string(),
-                member_path: None,
+                target: crate::server::DownloadIntentTarget::LocalDrive {
+                    drive: "test".to_string(),
+                    path: "report.txt".to_string(),
+                    member_path: None,
+                },
                 expires_at: std::time::Instant::now() + std::time::Duration::from_secs(90),
             },
         )]));
@@ -8216,9 +8236,11 @@ mod tests {
                 "revoked".to_string(),
                 crate::server::DownloadIntent {
                     origin: "https://first.example".to_string(),
-                    drive: "test".to_string(),
-                    path: "report.txt".to_string(),
-                    member_path: None,
+                    target: crate::server::DownloadIntentTarget::LocalDrive {
+                        drive: "test".to_string(),
+                        path: "report.txt".to_string(),
+                        member_path: None,
+                    },
                     expires_at: std::time::Instant::now() + std::time::Duration::from_secs(90),
                 },
             ),
@@ -8226,9 +8248,11 @@ mod tests {
                 "kept".to_string(),
                 crate::server::DownloadIntent {
                     origin: "https://second.example".to_string(),
-                    drive: "test".to_string(),
-                    path: "report.txt".to_string(),
-                    member_path: None,
+                    target: crate::server::DownloadIntentTarget::LocalDrive {
+                        drive: "test".to_string(),
+                        path: "report.txt".to_string(),
+                        member_path: None,
+                    },
                     expires_at: std::time::Instant::now() + std::time::Duration::from_secs(90),
                 },
             ),

@@ -18,6 +18,7 @@ services:
       - cargo-git:/home/vscode/.cargo/git
       - cargo-advisory-db:/home/vscode/.cargo/advisory-db
       - cargo-tools:/home/vscode/.local/cargo-tools
+    init: true
     command: sleep infinity
     environment:
       - TZ=UTC

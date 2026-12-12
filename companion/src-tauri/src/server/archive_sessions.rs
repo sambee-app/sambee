@@ -588,6 +588,7 @@ impl LiveLocalArchiveSourceSession {
 
     fn handle_entry_validation_error(&mut self, error: LocalArchiveReadError) -> Result<(), LocalArchiveError> {
         match error {
+            #[cfg(any(unix, test))]
             LocalArchiveReadError::SourceChanged => {
                 self.phase = LiveLocalArchiveSourcePhase::Failed;
                 Err(LocalArchiveError::ArchiveSourceChanged)
@@ -644,6 +645,7 @@ impl LiveLocalArchiveSourceSession {
                     self.phase = LiveLocalArchiveSourcePhase::Cancelled;
                     return Err(LocalArchiveError::Cancelled);
                 }
+                #[cfg(any(unix, test))]
                 if matches!(error, LocalArchiveError::ArchiveRead(LocalArchiveReadError::SourceChanged)) {
                     self.phase = LiveLocalArchiveSourcePhase::Failed;
                     return Err(LocalArchiveError::ArchiveSourceChanged);

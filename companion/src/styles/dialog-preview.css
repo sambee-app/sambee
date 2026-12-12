@@ -120,15 +120,6 @@
     0 8px 20px rgba(0, 0, 0, 0.08);
 }
 
-.dialog-preview__inline-window > .done-editing-window {
-  height: auto;
-  min-height: 260px;
-}
-
-.dialog-preview__inline-window--done-editing {
-  width: min(100%, 340px);
-}
-
 .dialog-preview__window-meta {
   position: absolute;
   top: -1.75rem;

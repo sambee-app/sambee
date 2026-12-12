@@ -8,6 +8,8 @@ import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { FileBrowserAlerts } from "../../components/FileBrowser/FileBrowserAlerts";
+import * as companionHook from "../../hooks/useCompanion";
+import * as companionNativeEditHook from "../../hooks/useCompanionNativeEditStatus";
 import * as systemHealthMonitoring from "../../hooks/useSystemHealthMonitoring";
 import api from "../../services/api";
 import { authSession } from "../../services/authSession";
@@ -25,6 +27,8 @@ import {
 } from "../../test/helpers";
 import { renderWithStyles as render } from "../../test/utils/renderWithStyles";
 import { SambeeThemeProvider } from "../../theme/ThemeContext";
+import type { CompanionDownloadMetadata } from "../../types";
+import { setCompanionDesktopPlatformForTesting } from "../../utils/platform";
 import { mockConnections, mockDirectoryListing, renderBrowser, renderBrowserAndFlush } from "./FileBrowser.test.utils";
 
 const expectDirectoryLoad = (connectionId: string, path: string) => {
@@ -36,6 +40,26 @@ const expectDirectoryLoad = (connectionId: string, path: string) => {
     })
   );
 };
+
+const windowsDownloads: CompanionDownloadMetadata = {
+  source: "feed",
+  version: "1.0.0",
+  notes: "",
+  assets: { "windows-x64": "https://downloads.example.test/Sambee-Companion.exe" },
+};
+
+function mockWindowsArchitecture(architecture: "x86" | "arm") {
+  vi.stubGlobal("navigator", {
+    ...window.navigator,
+    platform: "Win32",
+    userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
+    maxTouchPoints: 0,
+    userAgentData: {
+      platform: "Windows",
+      getHighEntropyValues: async () => ({ architecture, bitness: "64" }),
+    },
+  });
+}
 
 // Mock the API module
 vi.mock("../../services/api");
@@ -49,6 +73,7 @@ vi.mock("@tanstack/react-virtual", () => import("../../__mocks__/@tanstack/react
 describe("Browser Component - Rendering", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    setCompanionDesktopPlatformForTesting(undefined);
     resetBackendAvailabilityForTests();
     authSession.setAuthenticated(createMockAuthToken({ access_token: "fake-token", token_type: "bearer" }), false);
     localStorage.removeItem("selectedConnectionId");
@@ -196,6 +221,103 @@ describe("Browser Component - Rendering", () => {
       expect(healthButton).not.toHaveFocus();
     } finally {
       healthSpy.mockRestore();
+    }
+  });
+
+  it("opens Companion status from command mode and returns focus to the file list", async () => {
+    setCompanionDesktopPlatformForTesting("windows");
+    mockWindowsArchitecture("x86");
+    vi.mocked(api.getCompanionDownloads).mockResolvedValueOnce(windowsDownloads);
+    try {
+      await renderBrowserAndFlush("/browse/smb/test-server-1");
+      expect(await screen.findByRole("button", { name: /^Companion status:/ })).toBeInTheDocument();
+      const user = userEvent.setup();
+      await user.keyboard("{Control>}p{/Control}");
+      await user.type(await screen.findByPlaceholderText("Run a command"), "companion status");
+      await screen.findByText("Open Companion status", { exact: true });
+      await user.keyboard("{Enter}");
+
+      expect(await screen.findByRole("dialog", { name: "Companion Status" })).toBeInTheDocument();
+      await user.keyboard("{Escape}");
+      await waitFor(() => expect(screen.getByTestId("file-list-container")).toHaveFocus());
+    } finally {
+      vi.unstubAllGlobals();
+      setCompanionDesktopPlatformForTesting(undefined);
+    }
+  });
+
+  it("hides the Companion icon and command when the metadata only offers another architecture", async () => {
+    mockWindowsArchitecture("arm");
+    vi.mocked(api.getCompanionDownloads).mockResolvedValueOnce(windowsDownloads);
+    try {
+      await renderBrowserAndFlush("/browse/smb/test-server-1");
+      expect(api.getCompanionDownloads).toHaveBeenCalledOnce();
+      expect(screen.queryByRole("button", { name: /^Companion status:/ })).not.toBeInTheDocument();
+      const user = userEvent.setup();
+      await user.keyboard("{Control>}p{/Control}");
+      await user.type(await screen.findByPlaceholderText("Run a command"), "companion status");
+      expect(screen.queryByText("Open Companion status", { exact: true })).not.toBeInTheDocument();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it.each([
+    ["success", undefined, "Native-edit request sent to Sambee Companion."],
+    [
+      "error",
+      new Error("The Sambee server requires an automatic-sync update."),
+      "Native edit could not start: The Sambee server requires an automatic-sync update.",
+    ],
+  ] as const)("shows exact, actionable native-edit %s feedback with Companion status access", async (_kind, failure, expected) => {
+    setCompanionDesktopPlatformForTesting("windows");
+    const companionSpy = vi.spyOn(companionHook, "useCompanion").mockReturnValue({
+      status: "paired",
+      drives: [],
+      initiatePairing: vi.fn(),
+      confirmPairing: vi.fn(),
+      refresh: vi.fn().mockResolvedValue(undefined),
+      loading: false,
+    });
+    const statusSpy = vi.spyOn(companionNativeEditHook, "useCompanionNativeEditStatus").mockReturnValue({
+      status: { status: "ready", reason: "Companion has no pending sync work." },
+      activity: null,
+      scope: { accountId: "account-1", serverUrl: "http://localhost:3000" },
+      loading: false,
+      nativeSmbEditCapability: { state: "supported", contractVersion: 1, reason: "Automatic sync is supported." },
+      refresh: vi.fn().mockResolvedValue(undefined),
+      performAction: vi.fn(),
+      performStorageAction: vi.fn(),
+      download: vi.fn(),
+    });
+    const dispatch = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
+    if (failure) vi.mocked(api.getCompanionUri).mockRejectedValue(failure);
+    else vi.mocked(api.getCompanionUri).mockResolvedValue("sambee://open?token=opaque&nativeEditContract=1&mode=automatic-sync");
+    try {
+      await renderBrowserAndFlush("/browse/smb/test-server-1");
+      const user = userEvent.setup();
+      await screen.findByText("readme.txt");
+      const list = screen.getByTestId("file-list-container");
+      list.focus();
+      fireEvent.keyDown(list, { key: "ArrowDown" });
+      await waitFor(() => expect(screen.getByRole("button", { name: "Folder: Pictures" })).toHaveAttribute("data-selected", "true"));
+      fireEvent.keyDown(list, { key: "ArrowDown" });
+      await waitFor(() => expect(screen.getByRole("button", { name: "File: readme.txt" })).toHaveAttribute("data-selected", "true"));
+      const focused = document.activeElement;
+      fireEvent.keyDown(document, { key: "Enter", ctrlKey: true });
+
+      expect(await screen.findByText(expected)).toBeInTheDocument();
+      expect(document.activeElement).toBe(focused);
+      expect(screen.queryByText(/Opening in Sambee Companion/)).not.toBeInTheDocument();
+      const openStatus = screen.getByRole("button", { name: "Open Companion status" });
+      await user.click(openStatus);
+      expect(await screen.findByRole("dialog", { name: "Companion Status" })).toBeInTheDocument();
+      if (failure) expect(dispatch).not.toHaveBeenCalled();
+      else expect(dispatch).toHaveBeenCalledOnce();
+    } finally {
+      companionSpy.mockRestore();
+      statusSpy.mockRestore();
+      setCompanionDesktopPlatformForTesting(undefined);
     }
   });
 

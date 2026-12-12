@@ -152,7 +152,8 @@ export async function loadLocalDrivesSettingsData(): Promise<LocalDrivesSettings
   let downloadMetadata: CompanionDownloadMetadata | null = null;
   let downloadError: string | null = null;
 
-  if (canSignCompanionRequests()) {
+  const canCheckCompanion = canSignCompanionRequests();
+  if (canCheckCompanion) {
     try {
       const health = await companionService.checkHealth();
 
@@ -177,11 +178,13 @@ export async function loadLocalDrivesSettingsData(): Promise<LocalDrivesSettings
     }
   }
 
-  try {
-    downloadMetadata = await api.getCompanionDownloads();
-  } catch (error) {
-    logger.warn("Failed to load companion download metadata", { error }, "companion");
-    downloadError = getApiErrorMessage(error, LOCAL_DRIVES_PAGE_COPY.downloadLoadFailed, { includeOriginalMessage: true });
+  if (canCheckCompanion && !companionAvailable) {
+    try {
+      downloadMetadata = await api.getCompanionDownloads();
+    } catch (error) {
+      logger.warn("Failed to load companion download metadata", { error }, "companion");
+      downloadError = getApiErrorMessage(error, LOCAL_DRIVES_PAGE_COPY.downloadLoadFailed, { includeOriginalMessage: true });
+    }
   }
 
   return {

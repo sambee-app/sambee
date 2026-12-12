@@ -25,6 +25,31 @@ class SMBConnectionCapacityError(SMBConnectionRetired):
     """Connection recovery capacity is reserved by existing work."""
 
 
+class SMBNativeEditPublicationUnsupported(OSError):
+    """The installed SMB stack or server rejected protected native-edit rename."""
+
+
+class SMBNativeEditTargetUnverified(OSError):
+    """The SMB server did not establish the target's canonical share-relative name."""
+
+
+class SMBNativeEditPublicationRejected(OSError):
+    """The SMB server synchronously rejected protected publication without publishing."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        code: str = "smb_publication_rejected",
+        retryable: bool = False,
+        ntstatus: int | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.code = code
+        self.retryable = retryable
+        self.ntstatus = ntstatus
+
+
 class SMBMutationUncertain(SMBConnectionRetired):
     """A dispatched mutation lost confirmation; automatic replay is unsafe."""
 

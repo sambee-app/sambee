@@ -20,6 +20,11 @@ from app.core.config import settings, static
 from app.core.directory_index_contract import DIRECTORY_POLICY_TOKEN_CLAIM, DIRECTORY_POLICY_TOKEN_CLASS
 from app.core.exceptions import ConfigurationError
 from app.core.logging import get_logger
+from app.core.native_edit_contract import (
+    NATIVE_EDIT_OPERATION_CLASS,
+    NATIVE_EDIT_TOKEN_CLAIM,
+    NATIVE_EDIT_URI_CLASS,
+)
 from app.db.database import get_session
 from app.models.user import User
 from app.services.authentication_config import get_effective_authentication_mode, is_password_change_available
@@ -113,6 +118,12 @@ def _reject_non_browser_token(payload: dict[str, Any], failure_exception: HTTPEx
         raise failure_exception
 
     if payload.get(_COMPANION_SESSION_TOKEN_CLAIM) or payload.get("token_class") == _COMPANION_SESSION_TOKEN_CLASS:
+        raise failure_exception
+
+    if payload.get(NATIVE_EDIT_TOKEN_CLAIM) or payload.get("token_class") in {
+        NATIVE_EDIT_URI_CLASS,
+        NATIVE_EDIT_OPERATION_CLASS,
+    }:
         raise failure_exception
 
 

@@ -26,7 +26,7 @@ use super::directory_index::{
     SearchScope, SourceKind, StorageDirectory, APPLICATION_ID, ROW_BATCH_SIZE, SCHEMA_VERSION, SCOPE_MODE_DESCENDANTS_ONLY,
     SCOPE_MODE_SUBTREE, SQL_BUSY_TIMEOUT,
 };
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 use super::directory_traversal::NativeIdentity;
 use super::directory_traversal::{source_error, NativeIo, NativeParent, NativeRoot, TraversalIssue, MOUNT_BOUNDARY_CAPABILITY_ERROR};
 use super::drives::{volume_evidence, VolumeChange, VolumeEvidence};
@@ -1755,7 +1755,7 @@ impl LocalSource {
         Ok(())
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "linux"))]
     fn commit_children(
         &self,
         root: &NativeRoot,
@@ -2098,7 +2098,7 @@ impl LocalSource {
         Ok(())
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "linux"))]
     fn prune_missing_children(
         &self,
         root: &NativeRoot,
@@ -4520,7 +4520,7 @@ impl LocalDirectoryManager {
             .await
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "linux"))]
     async fn search_with_evidence(
         self: &Arc<Self>,
         drive: String,

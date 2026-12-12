@@ -1,6 +1,7 @@
 import { Box, CircularProgress } from "@mui/material";
 import { lazy, Suspense, useEffect } from "react";
 import { useTranslation } from "react-i18next";
+import type { NativeSmbEditCapability } from "../../types/companionNativeEdit";
 import ErrorBoundary from "../ErrorBoundary";
 import { SettingsCategoryDescription } from "./SettingsCategoryDescription";
 import { getSettingsNavItemLabel, getVisibleSettingsNavItems, type SettingsNavItem } from "./settingsNavigation";
@@ -30,6 +31,7 @@ interface SettingsCategoryContentProps {
   item: SettingsNavItem;
   isAdmin: boolean;
   onConnectionsChanged?: () => void;
+  nativeSmbEditAvailability?: NativeSmbEditCapability["state"];
   dialogSafeHeader?: boolean;
   forceDesktopLayout?: boolean;
   setMobileBackHandler?: (handler: (() => void) | null) => void;
@@ -57,6 +59,7 @@ function SettingsCategoryPage({
   item,
   isAdmin,
   onConnectionsChanged,
+  nativeSmbEditAvailability,
   dialogSafeHeader = false,
   forceDesktopLayout = false,
 }: SettingsCategoryContentProps) {
@@ -89,6 +92,7 @@ function SettingsCategoryPage({
         <LocalDrivesSettings
           isAdmin={isAdmin}
           onConnectionsChanged={onConnectionsChanged}
+          nativeSmbEditAvailability={nativeSmbEditAvailability}
           sectionTitle={getSettingsNavItemLabel("local-drives")}
           sectionDescription={<SettingsCategoryDescription category="local-drives" />}
         />

@@ -1094,6 +1094,168 @@ def _apply_history_usage_score_migration(connection: Connection) -> None:
     )
 
 
+def _apply_native_edit_contract_migration(connection: Connection) -> None:
+    """Add destination fencing and durable automatic native-edit state."""
+
+    inspector = inspect(connection)
+
+    if inspector.has_table("connection"):
+        connection_columns = {column["name"] for column in inspector.get_columns("connection")}
+        if "destination_revision" not in connection_columns:
+            connection.execute(text("ALTER TABLE connection ADD COLUMN destination_revision INTEGER NOT NULL DEFAULT 1"))
+        connection.execute(
+            text("UPDATE connection SET destination_revision = 1 WHERE destination_revision < 1 OR destination_revision IS NULL")
+        )
+        connection.execute(text("CREATE INDEX IF NOT EXISTS ix_connection_destination_revision ON connection (destination_revision)"))
+
+    if inspector.has_table("edit_locks"):
+        lock_columns = {column["name"] for column in inspector.get_columns("edit_locks")}
+        if "grant_id" not in lock_columns:
+            connection.execute(text("ALTER TABLE edit_locks ADD COLUMN grant_id CHAR(32)"))
+        if "destination_revision" not in lock_columns:
+            connection.execute(text("ALTER TABLE edit_locks ADD COLUMN destination_revision INTEGER NOT NULL DEFAULT 0"))
+        if "remote_content_state" not in lock_columns:
+            connection.execute(text("ALTER TABLE edit_locks ADD COLUMN remote_content_state VARCHAR NOT NULL DEFAULT ''"))
+        if "remote_content_sha256" not in lock_columns:
+            connection.execute(text("ALTER TABLE edit_locks ADD COLUMN remote_content_sha256 VARCHAR(64)"))
+        if "remote_content_size" not in lock_columns:
+            connection.execute(text("ALTER TABLE edit_locks ADD COLUMN remote_content_size INTEGER"))
+        connection.execute(text("CREATE INDEX IF NOT EXISTS ix_edit_locks_grant_id ON edit_locks (grant_id)"))
+        connection.execute(text("CREATE INDEX IF NOT EXISTS ix_edit_locks_destination_revision ON edit_locks (destination_revision)"))
+
+    connection.execute(
+        text("""
+            CREATE TABLE IF NOT EXISTS native_edit_grants (
+                id CHAR(32) PRIMARY KEY NOT NULL,
+                token_hash VARCHAR(64) NOT NULL UNIQUE,
+                server_scope VARCHAR(32) NOT NULL,
+                user_id CHAR(32) NOT NULL,
+                user_token_version INTEGER NOT NULL DEFAULT 0,
+                device_id VARCHAR(128) NOT NULL,
+                companion_version VARCHAR(64) NOT NULL,
+                platform VARCHAR(32) NOT NULL,
+                connection_id CHAR(32) NOT NULL,
+                destination_revision INTEGER NOT NULL,
+                destination_host VARCHAR NOT NULL,
+                destination_port INTEGER NOT NULL,
+                destination_share VARCHAR NOT NULL,
+                destination_path_prefix VARCHAR NOT NULL DEFAULT '',
+                target_path VARCHAR NOT NULL,
+                created_at TIMESTAMP NOT NULL,
+                last_used_at TIMESTAMP NOT NULL,
+                revoked_at TIMESTAMP,
+                revocation_reason VARCHAR(256)
+            )
+        """)
+    )
+    connection.execute(
+        text("""
+            CREATE TABLE IF NOT EXISTS native_edit_save_intents (
+                save_id CHAR(32) PRIMARY KEY NOT NULL,
+                grant_id CHAR(32) NOT NULL,
+                user_id CHAR(32) NOT NULL,
+                device_id VARCHAR(128) NOT NULL,
+                server_scope VARCHAR(32) NOT NULL,
+                connection_id CHAR(32) NOT NULL,
+                destination_revision INTEGER NOT NULL,
+                destination_host VARCHAR NOT NULL,
+                destination_port INTEGER NOT NULL,
+                destination_share VARCHAR NOT NULL,
+                destination_path_prefix VARCHAR NOT NULL DEFAULT '',
+                target_path VARCHAR NOT NULL,
+                destination_path VARCHAR NOT NULL,
+                publication_mode VARCHAR NOT NULL,
+                content_sha256 VARCHAR(64) NOT NULL,
+                content_size INTEGER NOT NULL,
+                baseline_sha256 VARCHAR(64),
+                remote_sha256 VARCHAR(64),
+                lock_id CHAR(32) NOT NULL,
+                operation_id VARCHAR(64) NOT NULL,
+                request_fingerprint VARCHAR(64) NOT NULL,
+                state VARCHAR NOT NULL DEFAULT 'ready',
+                failure_code VARCHAR(96),
+                failure_message VARCHAR(500),
+                failure_retryable BOOLEAN NOT NULL DEFAULT 0,
+                created_at TIMESTAMP NOT NULL,
+                updated_at TIMESTAMP NOT NULL,
+                upload_started_at TIMESTAMP,
+                dispatch_started_at TIMESTAMP,
+                completed_at TIMESTAMP
+            )
+        """)
+    )
+    connection.execute(
+        text("""
+            CREATE TABLE IF NOT EXISTS native_edit_publication_receipts (
+                id CHAR(32) PRIMARY KEY NOT NULL,
+                save_id CHAR(32) NOT NULL UNIQUE,
+                grant_id CHAR(32) NOT NULL,
+                user_id CHAR(32) NOT NULL,
+                server_scope VARCHAR(32) NOT NULL,
+                connection_id CHAR(32) NOT NULL,
+                outcome VARCHAR NOT NULL,
+                destination_host VARCHAR NOT NULL,
+                destination_port INTEGER NOT NULL,
+                destination_share VARCHAR NOT NULL,
+                destination_path_prefix VARCHAR NOT NULL DEFAULT '',
+                target_path VARCHAR NOT NULL,
+                destination_path VARCHAR NOT NULL,
+                destination_revision INTEGER NOT NULL,
+                content_sha256 VARCHAR(64) NOT NULL,
+                content_size INTEGER NOT NULL,
+                failure_code VARCHAR(96),
+                failure_message VARCHAR(500),
+                completed_at TIMESTAMP NOT NULL
+            )
+        """)
+    )
+    connection.execute(text("CREATE INDEX IF NOT EXISTS ix_native_edit_grants_token_hash ON native_edit_grants (token_hash)"))
+    connection.execute(text("CREATE INDEX IF NOT EXISTS ix_native_edit_grants_user_id ON native_edit_grants (user_id)"))
+    connection.execute(text("CREATE INDEX IF NOT EXISTS ix_native_edit_grants_device_id ON native_edit_grants (device_id)"))
+    connection.execute(
+        text(
+            "CREATE INDEX IF NOT EXISTS ix_native_edit_grants_connection_target "
+            "ON native_edit_grants (connection_id, destination_revision, target_path)"
+        )
+    )
+    connection.execute(
+        text(
+            "CREATE INDEX IF NOT EXISTS ix_native_edit_save_intents_target_state ON native_edit_save_intents (grant_id, target_path, state)"
+        )
+    )
+    connection.execute(
+        text("CREATE INDEX IF NOT EXISTS ix_native_edit_publication_receipts_save_id ON native_edit_publication_receipts (save_id)")
+    )
+    _apply_native_edit_active_grant_uniqueness_migration(connection)
+
+
+def _apply_native_edit_active_grant_uniqueness_migration(connection: Connection) -> None:
+    """Enforce one active target-session grant without resolving old uncertainty."""
+
+    inspector = inspect(connection)
+    if not inspector.has_table("native_edit_grants"):
+        return
+    duplicate = connection.execute(
+        text("""
+            SELECT server_scope, user_id, device_id, connection_id, destination_revision, target_path
+            FROM native_edit_grants
+            WHERE revoked_at IS NULL
+            GROUP BY server_scope, user_id, device_id, connection_id, destination_revision, target_path
+            HAVING COUNT(*) > 1
+            LIMIT 1
+        """)
+    ).first()
+    if duplicate is not None:
+        raise RuntimeError("Cannot migrate ambiguous active native-edit grants; preserve and resolve their target-session state first")
+    connection.execute(
+        text(
+            "CREATE UNIQUE INDEX IF NOT EXISTS uq_native_edit_grants_active_target_session "
+            "ON native_edit_grants (server_scope, user_id, device_id, connection_id, destination_revision, target_path) "
+            "WHERE revoked_at IS NULL"
+        )
+    )
+
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(version=1, name="ensure_connection_slugs", apply=_apply_connection_slug_migration),
     Migration(version=2, name="add_user_role_and_session_fields", apply=_apply_user_role_migration),
@@ -1137,6 +1299,12 @@ MIGRATIONS: tuple[Migration, ...] = (
     Migration(version=38, name="case_insensitive_usernames", apply=_apply_case_insensitive_usernames_migration),
     Migration(version=39, name="add_history_usage_score", apply=_apply_history_usage_score_migration),
     Migration(version=40, name="add_archive_operation_member_base", apply=_apply_archive_operation_member_base_migration),
+    Migration(version=41, name="add_native_edit_contract", apply=_apply_native_edit_contract_migration),
+    Migration(
+        version=42,
+        name="enforce_single_active_native_edit_grant",
+        apply=_apply_native_edit_active_grant_uniqueness_migration,
+    ),
 )
 
 

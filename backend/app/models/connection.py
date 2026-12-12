@@ -65,6 +65,7 @@ class Connection(SQLModel, table=True):
     username: str
     password_encrypted: str  # Encrypted with Fernet
     path_prefix: Optional[str] = Field(default="/")  # Base path within share
+    destination_revision: int = Field(default=1, ge=1, index=True)
     scope: ConnectionScope = Field(
         default=ConnectionScope.PRIVATE,
         sa_column=Column(
@@ -185,6 +186,7 @@ class ConnectionRead(SQLModel):
     share_name: Optional[str]
     username: str
     path_prefix: Optional[str]
+    destination_revision: int
     scope: ConnectionScope
     access_mode: ConnectionAccessMode
     can_manage: bool

@@ -103,8 +103,8 @@ mod tests {
     fn interpolates_only_the_message_not_the_filename() {
         let locale = NativeLocale { messages: None };
         assert_eq!(
-            locale.format("uploading", &[("filename", "draft-{{percent}}.txt"), ("percent", "40%")]),
-            "Uploading (40%): draft-{{percent}}.txt"
+            locale.format("traySessionSyncing", &[("filename", "draft-{{status}}.txt")]),
+            "Syncing: draft-{{status}}.txt"
         );
     }
 }

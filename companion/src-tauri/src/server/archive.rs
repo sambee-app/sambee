@@ -1034,6 +1034,7 @@ pub enum LocalArchiveReadError {
     Cancelled,
     #[error("archive member integrity check failed")]
     MemberIntegrityFailure,
+    #[cfg(any(unix, test))]
     #[error("pinned archive source changed")]
     SourceChanged,
     #[error("archive inspection plan does not support this response projection")]
@@ -2488,6 +2489,7 @@ pub fn create_temporary_local_zip_selection(
             stream_validated_local_archive_entry_with_cancellation(reader.validate_entry(entry.clone())?, &mut output, &is_cancelled)
                 .map_err(|error| match error {
                     LocalArchiveReadError::Cancelled => LocalArchiveError::Cancelled,
+                    #[cfg(any(unix, test))]
                     LocalArchiveReadError::SourceChanged => LocalArchiveError::ArchiveSourceChanged,
                     LocalArchiveReadError::Io(io_error) => LocalArchiveError::Io(io_error),
                     error => LocalArchiveError::ArchiveRead(error),

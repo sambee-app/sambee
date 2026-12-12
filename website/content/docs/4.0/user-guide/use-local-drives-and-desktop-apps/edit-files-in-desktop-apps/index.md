@@ -1,0 +1,79 @@
++++
+title = "Edit Files in Desktop Apps"
++++
+
+Sambee can open files in installed desktop apps through Sambee Companion. For local-drive files, the app opens the original local file. For SMB files, Companion keeps a protected local working copy and syncs safely captured saves back to the share.
+
+## Requirements
+
+Automatic SMB desktop editing requires:
+
+- a compatible Sambee Companion on the same computer
+- Windows
+- an SMB connection that supports the automatic save contract
+- write access to the SMB file
+
+Companion continues to support local-drive editing on other desktop operating systems.
+
+After pairing, **Settings** > **Local Drives** > **Current status** shows whether native SMB editing with background sync is available. The check covers your device and Sambee server, not access to a specific share or file.
+
+Need Companion first? Start with [Install and Pair the Companion App](../install-and-pair-the-companion-app/).
+
+## Open a File
+
+In Sambee, right-click the file and select **Open in Native App**, or press <kbd>Ctrl</kbd> + <kbd>Enter</kbd>.
+
+Sambee sends the request to Companion. The browser message confirms only that Sambee sent the request. Use **Open Companion status** to see confirmed Companion state and any recovery action.
+
+{{< admonition type="tip" >}}
+Allow the browser to open the `sambee://` link if it asks.
+{{< /admonition >}}
+
+Companion may ask you to select an app. For help with saved app choices, see [Desktop App Picker](../desktop-app-picker/).
+
+## Save and Sync
+
+Save the document in the native app. You do not need a second upload action in Sambee or Companion.
+
+Companion watches the selected local working copy and uploads a safe, durable snapshot when it can capture the saved file. Some apps keep a handle that prevents a safe capture. In that case, Companion shows **Saved locally · waiting for the app** and retries automatically. Closing the document can let sync continue.
+
+**Watching** means Companion is observing the local copy. It does not mean the native app is still open. A watched copy can remain after the app closes, Companion restarts, or Windows restarts.
+
+Only the selected working file syncs. Backups, temporary files, and **Save As** files in the same local folder stay local. A local rename or deletion does not rename or delete the SMB file.
+
+## Check Sync Status
+
+Use the **Companion status** button in the file-browser toolbar or select **Open Companion status** in a Companion message.
+
+The dialog shows:
+
+- whether Companion is paired and reachable
+- current and recent desktop edits
+- **Watching**, **Waiting to sync**, **Syncing**, **Sync complete**, **Needs attention**, or **Not watching**
+- the original SMB name and the local name when Windows required a compatible name
+- the reason for a paused sync and its available recovery action
+
+**Sync complete** means Companion confirmed a specific local version on SMB and has no newer local change pending. It does not prove that an app has no unsaved content in memory.
+
+## Stop or Resume Watching
+
+**Stop watching** keeps the local copy but tells Companion to ignore later saves. Existing unresolved work and recovery state remain available.
+
+**Resume watching** checks the retained copy before sync resumes. Reopening the same SMB target from Sambee attaches to the existing copy. It does not replace the copy with the latest SMB version, even when the copy was confirmed clean.
+
+{{< admonition type="warning" >}}
+The retained copy may not match the current SMB version. Use the Sambee viewer when you need to inspect the current SMB file without changing the working copy.
+{{< /admonition >}}
+
+## Resolve Problems
+
+Companion keeps local data while access, connection, lock, or publication status is unresolved. Open **Companion status** for the available action.
+
+- **Waiting for the app**: keep the file saved locally; closing the document can help capture continue.
+- **Temporary connection problem**: Companion retries automatically when it is safe.
+- **Sync result unknown**: Companion checks the publication receipt without sending the change again. The status dialog can download the retained edited copy or keep that copy local-only.
+- **SMB file changed**: Companion keeps the edited copy and doesn't overwrite the changed original. Use **Download edited copy** or **Save as copy** to preserve your edits, or stop watching and use **Discard local edits** before reopening the current SMB version from Sambee. Open the SMB file in a Sambee viewer to see the server version without changing your local copy.
+- **Write access removed**: Companion cannot upload the edit. Download the retained edited copy and contact the access administrator, or stop watching to remove or discard the local copy.
+- **SMB destination changed**: Companion keeps the edit attached to the old destination. Export it, stop watching to remove or discard the old local copy, and open the new destination separately from Sambee.
+
+For lock and conflict details, see [File Locking and Conflict Resolution](../../view-and-edit-files/file-locking-and-conflict-resolution/).
