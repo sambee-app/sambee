@@ -97,11 +97,7 @@ impl AutomaticNativeEditRuntime {
     pub(super) async fn refresh_working_accounting(&self) -> bool {
         let (generation, layout, scan_sessions, active_reservations, budget_bytes) = {
             let state = self.inner.state.lock().await;
-            let scan_sessions = state
-                .sessions
-                .values()
-                .map(AccountingScanSession::from_session)
-                .collect::<Vec<_>>();
+            let scan_sessions = state.sessions.values().map(AccountingScanSession::from_session).collect::<Vec<_>>();
             let active_reservations = state.accounting.reservations().cloned().collect::<Vec<_>>();
             (
                 state.accounting_generation,
@@ -133,9 +129,7 @@ impl AutomaticNativeEditRuntime {
     pub async fn refresh_working_accounting_if_stale(&self, max_age: Duration) {
         let stale = {
             let state = self.inner.state.lock().await;
-            state
-                .last_accounting_refresh
-                .is_none_or(|last| last.elapsed() >= max_age)
+            state.last_accounting_refresh.is_none_or(|last| last.elapsed() >= max_age)
         };
         if stale {
             self.refresh_working_accounting().await;
@@ -180,10 +174,7 @@ pub(super) fn rebuild_storage_accounting_for_layout(
     active_reservations: &[StorageReservation],
     budget_bytes: u64,
 ) -> StorageAccounting {
-    let scan_sessions = sessions
-        .values()
-        .map(AccountingScanSession::from_session)
-        .collect::<Vec<_>>();
+    let scan_sessions = sessions.values().map(AccountingScanSession::from_session).collect::<Vec<_>>();
     rebuild_storage_accounting_for_scan(layout, &scan_sessions, active_reservations, budget_bytes)
 }
 
@@ -200,20 +191,14 @@ pub(super) fn rebuild_storage_accounting_for_scan(
     for reservation in active_reservations {
         if reservation.purpose == StorageReservationPurpose::SnapshotCapture {
             if let Some(filename) = reservation.partial_filename.as_deref().filter(|name| name.ends_with(".snapshot")) {
-                uncommitted_snapshot_names
-                    .entry(&reservation.target)
-                    .or_default()
-                    .insert(filename);
+                uncommitted_snapshot_names.entry(&reservation.target).or_default().insert(filename);
             }
         }
         if reservation.purpose == StorageReservationPurpose::NewWorkingCopy {
             active_new_working_copy_targets.insert(&reservation.target);
         }
         if let Some(filename) = reservation.partial_filename.as_deref() {
-            active_partial_filenames
-                .entry(&reservation.target)
-                .or_default()
-                .insert(filename);
+            active_partial_filenames.entry(&reservation.target).or_default().insert(filename);
         }
     }
 
@@ -222,8 +207,8 @@ pub(super) fn rebuild_storage_accounting_for_scan(
         visited_working_targets.insert(session.identity.clone());
         let working_path = layout.managed_working_file_path(&session.identity, &session.local_name).ok();
         let working_directory = working_path.as_ref().and_then(|path| path.parent().map(Path::to_path_buf));
-        let skip_working_file = matches!(session.lifecycle, TargetLifecycle::Removed { .. })
-            || active_new_working_copy_targets.contains(&session.identity);
+        let skip_working_file =
+            matches!(session.lifecycle, TargetLifecycle::Removed { .. }) || active_new_working_copy_targets.contains(&session.identity);
         if !skip_working_file {
             if let Some(path) = &working_path {
                 if let Ok(metadata) = std::fs::symlink_metadata(path) {

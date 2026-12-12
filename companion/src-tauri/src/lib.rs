@@ -611,9 +611,10 @@ pub(crate) fn refresh_tray_menu(app: &tauri::AppHandle) {
         let locale_key = locale.text("trayPreferences").to_string();
         if let Some(cache) = app.try_state::<TrayMenuCache>() {
             let mut guard = cache.last.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-            if guard.as_ref().is_some_and(|(cached_locale, cached_snapshot)| {
-                cached_locale == &locale_key && cached_snapshot == &snapshot
-            }) {
+            if guard
+                .as_ref()
+                .is_some_and(|(cached_locale, cached_snapshot)| cached_locale == &locale_key && cached_snapshot == &snapshot)
+            {
                 return;
             }
             *guard = Some((locale_key, snapshot.clone()));
@@ -899,7 +900,6 @@ pub fn run() {
                                 );
                             }
                         }
-
                     }
 
                     match window.hide() {

@@ -972,14 +972,11 @@ impl NativeEditClient {
         let downloaded = self
             .download_response(response, lock, destination, expected_size, expected_sha256)
             .await?;
-        destination
-            .sync_all()
-            .await
-            .map_err(|source| NativeEditClientError::LocalIo {
-                operation: OPERATION,
-                path: PathBuf::from("<caller-supplied-file-handle>"),
-                source,
-            })?;
+        destination.sync_all().await.map_err(|source| NativeEditClientError::LocalIo {
+            operation: OPERATION,
+            path: PathBuf::from("<caller-supplied-file-handle>"),
+            source,
+        })?;
         Ok(downloaded)
     }
 
@@ -1056,10 +1053,7 @@ impl NativeEditClient {
     ) -> Result<NativeEditPublicationResponse, NativeEditClientError> {
         const OPERATION: &str = "save-as-copy intent";
         if input.publication_mode != NativeEditPublicationMode::SaveAsCopy {
-            return Err(NativeEditClientError::invalid_input(
-                "publication_mode",
-                "must be save_as_copy",
-            ));
+            return Err(NativeEditClientError::invalid_input("publication_mode", "must be save_as_copy"));
         }
         if input.destination_revision != grant.destination_revision {
             return Err(NativeEditClientError::invalid_input(

@@ -935,9 +935,7 @@ async def _remote_reconciliation(
 def _refresh_lock_heartbeat(session: Session, lock_id: uuid.UUID) -> None:
     """Keep an in-progress reconciliation lock alive and fail fast if it vanished."""
 
-    result = session.connection().execute(
-        update(EditLock).where(col(EditLock.id) == lock_id).values(last_heartbeat=_now())
-    )
+    result = session.connection().execute(update(EditLock).where(col(EditLock.id) == lock_id).values(last_heartbeat=_now()))
     session.commit()
     if result.rowcount != 1:
         raise _EditLockVanishedError("The automatic edit lock was removed during reconciliation")
@@ -1640,9 +1638,7 @@ async def exchange_native_edit_grant(
 
         existing_grant.revoked_at = _now()
         existing_grant.revocation_reason = (
-            "account_token_version_changed"
-            if existing_grant.user_token_version != user.token_version
-            else "replaced_unavailable_grant"
+            "account_token_version_changed" if existing_grant.user_token_version != user.token_version else "replaced_unavailable_grant"
         )
         existing_grant.last_used_at = _now()
         session.add(existing_grant)
@@ -2832,7 +2828,9 @@ async def cancel_native_edit_publication(
             return _publication_response(intent, receipt)
         session.refresh(intent)
 
-    existing_receipt = session.exec(select(NativeEditPublicationReceipt).where(NativeEditPublicationReceipt.save_id == intent.save_id)).first()
+    existing_receipt = session.exec(
+        select(NativeEditPublicationReceipt).where(NativeEditPublicationReceipt.save_id == intent.save_id)
+    ).first()
     return _publication_response(intent, existing_receipt, reused=True)
 
 

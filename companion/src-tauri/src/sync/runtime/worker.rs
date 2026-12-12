@@ -32,8 +32,6 @@ use super::{
 use crate::native_edit_safety::protected_capture::{
     capture_protected_file, remove_immutable_file, rename_snapshot_write_through, CaptureError, CaptureLimits, CaptureRequest,
 };
-#[cfg(any(windows, test))]
-use crate::sync::automatic::{LocalOnlyReceiptOutcome, NativeEditPublicationMode};
 use crate::sync::automatic::{
     delete_authorized_snapshot, AttentionReason, AutomaticSyncError, ObservationState, SnapshotCleanupRecord, SnapshotDeliveryState,
     StateTransitionResult, TargetIdentity, TargetLifecycle,
@@ -42,10 +40,12 @@ use crate::sync::automatic::{
 use crate::sync::automatic::{
     digest_file_bounded, ContentDigest, PublicationAttempt, PublicationAttemptKind, SnapshotRecord, TargetSession,
 };
+#[cfg(any(windows, test))]
+use crate::sync::automatic::{LocalOnlyReceiptOutcome, NativeEditPublicationMode};
 #[cfg(windows)]
 use crate::sync::native_edit_client::{
-    NativeEditClient, NativeEditGrantContext, NativeEditId, NativeEditOperationContext, NativeEditRemoteState,
-    NativeEditSaveIntentRequest, NativeEditSha256, UnstartedPublication,
+    NativeEditClient, NativeEditGrantContext, NativeEditId, NativeEditOperationContext, NativeEditRemoteState, NativeEditSaveIntentRequest,
+    NativeEditSha256, UnstartedPublication,
 };
 #[cfg(any(windows, test))]
 use crate::sync::native_edit_client::{
@@ -132,11 +132,7 @@ impl AutomaticNativeEditRuntime {
             if all_identities.is_empty() {
                 (Vec::new(), false)
             } else {
-                let mut dirty_guard = self
-                    .inner
-                    .dirty_targets
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                let mut dirty_guard = self.inner.dirty_targets.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
                 let (selected, still_dirty_all) = select_worker_batch_identities(
                     &all_identities,
                     &mut state.scan_cursor,
@@ -206,7 +202,10 @@ impl AutomaticNativeEditRuntime {
             should_refresh_worker_accounting(
                 state.accounting_generation,
                 state.last_committed_accounting_generation,
-                state.sessions.values().any(|session| matches!(session.lifecycle, TargetLifecycle::Active)),
+                state
+                    .sessions
+                    .values()
+                    .any(|session| matches!(session.lifecycle, TargetLifecycle::Active)),
                 working_root_event,
                 state.accounting.usage().total_charged,
                 state.last_accounting_refresh,
@@ -267,11 +266,7 @@ impl AutomaticNativeEditRuntime {
         if !self.inner.accepting_work.load(Ordering::Acquire) {
             return;
         }
-        let mut tasks = self
-            .inner
-            .network_tasks
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut tasks = self.inner.network_tasks.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         if tasks.contains_key(&identity) {
             return;
         }
@@ -403,10 +398,7 @@ impl AutomaticNativeEditRuntime {
                 return Ok(());
             }
             Err(error) => {
-                warn!(
-                    "Working file metadata check failed for target {}: {error}",
-                    identity.stable_hash()
-                );
+                warn!("Working file metadata check failed for target {}: {error}", identity.stable_hash());
                 self.clear_capture_wait(identity).await;
                 self.set_attention(identity, AttentionReason::WorkingFileUnreadable, None).await?;
                 self.defer_capture_storage(identity).await;
@@ -469,9 +461,7 @@ impl AutomaticNativeEditRuntime {
         }
 
         let newest_digest = session.queue.entries().last().map(|entry| entry.snapshot.content_digest.clone());
-        if (session.baseline_digest.as_ref() == Some(&observed) && session.queue.is_empty())
-            || newest_digest.as_ref() == Some(&observed)
-        {
+        if (session.baseline_digest.as_ref() == Some(&observed) && session.queue.is_empty()) || newest_digest.as_ref() == Some(&observed) {
             if session.attention.as_ref().is_some_and(|attention| {
                 matches!(
                     attention.reason,
@@ -1001,9 +991,7 @@ impl AutomaticNativeEditRuntime {
                 let target_lock = self.target_lock(identity).await;
                 let _target_guard = target_lock.lock().await;
                 let session = match self.load_session(identity).await {
-                    Some(session)
-                        if matches!(session.lifecycle, TargetLifecycle::Removed { .. }) && session.pending_grant_revocation =>
-                    {
+                    Some(session) if matches!(session.lifecycle, TargetLifecycle::Removed { .. }) && session.pending_grant_revocation => {
                         session
                     }
                     _ => return Ok(()),
@@ -1215,11 +1203,8 @@ impl AutomaticNativeEditRuntime {
                         self.reset_publication_backoff(&session.identity).await;
                     }
                     if !is_copy {
-                        self.defer_publication_backoff(
-                            &session.identity,
-                            original_error.and_then(NativeEditClientError::retry_after_ms),
-                        )
-                        .await;
+                        self.defer_publication_backoff(&session.identity, original_error.and_then(NativeEditClientError::retry_after_ms))
+                            .await;
                     }
                 }
             }
@@ -1449,8 +1434,7 @@ pub(super) fn should_refresh_worker_accounting(
     last_committed_generation != Some(current_generation)
         || has_active_sessions
         || working_root_event
-        || (total_charged > 0
-            && last_refresh.is_none_or(|last| now.saturating_duration_since(last) >= ACCOUNTING_IDLE_REFRESH_INTERVAL))
+        || (total_charged > 0 && last_refresh.is_none_or(|last| now.saturating_duration_since(last) >= ACCOUNTING_IDLE_REFRESH_INTERVAL))
 }
 
 #[cfg(any(windows, test))]
@@ -1701,8 +1685,9 @@ pub(super) fn network_error_attention(error: &NativeEditClientError) -> Option<A
     match error {
         NativeEditClientError::DestinationChanged { .. } => Some(AttentionReason::DestinationRevisionChanged),
         NativeEditClientError::AccessRevoked { .. } => Some(AttentionReason::WriteAccessRevoked),
-        NativeEditClientError::AuthorizationExpiredOrRevoked { .. }
-        | NativeEditClientError::ProxyAuthenticationRequired { .. } => Some(AttentionReason::AuthorizationRecoveryRequired),
+        NativeEditClientError::AuthorizationExpiredOrRevoked { .. } | NativeEditClientError::ProxyAuthenticationRequired { .. } => {
+            Some(AttentionReason::AuthorizationRecoveryRequired)
+        }
         NativeEditClientError::ContentConflict { .. } => Some(AttentionReason::ContentConflict),
         NativeEditClientError::UnsupportedOrUpgrade { .. } | NativeEditClientError::UnsupportedSmbPublication { .. } => {
             Some(AttentionReason::RemoteStateUnverified)
@@ -1718,8 +1703,9 @@ pub(super) fn network_error_attention(error: &NativeEditClientError) -> Option<A
 fn attention_for_client_error(error: &NativeEditClientError) -> AttentionReason {
     match error {
         NativeEditClientError::AccessRevoked { .. } => AttentionReason::WriteAccessRevoked,
-        NativeEditClientError::AuthorizationExpiredOrRevoked { .. }
-        | NativeEditClientError::ProxyAuthenticationRequired { .. } => AttentionReason::AuthorizationRecoveryRequired,
+        NativeEditClientError::AuthorizationExpiredOrRevoked { .. } | NativeEditClientError::ProxyAuthenticationRequired { .. } => {
+            AttentionReason::AuthorizationRecoveryRequired
+        }
         NativeEditClientError::DestinationChanged { .. } => AttentionReason::DestinationRevisionChanged,
         NativeEditClientError::ContentConflict { .. } => AttentionReason::ContentConflict,
         _ => AttentionReason::RemoteStateUnverified,

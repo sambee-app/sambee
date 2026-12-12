@@ -206,9 +206,9 @@ mod windows_impl {
 
 #[cfg(test)]
 mod tests {
-    use super::{remove_confirmed_file, RemovalExpectation};
     #[cfg(not(windows))]
     use super::SafeRemovalError;
+    use super::{remove_confirmed_file, RemovalExpectation};
     #[cfg(windows)]
     use crate::native_edit_safety::protected_capture::{capture_protected_file, CaptureLimits, CaptureRequest};
     #[cfg(not(windows))]

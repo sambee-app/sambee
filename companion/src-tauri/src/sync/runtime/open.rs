@@ -50,10 +50,7 @@ pub(super) struct NativeEditRoutingHints {
 #[cfg(windows)]
 enum ExistingSessionGrantUpdate {
     None,
-    RefreshAttached {
-        server_scope: String,
-        max_concurrency: u32,
-    },
+    RefreshAttached { server_scope: String, max_concurrency: u32 },
 }
 
 impl AutomaticNativeEditRuntime {

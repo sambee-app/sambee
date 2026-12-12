@@ -14,8 +14,8 @@ use crate::sync::runtime::{
     BulkRemovalScope,
 };
 use crate::sync::status_projection::{
-    project_overall_status, project_session_info, project_tray_snapshot, ProjectedActionId, ProjectedOverallStatus,
-    ProjectedSessionHealth, ProjectedSessionState, ProjectedTraySnapshot,
+    project_overall_status, project_session_info, project_tray_snapshot, ProjectedActionId, ProjectedOverallStatus, ProjectedSessionHealth,
+    ProjectedSessionState, ProjectedTraySnapshot,
 };
 
 const MAX_UI_SESSIONS: usize = 32;
@@ -265,9 +265,7 @@ pub async fn get_native_edit_status(
         });
     };
     let runtime = runtime_state.inner().clone();
-    runtime
-        .refresh_working_accounting_if_stale(STATUS_ACCOUNTING_REFRESH_MAX_AGE)
-        .await;
+    runtime.refresh_working_accounting_if_stale(STATUS_ACCOUNTING_REFRESH_MAX_AGE).await;
     let mut inventory = runtime.local_session_inventory().await;
     let migrations = runtime.unresolved_migrations().await;
     let startup_recovery_issue_count = runtime.recovery_issue_count().await;
@@ -307,11 +305,7 @@ pub async fn get_native_edit_status(
         .map(|(_, _, status)| status.clone())
         .collect();
     let reclaimable_bytes = retained_copies.iter().filter_map(|item| item.reclaimable_bytes).sum();
-    let sessions = indexed
-        .into_iter()
-        .take(MAX_UI_SESSIONS)
-        .map(|(_, _, status)| status)
-        .collect();
+    let sessions = indexed.into_iter().take(MAX_UI_SESSIONS).map(|(_, _, status)| status).collect();
 
     let migrations = migrations
         .into_iter()
@@ -398,10 +392,7 @@ pub async fn retry_native_edit_sync(app: AppHandle, session_id: String) -> Resul
             "Retry is unavailable for this state. Check the publication receipt or resolve the reported conflict first.".to_string(),
         );
     }
-    runtime
-        .retry_sync(&scope, &session_id)
-        .await
-        .map_err(|error| error.to_string())
+    runtime.retry_sync(&scope, &session_id).await.map_err(|error| error.to_string())
 }
 
 #[tauri::command]
@@ -720,7 +711,10 @@ mod tests {
             waiting_for_writer: true,
             ..test_session()
         };
-        assert_eq!(project_overall_status(&[session], 0, 0), LocalNativeEditOverallStatus::NeedsAttention);
+        assert_eq!(
+            project_overall_status(&[session], 0, 0),
+            LocalNativeEditOverallStatus::NeedsAttention
+        );
     }
 
     #[test]
@@ -779,7 +773,10 @@ mod tests {
             },
         ];
 
-        assert_eq!(choose_export_snapshot(&snapshots).map(|snap| snap.snapshot_id.as_str()), Some("snap-2"));
+        assert_eq!(
+            choose_export_snapshot(&snapshots).map(|snap| snap.snapshot_id.as_str()),
+            Some("snap-2")
+        );
     }
 
     #[test]

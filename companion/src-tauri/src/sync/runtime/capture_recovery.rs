@@ -117,9 +117,7 @@ pub(super) fn recover_pending_snapshot(
                 .ok_or_else(|| AutomaticRuntimeError::Rejected("The partial capture filename is invalid.".into()))?;
             let unverified_path = layout.partial_path(&session.identity, &unverified_name)?;
             promote_file_without_overwrite(&partial_path, &unverified_path)?;
-            Ok(PendingCaptureRecovery::Aborted {
-                retained_unverified: true,
-            })
+            Ok(PendingCaptureRecovery::Aborted { retained_unverified: true })
         }
     }
 }

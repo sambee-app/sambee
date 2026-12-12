@@ -789,7 +789,12 @@ impl PublicationAttempt {
         destination_revision: impl Into<String>,
         started_at_epoch_seconds: u64,
     ) -> Result<Self, AutomaticSyncError> {
-        Self::new_with_kind(save_id, destination_revision, started_at_epoch_seconds, PublicationAttemptKind::Target)
+        Self::new_with_kind(
+            save_id,
+            destination_revision,
+            started_at_epoch_seconds,
+            PublicationAttemptKind::Target,
+        )
     }
 
     /// Construct a bounded opaque Save as copy attempt reference.
@@ -799,7 +804,12 @@ impl PublicationAttempt {
         destination_revision: impl Into<String>,
         started_at_epoch_seconds: u64,
     ) -> Result<Self, AutomaticSyncError> {
-        Self::new_with_kind(save_id, destination_revision, started_at_epoch_seconds, PublicationAttemptKind::SaveAsCopy)
+        Self::new_with_kind(
+            save_id,
+            destination_revision,
+            started_at_epoch_seconds,
+            PublicationAttemptKind::SaveAsCopy,
+        )
     }
 
     fn new_with_kind(
@@ -1005,10 +1015,7 @@ impl AttentionReason {
     pub fn allows_confirmed_discard(&self) -> bool {
         matches!(
             self,
-            Self::ContentConflict
-                | Self::DestinationRevisionChanged
-                | Self::WriteAccessRevoked
-                | Self::SnapshotMissing
+            Self::ContentConflict | Self::DestinationRevisionChanged | Self::WriteAccessRevoked | Self::SnapshotMissing
         )
     }
 }
@@ -1230,7 +1237,9 @@ impl SaveGenerationQueue {
         let index = self
             .entries
             .iter()
-            .position(|entry| matches!(&entry.delivery, SnapshotDeliveryState::RetainedLocalOnly { attempt, .. } if attempt.save_id == save_id))
+            .position(
+                |entry| matches!(&entry.delivery, SnapshotDeliveryState::RetainedLocalOnly { attempt, .. } if attempt.save_id == save_id),
+            )
             .ok_or(AutomaticSyncError::MissingRecord("retired local-only snapshot"))?;
         Ok(self.entries.remove(index).snapshot)
     }
@@ -1986,12 +1995,7 @@ impl TargetSession {
     /// Resolve a conclusively non-retryable in-flight or uncertain save,
     /// returning its snapshot to never-sent so it remains exportable and
     /// recording the specific attention reason without leaving uncertainty stuck.
-    pub fn confirm_terminal_failure(
-        &mut self,
-        save_id: &str,
-        reason: AttentionReason,
-        now: u64,
-    ) -> Result<(), AutomaticSyncError> {
+    pub fn confirm_terminal_failure(&mut self, save_id: &str, reason: AttentionReason, now: u64) -> Result<(), AutomaticSyncError> {
         self.require_active()?;
         let snapshot_id = self.queue.confirm_terminal_failure(save_id)?.snapshot_id.clone();
         if self
@@ -2269,9 +2273,7 @@ impl TargetSession {
             .attention
             .as_ref()
             .is_some_and(|attention| !attention.reason.allows_clean_removal());
-        if attention_blocks_clean_removal
-            || (self.sync_phase == SyncPhase::NeedsAttention && self.attention.is_none())
-        {
+        if attention_blocks_clean_removal || (self.sync_phase == SyncPhase::NeedsAttention && self.attention.is_none()) {
             blockers.insert(RemovalBlocker::NeedsAttention);
         }
         if !check.file_identity_verified {
@@ -3043,9 +3045,7 @@ impl AutomaticTargetStore {
                 path: path.to_path_buf(),
                 source,
             },
-            BoundedReadError::TooLarge | BoundedReadError::Unsafe => AutomaticSyncError::CorruptJournal {
-                path: path.to_path_buf(),
-            },
+            BoundedReadError::TooLarge | BoundedReadError::Unsafe => AutomaticSyncError::CorruptJournal { path: path.to_path_buf() },
         })?;
         let envelope: TargetJournalEnvelope =
             serde_json::from_slice(&bytes).map_err(|_| AutomaticSyncError::CorruptJournal { path: path.to_path_buf() })?;
@@ -4790,7 +4790,9 @@ mod tests {
                 file_identity_verified: true,
                 app_in_use: Some(false),
             };
-            removed.mark_removed(&check, RemovalReason::UserRequested, 10 + index as u64).unwrap();
+            removed
+                .mark_removed(&check, RemovalReason::UserRequested, 10 + index as u64)
+                .unwrap();
             assert!(removed.grant.is_revoked());
             assert!(removed.grant.envelope().protected_bytes().is_empty());
             store.save(&removed).unwrap();
@@ -4948,9 +4950,7 @@ mod tests {
         auth_blocked.sync_phase = SyncPhase::NeedsAttention;
 
         assert_eq!(
-            auth_blocked
-                .confirm_attached_grant_authorization("server-scope-1", 2, 10)
-                .unwrap(),
+            auth_blocked.confirm_attached_grant_authorization("server-scope-1", 2, 10).unwrap(),
             StateTransitionResult::Changed
         );
         assert!(auth_blocked.attention.is_none());
@@ -4964,9 +4964,7 @@ mod tests {
             detected_at_epoch_seconds: 1,
         });
         conflict.sync_phase = SyncPhase::NeedsAttention;
-        conflict
-            .confirm_attached_grant_authorization("server-scope-1", 1, 10)
-            .unwrap();
+        conflict.confirm_attached_grant_authorization("server-scope-1", 1, 10).unwrap();
         assert_eq!(
             conflict.attention.as_ref().map(|attention| &attention.reason),
             Some(&AttentionReason::ContentConflict)
@@ -4984,21 +4982,12 @@ mod tests {
         target.sync_phase = SyncPhase::NeedsAttention;
 
         // Watching session cannot be retired.
-        assert_ne!(
-            target.missing_working_file_removal_eligibility(true),
-            RemovalEligibility::Eligible
-        );
+        assert_ne!(target.missing_working_file_removal_eligibility(true), RemovalEligibility::Eligible);
 
         target.stop_watching().unwrap();
         // Must confirm the working file is still absent.
-        assert_ne!(
-            target.missing_working_file_removal_eligibility(false),
-            RemovalEligibility::Eligible
-        );
-        assert_eq!(
-            target.missing_working_file_removal_eligibility(true),
-            RemovalEligibility::Eligible
-        );
+        assert_ne!(target.missing_working_file_removal_eligibility(false), RemovalEligibility::Eligible);
+        assert_eq!(target.missing_working_file_removal_eligibility(true), RemovalEligibility::Eligible);
 
         // Simulate offline server revocation: grant blob stays protected until retry succeeds.
         target.mark_removed_missing_working_file(true, false, 20).unwrap();

@@ -33,8 +33,7 @@ use crate::sync::runtime::{
     BulkRemovalOutcomeStatus, BulkRemovalScope,
 };
 use crate::sync::status_projection::{
-    project_overall_status, project_session_info, ProjectedActionId, ProjectedOverallStatus, ProjectedSessionHealth,
-    ProjectedSessionState,
+    project_overall_status, project_session_info, ProjectedActionId, ProjectedOverallStatus, ProjectedSessionHealth, ProjectedSessionState,
 };
 
 const CONTRACT_VERSION: u32 = 1;
@@ -587,9 +586,7 @@ impl NativeEditStatusService {
     ) -> Result<NativeEditStatus, NativeEditApiError> {
         let contract = self.probe_contract(scope, bearer).await;
         if let Some(runtime) = &self.runtime {
-            runtime
-                .refresh_working_accounting_if_stale(STATUS_ACCOUNTING_REFRESH_MAX_AGE)
-                .await;
+            runtime.refresh_working_accounting_if_stale(STATUS_ACCOUNTING_REFRESH_MAX_AGE).await;
         }
         let inventory = if let Some(runtime) = &self.runtime {
             runtime.inventory(&scope.runtime_scope()).await
@@ -643,11 +640,7 @@ impl NativeEditStatusService {
                 project_session(session, &control, &health).ok()
             })
             .collect::<Vec<_>>();
-        let sessions = all_projected_active
-            .iter()
-            .take(MAX_CURRENT_SESSIONS)
-            .cloned()
-            .collect::<Vec<_>>();
+        let sessions = all_projected_active.iter().take(MAX_CURRENT_SESSIONS).cloned().collect::<Vec<_>>();
         let recent_sessions = recent
             .iter()
             .filter_map(|session| {
@@ -667,10 +660,7 @@ impl NativeEditStatusService {
             && runtime_available
             && contract.server_contract_version == Some(CONTRACT_VERSION);
 
-        let reclaimable_bytes: u64 = all_projected_active
-            .iter()
-            .filter_map(|session| session.reclaimable_bytes)
-            .sum();
+        let reclaimable_bytes: u64 = all_projected_active.iter().filter_map(|session| session.reclaimable_bytes).sum();
 
         let storage = if let Some(runtime) = &self.runtime {
             let summary = runtime.storage_summary().await;
@@ -1321,8 +1311,7 @@ impl ContractAssessment {
                 && matches!(
                     self.code,
                     "companion_server_update_required" | "server_contract_unsupported" | "server_contract_invalid"
-                ))
-        {
+                )) {
             NativeEditConnectionState::UpdateRequired
         } else if self.supported {
             NativeEditConnectionState::Connected
@@ -1971,10 +1960,7 @@ async fn create_download_intent(
 ) -> Result<Json<NativeEditDownloadIntentResponse>, NativeEditApiError> {
     let (scope, _) = service.authorize_scope(&headers, &request.account_id, &request.server_url).await?;
     require_contract_request(request.contract_version)?;
-    service
-        .create_download_intent(&pairing, &scope, &session_id)
-        .await
-        .map(Json)
+    service.create_download_intent(&pairing, &scope, &session_id).await.map(Json)
 }
 
 fn require_contract_request(version: u32) -> Result<(), NativeEditApiError> {
@@ -2419,9 +2405,7 @@ mod tests {
                     }
                 }),
             )
-            .merge(
-                routes::<RouteState>().layer(middleware::from_fn_with_state(Arc::clone(&pairing), auth::require_auth)),
-            )
+            .merge(routes::<RouteState>().layer(middleware::from_fn_with_state(Arc::clone(&pairing), auth::require_auth)))
             .with_state(RouteState {
                 service,
                 pairing: Arc::clone(&pairing),
@@ -2514,7 +2498,9 @@ mod tests {
                 ),
             ),
             (
-                format!("/api/native-edit/v1/sessions/{SESSION_ID}/download-intent").parse().unwrap(),
+                format!("/api/native-edit/v1/sessions/{SESSION_ID}/download-intent")
+                    .parse()
+                    .unwrap(),
                 Method::POST,
                 Body::from(
                     serde_json::to_vec(&serde_json::json!({
@@ -2977,10 +2963,7 @@ mod tests {
             server_url: origin.clone(),
             browser_origin: origin,
         };
-        let status = service
-            .status(&scope, &SensitiveBearer(ACCESS_TOKEN.to_string()))
-            .await
-            .unwrap();
+        let status = service.status(&scope, &SensitiveBearer(ACCESS_TOKEN.to_string())).await.unwrap();
         assert_eq!(status.overall_status, NativeEditOverallStatus::NeedsAttention);
         assert_eq!(status.sessions.len(), MAX_CURRENT_SESSIONS);
         assert_eq!(status.storage.as_ref().unwrap().retained_copies.len(), 70);
@@ -3185,10 +3168,8 @@ mod tests {
         // 1. Mint intent and redeem once -> streams exact bytes with safe download headers.
         let intent_response = router.clone().oneshot(make_intent_request()).await.unwrap();
         assert_eq!(intent_response.status(), StatusCode::OK);
-        let intent_body: serde_json::Value = serde_json::from_slice(
-            &to_bytes(intent_response.into_body(), usize::MAX).await.unwrap(),
-        )
-        .unwrap();
+        let intent_body: serde_json::Value =
+            serde_json::from_slice(&to_bytes(intent_response.into_body(), usize::MAX).await.unwrap()).unwrap();
         let download_url = intent_body["url"].as_str().unwrap().to_string();
         assert!(download_url.starts_with("/api/download-intents/"));
 
@@ -3218,10 +3199,8 @@ mod tests {
 
         // 3. Exact snapshot binding: if snapshot-v1 is superseded by snapshot-v2, redemption returns 404 (never substitutes v2).
         let intent2_resp = router.clone().oneshot(make_intent_request()).await.unwrap();
-        let intent2_url = serde_json::from_slice::<serde_json::Value>(
-            &to_bytes(intent2_resp.into_body(), usize::MAX).await.unwrap(),
-        )
-        .unwrap()["url"]
+        let intent2_url = serde_json::from_slice::<serde_json::Value>(&to_bytes(intent2_resp.into_body(), usize::MAX).await.unwrap())
+            .unwrap()["url"]
             .as_str()
             .unwrap()
             .to_string();
@@ -3247,21 +3226,13 @@ mod tests {
 
         // 4. Expired intent returns 404.
         let intent3_resp = router.clone().oneshot(make_intent_request()).await.unwrap();
-        let intent3_url = serde_json::from_slice::<serde_json::Value>(
-            &to_bytes(intent3_resp.into_body(), usize::MAX).await.unwrap(),
-        )
-        .unwrap()["url"]
+        let intent3_url = serde_json::from_slice::<serde_json::Value>(&to_bytes(intent3_resp.into_body(), usize::MAX).await.unwrap())
+            .unwrap()["url"]
             .as_str()
             .unwrap()
             .to_string();
         let token3 = intent3_url.strip_prefix("/api/download-intents/").unwrap().to_string();
-        pairing
-            .download_intents
-            .lock()
-            .unwrap()
-            .get_mut(&token3)
-            .unwrap()
-            .expires_at = Instant::now() - Duration::from_secs(1);
+        pairing.download_intents.lock().unwrap().get_mut(&token3).unwrap().expires_at = Instant::now() - Duration::from_secs(1);
         let expired = router
             .clone()
             .oneshot(Request::builder().uri(&intent3_url).body(Body::empty()).unwrap())
@@ -3271,10 +3242,8 @@ mod tests {
 
         // 5. Removed session returns 404 even if intent was minted while active.
         let intent4_resp = router.clone().oneshot(make_intent_request()).await.unwrap();
-        let intent4_url = serde_json::from_slice::<serde_json::Value>(
-            &to_bytes(intent4_resp.into_body(), usize::MAX).await.unwrap(),
-        )
-        .unwrap()["url"]
+        let intent4_url = serde_json::from_slice::<serde_json::Value>(&to_bytes(intent4_resp.into_body(), usize::MAX).await.unwrap())
+            .unwrap()["url"]
             .as_str()
             .unwrap()
             .to_string();
@@ -3292,10 +3261,8 @@ mod tests {
         // 6. Unpaired origin rejects redemption with 404.
         runtime.sessions.lock().unwrap()[0].lifecycle = TargetLifecycle::Active;
         let intent5_resp = router.clone().oneshot(make_intent_request()).await.unwrap();
-        let intent5_url = serde_json::from_slice::<serde_json::Value>(
-            &to_bytes(intent5_resp.into_body(), usize::MAX).await.unwrap(),
-        )
-        .unwrap()["url"]
+        let intent5_url = serde_json::from_slice::<serde_json::Value>(&to_bytes(intent5_resp.into_body(), usize::MAX).await.unwrap())
+            .unwrap()["url"]
             .as_str()
             .unwrap()
             .to_string();
@@ -3551,6 +3518,9 @@ mod tests {
             code: "supported",
             message: "Supported",
         };
-        assert_eq!(outdated_companion.connection_status().state, NativeEditConnectionState::UpdateRequired);
+        assert_eq!(
+            outdated_companion.connection_status().state,
+            NativeEditConnectionState::UpdateRequired
+        );
     }
 }

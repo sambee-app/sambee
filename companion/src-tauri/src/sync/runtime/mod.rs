@@ -617,10 +617,7 @@ impl AutomaticNativeEditRuntime {
         );
         if partials_sweep.unverified_files > 0 {
             report.recovery_issues += partials_sweep.unverified_files;
-            *report
-                .recovery_issue_kinds
-                .entry("unverified_capture".to_string())
-                .or_insert(0) += partials_sweep.unverified_files;
+            *report.recovery_issue_kinds.entry("unverified_capture".to_string()).or_insert(0) += partials_sweep.unverified_files;
         }
         for issue in &partials_sweep.issues {
             report.recovery_issues += 1;
@@ -1409,12 +1406,7 @@ fn session_view(
     journal_blocked: bool,
 ) -> AutomaticSessionView {
     let path = layout.managed_working_file_path(&session.identity, &session.local_name).ok();
-    let conflict_snapshot_bytes = session
-        .queue
-        .entries()
-        .iter()
-        .map(|entry| entry.snapshot.byte_length)
-        .sum();
+    let conflict_snapshot_bytes = session.queue.entries().iter().map(|entry| entry.snapshot.byte_length).sum();
     AutomaticSessionView {
         session_id: session.identity.stable_hash().to_string(),
         account_id: session.scope.account_scope.clone(),
@@ -1683,11 +1675,13 @@ pub(super) fn sweep_startup_partials(
         let opening_absent = store
             .initial_open_path(&identity)
             .is_ok_and(|path| matches!(std::fs::symlink_metadata(&path), Err(error) if error.kind() == ErrorKind::NotFound));
-        let journal_clean = layout.target_journal_path(&identity).is_ok_and(|path| match std::fs::symlink_metadata(&path) {
-            Err(error) if error.kind() == ErrorKind::NotFound => true,
-            Ok(meta) if meta.is_file() && !meta.file_type().is_symlink() => sessions.contains_key(&identity),
-            _ => false,
-        });
+        let journal_clean = layout
+            .target_journal_path(&identity)
+            .is_ok_and(|path| match std::fs::symlink_metadata(&path) {
+                Err(error) if error.kind() == ErrorKind::NotFound => true,
+                Ok(meta) if meta.is_file() && !meta.file_type().is_symlink() => sessions.contains_key(&identity),
+                _ => false,
+            });
         let target_eligible_for_partial_cleanup = !had_directory_or_limit_error
             && !issue_identities.contains(&identity)
             && opening_absent
@@ -1777,9 +1771,7 @@ mod tests {
         AttentionState, GrantMetadataReference, LocalOnlyReceiptOutcome, ProtectedSecretEnvelope, PublicationAttempt, SnapshotRecord,
         StorageAccounting, StorageEntryKind, VerifiedTargetScope,
     };
-    use crate::sync::native_edit_client::{
-        NativeEditGrantExchangeRequest, NativeEditPublicationCertainty, NativeEditSaveState,
-    };
+    use crate::sync::native_edit_client::{NativeEditGrantExchangeRequest, NativeEditPublicationCertainty, NativeEditSaveState};
 
     fn test_grant(label: &str) -> GrantMetadataReference {
         GrantMetadataReference::new(
@@ -2213,9 +2205,7 @@ mod tests {
         accounting
             .reserve_new_working_copy("res-1", session.identity.clone(), 400, 400, 10_000)
             .unwrap();
-        accounting
-            .set_reservation_partial_filename("res-1", active_partial)
-            .unwrap();
+        accounting.set_reservation_partial_filename("res-1", active_partial).unwrap();
 
         let sessions = BTreeMap::from([(session.identity.clone(), session.clone())]);
         let reservations = accounting.reservations().cloned().collect::<Vec<_>>();
@@ -2339,10 +2329,18 @@ mod tests {
         let (first_batch, first_dirty_all) = select_worker_batch_identities(&all, &mut cursor, &mut dirty, false, 16);
         assert_eq!(first_batch.len(), 16);
         assert!(!first_dirty_all);
-        assert_eq!(dirty.len(), 4, "the 4 unprocessed dirty targets must remain dirty for the next cycle");
+        assert_eq!(
+            dirty.len(),
+            4,
+            "the 4 unprocessed dirty targets must remain dirty for the next cycle"
+        );
 
         let (second_batch, _) = select_worker_batch_identities(&all, &mut cursor, &mut dirty, false, 16);
-        assert_eq!(dirty.len(), 0, "remaining 4 dirty targets must be scheduled and cleared in the next batch");
+        assert_eq!(
+            dirty.len(),
+            0,
+            "remaining 4 dirty targets must be scheduled and cleared in the next batch"
+        );
         assert!(second_batch.len() >= 4);
 
         // Repeated events on the first 16 targets must not starve targets 16..20.
@@ -2357,7 +2355,10 @@ mod tests {
         let (batch2, _) = select_worker_batch_identities(&all, &mut cursor, &mut dirty, false, 16);
         let batch2_ids: BTreeSet<&TargetIdentity> = batch2.iter().map(|(id, _)| id).collect();
         for tail in &all[16..20] {
-            assert!(batch2_ids.contains(tail), "tail dirty target must not be starved by repeated front events");
+            assert!(
+                batch2_ids.contains(tail),
+                "tail dirty target must not be starved by repeated front events"
+            );
         }
     }
 
@@ -2366,13 +2367,8 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let layout = AutomaticStorageLayout::from_app_data_directory(temp.path().canonicalize().unwrap()).unwrap();
         let session = test_retained_session("00000000-0000-0000-0000-000000000001", "https://sambee.example.com", 1);
-        let working_file = layout
-            .managed_working_file_path(&session.identity, &session.local_name)
-            .unwrap();
-        let sibling_file = layout
-            .target_working_directory(&session.identity)
-            .unwrap()
-            .join("~$report.docx");
+        let working_file = layout.managed_working_file_path(&session.identity, &session.local_name).unwrap();
+        let sibling_file = layout.target_working_directory(&session.identity).unwrap().join("~$report.docx");
 
         assert_eq!(
             target_identity_from_working_path(&layout.working_root(), &working_file),
@@ -2399,7 +2395,9 @@ mod tests {
         session.begin_capture("reservation", 1).unwrap();
         let snapshot = SnapshotRecord::new(1, ContentDigest::from_bytes(b"edited"), 6, 1).unwrap();
         session.complete_capture(snapshot.clone(), 1).unwrap();
-        assert!(session.try_begin_verified_publication(&snapshot, PublicationAttempt::new("save", "1", 2).unwrap()).unwrap());
+        assert!(session
+            .try_begin_verified_publication(&snapshot, PublicationAttempt::new("save", "1", 2).unwrap())
+            .unwrap());
         session.stop_watching().unwrap();
         assert!(session.queue.in_flight_save().is_some());
         assert_eq!(session.observation, ObservationState::NotWatching);
@@ -2424,7 +2422,9 @@ mod tests {
             file_identity_verified: true,
             app_in_use: Some(false),
         };
-        session.mark_removed(&check, super::super::automatic::RemovalReason::UserRequested, 2).unwrap();
+        session
+            .mark_removed(&check, super::super::automatic::RemovalReason::UserRequested, 2)
+            .unwrap();
         std::fs::write(&working_path, vec![b'w'; 128]).unwrap();
 
         let mut sessions = BTreeMap::new();
@@ -2698,9 +2698,7 @@ mod tests {
 
         assert_eq!(
             capture_recovery::recover_pending_snapshot(&layout, &full_session).unwrap(),
-            capture_recovery::PendingCaptureRecovery::Aborted {
-                retained_unverified: true
-            }
+            capture_recovery::PendingCaptureRecovery::Aborted { retained_unverified: true }
         );
         assert!(!full_partial.exists());
         assert_eq!(std::fs::read(&full_unverified).unwrap(), b"0123456789");
@@ -2759,11 +2757,22 @@ mod tests {
             .into_iter()
             .map(|session| (session.identity.clone(), session))
             .collect();
-        let sweep = sweep_startup_partials(&store, &loaded_map, &BTreeSet::new(), &[], &BTreeSet::new(), &inventory.issues, 1024);
+        let sweep = sweep_startup_partials(
+            &store,
+            &loaded_map,
+            &BTreeSet::new(),
+            &[],
+            &BTreeSet::new(),
+            &inventory.issues,
+            1024,
+        );
         assert_eq!(sweep.unverified_files, 1);
         assert_eq!(sweep.deleted_partials, 1);
         assert!(!orphan_writable.exists(), "confirmed-orphan writable partial must be deleted");
-        assert!(sealed_under_corrupt.exists(), "sealed partial next to corrupt journal must stay intact");
+        assert!(
+            sealed_under_corrupt.exists(),
+            "sealed partial next to corrupt journal must stay intact"
+        );
         assert!(
             writable_under_corrupt.exists(),
             "writable partial next to corrupt journal must stay intact"

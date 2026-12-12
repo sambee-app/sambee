@@ -2694,7 +2694,9 @@ class SMBBackend(StorageBackend):
                     if ntstatus == NtStatus.STATUS_FILE_IS_A_DIRECTORY:
                         return IsADirectoryError(errno.EISDIR, "The SMB destination is a directory", smb_target_path)
                     if ntstatus == NtStatus.STATUS_NOT_A_DIRECTORY:
-                        return NotADirectoryError(errno.ENOTDIR, "A parent component of the SMB destination is not a directory", smb_target_path)
+                        return NotADirectoryError(
+                            errno.ENOTDIR, "A parent component of the SMB destination is not a directory", smb_target_path
+                        )
                     if ntstatus in {
                         NtStatus.STATUS_SHARING_VIOLATION,
                         NtStatus.STATUS_DELETE_PENDING,

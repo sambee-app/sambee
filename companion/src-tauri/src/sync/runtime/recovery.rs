@@ -8,30 +8,30 @@ use log::warn;
 use uuid::Uuid;
 
 #[cfg(windows)]
+use super::AutomaticPublicationOutcome;
+#[cfg(windows)]
 use super::{capture_paths_for_working_copy, ActiveWorkGuard, MAX_CAPTURE_BYTES};
 use super::{
     epoch_seconds, observe_for_health, observe_working_file, safe_existing_legacy_path, AutomaticLocalSafety, AutomaticNativeEditRuntime,
     AutomaticRuntimeError, AutomaticRuntimeScope, BulkRemovalOutcome, BulkRemovalOutcomeStatus, BulkRemovalScope, SafeRemovalPreparation,
 };
+use crate::native_edit_safety::restart_manager;
 #[cfg(windows)]
-use super::AutomaticPublicationOutcome;
-use crate::sync::automatic::{
-    ObservationState, RemovalBlocker, RemovalCheck, RemovalEligibility, ResumeWatchingProof, ResumeWatchingRequest, StateTransitionResult,
-    TargetIdentity, TargetLifecycle,
-};
+use crate::native_edit_safety::safe_removal::{remove_confirmed_file, RemovalExpectation, SafeRemovalError};
 #[cfg(windows)]
 use crate::sync::automatic::{
     AttentionReason, AutomaticSyncError, NativeEditPublicationMode, PublicationAttemptKind, RemovalReason, TargetSession,
     WorkingFileObservation,
+};
+use crate::sync::automatic::{
+    ObservationState, RemovalBlocker, RemovalCheck, RemovalEligibility, ResumeWatchingProof, ResumeWatchingRequest, StateTransitionResult,
+    TargetIdentity, TargetLifecycle,
 };
 #[cfg(windows)]
 use crate::sync::native_edit_client::{
     NativeEditClient, NativeEditClientError, NativeEditGrantExchangeRequest, NativeEditId, NativeEditPublicationCertainty,
     NativeEditSaveIntentRequest, NativeEditSaveState, NativeEditSha256,
 };
-use crate::native_edit_safety::restart_manager;
-#[cfg(windows)]
-use crate::native_edit_safety::safe_removal::{remove_confirmed_file, RemovalExpectation, SafeRemovalError};
 
 impl AutomaticNativeEditRuntime {
     /// Fence later capture and publication attempts without discarding existing work.
@@ -495,9 +495,7 @@ impl AutomaticNativeEditRuntime {
                             AutomaticRuntimeError::Rejected(format!("Application-use verification stopped unexpectedly: {error}"))
                         })?
                         .map_err(|error| {
-                            AutomaticRuntimeError::Rejected(format!(
-                                "Application-use verification failed; no file was removed: {error}"
-                            ))
+                            AutomaticRuntimeError::Rejected(format!("Application-use verification failed; no file was removed: {error}"))
                         })?;
                     if !applications.is_empty() {
                         return Err(AutomaticRuntimeError::Rejected(
@@ -644,9 +642,7 @@ impl AutomaticNativeEditRuntime {
                 let selected_relative = capture_paths.selected;
                 tokio::task::spawn_blocking(move || remove_confirmed_file(&workspace, &selected_relative, expectation))
                     .await
-                    .map_err(|error| {
-                        AutomaticRuntimeError::Rejected(format!("Protected discard task stopped unexpectedly: {error}"))
-                    })??;
+                    .map_err(|error| AutomaticRuntimeError::Rejected(format!("Protected discard task stopped unexpectedly: {error}")))??;
 
                 session.mark_discarded_with_revocation(&check, confirmed_discard_without_copy, false, epoch_seconds())?;
                 self.persist_session(&session).await?;
@@ -663,10 +659,7 @@ impl AutomaticNativeEditRuntime {
     /// Remove every eligible stopped, confirmed-clean local copy within the
     /// explicit caller scope. Browser callers must always pass
     /// `BulkRemovalScope::AccountServer`.
-    pub async fn remove_stopped_local_copies(
-        &self,
-        scope: BulkRemovalScope<'_>,
-    ) -> Result<Vec<BulkRemovalOutcome>, AutomaticRuntimeError> {
+    pub async fn remove_stopped_local_copies(&self, scope: BulkRemovalScope<'_>) -> Result<Vec<BulkRemovalOutcome>, AutomaticRuntimeError> {
         self.require_accepting()?;
         let mut sessions = match scope {
             BulkRemovalScope::AccountServer(account_scope) => self.session_inventory(account_scope).await,
@@ -777,9 +770,7 @@ impl AutomaticNativeEditRuntime {
                 true
             }
             Err(error) => {
-                warn!(
-                    "Could not revoke background grant on server yet; Companion will retry automatically in the background: {error}"
-                );
+                warn!("Could not revoke background grant on server yet; Companion will retry automatically in the background: {error}");
                 false
             }
         }

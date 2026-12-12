@@ -8,9 +8,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::sync::automatic::{AttentionReason, DiscardReview, ObservationState, SyncPhase, TargetLifecycle};
-use crate::sync::runtime::{
-    AutomaticApplicationUse, AutomaticLocalSafety, AutomaticSessionControl, AutomaticSessionView,
-};
+use crate::sync::runtime::{AutomaticApplicationUse, AutomaticLocalSafety, AutomaticSessionControl, AutomaticSessionView};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -226,11 +224,7 @@ pub fn project_session_state_only(view: &AutomaticSessionView) -> ProjectedSessi
     if view.sync_phase == SyncPhase::Publishing {
         return ProjectedSessionState::Syncing;
     }
-    if view.waiting_for_writer
-        || view.sync_phase == SyncPhase::Capturing
-        || view.has_pending_capture
-        || view.pending_snapshots > 0
-    {
+    if view.waiting_for_writer || view.sync_phase == SyncPhase::Capturing || view.has_pending_capture || view.pending_snapshots > 0 {
         return ProjectedSessionState::WaitingToSync;
     }
     if view.observation == ObservationState::NotWatching {
@@ -255,9 +249,10 @@ pub fn project_session_info(
             reclaimable_bytes: None,
             discard_reclaimable_bytes: None,
             discard_review: None,
-            actions: control.download_snapshot_id.as_ref().map_or_else(Vec::new, |_| {
-                vec![projected_action(ProjectedActionId::DownloadEditedCopy, false)]
-            }),
+            actions: control
+                .download_snapshot_id
+                .as_ref()
+                .map_or_else(Vec::new, |_| vec![projected_action(ProjectedActionId::DownloadEditedCopy, false)]),
         };
     }
     let removable = is_clean_removal_safe(view, control, health);
@@ -272,14 +267,7 @@ pub fn project_session_info(
     } else {
         None
     };
-    let actions = build_projected_actions(
-        view,
-        control,
-        automatic_smb_supported,
-        removable,
-        missing_removable,
-        discard_review,
-    );
+    let actions = build_projected_actions(view, control, automatic_smb_supported, removable, missing_removable, discard_review);
     ProjectedSessionInfo {
         state,
         reason_code,
@@ -427,11 +415,7 @@ pub fn attention_reason(reason: &AttentionReason) -> (&'static str, &'static str
     }
 }
 
-fn is_clean_removal_safe(
-    view: &AutomaticSessionView,
-    control: &AutomaticSessionControl,
-    health: &ProjectedSessionHealth,
-) -> bool {
+fn is_clean_removal_safe(view: &AutomaticSessionView, control: &AutomaticSessionControl, health: &ProjectedSessionHealth) -> bool {
     !matches!(view.lifecycle, TargetLifecycle::Removed { .. })
         && view.observation == ObservationState::NotWatching
         && health.local_safety == AutomaticLocalSafety::VerifiedSafe
@@ -443,17 +427,10 @@ fn is_clean_removal_safe(
         && !view.has_pending_capture
         && !control.has_pending_capture
         && view.pending_snapshots == 0
-        && view
-            .needs_attention
-            .as_ref()
-            .is_none_or(AttentionReason::allows_clean_removal)
+        && view.needs_attention.as_ref().is_none_or(AttentionReason::allows_clean_removal)
 }
 
-fn is_missing_file_removal_safe(
-    view: &AutomaticSessionView,
-    control: &AutomaticSessionControl,
-    health: &ProjectedSessionHealth,
-) -> bool {
+fn is_missing_file_removal_safe(view: &AutomaticSessionView, control: &AutomaticSessionControl, health: &ProjectedSessionHealth) -> bool {
     !matches!(view.lifecycle, TargetLifecycle::Removed { .. })
         && view.observation == ObservationState::NotWatching
         && view.needs_attention == Some(AttentionReason::WorkingFileMissing)
@@ -477,10 +454,7 @@ fn is_conflict_discard_safe(
     automatic_smb_supported
         && !matches!(view.lifecycle, TargetLifecycle::Removed { .. })
         && view.observation == ObservationState::NotWatching
-        && view
-            .needs_attention
-            .as_ref()
-            .is_some_and(AttentionReason::allows_confirmed_discard)
+        && view.needs_attention.as_ref().is_some_and(AttentionReason::allows_confirmed_discard)
         && !matches!(health.app_use, AutomaticApplicationUse::InUse(_))
         && !view.has_uncertain_publication
         && control.uncertain_save_id.is_none()
@@ -720,7 +694,10 @@ mod tests {
         view.size_bytes = None;
         let control = AutomaticSessionControl::default();
         let projected = project_session_info(&view, &control, &ProjectedSessionHealth::unavailable(), true);
-        assert!(projected.actions.iter().any(|action| action.id == ProjectedActionId::RemoveLocalCopy));
+        assert!(projected
+            .actions
+            .iter()
+            .any(|action| action.id == ProjectedActionId::RemoveLocalCopy));
         assert_eq!(projected.reclaimable_bytes, None);
 
         // If an unresolved snapshot exists, missing-file retirement must NOT be offered.
