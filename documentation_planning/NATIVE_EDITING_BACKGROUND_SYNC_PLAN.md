@@ -618,5 +618,3 @@ Add or update automated tests for:
 - Async accounting interleaving and idle sibling refresh: concurrent `reserve_*`, `set_reservation_partial_filename`, `release_reservation`, and `commit_reservation` calls invalidate in-flight `spawn_blocking` accounting scans with zero double-counting; external sibling changes after session removal still refresh on the 60-second idle interval and on status open.
 - Version gate and chunked streaming: `"4.0.0"` is accepted while `"3.0.22"` is rejected; ASGI chunks > 1 MiB stream cleanly with bounded memory and backpressure.
 - Browser localization and scoped bulk removal: confirmation dialogs show no duplicated English copy, session reasons and bulk storage outcomes localize by code, and browser bulk removal never touches sessions outside its verified account/server scope.
-
-

@@ -235,6 +235,17 @@ impl ThemeState {
 // Deep-link handler
 // ─────────────────────────────────────────────────────────────────────────────
 
+fn show_deep_link_error(app: &tauri::AppHandle, message: &str) {
+    use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+
+    let title = native_i18n::NativeLocale::from_app(app).text("statusTitle");
+    app.dialog()
+        .message(message)
+        .title(title)
+        .kind(MessageDialogKind::Error)
+        .show(|_| {});
+}
+
 //
 // handle_deep_links
 //
@@ -265,9 +276,9 @@ fn handle_deep_links(app: &tauri::AppHandle, urls: Vec<url::Url>) {
                 let app_handle = app.clone();
                 tauri::async_runtime::spawn(async move {
                     let Some(runtime) = app_handle.try_state::<sync::automatic_runtime::AutomaticNativeEditRuntime>() else {
-                        let message = "Automatic native-edit runtime is unavailable. Restart Companion and retry.".to_string();
+                        let message = "Automatic native-edit runtime is unavailable. Restart Companion and retry.";
                         error!("{message}");
-                        let _ = app_handle.emit("notification", serde_json::json!({ "message": message }));
+                        show_deep_link_error(&app_handle, message);
                         return;
                     };
                     let runtime = runtime.inner().clone();
@@ -275,7 +286,7 @@ fn handle_deep_links(app: &tauri::AppHandle, urls: Vec<url::Url>) {
                         Ok(outcome) => info!("{}", outcome.message),
                         Err(e) => {
                             error!("Automatic native-edit open failed: {e}");
-                            let _ = app_handle.emit("notification", serde_json::json!({ "message": e.to_string() }));
+                            show_deep_link_error(&app_handle, &e.to_string());
                         }
                     }
                 });

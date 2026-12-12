@@ -2258,3 +2258,49 @@ async def test_validated_request_chunks_slices_large_asgi_chunks_with_backpressu
     assert produced_chunks == 2
     assert b"".join(slices) == payload
 
+
+def test_save_as_copy_succeeds_while_prior_target_publication_is_uncertain(
+    client: TestClient,
+    auth_headers_admin: dict[str, str],
+    test_connection: Connection,
+    memory_native_edit_backend: MemoryNativeEditBackend,
+) -> None:
+    memory_native_edit_backend.interrupt_after_dispatch = True
+    grant = issue_grant(client, auth_headers_admin, test_connection)
+    lock = acquire_lock(client, grant)
+    uncertain_save_id, _ = create_intent(client, lock, b"uncertain")
+    lost_reply = upload_content(client, lock, uncertain_save_id, b"uncertain")
+    assert lost_reply.status_code == 503
+    assert lost_reply.json()["detail"]["code"] == "publication_result_unknown"
+
+    memory_native_edit_backend.interrupt_after_dispatch = False
+    copy_content = b"preserved conflict copy"
+    copy_save_id = uuid.uuid4()
+    copy_intent = client.post(
+        f"{BASE_URL}/publications/save-as-copy/intents",
+        headers=grant_headers(grant),
+        json={
+            "save_id": str(copy_save_id),
+            "destination_revision": grant["destination_revision"],
+            "content_sha256": hashlib.sha256(copy_content).hexdigest(),
+            "content_size": len(copy_content),
+            "publication_mode": "save_as_copy",
+            "baseline_sha256": hashlib.sha256(b"baseline").hexdigest(),
+        },
+    )
+    assert copy_intent.status_code == 200
+    assert copy_intent.json()["destination"]["publication_path"] == "docs/report (conflict copy).docx"
+
+    copy_upload = client.put(
+        f"{BASE_URL}/publications/save-as-copy/{copy_save_id}/content",
+        content=copy_content,
+        headers={
+            **grant_headers(grant),
+            "Content-Type": "application/octet-stream",
+            "Content-Length": str(len(copy_content)),
+        },
+    )
+    assert copy_upload.status_code == 200
+    assert copy_upload.json()["state"] == "published"
+    assert memory_native_edit_backend.last_destination == "docs/report (conflict copy).docx"
+    assert memory_native_edit_backend.last_replace is False

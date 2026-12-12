@@ -1196,11 +1196,9 @@ impl AutomaticNativeEditRuntime {
             }
             LocalOnlyReceiptOutcome::Failed => {
                 let failure = receipt.failure_code.as_deref();
-                let fenced_rejection = original_error
-                    .filter(|_| failure == Some("cancelled_before_upload"))
-                    .filter(|error| is_confirmed_non_uncertain_error(error) && !retry_publication_error(error));
-                if !is_copy && (!receipt.failure_retryable && failure != Some("destination_conflict") || fenced_rejection.is_some()) {
-                    let reason = fenced_rejection.map_or_else(|| attention_for_failure_code(failure), attention_for_client_error);
+                let fenced_attention = fenced_rejection_attention(failure, original_error);
+                if !is_copy && (!receipt.failure_retryable && failure != Some("destination_conflict") || fenced_attention.is_some()) {
+                    let reason = fenced_attention.unwrap_or_else(|| attention_for_failure_code(failure));
                     session.confirm_terminal_failure(&save_id, reason, now)?;
                     self.persist_session(session).await?;
                     self.reset_publication_backoff(&session.identity).await;
@@ -1300,19 +1298,8 @@ impl AutomaticNativeEditRuntime {
         identity: &TargetIdentity,
         error: &NativeEditClientError,
     ) -> Result<(), AutomaticRuntimeError> {
-        if matches!(error, NativeEditClientError::DestinationChanged { .. }) {
-            self.set_attention(identity, AttentionReason::DestinationRevisionChanged, None)
-                .await
-        } else if matches!(error, NativeEditClientError::AccessRevoked { .. }) {
-            self.set_attention(identity, AttentionReason::WriteAccessRevoked, None).await
-        } else if matches!(
-            error,
-            NativeEditClientError::AuthorizationExpiredOrRevoked { .. } | NativeEditClientError::ProxyAuthenticationRequired { .. }
-        ) {
-            self.set_attention(identity, AttentionReason::AuthorizationRecoveryRequired, None)
-                .await
-        } else if matches!(error, NativeEditClientError::ContentConflict { .. }) {
-            self.set_attention(identity, AttentionReason::ContentConflict, None).await
+        if let Some(reason) = network_error_attention(error) {
+            self.set_attention(identity, reason, None).await
         } else {
             self.defer_publication_backoff(identity, error.retry_after_ms()).await;
             Ok(())
@@ -1642,7 +1629,7 @@ fn receipt_not_found(error: &NativeEditClientError) -> bool {
     matches!(error, NativeEditClientError::BackendRejected { problem, .. } if problem.code.as_deref() == Some("receipt_not_found"))
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 fn retry_publication_error(error: &NativeEditClientError) -> bool {
     error.is_request_replay_safe()
         || matches!(error, NativeEditClientError::LockConflictOrLost { .. })
@@ -1669,7 +1656,7 @@ pub(super) fn classify_local_only_receipt(
     }
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 fn is_confirmed_non_uncertain_error(error: &NativeEditClientError) -> bool {
     matches!(
         error,
@@ -1687,7 +1674,47 @@ fn is_confirmed_non_uncertain_error(error: &NativeEditClientError) -> bool {
     )
 }
 
-#[cfg(windows)]
+/// Classify a fenced `cancelled_before_upload` receipt whose triggering error
+/// should pause publication with attention rather than retry indefinitely.
+#[cfg(any(windows, test))]
+pub(super) fn fenced_rejection_attention(
+    failure_code: Option<&str>,
+    original_error: Option<&NativeEditClientError>,
+) -> Option<AttentionReason> {
+    if failure_code != Some("cancelled_before_upload") {
+        return None;
+    }
+    let error = original_error?;
+    if (is_confirmed_non_uncertain_error(error) && !retry_publication_error(error))
+        || matches!(error, NativeEditClientError::ResultUncertain { .. })
+    {
+        Some(attention_for_client_error(error))
+    } else {
+        None
+    }
+}
+
+/// Classify non-retryable lock or receipt errors into a durable attention
+/// state, leaving transient and 5xx errors in exponential backoff.
+#[cfg(any(windows, test))]
+pub(super) fn network_error_attention(error: &NativeEditClientError) -> Option<AttentionReason> {
+    match error {
+        NativeEditClientError::DestinationChanged { .. } => Some(AttentionReason::DestinationRevisionChanged),
+        NativeEditClientError::AccessRevoked { .. } => Some(AttentionReason::WriteAccessRevoked),
+        NativeEditClientError::AuthorizationExpiredOrRevoked { .. }
+        | NativeEditClientError::ProxyAuthenticationRequired { .. } => Some(AttentionReason::AuthorizationRecoveryRequired),
+        NativeEditClientError::ContentConflict { .. } => Some(AttentionReason::ContentConflict),
+        NativeEditClientError::UnsupportedOrUpgrade { .. } | NativeEditClientError::UnsupportedSmbPublication { .. } => {
+            Some(AttentionReason::RemoteStateUnverified)
+        }
+        NativeEditClientError::BackendRejected { problem, .. } if problem.status < 500 && !problem.recoverable => {
+            Some(AttentionReason::RemoteStateUnverified)
+        }
+        _ => None,
+    }
+}
+
+#[cfg(any(windows, test))]
 fn attention_for_client_error(error: &NativeEditClientError) -> AttentionReason {
     match error {
         NativeEditClientError::AccessRevoked { .. } => AttentionReason::WriteAccessRevoked,

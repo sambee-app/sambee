@@ -2995,4 +2995,108 @@ mod tests {
             "removed sessions must never export snapshots"
         );
     }
+
+    #[test]
+    fn fenced_rejection_attention_pauses_on_result_uncertain_and_keeps_retryable_errors_retryable() {
+        use crate::sync::native_edit_client::NativeEditBackendProblem;
+
+        let prior_uncertain = NativeEditClientError::ResultUncertain {
+            operation: "publication intent",
+            save_id: None,
+            message: "A prior save for this target has unresolved publication state.".to_string(),
+        };
+        assert_eq!(
+            worker::fenced_rejection_attention(Some("cancelled_before_upload"), Some(&prior_uncertain)),
+            Some(AttentionReason::RemoteStateUnverified)
+        );
+        // Only a cancelled_before_upload fence triggers this classification.
+        assert_eq!(
+            worker::fenced_rejection_attention(Some("staging_timeout"), Some(&prior_uncertain)),
+            None
+        );
+
+        let retryable = NativeEditClientError::RetryablePreDispatch {
+            operation: "publication intent",
+            message: "temporary".to_string(),
+            retry_after_ms: None,
+            source: None,
+        };
+        assert_eq!(
+            worker::fenced_rejection_attention(Some("cancelled_before_upload"), Some(&retryable)),
+            None
+        );
+
+        let lock_conflict = NativeEditClientError::LockConflictOrLost {
+            problem: NativeEditBackendProblem {
+                status: 409,
+                code: Some("lock_conflict".to_string()),
+                message: "locked".to_string(),
+                recoverable: true,
+                mutation_uncertain: false,
+                retry_after_ms: None,
+            },
+        };
+        assert_eq!(
+            worker::fenced_rejection_attention(Some("cancelled_before_upload"), Some(&lock_conflict)),
+            None
+        );
+    }
+
+    #[test]
+    fn network_error_attention_surfaces_permanent_4xx_426_501_and_keeps_5xx_in_backoff() {
+        use crate::sync::native_edit_client::NativeEditBackendProblem;
+
+        let problem = |status: u16, code: Option<&str>, recoverable: bool| NativeEditBackendProblem {
+            status,
+            code: code.map(str::to_string),
+            message: "error".to_string(),
+            recoverable,
+            mutation_uncertain: false,
+            retry_after_ms: None,
+        };
+
+        assert_eq!(
+            worker::network_error_attention(&NativeEditClientError::UnsupportedOrUpgrade {
+                problem: problem(426, Some("companion_version_unsupported"), false),
+            }),
+            Some(AttentionReason::RemoteStateUnverified)
+        );
+        assert_eq!(
+            worker::network_error_attention(&NativeEditClientError::UnsupportedSmbPublication {
+                problem: problem(501, Some("protected_publication_unsupported"), false),
+            }),
+            Some(AttentionReason::RemoteStateUnverified)
+        );
+        assert_eq!(
+            worker::network_error_attention(&NativeEditClientError::BackendRejected {
+                operation: "lock acquire",
+                problem: problem(404, None, false),
+            }),
+            Some(AttentionReason::RemoteStateUnverified)
+        );
+        assert_eq!(
+            worker::network_error_attention(&NativeEditClientError::BackendRejected {
+                operation: "lock acquire",
+                problem: problem(409, Some("smb_target_unverified"), false),
+            }),
+            Some(AttentionReason::RemoteStateUnverified)
+        );
+        // Transient 5xx proxy/backend responses must remain in exponential backoff.
+        assert_eq!(
+            worker::network_error_attention(&NativeEditClientError::BackendRejected {
+                operation: "lock acquire",
+                problem: problem(502, None, false),
+            }),
+            None
+        );
+        assert_eq!(
+            worker::network_error_attention(&NativeEditClientError::RetryablePreDispatch {
+                operation: "lock acquire",
+                message: "temporary".to_string(),
+                retry_after_ms: Some(1000),
+                source: None,
+            }),
+            None
+        );
+    }
 }

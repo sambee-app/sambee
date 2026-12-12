@@ -149,13 +149,15 @@ fn latest_snapshot(
 }
 
 fn choose_export_snapshot(snapshots: &[AutomaticSnapshotView]) -> Option<&AutomaticSnapshotView> {
-    latest_snapshot(snapshots, |state| {
-        matches!(
-            state,
-            SnapshotDeliveryState::Uncertain { .. } | SnapshotDeliveryState::RetainedLocalOnly { .. }
-        )
-    })
-    .or_else(|| latest_snapshot(snapshots, |_| true))
+    snapshots.iter().max_by_key(|snapshot| snapshot.capture_generation)
+}
+
+fn suggested_export_filename(session: &AutomaticSessionView) -> &str {
+    if session.local_name_adjusted {
+        &session.local_name
+    } else {
+        &session.original_name
+    }
 }
 
 fn status_window_visible(window: &WebviewWindow) -> bool {
@@ -447,7 +449,7 @@ pub async fn export_native_edit_copy(app: AppHandle, session_id: String) -> Resu
         .map_err(|error| error.to_string())?;
     let snapshot =
         choose_export_snapshot(&snapshots).ok_or_else(|| "No immutable edited copy is currently available for export.".to_string())?;
-    let Some(destination) = choose_export_path(&app, &session.original_name).await? else {
+    let Some(destination) = choose_export_path(&app, suggested_export_filename(&session)).await? else {
         return Ok(false);
     };
     runtime
@@ -750,5 +752,45 @@ mod tests {
         ] {
             assert!(!source.contains(command), "legacy/removed command remains registered: {command}");
         }
+    }
+
+    #[test]
+    fn choose_export_snapshot_selects_newest_generation_over_older_uncertain_snapshot() {
+        use crate::sync::automatic::PublicationAttempt;
+
+        let uncertain_attempt = PublicationAttempt::new("save-1", "1", 10).unwrap();
+        let snapshots = vec![
+            AutomaticSnapshotView {
+                snapshot_id: "snap-1".to_string(),
+                capture_generation: 1,
+                content_sha256: "sha256:1111".to_string(),
+                byte_length: 10,
+                state: SnapshotDeliveryState::Uncertain {
+                    attempt: uncertain_attempt,
+                    became_uncertain_at_epoch_seconds: 11,
+                },
+            },
+            AutomaticSnapshotView {
+                snapshot_id: "snap-2".to_string(),
+                capture_generation: 2,
+                content_sha256: "sha256:2222".to_string(),
+                byte_length: 20,
+                state: SnapshotDeliveryState::NeverSent,
+            },
+        ];
+
+        assert_eq!(choose_export_snapshot(&snapshots).map(|snap| snap.snapshot_id.as_str()), Some("snap-2"));
+    }
+
+    #[test]
+    fn suggested_export_filename_uses_adjusted_local_name_when_present() {
+        let mut session = test_session();
+        session.original_name = "C:report?.docx".to_string();
+        session.local_name = "C_report_.docx".to_string();
+        session.local_name_adjusted = false;
+        assert_eq!(suggested_export_filename(&session), "C:report?.docx");
+
+        session.local_name_adjusted = true;
+        assert_eq!(suggested_export_filename(&session), "C_report_.docx");
     }
 }

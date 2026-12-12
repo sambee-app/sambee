@@ -2207,33 +2207,6 @@ async def create_native_edit_save_as_copy_intent(
         receipt = session.exec(select(NativeEditPublicationReceipt).where(NativeEditPublicationReceipt.save_id == existing.save_id)).first()
         return _publication_response(existing, receipt, reused=True)
 
-    unresolved_target = session.exec(
-        select(NativeEditSaveIntent)
-        .where(NativeEditSaveIntent.user_id == context.user.id)
-        .where(NativeEditSaveIntent.device_id == context.grant.device_id)
-        .where(NativeEditSaveIntent.connection_id == context.grant.connection_id)
-        .where(NativeEditSaveIntent.destination_revision == context.grant.destination_revision)
-        .where(NativeEditSaveIntent.target_path == context.grant.target_path)
-        .where(NativeEditSaveIntent.publication_mode != NativeEditPublicationMode.SAVE_AS_COPY)
-        .where(
-            col(NativeEditSaveIntent.state).in_(
-                [
-                    NativeEditSaveState.STREAMING,
-                    NativeEditSaveState.DISPATCHING,
-                    NativeEditSaveState.UNCERTAIN,
-                ]
-            )
-        )
-    ).first()
-    if unresolved_target is not None:
-        _raise_native_edit_error(
-            status_code=status.HTTP_409_CONFLICT,
-            code="publication_result_unknown",
-            message="A prior save for this target has unresolved publication state. Receipt lookup is required before another upload.",
-            mutation_uncertain=True,
-            recoverable=True,
-        )
-
     try:
         destination_path = await _choose_save_as_copy_destination(connection, context.grant.target_path)
     except (FileNotFoundError, PermissionError, NotADirectoryError, TimeoutError) as error:
