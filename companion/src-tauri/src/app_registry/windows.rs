@@ -827,6 +827,9 @@ fn invoke_assoc_handler_in_sta(extension: &str, handler_identifier: &str, file_p
     use log::info;
     use windows::Win32::System::Com::IDataObject;
 
+    let normalized_file_path = crate::commands::open_file::normalize_windows_launch_path(file_path);
+    let file_path = normalized_file_path.as_str();
+
     info!(
         "invoke_assoc_handler: extension={:?}, handler_identifier={:?}, file={:?}",
         extension, handler_identifier, file_path

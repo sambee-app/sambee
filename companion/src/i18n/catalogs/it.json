@@ -182,7 +182,8 @@
       "syncing": "Sincronizzazione",
       "waiting": "In attesa di sincronizzazione",
       "watching": "Copia locale monitorata",
-      "ready": "Pronto"
+      "ready": "Pronto",
+      "legacy_recovery_needs_attention": "Il recupero delle modifiche precedenti richiede attenzione"
     },
     "sessions": {
       "title": "Retained copies",
@@ -302,6 +303,7 @@
     "recovery": {
       "title": "Ripristino locale richiesto",
       "description": "Companion ha rilevato {{count}} problema/i di ripristino locale all’avvio (ad esempio un registro danneggiato, un’acquisizione non verificata o un errore di accesso allo spazio di archiviazione). Controlla i log di Companion e segui la procedura manuale di ripristino locale nel riferimento di supporto di Sambee Companion."
-    }
+    },
+    "legacyRecoverySummary": "Esporta o elimina gli elementi precedenti qui sotto per rimuovere questo avviso. Nessuna sessione di sincronizzazione attiva richiede attenzione."
   }
 }

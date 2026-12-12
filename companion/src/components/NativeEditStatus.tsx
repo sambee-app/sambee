@@ -411,6 +411,19 @@ export function NativeEditStatus({ onClose }: NativeEditStatusProps) {
   const extraRetainedCopies = allRetainedCopies.filter((session) => !listedSessionIds.has(session.sessionId));
   const totalReclaimableBytes =
     status?.reclaimableBytes ?? allRetainedCopies.reduce((sum, session) => sum + (session.reclaimableBytes ?? 0), 0);
+  const hasSessionAttention = [...allRetainedCopies, ...(status?.sessions ?? [])].some(
+    (session) =>
+      session.state === "needs_attention" ||
+      session.needsAttention !== null ||
+      session.hasUncertainPublication ||
+      session.hasLocalOnlyPause ||
+      session.syncPhase === "needs_attention"
+  );
+  const isLegacyRecoveryOnlyAttention =
+    status?.overall === "needs_attention" &&
+    status.migrations.length > 0 &&
+    (status.startupRecoveryIssueCount ?? 0) === 0 &&
+    !hasSessionAttention;
 
   const confirmationSession = pendingConfirmation?.kind === "session" ? pendingConfirmation.session : undefined;
   const confirmationChanged =
@@ -468,13 +481,19 @@ export function NativeEditStatus({ onClose }: NativeEditStatusProps) {
         <>
           <section class={`native-edit-status__summary native-edit-status__summary--${status?.overall ?? "ready"}`}>
             <div>
-              <strong>{translate(`nativeEditStatus.overall.${status?.overall ?? "ready"}`)}</strong>
+              <strong>
+                {isLegacyRecoveryOnlyAttention
+                  ? translate("nativeEditStatus.overall.legacy_recovery_needs_attention")
+                  : translate(`nativeEditStatus.overall.${status?.overall ?? "ready"}`)}
+              </strong>
               <p>
                 {!status?.runtimeAvailable
                   ? translate("nativeEditStatus.runtimeUnavailable")
-                  : status?.automaticSmbSupported
-                    ? translate("nativeEditStatus.summary")
-                    : translate("nativeEditStatus.windowsOnly")}
+                  : isLegacyRecoveryOnlyAttention
+                    ? translate("nativeEditStatus.legacyRecoverySummary")
+                    : status?.automaticSmbSupported
+                      ? translate("nativeEditStatus.summary")
+                      : translate("nativeEditStatus.windowsOnly")}
               </p>
             </div>
             <button type="button" onClick={() => void refresh({ includeDialogDetails: true, clearFeedback: true })} disabled={loading}>

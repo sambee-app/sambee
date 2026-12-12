@@ -182,7 +182,8 @@
       "syncing": "Wird synchronisiert",
       "waiting": "Warten auf Synchronisierung",
       "watching": "Lokale Kopie wird überwacht",
-      "ready": "Bereit"
+      "ready": "Bereit",
+      "legacy_recovery_needs_attention": "Wiederherstellung früherer Bearbeitungen erfordert Aufmerksamkeit"
     },
     "sessions": {
       "title": "Retained copies",
@@ -302,6 +303,7 @@
     "recovery": {
       "title": "Lokale Wiederherstellung erforderlich",
       "description": "Companion hat beim Start {{count}} lokales Wiederherstellungsproblem / lokale Wiederherstellungsprobleme gefunden (z. B. ein beschädigtes Journal, eine nicht überprüfte Erfassung oder einen Speicherzugriffsfehler). Prüfen Sie die Companion-Protokolle und folgen Sie der manuellen lokalen Wiederherstellung in der Sambee Companion Support Reference."
-    }
+    },
+    "legacyRecoverySummary": "Exportieren oder verwerfen Sie die folgenden älteren Einträge, um diesen Hinweis zu entfernen. Keine aktiven Synchronisierungssitzungen erfordern Aufmerksamkeit."
   }
 }

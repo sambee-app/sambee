@@ -13,6 +13,12 @@ use crate::commands::app_picker::{PendingAppSelections, SelectedApp};
 
 const APP_PREFERENCES_STORE_FILE: &str = "app-preferences.json";
 const APP_PREFERENCES_KEY: &str = "appPreferences";
+#[cfg(any(target_os = "windows", test))]
+const WINDOWS_EXTENDED_PATH_PREFIX: &str = r"\\?\";
+#[cfg(any(target_os = "windows", test))]
+const WINDOWS_EXTENDED_UNC_PATH_PREFIX: &str = r"\\?\UNC\";
+#[cfg(any(target_os = "windows", test))]
+const WINDOWS_UNC_PATH_PREFIX: &str = r"\\";
 
 fn launch_explicit_app(app: &AppHandle, app_executable: &str, path: &str) -> Result<(), String> {
     let _child = app.shell().command(app_executable).arg(path).spawn().map_err(|error| {
@@ -22,11 +28,34 @@ fn launch_explicit_app(app: &AppHandle, app_executable: &str, path: &str) -> Res
     Ok(())
 }
 
-#[cfg(target_os = "windows")]
-fn should_skip_explicit_windows_launch(app_executable: &str, handler_id: Option<&str>) -> bool {
-    let normalized_executable = app_executable.replace('/', "\\").to_ascii_lowercase();
-    let has_opaque_handler = handler_id.is_some_and(|value| !value.is_empty() && value.contains(':'));
-    has_opaque_handler || normalized_executable.contains("\\windowsapps\\")
+/// Strip Windows verbatim (`\\?\`) prefixes for standard drive and UNC paths so
+/// Shell APIs (`SHCreateItemFromParsingName`) and desktop apps accept the path.
+#[cfg(any(target_os = "windows", test))]
+pub(crate) fn normalize_windows_launch_path(path: &str) -> String {
+    if let Some(unc_rest) = path.strip_prefix(WINDOWS_EXTENDED_UNC_PATH_PREFIX) {
+        return format!("{WINDOWS_UNC_PATH_PREFIX}{unc_rest}");
+    }
+    if let Some(rest) = path.strip_prefix(WINDOWS_EXTENDED_PATH_PREFIX) {
+        let bytes = rest.as_bytes();
+        if bytes.len() >= 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && bytes[2] == b'\\' {
+            return rest.to_string();
+        }
+    }
+    path.to_string()
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn should_skip_explicit_windows_launch(app_executable: &str, _handler_id: Option<&str>) -> bool {
+    let normalized_executable = app_executable.trim().replace('/', "\\").to_ascii_lowercase();
+    if normalized_executable.is_empty() || normalized_executable.contains("\\windowsapps\\") {
+        return true;
+    }
+    // Packaged AppUserModelIDs (for example "Vendor.App_hash!App") and non-path
+    // identifiers cannot be launched directly via CreateProcess.
+    let bytes = normalized_executable.as_bytes();
+    let looks_like_drive_path = bytes.len() >= 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && bytes[2] == b'\\';
+    let looks_like_unc_path = normalized_executable.starts_with(WINDOWS_UNC_PATH_PREFIX);
+    !(looks_like_drive_path || looks_like_unc_path)
 }
 
 fn normalize_executable_for_matching(executable: &str) -> String {
@@ -89,9 +118,15 @@ fn resolve_preferred_app_selection(app: &AppHandle, extension: &str) -> Option<S
 
 /// Open one verified local working copy in the selected native application.
 pub async fn open_in_native_app(app: &AppHandle, local_path: &Path, app_executable: &str, handler_id: Option<&str>) -> Result<(), String> {
-    let path_str = local_path
+    let raw_path_str = local_path
         .to_str()
         .ok_or_else(|| "The native application could not open this file name.".to_string())?;
+    #[cfg(target_os = "windows")]
+    let normalized_path = normalize_windows_launch_path(raw_path_str);
+    #[cfg(target_os = "windows")]
+    let path_str = normalized_path.as_str();
+    #[cfg(not(target_os = "windows"))]
+    let path_str = raw_path_str;
 
     debug!(
         "Opening local working copy with executable={:?}, handler={:?}",
@@ -308,5 +343,45 @@ mod tests {
     #[test]
     fn empty_executable_does_not_resolve_an_app() {
         assert!(select_preferred_app_from_candidates(Some(""), &[]).is_none());
+    }
+
+    #[test]
+    fn normalize_windows_launch_path_strips_verbatim_drive_and_unc_prefixes() {
+        assert_eq!(
+            normalize_windows_launch_path(r"\\?\D:\temp\2026-12-12 Schweitzer.pdf"),
+            r"D:\temp\2026-12-12 Schweitzer.pdf"
+        );
+        assert_eq!(
+            normalize_windows_launch_path(r"\\?\UNC\server\share\report.pdf"),
+            r"\\server\share\report.pdf"
+        );
+        assert_eq!(
+            normalize_windows_launch_path(r"\\?\GLOBALROOT\Device\HarddiskVolume1\report.pdf"),
+            r"\\?\GLOBALROOT\Device\HarddiskVolume1\report.pdf"
+        );
+        assert_eq!(
+            normalize_windows_launch_path(r"D:\temp\report.pdf"),
+            r"D:\temp\report.pdf"
+        );
+    }
+
+    #[test]
+    fn should_skip_explicit_windows_launch_allows_win32_apps_with_handler_ids() {
+        assert!(!should_skip_explicit_windows_launch(
+            r"C:\Program Files\PDF-XChange\PDF Editor\PXCEditor.exe",
+            Some(r"handler-name:C:\Program Files\PDF-XChange\PDF Editor\PXCEditor.exe"),
+        ));
+        assert!(!should_skip_explicit_windows_launch(
+            r"C:\Program Files\PDF-XChange\PDF Editor\PXCEditor.exe",
+            Some("progid:PDFXEdit.PDF"),
+        ));
+        assert!(should_skip_explicit_windows_launch(
+            r"C:\Program Files\WindowsApps\Microsoft.Windows.Photos_2024\Photos.exe",
+            Some(r"handler-name:C:\Program Files\WindowsApps\Microsoft.Windows.Photos_2024\Photos.exe"),
+        ));
+        assert!(should_skip_explicit_windows_launch(
+            "Microsoft.Windows.Photos_8wekyb3d8bbwe!App",
+            Some("handler-name:Microsoft.Windows.Photos_8wekyb3d8bbwe!App"),
+        ));
     }
 }

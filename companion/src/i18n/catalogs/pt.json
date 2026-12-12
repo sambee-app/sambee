@@ -182,7 +182,8 @@
       "syncing": "Sincronizando",
       "waiting": "Aguardando sincronização",
       "watching": "Observando a cópia local",
-      "ready": "Pronto"
+      "ready": "Pronto",
+      "legacy_recovery_needs_attention": "A recuperação de edições anteriores precisa de atenção"
     },
     "sessions": {
       "title": "Retained copies",
@@ -302,6 +303,7 @@
     "recovery": {
       "title": "Atenção à recuperação local",
       "description": "O Companion encontrou {{count}} problema(s) de recuperação local na inicialização (como um registro corrompido, uma captura não verificada ou um erro de acesso ao armazenamento). Verifique os logs do Companion e siga o procedimento manual de recuperação local na Referência de suporte do Sambee Companion."
-    }
+    },
+    "legacyRecoverySummary": "Exporte ou descarte os itens anteriores abaixo para limpar este aviso. Nenhuma sessão de sincronização ativa precisa de atenção."
   }
 }

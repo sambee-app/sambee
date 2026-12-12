@@ -2308,6 +2308,68 @@ mod tests {
     }
 
     #[test]
+    fn reconcile_migration_journal_discards_missing_and_unmodified_records_but_keeps_modified() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("sambee-companion");
+
+        let make_record = |id: &str, create_file: bool, write_sidecar: bool, same_mtime: bool| {
+            let op_dir = root.join(id);
+            std::fs::create_dir_all(&op_dir).unwrap();
+            let working = op_dir.join(format!("{id}-copy.docx"));
+            if create_file {
+                std::fs::write(&working, b"content").unwrap();
+            }
+            let sidecar_path = op_dir.join("operation.json");
+            if write_sidecar {
+                let file_mtime = std::fs::metadata(&working)
+                    .and_then(|m| m.modified())
+                    .unwrap_or_else(|_| SystemTime::now());
+                let original_mtime = if same_mtime {
+                    file_mtime
+                } else {
+                    file_mtime - std::time::Duration::from_secs(60)
+                };
+                let sidecar = serde_json::json!({
+                    "id": id,
+                    "server_url": "https://sambee.example.com",
+                    "connection_id": "conn-1",
+                    "remote_path": format!("/docs/{id}.docx"),
+                    "local_path": working,
+                    "original_mtime": original_mtime,
+                    "status": { "kind": "Editing" },
+                });
+                std::fs::write(&sidecar_path, serde_json::to_vec(&sidecar).unwrap()).unwrap();
+            }
+            migration::MigrationRecord {
+                migration_id: id.to_string(),
+                source_sidecar: sidecar_path,
+                local_working_path: working,
+                original_name: format!("{id}.docx"),
+                state: MigrationState::NeedsRecovery,
+                reason: "legacy".to_string(),
+            }
+        };
+
+        let mut journal = migration::MigrationJournal {
+            format_version: RUNTIME_FORMAT_VERSION,
+            scan_complete: true,
+            records: vec![
+                make_record("missing", false, true, false),
+                make_record("unmodified", true, true, true),
+                make_record("no-sidecar", true, false, false),
+                make_record("modified", true, true, false),
+            ],
+        };
+
+        assert!(migration::reconcile_migration_journal(&mut journal));
+        assert_eq!(journal.records[0].state, MigrationState::Discarded);
+        assert_eq!(journal.records[1].state, MigrationState::Discarded);
+        assert_eq!(journal.records[2].state, MigrationState::NeedsRecovery);
+        assert_eq!(journal.records[3].state, MigrationState::NeedsRecovery);
+        assert!(!migration::reconcile_migration_journal(&mut journal));
+    }
+
+    #[test]
     fn dirty_target_set_preserves_unprocessed_targets_across_batch_slices() {
         let mut all = Vec::new();
         for index in 0..20 {
