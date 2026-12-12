@@ -3262,7 +3262,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
           if (result.status === "outcome_unknown") {
             outcomeUnknown = true;
             outcomeUnknownMessage =
-              result.effects.destination === "mutated" && result.effects.source === "unknown"
+              result.uncertainPhase === "source_delete" || (result.effects.destination === "mutated" && result.effects.source === "unknown")
                 ? t("fileBrowser.copyMove.errorOutcomeUnknownSourceDelete")
                 : t("fileBrowser.copyMove.errorOutcomeUnknownPublication");
             throw new Error(outcomeUnknownMessage);

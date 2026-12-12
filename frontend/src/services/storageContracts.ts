@@ -161,7 +161,7 @@ export type ContentTransferResult =
       effects: { source: "unchanged" | "mutated"; destination: "unchanged" | "mutated" };
       error: { code: "source_delete_failed"; detail: string };
     }
-  | { status: "outcome_unknown"; replaced: boolean; effects: StorageMutationEffects }
+  | { status: "outcome_unknown"; replaced: boolean; effects: StorageMutationEffects; uncertainPhase?: "publication" | "source_delete" }
   | { status: "failed"; replaced: boolean; effects: StorageMutationEffects; error: StorageOperationError }
   | { status: "cancelled"; replaced: boolean; effects: StorageMutationEffects };
 

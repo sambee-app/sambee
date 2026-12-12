@@ -2493,6 +2493,7 @@ class ApiService {
             status: "outcome_unknown",
             replaced: false,
             effects: { source: "unchanged", destination: "unknown" },
+            uncertainPhase: "publication",
           },
         };
       }
@@ -2529,6 +2530,7 @@ class ApiService {
         status: "outcome_unknown",
         replaced: destinationResult.replaced,
         effects: { source: "unknown", destination: "mutated" },
+        uncertainPhase: "source_delete",
       };
     };
 
@@ -2540,9 +2542,18 @@ class ApiService {
     }
 
     const deleteUrl = `${getBaseUrl(sourceConnectionId)}/browse/${getBrowseSegment(sourceConnectionId)}/remove-verified-file`;
+    let headers: Record<string, string>;
+    try {
+      headers = await this.getTransferFetchHeaders(sourceConnectionId, "POST", deleteUrl);
+    } catch {
+      return retained("The copy succeeded, and the original file was kept because deletion could not be signed.");
+    }
+    if (signal?.aborted) {
+      return retained("Move was cancelled after destination publication; the original file was kept.");
+    }
+
     let response: Response;
     try {
-      const headers = await this.getTransferFetchHeaders(sourceConnectionId, "POST", deleteUrl);
       response = await fetch(deleteUrl, {
         method: "POST",
         headers: { ...headers, "Content-Type": "application/json" },

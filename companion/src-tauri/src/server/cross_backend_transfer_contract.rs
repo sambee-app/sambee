@@ -15,6 +15,7 @@ const CONTRACT_JSON: &str = include_str!("../../../../shared/cross-backend-trans
 
 pub const SOURCE_FINGERPRINT_HEADER: &str = "x-sambee-source-fingerprint";
 pub const SOURCE_CHANGED_CODE: &str = "source_changed";
+pub const MUTATION_UNCERTAIN_CODE: &str = "mutation_uncertain";
 pub const INVALID_REQUEST_CODE: &str = "invalid_request";
 
 #[derive(Debug, Deserialize)]
@@ -197,6 +198,7 @@ pub enum VerifiedDeleteError {
     AccessDenied,
     NotAFile,
     SourceChanged,
+    MutationUncertain(String),
     Io(std::io::Error),
 }
 
@@ -232,9 +234,63 @@ pub fn parse_local_source_fingerprint(raw: &str) -> Result<LocalSourceFingerprin
 }
 
 #[cfg(unix)]
+fn renameat_noreplace(parent_fd: std::os::fd::RawFd, old_name: &std::ffi::CStr, new_name: &std::ffi::CStr) -> std::io::Result<()> {
+    #[cfg(target_os = "linux")]
+    let rc = unsafe { libc::renameat2(parent_fd, old_name.as_ptr(), parent_fd, new_name.as_ptr(), libc::RENAME_NOREPLACE) };
+    #[cfg(target_os = "macos")]
+    let rc = unsafe { libc::renameatx_np(parent_fd, old_name.as_ptr(), parent_fd, new_name.as_ptr(), libc::RENAME_EXCL) };
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    let rc = {
+        let _ = (parent_fd, old_name, new_name);
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "No-replace renameat is unsupported on this platform",
+        ));
+    };
+    if rc == 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
+}
+
+#[cfg(unix)]
+fn stat_matches_unix_fingerprint(
+    stat_buf: &libc::stat,
+    expected_dev: u64,
+    expected_ino: u64,
+    expected_size: u64,
+    expected_mtime_ns: i128,
+) -> Result<(), VerifiedDeleteError> {
+    if (stat_buf.st_mode & libc::S_IFMT) != libc::S_IFREG {
+        return Err(VerifiedDeleteError::NotAFile);
+    }
+    #[allow(clippy::unnecessary_cast)]
+    let current_dev = stat_buf.st_dev as u64;
+    #[allow(clippy::unnecessary_cast)]
+    let current_ino = stat_buf.st_ino as u64;
+    let current_size = u64::try_from(stat_buf.st_size).unwrap_or(0);
+    let current_mtime_ns = (stat_buf.st_mtime as i128) * 1_000_000_000 + (stat_buf.st_mtime_nsec as i128);
+    if (current_dev, current_ino, current_size, current_mtime_ns) != (expected_dev, expected_ino, expected_size, expected_mtime_ns) {
+        return Err(VerifiedDeleteError::SourceChanged);
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
 pub fn remove_verified_regular_file(target: &Path, fingerprint: &str) -> Result<(), VerifiedDeleteError> {
+    remove_verified_regular_file_with_hooks(target, fingerprint, || {}, || {})
+}
+
+#[cfg(unix)]
+fn remove_verified_regular_file_with_hooks(
+    target: &Path,
+    fingerprint: &str,
+    after_precheck: impl FnOnce(),
+    after_quarantine: impl FnOnce(),
+) -> Result<(), VerifiedDeleteError> {
     use std::ffi::CString;
-    use std::os::fd::{FromRawFd, OwnedFd};
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
     use std::os::unix::ffi::OsStrExt;
 
     let LocalSourceFingerprint::Unix {
@@ -261,28 +317,46 @@ pub fn remove_verified_regular_file(target: &Path, fingerprint: &str) -> Result<
         return Err(map_unix_errno(std::io::Error::last_os_error()));
     }
     let parent_fd = unsafe { OwnedFd::from_raw_fd(raw_parent_fd) };
-    use std::os::fd::AsRawFd;
 
+    // 1. Fast-fail before any directory mutation if the entry already changed or is not a regular file.
     let mut stat_buf: libc::stat = unsafe { std::mem::zeroed() };
     let stat_rc = unsafe { libc::fstatat(parent_fd.as_raw_fd(), name_cstr.as_ptr(), &mut stat_buf, libc::AT_SYMLINK_NOFOLLOW) };
     if stat_rc != 0 {
         return Err(map_unix_errno(std::io::Error::last_os_error()));
     }
+    stat_matches_unix_fingerprint(&stat_buf, expected_dev, expected_ino, expected_size, expected_mtime_ns)?;
 
-    if (stat_buf.st_mode & libc::S_IFMT) != libc::S_IFREG {
-        return Err(VerifiedDeleteError::NotAFile);
+    after_precheck();
+
+    // 2. Move the entry to a private sibling in the same directory so unlinkat can never delete a concurrent replacement at `name`.
+    let quarantine_string = format!(".sambee-del-{}", uuid::Uuid::new_v4());
+    let quarantine_cstr = CString::new(quarantine_string.as_bytes())
+        .map_err(|_| VerifiedDeleteError::Io(std::io::Error::new(std::io::ErrorKind::InvalidInput, "Invalid quarantine name")))?;
+    renameat_noreplace(parent_fd.as_raw_fd(), &name_cstr, &quarantine_cstr).map_err(map_unix_errno)?;
+
+    after_quarantine();
+
+    // 3. Re-verify the quarantined entry; delete only if it still matches, otherwise restore it without deleting.
+    let mut quarantined_stat: libc::stat = unsafe { std::mem::zeroed() };
+    let q_rc = unsafe { libc::fstatat(parent_fd.as_raw_fd(), quarantine_cstr.as_ptr(), &mut quarantined_stat, libc::AT_SYMLINK_NOFOLLOW) };
+    if q_rc != 0 {
+        return Err(VerifiedDeleteError::MutationUncertain(
+            "Could not verify the source file before deletion. Check the source folder.".to_string(),
+        ));
     }
 
-    let current_dev = stat_buf.st_dev as u64;
-    let current_ino = stat_buf.st_ino as u64;
-    let current_size = u64::try_from(stat_buf.st_size).unwrap_or(0);
-    let current_mtime_ns = (stat_buf.st_mtime as i128) * 1_000_000_000 + (stat_buf.st_mtime_nsec as i128);
-
-    if (current_dev, current_ino, current_size, current_mtime_ns) != (expected_dev, expected_ino, expected_size, expected_mtime_ns) {
-        return Err(VerifiedDeleteError::SourceChanged);
+    if let Err(mismatch_err) =
+        stat_matches_unix_fingerprint(&quarantined_stat, expected_dev, expected_ino, expected_size, expected_mtime_ns)
+    {
+        return match renameat_noreplace(parent_fd.as_raw_fd(), &quarantine_cstr, &name_cstr) {
+            Ok(()) => Err(mismatch_err),
+            Err(_) => Err(VerifiedDeleteError::MutationUncertain(
+                "The source file changed during move cleanup and could not be restored automatically. Check the source folder.".to_string(),
+            )),
+        };
     }
 
-    let unlink_rc = unsafe { libc::unlinkat(parent_fd.as_raw_fd(), name_cstr.as_ptr(), 0) };
+    let unlink_rc = unsafe { libc::unlinkat(parent_fd.as_raw_fd(), quarantine_cstr.as_ptr(), 0) };
     if unlink_rc != 0 {
         return Err(map_unix_errno(std::io::Error::last_os_error()));
     }
@@ -602,5 +676,75 @@ mod tests {
             remove_verified_regular_file(&modified, "not-a-valid-fp"),
             Err(VerifiedDeleteError::InvalidFingerprint(_))
         ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unix_verified_delete_quarantine_protects_concurrent_replacement() {
+        let dir = tempfile::tempdir().unwrap();
+
+        // Case A: another process atomically replaces `target` after initial fstatat and before quarantine rename.
+        // The replacement must be restored at `target`, no quarantine file remains, and SourceChanged is returned.
+        let target = dir.path().join("raced.txt");
+        std::fs::write(&target, b"original").unwrap();
+        let file = File::open(&target).unwrap();
+        let meta = file.metadata().unwrap();
+        let fp = fingerprint_from_opened_file(&file, &meta).unwrap();
+        drop(file);
+
+        let replacement = dir.path().join("replacement.tmp");
+        let target_clone = target.clone();
+        let err = remove_verified_regular_file_with_hooks(
+            &target,
+            &fp,
+            || {
+                std::fs::write(&replacement, b"new-content").unwrap();
+                std::fs::rename(&replacement, &target_clone).unwrap();
+            },
+            || {},
+        )
+        .unwrap_err();
+        assert!(matches!(err, VerifiedDeleteError::SourceChanged));
+        assert_eq!(std::fs::read(&target).unwrap(), b"new-content");
+        let leftover: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|e| e.file_name().to_string_lossy().starts_with(".sambee-del-"))
+            .collect();
+        assert!(leftover.is_empty());
+
+        // Case B: replacement happens before quarantine AND a third file appears at `target` before restore.
+        // Neither file may be deleted; MutationUncertain must be returned.
+        let target2 = dir.path().join("double-raced.txt");
+        std::fs::write(&target2, b"original-2").unwrap();
+        let file2 = File::open(&target2).unwrap();
+        let meta2 = file2.metadata().unwrap();
+        let fp2 = fingerprint_from_opened_file(&file2, &meta2).unwrap();
+        drop(file2);
+
+        let rep2_tmp = dir.path().join("rep2.tmp");
+        let t2_a = target2.clone();
+        let t2_b = target2.clone();
+        let err2 = remove_verified_regular_file_with_hooks(
+            &target2,
+            &fp2,
+            || {
+                std::fs::write(&rep2_tmp, b"replacement-v1").unwrap();
+                std::fs::rename(&rep2_tmp, &t2_a).unwrap();
+            },
+            || {
+                std::fs::write(&t2_b, b"replacement-v2").unwrap();
+            },
+        )
+        .unwrap_err();
+        assert!(matches!(err2, VerifiedDeleteError::MutationUncertain(_)));
+        assert_eq!(std::fs::read(&target2).unwrap(), b"replacement-v2");
+        let quarantined: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|e| e.file_name().to_string_lossy().starts_with(".sambee-del-"))
+            .collect();
+        assert_eq!(quarantined.len(), 1);
+        assert_eq!(std::fs::read(quarantined[0].path()).unwrap(), b"replacement-v1");
     }
 }

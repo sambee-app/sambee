@@ -750,3 +750,152 @@ async def test_smb_stage_cleanup_on_cancellation_and_precommit_vs_commit_uncerta
     assert closed == [True]
     assert len(removed_paths) == 1
     assert ".file.bin.sambee-stage-" in removed_paths[0]
+
+
+@pytest.mark.asyncio
+async def test_smb_remove_verified_file_opens_handle_once_and_deletes_while_open() -> None:
+    """Confirm SMBFileIO is opened before SMBFileTransaction so delete runs on the same open file_id."""
+    from smbclient._os import FileAttributes
+    from smbprotocol.file_info import FileBasicInformation, FileInternalInformation, FileStandardInformation
+    from smbprotocol.open import SMB2CreateRequest, SMB2QueryInfoRequest, SMB2SetInfoRequest, SMB2SetInfoResponse
+
+    backend = SMBBackend(host="smb.local", share_name="share", username="u", password="p")
+    expected_fp = format_smb_source_fingerprint(777, 128, 134000000000000000)
+
+    def _run_case(*, file_attributes: int = FileAttributes.FILE_ATTRIBUTE_NORMAL, index_number: int = 777) -> dict[str, Any]:
+        events: list[str] = []
+        set_info_called_while_open: list[bool] = []
+        compound_request_types: list[list[type]] = []
+
+        class _FakeConnection:
+            def send_compound(self, msgs: list[Any], sid: int, tid: int, related: bool = True) -> list[Any]:
+                compound_request_types.append([type(m) for m in msgs])
+                return list(msgs)
+
+            def send(self, req: Any, sid: int, tid: int) -> Any:
+                assert isinstance(req, SMB2SetInfoRequest)
+                events.append("set_info")
+                set_info_called_while_open.append(fake_open.connected and req["file_id"].get_value() == b"\x01" * 16)
+                if not fake_open.connected:
+                    raise RuntimeError("STATUS_FILE_CLOSED")
+                return req
+
+            def receive(self, req: Any) -> dict[str, Any]:
+                if isinstance(req, SMB2QueryInfoRequest):
+                    info_class = req["file_info_class"].get_value()
+                    if info_class == FileBasicInformation.INFO_CLASS:
+                        info = FileBasicInformation()
+                        info["last_write_time"] = 134000000000000000
+                        buf = info.pack()
+                    elif info_class == FileInternalInformation.INFO_CLASS:
+                        info = FileInternalInformation()
+                        info["index_number"] = index_number
+                        buf = info.pack()
+                    else:
+                        info = FileStandardInformation()
+                        info["end_of_file"] = 128
+                        info["directory"] = False
+                        buf = info.pack()
+                    from smbprotocol.open import SMB2QueryInfoResponse
+
+                    resp = SMB2QueryInfoResponse()
+                    resp["buffer"] = buf
+                    return {"data": MagicMock(get_value=lambda b=resp.pack(): b)}
+                if isinstance(req, SMB2SetInfoRequest):
+                    resp = SMB2SetInfoResponse()
+                    return {"data": MagicMock(get_value=lambda b=resp.pack(): b)}
+                raise AssertionError(f"Unexpected SMB request: {type(req)}")
+
+        fake_conn = _FakeConnection()
+        fake_tree = MagicMock()
+        fake_tree.session.session_id = 1
+        fake_tree.tree_connect_id = 2
+
+        class _FakeOpen:
+            def __init__(self, tree: Any, name: str) -> None:
+                self.tree_connect = tree
+                self.connection = fake_conn
+                self.connected = False
+                self.file_id = b"\x00" * 16
+                self.file_attributes: int | None = None
+
+            def create(self, *args: Any, send: bool = True, **kwargs: Any) -> Any:
+                req = SMB2CreateRequest()
+
+                def _unpack(_resp: Any) -> None:
+                    events.append("open")
+                    self.connected = True
+                    self.file_id = b"\x01" * 16
+                    self.file_attributes = file_attributes
+
+                if not send:
+                    return (req, _unpack)
+                _unpack(None)
+                return None
+
+            def close(self, send: bool = True) -> Any:
+                events.append("close")
+                self.connected = False
+                self.file_id = b"\x00" * 16
+                return None
+
+        fake_open = _FakeOpen(fake_tree, "doc.txt")
+
+        fake_pool = MagicMock()
+        fake_pool.connection_diagnostics.return_value = {}
+        fake_pool.generation_aborting.return_value = False
+
+        class _Lease:
+            async def __aenter__(self) -> None:
+                return None
+
+            async def __aexit__(self, *args: object) -> None:
+                return None
+
+        fake_pool.get_connection.return_value = _Lease()
+        return {
+            "events": events,
+            "set_info_called_while_open": set_info_called_while_open,
+            "compound_request_types": compound_request_types,
+            "fake_open": fake_open,
+            "fake_tree": fake_tree,
+            "fake_pool": fake_pool,
+        }
+
+    # 1. Happy path: open -> compound query_info (NO internal create/close) -> set_info while open -> close once.
+    case_ok = _run_case()
+    with (
+        patch("app.storage.smb.get_connection_pool", AsyncMock(return_value=case_ok["fake_pool"])),
+        patch("smbclient._io.get_smb_tree", return_value=(case_ok["fake_tree"], "doc.txt")),
+        patch("smbclient._io.Open", return_value=case_ok["fake_open"]),
+    ):
+        await backend.remove_verified_file("doc.txt", expected_fp)
+
+    assert case_ok["events"] == ["open", "set_info", "close"]
+    assert case_ok["set_info_called_while_open"] == [True]
+    # Compound 0 is opened.open() [SMB2CreateRequest]; compound 1 is query_info [3x SMB2QueryInfoRequest] without Create/Close.
+    assert len(case_ok["compound_request_types"]) == 2
+    assert case_ok["compound_request_types"][0] == [SMB2CreateRequest]
+    assert SMB2CreateRequest not in case_ok["compound_request_types"][1]
+
+    # 2. Reparse point detected immediately from opened handle attributes without sending set_info.
+    case_link = _run_case(file_attributes=FileAttributes.FILE_ATTRIBUTE_REPARSE_POINT)
+    with (
+        patch("app.storage.smb.get_connection_pool", AsyncMock(return_value=case_link["fake_pool"])),
+        patch("smbclient._io.get_smb_tree", return_value=(case_link["fake_tree"], "doc.txt")),
+        patch("smbclient._io.Open", return_value=case_link["fake_open"]),
+    ):
+        with pytest.raises(SMBNotARegularFileError):
+            await backend.remove_verified_file("doc.txt", expected_fp)
+    assert case_link["events"] == ["open", "close"]
+
+    # 3. Changed index_number raises SMBSourceChangedError without sending set_info.
+    case_changed = _run_case(index_number=999)
+    with (
+        patch("app.storage.smb.get_connection_pool", AsyncMock(return_value=case_changed["fake_pool"])),
+        patch("smbclient._io.get_smb_tree", return_value=(case_changed["fake_tree"], "doc.txt")),
+        patch("smbclient._io.Open", return_value=case_changed["fake_open"]),
+    ):
+        with pytest.raises(SMBSourceChangedError):
+            await backend.remove_verified_file("doc.txt", expected_fp)
+    assert case_changed["events"] == ["open", "close"]

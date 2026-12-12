@@ -58,7 +58,7 @@ use super::archive_sessions::{
 use super::auth;
 use super::cross_backend_transfer_contract::{
     contract_limits, fingerprint_from_opened_file, parse_start_message, parse_streaming_control_message, remove_verified_regular_file,
-    StartControlMessage, StreamingControlMessage, VerifiedDeleteError, INVALID_REQUEST_CODE, SOURCE_CHANGED_CODE,
+    StartControlMessage, StreamingControlMessage, VerifiedDeleteError, INVALID_REQUEST_CODE, MUTATION_UNCERTAIN_CODE, SOURCE_CHANGED_CODE,
     SOURCE_FINGERPRINT_HEADER,
 };
 use super::drives;
@@ -1611,6 +1611,7 @@ pub async fn browse_remove_verified_file(
                 VerifiedDeleteError::SourceChanged => {
                     ApiError::conflict_code("The source file changed after it was read.", SOURCE_CHANGED_CODE)
                 }
+                VerifiedDeleteError::MutationUncertain(message) => ApiError::conflict_code(message, MUTATION_UNCERTAIN_CODE),
                 VerifiedDeleteError::Io(io_error) => map_file_delete_io_error(io_error, &target),
             })
         })

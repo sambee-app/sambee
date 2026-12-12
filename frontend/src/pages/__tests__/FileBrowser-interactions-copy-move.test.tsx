@@ -386,6 +386,44 @@ describe("Browser Component - Interactions", () => {
       await waitFor(() => expect(screen.getByText(expectedText)).toBeInTheDocument());
     });
 
+    it("asks the user to check original removal when a later file in a directory move has uncertain source deletion", async () => {
+      const user = userEvent.setup();
+      const folder = { ...regularTransferTestItems[0]!, name: "Documents", path: "Documents", type: FileType.DIRECTORY };
+      const firstFile = { ...regularTransferTestItems[0]!, name: "a.txt", path: "Documents/a.txt", type: FileType.FILE };
+      const secondFile = { ...regularTransferTestItems[0]!, name: "b.txt", path: "Documents/b.txt", type: FileType.FILE };
+      vi.mocked(api.listDirectory).mockImplementation(async (connectionId, path = "") => ({
+        path,
+        items: connectionId === "conn-1" ? (path === "" ? [folder] : path === "Documents" ? [firstFile, secondFile] : []) : [],
+        total: 0,
+      }));
+      vi.mocked(api.getFileInfo).mockImplementation(async (connectionId, path) => {
+        if (connectionId === "conn-1" && path === "Documents") return folder;
+        throw createNotFoundError();
+      });
+      vi.mocked(api.createItem).mockResolvedValue({ ...folder, path: "Documents/Documents" });
+      vi.mocked(api.moveItem)
+        .mockResolvedValueOnce({ status: "completed", replaced: false, effects: { source: "mutated", destination: "mutated" } })
+        .mockResolvedValueOnce({
+          status: "outcome_unknown",
+          replaced: false,
+          effects: { source: "unknown", destination: "mutated" },
+          uncertainPhase: "source_delete",
+        });
+
+      await renderBrowserAndFlush("/browse/smb/test-server-1?p2=smb/test-server-2/Documents");
+      await waitFor(() => {
+        expectDirectoryLoad("conn-1", "");
+        expectDirectoryLoad("conn-2", "Documents");
+      });
+
+      const listContainer = (await screen.findAllByTestId("virtual-list"))[0];
+      await user.click(requireTestValue(listContainer));
+      await user.keyboard("{F6}");
+      await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Move" }));
+
+      await waitFor(() => expect(screen.getByText(/original file removal could not be confirmed/i)).toBeInTheDocument());
+    });
+
     it("offers all regular-file conflict actions when replacement is available", async () => {
       const user = userEvent.setup();
       setupRegularFileTransferListing();

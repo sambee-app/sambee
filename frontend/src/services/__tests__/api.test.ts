@@ -1308,6 +1308,45 @@ describe("API Service", () => {
     }
   });
 
+  it("retains local source when move is cancelled while signing remove-verified-file headers", async () => {
+    localStorage.setItem("companion_secret", "test-companion-secret");
+    const abortController = new AbortController();
+    installTransferSocketMock();
+    const signSpy = vi.spyOn(companionSession, "getSigningHeaders").mockImplementation(async (_method, url) => {
+      if (url.includes("/remove-verified-file")) {
+        abortController.abort();
+      }
+      return { "X-Companion-Secret": "hmac", "X-Companion-Timestamp": "1700000000" };
+    });
+    try {
+      mockAxiosInstance.get.mockResolvedValueOnce({
+        data: { name: "source.txt", path: "source.txt", type: FileType.FILE, size: 0, is_readable: true, is_hidden: false },
+      } as AxiosResponse);
+      fetchMock
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ ticket: "t-sign-cancel", expires_in_seconds: 30, max_block_size: 1048576 }), { status: 200 })
+        )
+        .mockResolvedValueOnce(
+          new Response(new ReadableStream({ start: (controller) => controller.close() }), {
+            headers: { "X-Sambee-Source-Fingerprint": "v1:unix:1:2:0:100" },
+          })
+        );
+
+      await expect(
+        apiService.transferAcrossBackends("move", "local-drive:c", "source.txt", "destination", "target.txt", "ask", {
+          signal: abortController.signal,
+        })
+      ).resolves.toMatchObject({
+        status: "completed_with_source_retained",
+        effects: { source: "unchanged", destination: "mutated" },
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    } finally {
+      signSpy.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("rejects directory sources at the regular-file relay boundary", async () => {
     mockAxiosInstance.get.mockResolvedValue({
       data: { name: "source", path: "source", type: FileType.DIRECTORY, is_readable: true, is_hidden: false },

@@ -1789,7 +1789,7 @@ class SMBBackend(StorageBackend):
             connection_cache=self._connection_cache,
         ):
             def _open_for_verified_delete() -> SMBFileIO:
-                return SMBFileIO(
+                opened = SMBFileIO(
                     smb_path,
                     mode="r",
                     share_access="rwd",
@@ -1797,6 +1797,8 @@ class SMBBackend(StorageBackend):
                     create_options=CreateOptions.FILE_OPEN_REPARSE_POINT | CreateOptions.FILE_NON_DIRECTORY_FILE,
                     **self._smb_auth_kwargs(),
                 )
+                opened.open()
+                return opened
 
             try:
                 handle = await self._run_blocking_smb_call(
