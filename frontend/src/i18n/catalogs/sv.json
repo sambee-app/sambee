@@ -1751,9 +1751,10 @@
       "workingCopyHelp": "Det här är den lokala arbetskopian. Den kanske inte visar den senaste SMB-versionen. Öppna filen i en Sambee-visare för att se den aktuella SMB-filen utan att ändra arbetskopian.",
       "noActivity": "Inga aktiva eller senaste redigeringar.",
       "sections": {
-        "current": "Aktiva redigeringar",
+        "current": "Aktuella redigeringar och sparade kopior",
         "recent": "Senaste redigeringar",
-        "currentCount": "Aktiva redigeringar ({{total}})",
+        "currentCount": "Aktuella redigeringar och sparade kopior ({{total}})",
+        "currentMatches": "{{matched}} av {{total}} aktuella filer",
         "recentCount": "Senaste redigeringar ({{total}})",
         "search": "Sök efter filnamn",
         "noMatches": "Inga redigeringar matchar det här filnamnet.",
@@ -1775,7 +1776,8 @@
         "localNameGenericReason": "Companion anpassade det lokala namnet för operativsystemet.",
         "changedAt": "Status ändrad: {{timestamp}}",
         "storage": "{{size}} sparat; {{reclaimable}} kan frigöras säkert.",
-        "retainedSize": "{{size}} sparat.",
+        "retainedSize": "Lokal kopia: {{size}}",
+        "staleCopy": "Den sparade kopian kan skilja sig från den aktuella SMB-versionen.",
         "conflictSummary": "Den ursprungliga SMB-filen har ändrats.",
         "review": "Granska",
         "moreActions": "Fler åtgärder för {{name}}"
@@ -1793,6 +1795,7 @@
       },
       "storage": {
         "title": "Lokala kopior",
+        "help": "Companion lagrar lokala arbetskopior av SMB-filer. Öppna filen i en Sambee-visare för att se den aktuella SMB-versionen utan att ändra arbetskopian.",
         "usage": "{{used}} av {{budget}} används",
         "unavailable": "Inte tillgänglig",
         "breakdown": "Andra lokala filer: {{siblings}} · Utrymme du kan frigöra: {{reclaimable}}"

@@ -1859,9 +1859,10 @@
       "workingCopyHelp": "Il s’agit de la copie de travail locale. Elle peut ne pas refléter la dernière version SMB. Ouvrez le fichier dans une visionneuse Sambee pour voir le fichier SMB actuel sans modifier la copie de travail.",
       "noActivity": "Aucune modification active ou récente.",
       "sections": {
-        "current": "Modifications actives",
+        "current": "Modifications en cours et copies conservées",
         "recent": "Modifications récentes",
-        "currentCount": "Modifications actives ({{total}})",
+        "currentCount": "Modifications en cours et copies conservées ({{total}})",
+        "currentMatches": "{{matched}} sur {{total}} fichiers en cours",
         "recentCount": "Modifications récentes ({{total}})",
         "search": "Rechercher par nom de fichier",
         "noMatches": "Aucune modification ne correspond à ce nom de fichier.",
@@ -1881,9 +1882,10 @@
       "session": {
         "localName": "Nom local : {{name}}. {{reason}}",
         "localNameGenericReason": "Companion a adapté le nom local au système d’exploitation.",
-        "changedAt": "État modifié le {{timestamp}}",
+        "changedAt": "Changement d’état : {{timestamp}}",
         "storage": "{{size}} conservés ; {{reclaimable}} peuvent être libérés sans risque.",
-        "retainedSize": "Espace conservé : {{size}}.",
+        "retainedSize": "Copie locale : {{size}}",
+        "staleCopy": "La copie conservée peut différer de la version SMB actuelle.",
         "conflictSummary": "Le fichier SMB d’origine a changé.",
         "review": "Examiner",
         "moreActions": "Plus d’actions pour {{name}}"
@@ -1901,6 +1903,7 @@
       },
       "storage": {
         "title": "Copies locales",
+        "help": "Companion stocke des copies de travail locales des fichiers SMB. Pour consulter la version SMB actuelle sans modifier la copie de travail, ouvrez le fichier dans une visionneuse Sambee.",
         "usage": "{{used}} utilisés sur {{budget}}",
         "unavailable": "Indisponible",
         "breakdown": "Autres fichiers locaux : {{siblings}} · Espace que vous pouvez libérer : {{reclaimable}}"

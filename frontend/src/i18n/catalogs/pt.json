@@ -1427,9 +1427,10 @@
       "workingCopyHelp": "Esta é a cópia de trabalho local. Ela pode não refletir a versão mais recente do SMB. Abra o arquivo em um visualizador do Sambee para ver o arquivo SMB atual sem alterar a cópia de trabalho.",
       "noActivity": "Não há edições ativas ou recentes.",
       "sections": {
-        "current": "Edições ativas",
+        "current": "Edições atuais e cópias mantidas",
         "recent": "Edições recentes",
-        "currentCount": "Edições ativas ({{total}})",
+        "currentCount": "Edições atuais e cópias mantidas ({{total}})",
+        "currentMatches": "{{matched}} de {{total}} arquivos atuais",
         "recentCount": "Edições recentes ({{total}})",
         "search": "Pesquisar por nome de arquivo",
         "noMatches": "Nenhuma edição corresponde a esse nome de arquivo.",
@@ -1449,9 +1450,10 @@
       "session": {
         "localName": "Nome local: {{name}}. {{reason}}",
         "localNameGenericReason": "O Companion ajustou o nome local para o sistema operacional.",
-        "changedAt": "Estado alterado: {{timestamp}}",
+        "changedAt": "Alteração de estado: {{timestamp}}",
         "storage": "{{size}} retidos; {{reclaimable}} podem ser recuperados com segurança.",
-        "retainedSize": "{{size}} armazenados.",
+        "retainedSize": "Cópia local: {{size}}",
+        "staleCopy": "A cópia mantida pode não corresponder à versão atual do SMB.",
         "conflictSummary": "O arquivo SMB original foi alterado.",
         "review": "Revisar",
         "moreActions": "Mais ações para {{name}}"
@@ -1469,6 +1471,7 @@
       },
       "storage": {
         "title": "Cópias locais",
+        "help": "O Companion armazena cópias de trabalho locais de arquivos SMB. Para ver a versão atual do SMB sem alterar a cópia de trabalho, abra o arquivo em um visualizador do Sambee.",
         "usage": "{{used}} usados de {{budget}}",
         "unavailable": "Indisponível",
         "breakdown": "Outros arquivos locais: {{siblings}} · Espaço que você pode liberar: {{reclaimable}}"

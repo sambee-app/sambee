@@ -1795,9 +1795,10 @@
       "workingCopyHelp": "To jest lokalna kopia robocza. Może nie odzwierciedlać najnowszej wersji SMB. Otwórz plik w przeglądarce Sambee, aby zobaczyć bieżący plik SMB bez zmiany kopii roboczej.",
       "noActivity": "Brak aktywnych lub ostatnich edycji.",
       "sections": {
-        "current": "Aktywne edycje",
+        "current": "Bieżące edycje i zachowane kopie",
         "recent": "Ostatnie edycje",
-        "currentCount": "Aktywne edycje ({{total}})",
+        "currentCount": "Bieżące edycje i zachowane kopie ({{total}})",
+        "currentMatches": "Bieżące pliki: {{matched}} z {{total}}",
         "recentCount": "Ostatnie edycje ({{total}})",
         "search": "Szukaj według nazwy pliku",
         "noMatches": "Żadna edycja nie pasuje do tej nazwy pliku.",
@@ -1819,7 +1820,8 @@
         "localNameGenericReason": "Companion dostosował nazwę lokalną do systemu operacyjnego.",
         "changedAt": "Zmiana stanu: {{timestamp}}",
         "storage": "Zachowano {{size}}; można bezpiecznie odzyskać {{reclaimable}}.",
-        "retainedSize": "Zachowano {{size}}.",
+        "retainedSize": "Kopia lokalna: {{size}}",
+        "staleCopy": "Zachowana kopia może różnić się od bieżącej wersji SMB.",
         "conflictSummary": "Oryginalny plik SMB uległ zmianie.",
         "review": "Sprawdź",
         "moreActions": "Więcej działań dla pliku {{name}}"
@@ -1837,6 +1839,7 @@
       },
       "storage": {
         "title": "Kopie lokalne",
+        "help": "Companion przechowuje lokalne kopie robocze plików SMB. Aby zobaczyć bieżącą wersję SMB bez zmiany kopii roboczej, otwórz plik w przeglądarce Sambee.",
         "usage": "Użyto {{used}} z {{budget}}",
         "unavailable": "Niedostępne",
         "breakdown": "Inne pliki lokalne: {{siblings}} · Miejsce, które możesz zwolnić: {{reclaimable}}"

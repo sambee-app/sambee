@@ -1,13 +1,17 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useRef, useState } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { UseCompanionNativeEditStatusResult } from "../../../hooks/useCompanionNativeEditStatus";
 import { authSession } from "../../../services/authSession";
 import { requireTestValue } from "../../../test/helpers/assertions";
 import { renderWithStyles } from "../../../test/utils/renderWithStyles";
 import { SambeeThemeProvider } from "../../../theme/ThemeContext";
-import type { CompanionNativeEditSession, CompanionNativeEditStatus } from "../../../types/companionNativeEdit";
+import type {
+  CompanionNativeEditActionResult,
+  CompanionNativeEditSession,
+  CompanionNativeEditStatus,
+} from "../../../types/companionNativeEdit";
 import { CompanionStatusDialog } from "../CompanionStatusDialog";
 
 function session(overrides: Partial<CompanionNativeEditSession> = {}): CompanionNativeEditSession {
@@ -151,7 +155,35 @@ async function openFileActions(user: ReturnType<typeof userEvent.setup>, name = 
   await user.click(await screen.findByRole("button", { name: `More actions for ${name}` }));
 }
 
+function mockWideLayout(initiallyWide: boolean) {
+  const matchMedia = window.matchMedia;
+  const changes = new EventTarget();
+  let wide = initiallyWide;
+  let mobile = false;
+  vi.stubGlobal("matchMedia", (query: string) => {
+    const original = matchMedia.call(window, query);
+    if (query !== "(min-width: 48rem)" && !query.includes("max-width")) return original;
+    return {
+      ...original,
+      get matches() {
+        return query.includes("max-width") ? mobile : wide;
+      },
+      addEventListener: changes.addEventListener.bind(changes),
+      removeEventListener: changes.removeEventListener.bind(changes),
+    };
+  });
+  return (value: boolean, useDrawer = false) => {
+    wide = value;
+    mobile = useDrawer;
+    act(() => changes.dispatchEvent(new Event("change")));
+  };
+}
+
 describe("CompanionStatusDialog", () => {
+  beforeEach(() => {
+    mockWideLayout(true);
+  });
+
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
@@ -202,18 +234,106 @@ describe("CompanionStatusDialog", () => {
       </SambeeThemeProvider>
     );
 
-    const file = screen.getByRole("button", { name: "Report 2026.final.docx" });
+    const file = screen.getByRole("button", { name: "Report 2026.final.docx Watching" });
     expect(screen.queryByText(/Local name:/)).not.toBeInTheDocument();
     await userEvent.setup().click(file);
     expect(screen.getByText(/Local name: Report_2026.final.docx/)).toBeInTheDocument();
     expect(screen.queryByText(/C:\\Users/)).not.toBeInTheDocument();
     expect(screen.queryByText("private-secret")).not.toBeInTheDocument();
-    expect(screen.getByText("In use by Microsoft Word")).toBeInTheDocument();
-    expect(screen.getByText(/may not reflect the latest SMB version/i)).toBeInTheDocument();
+    expect(screen.queryByText("In use by Microsoft Word")).not.toBeInTheDocument();
     expect(screen.getByText("Watching")).toBeInTheDocument();
-    expect(screen.getByText(/State changed/)).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Active edits (1)" })).toBeInTheDocument();
+    expect(screen.getByText(/Status changed:.*Local copy:/)).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Current edits and retained copies (1)" })).toBeInTheDocument();
   });
+
+  it("uses one keyboard disclosure for the file and status without including its actions", async () => {
+    const user = userEvent.setup();
+    renderWithStyles(<DialogHarness />);
+    await user.click(screen.getByRole("button", { name: "Open status" }));
+    const file = screen.getByRole("button", { name: "Report 2026.final.docx Watching" });
+    await user.click(within(file).getByText("Watching"));
+    expect(file).toHaveAttribute("aria-expanded", "true");
+    const panel = document.getElementById(file.getAttribute("aria-controls") ?? "");
+    expect(panel).toHaveTextContent("Companion is watching the retained local copy for saved changes.");
+    await user.keyboard(" ");
+    expect(file).toHaveAttribute("aria-expanded", "false");
+    expect(file).not.toHaveAttribute("aria-controls");
+    await user.keyboard("{Enter}");
+    expect(file).toHaveAttribute("aria-expanded", "true");
+    await user.tab();
+    expect(screen.getByRole("button", { name: "Stop watching" })).toHaveFocus();
+    await openFileActions(user);
+    expect(file).toHaveAttribute("aria-expanded", "true");
+    await user.keyboard("{Escape}");
+    expect(screen.getByRole("button", { name: /More actions for/ })).toHaveFocus();
+  });
+
+  it("shows confirmed-save details without repeating routine checks or storage help", async () => {
+    const healthy = session({ state: "sync_complete", reasonCode: "sync_complete", appUse: "none", reclaimableBytes: null });
+    const user = userEvent.setup();
+    renderWithStyles(<DialogHarness status={result({ activity: activity({ sessions: [healthy] }) })} />);
+    await user.click(screen.getByRole("button", { name: "Open status" }));
+    await user.click(screen.getByRole("button", { name: "Report 2026.final.docx Sync complete" }));
+    const row = within(screen.getByTestId("companion-session-session-1"));
+    expect(
+      row.getByText("Companion confirmed the latest saved version on SMB and continues watching for later saves.")
+    ).toBeInTheDocument();
+    expect(row.getByText(/Status changed:.*Local copy:/)).toBeInTheDocument();
+    expect(row.queryByText(/verified safe|No app detected|Sambee viewer/)).not.toBeInTheDocument();
+    expect(screen.getByTestId("companion-storage-summary")).toHaveTextContent(/without changing a working copy/);
+  });
+
+  it.each(["compact dialog", "drawer"])(
+    "restores focus when a routine action moves into and out of More actions in the %s",
+    async (shell) => {
+      const setWide = mockWideLayout(true);
+      const user = userEvent.setup();
+      const row = session({ actions: [{ id: "stop_watching", safe: true, confirmationRequired: false }] });
+      renderWithStyles(<DialogHarness status={result({ activity: activity({ sessions: [row], storage: null }) })} />);
+      await user.click(screen.getByRole("button", { name: "Open status" }));
+      act(() => screen.getByRole("button", { name: "Stop watching" }).focus());
+      setWide(false, shell === "drawer");
+      const trigger = screen.getByRole("button", { name: /More actions for/ });
+      expect(trigger).toHaveFocus();
+      await user.keyboard("{Enter}");
+      expect(screen.getByRole("menuitem", { name: "Stop watching" })).toHaveFocus();
+      setWide(true);
+      expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Report 2026.final.docx Watching" })).toHaveFocus();
+    }
+  );
+
+  it.each(["same control", "control moved", "user moved focus"])(
+    "restores pending action focus only when appropriate: %s",
+    async (scenario) => {
+      const setWide = mockWideLayout(true);
+      let resolve: ((value: CompanionNativeEditActionResult) => void) | undefined;
+      const promise = new Promise<CompanionNativeEditActionResult>((resolveAction) => {
+        resolve = resolveAction;
+      });
+      const status = result({ performAction: vi.fn().mockReturnValue(promise) });
+      const user = userEvent.setup();
+      renderWithStyles(<DialogHarness status={status} />);
+      await user.click(screen.getByRole("button", { name: "Open status" }));
+      const control = screen.getByRole("button", { name: "Stop watching" });
+      await user.click(control);
+      expect(control).toBeDisabled();
+      const search = screen.getByRole("searchbox");
+      if (scenario === "control moved") setWide(false);
+      if (scenario === "user moved focus") await user.click(search);
+      // jsdom does not move focus when a button becomes disabled.
+      if (scenario === "same control") act(() => control.blur());
+      await act(async () => requireTestValue(resolve)({ accepted: true, message: "", resultPath: null, status: null }));
+      expect(screen.getByText("Automatic watching stopped.")).toBeInTheDocument();
+      expect(
+        scenario === "user moved focus"
+          ? search
+          : scenario === "control moved"
+            ? screen.getByRole("button", { name: /More actions for/ })
+            : control
+      ).toHaveFocus();
+    }
+  );
 
   it("opens for an incompatible automatic-sync contract and names the actual reason", () => {
     renderWithStyles(
@@ -331,10 +451,16 @@ describe("CompanionStatusDialog", () => {
 
       await openFileActions(user);
       await user.click(screen.getByRole("menuitem", { name: "Save as copy" }));
-      expect(
-        await screen.findByText(/timed out before Companion returned a final result.*conflict copy may already exist on SMB/i)
-      ).toBeInTheDocument();
+      const notice = await screen.findByText(/timed out before Companion returned a final result.*conflict copy may already exist on SMB/i);
+      expect(notice).toBeInTheDocument();
       expect(status.refresh).toHaveBeenCalledWith({ includeAppUse: true });
+
+      const search = screen.getByRole("searchbox", { name: "Search by file name" });
+      await user.type(search, "different file");
+      const filteredNotice = screen.getByRole("alert");
+      expect(filteredNotice).toHaveTextContent(/conflict copy may already exist on SMB/i);
+      expect(filteredNotice.nextElementSibling).toHaveTextContent("0 of 1 current files");
+      await user.clear(search);
 
       vi.mocked(status.refresh).mockClear();
       await user.click(screen.getByRole("button", { name: "Remove local copies" }));
@@ -344,6 +470,33 @@ describe("CompanionStatusDialog", () => {
       expect(status.refresh).toHaveBeenCalledWith({ includeAppUse: true });
     }
   );
+
+  it.each([
+    ["remove_local_copy", "Remove local copy"],
+    ["keep_local_copy_only", "Keep local copy only"],
+    ["resume_editing_session", "Resume editing session"],
+  ] as const)("waits for the Companion-required %s confirmation", async (id, label) => {
+    const row = session({
+      state: "not_watching",
+      observationState: "not_watching",
+      reasonCode: "watching_stopped",
+      actions: [{ id, safe: true, confirmationRequired: true }],
+    });
+    const status = result({ activity: activity({ sessions: [row] }) });
+    const user = userEvent.setup();
+    renderWithStyles(<DialogHarness status={status} />);
+    await user.click(screen.getByRole("button", { name: "Open status" }));
+    await openFileActions(user);
+    await user.click(screen.getByRole("menuitem", { name: label }));
+    const confirmation = within(await screen.findByRole("dialog", { name: "Confirm Companion action" }));
+    expect(status.performAction).not.toHaveBeenCalled();
+    if (id === "resume_editing_session") {
+      expect(confirmation.getByText(/This is the local working copy. It may not reflect the latest SMB version/)).toBeInTheDocument();
+    }
+    await user.click(confirmation.getByRole("button", { name: label }));
+    expect(status.performAction).toHaveBeenCalledWith("session-1", id);
+    await waitFor(() => expect(screen.getByRole("button", { name: /More actions for/ })).toHaveFocus());
+  });
 
   it("requires explicit discard confirmation and shows local version and estimated reclaimed space", async () => {
     const status = result();
@@ -425,7 +578,7 @@ describe("CompanionStatusDialog", () => {
       </SambeeThemeProvider>
     );
     expect(screen.getAllByText("No active or recent edits.")).toHaveLength(1);
-    expect(screen.queryByRole("heading", { name: "Active edits" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: /Current edits and retained copies/ })).not.toBeInTheDocument();
 
     rerender(
       <SambeeThemeProvider>
@@ -524,10 +677,11 @@ describe("CompanionStatusDialog", () => {
     rerender(renderDialog({ ...live, activity: null, lastKnownActivity: live.activity }));
     expect(screen.queryByRole("menu")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /More actions for/ })).not.toBeInTheDocument();
-    const file = screen.getByRole("button", { name: "Report 2026.final.docx" });
+    const file = screen.getByRole("button", { name: "Report 2026.final.docx Watching" });
     expect(file).toHaveFocus();
     await user.click(file);
-    expect(screen.getByText(/State changed/)).toBeInTheDocument();
+    expect(screen.getByText(/Status changed/)).toBeInTheDocument();
+    expect(screen.queryByText("In use by Microsoft Word")).not.toBeInTheDocument();
 
     rerender(renderDialog(live));
     expect(screen.queryByRole("menu")).not.toBeInTheDocument();
@@ -613,9 +767,26 @@ describe("CompanionStatusDialog", () => {
           status={result({
             activity: activity({
               sessions: [
-                session({ sessionId: "checking", originalName: "Checking.docx", appUse: "checking", appNames: [], reclaimableBytes: null }),
+                session({
+                  sessionId: "checking",
+                  originalName: "Checking.docx",
+                  state: "waiting_to_sync",
+                  reasonCode: "waiting_for_application",
+                  appUse: "checking",
+                  appNames: [],
+                  reclaimableBytes: null,
+                }),
                 session({ sessionId: "none", originalName: "None.docx", appUse: "none", appNames: [] }),
-                session({ sessionId: "unavailable", originalName: "Unknown.docx", appUse: "unavailable", appNames: [] }),
+                session({
+                  sessionId: "unavailable",
+                  originalName: "Unknown.docx",
+                  state: "not_watching",
+                  observationState: "not_watching",
+                  reasonCode: "watching_stopped",
+                  appUse: "unavailable",
+                  appNames: [],
+                  actions: [{ id: "resume_watching", safe: true, confirmationRequired: false }],
+                }),
               ],
             }),
           })}
@@ -625,15 +796,19 @@ describe("CompanionStatusDialog", () => {
     );
 
     const user = userEvent.setup();
-    for (const name of ["Checking.docx", "None.docx", "Unknown.docx"]) {
+    expect(screen.getByText("The retained copy may not match the current SMB version.")).toBeInTheDocument();
+    for (const name of ["Checking.docx Waiting to sync", "None.docx Watching", "Unknown.docx Not watching"]) {
       await user.click(screen.getByRole("button", { name }));
     }
     const checking = within(screen.getByTestId("companion-session-checking"));
     expect(checking.getByText("Checking for apps using this copy…")).toBeInTheDocument();
-    expect(checking.getByText(/retained\.$/)).toBeInTheDocument();
+    expect(checking.getByText(/Local copy:/)).toBeInTheDocument();
     expect(checking.queryByText(/reclaimed safely/)).not.toBeInTheDocument();
-    expect(screen.getByText("No app detected")).toBeInTheDocument();
+    expect(screen.queryByText("No app detected")).not.toBeInTheDocument();
     expect(screen.getByText("App check unavailable")).toBeInTheDocument();
+    expect(screen.getByText("The retained copy may not match the current SMB version.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Resume watching" }));
+    expect(screen.getByText("Automatic watching resumed.")).toBeInTheDocument();
   });
 
   it("requires a safe, Companion-declared confirmation before removing stopped copies and reports outcomes", async () => {
@@ -759,12 +934,7 @@ describe("CompanionStatusDialog", () => {
     const user = userEvent.setup();
     const status = result({
       activity: activity({
-        sessions: [
-          session({
-            appUse: "checking",
-            appNames: [],
-          }),
-        ],
+        sessions: [session({ state: "needs_attention", reasonCode: "content_conflict", appUse: "checking", appNames: [] })],
       }),
       performAction: vi.fn().mockResolvedValue({
         accepted: true,
@@ -781,7 +951,7 @@ describe("CompanionStatusDialog", () => {
     );
 
     expect(status.refresh).toHaveBeenCalledWith({ includeAppUse: true });
-    await user.click(screen.getByRole("button", { name: "Report 2026.final.docx" }));
+    await user.click(screen.getByRole("button", { name: "Report 2026.final.docx Needs attention Review" }));
     expect(screen.getByText("Checking for apps using this copy…")).toBeInTheDocument();
     expect(screen.getByRole("progressbar")).toBeInTheDocument();
 
@@ -811,7 +981,7 @@ describe("CompanionStatusDialog", () => {
       </SambeeThemeProvider>
     );
 
-    await userEvent.setup().click(screen.getByRole("button", { name: "Report 2026.final.docx" }));
+    await userEvent.setup().click(screen.getByRole("button", { name: "Report 2026.final.docx Watching" }));
     expect(screen.getByText("Custom fallback reason from Companion.")).toBeInTheDocument();
   });
 
@@ -840,18 +1010,20 @@ describe("CompanionStatusDialog", () => {
       </SambeeThemeProvider>
     );
 
-    const active = within(screen.getByRole("list", { name: "Active edits" }));
+    const active = within(screen.getByRole("list", { name: "Current edits and retained copies" }));
     expect(active.getAllByRole("listitem")).toHaveLength(65);
-    expect(active.getByRole("button", { name: "File 0.docx" })).toBeInTheDocument();
+    expect(active.getByRole("button", { name: "File 0.docx Watching" })).toBeInTheDocument();
     expect(active.queryByText("duplicate")).not.toBeInTheDocument();
-    expect(active.getByRole("button", { name: "File 64.docx" })).toBeInTheDocument();
+    expect(active.getByRole("button", { name: "File 64.docx Watching" })).toBeInTheDocument();
     expect(screen.queryByText("Archive.txt")).not.toBeInTheDocument();
     const search = screen.getByRole("searchbox", { name: "Search by file name" });
     await user.type(search, "64.DOCX");
     expect(active.getAllByRole("listitem")).toHaveLength(1);
+    expect(screen.getByText("1 of 65 current files")).toBeInTheDocument();
     await user.clear(search);
     await user.type(search, "ARCHIVE");
     expect(screen.getByRole("list", { name: "Recent edits" })).toHaveTextContent("Archive.txt");
+    expect(screen.getByText("0 of 65 current files")).toBeInTheDocument();
     await user.type(search, " missing");
     expect(screen.getByText("No edits match this file name.")).toBeInTheDocument();
     await user.clear(search);
@@ -880,11 +1052,13 @@ describe("CompanionStatusDialog", () => {
       </SambeeThemeProvider>
     );
     const { rerender } = renderWithStyles(renderDialog([normal, another, conflict]));
-    const review = screen.getByRole("button", { name: "Review" });
+    const review = screen.getByRole("button", { name: "Conflict.docx Needs attention Review" });
+    expect(within(review).getByText("Review")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Review" })).not.toBeInTheDocument();
     expect(screen.getByText("The SMB original changed.")).toBeInTheDocument();
     await userEvent.setup().click(review);
     expect(screen.getByText(/The SMB original changed. Save as copy/)).toBeInTheDocument();
-    const rows = within(screen.getByRole("list", { name: "Active edits" })).getAllByRole("listitem");
+    const rows = within(screen.getByRole("list", { name: "Current edits and retained copies" })).getAllByRole("listitem");
     expect(rows.map((row) => row.getAttribute("data-testid"))).toEqual([
       "companion-session-conflict",
       "companion-session-normal",
@@ -893,7 +1067,7 @@ describe("CompanionStatusDialog", () => {
 
     const added = session({ sessionId: "new", originalName: "New.docx" });
     rerender(renderDialog([added, another, conflict, normal]));
-    const after = within(screen.getByRole("list", { name: "Active edits" })).getAllByRole("listitem");
+    const after = within(screen.getByRole("list", { name: "Current edits and retained copies" })).getAllByRole("listitem");
     expect(after.slice(0, 3)).toEqual(rows);
     expect(after[3]).toHaveTextContent("New.docx");
     expect(review).toHaveFocus();
@@ -925,7 +1099,7 @@ describe("CompanionStatusDialog", () => {
     );
 
     await user.click(screen.getByRole("button", { name: "Recent edits (1)" }));
-    await user.click(screen.getByRole("button", { name: "Cleaned.docx" }));
+    await user.click(screen.getByRole("button", { name: "Cleaned.docx Removed" }));
     expect(screen.getByText("The confirmed-clean local copy was automatically removed after inactivity.")).toBeInTheDocument();
     expect(screen.queryByText("raw-english-fallback-should-not-appear")).not.toBeInTheDocument();
   });

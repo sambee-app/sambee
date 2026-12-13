@@ -1707,8 +1707,9 @@ export const EN_TRANSLATIONS = {
         "This is the local working copy. It may not reflect the latest SMB version. Open the file in a Sambee viewer to see the current SMB file without changing the working copy.",
       noActivity: "No active or recent edits.",
       sections: {
-        current: "Active edits",
-        currentCount: "Active edits ({{total}})",
+        current: "Current edits and retained copies",
+        currentCount: "Current edits and retained copies ({{total}})",
+        currentMatches: "{{matched}} of {{total}} current files",
         recent: "Recent edits",
         recentCount: "Recent edits ({{total}})",
         search: "Search by file name",
@@ -1729,9 +1730,10 @@ export const EN_TRANSLATIONS = {
       session: {
         localName: "Local name: {{name}}. {{reason}}",
         localNameGenericReason: "Companion adjusted the local name for the operating system.",
-        changedAt: "State changed {{timestamp}}",
+        changedAt: "Status changed: {{timestamp}}",
         storage: "{{size}} retained; {{reclaimable}} can be reclaimed safely.",
-        retainedSize: "{{size}} retained.",
+        retainedSize: "Local copy: {{size}}",
+        staleCopy: "The retained copy may not match the current SMB version.",
         conflictSummary: "The SMB original changed.",
         review: "Review",
         moreActions: "More actions for {{name}}",
@@ -1749,6 +1751,7 @@ export const EN_TRANSLATIONS = {
       },
       storage: {
         title: "Local copies",
+        help: "Companion stores local working copies of SMB files. To see the current SMB version without changing a working copy, open the file in a Sambee viewer.",
         usage: "{{used}} used of {{budget}}",
         breakdown: "Other local files: {{siblings}} · Space you can free: {{reclaimable}}",
         unavailable: "Unavailable",

@@ -1800,9 +1800,10 @@
       "workingCopyHelp": "Esta es la copia de trabajo local. Es posible que no refleje la versión más reciente de SMB. Abra el archivo en un visor de Sambee para ver el archivo SMB actual sin cambiar la copia de trabajo.",
       "noActivity": "No hay ediciones activas ni recientes.",
       "sections": {
-        "current": "Ediciones activas",
+        "current": "Ediciones actuales y copias conservadas",
         "recent": "Ediciones recientes",
-        "currentCount": "Ediciones activas ({{total}})",
+        "currentCount": "Ediciones actuales y copias conservadas ({{total}})",
+        "currentMatches": "{{matched}} de {{total}} archivos actuales",
         "recentCount": "Ediciones recientes ({{total}})",
         "search": "Buscar por nombre de archivo",
         "noMatches": "Ninguna edición coincide con este nombre de archivo.",
@@ -1822,9 +1823,10 @@
       "session": {
         "localName": "Nombre local: {{name}}. {{reason}}",
         "localNameGenericReason": "Companion ajustó el nombre local para el sistema operativo.",
-        "changedAt": "Estado cambiado el {{timestamp}}",
+        "changedAt": "Cambio de estado: {{timestamp}}",
         "storage": "{{size}} retenidos; se pueden recuperar {{reclaimable}} de forma segura.",
-        "retainedSize": "{{size}} conservados.",
+        "retainedSize": "Copia local: {{size}}",
+        "staleCopy": "Es posible que la copia conservada no coincida con la versión actual de SMB.",
         "conflictSummary": "El archivo SMB original ha cambiado.",
         "review": "Revisar",
         "moreActions": "Más acciones para {{name}}"
@@ -1842,6 +1844,7 @@
       },
       "storage": {
         "title": "Copias locales",
+        "help": "Companion guarda copias de trabajo locales de los archivos SMB. Para ver la versión actual de SMB sin cambiar la copia de trabajo, abra el archivo en un visor de Sambee.",
         "usage": "{{used}} usados de {{budget}}",
         "unavailable": "No disponible",
         "breakdown": "Otros archivos locales: {{siblings}} · Espacio que puedes liberar: {{reclaimable}}"

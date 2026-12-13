@@ -1729,9 +1729,10 @@
       "workingCopyHelp": "これはローカルの作業コピーです。最新の SMB バージョンを反映していない場合があります。Sambee ビューアーでファイルを開くと、作業コピーを変更せずに現在の SMB ファイルを確認できます。",
       "noActivity": "編集中または最近の編集はありません。",
       "sections": {
-        "current": "編集中",
+        "current": "現在の編集と保持されたコピー",
         "recent": "最近の編集",
-        "currentCount": "編集中（{{total}}）",
+        "currentCount": "現在の編集と保持されたコピー ({{total}})",
+        "currentMatches": "現在のファイル {{total}} 件のうち {{matched}} 件",
         "recentCount": "最近の編集（{{total}}）",
         "search": "ファイル名で検索",
         "noMatches": "このファイル名に一致する編集はありません。",
@@ -1751,9 +1752,10 @@
       "session": {
         "localName": "ローカル名: {{name}}。{{reason}}",
         "localNameGenericReason": "Companion がオペレーティングシステムに合わせてローカル名を調整しました。",
-        "changedAt": "状態変更: {{timestamp}}",
+        "changedAt": "状態の変更日時: {{timestamp}}",
         "storage": "{{size}} を保持中。{{reclaimable}} は安全に解放できます。",
-        "retainedSize": "{{size}} を保持しています。",
+        "retainedSize": "ローカルコピー: {{size}}",
+        "staleCopy": "保持されたコピーは現在の SMB バージョンと一致しない場合があります。",
         "conflictSummary": "SMB の元のファイルが変更されました。",
         "review": "確認",
         "moreActions": "{{name}} のその他の操作"
@@ -1771,6 +1773,7 @@
       },
       "storage": {
         "title": "ローカルコピー",
+        "help": "Companion は SMB ファイルのローカル作業コピーを保存します。作業コピーを変更せずに現在の SMB バージョンを確認するには、Sambee ビューアーでファイルを開きます。",
         "usage": "{{budget}} 中 {{used}} 使用",
         "unavailable": "利用不可",
         "breakdown": "その他のローカルファイル: {{siblings}} · 解放できる容量: {{reclaimable}}"

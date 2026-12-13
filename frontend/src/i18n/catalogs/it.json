@@ -1773,9 +1773,10 @@
       "workingCopyHelp": "Questa è la copia di lavoro locale. Potrebbe non riflettere la versione SMB più recente. Apri il file in un visualizzatore Sambee per vedere il file SMB corrente senza modificare la copia di lavoro.",
       "noActivity": "Nessuna modifica attiva o recente.",
       "sections": {
-        "current": "Modifiche attive",
+        "current": "Modifiche correnti e copie conservate",
         "recent": "Modifiche recenti",
-        "currentCount": "Modifiche attive ({{total}})",
+        "currentCount": "Modifiche correnti e copie conservate ({{total}})",
+        "currentMatches": "{{matched}} di {{total}} file correnti",
         "recentCount": "Modifiche recenti ({{total}})",
         "search": "Cerca per nome file",
         "noMatches": "Nessuna modifica corrisponde a questo nome file.",
@@ -1795,9 +1796,10 @@
       "session": {
         "localName": "Nome locale: {{name}}. {{reason}}",
         "localNameGenericReason": "Companion ha adattato il nome locale al sistema operativo.",
-        "changedAt": "Stato modificato: {{timestamp}}",
+        "changedAt": "Cambio di stato: {{timestamp}}",
         "storage": "{{size}} conservati; {{reclaimable}} possono essere recuperati in sicurezza.",
-        "retainedSize": "Spazio occupato: {{size}}.",
+        "retainedSize": "Copia locale: {{size}}",
+        "staleCopy": "La copia conservata potrebbe non corrispondere alla versione SMB corrente.",
         "conflictSummary": "Il file SMB originale è cambiato.",
         "review": "Esamina",
         "moreActions": "Altre azioni per {{name}}"
@@ -1815,6 +1817,7 @@
       },
       "storage": {
         "title": "Copie locali",
+        "help": "Companion conserva copie di lavoro locali dei file SMB. Per vedere la versione SMB corrente senza modificare la copia di lavoro, apri il file in un visualizzatore Sambee.",
         "usage": "{{used}} usati su {{budget}}",
         "unavailable": "Non disponibile",
         "breakdown": "Altri file locali: {{siblings}} · Spazio che puoi liberare: {{reclaimable}}"

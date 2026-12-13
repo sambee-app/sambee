@@ -1555,9 +1555,10 @@
       "workingCopyHelp": "这是本地工作副本，可能不包含最新的 SMB 版本。请在 Sambee 查看器中打开文件，以便在不更改工作副本的情况下查看当前 SMB 文件。",
       "noActivity": "没有正在进行或最近的编辑。",
       "sections": {
-        "current": "正在进行的编辑",
+        "current": "当前编辑和保留的副本",
         "recent": "最近的编辑",
-        "currentCount": "正在进行的编辑（{{total}}）",
+        "currentCount": "当前编辑和保留的副本（{{total}}）",
+        "currentMatches": "当前文件共 {{total}} 个，匹配 {{matched}} 个",
         "recentCount": "最近的编辑（{{total}}）",
         "search": "按文件名搜索",
         "noMatches": "没有与此文件名匹配的编辑。",
@@ -1577,9 +1578,10 @@
       "session": {
         "localName": "本地名称：{{name}}。{{reason}}",
         "localNameGenericReason": "Companion 已针对操作系统调整本地名称。",
-        "changedAt": "状态更改时间：{{timestamp}}",
+        "changedAt": "状态变更时间：{{timestamp}}",
         "storage": "已保留 {{size}}；可安全回收 {{reclaimable}}。",
-        "retainedSize": "已保留 {{size}}。",
+        "retainedSize": "本地副本：{{size}}",
+        "staleCopy": "保留的副本可能与 SMB 上的当前版本不同。",
         "conflictSummary": "SMB 原始文件已更改。",
         "review": "查看",
         "moreActions": "{{name}} 的更多操作"
@@ -1597,6 +1599,7 @@
       },
       "storage": {
         "title": "本地副本",
+        "help": "Companion 会保存 SMB 文件的本地工作副本。要查看 SMB 上的当前版本而不修改工作副本，请在 Sambee 查看器中打开文件。",
         "usage": "已使用 {{used}}，共 {{budget}}",
         "unavailable": "不可用",
         "breakdown": "其他本地文件：{{siblings}} · 可释放空间：{{reclaimable}}"

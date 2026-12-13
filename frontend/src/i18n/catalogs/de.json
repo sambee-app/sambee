@@ -2042,9 +2042,10 @@
       "workingCopyHelp": "Dies ist die lokale Arbeitskopie. Sie zeigt möglicherweise nicht die neueste SMB-Version. Öffnen Sie die Datei in einer Sambee-Dateiansicht, um die aktuelle SMB-Datei zu sehen, ohne die Arbeitskopie zu ändern.",
       "noActivity": "Keine aktiven oder kürzlichen Bearbeitungen.",
       "sections": {
-        "current": "Aktive Bearbeitungen",
+        "current": "Aktuelle Bearbeitungen und aufbewahrte Kopien",
         "recent": "Kürzliche Bearbeitungen",
-        "currentCount": "Aktive Bearbeitungen ({{total}})",
+        "currentCount": "Aktuelle Bearbeitungen und aufbewahrte Kopien ({{total}})",
+        "currentMatches": "{{matched}} von {{total}} aktuellen Dateien",
         "recentCount": "Kürzliche Bearbeitungen ({{total}})",
         "search": "Nach Dateiname suchen",
         "noMatches": "Keine Bearbeitung entspricht diesem Dateinamen.",
@@ -2066,7 +2067,8 @@
         "localNameGenericReason": "Companion hat den lokalen Namen für das Betriebssystem angepasst.",
         "changedAt": "Status geändert: {{timestamp}}",
         "storage": "{{size}} gespeichert; {{reclaimable}} können sicher freigegeben werden.",
-        "retainedSize": "{{size}} belegt.",
+        "retainedSize": "Lokale Kopie: {{size}}",
+        "staleCopy": "Die aufbewahrte Kopie entspricht möglicherweise nicht der aktuellen SMB-Version.",
         "conflictSummary": "Die SMB-Originaldatei wurde geändert.",
         "review": "Prüfen",
         "moreActions": "Weitere Aktionen für {{name}}"
@@ -2084,6 +2086,7 @@
       },
       "storage": {
         "title": "Lokale Kopien",
+        "help": "Companion speichert lokale Arbeitskopien von SMB-Dateien. Öffnen Sie die Datei in einer Sambee-Dateiansicht, um die aktuelle SMB-Version zu sehen, ohne die Arbeitskopie zu ändern.",
         "usage": "{{used}} von {{budget}} belegt",
         "unavailable": "Nicht verfügbar",
         "breakdown": "Andere lokale Dateien: {{siblings}} · Freigebbarer Speicherplatz: {{reclaimable}}"

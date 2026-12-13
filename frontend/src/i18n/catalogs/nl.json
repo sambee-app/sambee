@@ -1288,9 +1288,10 @@
       "workingCopyHelp": "Dit is de lokale werkkopie. Deze bevat mogelijk niet de nieuwste SMB-versie. Open het bestand in een Sambee-viewer om het huidige SMB-bestand te bekijken zonder de werkkopie te wijzigen.",
       "noActivity": "Geen actieve of recente bewerkingen.",
       "sections": {
-        "current": "Actieve bewerkingen",
+        "current": "Huidige bewerkingen en bewaarde kopieën",
         "recent": "Recente bewerkingen",
-        "currentCount": "Actieve bewerkingen ({{total}})",
+        "currentCount": "Huidige bewerkingen en bewaarde kopieën ({{total}})",
+        "currentMatches": "{{matched}} van {{total}} huidige bestanden",
         "recentCount": "Recente bewerkingen ({{total}})",
         "search": "Zoeken op bestandsnaam",
         "noMatches": "Geen bewerkingen komen overeen met deze bestandsnaam.",
@@ -1312,7 +1313,8 @@
         "localNameGenericReason": "Companion heeft de lokale naam aangepast voor het besturingssysteem.",
         "changedAt": "Status gewijzigd: {{timestamp}}",
         "storage": "{{size}} bewaard; {{reclaimable}} kan veilig worden vrijgemaakt.",
-        "retainedSize": "{{size}} bewaard.",
+        "retainedSize": "Lokale kopie: {{size}}",
+        "staleCopy": "De bewaarde kopie komt mogelijk niet overeen met de huidige SMB-versie.",
         "conflictSummary": "Het oorspronkelijke SMB-bestand is gewijzigd.",
         "review": "Controleren",
         "moreActions": "Meer acties voor {{name}}"
@@ -1330,6 +1332,7 @@
       },
       "storage": {
         "title": "Lokale kopieën",
+        "help": "Companion bewaart lokale werkkopieën van SMB-bestanden. Open het bestand in een Sambee-viewer om de huidige SMB-versie te bekijken zonder de werkkopie te wijzigen.",
         "usage": "{{used}} van {{budget}} gebruikt",
         "unavailable": "Niet beschikbaar",
         "breakdown": "Andere lokale bestanden: {{siblings}} · Ruimte die je kunt vrijmaken: {{reclaimable}}"
