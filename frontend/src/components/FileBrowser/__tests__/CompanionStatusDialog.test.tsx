@@ -899,4 +899,34 @@ describe("CompanionStatusDialog", () => {
     expect(review).toHaveFocus();
     expect(review).toHaveAttribute("aria-expanded", "true");
   });
+
+  it("localizes the automatic cleanup removal reason in recent edits instead of showing raw fallback text", async () => {
+    const user = userEvent.setup();
+    const autoRemoved = session({
+      sessionId: "auto-removed",
+      originalName: "Cleaned.docx",
+      state: "removed",
+      observationState: "not_watching",
+      reasonCode: "local_copy_auto_removed",
+      reason: "raw-english-fallback-should-not-appear",
+      actions: [],
+    });
+    renderWithStyles(
+      <SambeeThemeProvider>
+        <CompanionStatusDialog
+          open
+          onClose={vi.fn()}
+          status={result({
+            activity: activity({ sessions: [], recentSessions: [autoRemoved], storage: null }),
+          })}
+          onOpenLocalDrivesSettings={vi.fn()}
+        />
+      </SambeeThemeProvider>
+    );
+
+    await user.click(screen.getByRole("button", { name: "Recent edits (1)" }));
+    await user.click(screen.getByRole("button", { name: "Cleaned.docx" }));
+    expect(screen.getByText("The confirmed-clean local copy was automatically removed after inactivity.")).toBeInTheDocument();
+    expect(screen.queryByText("raw-english-fallback-should-not-appear")).not.toBeInTheDocument();
+  });
 });

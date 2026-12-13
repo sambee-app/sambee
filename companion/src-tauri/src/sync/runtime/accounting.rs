@@ -89,13 +89,21 @@ impl AutomaticNativeEditRuntime {
     /// Apply a validated, authority-bound native editing policy live.
     pub async fn apply_managed_policy(&self, active: ActiveNativeEditPolicy) {
         let budget_bytes = active.policy.budget_bytes();
-        {
+        let unchanged = {
             let mut guard = self
                 .inner
                 .managed_policy
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
-            *guard = Some(active);
+            if guard.as_ref() == Some(&active) {
+                true
+            } else {
+                *guard = Some(active);
+                false
+            }
+        };
+        if unchanged {
+            return;
         }
         self.apply_active_budget_bytes(budget_bytes).await;
     }

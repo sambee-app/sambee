@@ -420,13 +420,45 @@ impl DirectoryPolicyState {
             .map_or_else(default_search_policy, |section| section.section.payload))
     }
 
+    /// Reconcile `AutomaticNativeEditRuntime`'s live managed policy with the
+    /// persisted `native_edit` section and the current `SettingsAuthority`.
+    pub async fn sync_native_edit_runtime(&self, app: &AppHandle, pairing: &PairingState) {
+        if let Some(runtime) = app.try_state::<AutomaticNativeEditRuntime>().map(|r| r.inner().clone()) {
+            self.sync_native_edit_runtime_with(&runtime, pairing).await;
+        }
+    }
+
+    pub(crate) async fn sync_native_edit_runtime_with(&self, runtime: &AutomaticNativeEditRuntime, pairing: &PairingState) {
+        let stored = match self.state.lock() {
+            Ok(state) if !state.failed_sections.contains_key("native_edit") => state.native_edit.clone(),
+            _ => None,
+        };
+        let authority_snapshot = pairing
+            .settings_authority()
+            .ok()
+            .map(|authority| (authority.origin.clone(), authority.generation));
+        if let (Some(applied), Some((Some(auth_origin), generation))) = (stored, authority_snapshot) {
+            if auth_origin == applied.origin && pairing.is_origin_paired(&applied.origin) {
+                runtime
+                    .apply_managed_policy(ActiveNativeEditPolicy {
+                        policy: applied.section.payload,
+                        origin: applied.origin,
+                        authority_generation: generation,
+                    })
+                    .await;
+                return;
+            }
+        }
+        runtime.reconcile_policy_authority(pairing).await;
+    }
+
     pub async fn restore_managed(
         &self,
         app: &AppHandle,
         pairing: &PairingState,
         localization: &LocalizationState,
     ) -> Result<(), ApiError> {
-        let (legacy, managed_theme, stored_native_edit) = {
+        let (legacy, managed_theme) = {
             let state = self.available_state()?;
             let legacy = state
                 .stored
@@ -435,32 +467,12 @@ impl DirectoryPolicyState {
                 .as_ref()
                 .map(|section| section.origin.clone())
                 .or_else(|| state.stored.approved.as_ref().map(|receipt| receipt.origin.clone()));
-            (legacy, state.stored.managed.theme.is_some(), state.native_edit.clone())
+            (legacy, state.stored.managed.theme.is_some())
         };
         pairing
             .migrate_settings_authority(legacy.as_deref())
             .map_err(|message| failure(&message))?;
-        let authority_snapshot = {
-            let authority = pairing.settings_authority().map_err(|message| failure(&message))?;
-            (authority.origin.clone(), authority.generation)
-        };
-        if let Some(runtime) = app.try_state::<AutomaticNativeEditRuntime>().map(|r| r.inner().clone()) {
-            if let Some(applied) = stored_native_edit {
-                if authority_snapshot.0.as_deref() == Some(applied.origin.as_str()) && pairing.is_origin_paired(&applied.origin) {
-                    runtime
-                        .apply_managed_policy(ActiveNativeEditPolicy {
-                            policy: applied.section.payload,
-                            origin: applied.origin,
-                            authority_generation: authority_snapshot.1,
-                        })
-                        .await;
-                } else {
-                    runtime.reconcile_policy_authority(pairing).await;
-                }
-            } else {
-                runtime.reconcile_policy_authority(pairing).await;
-            }
-        }
+        self.sync_native_edit_runtime(app, pairing).await;
         let result = self.restore_user_sections(
             |theme| {
                 app.state::<ThemeState>()
@@ -650,7 +662,7 @@ impl DirectoryPolicyState {
         if receipt.companion_id != companion_id || receipt.challenge != challenge || receipt.origin != origin {
             return Err(failure("Settings receipt does not match this request. Request a new grant."));
         }
-        let applied_native_edit = {
+        let apply_result = {
             let _authority = require_authority(pairing, origin, Some(generation))?;
             if let Err(error) = receipt.validate() {
                 if receipt
@@ -664,31 +676,13 @@ impl DirectoryPolicyState {
                 }
                 return Err(error);
             }
-            self.apply_settings(receipt, app, localization)?
+            self.apply_settings(receipt, app, localization)
         };
-        if let Some((policy, applied_origin)) = applied_native_edit {
-            if let Some(runtime) = app.try_state::<AutomaticNativeEditRuntime>().map(|r| r.inner().clone()) {
-                let authority_matches = pairing
-                    .settings_authority()
-                    .ok()
-                    .is_some_and(|authority| {
-                        authority.origin.as_deref() == Some(applied_origin.as_str())
-                            && authority.generation == generation
-                            && pairing.is_origin_paired(&applied_origin)
-                    });
-                if authority_matches {
-                    runtime
-                        .apply_managed_policy(ActiveNativeEditPolicy {
-                            policy,
-                            origin: applied_origin,
-                            authority_generation: generation,
-                        })
-                        .await;
-                } else {
-                    runtime.reconcile_policy_authority(pairing).await;
-                }
-            }
-        }
+        // Always sync live runtime policy after apply_settings so a persisted
+        // native_edit section takes effect even if a later section in the same
+        // receipt failed.
+        self.sync_native_edit_runtime(app, pairing).await;
+        apply_result?;
         self.settings_status(Some(origin), pairing)
     }
 
@@ -753,12 +747,7 @@ impl DirectoryPolicyState {
         })
     }
 
-    fn apply_settings(
-        &self,
-        receipt: Receipt,
-        app: &AppHandle,
-        localization: &LocalizationState,
-    ) -> Result<Option<(NativeEditPolicy, String)>, ApiError> {
+    fn apply_settings(&self, receipt: Receipt, app: &AppHandle, localization: &LocalizationState) -> Result<(), ApiError> {
         self.apply_settings_with(
             receipt,
             |theme| {
@@ -775,7 +764,7 @@ impl DirectoryPolicyState {
         receipt: Receipt,
         apply_theme: impl FnOnce(&Theme) -> Result<(), ApiError>,
         apply_locale: impl FnOnce(&str, &Localization) -> Result<(), ApiError>,
-    ) -> Result<Option<(NativeEditPolicy, String)>, ApiError> {
+    ) -> Result<(), ApiError> {
         let mut state = self
             .state
             .lock()
@@ -800,7 +789,6 @@ impl DirectoryPolicyState {
         let mut proposed = state.stored.clone();
         let identity = receipt.backend_identity.clone();
         let origin = receipt.origin.clone();
-        let mut applied_native_edit = None;
         if let Some(section) = receipt.native_edit {
             if let Some(old) = state.native_edit.as_ref() {
                 if old.origin == origin
@@ -818,7 +806,6 @@ impl DirectoryPolicyState {
             };
             save_native_edit_policy(&self.directory, &applied)
                 .map_err(|error| failure(&format!("Native editing settings were not saved. {error}")))?;
-            applied_native_edit = Some((applied.section.payload, origin.clone()));
             state.native_edit = Some(applied);
             state.failed_sections.remove("native_edit");
         }
@@ -911,7 +898,7 @@ impl DirectoryPolicyState {
         } else {
             "settings_failed"
         };
-        Ok(applied_native_edit)
+        Ok(())
     }
 }
 
@@ -1391,20 +1378,9 @@ mod tests {
         assert!(invalid.validate().is_err());
 
         assert!(desired.validate().is_ok());
-        let applied = policy
+        policy
             .apply_settings_with(desired.clone(), |_| Ok(()), |_, _| Ok(()))
             .unwrap();
-        assert_eq!(
-            applied,
-            Some((
-                NativeEditPolicy {
-                    storage_budget_gib: 64,
-                    auto_cleanup_enabled: true,
-                    cleanup_retention_hours: 12,
-                },
-                desired.origin.clone(),
-            ))
-        );
 
         // Sibling file exists while approved-policy.json contains NO native_edit field
         // and still deserializes cleanly under strict PersistedPolicy (deny_unknown_fields).
@@ -1436,5 +1412,83 @@ mod tests {
         let degraded_status = degraded.settings_status(None, &pairing).unwrap();
         assert_eq!(degraded_status.results["native_edit"], "delivery_failed");
         assert_eq!(degraded_status.results["directory_index"], "defaults_active");
+    }
+
+    #[tokio::test]
+    async fn native_edit_runtime_sync_handles_partial_receipt_failure_and_returning_authority() {
+        let temporary = tempfile::tempdir().unwrap();
+        let manager = LocalDirectoryManager::new(temporary.path().join("cache")).unwrap();
+        let configuration = temporary.path().join("configuration");
+        let policy = DirectoryPolicyState::open(configuration, &manager).unwrap();
+        let pairing = std::sync::Arc::new(PairingState::new());
+        let data_dir = temporary.path().join("runtime-data");
+        std::fs::create_dir_all(&data_dir).unwrap();
+        let runtime = AutomaticNativeEditRuntime::new_for_test(&data_dir, Some(std::sync::Arc::clone(&pairing))).unwrap();
+        runtime.start().await.unwrap();
+
+        let mut desired = receipt();
+        desired.directory_index = None;
+        desired.native_edit = Some(Section {
+            version: SETTINGS_VERSION,
+            marker: "e".repeat(64),
+            user_scope: None,
+            payload: NativeEditPolicy {
+                storage_budget_gib: 64,
+                auto_cleanup_enabled: true,
+                cleanup_retention_hours: 12,
+            },
+        });
+        pairing.set_test_authority(Some(&desired.origin));
+
+        // 1. Initial sync succeeds and activates live policy.
+        policy
+            .apply_settings_with(desired.clone(), |_| Ok(()), |_, _| Ok(()))
+            .unwrap();
+        policy.sync_native_edit_runtime_with(&runtime, &pairing).await;
+        let initial_summary = runtime.storage_summary().await;
+        assert!(initial_summary.policy_synced);
+        assert_eq!(initial_summary.auto_cleanup_enabled, Some(true));
+        assert_eq!(initial_summary.budget_bytes, Some(64 * BYTES_PER_GIB));
+
+        // 2. Partial receipt failure: native_edit disables cleanup and persists,
+        // then theme fails. sync_native_edit_runtime_with must still apply the
+        // persisted native_edit policy so live state matches settings_status().
+        let mut partial = desired.clone();
+        partial.theme.as_mut().unwrap().marker = "1".repeat(64);
+        partial.native_edit = Some(Section {
+            version: SETTINGS_VERSION,
+            marker: "2".repeat(64),
+            user_scope: None,
+            payload: NativeEditPolicy {
+                storage_budget_gib: 16,
+                auto_cleanup_enabled: false,
+                cleanup_retention_hours: 4,
+            },
+        });
+        let err = policy.apply_settings_with(partial, |_| Err(failure("theme write failed")), |_, _| Ok(()));
+        assert!(err.is_err());
+        policy.sync_native_edit_runtime_with(&runtime, &pairing).await;
+        let after_partial = runtime.storage_summary().await;
+        assert!(after_partial.policy_synced);
+        assert_eq!(after_partial.auto_cleanup_enabled, Some(false));
+        assert_eq!(after_partial.cleanup_retention_hours, Some(4));
+        assert_eq!(after_partial.budget_bytes, Some(16 * BYTES_PER_GIB));
+
+        // 3. Authority moves from Server A -> Server B -> back to Server A:
+        // moving away clears live policy; returning re-activates Server A's
+        // persisted policy under the new authority generation.
+        pairing.set_test_authority(Some("https://other.example"));
+        policy.sync_native_edit_runtime_with(&runtime, &pairing).await;
+        assert!(!runtime.storage_summary().await.policy_synced);
+
+        pairing.set_test_authority(Some(&desired.origin));
+        policy.sync_native_edit_runtime_with(&runtime, &pairing).await;
+        let restored = runtime.storage_summary().await;
+        assert!(restored.policy_synced);
+        assert_eq!(restored.auto_cleanup_enabled, Some(false));
+        assert_eq!(restored.cleanup_retention_hours, Some(4));
+        assert_eq!(restored.budget_bytes, Some(16 * BYTES_PER_GIB));
+
+        runtime.shutdown().await;
     }
 }

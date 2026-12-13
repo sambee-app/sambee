@@ -1920,7 +1920,8 @@
         "waiting_to_sync": "Chroniona migawka edycji czeka na kolejny bezpieczny krok synchronizacji.",
         "watching_stopped": "Companion zachowuje kopię lokalną bez obserwowania kolejnych zapisów.",
         "sync_complete": "Companion potwierdził najnowszą zapisaną wersję na SMB i nadal obserwuje kolejne zapisy.",
-        "watching": "Companion obserwuje zachowaną kopię lokalną pod kątem zapisanych zmian."
+        "watching": "Companion obserwuje zachowaną kopię lokalną pod kątem zapisanych zmian.",
+        "local_copy_auto_removed": "Potwierdzona czysta kopia lokalna została automatycznie usunięta po okresie bezczynności."
       },
       "summaryReasons": {
         "needs_attention": "Edycja natywna wymaga uwagi.",

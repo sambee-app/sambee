@@ -2167,7 +2167,8 @@
         "waiting_to_sync": "Ein geschützter Bearbeitungsschnappschuss wartet auf den nächsten sicheren Synchronisierungsschritt.",
         "watching_stopped": "Companion behält die lokale Kopie, überwacht aber keine weiteren Speicherungen.",
         "sync_complete": "Companion hat die neueste gespeicherte Version auf SMB bestätigt und überwacht weiterhin spätere Speicherungen.",
-        "watching": "Companion überwacht die gespeicherte lokale Kopie auf gespeicherte Änderungen."
+        "watching": "Companion überwacht die gespeicherte lokale Kopie auf gespeicherte Änderungen.",
+        "local_copy_auto_removed": "Die bestätigt unveränderte lokale Kopie wurde nach Inaktivität automatisch entfernt."
       },
       "summaryReasons": {
         "needs_attention": "Eine native Bearbeitung erfordert Aufmerksamkeit.",

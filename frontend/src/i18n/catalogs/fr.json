@@ -1984,7 +1984,8 @@
         "waiting_to_sync": "Un instantané de modification protégé attend la prochaine étape de synchronisation sûre.",
         "watching_stopped": "Companion conserve la copie locale sans surveiller les enregistrements ultérieurs.",
         "sync_complete": "Companion a confirmé la dernière version enregistrée sur SMB et continue de surveiller les enregistrements ultérieurs.",
-        "watching": "Companion surveille la copie locale conservée pour détecter les modifications enregistrées."
+        "watching": "Companion surveille la copie locale conservée pour détecter les modifications enregistrées.",
+        "local_copy_auto_removed": "La copie locale confirmée propre a été supprimée automatiquement après une période d’inactivité."
       },
       "summaryReasons": {
         "needs_attention": "Une modification native nécessite votre attention.",

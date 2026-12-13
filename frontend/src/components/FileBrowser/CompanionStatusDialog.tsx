@@ -66,6 +66,7 @@ const ACTION_LABEL_KEYS = {
 
 const SESSION_REASON_KEYS = {
   local_copy_removed: "fileBrowser.companionStatus.sessionReasons.local_copy_removed",
+  local_copy_auto_removed: "fileBrowser.companionStatus.sessionReasons.local_copy_auto_removed",
   working_file_missing: "fileBrowser.companionStatus.sessionReasons.working_file_missing",
   working_file_unreadable: "fileBrowser.companionStatus.sessionReasons.working_file_unreadable",
   snapshot_missing: "fileBrowser.companionStatus.sessionReasons.snapshot_missing",

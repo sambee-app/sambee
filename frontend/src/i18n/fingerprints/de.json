@@ -1293,6 +1293,7 @@
   "fileBrowser.companionStatus.actionMessages.resume_editing_session": "6798c747b799e2ddd56842d83eb181cb36fbd868f859036bcbf737f3034a67cc",
   "fileBrowser.companionStatus.actionMessages.remove_local_copy": "8f44b46daab3060ae9a6fecde0593775b9544d0ad4c038772668e817b3336540",
   "fileBrowser.companionStatus.sessionReasons.local_copy_removed": "30692b82eb6f402bcadadca372b86e7876cc7580a9146914c56d907e11759fff",
+  "fileBrowser.companionStatus.sessionReasons.local_copy_auto_removed": "c513fd8afd4d5ac1c6adfae793ff6b40308f617a0ee30d82f97974513d3695f4",
   "fileBrowser.companionStatus.sessionReasons.working_file_missing": "85680d85305d6e8ee7aad711e339e30f4a958509701e3b2fcdb1ebcdc86cbb65",
   "fileBrowser.companionStatus.sessionReasons.working_file_unreadable": "74defce5103a88971919599e783c5dcce7519be491276f805102b7f5af2bee48",
   "fileBrowser.companionStatus.sessionReasons.snapshot_missing": "70797b4f10d7dae035dbab4768b72bbccaeb2dc77c1d81ae7a1f4b36d4307924",

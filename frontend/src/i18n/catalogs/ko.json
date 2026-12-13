@@ -1854,7 +1854,8 @@
         "waiting_to_sync": "보호된 편집 스냅샷이 다음 안전한 동기화 단계를 기다리는 중입니다.",
         "watching_stopped": "Companion이 이후 저장을 감시하지 않고 로컬 사본을 유지합니다.",
         "sync_complete": "Companion이 SMB의 최신 저장 버전을 확인했으며 이후 저장을 계속 감시합니다.",
-        "watching": "Companion이 유지된 로컬 사본의 저장된 변경 사항을 감시하는 중입니다."
+        "watching": "Companion이 유지된 로컬 사본의 저장된 변경 사항을 감시하는 중입니다.",
+        "local_copy_auto_removed": "동기화 확인 완료 로컬 복사본이 비활성 기간 후 자동으로 제거되었습니다."
       },
       "summaryReasons": {
         "needs_attention": "기본 편집에 주의가 필요합니다.",

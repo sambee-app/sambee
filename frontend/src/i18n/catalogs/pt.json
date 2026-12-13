@@ -1552,7 +1552,8 @@
         "waiting_to_sync": "Um instantâneo protegido de edição está aguardando a próxima etapa segura de sincronização.",
         "watching_stopped": "O Companion mantém a cópia local sem observar salvamentos posteriores.",
         "sync_complete": "O Companion confirmou a versão salva mais recente no SMB e continua observando salvamentos posteriores.",
-        "watching": "O Companion está observando a cópia local mantida em busca de alterações salvas."
+        "watching": "O Companion está observando a cópia local mantida em busca de alterações salvas.",
+        "local_copy_auto_removed": "A cópia local confirmada como limpa foi removida automaticamente após inatividade."
       },
       "summaryReasons": {
         "needs_attention": "Uma edição nativa precisa de atenção.",

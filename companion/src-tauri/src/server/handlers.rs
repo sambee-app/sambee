@@ -520,13 +520,10 @@ pub async fn pair_confirm(
 ) -> Result<Json<PairConfirmResponse>, ApiError> {
     let origin = resolve_pair_confirm_origin(&headers, body.origin.as_deref())?;
     let secret = state.pairing.confirm(&body.pairing_id, &origin).map_err(map_pair_confirm_error)?;
-    if let Some(runtime) = state
-        .app
-        .try_state::<crate::sync::automatic_runtime::AutomaticNativeEditRuntime>()
-        .map(|runtime| runtime.inner().clone())
-    {
-        runtime.reconcile_policy_authority(&state.pairing).await;
-    }
+    state
+        .directory_policy
+        .sync_native_edit_runtime(&state.app, &state.pairing)
+        .await;
     let _ = state.app.emit(super::pairing::SETTINGS_STATUS_CHANGED_EVENT, ());
 
     show_pairing_success(&state.app);
@@ -581,13 +578,10 @@ pub async fn pair_cancel(
 pub async fn delete_current_pairing(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Result<StatusCode, ApiError> {
     let origin = extract_origin(&headers)?;
     state.pairing.unpair(&origin).map_err(ApiError::BadRequest)?;
-    if let Some(runtime) = state
-        .app
-        .try_state::<crate::sync::automatic_runtime::AutomaticNativeEditRuntime>()
-        .map(|runtime| runtime.inner().clone())
-    {
-        runtime.reconcile_policy_authority(&state.pairing).await;
-    }
+    state
+        .directory_policy
+        .sync_native_edit_runtime(&state.app, &state.pairing)
+        .await;
     let _ = state.app.emit(super::pairing::SETTINGS_STATUS_CHANGED_EVENT, ());
     Ok(StatusCode::NO_CONTENT)
 }

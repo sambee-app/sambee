@@ -19,7 +19,7 @@ use super::{
 };
 use crate::native_edit_safety::restart_manager;
 #[cfg(any(windows, test))]
-use crate::native_edit_safety::safe_removal::{remove_file_matching_digest, SafeRemovalError};
+use crate::native_edit_safety::safe_removal::{remove_file_matching_digest_with_guard, SafeRemovalError};
 #[cfg(windows)]
 use crate::native_edit_safety::safe_removal::{remove_confirmed_file, RemovalExpectation};
 #[cfg(windows)]
@@ -492,7 +492,8 @@ impl AutomaticNativeEditRuntime {
                         Err(error) => return Err(error.into()),
                     }
                 } else {
-                    self.clean_remove_session_locked(&mut session, &path, RemovalReason::UserRequested, None)
+                    let mut bytes_hashed = 0_u64;
+                    self.clean_remove_session_locked(&mut session, &path, RemovalReason::UserRequested, None, &mut bytes_hashed)
                         .await?;
                 }
             }
@@ -634,13 +635,19 @@ impl AutomaticNativeEditRuntime {
         let Some(path) = self.working_path(&session) else {
             return AutoCleanupTargetOutcome::Skipped { bytes_checked: 0 };
         };
-        let estimated_size = tokio::fs::symlink_metadata(&path).await.ok().map_or(0, |meta| meta.len());
+        let mut bytes_hashed = 0_u64;
         match self
-            .clean_remove_session_locked(&mut session, &path, RemovalReason::AutomaticCleanup, Some(expected_policy))
+            .clean_remove_session_locked(
+                &mut session,
+                &path,
+                RemovalReason::AutomaticCleanup,
+                Some(expected_policy),
+                &mut bytes_hashed,
+            )
             .await
         {
             Ok(bytes_removed) => AutoCleanupTargetOutcome::Removed {
-                bytes_checked: bytes_removed,
+                bytes_checked: bytes_removed.max(bytes_hashed),
             },
             Err(AutomaticRuntimeError::SafeRemoval(SafeRemovalError::ContentChanged)) => {
                 // Local file changed since last confirmed baseline; mark dirty
@@ -650,10 +657,12 @@ impl AutomaticNativeEditRuntime {
                 }
                 self.wake_worker();
                 AutoCleanupTargetOutcome::Skipped {
-                    bytes_checked: estimated_size,
+                    bytes_checked: bytes_hashed,
                 }
             }
-            Err(_) => AutoCleanupTargetOutcome::Skipped { bytes_checked: 0 },
+            Err(_) => AutoCleanupTargetOutcome::Skipped {
+                bytes_checked: bytes_hashed,
+            },
         }
     }
 
@@ -664,6 +673,7 @@ impl AutomaticNativeEditRuntime {
         path: &Path,
         reason: RemovalReason,
         expected_policy: Option<&ActiveNativeEditPolicy>,
+        bytes_hashed: &mut u64,
     ) -> Result<u64, AutomaticRuntimeError> {
         // Pre-check state under target_lock before running Restart Manager or touching disk.
         let precheck_ok = session.lifecycle == TargetLifecycle::Active
@@ -693,7 +703,7 @@ impl AutomaticNativeEditRuntime {
             )
         })?;
         if let Some(expected) = expected_policy {
-            self.verify_active_auto_cleanup_policy(expected, session)?;
+            self.verify_active_auto_cleanup_policy(expected, session.state_changed_at_epoch_seconds)?;
         }
 
         // Fail-closed application-use verification.
@@ -704,10 +714,10 @@ impl AutomaticNativeEditRuntime {
             ));
         }
 
-        // Re-check authority-bound policy and inactivity right before deletion
+        // Re-check authority-bound policy and inactivity right before hashing
         // in case authority or settings changed while Restart Manager ran.
         if let Some(expected) = expected_policy {
-            self.verify_active_auto_cleanup_policy(expected, session)?;
+            self.verify_active_auto_cleanup_policy(expected, session.state_changed_at_epoch_seconds)?;
         }
 
         let mut expected_sha256 = [0_u8; 32];
@@ -718,9 +728,33 @@ impl AutomaticNativeEditRuntime {
         let capture_paths = capture_paths_for_working_copy(self.inner.store.layout(), path, &staging_directory)?;
         let workspace = capture_paths.workspace;
         let selected_relative = capture_paths.selected;
-        let removed = tokio::task::spawn_blocking(move || remove_file_matching_digest(&workspace, &selected_relative, expected_sha256))
-            .await
-            .map_err(|error| AutomaticRuntimeError::Rejected(format!("Protected removal task stopped unexpectedly: {error}")))??;
+        let before_delete: Box<dyn FnOnce() -> bool + Send> = if let Some(expected) = expected_policy {
+            let runtime = self.clone();
+            let expected = expected.clone();
+            let state_changed_at = session.state_changed_at_epoch_seconds;
+            Box::new(move || {
+                #[cfg(test)]
+                if let Some(hook) = runtime
+                    .inner
+                    .test_before_delete_hook
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .clone()
+                {
+                    hook();
+                }
+                runtime.verify_active_auto_cleanup_policy(&expected, state_changed_at).is_ok()
+            })
+        } else {
+            Box::new(|| true)
+        };
+        let attempt = tokio::task::spawn_blocking(move || {
+            remove_file_matching_digest_with_guard(&workspace, &selected_relative, expected_sha256, before_delete)
+        })
+        .await
+        .map_err(|error| AutomaticRuntimeError::Rejected(format!("Protected removal task stopped unexpectedly: {error}")))?;
+        *bytes_hashed = attempt.bytes_hashed;
+        let removed = attempt.result?;
 
         let now = epoch_seconds();
         let check = RemovalCheck {
@@ -746,7 +780,7 @@ impl AutomaticNativeEditRuntime {
     fn verify_active_auto_cleanup_policy(
         &self,
         expected: &ActiveNativeEditPolicy,
-        session: &TargetSession,
+        state_changed_at_epoch_seconds: u64,
     ) -> Result<(), AutomaticRuntimeError> {
         let Some(current) = self.active_auto_cleanup_policy() else {
             return Err(AutomaticRuntimeError::Rejected(
@@ -758,7 +792,7 @@ impl AutomaticNativeEditRuntime {
                 "Settings authority changed during automatic cleanup.".to_string(),
             ));
         }
-        let elapsed = epoch_seconds().saturating_sub(session.state_changed_at_epoch_seconds);
+        let elapsed = epoch_seconds().saturating_sub(state_changed_at_epoch_seconds);
         if elapsed < current.policy.cleanup_retention_seconds() {
             return Err(AutomaticRuntimeError::Rejected(
                 "Session inactivity period no longer meets automatic cleanup retention.".to_string(),

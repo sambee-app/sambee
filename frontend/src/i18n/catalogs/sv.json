@@ -1876,7 +1876,8 @@
         "waiting_to_sync": "En skyddad redigeringsögonblicksbild väntar på nästa säkra synkroniseringssteg.",
         "watching_stopped": "Companion behåller den lokala kopian utan att bevaka senare sparningar.",
         "sync_complete": "Companion bekräftade den senast sparade versionen på SMB och fortsätter bevaka senare sparningar.",
-        "watching": "Companion bevakar den behållna lokala kopian för sparade ändringar."
+        "watching": "Companion bevakar den behållna lokala kopian för sparade ändringar.",
+        "local_copy_auto_removed": "Den bekräftat rena lokala kopian togs bort automatiskt efter inaktivitet."
       },
       "summaryReasons": {
         "needs_attention": "En lokal redigering kräver åtgärd.",

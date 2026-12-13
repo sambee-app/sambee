@@ -1791,6 +1791,7 @@ export const EN_TRANSLATIONS = {
       },
       sessionReasons: {
         local_copy_removed: "The retained local copy was removed.",
+        local_copy_auto_removed: "The confirmed-clean local copy was automatically removed after inactivity.",
         working_file_missing: "The retained working copy is missing. Restore it or remove the stopped local session.",
         working_file_unreadable: "Companion cannot read the retained working copy. Correct access and retry.",
         snapshot_missing: "A protected edit snapshot is missing. Export any needed local data, or stop watching and discard local edits.",

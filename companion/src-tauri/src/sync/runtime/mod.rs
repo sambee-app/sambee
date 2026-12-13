@@ -499,6 +499,8 @@ impl RuntimeState {
 
 #[cfg(test)]
 type TestAppInUseHook = Arc<dyn Fn(&Path) -> Result<Vec<String>, String> + Send + Sync>;
+#[cfg(test)]
+type TestBeforeDeleteHook = Arc<dyn Fn() + Send + Sync>;
 
 struct RuntimeInner {
     app: Option<AppHandle>,
@@ -510,6 +512,8 @@ struct RuntimeInner {
     managed_policy: std::sync::Mutex<Option<ActiveNativeEditPolicy>>,
     #[cfg(test)]
     test_app_in_use_hook: std::sync::Mutex<Option<TestAppInUseHook>>,
+    #[cfg(test)]
+    test_before_delete_hook: std::sync::Mutex<Option<TestBeforeDeleteHook>>,
     state: Mutex<RuntimeState>,
     open_gate: Mutex<()>,
     target_open_locks: Mutex<BTreeMap<TargetIdentity, Arc<Mutex<()>>>>,
@@ -558,6 +562,8 @@ impl AutomaticNativeEditRuntime {
                 managed_policy: std::sync::Mutex::new(None),
                 #[cfg(test)]
                 test_app_in_use_hook: std::sync::Mutex::new(None),
+                #[cfg(test)]
+                test_before_delete_hook: std::sync::Mutex::new(None),
                 state: Mutex::new(RuntimeState::new()),
                 open_gate: Mutex::new(()),
                 target_open_locks: Mutex::new(BTreeMap::new()),
@@ -598,6 +604,7 @@ impl AutomaticNativeEditRuntime {
                 device_id,
                 managed_policy: std::sync::Mutex::new(None),
                 test_app_in_use_hook: std::sync::Mutex::new(None),
+                test_before_delete_hook: std::sync::Mutex::new(None),
                 state: Mutex::new(RuntimeState::new()),
                 open_gate: Mutex::new(()),
                 target_open_locks: Mutex::new(BTreeMap::new()),
@@ -3664,6 +3671,53 @@ mod tests {
         for (_, path) in &sessions[2..] {
             assert!(!path.exists(), "eligible target should have been removed across two bounded sweeps");
         }
+
+        runtime.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn auto_cleanup_aborts_after_hashing_if_policy_revoked_and_counts_hashed_bytes() {
+        let temp = tempfile::tempdir().unwrap();
+        let data_dir = temp.path().canonicalize().unwrap();
+        let pairing = Arc::new(crate::server::pairing::PairingState::new());
+        pairing.set_test_authority(Some("https://sambee.example.com"));
+        let authority_gen = pairing.settings_authority().unwrap().generation;
+
+        let runtime = AutomaticNativeEditRuntime::new_for_test(&data_dir, Some(Arc::clone(&pairing))).unwrap();
+        let payload = vec![b'x'; 4096];
+        let (target, target_path) =
+            write_clean_session_on_disk(&runtime, 1, &payload, 10 * 3600, ObservationState::Watching);
+        runtime.start().await.unwrap();
+        runtime.inner.dirty_targets.lock().unwrap().clear();
+        runtime
+            .apply_managed_policy(ActiveNativeEditPolicy {
+                policy: NativeEditPolicy {
+                    storage_budget_gib: 32,
+                    auto_cleanup_enabled: true,
+                    cleanup_retention_hours: 8,
+                },
+                origin: "https://sambee.example.com".to_string(),
+                authority_generation: authority_gen,
+            })
+            .await;
+
+        // Simulate an administrator disabling auto-cleanup (or authority changing)
+        // after hashing has already finished and right before file deletion.
+        let runtime_for_hook = runtime.clone();
+        *runtime.inner.test_before_delete_hook.lock().unwrap() = Some(Arc::new(move || {
+            let mut guard = runtime_for_hook.inner.managed_policy.lock().unwrap();
+            if let Some(active) = guard.as_mut() {
+                active.policy.auto_cleanup_enabled = false;
+            }
+        }));
+
+        let report = runtime.run_automatic_cleanup_sweep().await;
+        assert_eq!(report.inspected, 1);
+        assert_eq!(report.removed, 0);
+        // Exact hashed bytes must still be counted against the sweep byte cap.
+        assert_eq!(report.bytes_checked, payload.len() as u64);
+        assert!(target_path.exists(), "file must not be deleted after policy is disabled during hashing");
+        assert_eq!(runtime.load_session(&target.identity).await.unwrap().lifecycle, TargetLifecycle::Active);
 
         runtime.shutdown().await;
     }

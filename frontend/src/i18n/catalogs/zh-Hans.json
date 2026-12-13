@@ -1680,7 +1680,8 @@
         "waiting_to_sync": "受保护的编辑快照正在等待下一个安全同步步骤。",
         "watching_stopped": "Companion 保留此本地副本，但不再监视后续保存。",
         "sync_complete": "Companion 已确认 SMB 上的最新保存版本，并将继续监视后续保存。",
-        "watching": "Companion 正在监视保留的本地副本以检测已保存的更改。"
+        "watching": "Companion 正在监视保留的本地副本以检测已保存的更改。",
+        "local_copy_auto_removed": "已确认无未同步更改的本地副本在闲置后已自动移除。"
       },
       "summaryReasons": {
         "needs_attention": "有一项原生编辑需要处理。",

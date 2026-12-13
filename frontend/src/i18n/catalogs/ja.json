@@ -1854,7 +1854,8 @@
         "waiting_to_sync": "保護された編集スナップショットが次の安全な同期手順を待っています。",
         "watching_stopped": "Companion は以降の保存を監視せずにローカルコピーを保持しています。",
         "sync_complete": "Companion は SMB 上の最新保存バージョンを確認し、以降の保存を引き続き監視しています。",
-        "watching": "Companion は保持しているローカルコピーの保存変更を監視しています。"
+        "watching": "Companion は保持しているローカルコピーの保存変更を監視しています。",
+        "local_copy_auto_removed": "同期確認済みのローカルコピーは、非アクティブ期間後に自動的に削除されました。"
       },
       "summaryReasons": {
         "needs_attention": "ネイティブ編集で対応が必要です。",

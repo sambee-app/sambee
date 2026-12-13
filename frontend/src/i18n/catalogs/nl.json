@@ -1413,7 +1413,8 @@
         "waiting_to_sync": "Een beveiligde momentopname wacht op de volgende veilige synchronisatiestap.",
         "watching_stopped": "Companion bewaart de lokale kopie zonder latere opslagacties te bewaken.",
         "sync_complete": "Companion heeft de nieuwste opgeslagen versie op SMB bevestigd en blijft latere wijzigingen bewaken.",
-        "watching": "Companion bewaakt de bewaarde lokale kopie op opgeslagen wijzigingen."
+        "watching": "Companion bewaakt de bewaarde lokale kopie op opgeslagen wijzigingen.",
+        "local_copy_auto_removed": "De bevestigd schone lokale kopie is na inactiviteit automatisch verwijderd."
       },
       "summaryReasons": {
         "needs_attention": "Een lokale bewerking vereist aandacht.",
