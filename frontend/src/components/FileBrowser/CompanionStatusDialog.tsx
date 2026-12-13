@@ -1,3 +1,4 @@
+import ClearIcon from "@mui/icons-material/Clear";
 import DeleteForeverOutlinedIcon from "@mui/icons-material/DeleteForeverOutlined";
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import SettingsOutlinedIcon from "@mui/icons-material/SettingsOutlined";
@@ -7,6 +8,8 @@ import {
   Checkbox,
   CircularProgress,
   FormControlLabel,
+  IconButton,
+  InputAdornment,
   Stack,
   TextField,
   Typography,
@@ -627,57 +630,92 @@ export function CompanionStatusDialog({
             <Box>
               <Box
                 sx={{
-                  display: "grid",
-                  gridTemplateColumns: wideLayout ? "minmax(0, 1fr) minmax(0, 15rem)" : "minmax(0, 1fr)",
-                  alignItems: "center",
+                  display: "flex",
+                  flexDirection: wideLayout ? "row" : "column",
+                  flexWrap: wideLayout ? "wrap" : "nowrap",
+                  alignItems: wideLayout ? "center" : "stretch",
+                  justifyContent: "space-between",
                   gap: 1,
-                  mb: 0.5,
+                  mb: 1.5,
                 }}
               >
                 <Typography variant="subtitle1" component="h3" sx={{ fontWeight: 700, overflowWrap: "anywhere" }}>
                   {t("fileBrowser.companionStatus.sections.currentCount", { total: formatLocalizedNumber(currentById.size) })}
                 </Typography>
-                <TextField
-                  type="search"
-                  label={t("fileBrowser.companionStatus.sections.search")}
-                  size="small"
-                  value={search}
-                  onChange={(event) => setSearch(event.target.value)}
+                <Box
                   sx={{
-                    ...formOutlinedControlSx,
-                    ...(rtl && {
-                      "& .MuiInputLabel-root": { left: "auto", insetInlineStart: 0, transformOrigin: "top right" },
-                      "& .MuiInputLabel-root:not(.MuiInputLabel-shrink)": { transform: `translate(${searchLabelOffset}, 9px) scale(1)` },
-                      "& .MuiInputLabel-root.MuiInputLabel-shrink": {
-                        ...formOutlinedControlSx["& .MuiInputLabel-root.MuiInputLabel-shrink"],
-                        ml: 0,
-                        mr: -0.5,
-                        transform: `translate(${searchLabelOffset}, -9px) scale(0.75)`,
-                      },
-                      "& .MuiOutlinedInput-notchedOutline": {
-                        ...formOutlinedControlSx["& .MuiOutlinedInput-notchedOutline"],
-                        textAlign: "start",
-                      },
-                    }),
-                    [theme.breakpoints.up("sm")]: {
-                      "& .MuiOutlinedInput-root, & .MuiInputLabel-root": { fontSize: "0.875rem" },
-                      "& .MuiOutlinedInput-input": { py: COMPACT_SEARCH_PADDING_Y },
-                      "& .MuiInputLabel-root:not(.MuiInputLabel-shrink)": {
-                        transform: `translate(${searchLabelOffset}, ${COMPACT_SEARCH_PADDING_Y}) scale(1)`,
-                      },
-                    },
+                    display: "flex",
+                    flexDirection: wideLayout ? "row" : "column",
+                    alignItems: wideLayout ? "center" : "stretch",
+                    justifyContent: "flex-end",
+                    gap: wideLayout ? 1.5 : 0.5,
+                    minWidth: 0,
                   }}
-                />
+                >
+                  {wideLayout && query && (
+                    <Typography role="status" variant="body2" color="text.secondary" sx={{ whiteSpace: "nowrap" }}>
+                      {t("fileBrowser.companionStatus.sections.currentMatches", {
+                        matched: formatLocalizedNumber(currentMatches.length),
+                        total: formatLocalizedNumber(currentById.size),
+                      })}
+                    </Typography>
+                  )}
+                  <TextField
+                    type="search"
+                    label={t("fileBrowser.companionStatus.sections.search")}
+                    size="small"
+                    value={search}
+                    onChange={(event) => setSearch(event.target.value)}
+                    slotProps={{
+                      input: {
+                        endAdornment: search ? (
+                          <InputAdornment position="end">
+                            <IconButton aria-label={t("common.search.clear")} edge="end" size="small" onClick={() => setSearch("")}>
+                              <ClearIcon fontSize="small" />
+                            </IconButton>
+                          </InputAdornment>
+                        ) : undefined,
+                      },
+                    }}
+                    sx={{
+                      ...formOutlinedControlSx,
+                      width: wideLayout ? "15rem" : "100%",
+                      maxWidth: "100%",
+                      "& input::-webkit-search-cancel-button": { display: "none" },
+                      ...(rtl && {
+                        "& .MuiInputLabel-root": { left: "auto", insetInlineStart: 0, transformOrigin: "top right" },
+                        "& .MuiInputLabel-root:not(.MuiInputLabel-shrink)": { transform: `translate(${searchLabelOffset}, 9px) scale(1)` },
+                        "& .MuiInputLabel-root.MuiInputLabel-shrink": {
+                          ...formOutlinedControlSx["& .MuiInputLabel-root.MuiInputLabel-shrink"],
+                          ml: 0,
+                          mr: -0.5,
+                          transform: `translate(${searchLabelOffset}, -9px) scale(0.75)`,
+                        },
+                        "& .MuiOutlinedInput-notchedOutline": {
+                          ...formOutlinedControlSx["& .MuiOutlinedInput-notchedOutline"],
+                          textAlign: "start",
+                        },
+                      }),
+                      [theme.breakpoints.up("sm")]: {
+                        "& .MuiOutlinedInput-root, & .MuiInputLabel-root": { fontSize: "0.875rem" },
+                        "& .MuiOutlinedInput-input": { py: COMPACT_SEARCH_PADDING_Y },
+                        "& .MuiInputLabel-root:not(.MuiInputLabel-shrink)": {
+                          transform: `translate(${searchLabelOffset}, ${COMPACT_SEARCH_PADDING_Y}) scale(1)`,
+                        },
+                      },
+                    }}
+                  />
+                  {!wideLayout && query && (
+                    <Typography role="status" variant="body2" color="text.secondary" sx={{ overflowWrap: "anywhere" }}>
+                      {t("fileBrowser.companionStatus.sections.currentMatches", {
+                        matched: formatLocalizedNumber(currentMatches.length),
+                        total: formatLocalizedNumber(currentById.size),
+                      })}
+                    </Typography>
+                  )}
+                </Box>
               </Box>
               {feedbackOutsideRows}
-              {query && (
-                <Typography role="status" variant="body2" color="text.secondary" sx={{ overflowWrap: "anywhere" }}>
-                  {t("fileBrowser.companionStatus.sections.currentMatches", {
-                    matched: formatLocalizedNumber(currentMatches.length),
-                    total: formatLocalizedNumber(currentById.size),
-                  })}
-                </Typography>
-              )}
               {currentMatches.length > 0 && (
                 <>
                   {wideLayout && (

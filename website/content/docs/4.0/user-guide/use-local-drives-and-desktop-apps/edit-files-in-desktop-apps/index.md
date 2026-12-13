@@ -47,9 +47,9 @@ Open **Background Sync** from the file-browser toolbar or select **Open backgrou
 
 The toolbar badge shows how many files have unsynced local changes, including files that need attention because a saved change hasn't synced yet. When sync needs attention with no unsynced local changes, or when status is unavailable, the toolbar shows a status symbol instead. Older Companion versions don't report this count and show only the status symbol.
 
-The dialog shows whether Companion is paired and reachable. Files that need attention appear first in **Current edits and retained copies** and show **Review**. Select the file name or status for the reason. Open **More actions** to see the available recovery options.
+The dialog shows whether Companion is paired and reachable. Files that need attention appear first in **Current files** and show **Review**. Select the file name or status for the reason. Open **More actions** to see the available recovery options.
 
-The file details show the local name if it differs from the SMB name. **Search by file name** finds matches in both **Current edits and retained copies** and **Recent edits**. You can check SMB activity even while you browse a local drive.
+The file details show the local name if it differs from the SMB name. **Search by file name** finds matches in both **Current files** and **Recent files**. You can check SMB activity even while you browse a local drive.
 
 **Sync complete** means Companion confirmed a specific local version on SMB and has no newer local change pending. It does not prove that an app has no unsaved content in memory.
 

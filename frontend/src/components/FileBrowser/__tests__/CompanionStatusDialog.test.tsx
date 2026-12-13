@@ -242,8 +242,8 @@ describe("CompanionStatusDialog", () => {
     expect(screen.queryByText("private-secret")).not.toBeInTheDocument();
     expect(screen.queryByText("In use by Microsoft Word")).not.toBeInTheDocument();
     expect(screen.getByText("Watching")).toBeInTheDocument();
-    expect(screen.getByText(/Status changed:.*Local copy:/)).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Current edits and retained copies (1)" })).toBeInTheDocument();
+    expect(screen.getByText(/Updated:.*Local copy:/)).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Current files (1)" })).toBeInTheDocument();
   });
 
   it("uses one keyboard disclosure for the file and status without including its actions", async () => {
@@ -254,7 +254,7 @@ describe("CompanionStatusDialog", () => {
     await user.click(within(file).getByText("Watching"));
     expect(file).toHaveAttribute("aria-expanded", "true");
     const panel = document.getElementById(file.getAttribute("aria-controls") ?? "");
-    expect(panel).toHaveTextContent("Companion is watching the retained local copy for saved changes.");
+    expect(panel).toHaveTextContent("Companion is watching this file and will sync changes when you save.");
     await user.keyboard(" ");
     expect(file).toHaveAttribute("aria-expanded", "false");
     expect(file).not.toHaveAttribute("aria-controls");
@@ -275,12 +275,10 @@ describe("CompanionStatusDialog", () => {
     await user.click(screen.getByRole("button", { name: "Open status" }));
     await user.click(screen.getByRole("button", { name: "Report 2026.final.docx Sync complete" }));
     const row = within(screen.getByTestId("companion-session-session-1"));
-    expect(
-      row.getByText("Companion confirmed the latest saved version on SMB and continues watching for later saves.")
-    ).toBeInTheDocument();
-    expect(row.getByText(/Status changed:.*Local copy:/)).toBeInTheDocument();
-    expect(row.queryByText(/verified safe|No app detected|Sambee viewer/)).not.toBeInTheDocument();
-    expect(screen.getByTestId("companion-storage-summary")).toHaveTextContent(/without changing a working copy/);
+    expect(row.getByText("Your latest saved version is synced. Companion will sync future saves.")).toBeInTheDocument();
+    expect(row.getByText(/Updated:.*Local copy:/)).toBeInTheDocument();
+    expect(row.queryByText(/verified|No app detected|open the file in Sambee/i)).not.toBeInTheDocument();
+    expect(screen.getByTestId("companion-storage-summary")).toHaveTextContent(/without changing your local copy/);
   });
 
   it.each(["compact dialog", "drawer"])(
@@ -324,7 +322,7 @@ describe("CompanionStatusDialog", () => {
       // jsdom does not move focus when a button becomes disabled.
       if (scenario === "same control") act(() => control.blur());
       await act(async () => requireTestValue(resolve)({ accepted: true, message: "", resultPath: null, status: null }));
-      expect(screen.getByText("Automatic watching stopped.")).toBeInTheDocument();
+      expect(screen.getByText("Stopped watching for new saves.")).toBeInTheDocument();
       expect(
         scenario === "user moved focus"
           ? search
@@ -354,7 +352,7 @@ describe("CompanionStatusDialog", () => {
       </SambeeThemeProvider>
     );
 
-    expect(screen.getByText("Native SMB editing unavailable")).toBeInTheDocument();
+    expect(screen.getByText("Desktop app editing unavailable")).toBeInTheDocument();
     expect(screen.getByText("Update the Sambee server to automatic-sync contract v1.")).toBeInTheDocument();
   });
 
@@ -371,7 +369,7 @@ describe("CompanionStatusDialog", () => {
     expect(screen.queryByText("Save as copy")).not.toBeInTheDocument();
     const menuButton = screen.getByRole("button", { name: "More actions for Report 2026.final.docx" });
     await openFileActions(user);
-    expect(screen.getByRole("menuitem", { name: "Check publication status" })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: "Check save status" })).toBeInTheDocument();
     expect(screen.getByRole("menuitem", { name: "Save as copy" })).toBeInTheDocument();
     expect(screen.queryByRole("menuitem", { name: "Resume watching" })).not.toBeInTheDocument();
     await user.keyboard("{Escape}");
@@ -380,7 +378,7 @@ describe("CompanionStatusDialog", () => {
 
     await user.click(screen.getByRole("button", { name: "Stop watching" }));
     await waitFor(() => expect(status.performAction).toHaveBeenCalledWith("session-1", "stop_watching"));
-    expect(await screen.findByText("Automatic watching stopped.")).toBeInTheDocument();
+    expect(await screen.findByText("Stopped watching for new saves.")).toBeInTheDocument();
   });
 
   it("redeems a streaming snapshot download intent inside an isolated hidden iframe without navigating the SPA", async () => {
@@ -451,22 +449,25 @@ describe("CompanionStatusDialog", () => {
 
       await openFileActions(user);
       await user.click(screen.getByRole("menuitem", { name: "Save as copy" }));
-      const notice = await screen.findByText(/timed out before Companion returned a final result.*conflict copy may already exist on SMB/i);
+      const notice = await screen.findByText(
+        /timed out before Companion returned a final result.*new copy may already exist on the server/i
+      );
       expect(notice).toBeInTheDocument();
       expect(status.refresh).toHaveBeenCalledWith({ includeAppUse: true });
 
       const search = screen.getByRole("searchbox", { name: "Search by file name" });
       await user.type(search, "different file");
       const filteredNotice = screen.getByRole("alert");
-      expect(filteredNotice).toHaveTextContent(/conflict copy may already exist on SMB/i);
-      expect(filteredNotice.nextElementSibling).toHaveTextContent("0 of 1 current files");
-      await user.clear(search);
+      expect(filteredNotice).toHaveTextContent(/new copy may already exist on the server/i);
+      expect(screen.getByText("0 of 1 current files")).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Clear search" }));
+      expect(search).toHaveValue("");
 
       vi.mocked(status.refresh).mockClear();
       await user.click(screen.getByRole("button", { name: "Remove local copies" }));
       const confirmation = await screen.findByRole("dialog", { name: "Confirm Companion action" });
       await user.click(within(confirmation).getByRole("button", { name: "Remove local copies" }));
-      expect(await screen.findByText(/cleanup request timed out before Companion returned a final result/i)).toBeInTheDocument();
+      expect(await screen.findByText(/Cleanup timed out before Companion returned a final result/i)).toBeInTheDocument();
       expect(status.refresh).toHaveBeenCalledWith({ includeAppUse: true });
     }
   );
@@ -474,7 +475,7 @@ describe("CompanionStatusDialog", () => {
   it.each([
     ["remove_local_copy", "Remove local copy"],
     ["keep_local_copy_only", "Keep local copy only"],
-    ["resume_editing_session", "Resume editing session"],
+    ["resume_editing_session", "Resume editing"],
   ] as const)("waits for the Companion-required %s confirmation", async (id, label) => {
     const row = session({
       state: "not_watching",
@@ -491,7 +492,7 @@ describe("CompanionStatusDialog", () => {
     const confirmation = within(await screen.findByRole("dialog", { name: "Confirm Companion action" }));
     expect(status.performAction).not.toHaveBeenCalled();
     if (id === "resume_editing_session") {
-      expect(confirmation.getByText(/This is the local working copy. It may not reflect the latest SMB version/)).toBeInTheDocument();
+      expect(confirmation.getByText(/This is a local copy on your computer\. It may not match the latest shared file/)).toBeInTheDocument();
     }
     await user.click(confirmation.getByRole("button", { name: label }));
     expect(status.performAction).toHaveBeenCalledWith("session-1", id);
@@ -517,9 +518,9 @@ describe("CompanionStatusDialog", () => {
     await user.click(screen.getByRole("menuitem", { name: "Discard local edits" }));
     const confirmation = await screen.findByRole("dialog", { name: "Confirm Companion action" });
     // Localized confirmation appears once with no duplicated English confirmationMessage line.
-    expect(within(confirmation).getAllByText(/Close any affected documents/)).toHaveLength(1);
-    expect(within(confirmation).getByText(/Local version to discard: Report 2026\.final\.docx/)).toBeInTheDocument();
-    expect(within(confirmation).getByText(/Estimated reclaimed space:/)).toBeInTheDocument();
+    expect(within(confirmation).getAllByText(/Close any affected files/)).toHaveLength(1);
+    expect(within(confirmation).getByText(/Local file to discard: Report 2026\.final\.docx/)).toBeInTheDocument();
+    expect(within(confirmation).getByText(/Estimated space to free:/)).toBeInTheDocument();
     const confirmButton = within(confirmation).getByRole("button", { name: "Discard local edits" });
     expect(confirmButton).toBeDisabled();
     expect(status.performAction).not.toHaveBeenCalled();
@@ -534,7 +535,7 @@ describe("CompanionStatusDialog", () => {
         />
       </SambeeThemeProvider>
     );
-    await user.click(within(confirmation).getByRole("checkbox", { name: /saved my local edit elsewhere/i }));
+    await user.click(within(confirmation).getByRole("checkbox", { name: /saved my local changes elsewhere/i }));
     expect(confirmButton).toBeEnabled();
     await user.click(confirmButton);
     await waitFor(() =>
@@ -577,8 +578,8 @@ describe("CompanionStatusDialog", () => {
         />
       </SambeeThemeProvider>
     );
-    expect(screen.getAllByText("No active or recent edits.")).toHaveLength(1);
-    expect(screen.queryByRole("heading", { name: /Current edits and retained copies/ })).not.toBeInTheDocument();
+    expect(screen.getAllByText("No current or recent files.")).toHaveLength(1);
+    expect(screen.queryByRole("heading", { name: /Current files/ })).not.toBeInTheDocument();
 
     rerender(
       <SambeeThemeProvider>
@@ -594,9 +595,9 @@ describe("CompanionStatusDialog", () => {
       </SambeeThemeProvider>
     );
     expect(screen.getByText("Activity Unavailable")).toBeInTheDocument();
-    expect(screen.getByText("Sambee could not load edit or sync activity.")).toBeInTheDocument();
+    expect(screen.getByText("Sambee could not load sync activity.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Open Local Drives" })).toHaveClass("MuiButton-contained");
-    expect(screen.queryByText("No active or recent edits.")).not.toBeInTheDocument();
+    expect(screen.queryByText("No current or recent files.")).not.toBeInTheDocument();
   });
 
   it("keeps the visible status and focused action unchanged when only the poll timestamps change", async () => {
@@ -649,14 +650,14 @@ describe("CompanionStatusDialog", () => {
         lastKnownActivity: live.activity,
       })
     );
-    expect(screen.getByText(/Showing last known information/)).toBeInTheDocument();
+    expect(screen.getByText(/Showing last known status/)).toBeInTheDocument();
     expect(screen.getByTestId("companion-session-session-1")).toBe(sessionRow);
     expect(screen.getByTestId("companion-storage-summary")).toBe(storage);
     expect(within(storage).queryByText("Remove local copies")).not.toBeInTheDocument();
     expect(within(sessionRow).queryByText("Discard local edits")).not.toBeInTheDocument();
 
     rerender(renderDialog(live));
-    expect(screen.queryByText(/Showing last known information/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Showing last known status/)).not.toBeInTheDocument();
     expect(await within(storage).findByRole("button", { name: "Remove local copies" })).toBeEnabled();
     expect(screen.queryByRole("dialog", { name: "Confirm Companion action" })).not.toBeInTheDocument();
     expect(live.performStorageAction).not.toHaveBeenCalled();
@@ -680,7 +681,7 @@ describe("CompanionStatusDialog", () => {
     const file = screen.getByRole("button", { name: "Report 2026.final.docx Watching" });
     expect(file).toHaveFocus();
     await user.click(file);
-    expect(screen.getByText(/Status changed/)).toBeInTheDocument();
+    expect(screen.getByText(/Updated:/)).toBeInTheDocument();
     expect(screen.queryByText("In use by Microsoft Word")).not.toBeInTheDocument();
 
     rerender(renderDialog(live));
@@ -708,8 +709,7 @@ describe("CompanionStatusDialog", () => {
   });
 
   it("preserves server-update reasons instead of directing users to Companion Preferences", () => {
-    const serverReason =
-      "This Sambee server does not provide the V1 native-edit status contract. Update Sambee to enable automatic editing.";
+    const serverReason = "This Sambee server version does not support automatic desktop editing. Update Sambee to enable it.";
     renderWithStyles(
       <SambeeThemeProvider>
         <CompanionStatusDialog
@@ -796,19 +796,19 @@ describe("CompanionStatusDialog", () => {
     );
 
     const user = userEvent.setup();
-    expect(screen.getByText("The retained copy may not match the current SMB version.")).toBeInTheDocument();
+    expect(screen.getByText("This local copy may not match the current shared file.")).toBeInTheDocument();
     for (const name of ["Checking.docx Waiting to sync", "None.docx Watching", "Unknown.docx Not watching"]) {
       await user.click(screen.getByRole("button", { name }));
     }
     const checking = within(screen.getByTestId("companion-session-checking"));
     expect(checking.getByText("Checking for apps using this copy…")).toBeInTheDocument();
     expect(checking.getByText(/Local copy:/)).toBeInTheDocument();
-    expect(checking.queryByText(/reclaimed safely/)).not.toBeInTheDocument();
+    expect(checking.queryByText(/can be freed/)).not.toBeInTheDocument();
     expect(screen.queryByText("No app detected")).not.toBeInTheDocument();
     expect(screen.getByText("App check unavailable")).toBeInTheDocument();
-    expect(screen.getByText("The retained copy may not match the current SMB version.")).toBeInTheDocument();
+    expect(screen.getByText("This local copy may not match the current shared file.")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Resume watching" }));
-    expect(screen.getByText("Automatic watching resumed.")).toBeInTheDocument();
+    expect(screen.getByText("Resumed watching for new saves.")).toBeInTheDocument();
   });
 
   it("requires a safe, Companion-declared confirmation before removing stopped copies and reports outcomes", async () => {
@@ -836,16 +836,14 @@ describe("CompanionStatusDialog", () => {
     const remove = screen.getByRole("button", { name: "Remove local copies" });
     await user.click(remove);
     const confirmation = await screen.findByRole("dialog", { name: "Confirm Companion action" });
-    expect(
-      within(confirmation).getByText(/only local copies it no longer watches and that it confirms have no unsynced changes/)
-    ).toBeInTheDocument();
+    expect(within(confirmation).getByText(/only stopped local copies with no unsynced changes/)).toBeInTheDocument();
     expect(status.performStorageAction).not.toHaveBeenCalled();
 
     await user.click(within(confirmation).getByRole("button", { name: "Remove local copies" }));
     await waitFor(() => expect(status.performStorageAction).toHaveBeenCalledWith("remove_stopped_local_copies"));
     expect(await screen.findByText("Removed 1 stopped local copy/copies and kept 1.")).toBeInTheDocument();
     expect(screen.getByText(/Removed Report 2026.final.docx/)).toBeInTheDocument();
-    expect(screen.getByText(/Kept Draft\.docx\. This local copy requires attention before removal\./)).toBeInTheDocument();
+    expect(screen.getByText(/Kept Draft\.docx\. This local copy needs attention before it can be removed\./)).toBeInTheDocument();
     expect(screen.queryByText(/C:\\|\\\\|local path/i)).not.toBeInTheDocument();
   });
 
@@ -877,7 +875,7 @@ describe("CompanionStatusDialog", () => {
     const summary = screen.getByRole("status");
     expect(within(summary).getByRole("heading", { name: "No changes waiting to sync" })).toBeInTheDocument();
     expect(within(summary).queryByText("Companion has no pending sync work.")).not.toBeInTheDocument();
-    const noActivity = screen.getByText("No active or recent edits.");
+    const noActivity = screen.getByText("No current or recent files.");
     expect(noActivity).toAppearBefore(screen.getByRole("heading", { name: "Local copies" }));
     expect(screen.getByText(/Space you can free: 0 B/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Remove local copies" })).not.toBeInTheDocument();
@@ -957,7 +955,7 @@ describe("CompanionStatusDialog", () => {
 
     await openFileActions(user);
     await user.click(screen.getByRole("menuitem", { name: "Save as copy" }));
-    expect(await screen.findByText("A conflict copy was saved at docs/Report 2026.final (conflict copy).docx.")).toBeInTheDocument();
+    expect(await screen.findByText("Saved a separate copy at docs/Report 2026.final (conflict copy).docx.")).toBeInTheDocument();
   });
 
   it("falls back safely to the server reason string for unknown or prototype-like reason codes", async () => {
@@ -1010,7 +1008,7 @@ describe("CompanionStatusDialog", () => {
       </SambeeThemeProvider>
     );
 
-    const active = within(screen.getByRole("list", { name: "Current edits and retained copies" }));
+    const active = within(screen.getByRole("list", { name: "Current files" }));
     expect(active.getAllByRole("listitem")).toHaveLength(65);
     expect(active.getByRole("button", { name: "File 0.docx Watching" })).toBeInTheDocument();
     expect(active.queryByText("duplicate")).not.toBeInTheDocument();
@@ -1020,15 +1018,17 @@ describe("CompanionStatusDialog", () => {
     await user.type(search, "64.DOCX");
     expect(active.getAllByRole("listitem")).toHaveLength(1);
     expect(screen.getByText("1 of 65 current files")).toBeInTheDocument();
-    await user.clear(search);
+    await user.click(screen.getByRole("button", { name: "Clear search" }));
+    expect(search).toHaveValue("");
+    expect(screen.queryByText(/of 65 current files/)).not.toBeInTheDocument();
     await user.type(search, "ARCHIVE");
-    expect(screen.getByRole("list", { name: "Recent edits" })).toHaveTextContent("Archive.txt");
+    expect(screen.getByRole("list", { name: "Recent files" })).toHaveTextContent("Archive.txt");
     expect(screen.getByText("0 of 65 current files")).toBeInTheDocument();
     await user.type(search, " missing");
-    expect(screen.getByText("No edits match this file name.")).toBeInTheDocument();
+    expect(screen.getByText("No files match this name.")).toBeInTheDocument();
     await user.clear(search);
     expect(screen.queryByText("Archive.txt")).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Recent edits (1)" }));
+    await user.click(screen.getByRole("button", { name: "Recent files (1)" }));
     expect(screen.getByText("Archive.txt")).toBeInTheDocument();
   });
 
@@ -1055,10 +1055,10 @@ describe("CompanionStatusDialog", () => {
     const review = screen.getByRole("button", { name: "Conflict.docx Needs attention Review" });
     expect(within(review).getByText("Review")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Review" })).not.toBeInTheDocument();
-    expect(screen.getByText("The SMB original changed.")).toBeInTheDocument();
+    expect(screen.getByText("The shared file changed on the server.")).toBeInTheDocument();
     await userEvent.setup().click(review);
-    expect(screen.getByText(/The SMB original changed. Save as copy/)).toBeInTheDocument();
-    const rows = within(screen.getByRole("list", { name: "Current edits and retained copies" })).getAllByRole("listitem");
+    expect(screen.getByText(/The shared file changed on the server\. Save as copy/)).toBeInTheDocument();
+    const rows = within(screen.getByRole("list", { name: "Current files" })).getAllByRole("listitem");
     expect(rows.map((row) => row.getAttribute("data-testid"))).toEqual([
       "companion-session-conflict",
       "companion-session-normal",
@@ -1067,7 +1067,7 @@ describe("CompanionStatusDialog", () => {
 
     const added = session({ sessionId: "new", originalName: "New.docx" });
     rerender(renderDialog([added, another, conflict, normal]));
-    const after = within(screen.getByRole("list", { name: "Current edits and retained copies" })).getAllByRole("listitem");
+    const after = within(screen.getByRole("list", { name: "Current files" })).getAllByRole("listitem");
     expect(after.slice(0, 3)).toEqual(rows);
     expect(after[3]).toHaveTextContent("New.docx");
     expect(review).toHaveFocus();
@@ -1098,9 +1098,9 @@ describe("CompanionStatusDialog", () => {
       </SambeeThemeProvider>
     );
 
-    await user.click(screen.getByRole("button", { name: "Recent edits (1)" }));
+    await user.click(screen.getByRole("button", { name: "Recent files (1)" }));
     await user.click(screen.getByRole("button", { name: "Cleaned.docx Removed" }));
-    expect(screen.getByText("The confirmed-clean local copy was automatically removed after inactivity.")).toBeInTheDocument();
+    expect(screen.getByText("This synced local copy was removed automatically after inactivity.")).toBeInTheDocument();
     expect(screen.queryByText("raw-english-fallback-should-not-appear")).not.toBeInTheDocument();
   });
 });

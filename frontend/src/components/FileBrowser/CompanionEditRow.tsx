@@ -29,6 +29,8 @@ const statusColumn = "minmax(0, 24%)";
 const actionsColumn = "minmax(0, 28%)";
 const wideColumns = `${fileColumn} ${statusColumn} ${actionsColumn}`;
 const DESTRUCTIVE_TEXT_CONTRAST_ADJUSTMENT = 0.25;
+const DESKTOP_ROW_ACTION_MIN_HEIGHT_PX = 34;
+const FINE_POINTER_QUERY = "@media (pointer: fine)";
 const actionFocusSx = {
   outline: (theme: Theme) => `2px solid ${getControlAccentColor(theme)}`,
   outlineOffset: "-2px",
@@ -185,6 +187,7 @@ export function CompanionEditRow({
           ...companionEditWideGridSx,
           ...(!wideLayout && { gridTemplateColumns: `${fileColumn} auto`, gridTemplateAreas: '"file actions"' }),
           minHeight: TOUCH_TARGET_MIN_SIZE_PX,
+          py: 0.75,
         }}
       >
         <ButtonBase
@@ -203,6 +206,7 @@ export function CompanionEditRow({
             alignSelf: "stretch",
             minWidth: TOUCH_TARGET_MIN_SIZE_PX,
             minHeight: TOUCH_TARGET_MIN_SIZE_PX,
+            [FINE_POINTER_QUERY]: { minHeight: DESKTOP_ROW_ACTION_MIN_HEIGHT_PX },
             borderRadius: 1,
             textAlign: "start",
             lineHeight: 1.35,
@@ -256,7 +260,10 @@ export function CompanionEditRow({
                 ...settingsUtilityButtonSx,
                 minWidth: TOUCH_TARGET_MIN_SIZE_PX,
                 minHeight: TOUCH_TARGET_MIN_SIZE_PX,
+                [FINE_POINTER_QUERY]: { minHeight: DESKTOP_ROW_ACTION_MIN_HEIGHT_PX },
                 maxWidth: "100%",
+                px: 1.5,
+                py: 0.5,
                 whiteSpace: "normal",
                 overflowWrap: "anywhere",
                 lineHeight: 1.2,
@@ -361,8 +368,10 @@ export function CompanionEditRow({
         </Typography>
       )}
       {expanded && (
-        <Stack id={detailsId} spacing={0.5} sx={{ paddingInline: 4, pb: 1 }}>
-          <Typography variant="body2">{reason}</Typography>
+        <Stack id={detailsId} spacing={0.5} sx={{ paddingInline: 4, pt: 0.25, pb: 1.5 }}>
+          <Typography variant="body2" color={needsAttention ? "text.primary" : "text.secondary"}>
+            {reason}
+          </Typography>
           {stopped && (
             <Typography variant="body2" color="text.secondary">
               {session.reasonCode !== "watching_stopped" && `${t("fileBrowser.companionStatus.sessionReasons.watching_stopped")} `}
