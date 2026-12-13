@@ -464,12 +464,7 @@ class ApiService {
         const sentAuthorization = error.config?.headers?.get?.("Authorization") ?? error.config?.headers?.Authorization;
         const obsoleteSession = () => {
           const currentToken = authSession.getAccessToken();
-          return (
-            currentToken &&
-            typeof sentAuthorization === "string" &&
-            sentAuthorization.startsWith("Bearer ") &&
-            sentAuthorization !== `Bearer ${currentToken}`
-          );
+          return currentToken !== null && sentAuthorization !== `Bearer ${currentToken}`;
         };
         if (error.response?.status === 403 && !obsoleteSession()) {
           const body = error.response.data as { detail?: { code?: string } } | undefined;

@@ -257,7 +257,7 @@ export class AuthSessionManager {
       }
       if (response?.status === 401) {
         const wasAuthenticated = this.userId !== null;
-        this.clear();
+        if (wasAuthenticated || tokenBeforeRefresh !== null) this.clear();
         this.state = "reauthentication-required";
         if (wasAuthenticated) this.reauthenticationHandler?.();
         throw new AuthSessionError("reauthentication-required", "OIDC sign-in is required.");
