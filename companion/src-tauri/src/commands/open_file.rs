@@ -359,10 +359,7 @@ mod tests {
             normalize_windows_launch_path(r"\\?\GLOBALROOT\Device\HarddiskVolume1\report.pdf"),
             r"\\?\GLOBALROOT\Device\HarddiskVolume1\report.pdf"
         );
-        assert_eq!(
-            normalize_windows_launch_path(r"D:\temp\report.pdf"),
-            r"D:\temp\report.pdf"
-        );
+        assert_eq!(normalize_windows_launch_path(r"D:\temp\report.pdf"), r"D:\temp\report.pdf");
     }
 
     #[test]
