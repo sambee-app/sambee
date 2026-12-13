@@ -19,7 +19,7 @@ use super::{
 };
 use crate::native_edit_safety::restart_manager;
 #[cfg(any(windows, test))]
-use crate::native_edit_safety::safe_removal::{remove_file_matching_digest_with_guard, SafeRemovalError};
+use crate::native_edit_safety::safe_removal::{remove_file_matching_digest_with_guard, RemovedFile, SafeRemovalError};
 #[cfg(windows)]
 use crate::native_edit_safety::safe_removal::{remove_confirmed_file, RemovalExpectation};
 #[cfg(windows)]
@@ -728,11 +728,13 @@ impl AutomaticNativeEditRuntime {
         let capture_paths = capture_paths_for_working_copy(self.inner.store.layout(), path, &staging_directory)?;
         let workspace = capture_paths.workspace;
         let selected_relative = capture_paths.selected;
-        let before_delete: Box<dyn FnOnce() -> bool + Send> = if let Some(expected) = expected_policy {
+        type DeleteExecutor =
+            Box<dyn FnOnce(&mut dyn FnMut() -> Result<RemovedFile, SafeRemovalError>) -> Result<RemovedFile, SafeRemovalError> + Send>;
+        let execute_delete: DeleteExecutor = if let Some(expected) = expected_policy {
             let runtime = self.clone();
             let expected = expected.clone();
             let state_changed_at = session.state_changed_at_epoch_seconds;
-            Box::new(move || {
+            Box::new(move |perform_delete| {
                 #[cfg(test)]
                 if let Some(hook) = runtime
                     .inner
@@ -743,13 +745,43 @@ impl AutomaticNativeEditRuntime {
                 {
                     hook();
                 }
-                runtime.verify_active_auto_cleanup_policy(&expected, state_changed_at).is_ok()
+                // Hold managed_policy (and settings_authority when present) across
+                // the final delete disposition syscall so no policy disable or
+                // authority change can commit between the check and deletion.
+                // Lock order matches reconcile_policy_authority: managed_policy -> authority.
+                let policy_guard = runtime
+                    .inner
+                    .managed_policy
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                let Some(active) = policy_guard.as_ref() else {
+                    return Err(SafeRemovalError::Cancelled);
+                };
+                if !active.policy.auto_cleanup_enabled
+                    || active.origin != expected.origin
+                    || active.authority_generation != expected.authority_generation
+                    || epoch_seconds().saturating_sub(state_changed_at) < active.policy.cleanup_retention_seconds()
+                {
+                    return Err(SafeRemovalError::Cancelled);
+                }
+                if let Some(pairing) = runtime.pairing_state() {
+                    let authority_guard = pairing.settings_authority().map_err(|_| SafeRemovalError::Cancelled)?;
+                    if authority_guard.origin.as_deref() != Some(active.origin.as_str())
+                        || authority_guard.generation != active.authority_generation
+                        || !pairing.is_origin_paired(&active.origin)
+                    {
+                        return Err(SafeRemovalError::Cancelled);
+                    }
+                    perform_delete()
+                } else {
+                    perform_delete()
+                }
             })
         } else {
-            Box::new(|| true)
+            Box::new(|perform_delete| perform_delete())
         };
         let attempt = tokio::task::spawn_blocking(move || {
-            remove_file_matching_digest_with_guard(&workspace, &selected_relative, expected_sha256, before_delete)
+            remove_file_matching_digest_with_guard(&workspace, &selected_relative, expected_sha256, execute_delete)
         })
         .await
         .map_err(|error| AutomaticRuntimeError::Rejected(format!("Protected removal task stopped unexpectedly: {error}")))?;

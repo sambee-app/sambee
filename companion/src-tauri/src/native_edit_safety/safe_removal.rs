@@ -90,21 +90,29 @@ pub fn remove_file_matching_digest(
     selected_relative_path: &Path,
     expected_sha256: [u8; 32],
 ) -> Result<RemovedFile, SafeRemovalError> {
-    remove_file_matching_digest_with_guard(private_workspace, selected_relative_path, expected_sha256, || true).result
+    remove_file_matching_digest_with_guard(private_workspace, selected_relative_path, expected_sha256, |perform_delete| {
+        perform_delete()
+    })
+    .result
 }
 
 /// Removes a regular file inside `private_workspace` in a single open + SHA-256
-/// pass, invoking `before_delete` after hashing and final metadata/path checks
-/// and immediately before mutating attributes or deleting the file.
+/// pass, delegating the final attribute-clear and delete disposition step to
+/// `execute_delete` so callers can hold policy/authority locks across deletion.
 pub fn remove_file_matching_digest_with_guard(
     private_workspace: &Path,
     selected_relative_path: &Path,
     expected_sha256: [u8; 32],
-    before_delete: impl FnOnce() -> bool,
+    execute_delete: impl FnOnce(&mut dyn FnMut() -> Result<RemovedFile, SafeRemovalError>) -> Result<RemovedFile, SafeRemovalError>,
 ) -> DigestRemovalAttempt {
     #[cfg(windows)]
     {
-        windows_impl::remove_file_matching_digest_with_guard(private_workspace, selected_relative_path, expected_sha256, before_delete)
+        windows_impl::remove_file_matching_digest_with_guard(
+            private_workspace,
+            selected_relative_path,
+            expected_sha256,
+            execute_delete,
+        )
     }
     #[cfg(all(not(windows), test))]
     {
@@ -112,12 +120,12 @@ pub fn remove_file_matching_digest_with_guard(
             private_workspace,
             selected_relative_path,
             expected_sha256,
-            before_delete,
+            execute_delete,
         )
     }
     #[cfg(all(not(windows), not(test)))]
     {
-        let _ = (private_workspace, selected_relative_path, expected_sha256, before_delete);
+        let _ = (private_workspace, selected_relative_path, expected_sha256, execute_delete);
         DigestRemovalAttempt {
             result: Err(SafeRemovalError::UnsupportedPlatform),
             bytes_hashed: 0,
@@ -137,7 +145,7 @@ mod test_non_windows_impl {
         private_workspace: &Path,
         selected_relative_path: &Path,
         expected_sha256: [u8; 32],
-        before_delete: impl FnOnce() -> bool,
+        execute_delete: impl FnOnce(&mut dyn FnMut() -> Result<RemovedFile, SafeRemovalError>) -> Result<RemovedFile, SafeRemovalError>,
     ) -> DigestRemovalAttempt {
         let mut bytes_hashed = 0_u64;
         let result = (|| {
@@ -168,14 +176,14 @@ mod test_non_windows_impl {
                 return Err(SafeRemovalError::ContentChanged);
             }
             drop(file);
-            if !before_delete() {
-                return Err(SafeRemovalError::Cancelled);
-            }
-            std::fs::remove_file(&selected_path).map_err(SafeRemovalError::ReadIo)?;
-            Ok(RemovedFile {
-                byte_len: bytes_hashed,
-                sha256: digest,
-            })
+            let mut perform_delete = || {
+                std::fs::remove_file(&selected_path).map_err(SafeRemovalError::ReadIo)?;
+                Ok(RemovedFile {
+                    byte_len: bytes_hashed,
+                    sha256: digest,
+                })
+            };
+            execute_delete(&mut perform_delete)
         })();
         DigestRemovalAttempt { result, bytes_hashed }
     }
@@ -215,7 +223,7 @@ mod windows_impl {
             selected_relative_path,
             Some((expectation.identity, expectation.byte_len)),
             expectation.sha256,
-            || true,
+            |perform_delete| perform_delete(),
         )
         .result
     }
@@ -224,9 +232,9 @@ mod windows_impl {
         private_workspace: &Path,
         selected_relative_path: &Path,
         expected_sha256: [u8; 32],
-        before_delete: impl FnOnce() -> bool,
+        execute_delete: impl FnOnce(&mut dyn FnMut() -> Result<RemovedFile, SafeRemovalError>) -> Result<RemovedFile, SafeRemovalError>,
     ) -> DigestRemovalAttempt {
-        remove_file_checked(private_workspace, selected_relative_path, None, expected_sha256, before_delete)
+        remove_file_checked(private_workspace, selected_relative_path, None, expected_sha256, execute_delete)
     }
 
     fn remove_file_checked(
@@ -234,7 +242,7 @@ mod windows_impl {
         selected_relative_path: &Path,
         expected_identity_and_len: Option<(FileIdentity, u64)>,
         expected_sha256: [u8; 32],
-        before_delete: impl FnOnce() -> bool,
+        execute_delete: impl FnOnce(&mut dyn FnMut() -> Result<RemovedFile, SafeRemovalError>) -> Result<RemovedFile, SafeRemovalError>,
     ) -> DigestRemovalAttempt {
         let mut bytes_hashed = 0_u64;
         let result = (|| {
@@ -294,46 +302,47 @@ mod windows_impl {
                 return Err(SafeRemovalError::RedirectedPath);
             }
 
-            if !before_delete() {
-                return Err(SafeRemovalError::Cancelled);
-            }
-
-            let current_attributes = attributes(&file).map_err(SafeRemovalError::ReadIo)?.FileAttributes;
-            let read_only = current_attributes & FILE_ATTRIBUTE_READONLY.0 != 0;
-            if read_only {
-                let writable = current_attributes & !FILE_ATTRIBUTE_READONLY.0;
-                let next_attributes = if writable == 0 { FILE_ATTRIBUTE_NORMAL.0 } else { writable };
-                set_attributes(&file, next_attributes).map_err(SafeRemovalError::ReadIo)?;
-            }
-
-            let disposition = FILE_DISPOSITION_INFO_EX {
-                Flags: FILE_DISPOSITION_FLAG_DELETE,
-            };
-            let disposition_result = unsafe {
-                SetFileInformationByHandle(
-                    HANDLE(file.as_raw_handle()),
-                    FileDispositionInfoEx,
-                    std::ptr::from_ref(&disposition).cast(),
-                    size_of::<FILE_DISPOSITION_INFO_EX>() as u32,
-                )
-            };
-            if let Err(error) = disposition_result {
+            let mut file = Some(file);
+            let mut perform_delete = || -> Result<RemovedFile, SafeRemovalError> {
+                let file = file.take().ok_or(SafeRemovalError::RemovalVerificationFailed)?;
+                let current_attributes = attributes(&file).map_err(SafeRemovalError::ReadIo)?.FileAttributes;
+                let read_only = current_attributes & FILE_ATTRIBUTE_READONLY.0 != 0;
                 if read_only {
-                    let _ = set_attributes(&file, current_attributes);
+                    let writable = current_attributes & !FILE_ATTRIBUTE_READONLY.0;
+                    let next_attributes = if writable == 0 { FILE_ATTRIBUTE_NORMAL.0 } else { writable };
+                    set_attributes(&file, next_attributes).map_err(SafeRemovalError::ReadIo)?;
                 }
-                return Err(SafeRemovalError::RemoveFailed {
-                    code: (error.code().0 as u32) & WIN32_ERROR_CODE_MASK,
-                });
-            }
-            drop(file);
 
-            match std::fs::symlink_metadata(&selected_path) {
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(RemovedFile {
-                    byte_len: initial.byte_len,
-                    sha256: digest,
-                }),
-                _ => Err(SafeRemovalError::RemovalVerificationFailed),
-            }
+                let disposition = FILE_DISPOSITION_INFO_EX {
+                    Flags: FILE_DISPOSITION_FLAG_DELETE,
+                };
+                let disposition_result = unsafe {
+                    SetFileInformationByHandle(
+                        HANDLE(file.as_raw_handle()),
+                        FileDispositionInfoEx,
+                        std::ptr::from_ref(&disposition).cast(),
+                        size_of::<FILE_DISPOSITION_INFO_EX>() as u32,
+                    )
+                };
+                if let Err(error) = disposition_result {
+                    if read_only {
+                        let _ = set_attributes(&file, current_attributes);
+                    }
+                    return Err(SafeRemovalError::RemoveFailed {
+                        code: (error.code().0 as u32) & WIN32_ERROR_CODE_MASK,
+                    });
+                }
+                drop(file);
+
+                match std::fs::symlink_metadata(&selected_path) {
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(RemovedFile {
+                        byte_len: initial.byte_len,
+                        sha256: digest,
+                    }),
+                    _ => Err(SafeRemovalError::RemovalVerificationFailed),
+                }
+            };
+            execute_delete(&mut perform_delete)
         })();
         DigestRemovalAttempt { result, bytes_hashed }
     }

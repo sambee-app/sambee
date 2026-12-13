@@ -429,6 +429,49 @@ impl DirectoryPolicyState {
     }
 
     pub(crate) async fn sync_native_edit_runtime_with(&self, runtime: &AutomaticNativeEditRuntime, pairing: &PairingState) {
+        let _sync = self.native_edit_runtime_sync.lock().await;
+        self.sync_native_edit_runtime_locked(runtime, pairing).await;
+    }
+
+    /// Clear any cached `native_edit` policy owned by an explicitly unpaired
+    /// origin so a replacement server at the same URL must deliver a fresh
+    /// policy, then reconcile the live runtime with the remaining authority.
+    pub async fn handle_origin_unpaired(&self, origin: &str, app: &AppHandle, pairing: &PairingState) {
+        let runtime = app.try_state::<AutomaticNativeEditRuntime>().map(|r| r.inner().clone());
+        self.handle_origin_unpaired_with(origin, runtime.as_ref(), pairing).await;
+    }
+
+    pub(crate) async fn handle_origin_unpaired_with(
+        &self,
+        origin: &str,
+        runtime: Option<&AutomaticNativeEditRuntime>,
+        pairing: &PairingState,
+    ) {
+        let _sync = self.native_edit_runtime_sync.lock().await;
+        let removed_file = if let Ok(mut state) = self.state.lock() {
+            if state.native_edit.as_ref().is_some_and(|applied| applied.origin == origin) {
+                state.native_edit = None;
+                state.failed_sections.remove("native_edit");
+                state.message = state.failed_sections.values().next().cloned();
+                if state.failed_sections.is_empty() && state.status == "settings_failed" {
+                    state.status = if state.stored.approved.is_some() { "applied" } else { "unowned" };
+                }
+                true
+            } else {
+                false
+            }
+        } else {
+            false
+        };
+        if removed_file {
+            remove_native_edit_policy(&self.directory);
+        }
+        if let Some(runtime) = runtime {
+            self.sync_native_edit_runtime_locked(runtime, pairing).await;
+        }
+    }
+
+    async fn sync_native_edit_runtime_locked(&self, runtime: &AutomaticNativeEditRuntime, pairing: &PairingState) {
         let stored = match self.state.lock() {
             Ok(state) if !state.failed_sections.contains_key("native_edit") => state.native_edit.clone(),
             _ => None,
@@ -1474,20 +1517,90 @@ mod tests {
         assert_eq!(after_partial.cleanup_retention_hours, Some(4));
         assert_eq!(after_partial.budget_bytes, Some(16 * BYTES_PER_GIB));
 
-        // 3. Authority moves from Server A -> Server B -> back to Server A:
-        // moving away clears live policy; returning re-activates Server A's
-        // persisted policy under the new authority generation.
+        // 3. Authority moves from Server A -> Server B -> back to Server A
+        // (by unpairing Server B while Server A stayed paired):
+        // moving away clears live policy; unpairing Server B preserves Server A's
+        // cached policy and re-activates it under the new authority generation.
         pairing.set_test_authority(Some("https://other.example"));
         policy.sync_native_edit_runtime_with(&runtime, &pairing).await;
         assert!(!runtime.storage_summary().await.policy_synced);
 
         pairing.set_test_authority(Some(&desired.origin));
-        policy.sync_native_edit_runtime_with(&runtime, &pairing).await;
+        policy
+            .handle_origin_unpaired_with("https://other.example", Some(&runtime), &pairing)
+            .await;
         let restored = runtime.storage_summary().await;
         assert!(restored.policy_synced);
         assert_eq!(restored.auto_cleanup_enabled, Some(false));
         assert_eq!(restored.cleanup_retention_hours, Some(4));
         assert_eq!(restored.budget_bytes, Some(16 * BYTES_PER_GIB));
+
+        // 4. Explicit unpair of Server A clears its cached policy and deletes
+        // native-edit-policy.json so re-pairing a replacement server at the same
+        // URL keeps auto-cleanup disabled until a fresh policy arrives.
+        pairing.set_test_authority(None);
+        policy
+            .handle_origin_unpaired_with(&desired.origin, Some(&runtime), &pairing)
+            .await;
+        assert!(!policy.directory.join(NATIVE_EDIT_POLICY_FILE).exists());
+        assert!(!runtime.storage_summary().await.policy_synced);
+        assert_eq!(
+            policy.settings_status(None, &pairing).unwrap().results["native_edit"],
+            "defaults_active"
+        );
+
+        pairing.set_test_authority(Some(&desired.origin));
+        policy.sync_native_edit_runtime_with(&runtime, &pairing).await;
+        assert!(
+            !runtime.storage_summary().await.policy_synced,
+            "re-pairing an explicitly unpaired origin must wait for fresh policy delivery"
+        );
+
+        // 5. Concurrent sync_native_edit_runtime_with calls serialize cleanly and
+        // converge on the latest saved policy even when an unrelated unpair races
+        // with a policy update disabling auto-cleanup.
+        let mut enabled_receipt = desired.clone();
+        enabled_receipt.theme = None;
+        enabled_receipt.native_edit = Some(Section {
+            version: SETTINGS_VERSION,
+            marker: "3".repeat(64),
+            user_scope: None,
+            payload: NativeEditPolicy {
+                storage_budget_gib: 32,
+                auto_cleanup_enabled: true,
+                cleanup_retention_hours: 8,
+            },
+        });
+        policy
+            .apply_settings_with(enabled_receipt, |_| Ok(()), |_, _| Ok(()))
+            .unwrap();
+        policy.sync_native_edit_runtime_with(&runtime, &pairing).await;
+        assert_eq!(runtime.storage_summary().await.auto_cleanup_enabled, Some(true));
+
+        let mut disabled_receipt = desired.clone();
+        disabled_receipt.theme = None;
+        disabled_receipt.native_edit = Some(Section {
+            version: SETTINGS_VERSION,
+            marker: "4".repeat(64),
+            user_scope: None,
+            payload: NativeEditPolicy {
+                storage_budget_gib: 32,
+                auto_cleanup_enabled: false,
+                cleanup_retention_hours: 8,
+            },
+        });
+        // Hold native_edit_runtime_sync while saving the disabled policy, then
+        // launch two concurrent sync callers (simulating an unrelated unpair and
+        // the redemption completing together); both must observe the disabled policy.
+        let held = policy.native_edit_runtime_sync.lock().await;
+        policy
+            .apply_settings_with(disabled_receipt, |_| Ok(()), |_, _| Ok(()))
+            .unwrap();
+        let sync_a = policy.handle_origin_unpaired_with("https://unrelated.example", Some(&runtime), &pairing);
+        let sync_b = policy.sync_native_edit_runtime_with(&runtime, &pairing);
+        drop(held);
+        tokio::join!(sync_a, sync_b);
+        assert_eq!(runtime.storage_summary().await.auto_cleanup_enabled, Some(false));
 
         runtime.shutdown().await;
     }

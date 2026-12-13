@@ -580,7 +580,7 @@ pub async fn delete_current_pairing(State(state): State<Arc<AppState>>, headers:
     state.pairing.unpair(&origin).map_err(ApiError::BadRequest)?;
     state
         .directory_policy
-        .sync_native_edit_runtime(&state.app, &state.pairing)
+        .handle_origin_unpaired(&origin, &state.app, &state.pairing)
         .await;
     let _ = state.app.emit(super::pairing::SETTINGS_STATUS_CHANGED_EVENT, ());
     Ok(StatusCode::NO_CONTENT)

@@ -225,6 +225,7 @@ pub struct DirectoryPolicyState {
     state: Mutex<PolicyState>,
     manager: Weak<LocalDirectoryManager>,
     redemption: tokio::sync::Mutex<()>,
+    native_edit_runtime_sync: tokio::sync::Mutex<()>,
     settings_pending: Mutex<Option<(String, String, u64, Instant)>>,
 }
 
@@ -389,6 +390,18 @@ fn save(directory: &Path, stored: &PersistedPolicy) -> Result<(), ApiError> {
 
 fn save_native_edit_policy(directory: &Path, applied: &settings::Applied<settings::NativeEditPolicy>) -> Result<(), ApiError> {
     save_private_json(directory, NATIVE_EDIT_POLICY_FILE, NATIVE_EDIT_POLICY_STAGE_FILE, applied)
+}
+
+fn remove_native_edit_policy(directory: &Path) {
+    let path = directory.join(NATIVE_EDIT_POLICY_FILE);
+    if let Err(error) = std::fs::remove_file(&path) {
+        if error.kind() != std::io::ErrorKind::NotFound {
+            log::warn!(
+                "Could not remove native editing policy file {} after unpairing: {error}",
+                path.display()
+            );
+        }
+    }
 }
 
 fn load_native_edit_policy(path: &Path) -> Result<Option<settings::Applied<settings::NativeEditPolicy>>, ApiError> {
@@ -558,6 +571,7 @@ impl DirectoryPolicyState {
             _lease: lease,
             manager: Arc::downgrade(manager),
             redemption: tokio::sync::Mutex::new(()),
+            native_edit_runtime_sync: tokio::sync::Mutex::new(()),
             settings_pending: Mutex::new(None),
             state: Mutex::new(PolicyState {
                 status: if !failed_sections.is_empty() {
