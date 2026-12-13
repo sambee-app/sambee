@@ -227,29 +227,6 @@ pub fn tray_status_key(status: ProjectedOverallStatus) -> &'static str {
     }
 }
 
-pub fn project_session_state_only(view: &AutomaticSessionView) -> ProjectedSessionState {
-    if matches!(view.lifecycle, TargetLifecycle::Removed { .. }) {
-        return ProjectedSessionState::Removed;
-    }
-    if view.needs_attention.is_some()
-        || view.sync_phase == SyncPhase::NeedsAttention
-        || view.has_uncertain_publication
-        || view.has_local_only_pause
-    {
-        return ProjectedSessionState::NeedsAttention;
-    }
-    if view.sync_phase == SyncPhase::Publishing {
-        return ProjectedSessionState::Syncing;
-    }
-    if view.waiting_for_writer || view.sync_phase == SyncPhase::Capturing || view.has_pending_capture || view.pending_snapshots > 0 {
-        return ProjectedSessionState::WaitingToSync;
-    }
-    if view.observation == ObservationState::NotWatching {
-        return ProjectedSessionState::NotWatching;
-    }
-    ProjectedSessionState::Watching
-}
-
 /// Project full display state, reason, reclaimable bytes, and safe actions for one session.
 pub fn project_session_info(
     view: &AutomaticSessionView,

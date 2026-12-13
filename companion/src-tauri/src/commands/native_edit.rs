@@ -591,7 +591,7 @@ pub async fn discard_native_edit_migration(app: AppHandle, migration_id: String,
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sync::status_projection::{project_overall_status, project_session_info, project_session_state_only};
+    use crate::sync::status_projection::{project_overall_status, project_session_info};
 
     fn test_session() -> AutomaticSessionView {
         AutomaticSessionView {
@@ -724,7 +724,16 @@ mod tests {
             project_overall_status(std::slice::from_ref(&session), 0, 0),
             LocalNativeEditOverallStatus::Ready
         );
-        assert_eq!(project_session_state_only(&session), LocalNativeEditSessionState::NotWatching);
+        assert_eq!(
+            project_session_info(
+                &session,
+                &AutomaticSessionControl::default(),
+                &ProjectedSessionHealth::unavailable(),
+                true,
+            )
+            .state,
+            LocalNativeEditSessionState::NotWatching
+        );
     }
 
     #[test]
