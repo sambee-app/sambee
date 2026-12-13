@@ -22,8 +22,15 @@ from app.core.directory_index_contract import (
 )
 from app.core.filesystem_search_policy import POLICY_BOUNDS
 from app.core.system_setting_definitions import (
+    DEFAULT_NATIVE_EDIT_AUTO_CLEANUP_ENABLED,
+    DEFAULT_NATIVE_EDIT_CLEANUP_RETENTION_HOURS,
+    DEFAULT_NATIVE_EDIT_STORAGE_BUDGET_GIB,
     DIRECTORY_INDEX_ALL_SETTING_KEYS,
     HEALTH_MONITORING_ALL_SETTING_KEYS,
+    MAX_NATIVE_EDIT_CLEANUP_RETENTION_HOURS,
+    MAX_NATIVE_EDIT_STORAGE_BUDGET_GIB,
+    MIN_NATIVE_EDIT_CLEANUP_RETENTION_HOURS,
+    MIN_NATIVE_EDIT_STORAGE_BUDGET_GIB,
     DirectoryIndexPolicyScope,
     ImageConversionPreference,
     SystemSettingKey,
@@ -169,6 +176,95 @@ class FilesystemSearchSettingUpdate(StrictSettingUpdate):
         if not bound.minimum <= self.value <= bound.maximum:
             raise ValueError(f"{self.field} must be between {bound.minimum} and {bound.maximum}.")
         return self
+
+
+class NativeEditPolicy(StrictSettingUpdate):
+    storage_budget_gib: int = Field(
+        default=DEFAULT_NATIVE_EDIT_STORAGE_BUDGET_GIB,
+        ge=MIN_NATIVE_EDIT_STORAGE_BUDGET_GIB,
+        le=MAX_NATIVE_EDIT_STORAGE_BUDGET_GIB,
+    )
+    auto_cleanup_enabled: bool = Field(default=DEFAULT_NATIVE_EDIT_AUTO_CLEANUP_ENABLED)
+    cleanup_retention_hours: int = Field(
+        default=DEFAULT_NATIVE_EDIT_CLEANUP_RETENTION_HOURS,
+        ge=MIN_NATIVE_EDIT_CLEANUP_RETENTION_HOURS,
+        le=MAX_NATIVE_EDIT_CLEANUP_RETENTION_HOURS,
+    )
+
+    @field_validator("storage_budget_gib", "cleanup_retention_hours", mode="before")
+    @classmethod
+    def validate_integer(cls, value: object) -> int:
+        if type(value) is not int:
+            raise ValueError("Native editing numeric policy values must be integers.")
+        return value
+
+    @field_validator("auto_cleanup_enabled", mode="before")
+    @classmethod
+    def validate_boolean(cls, value: object) -> bool:
+        if type(value) is not bool:
+            raise ValueError("Native editing boolean policy values must be booleans.")
+        return value
+
+
+class NativeEditIntegerFieldRead(SQLModel):
+    value: int
+    default_value: int
+    min_value: int
+    max_value: int
+    source: SystemSettingSource
+
+
+class NativeEditBooleanFieldRead(SQLModel):
+    value: bool
+    default_value: bool
+    source: SystemSettingSource
+
+
+class NativeEditSettingsFieldsRead(SQLModel):
+    storage_budget_gib: NativeEditIntegerFieldRead
+    auto_cleanup_enabled: NativeEditBooleanFieldRead
+    cleanup_retention_hours: NativeEditIntegerFieldRead
+
+
+class NativeEditSettingsRead(SQLModel):
+    policy: NativeEditPolicy
+    fields: NativeEditSettingsFieldsRead
+
+
+class NativeEditStorageBudgetUpdate(StrictSettingUpdate):
+    field: Literal["storage_budget_gib"]
+    value: int = Field(ge=MIN_NATIVE_EDIT_STORAGE_BUDGET_GIB, le=MAX_NATIVE_EDIT_STORAGE_BUDGET_GIB)
+
+    @field_validator("value", mode="before")
+    @classmethod
+    def validate_integer(cls, value: object) -> int:
+        return NativeEditPolicy.validate_integer(value)
+
+
+class NativeEditAutoCleanupEnabledUpdate(StrictSettingUpdate):
+    field: Literal["auto_cleanup_enabled"]
+    value: bool
+
+    @field_validator("value", mode="before")
+    @classmethod
+    def validate_boolean(cls, value: object) -> bool:
+        return NativeEditPolicy.validate_boolean(value)
+
+
+class NativeEditCleanupRetentionHoursUpdate(StrictSettingUpdate):
+    field: Literal["cleanup_retention_hours"]
+    value: int = Field(ge=MIN_NATIVE_EDIT_CLEANUP_RETENTION_HOURS, le=MAX_NATIVE_EDIT_CLEANUP_RETENTION_HOURS)
+
+    @field_validator("value", mode="before")
+    @classmethod
+    def validate_integer(cls, value: object) -> int:
+        return NativeEditPolicy.validate_integer(value)
+
+
+NativeEditSettingUpdate = Annotated[
+    NativeEditStorageBudgetUpdate | NativeEditAutoCleanupEnabledUpdate | NativeEditCleanupRetentionHoursUpdate,
+    Field(discriminator="field"),
+]
 
 
 class DirectoryIndexPolicy(StrictSettingUpdate):

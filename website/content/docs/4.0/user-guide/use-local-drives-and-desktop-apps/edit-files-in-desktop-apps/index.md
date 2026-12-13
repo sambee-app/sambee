@@ -45,7 +45,7 @@ Only the selected working file syncs. Backups, temporary files, and **Save As** 
 
 Open **Background Sync** from the file-browser toolbar or select **Open background sync status** in a Companion message.
 
-The toolbar badge counts entries in **Active edits**, including retained copies that Companion no longer watches. It does not show how many copies are safe to remove. If sync needs attention or its status is unavailable, the toolbar shows a status symbol instead.
+The toolbar badge shows how many files have unsynced local changes, including files that need attention because a saved change hasn't synced yet. When sync needs attention with no unsynced local changes, or when status is unavailable, the toolbar shows a status symbol instead. Older Companion versions don't report this count and show only the status symbol.
 
 The dialog shows whether Companion is paired and reachable. Files that need attention appear first in **Active edits**. Select **Review** for the reason, or open the file's **More actions** menu for the available recovery options.
 
@@ -55,7 +55,9 @@ Select a file name for sync and local copy details, including the local name if 
 
 If a status check fails, **Background Sync** can show the last known details. Wait for Companion to report the current status before you try a recovery action.
 
-Under **Local copies**, **Remove local copies** frees space. Companion removes only copies it no longer watches and that it confirms have no unsynced changes. It does not change the SMB files or other files in the local folder.
+Under **Local copies**, **Remove local copies** frees space immediately. Companion removes only copies it no longer watches and that it confirms have no unsynced changes. It doesn't change the SMB files or other files in the local folder.
+
+When your administrator enables automatic cleanup in Sambee, Companion also stops watching and removes confirmed-clean local copies after the configured inactivity period if no desktop app holds the file open. Unsynced, conflicted, local-only, or in-use copies are never removed automatically. After removing a local copy, Companion removes its empty per-target working folder so a stale editor tab fails loudly on Save instead of creating an unwatched file.
 
 ## Stop or Resume Watching
 

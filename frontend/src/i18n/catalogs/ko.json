@@ -459,6 +459,10 @@
       "adminFilesystemSearch": {
         "label": "파일 시스템 검색",
         "description": "SMB 연결 및 로컬 드라이브의 실시간 검색 제한을 설정합니다."
+      },
+      "adminNativeEdit": {
+        "label": "네이티브 편집",
+        "description": "Companion의 데스크톱 편집을 위한 자동 정리 및 로컬 저장소 한도를 구성합니다."
       }
     },
     "imageViewerPage": {
@@ -567,9 +571,11 @@
         "theme": "테마",
         "localization": "언어 및 지역",
         "directory_index": "폴더 인덱싱 정책",
-        "filesystem_search": "파일 시스템 검색 정책"
+        "filesystem_search": "파일 시스템 검색 정책",
+        "native_edit": "네이티브 편집 정책"
       },
-      "searchUpdateRequired": "파일 시스템 검색 제한을 전달하려면 Sambee와 Companion을 업데이트하세요. 마지막으로 유효한 정책은 계속 적용됩니다."
+      "searchUpdateRequired": "파일 시스템 검색 제한을 전달하려면 Sambee와 Companion을 업데이트하세요. 마지막으로 유효한 정책은 계속 적용됩니다.",
+      "nativeEditUpdateRequired": "네이티브 편집 설정을 전달하려면 Sambee와 Companion을 업데이트하세요. 동기화될 때까지 자동 정리는 비활성화 상태로 유지됩니다."
     },
     "aboutPage": {
       "applicationTitle": "앱",
@@ -1111,6 +1117,28 @@
       "max_results": {
         "label": "최대 결과 수",
         "description": "검색당 중복되지 않는 실제 파일 및 압축 파일 결과의 최대 수입니다."
+      }
+    },
+    "nativeEdit": {
+      "group": "Companion 네이티브 편집 정책",
+      "loadFailed": "네이티브 편집 설정을 불러올 수 없습니다. 백엔드 연결을 확인한 후 다시 시도하세요.",
+      "updateRequired": "네이티브 편집 설정을 구성하려면 Sambee를 업데이트하세요.",
+      "saveFailed": "이 네이티브 편집 설정을 저장할 수 없습니다. 값과 연결을 확인한 후 다시 시도하세요.",
+      "changeNote": "변경 사항은 페어링된 Companion에 자동으로 동기화됩니다. 자동 정리는 어떤 앱도 열어 두지 않은 동기화 확인 완료 로컬 복사본만 제거합니다.",
+      "validation": "{{min}}에서 {{max}} 사이의 정수를 입력하세요.",
+      "bounds": "{{description}} 기본값: {{defaultValue}}. 범위: {{min}}–{{max}}.",
+      "auto_cleanup_enabled": {
+        "label": "자동 정리",
+        "description": "열어 둔 앱이 없을 때 비활성 상태가 지속되면 감시를 중지하고 동기화 확인 완료 로컬 복사본을 제거합니다."
+      },
+      "cleanup_retention_hours": {
+        "label": "자동 정리 보관 시간(시간)",
+        "description": "Companion이 동기화 확인 완료 로컬 복사본을 제거하기 전까지의 비활성 시간입니다.",
+        "inactiveNote": "자동 정리가 꺼져 있는 동안에는 비활성화됩니다."
+      },
+      "storage_budget_gib": {
+        "label": "저장소 한도(GiB)",
+        "description": "SMB 작업 복사본과 스냅샷을 위해 Companion이 예약하는 최대 로컬 저장소 용량입니다."
       }
     }
   },
@@ -1677,7 +1705,6 @@
     },
     "companionStatus": {
       "toolbarTooltip": "백그라운드 동기화: {{status}}. {{headline}}",
-      "toolbarActiveEditCount_other": "진행 중인 편집 {{total}}개.",
       "dialogTitle": "백그라운드 동기화",
       "dialogDescription": "데스크톱 앱에서 연 SMB 파일의 동기화 상태를 확인합니다.",
       "nativeEditUnavailableTitle": "SMB 네이티브 편집을 사용할 수 없음",
@@ -1860,7 +1887,8 @@
         "needs_attention": "제거하기 전에 이 로컬 사본에 대한 조치가 필요합니다.",
         "no_confirmed_baseline": "이 사본에 확인된 SMB 기준 버전이 없습니다.",
         "already_removed": "로컬 사본이 이미 제거되었습니다."
-      }
+      },
+      "toolbarPendingSyncCount_other": "동기화되지 않은 로컬 변경 사항이 있는 파일 {{total}}개."
     },
     "confirmDelete": {
       "titleFile": "파일 삭제",

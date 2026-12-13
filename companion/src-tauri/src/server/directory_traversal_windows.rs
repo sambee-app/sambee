@@ -370,7 +370,7 @@ fn validate_deletion_directory(file: &File) -> Result<(), IndexError> {
     Ok(())
 }
 
-pub(in super::super) fn remove_empty_directory_no_follow(path: &Path) -> io::Result<()> {
+pub(crate) fn remove_empty_directory_no_follow(path: &Path) -> io::Result<()> {
     remove_empty_directory(path).map_err(|error| match error {
         IndexError::Io(error) => error,
         IndexError::Invalid(message) => io::Error::new(io::ErrorKind::PermissionDenied, message),

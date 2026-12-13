@@ -11,7 +11,7 @@ pub mod cross_backend_transfer_contract;
 pub mod directory_index;
 mod directory_manager;
 pub mod directory_policy;
-mod directory_traversal;
+pub(crate) mod directory_traversal;
 pub mod drive_capacity;
 pub mod drives;
 pub mod edit_locks;
@@ -134,7 +134,7 @@ async fn run_server(
     let directory_policy = directory_policy::DirectoryPolicyState::open(policy_namespace, &directory_indexes)
         .map_err(|_| std::io::Error::other("Approved directory policy storage is unavailable. Correct private configuration storage."))?;
     app.manage(Arc::clone(&directory_policy));
-    if let Err(error) = directory_policy.restore_managed(&app, &pairing, &localization) {
+    if let Err(error) = directory_policy.restore_managed(&app, &pairing, &localization).await {
         log::warn!("Managed settings could not be restored; local search remains available: {error}");
         if let Err(record_error) = directory_policy.record_settings_error(error.to_string()) {
             log::warn!("Settings recovery failure could not be recorded: {record_error}");

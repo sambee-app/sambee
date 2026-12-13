@@ -54,6 +54,7 @@ function metadata(): CompanionSettingsMetadata {
     localization: { version: 1, marker: "locale", user_scope: "user" },
     directory_index: { version: 1, marker: "0", user_scope: null },
     filesystem_search: { version: 1, marker: "search", user_scope: null },
+    native_edit: { version: 1, marker: "native-edit", user_scope: null },
   };
 }
 function status(): CompanionSettingsStatus {
@@ -67,7 +68,7 @@ function status(): CompanionSettingsStatus {
     challenge: null,
     message: null,
     sections: Object.fromEntries(
-      (["theme", "localization", "directory_index", "filesystem_search"] as const).map((name) => [
+      (["theme", "localization", "directory_index", "filesystem_search", "native_edit"] as const).map((name) => [
         name,
         {
           ...desired[name],
@@ -77,7 +78,13 @@ function status(): CompanionSettingsStatus {
         },
       ])
     ),
-    results: { theme: "synchronized", localization: "synchronized", directory_index: "synchronized", filesystem_search: "synchronized" },
+    results: {
+      theme: "synchronized",
+      localization: "synchronized",
+      directory_index: "synchronized",
+      filesystem_search: "synchronized",
+      native_edit: "synchronized",
+    },
   };
 }
 async function settle() {
@@ -194,6 +201,39 @@ describe("shared Companion settings lifecycle", () => {
     expect(companionSettingsSync.getSnapshot().message).toContain("Update Sambee and Companion to deliver file-system search limits");
   });
 
+  it("delivers the authoritative native edit policy even when a different user owns preferences", async () => {
+    const native = status();
+    native.sections.native_edit!.marker = "old";
+    native.sections.theme!.user_scope = "previous-user";
+    native.sections.localization!.user_scope = "previous-user";
+    mocks.status.mockResolvedValue(native);
+    mocks.redeem.mockResolvedValue(status());
+    companionSettingsSync.start();
+    await settle();
+    expect(mocks.grant).toHaveBeenCalledWith(
+      expect.objectContaining({ sections: ["native_edit"], switch_user: false }),
+      expect.objectContaining({ params: expect.objectContaining({ include_native_edit: true }) })
+    );
+    expect(companionSettingsSync.getSnapshot().sections.native_edit).toBe("synchronized");
+  });
+
+  it.each(["backend", "companion"])("keeps other sections syncing when %s lacks native_edit support", async (old) => {
+    const desired = metadata();
+    const native = status();
+    if (old === "backend") delete desired.native_edit;
+    else delete native.results!.native_edit;
+    native.sections.theme!.marker = "old-theme";
+    mocks.metadata.mockResolvedValue(desired);
+    mocks.status.mockResolvedValue(native);
+    mocks.redeem.mockResolvedValue(status());
+    companionSettingsSync.start();
+    await settle();
+    expect(mocks.grant).toHaveBeenCalledWith(expect.objectContaining({ sections: ["theme"] }), expect.anything());
+    expect(companionSettingsSync.getSnapshot().sections.native_edit).toBe("update_required");
+    expect(companionSettingsSync.getSnapshot().phase).toBe("update_required");
+    expect(companionSettingsSync.getSnapshot().message).toContain("Update Sambee and Companion to deliver native editing settings");
+  });
+
   it("retains the last policy status when search delivery fails", async () => {
     const native = status();
     native.sections.filesystem_search!.marker = "old";
@@ -227,13 +267,13 @@ describe("shared Companion settings lifecycle", () => {
       const signal = mocks.metadata.mock.calls[1]![0].signal;
       expect(mocks.metadata).toHaveBeenLastCalledWith({
         signal,
-        params: { browser_language: "en", browser_regional_locale: "en-US", include_filesystem_search: true },
+        params: { browser_language: "en", browser_regional_locale: "en-US", include_filesystem_search: true, include_native_edit: true },
       });
       expect(mocks.status).toHaveBeenLastCalledWith({ signal });
       expect(mocks.challenge).toHaveBeenCalledWith({ signal });
       expect(mocks.grant).toHaveBeenCalledWith(expect.objectContaining({ sections: ["localization"], switch_user: true }), {
         signal,
-        params: { browser_language: "en", browser_regional_locale: "en-US", include_filesystem_search: true },
+        params: { browser_language: "en", browser_regional_locale: "en-US", include_filesystem_search: true, include_native_edit: true },
       });
       expect(mocks.redeem).toHaveBeenCalledWith("locale-grant", { signal });
       expect(companionSettingsSync.getSnapshot().phase).toBe("synchronized");
@@ -251,11 +291,15 @@ describe("shared Companion settings lifecycle", () => {
     companionSettingsSync.start();
     await settle();
     expect(mocks.metadata).toHaveBeenCalledWith(
-      expect.objectContaining({ params: { browser_language: "en", browser_regional_locale: "en-US", include_filesystem_search: true } })
+      expect.objectContaining({
+        params: { browser_language: "en", browser_regional_locale: "en-US", include_filesystem_search: true, include_native_edit: true },
+      })
     );
     expect(mocks.grant).toHaveBeenCalledWith(
       expect.objectContaining({ sections: ["localization"] }),
-      expect.objectContaining({ params: { browser_language: "en", browser_regional_locale: "en-US", include_filesystem_search: true } })
+      expect.objectContaining({
+        params: { browser_language: "en", browser_regional_locale: "en-US", include_filesystem_search: true, include_native_edit: true },
+      })
     );
     expect(companionSettingsSync.getSnapshot()).toMatchObject({
       phase: "update_required",
@@ -281,7 +325,9 @@ describe("shared Companion settings lifecycle", () => {
       await settle();
       expect(mocks.grant).toHaveBeenCalledWith(
         expect.objectContaining({ sections: ["localization"], switch_user: false }),
-        expect.objectContaining({ params: { browser_language: "de", browser_regional_locale: "de-CH", include_filesystem_search: true } })
+        expect.objectContaining({
+          params: { browser_language: "de", browser_regional_locale: "de-CH", include_filesystem_search: true, include_native_edit: true },
+        })
       );
     } finally {
       browserLocales.mockRestore();
@@ -350,7 +396,13 @@ describe("shared Companion settings lifecycle", () => {
     desired.backend_identity = "new-backend";
     desired.theme.user_scope = "new-server-user";
     desired.localization.user_scope = "new-server-user";
-    expect(changedSettingsSections(desired, status(), false)).toEqual(["theme", "localization", "directory_index", "filesystem_search"]);
+    expect(changedSettingsSections(desired, status(), false)).toEqual([
+      "theme",
+      "localization",
+      "directory_index",
+      "filesystem_search",
+      "native_edit",
+    ]);
   });
 
   it("permits an explicit preference change to update user scope", async () => {

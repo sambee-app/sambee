@@ -44,13 +44,6 @@
   font-size: 0.8rem;
 }
 
-.native-edit-status__close {
-  border: 0;
-  background: transparent;
-  color: inherit;
-  cursor: pointer;
-}
-
 .native-edit-status__summary,
 .native-edit-status__recovery-warning,
 .native-edit-status__storage,

@@ -39,9 +39,10 @@ use super::native_edit_client::NativeEditClientError;
 #[cfg(windows)]
 use super::native_edit_client::{NativeEditClient, NativeEditGrantContext, NativeEditId, NativeEditLockContext, NativeEditSecret};
 use crate::http_client::SambeeHttpClientStore;
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 use crate::native_edit_safety::safe_removal::SafeRemovalError;
 use crate::native_edit_safety::{dpapi, protected_capture::CaptureError, restart_manager};
+use crate::server::directory_policy::NativeEditPolicy;
 
 pub(super) const DEVICE_ID_JOURNAL: &str = "device-id.json";
 pub(super) const STORAGE_LEDGER_JOURNAL: &str = "storage-accounting.json";
@@ -68,6 +69,9 @@ pub(super) const PUBLICATION_RETRY_INITIAL: Duration = Duration::from_secs(5);
 #[cfg(any(windows, test))]
 pub(super) const PUBLICATION_RETRY_MAX: Duration = Duration::from_secs(300);
 pub(super) const ACCOUNTING_IDLE_REFRESH_INTERVAL: Duration = Duration::from_secs(60);
+pub(super) const AUTO_CLEANUP_SWEEP_INTERVAL: Duration = Duration::from_secs(15 * 60);
+pub(super) const AUTO_CLEANUP_MAX_TARGETS_PER_SWEEP: usize = 8;
+pub(super) const AUTO_CLEANUP_MAX_BYTES_PER_SWEEP: u64 = 256 * 1024 * 1024;
 #[cfg(windows)]
 pub(super) const STORAGE_RETRY_INITIAL: Duration = Duration::from_secs(5);
 #[cfg(windows)]
@@ -95,7 +99,7 @@ pub enum AutomaticRuntimeError {
     Credential(#[from] dpapi::DpapiError),
     #[error("Protected capture did not complete: {0}")]
     Capture(#[from] CaptureError),
-    #[cfg(windows)]
+    #[cfg(any(windows, test))]
     #[error("Protected local-file removal did not complete: {0}")]
     SafeRemoval(#[from] SafeRemovalError),
     #[error("Automatic native-edit filesystem operation failed: {0}")]
@@ -210,6 +214,14 @@ pub struct AutomaticPublicationOutcome {
     pub destination_path: String,
 }
 
+/// Authority-bound server-managed native editing policy active in Companion.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ActiveNativeEditPolicy {
+    pub policy: NativeEditPolicy,
+    pub origin: String,
+    pub authority_generation: u64,
+}
+
 /// Browser-safe storage state.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -222,6 +234,9 @@ pub struct AutomaticStorageSummary {
     pub outstanding_reservations: u64,
     pub total_charged: u64,
     pub shared_capture_allowance: u64,
+    pub policy_synced: bool,
+    pub auto_cleanup_enabled: Option<bool>,
+    pub cleanup_retention_hours: Option<u32>,
 }
 
 /// Safe migration projection for a later status surface.
@@ -335,12 +350,15 @@ struct RuntimeState {
     sessions: BTreeMap<TargetIdentity, TargetSession>,
     blocked_journals: BTreeSet<TargetIdentity>,
     accounting: StorageAccounting,
+    fallback_budget_bytes: u64,
     accounting_generation: u64,
     last_committed_accounting_generation: Option<u64>,
     last_accounting_refresh: Option<Instant>,
     migrations: migration::MigrationJournal,
     retries: BTreeMap<TargetIdentity, RetryState>,
     scan_cursor: usize,
+    cleanup_cursor: usize,
+    last_cleanup_sweep: Instant,
     recovery_issues: usize,
     migration_issue: Option<String>,
 }
@@ -351,12 +369,15 @@ impl RuntimeState {
             sessions: BTreeMap::new(),
             blocked_journals: BTreeSet::new(),
             accounting: StorageAccounting::new(DEFAULT_STORAGE_BUDGET_BYTES),
+            fallback_budget_bytes: DEFAULT_STORAGE_BUDGET_BYTES,
             accounting_generation: 0,
             last_committed_accounting_generation: None,
             last_accounting_refresh: None,
             migrations: migration::MigrationJournal::default(),
             retries: BTreeMap::new(),
             scan_cursor: 0,
+            cleanup_cursor: 0,
+            last_cleanup_sweep: Instant::now(),
             recovery_issues: 0,
             migration_issue: None,
         }
@@ -476,11 +497,19 @@ impl RuntimeState {
     }
 }
 
+#[cfg(test)]
+type TestAppInUseHook = Arc<dyn Fn(&Path) -> Result<Vec<String>, String> + Send + Sync>;
+
 struct RuntimeInner {
-    app: AppHandle,
+    app: Option<AppHandle>,
+    #[cfg(test)]
+    test_pairing: Option<Arc<crate::server::pairing::PairingState>>,
     store: AutomaticTargetStore,
     http_clients: SambeeHttpClientStore,
     device_id: String,
+    managed_policy: std::sync::Mutex<Option<ActiveNativeEditPolicy>>,
+    #[cfg(test)]
+    test_app_in_use_hook: std::sync::Mutex<Option<TestAppInUseHook>>,
     state: Mutex<RuntimeState>,
     open_gate: Mutex<()>,
     target_open_locks: Mutex<BTreeMap<TargetIdentity, Arc<Mutex<()>>>>,
@@ -520,10 +549,15 @@ impl AutomaticNativeEditRuntime {
         let (wake, wake_rx) = mpsc::channel(OBSERVER_WAKE_CAPACITY);
         Ok(Self {
             inner: Arc::new(RuntimeInner {
-                app,
+                app: Some(app),
+                #[cfg(test)]
+                test_pairing: None,
                 store: AutomaticTargetStore::new(layout),
                 http_clients,
                 device_id,
+                managed_policy: std::sync::Mutex::new(None),
+                #[cfg(test)]
+                test_app_in_use_hook: std::sync::Mutex::new(None),
                 state: Mutex::new(RuntimeState::new()),
                 open_gate: Mutex::new(()),
                 target_open_locks: Mutex::new(BTreeMap::new()),
@@ -544,6 +578,66 @@ impl AutomaticNativeEditRuntime {
                 publication_slots: Arc::new(Semaphore::new(MAX_CONCURRENT_PUBLICATIONS)),
             }),
         })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn new_for_test(
+        app_data_directory: impl Into<PathBuf>,
+        pairing: Option<Arc<crate::server::pairing::PairingState>>,
+    ) -> Result<Self, AutomaticRuntimeError> {
+        let layout = AutomaticStorageLayout::from_app_data_directory(app_data_directory)?;
+        layout.ensure_private_directories()?;
+        let device_id = load_or_create_device_id(&layout)?;
+        let (wake, wake_rx) = mpsc::channel(OBSERVER_WAKE_CAPACITY);
+        Ok(Self {
+            inner: Arc::new(RuntimeInner {
+                app: None,
+                test_pairing: pairing,
+                store: AutomaticTargetStore::new(layout),
+                http_clients: SambeeHttpClientStore::default(),
+                device_id,
+                managed_policy: std::sync::Mutex::new(None),
+                test_app_in_use_hook: std::sync::Mutex::new(None),
+                state: Mutex::new(RuntimeState::new()),
+                open_gate: Mutex::new(()),
+                target_open_locks: Mutex::new(BTreeMap::new()),
+                target_locks: Mutex::new(BTreeMap::new()),
+                target_network_locks: Mutex::new(BTreeMap::new()),
+                network_tasks: std::sync::Mutex::new(BTreeMap::new()),
+                accepting_work: AtomicBool::new(true),
+                started: AtomicBool::new(false),
+                dirty_targets: std::sync::Mutex::new(BTreeSet::new()),
+                dirty_all: AtomicBool::new(true),
+                working_root_dirty: AtomicBool::new(false),
+                active_work: AtomicUsize::new(0),
+                observer: Mutex::new(None),
+                wake,
+                wake_rx: Mutex::new(Some(wake_rx)),
+                shutdown: Notify::new(),
+                worker: Mutex::new(None),
+                publication_slots: Arc::new(Semaphore::new(MAX_CONCURRENT_PUBLICATIONS)),
+            }),
+        })
+    }
+
+    pub(super) fn emit_status_changed(&self) {
+        if let Some(app) = &self.inner.app {
+            let _ = app.emit("automatic-native-edit-status-changed", ());
+        }
+    }
+
+    pub(super) fn pairing_state(&self) -> Option<Arc<crate::server::pairing::PairingState>> {
+        if let Some(app) = &self.inner.app {
+            use tauri::Manager;
+            if let Some(pairing) = app.try_state::<Arc<crate::server::pairing::PairingState>>() {
+                return Some(pairing.inner().clone());
+            }
+        }
+        #[cfg(test)]
+        if let Some(pairing) = &self.inner.test_pairing {
+            return Some(Arc::clone(pairing));
+        }
+        None
     }
 
     /// Restore durable state, reconcile interrupted work, and start the one observer/worker.
@@ -631,9 +725,39 @@ impl AutomaticNativeEditRuntime {
             warn!("Legacy native-edit migration recovery requires attention: {issue}");
         }
         report.migration_records = migrations.records.len();
-        restored.accounting = self.restore_storage_accounting(&restored.sessions);
+        let (accounting, fallback_budget_bytes) = self.restore_storage_accounting(&restored.sessions);
+        restored.accounting = accounting;
+        restored.fallback_budget_bytes = fallback_budget_bytes;
         restored.last_committed_accounting_generation = Some(restored.accounting_generation);
         restored.last_accounting_refresh = Some(Instant::now());
+        if restored.accounting.budget_bytes() > 0 {
+            let stale_identities = restored
+                .sessions
+                .iter()
+                .filter(|(_, session)| {
+                    session.lifecycle == TargetLifecycle::Active
+                        && session
+                            .attention
+                            .as_ref()
+                            .is_some_and(|attention| attention.reason == AttentionReason::StorageBudgetInvalid)
+                })
+                .map(|(identity, _)| identity.clone())
+                .collect::<Vec<_>>();
+            for identity in stale_identities {
+                if let Some(session) = restored.sessions.get_mut(&identity) {
+                    session.attention = None;
+                    if session.sync_phase == SyncPhase::NeedsAttention {
+                        session.sync_phase = SyncPhase::Idle;
+                    }
+                    if let Err(error) = self.inner.store.save(session) {
+                        warn!(
+                            "Could not clear stale StorageBudgetInvalid attention for target {}: {error}",
+                            identity.stable_hash()
+                        );
+                    }
+                }
+            }
+        }
 
         for session in restored.sessions.values() {
             if matches!(session.observation, ObservationState::Watching) && matches!(session.lifecycle, TargetLifecycle::Active) {
@@ -967,7 +1091,7 @@ impl AutomaticNativeEditRuntime {
         state.sessions.insert(session.identity.clone(), session.clone());
         state.bump_accounting_generation();
         drop(state);
-        let _ = self.inner.app.emit("automatic-native-edit-status-changed", ());
+        self.emit_status_changed();
         Ok(())
     }
 
@@ -993,7 +1117,7 @@ impl AutomaticNativeEditRuntime {
             kind,
         )?;
         // The target journal is the commit boundary; accounting is in memory only.
-        let _ = self.inner.app.emit("automatic-native-edit-status-changed", ());
+        self.emit_status_changed();
         Ok(())
     }
 
@@ -1057,8 +1181,10 @@ impl AutomaticNativeEditRuntime {
         #[cfg(desktop)]
         if watching_sessions > 0 {
             use tauri_plugin_autostart::ManagerExt;
-            if let Err(error) = self.inner.app.autolaunch().enable() {
-                warn!("Could not enable Companion autostart for watched sessions: {error}");
+            if let Some(app) = &self.inner.app {
+                if let Err(error) = app.autolaunch().enable() {
+                    warn!("Could not enable Companion autostart for watched sessions: {error}");
+                }
             }
         }
     }
@@ -1073,7 +1199,7 @@ struct ActiveWorkGuard<'a> {
 }
 
 impl<'a> ActiveWorkGuard<'a> {
-    #[cfg(windows)]
+    #[cfg(any(windows, test))]
     fn new(inner: &'a RuntimeInner) -> Self {
         inner.active_work.fetch_add(1, Ordering::AcqRel);
         Self {
@@ -1138,15 +1264,16 @@ pub(super) fn safe_existing_legacy_path(path: &Path) -> Result<bool, AutomaticRu
     Ok(std::fs::metadata(path).is_ok_and(|metadata| metadata.is_file()))
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 #[derive(Clone, Debug)]
 pub(super) struct ProtectedCapturePaths {
     pub workspace: PathBuf,
     pub selected: PathBuf,
+    #[cfg_attr(not(windows), allow(dead_code))]
     pub staging: PathBuf,
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 pub(super) fn capture_paths_for_working_copy(
     layout: &AutomaticStorageLayout,
     selected_path: &Path,
@@ -3169,5 +3296,375 @@ mod tests {
             }),
             None
         );
+    }
+
+    fn write_clean_session_on_disk(
+        runtime: &AutomaticNativeEditRuntime,
+        index: u64,
+        bytes: &[u8],
+        age_seconds: u64,
+        observation: ObservationState,
+    ) -> (TargetSession, PathBuf) {
+        let scope = VerifiedTargetScope::new(
+            "account",
+            "https://sambee.example.com",
+            "1",
+            "00000000-0000-0000-0000-000000000003",
+            format!("docs/report-{index}.docx"),
+        )
+        .unwrap();
+        let digest = ContentDigest::from_bytes(bytes);
+        let local_name = format!("report-{index}.docx");
+        let mut session = TargetSession::new(
+            scope,
+            local_name.clone(),
+            local_name,
+            digest,
+            test_grant(&index.to_string()),
+        )
+        .unwrap();
+        session.server_url = Some("https://sambee.example.com".to_string());
+        session.backend_server_scope = Some("backend-scope".to_string());
+        session.observation = observation;
+        session.state_changed_at_epoch_seconds = epoch_seconds().saturating_sub(age_seconds);
+        let working_dir = runtime.inner.store.layout().target_working_directory(&session.identity).unwrap();
+        std::fs::create_dir_all(&working_dir).unwrap();
+        let working_file = runtime.working_path(&session).unwrap();
+        std::fs::write(&working_file, bytes).unwrap();
+        runtime.inner.store.save(&session).unwrap();
+        (session, working_file)
+    }
+
+    #[tokio::test]
+    async fn local_storage_budget_is_preserved_as_fallback_and_restored_when_authority_changes() {
+        let temp = tempfile::tempdir().unwrap();
+        let data_dir = temp.path().canonicalize().unwrap();
+        let pairing = Arc::new(crate::server::pairing::PairingState::new());
+        pairing.set_test_authority(Some("https://sambee.example.com"));
+        let authority_gen = pairing.settings_authority().unwrap().generation;
+
+        let runtime = AutomaticNativeEditRuntime::new_for_test(&data_dir, Some(Arc::clone(&pairing))).unwrap();
+        let custom_budget = 64_u64 * 1024 * 1024 * 1024;
+        std::fs::write(
+            runtime.inner.store.layout().journals_root().join(STORAGE_LEDGER_JOURNAL),
+            format!(r#"{{"budget_bytes":{custom_budget}}}"#),
+        )
+        .unwrap();
+        // Legacy session with stale StorageBudgetInvalid attention should clear on startup.
+        let (mut stale, _) = write_clean_session_on_disk(&runtime, 1, b"hello", 10, ObservationState::Watching);
+        stale.record_attention(AttentionReason::StorageBudgetInvalid, None, epoch_seconds());
+        runtime.inner.store.save(&stale).unwrap();
+
+        runtime.start().await.unwrap();
+        let initial = runtime.storage_summary().await;
+        assert_eq!(initial.budget_bytes, Some(custom_budget));
+        assert!(!initial.policy_synced);
+        assert_eq!(initial.auto_cleanup_enabled, None);
+        assert_eq!(initial.cleanup_retention_hours, None);
+        let restored_session = runtime.load_session(&stale.identity).await.unwrap();
+        assert_eq!(restored_session.attention, None);
+        assert_eq!(restored_session.sync_phase, SyncPhase::Idle);
+
+        // Applying managed policy overrides budget and sets synced metadata.
+        runtime
+            .apply_managed_policy(ActiveNativeEditPolicy {
+                policy: NativeEditPolicy {
+                    storage_budget_gib: 16,
+                    auto_cleanup_enabled: true,
+                    cleanup_retention_hours: 8,
+                },
+                origin: "https://sambee.example.com".to_string(),
+                authority_generation: authority_gen,
+            })
+            .await;
+        let managed = runtime.storage_summary().await;
+        assert_eq!(managed.budget_bytes, Some(16 * 1024 * 1024 * 1024));
+        assert!(managed.policy_synced);
+        assert_eq!(managed.auto_cleanup_enabled, Some(true));
+        assert_eq!(managed.cleanup_retention_hours, Some(8));
+
+        // Switching authority clears managed policy and reverts to custom local fallback.
+        pairing.set_test_authority(Some("https://other.example.com"));
+        runtime.reconcile_policy_authority(&pairing).await;
+        let reverted = runtime.storage_summary().await;
+        assert_eq!(reverted.budget_bytes, Some(custom_budget));
+        assert!(!reverted.policy_synced);
+        assert_eq!(reverted.auto_cleanup_enabled, None);
+
+        runtime.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn invalid_local_budget_falls_back_to_default_never_zero() {
+        let temp = tempfile::tempdir().unwrap();
+        let data_dir = temp.path().canonicalize().unwrap();
+        let runtime = AutomaticNativeEditRuntime::new_for_test(&data_dir, None).unwrap();
+        std::fs::write(
+            runtime.inner.store.layout().journals_root().join(STORAGE_LEDGER_JOURNAL),
+            br#"{"budget_bytes":0}"#,
+        )
+        .unwrap();
+        runtime.start().await.unwrap();
+        assert_eq!(runtime.storage_summary().await.budget_bytes, Some(DEFAULT_STORAGE_BUDGET_BYTES));
+        runtime.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn auto_cleanup_is_disabled_until_policy_synced_and_removes_old_clean_copies_and_empty_dir() {
+        let temp = tempfile::tempdir().unwrap();
+        let data_dir = temp.path().canonicalize().unwrap();
+        let pairing = Arc::new(crate::server::pairing::PairingState::new());
+        pairing.set_test_authority(Some("https://sambee.example.com"));
+        let authority_gen = pairing.settings_authority().unwrap().generation;
+
+        let runtime = AutomaticNativeEditRuntime::new_for_test(&data_dir, Some(Arc::clone(&pairing))).unwrap();
+        let ten_hours = 10 * 3600;
+        let (watching_old, watching_path) =
+            write_clean_session_on_disk(&runtime, 1, b"clean watching", ten_hours, ObservationState::Watching);
+        let (stopped_old, stopped_path) =
+            write_clean_session_on_disk(&runtime, 2, b"clean stopped", ten_hours, ObservationState::NotWatching);
+        // Add a sibling file inside stopped_old's working directory to verify sibling preservation.
+        let sibling_path = stopped_path.parent().unwrap().join("~$temp.docx");
+        std::fs::write(&sibling_path, b"office lock").unwrap();
+        // Ensure private snapshots/partials directories remain untouched.
+        let snapshots_dir = runtime.inner.store.layout().target_snapshot_directory(&watching_old.identity).unwrap();
+        let partials_dir = runtime.inner.store.layout().target_partial_directory(&watching_old.identity).unwrap();
+        std::fs::create_dir_all(&snapshots_dir).unwrap();
+        std::fs::create_dir_all(&partials_dir).unwrap();
+        // Recently reopened session (2 hours old) must NOT be removed under 8h retention.
+        let (recent, recent_path) =
+            write_clean_session_on_disk(&runtime, 3, b"recent copy", 2 * 3600, ObservationState::Watching);
+
+        runtime.start().await.unwrap();
+        runtime.inner.dirty_targets.lock().unwrap().clear();
+
+        // 1. Before policy sync, sweep does nothing even for 10h-old clean sessions.
+        let before_sync = runtime.run_automatic_cleanup_sweep().await;
+        assert_eq!(before_sync.inspected, 0);
+        assert_eq!(before_sync.removed, 0);
+        assert!(watching_path.exists());
+        assert!(stopped_path.exists());
+
+        // 2. Policy synced with auto_cleanup_enabled = false also does nothing.
+        runtime
+            .apply_managed_policy(ActiveNativeEditPolicy {
+                policy: NativeEditPolicy {
+                    storage_budget_gib: 32,
+                    auto_cleanup_enabled: false,
+                    cleanup_retention_hours: 8,
+                },
+                origin: "https://sambee.example.com".to_string(),
+                authority_generation: authority_gen,
+            })
+            .await;
+        assert_eq!(runtime.run_automatic_cleanup_sweep().await.removed, 0);
+
+        // 3. Policy synced with auto_cleanup_enabled = true removes both old clean sessions.
+        runtime
+            .apply_managed_policy(ActiveNativeEditPolicy {
+                policy: NativeEditPolicy {
+                    storage_budget_gib: 32,
+                    auto_cleanup_enabled: true,
+                    cleanup_retention_hours: 8,
+                },
+                origin: "https://sambee.example.com".to_string(),
+                authority_generation: authority_gen,
+            })
+            .await;
+        let report = runtime.run_automatic_cleanup_sweep().await;
+        assert_eq!(report.removed, 2);
+        assert_eq!(report.inspected, 2);
+
+        // Watching old session: file + empty working directory removed; journal persisted Removed;
+        // pending_grant_revocation queued; snapshots/partials untouched.
+        assert!(!watching_path.exists());
+        assert!(!watching_path.parent().unwrap().exists());
+        assert!(snapshots_dir.exists());
+        assert!(partials_dir.exists());
+        let saved_watching = runtime.inner.store.load(&watching_old.identity).unwrap();
+        assert!(matches!(
+            saved_watching.lifecycle,
+            TargetLifecycle::Removed {
+                reason: super::super::automatic::RemovalReason::AutomaticCleanup,
+                ..
+            }
+        ));
+        assert!(saved_watching.pending_grant_revocation);
+
+        // Stopped old session with sibling: working file removed, journal Removed, sibling kept.
+        assert!(!stopped_path.exists());
+        assert!(sibling_path.exists());
+        let saved_stopped = runtime.inner.store.load(&stopped_old.identity).unwrap();
+        assert!(matches!(
+            saved_stopped.lifecycle,
+            TargetLifecycle::Removed {
+                reason: super::super::automatic::RemovalReason::AutomaticCleanup,
+                ..
+            }
+        ));
+
+        // Recent session stays intact.
+        assert!(recent_path.exists());
+        assert_eq!(runtime.load_session(&recent.identity).await.unwrap().lifecycle, TargetLifecycle::Active);
+
+        runtime.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn auto_cleanup_aborts_when_authority_changes_mid_sweep_or_file_is_dirty_or_in_use() {
+        let temp = tempfile::tempdir().unwrap();
+        let data_dir = temp.path().canonicalize().unwrap();
+        let pairing = Arc::new(crate::server::pairing::PairingState::new());
+        pairing.set_test_authority(Some("https://sambee.example.com"));
+        let authority_gen = pairing.settings_authority().unwrap().generation;
+
+        let runtime = AutomaticNativeEditRuntime::new_for_test(&data_dir, Some(Arc::clone(&pairing))).unwrap();
+        let ten_hours = 10 * 3600;
+        let (modified, modified_path) =
+            write_clean_session_on_disk(&runtime, 1, b"baseline", ten_hours, ObservationState::Watching);
+        // Modify bytes on disk after baseline was recorded.
+        std::fs::write(&modified_path, b"edited locally").unwrap();
+
+        let (in_use, in_use_path) =
+            write_clean_session_on_disk(&runtime, 2, b"open in word", ten_hours, ObservationState::Watching);
+        let (rm_error, rm_error_path) =
+            write_clean_session_on_disk(&runtime, 3, b"rm fails", ten_hours, ObservationState::Watching);
+        let (authority_race, authority_race_path) =
+            write_clean_session_on_disk(&runtime, 4, b"race target", ten_hours, ObservationState::Watching);
+
+        // Session with queued snapshot, uncertain save, local_only_pause, or WorkingFileMissing.
+        let (mut queued, queued_path) =
+            write_clean_session_on_disk(&runtime, 5, b"queued", ten_hours, ObservationState::Watching);
+        queued.begin_capture("res-q", 1).unwrap();
+        queued
+            .complete_capture(SnapshotRecord::new(1, ContentDigest::from_bytes(b"queued"), 6, 1).unwrap(), 1)
+            .unwrap();
+        queued.state_changed_at_epoch_seconds = epoch_seconds().saturating_sub(ten_hours);
+        runtime.inner.store.save(&queued).unwrap();
+
+        let (mut missing, missing_path) =
+            write_clean_session_on_disk(&runtime, 6, b"missing", ten_hours, ObservationState::NotWatching);
+        missing.record_attention(AttentionReason::WorkingFileMissing, None, epoch_seconds().saturating_sub(ten_hours));
+        runtime.inner.store.save(&missing).unwrap();
+
+        runtime.start().await.unwrap();
+        runtime.inner.dirty_targets.lock().unwrap().clear();
+        runtime
+            .apply_managed_policy(ActiveNativeEditPolicy {
+                policy: NativeEditPolicy {
+                    storage_budget_gib: 32,
+                    auto_cleanup_enabled: true,
+                    cleanup_retention_hours: 8,
+                },
+                origin: "https://sambee.example.com".to_string(),
+                authority_generation: authority_gen,
+            })
+            .await;
+
+        let in_use_target = in_use_path.clone();
+        let rm_error_target = rm_error_path.clone();
+        let race_target = authority_race_path.clone();
+        let pairing_for_hook = Arc::clone(&pairing);
+        *runtime.inner.test_app_in_use_hook.lock().unwrap() = Some(Arc::new(move |path: &Path| {
+            if path == in_use_target {
+                Ok(vec!["WINWORD.EXE".to_string()])
+            } else if path == rm_error_target {
+                Err("Restart Manager session cap reached".to_string())
+            } else if path == race_target {
+                // Simulate authority switching while Restart Manager runs.
+                pairing_for_hook.set_test_authority(Some("https://new-authority.example.com"));
+                Ok(Vec::new())
+            } else {
+                Ok(Vec::new())
+            }
+        }));
+
+        let report = runtime.run_automatic_cleanup_sweep().await;
+        assert_eq!(report.removed, 0);
+        assert!(report.inspected >= 1, "at least one eligible candidate must have been inspected");
+        // None of the protected targets were deleted.
+        for path in [&modified_path, &in_use_path, &rm_error_path, &authority_race_path, &queued_path, &missing_path] {
+            assert!(path.exists(), "protected file must not be removed: {}", path.display());
+        }
+        // Modified file was marked dirty so capture worker picks it up.
+        assert!(runtime.inner.dirty_targets.lock().unwrap().contains(&modified.identity));
+        assert_eq!(runtime.load_session(&in_use.identity).await.unwrap().lifecycle, TargetLifecycle::Active);
+        assert_eq!(runtime.load_session(&rm_error.identity).await.unwrap().lifecycle, TargetLifecycle::Active);
+        assert_eq!(runtime.load_session(&authority_race.identity).await.unwrap().lifecycle, TargetLifecycle::Active);
+
+        runtime.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn auto_cleanup_rotates_cursor_past_blocked_and_dirty_targets_and_enforces_sweep_bound() {
+        let temp = tempfile::tempdir().unwrap();
+        let data_dir = temp.path().canonicalize().unwrap();
+        let pairing = Arc::new(crate::server::pairing::PairingState::new());
+        pairing.set_test_authority(Some("https://sambee.example.com"));
+        let authority_gen = pairing.settings_authority().unwrap().generation;
+
+        let runtime = AutomaticNativeEditRuntime::new_for_test(&data_dir, Some(Arc::clone(&pairing))).unwrap();
+        let ten_hours = 10 * 3600;
+        let mut sessions = Vec::new();
+        for rev in 1..=12_u64 {
+            sessions.push(write_clean_session_on_disk(
+                &runtime,
+                rev,
+                format!("payload-{rev}").as_bytes(),
+                ten_hours,
+                ObservationState::Watching,
+            ));
+        }
+        runtime.start().await.unwrap();
+        runtime.inner.dirty_targets.lock().unwrap().clear();
+        runtime
+            .apply_managed_policy(ActiveNativeEditPolicy {
+                policy: NativeEditPolicy {
+                    storage_budget_gib: 32,
+                    auto_cleanup_enabled: true,
+                    cleanup_retention_hours: 8,
+                },
+                origin: "https://sambee.example.com".to_string(),
+                authority_generation: authority_gen,
+            })
+            .await;
+
+        // Sort sessions by BTreeMap identity order to match sweep order.
+        sessions.sort_by(|a, b| a.0.identity.cmp(&b.0.identity));
+        // Mark first target dirty (must not starve others) and second target in-use (must rotate past).
+        let dirty_id = sessions[0].0.identity.clone();
+        let blocked_path = sessions[1].1.clone();
+        runtime.inner.dirty_targets.lock().unwrap().insert(dirty_id.clone());
+        *runtime.inner.test_app_in_use_hook.lock().unwrap() = Some(Arc::new(move |path: &Path| {
+            if path == blocked_path {
+                Ok(vec!["notepad.exe".to_string()])
+            } else {
+                Ok(Vec::new())
+            }
+        }));
+
+        // First sweep inspects at most AUTO_CLEANUP_MAX_TARGETS_PER_SWEEP (8):
+        // skips dirty[0], inspects blocked[1] (skipped), removes [2..9] (7 removed).
+        let first = runtime.run_automatic_cleanup_sweep().await;
+        assert_eq!(first.inspected, AUTO_CLEANUP_MAX_TARGETS_PER_SWEEP);
+        assert_eq!(first.removed, AUTO_CLEANUP_MAX_TARGETS_PER_SWEEP - 1);
+        assert!(sessions[0].1.exists(), "dirty target must be skipped");
+        assert!(sessions[1].1.exists(), "in-use target must be skipped");
+
+        // Second sweep continues from rotated cursor and removes remaining [9..12] (3 removed).
+        {
+            let mut dirty = runtime.inner.dirty_targets.lock().unwrap();
+            dirty.clear();
+            dirty.insert(dirty_id.clone());
+        }
+        let second = runtime.run_automatic_cleanup_sweep().await;
+        assert_eq!(second.removed, 3);
+        assert!(sessions[0].1.exists());
+        assert!(sessions[1].1.exists());
+        for (_, path) in &sessions[2..] {
+            assert!(!path.exists(), "eligible target should have been removed across two bounded sweeps");
+        }
+
+        runtime.shutdown().await;
     }
 }

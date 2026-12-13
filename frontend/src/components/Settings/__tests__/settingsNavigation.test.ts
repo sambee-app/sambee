@@ -42,6 +42,7 @@ describe("settingsNavigation", () => {
           "admin-filesystem-search",
           "admin-health-monitoring",
           "admin-image-viewer",
+          "admin-native-edit",
           "admin-network",
           "admin-pdf-viewer",
           "admin-file-search",
@@ -67,6 +68,7 @@ describe("settingsNavigation", () => {
     expect(getSettingsCategoryByPath("/settings/admin/file-search")).toBe("admin-file-search");
     expect(getSettingsCategoryByPath("/settings/admin/filesystem-search")).toBe("admin-filesystem-search");
     expect(getSettingsCategoryByPath("/settings/admin/directory-search")).toBe("admin-directory-search");
+    expect(getSettingsCategoryByPath("/settings/admin/native-edit")).toBe("admin-native-edit");
     expect(getSettingsCategoryByPath("/settings/admin/health-monitoring")).toBe("admin-health-monitoring");
     expect(getSettingsCategoryByPath("/settings/admin/system")).toBe("admin-system");
     expect(getSettingsCategoryByPath("/settings/admin/image-viewer")).toBe("admin-image-viewer");
@@ -113,6 +115,7 @@ describe("settingsNavigation", () => {
     expect(getSettingsCategoryLabel("admin-file-search")).toBe("Recent Files");
     expect(getSettingsCategoryLabel("admin-directory-search")).toBe("Directory Indexing");
     expect(getSettingsCategoryLabel("admin-filesystem-search")).toBe("File System Search");
+    expect(getSettingsCategoryLabel("admin-native-edit")).toBe("Native Editing");
     expect(getSettingsNavItemLabel("local-drives")).toBe("Local Drives");
     expect(getSettingsViewTitle("main")).toBe("Settings");
 

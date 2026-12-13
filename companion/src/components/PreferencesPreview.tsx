@@ -13,7 +13,6 @@ export function PreferencesPreview() {
   const [customTheme, setCustomTheme] = useState(false);
   const [syncState, setSyncState] = useState<SyncState>("synchronized");
   const [resetCount, setResetCount] = useState(0);
-  const [open, setOpen] = useState(true);
   const [ready, setReady] = useState(false);
   const origin = settings.dataVariant === "long" ? "https://files.example-with-a-long-server-name.example" : "https://files.example.test";
   const fixture = useRef({ origin, syncState, language: settings.language });
@@ -59,6 +58,20 @@ export function PreferencesPreview() {
                   ? "The server sent unresolved localization settings. Update the Sambee server, then sync again."
                   : null,
             };
+          case "get_native_edit_storage_summary":
+            return {
+              budgetBytes: 32 * 1024 ** 3,
+              retainedWorkingFiles: 420 * 1024 ** 2,
+              siblings: 0,
+              snapshots: 128 * 1024 ** 2,
+              partialTransfers: 0,
+              outstandingReservations: 0,
+              totalCharged: 548 * 1024 ** 2,
+              sharedCaptureAllowance: 0,
+              policySynced: synchronized,
+              autoCleanupEnabled: synchronized ? true : null,
+              cleanupRetentionHours: synchronized ? 8 : null,
+            };
           case "unpair_origin":
             unpaired.current = currentOrigin;
             return;
@@ -92,7 +105,6 @@ export function PreferencesPreview() {
         setThemeMode("light");
         setCustomTheme(false);
         setResetCount((value) => value + 1);
-        setOpen(true);
       }}
       controls={
         <>
@@ -125,13 +137,7 @@ export function PreferencesPreview() {
       }
     >
       <div class="dialog-preview__inline-window dialog-preview__inline-window--preferences">
-        {ready && open ? (
-          <Preferences key={`${origin}:${settings.language}:${syncState}:${resetCount}`} onClose={() => setOpen(false)} />
-        ) : (
-          <button type="button" class="dialog-preview__toolbar-btn" onClick={() => setOpen(true)}>
-            Open Preferences
-          </button>
-        )}
+        {ready && <Preferences key={`${origin}:${settings.language}:${syncState}:${resetCount}`} />}
       </div>
     </DialogPreviewLayout>
   );

@@ -460,6 +460,10 @@
       "adminFilesystemSearch": {
         "label": "Filsystemssökning",
         "description": "Ange gränser för direktsökningar på SMB-anslutningar och lokala enheter."
+      },
+      "adminNativeEdit": {
+        "label": "Lokal appredigering",
+        "description": "Konfigurera automatisk rensning och lokala lagringsgränser för skrivbordsredigering i Companion."
       }
     },
     "imageViewerPage": {
@@ -568,9 +572,11 @@
         "theme": "Tema",
         "localization": "Språk och region",
         "directory_index": "Policy för mappindexering",
-        "filesystem_search": "Policy för filsystemssökning"
+        "filesystem_search": "Policy för filsystemssökning",
+        "native_edit": "Policy för lokal appredigering"
       },
-      "searchUpdateRequired": "Uppdatera Sambee och Companion för att överföra gränser för filsystemssökning. Den senast giltiga policyn förblir aktiv."
+      "searchUpdateRequired": "Uppdatera Sambee och Companion för att överföra gränser för filsystemssökning. Den senast giltiga policyn förblir aktiv.",
+      "nativeEditUpdateRequired": "Uppdatera Sambee och Companion för att leverera inställningar för lokal appredigering. Automatisk rensning förblir inaktiverad tills synkronisering sker."
     },
     "aboutPage": {
       "applicationTitle": "Program",
@@ -1114,6 +1120,28 @@
       "max_results": {
         "label": "Maximalt antal resultat",
         "description": "Maximalt antal olika resultat från filsystem och arkiv per sökning."
+      }
+    },
+    "nativeEdit": {
+      "group": "Companion-policy för lokal appredigering",
+      "loadFailed": "Det gick inte att läsa in inställningar för lokal appredigering. Kontrollera backend-anslutningen och försök igen.",
+      "updateRequired": "Uppdatera Sambee för att konfigurera inställningar för lokal appredigering.",
+      "saveFailed": "Det gick inte att spara denna inställning för lokal appredigering. Kontrollera värdet och anslutningen och försök igen.",
+      "changeNote": "Ändringar synkroniseras automatiskt till parkopplade Companion-appar. Automatisk rensning tar bara bort bekräftat rena lokala kopior som ingen app håller öppen.",
+      "validation": "Ange ett heltal från {{min}} till {{max}}.",
+      "bounds": "{{description}} Standard: {{defaultValue}}. Intervall: {{min}}–{{max}}.",
+      "auto_cleanup_enabled": {
+        "label": "Automatisk rensning",
+        "description": "Sluta bevaka och ta bort bekräftat rena lokala kopior efter inaktivitet när ingen app håller filen öppen."
+      },
+      "cleanup_retention_hours": {
+        "label": "Bevarandetid för automatisk rensning (timmar)",
+        "description": "Timmar av inaktivitet innan Companion tar bort en bekräftat ren lokal kopia.",
+        "inactiveNote": "Inaktiv medan automatisk rensning är avstängd."
+      },
+      "storage_budget_gib": {
+        "label": "Lagringsbudget (GiB)",
+        "description": "Maximal lokal lagring som Companion reserverar för SMB-arbetskopior och ögonblicksbilder."
       }
     }
   },
@@ -1699,8 +1727,6 @@
     },
     "companionStatus": {
       "toolbarTooltip": "Bakgrundssynkronisering: {{status}}. {{headline}}",
-      "toolbarActiveEditCount_one": "{{total}} aktiv redigering.",
-      "toolbarActiveEditCount_other": "{{total}} aktiva redigeringar.",
       "dialogTitle": "Bakgrundssynkronisering",
       "dialogDescription": "Kontrollera synkroniseringsstatus för SMB-filer som du öppnar i skrivbordsappar.",
       "nativeEditUnavailableTitle": "Inbyggd SMB-redigering är inte tillgänglig",
@@ -1883,7 +1909,9 @@
         "needs_attention": "Denna lokala kopia kräver åtgärd före borttagning.",
         "no_confirmed_baseline": "Companion har ingen bekräftad SMB-baslinje för denna kopia.",
         "already_removed": "Den lokala kopian har redan tagits bort."
-      }
+      },
+      "toolbarPendingSyncCount_one": "{{total}} fil med osynkroniserade lokala ändringar.",
+      "toolbarPendingSyncCount_other": "{{total}} filer med osynkroniserade lokala ändringar."
     },
     "confirmDelete": {
       "titleFile": "Ta bort fil",

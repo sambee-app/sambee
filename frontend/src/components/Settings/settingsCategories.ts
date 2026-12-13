@@ -13,6 +13,7 @@ export const SETTINGS_CATEGORY_ORDER = [
   "admin-file-search",
   "admin-filesystem-search",
   "admin-directory-search",
+  "admin-native-edit",
   "admin-health-monitoring",
   "admin-system",
   "admin-image-viewer",

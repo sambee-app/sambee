@@ -1376,7 +1376,7 @@ pub use platform::{NativeParent, NativeRoot};
 mod windows_platform;
 
 #[cfg(windows)]
-pub(super) use windows_platform::remove_empty_directory_no_follow;
+pub(crate) use windows_platform::remove_empty_directory_no_follow;
 #[cfg(all(test, windows))]
 pub(super) use windows_platform::test_file_id;
 #[cfg(windows)]

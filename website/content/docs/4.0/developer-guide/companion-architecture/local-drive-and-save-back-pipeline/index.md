@@ -117,7 +117,7 @@ Directory policy uses the shared settings protocol described in [Browser-to-Comp
 
 Updates serialize against source initialization. Unchanged revisions are no-ops within the same backend identity. Failed delivery or persistence preserves the last valid policy. Authority changes invalidate pending delivery. File APIs must protect policy and index storage from modification. Policy synchronization state is separate from index health.
 
-File-system search policy is a separate managed section with its own delivery status. Companion snapshots the last valid policy for each admitted search; browser requests cannot set limits. Older Companion versions that do not support the section keep their existing settings.
+File-system search policy and native editing policy (`native_edit`) are separate managed sections, each with its own delivery status. Companion snapshots the last valid file-system search policy for each admitted search; browser requests can't set limits. For `native_edit`, the backend omits unrequested optional top-level sections on serialization so older Companions with `deny_unknown_fields` stay compatible, and Companion persists `Applied<NativeEditPolicy>` in a sibling file (`native-edit-policy.json`) so rolling back to an older Companion never blocks `approved-policy.json`. Older Companion versions that don't support an optional section keep their existing settings while reporting `update_required` for that section.
 
 The safe local directory reader is implemented for Linux and Windows. On macOS it fails closed, so local-drive live search is unavailable until an adapter can verify the same redirect and mount-boundary rules.
 
@@ -216,7 +216,7 @@ Observation state is separate from sync phase.
 | Watching | Companion observes the selected path. The app can be open, closed, or unknown. |
 | Not watching | Companion retains the copy and ignores later file changes. |
 
-After a working copy starts watching, only the explicit stop-watching action changes it to **Not watching**. A released lock, idle period, app exit, missing handle, failed app check, or clean sync does not stop observation.
+After a working copy starts watching, only an explicit stop-watching action or an authorized inactivity-based automatic cleanup changes it to **Not watching** / **Removed**. A released lock, app exit, missing handle, failed app check, quota pressure, or clean sync doesn't stop observation.
 
 The sync phases are **Idle**, **Capturing**, **Publishing**, and **Needs attention**. They do not replace observation state.
 
@@ -254,9 +254,9 @@ Companion retains enough local data to recover without another Save.
 
 - **Download edited copy** streams an already captured snapshot through the authenticated localhost API and doesn't write to SMB.
 - **Save as copy** creates a unique SMB sibling with create-only semantics on both watching and stopped conflicted sessions. It retains the conflicted snapshot in the queue while recording `confirmed_conflict_copy_digest` and `confirmed_conflict_copy_path`, and doesn't change the sync target.
-- **Discard local edits** is available for stopped (`Not watching`) conflicted or non-recoverable sessions (`ContentConflict`, `DestinationRevisionChanged`, `WriteAccessRevoked`, and `SnapshotMissing`) when no publication is uncertain and no capture is pending. The confirmation applies to the reviewed local version and snapshots. If they change, Companion keeps the data and requires a new review. Unless an SMB conflict copy preserves those exact bytes, the UI requires explicit consent to discard. Companion verifies file identity, byte length, and SHA-256 on a protected handle without a temporary copy. It removes only the verified working file, cleans up the queued snapshots, revokes the grant, and marks the session **Removed**.
+- **Discard local edits** is available for stopped (`Not watching`) conflicted or non-recoverable sessions (`ContentConflict`, `DestinationRevisionChanged`, `WriteAccessRevoked`, and `SnapshotMissing`) when no publication is uncertain and no capture is pending. The confirmation applies to the reviewed local version and snapshots. If they change, Companion keeps the data and requires a new review. Unless an SMB conflict copy preserves those exact bytes, the UI requires explicit consent to discard. Companion verifies file identity, byte length, and SHA-256 on a protected handle without a temporary copy. It removes only the verified working file, cleans up the queued snapshots, revokes the grant, persists **Removed**, and then attempts best-effort removal of the empty per-target working directory while still holding `target_lock`.
 - **Stop watching** preserves the working copy and unresolved snapshots but fences new capture attempts.
-- **Remove local copy** is allowed only after stop, safety checks, and serialization with the target worker (including stopped `DestinationRevisionChanged` or `WriteAccessRevoked` copies with no unsynced local changes). It verifies directly on an open protected handle with zero temporary copies, deletes via `remove_confirmed_file`, revokes the target grant on the server, and wipes the local DPAPI blob.
+- **Remove local copy** and **Automatic cleanup** share one locked single-pass clean-removal helper (`remove_file_matching_digest`). Manual removal requires a stopped session (including stopped `DestinationRevisionChanged` or `WriteAccessRevoked` copies with no unsynced local changes); automatic cleanup applies to both watching and stopped confirmed-clean sessions past the synced retention period. Both run a fail-closed Restart Manager check, open the working file once with `DELETE_GUARD_SHARE_MODE`, hash SHA-256 once against `baseline_digest`, delete via `FileDispositionInfoEx`, persist **Removed** with deferred grant revocation, and then attempt best-effort removal of only the empty per-target working directory (`remove_empty_directory_no_follow`, leaving `snapshots/` and `partials/` and any non-empty sibling files untouched) while holding `target_lock`.
 - Capture-only attention states (`StorageBudgetUnavailable`, `StorageFreeSpaceUnavailable`, `WorkingFileMissing`, `WorkingFileUnreadable`) do not block publishing already-captured snapshots. They do not replace a conflict or another issue that already paused publication.
 
 The authenticated browser status response, trusted Tauri commands, and the Companion tray share one projection module (`sync/status_projection.rs`).
@@ -295,8 +295,8 @@ If you blur these paths, you usually break either security assumptions or data-i
 Some local-drive behavior is intentionally scoped rather than incomplete by accident.
 
 - local direct-open avoids the SMB save-back lifecycle on purpose
-- quota pressure does not stop watching or remove an existing copy
-- automatic cleanup remains off for the initial release
+- quota pressure doesn't stop watching or remove an existing copy
+- automatic cleanup stays disabled in Companion until an authoritative server delivers a `native_edit` policy, and runs on bounded rotating 15-minute sweeps (at most 8 inspected candidates or 256 MiB hashed per sweep)
 - raw local files are served directly instead of bundling server-style image conversion into the companion path
 - drive scope follows what the current desktop user can already access rather than inventing a separate path-allowlist model by default
 - cross-backend file movement is a separate browser-mediated path because SMB and local-drive backends do not share one native transfer primitive

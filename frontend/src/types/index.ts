@@ -310,6 +310,36 @@ export interface FilesystemSearchSettings {
 }
 export type FilesystemSearchSettingUpdate = { field: FilesystemSearchPolicyField; value: number };
 
+export interface NativeEditIntegerField {
+  value: number;
+  default_value: number;
+  min_value: number;
+  max_value: number;
+  source: "default" | "database";
+}
+export interface NativeEditBooleanField {
+  value: boolean;
+  default_value: boolean;
+  source: "default" | "database";
+}
+export interface NativeEditPolicy {
+  storage_budget_gib: number;
+  auto_cleanup_enabled: boolean;
+  cleanup_retention_hours: number;
+}
+export interface NativeEditSettings {
+  policy: NativeEditPolicy;
+  fields: {
+    storage_budget_gib: NativeEditIntegerField;
+    auto_cleanup_enabled: NativeEditBooleanField;
+    cleanup_retention_hours: NativeEditIntegerField;
+  };
+}
+export type NativeEditSettingUpdate =
+  | { field: "storage_budget_gib"; value: number }
+  | { field: "auto_cleanup_enabled"; value: boolean }
+  | { field: "cleanup_retention_hours"; value: number };
+
 export interface DirectoryPolicyGrantBinding {
   companion_id: string;
   challenge: string;

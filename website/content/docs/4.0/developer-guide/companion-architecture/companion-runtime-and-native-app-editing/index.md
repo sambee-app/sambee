@@ -50,7 +50,7 @@ The identity does not include:
 - publication attempt ID
 - app identity
 
-A duplicate or later open attaches to the retained session and opens its existing local path as-is. Reopen does not download, replace the working file, change the confirmed baseline, or acquire a lock only for the open request.
+A duplicate or later open attaches to the retained session and opens its existing local path as-is. Reopen updates `state_changed_at_epoch_seconds` to reset the inactivity timer without downloading, replacing the working file, changing the confirmed baseline, or acquiring a lock only for the open request.
 
 The target folder lives in private persistent per-user application data. Only the original selected file appears in the editor-visible working folder. Journals, immutable snapshots, and protected credentials stay outside that folder.
 
@@ -113,7 +113,13 @@ The watcher coalesces bursts, retries file-open failures, and periodically recon
 
 A missing or replaced working path stays pending. It does not delete or rename the SMB file.
 
-Removal, stop/resume, reset, capture, and publication are serialized through the target worker. A stale callback cannot reopen fenced work after the state changes.
+Removal, stop/resume, reset, capture, and publication are serialized through the target worker. A stale callback can't reopen fenced work after the state changes.
+
+### Inactivity Auto-Cleanup and Authority Binding
+
+`AutomaticNativeEditRuntime` starts with `managed_policy = None` so automatic cleanup is always disabled before server policy sync. `DirectoryPolicyState::restore_managed()` restores `native-edit-policy.json` only when its `origin` matches the current paired `SettingsAuthority`, and `apply_settings()` / `redeem_settings()` push live updates bound to `{ policy, origin, authority_generation }`. Pairing or unpairing (`pair_confirm`, `delete_current_pairing`, `unpair_origin`) calls `reconcile_policy_authority()`, immediately clearing any mismatched `managed_policy` and reverting the storage budget to the unmanaged fallback.
+
+When an authority-valid `managed_policy` has `auto_cleanup_enabled == true`, the worker runs one sweep every 15 minutes (`AUTO_CLEANUP_SWEEP_INTERVAL`) after dispatching capture/network work, skipping targets currently in `dirty_targets` without waiting for the global dirty queue to empty. A rotating `cleanup_cursor` advances past every inspected target so blocked files never starve later targets, and each sweep stops after 8 inspected candidates or 256 MiB hashed (always allowing at least 1 candidate). Inside `target_lock`, auto-cleanup re-checks authority, elapsed inactivity (`now.saturating_sub(state_changed_at_epoch_seconds)`), Restart Manager (fail-closed), and single-pass `remove_file_matching_digest`. If `ContentChanged` occurs, the target is marked dirty for capture instead of deleted. After persisting `TargetLifecycle::Removed` with `RemovalReason::AutomaticCleanup` (projected as `local_copy_auto_removed`) and deferred grant revocation, Companion attempts best-effort no-follow removal of only the empty per-target working directory (`working_copies/<hash>/`).
 
 ## Authentication and Reverse Proxies
 
@@ -137,7 +143,7 @@ The shell controls whether an app opens, focuses, or creates another document wi
 
 ## Status and Recovery
 
-An authenticated localhost activity response scopes status to the verified current account and Sambee origin. It excludes local paths, credentials, and data from another account.
+An authenticated localhost activity response scopes status to the verified current account and Sambee origin. It excludes local paths, credentials, and data from another account. It also includes `pending_sync_count`, computed across all active sessions before `MAX_CURRENT_SESSIONS` truncation via `session_requires_sync` from direct pending-edit evidence (`Capturing`/`Publishing`, `waiting_for_writer`, pending capture, queued snapshots, uncertain publication, local-only pause, or capture-blocked storage attention) while excluding clean sessions with warnings such as `AuthorizationRecoveryRequired` on clean reopen.
 
 Sambee and the tray use one shared status and action projection (`sync/status_projection.rs`) and the same target-scoped commands:
 
@@ -156,7 +162,7 @@ The browser's launch message reports only URI dispatch. It never supplies launch
 
 Passive status checks reuse the last digest only if the local file identity and change information still match. The **Background Sync** dialog invalidates removal details and confirmation if that version changes. Before removal or discard, Companion verifies the file again on a protected handle.
 
-Companion stores only the configured storage budget. It rebuilds storage usage from disk and keeps active reservations in memory. An invalid budget blocks new allocations until the user sets a valid amount in Companion Preferences. It does not block access to existing recovery data.
+Companion rebuilds storage usage from disk and keeps active reservations in memory. The active budget comes from the server-managed `native_edit` policy (`native-edit-policy.json`) once synced for the current settings authority; before sync (or after authority switches away), Companion preserves any existing valid `storage-accounting.json` budget as an unmanaged fallback and defaults to 32 GiB when missing or unreadable (never `0`), clearing stale `StorageBudgetInvalid` attention once a valid budget is active. Companion Preferences displays a read-only **Native Editing** summary instead of a local budget input.
 
 ## Legacy Manual Sessions
 

@@ -551,6 +551,10 @@
       "adminFilesystemSearch": {
         "label": "Bestandssysteem doorzoeken",
         "description": "Stel limieten in voor live zoekopdrachten op SMB-verbindingen en lokale schijven."
+      },
+      "adminNativeEdit": {
+        "label": "Lokaal bewerken",
+        "description": "Configureer automatisch opschonen en lokale opslaglimieten voor desktopbewerking in Companion."
       }
     },
     "fileBrowserPage": {
@@ -793,9 +797,11 @@
         "theme": "Thema",
         "localization": "Taal en regio",
         "directory_index": "Beleid voor mapindexering",
-        "filesystem_search": "Beleid voor zoeken in het bestandssysteem"
+        "filesystem_search": "Beleid voor zoeken in het bestandssysteem",
+        "native_edit": "Beleid voor lokaal bewerken"
       },
-      "searchUpdateRequired": "Werk Sambee en Companion bij om de limieten voor zoeken in het bestandssysteem te verzenden. Het laatst geldige beleid blijft actief."
+      "searchUpdateRequired": "Werk Sambee en Companion bij om de limieten voor zoeken in het bestandssysteem te verzenden. Het laatst geldige beleid blijft actief.",
+      "nativeEditUpdateRequired": "Werk Sambee en Companion bij om instellingen voor lokaal bewerken te leveren. Automatisch opschonen blijft uitgeschakeld tot synchronisatie."
     },
     "connectionsSubgroups": {
       "smb": {
@@ -1115,6 +1121,28 @@
         "label": "Maximumaantal resultaten",
         "description": "Maximumaantal verschillende resultaten uit het bestandssysteem en archieven per zoekopdracht."
       }
+    },
+    "nativeEdit": {
+      "group": "Companion-beleid voor lokaal bewerken",
+      "loadFailed": "Kan instellingen voor lokaal bewerken niet laden. Controleer de backendverbinding en probeer opnieuw.",
+      "updateRequired": "Werk Sambee bij om instellingen voor lokaal bewerken te configureren.",
+      "saveFailed": "Kan deze instelling voor lokaal bewerken niet opslaan. Controleer de waarde en verbinding en probeer opnieuw.",
+      "changeNote": "Wijzigingen worden automatisch gesynchroniseerd met gekoppelde Companions. Automatisch opschonen verwijdert alleen bevestigd schone lokale kopieën die niet door een app geopend zijn.",
+      "validation": "Voer een geheel getal van {{min}} tot {{max}} in.",
+      "bounds": "{{description}} Standaard: {{defaultValue}}. Bereik: {{min}}–{{max}}.",
+      "auto_cleanup_enabled": {
+        "label": "Automatisch opschonen",
+        "description": "Stop met bewaken en verwijder bevestigd schone lokale kopieën na inactiviteit wanneer geen app het bestand geopend houdt."
+      },
+      "cleanup_retention_hours": {
+        "label": "Bewaartijd voor automatisch opschonen (uren)",
+        "description": "Uren van inactiviteit voordat Companion een bevestigd schone lokale kopie verwijdert.",
+        "inactiveNote": "Inactief zolang automatisch opschonen uit staat."
+      },
+      "storage_budget_gib": {
+        "label": "Opslagbudget (GiB)",
+        "description": "Maximale lokale opslag die Companion reserveert voor SMB-werkkopieën en momentopnamen."
+      }
     }
   },
   "fileBrowser": {
@@ -1236,8 +1264,6 @@
     },
     "companionStatus": {
       "toolbarTooltip": "Achtergrondsynchronisatie: {{status}}. {{headline}}",
-      "toolbarActiveEditCount_one": "{{total}} actieve bewerking.",
-      "toolbarActiveEditCount_other": "{{total}} actieve bewerkingen.",
       "dialogTitle": "Achtergrondsynchronisatie",
       "dialogDescription": "Controleer de synchronisatiestatus van SMB-bestanden die je in bureaubladapps opent.",
       "nativeEditUnavailableTitle": "Native SMB-bewerking niet beschikbaar",
@@ -1420,7 +1446,9 @@
         "needs_attention": "Deze lokale kopie vereist aandacht vóór verwijdering.",
         "no_confirmed_baseline": "Companion heeft geen bevestigde SMB-basisversie voor deze kopie.",
         "already_removed": "De lokale kopie is al verwijderd."
-      }
+      },
+      "toolbarPendingSyncCount_one": "{{total}} bestand met niet-gesynchroniseerde lokale wijzigingen.",
+      "toolbarPendingSyncCount_other": "{{total}} bestanden met niet-gesynchroniseerde lokale wijzigingen."
     },
     "confirmDelete": {
       "ariaLabelItem": "Te verwijderen item",

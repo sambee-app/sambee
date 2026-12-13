@@ -18,6 +18,7 @@ export const SETTINGS_PAGE_LOADERS = {
     import("../../pages/FilesystemSearchSettings").then((module) => ({ default: module.FilesystemSearchSettings })),
   "admin-directory-search": () =>
     import("../../pages/DirectorySearchSettings").then((module) => ({ default: module.DirectorySearchSettings })),
+  "admin-native-edit": () => import("../../pages/NativeEditingSettings").then((module) => ({ default: module.NativeEditingSettings })),
   "admin-health-monitoring": () =>
     import("../../pages/HealthMonitoringSettings").then((module) => ({ default: module.HealthMonitoringSettings })),
   "admin-system": () => import("../../pages/AdvancedSettings").then((module) => ({ default: module.AdvancedSettings })),

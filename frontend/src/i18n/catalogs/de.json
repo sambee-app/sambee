@@ -1062,9 +1062,11 @@
         "theme": "Design",
         "localization": "Sprache und Region",
         "directory_index": "Richtlinie für die Ordnerindizierung",
-        "filesystem_search": "Richtlinie für die Dateisystemsuche"
+        "filesystem_search": "Richtlinie für die Dateisystemsuche",
+        "native_edit": "Richtlinie für native Bearbeitung"
       },
-      "searchUpdateRequired": "Aktualisieren Sie Sambee und Companion, um die Grenzwerte für die Dateisystemsuche zu übermitteln. Die letzte gültige Richtlinie bleibt aktiv."
+      "searchUpdateRequired": "Aktualisieren Sie Sambee und Companion, um die Grenzwerte für die Dateisystemsuche zu übermitteln. Die letzte gültige Richtlinie bleibt aktiv.",
+      "nativeEditUpdateRequired": "Aktualisieren Sie Sambee und Companion, um Einstellungen für die native Bearbeitung zu übertragen. Die automatische Bereinigung bleibt bis zur Synchronisierung deaktiviert."
     },
     "connectionsSubgroups": {
       "smb": {
@@ -1154,6 +1156,10 @@
       "adminFilesystemSearch": {
         "label": "Dateisystemsuche",
         "description": "Legen Sie Grenzwerte für Live-Suchen auf SMB-Verbindungen und lokalen Laufwerken fest."
+      },
+      "adminNativeEdit": {
+        "label": "Native Bearbeitung",
+        "description": "Automatische Bereinigung und lokale Speicherlimits für die Desktop-Bearbeitung in Companion konfigurieren."
       }
     },
     "aboutPage": {
@@ -1276,6 +1282,28 @@
       "max_results": {
         "label": "Maximale Anzahl von Ergebnissen",
         "description": "Maximale Anzahl unterschiedlicher Ergebnisse aus dem Dateisystem und aus Archiven pro Suche."
+      }
+    },
+    "nativeEdit": {
+      "group": "Companion-Richtlinie für native Bearbeitung",
+      "loadFailed": "Einstellungen für die native Bearbeitung konnten nicht geladen werden. Prüfen Sie die Backend-Verbindung und versuchen Sie es erneut.",
+      "updateRequired": "Aktualisieren Sie Sambee, um Einstellungen für die native Bearbeitung zu konfigurieren.",
+      "saveFailed": "Diese Einstellung für die native Bearbeitung konnte nicht gespeichert werden. Prüfen Sie Wert und Verbindung und versuchen Sie es erneut.",
+      "changeNote": "Änderungen werden automatisch mit gekoppelten Companions synchronisiert. Die automatische Bereinigung entfernt nur bestätigt unveränderte lokale Kopien, die von keiner Anwendung geöffnet sind.",
+      "validation": "Geben Sie eine ganze Zahl von {{min}} bis {{max}} ein.",
+      "bounds": "{{description}} Standard: {{defaultValue}}. Bereich: {{min}}–{{max}}.",
+      "auto_cleanup_enabled": {
+        "label": "Automatische Bereinigung",
+        "description": "Überwachung beenden und bestätigt unveränderte lokale Kopien nach Inaktivität entfernen, wenn keine Anwendung die Datei geöffnet hält."
+      },
+      "cleanup_retention_hours": {
+        "label": "Aufbewahrungsdauer für automatische Bereinigung (Stunden)",
+        "description": "Stunden der Inaktivität, bevor Companion eine bestätigt unveränderte lokale Kopie entfernt.",
+        "inactiveNote": "Inaktiv, solange die automatische Bereinigung ausgeschaltet ist."
+      },
+      "storage_budget_gib": {
+        "label": "Speicherbudget (GiB)",
+        "description": "Maximaler lokaler Speicher, den Companion für SMB-Arbeitskopien und Schnappschüsse reserviert."
       }
     }
   },
@@ -1990,8 +2018,6 @@
     },
     "companionStatus": {
       "toolbarTooltip": "Hintergrundsynchronisierung: {{status}}. {{headline}}",
-      "toolbarActiveEditCount_one": "{{total}} aktive Bearbeitung.",
-      "toolbarActiveEditCount_other": "{{total}} aktive Bearbeitungen.",
       "dialogTitle": "Hintergrundsynchronisierung",
       "dialogDescription": "Prüfen Sie den Synchronisierungsstatus von SMB-Dateien, die Sie in Desktop-Apps öffnen.",
       "nativeEditUnavailableTitle": "Native SMB-Bearbeitung nicht verfügbar",
@@ -2174,7 +2200,9 @@
         "needs_attention": "Diese lokale Kopie erfordert vor dem Entfernen Aufmerksamkeit.",
         "no_confirmed_baseline": "Companion hat keine bestätigte SMB-Basisversion für diese Kopie.",
         "already_removed": "Die lokale Kopie wurde bereits entfernt."
-      }
+      },
+      "toolbarPendingSyncCount_one": "{{total}} Datei mit nicht synchronisierten lokalen Änderungen.",
+      "toolbarPendingSyncCount_other": "{{total}} Dateien mit nicht synchronisierten lokalen Änderungen."
     },
     "confirmDelete": {
       "titleFile": "Datei löschen",

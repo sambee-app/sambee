@@ -47,7 +47,9 @@ export function changedSettingsSections(
 ): CompanionSettingsSection[] {
   return COMPANION_SETTINGS_SECTIONS.filter((name) => {
     const desired = metadata[name];
-    if (!desired || (name === "filesystem_search" && !supportsFilesystemSearch(metadata, status))) return false;
+    if (!desired) return false;
+    if (name === "filesystem_search" && !supportsFilesystemSearch(metadata, status)) return false;
+    if (name === "native_edit" && !supportsNativeEdit(metadata, status)) return false;
     const current = status.sections[name];
     if ((name === "theme" || name === "localization") && !switchUser) {
       const applied = [status.sections.theme, status.sections.localization].find(
@@ -70,11 +72,20 @@ function supportsFilesystemSearch(metadata: CompanionSettingsMetadata, status: C
   return Boolean(metadata.filesystem_search && status.results && Object.hasOwn(status.results, "filesystem_search"));
 }
 
-function statusSections(status: CompanionSettingsStatus, searchSupported: boolean): SettingsSyncSnapshot["sections"] {
+function supportsNativeEdit(metadata: CompanionSettingsMetadata, status: CompanionSettingsStatus): boolean {
+  return Boolean(metadata.native_edit && status.results && Object.hasOwn(status.results, "native_edit"));
+}
+
+interface OptionalSectionSupport {
+  searchSupported: boolean;
+  nativeEditSupported: boolean;
+}
+
+function statusSections(status: CompanionSettingsStatus, support: OptionalSectionSupport): SettingsSyncSnapshot["sections"] {
   return Object.fromEntries(
     COMPANION_SETTINGS_SECTIONS.map((name) => [
       name,
-      name === "filesystem_search" && !searchSupported
+      (name === "filesystem_search" && !support.searchSupported) || (name === "native_edit" && !support.nativeEditSupported)
         ? "update_required"
         : (status.results?.[name] ?? status.sections[name]?.result ?? "defaults_active"),
     ])
@@ -172,8 +183,8 @@ class CompanionSettingsSynchronizer {
     this.retries = 0;
   }
 
-  private publishStatus(status: CompanionSettingsStatus, searchSupported: boolean): void {
-    const sections = statusSections(status, searchSupported);
+  private publishStatus(status: CompanionSettingsStatus, support: OptionalSectionSupport): void {
+    const sections = statusSections(status, support);
     const results = Object.values(sections);
     this.publish({
       phase:
@@ -185,7 +196,13 @@ class CompanionSettingsSynchronizer {
               ? "defaults_active"
               : "synchronized",
       status,
-      message: status.message ?? (!searchSupported ? translate("settings.companionSync.searchUpdateRequired") : null),
+      message:
+        status.message ??
+        (!support.searchSupported
+          ? translate("settings.companionSync.searchUpdateRequired")
+          : !support.nativeEditSupported
+            ? translate("settings.companionSync.nativeEditUpdateRequired")
+            : null),
       sections,
     });
   }
@@ -231,6 +248,7 @@ class CompanionSettingsSynchronizer {
             browser_language: getBrowserLanguage(),
             browser_regional_locale: getBrowserRegionalLocale(),
             include_filesystem_search: true,
+            include_native_edit: true,
           },
         };
         const [metadata, status] = await Promise.all([
@@ -243,7 +261,7 @@ class CompanionSettingsSynchronizer {
           status.version !== COMPANION_SETTINGS_VERSION ||
           COMPANION_SETTINGS_SECTIONS.some(
             (name) =>
-              (name !== "filesystem_search" && !metadata[name]) ||
+              (name !== "filesystem_search" && name !== "native_edit" && !metadata[name]) ||
               (metadata[name] !== undefined && metadata[name]?.version !== COMPANION_SETTINGS_VERSION)
           )
         ) {
@@ -255,12 +273,15 @@ class CompanionSettingsSynchronizer {
           this.publish({ phase: "authority_conflict", status, message: null, sections: {} });
           return;
         }
-        const searchSupported = supportsFilesystemSearch(metadata, status);
+        const support: OptionalSectionSupport = {
+          searchSupported: supportsFilesystemSearch(metadata, status),
+          nativeEditSupported: supportsNativeEdit(metadata, status),
+        };
         const sections = changedSettingsSections(metadata, status, switchUser);
         if (!sections.length) {
           this.retries = 0;
           this.switchUser = false;
-          this.publishStatus(status, searchSupported);
+          this.publishStatus(status, support);
           return;
         }
         this.publish({
@@ -268,7 +289,7 @@ class CompanionSettingsSynchronizer {
           status,
           message: null,
           sections: {
-            ...statusSections(status, searchSupported),
+            ...statusSections(status, support),
             ...Object.fromEntries(sections.map((name) => [name, "synchronizing"])),
           },
         });
@@ -308,7 +329,7 @@ class CompanionSettingsSynchronizer {
           throw new Error("Settings delivery was not confirmed. Refresh settings status and retry.");
         this.retries = 0;
         this.switchUser = false;
-        this.publishStatus(applied, searchSupported);
+        this.publishStatus(applied, support);
       };
       if (navigator.locks) {
         await navigator.locks.request(SETTINGS_LOCK, { signal: controller.signal }, synchronize);

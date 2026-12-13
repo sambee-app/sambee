@@ -47,9 +47,27 @@ The storage budget covers:
 - outstanding reservations
 - recoverable legacy imports
 
-The budget is not a hard disk-use limit. A native app can grow its working file or create sibling files outside Companion's control. A new SMB copy is blocked when the configured budget or actual free space cannot also leave the shared capture allowance. Existing retained copies stay available.
+The budget isn't a hard disk-use limit. A native app can grow its working file or create sibling files outside Companion's control. A new SMB copy is blocked when the configured budget or actual free space can't also leave the shared capture allowance. Existing retained copies stay available. Quota pressure never stops watching or deletes a watched copy.
 
-Automatic cleanup is off for the initial release. Companion never removes a watched copy because of quota pressure.
+### Native Editing Administration Settings and Automatic Cleanup
+
+Administrators configure Companion native editing policy in **Settings** > **Administration** > **Native Editing** (`GET`/`PUT /api/admin/settings/native-edit`):
+
+| Setting | Default | Allowed range | Purpose |
+|---|---|---|---|
+| **Automatic cleanup** | Enabled | On / Off | Stop watching and remove confirmed-clean local copies after inactivity when no app holds the file open. |
+| **Automatic cleanup retention (hours)** | `8` | `1`–`720` | Hours of inactivity before Companion removes a confirmed-clean local copy. |
+| **Storage budget (GiB)** | `32` | `1`–`4096` | Maximum local storage Companion reserves for SMB working copies and snapshots. |
+
+Sambee delivers these values automatically through the shared Companion settings pipeline (`native_edit` section). Companion Preferences displays a read-only **Native Editing** summary (disk usage vs. budget and automatic cleanup state) instead of a local budget input.
+
+Safety rules for automatic cleanup:
+
+- **Disabled until synced**: Companion doesn't activate a default automatic cleanup policy on its own. Automatic cleanup stays off until the current authoritative server delivers a `native_edit` policy.
+- **Authority bound**: If settings authority changes or is cleared (pairing a different server or unpairing), Companion immediately clears the managed policy, disables automatic cleanup, and reverts to the unmanaged fallback budget.
+- **Confirmed-clean only**: Companion removes a copy (watching or stopped) only when it has no queued snapshots, pending capture, uncertain publication, or local-only pause, no app holds it open according to Windows Restart Manager (fail-closed on any app or query error), and its live SHA-256 matches the last confirmed SMB baseline.
+- **Empty working-folder cleanup**: After persisting the session as **Removed**, Companion removes the per-target working folder if it's empty, preventing stale editor tabs from writing silent orphan files. Any sibling files created by an app stay intact.
+- **Older servers and Companions**: Existing local budgets in `storage-accounting.json` stay active as an unmanaged fallback until a managed policy arrives. Older Companions that don't support `native_edit` continue syncing other sections while showing **Update required** for the native editing policy.
 
 ### Server and SMB Requirements
 
@@ -70,7 +88,7 @@ Different Sambee connections do not share edit locks. Direct SMB clients do not 
 
 The browser shows an exact, dispatch-only launch message after it sends a deep link. That message does not prove that Companion received the request or opened an app.
 
-The **Background sync** toolbar button opens the browser view, even when Companion is not paired or reachable. The tray shows the same recovery state while the browser is closed.
+The **Background sync** toolbar button opens the browser view, even when Companion isn't paired or reachable. Its numeric badge counts only active files with unsynced local changes (`pending_sync_count`, including `needs_attention` sessions that have unsynced edits, and excluding clean sessions with non-edit warnings). The tray shows the same recovery state while the browser is closed.
 
 Useful states include:
 

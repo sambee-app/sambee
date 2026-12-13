@@ -4,16 +4,18 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use log::warn;
 use serde::{Deserialize, Serialize};
-use tauri::Emitter;
 
 use super::{
-    AutomaticNativeEditRuntime, AutomaticRuntimeError, AutomaticStorageSummary, DEFAULT_STORAGE_BUDGET_BYTES, STORAGE_LEDGER_JOURNAL,
+    ActiveNativeEditPolicy, AutomaticNativeEditRuntime, AutomaticRuntimeError, AutomaticStorageSummary, DEFAULT_STORAGE_BUDGET_BYTES,
+    STORAGE_LEDGER_JOURNAL,
 };
+use crate::server::pairing::PairingState;
 use crate::sync::automatic::{
-    atomic_write_json, AutomaticStorageArea, AutomaticStorageLayout, AutomaticSyncError, ObservationState, RetainedStorageEntry,
-    StorageAccounting, StorageEntryKind, StorageReservation, StorageReservationPurpose, StorageUsage, TargetIdentity, TargetLifecycle,
-    TargetSession,
+    AttentionReason, AutomaticStorageArea, AutomaticStorageLayout, AutomaticSyncError, ObservationState, RetainedStorageEntry,
+    StorageAccounting, StorageEntryKind, StorageReservation, StorageReservationPurpose, StorageUsage, SyncPhase, TargetIdentity,
+    TargetLifecycle, TargetSession,
 };
 
 #[derive(Clone)]
@@ -56,26 +58,110 @@ fn read_storage_budget(path: &Path) -> Result<u64, AutomaticRuntimeError> {
 }
 
 impl AutomaticNativeEditRuntime {
-    /// Return one shared storage-budget and reservation summary.
-    pub async fn storage_summary(&self) -> AutomaticStorageSummary {
-        let state = self.inner.state.lock().await;
-        storage_summary(&state.accounting.usage(), state.accounting.budget_bytes())
+    pub(super) fn managed_policy_snapshot(&self) -> Option<ActiveNativeEditPolicy> {
+        self.inner
+            .managed_policy
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
     }
 
-    /// Update the shared budget without removing or moving retained files.
-    pub async fn set_storage_budget(&self, budget_bytes: u64) -> Result<AutomaticStorageSummary, AutomaticRuntimeError> {
-        if budget_bytes == 0 {
-            return Err(AutomaticRuntimeError::Rejected(
-                "The automatic native-edit storage budget must be greater than zero.".to_string(),
-            ));
+    /// Return the active managed policy only when automatic cleanup is enabled
+    /// and its bound origin/generation still matches the live settings authority.
+    pub(super) fn active_auto_cleanup_policy(&self) -> Option<ActiveNativeEditPolicy> {
+        let active = self.managed_policy_snapshot()?;
+        if !active.policy.auto_cleanup_enabled {
+            return None;
         }
+        if let Some(pairing) = self.pairing_state() {
+            let matches = pairing.settings_authority().ok().is_some_and(|authority| {
+                authority.origin.as_deref() == Some(active.origin.as_str())
+                    && authority.generation == active.authority_generation
+                    && pairing.is_origin_paired(&active.origin)
+            });
+            if !matches {
+                return None;
+            }
+        }
+        Some(active)
+    }
+
+    /// Apply a validated, authority-bound native editing policy live.
+    pub async fn apply_managed_policy(&self, active: ActiveNativeEditPolicy) {
+        let budget_bytes = active.policy.budget_bytes();
+        {
+            let mut guard = self
+                .inner
+                .managed_policy
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            *guard = Some(active);
+        }
+        self.apply_active_budget_bytes(budget_bytes).await;
+    }
+
+    /// Clear any managed policy whose origin or authority generation no longer
+    /// matches `pairing`, immediately disabling auto-cleanup and reverting the
+    /// storage budget to the unmanaged fallback.
+    pub async fn reconcile_policy_authority(&self, pairing: &PairingState) {
+        let cleared = {
+            let mut guard = self
+                .inner
+                .managed_policy
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let matches = guard.as_ref().is_some_and(|active| {
+                pairing.settings_authority().ok().is_some_and(|authority| {
+                    authority.origin.as_deref() == Some(active.origin.as_str())
+                        && authority.generation == active.authority_generation
+                        && pairing.is_origin_paired(&active.origin)
+                })
+            });
+            if guard.is_some() && !matches {
+                *guard = None;
+                true
+            } else {
+                false
+            }
+        };
+        if cleared {
+            let fallback = self.inner.state.lock().await.fallback_budget_bytes;
+            self.apply_active_budget_bytes(fallback).await;
+        }
+    }
+
+    async fn apply_active_budget_bytes(&self, budget_bytes: u64) {
         {
             let mut state = self.inner.state.lock().await;
-            if state.accounting.budget_bytes() == budget_bytes {
-                return Ok(storage_summary(&state.accounting.usage(), budget_bytes));
-            }
-            atomic_write_json(&self.storage_ledger_path(), &StorageBudget { budget_bytes })?;
             state.accounting.set_budget_bytes(budget_bytes);
+            if budget_bytes > 0 {
+                let stale_identities = state
+                    .sessions
+                    .iter()
+                    .filter(|(_, session)| {
+                        session.lifecycle == TargetLifecycle::Active
+                            && session
+                                .attention
+                                .as_ref()
+                                .is_some_and(|attention| attention.reason == AttentionReason::StorageBudgetInvalid)
+                    })
+                    .map(|(identity, _)| identity.clone())
+                    .collect::<Vec<_>>();
+                for identity in stale_identities {
+                    if let Some(session) = state.sessions.get_mut(&identity) {
+                        session.attention = None;
+                        if session.sync_phase == SyncPhase::NeedsAttention {
+                            session.sync_phase = SyncPhase::Idle;
+                        }
+                        if let Err(error) = self.inner.store.save(session) {
+                            warn!(
+                                "Could not clear stale StorageBudgetInvalid attention for target {}: {error}",
+                                identity.stable_hash()
+                            );
+                        }
+                    }
+                }
+            }
             state.bump_accounting_generation();
             // Reset storage backoff so sessions blocked on budget can retry promptly.
             for retry in state.retries.values_mut() {
@@ -85,9 +171,15 @@ impl AutomaticNativeEditRuntime {
                 }
             }
         }
-        let _ = self.inner.app.emit("automatic-native-edit-status-changed", ());
+        self.emit_status_changed();
         self.wake_worker();
-        Ok(self.storage_summary().await)
+    }
+
+    /// Return one shared storage-budget and reservation summary.
+    pub async fn storage_summary(&self) -> AutomaticStorageSummary {
+        let managed = self.managed_policy_snapshot();
+        let state = self.inner.state.lock().await;
+        storage_summary(&state.accounting.usage(), state.accounting.budget_bytes(), managed.as_ref())
     }
 
     /// Run a blocking filesystem accounting scan off the Tokio async runtime
@@ -119,7 +211,7 @@ impl AutomaticNativeEditRuntime {
             state.commit_accounting_refresh(generation, rebuilt, Instant::now())
         };
         if outcome.changed {
-            let _ = self.inner.app.emit("automatic-native-edit-status-changed", ());
+            self.emit_status_changed();
         }
         outcome.committed
     }
@@ -136,19 +228,24 @@ impl AutomaticNativeEditRuntime {
         }
     }
 
-    pub(super) fn restore_storage_accounting(&self, sessions: &BTreeMap<TargetIdentity, TargetSession>) -> StorageAccounting {
-        let budget_bytes = match read_storage_budget(&self.storage_ledger_path()) {
+    pub(super) fn restore_storage_accounting(&self, sessions: &BTreeMap<TargetIdentity, TargetSession>) -> (StorageAccounting, u64) {
+        let fallback_budget_bytes = match read_storage_budget(&self.storage_ledger_path()) {
             Ok(budget) => budget,
             Err(error) => {
-                log::warn!("Could not restore the Companion storage budget. Set a valid budget in Companion Preferences: {error}");
-                // Zero blocks reservations without blocking recovery or removal.
-                0
+                log::warn!(
+                    "Could not restore the Companion local storage budget; using default budget ({DEFAULT_STORAGE_BUDGET_BYTES} bytes): {error}"
+                );
+                DEFAULT_STORAGE_BUDGET_BYTES
             }
         };
+        let effective_budget = self
+            .managed_policy_snapshot()
+            .map_or(fallback_budget_bytes, |active| active.policy.budget_bytes());
 
         // A process restart proves that no prior reservation is active. Existing
         // partial files are immediately counted as retained recovery data.
-        rebuild_storage_accounting_for_layout(self.inner.store.layout(), sessions, &[], budget_bytes)
+        let accounting = rebuild_storage_accounting_for_layout(self.inner.store.layout(), sessions, &[], effective_budget);
+        (accounting, fallback_budget_bytes)
     }
 
     pub(super) async fn reset_storage_backoff_for_all(&self) {
@@ -391,7 +488,11 @@ pub(super) fn snapshot_storage_entry_id(identity: &TargetIdentity, filename: &st
     format!("snapshot:{}:{filename}", identity.stable_hash())
 }
 
-fn storage_summary(usage: &StorageUsage, budget_bytes: u64) -> AutomaticStorageSummary {
+fn storage_summary(
+    usage: &StorageUsage,
+    budget_bytes: u64,
+    managed: Option<&ActiveNativeEditPolicy>,
+) -> AutomaticStorageSummary {
     AutomaticStorageSummary {
         budget_bytes: (budget_bytes != 0).then_some(budget_bytes),
         retained_working_files: usage.retained_working_files,
@@ -401,6 +502,9 @@ fn storage_summary(usage: &StorageUsage, budget_bytes: u64) -> AutomaticStorageS
         outstanding_reservations: usage.outstanding_reservations,
         total_charged: usage.total_charged,
         shared_capture_allowance: usage.shared_capture_allowance,
+        policy_synced: managed.is_some(),
+        auto_cleanup_enabled: managed.map(|active| active.policy.auto_cleanup_enabled),
+        cleanup_retention_hours: managed.map(|active| active.policy.cleanup_retention_hours),
     }
 }
 
@@ -444,7 +548,7 @@ mod tests {
             blocked.reserve_new_working_copy("download", identity, 0, 0, 10_000),
             Err(AutomaticSyncError::InvalidStorageBudget)
         ));
-        atomic_write_json(&ledger, &StorageBudget { budget_bytes: 2048 }).unwrap();
+        crate::sync::automatic::atomic_write_json(&ledger, &StorageBudget { budget_bytes: 2048 }).unwrap();
         assert_eq!(read_storage_budget(&ledger).unwrap(), 2048);
         assert_eq!(
             serde_json::from_slice::<serde_json::Value>(&std::fs::read(ledger).unwrap()).unwrap(),

@@ -96,6 +96,7 @@ export interface CompanionNativeEditStatus {
   generatedAt: string;
   freshUntil: string;
   overallStatus?: CompanionNativeEditOverallStatus;
+  pendingSyncCount?: number;
   connection: {
     state: CompanionNativeEditConnectionState;
     reasonCode: string;

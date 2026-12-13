@@ -7,7 +7,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::sync::automatic::{AttentionReason, DiscardReview, ObservationState, SyncPhase, TargetLifecycle};
+use crate::sync::automatic::{AttentionReason, DiscardReview, ObservationState, RemovalReason, SyncPhase, TargetLifecycle};
 use crate::sync::runtime::{AutomaticApplicationUse, AutomaticLocalSafety, AutomaticSessionControl, AutomaticSessionView};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -111,6 +111,33 @@ pub struct ProjectedTraySnapshot {
     pub extra_count: usize,
     pub migration_count: usize,
     pub recovery_issue_count: usize,
+}
+
+/// Return whether an active session has direct evidence of unsynced local changes
+/// (in-flight capture/publish, waiting for writer, queued snapshots, uncertain
+/// publication, local-only pause, or capture-blocked storage attention). Clean
+/// sessions with non-edit warnings (such as `AuthorizationRecoveryRequired` on
+/// clean reopen or `WorkingFileMissing`) are excluded.
+pub fn session_requires_sync(view: &AutomaticSessionView, control: &AutomaticSessionControl) -> bool {
+    if matches!(view.lifecycle, TargetLifecycle::Removed { .. }) {
+        return false;
+    }
+    matches!(view.sync_phase, SyncPhase::Capturing | SyncPhase::Publishing)
+        || view.waiting_for_writer
+        || view.has_pending_capture
+        || control.has_pending_capture
+        || view.pending_snapshots > 0
+        || view.has_uncertain_publication
+        || view.has_local_only_pause
+        || control.has_local_only_pause
+        || matches!(
+            view.needs_attention,
+            Some(
+                AttentionReason::StorageBudgetUnavailable
+                    | AttentionReason::StorageBudgetInvalid
+                    | AttentionReason::StorageFreeSpaceUnavailable
+            )
+        )
 }
 
 /// Compute aggregate status across ALL active sessions (never truncated) so
@@ -284,12 +311,19 @@ fn project_session_state_and_reason(
     control: &AutomaticSessionControl,
     health: &ProjectedSessionHealth,
 ) -> (ProjectedSessionState, &'static str, &'static str) {
-    if matches!(view.lifecycle, TargetLifecycle::Removed { .. }) {
-        return (
-            ProjectedSessionState::Removed,
-            "local_copy_removed",
-            "The retained local copy was removed.",
-        );
+    if let TargetLifecycle::Removed { reason, .. } = &view.lifecycle {
+        return match reason {
+            RemovalReason::AutomaticCleanup => (
+                ProjectedSessionState::Removed,
+                "local_copy_auto_removed",
+                "The confirmed-clean local copy was automatically removed after inactivity.",
+            ),
+            RemovalReason::UserRequested | RemovalReason::ConflictDiscarded => (
+                ProjectedSessionState::Removed,
+                "local_copy_removed",
+                "The retained local copy was removed.",
+            ),
+        };
     }
     if let Some(reason) = &view.needs_attention {
         let (code, message) = attention_reason(reason);
@@ -406,7 +440,7 @@ pub fn attention_reason(reason: &AttentionReason) -> (&'static str, &'static str
         ),
         AttentionReason::StorageBudgetInvalid => (
             "storage_budget_invalid",
-            "Set a valid storage budget in Companion Preferences to resume capture.",
+            "The Companion native-edit storage budget is invalid. Sync native editing settings from Sambee or restart Companion.",
         ),
         AttentionReason::StorageFreeSpaceUnavailable => (
             "storage_free_space_unavailable",
@@ -816,5 +850,106 @@ mod tests {
             .actions
             .iter()
             .any(|action| action.id == ProjectedActionId::SaveAsCopy));
+    }
+
+    #[test]
+    fn automatic_cleanup_projects_dedicated_reason_code() {
+        let mut view = sample_view("s-auto");
+        view.lifecycle = TargetLifecycle::Removed {
+            removed_at_epoch_seconds: 1_000,
+            reason: RemovalReason::AutomaticCleanup,
+        };
+        let projected = project_session_info(&view, &AutomaticSessionControl::default(), &ProjectedSessionHealth::unavailable(), true);
+        assert_eq!(projected.state, ProjectedSessionState::Removed);
+        assert_eq!(projected.reason_code, "local_copy_auto_removed");
+    }
+
+    #[test]
+    fn session_requires_sync_counts_only_direct_pending_edit_evidence() {
+        let clean = sample_view("s-clean");
+        let empty_control = AutomaticSessionControl::default();
+        assert!(!session_requires_sync(&clean, &empty_control));
+
+        // Clean sessions with warnings must NOT count as requiring sync.
+        for non_edit_attention in [
+            AttentionReason::AuthorizationRecoveryRequired,
+            AttentionReason::WorkingFileMissing,
+            AttentionReason::WriteAccessRevoked,
+            AttentionReason::DestinationRevisionChanged,
+            AttentionReason::RemoteStateUnverified,
+            AttentionReason::ContentConflict,
+            AttentionReason::SnapshotMissing,
+        ] {
+            let mut view = sample_view("s-warn");
+            view.needs_attention = Some(non_edit_attention.clone());
+            assert!(
+                !session_requires_sync(&view, &empty_control),
+                "clean session with {non_edit_attention:?} and no queued snapshots must not count"
+            );
+        }
+
+        // Removed session never counts even if fields were stale.
+        let mut removed = sample_view("s-removed");
+        removed.lifecycle = TargetLifecycle::Removed {
+            removed_at_epoch_seconds: 100,
+            reason: RemovalReason::AutomaticCleanup,
+        };
+        removed.pending_snapshots = 2;
+        assert!(!session_requires_sync(&removed, &empty_control));
+
+        // Each direct pending-edit evidence source must count.
+        let mut publishing = sample_view("s-pub");
+        publishing.sync_phase = SyncPhase::Publishing;
+        assert!(session_requires_sync(&publishing, &empty_control));
+
+        let mut capturing = sample_view("s-cap");
+        capturing.sync_phase = SyncPhase::Capturing;
+        assert!(session_requires_sync(&capturing, &empty_control));
+
+        let mut waiting = sample_view("s-wait");
+        waiting.waiting_for_writer = true;
+        assert!(session_requires_sync(&waiting, &empty_control));
+
+        let mut pending_cap = sample_view("s-pcap");
+        pending_cap.has_pending_capture = true;
+        assert!(session_requires_sync(&pending_cap, &empty_control));
+
+        let control_pcap = AutomaticSessionControl {
+            has_pending_capture: true,
+            ..AutomaticSessionControl::default()
+        };
+        assert!(session_requires_sync(&clean, &control_pcap));
+
+        let mut queued_conflict = sample_view("s-conflict-queued");
+        queued_conflict.needs_attention = Some(AttentionReason::ContentConflict);
+        queued_conflict.pending_snapshots = 1;
+        assert!(session_requires_sync(&queued_conflict, &empty_control));
+
+        let mut uncertain = sample_view("s-uncertain");
+        uncertain.has_uncertain_publication = true;
+        assert!(session_requires_sync(&uncertain, &empty_control));
+
+        let mut local_only = sample_view("s-local-only");
+        local_only.has_local_only_pause = true;
+        assert!(session_requires_sync(&local_only, &empty_control));
+
+        let control_local_only = AutomaticSessionControl {
+            has_local_only_pause: true,
+            ..AutomaticSessionControl::default()
+        };
+        assert!(session_requires_sync(&clean, &control_local_only));
+
+        for storage_attention in [
+            AttentionReason::StorageBudgetUnavailable,
+            AttentionReason::StorageBudgetInvalid,
+            AttentionReason::StorageFreeSpaceUnavailable,
+        ] {
+            let mut blocked = sample_view("s-storage");
+            blocked.needs_attention = Some(storage_attention.clone());
+            assert!(
+                session_requires_sync(&blocked, &empty_control),
+                "capture-blocked storage attention {storage_attention:?} must count"
+            );
+        }
     }
 }

@@ -13,10 +13,6 @@ import type {
 import { ModalDialog } from "./ModalDialog";
 import "../styles/native-edit-status.css";
 
-interface NativeEditStatusProps {
-  onClose: () => void;
-}
-
 const STATUS_REFRESH_INTERVAL_MS = 5_000;
 
 type ActionFeedback = { message: string; error: boolean } | null;
@@ -177,7 +173,7 @@ function mergeBasicStatus(previous: NativeEditStatusResponse | null, next: Nativ
   };
 }
 
-export function NativeEditStatus({ onClose }: NativeEditStatusProps) {
+export function NativeEditStatus() {
   const [status, setStatus] = useState<NativeEditStatusResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [checkingAppUse, setCheckingAppUse] = useState(false);
@@ -466,9 +462,6 @@ export function NativeEditStatus({ onClose }: NativeEditStatusProps) {
           <h1>{translate("nativeEditStatus.title")}</h1>
           <p>{translate("nativeEditStatus.subtitle")}</p>
         </div>
-        <button type="button" class="native-edit-status__close" onClick={onClose} aria-label={translate("common.actions.close")}>
-          ✕
-        </button>
       </header>
 
       {openStatusOnlyCommands(status) === 0 && status && status.runtimeAvailable && status.sessions.length > 0 && (

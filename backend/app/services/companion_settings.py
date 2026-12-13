@@ -14,7 +14,7 @@ from app.models.companion_settings import (
     DirectoryIndexSection,
     FilesystemSearchSection,
     LocalizationSection,
-    SearchSettingsMetadata,
+    NativeEditSection,
     SectionMarker,
     SettingsMetadata,
     ThemeSection,
@@ -23,7 +23,11 @@ from app.models.theme import StoredTheme, ThemeDefinition
 from app.models.user import User
 from app.models.user_settings import CatalogLanguage
 from app.services.directory_policy_grants import backend_policy_identity
-from app.services.system_settings import build_directory_index_settings_read, get_filesystem_search_policy
+from app.services.system_settings import (
+    build_directory_index_settings_read,
+    get_filesystem_search_policy,
+    get_native_edit_policy,
+)
 from app.services.user_settings import build_current_user_settings_read
 
 BUILT_IN_THEMES = {
@@ -71,28 +75,41 @@ def build_settings_sections(
     )
 
 
-def build_settings_metadata(
-    user: User, session: Session, browser_language: CatalogLanguage, browser_regional_locale: str
-) -> SettingsMetadata:
-    theme, localization, directory = build_settings_sections(user, session, browser_language, browser_regional_locale)
-    return SettingsMetadata(
-        backend_identity=backend_policy_identity(),
-        theme=SectionMarker.model_validate(theme.model_dump(exclude={"payload"})),
-        localization=SectionMarker.model_validate(localization.model_dump(exclude={"payload"})),
-        directory_index=SectionMarker.model_validate(directory.model_dump(exclude={"payload"})),
-    )
-
-
 def build_filesystem_search_section(session: Session) -> FilesystemSearchSection:
     policy = get_filesystem_search_policy(session)
     return FilesystemSearchSection(marker=section_digest(policy), payload=policy)
 
 
-def build_search_settings_metadata(
-    user: User, session: Session, browser_language: CatalogLanguage, browser_regional_locale: str
-) -> SearchSettingsMetadata:
-    metadata = build_settings_metadata(user, session, browser_language, browser_regional_locale)
-    section = build_filesystem_search_section(session)
-    return SearchSettingsMetadata(
-        **metadata.model_dump(), filesystem_search=SectionMarker.model_validate(section.model_dump(exclude={"payload"}))
+def build_native_edit_section(session: Session) -> NativeEditSection:
+    policy = get_native_edit_policy(session)
+    return NativeEditSection(marker=section_digest(policy), payload=policy)
+
+
+def build_settings_metadata(
+    user: User,
+    session: Session,
+    browser_language: CatalogLanguage,
+    browser_regional_locale: str,
+    *,
+    include_filesystem_search: bool = False,
+    include_native_edit: bool = False,
+) -> SettingsMetadata:
+    theme, localization, directory = build_settings_sections(user, session, browser_language, browser_regional_locale)
+    filesystem_search = (
+        SectionMarker.model_validate(build_filesystem_search_section(session).model_dump(exclude={"payload"}))
+        if include_filesystem_search
+        else None
+    )
+    native_edit = (
+        SectionMarker.model_validate(build_native_edit_section(session).model_dump(exclude={"payload"}))
+        if include_native_edit
+        else None
+    )
+    return SettingsMetadata(
+        backend_identity=backend_policy_identity(),
+        theme=SectionMarker.model_validate(theme.model_dump(exclude={"payload"})),
+        localization=SectionMarker.model_validate(localization.model_dump(exclude={"payload"})),
+        directory_index=SectionMarker.model_validate(directory.model_dump(exclude={"payload"})),
+        filesystem_search=filesystem_search,
+        native_edit=native_edit,
     )

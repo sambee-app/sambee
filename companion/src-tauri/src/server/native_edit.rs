@@ -33,7 +33,8 @@ use crate::sync::runtime::{
     BulkRemovalOutcomeStatus, BulkRemovalScope,
 };
 use crate::sync::status_projection::{
-    project_overall_status, project_session_info, ProjectedActionId, ProjectedOverallStatus, ProjectedSessionHealth, ProjectedSessionState,
+    project_overall_status, project_session_info, session_requires_sync, ProjectedActionId, ProjectedOverallStatus, ProjectedSessionHealth,
+    ProjectedSessionState,
 };
 
 const CONTRACT_VERSION: u32 = 1;
@@ -191,6 +192,7 @@ pub struct NativeEditStatus {
     pub generated_at: String,
     pub fresh_until: String,
     pub overall_status: NativeEditOverallStatus,
+    pub pending_sync_count: usize,
     pub connection: NativeEditConnectionStatus,
     pub capability: NativeEditCapabilityStatus,
     pub sessions: Vec<NativeEditSession>,
@@ -429,7 +431,7 @@ fn safe_runtime_error(error: AutomaticRuntimeError) -> String {
         AutomaticRuntimeError::Client(_) => "Sambee could not complete the native-edit request. Retry the action.".to_string(),
         AutomaticRuntimeError::Credential(_) => "Companion could not recover the protected edit authorization.".to_string(),
         AutomaticRuntimeError::Capture(_) => "Companion could not verify the protected local snapshot.".to_string(),
-        #[cfg(windows)]
+        #[cfg(any(windows, test))]
         AutomaticRuntimeError::SafeRemoval(_) => "Companion could not safely remove the retained local copy.".to_string(),
         AutomaticRuntimeError::Io(_) => "Companion could not safely access private local storage.".to_string(),
         AutomaticRuntimeError::InvalidJournal => "Companion found invalid native-edit local state.".to_string(),
@@ -633,6 +635,15 @@ impl NativeEditStatusService {
             }
         }
 
+        let default_control = AutomaticSessionControl::default();
+        let pending_sync_count = all_active
+            .iter()
+            .filter(|session| {
+                let control = controls.get(&session.session_id).unwrap_or(&default_control);
+                session_requires_sync(session, control)
+            })
+            .count();
+
         let all_projected_active = all_active
             .iter()
             .filter_map(|session| {
@@ -689,6 +700,7 @@ impl NativeEditStatusService {
             generated_at: format_time(now),
             fresh_until: format_time(now + time::Duration::try_from(STATUS_FRESHNESS).unwrap_or(time::Duration::seconds(30))),
             overall_status,
+            pending_sync_count,
             connection: contract.connection_status(),
             capability: NativeEditCapabilityStatus {
                 automatic_sync,
@@ -2061,6 +2073,9 @@ mod tests {
                     outstanding_reservations: 0,
                     total_charged: 0,
                     shared_capture_allowance: 0,
+                    policy_synced: false,
+                    auto_cleanup_enabled: None,
+                    cleanup_retention_hours: None,
                 })),
             }
         }
@@ -2662,6 +2677,9 @@ mod tests {
             outstanding_reservations: 0,
             total_charged: 42,
             shared_capture_allowance: 0,
+            policy_synced: false,
+            auto_cleanup_enabled: None,
+            cleanup_retention_hours: None,
         };
         let service = NativeEditStatusService::for_test(
             SambeeHttpClientStore::default(),
@@ -2967,7 +2985,13 @@ mod tests {
                 item
             })
             .collect::<Vec<_>>();
+        // Session 1: clean reopen needing auth recovery (warning only, no pending edits -> NOT counted).
+        sessions[1].needs_attention = Some(AttentionReason::AuthorizationRecoveryRequired);
+        // Session 67: queued snapshot past MAX_CURRENT_SESSIONS truncation -> counted.
+        sessions[67].pending_snapshots = 1;
+        // Session 68: conflict with queued snapshot past truncation -> counted.
         sessions[68].needs_attention = Some(AttentionReason::ContentConflict);
+        sessions[68].pending_snapshots = 1;
         let runtime = Arc::new(FakeRuntime::with_session(runtime_session(&origin)));
         *runtime.sessions.lock().unwrap() = sessions;
         let service = NativeEditStatusService::for_test(
@@ -2981,6 +3005,7 @@ mod tests {
         };
         let status = service.status(&scope, &SensitiveBearer(ACCESS_TOKEN.to_string())).await.unwrap();
         assert_eq!(status.overall_status, NativeEditOverallStatus::NeedsAttention);
+        assert_eq!(status.pending_sync_count, 2);
         assert_eq!(status.sessions.len(), MAX_CURRENT_SESSIONS);
         assert_eq!(status.storage.as_ref().unwrap().retained_copies.len(), 70);
         handle.abort();

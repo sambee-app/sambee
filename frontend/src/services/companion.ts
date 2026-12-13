@@ -365,6 +365,14 @@ export function parseCompanionNativeEditStatus(value: unknown): CompanionNativeE
     record["overall_status"] === undefined
       ? undefined
       : oneOf(record, "overall_status", ["needs_attention", "syncing", "waiting", "watching", "ready"] as const);
+  const rawPendingSyncCount = record["pending_sync_count"];
+  let pendingSyncCount: number | undefined;
+  if (rawPendingSyncCount !== undefined) {
+    if (typeof rawPendingSyncCount !== "number" || !Number.isSafeInteger(rawPendingSyncCount) || rawPendingSyncCount < 0) {
+      throw new CompanionNativeEditResponseError("malformed", "Companion returned an invalid pending sync count.");
+    }
+    pendingSyncCount = rawPendingSyncCount;
+  }
   return {
     contractVersion: COMPANION_NATIVE_EDIT_CONTRACT_VERSION,
     accountId: requireString(record, "account_id"),
@@ -372,6 +380,7 @@ export function parseCompanionNativeEditStatus(value: unknown): CompanionNativeE
     generatedAt: requireString(record, "generated_at"),
     freshUntil: requireString(record, "fresh_until"),
     ...(overallStatus ? { overallStatus } : {}),
+    ...(pendingSyncCount !== undefined ? { pendingSyncCount } : {}),
     connection: {
       state: oneOf(connection, "state", ["connected", "unpaired", "pairing_required", "update_required", "unavailable"] as const),
       reasonCode: requireString(connection, "reason_code"),

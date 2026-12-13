@@ -112,7 +112,8 @@ export const EN_TRANSLATIONS = {
         "The SMB file changed after the last verified version. The local edit was kept and the SMB original was not overwritten.",
       remote_state_unverified: "Companion cannot currently verify the SMB version. It will retry, or you can export the retained copy.",
       storage_budget_unavailable: "The working-copy storage budget is exhausted. Existing copies can still sync.",
-      storage_budget_invalid: "Set a valid storage budget in Companion Preferences to resume capture.",
+      storage_budget_invalid:
+        "The Companion native-edit storage budget is invalid. Sync native editing settings from Sambee or restart Companion.",
       storage_free_space_unavailable: "Free disk space is too low for a new protected copy or snapshot. Existing unresolved data was kept.",
     },
     localSafety: {
@@ -207,11 +208,10 @@ export const EN_TRANSLATIONS = {
   preferences: {
     loading: "Loading preferences…",
     title: "Preferences",
-    closeTitle: "Close",
     sections: {
       pairedBrowsers: "Trusted Browser Origins",
       localization: "Localization",
-      automaticStorage: "Automatic SMB Storage",
+      automaticStorage: "Native Editing",
       startup: "Startup",
       updates: "Updates",
       notifications: "Notifications",
@@ -250,11 +250,15 @@ export const EN_TRANSLATIONS = {
     unpairTitle: "Remove trusted origin",
     unpairButton: "Remove",
     storageBudget: {
-      label: "Automatic SMB storage budget (GiB)",
-      hint: "Limits new automatic SMB working copies. Existing retained and unresolved edits remain available.",
-      invalid: "Enter a whole or decimal budget from {{min}} to {{max}} GiB.",
+      hint: "Managed by your Sambee administrator in Settings > Administration > Native Editing.",
+      storageLabel: "Storage usage",
+      cleanupLabel: "Automatic cleanup",
       status: "{{used}} GiB used of {{budget}} GiB",
-      unavailable: "Automatic SMB storage status is unavailable. Restart Companion and try again.",
+      usedOnly: "{{used}} GiB used",
+      cleanupEnabled: "Enabled ({{hours}} hours inactivity)",
+      cleanupDisabled: "Disabled by server policy",
+      cleanupWaiting: "Disabled until synced from server",
+      unavailable: "Native editing storage status is unavailable. Restart Companion and try again.",
       openStatus: "Open Companion status",
     },
     startupLabel: "Start Sambee Companion when I sign in",

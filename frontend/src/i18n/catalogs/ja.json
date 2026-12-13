@@ -459,6 +459,10 @@
       "adminFilesystemSearch": {
         "label": "ファイルシステム検索",
         "description": "SMB 接続とローカルドライブのライブ検索の制限を設定します。"
+      },
+      "adminNativeEdit": {
+        "label": "ネイティブ編集",
+        "description": "Companion でのデスクトップ編集における自動クリーンアップとローカルストレージ上限を設定します。"
       }
     },
     "imageViewerPage": {
@@ -567,9 +571,11 @@
         "theme": "テーマ",
         "localization": "言語と地域",
         "directory_index": "フォルダーインデックスのポリシー",
-        "filesystem_search": "ファイルシステム検索のポリシー"
+        "filesystem_search": "ファイルシステム検索のポリシー",
+        "native_edit": "ネイティブ編集ポリシー"
       },
-      "searchUpdateRequired": "ファイルシステム検索の制限を配信するには、Sambee と Companion を更新してください。最後に有効だったポリシーは引き続き適用されます。"
+      "searchUpdateRequired": "ファイルシステム検索の制限を配信するには、Sambee と Companion を更新してください。最後に有効だったポリシーは引き続き適用されます。",
+      "nativeEditUpdateRequired": "ネイティブ編集設定を配信するには Sambee と Companion を更新してください。同期されるまで自動クリーンアップは無効のままです。"
     },
     "aboutPage": {
       "applicationTitle": "アプリケーション",
@@ -1111,6 +1117,28 @@
       "max_results": {
         "label": "最大結果数",
         "description": "検索ごとの物理ファイルとアーカイブの重複しない結果の最大数。"
+      }
+    },
+    "nativeEdit": {
+      "group": "Companion ネイティブ編集ポリシー",
+      "loadFailed": "ネイティブ編集設定を読み込めませんでした。バックエンド接続を確認してから再試行してください。",
+      "updateRequired": "ネイティブ編集設定を構成するには Sambee を更新してください。",
+      "saveFailed": "このネイティブ編集設定を保存できませんでした。値と接続を確認してから再試行してください。",
+      "changeNote": "変更はペアリング済みの Companion に自動同期されます。自動クリーンアップは、どのアプリでも開かれていない、同期確認済みのローカルコピーのみを削除します。",
+      "validation": "{{min}} から {{max}} までの整数を入力してください。",
+      "bounds": "{{description}} 既定値: {{defaultValue}}。範囲: {{min}}–{{max}}。",
+      "auto_cleanup_enabled": {
+        "label": "自動クリーンアップ",
+        "description": "どのアプリもファイルを開いていない状態で非アクティブ時間が経過した場合、監視を停止して同期確認済みのローカルコピーを削除します。"
+      },
+      "cleanup_retention_hours": {
+        "label": "自動クリーンアップ保持時間（時間）",
+        "description": "Companion が同期確認済みのローカルコピーを削除するまでの非アクティブ時間。",
+        "inactiveNote": "自動クリーンアップがオフの間は無効です。"
+      },
+      "storage_budget_gib": {
+        "label": "ストレージ上限（GiB）",
+        "description": "SMB 作業コピーとスナップショット用に Companion が確保する最大ローカルストレージ容量。"
       }
     }
   },
@@ -1677,7 +1705,6 @@
     },
     "companionStatus": {
       "toolbarTooltip": "バックグラウンド同期: {{status}}。{{headline}}",
-      "toolbarActiveEditCount_other": "編集中のファイルは {{total}} 件です。",
       "dialogTitle": "バックグラウンド同期",
       "dialogDescription": "デスクトップアプリで開いた SMB ファイルの同期状態を確認します。",
       "nativeEditUnavailableTitle": "SMB のネイティブ編集を利用できません",
@@ -1860,7 +1887,8 @@
         "needs_attention": "削除する前にこのローカルコピーへの対応が必要です。",
         "no_confirmed_baseline": "このコピーには確認済みの SMB ベースラインがありません。",
         "already_removed": "ローカルコピーはすでに削除されています。"
-      }
+      },
+      "toolbarPendingSyncCount_other": "未同期のローカル変更があるファイルは {{total}} 件です。"
     },
     "confirmDelete": {
       "titleFile": "ファイルを削除",

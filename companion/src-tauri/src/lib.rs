@@ -806,7 +806,6 @@ pub fn run() {
             commands::native_edit::remove_native_edit_local_copy,
             commands::native_edit::remove_stopped_native_edit_copies,
             commands::native_edit::get_native_edit_storage_summary,
-            commands::native_edit::set_native_edit_storage_budget,
             commands::native_edit::export_native_edit_migration,
             commands::native_edit::discard_native_edit_migration,
             commands::pairing::confirm_pending_pairing,

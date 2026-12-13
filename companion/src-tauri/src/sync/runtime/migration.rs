@@ -8,7 +8,6 @@ use std::path::{Path, PathBuf};
 
 use log::warn;
 use serde::{Deserialize, Serialize};
-use tauri::Emitter;
 use uuid::Uuid;
 
 use super::{
@@ -183,7 +182,7 @@ impl AutomaticNativeEditRuntime {
         };
         record.state = MigrationState::Discarded;
         atomic_write_json(&self.migration_journal_path(), &state.migrations)?;
-        let _ = self.inner.app.emit("automatic-native-edit-status-changed", ());
+        self.emit_status_changed();
         Ok(())
     }
 

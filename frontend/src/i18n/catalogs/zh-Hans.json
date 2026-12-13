@@ -1099,6 +1099,10 @@
       "adminFilesystemSearch": {
         "label": "文件系统搜索",
         "description": "设置 SMB 连接和本地驱动器实时搜索的限制。"
+      },
+      "adminNativeEdit": {
+        "label": "本地应用编辑",
+        "description": "配置 Companion 中桌面端编辑的自动清理和本地存储上限。"
       }
     },
     "directorySearch": {
@@ -1133,9 +1137,11 @@
         "theme": "主题",
         "localization": "语言和地区",
         "directory_index": "文件夹索引策略",
-        "filesystem_search": "文件系统搜索策略"
+        "filesystem_search": "文件系统搜索策略",
+        "native_edit": "本地应用编辑策略"
       },
-      "searchUpdateRequired": "更新 Sambee 和 Companion 以传送文件系统搜索限制。上次有效的策略仍然生效。"
+      "searchUpdateRequired": "更新 Sambee 和 Companion 以传送文件系统搜索限制。上次有效的策略仍然生效。",
+      "nativeEditUpdateRequired": "请更新 Sambee 和 Companion 以同步本地应用编辑设置。在同步之前，自动清理将保持禁用状态。"
     },
     "connectionsSubgroups": {
       "smb": {
@@ -1273,6 +1279,28 @@
       "max_results": {
         "label": "最大结果数",
         "description": "每次搜索中不同的物理文件和归档结果的最大数量。"
+      }
+    },
+    "nativeEdit": {
+      "group": "Companion 本地应用编辑策略",
+      "loadFailed": "无法加载本地应用编辑设置。请检查后端连接后重试。",
+      "updateRequired": "请更新 Sambee 以配置本地应用编辑设置。",
+      "saveFailed": "无法保存此本地应用编辑设置。请检查数值和连接后重试。",
+      "changeNote": "更改会自动同步到已配对的 Companion。自动清理仅会移除已确认无未同步更改且未被任何应用打开的本地副本。",
+      "validation": "请输入 {{min}} 到 {{max}} 之间的整数。",
+      "bounds": "{{description}} 默认值：{{defaultValue}}。范围：{{min}}–{{max}}。",
+      "auto_cleanup_enabled": {
+        "label": "自动清理",
+        "description": "在无应用打开该文件且闲置超时后，停止监控并移除已确认无未同步更改的本地副本。"
+      },
+      "cleanup_retention_hours": {
+        "label": "自动清理保留时间（小时）",
+        "description": "Companion 移除已确认无未同步更改的本地副本前的闲置小时数。",
+        "inactiveNote": "自动清理关闭时此项不生效。"
+      },
+      "storage_budget_gib": {
+        "label": "存储上限（GiB）",
+        "description": "Companion 为 SMB 工作副本和快照预留的最大本地存储空间。"
       }
     }
   },
@@ -1503,7 +1531,6 @@
     },
     "companionStatus": {
       "toolbarTooltip": "后台同步：{{status}}。{{headline}}",
-      "toolbarActiveEditCount_other": "{{total}} 项正在进行的编辑。",
       "dialogTitle": "后台同步",
       "dialogDescription": "查看在桌面应用中打开的 SMB 文件的同步状态。",
       "nativeEditUnavailableTitle": "原生 SMB 编辑不可用",
@@ -1686,7 +1713,8 @@
         "needs_attention": "删除前需要先处理此本地副本的问题。",
         "no_confirmed_baseline": "Companion 没有此副本的已确认 SMB 基线。",
         "already_removed": "此本地副本已被删除。"
-      }
+      },
+      "toolbarPendingSyncCount_other": "{{total}} 个文件存在未同步的本地更改。"
     },
     "confirmDelete": {
       "titleFile": "删除文件",
