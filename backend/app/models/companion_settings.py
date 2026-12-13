@@ -28,7 +28,7 @@ class _OmitNoneOptionalSections(StrictSettingUpdate):
 
     @model_serializer(mode="wrap")
     def _serialize_optional_sections(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
-        data = handler(self)
+        data: dict[str, Any] = handler(self)
         for field_name in self._OPTIONAL_SECTION_FIELDS:
             if field_name in data and data[field_name] is None:
                 del data[field_name]
