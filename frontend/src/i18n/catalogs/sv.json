@@ -1724,7 +1724,14 @@
       "noActivity": "Inga aktiva eller senaste redigeringar.",
       "sections": {
         "current": "Aktiva redigeringar",
-        "recent": "Senaste redigeringar"
+        "recent": "Senaste redigeringar",
+        "currentCount": "Aktiva redigeringar ({{total}})",
+        "recentCount": "Senaste redigeringar ({{total}})",
+        "search": "Sök efter filnamn",
+        "noMatches": "Inga redigeringar matchar det här filnamnet.",
+        "file": "Fil",
+        "status": "Status",
+        "actions": "Åtgärder"
       },
       "sessionStates": {
         "watching": "Bevakas",
@@ -1739,7 +1746,11 @@
         "localName": "Lokalt namn: {{name}}. {{reason}}",
         "localNameGenericReason": "Companion anpassade det lokala namnet för operativsystemet.",
         "changedAt": "Status ändrad: {{timestamp}}",
-        "storage": "{{size}} sparat; {{reclaimable}} kan frigöras säkert."
+        "storage": "{{size}} sparat; {{reclaimable}} kan frigöras säkert.",
+        "retainedSize": "{{size}} sparat.",
+        "conflictSummary": "Den ursprungliga SMB-filen har ändrats.",
+        "review": "Granska",
+        "moreActions": "Fler åtgärder för {{name}}"
       },
       "localSafety": {
         "verified_safe": "Den lokala redigeringen är tillgänglig och verifierad som säker av Companion.",
@@ -1756,8 +1767,7 @@
         "title": "Lokala kopior",
         "usage": "{{used}} av {{budget}} används",
         "unavailable": "Inte tillgänglig",
-        "breakdown": "Andra lokala filer: {{siblings}} · Utrymme du kan frigöra: {{reclaimable}}",
-        "additionalRetainedTitle": "Ytterligare behållna lokala kopior ({{count}})"
+        "breakdown": "Andra lokala filer: {{siblings}} · Utrymme du kan frigöra: {{reclaimable}}"
       },
       "actions": {
         "stop_watching": "Sluta bevaka",

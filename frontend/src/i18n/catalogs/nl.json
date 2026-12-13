@@ -1261,7 +1261,14 @@
       "noActivity": "Geen actieve of recente bewerkingen.",
       "sections": {
         "current": "Actieve bewerkingen",
-        "recent": "Recente bewerkingen"
+        "recent": "Recente bewerkingen",
+        "currentCount": "Actieve bewerkingen ({{total}})",
+        "recentCount": "Recente bewerkingen ({{total}})",
+        "search": "Zoeken op bestandsnaam",
+        "noMatches": "Geen bewerkingen komen overeen met deze bestandsnaam.",
+        "file": "Bestand",
+        "status": "Status",
+        "actions": "Acties"
       },
       "sessionStates": {
         "watching": "Bewaken",
@@ -1276,7 +1283,11 @@
         "localName": "Lokale naam: {{name}}. {{reason}}",
         "localNameGenericReason": "Companion heeft de lokale naam aangepast voor het besturingssysteem.",
         "changedAt": "Status gewijzigd: {{timestamp}}",
-        "storage": "{{size}} bewaard; {{reclaimable}} kan veilig worden vrijgemaakt."
+        "storage": "{{size}} bewaard; {{reclaimable}} kan veilig worden vrijgemaakt.",
+        "retainedSize": "{{size}} bewaard.",
+        "conflictSummary": "Het oorspronkelijke SMB-bestand is gewijzigd.",
+        "review": "Controleren",
+        "moreActions": "Meer acties voor {{name}}"
       },
       "localSafety": {
         "verified_safe": "De lokale bewerking is beschikbaar en door Companion als veilig bevestigd.",
@@ -1293,8 +1304,7 @@
         "title": "Lokale kopieën",
         "usage": "{{used}} van {{budget}} gebruikt",
         "unavailable": "Niet beschikbaar",
-        "breakdown": "Andere lokale bestanden: {{siblings}} · Ruimte die je kunt vrijmaken: {{reclaimable}}",
-        "additionalRetainedTitle": "Extra bewaarde lokale kopieën ({{count}})"
+        "breakdown": "Andere lokale bestanden: {{siblings}} · Ruimte die je kunt vrijmaken: {{reclaimable}}"
       },
       "actions": {
         "stop_watching": "Bewaken stoppen",

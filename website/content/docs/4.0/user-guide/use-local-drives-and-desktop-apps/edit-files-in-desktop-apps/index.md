@@ -45,13 +45,9 @@ Only the selected working file syncs. Backups, temporary files, and **Save As** 
 
 Open **Background sync** from the file-browser toolbar or select **Open background sync status** in a Companion message.
 
-The dialog shows:
+The dialog shows whether Companion is paired and reachable. Files that need attention appear first in **Active edits**. Select **Review** for the reason, or open the file's **More actions** menu for the available recovery options.
 
-- whether Companion is paired and reachable
-- current and recent desktop edits
-- **Watching**, **Waiting to sync**, **Syncing**, **Sync complete**, **Needs attention**, or **Not watching**
-- the original SMB name and the local name when Windows required a compatible name
-- the reason for a paused sync and its available recovery action
+Select a file name for sync and local copy details, including the local name if it differs from the SMB name. Expand **Recent edits** to see past activity. **Search by file name** finds matches in both lists.
 
 **Sync complete** means Companion confirmed a specific local version on SMB and has no newer local change pending. It does not prove that an app has no unsaved content in memory.
 

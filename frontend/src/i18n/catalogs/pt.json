@@ -1400,7 +1400,14 @@
       "noActivity": "Não há edições ativas ou recentes.",
       "sections": {
         "current": "Edições ativas",
-        "recent": "Edições recentes"
+        "recent": "Edições recentes",
+        "currentCount": "Edições ativas ({{total}})",
+        "recentCount": "Edições recentes ({{total}})",
+        "search": "Pesquisar por nome de arquivo",
+        "noMatches": "Nenhuma edição corresponde a esse nome de arquivo.",
+        "file": "Arquivo",
+        "status": "Status",
+        "actions": "Ações"
       },
       "sessionStates": {
         "watching": "Observando",
@@ -1415,7 +1422,11 @@
         "localName": "Nome local: {{name}}. {{reason}}",
         "localNameGenericReason": "O Companion ajustou o nome local para o sistema operacional.",
         "changedAt": "Estado alterado: {{timestamp}}",
-        "storage": "{{size}} retidos; {{reclaimable}} podem ser recuperados com segurança."
+        "storage": "{{size}} retidos; {{reclaimable}} podem ser recuperados com segurança.",
+        "retainedSize": "{{size}} armazenados.",
+        "conflictSummary": "O arquivo SMB original foi alterado.",
+        "review": "Revisar",
+        "moreActions": "Mais ações para {{name}}"
       },
       "localSafety": {
         "verified_safe": "A edição local está disponível e o Companion a verificou como segura.",
@@ -1432,8 +1443,7 @@
         "title": "Cópias locais",
         "usage": "{{used}} usados de {{budget}}",
         "unavailable": "Indisponível",
-        "breakdown": "Outros arquivos locais: {{siblings}} · Espaço que você pode liberar: {{reclaimable}}",
-        "additionalRetainedTitle": "Cópias locais mantidas adicionais ({{count}})"
+        "breakdown": "Outros arquivos locais: {{siblings}} · Espaço que você pode liberar: {{reclaimable}}"
       },
       "actions": {
         "stop_watching": "Parar de observar",

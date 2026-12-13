@@ -2015,7 +2015,14 @@
       "noActivity": "Keine aktiven oder kürzlichen Bearbeitungen.",
       "sections": {
         "current": "Aktive Bearbeitungen",
-        "recent": "Kürzliche Bearbeitungen"
+        "recent": "Kürzliche Bearbeitungen",
+        "currentCount": "Aktive Bearbeitungen ({{total}})",
+        "recentCount": "Kürzliche Bearbeitungen ({{total}})",
+        "search": "Nach Dateiname suchen",
+        "noMatches": "Keine Bearbeitung entspricht diesem Dateinamen.",
+        "file": "Datei",
+        "status": "Status",
+        "actions": "Aktionen"
       },
       "sessionStates": {
         "watching": "Wird überwacht",
@@ -2030,7 +2037,11 @@
         "localName": "Lokaler Name: {{name}}. {{reason}}",
         "localNameGenericReason": "Companion hat den lokalen Namen für das Betriebssystem angepasst.",
         "changedAt": "Status geändert: {{timestamp}}",
-        "storage": "{{size}} gespeichert; {{reclaimable}} können sicher freigegeben werden."
+        "storage": "{{size}} gespeichert; {{reclaimable}} können sicher freigegeben werden.",
+        "retainedSize": "{{size}} belegt.",
+        "conflictSummary": "Die SMB-Originaldatei wurde geändert.",
+        "review": "Prüfen",
+        "moreActions": "Weitere Aktionen für {{name}}"
       },
       "localSafety": {
         "verified_safe": "Die lokale Bearbeitung ist verfügbar und von Companion als sicher bestätigt.",
@@ -2047,8 +2058,7 @@
         "title": "Lokale Kopien",
         "usage": "{{used}} von {{budget}} belegt",
         "unavailable": "Nicht verfügbar",
-        "breakdown": "Andere lokale Dateien: {{siblings}} · Freigebbarer Speicherplatz: {{reclaimable}}",
-        "additionalRetainedTitle": "Weitere gespeicherte lokale Kopien ({{count}})"
+        "breakdown": "Andere lokale Dateien: {{siblings}} · Freigebbarer Speicherplatz: {{reclaimable}}"
       },
       "actions": {
         "stop_watching": "Überwachung stoppen",

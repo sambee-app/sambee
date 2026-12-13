@@ -1528,7 +1528,14 @@
       "noActivity": "没有正在进行或最近的编辑。",
       "sections": {
         "current": "正在进行的编辑",
-        "recent": "最近的编辑"
+        "recent": "最近的编辑",
+        "currentCount": "正在进行的编辑（{{total}}）",
+        "recentCount": "最近的编辑（{{total}}）",
+        "search": "按文件名搜索",
+        "noMatches": "没有与此文件名匹配的编辑。",
+        "file": "文件",
+        "status": "状态",
+        "actions": "操作"
       },
       "sessionStates": {
         "watching": "正在监视",
@@ -1543,7 +1550,11 @@
         "localName": "本地名称：{{name}}。{{reason}}",
         "localNameGenericReason": "Companion 已针对操作系统调整本地名称。",
         "changedAt": "状态更改时间：{{timestamp}}",
-        "storage": "已保留 {{size}}；可安全回收 {{reclaimable}}。"
+        "storage": "已保留 {{size}}；可安全回收 {{reclaimable}}。",
+        "retainedSize": "已保留 {{size}}。",
+        "conflictSummary": "SMB 原始文件已更改。",
+        "review": "查看",
+        "moreActions": "{{name}} 的更多操作"
       },
       "localSafety": {
         "verified_safe": "本地编辑可用，Companion 已验证其安全。",
@@ -1560,8 +1571,7 @@
         "title": "本地副本",
         "usage": "已使用 {{used}}，共 {{budget}}",
         "unavailable": "不可用",
-        "breakdown": "其他本地文件：{{siblings}} · 可释放空间：{{reclaimable}}",
-        "additionalRetainedTitle": "其他保留的本地副本（{{count}}）"
+        "breakdown": "其他本地文件：{{siblings}} · 可释放空间：{{reclaimable}}"
       },
       "actions": {
         "stop_watching": "停止监视",

@@ -1676,7 +1676,14 @@ export const EN_TRANSLATIONS = {
       noActivity: "No active or recent edits.",
       sections: {
         current: "Active edits",
+        currentCount: "Active edits ({{total}})",
         recent: "Recent edits",
+        recentCount: "Recent edits ({{total}})",
+        search: "Search by file name",
+        noMatches: "No edits match this file name.",
+        file: "File",
+        status: "Status",
+        actions: "Actions",
       },
       sessionStates: {
         watching: "Watching",
@@ -1692,6 +1699,10 @@ export const EN_TRANSLATIONS = {
         localNameGenericReason: "Companion adjusted the local name for the operating system.",
         changedAt: "State changed {{timestamp}}",
         storage: "{{size}} retained; {{reclaimable}} can be reclaimed safely.",
+        retainedSize: "{{size}} retained.",
+        conflictSummary: "The SMB original changed.",
+        review: "Review",
+        moreActions: "More actions for {{name}}",
       },
       localSafety: {
         verified_safe: "The local edit is available and verified safe by Companion.",
@@ -1708,7 +1719,6 @@ export const EN_TRANSLATIONS = {
         title: "Local copies",
         usage: "{{used}} used of {{budget}}",
         breakdown: "Other local files: {{siblings}} · Space you can free: {{reclaimable}}",
-        additionalRetainedTitle: "Additional retained local copies ({{count}})",
         unavailable: "Unavailable",
       },
       actions: {

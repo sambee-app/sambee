@@ -1702,7 +1702,14 @@
       "noActivity": "진행 중이거나 최근에 완료된 편집이 없습니다.",
       "sections": {
         "current": "진행 중인 편집",
-        "recent": "최근 편집"
+        "recent": "최근 편집",
+        "currentCount": "진행 중인 편집({{total}})",
+        "recentCount": "최근 편집({{total}})",
+        "search": "파일 이름으로 검색",
+        "noMatches": "이 파일 이름과 일치하는 편집이 없습니다.",
+        "file": "파일",
+        "status": "상태",
+        "actions": "작업"
       },
       "sessionStates": {
         "watching": "감시 중",
@@ -1717,7 +1724,11 @@
         "localName": "로컬 이름: {{name}}. {{reason}}",
         "localNameGenericReason": "Companion이 운영 체제에 맞게 로컬 이름을 조정했습니다.",
         "changedAt": "상태 변경: {{timestamp}}",
-        "storage": "{{size}} 보관 중, {{reclaimable}} 안전하게 확보 가능."
+        "storage": "{{size}} 보관 중, {{reclaimable}} 안전하게 확보 가능.",
+        "retainedSize": "{{size}} 보관됨.",
+        "conflictSummary": "SMB 원본 파일이 변경되었습니다.",
+        "review": "검토",
+        "moreActions": "{{name}}의 추가 작업"
       },
       "localSafety": {
         "verified_safe": "로컬 편집을 사용할 수 있으며 Companion이 안전함을 확인했습니다.",
@@ -1734,8 +1745,7 @@
         "title": "로컬 사본",
         "usage": "{{budget}} 중 {{used}} 사용",
         "unavailable": "사용할 수 없음",
-        "breakdown": "기타 로컬 파일: {{siblings}} · 확보할 수 있는 공간: {{reclaimable}}",
-        "additionalRetainedTitle": "추가로 보관된 로컬 복사본({{count}})"
+        "breakdown": "기타 로컬 파일: {{siblings}} · 확보할 수 있는 공간: {{reclaimable}}"
       },
       "actions": {
         "stop_watching": "감시 중지",

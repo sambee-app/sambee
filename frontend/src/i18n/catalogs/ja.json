@@ -1702,7 +1702,14 @@
       "noActivity": "編集中または最近の編集はありません。",
       "sections": {
         "current": "編集中",
-        "recent": "最近の編集"
+        "recent": "最近の編集",
+        "currentCount": "編集中（{{total}}）",
+        "recentCount": "最近の編集（{{total}}）",
+        "search": "ファイル名で検索",
+        "noMatches": "このファイル名に一致する編集はありません。",
+        "file": "ファイル",
+        "status": "状態",
+        "actions": "操作"
       },
       "sessionStates": {
         "watching": "監視中",
@@ -1717,7 +1724,11 @@
         "localName": "ローカル名: {{name}}。{{reason}}",
         "localNameGenericReason": "Companion がオペレーティングシステムに合わせてローカル名を調整しました。",
         "changedAt": "状態変更: {{timestamp}}",
-        "storage": "{{size}} を保持中。{{reclaimable}} は安全に解放できます。"
+        "storage": "{{size}} を保持中。{{reclaimable}} は安全に解放できます。",
+        "retainedSize": "{{size}} を保持しています。",
+        "conflictSummary": "SMB の元のファイルが変更されました。",
+        "review": "確認",
+        "moreActions": "{{name}} のその他の操作"
       },
       "localSafety": {
         "verified_safe": "ローカル編集は利用でき、Companion により安全と確認されています。",
@@ -1734,8 +1745,7 @@
         "title": "ローカルコピー",
         "usage": "{{budget}} 中 {{used}} 使用",
         "unavailable": "利用不可",
-        "breakdown": "その他のローカルファイル: {{siblings}} · 解放できる容量: {{reclaimable}}",
-        "additionalRetainedTitle": "その他の保持中のローカルコピー ({{count}})"
+        "breakdown": "その他のローカルファイル: {{siblings}} · 解放できる容量: {{reclaimable}}"
       },
       "actions": {
         "stop_watching": "監視を停止",

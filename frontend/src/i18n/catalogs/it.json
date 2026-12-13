@@ -1746,7 +1746,14 @@
       "noActivity": "Nessuna modifica attiva o recente.",
       "sections": {
         "current": "Modifiche attive",
-        "recent": "Modifiche recenti"
+        "recent": "Modifiche recenti",
+        "currentCount": "Modifiche attive ({{total}})",
+        "recentCount": "Modifiche recenti ({{total}})",
+        "search": "Cerca per nome file",
+        "noMatches": "Nessuna modifica corrisponde a questo nome file.",
+        "file": "File",
+        "status": "Stato",
+        "actions": "Azioni"
       },
       "sessionStates": {
         "watching": "Monitorata",
@@ -1761,7 +1768,11 @@
         "localName": "Nome locale: {{name}}. {{reason}}",
         "localNameGenericReason": "Companion ha adattato il nome locale al sistema operativo.",
         "changedAt": "Stato modificato: {{timestamp}}",
-        "storage": "{{size}} conservati; {{reclaimable}} possono essere recuperati in sicurezza."
+        "storage": "{{size}} conservati; {{reclaimable}} possono essere recuperati in sicurezza.",
+        "retainedSize": "Spazio occupato: {{size}}.",
+        "conflictSummary": "Il file SMB originale è cambiato.",
+        "review": "Esamina",
+        "moreActions": "Altre azioni per {{name}}"
       },
       "localSafety": {
         "verified_safe": "La modifica locale è disponibile ed è stata verificata come sicura da Companion.",
@@ -1778,8 +1789,7 @@
         "title": "Copie locali",
         "usage": "{{used}} usati su {{budget}}",
         "unavailable": "Non disponibile",
-        "breakdown": "Altri file locali: {{siblings}} · Spazio che puoi liberare: {{reclaimable}}",
-        "additionalRetainedTitle": "Altre copie locali conservate ({{count}})"
+        "breakdown": "Altri file locali: {{siblings}} · Spazio che puoi liberare: {{reclaimable}}"
       },
       "actions": {
         "stop_watching": "Interrompi monitoraggio",
