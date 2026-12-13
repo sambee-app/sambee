@@ -1807,6 +1807,9 @@
     },
     "companionStatus": {
       "toolbarTooltip": "Synchronisation en arrière-plan : {{status}}. {{headline}}",
+      "toolbarActiveEditCount_one": "{{total}} modification active.",
+      "toolbarActiveEditCount_many": "{{total}} modifications actives.",
+      "toolbarActiveEditCount_other": "{{total}} modifications actives.",
       "dialogTitle": "Synchronisation en arrière-plan",
       "dialogDescription": "Vérifiez l’état de la synchronisation des fichiers SMB que vous ouvrez dans des applications de bureau.",
       "nativeEditUnavailableTitle": "Édition SMB native indisponible",

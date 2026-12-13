@@ -1990,6 +1990,8 @@
     },
     "companionStatus": {
       "toolbarTooltip": "Hintergrundsynchronisierung: {{status}}. {{headline}}",
+      "toolbarActiveEditCount_one": "{{total}} aktive Bearbeitung.",
+      "toolbarActiveEditCount_other": "{{total}} aktive Bearbeitungen.",
       "dialogTitle": "Hintergrundsynchronisierung",
       "dialogDescription": "Prüfen Sie den Synchronisierungsstatus von SMB-Dateien, die Sie in Desktop-Apps öffnen.",
       "nativeEditUnavailableTitle": "Native SMB-Bearbeitung nicht verfügbar",

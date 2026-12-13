@@ -1648,6 +1648,8 @@ export const EN_TRANSLATIONS = {
     },
     companionStatus: {
       toolbarTooltip: "Background sync: {{status}}. {{headline}}",
+      toolbarActiveEditCount_one: "{{total}} active edit.",
+      toolbarActiveEditCount_other: "{{total}} active edits.",
       dialogTitle: "Background sync",
       dialogDescription: "Check the sync status of SMB files you open in desktop apps.",
       nativeEditUnavailableTitle: "Native SMB editing unavailable",

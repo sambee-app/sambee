@@ -45,6 +45,8 @@ Only the selected working file syncs. Backups, temporary files, and **Save As** 
 
 Open **Background sync** from the file-browser toolbar or select **Open background sync status** in a Companion message.
 
+The toolbar badge counts entries in **Active edits**, including retained copies that Companion no longer watches. It does not show how many copies are safe to remove. If sync needs attention or its status is unavailable, the toolbar shows a status symbol instead.
+
 The dialog shows whether Companion is paired and reachable. Files that need attention appear first in **Active edits**. Select **Review** for the reason, or open the file's **More actions** menu for the available recovery options.
 
 Select a file name for sync and local copy details, including the local name if it differs from the SMB name. Expand **Recent edits** to see past activity. **Search by file name** finds matches in both lists.

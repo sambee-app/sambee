@@ -121,6 +121,7 @@ describe("DesktopToolbarActions", () => {
         companionStatus={{
           status: "syncing",
           headline: "Companion is syncing a saved local change.",
+          activeEditCount: 1,
           onOpen: onOpenCompanion,
         }}
         systemHealth={{
@@ -136,11 +137,12 @@ describe("DesktopToolbarActions", () => {
     expect(buttons.map((button) => button.getAttribute("aria-label"))).toEqual([
       "Help",
       "Open settings",
-      "Background sync: Syncing. Companion is syncing a saved local change.",
+      "Background sync: Syncing. Companion is syncing a saved local change. 1 active edit.",
       "System health: OK. All checks are OK.",
     ]);
     const companionButton = screen.getByRole("button", { name: /^Background sync:/ });
-    expect(companionButton.querySelector('[data-companion-symbol="plug"][data-companion-shape="circle-sync"]')).toBeInTheDocument();
+    expect(companionButton.querySelector('[data-companion-symbol="plug"]:not([data-companion-shape])')).toBeInTheDocument();
+    expect(companionButton).toHaveTextContent(/^1$/);
     expect(buttons[3]?.querySelector('[data-health-symbol="monitor-pulse"]')).toBeInTheDocument();
     fireEvent.click(companionButton);
     expect(onOpenCompanion).toHaveBeenCalledWith(companionButton);
@@ -154,13 +156,17 @@ describe("DesktopToolbarActions", () => {
           companionStatus={{
             status: "ready",
             headline: "Companion has no pending sync work.",
+            activeEditCount: 0,
             onOpen: onOpenCompanion,
           }}
           systemHealth={{ visible: false, severity: "unknown", headline: "", onOpen: vi.fn() }}
         />
       </SambeeThemeProvider>
     );
-    expect(screen.getByRole("button", { name: /^Background sync: Ready/ })).toBeInTheDocument();
+    const ready = screen.getByRole("button", { name: /Background sync: Ready.*0 active edits\./ });
+    expect(ready).toBe(companionButton);
+    expect(ready.querySelector('[data-companion-shape="circle"]')).toBeInTheDocument();
+    expect(ready).not.toHaveTextContent(/\d/);
     expect(screen.queryByRole("button", { name: /^System health:/ })).not.toBeInTheDocument();
   });
 
@@ -179,6 +185,7 @@ describe("DesktopToolbarActions", () => {
           companionStatus={{
             status: "not_paired",
             headline: "This browser is not paired with Sambee Companion.",
+            activeEditCount: null,
             onOpen: vi.fn(),
           }}
         />
@@ -197,6 +204,7 @@ describe("DesktopToolbarActions", () => {
           companionStatus={{
             status: "unreachable",
             headline: "Sambee Companion could not be reached.",
+            activeEditCount: null,
             onOpen: vi.fn(),
           }}
         />
@@ -207,5 +215,43 @@ describe("DesktopToolbarActions", () => {
       "background-color": colors.warning.background,
       color: colors.warning.foreground,
     });
+  });
+
+  it("caps the visible count but keeps the exact total and sync context in the tooltip", async () => {
+    const user = userEvent.setup();
+    renderWithProvider(
+      <DesktopToolbarActions
+        onOpenHelp={vi.fn()}
+        onOpenDocumentation={vi.fn()}
+        onOpenSettings={vi.fn()}
+        companionStatus={{ status: "waiting", headline: "A saved change is waiting to sync.", activeEditCount: 105, onOpen: vi.fn() }}
+      />
+    );
+    const label = "Background sync: Waiting to sync. A saved change is waiting to sync. 105 active edits.";
+    const button = screen.getByRole("button", { name: label });
+    expect(button).toHaveTextContent(/^99\+$/);
+    await user.hover(button);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(label);
+  });
+
+  it("preserves problem symbols and does not present an unavailable count as current", () => {
+    const renderToolbar = (status: "needs_attention" | "unavailable", activeEditCount: number | null) => (
+      <SambeeThemeProvider>
+        <DesktopToolbarActions
+          onOpenHelp={vi.fn()}
+          onOpenDocumentation={vi.fn()}
+          onOpenSettings={vi.fn()}
+          companionStatus={{ status, headline: "Check the sync status.", activeEditCount, onOpen: vi.fn() }}
+        />
+      </SambeeThemeProvider>
+    );
+    const { rerender } = renderWithStyles(renderToolbar("needs_attention", 12));
+    const button = screen.getByRole("button", { name: /Sync needs attention.*12 active edits\./ });
+    expect(button.querySelector('[data-companion-shape="octagon"]')).toBeInTheDocument();
+    expect(button).not.toHaveTextContent(/12/);
+
+    rerender(renderToolbar("unavailable", null));
+    expect(button).toHaveAccessibleName("Background sync: Activity Unavailable. Check the sync status.");
+    expect(button.querySelector('[data-companion-shape="question-circle"]')).toBeInTheDocument();
   });
 });

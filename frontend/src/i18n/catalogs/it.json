@@ -1721,6 +1721,9 @@
     },
     "companionStatus": {
       "toolbarTooltip": "Sincronizzazione in background: {{status}}. {{headline}}",
+      "toolbarActiveEditCount_one": "{{total}} modifica attiva.",
+      "toolbarActiveEditCount_many": "{{total}} modifiche attive.",
+      "toolbarActiveEditCount_other": "{{total}} modifiche attive.",
       "dialogTitle": "Sincronizzazione in background",
       "dialogDescription": "Controlla lo stato di sincronizzazione dei file SMB che apri nelle app desktop.",
       "nativeEditUnavailableTitle": "Modifica SMB nativa non disponibile",

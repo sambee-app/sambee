@@ -1503,6 +1503,7 @@
     },
     "companionStatus": {
       "toolbarTooltip": "后台同步：{{status}}。{{headline}}",
+      "toolbarActiveEditCount_other": "{{total}} 项正在进行的编辑。",
       "dialogTitle": "后台同步",
       "dialogDescription": "查看在桌面应用中打开的 SMB 文件的同步状态。",
       "nativeEditUnavailableTitle": "原生 SMB 编辑不可用",

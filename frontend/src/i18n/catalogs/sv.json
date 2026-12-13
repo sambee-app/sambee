@@ -1699,6 +1699,8 @@
     },
     "companionStatus": {
       "toolbarTooltip": "Bakgrundssynkronisering: {{status}}. {{headline}}",
+      "toolbarActiveEditCount_one": "{{total}} aktiv redigering.",
+      "toolbarActiveEditCount_other": "{{total}} aktiva redigeringar.",
       "dialogTitle": "Bakgrundssynkronisering",
       "dialogDescription": "Kontrollera synkroniseringsstatus för SMB-filer som du öppnar i skrivbordsappar.",
       "nativeEditUnavailableTitle": "Inbyggd SMB-redigering är inte tillgänglig",

@@ -4,6 +4,7 @@ import type { CompanionNativeEditDisplayStatus } from "../../hooks/useCompanionN
 
 interface CompanionStatusIconProps extends SvgIconProps {
   status: CompanionNativeEditDisplayStatus;
+  showStatusBadge?: boolean;
 }
 
 const VIEW_BOX = "-0.5 -0.5 28 28";
@@ -66,7 +67,7 @@ const BADGES: Record<CompanionNativeEditDisplayStatus, { shape: string; outline:
   },
 };
 
-export function CompanionStatusIcon({ status, ...svgProps }: CompanionStatusIconProps) {
+export function CompanionStatusIcon({ status, showStatusBadge = true, ...svgProps }: CompanionStatusIconProps) {
   const id = useId();
   const badge = BADGES[status];
   return (
@@ -74,15 +75,9 @@ export function CompanionStatusIcon({ status, ...svgProps }: CompanionStatusIcon
       {...svgProps}
       viewBox={VIEW_BOX}
       data-companion-status={status}
-      data-companion-shape={badge.shape}
+      data-companion-shape={showStatusBadge ? badge.shape : undefined}
       data-companion-symbol="plug"
     >
-      <defs>
-        <mask id={`${id}-badge`} maskUnits="userSpaceOnUse" x="-7" y="-7" width="14" height="14">
-          <rect x="-7" y="-7" width="14" height="14" fill="white" />
-          <path d={badge.mark} fill="none" stroke="black" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
-        </mask>
-      </defs>
       <path
         d="M7 2.5V8m6-5.5V8M4 8h12M5 8v4a5 5 0 0 0 10 0V8m-5 9v6"
         transform="rotate(45 10 13)"
@@ -92,9 +87,19 @@ export function CompanionStatusIcon({ status, ...svgProps }: CompanionStatusIcon
         strokeLinecap="round"
         strokeLinejoin="round"
       />
-      <g transform="translate(21 20)" mask={`url(#${id}-badge)`} fill="currentColor">
-        <path d={badge.outline} />
-      </g>
+      {showStatusBadge && (
+        <>
+          <defs>
+            <mask id={`${id}-badge`} maskUnits="userSpaceOnUse" x="-7" y="-7" width="14" height="14">
+              <rect x="-7" y="-7" width="14" height="14" fill="white" />
+              <path d={badge.mark} fill="none" stroke="black" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
+            </mask>
+          </defs>
+          <g transform="translate(21 20)" mask={`url(#${id}-badge)`} fill="currentColor">
+            <path d={badge.outline} />
+          </g>
+        </>
+      )}
     </SvgIcon>
   );
 }

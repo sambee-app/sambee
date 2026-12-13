@@ -1375,6 +1375,9 @@
     },
     "companionStatus": {
       "toolbarTooltip": "Sincronização em segundo plano: {{status}}. {{headline}}",
+      "toolbarActiveEditCount_one": "{{total}} edição ativa.",
+      "toolbarActiveEditCount_many": "{{total}} edições ativas.",
+      "toolbarActiveEditCount_other": "{{total}} edições ativas.",
       "dialogTitle": "Sincronização em segundo plano",
       "dialogDescription": "Verifique o status da sincronização dos arquivos SMB que você abre em aplicativos de desktop.",
       "nativeEditUnavailableTitle": "Edição SMB nativa indisponível",

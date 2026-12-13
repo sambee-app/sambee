@@ -1743,6 +1743,10 @@
     },
     "companionStatus": {
       "toolbarTooltip": "Synchronizacja w tle: {{status}}. {{headline}}",
+      "toolbarActiveEditCount_one": "{{total}} aktywna edycja.",
+      "toolbarActiveEditCount_few": "{{total}} aktywne edycje.",
+      "toolbarActiveEditCount_many": "{{total}} aktywnych edycji.",
+      "toolbarActiveEditCount_other": "{{total}} aktywnej edycji.",
       "dialogTitle": "Synchronizacja w tle",
       "dialogDescription": "Sprawdź stan synchronizacji plików SMB otwieranych w aplikacjach komputerowych.",
       "nativeEditUnavailableTitle": "Natywna edycja SMB jest niedostępna",

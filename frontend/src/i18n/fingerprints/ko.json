@@ -1611,6 +1611,7 @@
   "fileBrowser.chrome.alerts.nativeSmbEditingUnsupported": "e17b84467f6593579870b917268882b665cc63979c0f99859c4986b00dad89b0",
   "fileBrowser.chrome.alerts.openCompanionStatus": "fe844bc074ea8b2975238ca946f0e8971c242f11696753d21fda5174ca4750cd",
   "fileBrowser.companionStatus.toolbarTooltip": "514b5262c0867e98b2e129967d62fb5b7ead622043352a80c89a13efc3842d59",
+  "fileBrowser.companionStatus.toolbarActiveEditCount_other": "751203ee8dc991c66e5d59cba51d21af5913e0d95afd7e640393fe134daf48c5",
   "fileBrowser.companionStatus.dialogTitle": "9e2ec2c78f2f082772cc46e924f96d7954c68912e4291b171e7f69704c222ba6",
   "fileBrowser.companionStatus.dialogDescription": "ff4831121c794b8135136caddeba37504317d373e56112f6028e11f256ace659",
   "fileBrowser.companionStatus.nativeEditUnavailableTitle": "56c605bf1929960eaa583e7d79c53f67d3551142b267ef2efd3d979432d70daf",

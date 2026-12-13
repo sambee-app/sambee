@@ -1677,6 +1677,7 @@
     },
     "companionStatus": {
       "toolbarTooltip": "백그라운드 동기화: {{status}}. {{headline}}",
+      "toolbarActiveEditCount_other": "진행 중인 편집 {{total}}개.",
       "dialogTitle": "백그라운드 동기화",
       "dialogDescription": "데스크톱 앱에서 연 SMB 파일의 동기화 상태를 확인합니다.",
       "nativeEditUnavailableTitle": "SMB 네이티브 편집을 사용할 수 없음",

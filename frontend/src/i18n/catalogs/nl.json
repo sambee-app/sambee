@@ -1236,6 +1236,8 @@
     },
     "companionStatus": {
       "toolbarTooltip": "Achtergrondsynchronisatie: {{status}}. {{headline}}",
+      "toolbarActiveEditCount_one": "{{total}} actieve bewerking.",
+      "toolbarActiveEditCount_other": "{{total}} actieve bewerkingen.",
       "dialogTitle": "Achtergrondsynchronisatie",
       "dialogDescription": "Controleer de synchronisatiestatus van SMB-bestanden die je in bureaubladapps opent.",
       "nativeEditUnavailableTitle": "Native SMB-bewerking niet beschikbaar",

@@ -1677,6 +1677,7 @@
     },
     "companionStatus": {
       "toolbarTooltip": "バックグラウンド同期: {{status}}。{{headline}}",
+      "toolbarActiveEditCount_other": "編集中のファイルは {{total}} 件です。",
       "dialogTitle": "バックグラウンド同期",
       "dialogDescription": "デスクトップアプリで開いた SMB ファイルの同期状態を確認します。",
       "nativeEditUnavailableTitle": "SMB のネイティブ編集を利用できません",

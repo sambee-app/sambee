@@ -27,6 +27,7 @@ import type {
   CompanionNativeEditStorageActionOutcome,
 } from "../../types/companionNativeEdit";
 import { isCompanionTimeoutError } from "../../utils/companionErrors";
+import { getActiveCompanionEditsById } from "../../utils/companionNativeEdit";
 import { formatLocalizedNumber } from "../../utils/localeFormatting";
 import { ResponsiveDialogShell } from "../Dialog/ResponsiveDialogShell";
 import { FormSurface, formOutlinedControlSx } from "../Form/FormLayout";
@@ -422,10 +423,7 @@ export function CompanionStatusDialog({
   const storage = activity?.storage;
   const retainedCopies = storage?.retainedCopies ?? [];
   const storageActions = hasCurrentActivity && storage && retainedCopies.length > 0 ? storage.actions.filter((action) => action.safe) : [];
-  const currentById = new Map((activity?.sessions ?? []).map((session) => [session.sessionId, session]));
-  for (const session of retainedCopies) {
-    if (!currentById.has(session.sessionId)) currentById.set(session.sessionId, session);
-  }
+  const currentById = getActiveCompanionEditsById(activity);
   const recentSessions = activity?.recentSessions.filter((session) => !currentById.has(session.sessionId)) ?? [];
   const locale = i18n.resolvedLanguage ?? i18n.language;
   const normalizeName = (name: string) => name.normalize().toLocaleLowerCase(locale);
