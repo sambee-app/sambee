@@ -206,9 +206,7 @@ pub fn project_tray_snapshot(
                     || session.pending_snapshots > 0
             })
             .count(),
-        ProjectedOverallStatus::Watching => active()
-            .filter(|session| session.observation == ObservationState::Watching)
-            .count(),
+        ProjectedOverallStatus::Watching => active().filter(|session| session.observation == ObservationState::Watching).count(),
         ProjectedOverallStatus::Ready => 0,
     };
     ProjectedTraySnapshot {
