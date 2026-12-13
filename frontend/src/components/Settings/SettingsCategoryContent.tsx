@@ -18,6 +18,7 @@ const FileBrowserSettings = lazy(SETTINGS_PAGE_LOADERS["file-browser"]);
 const FileSearchSettings = lazy(SETTINGS_PAGE_LOADERS["admin-file-search"]);
 const FilesystemSearchSettings = lazy(SETTINGS_PAGE_LOADERS["admin-filesystem-search"]);
 const DirectorySearchSettings = lazy(SETTINGS_PAGE_LOADERS["admin-directory-search"]);
+const NativeEditingSettings = lazy(SETTINGS_PAGE_LOADERS["admin-native-edit"]);
 const HealthMonitoringSettings = lazy(SETTINGS_PAGE_LOADERS["admin-health-monitoring"]);
 const LocalDrivesSettings = lazy(SETTINGS_PAGE_LOADERS["local-drives"]);
 const NetworkSettings = lazy(SETTINGS_PAGE_LOADERS["admin-network"]);
@@ -109,6 +110,8 @@ function SettingsCategoryPage({
       return isAdmin ? <FilesystemSearchSettings dialogSafeHeader={dialogSafeHeader} /> : null;
     case "admin-directory-search":
       return isAdmin ? <DirectorySearchSettings dialogSafeHeader={dialogSafeHeader} /> : null;
+    case "admin-native-edit":
+      return isAdmin ? <NativeEditingSettings dialogSafeHeader={dialogSafeHeader} /> : null;
     case "admin-health-monitoring":
       return isAdmin ? <HealthMonitoringSettings dialogSafeHeader={dialogSafeHeader} /> : null;
     case "admin-system":

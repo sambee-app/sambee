@@ -70,14 +70,13 @@
   "preferences": {
     "title": "偏好设置",
     "loading": "正在加载偏好设置…",
-    "closeTitle": "关闭",
     "sections": {
       "pairedBrowsers": "受信任的浏览器来源",
       "localization": "语言和地区",
       "startup": "启动",
       "updates": "更新",
       "notifications": "通知",
-      "automaticStorage": "Automatic SMB Storage"
+      "automaticStorage": "本地应用编辑"
     },
     "pairedBrowsersHint": "这些受信任的浏览器来源可以通过 Companion 访问本地驱动器。移除来源后，该来源必须重新请求授权。",
     "pairedBrowsersEmpty": "此 Companion 目前不信任任何浏览器来源。",
@@ -155,12 +154,16 @@
       "unpairing": "正在移除…"
     },
     "storageBudget": {
-      "label": "Automatic SMB storage budget (GiB)",
-      "hint": "Limits new automatic SMB working copies. Existing retained and unresolved edits remain available.",
-      "invalid": "Enter a whole or decimal budget from {{min}} to {{max}} GiB.",
+      "hint": "由您的 Sambee 管理员在“设置 > 管理 > 本地应用编辑”中管理。",
       "status": "{{used}} GiB used of {{budget}} GiB",
-      "unavailable": "Automatic SMB storage status is unavailable. Restart Companion and try again.",
-      "openStatus": "Open Companion status"
+      "unavailable": "无法获取本地应用编辑存储状态。请重启 Companion 并重试。",
+      "openStatus": "Open Companion status",
+      "storageLabel": "存储使用情况",
+      "cleanupLabel": "自动清理",
+      "usedOnly": "已使用 {{used}} GiB",
+      "cleanupEnabled": "已启用（闲置 {{hours}} 小时）",
+      "cleanupDisabled": "已由服务器策略禁用",
+      "cleanupWaiting": "在从服务器同步前保持禁用"
     }
   },
   "common": {
@@ -205,7 +208,7 @@
     },
     "attention": {
       "local_journal_recovery_required": "Companion 无法恢复此次本地编辑，同步已暂停。请检查本地存储的访问权限，然后重启 Companion。",
-      "storage_budget_invalid": "请在 Companion 偏好设置中设定有效的存储限额，以继续捕获编辑内容。",
+      "storage_budget_invalid": "Companion 本地应用编辑存储上限无效。请从 Sambee 同步本地应用编辑设置或重启 Companion。",
       "working_file_missing": "The retained working file is missing. Companion kept the durable edit state and did not start another download.",
       "working_file_unreadable": "Companion cannot read the retained working file. Keep the copy available and check local storage permissions.",
       "snapshot_missing": "A protected snapshot is missing. Companion kept the working copy and paused unsafe sync.",

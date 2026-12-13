@@ -38,7 +38,7 @@ After lock recovery, Companion compares the current SMB file with:
 - the last content Companion confirmed on SMB
 - the pending safely captured local snapshot
 
-If the SMB file differs from both, Companion stops uploads to that original. It keeps the local edit and opens the recovery actions in **Background sync**.
+If the SMB file differs from both, Companion stops uploads to that original. It keeps the local edit and opens the recovery actions in **Background Sync**.
 
 - **Download edited copy** downloads the retained snapshot without writing to SMB.
 - **Save as copy** creates a uniquely named sibling on the SMB share. It works even after you stop watching, keeps the conflicted snapshot available for download or discard, and doesn't change the normal sync target.
@@ -50,7 +50,7 @@ To view the server version without changing your local copy, open the SMB file i
 
 A lost response can leave Companion unable to confirm whether SMB received a change. Companion does not send the same rename again.
 
-Open **Background sync**. **Check publication status** looks up the durable receipt without uploading again. **Download edited copy** remains available when Companion has a safe snapshot.
+Open **Background Sync**. **Check publication status** looks up the durable receipt without uploading again. **Download edited copy** remains available when Companion has a safe snapshot.
 
 You can choose **Keep local copy only** through **Stop watching**. This does not cancel a rename that the server may already process. Companion then keeps the working copy and unresolved snapshot local and does not resume uploads automatically.
 
@@ -58,4 +58,4 @@ You can choose **Keep local copy only** through **Stop watching**. This does not
 
 Companion keeps **Watching** sessions at the same local paths. It resumes observation when the same Windows user signs in and Companion starts. Pending snapshots, receipts, grants, and recovery state remain local.
 
-If sync cannot be safely authorized or reconciled, Companion pauses it and keeps the local data. Open **Background sync** for the specific cause and recovery action.
+If sync cannot be safely authorized or reconciled, Companion pauses it and keeps the local data. Open **Background Sync** for the specific cause and recovery action.

@@ -20,8 +20,6 @@ use crate::sync::status_projection::{
 
 const MAX_UI_SESSIONS: usize = 32;
 const STATUS_ACCOUNTING_REFRESH_MAX_AGE: Duration = Duration::from_secs(5);
-const MIN_STORAGE_BUDGET_BYTES: u64 = 1024 * 1024 * 1024;
-const MAX_STORAGE_BUDGET_BYTES: u64 = 4 * 1024 * 1024 * 1024 * 1024;
 
 pub type LocalNativeEditOverallStatus = ProjectedOverallStatus;
 pub type LocalNativeEditSessionState = ProjectedSessionState;
@@ -561,17 +559,6 @@ pub async fn get_native_edit_storage_summary(app: AppHandle) -> Result<Option<Au
         return Ok(None);
     };
     Ok(Some(runtime.storage_summary().await))
-}
-
-#[tauri::command]
-pub async fn set_native_edit_storage_budget(app: AppHandle, budget_bytes: u64) -> Result<AutomaticStorageSummary, String> {
-    if !(MIN_STORAGE_BUDGET_BYTES..=MAX_STORAGE_BUDGET_BYTES).contains(&budget_bytes) {
-        return Err("The automatic SMB storage budget must be between 1 GiB and 4096 GiB.".to_string());
-    }
-    runtime(&app)?
-        .set_storage_budget(budget_bytes)
-        .await
-        .map_err(|error| error.to_string())
 }
 
 #[tauri::command]

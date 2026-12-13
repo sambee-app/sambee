@@ -52,14 +52,13 @@
   "preferences": {
     "title": "設定",
     "loading": "設定を読み込み中…",
-    "closeTitle": "閉じる",
     "sections": {
       "pairedBrowsers": "信頼済みのブラウザーオリジン",
       "localization": "言語と地域",
       "startup": "起動",
       "updates": "更新",
       "notifications": "通知",
-      "automaticStorage": "Automatic SMB Storage"
+      "automaticStorage": "ネイティブ編集"
     },
     "pairedBrowsersHint": "これらの信頼済みのオリジンは、Companion を通じてローカルドライブにアクセスできます。オリジンを削除すると、そのオリジンから再度許可を求める必要があります。",
     "pairedBrowsersEmpty": "信頼済みのブラウザーオリジンはありません。",
@@ -137,12 +136,16 @@
       "unpairing": "削除中…"
     },
     "storageBudget": {
-      "label": "Automatic SMB storage budget (GiB)",
-      "hint": "Limits new automatic SMB working copies. Existing retained and unresolved edits remain available.",
-      "invalid": "Enter a whole or decimal budget from {{min}} to {{max}} GiB.",
+      "hint": "Sambee 管理者が「設定 > 管理 > ネイティブ編集」で管理しています。",
       "status": "{{used}} GiB used of {{budget}} GiB",
-      "unavailable": "Automatic SMB storage status is unavailable. Restart Companion and try again.",
-      "openStatus": "Open Companion status"
+      "unavailable": "ネイティブ編集ストレージの状態を取得できません。Companion を再起動して再試行してください。",
+      "openStatus": "Open Companion status",
+      "storageLabel": "ストレージ使用量",
+      "cleanupLabel": "自動クリーンアップ",
+      "usedOnly": "{{used}} GiB 使用中",
+      "cleanupEnabled": "有効（{{hours}} 時間非アクティブ後）",
+      "cleanupDisabled": "サーバーポリシーにより無効",
+      "cleanupWaiting": "サーバーから同期されるまで無効"
     }
   },
   "common": {
@@ -205,7 +208,7 @@
     },
     "attention": {
       "local_journal_recovery_required": "Companion がローカルの編集内容を復元できなかったため、同期を一時停止しました。ローカル ストレージへのアクセスを確認し、Companion を再起動してください。",
-      "storage_budget_invalid": "取り込みを再開するには、Companion の設定で有効なストレージ上限を指定してください。",
+      "storage_budget_invalid": "Companion のネイティブ編集用ストレージ上限が無効です。Sambee からネイティブ編集設定を同期するか、Companion を再起動してください。",
       "working_file_missing": "The retained working file is missing. Companion kept the durable edit state and did not start another download.",
       "working_file_unreadable": "Companion cannot read the retained working file. Keep the copy available and check local storage permissions.",
       "snapshot_missing": "A protected snapshot is missing. Companion kept the working copy and paused unsafe sync.",

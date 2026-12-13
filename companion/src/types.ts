@@ -116,6 +116,9 @@ export interface NativeEditStorageSummary {
   outstandingReservations: number;
   totalCharged: number;
   sharedCaptureAllowance: number;
+  policySynced?: boolean;
+  autoCleanupEnabled?: boolean | null;
+  cleanupRetentionHours?: number | null;
 }
 
 export interface NativeEditStatusResponse {

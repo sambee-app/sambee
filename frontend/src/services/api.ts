@@ -48,6 +48,8 @@ import type {
   HealthMonitoringSnapshot,
   LocalActivationResolution,
   LocalLinkTargetListing,
+  NativeEditSettings,
+  NativeEditSettingUpdate,
   NetworkSettings,
   NetworkSettingsUpdate,
   OidcAdminConfigurationRead,
@@ -992,9 +994,24 @@ class ApiService {
     return result;
   }
 
+  async getNativeEditSettings(): Promise<NativeEditSettings> {
+    return (await this.api.get<NativeEditSettings>("/admin/settings/native-edit")).data;
+  }
+
+  async updateNativeEditSettings(payload: NativeEditSettingUpdate, options?: { signal?: AbortSignal }): Promise<NativeEditSettingUpdate> {
+    const result = (await this.api.put<NativeEditSettingUpdate>("/admin/settings/native-edit", payload, options)).data;
+    notifyCompanionSettingsChanged();
+    return result;
+  }
+
   async getCompanionSettingsMetadata(options?: {
     signal?: AbortSignal;
-    params?: { browser_language: string; browser_regional_locale: string; include_filesystem_search?: boolean };
+    params?: {
+      browser_language: string;
+      browser_regional_locale: string;
+      include_filesystem_search?: boolean;
+      include_native_edit?: boolean;
+    };
   }): Promise<CompanionSettingsMetadata> {
     return (await this.api.get<CompanionSettingsMetadata>("/admin/settings/companion", options)).data;
   }
@@ -1003,7 +1020,12 @@ class ApiService {
     binding: CompanionSettingsGrantBinding,
     options?: {
       signal?: AbortSignal;
-      params?: { browser_language: string; browser_regional_locale: string; include_filesystem_search?: boolean };
+      params?: {
+        browser_language: string;
+        browser_regional_locale: string;
+        include_filesystem_search?: boolean;
+        include_native_edit?: boolean;
+      };
     }
   ): Promise<CompanionSettingsGrant> {
     return (await this.api.post<CompanionSettingsGrant>("/admin/settings/companion/grants", binding, options)).data;

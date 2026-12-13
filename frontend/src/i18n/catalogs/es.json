@@ -410,6 +410,10 @@
       "adminFilesystemSearch": {
         "label": "Búsqueda en el sistema de archivos",
         "description": "Establezca los límites de las búsquedas en directo en conexiones SMB y unidades locales."
+      },
+      "adminNativeEdit": {
+        "label": "Edición nativa",
+        "description": "Configure la limpieza automática y los límites de almacenamiento local para la edición de escritorio en Companion."
       }
     },
     "appearancePage": {
@@ -596,9 +600,11 @@
         "theme": "Tema",
         "localization": "Localización",
         "directory_index": "Política de indexación de carpetas",
-        "filesystem_search": "Política de búsqueda en el sistema de archivos"
+        "filesystem_search": "Política de búsqueda en el sistema de archivos",
+        "native_edit": "Política de edición nativa"
       },
-      "searchUpdateRequired": "Actualice Sambee y Companion para enviar los límites de búsqueda en el sistema de archivos. La última política válida sigue activa."
+      "searchUpdateRequired": "Actualice Sambee y Companion para enviar los límites de búsqueda en el sistema de archivos. La última política válida sigue activa.",
+      "nativeEditUpdateRequired": "Actualice Sambee y Companion para entregar los ajustes de edición nativa. La limpieza automática permanece desactivada hasta que se sincronice."
     },
     "aboutPage": {
       "applicationTitle": "Aplicación",
@@ -1144,6 +1150,28 @@
       "max_results": {
         "label": "Número máximo de resultados",
         "description": "Número máximo de resultados distintos del sistema de archivos y de archivos comprimidos por búsqueda."
+      }
+    },
+    "nativeEdit": {
+      "group": "Política de edición nativa de Companion",
+      "loadFailed": "No se pudieron cargar los ajustes de edición nativa. Compruebe la conexión con el backend e inténtelo de nuevo.",
+      "updateRequired": "Actualice Sambee para configurar los ajustes de edición nativa.",
+      "saveFailed": "No se pudo guardar este ajuste de edición nativa. Compruebe el valor y la conexión e inténtelo de nuevo.",
+      "changeNote": "Los cambios se sincronizan automáticamente con los Companion vinculados. La limpieza automática solo elimina copias locales confirmadas como limpias que ninguna aplicación mantiene abiertas.",
+      "validation": "Introduzca un número entero entre {{min}} y {{max}}.",
+      "bounds": "{{description}} Valor predeterminado: {{defaultValue}}. Rango: {{min}}–{{max}}.",
+      "auto_cleanup_enabled": {
+        "label": "Limpieza automática",
+        "description": "Dejar de supervisar y eliminar las copias locales confirmadas como limpias tras un período de inactividad cuando ninguna aplicación mantenga abierto el archivo."
+      },
+      "cleanup_retention_hours": {
+        "label": "Retención de limpieza automática (horas)",
+        "description": "Horas de inactividad antes de que Companion elimine una copia local confirmada como limpia.",
+        "inactiveNote": "Inactivo mientras la limpieza automática esté desactivada."
+      },
+      "storage_budget_gib": {
+        "label": "Presupuesto de almacenamiento (GiB)",
+        "description": "Almacenamiento local máximo que Companion reserva para copias de trabajo SMB e instantáneas."
       }
     }
   },
@@ -1748,9 +1776,6 @@
     },
     "companionStatus": {
       "toolbarTooltip": "Sincronización en segundo plano: {{status}}. {{headline}}",
-      "toolbarActiveEditCount_one": "{{total}} edición activa.",
-      "toolbarActiveEditCount_many": "{{total}} ediciones activas.",
-      "toolbarActiveEditCount_other": "{{total}} ediciones activas.",
       "dialogTitle": "Sincronización en segundo plano",
       "dialogDescription": "Consulta el estado de sincronización de los archivos SMB que abres en aplicaciones de escritorio.",
       "nativeEditUnavailableTitle": "La edición nativa de SMB no está disponible",
@@ -1900,7 +1925,8 @@
         "waiting_to_sync": "Una instantánea protegida de edición está esperando el siguiente paso seguro de sincronización.",
         "watching_stopped": "Companion conserva la copia local sin vigilar los guardados posteriores.",
         "sync_complete": "Companion confirmó la última versión guardada en SMB y sigue vigilando guardados posteriores.",
-        "watching": "Companion vigila la copia local conservada en busca de cambios guardados."
+        "watching": "Companion vigila la copia local conservada en busca de cambios guardados.",
+        "local_copy_auto_removed": "La copia local confirmada como limpia se eliminó automáticamente tras un período de inactividad."
       },
       "summaryReasons": {
         "needs_attention": "Una edición nativa requiere atención.",
@@ -1933,7 +1959,10 @@
         "needs_attention": "Esta copia local requiere atención antes de eliminarla.",
         "no_confirmed_baseline": "Companion no tiene una línea base SMB confirmada para esta copia.",
         "already_removed": "La copia local ya se había eliminado."
-      }
+      },
+      "toolbarPendingSyncCount_one": "{{total}} archivo con cambios locales sin sincronizar.",
+      "toolbarPendingSyncCount_many": "{{total}} archivos con cambios locales sin sincronizar.",
+      "toolbarPendingSyncCount_other": "{{total}} archivos con cambios locales sin sincronizar."
     },
     "confirmDelete": {
       "titleFile": "Eliminar archivo",

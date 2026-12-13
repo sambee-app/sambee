@@ -1,5 +1,5 @@
 export const COMPANION_SETTINGS_VERSION = 1;
-export const COMPANION_SETTINGS_SECTIONS = ["theme", "localization", "directory_index", "filesystem_search"] as const;
+export const COMPANION_SETTINGS_SECTIONS = ["theme", "localization", "directory_index", "filesystem_search", "native_edit"] as const;
 export type CompanionSettingsSection = (typeof COMPANION_SETTINGS_SECTIONS)[number];
 
 export interface CompanionSectionMarker {
@@ -15,6 +15,7 @@ export interface CompanionSettingsMetadata {
   localization: CompanionSectionMarker;
   directory_index: CompanionSectionMarker;
   filesystem_search?: CompanionSectionMarker;
+  native_edit?: CompanionSectionMarker;
 }
 
 export interface CompanionSettingsGrantBinding {

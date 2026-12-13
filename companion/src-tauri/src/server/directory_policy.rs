@@ -15,7 +15,7 @@ use super::directory_manager::{DirectoryPolicy, LocalDirectoryManager, MAX_WIRE_
 use super::errors::ApiError;
 
 mod settings;
-pub use settings::{CompanionSettingsStatus, SettingsGrantDelivery};
+pub use settings::{CompanionSettingsStatus, NativeEditPolicy, SettingsGrantDelivery};
 
 const POLICY_VERSION: u32 = 1;
 const CHALLENGE_TIMEOUT: Duration = Duration::from_secs(120);
@@ -28,6 +28,8 @@ const MAX_ORIGIN_BYTES: usize = 2048;
 const MAX_POLICY_FILE_BYTES: u64 = 65_536;
 const POLICY_FILE: &str = "approved-policy.json";
 const POLICY_STAGE_FILE: &str = "approved-policy.pending";
+const NATIVE_EDIT_POLICY_FILE: &str = "native-edit-policy.json";
+const NATIVE_EDIT_POLICY_STAGE_FILE: &str = "native-edit-policy.pending";
 static PROTECTED_NATIVE_STORAGE: OnceLock<Vec<PathBuf>> = OnceLock::new();
 
 fn canonical_storage_path(path: &Path) -> Result<PathBuf, ApiError> {
@@ -184,6 +186,7 @@ struct PendingChallenge {
 }
 struct PolicyState {
     stored: PersistedPolicy,
+    native_edit: Option<settings::Applied<settings::NativeEditPolicy>>,
     pending: Option<PendingChallenge>,
     #[cfg(test)]
     last_requested: Option<Instant>,
@@ -222,6 +225,7 @@ pub struct DirectoryPolicyState {
     state: Mutex<PolicyState>,
     manager: Weak<LocalDirectoryManager>,
     redemption: tokio::sync::Mutex<()>,
+    native_edit_runtime_sync: tokio::sync::Mutex<()>,
     settings_pending: Mutex<Option<(String, String, u64, Instant)>>,
 }
 
@@ -336,16 +340,16 @@ fn private_directory(directory: &Path) -> Result<(), ApiError> {
     Ok(())
 }
 
-fn save(directory: &Path, stored: &PersistedPolicy) -> Result<(), ApiError> {
+fn save_private_json<T: Serialize>(directory: &Path, filename: &str, stage_filename: &str, value: &T) -> Result<(), ApiError> {
     private_directory(directory)?;
-    let destination = directory.join(POLICY_FILE);
+    let destination = directory.join(filename);
     if destination
         .try_exists()
         .map_err(|_| failure("Approved policy file cannot be checked."))?
     {
         validate_private_file(&destination)?;
     }
-    let stage = directory.join(POLICY_STAGE_FILE);
+    let stage = directory.join(stage_filename);
     if stage
         .try_exists()
         .map_err(|_| failure("Approved policy staging file cannot be checked."))?
@@ -353,7 +357,7 @@ fn save(directory: &Path, stored: &PersistedPolicy) -> Result<(), ApiError> {
         validate_private_file(&stage)?;
         std::fs::remove_file(&stage).map_err(|_| failure("Stale policy staging data cannot be removed."))?;
     }
-    let bytes = serde_json::to_vec(stored).map_err(|_| failure("Approved policy cannot be serialized."))?;
+    let bytes = serde_json::to_vec(value).map_err(|_| failure("Approved policy cannot be serialized."))?;
     if bytes.len() as u64 > MAX_POLICY_FILE_BYTES {
         return Err(failure("Approved policy exceeds its storage limit."));
     }
@@ -378,6 +382,63 @@ fn save(directory: &Path, stored: &PersistedPolicy) -> Result<(), ApiError> {
         .and_then(|file| file.sync_all())
         .map_err(|_| failure("Approved policy directory could not be synchronized. Check configuration storage."))?;
     Ok(())
+}
+
+fn save(directory: &Path, stored: &PersistedPolicy) -> Result<(), ApiError> {
+    save_private_json(directory, POLICY_FILE, POLICY_STAGE_FILE, stored)
+}
+
+fn save_native_edit_policy(directory: &Path, applied: &settings::Applied<settings::NativeEditPolicy>) -> Result<(), ApiError> {
+    save_private_json(directory, NATIVE_EDIT_POLICY_FILE, NATIVE_EDIT_POLICY_STAGE_FILE, applied)
+}
+
+fn remove_native_edit_policy(directory: &Path) -> Result<(), ApiError> {
+    let path = directory.join(NATIVE_EDIT_POLICY_FILE);
+    match std::fs::remove_file(&path) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => {
+            return Err(failure(&format!(
+                "Saved native editing policy could not be removed before unpairing. Check private configuration storage and retry: {error}"
+            )));
+        }
+    }
+    #[cfg(unix)]
+    File::open(directory).and_then(|file| file.sync_all()).map_err(|_| {
+        failure("Approved policy directory could not be synchronized after removing native editing policy. Check configuration storage.")
+    })?;
+    Ok(())
+}
+
+fn load_native_edit_policy(path: &Path) -> Result<Option<settings::Applied<settings::NativeEditPolicy>>, ApiError> {
+    if !path
+        .try_exists()
+        .map_err(|_| failure("Native editing settings storage cannot be checked."))?
+    {
+        return Ok(None);
+    }
+    validate_private_file(path)?;
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW);
+    }
+    let file = options.open(path).map_err(|_| failure("Native editing settings cannot be read."))?;
+    let mut bytes = Vec::new();
+    file.take(MAX_POLICY_FILE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| failure("Native editing settings cannot be read."))?;
+    if bytes.len() as u64 > MAX_POLICY_FILE_BYTES {
+        return Err(failure(
+            "Native editing settings storage exceeds its limit. Retry settings sync or remove native-edit-policy.json.",
+        ));
+    }
+    let applied: settings::Applied<settings::NativeEditPolicy> = serde_json::from_slice(&bytes)
+        .map_err(|_| failure("Saved native editing settings are invalid. Retry settings sync or remove native-edit-policy.json."))?;
+    settings::validate_applied_native_edit(&applied)?;
+    Ok(Some(applied))
 }
 
 fn load(path: &Path) -> Result<PersistedPolicy, ApiError> {
@@ -500,14 +561,23 @@ impl DirectoryPolicyState {
                 "Saved directory settings could not be applied. Check local storage and restart Companion.".to_owned(),
             );
         }
+        let native_edit = match load_native_edit_policy(&directory.join(NATIVE_EDIT_POLICY_FILE)) {
+            Ok(applied) => applied,
+            Err(error) => {
+                log::warn!("Saved native editing policy could not be loaded; automatic cleanup stays disabled: {error}");
+                failed_sections.insert("native_edit", error.to_string());
+                None
+            }
+        };
         Ok(Arc::new(Self {
             directory,
             _lease: lease,
             manager: Arc::downgrade(manager),
             redemption: tokio::sync::Mutex::new(()),
+            native_edit_runtime_sync: tokio::sync::Mutex::new(()),
             settings_pending: Mutex::new(None),
             state: Mutex::new(PolicyState {
-                status: if policy_error.is_some() {
+                status: if !failed_sections.is_empty() {
                     "settings_failed"
                 } else if blocked {
                     "failed"
@@ -517,6 +587,7 @@ impl DirectoryPolicyState {
                     "unowned"
                 },
                 stored,
+                native_edit,
                 pending: None,
                 #[cfg(test)]
                 last_requested: None,
@@ -525,7 +596,7 @@ impl DirectoryPolicyState {
                 message: if blocked {
                     Some("Settings storage is invalid. Restore private settings storage and restart Companion.".to_owned())
                 } else {
-                    failed_sections.get("directory_index").cloned()
+                    failed_sections.values().next().cloned()
                 },
                 blocked,
                 failed_sections,

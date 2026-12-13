@@ -25,8 +25,15 @@ from app.core.filesystem_search_policy import POLICY_BOUNDS
 from app.core.logging import get_logger
 from app.core.system_setting_definitions import (
     DEFAULT_IMAGE_CONVERSION_PREFERENCE,
+    DEFAULT_NATIVE_EDIT_AUTO_CLEANUP_ENABLED,
+    DEFAULT_NATIVE_EDIT_CLEANUP_RETENTION_HOURS,
+    DEFAULT_NATIVE_EDIT_STORAGE_BUDGET_GIB,
     DIRECTORY_INDEX_REVISION_KEYS,
     DIRECTORY_INDEX_SETTING_KEYS,
+    MAX_NATIVE_EDIT_CLEANUP_RETENTION_HOURS,
+    MAX_NATIVE_EDIT_STORAGE_BUDGET_GIB,
+    MIN_NATIVE_EDIT_CLEANUP_RETENTION_HOURS,
+    MIN_NATIVE_EDIT_STORAGE_BUDGET_GIB,
     SYSTEM_SETTING_DEFINITIONS,
     DirectoryIndexPolicyScope,
     ImageConversionPreference,
@@ -54,6 +61,12 @@ from app.models.system_settings import (
     ImageConversionPreferenceRead,
     ImageConversionPreferenceUpdate,
     IntegerSystemSettingRead,
+    NativeEditBooleanFieldRead,
+    NativeEditIntegerFieldRead,
+    NativeEditPolicy,
+    NativeEditSettingsFieldsRead,
+    NativeEditSettingsRead,
+    NativeEditSettingUpdate,
     NetworkSettingsRead,
     NetworkSettingsUpdate,
     NetworkSettingsUpdateResult,
@@ -435,6 +448,68 @@ def update_filesystem_search_settings(
     FilesystemSearchPolicy.model_validate(overrides)
     if getattr(current.policy, payload.field) != payload.value:
         _write_system_setting(session, SystemSettingKey.FILESYSTEM_SEARCH_POLICY, json.dumps(overrides, sort_keys=True), updated_by_user_id)
+    session.commit()
+    return payload
+
+
+class NativeEditPolicyError(ValueError):
+    """The persisted native editing policy cannot be used safely."""
+
+
+def build_native_edit_settings_read(session: Session) -> NativeEditSettingsRead:
+    row = session.get(SystemSetting, SystemSettingKey.NATIVE_EDIT_POLICY.value)
+    try:
+        overrides = {} if row is None else json.loads(row.value)
+        if not isinstance(overrides, dict):
+            raise ValueError("Policy must be an object.")
+        policy = NativeEditPolicy.model_validate(overrides)
+    except ValueError as exc:
+        raise NativeEditPolicyError(
+            "Stored native editing policy is invalid. Restore or remove the native_edit.policy database entry."
+        ) from exc
+    fields = NativeEditSettingsFieldsRead(
+        storage_budget_gib=NativeEditIntegerFieldRead(
+            value=policy.storage_budget_gib,
+            default_value=DEFAULT_NATIVE_EDIT_STORAGE_BUDGET_GIB,
+            min_value=MIN_NATIVE_EDIT_STORAGE_BUDGET_GIB,
+            max_value=MAX_NATIVE_EDIT_STORAGE_BUDGET_GIB,
+            source=SystemSettingSource.DATABASE if "storage_budget_gib" in overrides else SystemSettingSource.DEFAULT,
+        ),
+        auto_cleanup_enabled=NativeEditBooleanFieldRead(
+            value=policy.auto_cleanup_enabled,
+            default_value=DEFAULT_NATIVE_EDIT_AUTO_CLEANUP_ENABLED,
+            source=SystemSettingSource.DATABASE if "auto_cleanup_enabled" in overrides else SystemSettingSource.DEFAULT,
+        ),
+        cleanup_retention_hours=NativeEditIntegerFieldRead(
+            value=policy.cleanup_retention_hours,
+            default_value=DEFAULT_NATIVE_EDIT_CLEANUP_RETENTION_HOURS,
+            min_value=MIN_NATIVE_EDIT_CLEANUP_RETENTION_HOURS,
+            max_value=MAX_NATIVE_EDIT_CLEANUP_RETENTION_HOURS,
+            source=SystemSettingSource.DATABASE if "cleanup_retention_hours" in overrides else SystemSettingSource.DEFAULT,
+        ),
+    )
+    return NativeEditSettingsRead(policy=policy, fields=fields)
+
+
+def get_native_edit_policy(session: Session | None = None) -> NativeEditPolicy:
+    """Return a validated native editing policy snapshot."""
+    if session is not None:
+        return build_native_edit_settings_read(session).policy
+    with Session(database_module.engine) as own_session:
+        return build_native_edit_settings_read(own_session).policy
+
+
+def update_native_edit_settings(
+    payload: NativeEditSettingUpdate, *, updated_by_user_id: uuid.UUID, session: Session
+) -> NativeEditSettingUpdate:
+    _begin_immediate_transaction(session)
+    current = build_native_edit_settings_read(session)
+    row = session.get(SystemSetting, SystemSettingKey.NATIVE_EDIT_POLICY.value)
+    overrides = {} if row is None else json.loads(row.value)
+    overrides[payload.field] = payload.value
+    NativeEditPolicy.model_validate(overrides)
+    if getattr(current.policy, payload.field) != payload.value:
+        _write_system_setting(session, SystemSettingKey.NATIVE_EDIT_POLICY, json.dumps(overrides, sort_keys=True), updated_by_user_id)
     session.commit()
     return payload
 

@@ -1,6 +1,7 @@
 import {
   Article as ArticleIcon,
   ChevronRight as ChevronRightIcon,
+  DesktopWindowsOutlined as DesktopWindowsIcon,
   Dns as DnsIcon,
   Folder as FolderIcon,
   FolderOpen as FolderOpenIcon,
@@ -140,6 +141,8 @@ function renderCategoryIcon(item: SettingsNavItem, iconGlyphSx?: SxProps<Theme>)
       return <ManageSearchIcon sx={iconGlyphSx} />;
     case "admin-directory-search":
       return <FolderIcon sx={iconGlyphSx} />;
+    case "admin-native-edit":
+      return <DesktopWindowsIcon sx={iconGlyphSx} />;
     case "admin-health-monitoring":
       return <MonitorHeartIcon sx={iconGlyphSx} />;
     case "admin-system":

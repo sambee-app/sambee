@@ -52,14 +52,13 @@
   "preferences": {
     "title": "Preferenze",
     "loading": "Caricamento delle preferenze…",
-    "closeTitle": "Chiudi",
     "sections": {
       "pairedBrowsers": "Origini attendibili del browser",
       "localization": "Lingua e area geografica",
       "startup": "Avvio",
       "updates": "Aggiornamenti",
       "notifications": "Notifiche",
-      "automaticStorage": "Automatic SMB Storage"
+      "automaticStorage": "Modifica nativa"
     },
     "pairedBrowsersHint": "Queste origini attendibili del browser possono accedere alle unità locali tramite Companion. Se rimuovi un’origine, dovrà richiedere di nuovo l’autorizzazione.",
     "pairedBrowsersEmpty": "Companion non considera attendibile alcuna origine del browser al momento.",
@@ -137,12 +136,16 @@
       "unpairing": "Rimozione in corso…"
     },
     "storageBudget": {
-      "label": "Automatic SMB storage budget (GiB)",
-      "hint": "Limits new automatic SMB working copies. Existing retained and unresolved edits remain available.",
-      "invalid": "Enter a whole or decimal budget from {{min}} to {{max}} GiB.",
+      "hint": "Gestito dall’amministratore di Sambee in Impostazioni > Amministrazione > Modifica nativa.",
       "status": "{{used}} GiB used of {{budget}} GiB",
-      "unavailable": "Automatic SMB storage status is unavailable. Restart Companion and try again.",
-      "openStatus": "Open Companion status"
+      "unavailable": "Lo stato dell’archiviazione per la modifica nativa non è disponibile. Riavvia Companion e riprova.",
+      "openStatus": "Open Companion status",
+      "storageLabel": "Spazio utilizzato",
+      "cleanupLabel": "Pulizia automatica",
+      "usedOnly": "{{used}} GiB utilizzati",
+      "cleanupEnabled": "Attiva ({{hours}} ore di inattività)",
+      "cleanupDisabled": "Disattivata dai criteri del server",
+      "cleanupWaiting": "Disattivata fino alla sincronizzazione dal server"
     }
   },
   "common": {
@@ -205,7 +208,7 @@
     },
     "attention": {
       "local_journal_recovery_required": "La sincronizzazione è in pausa perché Companion non ha potuto recuperare questa modifica locale. Verifica l’accesso allo spazio di archiviazione locale e riavvia Companion.",
-      "storage_budget_invalid": "Imposta un limite di archiviazione valido nelle preferenze di Companion per riprendere l’acquisizione.",
+      "storage_budget_invalid": "Il budget di archiviazione di Companion per la modifica nativa non è valido. Sincronizza le impostazioni di modifica nativa da Sambee o riavvia Companion.",
       "working_file_missing": "The retained working file is missing. Companion kept the durable edit state and did not start another download.",
       "working_file_unreadable": "Companion cannot read the retained working file. Keep the copy available and check local storage permissions.",
       "snapshot_missing": "A protected snapshot is missing. Companion kept the working copy and paused unsafe sync.",

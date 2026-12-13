@@ -461,6 +461,10 @@
       "adminFilesystemSearch": {
         "label": "Ricerca nel file system",
         "description": "Imposta i limiti per le ricerche in tempo reale su connessioni SMB e unità locali."
+      },
+      "adminNativeEdit": {
+        "label": "Modifica nativa",
+        "description": "Configura la pulizia automatica e i limiti di archiviazione locale per la modifica desktop in Companion."
       }
     },
     "imageViewerPage": {
@@ -569,9 +573,11 @@
         "theme": "Tema",
         "localization": "Lingua e formati",
         "directory_index": "Policy di indicizzazione delle cartelle",
-        "filesystem_search": "Policy di ricerca nel file system"
+        "filesystem_search": "Policy di ricerca nel file system",
+        "native_edit": "Criteri di modifica nativa"
       },
-      "searchUpdateRequired": "Aggiorna Sambee e Companion per trasmettere i limiti di ricerca nel file system. L'ultima policy valida rimane attiva."
+      "searchUpdateRequired": "Aggiorna Sambee e Companion per trasmettere i limiti di ricerca nel file system. L'ultima policy valida rimane attiva.",
+      "nativeEditUpdateRequired": "Aggiorna Sambee e Companion per distribuire le impostazioni di modifica nativa. La pulizia automatica rimane disattivata fino alla sincronizzazione."
     },
     "aboutPage": {
       "applicationTitle": "Applicazione",
@@ -1117,6 +1123,28 @@
       "max_results": {
         "label": "Numero massimo di risultati",
         "description": "Numero massimo di risultati distinti del file system e degli archivi per ricerca."
+      }
+    },
+    "nativeEdit": {
+      "group": "Criteri di modifica nativa di Companion",
+      "loadFailed": "Impossibile caricare le impostazioni di modifica nativa. Verifica la connessione al backend, quindi riprova.",
+      "updateRequired": "Aggiorna Sambee per configurare le impostazioni di modifica nativa.",
+      "saveFailed": "Impossibile salvare questa impostazione di modifica nativa. Verifica il valore e la connessione, quindi riprova.",
+      "changeNote": "Le modifiche vengono sincronizzate automaticamente con i Companion associati. La pulizia automatica rimuove solo le copie locali confermate pulite che nessuna applicazione mantiene aperte.",
+      "validation": "Inserisci un numero intero da {{min}} a {{max}}.",
+      "bounds": "{{description}} Predefinito: {{defaultValue}}. Intervallo: {{min}}–{{max}}.",
+      "auto_cleanup_enabled": {
+        "label": "Pulizia automatica",
+        "description": "Interrompe il monitoraggio e rimuove le copie locali confermate pulite dopo l’inattività quando nessuna applicazione mantiene aperto il file."
+      },
+      "cleanup_retention_hours": {
+        "label": "Conservazione per pulizia automatica (ore)",
+        "description": "Ore di inattività prima che Companion rimuova una copia locale confermata pulita.",
+        "inactiveNote": "Inattivo mentre la pulizia automatica è disattivata."
+      },
+      "storage_budget_gib": {
+        "label": "Budget di archiviazione (GiB)",
+        "description": "Spazio locale massimo riservato da Companion per copie di lavoro SMB e snapshot."
       }
     }
   },
@@ -1721,9 +1749,6 @@
     },
     "companionStatus": {
       "toolbarTooltip": "Sincronizzazione in background: {{status}}. {{headline}}",
-      "toolbarActiveEditCount_one": "{{total}} modifica attiva.",
-      "toolbarActiveEditCount_many": "{{total}} modifiche attive.",
-      "toolbarActiveEditCount_other": "{{total}} modifiche attive.",
       "dialogTitle": "Sincronizzazione in background",
       "dialogDescription": "Controlla lo stato di sincronizzazione dei file SMB che apri nelle app desktop.",
       "nativeEditUnavailableTitle": "Modifica SMB nativa non disponibile",
@@ -1873,7 +1898,8 @@
         "waiting_to_sync": "Uno snapshot protetto di modifica è in attesa del prossimo passaggio sicuro di sincronizzazione.",
         "watching_stopped": "Companion mantiene la copia locale senza monitorare i salvataggi successivi.",
         "sync_complete": "Companion ha confermato l’ultima versione salvata su SMB e continua a monitorare i salvataggi successivi.",
-        "watching": "Companion sta monitorando la copia locale mantenuta per rilevare modifiche salvate."
+        "watching": "Companion sta monitorando la copia locale mantenuta per rilevare modifiche salvate.",
+        "local_copy_auto_removed": "La copia locale confermata pulita è stata rimossa automaticamente dopo un periodo di inattività."
       },
       "summaryReasons": {
         "needs_attention": "Una modifica nativa richiede attenzione.",
@@ -1906,7 +1932,10 @@
         "needs_attention": "Questa copia locale richiede attenzione prima della rimozione.",
         "no_confirmed_baseline": "Companion non dispone di una base SMB confermata per questa copia.",
         "already_removed": "La copia locale è già stata rimossa."
-      }
+      },
+      "toolbarPendingSyncCount_one": "{{total}} file con modifiche locali non sincronizzate.",
+      "toolbarPendingSyncCount_many": "{{total}} file con modifiche locali non sincronizzate.",
+      "toolbarPendingSyncCount_other": "{{total}} file con modifiche locali non sincronizzate."
     },
     "confirmDelete": {
       "titleFile": "Elimina file",

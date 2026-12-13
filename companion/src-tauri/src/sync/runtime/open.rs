@@ -268,7 +268,9 @@ impl AutomaticNativeEditRuntime {
         match client.exchange_grant(request, existing_grant).await {
             Ok(grant) => Ok(grant),
             Err(error) if error.is_proxy_auth_required() => {
-                crate::proxy_auth::authenticate_reverse_proxy(&self.inner.app, server, &self.inner.http_clients)
+                self.inner
+                    .host
+                    .authenticate_reverse_proxy(server, &self.inner.http_clients)
                     .await
                     .map_err(AutomaticRuntimeError::Rejected)?;
                 client
@@ -411,12 +413,13 @@ impl AutomaticNativeEditRuntime {
                     local_observation: observation,
                     proof: ResumeWatchingProof::LocalRescan,
                 })?;
-                mutated = true;
                 resumed_watching = true;
             }
-            if mutated {
-                self.persist_session(&session).await?;
-            }
+            // Reopening an existing session resets the inactivity timer and
+            // bubbles the file to the top of status and tray lists.
+            session.state_changed_at_epoch_seconds = epoch_seconds();
+            let _ = mutated;
+            self.persist_session(&session).await?;
             (session, path, resumed_watching)
         };
 
@@ -640,7 +643,10 @@ impl AutomaticNativeEditRuntime {
             .extension()
             .and_then(|extension| extension.to_str())
             .unwrap_or("");
-        let selection = crate::commands::open_file::prompt_for_app_selection(&self.inner.app, extension, force_picker)
+        let selection = self
+            .inner
+            .host
+            .prompt_for_app_selection(extension, force_picker)
             .await
             .map_err(AutomaticRuntimeError::Rejected)?;
         let Some(selection) = selection else {
@@ -664,7 +670,9 @@ impl AutomaticNativeEditRuntime {
                     "The retained working copy changed while the app picker was open. Reopen the file from Sambee.".to_string(),
                 )
             })?;
-        crate::commands::open_file::open_in_native_app(&self.inner.app, &path, &selection.executable, selection.handler_id.as_deref())
+        self.inner
+            .host
+            .open_in_native_app(&path, &selection.executable, selection.handler_id.as_deref())
             .await
             .map_err(|error| {
                 AutomaticRuntimeError::Rejected(format!("The native application did not accept the retained copy: {error}"))

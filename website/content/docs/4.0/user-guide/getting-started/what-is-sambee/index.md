@@ -36,7 +36,7 @@ Edit Markdown with a rendered table view or work in the text editor with syntax 
 
 Sambee Companion can hand a file to an installed desktop app. For local drives, the app opens the real local file. For supported SMB connections on Windows, Companion keeps a retained working copy and syncs safely captured saves in the background. You do not perform a second upload action.
 
-In **Background sync**, see which desktop edits have synced to SMB, which are waiting, and what to do if sync stops. See [Edit Files in Desktop Apps](../../use-local-drives-and-desktop-apps/edit-files-in-desktop-apps/).
+In **Background Sync**, see which desktop edits have synced to SMB, which are waiting, and what to do if sync stops. See [Edit Files in Desktop Apps](../../use-local-drives-and-desktop-apps/edit-files-in-desktop-apps/).
 
 ## Free & Open Source
 

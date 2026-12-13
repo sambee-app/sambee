@@ -80,9 +80,10 @@ describe("Companion shared synchronization status", () => {
 
   it("shows search policy delivery separately from other settings", () => {
     snapshot.phase = "delivery_failed";
-    snapshot.sections = { theme: "synchronized", filesystem_search: "delivery_failed" };
+    snapshot.sections = { theme: "synchronized", filesystem_search: "delivery_failed", native_edit: "synchronized" };
     render(<CompanionDirectoryStatus isAdmin={false} />);
     expectSettingResult("File system search policy", "Delivery failed; last valid settings active");
+    expectSettingResult("Native editing policy", "Synchronized");
     expectSettingResult("Theme", "Synchronized");
   });
 });

@@ -95,7 +95,6 @@ import { getMobileViewportShellSx, mobileSafeAreaAppBarSx, mobileSafeAreaToolbar
 import type { ConflictInfo, Connection, FileEntry } from "../types";
 import { FileType, isApiError } from "../types";
 import { getApiErrorMessage, getStorageErrorCode } from "../utils/apiErrors";
-import { getActiveCompanionEditsById } from "../utils/companionNativeEdit";
 import { openExternalUrl } from "../utils/externalLinks";
 import { getFileRowIdentity } from "../utils/fileEntries";
 import { compareLocalizedStrings } from "../utils/localeFormatting";
@@ -568,10 +567,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
   const companionNativeEdit = useCompanionNativeEditStatus(companion, isCompanionDesktopPlatform());
   const companionStatusAvailable = useCompanionStatusAvailability();
   const currentEditActivity = companionNativeEdit.activity;
-  const activeEditCount = useMemo(
-    () => (currentEditActivity?.connection.state === "connected" ? getActiveCompanionEditsById(currentEditActivity).size : null),
-    [currentEditActivity]
-  );
+  const pendingSyncCount = currentEditActivity?.connection.state === "connected" ? (currentEditActivity.pendingSyncCount ?? null) : null;
   const nativeSmbEditAvailability =
     companionNativeEdit.nativeSmbEditCapability.state === "checking" &&
     (!companionNativeEdit.scope || companionNativeEdit.status.status !== "checking")
@@ -5079,8 +5075,8 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
                         ? {
                             status: companionNativeEdit.status.status,
                             headline: companionNativeEdit.status.reason,
-                            activeEditCount,
-                            onOpen: openCompanionStatus,
+                            pendingSyncCount,
+                            onOpen: () => openCompanionStatus(quickBarPane.listContainerEl),
                           }
                         : undefined
                     }

@@ -44,6 +44,7 @@ export const SETTINGS_ROUTE_BY_CATEGORY: Record<SettingsCategory, string> = {
   "admin-file-search": "/settings/admin/file-search",
   "admin-filesystem-search": "/settings/admin/filesystem-search",
   "admin-directory-search": "/settings/admin/directory-search",
+  "admin-native-edit": "/settings/admin/native-edit",
   "admin-health-monitoring": "/settings/admin/health-monitoring",
   "admin-system": "/settings/admin/system",
   "admin-image-viewer": "/settings/admin/image-viewer",
@@ -179,6 +180,15 @@ export const SETTINGS_CATEGORY_META: Record<SettingsCategory, SettingsCategoryMe
     },
     descriptionKey: "settings.categories.adminDirectorySearch.description",
     route: SETTINGS_ROUTE_BY_CATEGORY["admin-directory-search"],
+    section: "administration",
+    adminOnly: true,
+  },
+  "admin-native-edit": {
+    get label() {
+      return translate("settings.categories.adminNativeEdit.label");
+    },
+    descriptionKey: "settings.categories.adminNativeEdit.description",
+    route: SETTINGS_ROUTE_BY_CATEGORY["admin-native-edit"],
     section: "administration",
     adminOnly: true,
   },

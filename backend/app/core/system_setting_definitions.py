@@ -8,6 +8,7 @@ from app.core.directory_index_contract import DIRECTORY_INDEX_CONTRACT, MAX_WIRE
 
 class SystemSettingKey(StrEnum):
     FILESYSTEM_SEARCH_POLICY = "filesystem_search.policy"
+    NATIVE_EDIT_POLICY = "native_edit.policy"
     DIRECTORY_INDEX_BACKEND_POLICY_REVISION = "directory_index.backend.policy_revision"
     DIRECTORY_INDEX_COMPANION_POLICY_REVISION = "directory_index.companion.policy_revision"
     DIRECTORY_INDEX_BACKEND_DISK_BUDGET_BYTES = "directory_index.backend.disk_budget_bytes"
@@ -71,6 +72,14 @@ class ImageConversionPreference(StrEnum):
 
 
 DEFAULT_IMAGE_CONVERSION_PREFERENCE = ImageConversionPreference.SPEED
+
+DEFAULT_NATIVE_EDIT_STORAGE_BUDGET_GIB = 32
+MIN_NATIVE_EDIT_STORAGE_BUDGET_GIB = 1
+MAX_NATIVE_EDIT_STORAGE_BUDGET_GIB = 4096
+DEFAULT_NATIVE_EDIT_AUTO_CLEANUP_ENABLED = True
+DEFAULT_NATIVE_EDIT_CLEANUP_RETENTION_HOURS = 8
+MIN_NATIVE_EDIT_CLEANUP_RETENTION_HOURS = 1
+MAX_NATIVE_EDIT_CLEANUP_RETENTION_HOURS = 720
 
 
 class HealthMonitoringAudience(StrEnum):

@@ -71,10 +71,11 @@ describe("Preferences", () => {
           message: null,
         };
     });
-    render(<Preferences onClose={vi.fn()} />);
+    render(<Preferences />);
     expect((await screen.findAllByText("https://owner.example")).length).toBeGreaterThan(0);
     expect(await screen.findByText(translate("preferences.localizationStatus.waitingBadge"))).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Reset Policy Owner" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "✕" })).not.toBeInTheDocument();
     expect(invokeMock).not.toHaveBeenCalledWith("reset_native_directory_policy_owner");
   });
 
@@ -96,7 +97,7 @@ describe("Preferences", () => {
     await setLocale("en");
   });
 
-  it("allows the user to replace an unreadable saved storage budget", async () => {
+  it("renders a read-only Native Editing summary and refreshes on settings and status events", async () => {
     getUserPreferencesMock.mockResolvedValue({
       allowedServers: [],
       autoStartOnLogin: false,
@@ -104,23 +105,61 @@ describe("Preferences", () => {
       companionUpdateChannel: "stable",
     });
     isAutostartEnabledMock.mockResolvedValue(false);
+    const listeners = new Map<string, Array<(event: { event: string; id: number; payload: null }) => void>>();
+    listenMock.mockImplementation((eventName: string, listener) => {
+      const group = listeners.get(eventName) ?? [];
+      group.push(listener);
+      listeners.set(eventName, group);
+      return Promise.resolve(vi.fn());
+    });
+    let summary = {
+      budgetBytes: 32 * 1024 ** 3,
+      retainedWorkingFiles: 0,
+      siblings: 0,
+      snapshots: 0,
+      partialTransfers: 0,
+      outstandingReservations: 0,
+      totalCharged: 1.5 * 1024 ** 3,
+      sharedCaptureAllowance: 0,
+      policySynced: false,
+      autoCleanupEnabled: null as boolean | null,
+      cleanupRetentionHours: null as number | null,
+    };
     invokeMock.mockImplementation(async (command: string) => {
       if (command === "get_paired_origins") return [];
-      if (command === "get_native_edit_storage_summary") return { budgetBytes: null, totalCharged: 1024 };
-      if (command === "set_native_edit_storage_budget") return { budgetBytes: 16 * 1024 ** 3, totalCharged: 1024 };
+      if (command === "get_native_edit_storage_summary") return summary;
       return null;
     });
-    render(<Preferences onClose={vi.fn()} />);
+    const onOpenStatus = vi.fn();
+    render(<Preferences onOpenStatus={onOpenStatus} />);
 
-    const budget = await screen.findByRole("spinbutton", { name: translate("preferences.storageBudget.label") });
-    expect(await screen.findByText(/Enter a whole or decimal budget/)).toBeInTheDocument();
-    expect(budget).toHaveValue(null);
-    fireEvent.input(budget, { target: { value: "16" } });
-    fireEvent.blur(budget);
-    await waitFor(() => {
-      expect(invokeMock).toHaveBeenCalledWith("set_native_edit_storage_budget", { budgetBytes: 16 * 1024 ** 3 });
-      expect(screen.queryByText(/Enter a whole or decimal budget/)).not.toBeInTheDocument();
+    expect(await screen.findByText("1.5 GiB used of 32.0 GiB")).toBeInTheDocument();
+    expect(screen.getByText("Disabled until synced from server")).toBeInTheDocument();
+    expect(screen.queryByRole("spinbutton")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "✕" })).not.toBeInTheDocument();
+
+    // Update policy via settings-status-changed event -> enabled with 12h retention.
+    summary = { ...summary, budgetBytes: 64 * 1024 ** 3, policySynced: true, autoCleanupEnabled: true, cleanupRetentionHours: 12 };
+    await act(async () => {
+      for (const listener of listeners.get("settings-status-changed") ?? []) {
+        listener({ event: "settings-status-changed", id: 1, payload: null });
+      }
     });
+    expect(await screen.findByText("1.5 GiB used of 64.0 GiB")).toBeInTheDocument();
+    expect(screen.getByText("Enabled (12 hours inactivity)")).toBeInTheDocument();
+
+    // Update policy via automatic-native-edit-status-changed event -> disabled by server policy.
+    summary = { ...summary, autoCleanupEnabled: false };
+    await act(async () => {
+      for (const listener of listeners.get("automatic-native-edit-status-changed") ?? []) {
+        listener({ event: "automatic-native-edit-status-changed", id: 2, payload: null });
+      }
+    });
+    expect(await screen.findByText("Disabled by server policy")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: translate("preferences.storageBudget.openStatus") }));
+    expect(onOpenStatus).toHaveBeenCalledTimes(1);
+    expect(invokeMock).not.toHaveBeenCalledWith("set_native_edit_storage_budget", expect.anything());
   });
 
   it("renders translated preferences sections and unpair confirmation", async () => {
@@ -161,7 +200,7 @@ describe("Preferences", () => {
     });
     isAutostartEnabledMock.mockResolvedValue(false);
 
-    render(<Preferences onClose={vi.fn()} />);
+    render(<Preferences />);
 
     await waitFor(() => {
       expect(screen.getByRole("heading", { name: translate("preferences.title") })).toBeInTheDocument();
@@ -216,7 +255,7 @@ describe("Preferences", () => {
       }
     });
 
-    render(<Preferences onClose={vi.fn()} />);
+    render(<Preferences />);
 
     expect(await screen.findByText(updatedAt)).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: translate("preferences.title") })).toBeInTheDocument();
@@ -254,7 +293,7 @@ describe("Preferences", () => {
       return Promise.resolve(undefined);
     });
 
-    render(<Preferences onClose={vi.fn()} />);
+    render(<Preferences />);
 
     await waitFor(() => {
       expect(screen.getByRole("heading", { name: translate("preferences.title") })).toBeInTheDocument();
@@ -292,7 +331,7 @@ describe("Preferences", () => {
       return Promise.resolve(undefined);
     });
 
-    render(<Preferences onClose={vi.fn()} />);
+    render(<Preferences />);
 
     await waitFor(() => {
       expect(screen.getByRole("heading", { name: "Preferences" })).toBeInTheDocument();
@@ -328,7 +367,7 @@ describe("Preferences", () => {
       return Promise.resolve(undefined);
     });
 
-    render(<Preferences onClose={vi.fn()} />);
+    render(<Preferences />);
 
     expect(await screen.findByText(translate("preferences.localizationStatus.failedBadge"))).toBeInTheDocument();
     expect(await screen.findByText("Localization delivery failed.")).toBeInTheDocument();
@@ -342,12 +381,14 @@ describe("Preferences", () => {
       companionUpdateChannel: "stable",
     };
     let authority = "https://first.example";
-    let statusChangedListener: ((event: { event: string; id: number; payload: null }) => void) | undefined;
+    const statusChangedListeners: Array<(event: { event: string; id: number; payload: null }) => void> = [];
 
     getUserPreferencesMock.mockResolvedValue(prefs);
     isAutostartEnabledMock.mockResolvedValue(false);
-    listenMock.mockImplementation((_event, listener) => {
-      statusChangedListener = listener;
+    listenMock.mockImplementation((eventName, listener) => {
+      if (eventName === "settings-status-changed") {
+        statusChangedListeners.push(listener);
+      }
       return Promise.resolve(vi.fn());
     });
     invokeMock.mockImplementation((command: string) => {
@@ -366,12 +407,14 @@ describe("Preferences", () => {
       return Promise.resolve(undefined);
     });
 
-    render(<Preferences onClose={vi.fn()} />);
+    render(<Preferences />);
     expect((await screen.findAllByText("https://first.example")).length).toBeGreaterThan(0);
 
     authority = "https://second.example";
     await act(async () => {
-      statusChangedListener?.({ event: "settings-status-changed", id: 1, payload: null });
+      for (const listener of statusChangedListeners) {
+        listener({ event: "settings-status-changed", id: 1, payload: null });
+      }
     });
 
     await waitFor(() => {
@@ -414,7 +457,7 @@ describe("Preferences", () => {
       return Promise.resolve(undefined);
     });
 
-    render(<Preferences onClose={vi.fn()} />);
+    render(<Preferences />);
     await screen.findAllByText("https://second.example");
     fireEvent.click(screen.getAllByRole("button", { name: translate("preferences.unpairButton") })[1]!);
     await screen.findByRole("heading", { name: translate("preferences.confirmUnpair.title") });
@@ -450,7 +493,7 @@ describe("Preferences", () => {
       return Promise.resolve(undefined);
     });
 
-    render(<Preferences onClose={vi.fn()} />);
+    render(<Preferences />);
 
     await waitFor(() => {
       expect(screen.getByRole("heading", { name: "Preferences" })).toBeInTheDocument();
@@ -502,7 +545,7 @@ describe("Preferences", () => {
       publishedAt: null,
     });
 
-    render(<Preferences onClose={vi.fn()} />);
+    render(<Preferences />);
 
     await waitFor(() => {
       expect(screen.getByRole("heading", { name: "Preferences" })).toBeInTheDocument();
@@ -545,7 +588,7 @@ describe("Preferences", () => {
     });
     installCompanionUpdateMock.mockResolvedValue(undefined);
 
-    render(<Preferences onClose={vi.fn()} />);
+    render(<Preferences />);
 
     await waitFor(() => {
       expect(screen.getByRole("heading", { name: "Preferences" })).toBeInTheDocument();

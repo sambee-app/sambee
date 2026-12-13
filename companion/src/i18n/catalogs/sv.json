@@ -52,14 +52,13 @@
   "preferences": {
     "title": "Inställningar",
     "loading": "Läser in inställningar…",
-    "closeTitle": "Stäng",
     "sections": {
       "pairedBrowsers": "Betrodda webbläsarursprung",
       "localization": "Språk och region",
       "startup": "Start",
       "updates": "Uppdateringar",
       "notifications": "Aviseringar",
-      "automaticStorage": "Automatic SMB Storage"
+      "automaticStorage": "Lokal appredigering"
     },
     "pairedBrowsersHint": "Dessa betrodda webbläsarursprung kan komma åt lokala enheter via Companion. Om du tar bort ett ursprung måste det begära åtkomst igen.",
     "pairedBrowsersEmpty": "Companion litar för närvarande inte på något webbläsarursprung.",
@@ -137,12 +136,16 @@
       "unpairing": "Tar bort…"
     },
     "storageBudget": {
-      "label": "Automatic SMB storage budget (GiB)",
-      "hint": "Limits new automatic SMB working copies. Existing retained and unresolved edits remain available.",
-      "invalid": "Enter a whole or decimal budget from {{min}} to {{max}} GiB.",
+      "hint": "Hanteras av din Sambee-administratör i Inställningar > Administration > Lokal appredigering.",
       "status": "{{used}} GiB used of {{budget}} GiB",
-      "unavailable": "Automatic SMB storage status is unavailable. Restart Companion and try again.",
-      "openStatus": "Open Companion status"
+      "unavailable": "Lagringsstatus för lokal appredigering är inte tillgänglig. Starta om Companion och försök igen.",
+      "openStatus": "Open Companion status",
+      "storageLabel": "Lagringsanvändning",
+      "cleanupLabel": "Automatisk rensning",
+      "usedOnly": "{{used}} GiB använt",
+      "cleanupEnabled": "Aktiverad ({{hours}} timmars inaktivitet)",
+      "cleanupDisabled": "Inaktiverad av serverpolicy",
+      "cleanupWaiting": "Inaktiverad tills synkronisering från server"
     }
   },
   "common": {
@@ -205,7 +208,7 @@
     },
     "attention": {
       "local_journal_recovery_required": "Synkroniseringen är pausad eftersom Companion inte kunde återställa den lokala ändringen. Kontrollera åtkomsten till den lokala lagringen och starta om Companion.",
-      "storage_budget_invalid": "Ange en giltig lagringsgräns i Companions inställningar för att fortsätta spara ändringarna.",
+      "storage_budget_invalid": "Companion-lagringsbudgeten för lokal appredigering är ogiltig. Synkronisera inställningarna för lokal appredigering från Sambee eller starta om Companion.",
       "working_file_missing": "The retained working file is missing. Companion kept the durable edit state and did not start another download.",
       "working_file_unreadable": "Companion cannot read the retained working file. Keep the copy available and check local storage permissions.",
       "snapshot_missing": "A protected snapshot is missing. Companion kept the working copy and paused unsafe sync.",

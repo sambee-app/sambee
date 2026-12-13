@@ -473,6 +473,12 @@ describe("SettingsDialog Component", () => {
     expect(screen.queryByText("Live Search Limits")).not.toBeInTheDocument();
   });
 
+  it("does not render native editing settings for regular users", async () => {
+    await act(async () => renderWithTheme(<SettingsCategoryContent item="admin-native-edit" isAdmin={false} />));
+    expect(scheduleSettingsPagePrefetch).toHaveBeenLastCalledWith(expect.not.arrayContaining(["admin-native-edit"]));
+    expect(screen.queryByText("Companion Native Editing Policy")).not.toBeInTheDocument();
+  });
+
   it("switches to About when an admin clicks it", async () => {
     vi.mocked(api.getCurrentUser).mockResolvedValue({ id: "admin-id", username: "admin", role: "admin" });
     const user = userEvent.setup();

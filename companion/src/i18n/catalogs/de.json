@@ -70,14 +70,13 @@
   "preferences": {
     "title": "Einstellungen",
     "loading": "Einstellungen werden geladen…",
-    "closeTitle": "Schließen",
     "sections": {
       "pairedBrowsers": "Vertrauenswürdige Browser-Ursprünge",
       "localization": "Sprache und Region",
       "startup": "Start",
       "updates": "Updates",
       "notifications": "Benachrichtigungen",
-      "automaticStorage": "Automatic SMB Storage"
+      "automaticStorage": "Native Bearbeitung"
     },
     "pairedBrowsersHint": "Diese vertrauenswürdigen Browser-Ursprünge können über Companion auf lokale Laufwerke zugreifen. Wenn Sie einen Ursprung entfernen, muss er den Zugriff erneut anfordern.",
     "pairedBrowsersEmpty": "Companion vertraut derzeit keinen Browser-Ursprüngen.",
@@ -155,12 +154,16 @@
       "unpairing": "Wird entfernt…"
     },
     "storageBudget": {
-      "label": "Automatic SMB storage budget (GiB)",
-      "hint": "Limits new automatic SMB working copies. Existing retained and unresolved edits remain available.",
-      "invalid": "Enter a whole or decimal budget from {{min}} to {{max}} GiB.",
+      "hint": "Wird von Ihrem Sambee-Administrator unter Einstellungen > Administration > Native Bearbeitung verwaltet.",
       "status": "{{used}} GiB used of {{budget}} GiB",
-      "unavailable": "Automatic SMB storage status is unavailable. Restart Companion and try again.",
-      "openStatus": "Open Companion status"
+      "unavailable": "Speicherstatus für die native Bearbeitung ist nicht verfügbar. Starten Sie Companion neu und versuchen Sie es erneut.",
+      "openStatus": "Open Companion status",
+      "storageLabel": "Speichernutzung",
+      "cleanupLabel": "Automatische Bereinigung",
+      "usedOnly": "{{used}} GiB verwendet",
+      "cleanupEnabled": "Aktiviert ({{hours}} Stunden Inaktivität)",
+      "cleanupDisabled": "Durch Serverrichtlinie deaktiviert",
+      "cleanupWaiting": "Deaktiviert bis zur Serversynchronisierung"
     }
   },
   "common": {
@@ -205,7 +208,7 @@
     },
     "attention": {
       "local_journal_recovery_required": "Die Synchronisierung ist angehalten, weil Companion diese lokale Bearbeitung nicht wiederherstellen konnte. Prüfen Sie den Zugriff auf den lokalen Speicher und starten Sie Companion neu.",
-      "storage_budget_invalid": "Legen Sie in den Companion-Einstellungen ein gültiges Speicherbudget fest, um die Erfassung fortzusetzen.",
+      "storage_budget_invalid": "Das Companion-Speicherbudget für die native Bearbeitung ist ungültig. Synchronisieren Sie die Einstellungen für die native Bearbeitung von Sambee oder starten Sie Companion neu.",
       "working_file_missing": "The retained working file is missing. Companion kept the durable edit state and did not start another download.",
       "working_file_unreadable": "Companion cannot read the retained working file. Keep the copy available and check local storage permissions.",
       "snapshot_missing": "A protected snapshot is missing. Companion kept the working copy and paused unsafe sync.",

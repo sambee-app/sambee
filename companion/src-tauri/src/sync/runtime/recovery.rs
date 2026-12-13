@@ -10,19 +10,22 @@ use uuid::Uuid;
 #[cfg(windows)]
 use super::AutomaticPublicationOutcome;
 #[cfg(windows)]
-use super::{capture_paths_for_working_copy, ActiveWorkGuard, MAX_CAPTURE_BYTES};
+use super::MAX_CAPTURE_BYTES;
+#[cfg(any(windows, test))]
+use super::{capture_paths_for_working_copy, ActiveNativeEditPolicy, ActiveWorkGuard};
 use super::{
     epoch_seconds, observe_for_health, observe_working_file, safe_existing_legacy_path, AutomaticLocalSafety, AutomaticNativeEditRuntime,
     AutomaticRuntimeError, AutomaticRuntimeScope, BulkRemovalOutcome, BulkRemovalOutcomeStatus, BulkRemovalScope, SafeRemovalPreparation,
 };
 use crate::native_edit_safety::restart_manager;
 #[cfg(windows)]
-use crate::native_edit_safety::safe_removal::{remove_confirmed_file, RemovalExpectation, SafeRemovalError};
+use crate::native_edit_safety::safe_removal::{remove_confirmed_file, RemovalExpectation};
+#[cfg(any(windows, test))]
+use crate::native_edit_safety::safe_removal::{remove_file_matching_digest_with_guard, RemovedFile, SafeRemovalError};
 #[cfg(windows)]
-use crate::sync::automatic::{
-    AttentionReason, AutomaticSyncError, NativeEditPublicationMode, PublicationAttemptKind, RemovalReason, TargetSession,
-    WorkingFileObservation,
-};
+use crate::sync::automatic::{AttentionReason, NativeEditPublicationMode, PublicationAttemptKind};
+#[cfg(any(windows, test))]
+use crate::sync::automatic::{AutomaticSyncError, RemovalReason, SyncPhase, TargetSession, WorkingFileObservation};
 use crate::sync::automatic::{
     ObservationState, RemovalBlocker, RemovalCheck, RemovalEligibility, ResumeWatchingProof, ResumeWatchingRequest, StateTransitionResult,
     TargetIdentity, TargetLifecycle,
@@ -479,6 +482,7 @@ impl AutomaticNativeEditRuntime {
                             self.persist_session(&session).await?;
                             self.clear_capture_wait(&session.identity).await;
                             self.reset_storage_backoff_for_all().await;
+                            self.try_remove_empty_target_working_directory(&session.identity).await;
                         }
                         Ok(_) => {
                             return Err(AutomaticRuntimeError::Rejected(
@@ -488,56 +492,9 @@ impl AutomaticNativeEditRuntime {
                         Err(error) => return Err(error.into()),
                     }
                 } else {
-                    let rm_path = path.clone();
-                    let applications = tokio::task::spawn_blocking(move || restart_manager::query_using_applications(&[rm_path]))
-                        .await
-                        .map_err(|error| {
-                            AutomaticRuntimeError::Rejected(format!("Application-use verification stopped unexpectedly: {error}"))
-                        })?
-                        .map_err(|error| {
-                            AutomaticRuntimeError::Rejected(format!("Application-use verification failed; no file was removed: {error}"))
-                        })?;
-                    if !applications.is_empty() {
-                        return Err(AutomaticRuntimeError::Rejected(
-                            "A native application is still reported to use this working copy. Close it and retry.".to_string(),
-                        ));
-                    }
-
-                    let staging_directory = self.inner.store.layout().target_partial_directory(&session.identity)?;
-                    let capture_paths = capture_paths_for_working_copy(self.inner.store.layout(), &path, &staging_directory)?;
-
-                    // Verify FileIdentity, byte length, and SHA-256 directly on a
-                    // protected open handle with zero temporary file copies so space
-                    // reclamation works even when the disk or storage budget is full.
-                    let (observed, expectation) = self
-                        .verify_removal_candidate(&session, &path)
-                        .await?
-                        .ok_or_else(|| AutomaticRuntimeError::Rejected("The retained working file is missing.".to_string()))?;
-
-                    let check = RemovalCheck {
-                        working_file: Some(observed),
-                        file_identity_verified: true,
-                        app_in_use: Some(false),
-                    };
-                    if session.removal_eligibility(&check) != RemovalEligibility::Eligible {
-                        return Err(AutomaticRuntimeError::Rejected(
-                            "The local copy no longer qualifies for removal. Resolve pending sync or the changed file before retrying."
-                                .to_string(),
-                        ));
-                    }
-
-                    let workspace = capture_paths.workspace;
-                    let selected_relative = capture_paths.selected;
-                    tokio::task::spawn_blocking(move || remove_confirmed_file(&workspace, &selected_relative, expectation))
-                        .await
-                        .map_err(|error| {
-                            AutomaticRuntimeError::Rejected(format!("Protected removal task stopped unexpectedly: {error}"))
-                        })??;
-
-                    session.mark_removed_with_revocation(&check, RemovalReason::UserRequested, false, epoch_seconds())?;
-                    self.persist_session(&session).await?;
-                    self.clear_capture_wait(&session.identity).await;
-                    self.reset_storage_backoff_for_all().await;
+                    let mut bytes_hashed = 0_u64;
+                    self.clean_remove_session_locked(&mut session, &path, RemovalReason::UserRequested, None, &mut bytes_hashed)
+                        .await?;
                 }
             }
             self.refresh_working_accounting().await;
@@ -649,11 +606,271 @@ impl AutomaticNativeEditRuntime {
                 self.cleanup_session_snapshots(&session.identity).await?;
                 self.clear_capture_wait(&session.identity).await;
                 self.reset_storage_backoff_for_all().await;
+                self.try_remove_empty_target_working_directory(&session.identity).await;
             }
             self.refresh_working_accounting().await;
             self.wake_worker();
             Ok(())
         }
+    }
+
+    #[cfg(any(windows, test))]
+    pub(super) async fn automatic_cleanup_target(
+        &self,
+        identity: &TargetIdentity,
+        expected_policy: &ActiveNativeEditPolicy,
+    ) -> AutoCleanupTargetOutcome {
+        let target_lock = self.target_lock(identity).await;
+        let _target_guard = target_lock.lock().await;
+        let _work = ActiveWorkGuard::new(&self.inner);
+        if !self.inner.accepting_work.load(std::sync::atomic::Ordering::Acquire) {
+            return AutoCleanupTargetOutcome::Skipped { bytes_checked: 0 };
+        }
+        if self.require_reconciled_target(identity).await.is_err() {
+            return AutoCleanupTargetOutcome::Skipped { bytes_checked: 0 };
+        }
+        let Some(mut session) = self.load_session(identity).await else {
+            return AutoCleanupTargetOutcome::Skipped { bytes_checked: 0 };
+        };
+        let Some(path) = self.working_path(&session) else {
+            return AutoCleanupTargetOutcome::Skipped { bytes_checked: 0 };
+        };
+        let mut bytes_hashed = 0_u64;
+        match self
+            .clean_remove_session_locked(
+                &mut session,
+                &path,
+                RemovalReason::AutomaticCleanup,
+                Some(expected_policy),
+                &mut bytes_hashed,
+            )
+            .await
+        {
+            Ok(bytes_removed) => AutoCleanupTargetOutcome::Removed {
+                bytes_checked: bytes_removed.max(bytes_hashed),
+            },
+            Err(AutomaticRuntimeError::SafeRemoval(SafeRemovalError::ContentChanged)) => {
+                // Local file changed since last confirmed baseline; mark dirty
+                // so the capture worker picks up the new edit instead of deleting.
+                if let Ok(mut dirty) = self.inner.dirty_targets.lock() {
+                    dirty.insert(identity.clone());
+                }
+                self.wake_worker();
+                AutoCleanupTargetOutcome::Skipped {
+                    bytes_checked: bytes_hashed,
+                }
+            }
+            Err(_) => AutoCleanupTargetOutcome::Skipped {
+                bytes_checked: bytes_hashed,
+            },
+        }
+    }
+
+    #[cfg(any(windows, test))]
+    async fn clean_remove_session_locked(
+        &self,
+        session: &mut TargetSession,
+        path: &Path,
+        reason: RemovalReason,
+        expected_policy: Option<&ActiveNativeEditPolicy>,
+        bytes_hashed: &mut u64,
+    ) -> Result<u64, AutomaticRuntimeError> {
+        // Pre-check state under target_lock before running Restart Manager or touching disk.
+        let precheck_ok = session.lifecycle == TargetLifecycle::Active
+            && session.queue.is_empty()
+            && session.pending_capture.is_none()
+            && session.uncertain_save.is_none()
+            && session.local_only_pause.is_none()
+            && session
+                .attention
+                .as_ref()
+                .is_none_or(|attention| attention.reason.allows_clean_removal())
+            && match reason {
+                RemovalReason::AutomaticCleanup => session.sync_phase == SyncPhase::Idle,
+                RemovalReason::UserRequested | RemovalReason::ConflictDiscarded => {
+                    session.observation == ObservationState::NotWatching
+                        && !(session.sync_phase == SyncPhase::NeedsAttention && session.attention.is_none())
+                }
+            };
+        if !precheck_ok {
+            return Err(AutomaticRuntimeError::Rejected(
+                "The local copy no longer qualifies for removal. Resolve pending sync or the changed file before retrying.".to_string(),
+            ));
+        }
+        let baseline = session.baseline_digest.clone().ok_or_else(|| {
+            AutomaticRuntimeError::Rejected("The local copy has no confirmed server baseline and cannot be cleanly removed.".to_string())
+        })?;
+        if let Some(expected) = expected_policy {
+            self.verify_active_auto_cleanup_policy(expected, session.state_changed_at_epoch_seconds)?;
+        }
+
+        // Fail-closed application-use verification.
+        let applications = self.query_using_applications_for_removal(path).await?;
+        if !applications.is_empty() {
+            return Err(AutomaticRuntimeError::Rejected(
+                "A native application is still reported to use this working copy. Close it and retry.".to_string(),
+            ));
+        }
+
+        // Re-check authority-bound policy and inactivity right before hashing
+        // in case authority or settings changed while Restart Manager ran.
+        if let Some(expected) = expected_policy {
+            self.verify_active_auto_cleanup_policy(expected, session.state_changed_at_epoch_seconds)?;
+        }
+
+        let mut expected_sha256 = [0_u8; 32];
+        hex::decode_to_slice(baseline.as_str().trim_start_matches("sha256:"), &mut expected_sha256)
+            .map_err(|_| AutomaticSyncError::Invariant("invalid baseline digest for clean removal"))?;
+
+        let staging_directory = self.inner.store.layout().target_partial_directory(&session.identity)?;
+        let capture_paths = capture_paths_for_working_copy(self.inner.store.layout(), path, &staging_directory)?;
+        let workspace = capture_paths.workspace;
+        let selected_relative = capture_paths.selected;
+        type DeleteExecutor =
+            Box<dyn FnOnce(&mut dyn FnMut() -> Result<RemovedFile, SafeRemovalError>) -> Result<RemovedFile, SafeRemovalError> + Send>;
+        let execute_delete: DeleteExecutor = if let Some(expected) = expected_policy {
+            let runtime = self.clone();
+            let expected = expected.clone();
+            let state_changed_at = session.state_changed_at_epoch_seconds;
+            Box::new(move |perform_delete| {
+                #[cfg(test)]
+                if let Some(hook) = runtime
+                    .inner
+                    .test_before_delete_hook
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .clone()
+                {
+                    hook();
+                }
+                // Hold managed_policy (and settings_authority when present) across
+                // the final delete disposition syscall so no policy disable or
+                // authority change can commit between the check and deletion.
+                // Lock order matches reconcile_policy_authority: managed_policy -> authority.
+                let policy_guard = runtime.inner.managed_policy.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                let Some(active) = policy_guard.as_ref() else {
+                    return Err(SafeRemovalError::Cancelled);
+                };
+                if !active.policy.auto_cleanup_enabled
+                    || active.origin != expected.origin
+                    || active.authority_generation != expected.authority_generation
+                    || epoch_seconds().saturating_sub(state_changed_at) < active.policy.cleanup_retention_seconds()
+                {
+                    return Err(SafeRemovalError::Cancelled);
+                }
+                if let Some(pairing) = runtime.pairing_state() {
+                    let authority_guard = pairing.settings_authority().map_err(|_| SafeRemovalError::Cancelled)?;
+                    if authority_guard.origin.as_deref() != Some(active.origin.as_str())
+                        || authority_guard.generation != active.authority_generation
+                        || !pairing.is_origin_paired(&active.origin)
+                    {
+                        return Err(SafeRemovalError::Cancelled);
+                    }
+                    perform_delete()
+                } else {
+                    perform_delete()
+                }
+            })
+        } else {
+            Box::new(|perform_delete| perform_delete())
+        };
+        let attempt = tokio::task::spawn_blocking(move || {
+            remove_file_matching_digest_with_guard(&workspace, &selected_relative, expected_sha256, execute_delete)
+        })
+        .await
+        .map_err(|error| AutomaticRuntimeError::Rejected(format!("Protected removal task stopped unexpectedly: {error}")))?;
+        *bytes_hashed = attempt.bytes_hashed;
+        let removed = attempt.result?;
+
+        let now = epoch_seconds();
+        let check = RemovalCheck {
+            working_file: Some(WorkingFileObservation {
+                content_digest: baseline,
+                byte_length: removed.byte_len,
+                observed_at_epoch_seconds: now,
+            }),
+            file_identity_verified: true,
+            app_in_use: Some(false),
+        };
+        session.mark_removed_with_revocation(&check, reason, false, now)?;
+        self.persist_session(session).await?;
+        self.clear_capture_wait(&session.identity).await;
+        self.reset_storage_backoff_for_all().await;
+        // Persist Removed first, then attempt best-effort removal of only the
+        // empty per-target working directory while still holding target_lock.
+        self.try_remove_empty_target_working_directory(&session.identity).await;
+        Ok(removed.byte_len)
+    }
+
+    #[cfg(any(windows, test))]
+    fn verify_active_auto_cleanup_policy(
+        &self,
+        expected: &ActiveNativeEditPolicy,
+        state_changed_at_epoch_seconds: u64,
+    ) -> Result<(), AutomaticRuntimeError> {
+        let Some(current) = self.active_auto_cleanup_policy() else {
+            return Err(AutomaticRuntimeError::Rejected(
+                "Automatic cleanup is disabled or no longer authorized.".to_string(),
+            ));
+        };
+        if current.origin != expected.origin || current.authority_generation != expected.authority_generation {
+            return Err(AutomaticRuntimeError::Rejected(
+                "Settings authority changed during automatic cleanup.".to_string(),
+            ));
+        }
+        let elapsed = epoch_seconds().saturating_sub(state_changed_at_epoch_seconds);
+        if elapsed < current.policy.cleanup_retention_seconds() {
+            return Err(AutomaticRuntimeError::Rejected(
+                "Session inactivity period no longer meets automatic cleanup retention.".to_string(),
+            ));
+        }
+        Ok(())
+    }
+
+    #[cfg(any(windows, test))]
+    async fn query_using_applications_for_removal(&self, path: &Path) -> Result<Vec<String>, AutomaticRuntimeError> {
+        #[cfg(test)]
+        {
+            let hook = self
+                .inner
+                .test_app_in_use_hook
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .clone();
+            if let Some(hook) = hook {
+                let path = path.to_path_buf();
+                return hook(&path).map_err(|error| {
+                    AutomaticRuntimeError::Rejected(format!("Application-use verification failed; no file was removed: {error}"))
+                });
+            }
+            #[cfg(not(windows))]
+            {
+                let _ = path;
+                Ok(Vec::new())
+            }
+        }
+        #[cfg(windows)]
+        {
+            let rm_path = path.to_path_buf();
+            tokio::task::spawn_blocking(move || restart_manager::query_using_applications(&[rm_path]))
+                .await
+                .map_err(|error| AutomaticRuntimeError::Rejected(format!("Application-use verification stopped unexpectedly: {error}")))?
+                .map(|apps| apps.into_iter().map(|app| app.display_name().to_string()).collect())
+                .map_err(|error| {
+                    AutomaticRuntimeError::Rejected(format!("Application-use verification failed; no file was removed: {error}"))
+                })
+        }
+    }
+
+    #[cfg(any(windows, test))]
+    async fn try_remove_empty_target_working_directory(&self, identity: &TargetIdentity) {
+        let Ok(working_directory) = self.inner.store.layout().target_working_directory(identity) else {
+            return;
+        };
+        let _ = tokio::task::spawn_blocking(move || {
+            try_remove_empty_working_directory(&working_directory);
+        })
+        .await;
     }
 
     /// Remove every eligible stopped, confirmed-clean local copy within the
@@ -831,6 +1048,48 @@ impl AutomaticNativeEditRuntime {
         .await
         .map_err(|error| AutomaticRuntimeError::Rejected(format!("The removal verification task stopped unexpectedly: {error}")))?
     }
+}
+
+#[cfg(any(windows, test))]
+fn try_remove_empty_working_directory(working_directory: &Path) {
+    #[cfg(windows)]
+    {
+        const ERROR_DIR_NOT_EMPTY: i32 = 145;
+        if let Err(error) = crate::server::directory_traversal::remove_empty_directory_no_follow(working_directory) {
+            if error.kind() != std::io::ErrorKind::NotFound
+                && error.kind() != std::io::ErrorKind::DirectoryNotEmpty
+                && error.raw_os_error() != Some(ERROR_DIR_NOT_EMPTY)
+            {
+                log::warn!(
+                    "Could not remove empty native-edit working directory {}: {error}",
+                    working_directory.display()
+                );
+            }
+        }
+    }
+    #[cfg(all(not(windows), test))]
+    {
+        match std::fs::symlink_metadata(working_directory) {
+            Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => {
+                if let Err(error) = std::fs::remove_dir(working_directory) {
+                    if error.kind() != std::io::ErrorKind::NotFound && error.kind() != std::io::ErrorKind::DirectoryNotEmpty {
+                        log::warn!(
+                            "Could not remove empty native-edit working directory {}: {error}",
+                            working_directory.display()
+                        );
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+#[cfg(any(windows, test))]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum AutoCleanupTargetOutcome {
+    Removed { bytes_checked: u64 },
+    Skipped { bytes_checked: u64 },
 }
 
 pub(super) fn exportable_snapshot<'a>(

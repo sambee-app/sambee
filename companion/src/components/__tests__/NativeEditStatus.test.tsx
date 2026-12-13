@@ -89,14 +89,15 @@ describe("NativeEditStatus", () => {
 
   afterEach(cleanup);
 
-  it("renders durable session, storage, and migration recovery without local paths", async () => {
-    render(<NativeEditStatus onClose={vi.fn()} />);
+  it("renders durable session, storage, and migration recovery without local paths or redundant close button", async () => {
+    render(<NativeEditStatus />);
 
     expect(await screen.findByText("Quarterly report.docx")).toBeInTheDocument();
     expect(screen.getByText("Legacy draft.docx")).toBeInTheDocument();
     expect(screen.getByText("The previous manual session could not be verified with a current grant.")).toBeInTheDocument();
     expect(screen.getByText(/The SMB file changed after the last verified version/)).toBeInTheDocument();
     expect(screen.getByText("Sync needs attention")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Close" })).not.toBeInTheDocument();
     expect(screen.queryByText(/C:\\\\|\/home\/|operation-/i)).not.toBeInTheDocument();
   });
 
@@ -112,7 +113,7 @@ describe("NativeEditStatus", () => {
       return undefined;
     });
 
-    render(<NativeEditStatus onClose={vi.fn()} />);
+    render(<NativeEditStatus />);
 
     expect(await screen.findByText("Legacy edit recovery needs attention")).toBeInTheDocument();
     expect(
@@ -125,7 +126,7 @@ describe("NativeEditStatus", () => {
     vi.useFakeTimers();
     const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
     try {
-      render(<NativeEditStatus onClose={vi.fn()} />);
+      render(<NativeEditStatus />);
       const onStatusChanged = listenMock.mock.calls[0]![1] as () => void;
 
       await act(async () => {
@@ -172,7 +173,7 @@ describe("NativeEditStatus", () => {
   });
 
   it("uses runtime commands and a native save dialog for edited-copy export", async () => {
-    render(<NativeEditStatus onClose={vi.fn()} />);
+    render(<NativeEditStatus />);
     await screen.findByText("Quarterly report.docx");
 
     const downloadButtons = screen.getAllByRole("button", { name: "Download edited copy" });
@@ -190,7 +191,7 @@ describe("NativeEditStatus", () => {
   });
 
   it("requires explicit confirmation before discarding conflicted local edits without a confirmed SMB conflict copy", async () => {
-    render(<NativeEditStatus onClose={vi.fn()} />);
+    render(<NativeEditStatus />);
     await screen.findByText("Quarterly report.docx");
 
     expect(screen.getByText(/Sibling files:/)).toBeInTheDocument();
@@ -226,7 +227,7 @@ describe("NativeEditStatus", () => {
       return undefined;
     });
 
-    render(<NativeEditStatus onClose={vi.fn()} />);
+    render(<NativeEditStatus />);
     const article = (await screen.findByText("Quarterly report.docx")).closest("article");
     expect(article).not.toBeNull();
     const scoped = within(article!);
@@ -242,7 +243,7 @@ describe("NativeEditStatus", () => {
       return undefined;
     });
 
-    render(<NativeEditStatus onClose={vi.fn()} />);
+    render(<NativeEditStatus />);
     const warning = await screen.findByRole("alert");
     expect(within(warning).getByRole("heading", { name: "Local recovery attention" })).toBeInTheDocument();
     expect(within(warning).getByText(/Companion found 2 local recovery issue\(s\) at startup/)).toBeInTheDocument();
@@ -257,7 +258,7 @@ describe("NativeEditStatus", () => {
       return undefined;
     });
 
-    render(<NativeEditStatus onClose={vi.fn()} />);
+    render(<NativeEditStatus />);
     await screen.findByText("Quarterly report.docx");
 
     fireEvent.click(screen.getByRole("button", { name: "Save as copy" }));
@@ -284,7 +285,7 @@ describe("NativeEditStatus", () => {
       return undefined;
     });
 
-    render(<NativeEditStatus onClose={vi.fn()} />);
+    render(<NativeEditStatus />);
     const retry = await screen.findByRole("button", { name: "Retry sync" });
     fireEvent.click(retry);
 
@@ -353,7 +354,7 @@ describe("NativeEditStatus", () => {
       };
     });
 
-    render(<NativeEditStatus onClose={vi.fn()} />);
+    render(<NativeEditStatus />);
 
     // Wait for initial detailed dialog load to complete.
     await screen.findByText(/Reclaimable: 6 KiB/);

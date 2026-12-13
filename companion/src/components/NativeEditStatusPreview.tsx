@@ -46,6 +46,9 @@ const STATUS: NativeEditStatusResponse = {
     outstandingReservations: 0,
     totalCharged: 4_800_000,
     sharedCaptureAllowance: 2_400_000,
+    policySynced: true,
+    autoCleanupEnabled: true,
+    cleanupRetentionHours: 8,
   },
 };
 
@@ -64,5 +67,5 @@ export function NativeEditStatusPreview() {
     setReady(true);
     return clearMocks;
   }, []);
-  return ready ? <NativeEditStatus onClose={() => undefined} /> : null;
+  return ready ? <NativeEditStatus /> : null;
 }

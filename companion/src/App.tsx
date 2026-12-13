@@ -10,7 +10,6 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useCallback, useEffect, useState } from "preact/hooks";
 import { AppPicker } from "./components/AppPicker";
 import { NativeEditStatus } from "./components/NativeEditStatus";
@@ -141,24 +140,13 @@ export function App() {
     setView((current) => (current.kind === "app-picker" && current.requestId === view.requestId ? { kind: "idle" } : current));
   }, [view]);
 
-  const handleViewClose = useCallback(() => {
-    void invoke("hide_window", { label: getCurrentWindow().label })
-      .then(() => {
-        setView((current) => (current.kind === "status" ? { kind: "idle" } : current));
-      })
-      .catch((err) => {
-        log.warn("Failed to hide Companion window:", err);
-        setView({ kind: "idle" });
-      });
-  }, []);
-
   switch (view.kind) {
     case "app-picker":
       return <AppPicker extension={view.extension} onSelect={handleAppSelected} onCancel={handleCancel} />;
     case "preferences":
-      return <Preferences onClose={handleViewClose} onOpenStatus={() => setView({ kind: "status" })} />;
+      return <Preferences onOpenStatus={() => setView({ kind: "status" })} />;
     case "status":
-      return <NativeEditStatus onClose={handleViewClose} />;
+      return <NativeEditStatus />;
     default:
       return (
         <div class="app">

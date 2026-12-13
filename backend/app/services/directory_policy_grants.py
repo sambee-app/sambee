@@ -26,8 +26,6 @@ from app.core.security import create_access_token, decode_access_token, is_user_
 from app.core.system_setting_definitions import DirectoryIndexPolicyScope
 from app.models.companion_settings import (
     RegionalLocaleTag,
-    SearchSettingsGrantRead,
-    SearchSettingsReceipt,
     SettingsGrantBinding,
     SettingsGrantRead,
     SettingsGrantRedeem,
@@ -103,14 +101,17 @@ def issue_directory_policy_grant(
     expires = now + timedelta(seconds=DIRECTORY_POLICY_GRANT_SECONDS)
     section_claims: dict[str, object] = {}
     if isinstance(binding, SettingsGrantBinding):
-        from app.services.companion_settings import build_search_settings_metadata, build_settings_metadata
+        from app.services.companion_settings import build_settings_metadata
 
         if browser_regional_locale is None:
             raise HTTPException(status_code=422, detail="Browser regional locale is required. Reload Sambee and sync again.")
-        metadata = (
-            build_search_settings_metadata(user, session, browser_language, browser_regional_locale)
-            if "filesystem_search" in binding.sections
-            else build_settings_metadata(user, session, browser_language, browser_regional_locale)
+        metadata = build_settings_metadata(
+            user,
+            session,
+            browser_language,
+            browser_regional_locale,
+            include_filesystem_search="filesystem_search" in binding.sections,
+            include_native_edit="native_edit" in binding.sections,
         )
         section_claims = {
             "settings_version": binding.version,
@@ -153,8 +154,6 @@ def issue_directory_policy_grant(
     )
     session.commit()
     if shared:
-        if isinstance(binding, SettingsGrantBinding) and "filesystem_search" in binding.sections:
-            return SearchSettingsGrantRead(**metadata.model_dump(), grant=token, expires_in_seconds=DIRECTORY_POLICY_GRANT_SECONDS)
         return SettingsGrantRead(**metadata.model_dump(), grant=token, expires_in_seconds=DIRECTORY_POLICY_GRANT_SECONDS)
     return DirectoryPolicyGrantRead(
         grant=token, expires_in_seconds=DIRECTORY_POLICY_GRANT_SECONDS, revision=policy.revision, backend_identity=identity
@@ -227,7 +226,11 @@ def redeem_directory_policy_grant(binding: DirectoryPolicyGrantRedeem, session: 
     current = build_directory_index_settings_read(DirectoryIndexPolicyScope.COMPANION, session)
     receipt = None
     if shared:
-        from app.services.companion_settings import build_filesystem_search_section, build_settings_sections
+        from app.services.companion_settings import (
+            build_filesystem_search_section,
+            build_native_edit_section,
+            build_settings_sections,
+        )
 
         try:
             browser_language = TypeAdapter(CatalogLanguage).validate_python(claims.get("browser_language", "en"))
@@ -239,6 +242,8 @@ def redeem_directory_policy_grant(binding: DirectoryPolicyGrantRedeem, session: 
         selected = claims.get("sections")
         if isinstance(selected, dict) and "filesystem_search" in selected:
             available["filesystem_search"] = build_filesystem_search_section(session)
+        if isinstance(selected, dict) and "native_edit" in selected:
+            available["native_edit"] = build_native_edit_section(session)
         if (
             not isinstance(selected, dict)
             or not selected
@@ -258,12 +263,10 @@ def redeem_directory_policy_grant(binding: DirectoryPolicyGrantRedeem, session: 
             theme=theme if "theme" in selected else None,
             localization=localization if "localization" in selected else None,
             directory_index=directory if "directory_index" in selected else None,
+            filesystem_search=available["filesystem_search"] if "filesystem_search" in selected else None,
+            native_edit=available["native_edit"] if "native_edit" in selected else None,
         )
-        receipt = (
-            SearchSettingsReceipt.model_validate({**receipt_values, "filesystem_search": available["filesystem_search"]})
-            if "filesystem_search" in selected
-            else SettingsReceipt.model_validate(receipt_values)
-        )
+        receipt = SettingsReceipt.model_validate(receipt_values)
     elif current.revision != record.revision:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT, detail="Companion policy changed. Request a new approval grant for the current revision."

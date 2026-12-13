@@ -24,8 +24,7 @@ import "../styles/preferences.css";
 // ─────────────────────────────────────────────────────────────────────────────
 
 const GIB = 1024 * 1024 * 1024;
-const MIN_STORAGE_BUDGET_GIB = 1;
-const MAX_STORAGE_BUDGET_GIB = 4096;
+const AUTOMATIC_NATIVE_EDIT_STATUS_CHANGED_EVENT = "automatic-native-edit-status-changed";
 
 /** Duration (ms) to show the "Saved" indicator after a change. */
 const SAVED_INDICATOR_MS = 1500;
@@ -35,8 +34,6 @@ const SAVED_INDICATOR_MS = 1500;
 // ─────────────────────────────────────────────────────────────────────────────
 
 interface PreferencesProps {
-  /** Called when the user closes the preferences panel. */
-  onClose: () => void;
   /** Opens the durable recovery and storage view. */
   onOpenStatus?: () => void;
 }
@@ -155,7 +152,7 @@ function getErrorMessage(error: unknown): string {
  * Settings are loaded once on mount and auto-saved on every change.
  * A brief "Saved" indicator flashes after each successful save.
  */
-export function Preferences({ onClose, onOpenStatus }: PreferencesProps) {
+export function Preferences({ onOpenStatus }: PreferencesProps = {}) {
   useI18n();
   const updateChannelLabels: Record<CompanionUpdateChannel, string> = {
     stable: translate("preferences.updateChannels.stable"),
@@ -174,14 +171,21 @@ export function Preferences({ onClose, onOpenStatus }: PreferencesProps) {
   const [updateActionState, setUpdateActionState] = useState<UpdateActionState>({ kind: "idle" });
   const [lastCheckedAt, setLastCheckedAt] = useState<string | null>(null);
   const [storageSummary, setStorageSummary] = useState<NativeEditStorageSummary | null>(null);
-  const [storageBudget, setStorageBudget] = useState("");
-  const [storageBudgetError, setStorageBudgetError] = useState<string | null>(null);
-  const [savingStorageBudget, setSavingStorageBudget] = useState(false);
   const [preferenceError, setPreferenceError] = useState<string | null>(null);
   const nativeSettingsStatus = useNativeSettingsStatus();
   const savedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const cancelUnpairButtonRef = useRef<HTMLButtonElement | null>(null);
   const cancelUpdateChannelButtonRef = useRef<HTMLButtonElement | null>(null);
+
+  const loadStorageSummary = useCallback(async () => {
+    try {
+      const summary = await invoke<NativeEditStorageSummary | null>("get_native_edit_storage_summary");
+      setStorageSummary(summary ?? null);
+    } catch (error) {
+      log.warn("Automatic SMB storage status is unavailable:", error);
+      setStorageSummary(null);
+    }
+  }, []);
 
   // ── Load preferences on mount ───────────────────────────────────────
 
@@ -209,15 +213,7 @@ export function Preferences({ onClose, onOpenStatus }: PreferencesProps) {
         setPrefs(resolvedPrefs);
         setPairedOrigins(origins);
         setSyncedLocalization(localization);
-        setStorageSummary(summary);
-        if (summary?.budgetBytes === null) {
-          setStorageBudget("");
-          setStorageBudgetError(
-            translate("preferences.storageBudget.invalid", { min: MIN_STORAGE_BUDGET_GIB, max: MAX_STORAGE_BUDGET_GIB })
-          );
-        } else if (summary) {
-          setStorageBudget(String(summary.budgetBytes / GIB));
-        }
+        setStorageSummary(summary ?? null);
         setLoading(false);
 
         if (resolvedPrefs !== storedPrefs) {
@@ -240,11 +236,27 @@ export function Preferences({ onClose, onOpenStatus }: PreferencesProps) {
       return null;
     });
 
+    const unlistenSettingsStatus = listen(SETTINGS_STATUS_CHANGED_EVENT, () => {
+      void loadStorageSummary();
+    }).catch((err) => {
+      log.warn("Failed to subscribe to settings status updates for native editing summary:", err);
+      return null;
+    });
+
+    const unlistenNativeEditStatus = listen(AUTOMATIC_NATIVE_EDIT_STATUS_CHANGED_EVENT, () => {
+      void loadStorageSummary();
+    }).catch((err) => {
+      log.warn("Failed to subscribe to native edit status updates:", err);
+      return null;
+    });
+
     return () => {
       if (savedTimerRef.current) clearTimeout(savedTimerRef.current);
       void unlistenLocalization.then((fn) => fn?.());
+      void unlistenSettingsStatus.then((fn) => fn?.());
+      void unlistenNativeEditStatus.then((fn) => fn?.());
     };
-  }, []);
+  }, [loadStorageSummary]);
 
   useEffect(() => {
     if (!pendingUnpairOrigin) {
@@ -413,40 +425,6 @@ export function Preferences({ onClose, onOpenStatus }: PreferencesProps) {
     }
   }, [updateActionState]);
 
-  const persistStorageBudget = useCallback(async () => {
-    if (!storageBudget || savingStorageBudget) return;
-    const value = Number(storageBudget);
-    if (!Number.isFinite(value) || value < MIN_STORAGE_BUDGET_GIB || value > MAX_STORAGE_BUDGET_GIB) {
-      setStorageBudgetError(
-        translate("preferences.storageBudget.invalid", {
-          min: MIN_STORAGE_BUDGET_GIB,
-          max: MAX_STORAGE_BUDGET_GIB,
-        })
-      );
-      return;
-    }
-    const budgetBytes = Math.round(value * GIB);
-    setSavingStorageBudget(true);
-    try {
-      const summary = await invoke<NativeEditStorageSummary>("set_native_edit_storage_budget", { budgetBytes });
-      if (summary.budgetBytes === null) {
-        setStorageBudgetError(translate("preferences.storageBudget.unavailable"));
-        return;
-      }
-      setStorageSummary(summary);
-      setStorageBudget(String(summary.budgetBytes / GIB));
-      setStorageBudgetError(null);
-      setShowSaved(true);
-      if (savedTimerRef.current) clearTimeout(savedTimerRef.current);
-      savedTimerRef.current = setTimeout(() => setShowSaved(false), SAVED_INDICATOR_MS);
-    } catch (error) {
-      setStorageBudgetError(getErrorMessage(error));
-    } finally {
-      setSavingStorageBudget(false);
-    }
-  }, [savingStorageBudget, storageBudget]);
-
-  //
   const handleConfirmUnpair = useCallback(async () => {
     if (!pendingUnpairOrigin) {
       return;
@@ -463,13 +441,14 @@ export function Preferences({ onClose, onOpenStatus }: PreferencesProps) {
       setPairedOrigins(origins);
       setSyncedLocalization(localization);
       nativeSettingsStatus.load();
+      void loadStorageSummary();
     } catch (err) {
       log.error("Failed to unpair origin:", err);
     } finally {
       setPendingUnpairOrigin(null);
       setUnpairingOrigin(null);
     }
-  }, [nativeSettingsStatus.load, pendingUnpairOrigin]);
+  }, [loadStorageSummary, nativeSettingsStatus.load, pendingUnpairOrigin]);
 
   const handleCancelUnpair = useCallback(() => {
     if (unpairingOrigin) {
@@ -557,9 +536,6 @@ export function Preferences({ onClose, onOpenStatus }: PreferencesProps) {
       {/* ── Header ── */}
       <div class="preferences__header">
         <h2 class="preferences__title">{translate("preferences.title")}</h2>
-        <button type="button" class="preferences__close-btn" onClick={onClose} title={translate("preferences.closeTitle")}>
-          ✕
-        </button>
       </div>
 
       {/* ── Paired Browsers ── */}
@@ -643,59 +619,48 @@ export function Preferences({ onClose, onOpenStatus }: PreferencesProps) {
 
       <hr class="preferences__divider" />
 
-      {/* ── Automatic SMB storage ── */}
+      {/* ── Native Editing ── */}
       <div class="preferences__section">
         <span class="preferences__section-title">{translate("preferences.sections.automaticStorage")}</span>
         <div class="preferences__field">
-          <label class="preferences__label" htmlFor="storage-budget">
-            {translate("preferences.storageBudget.label")}
-          </label>
-          <input
-            id="storage-budget"
-            type="number"
-            class="preferences__number-input"
-            min={MIN_STORAGE_BUDGET_GIB}
-            max={MAX_STORAGE_BUDGET_GIB}
-            step="1"
-            value={storageBudget}
-            disabled={!storageSummary || savingStorageBudget}
-            aria-invalid={storageBudgetError ? "true" : "false"}
-            aria-describedby={storageBudgetError ? "storage-budget-error" : "storage-budget-hint"}
-            onInput={(event) => {
-              setStorageBudget(event.currentTarget.value);
-              setStorageBudgetError(null);
-            }}
-            onBlur={() => void persistStorageBudget()}
-            onKeyDown={(event) => {
-              if (event.key === "Enter") {
-                event.preventDefault();
-                void persistStorageBudget();
-              }
-            }}
-          />
-          <span id="storage-budget-hint" class="preferences__hint">
-            {translate("preferences.storageBudget.hint")}
-          </span>
-          {storageBudgetError && (
-            <span id="storage-budget-error" class="preferences__error" role="alert">
-              {storageBudgetError}
-            </span>
-          )}
+          <span class="preferences__hint">{translate("preferences.storageBudget.hint")}</span>
           {storageSummary ? (
-            <div class="preferences__storage-row">
-              <span class="preferences__hint">
-                {storageSummary.budgetBytes !== null &&
-                  translate("preferences.storageBudget.status", {
-                    used: (storageSummary.totalCharged / GIB).toFixed(1),
-                    budget: (storageSummary.budgetBytes / GIB).toFixed(1),
-                  })}
-              </span>
+            <>
+              <dl class="preferences__status-grid">
+                <div class="preferences__status-row">
+                  <dt class="preferences__status-label">{translate("preferences.storageBudget.storageLabel")}</dt>
+                  <dd class="preferences__status-value">
+                    {storageSummary.budgetBytes !== null
+                      ? translate("preferences.storageBudget.status", {
+                          used: (storageSummary.totalCharged / GIB).toFixed(1),
+                          budget: (storageSummary.budgetBytes / GIB).toFixed(1),
+                        })
+                      : translate("preferences.storageBudget.usedOnly", {
+                          used: (storageSummary.totalCharged / GIB).toFixed(1),
+                        })}
+                  </dd>
+                </div>
+                <div class="preferences__status-row">
+                  <dt class="preferences__status-label">{translate("preferences.storageBudget.cleanupLabel")}</dt>
+                  <dd class="preferences__status-value">
+                    {storageSummary.policySynced
+                      ? storageSummary.autoCleanupEnabled && storageSummary.cleanupRetentionHours != null
+                        ? translate("preferences.storageBudget.cleanupEnabled", {
+                            hours: storageSummary.cleanupRetentionHours,
+                          })
+                        : translate("preferences.storageBudget.cleanupDisabled")
+                      : translate("preferences.storageBudget.cleanupWaiting")}
+                  </dd>
+                </div>
+              </dl>
               {onOpenStatus && (
-                <button type="button" class="preferences__action-btn preferences__action-btn--secondary" onClick={onOpenStatus}>
-                  {translate("preferences.storageBudget.openStatus")}
-                </button>
+                <div class="preferences__storage-row">
+                  <button type="button" class="preferences__action-btn preferences__action-btn--secondary" onClick={onOpenStatus}>
+                    {translate("preferences.storageBudget.openStatus")}
+                  </button>
+                </div>
               )}
-            </div>
+            </>
           ) : (
             <span class="preferences__hint">{translate("preferences.storageBudget.unavailable")}</span>
           )}

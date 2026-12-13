@@ -5,12 +5,12 @@ use std::path::Path;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 #[cfg(windows)]
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[cfg(any(windows, test))]
+use std::time::Instant;
 
 use log::{error, warn};
 use notify::{Event, RecursiveMode, Watcher};
-#[cfg(windows)]
-use tauri::Emitter;
 use tokio::sync::Semaphore;
 #[cfg(windows)]
 use uuid::Uuid;
@@ -19,6 +19,8 @@ use uuid::Uuid;
 use super::accounting::available_volume_space;
 #[cfg(windows)]
 use super::capture_recovery::PendingCaptureRecovery;
+#[cfg(any(windows, test))]
+use super::recovery::AutoCleanupTargetOutcome;
 #[cfg(windows)]
 use super::{
     can_skip_capture_hash, capture_paths_for_working_copy, working_file_version, WorkingFileVersion, CAPTURE_RETRY_INITIAL,
@@ -28,10 +30,14 @@ use super::{
     epoch_seconds, safe_runtime_error_message, AutomaticNativeEditRuntime, AutomaticRuntimeError, ACCOUNTING_IDLE_REFRESH_INTERVAL,
     MAX_CONCURRENT_PUBLICATIONS, MAX_WORK_TARGETS_PER_CYCLE, OBSERVER_DEBOUNCE, PERIODIC_RECONCILE_INTERVAL,
 };
+#[cfg(any(windows, test))]
+use super::{AUTO_CLEANUP_MAX_BYTES_PER_SWEEP, AUTO_CLEANUP_MAX_TARGETS_PER_SWEEP, AUTO_CLEANUP_SWEEP_INTERVAL};
 #[cfg(windows)]
 use crate::native_edit_safety::protected_capture::{
     capture_protected_file, remove_immutable_file, rename_snapshot_write_through, CaptureError, CaptureLimits, CaptureRequest,
 };
+#[cfg(any(windows, test))]
+use crate::sync::automatic::SyncPhase;
 use crate::sync::automatic::{
     delete_authorized_snapshot, AttentionReason, AutomaticSyncError, ObservationState, SnapshotCleanupRecord, SnapshotDeliveryState,
     StateTransitionResult, TargetIdentity, TargetLifecycle,
@@ -52,6 +58,14 @@ use crate::sync::native_edit_client::{
     NativeEditClientError, NativeEditPublicationCertainty, NativeEditPublicationResponse, NativeEditSaveState,
 };
 
+#[cfg(any(windows, test))]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(super) struct AutoCleanupSweepReport {
+    pub inspected: usize,
+    pub removed: usize,
+    pub bytes_checked: u64,
+}
+
 impl AutomaticNativeEditRuntime {
     pub(super) async fn start_observer(&self) -> Result<(), AutomaticRuntimeError> {
         let wake = self.inner.wake.clone();
@@ -64,6 +78,16 @@ impl AutomaticNativeEditRuntime {
             inner.working_root_dirty.store(true, Ordering::Release);
             match result {
                 Ok(event) => {
+                    if matches!(
+                        event.kind,
+                        notify::EventKind::Access(
+                            notify::event::AccessKind::Open(_)
+                                | notify::event::AccessKind::Read
+                                | notify::event::AccessKind::Close(notify::event::AccessMode::Read)
+                        )
+                    ) {
+                        return;
+                    }
                     let mut matched_any = false;
                     if let Ok(mut dirty) = inner.dirty_targets.lock() {
                         for path in &event.paths {
@@ -219,10 +243,135 @@ impl AutomaticNativeEditRuntime {
             }
             retry_discarded_accounting = true;
         }
+        #[cfg(any(windows, test))]
+        self.maybe_run_automatic_cleanup_sweep().await;
         if (remaining_dirty || retry_discarded_accounting) && self.inner.accepting_work.load(Ordering::Acquire) {
             self.wake_worker();
         }
         Ok(())
+    }
+
+    #[cfg(any(windows, test))]
+    async fn maybe_run_automatic_cleanup_sweep(&self) {
+        if !self.inner.accepting_work.load(Ordering::Acquire) {
+            return;
+        }
+        if self.active_auto_cleanup_policy().is_none() {
+            return;
+        }
+        let due = {
+            let mut state = self.inner.state.lock().await;
+            if state.last_cleanup_sweep.elapsed() >= AUTO_CLEANUP_SWEEP_INTERVAL {
+                state.last_cleanup_sweep = Instant::now();
+                true
+            } else {
+                false
+            }
+        };
+        if due {
+            let _ = self.run_automatic_cleanup_sweep().await;
+        }
+    }
+
+    /// Run one bounded, rotating inactivity auto-cleanup sweep.
+    /// Skips targets currently in `dirty_targets` without waiting for the global
+    /// dirty queue to drain, advances `cleanup_cursor` past every inspected
+    /// candidate, and bounds work by both candidate count and hashed bytes.
+    #[cfg(any(windows, test))]
+    pub(super) async fn run_automatic_cleanup_sweep(&self) -> AutoCleanupSweepReport {
+        let mut report = AutoCleanupSweepReport::default();
+        let Some(active_policy) = self.active_auto_cleanup_policy() else {
+            return report;
+        };
+        let retention_seconds = active_policy.policy.cleanup_retention_seconds();
+        let (all_active, start_cursor) = {
+            let state = self.inner.state.lock().await;
+            let active = state
+                .sessions
+                .iter()
+                .filter(|(_, session)| session.lifecycle == TargetLifecycle::Active)
+                .map(|(identity, _)| identity.clone())
+                .collect::<Vec<_>>();
+            (active, state.cleanup_cursor)
+        };
+        let total = all_active.len();
+        if total == 0 {
+            return report;
+        }
+
+        let start = start_cursor % total;
+        let mut next_cursor = start;
+        for offset in 0..total {
+            if !self.inner.accepting_work.load(Ordering::Acquire) {
+                break;
+            }
+            let Some(current_policy) = self.active_auto_cleanup_policy() else {
+                break;
+            };
+            if current_policy.origin != active_policy.origin || current_policy.authority_generation != active_policy.authority_generation {
+                break;
+            }
+            let index = (start + offset) % total;
+            let identity = &all_active[index];
+            let is_dirty = self
+                .inner
+                .dirty_targets
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .contains(identity);
+            if is_dirty {
+                next_cursor = (index + 1) % total;
+                continue;
+            }
+            let candidate_eligible = {
+                let state = self.inner.state.lock().await;
+                state.sessions.get(identity).is_some_and(|session| {
+                    session.lifecycle == TargetLifecycle::Active
+                        && session.sync_phase == SyncPhase::Idle
+                        && session.queue.is_empty()
+                        && session.pending_capture.is_none()
+                        && session.uncertain_save.is_none()
+                        && session.local_only_pause.is_none()
+                        && session.baseline_digest.is_some()
+                        && session
+                            .attention
+                            .as_ref()
+                            .is_none_or(|attention| attention.reason.allows_clean_removal())
+                        && epoch_seconds().saturating_sub(session.state_changed_at_epoch_seconds) >= retention_seconds
+                })
+            };
+            if !candidate_eligible {
+                next_cursor = (index + 1) % total;
+                continue;
+            }
+            if report.inspected >= AUTO_CLEANUP_MAX_TARGETS_PER_SWEEP
+                || (report.inspected >= 1 && report.bytes_checked >= AUTO_CLEANUP_MAX_BYTES_PER_SWEEP)
+            {
+                // Leave next_cursor at this uninspected candidate for the next sweep.
+                break;
+            }
+            next_cursor = (index + 1) % total;
+            report.inspected += 1;
+            match self.automatic_cleanup_target(identity, &active_policy).await {
+                AutoCleanupTargetOutcome::Removed { bytes_checked } => {
+                    report.removed += 1;
+                    report.bytes_checked = report.bytes_checked.saturating_add(bytes_checked);
+                }
+                AutoCleanupTargetOutcome::Skipped { bytes_checked } => {
+                    report.bytes_checked = report.bytes_checked.saturating_add(bytes_checked);
+                }
+            }
+        }
+        {
+            let mut state = self.inner.state.lock().await;
+            state.cleanup_cursor = next_cursor;
+        }
+        if report.removed > 0 {
+            self.refresh_working_accounting().await;
+            self.emit_status_changed();
+            self.wake_worker();
+        }
+        report
     }
 
     async fn session_has_network_work(&self, identity: &TargetIdentity) -> bool {
@@ -363,13 +512,13 @@ impl AutomaticNativeEditRuntime {
                             "Retained an unverified full-size partial capture for target {} for manual recovery; it was not queued for upload",
                             identity.stable_hash()
                         );
-                        let _ = self.inner.app.emit("automatic-native-edit-status-changed", ());
+                        self.emit_status_changed();
                     }
                     self.abort_capture_after_error(identity, &reservation_id).await
                 }
                 Err(error) => {
                     self.inner.state.lock().await.blocked_journals.insert(identity.clone());
-                    let _ = self.inner.app.emit("automatic-native-edit-status-changed", ());
+                    self.emit_status_changed();
                     return Err(error);
                 }
             };
@@ -624,7 +773,7 @@ impl AutomaticNativeEditRuntime {
             .lock()
             .await
             .commit_captured_snapshot(&self.inner.store, identity, snapshot)?;
-        let _ = self.inner.app.emit("automatic-native-edit-status-changed", ());
+        self.emit_status_changed();
         self.clear_capture_retry(identity).await;
         Ok(())
     }

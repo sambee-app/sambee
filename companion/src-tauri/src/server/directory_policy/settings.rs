@@ -6,6 +6,7 @@ use crate::server::filesystem_search_contract::{default_policy as default_search
 use crate::server::localization::{is_browser_default, valid_regional_locale, LocalizationState};
 use crate::server::models::LocalizationSyncRequest;
 use crate::server::pairing::{PairingState, SettingsAuthority};
+use crate::sync::automatic_runtime::{ActiveNativeEditPolicy, AutomaticNativeEditRuntime};
 use crate::ThemeState;
 use base64::Engine;
 use tauri::Emitter;
@@ -13,6 +14,36 @@ use tauri::Emitter;
 const SETTINGS_VERSION: u32 = 1;
 const SETTINGS_UPDATE_REQUIRED: &str = "settings_update_required";
 const OBSOLETE_LOCALIZATION: &str = "The server sent unresolved localization settings. Update the Sambee server, then sync again.";
+
+pub const MIN_NATIVE_EDIT_STORAGE_BUDGET_GIB: u64 = 1;
+pub const MAX_NATIVE_EDIT_STORAGE_BUDGET_GIB: u64 = 4096;
+pub const MIN_NATIVE_EDIT_CLEANUP_RETENTION_HOURS: u32 = 1;
+pub const MAX_NATIVE_EDIT_CLEANUP_RETENTION_HOURS: u32 = 720;
+pub const BYTES_PER_GIB: u64 = 1024 * 1024 * 1024;
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct NativeEditPolicy {
+    pub storage_budget_gib: u64,
+    pub auto_cleanup_enabled: bool,
+    pub cleanup_retention_hours: u32,
+}
+
+impl NativeEditPolicy {
+    pub fn validate(&self) -> bool {
+        (MIN_NATIVE_EDIT_STORAGE_BUDGET_GIB..=MAX_NATIVE_EDIT_STORAGE_BUDGET_GIB).contains(&self.storage_budget_gib)
+            && (MIN_NATIVE_EDIT_CLEANUP_RETENTION_HOURS..=MAX_NATIVE_EDIT_CLEANUP_RETENTION_HOURS).contains(&self.cleanup_retention_hours)
+    }
+
+    pub fn budget_bytes(&self) -> u64 {
+        self.storage_budget_gib.saturating_mul(BYTES_PER_GIB)
+    }
+
+    #[cfg(any(windows, test))]
+    pub fn cleanup_retention_seconds(&self) -> u64 {
+        u64::from(self.cleanup_retention_hours).saturating_mul(3600)
+    }
+}
 
 #[derive(Clone, Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -74,6 +105,7 @@ struct Receipt {
     localization: Option<Section<Localization>>,
     directory_index: Option<Section<DirectoryPolicy>>,
     filesystem_search: Option<Section<SearchPolicy>>,
+    native_edit: Option<Section<NativeEditPolicy>>,
 }
 
 impl Localization {
@@ -199,7 +231,11 @@ impl Receipt {
         if self.version != SETTINGS_VERSION
             || self.backend_identity.len() != 64
             || !self.backend_identity.bytes().all(|byte| byte.is_ascii_hexdigit())
-            || (self.theme.is_none() && self.localization.is_none() && self.directory_index.is_none() && self.filesystem_search.is_none())
+            || (self.theme.is_none()
+                && self.localization.is_none()
+                && self.directory_index.is_none()
+                && self.filesystem_search.is_none()
+                && self.native_edit.is_none())
         {
             return Err(failure(
                 "Settings receipt is invalid or unsupported. Update the browser and Companion, then retry.",
@@ -255,8 +291,35 @@ impl Receipt {
                 ));
             }
         }
+        if let Some(section) = &self.native_edit {
+            validate_native_edit_section(section)?;
+        }
         Ok(())
     }
+}
+
+fn validate_native_edit_section(section: &Section<NativeEditPolicy>) -> Result<(), ApiError> {
+    if section.version != SETTINGS_VERSION
+        || section.user_scope.is_some()
+        || section.marker.len() != 64
+        || !section.marker.bytes().all(|byte| byte.is_ascii_hexdigit())
+        || !section.payload.validate()
+    {
+        return Err(failure(
+            "Native editing policy is invalid. Correct server settings and retry. Automatic cleanup stays unchanged.",
+        ));
+    }
+    Ok(())
+}
+
+pub(super) fn validate_applied_native_edit(applied: &Applied<NativeEditPolicy>) -> Result<(), ApiError> {
+    validate_origin(&applied.origin)?;
+    if applied.backend_identity.len() != 64 || !applied.backend_identity.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err(failure(
+            "Saved native editing settings have an invalid backend identity. Retry settings sync or remove native-edit-policy.json.",
+        ));
+    }
+    validate_native_edit_section(&applied.section)
 }
 
 impl ManagedSettings {
@@ -312,6 +375,7 @@ impl ManagedSettings {
             localization: None,
             directory_index: None,
             filesystem_search: None,
+            native_edit: None,
         };
         if let Some(applied) = &self.theme {
             Receipt {
@@ -356,18 +420,137 @@ impl DirectoryPolicyState {
             .map_or_else(default_search_policy, |section| section.section.payload))
     }
 
-    pub fn restore_managed(&self, app: &AppHandle, pairing: &PairingState, localization: &LocalizationState) -> Result<(), ApiError> {
-        let state = self.available_state()?;
-        let legacy = state
-            .stored
-            .managed
-            .directory_index
-            .as_ref()
-            .map(|section| section.origin.as_str())
-            .or_else(|| state.stored.approved.as_ref().map(|receipt| receipt.origin.as_str()));
-        pairing.migrate_settings_authority(legacy).map_err(|message| failure(&message))?;
-        let managed_theme = state.stored.managed.theme.is_some();
-        drop(state);
+    /// Reconcile `AutomaticNativeEditRuntime`'s live managed policy with the
+    /// persisted `native_edit` section and the current `SettingsAuthority`.
+    pub async fn sync_native_edit_runtime(&self, app: &AppHandle, pairing: &PairingState) {
+        if let Some(runtime) = app.try_state::<AutomaticNativeEditRuntime>().map(|r| r.inner().clone()) {
+            self.sync_native_edit_runtime_with(&runtime, pairing).await;
+        }
+    }
+
+    pub(crate) async fn sync_native_edit_runtime_with(&self, runtime: &AutomaticNativeEditRuntime, pairing: &PairingState) {
+        let _sync = self.native_edit_runtime_sync.lock().await;
+        self.sync_native_edit_runtime_locked(runtime, pairing).await;
+    }
+
+    /// Confirm pairing and reconcile the live `native_edit` runtime under the
+    /// same serialization lock as unpairing so a concurrent unpair + re-pair
+    /// cannot bind an old cached policy to the new authority generation.
+    pub async fn confirm_pairing_and_sync(
+        &self,
+        pairing_id: &str,
+        origin: &str,
+        app: &AppHandle,
+        pairing: &PairingState,
+    ) -> Result<String, String> {
+        let runtime = app.try_state::<AutomaticNativeEditRuntime>().map(|r| r.inner().clone());
+        self.confirm_pairing_and_sync_with(pairing_id, origin, runtime.as_ref(), pairing)
+            .await
+    }
+
+    pub(crate) async fn confirm_pairing_and_sync_with(
+        &self,
+        pairing_id: &str,
+        origin: &str,
+        runtime: Option<&AutomaticNativeEditRuntime>,
+        pairing: &PairingState,
+    ) -> Result<String, String> {
+        let _sync = self.native_edit_runtime_sync.lock().await;
+        let secret = pairing.confirm(pairing_id, origin)?;
+        if let Some(runtime) = runtime {
+            self.sync_native_edit_runtime_locked(runtime, pairing).await;
+        }
+        Ok(secret)
+    }
+
+    /// Durably clear any cached `native_edit` policy owned by `origin` before
+    /// unpairing it so a replacement server at the same URL must deliver a fresh
+    /// policy, then reconcile the live runtime with the remaining authority.
+    pub async fn unpair_origin_and_sync(&self, origin: &str, app: &AppHandle, pairing: &PairingState) -> Result<(), String> {
+        let runtime = app.try_state::<AutomaticNativeEditRuntime>().map(|r| r.inner().clone());
+        self.unpair_origin_and_sync_with(origin, runtime.as_ref(), pairing).await
+    }
+
+    pub(crate) async fn unpair_origin_and_sync_with(
+        &self,
+        origin: &str,
+        runtime: Option<&AutomaticNativeEditRuntime>,
+        pairing: &PairingState,
+    ) -> Result<(), String> {
+        let _sync = self.native_edit_runtime_sync.lock().await;
+        self.clear_native_edit_for_origin_locked(origin)
+            .map_err(|error| error.to_string())?;
+        pairing.unpair(origin)?;
+        // Defensive sweep in case an already-fetched settings receipt for
+        // `origin` persisted between the pre-unpair clear and `pairing.unpair`.
+        self.clear_native_edit_for_origin_locked(origin)
+            .map_err(|error| error.to_string())?;
+        if let Some(runtime) = runtime {
+            self.sync_native_edit_runtime_locked(runtime, pairing).await;
+        }
+        Ok(())
+    }
+
+    /// Remove `native-edit-policy.json` and clear `state.native_edit` while
+    /// holding `self.state` so file deletion is mutually exclusive with
+    /// `apply_settings_with` writes from any remaining authoritative server.
+    fn clear_native_edit_for_origin_locked(&self, origin: &str) -> Result<(), ApiError> {
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| failure("Settings state is unavailable. Restart the Companion."))?;
+        if state.native_edit.as_ref().is_some_and(|applied| applied.origin == origin) {
+            remove_native_edit_policy(&self.directory)?;
+            state.native_edit = None;
+            state.failed_sections.remove("native_edit");
+            state.message = state.failed_sections.values().next().cloned();
+            if state.failed_sections.is_empty() && state.status == "settings_failed" {
+                state.status = if state.stored.approved.is_some() { "applied" } else { "unowned" };
+            }
+        }
+        Ok(())
+    }
+
+    async fn sync_native_edit_runtime_locked(&self, runtime: &AutomaticNativeEditRuntime, pairing: &PairingState) {
+        let stored = match self.state.lock() {
+            Ok(state) if !state.failed_sections.contains_key("native_edit") => state.native_edit.clone(),
+            _ => None,
+        };
+        let authority_snapshot = pairing
+            .settings_authority()
+            .ok()
+            .map(|authority| (authority.origin.clone(), authority.generation));
+        if let (Some(applied), Some((Some(auth_origin), generation))) = (stored, authority_snapshot) {
+            if auth_origin == applied.origin && pairing.is_origin_paired(&applied.origin) {
+                runtime
+                    .apply_managed_policy(ActiveNativeEditPolicy {
+                        policy: applied.section.payload,
+                        origin: applied.origin,
+                        authority_generation: generation,
+                    })
+                    .await;
+                return;
+            }
+        }
+        runtime.reconcile_policy_authority(pairing).await;
+    }
+
+    pub async fn restore_managed(&self, app: &AppHandle, pairing: &PairingState, localization: &LocalizationState) -> Result<(), ApiError> {
+        let (legacy, managed_theme) = {
+            let state = self.available_state()?;
+            let legacy = state
+                .stored
+                .managed
+                .directory_index
+                .as_ref()
+                .map(|section| section.origin.clone())
+                .or_else(|| state.stored.approved.as_ref().map(|receipt| receipt.origin.clone()));
+            (legacy, state.stored.managed.theme.is_some())
+        };
+        pairing
+            .migrate_settings_authority(legacy.as_deref())
+            .map_err(|message| failure(&message))?;
+        self.sync_native_edit_runtime(app, pairing).await;
         let result = self.restore_user_sections(
             |theme| {
                 app.state::<ThemeState>()
@@ -450,7 +633,10 @@ impl DirectoryPolicyState {
         if let Some(section) = &state.stored.managed.filesystem_search {
             sections.insert("filesystem_search", status_of(section));
         }
-        let results = ["theme", "localization", "directory_index", "filesystem_search"]
+        if let Some(section) = &state.native_edit {
+            sections.insert("native_edit", status_of(section));
+        }
+        let results = ["theme", "localization", "directory_index", "filesystem_search", "native_edit"]
             .into_iter()
             .map(|name| {
                 let result = if state.failed_sections.contains_key(name) {
@@ -554,7 +740,7 @@ impl DirectoryPolicyState {
         if receipt.companion_id != companion_id || receipt.challenge != challenge || receipt.origin != origin {
             return Err(failure("Settings receipt does not match this request. Request a new grant."));
         }
-        {
+        let apply_result = {
             let _authority = require_authority(pairing, origin, Some(generation))?;
             if let Err(error) = receipt.validate() {
                 if receipt
@@ -568,8 +754,13 @@ impl DirectoryPolicyState {
                 }
                 return Err(error);
             }
-            self.apply_settings(receipt, app, localization)?;
-        }
+            self.apply_settings(receipt, app, localization)
+        };
+        // Always sync live runtime policy after apply_settings so a persisted
+        // native_edit section takes effect even if a later section in the same
+        // receipt failed.
+        self.sync_native_edit_runtime(app, pairing).await;
+        apply_result?;
         self.settings_status(Some(origin), pairing)
     }
 
@@ -665,6 +856,7 @@ impl DirectoryPolicyState {
             ("localization", receipt.localization.is_some()),
             ("directory_index", receipt.directory_index.is_some()),
             ("filesystem_search", receipt.filesystem_search.is_some()),
+            ("native_edit", receipt.native_edit.is_some()),
         ] {
             if supplied {
                 state
@@ -675,6 +867,28 @@ impl DirectoryPolicyState {
         let mut proposed = state.stored.clone();
         let identity = receipt.backend_identity.clone();
         let origin = receipt.origin.clone();
+        if let Some(section) = receipt.native_edit {
+            if let Some(old) = state.native_edit.as_ref() {
+                if old.origin == origin
+                    && old.backend_identity == identity
+                    && old.section.marker == section.marker
+                    && old.section.payload != section.payload
+                {
+                    return Err(failure(
+                        "Native editing policy changed without a new marker. Correct server settings.",
+                    ));
+                }
+            }
+            let applied = Applied {
+                section,
+                origin: origin.clone(),
+                backend_identity: identity.clone(),
+            };
+            save_native_edit_policy(&self.directory, &applied)
+                .map_err(|error| failure(&format!("Native editing settings were not saved. {error}")))?;
+            state.native_edit = Some(applied);
+            state.failed_sections.remove("native_edit");
+        }
         if let Some(section) = receipt.filesystem_search {
             if let Some(old) = proposed.managed.filesystem_search.as_ref() {
                 if old.origin == origin
@@ -833,6 +1047,7 @@ mod tests {
                 payload: DirectoryPolicy::defaults().unwrap(),
             }),
             filesystem_search: None,
+            native_edit: None,
         }
     }
 
@@ -1205,5 +1420,240 @@ mod tests {
         assert_eq!(status.sections["theme"].marker, "c".repeat(64));
         assert_eq!(status.sections["directory_index"].marker, "0");
         assert!(!status.sections.contains_key("localization"));
+    }
+
+    #[test]
+    fn native_edit_policy_uses_sibling_file_and_keeps_approved_policy_rollback_safe() {
+        let temporary = tempfile::tempdir().unwrap();
+        let manager = LocalDirectoryManager::new(temporary.path().join("cache")).unwrap();
+        let configuration = temporary.path().join("configuration");
+        let policy = DirectoryPolicyState::open(configuration.clone(), &manager).unwrap();
+        let pairing = PairingState::new();
+        let mut desired = receipt();
+        desired.theme = None;
+        desired.directory_index = None;
+        desired.native_edit = Some(Section {
+            version: SETTINGS_VERSION,
+            marker: "f".repeat(64),
+            user_scope: None,
+            payload: NativeEditPolicy {
+                storage_budget_gib: 64,
+                auto_cleanup_enabled: true,
+                cleanup_retention_hours: 12,
+            },
+        });
+        pairing.set_test_authority(Some(&desired.origin));
+
+        // Validation rejects out-of-range bounds and user-scoped markers.
+        let mut invalid = desired.clone();
+        invalid.native_edit.as_mut().unwrap().payload.storage_budget_gib = 0;
+        assert!(invalid.validate().is_err());
+        invalid.native_edit.as_mut().unwrap().payload.storage_budget_gib = 4097;
+        assert!(invalid.validate().is_err());
+        invalid.native_edit.as_mut().unwrap().payload.storage_budget_gib = 64;
+        invalid.native_edit.as_mut().unwrap().payload.cleanup_retention_hours = 721;
+        assert!(invalid.validate().is_err());
+        invalid.native_edit.as_mut().unwrap().payload.cleanup_retention_hours = 8;
+        invalid.native_edit.as_mut().unwrap().user_scope = Some(uuid::Uuid::new_v4().to_string());
+        assert!(invalid.validate().is_err());
+
+        assert!(desired.validate().is_ok());
+        policy.apply_settings_with(desired.clone(), |_| Ok(()), |_, _| Ok(())).unwrap();
+
+        // Sibling file exists while approved-policy.json contains NO native_edit field
+        // and still deserializes cleanly under strict PersistedPolicy (deny_unknown_fields).
+        assert!(configuration.join(NATIVE_EDIT_POLICY_FILE).exists());
+        let approved_json: serde_json::Value = serde_json::from_slice(&std::fs::read(configuration.join(POLICY_FILE)).unwrap()).unwrap();
+        assert!(approved_json["managed"].get("native_edit").is_none());
+        let _: PersistedPolicy = serde_json::from_value(approved_json).unwrap();
+
+        // Rejects payload mutation without a new marker.
+        let mut reused_marker = desired.clone();
+        reused_marker.native_edit.as_mut().unwrap().payload.cleanup_retention_hours = 24;
+        assert!(policy.apply_settings_with(reused_marker, |_| Ok(()), |_, _| Ok(())).is_err());
+
+        // Survives restart cleanly.
+        drop(policy);
+        let reopened = DirectoryPolicyState::open(configuration.clone(), &manager).unwrap();
+        let status = reopened.settings_status(None, &pairing).unwrap();
+        assert_eq!(status.results["native_edit"], "synchronized");
+        assert_eq!(status.sections["native_edit"].marker, "f".repeat(64));
+
+        // Corrupt native-edit-policy.json fails closed for native_edit without blocking approved-policy.json.
+        drop(reopened);
+        std::fs::write(configuration.join(NATIVE_EDIT_POLICY_FILE), b"{not-json").unwrap();
+        let degraded = DirectoryPolicyState::open(configuration, &manager).unwrap();
+        assert!(!degraded.state.lock().unwrap().blocked);
+        let degraded_status = degraded.settings_status(None, &pairing).unwrap();
+        assert_eq!(degraded_status.results["native_edit"], "delivery_failed");
+        assert_eq!(degraded_status.results["directory_index"], "defaults_active");
+    }
+
+    #[tokio::test]
+    async fn native_edit_runtime_sync_handles_partial_receipt_failure_and_returning_authority() {
+        let temporary = tempfile::tempdir().unwrap();
+        let manager = LocalDirectoryManager::new(temporary.path().join("cache")).unwrap();
+        let configuration = temporary.path().join("configuration");
+        let policy = DirectoryPolicyState::open(configuration, &manager).unwrap();
+        let pairing = std::sync::Arc::new(PairingState::new_with_memory_keychain());
+        let data_dir = temporary.path().join("runtime-data");
+        std::fs::create_dir_all(&data_dir).unwrap();
+        let runtime = AutomaticNativeEditRuntime::new_for_test(&data_dir, Some(std::sync::Arc::clone(&pairing))).unwrap();
+        runtime.start().await.unwrap();
+
+        let mut desired = receipt();
+        desired.directory_index = None;
+        desired.native_edit = Some(Section {
+            version: SETTINGS_VERSION,
+            marker: "e".repeat(64),
+            user_scope: None,
+            payload: NativeEditPolicy {
+                storage_budget_gib: 64,
+                auto_cleanup_enabled: true,
+                cleanup_retention_hours: 12,
+            },
+        });
+        pairing.set_test_authority(Some(&desired.origin));
+
+        // 1. Initial sync succeeds and activates live policy.
+        policy.apply_settings_with(desired.clone(), |_| Ok(()), |_, _| Ok(())).unwrap();
+        policy.sync_native_edit_runtime_with(&runtime, &pairing).await;
+        let initial_summary = runtime.storage_summary().await;
+        assert!(initial_summary.policy_synced);
+        assert_eq!(initial_summary.auto_cleanup_enabled, Some(true));
+        assert_eq!(initial_summary.budget_bytes, Some(64 * BYTES_PER_GIB));
+
+        // 2. Partial receipt failure: native_edit disables cleanup and persists,
+        // then theme fails. sync_native_edit_runtime_with must still apply the
+        // persisted native_edit policy so live state matches settings_status().
+        let mut partial = desired.clone();
+        partial.theme.as_mut().unwrap().marker = "1".repeat(64);
+        partial.native_edit = Some(Section {
+            version: SETTINGS_VERSION,
+            marker: "2".repeat(64),
+            user_scope: None,
+            payload: NativeEditPolicy {
+                storage_budget_gib: 16,
+                auto_cleanup_enabled: false,
+                cleanup_retention_hours: 4,
+            },
+        });
+        let err = policy.apply_settings_with(partial, |_| Err(failure("theme write failed")), |_, _| Ok(()));
+        assert!(err.is_err());
+        policy.sync_native_edit_runtime_with(&runtime, &pairing).await;
+        let after_partial = runtime.storage_summary().await;
+        assert!(after_partial.policy_synced);
+        assert_eq!(after_partial.auto_cleanup_enabled, Some(false));
+        assert_eq!(after_partial.cleanup_retention_hours, Some(4));
+        assert_eq!(after_partial.budget_bytes, Some(16 * BYTES_PER_GIB));
+
+        // 3. Authority moves from Server A -> Server B -> back to Server A
+        // (by unpairing Server B while Server A stayed paired):
+        // moving away clears live policy; unpairing Server B preserves Server A's
+        // cached policy and re-activates it under the new authority generation.
+        pairing.set_test_authority(Some("https://other.example"));
+        policy.sync_native_edit_runtime_with(&runtime, &pairing).await;
+        assert!(!runtime.storage_summary().await.policy_synced);
+
+        policy
+            .unpair_origin_and_sync_with("https://other.example", Some(&runtime), &pairing)
+            .await
+            .unwrap();
+        let restored = runtime.storage_summary().await;
+        assert!(restored.policy_synced);
+        assert_eq!(restored.auto_cleanup_enabled, Some(false));
+        assert_eq!(restored.cleanup_retention_hours, Some(4));
+        assert_eq!(restored.budget_bytes, Some(16 * BYTES_PER_GIB));
+        assert!(policy.directory.join(NATIVE_EDIT_POLICY_FILE).exists());
+
+        // 4. Durable policy-file deletion failure aborts unpair instead of
+        // reporting success while leaving a stale policy file on disk.
+        let policy_file = policy.directory.join(NATIVE_EDIT_POLICY_FILE);
+        std::fs::remove_file(&policy_file).unwrap();
+        std::fs::create_dir(&policy_file).unwrap();
+        let failed_unpair = policy.unpair_origin_and_sync_with(&desired.origin, Some(&runtime), &pairing).await;
+        assert!(failed_unpair.is_err());
+        assert!(
+            pairing.is_origin_paired(&desired.origin),
+            "unpair must not complete when durable policy deletion fails"
+        );
+        std::fs::remove_dir(&policy_file).unwrap();
+        // Recreate a regular file to test successful unpair + concurrent re-pair.
+        std::fs::write(&policy_file, b"{}").unwrap();
+
+        // 5. Explicit unpair of Server A clears its cached policy and deletes
+        // native-edit-policy.json before completing, so a concurrent re-pair
+        // via confirm_pairing_and_sync_with never binds the old policy.
+        let (pairing_id, _, _) = pairing.initiate(&"a".repeat(64), &desired.origin).unwrap();
+        pairing.companion_confirm(&pairing_id).unwrap();
+        let (unpair_result, confirm_result) = tokio::join!(
+            policy.unpair_origin_and_sync_with(&desired.origin, Some(&runtime), &pairing),
+            policy.confirm_pairing_and_sync_with(&pairing_id, &desired.origin, Some(&runtime), &pairing),
+        );
+        unpair_result.unwrap();
+        // Depending on task scheduling either confirm runs after unpair (Ok, fresh
+        // pairing with no old policy) or before unpair (Ok, then unpair clears it);
+        // in BOTH orderings the old cached policy must never survive.
+        confirm_result.unwrap();
+        assert!(!policy_file.exists());
+        assert!(
+            !runtime.storage_summary().await.policy_synced,
+            "old cached policy must never survive explicit unpair + re-pair"
+        );
+        assert_eq!(
+            policy.settings_status(None, &pairing).unwrap().results["native_edit"],
+            "defaults_active"
+        );
+
+        // Ensure Server A is paired again for concurrency test 6.
+        if !pairing.is_origin_paired(&desired.origin) {
+            pairing.set_test_authority(Some(&desired.origin));
+        }
+
+        // 6. Concurrent sync_native_edit_runtime_with calls serialize cleanly and
+        // converge on the latest saved policy even when an unrelated unpair races
+        // with a policy update disabling auto-cleanup.
+        let mut enabled_receipt = desired.clone();
+        enabled_receipt.theme = None;
+        enabled_receipt.native_edit = Some(Section {
+            version: SETTINGS_VERSION,
+            marker: "3".repeat(64),
+            user_scope: None,
+            payload: NativeEditPolicy {
+                storage_budget_gib: 32,
+                auto_cleanup_enabled: true,
+                cleanup_retention_hours: 8,
+            },
+        });
+        policy.apply_settings_with(enabled_receipt, |_| Ok(()), |_, _| Ok(())).unwrap();
+        policy.sync_native_edit_runtime_with(&runtime, &pairing).await;
+        assert_eq!(runtime.storage_summary().await.auto_cleanup_enabled, Some(true));
+
+        let mut disabled_receipt = desired.clone();
+        disabled_receipt.theme = None;
+        disabled_receipt.native_edit = Some(Section {
+            version: SETTINGS_VERSION,
+            marker: "4".repeat(64),
+            user_scope: None,
+            payload: NativeEditPolicy {
+                storage_budget_gib: 32,
+                auto_cleanup_enabled: false,
+                cleanup_retention_hours: 8,
+            },
+        });
+        let held = policy.native_edit_runtime_sync.lock().await;
+        policy.apply_settings_with(disabled_receipt, |_| Ok(()), |_, _| Ok(())).unwrap();
+        let sync_a = policy.unpair_origin_and_sync_with("https://unrelated.example", Some(&runtime), &pairing);
+        let sync_b = policy.sync_native_edit_runtime_with(&runtime, &pairing);
+        drop(held);
+        let (res_a, ()) = tokio::join!(sync_a, sync_b);
+        res_a.unwrap();
+        assert_eq!(runtime.storage_summary().await.auto_cleanup_enabled, Some(false));
+        assert!(
+            policy_file.exists(),
+            "unrelated unpair must not delete remaining authority's policy file"
+        );
+
+        runtime.shutdown().await;
     }
 }

@@ -70,14 +70,13 @@
   "preferences": {
     "title": "Préférences",
     "loading": "Chargement des préférences…",
-    "closeTitle": "Fermer",
     "sections": {
       "pairedBrowsers": "Origines de navigateur de confiance",
       "localization": "Langue et région",
       "startup": "Démarrage",
       "updates": "Mises à jour",
       "notifications": "Notifications",
-      "automaticStorage": "Automatic SMB Storage"
+      "automaticStorage": "Édition native"
     },
     "pairedBrowsersHint": "Ces origines de navigateur de confiance peuvent accéder aux lecteurs locaux par l’intermédiaire de Companion. Si vous supprimez une origine, elle doit demander une nouvelle autorisation.",
     "pairedBrowsersEmpty": "Companion ne fait actuellement confiance à aucune origine de navigateur.",
@@ -155,12 +154,16 @@
       "unpairing": "Suppression en cours…"
     },
     "storageBudget": {
-      "label": "Automatic SMB storage budget (GiB)",
-      "hint": "Limits new automatic SMB working copies. Existing retained and unresolved edits remain available.",
-      "invalid": "Enter a whole or decimal budget from {{min}} to {{max}} GiB.",
+      "hint": "Géré par votre administrateur Sambee dans Paramètres > Administration > Édition native.",
       "status": "{{used}} GiB used of {{budget}} GiB",
-      "unavailable": "Automatic SMB storage status is unavailable. Restart Companion and try again.",
-      "openStatus": "Open Companion status"
+      "unavailable": "L’état du stockage d’édition native est indisponible. Redémarrez Companion et réessayez.",
+      "openStatus": "Open Companion status",
+      "storageLabel": "Utilisation du stockage",
+      "cleanupLabel": "Nettoyage automatique",
+      "usedOnly": "{{used}} Gio utilisés",
+      "cleanupEnabled": "Activé ({{hours}} heures d’inactivité)",
+      "cleanupDisabled": "Désactivé par la politique du serveur",
+      "cleanupWaiting": "Désactivé jusqu’à la synchronisation avec le serveur"
     }
   },
   "common": {
@@ -205,7 +208,7 @@
     },
     "attention": {
       "local_journal_recovery_required": "La synchronisation est suspendue, car Companion n’a pas pu récupérer cette modification locale. Vérifiez l’accès au stockage local et redémarrez Companion.",
-      "storage_budget_invalid": "Définissez une limite de stockage valide dans les préférences de Companion pour reprendre la capture.",
+      "storage_budget_invalid": "Le budget de stockage d’édition native de Companion est invalide. Synchronisez les paramètres d’édition native depuis Sambee ou redémarrez Companion.",
       "working_file_missing": "The retained working file is missing. Companion kept the durable edit state and did not start another download.",
       "working_file_unreadable": "Companion cannot read the retained working file. Keep the copy available and check local storage permissions.",
       "snapshot_missing": "A protected snapshot is missing. Companion kept the working copy and paused unsafe sync.",

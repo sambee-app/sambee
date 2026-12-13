@@ -23,11 +23,11 @@ export interface ToolbarSystemHealthAction {
 export interface ToolbarCompanionStatusAction {
   status: CompanionNativeEditDisplayStatus;
   headline: string;
-  activeEditCount: number | null;
-  onOpen: (restoreFocusEl: HTMLElement) => void;
+  pendingSyncCount: number | null;
+  onOpen: () => void;
 }
 
-const MAX_VISIBLE_ACTIVE_EDITS = 99;
+const MAX_VISIBLE_PENDING_SYNCS = 99;
 
 //
 // DesktopToolbarActions
@@ -66,19 +66,24 @@ export function DesktopToolbarActions({
         })
       : "";
   const syncStatus = companionStatus?.status;
-  const isRoutineSyncStatus = syncStatus === "ready" || syncStatus === "watching" || syncStatus === "waiting" || syncStatus === "syncing";
-  const activeEditCount = isRoutineSyncStatus || syncStatus === "needs_attention" ? (companionStatus?.activeEditCount ?? null) : null;
-  const showCount = isRoutineSyncStatus && activeEditCount !== null && activeEditCount > 0;
+  const isSyncCountStatus =
+    syncStatus === "ready" ||
+    syncStatus === "watching" ||
+    syncStatus === "waiting" ||
+    syncStatus === "syncing" ||
+    syncStatus === "needs_attention";
+  const pendingSyncCount = isSyncCountStatus ? (companionStatus?.pendingSyncCount ?? null) : null;
+  const showCount = pendingSyncCount !== null && pendingSyncCount > 0;
   let companionLabel = "";
   if (companionStatus) {
     companionLabel = translate("fileBrowser.companionStatus.toolbarTooltip", {
       status: translate(`fileBrowser.companionStatus.statuses.${companionStatus.status}`),
       headline: companionStatus.headline,
     });
-    if (activeEditCount !== null) {
-      companionLabel += ` ${translate("fileBrowser.companionStatus.toolbarActiveEditCount", {
-        count: activeEditCount,
-        total: formatLocalizedNumber(activeEditCount),
+    if (pendingSyncCount !== null) {
+      companionLabel += ` ${translate("fileBrowser.companionStatus.toolbarPendingSyncCount", {
+        count: pendingSyncCount,
+        total: formatLocalizedNumber(pendingSyncCount),
       })}`;
     }
   }
@@ -115,7 +120,7 @@ export function DesktopToolbarActions({
         <ToolbarIconButton
           label={companionLabel}
           tooltip={companionLabel}
-          onClick={(event) => companionStatus.onOpen(event.currentTarget)}
+          onClick={companionStatus.onOpen}
           onKeyDown={createEscapeHandler(onEscape)}
           tabIndex={disableTabFocus ? -1 : undefined}
           sx={
@@ -157,9 +162,9 @@ export function DesktopToolbarActions({
               }}
             >
               <bdi dir="ltr">
-                {activeEditCount > MAX_VISIBLE_ACTIVE_EDITS
-                  ? `${formatLocalizedNumber(MAX_VISIBLE_ACTIVE_EDITS)}+`
-                  : formatLocalizedNumber(activeEditCount)}
+                {pendingSyncCount > MAX_VISIBLE_PENDING_SYNCS
+                  ? `${formatLocalizedNumber(MAX_VISIBLE_PENDING_SYNCS)}+`
+                  : formatLocalizedNumber(pendingSyncCount)}
               </bdi>
             </Box>
           )}

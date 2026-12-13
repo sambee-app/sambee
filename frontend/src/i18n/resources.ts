@@ -313,6 +313,10 @@ export const EN_TRANSLATIONS = {
         label: "Directory Indexing",
         description: "Configure the folder index used by quick navigation on SMB and Companion.",
       },
+      adminNativeEdit: {
+        label: "Native Editing",
+        description: "Configure automatic cleanup and local storage limits for desktop editing in Companion.",
+      },
       adminHealthMonitoring: {
         label: "Health Monitoring",
         description: "Choose who sees System health and set alert thresholds.",
@@ -356,6 +360,29 @@ export const EN_TRANSLATIONS = {
       max_results: {
         label: "Maximum results",
         description: "Maximum distinct physical and archive results per search.",
+      },
+    },
+    nativeEdit: {
+      group: "Companion Native Editing Policy",
+      loadFailed: "Could not load native editing settings. Check the backend connection, then retry.",
+      updateRequired: "Update Sambee to configure native editing settings.",
+      saveFailed: "Could not save this native editing setting. Check the value and connection, then retry.",
+      changeNote:
+        "Changes sync automatically to paired Companions. Automatic cleanup removes only confirmed-clean local copies that no application holds open.",
+      validation: "Enter a whole number from {{min}} to {{max}}.",
+      bounds: "{{description}} Default: {{defaultValue}}. Range: {{min}}–{{max}}.",
+      auto_cleanup_enabled: {
+        label: "Automatic cleanup",
+        description: "Stop watching and remove confirmed-clean local copies after inactivity when no application holds the file open.",
+      },
+      cleanup_retention_hours: {
+        label: "Automatic cleanup retention (hours)",
+        description: "Hours of inactivity before Companion removes a confirmed-clean local copy.",
+        inactiveNote: "Inactive while automatic cleanup is off.",
+      },
+      storage_budget_gib: {
+        label: "Storage budget (GiB)",
+        description: "Maximum local storage Companion reserves for SMB working copies and snapshots.",
       },
     },
     healthMonitoring: {
@@ -452,6 +479,8 @@ export const EN_TRANSLATIONS = {
       synchronizing: "Settings are synchronizing. The last valid settings remain active.",
       update_required: "Update Sambee and Companion to use shared settings delivery.",
       searchUpdateRequired: "Update Sambee and Companion to deliver file-system search limits. The last valid policy remains active.",
+      nativeEditUpdateRequired:
+        "Update Sambee and Companion to deliver native editing settings. Automatic cleanup remains disabled until synced.",
       languageUpdateRequired: "Update Sambee Companion to use this language, then retry. The last valid Companion language remains active.",
       directoryPolicyUpdateRequired:
         "Update Sambee Companion to use these directory-search policy values, then retry. The last valid policy and directory search remain available.",
@@ -466,6 +495,7 @@ export const EN_TRANSLATIONS = {
         localization: "Localization",
         directory_index: "Directory indexing policy",
         filesystem_search: "File system search policy",
+        native_edit: "Native editing policy",
       },
     },
     aboutPage: {
@@ -1648,9 +1678,9 @@ export const EN_TRANSLATIONS = {
     },
     companionStatus: {
       toolbarTooltip: "Background sync: {{status}}. {{headline}}",
-      toolbarActiveEditCount_one: "{{total}} active edit.",
-      toolbarActiveEditCount_other: "{{total}} active edits.",
-      dialogTitle: "Background sync",
+      toolbarPendingSyncCount_one: "{{total}} file with unsynced local changes.",
+      toolbarPendingSyncCount_other: "{{total}} files with unsynced local changes.",
+      dialogTitle: "Background Sync",
       dialogDescription: "Check the sync status of SMB files you open in desktop apps.",
       nativeEditUnavailableTitle: "Native SMB editing unavailable",
       statuses: {
@@ -1761,6 +1791,7 @@ export const EN_TRANSLATIONS = {
       },
       sessionReasons: {
         local_copy_removed: "The retained local copy was removed.",
+        local_copy_auto_removed: "The confirmed-clean local copy was automatically removed after inactivity.",
         working_file_missing: "The retained working copy is missing. Restore it or remove the stopped local session.",
         working_file_unreadable: "Companion cannot read the retained working copy. Correct access and retry.",
         snapshot_missing: "A protected edit snapshot is missing. Export any needed local data, or stop watching and discard local edits.",

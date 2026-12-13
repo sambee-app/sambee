@@ -2253,12 +2253,25 @@ impl TargetSession {
 
     /// Evaluate working-copy removal without touching files or app handles.
     pub fn removal_eligibility(&self, check: &RemovalCheck) -> RemovalEligibility {
+        self.removal_eligibility_with_mode(check, true)
+    }
+
+    /// Evaluate whether an active session (watching or stopped) is clean and
+    /// eligible for inactivity-based automatic cleanup.
+    pub fn automatic_cleanup_eligibility(&self, check: &RemovalCheck) -> RemovalEligibility {
+        self.removal_eligibility_with_mode(check, false)
+    }
+
+    fn removal_eligibility_with_mode(&self, check: &RemovalCheck, require_stopped: bool) -> RemovalEligibility {
         let mut blockers = BTreeSet::new();
         if matches!(self.lifecycle, TargetLifecycle::Removed { .. }) {
             blockers.insert(RemovalBlocker::AlreadyRemoved);
         }
-        if self.observation != ObservationState::NotWatching {
+        if require_stopped && self.observation != ObservationState::NotWatching {
             blockers.insert(RemovalBlocker::Watching);
+        }
+        if !require_stopped && self.sync_phase != SyncPhase::Idle {
+            blockers.insert(RemovalBlocker::NeedsAttention);
         }
         if self.pending_capture.is_some() {
             blockers.insert(RemovalBlocker::PendingCapture);
@@ -2328,12 +2341,17 @@ impl TargetSession {
         now: u64,
     ) -> Result<(), AutomaticSyncError> {
         self.require_active()?;
-        if self.removal_eligibility(check) != RemovalEligibility::Eligible || !self.is_free_of_unresolved_work() {
+        let eligibility = match reason {
+            RemovalReason::AutomaticCleanup => self.automatic_cleanup_eligibility(check),
+            RemovalReason::UserRequested | RemovalReason::ConflictDiscarded => self.removal_eligibility(check),
+        };
+        if eligibility != RemovalEligibility::Eligible || !self.is_free_of_unresolved_work() {
             return Err(AutomaticSyncError::InvalidTransition(
-                "only a stopped confirmed-clean target can be removed",
+                "only a confirmed-clean target can be removed",
             ));
         }
         self.attention = None;
+        self.observation = ObservationState::NotWatching;
         self.sync_phase = SyncPhase::Idle;
         if grant_revoked {
             self.grant.wipe_secret();

@@ -391,6 +391,20 @@ describe("companionService native-edit status", () => {
     expect(result.storage?.actions[0]?.id).toBe("remove_stopped_local_copies");
     expect(result).not.toHaveProperty("local_working_path");
     expect(result.sessions[0]).not.toHaveProperty("secret");
+    expect(result.pendingSyncCount).toBeUndefined();
+  });
+
+  it("parses optional pending_sync_count and rejects invalid values", async () => {
+    mockAxiosInstance.get.mockResolvedValueOnce({
+      data: { ...rawStatus, pending_sync_count: 3 },
+    });
+    const parsed = await companionService.getNativeEditStatus(scope);
+    expect(parsed.pendingSyncCount).toBe(3);
+
+    mockAxiosInstance.get.mockResolvedValueOnce({
+      data: { ...rawStatus, pending_sync_count: -1 },
+    });
+    await expect(companionService.getNativeEditStatus(scope)).rejects.toMatchObject({ code: "malformed" });
   });
 
   it("rejects an account-mismatched status response", async () => {

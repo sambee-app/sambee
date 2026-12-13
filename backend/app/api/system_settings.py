@@ -17,9 +17,6 @@ from app.core.system_setting_definitions import DirectoryIndexPolicyScope
 from app.db.database import get_immediate_session, get_session
 from app.models.companion_settings import (
     RegionalLocaleTag,
-    SearchSettingsGrantRead,
-    SearchSettingsMetadata,
-    SearchSettingsReceipt,
     SettingsGrantBinding,
     SettingsGrantRead,
     SettingsGrantRedeem,
@@ -47,6 +44,8 @@ from app.models.system_settings import (
     FilesystemSearchSettingsRead,
     FilesystemSearchSettingUpdate,
     ImageConversionPreferenceUpdate,
+    NativeEditSettingsRead,
+    NativeEditSettingUpdate,
     NetworkSettingsRead,
     NetworkSettingsUpdate,
     NetworkSettingsUpdateResult,
@@ -59,11 +58,13 @@ from app.models.user import User
 from app.models.user_settings import CatalogLanguage
 from app.services.system_settings import (
     FilesystemSearchPolicyError,
+    NativeEditPolicyError,
     build_about_settings_read,
     build_advanced_system_settings_read,
     build_directory_index_settings_read,
     build_file_search_settings_read,
     build_filesystem_search_settings_read,
+    build_native_edit_settings_read,
     build_network_settings_read,
     build_public_support_report_read,
     build_smb_settings_read,
@@ -74,6 +75,7 @@ from app.services.system_settings import (
     update_directory_index_settings,
     update_file_search_settings,
     update_filesystem_search_settings,
+    update_native_edit_settings,
     update_network_settings,
     update_smb_settings,
 )
@@ -90,24 +92,31 @@ def _require_browser_regional_locale(browser_regional_locale: RegionalLocaleTag 
     return browser_regional_locale
 
 
-@router.get("/settings/companion", response_model=SearchSettingsMetadata | SettingsMetadata)
+@router.get("/settings/companion", response_model=SettingsMetadata)
 def get_companion_settings(
     current_user: User = Depends(get_current_user_with_auth_check),
     browser_regional_locale: str = Depends(_require_browser_regional_locale),
     session: Session = Depends(get_session),
     browser_language: CatalogLanguage = "en",
     include_filesystem_search: bool = False,
-) -> SearchSettingsMetadata | SettingsMetadata:
-    from app.services.companion_settings import build_search_settings_metadata, build_settings_metadata
+    include_native_edit: bool = False,
+) -> SettingsMetadata:
+    from app.services.companion_settings import build_settings_metadata
 
-    builder = build_search_settings_metadata if include_filesystem_search else build_settings_metadata
     try:
-        return builder(current_user, session, browser_language, browser_regional_locale)
-    except FilesystemSearchPolicyError as error:
+        return build_settings_metadata(
+            current_user,
+            session,
+            browser_language,
+            browser_regional_locale,
+            include_filesystem_search=include_filesystem_search,
+            include_native_edit=include_native_edit,
+        )
+    except (FilesystemSearchPolicyError, NativeEditPolicyError) as error:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(error)) from error
 
 
-@router.post("/settings/companion/grants", response_model=SearchSettingsGrantRead | SettingsGrantRead)
+@router.post("/settings/companion/grants", response_model=SettingsGrantRead)
 def post_companion_settings_grant(
     payload: SettingsGrantBinding,
     request: Request,
@@ -129,19 +138,19 @@ def post_companion_settings_grant(
             browser_language=browser_language,
             browser_regional_locale=browser_regional_locale,
         )
-    except FilesystemSearchPolicyError as error:
+    except (FilesystemSearchPolicyError, NativeEditPolicyError) as error:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(error)) from error
     assert isinstance(result, SettingsGrantRead)
     return result
 
 
-@router.post("/settings/companion/grants/redeem", response_model=SearchSettingsReceipt | SettingsReceipt)
+@router.post("/settings/companion/grants/redeem", response_model=SettingsReceipt)
 def post_companion_settings_redemption(payload: SettingsGrantRedeem, session: Session = Depends(get_immediate_session)) -> SettingsReceipt:
     from app.services.directory_policy_grants import redeem_directory_policy_grant
 
     try:
         result = redeem_directory_policy_grant(payload, session)
-    except FilesystemSearchPolicyError as error:
+    except (FilesystemSearchPolicyError, NativeEditPolicyError) as error:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(error)) from error
     assert isinstance(result, SettingsReceipt)
     return result
@@ -220,6 +229,31 @@ async def put_filesystem_search_settings(
     try:
         return update_filesystem_search_settings(payload, updated_by_user_id=current_user.id, session=session)
     except FilesystemSearchPolicyError as error:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(error)) from error
+
+
+@router.get("/settings/native-edit", response_model=NativeEditSettingsRead)
+async def get_native_edit_settings(
+    current_user: User = Depends(require_capability(Capability.ACCESS_ADMIN_SETTINGS)),
+    session: Session = Depends(get_session),
+) -> NativeEditSettingsRead:
+    set_user(current_user.username)
+    try:
+        return build_native_edit_settings_read(session)
+    except NativeEditPolicyError as error:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(error)) from error
+
+
+@router.put("/settings/native-edit", response_model=NativeEditSettingUpdate)
+async def put_native_edit_settings(
+    payload: NativeEditSettingUpdate,
+    session: Session = Depends(get_immediate_session),
+    current_user: User = Depends(require_capability(Capability.ACCESS_ADMIN_SETTINGS)),
+) -> NativeEditSettingUpdate:
+    set_user(current_user.username)
+    try:
+        return update_native_edit_settings(payload, updated_by_user_id=current_user.id, session=session)
+    except NativeEditPolicyError as error:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(error)) from error
 
 

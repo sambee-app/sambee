@@ -52,14 +52,13 @@
   "preferences": {
     "title": "Preferências",
     "loading": "Carregando as preferências…",
-    "closeTitle": "Fechar",
     "sections": {
       "pairedBrowsers": "Origens confiáveis do navegador",
       "localization": "Idioma e região",
       "startup": "Inicialização",
       "updates": "Atualizações",
       "notifications": "Notificações",
-      "automaticStorage": "Automatic SMB Storage"
+      "automaticStorage": "Edição nativa"
     },
     "pairedBrowsersHint": "Estas origens confiáveis do navegador podem acessar unidades locais por meio de Companion. Ao remover uma origem, ela precisará pedir autorização novamente.",
     "pairedBrowsersEmpty": "Companion ainda não confia em nenhuma origem do navegador.",
@@ -137,12 +136,16 @@
       "unpairing": "Remoção em curso…"
     },
     "storageBudget": {
-      "label": "Automatic SMB storage budget (GiB)",
-      "hint": "Limits new automatic SMB working copies. Existing retained and unresolved edits remain available.",
-      "invalid": "Enter a whole or decimal budget from {{min}} to {{max}} GiB.",
+      "hint": "Gerenciado pelo administrador do Sambee em Configurações > Administração > Edição nativa.",
       "status": "{{used}} GiB used of {{budget}} GiB",
-      "unavailable": "Automatic SMB storage status is unavailable. Restart Companion and try again.",
-      "openStatus": "Open Companion status"
+      "unavailable": "O status de armazenamento da edição nativa não está disponível. Reinicie o Companion e tente novamente.",
+      "openStatus": "Open Companion status",
+      "storageLabel": "Uso de armazenamento",
+      "cleanupLabel": "Limpeza automática",
+      "usedOnly": "{{used}} GiB usados",
+      "cleanupEnabled": "Ativada ({{hours}} horas de inatividade)",
+      "cleanupDisabled": "Desativada pela política do servidor",
+      "cleanupWaiting": "Desativada até sincronizar do servidor"
     }
   },
   "common": {
@@ -205,7 +208,7 @@
     },
     "attention": {
       "local_journal_recovery_required": "A sincronização foi suspensa porque o Companion não conseguiu recuperar esta edição local. Verifique o acesso ao armazenamento local e reinicie o Companion.",
-      "storage_budget_invalid": "Defina um limite de armazenamento válido nas preferências do Companion para retomar a captura.",
+      "storage_budget_invalid": "O limite de armazenamento de edição nativa do Companion é inválido. Sincronize as configurações de edição nativa do Sambee ou reinicie o Companion.",
       "working_file_missing": "The retained working file is missing. Companion kept the durable edit state and did not start another download.",
       "working_file_unreadable": "Companion cannot read the retained working file. Keep the copy available and check local storage permissions.",
       "snapshot_missing": "A protected snapshot is missing. Companion kept the working copy and paused unsafe sync.",
