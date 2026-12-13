@@ -6,21 +6,13 @@
     "pairingTitle": "Sambee Companion — ペアリング要求",
     "appPickerTitle": "Sambee Companion — アプリの選択",
     "authenticationTitle": "Sambee の認証",
-    "trayStatusAttention": "Companion · 同期に対応が必要",
-    "trayStatusSyncing": "Companion · 同期中",
-    "trayStatusWaiting": "Companion · 同期待機中",
-    "trayStatusWatching": "Companion · ローカルコピーを監視中",
-    "trayStatusReady": "Companion · 準備完了",
-    "traySessionAttention": "対応が必要: {{filename}}",
-    "traySessionSyncing": "同期中: {{filename}}",
-    "traySessionWaiting": "undefined: {{filename}}",
-    "traySessionWatching": "監視中: {{filename}}",
-    "traySessionStopped": "監視停止中: {{filename}}",
-    "trayMoreCopies": "+{{count}} more retained copies",
-    "trayMigrationAttention": "Legacy edit recovery needs attention",
+    "trayStatusAttention": "バックグラウンド同期 · 対応が必要（{{count}}）",
+    "trayStatusSyncing": "バックグラウンド同期 · 同期中（{{count}}）",
+    "trayStatusWaiting": "バックグラウンド同期 · 同期待機中（{{count}}）",
+    "trayStatusWatching": "バックグラウンド同期 · 監視中（{{count}}）",
+    "trayStatusReady": "バックグラウンド同期 · 準備完了",
     "statusTitle": "Sambee Companion — Companion の状態",
-    "nativeExportDialogTitle": "Export edited copy",
-    "trayRecoveryAttention": "ローカルの回復に関する問題への対応が必要です"
+    "nativeExportDialogTitle": "Export edited copy"
   },
   "pairing": {
     "title": "ブラウザーのオリジンを確認",
@@ -175,11 +167,11 @@
   },
   "nativeEditStatus": {
     "title": "Companion の状態",
-    "subtitle": "Automatic SMB edits and retained local copies",
+    "subtitle": "デスクトップアプリで開いた SMB ファイルの同期状態です。",
     "loading": "Loading Companion status…",
-    "runtimeUnavailable": "Automatic native-edit status is unavailable. Local Drives and native app selection remain available.",
-    "windowsOnly": "Automatic SMB native editing requires Windows. Local-drive editing remains available.",
-    "summary": "Companion reads durable runtime state; a browser is not required.",
+    "runtimeUnavailable": "バックグラウンド同期の状態を取得できません。ローカルドライブおよびデスクトップアプリの選択は引き続き利用できます。",
+    "windowsOnly": "共有ファイルをデスクトップアプリで自動編集するには Windows が必要です。ローカルドライブでの編集は引き続き利用できます。",
+    "summary": "Sambee を閉じている間も、Companion はローカルコピーを追跡します。",
     "overall": {
       "needs_attention": "同期に対応が必要",
       "syncing": "同期中",
@@ -189,8 +181,15 @@
       "legacy_recovery_needs_attention": "旧バージョンの編集の復元に対応が必要です"
     },
     "sessions": {
-      "title": "Retained copies",
-      "empty": "No automatic native-edit copies are retained."
+      "title": "現在のファイル",
+      "titleCount": "現在のファイル（{{total}}）",
+      "matches": "現在のファイル {{total}} 件のうち {{matched}} 件",
+      "recentTitle": "最近のファイル",
+      "recentCount": "最近のファイル（{{total}}）",
+      "search": "ファイル名で検索",
+      "clearSearch": "検索をクリア",
+      "noMatches": "この名前に一致するファイルはありません。",
+      "empty": "現在または最近のファイルはありません。"
     },
     "sessionStates": {
       "watching": "監視中",
@@ -202,28 +201,37 @@
       "sync_complete": "同期完了"
     },
     "session": {
-      "localName": "ローカル名: {{name}}。",
-      "changedAt": "状態変更: {{time}}",
-      "storage": "{{size}} を保持中。{{reclaimable}} は安全に解放できます。"
+      "localName": "ローカル名: {{name}}。Companion がオペレーティングシステムに合わせてこの名前を調整しました。",
+      "changedAt": "更新日時: {{time}}",
+      "storage": "ローカルコピー: {{size}}（{{reclaimable}} 解放可能）",
+      "retainedSize": "ローカルコピー: {{size}}",
+      "staleCopy": "このローカルコピーは現在の共有ファイルと一致しない場合があります。",
+      "review": "確認",
+      "watchingExplanation": "Companion がこのファイルを監視しており、保存すると変更を同期します。",
+      "syncCompleteExplanation": "最新の保存バージョンは同期済みです。今後の保存も Companion が同期します。",
+      "syncingExplanation": "保存した最新の変更を同期しています…",
+      "waitingExplanation": "保存した変更が同期待ちです。",
+      "stoppedExplanation": "同期は一時停止しています。ローカルコピーはお使いのコンピューターに残りますが、新しい保存は同期されません。",
+      "removedExplanation": "ローカルコピーはお使いのコンピューターから削除されました。"
     },
     "attention": {
-      "local_journal_recovery_required": "Companion がローカルの編集内容を復元できなかったため、同期を一時停止しました。ローカル ストレージへのアクセスを確認し、Companion を再起動してください。",
-      "storage_budget_invalid": "Companion のネイティブ編集用ストレージ上限が無効です。Sambee からネイティブ編集設定を同期するか、Companion を再起動してください。",
-      "working_file_missing": "The retained working file is missing. Companion kept the durable edit state and did not start another download.",
-      "working_file_unreadable": "Companion cannot read the retained working file. Keep the copy available and check local storage permissions.",
-      "snapshot_missing": "A protected snapshot is missing. Companion kept the working copy and paused unsafe sync.",
-      "authorization_recovery_required": "Companion paused sync because saved authorization needs renewal. Resume the same editing session from Sambee.",
-      "destination_revision_changed": "The SMB connection now points to a different destination. The old edit remains local and can be exported.",
-      "content_conflict": "The SMB file changed after the last verified version. The local edit was kept and the SMB original was not overwritten.",
-      "remote_state_unverified": "Companion cannot currently verify the SMB version. It will retry, or you can export the retained copy.",
-      "storage_budget_unavailable": "The working-copy storage budget is exhausted. Existing copies can still sync.",
-      "storage_free_space_unavailable": "Free disk space is too low for a new protected copy or snapshot. Existing unresolved data was kept.",
-      "write_access_revoked": "SMB ファイルへの書き込み権限が取り消されました。再試行ではアクセスを復元できません。管理者に連絡し、必要に応じて保持された編集済みコピーをダウンロードしてください。"
+      "local_journal_recovery_required": "Companion がこのファイルを回復できなかったため、同期が一時停止されています。ローカルストレージへのアクセスを確認し、Companion を再起動してください。",
+      "storage_budget_invalid": "ローカルストレージ上限が無効です。Sambee から設定を同期するか、Companion を再起動してください。",
+      "working_file_missing": "ローカルコピーが見つかりません。Companion は同期記録を保持し、新しいコピーはダウンロードしませんでした。",
+      "working_file_unreadable": "Companion はローカルコピーを読み取れません。ファイルのアクセス権を確認して、もう一度お試しください。",
+      "snapshot_missing": "保存された変更のコピーが見つかりません。Companion はローカルファイルを保持し、同期を一時停止しました。",
+      "authorization_recovery_required": "このファイルに対する Sambee のサインインの有効期限が切れました。同期を続けるには、編集を再開するか、Sambee でファイルを開き直してください。",
+      "destination_revision_changed": "共有ファイルの場所が変更されました。ローカルコピーはお使いのコンピューターに残っており、エクスポートできます。",
+      "content_conflict": "共有ファイルがサーバー上で変更されました。ローカルの変更は保持され、共有ファイルは上書きされませんでした。",
+      "remote_state_unverified": "Companion はサーバー上の共有ファイルを確認できませんでした。自動的に再試行されますが、ローカルコピーをエクスポートすることもできます。",
+      "storage_budget_unavailable": "ローカルコピー用のストレージがいっぱいです。既存のコピーは引き続き同期できます。",
+      "storage_free_space_unavailable": "お使いのコンピューターのディスク空き容量が不足しています。既存の未同期の変更は保持されました。",
+      "write_access_revoked": "この共有ファイルに変更を保存する権限がなくなりました。管理者に連絡し、必要に応じて編集済みコピーをダウンロードしてください。"
     },
     "localSafety": {
-      "verified_safe": "ローカル編集は利用でき、Companion により安全と確認されています。",
-      "unverified": "編集はローカルに保持されていますが、Companion は安全に削除できることを確認していません。",
-      "unavailable": "Companion はローカル編集を確認できません。保持されたコピーを削除しないでください。"
+      "verified_safe": "Companion により、このローカルコピーが安全であることが確認されました。",
+      "unverified": "このローカルコピーはお使いのコンピューターにありますが、安全に削除できるかどうか Companion で確認されていません。",
+      "unavailable": "Companion はこのローカルコピーを確認できません。削除しないでください。"
     },
     "appUse": {
       "checking": "このコピーを使用中のアプリを確認しています…",
@@ -232,7 +240,8 @@
       "unavailable": "アプリ確認を利用できません"
     },
     "storage": {
-      "title": "保持中のローカルストレージ",
+      "title": "ローカルコピー",
+      "help": "Companion は共有ファイルのローカルコピーをお使いのコンピューターに保存します。ローカルコピーを変更せずに現在の共有ファイルを確認するには、Sambee でファイルを開いてください。",
       "usage": "{{budget}} 中 {{used}} 使用",
       "unavailable": "利用不可",
       "bytes": "{{value}} B",
@@ -242,52 +251,51 @@
       "removed": "{{name}} を削除しました。",
       "kept": "{{name}} を保持しました。{{reason}}",
       "reasons": {
-        "watching": "the copy is still watching",
-        "working_file_missing": "the working file is missing",
-        "digest_mismatch": "the file changed after confirmation",
-        "app_in_use": "an application is using it",
-        "check_inconclusive": "the safety check was inconclusive",
-        "pending_capture": "a capture is pending",
-        "pending_snapshot": "an unresolved snapshot remains",
-        "uncertain_publication": "the SMB result is uncertain",
-        "local_only_pause": "the copy is explicitly local-only",
-        "needs_attention": "recovery is required",
-        "no_confirmed_baseline": "there is no confirmed baseline",
+        "watching": "Companion がこのコピーを引き続き監視しています。",
+        "working_file_missing": "ローカルコピーが見つかりません。",
+        "digest_mismatch": "このコピーには未同期の変更があります。",
+        "app_in_use": "デスクトップアプリがこのコピーを使用中です。",
+        "check_inconclusive": "Companion は安全に削除できるか確認できませんでした。",
+        "pending_capture": "Companion が保存された変更をまだ準備しています。",
+        "pending_snapshot": "保存された変更がまだ同期待ちです。",
+        "uncertain_publication": "以前の保存を確認できませんでした。",
+        "local_only_pause": "このコピーはローカル専用として一時停止しています。",
+        "needs_attention": "先に対応が必要です。",
+        "no_confirmed_baseline": "Companion は共有ファイルと一致するか確認できません。",
         "already_removed": "it was already removed",
-        "unknown": "the copy is not safe to remove"
+        "unknown": "安全に削除できません。"
       },
-      "breakdown": "関連ファイル: {{siblings}} · 解放可能: {{reclaimable}}",
-      "additionalRetainedTitle": "その他の保持中のローカルコピー ({{count}})"
+      "breakdown": "その他のローカルファイル: {{siblings}} · 解放できる容量: {{reclaimable}}"
     },
     "migrations": {
       "title": "Legacy edit recovery",
-      "description": "A previous manual edit was imported without uploading or opening the old Done Editing window. Export it for safety, or explicitly discard it.",
+      "description": "以前の手動編集がアップロードされずに取り込まれました。安全のためコピーをエクスポートするか、破棄してください。",
       "discard": "Discard legacy copy"
     },
     "actions": {
       "stop_watching": "監視を停止",
       "resume_watching": "監視を再開",
       "retry_sync": "同期を再試行",
-      "check_publication_status": "公開状態を確認",
+      "check_publication_status": "保存状態を確認",
       "download_edited_copy": "編集済みコピーをダウンロード",
       "save_as_copy": "コピーとして保存",
       "keep_local_copy_only": "ローカルコピーのみ保持",
       "remove_local_copy": "ローカルコピーを削除",
-      "remove_stopped_local_copies": "監視停止中のローカルコピーを削除",
+      "remove_stopped_local_copies": "ローカルコピーを削除",
       "refresh": "Refresh",
       "refreshing": "Refreshing…",
       "working": "Working…",
       "discard_local_edits": "ローカルの編集を破棄",
-      "resume_editing_session": "編集セッションを再開"
+      "resume_editing_session": "編集を再開"
     },
     "messages": {
-      "copyChanged": "ローカル コピーが変更されました。続行する前に Companion のステータスを更新し、現在のコピーを確認してください。",
-      "waitingForApp": "Saved locally · waiting for the app. Sync retries automatically; closing the document can help.",
-      "uncertainPublication": "The SMB publication result is unknown. Companion can check its receipt without sending another upload.",
-      "localOnly": "This copy remains local-only. Later saves are not uploaded automatically.",
-      "exportFinished": "{{name}} のダウンロードを開始しました。",
-      "actionCompleted": "Companion がリクエストを受け付けました。更新後のセッション状態を確認してください。",
-      "conflictCopyCreated": "競合コピーを {{path}} に保存しました。"
+      "copyChanged": "ローカルコピーが変更されました。続行する前に Companion の状態を更新し、ファイルを確認してください。",
+      "waitingForApp": "アプリでの保存完了を待っています。同期は自動的に再試行されますが、ファイルを閉じると解決する場合があります。",
+      "uncertainPublication": "前回の保存が完了したかどうかを Sambee が確認できませんでした。Companion は再アップロードせずに保存状態を確認できます。",
+      "localOnly": "同期はローカル専用として一時停止しています。新しい保存は自動的にアップロードされません。",
+      "exportFinished": "{{name}} のコピーをエクスポートしました。",
+      "actionCompleted": "Companion がリクエストを受け付け、状態を更新しました。",
+      "conflictCopyCreated": "別のコピーを {{path}} に保存しました。"
     },
     "errors": {
       "actionFailed": "Companion はこの操作を完了できませんでした。Companion の状態を確認して再試行してください。",
@@ -295,18 +303,18 @@
     },
     "confirm": {
       "title": "Companion 操作の確認",
-      "body": "この操作により、保持中のローカルコピーの回復状態が変更されます。削除または破棄を行う前に、対象のドキュメントを閉じてください。",
+      "body": "ローカルコピーに対して Companion がこの操作を実行することを確認してください。",
       "continue": "続行",
-      "closeDocumentsFirst": "続行する前に、対象のドキュメントをデスクトップアプリで閉じてください。",
-      "localVersionToDiscard": "破棄するローカルバージョン: {{name}}",
-      "estimatedReclaimed": "解放される推定容量: {{size}}",
-      "discardWithoutCopyAck": "ローカルの編集を別の場所に保存したか、破棄に同意します。"
+      "closeDocumentsFirst": "続行する前に、対象のファイルをデスクトップアプリで閉じてください。",
+      "localVersionToDiscard": "破棄するローカルファイル: {{name}}",
+      "estimatedReclaimed": "解放予定の容量: {{size}}",
+      "discardWithoutCopyAck": "ローカルの変更を別の場所に保存したか、破棄することに同意します。"
     },
-    "noActionsNeeded": "No recovery action is currently required for these retained copies.",
+    "noActionsNeeded": "現在のファイルに対応は必要ありません。",
     "recovery": {
       "title": "ローカル回復の確認が必要",
-      "description": "Companion は起動時に {{count}} 件のローカル回復の問題を検出しました（破損したジャーナル、未検証のキャプチャ、ストレージアクセスエラーなど）。Companion のログを確認し、Sambee Companion サポートリファレンスの手動ローカル回復手順に従ってください。"
+      "description": "Companion は起動時に {{count}} 件のローカル回復の問題を検出しました（破損したローカル記録やストレージアクセスエラーなど）。Companion のログを確認し、Sambee Companion サポートリファレンスの手動ローカル回復手順に従ってください。"
     },
-    "legacyRecoverySummary": "この通知を消すには、下の旧バージョンの項目をエクスポートまたは破棄してください。現在進行中の同期セッションには問題ありません。"
+    "legacyRecoverySummary": "この通知を消すには、下の旧バージョンの項目をエクスポートまたは破棄してください。現在のファイルに対応が必要なものはありません。"
   }
 }

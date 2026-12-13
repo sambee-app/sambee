@@ -6,21 +6,13 @@
     "pairingTitle": "Sambee Companion — Koppelverzoek",
     "appPickerTitle": "Sambee Companion — App kiezen",
     "authenticationTitle": "Sambee-verificatie",
-    "trayStatusAttention": "Companion · Synchronisatie heeft aandacht nodig",
-    "trayStatusSyncing": "Companion · Synchroniseren",
-    "trayStatusWaiting": "Companion · Wachten op synchronisatie",
-    "trayStatusWatching": "Companion · Lokale kopie wordt bewaakt",
-    "trayStatusReady": "Companion · Gereed",
-    "traySessionAttention": "Aandacht nodig: {{filename}}",
-    "traySessionSyncing": "Synchroniseren: {{filename}}",
-    "traySessionWaiting": "undefined: {{filename}}",
-    "traySessionWatching": "Bewaken: {{filename}}",
-    "traySessionStopped": "Niet bewaken: {{filename}}",
-    "trayMoreCopies": "+{{count}} more retained copies",
-    "trayMigrationAttention": "Legacy edit recovery needs attention",
+    "trayStatusAttention": "Achtergrondsynchronisatie · Aandacht nodig ({{count}})",
+    "trayStatusSyncing": "Achtergrondsynchronisatie · Synchroniseren ({{count}})",
+    "trayStatusWaiting": "Achtergrondsynchronisatie · Wachten op synchronisatie ({{count}})",
+    "trayStatusWatching": "Achtergrondsynchronisatie · Bewaken ({{count}})",
+    "trayStatusReady": "Achtergrondsynchronisatie · Gereed",
     "statusTitle": "Sambee Companion — Companion-status",
-    "nativeExportDialogTitle": "Export edited copy",
-    "trayRecoveryAttention": "Lokale herstelproblemen vereisen aandacht"
+    "nativeExportDialogTitle": "Export edited copy"
   },
   "pairing": {
     "title": "Bevestig de herkomst van dit browserverzoek",
@@ -175,11 +167,11 @@
   },
   "nativeEditStatus": {
     "title": "Companion-status",
-    "subtitle": "Automatic SMB edits and retained local copies",
+    "subtitle": "Synchronisatiestatus van SMB-bestanden die je in bureaubladapps opent.",
     "loading": "Loading Companion status…",
-    "runtimeUnavailable": "Automatic native-edit status is unavailable. Local Drives and native app selection remain available.",
-    "windowsOnly": "Automatic SMB native editing requires Windows. Local-drive editing remains available.",
-    "summary": "Companion reads durable runtime state; a browser is not required.",
+    "runtimeUnavailable": "De status van achtergrondsynchronisatie is niet beschikbaar. Lokale schijven en het kiezen van een bureaubladapp blijven beschikbaar.",
+    "windowsOnly": "Automatisch bewerken van gedeelde bestanden in bureaubladapps vereist Windows. Bewerken op lokale schijven blijft beschikbaar.",
+    "summary": "Companion houdt lokale kopieën bij, ook wanneer Sambee is gesloten.",
     "overall": {
       "needs_attention": "Synchronisatie heeft aandacht nodig",
       "syncing": "Synchroniseren",
@@ -189,8 +181,15 @@
       "legacy_recovery_needs_attention": "Herstel van oudere bewerkingen heeft aandacht nodig"
     },
     "sessions": {
-      "title": "Retained copies",
-      "empty": "No automatic native-edit copies are retained."
+      "title": "Huidige bestanden",
+      "titleCount": "Huidige bestanden ({{total}})",
+      "matches": "{{matched}} van {{total}} huidige bestanden",
+      "recentTitle": "Recente bestanden",
+      "recentCount": "Recente bestanden ({{total}})",
+      "search": "Zoeken op bestandsnaam",
+      "clearSearch": "Zoekopdracht wissen",
+      "noMatches": "Geen bestanden komen overeen met deze naam.",
+      "empty": "Geen huidige of recente bestanden."
     },
     "sessionStates": {
       "watching": "Bewaken",
@@ -202,28 +201,37 @@
       "sync_complete": "Synchronisatie voltooid"
     },
     "session": {
-      "localName": "Lokale naam: {{name}}.",
-      "changedAt": "Status gewijzigd: {{time}}",
-      "storage": "{{size}} bewaard; {{reclaimable}} kan veilig worden vrijgemaakt."
+      "localName": "Lokale naam: {{name}}. Companion heeft deze naam aangepast voor je besturingssysteem.",
+      "changedAt": "Bijgewerkt: {{time}}",
+      "storage": "Lokale kopie: {{size}} ({{reclaimable}} kan worden vrijgemaakt)",
+      "retainedSize": "Lokale kopie: {{size}}",
+      "staleCopy": "Deze lokale kopie komt mogelijk niet overeen met het huidige gedeelde bestand.",
+      "review": "Controleren",
+      "watchingExplanation": "Companion bewaakt dit bestand en synchroniseert wijzigingen wanneer je opslaat.",
+      "syncCompleteExplanation": "Je laatst opgeslagen versie is gesynchroniseerd. Companion synchroniseert toekomstige opslagacties.",
+      "syncingExplanation": "Je laatst opgeslagen wijzigingen worden gesynchroniseerd…",
+      "waitingExplanation": "Je opgeslagen wijzigingen wachten op synchronisatie.",
+      "stoppedExplanation": "Synchronisatie is gepauzeerd. De lokale kopie blijft op je computer staan en nieuwe opslagacties worden niet gesynchroniseerd.",
+      "removedExplanation": "De lokale kopie is van je computer verwijderd."
     },
     "attention": {
-      "local_journal_recovery_required": "De synchronisatie is onderbroken omdat Companion deze lokale bewerking niet kon herstellen. Controleer de toegang tot de lokale opslag en start Companion opnieuw.",
-      "storage_budget_invalid": "Het Companion-opslagbudget voor lokaal bewerken is ongeldig. Synchroniseer de instellingen voor lokaal bewerken vanuit Sambee of herstart Companion.",
-      "working_file_missing": "The retained working file is missing. Companion kept the durable edit state and did not start another download.",
-      "working_file_unreadable": "Companion cannot read the retained working file. Keep the copy available and check local storage permissions.",
-      "snapshot_missing": "A protected snapshot is missing. Companion kept the working copy and paused unsafe sync.",
-      "authorization_recovery_required": "Companion paused sync because saved authorization needs renewal. Resume the same editing session from Sambee.",
-      "destination_revision_changed": "The SMB connection now points to a different destination. The old edit remains local and can be exported.",
-      "content_conflict": "The SMB file changed after the last verified version. The local edit was kept and the SMB original was not overwritten.",
-      "remote_state_unverified": "Companion cannot currently verify the SMB version. It will retry, or you can export the retained copy.",
-      "storage_budget_unavailable": "The working-copy storage budget is exhausted. Existing copies can still sync.",
-      "storage_free_space_unavailable": "Free disk space is too low for a new protected copy or snapshot. Existing unresolved data was kept.",
-      "write_access_revoked": "De schrijftoegang tot het SMB-bestand is ingetrokken. Opnieuw proberen kan de toegang niet herstellen; neem contact op met uw beheerder en download zo nodig de bewaarde bewerkte kopie."
+      "local_journal_recovery_required": "Synchronisatie is gepauzeerd omdat Companion dit bestand niet kon herstellen. Controleer de toegang tot lokale opslag en start Companion opnieuw op.",
+      "storage_budget_invalid": "De lokale opslaglimiet is ongeldig. Synchroniseer de instellingen vanuit Sambee of start Companion opnieuw op.",
+      "working_file_missing": "De lokale kopie ontbreekt. Companion heeft je synchronisatiegegevens bewaard en geen nieuwe kopie gedownload.",
+      "working_file_unreadable": "Companion kan de lokale kopie niet lezen. Controleer de bestandsrechten en probeer het opnieuw.",
+      "snapshot_missing": "Een opgeslagen kopie van je wijzigingen ontbreekt. Companion heeft het lokale bestand bewaard en de synchronisatie gepauzeerd.",
+      "authorization_recovery_required": "Je aanmelding bij Sambee is verlopen voor dit bestand. Hervat het bewerken of open het bestand opnieuw in Sambee om verder te synchroniseren.",
+      "destination_revision_changed": "De locatie van het gedeelde bestand is gewijzigd. Je lokale kopie staat nog op je computer en kan worden geëxporteerd.",
+      "content_conflict": "Het gedeelde bestand is op de server gewijzigd. Je lokale wijzigingen zijn bewaard en het gedeelde bestand is niet overschreven.",
+      "remote_state_unverified": "Companion kon het gedeelde bestand op de server niet controleren. Companion probeert het opnieuw, of je kunt je lokale kopie exporteren.",
+      "storage_budget_unavailable": "De opslag voor lokale kopieën is vol. Bestaande kopieën kunnen nog steeds synchroniseren.",
+      "storage_free_space_unavailable": "Je computer heeft weinig vrije schijfruimte. Bestaande niet-gesynchroniseerde wijzigingen zijn bewaard.",
+      "write_access_revoked": "Je hebt geen toestemming meer om wijzigingen in dit gedeelde bestand op te slaan. Neem contact op met je beheerder en download indien nodig je bewerkte kopie."
     },
     "localSafety": {
-      "verified_safe": "De lokale bewerking is beschikbaar en door Companion als veilig bevestigd.",
-      "unverified": "De bewerking is lokaal bewaard, maar Companion heeft niet bevestigd dat verwijderen veilig is.",
-      "unavailable": "Companion kan de lokale bewerking niet verifiëren. Verwijder de bewaarde kopie niet."
+      "verified_safe": "Companion heeft bevestigd dat deze lokale kopie veilig is.",
+      "unverified": "Deze lokale kopie staat op je computer, maar Companion heeft niet bevestigd dat deze veilig kan worden verwijderd.",
+      "unavailable": "Companion kan deze lokale kopie niet controleren. Verwijder deze niet."
     },
     "appUse": {
       "checking": "Controleren welke apps deze kopie gebruiken…",
@@ -232,7 +240,8 @@
       "unavailable": "App-controle niet beschikbaar"
     },
     "storage": {
-      "title": "Bewaarde lokale opslag",
+      "title": "Lokale kopieën",
+      "help": "Companion bewaart lokale kopieën van gedeelde bestanden op je computer. Open het bestand in Sambee om het huidige gedeelde bestand te bekijken zonder je lokale kopie te wijzigen.",
       "usage": "{{used}} van {{budget}} gebruikt",
       "unavailable": "Niet beschikbaar",
       "bytes": "{{value}} B",
@@ -242,52 +251,51 @@
       "removed": "{{name}} verwijderd.",
       "kept": "{{name}} bewaard. {{reason}}",
       "reasons": {
-        "watching": "the copy is still watching",
-        "working_file_missing": "the working file is missing",
-        "digest_mismatch": "the file changed after confirmation",
-        "app_in_use": "an application is using it",
-        "check_inconclusive": "the safety check was inconclusive",
-        "pending_capture": "a capture is pending",
-        "pending_snapshot": "an unresolved snapshot remains",
-        "uncertain_publication": "the SMB result is uncertain",
-        "local_only_pause": "the copy is explicitly local-only",
-        "needs_attention": "recovery is required",
-        "no_confirmed_baseline": "there is no confirmed baseline",
+        "watching": "Companion bewaakt deze kopie nog",
+        "working_file_missing": "de lokale kopie ontbreekt",
+        "digest_mismatch": "de kopie bevat niet-gesynchroniseerde wijzigingen",
+        "app_in_use": "een bureaubladapp gebruikt deze kopie",
+        "check_inconclusive": "Companion kon niet bevestigen dat verwijderen veilig is",
+        "pending_capture": "Companion bereidt opgeslagen wijzigingen nog voor",
+        "pending_snapshot": "opgeslagen wijzigingen wachten nog op synchronisatie",
+        "uncertain_publication": "een eerdere opslag kon niet worden bevestigd",
+        "local_only_pause": "de kopie is gepauzeerd als alleen lokaal",
+        "needs_attention": "deze heeft eerst aandacht nodig",
+        "no_confirmed_baseline": "Companion kan niet bevestigen dat deze overeenkomt met het gedeelde bestand",
         "already_removed": "it was already removed",
-        "unknown": "the copy is not safe to remove"
+        "unknown": "verwijderen is niet veilig"
       },
-      "breakdown": "Verwante bestanden: {{siblings}} · Vrij te maken: {{reclaimable}}",
-      "additionalRetainedTitle": "Extra bewaarde lokale kopieën ({{count}})"
+      "breakdown": "Andere lokale bestanden: {{siblings}} · Ruimte die je kunt vrijmaken: {{reclaimable}}"
     },
     "migrations": {
       "title": "Legacy edit recovery",
-      "description": "A previous manual edit was imported without uploading or opening the old Done Editing window. Export it for safety, or explicitly discard it.",
+      "description": "Een eerdere handmatige bewerking is geïmporteerd zonder te uploaden. Exporteer voor de zekerheid een kopie of verwijder deze.",
       "discard": "Discard legacy copy"
     },
     "actions": {
       "stop_watching": "Bewaken stoppen",
       "resume_watching": "Bewaken hervatten",
       "retry_sync": "Synchronisatie opnieuw proberen",
-      "check_publication_status": "Publicatiestatus controleren",
+      "check_publication_status": "Opslagstatus controleren",
       "download_edited_copy": "Bewerkte kopie downloaden",
       "save_as_copy": "Opslaan als kopie",
       "keep_local_copy_only": "Alleen lokale kopie bewaren",
       "remove_local_copy": "Lokale kopie verwijderen",
-      "remove_stopped_local_copies": "Niet-bewaakte lokale kopieën verwijderen",
+      "remove_stopped_local_copies": "Lokale kopieën verwijderen",
       "refresh": "Refresh",
       "refreshing": "Refreshing…",
       "working": "Working…",
       "discard_local_edits": "Lokale wijzigingen verwijderen",
-      "resume_editing_session": "Bewerkingssessie hervatten"
+      "resume_editing_session": "Bewerken hervatten"
     },
     "messages": {
-      "copyChanged": "De lokale kopie is gewijzigd. Vernieuw de status van Companion en controleer de huidige kopie voordat u doorgaat.",
-      "waitingForApp": "Saved locally · waiting for the app. Sync retries automatically; closing the document can help.",
-      "uncertainPublication": "The SMB publication result is unknown. Companion can check its receipt without sending another upload.",
-      "localOnly": "This copy remains local-only. Later saves are not uploaded automatically.",
-      "exportFinished": "Download van {{name}} gestart.",
-      "actionCompleted": "Companion heeft het verzoek geaccepteerd. Controleer de vernieuwde sessiestatus.",
-      "conflictCopyCreated": "Een conflictkopie is opgeslagen op {{path}}."
+      "copyChanged": "De lokale kopie is gewijzigd. Vernieuw de Companion-status en controleer het bestand voordat je doorgaat.",
+      "waitingForApp": "Wachten tot de app klaar is met opslaan. Synchronisatie wordt automatisch opnieuw geprobeerd; het sluiten van het bestand kan helpen.",
+      "uncertainPublication": "Sambee kon niet bevestigen of je laatste opslag is voltooid. Companion kan de opslagstatus controleren zonder opnieuw te uploaden.",
+      "localOnly": "Synchronisatie is gepauzeerd als alleen lokaal. Nieuwe opslagacties worden niet automatisch geüpload.",
+      "exportFinished": "Kopie voor {{name}} geëxporteerd.",
+      "actionCompleted": "Companion heeft het verzoek geaccepteerd en de status vernieuwd.",
+      "conflictCopyCreated": "Een aparte kopie is opgeslagen op {{path}}."
     },
     "errors": {
       "actionFailed": "Companion kon deze actie niet voltooien. Controleer de Companion-status en probeer het opnieuw.",
@@ -295,18 +303,18 @@
     },
     "confirm": {
       "title": "Companion-actie bevestigen",
-      "body": "Deze actie wijzigt het herstel voor de bewaarde lokale kopie. Sluit het betrokken document eerst wanneer verwijderen of weggooien wordt gevraagd.",
+      "body": "Bevestig dat Companion deze actie voor de lokale kopie moet uitvoeren.",
       "continue": "Doorgaan",
-      "closeDocumentsFirst": "Sluit eerst betrokken documenten in hun desktop-apps voordat u doorgaat.",
-      "localVersionToDiscard": "Lokale versie om te verwijderen: {{name}}",
-      "estimatedReclaimed": "Geschatte vrijgemaakte ruimte: {{size}}",
-      "discardWithoutCopyAck": "Ik heb mijn lokale wijziging ergens anders opgeslagen of ga akkoord met verwijderen."
+      "closeDocumentsFirst": "Sluit alle betrokken bestanden in hun bureaubladapps voordat je doorgaat.",
+      "localVersionToDiscard": "Lokaal bestand om te verwijderen: {{name}}",
+      "estimatedReclaimed": "Geschatte vrij te maken ruimte: {{size}}",
+      "discardWithoutCopyAck": "Ik heb mijn lokale wijzigingen ergens anders opgeslagen of ga ermee akkoord ze te verwijderen."
     },
-    "noActionsNeeded": "No recovery action is currently required for these retained copies.",
+    "noActionsNeeded": "Er is geen actie nodig voor je huidige bestanden.",
     "recovery": {
       "title": "Lokaal herstel vereist aandacht",
-      "description": "Companion heeft bij het opstarten {{count}} lokaal herstelprobleem of lokale herstelproblemen gevonden (zoals een beschadigd journaal, een niet-geverifieerde vastlegging of een opslagtoegangsfout). Controleer de Companion-logboeken en volg de handmatige lokale herstelprocedure in de Sambee Companion Support Reference."
+      "description": "Companion heeft bij het opstarten {{count}} lokaal herstelprobleem of lokale herstelproblemen gevonden (zoals een beschadigd lokaal record of een opslagtoegangsfout). Controleer de Companion-logboeken en volg de handmatige stappen voor lokaal herstel in de Sambee Companion Support Reference."
     },
-    "legacyRecoverySummary": "Exporteer of verwijder de oudere items hieronder om deze melding te wissen. Geen actieve synchronisatiesessies hebben aandacht nodig."
+    "legacyRecoverySummary": "Exporteer of verwijder de oudere items hieronder om deze melding te wissen. Geen huidige bestanden hebben aandacht nodig."
   }
 }

@@ -23,7 +23,7 @@ pub use server::directory_index;
 use log::{error, info, warn};
 use std::sync::{Arc, RwLock};
 use tauri::{
-    menu::{Menu, MenuItem},
+    menu::{Menu, MenuItem, PredefinedMenuItem},
     tray::{TrayIconBuilder, TrayIconId},
     Emitter, Listener, Manager,
 };
@@ -313,8 +313,9 @@ fn setup_system_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>>
     let locale = native_i18n::NativeLocale::from_app(app.handle());
     let status = MenuItem::with_id(app, TRAY_MENU_STATUS, locale.text("trayStatusReady"), true, None::<&str>)?;
     let prefs = MenuItem::with_id(app, TRAY_MENU_PREFERENCES, locale.text("trayPreferences"), true, None::<&str>)?;
+    let separator = PredefinedMenuItem::separator(app)?;
     let quit = MenuItem::with_id(app, TRAY_MENU_QUIT, locale.text("trayQuit"), true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&status, &prefs, &quit])?;
+    let menu = Menu::with_items(app, &[&status, &prefs, &separator, &quit])?;
 
     TrayIconBuilder::with_id(TRAY_ICON_ID)
         .icon(
@@ -624,64 +625,26 @@ pub(crate) fn refresh_tray_menu(app: &tauri::AppHandle) {
             .as_ref()
             .map(|value| value.overall)
             .unwrap_or(sync::status_projection::ProjectedOverallStatus::Ready);
-        let status_label = locale.text(sync::status_projection::tray_status_key(overall));
-        let Ok(status) = MenuItem::with_id(&app, TRAY_MENU_STATUS, status_label, true, None::<&str>) else {
+        let status_count = snapshot.as_ref().map(|value| value.status_count).unwrap_or(0);
+        let status_key = sync::status_projection::tray_status_key(overall);
+        let status_label = if overall == sync::status_projection::ProjectedOverallStatus::Ready {
+            locale.text(status_key).to_string()
+        } else {
+            locale.format(status_key, &[("count", &status_count.to_string())])
+        };
+        let Ok(status) = MenuItem::with_id(&app, TRAY_MENU_STATUS, &status_label, true, None::<&str>) else {
             return;
         };
-        let mut items: Vec<MenuItem<tauri::Wry>> = vec![status];
-        if let Some(snapshot) = snapshot.as_ref() {
-            for (index, session) in snapshot.sessions.iter().enumerate() {
-                let item_id = format!("native-edit-session-{index}");
-                let label = locale.format(session.state_key, &[("filename", &session.original_name)]);
-                if let Ok(item) = MenuItem::with_id(&app, item_id, label, false, None::<&str>) {
-                    items.push(item);
-                }
-            }
-            if snapshot.extra_count > 0 {
-                if let Ok(item) = MenuItem::with_id(
-                    &app,
-                    "native-edit-more",
-                    locale.format("trayMoreCopies", &[("count", &snapshot.extra_count.to_string())]),
-                    false,
-                    None::<&str>,
-                ) {
-                    items.push(item);
-                }
-            }
-            if snapshot.migration_count > 0 {
-                if let Ok(item) = MenuItem::with_id(
-                    &app,
-                    "native-edit-migration",
-                    locale.text("trayMigrationAttention"),
-                    false,
-                    None::<&str>,
-                ) {
-                    items.push(item);
-                }
-            }
-            if snapshot.recovery_issue_count > 0 {
-                if let Ok(item) = MenuItem::with_id(
-                    &app,
-                    "native-edit-recovery",
-                    locale.text("trayRecoveryAttention"),
-                    false,
-                    None::<&str>,
-                ) {
-                    items.push(item);
-                }
-            }
-        }
-        if let Ok(preferences) = MenuItem::with_id(&app, TRAY_MENU_PREFERENCES, locale.text("trayPreferences"), true, None::<&str>) {
-            items.push(preferences);
-        }
-        if let Ok(quit) = MenuItem::with_id(&app, TRAY_MENU_QUIT, locale.text("trayQuit"), true, None::<&str>) {
-            items.push(quit);
-        }
-        let references = items
-            .iter()
-            .map(|item| item as &dyn tauri::menu::IsMenuItem<tauri::Wry>)
-            .collect::<Vec<_>>();
-        match Menu::with_items(&app, &references) {
+        let Ok(preferences) = MenuItem::with_id(&app, TRAY_MENU_PREFERENCES, locale.text("trayPreferences"), true, None::<&str>) else {
+            return;
+        };
+        let Ok(separator) = PredefinedMenuItem::separator(&app) else {
+            return;
+        };
+        let Ok(quit) = MenuItem::with_id(&app, TRAY_MENU_QUIT, locale.text("trayQuit"), true, None::<&str>) else {
+            return;
+        };
+        match Menu::with_items(&app, &[&status, &preferences, &separator, &quit]) {
             Ok(menu) => {
                 if let Err(error) = tray.set_menu(Some(menu)) {
                     warn!("Failed to update tray menu: {error}");
@@ -689,7 +652,7 @@ pub(crate) fn refresh_tray_menu(app: &tauri::AppHandle) {
             }
             Err(error) => warn!("Failed to build tray menu: {error}"),
         }
-        let _ = tray.set_tooltip(Some(status_label));
+        let _ = tray.set_tooltip(Some(&status_label));
     });
 }
 

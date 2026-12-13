@@ -47,6 +47,7 @@
 ## Frontend testing / issue reproduction
 
 - Only ever use the following connection for testing in the VS Code browser: http://localhost:3000/browse/smb/demo
+- When authentication is required, use the username `admin` and the password `123`.
 
 ## Backends
 

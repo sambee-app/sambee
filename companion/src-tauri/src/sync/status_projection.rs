@@ -99,16 +99,9 @@ pub struct ProjectedSessionInfo {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ProjectedTraySession {
-    pub original_name: String,
-    pub state_key: &'static str,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ProjectedTraySnapshot {
     pub overall: ProjectedOverallStatus,
-    pub sessions: Vec<ProjectedTraySession>,
-    pub extra_count: usize,
+    pub status_count: usize,
     pub migration_count: usize,
     pub recovery_issue_count: usize,
 }
@@ -186,32 +179,39 @@ pub fn project_tray_snapshot(
     recovery_issue_count: usize,
 ) -> ProjectedTraySnapshot {
     let overall = project_overall_status(sessions, migration_count, recovery_issue_count);
-    let mut active = sessions
-        .iter()
-        .filter(|session| !matches!(session.lifecycle, TargetLifecycle::Removed { .. }))
-        .collect::<Vec<_>>();
-    active.sort_by(|left, right| {
-        right
-            .state_changed_at_epoch_seconds
-            .cmp(&left.state_changed_at_epoch_seconds)
-            .then_with(|| left.session_id.cmp(&right.session_id))
-    });
-    let extra_count = active.len().saturating_sub(3);
-    let items = active
-        .into_iter()
-        .take(3)
-        .map(|session| {
-            let state = project_session_state_only(session);
-            ProjectedTraySession {
-                original_name: session.original_name.clone(),
-                state_key: tray_session_key(state),
-            }
-        })
-        .collect();
+    let active = || {
+        sessions
+            .iter()
+            .filter(|session| !matches!(session.lifecycle, TargetLifecycle::Removed { .. }))
+    };
+    let status_count = match overall {
+        ProjectedOverallStatus::NeedsAttention => {
+            active()
+                .filter(|session| {
+                    session.needs_attention.is_some()
+                        || session.has_uncertain_publication
+                        || session.has_local_only_pause
+                        || session.sync_phase == SyncPhase::NeedsAttention
+                })
+                .count()
+                + migration_count
+                + recovery_issue_count
+        }
+        ProjectedOverallStatus::Syncing => active().filter(|session| session.sync_phase == SyncPhase::Publishing).count(),
+        ProjectedOverallStatus::Waiting => active()
+            .filter(|session| {
+                session.waiting_for_writer
+                    || session.sync_phase == SyncPhase::Capturing
+                    || session.has_pending_capture
+                    || session.pending_snapshots > 0
+            })
+            .count(),
+        ProjectedOverallStatus::Watching => active().filter(|session| session.observation == ObservationState::Watching).count(),
+        ProjectedOverallStatus::Ready => 0,
+    };
     ProjectedTraySnapshot {
         overall,
-        sessions: items,
-        extra_count,
+        status_count,
         migration_count,
         recovery_issue_count,
     }
@@ -225,39 +225,6 @@ pub fn tray_status_key(status: ProjectedOverallStatus) -> &'static str {
         ProjectedOverallStatus::Watching => "trayStatusWatching",
         ProjectedOverallStatus::Ready => "trayStatusReady",
     }
-}
-
-pub fn tray_session_key(state: ProjectedSessionState) -> &'static str {
-    match state {
-        ProjectedSessionState::NeedsAttention => "traySessionAttention",
-        ProjectedSessionState::Syncing => "traySessionSyncing",
-        ProjectedSessionState::WaitingToSync => "traySessionWaiting",
-        ProjectedSessionState::Watching | ProjectedSessionState::SyncComplete => "traySessionWatching",
-        ProjectedSessionState::NotWatching | ProjectedSessionState::Removed => "traySessionStopped",
-    }
-}
-
-pub fn project_session_state_only(view: &AutomaticSessionView) -> ProjectedSessionState {
-    if matches!(view.lifecycle, TargetLifecycle::Removed { .. }) {
-        return ProjectedSessionState::Removed;
-    }
-    if view.needs_attention.is_some()
-        || view.sync_phase == SyncPhase::NeedsAttention
-        || view.has_uncertain_publication
-        || view.has_local_only_pause
-    {
-        return ProjectedSessionState::NeedsAttention;
-    }
-    if view.sync_phase == SyncPhase::Publishing {
-        return ProjectedSessionState::Syncing;
-    }
-    if view.waiting_for_writer || view.sync_phase == SyncPhase::Capturing || view.has_pending_capture || view.pending_snapshots > 0 {
-        return ProjectedSessionState::WaitingToSync;
-    }
-    if view.observation == ObservationState::NotWatching {
-        return ProjectedSessionState::NotWatching;
-    }
-    ProjectedSessionState::Watching
 }
 
 /// Project full display state, reason, reclaimable bytes, and safe actions for one session.
@@ -762,15 +729,19 @@ mod tests {
         assert_eq!(project_overall_status(&sessions, 0, 0), ProjectedOverallStatus::NeedsAttention);
         let tray = project_tray_snapshot(&sessions, 0, 0);
         assert_eq!(tray.overall, ProjectedOverallStatus::NeedsAttention);
-        assert_eq!(tray.sessions.len(), 3);
-        assert_eq!(tray.extra_count, 66); // 69 active sessions - 3 shown = 66
+        assert_eq!(tray.status_count, 1);
         assert_eq!(tray.recovery_issue_count, 0);
 
         let ready_only = vec![sample_view("s-clean")];
         assert_eq!(project_overall_status(&ready_only, 0, 1), ProjectedOverallStatus::NeedsAttention);
         let recovery_tray = project_tray_snapshot(&ready_only, 0, 2);
         assert_eq!(recovery_tray.overall, ProjectedOverallStatus::NeedsAttention);
+        assert_eq!(recovery_tray.status_count, 2);
         assert_eq!(recovery_tray.recovery_issue_count, 2);
+
+        let watching_tray = project_tray_snapshot(&ready_only, 0, 0);
+        assert_eq!(watching_tray.overall, ProjectedOverallStatus::Watching);
+        assert_eq!(watching_tray.status_count, 1);
     }
 
     #[test]

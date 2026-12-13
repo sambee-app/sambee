@@ -137,6 +137,20 @@ describe("API Service", () => {
   });
 
   describe("OIDC request classification", () => {
+    it("does not refresh or redirect when a request made before sign-in returns 401", async () => {
+      const config = await requestHandler?.({ url: "/themes", method: "get", headers: {} });
+      authSession.setAuthenticated(createMockAuthToken({ access_token: "password-session", user_id: "user-1" }), false);
+      const refresh = vi
+        .spyOn(authSession, "requestRefresh")
+        .mockRejectedValue(new AuthSessionError("reauthentication-required", "No OIDC session"));
+      const error = { response: { status: 401, headers: {} }, message: "Unauthorized", config };
+
+      await expect(responseErrorHandler?.(error as never)).rejects.toBe(error);
+      expect(refresh).not.toHaveBeenCalled();
+      expect(authSession.getAccessToken()).toBe("password-session");
+      expect(window.location.assign).not.toHaveBeenCalled();
+    });
+
     it.each(["oidc_reauthentication_required", undefined])("ignores obsolete token 401s (%s)", async (code) => {
       authSession.setAuthenticated(createMockAuthToken({ access_token: "session-a", token_type: "bearer", user_id: "same-user" }), true);
       const request = (await requestHandler?.({ url: "/themes", method: "get", headers: {} })) as { headers: Record<string, string> };

@@ -224,32 +224,51 @@ describe("Browser Component - Rendering", () => {
     }
   });
 
-  it.each(["toolbar", "command palette"])("returns focus to the file list after opening Background Sync from the %s", async (source) => {
-    setCompanionDesktopPlatformForTesting("windows");
-    mockWindowsArchitecture("x86");
-    vi.mocked(api.getCompanionDownloads).mockResolvedValueOnce(windowsDownloads);
-    try {
-      await renderBrowserAndFlush("/browse/smb/test-server-1");
-      const syncButton = await screen.findByRole("button", { name: /^Background sync:/ });
-      const user = userEvent.setup();
-      if (source === "command palette") {
-        await user.keyboard("{Control>}p{/Control}");
-        await user.type(await screen.findByPlaceholderText("Run a command"), "companion status");
-        await screen.findByText("Open background sync status", { exact: true });
-        await user.keyboard("{Enter}");
-      } else {
-        await user.click(syncButton);
-      }
+  it.each(["toolbar", "command palette", "local-drive toolbar"])(
+    "returns focus to the file list after opening Background Sync from the %s",
+    async (source) => {
+      setCompanionDesktopPlatformForTesting("windows");
+      mockWindowsArchitecture("x86");
+      vi.mocked(api.getCompanionDownloads).mockResolvedValueOnce(windowsDownloads);
+      const localCompanion =
+        source === "local-drive toolbar"
+          ? vi.spyOn(companionHook, "useCompanion").mockReturnValue({
+              status: "paired",
+              drives: [{ id: "c", name: "Test drive", drive_type: "fixed" }],
+              loading: false,
+              initiatePairing: vi.fn(),
+              confirmPairing: vi.fn(),
+              refresh: vi.fn(),
+            })
+          : null;
+      try {
+        const { router } = await renderBrowserAndFlush("/browse/smb/test-server-1");
+        if (localCompanion) {
+          await act(() => router.navigate("/browse/local/c/Users"));
+          await waitFor(() => expectDirectoryLoad("local-drive:c", "Users"));
+        }
+        const syncButton = await screen.findByRole("button", { name: /^Background sync:/ });
+        const user = userEvent.setup();
+        if (source === "command palette") {
+          await user.keyboard("{Control>}p{/Control}");
+          await user.type(await screen.findByPlaceholderText("Run a command"), "companion status");
+          await screen.findByText("Open background sync status", { exact: true });
+          await user.keyboard("{Enter}");
+        } else {
+          await user.click(syncButton);
+        }
 
-      expect(await screen.findByRole("dialog", { name: "Background Sync" })).toBeInTheDocument();
-      await user.keyboard("{Escape}");
-      await waitFor(() => expect(screen.queryByRole("dialog", { name: "Background Sync" })).not.toBeInTheDocument());
-      await waitFor(() => expect(screen.getByTestId("file-list-container")).toHaveFocus());
-    } finally {
-      vi.unstubAllGlobals();
-      setCompanionDesktopPlatformForTesting(undefined);
+        expect(await screen.findByRole("dialog", { name: "Background Sync" })).toBeInTheDocument();
+        await user.keyboard("{Escape}");
+        await waitFor(() => expect(screen.queryByRole("dialog", { name: "Background Sync" })).not.toBeInTheDocument());
+        await waitFor(() => expect(screen.getByTestId("file-list-container")).toHaveFocus());
+      } finally {
+        localCompanion?.mockRestore();
+        vi.unstubAllGlobals();
+        setCompanionDesktopPlatformForTesting(undefined);
+      }
     }
-  });
+  );
 
   it("hides the Companion icon and command when the metadata only offers another architecture", async () => {
     mockWindowsArchitecture("arm");

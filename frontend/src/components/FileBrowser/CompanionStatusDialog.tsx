@@ -1,3 +1,4 @@
+import ClearIcon from "@mui/icons-material/Clear";
 import DeleteForeverOutlinedIcon from "@mui/icons-material/DeleteForeverOutlined";
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import SettingsOutlinedIcon from "@mui/icons-material/SettingsOutlined";
@@ -7,6 +8,8 @@ import {
   Checkbox,
   CircularProgress,
   FormControlLabel,
+  IconButton,
+  InputAdornment,
   Stack,
   TextField,
   Typography,
@@ -32,7 +35,12 @@ import { formatLocalizedNumber } from "../../utils/localeFormatting";
 import { ResponsiveDialogShell } from "../Dialog/ResponsiveDialogShell";
 import { FormSurface, formOutlinedControlSx } from "../Form/FormLayout";
 import { settingsDestructiveButtonSx, settingsPrimaryButtonSx, settingsUtilityButtonSx } from "../Settings/settingsButtonStyles";
-import { COMPANION_EDIT_WIDE_LAYOUT, CompanionEditRow, companionEditRowGridSx } from "./CompanionEditRow";
+import {
+  type CompanionEditActionFocus,
+  CompanionEditRow,
+  companionEditDestructiveColor,
+  companionEditWideGridSx,
+} from "./CompanionEditRow";
 import { CompanionStatusIcon } from "./CompanionStatusIcon";
 
 interface CompanionStatusDialogProps {
@@ -49,6 +57,8 @@ type PendingConfirmation =
 
 const SERVER_UPDATE_REASON_CODES = new Set(["companion_server_update_required", "server_contract_unsupported", "server_contract_invalid"]);
 const DOWNLOAD_IFRAME_CLEANUP_MS = 60_000;
+const WIDE_ACTIVITY_QUERY = "(min-width: 48rem)";
+const COMPACT_SEARCH_PADDING_Y = "7px";
 
 const ACTION_LABEL_KEYS = {
   stop_watching: "fileBrowser.companionStatus.actions.stop_watching",
@@ -172,6 +182,8 @@ export function CompanionStatusDialog({
   const { t, i18n } = useTranslation();
   const theme = useTheme();
   const isMobile = useMediaQuery(theme.breakpoints.down("sm"));
+  const matchesWideActivity = useMediaQuery(WIDE_ACTIVITY_QUERY);
+  const wideLayout = !isMobile && matchesWideActivity;
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ sessionId: string; message: string; error: boolean } | null>(null);
   const [storageFeedback, setStorageFeedback] = useState<{
@@ -186,6 +198,8 @@ export function CompanionStatusDialog({
   const [recentExpanded, setRecentExpanded] = useState(false);
   const [sessionOrder, setSessionOrder] = useState<ReadonlyMap<string, number>>(() => new Map());
   const recentListId = useId();
+  // Keep the focus owner when the responsive shell replaces the rows during a resize.
+  const actionFocusRef = useRef<CompanionEditActionFocus | null>(null);
   const downloadFramesRef = useRef<Set<HTMLIFrameElement>>(new Set());
   const downloadTimersRef = useRef<Set<number>>(new Set());
 
@@ -215,6 +229,7 @@ export function CompanionStatusDialog({
     setSearch("");
     setRecentExpanded(false);
     setSessionOrder(new Map());
+    actionFocusRef.current = null;
   }, [open, status.scope?.accountId, status.scope?.serverUrl]);
 
   const activity = status.activity ?? status.lastKnownActivity;
@@ -408,12 +423,13 @@ export function CompanionStatusDialog({
         key={session.sessionId}
         session={session}
         needsAttention={needsAttention(session)}
-        compactActions={isMobile}
+        wideLayout={wideLayout}
         reason={reason}
         shortReason={session.reasonCode === "content_conflict" ? t("fileBrowser.companionStatus.session.conflictSummary") : reason}
         isLastKnown={isLastKnown}
         actionsAvailable={hasCurrentActivity}
         busyAction={busyAction}
+        actionFocusRef={actionFocusRef}
         feedback={feedback?.sessionId === session.sessionId ? feedback : null}
         actionLabel={(action) => t(actionLabelKey(action.id))}
         onAction={requestAction}
@@ -441,11 +457,24 @@ export function CompanionStatusDialog({
   const recentMatches = recentSessions.filter(matchesName).sort(bySeenOrder);
   const recentLabel = t("fileBrowser.companionStatus.sections.recentCount", { total: formatLocalizedNumber(recentMatches.length) });
   const showRecent = Boolean(query) || recentExpanded;
-  const feedbackOutsideRows =
+  const showFeedbackOutsideRows =
     feedback &&
     !currentMatches.some((session) => session.sessionId === feedback.sessionId) &&
     !(showRecent && recentMatches.some((session) => session.sessionId === feedback.sessionId));
+  const feedbackOutsideRows = showFeedbackOutsideRows && (
+    <Typography
+      role={feedback.error ? "alert" : "status"}
+      variant="body2"
+      color={feedback.error ? "error.main" : "text.secondary"}
+      sx={{ overflowWrap: "anywhere" }}
+    >
+      {feedback.message}
+    </Typography>
+  );
   const hasActivity = currentById.size > 0 || recentSessions.length > 0;
+  const fixedDesktopHeight = !isMobile && hasActivity;
+  const rtl = i18n.dir() === "rtl";
+  const searchLabelOffset = rtl ? "-14px" : "14px";
   const statusColor = getStatusColor(status.status.status);
   const connectionStatus = status.status.status;
   const showLocalDrives =
@@ -530,6 +559,8 @@ export function CompanionStatusDialog({
         restoreFocusEl={restoreFocusEl}
         disableRestoreFocus={navigatingToLocalDrives}
         maxWidth="md"
+        paperSx={fixedDesktopHeight ? { height: "min(640px, calc(100dvh - 64px))" } : undefined}
+        contentSx={fixedDesktopHeight ? { scrollbarGutter: "stable" } : undefined}
         title={t("fileBrowser.companionStatus.dialogTitle")}
         description={t("fileBrowser.companionStatus.dialogDescription")}
         actions={
@@ -596,45 +627,120 @@ export function CompanionStatusDialog({
           )}
 
           {hasActivity ? (
-            <Box sx={{ containerType: "inline-size" }}>
-              <Box sx={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 1, mb: 0.5 }}>
-                <Typography variant="subtitle1" component="h3" sx={{ fontWeight: 700 }}>
-                  {t("fileBrowser.companionStatus.sections.currentCount", { total: formatLocalizedNumber(currentMatches.length) })}
+            <Box>
+              <Box
+                sx={{
+                  display: "flex",
+                  flexDirection: wideLayout ? "row" : "column",
+                  flexWrap: wideLayout ? "wrap" : "nowrap",
+                  alignItems: wideLayout ? "center" : "stretch",
+                  justifyContent: "space-between",
+                  gap: 1,
+                  mb: 1.5,
+                }}
+              >
+                <Typography variant="subtitle1" component="h3" sx={{ fontWeight: 700, overflowWrap: "anywhere" }}>
+                  {t("fileBrowser.companionStatus.sections.currentCount", { total: formatLocalizedNumber(currentById.size) })}
                 </Typography>
-                <TextField
-                  type="search"
-                  label={t("fileBrowser.companionStatus.sections.search")}
-                  size="small"
-                  value={search}
-                  onChange={(event) => setSearch(event.target.value)}
-                  sx={{ ...formOutlinedControlSx, maxWidth: "100%" }}
-                />
+                <Box
+                  sx={{
+                    display: "flex",
+                    flexDirection: wideLayout ? "row" : "column",
+                    alignItems: wideLayout ? "center" : "stretch",
+                    justifyContent: "flex-end",
+                    gap: wideLayout ? 1.5 : 0.5,
+                    minWidth: 0,
+                  }}
+                >
+                  {wideLayout && query && (
+                    <Typography role="status" variant="body2" color="text.secondary" sx={{ whiteSpace: "nowrap" }}>
+                      {t("fileBrowser.companionStatus.sections.currentMatches", {
+                        matched: formatLocalizedNumber(currentMatches.length),
+                        total: formatLocalizedNumber(currentById.size),
+                      })}
+                    </Typography>
+                  )}
+                  <TextField
+                    type="search"
+                    label={t("fileBrowser.companionStatus.sections.search")}
+                    size="small"
+                    value={search}
+                    onChange={(event) => setSearch(event.target.value)}
+                    slotProps={{
+                      input: {
+                        endAdornment: search ? (
+                          <InputAdornment position="end">
+                            <IconButton aria-label={t("common.search.clear")} edge="end" size="small" onClick={() => setSearch("")}>
+                              <ClearIcon fontSize="small" />
+                            </IconButton>
+                          </InputAdornment>
+                        ) : undefined,
+                      },
+                    }}
+                    sx={{
+                      ...formOutlinedControlSx,
+                      width: wideLayout ? "15rem" : "100%",
+                      maxWidth: "100%",
+                      "& input::-webkit-search-cancel-button": { display: "none" },
+                      ...(rtl && {
+                        "& .MuiInputLabel-root": { left: "auto", insetInlineStart: 0, transformOrigin: "top right" },
+                        "& .MuiInputLabel-root:not(.MuiInputLabel-shrink)": { transform: `translate(${searchLabelOffset}, 9px) scale(1)` },
+                        "& .MuiInputLabel-root.MuiInputLabel-shrink": {
+                          ...formOutlinedControlSx["& .MuiInputLabel-root.MuiInputLabel-shrink"],
+                          ml: 0,
+                          mr: -0.5,
+                          transform: `translate(${searchLabelOffset}, -9px) scale(0.75)`,
+                        },
+                        "& .MuiOutlinedInput-notchedOutline": {
+                          ...formOutlinedControlSx["& .MuiOutlinedInput-notchedOutline"],
+                          textAlign: "start",
+                        },
+                      }),
+                      [theme.breakpoints.up("sm")]: {
+                        "& .MuiOutlinedInput-root, & .MuiInputLabel-root": { fontSize: "0.875rem" },
+                        "& .MuiOutlinedInput-input": { py: COMPACT_SEARCH_PADDING_Y },
+                        "& .MuiInputLabel-root:not(.MuiInputLabel-shrink)": {
+                          transform: `translate(${searchLabelOffset}, ${COMPACT_SEARCH_PADDING_Y}) scale(1)`,
+                        },
+                      },
+                    }}
+                  />
+                  {!wideLayout && query && (
+                    <Typography role="status" variant="body2" color="text.secondary" sx={{ overflowWrap: "anywhere" }}>
+                      {t("fileBrowser.companionStatus.sections.currentMatches", {
+                        matched: formatLocalizedNumber(currentMatches.length),
+                        total: formatLocalizedNumber(currentById.size),
+                      })}
+                    </Typography>
+                  )}
+                </Box>
               </Box>
+              {feedbackOutsideRows}
               {currentMatches.length > 0 && (
                 <>
-                  <Box
-                    aria-hidden="true"
-                    sx={{
-                      ...companionEditRowGridSx,
-                      display: "none",
-                      px: 0.5,
-                      py: 0.5,
-                      color: "text.secondary",
-                      borderBottom: 1,
-                      borderColor: "divider",
-                      [COMPANION_EDIT_WIDE_LAYOUT]: { ...companionEditRowGridSx[COMPANION_EDIT_WIDE_LAYOUT], display: "grid" },
-                    }}
-                  >
-                    <Typography variant="caption" sx={{ gridArea: "file", paddingInlineStart: 3.5 }}>
-                      {t("fileBrowser.companionStatus.sections.file")}
-                    </Typography>
-                    <Typography variant="caption" sx={{ gridArea: "status" }}>
-                      {t("fileBrowser.companionStatus.sections.status")}
-                    </Typography>
-                    <Typography variant="caption" sx={{ gridArea: "actions", textAlign: "end" }}>
-                      {t("fileBrowser.companionStatus.sections.actions")}
-                    </Typography>
-                  </Box>
+                  {wideLayout && (
+                    <Box
+                      aria-hidden="true"
+                      sx={{
+                        ...companionEditWideGridSx,
+                        py: 0.5,
+                        color: "text.secondary",
+                        borderBottom: 1,
+                        borderColor: "divider",
+                        overflowWrap: "anywhere",
+                      }}
+                    >
+                      <Typography variant="caption" sx={{ gridArea: "file", paddingInlineStart: 3.5 }}>
+                        {t("fileBrowser.companionStatus.sections.file")}
+                      </Typography>
+                      <Typography variant="caption" sx={{ gridArea: "status" }}>
+                        {t("fileBrowser.companionStatus.sections.status")}
+                      </Typography>
+                      <Typography variant="caption" sx={{ gridArea: "actions", textAlign: "end" }}>
+                        {t("fileBrowser.companionStatus.sections.actions")}
+                      </Typography>
+                    </Box>
+                  )}
                   <Box component="ul" aria-label={t("fileBrowser.companionStatus.sections.current")} sx={{ listStyle: "none", m: 0, p: 0 }}>
                     {currentMatches.map(renderSession)}
                   </Box>
@@ -651,7 +757,7 @@ export function CompanionStatusDialog({
                         aria-expanded={showRecent}
                         aria-controls={showRecent ? recentListId : undefined}
                         endIcon={<ExpandMoreIcon sx={{ transform: showRecent ? "rotate(180deg)" : undefined }} />}
-                        sx={{ minHeight: TOUCH_TARGET_MIN_SIZE_PX }}
+                        sx={{ minHeight: TOUCH_TARGET_MIN_SIZE_PX, maxWidth: "100%", overflowWrap: "anywhere" }}
                         onClick={() => setRecentExpanded((expanded) => !expanded)}
                       >
                         {recentLabel}
@@ -677,15 +783,14 @@ export function CompanionStatusDialog({
               )}
             </Box>
           ) : activity ? (
-            <Typography variant="body2" color="text.secondary">
-              {t("fileBrowser.companionStatus.noActivity")}
-            </Typography>
-          ) : null}
-
-          {feedbackOutsideRows && (
-            <Typography role={feedback.error ? "alert" : "status"} variant="body2" color={feedback.error ? "error.main" : "text.secondary"}>
-              {feedback.message}
-            </Typography>
+            <>
+              {feedbackOutsideRows}
+              <Typography variant="body2" color="text.secondary">
+                {t("fileBrowser.companionStatus.noActivity")}
+              </Typography>
+            </>
+          ) : (
+            feedbackOutsideRows
           )}
 
           {storage && (
@@ -732,7 +837,13 @@ export function CompanionStatusDialog({
                             key={action.id}
                             variant="outlined"
                             color="error"
-                            sx={{ ...settingsDestructiveButtonSx, whiteSpace: "normal", overflowWrap: "anywhere", minWidth: 0 }}
+                            sx={{
+                              ...settingsDestructiveButtonSx,
+                              color: companionEditDestructiveColor,
+                              whiteSpace: "normal",
+                              overflowWrap: "anywhere",
+                              minHeight: TOUCH_TARGET_MIN_SIZE_PX,
+                            }}
                             disabled={busyAction !== null}
                             onClick={() => requestStorageAction(action)}
                             startIcon={busy ? <CircularProgress size={14} color="inherit" /> : <DeleteForeverOutlinedIcon />}
@@ -744,6 +855,9 @@ export function CompanionStatusDialog({
                     </Box>
                   )}
                 </Box>
+                <Typography variant="caption" color="text.secondary">
+                  {t("fileBrowser.companionStatus.storage.help")}
+                </Typography>
                 {storageFeedback && (
                   <Box sx={{ pt: 0.5 }}>
                     <Typography

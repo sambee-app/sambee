@@ -15,6 +15,20 @@ describe("AuthSessionManager", () => {
     vi.unstubAllGlobals();
   });
 
+  it("does not publish an identity change when an anonymous OIDC refresh returns 401", async () => {
+    server.use(
+      http.post(OIDC_REFRESH_URL, () => HttpResponse.json({ detail: { code: "oidc_reauthentication_required" } }, { status: 401 }))
+    );
+    session = new AuthSessionManager();
+    const onIdentityChange = vi.fn();
+    session.subscribeToIdentity(onIdentityChange);
+
+    await expect(session.requestRefresh()).rejects.toMatchObject<Partial<AuthSessionError>>({ code: "reauthentication-required" });
+
+    expect(session.getState()).toBe("reauthentication-required");
+    expect(onIdentityChange).not.toHaveBeenCalled();
+  });
+
   it("preserves a usable session when the OIDC refresh result is uncertain", async () => {
     server.use(
       http.post(OIDC_REFRESH_URL, ({ request }) => {

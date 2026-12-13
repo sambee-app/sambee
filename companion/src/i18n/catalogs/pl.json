@@ -6,21 +6,13 @@
     "pairingTitle": "Sambee Companion — Żądanie parowania",
     "appPickerTitle": "Sambee Companion — Wybierz aplikację",
     "authenticationTitle": "Uwierzytelnianie Sambee",
-    "trayStatusAttention": "Companion · Synchronizacja wymaga uwagi",
-    "trayStatusSyncing": "Companion · Synchronizacja",
-    "trayStatusWaiting": "Companion · Oczekiwanie na synchronizację",
-    "trayStatusWatching": "Companion · Obserwowanie kopii lokalnej",
-    "trayStatusReady": "Companion · Gotowy",
-    "traySessionAttention": "Wymaga uwagi: {{filename}}",
-    "traySessionSyncing": "Synchronizacja: {{filename}}",
-    "traySessionWaiting": "undefined: {{filename}}",
-    "traySessionWatching": "Obserwowana: {{filename}}",
-    "traySessionStopped": "Nieobserwowana: {{filename}}",
-    "trayMoreCopies": "+{{count}} more retained copies",
-    "trayMigrationAttention": "Legacy edit recovery needs attention",
+    "trayStatusAttention": "Synchronizacja w tle · Wymaga uwagi ({{count}})",
+    "trayStatusSyncing": "Synchronizacja w tle · Synchronizacja ({{count}})",
+    "trayStatusWaiting": "Synchronizacja w tle · Oczekiwanie na synchronizację ({{count}})",
+    "trayStatusWatching": "Synchronizacja w tle · Obserwowanie ({{count}})",
+    "trayStatusReady": "Synchronizacja w tle · Gotowy",
     "statusTitle": "Sambee Companion — Stan Companion",
-    "nativeExportDialogTitle": "Export edited copy",
-    "trayRecoveryAttention": "Lokalne problemy z odzyskiwaniem wymagają uwagi"
+    "nativeExportDialogTitle": "Export edited copy"
   },
   "pairing": {
     "title": "Potwierdź źródło żądania z przeglądarki",
@@ -175,11 +167,11 @@
   },
   "nativeEditStatus": {
     "title": "Stan Companion",
-    "subtitle": "Automatic SMB edits and retained local copies",
+    "subtitle": "Stan synchronizacji plików SMB otwieranych w aplikacjach komputerowych.",
     "loading": "Loading Companion status…",
-    "runtimeUnavailable": "Automatic native-edit status is unavailable. Local Drives and native app selection remain available.",
-    "windowsOnly": "Automatic SMB native editing requires Windows. Local-drive editing remains available.",
-    "summary": "Companion reads durable runtime state; a browser is not required.",
+    "runtimeUnavailable": "Stan synchronizacji w tle jest niedostępny. Dyski lokalne i wybór aplikacji komputerowej pozostają dostępne.",
+    "windowsOnly": "Automatyczna edycja udostępnionych plików w aplikacjach komputerowych wymaga systemu Windows. Edycja na dyskach lokalnych pozostaje dostępna.",
+    "summary": "Companion śledzi kopie lokalne nawet wtedy, gdy Sambee jest zamknięte.",
     "overall": {
       "needs_attention": "Synchronizacja wymaga uwagi",
       "syncing": "Synchronizacja",
@@ -189,8 +181,15 @@
       "legacy_recovery_needs_attention": "Odzyskiwanie starszych edycji wymaga uwagi"
     },
     "sessions": {
-      "title": "Retained copies",
-      "empty": "No automatic native-edit copies are retained."
+      "title": "Bieżące pliki",
+      "titleCount": "Bieżące pliki ({{total}})",
+      "matches": "Bieżące pliki: {{matched}} z {{total}}",
+      "recentTitle": "Ostatnie pliki",
+      "recentCount": "Ostatnie pliki ({{total}})",
+      "search": "Szukaj według nazwy pliku",
+      "clearSearch": "Wyczyść wyszukiwanie",
+      "noMatches": "Żaden plik nie pasuje do tej nazwy.",
+      "empty": "Brak bieżących ani ostatnich plików."
     },
     "sessionStates": {
       "watching": "Obserwowana",
@@ -202,28 +201,37 @@
       "sync_complete": "Synchronizacja zakończona"
     },
     "session": {
-      "localName": "Nazwa lokalna: {{name}}.",
-      "changedAt": "Zmiana stanu: {{time}}",
-      "storage": "Zachowano {{size}}; można bezpiecznie odzyskać {{reclaimable}}."
+      "localName": "Nazwa lokalna: {{name}}. Companion dostosował tę nazwę do Twojego systemu operacyjnego.",
+      "changedAt": "Zaktualizowano: {{time}}",
+      "storage": "Kopia lokalna: {{size}} (można zwolnić {{reclaimable}})",
+      "retainedSize": "Kopia lokalna: {{size}}",
+      "staleCopy": "Ta kopia lokalna może nie odpowiadać bieżącemu udostępnionemu plikowi.",
+      "review": "Sprawdź",
+      "watchingExplanation": "Companion obserwuje ten plik i zsynchronizuje zmiany, gdy go zapiszesz.",
+      "syncCompleteExplanation": "Twoja najnowsza zapisana wersja została zsynchronizowana. Companion będzie synchronizować kolejne zapisy.",
+      "syncingExplanation": "Synchronizowanie najnowszych zapisanych zmian…",
+      "waitingExplanation": "Twoje zapisane zmiany czekają na synchronizację.",
+      "stoppedExplanation": "Synchronizacja jest wstrzymana. Kopia lokalna pozostaje na Twoim komputerze, a nowe zapisy nie będą synchronizowane.",
+      "removedExplanation": "Kopia lokalna została usunięta z Twojego komputera."
     },
     "attention": {
-      "local_journal_recovery_required": "Synchronizacja została wstrzymana, ponieważ Companion nie mógł odzyskać tej lokalnej edycji. Sprawdź dostęp do pamięci lokalnej i uruchom ponownie Companion.",
-      "storage_budget_invalid": "Limit pamięci Companion dla edycji natywnej jest nieprawidłowy. Zsynchronizuj ustawienia edycji natywnej z Sambee lub uruchom Companion ponownie.",
-      "working_file_missing": "The retained working file is missing. Companion kept the durable edit state and did not start another download.",
-      "working_file_unreadable": "Companion cannot read the retained working file. Keep the copy available and check local storage permissions.",
-      "snapshot_missing": "A protected snapshot is missing. Companion kept the working copy and paused unsafe sync.",
-      "authorization_recovery_required": "Companion paused sync because saved authorization needs renewal. Resume the same editing session from Sambee.",
-      "destination_revision_changed": "The SMB connection now points to a different destination. The old edit remains local and can be exported.",
-      "content_conflict": "The SMB file changed after the last verified version. The local edit was kept and the SMB original was not overwritten.",
-      "remote_state_unverified": "Companion cannot currently verify the SMB version. It will retry, or you can export the retained copy.",
-      "storage_budget_unavailable": "The working-copy storage budget is exhausted. Existing copies can still sync.",
-      "storage_free_space_unavailable": "Free disk space is too low for a new protected copy or snapshot. Existing unresolved data was kept.",
-      "write_access_revoked": "Cofnięto uprawnienia do zapisu pliku SMB. Ponowna próba nie przywróci dostępu; skontaktuj się z administratorem i w razie potrzeby pobierz zachowaną edytowaną kopię."
+      "local_journal_recovery_required": "Synchronizacja jest wstrzymana, ponieważ Companion nie mógł odzyskać tego pliku. Sprawdź dostęp do pamięci lokalnej i uruchom ponownie Companion.",
+      "storage_budget_invalid": "Limit pamięci lokalnej jest nieprawidłowy. Zsynchronizuj ustawienia z Sambee lub uruchom ponownie Companion.",
+      "working_file_missing": "Brakuje kopii lokalnej. Companion zachował wpis synchronizacji i nie pobrał nowej kopii.",
+      "working_file_unreadable": "Companion nie może odczytać kopii lokalnej. Sprawdź uprawnienia do pliku i spróbuj ponownie.",
+      "snapshot_missing": "Brakuje zapisanej kopii Twoich zmian. Companion zachował plik lokalny i wstrzymał synchronizację.",
+      "authorization_recovery_required": "Twoje logowanie do Sambee wygasło dla tego pliku. Wznów edycję lub otwórz plik ponownie w Sambee, aby kontynuować synchronizację.",
+      "destination_revision_changed": "Lokalizacja udostępnionego pliku zmieniła się. Twoja kopia lokalna nadal znajduje się na komputerze i można ją wyeksportować.",
+      "content_conflict": "Udostępniony plik został zmieniony na serwerze. Twoje lokalne zmiany zostały zachowane, a udostępniony plik nie został nadpisany.",
+      "remote_state_unverified": "Companion nie mógł sprawdzić udostępnionego pliku na serwerze. Spróbuje ponownie, albo możesz wyeksportować kopię lokalną.",
+      "storage_budget_unavailable": "Miejsce na kopie lokalne jest pełne. Istniejące kopie nadal mogą być synchronizowane.",
+      "storage_free_space_unavailable": "Na Twoim komputerze brakuje wolnego miejsca na dysku. Istniejące niezsynchronizowane zmiany zostały zachowane.",
+      "write_access_revoked": "Nie masz już uprawnień do zapisywania zmian w tym udostępnionym pliku. Skontaktuj się z administratorem i w razie potrzeby pobierz edytowaną kopię."
     },
     "localSafety": {
-      "verified_safe": "Lokalna edycja jest dostępna i Companion potwierdził jej bezpieczeństwo.",
-      "unverified": "Edycja jest przechowywana lokalnie, ale Companion nie potwierdził, że można ją bezpiecznie usunąć.",
-      "unavailable": "Companion nie może zweryfikować lokalnej edycji. Nie usuwaj zachowanej kopii."
+      "verified_safe": "Companion potwierdził, że ta kopia lokalna jest bezpieczna.",
+      "unverified": "Ta kopia lokalna znajduje się na Twoim komputerze, ale Companion nie potwierdził, że można ją bezpiecznie usunąć.",
+      "unavailable": "Companion nie może zweryfikować tej kopii lokalnej. Nie usuwaj jej."
     },
     "appUse": {
       "checking": "Sprawdzanie aplikacji używających tej kopii…",
@@ -232,7 +240,8 @@
       "unavailable": "Sprawdzanie aplikacji jest niedostępne"
     },
     "storage": {
-      "title": "Zachowany magazyn lokalny",
+      "title": "Kopie lokalne",
+      "help": "Companion przechowuje na Twoim komputerze lokalne kopie udostępnionych plików. Aby zobaczyć bieżący udostępniony plik bez zmieniania kopii lokalnej, otwórz plik w Sambee.",
       "usage": "Użyto {{used}} z {{budget}}",
       "unavailable": "Niedostępne",
       "bytes": "{{value}} B",
@@ -242,52 +251,51 @@
       "removed": "Usunięto {{name}}.",
       "kept": "Zachowano {{name}}. {{reason}}",
       "reasons": {
-        "watching": "the copy is still watching",
-        "working_file_missing": "the working file is missing",
-        "digest_mismatch": "the file changed after confirmation",
-        "app_in_use": "an application is using it",
-        "check_inconclusive": "the safety check was inconclusive",
-        "pending_capture": "a capture is pending",
-        "pending_snapshot": "an unresolved snapshot remains",
-        "uncertain_publication": "the SMB result is uncertain",
-        "local_only_pause": "the copy is explicitly local-only",
-        "needs_attention": "recovery is required",
-        "no_confirmed_baseline": "there is no confirmed baseline",
+        "watching": "Companion nadal obserwuje tę kopię",
+        "working_file_missing": "brakuje kopii lokalnej",
+        "digest_mismatch": "kopia zawiera niezsynchronizowane zmiany",
+        "app_in_use": "używa jej aplikacja komputerowa",
+        "check_inconclusive": "Companion nie mógł zweryfikować, czy można ją bezpiecznie usunąć",
+        "pending_capture": "Companion nadal przygotowuje zapisane zmiany",
+        "pending_snapshot": "zapisane zmiany nadal czekają na synchronizację",
+        "uncertain_publication": "nie udało się potwierdzić poprzedniego zapisu",
+        "local_only_pause": "kopia jest wstrzymana w trybie tylko lokalnym",
+        "needs_attention": "najpierw wymaga uwagi",
+        "no_confirmed_baseline": "Companion nie może zweryfikować, czy odpowiada udostępnionemu plikowi",
         "already_removed": "it was already removed",
-        "unknown": "the copy is not safe to remove"
+        "unknown": "nie można jej bezpiecznie usunąć"
       },
-      "breakdown": "Pliki powiązane: {{siblings}} · Do zwolnienia: {{reclaimable}}",
-      "additionalRetainedTitle": "Dodatkowe zachowane kopie lokalne ({{count}})"
+      "breakdown": "Inne pliki lokalne: {{siblings}} · Miejsce, które możesz zwolnić: {{reclaimable}}"
     },
     "migrations": {
       "title": "Legacy edit recovery",
-      "description": "A previous manual edit was imported without uploading or opening the old Done Editing window. Export it for safety, or explicitly discard it.",
+      "description": "Poprzednia ręczna edycja została zaimportowana bez przesłania. Wyeksportuj kopię dla bezpieczeństwa lub ją odrzuć.",
       "discard": "Discard legacy copy"
     },
     "actions": {
       "stop_watching": "Zatrzymaj obserwowanie",
       "resume_watching": "Wznów obserwowanie",
       "retry_sync": "Ponów synchronizację",
-      "check_publication_status": "Sprawdź stan publikacji",
+      "check_publication_status": "Sprawdź stan zapisu",
       "download_edited_copy": "Pobierz edytowaną kopię",
       "save_as_copy": "Zapisz jako kopię",
       "keep_local_copy_only": "Zachowaj tylko kopię lokalną",
       "remove_local_copy": "Usuń kopię lokalną",
-      "remove_stopped_local_copies": "Usuń lokalne kopie, których nie obserwujesz",
+      "remove_stopped_local_copies": "Usuń kopie lokalne",
       "refresh": "Refresh",
       "refreshing": "Refreshing…",
       "working": "Working…",
       "discard_local_edits": "Odrzuć zmiany lokalne",
-      "resume_editing_session": "Wznów sesję edycji"
+      "resume_editing_session": "Wznów edycję"
     },
     "messages": {
-      "copyChanged": "Kopia lokalna uległa zmianie. Odśwież stan Companion i sprawdź bieżącą kopię przed kontynuowaniem.",
-      "waitingForApp": "Saved locally · waiting for the app. Sync retries automatically; closing the document can help.",
-      "uncertainPublication": "The SMB publication result is unknown. Companion can check its receipt without sending another upload.",
-      "localOnly": "This copy remains local-only. Later saves are not uploaded automatically.",
-      "exportFinished": "Rozpoczęto pobieranie {{name}}.",
-      "actionCompleted": "Companion zaakceptował żądanie. Sprawdź odświeżony stan sesji.",
-      "conflictCopyCreated": "Kopię konfliktową zapisano w {{path}}."
+      "copyChanged": "Kopia lokalna uległa zmianie. Odśwież stan Companion i sprawdź plik przed kontynuowaniem.",
+      "waitingForApp": "Oczekiwanie, aż aplikacja zakończy zapisywanie. Synchronizacja ponowi próbę automatycznie; zamknięcie pliku może pomóc.",
+      "uncertainPublication": "Sambee nie mógł potwierdzić, czy ostatni zapis został ukończony. Companion może sprawdzić stan zapisu bez ponownego przesyłania.",
+      "localOnly": "Synchronizacja jest wstrzymana w trybie tylko lokalnym. Nowe zapisy nie będą przesyłane automatycznie.",
+      "exportFinished": "Wyeksportowano kopię pliku {{name}}.",
+      "actionCompleted": "Companion zaakceptował żądanie i odświeżył stan.",
+      "conflictCopyCreated": "Zapisano osobną kopię w lokalizacji {{path}}."
     },
     "errors": {
       "actionFailed": "Companion nie mógł ukończyć tego działania. Sprawdź stan Companion i spróbuj ponownie.",
@@ -295,18 +303,18 @@
     },
     "confirm": {
       "title": "Potwierdź działanie Companion",
-      "body": "Ta operacja zmienia sposób odzyskiwania zachowanej kopii lokalnej. Przed usunięciem lub odrzuceniem najpierw zamknij powiązany dokument.",
+      "body": "Potwierdź, że Companion ma wykonać to działanie dla kopii lokalnej.",
       "continue": "Kontynuuj",
-      "closeDocumentsFirst": "Przed kontynuowaniem zamknij wszystkie powiązane dokumenty w aplikacjach komputerowych.",
-      "localVersionToDiscard": "Lokalna wersja do odrzucenia: {{name}}",
-      "estimatedReclaimed": "Szacowane zwolnione miejsce: {{size}}",
-      "discardWithoutCopyAck": "Zapisałem(-am) lokalną zmianę w innym miejscu lub zgadzam się na jej odrzucenie."
+      "closeDocumentsFirst": "Przed kontynuowaniem zamknij wszystkie powiązane pliki w aplikacjach komputerowych.",
+      "localVersionToDiscard": "Plik lokalny do odrzucenia: {{name}}",
+      "estimatedReclaimed": "Szacowane miejsce do zwolnienia: {{size}}",
+      "discardWithoutCopyAck": "Zapisałem(-am) lokalne zmiany w innym miejscu lub zgadzam się na ich odrzucenie."
     },
-    "noActionsNeeded": "No recovery action is currently required for these retained copies.",
+    "noActionsNeeded": "Dla bieżących plików nie są wymagane żadne działania.",
     "recovery": {
       "title": "Wymagane lokalne odzyskiwanie",
-      "description": "Companion wykrył przy uruchomieniu {{count}} lokalny problem / lokalne problemy z odzyskiwaniem (np. uszkodzony dziennik, niezweryfikowane przechwycenie lub błąd dostępu do pamięci). Sprawdź dzienniki Companion i wykonaj ręczną procedurę lokalnego odzyskiwania w dokumentacji Sambee Companion Support Reference."
+      "description": "Companion wykrył przy uruchomieniu {{count}} lokalny problem / lokalne problemy z odzyskiwaniem (np. uszkodzony wpis lokalny lub błąd dostępu do pamięci). Sprawdź dzienniki Companion i wykonaj ręczne kroki odzyskiwania lokalnego w dokumentacji Sambee Companion Support Reference."
     },
-    "legacyRecoverySummary": "Wyeksportuj lub odrzuć poniższe starsze elementy, aby usunąć ten komunikat. Żadna aktywna sesja synchronizacji nie wymaga uwagi."
+    "legacyRecoverySummary": "Wyeksportuj lub odrzuć poniższe starsze elementy, aby usunąć ten komunikat. Żadne bieżące pliki nie wymagają uwagi."
   }
 }

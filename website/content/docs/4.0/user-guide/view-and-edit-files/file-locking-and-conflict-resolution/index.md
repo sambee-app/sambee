@@ -50,7 +50,7 @@ To view the server version without changing your local copy, open the SMB file i
 
 A lost response can leave Companion unable to confirm whether SMB received a change. Companion does not send the same rename again.
 
-Open **Background Sync**. **Check publication status** looks up the durable receipt without uploading again. **Download edited copy** remains available when Companion has a safe snapshot.
+Open **Background Sync**. **Check save status** looks up the durable receipt without uploading again. **Download edited copy** remains available when Companion has a safe snapshot.
 
 You can choose **Keep local copy only** through **Stop watching**. This does not cancel a rename that the server may already process. Companion then keeps the working copy and unresolved snapshot local and does not resume uploads automatically.
 

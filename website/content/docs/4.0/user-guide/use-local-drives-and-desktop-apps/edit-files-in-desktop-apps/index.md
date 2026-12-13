@@ -47,9 +47,9 @@ Open **Background Sync** from the file-browser toolbar or select **Open backgrou
 
 The toolbar badge shows how many files have unsynced local changes, including files that need attention because a saved change hasn't synced yet. When sync needs attention with no unsynced local changes, or when status is unavailable, the toolbar shows a status symbol instead. Older Companion versions don't report this count and show only the status symbol.
 
-The dialog shows whether Companion is paired and reachable. Files that need attention appear first in **Active edits**. Select **Review** for the reason, or open the file's **More actions** menu for the available recovery options.
+The dialog shows whether Companion is paired and reachable. Files that need attention appear first in **Current files** and show **Review**. Select the file name or status for the reason. Open **More actions** to see the available recovery options.
 
-Select a file name for sync and local copy details, including the local name if it differs from the SMB name. Expand **Recent edits** to see past activity. **Search by file name** finds matches in both lists.
+The file details show the local name if it differs from the SMB name. **Search by file name** finds matches in both **Current files** and **Recent files**. You can check SMB activity even while you browse a local drive.
 
 **Sync complete** means Companion confirmed a specific local version on SMB and has no newer local change pending. It does not prove that an app has no unsaved content in memory.
 
@@ -64,6 +64,8 @@ When your administrator enables automatic cleanup in Sambee, Companion also stop
 **Stop watching** keeps the local copy but tells Companion to ignore later saves. Existing unresolved work and recovery state remain available.
 
 **Resume watching** checks the retained copy before sync resumes. Reopening the same SMB target from Sambee attaches to the existing copy. It does not replace the copy with the latest SMB version, even when the copy was confirmed clean.
+
+On narrow screens, these actions are in **More actions**.
 
 {{< admonition type="warning" >}}
 The retained copy may not match the current SMB version. Use the Sambee viewer when you need to inspect the current SMB file without changing the working copy.
