@@ -107,12 +107,7 @@ pub fn remove_file_matching_digest_with_guard(
 ) -> DigestRemovalAttempt {
     #[cfg(windows)]
     {
-        windows_impl::remove_file_matching_digest_with_guard(
-            private_workspace,
-            selected_relative_path,
-            expected_sha256,
-            execute_delete,
-        )
+        windows_impl::remove_file_matching_digest_with_guard(private_workspace, selected_relative_path, expected_sha256, execute_delete)
     }
     #[cfg(all(not(windows), test))]
     {

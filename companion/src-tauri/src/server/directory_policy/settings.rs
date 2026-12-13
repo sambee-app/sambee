@@ -535,12 +535,7 @@ impl DirectoryPolicyState {
         runtime.reconcile_policy_authority(pairing).await;
     }
 
-    pub async fn restore_managed(
-        &self,
-        app: &AppHandle,
-        pairing: &PairingState,
-        localization: &LocalizationState,
-    ) -> Result<(), ApiError> {
+    pub async fn restore_managed(&self, app: &AppHandle, pairing: &PairingState, localization: &LocalizationState) -> Result<(), ApiError> {
         let (legacy, managed_theme) = {
             let state = self.available_state()?;
             let legacy = state
@@ -879,7 +874,9 @@ impl DirectoryPolicyState {
                     && old.section.marker == section.marker
                     && old.section.payload != section.payload
                 {
-                    return Err(failure("Native editing policy changed without a new marker. Correct server settings."));
+                    return Err(failure(
+                        "Native editing policy changed without a new marker. Correct server settings.",
+                    ));
                 }
             }
             let applied = Applied {
@@ -1461,24 +1458,19 @@ mod tests {
         assert!(invalid.validate().is_err());
 
         assert!(desired.validate().is_ok());
-        policy
-            .apply_settings_with(desired.clone(), |_| Ok(()), |_, _| Ok(()))
-            .unwrap();
+        policy.apply_settings_with(desired.clone(), |_| Ok(()), |_, _| Ok(())).unwrap();
 
         // Sibling file exists while approved-policy.json contains NO native_edit field
         // and still deserializes cleanly under strict PersistedPolicy (deny_unknown_fields).
         assert!(configuration.join(NATIVE_EDIT_POLICY_FILE).exists());
-        let approved_json: serde_json::Value =
-            serde_json::from_slice(&std::fs::read(configuration.join(POLICY_FILE)).unwrap()).unwrap();
+        let approved_json: serde_json::Value = serde_json::from_slice(&std::fs::read(configuration.join(POLICY_FILE)).unwrap()).unwrap();
         assert!(approved_json["managed"].get("native_edit").is_none());
         let _: PersistedPolicy = serde_json::from_value(approved_json).unwrap();
 
         // Rejects payload mutation without a new marker.
         let mut reused_marker = desired.clone();
         reused_marker.native_edit.as_mut().unwrap().payload.cleanup_retention_hours = 24;
-        assert!(policy
-            .apply_settings_with(reused_marker, |_| Ok(()), |_, _| Ok(()))
-            .is_err());
+        assert!(policy.apply_settings_with(reused_marker, |_| Ok(()), |_, _| Ok(())).is_err());
 
         // Survives restart cleanly.
         drop(policy);
@@ -1524,9 +1516,7 @@ mod tests {
         pairing.set_test_authority(Some(&desired.origin));
 
         // 1. Initial sync succeeds and activates live policy.
-        policy
-            .apply_settings_with(desired.clone(), |_| Ok(()), |_, _| Ok(()))
-            .unwrap();
+        policy.apply_settings_with(desired.clone(), |_| Ok(()), |_, _| Ok(())).unwrap();
         policy.sync_native_edit_runtime_with(&runtime, &pairing).await;
         let initial_summary = runtime.storage_summary().await;
         assert!(initial_summary.policy_synced);
@@ -1581,9 +1571,7 @@ mod tests {
         let policy_file = policy.directory.join(NATIVE_EDIT_POLICY_FILE);
         std::fs::remove_file(&policy_file).unwrap();
         std::fs::create_dir(&policy_file).unwrap();
-        let failed_unpair = policy
-            .unpair_origin_and_sync_with(&desired.origin, Some(&runtime), &pairing)
-            .await;
+        let failed_unpair = policy.unpair_origin_and_sync_with(&desired.origin, Some(&runtime), &pairing).await;
         assert!(failed_unpair.is_err());
         assert!(
             pairing.is_origin_paired(&desired.origin),
@@ -1637,9 +1625,7 @@ mod tests {
                 cleanup_retention_hours: 8,
             },
         });
-        policy
-            .apply_settings_with(enabled_receipt, |_| Ok(()), |_, _| Ok(()))
-            .unwrap();
+        policy.apply_settings_with(enabled_receipt, |_| Ok(()), |_, _| Ok(())).unwrap();
         policy.sync_native_edit_runtime_with(&runtime, &pairing).await;
         assert_eq!(runtime.storage_summary().await.auto_cleanup_enabled, Some(true));
 
@@ -1656,16 +1642,17 @@ mod tests {
             },
         });
         let held = policy.native_edit_runtime_sync.lock().await;
-        policy
-            .apply_settings_with(disabled_receipt, |_| Ok(()), |_, _| Ok(()))
-            .unwrap();
+        policy.apply_settings_with(disabled_receipt, |_| Ok(()), |_, _| Ok(())).unwrap();
         let sync_a = policy.unpair_origin_and_sync_with("https://unrelated.example", Some(&runtime), &pairing);
         let sync_b = policy.sync_native_edit_runtime_with(&runtime, &pairing);
         drop(held);
         let (res_a, ()) = tokio::join!(sync_a, sync_b);
         res_a.unwrap();
         assert_eq!(runtime.storage_summary().await.auto_cleanup_enabled, Some(false));
-        assert!(policy_file.exists(), "unrelated unpair must not delete remaining authority's policy file");
+        assert!(
+            policy_file.exists(),
+            "unrelated unpair must not delete remaining authority's policy file"
+        );
 
         runtime.shutdown().await;
     }

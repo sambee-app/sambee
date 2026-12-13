@@ -101,9 +101,7 @@ def build_settings_metadata(
         else None
     )
     native_edit = (
-        SectionMarker.model_validate(build_native_edit_section(session).model_dump(exclude={"payload"}))
-        if include_native_edit
-        else None
+        SectionMarker.model_validate(build_native_edit_section(session).model_dump(exclude={"payload"})) if include_native_edit else None
     )
     return SettingsMetadata(
         backend_identity=backend_policy_identity(),

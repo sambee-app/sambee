@@ -404,9 +404,9 @@ fn remove_native_edit_policy(directory: &Path) -> Result<(), ApiError> {
         }
     }
     #[cfg(unix)]
-    File::open(directory)
-        .and_then(|file| file.sync_all())
-        .map_err(|_| failure("Approved policy directory could not be synchronized after removing native editing policy. Check configuration storage."))?;
+    File::open(directory).and_then(|file| file.sync_all()).map_err(|_| {
+        failure("Approved policy directory could not be synchronized after removing native editing policy. Check configuration storage.")
+    })?;
     Ok(())
 }
 
@@ -425,9 +425,7 @@ fn load_native_edit_policy(path: &Path) -> Result<Option<settings::Applied<setti
         use std::os::unix::fs::OpenOptionsExt;
         options.custom_flags(libc::O_NOFOLLOW);
     }
-    let file = options
-        .open(path)
-        .map_err(|_| failure("Native editing settings cannot be read."))?;
+    let file = options.open(path).map_err(|_| failure("Native editing settings cannot be read."))?;
     let mut bytes = Vec::new();
     file.take(MAX_POLICY_FILE_BYTES + 1)
         .read_to_end(&mut bytes)
@@ -437,9 +435,8 @@ fn load_native_edit_policy(path: &Path) -> Result<Option<settings::Applied<setti
             "Native editing settings storage exceeds its limit. Retry settings sync or remove native-edit-policy.json.",
         ));
     }
-    let applied: settings::Applied<settings::NativeEditPolicy> = serde_json::from_slice(&bytes).map_err(|_| {
-        failure("Saved native editing settings are invalid. Retry settings sync or remove native-edit-policy.json.")
-    })?;
+    let applied: settings::Applied<settings::NativeEditPolicy> = serde_json::from_slice(&bytes)
+        .map_err(|_| failure("Saved native editing settings are invalid. Retry settings sync or remove native-edit-policy.json."))?;
     settings::validate_applied_native_edit(&applied)?;
     Ok(Some(applied))
 }

@@ -3322,14 +3322,7 @@ mod tests {
         .unwrap();
         let digest = ContentDigest::from_bytes(bytes);
         let local_name = format!("report-{index}.docx");
-        let mut session = TargetSession::new(
-            scope,
-            local_name.clone(),
-            local_name,
-            digest,
-            test_grant(&index.to_string()),
-        )
-        .unwrap();
+        let mut session = TargetSession::new(scope, local_name.clone(), local_name, digest, test_grant(&index.to_string())).unwrap();
         session.server_url = Some("https://sambee.example.com".to_string());
         session.backend_server_scope = Some("backend-scope".to_string());
         session.observation = observation;
@@ -3434,13 +3427,22 @@ mod tests {
         let sibling_path = stopped_path.parent().unwrap().join("~$temp.docx");
         std::fs::write(&sibling_path, b"office lock").unwrap();
         // Ensure private snapshots/partials directories remain untouched.
-        let snapshots_dir = runtime.inner.store.layout().target_snapshot_directory(&watching_old.identity).unwrap();
-        let partials_dir = runtime.inner.store.layout().target_partial_directory(&watching_old.identity).unwrap();
+        let snapshots_dir = runtime
+            .inner
+            .store
+            .layout()
+            .target_snapshot_directory(&watching_old.identity)
+            .unwrap();
+        let partials_dir = runtime
+            .inner
+            .store
+            .layout()
+            .target_partial_directory(&watching_old.identity)
+            .unwrap();
         std::fs::create_dir_all(&snapshots_dir).unwrap();
         std::fs::create_dir_all(&partials_dir).unwrap();
         // Recently reopened session (2 hours old) must NOT be removed under 8h retention.
-        let (recent, recent_path) =
-            write_clean_session_on_disk(&runtime, 3, b"recent copy", 2 * 3600, ObservationState::Watching);
+        let (recent, recent_path) = write_clean_session_on_disk(&runtime, 3, b"recent copy", 2 * 3600, ObservationState::Watching);
 
         runtime.start().await.unwrap();
         runtime.inner.dirty_targets.lock().unwrap().clear();
@@ -3512,7 +3514,10 @@ mod tests {
 
         // Recent session stays intact.
         assert!(recent_path.exists());
-        assert_eq!(runtime.load_session(&recent.identity).await.unwrap().lifecycle, TargetLifecycle::Active);
+        assert_eq!(
+            runtime.load_session(&recent.identity).await.unwrap().lifecycle,
+            TargetLifecycle::Active
+        );
 
         runtime.shutdown().await;
     }
@@ -3527,21 +3532,17 @@ mod tests {
 
         let runtime = AutomaticNativeEditRuntime::new_for_test(&data_dir, Some(Arc::clone(&pairing))).unwrap();
         let ten_hours = 10 * 3600;
-        let (modified, modified_path) =
-            write_clean_session_on_disk(&runtime, 1, b"baseline", ten_hours, ObservationState::Watching);
+        let (modified, modified_path) = write_clean_session_on_disk(&runtime, 1, b"baseline", ten_hours, ObservationState::Watching);
         // Modify bytes on disk after baseline was recorded.
         std::fs::write(&modified_path, b"edited locally").unwrap();
 
-        let (in_use, in_use_path) =
-            write_clean_session_on_disk(&runtime, 2, b"open in word", ten_hours, ObservationState::Watching);
-        let (rm_error, rm_error_path) =
-            write_clean_session_on_disk(&runtime, 3, b"rm fails", ten_hours, ObservationState::Watching);
+        let (in_use, in_use_path) = write_clean_session_on_disk(&runtime, 2, b"open in word", ten_hours, ObservationState::Watching);
+        let (rm_error, rm_error_path) = write_clean_session_on_disk(&runtime, 3, b"rm fails", ten_hours, ObservationState::Watching);
         let (authority_race, authority_race_path) =
             write_clean_session_on_disk(&runtime, 4, b"race target", ten_hours, ObservationState::Watching);
 
         // Session with queued snapshot, uncertain save, local_only_pause, or WorkingFileMissing.
-        let (mut queued, queued_path) =
-            write_clean_session_on_disk(&runtime, 5, b"queued", ten_hours, ObservationState::Watching);
+        let (mut queued, queued_path) = write_clean_session_on_disk(&runtime, 5, b"queued", ten_hours, ObservationState::Watching);
         queued.begin_capture("res-q", 1).unwrap();
         queued
             .complete_capture(SnapshotRecord::new(1, ContentDigest::from_bytes(b"queued"), 6, 1).unwrap(), 1)
@@ -3549,8 +3550,7 @@ mod tests {
         queued.state_changed_at_epoch_seconds = epoch_seconds().saturating_sub(ten_hours);
         runtime.inner.store.save(&queued).unwrap();
 
-        let (mut missing, missing_path) =
-            write_clean_session_on_disk(&runtime, 6, b"missing", ten_hours, ObservationState::NotWatching);
+        let (mut missing, missing_path) = write_clean_session_on_disk(&runtime, 6, b"missing", ten_hours, ObservationState::NotWatching);
         missing.record_attention(AttentionReason::WorkingFileMissing, None, epoch_seconds().saturating_sub(ten_hours));
         runtime.inner.store.save(&missing).unwrap();
 
@@ -3590,14 +3590,30 @@ mod tests {
         assert_eq!(report.removed, 0);
         assert!(report.inspected >= 1, "at least one eligible candidate must have been inspected");
         // None of the protected targets were deleted.
-        for path in [&modified_path, &in_use_path, &rm_error_path, &authority_race_path, &queued_path, &missing_path] {
+        for path in [
+            &modified_path,
+            &in_use_path,
+            &rm_error_path,
+            &authority_race_path,
+            &queued_path,
+            &missing_path,
+        ] {
             assert!(path.exists(), "protected file must not be removed: {}", path.display());
         }
         // Modified file was marked dirty so capture worker picks it up.
         assert!(runtime.inner.dirty_targets.lock().unwrap().contains(&modified.identity));
-        assert_eq!(runtime.load_session(&in_use.identity).await.unwrap().lifecycle, TargetLifecycle::Active);
-        assert_eq!(runtime.load_session(&rm_error.identity).await.unwrap().lifecycle, TargetLifecycle::Active);
-        assert_eq!(runtime.load_session(&authority_race.identity).await.unwrap().lifecycle, TargetLifecycle::Active);
+        assert_eq!(
+            runtime.load_session(&in_use.identity).await.unwrap().lifecycle,
+            TargetLifecycle::Active
+        );
+        assert_eq!(
+            runtime.load_session(&rm_error.identity).await.unwrap().lifecycle,
+            TargetLifecycle::Active
+        );
+        assert_eq!(
+            runtime.load_session(&authority_race.identity).await.unwrap().lifecycle,
+            TargetLifecycle::Active
+        );
 
         runtime.shutdown().await;
     }
@@ -3685,8 +3701,7 @@ mod tests {
 
         let runtime = AutomaticNativeEditRuntime::new_for_test(&data_dir, Some(Arc::clone(&pairing))).unwrap();
         let payload = vec![b'x'; 4096];
-        let (target, target_path) =
-            write_clean_session_on_disk(&runtime, 1, &payload, 10 * 3600, ObservationState::Watching);
+        let (target, target_path) = write_clean_session_on_disk(&runtime, 1, &payload, 10 * 3600, ObservationState::Watching);
         runtime.start().await.unwrap();
         runtime.inner.dirty_targets.lock().unwrap().clear();
         runtime
@@ -3716,8 +3731,14 @@ mod tests {
         assert_eq!(report.removed, 0);
         // Exact hashed bytes must still be counted against the sweep byte cap.
         assert_eq!(report.bytes_checked, payload.len() as u64);
-        assert!(target_path.exists(), "file must not be deleted after policy is disabled during hashing");
-        assert_eq!(runtime.load_session(&target.identity).await.unwrap().lifecycle, TargetLifecycle::Active);
+        assert!(
+            target_path.exists(),
+            "file must not be deleted after policy is disabled during hashing"
+        );
+        assert_eq!(
+            runtime.load_session(&target.identity).await.unwrap().lifecycle,
+            TargetLifecycle::Active
+        );
 
         runtime.shutdown().await;
     }

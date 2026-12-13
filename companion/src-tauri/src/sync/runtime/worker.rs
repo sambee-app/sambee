@@ -4,10 +4,10 @@ use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
-#[cfg(any(windows, test))]
-use std::time::Instant;
 #[cfg(windows)]
 use std::time::Duration;
+#[cfg(any(windows, test))]
+use std::time::Instant;
 
 use log::{error, warn};
 use notify::{Event, RecursiveMode, Watcher};
@@ -21,8 +21,6 @@ use super::accounting::available_volume_space;
 use super::capture_recovery::PendingCaptureRecovery;
 #[cfg(any(windows, test))]
 use super::recovery::AutoCleanupTargetOutcome;
-#[cfg(any(windows, test))]
-use super::{AUTO_CLEANUP_MAX_BYTES_PER_SWEEP, AUTO_CLEANUP_MAX_TARGETS_PER_SWEEP, AUTO_CLEANUP_SWEEP_INTERVAL};
 #[cfg(windows)]
 use super::{
     can_skip_capture_hash, capture_paths_for_working_copy, working_file_version, WorkingFileVersion, CAPTURE_RETRY_INITIAL,
@@ -32,6 +30,8 @@ use super::{
     epoch_seconds, safe_runtime_error_message, AutomaticNativeEditRuntime, AutomaticRuntimeError, ACCOUNTING_IDLE_REFRESH_INTERVAL,
     MAX_CONCURRENT_PUBLICATIONS, MAX_WORK_TARGETS_PER_CYCLE, OBSERVER_DEBOUNCE, PERIODIC_RECONCILE_INTERVAL,
 };
+#[cfg(any(windows, test))]
+use super::{AUTO_CLEANUP_MAX_BYTES_PER_SWEEP, AUTO_CLEANUP_MAX_TARGETS_PER_SWEEP, AUTO_CLEANUP_SWEEP_INTERVAL};
 #[cfg(windows)]
 use crate::native_edit_safety::protected_capture::{
     capture_protected_file, remove_immutable_file, rename_snapshot_write_through, CaptureError, CaptureLimits, CaptureRequest,
@@ -308,9 +308,7 @@ impl AutomaticNativeEditRuntime {
             let Some(current_policy) = self.active_auto_cleanup_policy() else {
                 break;
             };
-            if current_policy.origin != active_policy.origin
-                || current_policy.authority_generation != active_policy.authority_generation
-            {
+            if current_policy.origin != active_policy.origin || current_policy.authority_generation != active_policy.authority_generation {
                 break;
             }
             let index = (start + offset) % total;

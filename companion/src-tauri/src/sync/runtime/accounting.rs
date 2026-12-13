@@ -90,11 +90,7 @@ impl AutomaticNativeEditRuntime {
     pub async fn apply_managed_policy(&self, active: ActiveNativeEditPolicy) {
         let budget_bytes = active.policy.budget_bytes();
         let unchanged = {
-            let mut guard = self
-                .inner
-                .managed_policy
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut guard = self.inner.managed_policy.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
             if guard.as_ref() == Some(&active) {
                 true
             } else {
@@ -113,11 +109,7 @@ impl AutomaticNativeEditRuntime {
     /// storage budget to the unmanaged fallback.
     pub async fn reconcile_policy_authority(&self, pairing: &PairingState) {
         let cleared = {
-            let mut guard = self
-                .inner
-                .managed_policy
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut guard = self.inner.managed_policy.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
             let matches = guard.as_ref().is_some_and(|active| {
                 pairing.settings_authority().ok().is_some_and(|authority| {
                     authority.origin.as_deref() == Some(active.origin.as_str())
@@ -496,11 +488,7 @@ pub(super) fn snapshot_storage_entry_id(identity: &TargetIdentity, filename: &st
     format!("snapshot:{}:{filename}", identity.stable_hash())
 }
 
-fn storage_summary(
-    usage: &StorageUsage,
-    budget_bytes: u64,
-    managed: Option<&ActiveNativeEditPolicy>,
-) -> AutomaticStorageSummary {
+fn storage_summary(usage: &StorageUsage, budget_bytes: u64, managed: Option<&ActiveNativeEditPolicy>) -> AutomaticStorageSummary {
     AutomaticStorageSummary {
         budget_bytes: (budget_bytes != 0).then_some(budget_bytes),
         retained_working_files: usage.retained_working_files,

@@ -859,7 +859,12 @@ mod tests {
             removed_at_epoch_seconds: 1_000,
             reason: RemovalReason::AutomaticCleanup,
         };
-        let projected = project_session_info(&view, &AutomaticSessionControl::default(), &ProjectedSessionHealth::unavailable(), true);
+        let projected = project_session_info(
+            &view,
+            &AutomaticSessionControl::default(),
+            &ProjectedSessionHealth::unavailable(),
+            true,
+        );
         assert_eq!(projected.state, ProjectedSessionState::Removed);
         assert_eq!(projected.reason_code, "local_copy_auto_removed");
     }

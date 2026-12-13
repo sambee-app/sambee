@@ -9,19 +9,19 @@ use uuid::Uuid;
 
 #[cfg(windows)]
 use super::AutomaticPublicationOutcome;
-#[cfg(any(windows, test))]
-use super::{capture_paths_for_working_copy, ActiveNativeEditPolicy, ActiveWorkGuard};
 #[cfg(windows)]
 use super::MAX_CAPTURE_BYTES;
+#[cfg(any(windows, test))]
+use super::{capture_paths_for_working_copy, ActiveNativeEditPolicy, ActiveWorkGuard};
 use super::{
     epoch_seconds, observe_for_health, observe_working_file, safe_existing_legacy_path, AutomaticLocalSafety, AutomaticNativeEditRuntime,
     AutomaticRuntimeError, AutomaticRuntimeScope, BulkRemovalOutcome, BulkRemovalOutcomeStatus, BulkRemovalScope, SafeRemovalPreparation,
 };
 use crate::native_edit_safety::restart_manager;
-#[cfg(any(windows, test))]
-use crate::native_edit_safety::safe_removal::{remove_file_matching_digest_with_guard, RemovedFile, SafeRemovalError};
 #[cfg(windows)]
 use crate::native_edit_safety::safe_removal::{remove_confirmed_file, RemovalExpectation};
+#[cfg(any(windows, test))]
+use crate::native_edit_safety::safe_removal::{remove_file_matching_digest_with_guard, RemovedFile, SafeRemovalError};
 #[cfg(windows)]
 use crate::sync::automatic::{AttentionReason, NativeEditPublicationMode, PublicationAttemptKind};
 #[cfg(any(windows, test))]
@@ -698,9 +698,7 @@ impl AutomaticNativeEditRuntime {
             ));
         }
         let baseline = session.baseline_digest.clone().ok_or_else(|| {
-            AutomaticRuntimeError::Rejected(
-                "The local copy has no confirmed server baseline and cannot be cleanly removed.".to_string(),
-            )
+            AutomaticRuntimeError::Rejected("The local copy has no confirmed server baseline and cannot be cleanly removed.".to_string())
         })?;
         if let Some(expected) = expected_policy {
             self.verify_active_auto_cleanup_policy(expected, session.state_changed_at_epoch_seconds)?;
@@ -749,11 +747,7 @@ impl AutomaticNativeEditRuntime {
                 // the final delete disposition syscall so no policy disable or
                 // authority change can commit between the check and deletion.
                 // Lock order matches reconcile_policy_authority: managed_policy -> authority.
-                let policy_guard = runtime
-                    .inner
-                    .managed_policy
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                let policy_guard = runtime.inner.managed_policy.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
                 let Some(active) = policy_guard.as_ref() else {
                     return Err(SafeRemovalError::Cancelled);
                 };
