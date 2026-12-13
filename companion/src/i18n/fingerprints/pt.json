@@ -229,5 +229,7 @@
   "nativeEditStatus.confirm.discardWithoutCopyAck": "e921ffedb3b33c02e1f1fe8c825a5c58b7362c192546b166adf6c0cc0220d17b",
   "native.trayRecoveryAttention": "97b7e8b65ff6d996ca0bad7237cf972a868e3addbb95a89edb063dfdbc13a091",
   "nativeEditStatus.recovery.title": "4bfa4fff2d00b8b5b7dd20f744c23188e1cf74193a97ddea605cb51c07e8d669",
-  "nativeEditStatus.recovery.description": "4ba813660c0096626ca80f204473f0c4f0fed49f1da0012afd157804085fc9e9"
+  "nativeEditStatus.recovery.description": "4ba813660c0096626ca80f204473f0c4f0fed49f1da0012afd157804085fc9e9",
+  "nativeEditStatus.legacyRecoverySummary": "d440d7821ac064274e0eb3c851f66a836b43306d045717c4251d4f9eb8188f5c",
+  "nativeEditStatus.overall.legacy_recovery_needs_attention": "459e89447aa859310a2d7a5ac3ab219c4ba4da9d3bc0f11eba638617fe55511e"
 }

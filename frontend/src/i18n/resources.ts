@@ -1613,7 +1613,7 @@ export const EN_TRANSLATIONS = {
         nativeEditFailed: "Native edit could not start: {{reason}}.",
         nativeSmbEditingUnsupported:
           "Native SMB editing is available only on Windows with a compatible Sambee Companion. Open the file in a Sambee viewer or use a supported system.",
-        openCompanionStatus: "Open Companion status",
+        openCompanionStatus: "Open background sync status",
         companionLifecycle: {
           renewal_required:
             "The companion edit session expired before the file could be finished. Open the file from Sambee again to continue editing.",
@@ -1647,8 +1647,11 @@ export const EN_TRANSLATIONS = {
       },
     },
     companionStatus: {
-      toolbarTooltip: "Companion status: {{status}}. {{headline}}",
-      dialogTitle: "Companion Status",
+      toolbarTooltip: "Background sync: {{status}}. {{headline}}",
+      toolbarActiveEditCount_one: "{{total}} active edit.",
+      toolbarActiveEditCount_other: "{{total}} active edits.",
+      dialogTitle: "Background sync",
+      dialogDescription: "Check the sync status of SMB files you open in desktop apps.",
       nativeEditUnavailableTitle: "Native SMB editing unavailable",
       statuses: {
         needs_attention: "Sync needs attention",
@@ -1663,7 +1666,7 @@ export const EN_TRANSLATIONS = {
         checking: "Checking Companion…",
         unavailable: "Activity Unavailable",
       },
-      lastUpdated: "Last updated {{timestamp}}",
+      lastKnownActivity: "Showing last known information. Wait for Companion to report the current status before you try an action.",
       liveDataUnavailable: "Sambee could not load edit or sync activity.",
       openLocalDrives: "Open Local Drives",
       pairingHelp: "Open Local Drives to pair this browser with Companion.",
@@ -1675,7 +1678,14 @@ export const EN_TRANSLATIONS = {
       noActivity: "No active or recent edits.",
       sections: {
         current: "Active edits",
+        currentCount: "Active edits ({{total}})",
         recent: "Recent edits",
+        recentCount: "Recent edits ({{total}})",
+        search: "Search by file name",
+        noMatches: "No edits match this file name.",
+        file: "File",
+        status: "Status",
+        actions: "Actions",
       },
       sessionStates: {
         watching: "Watching",
@@ -1691,6 +1701,10 @@ export const EN_TRANSLATIONS = {
         localNameGenericReason: "Companion adjusted the local name for the operating system.",
         changedAt: "State changed {{timestamp}}",
         storage: "{{size}} retained; {{reclaimable}} can be reclaimed safely.",
+        retainedSize: "{{size}} retained.",
+        conflictSummary: "The SMB original changed.",
+        review: "Review",
+        moreActions: "More actions for {{name}}",
       },
       localSafety: {
         verified_safe: "The local edit is available and verified safe by Companion.",
@@ -1704,10 +1718,9 @@ export const EN_TRANSLATIONS = {
         unavailable: "App check unavailable",
       },
       storage: {
-        title: "Retained local storage",
+        title: "Local copies",
         usage: "{{used}} used of {{budget}}",
-        breakdown: "Sibling files: {{siblings}} · Reclaimable: {{reclaimable}}",
-        additionalRetainedTitle: "Additional retained local copies ({{count}})",
+        breakdown: "Other local files: {{siblings}} · Space you can free: {{reclaimable}}",
         unavailable: "Unavailable",
       },
       actions: {
@@ -1721,19 +1734,19 @@ export const EN_TRANSLATIONS = {
         keep_local_copy_only: "Keep local copy only",
         resume_editing_session: "Resume editing session",
         remove_local_copy: "Remove local copy",
-        remove_stopped_local_copies: "Remove stopped local copies",
+        remove_stopped_local_copies: "Remove local copies",
       },
       messages: {
         downloadStarted: "Download started for {{name}}.",
-        downloadAccountChanged: "Your Sambee account changed before the download started. Refresh Companion status and try again.",
+        downloadAccountChanged: "Your Sambee account changed before the download started. Open Background sync again and retry.",
         conflictCopyCreated: "A conflict copy was saved at {{path}}.",
         actionCompleted: "Companion accepted the request. Check the refreshed session state.",
-        actionFailed: "Companion could not complete this action. Check Companion status and try again.",
+        actionFailed: "Companion could not complete this action. Check Background sync and try again.",
         storageActionCompleted: "Companion finished the storage cleanup. Review the results below.",
         saveAsCopyTimeoutOutcomeUnknown:
-          "The Save as copy request timed out before Companion returned a final result. The conflict copy may already exist on SMB. Companion status is refreshing; check the SMB folder before retrying.",
+          "The Save as copy request timed out before Companion returned a final result. The conflict copy may already exist on SMB. Check the SMB folder before retrying. Sambee is updating the sync status.",
         storageActionTimeoutOutcomeUnknown:
-          "The cleanup request timed out before Companion returned a final result. Some stopped local copies may already have been removed. Companion status is refreshing.",
+          "The cleanup request timed out before Companion returned a final result. Some local copies may already be gone. Sambee is updating the sync status.",
       },
       actionMessages: {
         stop_watching: "Automatic watching stopped.",
@@ -1780,7 +1793,7 @@ export const EN_TRANSLATIONS = {
         syncing: "Companion is syncing a saved local change.",
         waiting: "A saved local change is waiting to sync.",
         watching: "Companion is watching a local working copy.",
-        ready: "Companion has no pending sync work.",
+        ready: "No changes waiting to sync",
       },
       capabilityReasons: {
         companion_server_update_required:
@@ -1823,7 +1836,7 @@ export const EN_TRANSLATIONS = {
         removeMissingLocalCopy:
           "The retained local working copy for {{name}} is already missing. Companion will retire this stopped session and revoke its background grant. Sibling files and the SMB file are not affected.",
         removeStoppedLocalCopies:
-          "Only stopped, confirmed-clean local copies will be removed. Sibling files and SMB files are not affected.",
+          "Companion removes only local copies it no longer watches and that it confirms have no unsynced changes. The SMB files and other files in the local folder are not changed.",
         discardLocalEdits:
           "Companion will discard the retained local edits for {{name}} and remove this local session. The SMB file is not changed.",
         conflictCopyAlreadyConfirmed: "An SMB conflict copy of this exact local version was already confirmed.",

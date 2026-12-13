@@ -154,7 +154,7 @@ Sambee and the tray use one shared status and action projection (`sync/status_pr
 
 The browser's launch message reports only URI dispatch. It never supplies launch acknowledgement or document state.
 
-Passive status checks reuse the last digest only if the local file identity and change information still match. The Companion status dialog invalidates removal details and confirmation if that version changes. Before removal or discard, Companion verifies the file again on a protected handle.
+Passive status checks reuse the last digest only if the local file identity and change information still match. The **Background sync** dialog invalidates removal details and confirmation if that version changes. Before removal or discard, Companion verifies the file again on a protected handle.
 
 Companion stores only the configured storage budget. It rebuilds storage usage from disk and keeps active reservations in memory. An invalid budget blocks new allocations until the user sets a valid amount in Companion Preferences. It does not block access to existing recovery data.
 

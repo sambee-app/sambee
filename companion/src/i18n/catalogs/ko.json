@@ -182,7 +182,8 @@
       "syncing": "동기화 중",
       "waiting": "동기화 대기 중",
       "watching": "로컬 사본 감시 중",
-      "ready": "준비됨"
+      "ready": "준비됨",
+      "legacy_recovery_needs_attention": "이전 편집 복구에 주의가 필요합니다"
     },
     "sessions": {
       "title": "Retained copies",
@@ -302,6 +303,7 @@
     "recovery": {
       "title": "로컬 복구 확인 필요",
       "description": "Companion이 시작 시 {{count}}개의 로컬 복구 문제를 발견했습니다(손상된 저널, 미확인 캡처 또는 저장소 액세스 오류 등). Companion 로그를 확인하고 Sambee Companion 지원 참조의 수동 로컬 복구 절차를 따르세요."
-    }
+    },
+    "legacyRecoverySummary": "이 알림을 지우려면 아래 이전 항목을 내보내거나 삭제하세요. 활성 동기화 세션에는 문제가 없습니다."
   }
 }

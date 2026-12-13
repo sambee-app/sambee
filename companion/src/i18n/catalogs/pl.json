@@ -182,7 +182,8 @@
       "syncing": "Synchronizacja",
       "waiting": "Oczekiwanie na synchronizację",
       "watching": "Obserwowanie kopii lokalnej",
-      "ready": "Gotowy"
+      "ready": "Gotowy",
+      "legacy_recovery_needs_attention": "Odzyskiwanie starszych edycji wymaga uwagi"
     },
     "sessions": {
       "title": "Retained copies",
@@ -302,6 +303,7 @@
     "recovery": {
       "title": "Wymagane lokalne odzyskiwanie",
       "description": "Companion wykrył przy uruchomieniu {{count}} lokalny problem / lokalne problemy z odzyskiwaniem (np. uszkodzony dziennik, niezweryfikowane przechwycenie lub błąd dostępu do pamięci). Sprawdź dzienniki Companion i wykonaj ręczną procedurę lokalnego odzyskiwania w dokumentacji Sambee Companion Support Reference."
-    }
+    },
+    "legacyRecoverySummary": "Wyeksportuj lub odrzuć poniższe starsze elementy, aby usunąć ten komunikat. Żadna aktywna sesja synchronizacji nie wymaga uwagi."
   }
 }

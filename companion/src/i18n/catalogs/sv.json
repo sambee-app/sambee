@@ -182,7 +182,8 @@
       "syncing": "Synkroniserar",
       "waiting": "Väntar på synkronisering",
       "watching": "Bevakar lokal kopia",
-      "ready": "Klar"
+      "ready": "Klar",
+      "legacy_recovery_needs_attention": "Återställning av äldre redigeringar behöver åtgärd"
     },
     "sessions": {
       "title": "Retained copies",
@@ -302,6 +303,7 @@
     "recovery": {
       "title": "Lokal återställning kräver åtgärd",
       "description": "Companion hittade {{count}} lokalt återställningsproblem vid start (till exempel en skadad journal, en overifierad fångst eller ett lagringsåtkomstfel). Kontrollera Companion-loggarna och följ den manuella lokala återställningsproceduren i Sambee Companion Support Reference."
-    }
+    },
+    "legacyRecoverySummary": "Exportera eller kassera de äldre objekten nedan för att ta bort denna avisering. Inga aktiva synkroniseringssessioner behöver åtgärd."
   }
 }

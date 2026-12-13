@@ -182,7 +182,8 @@
       "syncing": "同期中",
       "waiting": "同期待機中",
       "watching": "ローカルコピーを監視中",
-      "ready": "準備完了"
+      "ready": "準備完了",
+      "legacy_recovery_needs_attention": "旧バージョンの編集の復元に対応が必要です"
     },
     "sessions": {
       "title": "Retained copies",
@@ -302,6 +303,7 @@
     "recovery": {
       "title": "ローカル回復の確認が必要",
       "description": "Companion は起動時に {{count}} 件のローカル回復の問題を検出しました（破損したジャーナル、未検証のキャプチャ、ストレージアクセスエラーなど）。Companion のログを確認し、Sambee Companion サポートリファレンスの手動ローカル回復手順に従ってください。"
-    }
+    },
+    "legacyRecoverySummary": "この通知を消すには、下の旧バージョンの項目をエクスポートまたは破棄してください。現在進行中の同期セッションには問題ありません。"
   }
 }

@@ -66,9 +66,11 @@ export const EN_TRANSLATIONS = {
     runtimeUnavailable: "Automatic native-edit status is unavailable. Local Drives and native app selection remain available.",
     windowsOnly: "Automatic SMB native editing requires Windows. Local-drive editing remains available.",
     summary: "Companion reads durable runtime state; a browser is not required.",
+    legacyRecoverySummary: "Export or discard the legacy items below to clear this notice. No active sync sessions need attention.",
     noActionsNeeded: "No recovery action is currently required for these retained copies.",
     overall: {
       needs_attention: "Sync needs attention",
+      legacy_recovery_needs_attention: "Legacy edit recovery needs attention",
       syncing: "Syncing",
       waiting: "Waiting to sync",
       watching: "Watching local copy",

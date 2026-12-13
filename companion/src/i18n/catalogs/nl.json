@@ -182,7 +182,8 @@
       "syncing": "Synchroniseren",
       "waiting": "Wachten op synchronisatie",
       "watching": "Lokale kopie wordt bewaakt",
-      "ready": "Gereed"
+      "ready": "Gereed",
+      "legacy_recovery_needs_attention": "Herstel van oudere bewerkingen heeft aandacht nodig"
     },
     "sessions": {
       "title": "Retained copies",
@@ -302,6 +303,7 @@
     "recovery": {
       "title": "Lokaal herstel vereist aandacht",
       "description": "Companion heeft bij het opstarten {{count}} lokaal herstelprobleem of lokale herstelproblemen gevonden (zoals een beschadigd journaal, een niet-geverifieerde vastlegging of een opslagtoegangsfout). Controleer de Companion-logboeken en volg de handmatige lokale herstelprocedure in de Sambee Companion Support Reference."
-    }
+    },
+    "legacyRecoverySummary": "Exporteer of verwijder de oudere items hieronder om deze melding te wissen. Geen actieve synchronisatiesessies hebben aandacht nodig."
   }
 }

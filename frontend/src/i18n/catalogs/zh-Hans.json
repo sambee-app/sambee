@@ -1453,7 +1453,7 @@
         "companionLaunchHint": "已将原生编辑请求发送到 Sambee Companion。",
         "nativeEditFailed": "无法启动原生编辑：{{reason}}。",
         "nativeSmbEditingUnsupported": "原生 SMB 编辑仅在 Windows 和兼容的 Sambee Companion 上可用。请在 Sambee 查看器中打开文件，或使用受支持的系统。",
-        "openCompanionStatus": "打开 Companion 状态",
+        "openCompanionStatus": "打开后台同步状态",
         "companionLifecycle": {
           "renewal_required": "Companion 编辑会话在完成文件编辑前已过期。请从 Sambee 重新打开文件以继续编辑。",
           "auth_failed": "Companion 无法完成 Sambee 后端登录。如果 Companion 提示登录，请先完成登录，再从 Sambee 重新打开文件。",
@@ -1502,8 +1502,10 @@
       "selectionActions": "所选项目的操作"
     },
     "companionStatus": {
-      "toolbarTooltip": "Companion 状态：{{status}}。{{headline}}",
-      "dialogTitle": "Companion 状态",
+      "toolbarTooltip": "后台同步：{{status}}。{{headline}}",
+      "toolbarActiveEditCount_other": "{{total}} 项正在进行的编辑。",
+      "dialogTitle": "后台同步",
+      "dialogDescription": "查看在桌面应用中打开的 SMB 文件的同步状态。",
       "nativeEditUnavailableTitle": "原生 SMB 编辑不可用",
       "statuses": {
         "needs_attention": "同步需要处理",
@@ -1518,7 +1520,7 @@
         "checking": "正在检查 Companion…",
         "unavailable": "活动不可用"
       },
-      "lastUpdated": "上次更新：{{timestamp}}",
+      "lastKnownActivity": "正在显示上次已知的信息。请等待 Companion 报告当前状态，再尝试执行操作。",
       "liveDataUnavailable": "Sambee 无法加载编辑或同步活动。",
       "openLocalDrives": "打开本地驱动器",
       "pairingHelp": "打开本地驱动器，将此浏览器与 Companion 配对。",
@@ -1527,7 +1529,14 @@
       "noActivity": "没有正在进行或最近的编辑。",
       "sections": {
         "current": "正在进行的编辑",
-        "recent": "最近的编辑"
+        "recent": "最近的编辑",
+        "currentCount": "正在进行的编辑（{{total}}）",
+        "recentCount": "最近的编辑（{{total}}）",
+        "search": "按文件名搜索",
+        "noMatches": "没有与此文件名匹配的编辑。",
+        "file": "文件",
+        "status": "状态",
+        "actions": "操作"
       },
       "sessionStates": {
         "watching": "正在监视",
@@ -1542,7 +1551,11 @@
         "localName": "本地名称：{{name}}。{{reason}}",
         "localNameGenericReason": "Companion 已针对操作系统调整本地名称。",
         "changedAt": "状态更改时间：{{timestamp}}",
-        "storage": "已保留 {{size}}；可安全回收 {{reclaimable}}。"
+        "storage": "已保留 {{size}}；可安全回收 {{reclaimable}}。",
+        "retainedSize": "已保留 {{size}}。",
+        "conflictSummary": "SMB 原始文件已更改。",
+        "review": "查看",
+        "moreActions": "{{name}} 的更多操作"
       },
       "localSafety": {
         "verified_safe": "本地编辑可用，Companion 已验证其安全。",
@@ -1556,11 +1569,10 @@
         "unavailable": "应用检查不可用"
       },
       "storage": {
-        "title": "保留的本地存储",
+        "title": "本地副本",
         "usage": "已使用 {{used}}，共 {{budget}}",
         "unavailable": "不可用",
-        "breakdown": "关联文件：{{siblings}} · 可回收：{{reclaimable}}",
-        "additionalRetainedTitle": "其他保留的本地副本（{{count}}）"
+        "breakdown": "其他本地文件：{{siblings}} · 可释放空间：{{reclaimable}}"
       },
       "actions": {
         "stop_watching": "停止监视",
@@ -1572,18 +1584,18 @@
         "keep_local_copy_only": "仅保留本地副本",
         "resume_editing_session": "恢复编辑会话",
         "remove_local_copy": "删除本地副本",
-        "remove_stopped_local_copies": "删除已停止监视的本地副本",
+        "remove_stopped_local_copies": "移除本地副本",
         "discard_local_edits": "放弃本地编辑"
       },
       "messages": {
         "downloadStarted": "已开始下载 {{name}}。",
         "conflictCopyCreated": "冲突副本已保存至 {{path}}。",
         "actionCompleted": "Companion 已接受请求。请检查刷新后的会话状态。",
-        "actionFailed": "Companion 无法完成此操作。请检查 Companion 状态并重试。",
+        "actionFailed": "Companion 无法完成此操作。请查看后台同步状态并重试。",
         "storageActionCompleted": "Companion 已完成存储清理。请查看以下结果。",
-        "downloadAccountChanged": "下载开始前您的 Sambee 账户已变更。请刷新 Companion 状态后重试。",
-        "saveAsCopyTimeoutOutcomeUnknown": "“另存为副本”请求在 Companion 返回最终结果前超时。冲突副本可能已在 SMB 上创建。正在刷新 Companion 状态；重试前请先检查 SMB 文件夹。",
-        "storageActionTimeoutOutcomeUnknown": "清理请求在 Companion 返回最终结果前超时。部分已停止监视的本地副本可能已被删除。正在刷新 Companion 状态。"
+        "downloadAccountChanged": "下载开始前，您的 Sambee 帐户已更改。请重新打开后台同步并重试。",
+        "saveAsCopyTimeoutOutcomeUnknown": "另存为副本的请求已超时，Companion 尚未返回最终结果。冲突副本可能已存在于 SMB 共享中。请先检查 SMB 文件夹，再重试。Sambee 正在更新同步状态。",
+        "storageActionTimeoutOutcomeUnknown": "清理请求已超时，Companion 尚未返回最终结果。部分本地副本可能已移除。Sambee 正在更新同步状态。"
       },
       "storageResults": {
         "removed": "已删除 {{name}}。",
@@ -1600,7 +1612,7 @@
         "discardWithoutCopyAck": "我已将本地编辑保存到其他位置，或同意将其放弃。",
         "removeLocalCopy": "Companion 将仅删除 {{name}} 的这一已停止监视且确认无未同步更改的本地副本。同目录关联文件和 SMB 文件不会受到影响。",
         "removeMissingLocalCopy": "{{name}} 保留的本地工作副本已不存在。Companion 将移除此已停止的会话并撤销其后台授权。同目录关联文件和 SMB 文件不会受到影响。",
-        "removeStoppedLocalCopies": "仅会删除已停止监视且确认无未同步更改的本地副本。关联文件和 SMB 文件不会受到影响。",
+        "removeStoppedLocalCopies": "Companion 仅移除不再监视且已确认没有未同步更改的本地副本。SMB 文件和本地文件夹中的其他文件不会更改。",
         "discardLocalEdits": "Companion 将丢弃 {{name}} 保留的本地编辑并移除此本地会话。SMB 文件不会被更改。",
         "conflictCopyAlreadyConfirmed": "已确认存在与此精确本地版本对应的 SMB 冲突副本。",
         "conflictCopyAlreadyConfirmedAtPath": "已在 {{path}} 确认存在与此精确本地版本对应的 SMB 冲突副本。",
@@ -1648,7 +1660,7 @@
         "syncing": "Companion 正在同步已保存的本地更改。",
         "waiting": "一项已保存的本地更改正在等待同步。",
         "watching": "Companion 正在监视本地工作副本。",
-        "ready": "Companion 没有待处理的同步任务。"
+        "ready": "没有等待同步的更改"
       },
       "capabilityReasons": {
         "companion_server_update_required": "此 Sambee 服务器未提供原生编辑 V1 状态契约。请更新 Sambee 以启用自动编辑。",

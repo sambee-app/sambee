@@ -42,6 +42,7 @@ const CONTRACT_PATH: &str = "/api/companion/native-edit/v1/contract";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 const STATUS_FRESHNESS: Duration = Duration::from_secs(30);
 const HEALTH_FRESHNESS: Duration = Duration::from_secs(15);
+const PASSIVE_HEALTH_REFRESH_AFTER: Duration = Duration::from_secs(8);
 const STATUS_ACCOUNTING_REFRESH_MAX_AGE: Duration = Duration::from_secs(5);
 const NATIVE_EDIT_DOWNLOAD_INTENT_TTL: Duration = Duration::from_secs(30);
 const MAX_DOWNLOAD_INTENTS: usize = 1024;
@@ -797,14 +798,18 @@ impl NativeEditStatusService {
                 });
                 let app_use_pending = cache.pending_app_use.contains(&key);
 
-                let local_safety = if let Some(entry) = fresh_safety {
-                    status_health(&entry.health).local_safety
-                } else {
-                    if !include_app_use && cache.pending.insert(key.clone()) {
-                        passive_query_ids.push(session_id.clone());
-                    }
-                    NativeEditLocalSafety::Unverified
-                };
+                // Start the passive check while the cached safety result is still valid.
+                if !include_app_use
+                    && !app_use_pending
+                    && cached
+                        .as_ref()
+                        .is_none_or(|entry| entry.checked_at.elapsed() >= PASSIVE_HEALTH_REFRESH_AFTER)
+                    && cache.pending.insert(key.clone())
+                {
+                    passive_query_ids.push(session_id.clone());
+                }
+                let local_safety =
+                    fresh_safety.map_or(NativeEditLocalSafety::Unverified, |entry| status_health(&entry.health).local_safety);
 
                 let app_use = if include_app_use {
                     if let Some(entry) = fresh_app_use {
@@ -846,7 +851,9 @@ impl NativeEditStatusService {
                 let now = Instant::now();
                 for session_id in passive_query_ids {
                     let key = health_key(&scope, &session_id);
-                    cache.pending.remove(&key);
+                    if !cache.pending.remove(&key) || cache.pending_app_use.contains(&key) {
+                        continue;
+                    }
                     let existing = cache.entries.get(&key).cloned();
                     let mut value = health.get(&session_id).cloned().unwrap_or(AutomaticSessionHealth {
                         local_safety: AutomaticLocalSafety::Unavailable,
@@ -3436,6 +3443,51 @@ mod tests {
         assert_eq!(settled.sessions[0].app_use, "in_use");
         assert_eq!(settled.sessions[0].app_names, vec!["Microsoft Word".to_string()]);
         handle.abort();
+    }
+
+    #[tokio::test]
+    async fn passive_poll_refreshes_local_safety_before_expiry_without_checking_app_use() {
+        let origin = "https://sambee.example";
+        let scope = VerifiedNativeEditScope {
+            account_id: ACCOUNT_ID.to_string(),
+            server_url: origin.to_string(),
+            browser_origin: origin.to_string(),
+        };
+        let runtime = Arc::new(FakeRuntime::with_session(runtime_session(origin)));
+        runtime.health.lock().unwrap().insert(
+            SESSION_ID.to_string(),
+            AutomaticSessionHealth {
+                local_safety: AutomaticLocalSafety::Unavailable,
+                app_use: AutomaticApplicationUse::Unavailable,
+                discard_review: None,
+            },
+        );
+        let service = NativeEditStatusService::for_test(
+            SambeeHttpClientStore::default(),
+            Some(runtime.clone() as Arc<dyn NativeEditRuntimePort>),
+        );
+        service.health_cache.lock().unwrap().entries.insert(
+            health_key(&scope, SESSION_ID),
+            CachedHealth {
+                checked_at: Instant::now() - PASSIVE_HEALTH_REFRESH_AFTER,
+                app_use_checked_at: Some(Instant::now()),
+                health: AutomaticSessionHealth {
+                    local_safety: AutomaticLocalSafety::VerifiedSafe,
+                    app_use: AutomaticApplicationUse::InUse(vec!["Microsoft Word".to_string()]),
+                    discard_review: None,
+                },
+            },
+        );
+        let session_id = SESSION_ID.to_string();
+        let initial = service.schedule_health(&scope, [&session_id], false).await;
+        assert_eq!(initial[SESSION_ID].local_safety, NativeEditLocalSafety::VerifiedSafe);
+        tokio::time::timeout(Duration::from_secs(1), runtime.health_checked.notified())
+            .await
+            .unwrap();
+        let refreshed = service.schedule_health(&scope, [&session_id], false).await;
+        assert_eq!(refreshed[SESSION_ID].local_safety, NativeEditLocalSafety::Unavailable);
+        assert!(matches!(refreshed[SESSION_ID].app_use, NativeEditAppUse::InUse { .. }));
+        assert_eq!(runtime.application_use_checks.load(Ordering::Relaxed), 0);
     }
 
     #[tokio::test]

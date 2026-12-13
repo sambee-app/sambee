@@ -405,22 +405,32 @@ pub async fn check_native_edit_receipt(app: AppHandle, session_id: String) -> Re
         .map_err(|error| error.to_string())
 }
 
+fn default_export_directory(app: &AppHandle) -> Option<PathBuf> {
+    let resolver = app.path();
+    resolver
+        .download_dir()
+        .ok()
+        .filter(|path| path.is_dir())
+        .or_else(|| resolver.document_dir().ok().filter(|path| path.is_dir()))
+        .or_else(|| resolver.home_dir().ok().filter(|path| path.is_dir()))
+}
+
 async fn choose_export_path(app: &AppHandle, original_name: &str) -> Result<Option<PathBuf>, String> {
     if std::path::Path::new(original_name).file_name().and_then(|name| name.to_str()) != Some(original_name) {
         return Err("The retained original file name cannot be used safely for export.".to_string());
     }
     let app = app.clone();
     let original_name = original_name.to_string();
+    let default_dir = default_export_directory(&app);
     let title = crate::native_i18n::NativeLocale::from_app(&app)
         .text("nativeExportDialogTitle")
         .to_string();
     tokio::task::spawn_blocking(move || {
-        let selection = app
-            .dialog()
-            .file()
-            .set_title(title)
-            .set_file_name(original_name)
-            .blocking_save_file();
+        let mut dialog = app.dialog().file().set_title(title).set_file_name(original_name);
+        if let Some(dir) = default_dir {
+            dialog = dialog.set_directory(dir);
+        }
+        let selection = dialog.blocking_save_file();
         selection
             .map(|path| path.into_path().map_err(|error| error.to_string()))
             .transpose()

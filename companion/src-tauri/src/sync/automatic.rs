@@ -27,6 +27,9 @@ const WORKING_COPIES_DIRECTORY: &str = "working";
 const SNAPSHOTS_DIRECTORY: &str = "snapshots";
 const PARTIALS_DIRECTORY: &str = "partials";
 const LEGACY_SIDECAR_FILENAME: &str = "operation.json";
+const LEGACY_STATUS_COMPLETED: &str = "Completed";
+const LEGACY_STATUS_DISCARDED: &str = "Discarded";
+const LEGACY_STATUS_DOWNLOADING: &str = "Downloading";
 const MAX_JOURNAL_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_GRANT_REFERENCE_BYTES: usize = 512;
 const MAX_PROTECTED_SECRET_BYTES: usize = 64 * 1024;
@@ -3385,6 +3388,11 @@ pub struct LegacyOperationImport {
 }
 
 #[derive(Deserialize)]
+struct LegacyOperationStatus {
+    kind: String,
+}
+
+#[derive(Deserialize)]
 struct LegacyOperationSidecar {
     #[serde(default)]
     id: Option<String>,
@@ -3396,6 +3404,10 @@ struct LegacyOperationSidecar {
     remote_path: Option<String>,
     #[serde(default)]
     local_path: Option<PathBuf>,
+    #[serde(default)]
+    original_mtime: Option<SystemTime>,
+    #[serde(default)]
+    status: Option<LegacyOperationStatus>,
     #[serde(default)]
     lock_context: Option<serde::de::IgnoredAny>,
 }
@@ -3467,7 +3479,10 @@ pub fn import_legacy_operation_sidecars(root: &Path, limits: LegacyImportLimits)
     batch
 }
 
-fn read_legacy_sidecar(path: &Path, limits: LegacyImportLimits) -> Result<Option<LegacyOperationImport>, StorageRecoveryIssue> {
+/// Inspect one legacy `operation.json` sidecar and return an import only if a
+/// recoverable local working copy still exists and was not already finished,
+/// discarded, or left unmodified.
+pub fn read_legacy_sidecar(path: &Path, limits: LegacyImportLimits) -> Result<Option<LegacyOperationImport>, StorageRecoveryIssue> {
     let bytes = match read_bounded_file(path, limits.max_sidecar_bytes) {
         Ok(bytes) => bytes,
         Err(BoundedReadError::Io(source)) if source.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -3494,6 +3509,14 @@ fn read_legacy_sidecar(path: &Path, limits: LegacyImportLimits) -> Result<Option
         path: path.to_path_buf(),
         kind: RecoveryIssueKind::CorruptJournal,
     })?;
+    if sidecar.status.as_ref().is_some_and(|status| {
+        matches!(
+            status.kind.as_str(),
+            LEGACY_STATUS_COMPLETED | LEGACY_STATUS_DISCARDED | LEGACY_STATUS_DOWNLOADING
+        )
+    }) {
+        return Ok(None);
+    }
     let (Some(server_scope), Some(connection_id), Some(canonical_target), Some(local_working_path)) =
         (sidecar.server_url, sidecar.connection_id, sidecar.remote_path, sidecar.local_path)
     else {
@@ -3502,6 +3525,27 @@ fn read_legacy_sidecar(path: &Path, limits: LegacyImportLimits) -> Result<Option
             kind: RecoveryIssueKind::InconsistentState,
         });
     };
+    let working_metadata = match fs::symlink_metadata(&local_working_path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => {
+            return Err(StorageRecoveryIssue {
+                path: local_working_path,
+                kind: RecoveryIssueKind::Io,
+            });
+        }
+    };
+    if working_metadata.file_type().is_symlink() || !working_metadata.is_file() {
+        return Err(StorageRecoveryIssue {
+            path: local_working_path,
+            kind: RecoveryIssueKind::UnsafeFilesystemObject,
+        });
+    }
+    if let (Some(original_mtime), Ok(current_mtime)) = (sidecar.original_mtime, working_metadata.modified()) {
+        if current_mtime == original_mtime {
+            return Ok(None);
+        }
+    }
     let local_name = local_working_path
         .file_name()
         .and_then(|name| name.to_str())
@@ -4857,6 +4901,50 @@ mod tests {
         assert_eq!(batch.operations[0].local_name, "report-copy.docx");
         assert!(!format!("{:?}", batch.operations[0]).contains("never-copy-this"));
         assert_eq!(fs::read(&sidecar).unwrap(), original);
+    }
+
+    #[test]
+    fn legacy_import_skips_terminal_missing_and_unmodified_operations() {
+        let directory = test_directory("legacy-filter");
+        let root = directory.path().join("sambee-companion");
+        let write_case = |folder: &str, name: &str, create_file: bool, status: &str, same_mtime: bool| {
+            let op_dir = root.join(folder);
+            fs::create_dir_all(&op_dir).unwrap();
+            let working = op_dir.join(format!("{name}-copy.pdf"));
+            if create_file {
+                fs::write(&working, b"pdf bytes").unwrap();
+            }
+            let file_mtime = fs::metadata(&working)
+                .and_then(|m| m.modified())
+                .unwrap_or_else(|_| SystemTime::now());
+            let original_mtime = if same_mtime {
+                file_mtime
+            } else {
+                file_mtime - std::time::Duration::from_secs(60)
+            };
+            let sidecar = serde_json::json!({
+                "id": folder,
+                "server_url": "https://sambee.example.com",
+                "connection_id": "conn-1",
+                "remote_path": format!("/docs/{name}.pdf"),
+                "local_path": working,
+                "original_mtime": original_mtime,
+                "status": { "kind": status },
+            });
+            fs::write(op_dir.join(LEGACY_SIDECAR_FILENAME), serde_json::to_vec(&sidecar).unwrap()).unwrap();
+        };
+
+        write_case("op-completed", "done", true, LEGACY_STATUS_COMPLETED, false);
+        write_case("op-discarded", "dropped", true, LEGACY_STATUS_DISCARDED, false);
+        write_case("op-downloading", "partial", true, LEGACY_STATUS_DOWNLOADING, false);
+        write_case("op-missing", "gone", false, "Editing", false);
+        write_case("op-unmodified", "viewed", true, "Editing", true);
+        write_case("op-edited", "changed", true, "Editing", false);
+
+        let batch = import_legacy_operation_sidecars(&root, LegacyImportLimits::default());
+        assert!(batch.issues.is_empty(), "unexpected issues: {:?}", batch.issues);
+        assert_eq!(batch.operations.len(), 1);
+        assert_eq!(batch.operations[0].original_name, "changed.pdf");
     }
 
     #[test]

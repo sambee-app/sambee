@@ -16,8 +16,8 @@ use super::{
     MAX_CAPTURE_BYTES, MAX_MIGRATIONS_PER_SCAN, MIGRATION_JOURNAL, RUNTIME_FORMAT_VERSION,
 };
 use crate::sync::automatic::{
-    atomic_write_json, digest_file_bounded, import_legacy_operation_sidecars, legacy_operation_roots, LegacyImportLimits,
-    LegacyOperationImport,
+    atomic_write_json, digest_file_bounded, import_legacy_operation_sidecars, legacy_operation_roots, read_legacy_sidecar,
+    LegacyImportLimits, LegacyOperationImport,
 };
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -146,12 +146,29 @@ impl AutomaticNativeEditRuntime {
                 .cloned()
                 .ok_or_else(|| AutomaticRuntimeError::Rejected("The legacy recovery item is no longer available".to_string()))?
         };
-        if !safe_existing_legacy_path(&record.local_working_path)? {
-            return Err(AutomaticRuntimeError::Rejected(
-                "The legacy working copy can no longer be verified for discard".to_string(),
-            ));
+        let working_file_missing = matches!(
+            std::fs::symlink_metadata(&record.local_working_path),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound
+        );
+        if !working_file_missing {
+            if !safe_existing_legacy_path(&record.local_working_path)? {
+                return Err(AutomaticRuntimeError::Rejected(
+                    "The legacy working copy can no longer be verified for discard".to_string(),
+                ));
+            }
+            match tokio::fs::remove_file(&record.local_working_path).await {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error.into()),
+            }
         }
-        tokio::fs::remove_file(&record.local_working_path).await?;
+        // Best-effort cleanup of the legacy sidecar and empty operation folder.
+        if safe_existing_legacy_path(&record.source_sidecar).unwrap_or(false) {
+            let _ = tokio::fs::remove_file(&record.source_sidecar).await;
+            if let Some(parent) = record.source_sidecar.parent() {
+                let _ = tokio::fs::remove_dir(parent).await;
+            }
+        }
 
         let mut state = self.inner.state.lock().await;
         let Some(record) = state
@@ -182,7 +199,7 @@ impl AutomaticNativeEditRuntime {
                     ),
                 );
             };
-            let Ok(journal) = serde_json::from_slice::<MigrationJournal>(&bytes) else {
+            let Ok(mut journal) = serde_json::from_slice::<MigrationJournal>(&bytes) else {
                 return (
                     MigrationJournal::default(),
                     Some(
@@ -199,6 +216,11 @@ impl AutomaticNativeEditRuntime {
                             .to_string(),
                     ),
                 );
+            }
+            if reconcile_migration_journal(&mut journal) {
+                if let Err(error) = atomic_write_json(&path, &journal) {
+                    warn!("Could not persist reconciled legacy migration journal: {error}");
+                }
             }
             if !journal.scan_complete {
                 return (
@@ -230,6 +252,37 @@ impl AutomaticNativeEditRuntime {
     fn migration_journal_path(&self) -> PathBuf {
         self.inner.store.layout().journals_root().join(MIGRATION_JOURNAL)
     }
+}
+
+/// Reconcile previously recorded migration items against disk so stale entries
+/// (missing files, terminal operations, or unmodified copies) do not remain
+/// stuck in Companion status after an upgrade.
+pub(super) fn reconcile_migration_journal(journal: &mut MigrationJournal) -> bool {
+    let mut changed = false;
+    let limits = LegacyImportLimits::default();
+    for record in &mut journal.records {
+        if record.state != MigrationState::NeedsRecovery {
+            continue;
+        }
+        let working_file_missing = matches!(
+            std::fs::symlink_metadata(&record.local_working_path),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound
+        );
+        if working_file_missing {
+            record.state = MigrationState::Discarded;
+            changed = true;
+            continue;
+        }
+        // Only re-evaluate the sidecar if it still exists; keep the record when
+        // only the sidecar was removed while the working file remains on disk.
+        if std::fs::symlink_metadata(&record.source_sidecar).is_ok()
+            && matches!(read_legacy_sidecar(&record.source_sidecar, limits), Ok(None))
+        {
+            record.state = MigrationState::Discarded;
+            changed = true;
+        }
+    }
+    changed
 }
 
 /// Scan legacy operation roots without marking `scan_complete = true` if any

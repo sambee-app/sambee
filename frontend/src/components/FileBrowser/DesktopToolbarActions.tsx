@@ -6,6 +6,7 @@ import { withShortcut } from "../../hooks/useKeyboardShortcuts";
 import { translate } from "../../i18n";
 import type { AggregateHealthSeverity } from "../../types";
 import { createEscapeHandler } from "../../utils/keyboardUtils";
+import { formatLocalizedNumber } from "../../utils/localeFormatting";
 import { HealthMonitorIcon } from "../HealthMonitoring/HealthStatusIcon";
 import { CompanionStatusIcon } from "./CompanionStatusIcon";
 import { HelpMenu } from "./HelpMenu";
@@ -22,8 +23,11 @@ export interface ToolbarSystemHealthAction {
 export interface ToolbarCompanionStatusAction {
   status: CompanionNativeEditDisplayStatus;
   headline: string;
+  activeEditCount: number | null;
   onOpen: (restoreFocusEl: HTMLElement) => void;
 }
+
+const MAX_VISIBLE_ACTIVE_EDITS = 99;
 
 //
 // DesktopToolbarActions
@@ -61,12 +65,23 @@ export function DesktopToolbarActions({
           headline: systemHealth.headline,
         })
       : "";
-  const companionLabel = companionStatus
-    ? translate("fileBrowser.companionStatus.toolbarTooltip", {
-        status: translate(`fileBrowser.companionStatus.statuses.${companionStatus.status}`),
-        headline: companionStatus.headline,
-      })
-    : "";
+  const syncStatus = companionStatus?.status;
+  const isRoutineSyncStatus = syncStatus === "ready" || syncStatus === "watching" || syncStatus === "waiting" || syncStatus === "syncing";
+  const activeEditCount = isRoutineSyncStatus || syncStatus === "needs_attention" ? (companionStatus?.activeEditCount ?? null) : null;
+  const showCount = isRoutineSyncStatus && activeEditCount !== null && activeEditCount > 0;
+  let companionLabel = "";
+  if (companionStatus) {
+    companionLabel = translate("fileBrowser.companionStatus.toolbarTooltip", {
+      status: translate(`fileBrowser.companionStatus.statuses.${companionStatus.status}`),
+      headline: companionStatus.headline,
+    });
+    if (activeEditCount !== null) {
+      companionLabel += ` ${translate("fileBrowser.companionStatus.toolbarActiveEditCount", {
+        count: activeEditCount,
+        total: formatLocalizedNumber(activeEditCount),
+      })}`;
+    }
+  }
   const companionAttention =
     companionStatus?.status === "needs_attention"
       ? "error"
@@ -114,7 +129,40 @@ export function DesktopToolbarActions({
             }
           }
         >
-          <CompanionStatusIcon status={companionStatus.status} />
+          <CompanionStatusIcon status={companionStatus.status} showStatusBadge={!showCount} />
+          {showCount && (
+            <Box
+              component="span"
+              aria-hidden="true"
+              sx={{
+                position: "absolute",
+                insetBlockEnd: 2,
+                insetInlineEnd: 0,
+                display: "grid",
+                placeItems: "center",
+                minWidth: "1.5em",
+                minHeight: "1.5em",
+                px: 0.375,
+                borderRadius: "1em",
+                border: 1,
+                borderColor: "divider",
+                bgcolor: "background.paper",
+                color: "text.primary",
+                fontSize: "0.6875rem",
+                fontWeight: 700,
+                fontVariantNumeric: "tabular-nums",
+                lineHeight: 1,
+                whiteSpace: "nowrap",
+                pointerEvents: "none",
+              }}
+            >
+              <bdi dir="ltr">
+                {activeEditCount > MAX_VISIBLE_ACTIVE_EDITS
+                  ? `${formatLocalizedNumber(MAX_VISIBLE_ACTIVE_EDITS)}+`
+                  : formatLocalizedNumber(activeEditCount)}
+              </bdi>
+            </Box>
+          )}
         </ToolbarIconButton>
       )}
       {systemHealth && (systemHealth.visible || systemHealth.checkingVisibility) && (

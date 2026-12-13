@@ -96,7 +96,29 @@ describe("NativeEditStatus", () => {
     expect(screen.getByText("Legacy draft.docx")).toBeInTheDocument();
     expect(screen.getByText("The previous manual session could not be verified with a current grant.")).toBeInTheDocument();
     expect(screen.getByText(/The SMB file changed after the last verified version/)).toBeInTheDocument();
+    expect(screen.getByText("Sync needs attention")).toBeInTheDocument();
     expect(screen.queryByText(/C:\\\\|\/home\/|operation-/i)).not.toBeInTheDocument();
+  });
+
+  it("shows legacy-recovery banner text when attention is caused only by legacy edit recovery items", async () => {
+    const legacyOnlyStatus: NativeEditStatusResponse = {
+      ...structuredClone(STATUS),
+      sessions: [],
+      retainedCopies: [],
+      startupRecoveryIssueCount: 0,
+    };
+    invokeMock.mockImplementation(async (command: string) => {
+      if (command === "get_native_edit_status") return legacyOnlyStatus;
+      return undefined;
+    });
+
+    render(<NativeEditStatus onClose={vi.fn()} />);
+
+    expect(await screen.findByText("Legacy edit recovery needs attention")).toBeInTheDocument();
+    expect(
+      screen.getByText("Export or discard the legacy items below to clear this notice. No active sync sessions need attention.")
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Sync needs attention")).not.toBeInTheDocument();
   });
 
   it("pauses timer and event refreshes while hidden and refreshes on return", async () => {

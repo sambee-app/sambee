@@ -1197,7 +1197,7 @@
         "companionLaunchHint": "ネイティブ編集リクエストを Sambee Companion に送信しました。",
         "nativeEditFailed": "ネイティブ編集を開始できませんでした: {{reason}}。",
         "nativeSmbEditingUnsupported": "SMB のネイティブ編集は、互換性のある Sambee Companion を使用する Windows でのみ利用できます。Sambee ビューアーでファイルを開くか、対応システムを使用してください。",
-        "openCompanionStatus": "Companion の状態を開く",
+        "openCompanionStatus": "バックグラウンド同期の状態を開く",
         "companionLifecycle": {
           "renewal_required": "ファイルの編集を完了する前に Companion の編集セッションが期限切れになりました。編集を続けるには、Sambee からファイルを開き直してください。",
           "auth_failed": "Companion は Sambee のバックエンドへのサインインを完了できませんでした。サインインを求められた場合は Companion で完了し、Sambee からファイルを開き直してください。",
@@ -1676,8 +1676,10 @@
       "restorationUnavailableNotice": "Sambee はフォルダーのタブへの最新の変更を保存できませんでした。サイトデータの保存が許可されており、空き容量があることを確認してください。"
     },
     "companionStatus": {
-      "toolbarTooltip": "Companion の状態: {{status}}。{{headline}}",
-      "dialogTitle": "Companion の状態",
+      "toolbarTooltip": "バックグラウンド同期: {{status}}。{{headline}}",
+      "toolbarActiveEditCount_other": "編集中のファイルは {{total}} 件です。",
+      "dialogTitle": "バックグラウンド同期",
+      "dialogDescription": "デスクトップアプリで開いた SMB ファイルの同期状態を確認します。",
       "nativeEditUnavailableTitle": "SMB のネイティブ編集を利用できません",
       "statuses": {
         "needs_attention": "同期に対応が必要",
@@ -1692,7 +1694,7 @@
         "checking": "Companion を確認しています…",
         "unavailable": "アクティビティを表示できません"
       },
-      "lastUpdated": "最終更新: {{timestamp}}",
+      "lastKnownActivity": "最後に確認できた情報を表示しています。操作を実行する前に、Companion が現在の状態を報告するまでお待ちください。",
       "liveDataUnavailable": "Sambee は編集や同期のアクティビティを読み込めませんでした。",
       "openLocalDrives": "ローカルドライブを開く",
       "pairingHelp": "このブラウザーを Companion とペアリングするには、ローカルドライブを開いてください。",
@@ -1701,7 +1703,14 @@
       "noActivity": "編集中または最近の編集はありません。",
       "sections": {
         "current": "編集中",
-        "recent": "最近の編集"
+        "recent": "最近の編集",
+        "currentCount": "編集中（{{total}}）",
+        "recentCount": "最近の編集（{{total}}）",
+        "search": "ファイル名で検索",
+        "noMatches": "このファイル名に一致する編集はありません。",
+        "file": "ファイル",
+        "status": "状態",
+        "actions": "操作"
       },
       "sessionStates": {
         "watching": "監視中",
@@ -1716,7 +1725,11 @@
         "localName": "ローカル名: {{name}}。{{reason}}",
         "localNameGenericReason": "Companion がオペレーティングシステムに合わせてローカル名を調整しました。",
         "changedAt": "状態変更: {{timestamp}}",
-        "storage": "{{size}} を保持中。{{reclaimable}} は安全に解放できます。"
+        "storage": "{{size}} を保持中。{{reclaimable}} は安全に解放できます。",
+        "retainedSize": "{{size}} を保持しています。",
+        "conflictSummary": "SMB の元のファイルが変更されました。",
+        "review": "確認",
+        "moreActions": "{{name}} のその他の操作"
       },
       "localSafety": {
         "verified_safe": "ローカル編集は利用でき、Companion により安全と確認されています。",
@@ -1730,11 +1743,10 @@
         "unavailable": "アプリ確認を利用できません"
       },
       "storage": {
-        "title": "保持中のローカルストレージ",
+        "title": "ローカルコピー",
         "usage": "{{budget}} 中 {{used}} 使用",
         "unavailable": "利用不可",
-        "breakdown": "関連ファイル: {{siblings}} · 解放可能: {{reclaimable}}",
-        "additionalRetainedTitle": "その他の保持中のローカルコピー ({{count}})"
+        "breakdown": "その他のローカルファイル: {{siblings}} · 解放できる容量: {{reclaimable}}"
       },
       "actions": {
         "stop_watching": "監視を停止",
@@ -1746,18 +1758,18 @@
         "keep_local_copy_only": "ローカルコピーのみ保持",
         "resume_editing_session": "編集セッションを再開",
         "remove_local_copy": "ローカルコピーを削除",
-        "remove_stopped_local_copies": "監視停止中のローカルコピーを削除",
+        "remove_stopped_local_copies": "ローカルコピーを削除",
         "discard_local_edits": "ローカルの編集を破棄"
       },
       "messages": {
         "downloadStarted": "{{name}} のダウンロードを開始しました。",
         "conflictCopyCreated": "競合コピーを {{path}} に保存しました。",
         "actionCompleted": "Companion がリクエストを受け付けました。更新後のセッション状態を確認してください。",
-        "actionFailed": "Companion はこの操作を完了できませんでした。Companion の状態を確認して再試行してください。",
+        "actionFailed": "Companion はこの操作を完了できませんでした。バックグラウンド同期の状態を確認して、やり直してください。",
         "storageActionCompleted": "Companion がストレージの整理を完了しました。以下の結果を確認してください。",
-        "downloadAccountChanged": "ダウンロード開始前に Sambee アカウントが切り替わりました。Companion の状態を更新して再試行してください。",
-        "saveAsCopyTimeoutOutcomeUnknown": "Companion が最終結果を返す前に「コピーとして保存」がタイムアウトしました。競合コピーがすでに SMB 上に作成されている可能性があります。Companion の状態を更新しています。再試行する前に SMB フォルダーを確認してください。",
-        "storageActionTimeoutOutcomeUnknown": "Companion が最終結果を返す前にクリーンアップがタイムアウトしました。監視停止中のローカルコピーの一部がすでに削除されている可能性があります。Companion の状態を更新しています。"
+        "downloadAccountChanged": "ダウンロード開始前に Sambee アカウントが変わりました。バックグラウンド同期を開き直して、やり直してください。",
+        "saveAsCopyTimeoutOutcomeUnknown": "Companion が最終結果を返す前に、コピーとして保存する操作がタイムアウトしました。競合コピーがすでに SMB にある可能性があります。再試行する前に SMB フォルダーを確認してください。Sambee は同期状態を更新しています。",
+        "storageActionTimeoutOutcomeUnknown": "Companion が最終結果を返す前に、クリーンアップがタイムアウトしました。一部のローカルコピーはすでに削除されている可能性があります。Sambee は同期状態を更新しています。"
       },
       "storageResults": {
         "removed": "{{name}} を削除しました。",
@@ -1774,7 +1786,7 @@
         "discardWithoutCopyAck": "ローカルの編集を別の場所に保存したか、破棄に同意します。",
         "removeLocalCopy": "Companion は {{name}} の監視停止中で同期確認済みのローカルコピーのみを削除します。関連ファイルおよび SMB ファイルには影響しません。",
         "removeMissingLocalCopy": "{{name}} のローカル作業コピーはすでに存在しません。Companion はこの停止中セッションを終了し、バックグラウンド権限を取り消します。関連ファイルおよび SMB ファイルには影響しません。",
-        "removeStoppedLocalCopies": "監視停止中で同期確認済みのローカルコピーのみを削除します。関連ファイルおよび SMB ファイルには影響しません。",
+        "removeStoppedLocalCopies": "Companion は、監視を終了し、未同期の変更がないと確認したローカルコピーだけを削除します。SMB ファイルと、ローカルフォルダー内のその他のファイルは変更されません。",
         "discardLocalEdits": "Companion は {{name}} の保持されているローカル編集を破棄し、このローカルセッションを削除します。SMB ファイルは変更されません。",
         "conflictCopyAlreadyConfirmed": "この正確なローカルバージョンの SMB 競合コピーはすでに確認済みです。",
         "conflictCopyAlreadyConfirmedAtPath": "この正確なローカルバージョンの SMB 競合コピーはすでに {{path}} で確認済みです。",
@@ -1822,7 +1834,7 @@
         "syncing": "Companion が保存済みのローカル変更を同期しています。",
         "waiting": "保存済みのローカル変更が同期を待っています。",
         "watching": "Companion がローカル作業コピーを監視しています。",
-        "ready": "Companion に保留中の同期作業はありません。"
+        "ready": "同期待ちの変更はありません"
       },
       "capabilityReasons": {
         "companion_server_update_required": "この Sambee サーバーはネイティブ編集 V1 ステータス契約を提供していません。自動編集を有効にするには Sambee を更新してください。",

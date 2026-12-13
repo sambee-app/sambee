@@ -182,7 +182,8 @@
       "syncing": "Synchronisation",
       "waiting": "En attente de synchronisation",
       "watching": "Copie locale surveillée",
-      "ready": "Prêt"
+      "ready": "Prêt",
+      "legacy_recovery_needs_attention": "La récupération d’anciennes modifications demande votre attention"
     },
     "sessions": {
       "title": "Retained copies",
@@ -302,6 +303,7 @@
     "recovery": {
       "title": "Récupération locale requise",
       "description": "Companion a détecté {{count}} problème(s) de récupération locale au démarrage (par exemple un journal corrompu, une capture non vérifiée ou une erreur d’accès au stockage). Consultez les journaux de Companion et suivez la procédure manuelle de récupération locale dans la référence de support Sambee Companion."
-    }
+    },
+    "legacyRecoverySummary": "Exportez ou supprimez les anciens éléments ci-dessous pour effacer cet avis. Aucune session de synchronisation active ne demande d’attention."
   }
 }
