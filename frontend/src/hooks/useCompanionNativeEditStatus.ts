@@ -6,7 +6,7 @@ import companionService, {
   hasStoredSecret,
   isCompanionPairingRejected,
 } from "../services/companion";
-import { getCurrentSambeeServerUrl } from "../services/sambeeServerScope";
+import { getCurrentSambeeServerUrl, normalizeSambeeServerUrl } from "../services/sambeeServerScope";
 import { isApiError } from "../types";
 import {
   COMPANION_NATIVE_EDIT_CONTRACT_VERSION,
@@ -51,6 +51,7 @@ interface CompanionConnectionSnapshot {
 export interface UseCompanionNativeEditStatusResult {
   status: CompanionNativeEditConnectionView;
   activity: CompanionNativeEditStatus | null;
+  lastKnownActivity: CompanionNativeEditStatus | null;
   scope: { accountId: string; serverUrl: string } | null;
   loading: boolean;
   nativeSmbEditCapability: NativeSmbEditCapability;
@@ -65,6 +66,7 @@ export interface UseCompanionNativeEditStatusResult {
 }
 
 type StatusFailure = "unreachable" | "pairing_required" | "update_required" | "unavailable" | null;
+type StatusFailureDetails = { kind: Exclude<StatusFailure, null>; reason: string; retainSnapshot?: boolean };
 
 const STATUS_POLL_INTERVAL_MS = 5_000;
 const MAX_TIMEOUT_MS = 2_147_483_647;
@@ -85,27 +87,39 @@ function apiErrorReason(error: unknown): string | null {
   return typeof error.response?.data?.code === "string" ? error.response.data.code : null;
 }
 
-function classifyStatusFailure(error: unknown): { kind: Exclude<StatusFailure, null>; reason: string } {
+function classifyStatusFailure(error: unknown): StatusFailureDetails {
   if (isCompanionPairingRejected(error)) {
     return { kind: "pairing_required", reason: apiErrorReason(error) ?? "The saved Companion pairing needs repair." };
   }
   if (error instanceof CompanionNativeEditResponseError) {
     if (error.code === "contract_mismatch") return { kind: "update_required", reason: error.message };
-    if (error.code === "authentication_required") return { kind: "unavailable", reason: error.message };
-    return { kind: "unavailable", reason: error.message };
+    return { kind: "unavailable", reason: error.message, retainSnapshot: error.code === "stale" };
   }
   if (isApiError(error)) {
     const status = error.response?.status;
     if ("code" in error && (error.code === "ECONNABORTED" || error.code === "ETIMEDOUT")) {
-      return { kind: "unavailable", reason: "The Companion activity request timed out." };
+      return { kind: "unavailable", reason: "The Companion activity request timed out.", retainSnapshot: true };
     }
-    if (!status) return { kind: "unreachable", reason: "Sambee Companion could not be reached." };
+    if (!status) return { kind: "unreachable", reason: "Sambee Companion could not be reached.", retainSnapshot: true };
     if (status === 404 || status === 405 || status === 501) {
       return { kind: "update_required", reason: "Sambee Companion does not report automatic native-edit status." };
     }
-    return { kind: "unavailable", reason: apiErrorReason(error) ?? "Sambee Companion status is unavailable." };
+    return {
+      kind: "unavailable",
+      reason: apiErrorReason(error) ?? "Sambee Companion status is unavailable.",
+      retainSnapshot: status >= 500,
+    };
   }
-  return { kind: "unreachable", reason: apiErrorReason(error) ?? "Sambee Companion could not be reached." };
+  return { kind: "unreachable", reason: apiErrorReason(error) ?? "Sambee Companion could not be reached.", retainSnapshot: true };
+}
+
+function requireCurrentActivity(
+  activity: CompanionNativeEditStatus | null,
+  scope: NonNullable<UseCompanionNativeEditStatusResult["scope"]>
+): CompanionNativeEditStatus {
+  if (!activity) throw new CompanionNativeEditResponseError("stale", "Refresh Background sync before trying this action again.");
+  assertCompanionNativeEditStatusCurrent(activity, scope);
+  return activity;
 }
 
 export function deriveCompanionNativeEditDisplayStatus(
@@ -243,10 +257,9 @@ function identityMatches(left: AuthIdentity, right: AuthIdentity): boolean {
 
 export function useCompanionNativeEditStatus(companion: CompanionConnectionSnapshot, enabled = true): UseCompanionNativeEditStatusResult {
   const [identity, setIdentity] = useState(() => authSession.getIdentity());
-  const [activity, setActivity] = useState<CompanionNativeEditStatus | null>(null);
+  const [snapshot, setSnapshot] = useState<CompanionNativeEditStatus | null>(null);
   const [loading, setLoading] = useState(false);
-  const [failure, setFailure] = useState<StatusFailure>(null);
-  const [failureReason, setFailureReason] = useState<string | null>(null);
+  const [failure, setFailure] = useState<StatusFailureDetails | null>(null);
   const requestIdRef = useRef(0);
   const requestRef = useRef<AbortController | null>(null);
   const mountedRef = useRef(true);
@@ -255,6 +268,15 @@ export function useCompanionNativeEditStatus(companion: CompanionConnectionSnaps
     () => (enabled && identity.userId ? { accountId: identity.userId, serverUrl } : null),
     [enabled, identity.userId, serverUrl]
   );
+  const scopedSnapshot =
+    companion.status === "paired" &&
+    scope &&
+    snapshot?.accountId === scope.accountId &&
+    normalizeSambeeServerUrl(snapshot.serverUrl) === scope.serverUrl
+      ? snapshot
+      : null;
+  const activity = failure === null ? scopedSnapshot : null;
+  const lastKnownActivity = failure?.retainSnapshot && scopedSnapshot?.connection.state === "connected" ? scopedSnapshot : null;
 
   useEffect(() => {
     return authSession.subscribeToIdentity((nextIdentity) => {
@@ -262,9 +284,8 @@ export function useCompanionNativeEditStatus(companion: CompanionConnectionSnaps
       requestRef.current?.abort();
       requestRef.current = null;
       setIdentity(nextIdentity);
-      setActivity(null);
+      setSnapshot(null);
       setFailure(null);
-      setFailureReason(null);
     });
   }, []);
 
@@ -282,10 +303,9 @@ export function useCompanionNativeEditStatus(companion: CompanionConnectionSnaps
       if (!enabled || companion.status !== "paired" || !scope) {
         requestRef.current?.abort();
         requestRef.current = null;
-        setActivity(null);
+        setSnapshot(null);
         setLoading(false);
         setFailure(null);
-        setFailureReason(null);
         return;
       }
 
@@ -312,9 +332,8 @@ export function useCompanionNativeEditStatus(companion: CompanionConnectionSnaps
         ) {
           return;
         }
-        setActivity(next);
+        setSnapshot(next);
         setFailure(null);
-        setFailureReason(null);
       } catch (error) {
         if (
           controller.signal.aborted ||
@@ -325,9 +344,8 @@ export function useCompanionNativeEditStatus(companion: CompanionConnectionSnaps
           return;
         }
         const classified = classifyStatusFailure(error);
-        setActivity(null);
-        setFailure(classified.kind);
-        setFailureReason(classified.reason);
+        if (!classified.retainSnapshot) setSnapshot(null);
+        setFailure(classified);
       } finally {
         if (mountedRef.current && requestId === requestIdRef.current) {
           requestRef.current = null;
@@ -397,9 +415,9 @@ export function useCompanionNativeEditStatus(companion: CompanionConnectionSnaps
     const timer = window.setTimeout(
       () => {
         if (!mountedRef.current) return;
-        setActivity(null);
-        setFailure("unavailable");
-        setFailureReason("The Companion status response is stale.");
+        setFailure(
+          (current) => current ?? { kind: "unavailable", reason: "The Companion status response is stale.", retainSnapshot: true }
+        );
       },
       Math.max(0, remaining)
     );
@@ -419,10 +437,11 @@ export function useCompanionNativeEditStatus(companion: CompanionConnectionSnaps
   const performAction = useCallback(
     async (sessionId: string, action: CompanionNativeEditActionId, options?: CompanionNativeEditActionOptions) => {
       if (!scope) throw new Error("No authenticated Companion status scope is available.");
+      const current = requireCurrentActivity(activity, scope);
       const session =
-        activity?.sessions.find((candidate) => candidate.sessionId === sessionId) ??
-        activity?.storage?.retainedCopies.find((candidate) => candidate.sessionId === sessionId) ??
-        activity?.recentSessions.find((candidate) => candidate.sessionId === sessionId);
+        current.sessions.find((candidate) => candidate.sessionId === sessionId) ??
+        current.storage?.retainedCopies.find((candidate) => candidate.sessionId === sessionId) ??
+        current.recentSessions.find((candidate) => candidate.sessionId === sessionId);
       if (!session?.actions.some((candidate) => candidate.id === action && candidate.safe)) {
         throw new Error("Companion did not declare this action safe for the current session.");
       }
@@ -433,7 +452,7 @@ export function useCompanionNativeEditStatus(companion: CompanionConnectionSnaps
       }
       if (result.status) {
         assertCompanionNativeEditStatusCurrent(result.status, scope);
-        setActivity(result.status);
+        setSnapshot(result.status);
       } else {
         await requestStatus();
       }
@@ -445,10 +464,11 @@ export function useCompanionNativeEditStatus(companion: CompanionConnectionSnaps
   const download = useCallback(
     async (sessionId: string) => {
       if (!scope) throw new Error("No authenticated Companion status scope is available.");
+      const current = requireCurrentActivity(activity, scope);
       const session =
-        activity?.sessions.find((candidate) => candidate.sessionId === sessionId) ??
-        activity?.storage?.retainedCopies.find((candidate) => candidate.sessionId === sessionId) ??
-        activity?.recentSessions.find((candidate) => candidate.sessionId === sessionId);
+        current.sessions.find((candidate) => candidate.sessionId === sessionId) ??
+        current.storage?.retainedCopies.find((candidate) => candidate.sessionId === sessionId) ??
+        current.recentSessions.find((candidate) => candidate.sessionId === sessionId);
       if (!session?.actions.some((candidate) => candidate.id === "download_edited_copy" && candidate.safe)) {
         throw new Error("Companion did not declare an edited-copy download safe for the current session.");
       }
@@ -465,7 +485,8 @@ export function useCompanionNativeEditStatus(companion: CompanionConnectionSnaps
   const performStorageAction = useCallback(
     async (action: CompanionNativeEditStorageActionId) => {
       if (!scope) throw new Error("No authenticated Companion status scope is available.");
-      if (!activity?.storage?.actions.some((candidate) => candidate.id === action && candidate.safe)) {
+      const current = requireCurrentActivity(activity, scope);
+      if (!current.storage?.actions.some((candidate) => candidate.id === action && candidate.safe)) {
         throw new Error("Companion did not declare this storage action safe.");
       }
       const requestIdentity = authSession.getIdentity();
@@ -475,7 +496,7 @@ export function useCompanionNativeEditStatus(companion: CompanionConnectionSnaps
       }
       if (result.status) {
         assertCompanionNativeEditStatusCurrent(result.status, scope);
-        setActivity(result.status);
+        setSnapshot(result.status);
       } else {
         await requestStatus();
       }
@@ -485,11 +506,11 @@ export function useCompanionNativeEditStatus(companion: CompanionConnectionSnaps
   );
 
   const isChecking = loading || companion.loading;
-  let display = deriveCompanionNativeEditDisplayStatus(companion.status, activity, failure);
+  let display = deriveCompanionNativeEditDisplayStatus(companion.status, activity, failure?.kind ?? null);
   if (display.status === "checking" && !isChecking) {
     display = { status: "unavailable", reasonCode: "unavailable", reason: "Sambee could not load edit or sync activity." };
-  } else if (failureReason && failure !== null) {
-    display.reason = failureReason;
+  } else if (failure) {
+    display.reason = failure.reason;
   }
   const desktopPlatform = getCompanionDesktopPlatform();
   const nativeSmbEditCapability = useMemo(
@@ -500,6 +521,7 @@ export function useCompanionNativeEditStatus(companion: CompanionConnectionSnaps
   return {
     status: display,
     activity,
+    lastKnownActivity,
     scope,
     loading: isChecking,
     nativeSmbEditCapability,

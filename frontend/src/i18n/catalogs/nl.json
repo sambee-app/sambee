@@ -1216,7 +1216,7 @@
         "companionLaunchHint": "Verzoek voor native bewerking verzonden naar Sambee Companion.",
         "nativeEditFailed": "Native bewerking kan niet worden gestart: {{reason}}.",
         "nativeSmbEditingUnsupported": "Native SMB-bewerking is alleen beschikbaar in Windows met een compatibele Sambee Companion. Open het bestand in een Sambee-viewer of gebruik een ondersteund systeem.",
-        "openCompanionStatus": "Companion-status openen",
+        "openCompanionStatus": "Status van achtergrondsynchronisatie openen",
         "companionLifecycle": {
           "renewal_required": "De bewerksessie in Companion is verlopen voordat de bewerking van het bestand kon worden afgerond. Open het bestand opnieuw vanuit Sambee om verder te bewerken.",
           "auth_failed": "Companion kon de aanmelding bij de Sambee-backend niet voltooien. Rond de aanmelding af in Companion als daarom wordt gevraagd en open het bestand daarna opnieuw vanuit Sambee.",
@@ -1235,8 +1235,9 @@
       "emptyDirectory": "Deze map is leeg"
     },
     "companionStatus": {
-      "toolbarTooltip": "Companion-status: {{status}}. {{headline}}",
-      "dialogTitle": "Companion-status",
+      "toolbarTooltip": "Achtergrondsynchronisatie: {{status}}. {{headline}}",
+      "dialogTitle": "Achtergrondsynchronisatie",
+      "dialogDescription": "Controleer de synchronisatiestatus van SMB-bestanden die je in bureaubladapps opent.",
       "nativeEditUnavailableTitle": "Native SMB-bewerking niet beschikbaar",
       "statuses": {
         "needs_attention": "Synchronisatie heeft aandacht nodig",
@@ -1251,7 +1252,7 @@
         "checking": "Companion controleren…",
         "unavailable": "Activiteit niet beschikbaar"
       },
-      "lastUpdated": "Laatst bijgewerkt: {{timestamp}}",
+      "lastKnownActivity": "De laatst bekende informatie wordt weergegeven. Wacht tot Companion de huidige status meldt voordat je een actie uitvoert.",
       "liveDataUnavailable": "Sambee kon bewerkings- of synchronisatieactiviteit niet laden.",
       "openLocalDrives": "Lokale schijven openen",
       "pairingHelp": "Open Lokale schijven om deze browser aan Companion te koppelen.",
@@ -1289,10 +1290,10 @@
         "unavailable": "App-controle niet beschikbaar"
       },
       "storage": {
-        "title": "Bewaarde lokale opslag",
+        "title": "Lokale kopieën",
         "usage": "{{used}} van {{budget}} gebruikt",
         "unavailable": "Niet beschikbaar",
-        "breakdown": "Verwante bestanden: {{siblings}} · Vrij te maken: {{reclaimable}}",
+        "breakdown": "Andere lokale bestanden: {{siblings}} · Ruimte die je kunt vrijmaken: {{reclaimable}}",
         "additionalRetainedTitle": "Extra bewaarde lokale kopieën ({{count}})"
       },
       "actions": {
@@ -1305,18 +1306,18 @@
         "keep_local_copy_only": "Alleen lokale kopie bewaren",
         "resume_editing_session": "Bewerkingssessie hervatten",
         "remove_local_copy": "Lokale kopie verwijderen",
-        "remove_stopped_local_copies": "Niet-bewaakte lokale kopieën verwijderen",
+        "remove_stopped_local_copies": "Lokale kopieën verwijderen",
         "discard_local_edits": "Lokale wijzigingen verwijderen"
       },
       "messages": {
         "downloadStarted": "Download van {{name}} gestart.",
         "conflictCopyCreated": "Een conflictkopie is opgeslagen op {{path}}.",
         "actionCompleted": "Companion heeft het verzoek geaccepteerd. Controleer de vernieuwde sessiestatus.",
-        "actionFailed": "Companion kon deze actie niet voltooien. Controleer de Companion-status en probeer het opnieuw.",
+        "actionFailed": "Companion kon deze actie niet voltooien. Controleer Achtergrondsynchronisatie en probeer het opnieuw.",
         "storageActionCompleted": "Companion heeft de opslagopruiming voltooid. Bekijk de resultaten hieronder.",
-        "downloadAccountChanged": "Uw Sambee-account is gewijzigd voordat het downloaden begon. Vernieuw de Companion-status en probeer het opnieuw.",
-        "saveAsCopyTimeoutOutcomeUnknown": "Time-out bij Opslaan als kopie voordat Companion een eindresultaat teruggaf. De conflictkopie bestaat mogelijk al op SMB. De Companion-status wordt vernieuwd; controleer de SMB-map voordat u het opnieuw probeert.",
-        "storageActionTimeoutOutcomeUnknown": "Time-out bij het opschonen voordat Companion een eindresultaat teruggaf. Sommige niet-bewaakte lokale kopieën zijn mogelijk al verwijderd. De Companion-status wordt vernieuwd."
+        "downloadAccountChanged": "Je Sambee-account is gewijzigd voordat de download begon. Open Achtergrondsynchronisatie opnieuw en probeer het nog eens.",
+        "saveAsCopyTimeoutOutcomeUnknown": "De wachttijd voor Opslaan als kopie is verstreken voordat Companion een definitief resultaat gaf. De conflictkopie staat mogelijk al op SMB. Controleer de SMB-map voordat je het opnieuw probeert. Sambee werkt de synchronisatiestatus bij.",
+        "storageActionTimeoutOutcomeUnknown": "De wachttijd voor het opruimen is verstreken voordat Companion een definitief resultaat gaf. Sommige lokale kopieën zijn mogelijk al verwijderd. Sambee werkt de synchronisatiestatus bij."
       },
       "storageResults": {
         "removed": "{{name}} verwijderd.",
@@ -1333,7 +1334,7 @@
         "discardWithoutCopyAck": "Ik heb mijn lokale wijziging ergens anders opgeslagen of ga akkoord met verwijderen.",
         "removeLocalCopy": "Companion verwijdert alleen deze niet-bewaakte, als schoon bevestigde lokale kopie voor {{name}}. Bijbehorende bestanden en het SMB-bestand worden niet gewijzigd.",
         "removeMissingLocalCopy": "De bewaarde lokale werkkopie voor {{name}} ontbreekt al. Companion beëindigt deze gestopte sessie en trekt de achtergrondmachtiging in. Bijbehorende bestanden en het SMB-bestand worden niet gewijzigd.",
-        "removeStoppedLocalCopies": "Alleen niet-bewaakte, als schoon bevestigde lokale kopieën worden verwijderd. Bijbehorende bestanden en SMB-bestanden worden niet gewijzigd.",
+        "removeStoppedLocalCopies": "Companion verwijdert alleen lokale kopieën die het niet meer bewaakt en waarvan het bevestigt dat ze geen niet-gesynchroniseerde wijzigingen bevatten. De SMB-bestanden en andere bestanden in de lokale map blijven ongewijzigd.",
         "discardLocalEdits": "Companion verwijdert de bewaarde lokale bewerkingen voor {{name}} en heft deze lokale sessie op. Het SMB-bestand blijft ongewijzigd.",
         "conflictCopyAlreadyConfirmed": "Er is al een SMB-conflictkopie van exact deze lokale versie bevestigd.",
         "conflictCopyAlreadyConfirmedAtPath": "Er is al een SMB-conflictkopie van exact deze lokale versie bevestigd op {{path}}.",
@@ -1381,7 +1382,7 @@
         "syncing": "Companion synchroniseert een opgeslagen lokale wijziging.",
         "waiting": "Een opgeslagen lokale wijziging wacht op synchronisatie.",
         "watching": "Companion bewaakt een lokale werkkopie.",
-        "ready": "Companion heeft geen openstaande synchronisatietaken."
+        "ready": "Geen wijzigingen die wachten op synchronisatie"
       },
       "capabilityReasons": {
         "companion_server_update_required": "Deze Sambee-server biedt het V1-statuscontract voor lokale bewerking niet. Werk Sambee bij om automatisch bewerken in te schakelen.",

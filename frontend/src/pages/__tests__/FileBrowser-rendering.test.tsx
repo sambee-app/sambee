@@ -230,14 +230,14 @@ describe("Browser Component - Rendering", () => {
     vi.mocked(api.getCompanionDownloads).mockResolvedValueOnce(windowsDownloads);
     try {
       await renderBrowserAndFlush("/browse/smb/test-server-1");
-      expect(await screen.findByRole("button", { name: /^Companion status:/ })).toBeInTheDocument();
+      expect(await screen.findByRole("button", { name: /^Background sync:/ })).toBeInTheDocument();
       const user = userEvent.setup();
       await user.keyboard("{Control>}p{/Control}");
       await user.type(await screen.findByPlaceholderText("Run a command"), "companion status");
-      await screen.findByText("Open Companion status", { exact: true });
+      await screen.findByText("Open background sync status", { exact: true });
       await user.keyboard("{Enter}");
 
-      expect(await screen.findByRole("dialog", { name: "Companion Status" })).toBeInTheDocument();
+      expect(await screen.findByRole("dialog", { name: "Background sync" })).toBeInTheDocument();
       await user.keyboard("{Escape}");
       await waitFor(() => expect(screen.getByTestId("file-list-container")).toHaveFocus());
     } finally {
@@ -252,11 +252,11 @@ describe("Browser Component - Rendering", () => {
     try {
       await renderBrowserAndFlush("/browse/smb/test-server-1");
       expect(api.getCompanionDownloads).toHaveBeenCalledOnce();
-      expect(screen.queryByRole("button", { name: /^Companion status:/ })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /^Background sync:/ })).not.toBeInTheDocument();
       const user = userEvent.setup();
       await user.keyboard("{Control>}p{/Control}");
       await user.type(await screen.findByPlaceholderText("Run a command"), "companion status");
-      expect(screen.queryByText("Open Companion status", { exact: true })).not.toBeInTheDocument();
+      expect(screen.queryByText("Open background sync status", { exact: true })).not.toBeInTheDocument();
     } finally {
       vi.unstubAllGlobals();
     }
@@ -282,6 +282,7 @@ describe("Browser Component - Rendering", () => {
     const statusSpy = vi.spyOn(companionNativeEditHook, "useCompanionNativeEditStatus").mockReturnValue({
       status: { status: "ready", reason: "Companion has no pending sync work." },
       activity: null,
+      lastKnownActivity: null,
       scope: { accountId: "account-1", serverUrl: "http://localhost:3000" },
       loading: false,
       nativeSmbEditCapability: { state: "supported", contractVersion: 1, reason: "Automatic sync is supported." },
@@ -309,9 +310,9 @@ describe("Browser Component - Rendering", () => {
       expect(await screen.findByText(expected)).toBeInTheDocument();
       expect(document.activeElement).toBe(focused);
       expect(screen.queryByText(/Opening in Sambee Companion/)).not.toBeInTheDocument();
-      const openStatus = screen.getByRole("button", { name: "Open Companion status" });
+      const openStatus = screen.getByRole("button", { name: "Open background sync status" });
       await user.click(openStatus);
-      expect(await screen.findByRole("dialog", { name: "Companion Status" })).toBeInTheDocument();
+      expect(await screen.findByRole("dialog", { name: "Background sync" })).toBeInTheDocument();
       if (failure) expect(dispatch).not.toHaveBeenCalled();
       else expect(dispatch).toHaveBeenCalledOnce();
     } finally {

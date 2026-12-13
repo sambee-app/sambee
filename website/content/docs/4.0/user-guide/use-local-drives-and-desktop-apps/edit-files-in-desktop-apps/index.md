@@ -23,7 +23,7 @@ Need Companion first? Start with [Install and Pair the Companion App](../install
 
 In Sambee, right-click the file and select **Open in Native App**, or press <kbd>Ctrl</kbd> + <kbd>Enter</kbd>.
 
-Sambee sends the request to Companion. The browser message confirms only that Sambee sent the request. Use **Open Companion status** to see confirmed Companion state and any recovery action.
+Sambee sends the request to Companion. The browser message confirms only that Sambee sent the request. Select **Open background sync status** to check the edit and see any recovery action.
 
 {{< admonition type="tip" >}}
 Allow the browser to open the `sambee://` link if it asks.
@@ -43,7 +43,7 @@ Only the selected working file syncs. Backups, temporary files, and **Save As** 
 
 ## Check Sync Status
 
-Use the **Companion status** button in the file-browser toolbar or select **Open Companion status** in a Companion message.
+Open **Background sync** from the file-browser toolbar or select **Open background sync status** in a Companion message.
 
 The dialog shows:
 
@@ -54,6 +54,10 @@ The dialog shows:
 - the reason for a paused sync and its available recovery action
 
 **Sync complete** means Companion confirmed a specific local version on SMB and has no newer local change pending. It does not prove that an app has no unsaved content in memory.
+
+If a status check fails, **Background sync** can show the last known details. Wait for Companion to report the current status before you try a recovery action.
+
+Under **Local copies**, **Remove local copies** frees space. Companion removes only copies it no longer watches and that it confirms have no unsynced changes. It does not change the SMB files or other files in the local folder.
 
 ## Stop or Resume Watching
 
@@ -67,7 +71,7 @@ The retained copy may not match the current SMB version. Use the Sambee viewer w
 
 ## Resolve Problems
 
-Companion keeps local data while access, connection, lock, or publication status is unresolved. Open **Companion status** for the available action.
+Companion keeps local data while access, connection, lock, or publication status is unresolved. Open **Background sync** for the available action.
 
 - **Waiting for the app**: keep the file saved locally; closing the document can help capture continue.
 - **Temporary connection problem**: Companion retries automatically when it is safe.

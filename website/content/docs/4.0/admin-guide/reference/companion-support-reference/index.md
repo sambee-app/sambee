@@ -70,7 +70,7 @@ Different Sambee connections do not share edit locks. Direct SMB clients do not 
 
 The browser shows an exact, dispatch-only launch message after it sends a deep link. That message does not prove that Companion received the request or opened an app.
 
-The **Companion status** toolbar button is the authoritative browser view. It also remains openable when Companion is not paired or reachable. The tray exposes the same recovery state while the browser is closed.
+The **Background sync** toolbar button opens the browser view, even when Companion is not paired or reachable. The tray shows the same recovery state while the browser is closed.
 
 Useful states include:
 
@@ -149,7 +149,7 @@ For an automatic SMB editing issue, record:
 - Windows and Companion versions
 - Sambee server version and server origin
 - whether browser and Companion use the compatible automatic contract
-- the displayed Companion status and reason code
+- the status shown in **Background sync** and the reason code
 - the connection name and whether the SMB destination changed
 - whether the edit is safe locally, waiting, publishing, or uncertain
 - whether an app-held handle, lock loss, access change, storage limit, or restart preceded the issue

@@ -1205,7 +1205,7 @@
         "companionLaunchHint": "Richiesta di modifica nativa inviata a Sambee Companion.",
         "nativeEditFailed": "Impossibile avviare la modifica nativa: {{reason}}.",
         "nativeSmbEditingUnsupported": "La modifica SMB nativa è disponibile solo su Windows con un Sambee Companion compatibile. Apri il file in un visualizzatore Sambee o usa un sistema supportato.",
-        "openCompanionStatus": "Apri stato di Companion",
+        "openCompanionStatus": "Apri lo stato della sincronizzazione in background",
         "companionLifecycle": {
           "renewal_required": "La sessione di modifica di Companion è scaduta prima che fosse possibile completare le modifiche al file. Apri di nuovo il file da Sambee per continuare.",
           "auth_failed": "Companion non ha potuto completare l’accesso al backend di Sambee. Se richiesto, completa l’accesso in Companion, poi riapri il file da Sambee.",
@@ -1720,8 +1720,9 @@
       "restorationUnavailableNotice": "Sambee non ha potuto salvare le ultime modifiche alle schede delle cartelle. Verifica che il sito possa memorizzare dati e che ci sia spazio libero."
     },
     "companionStatus": {
-      "toolbarTooltip": "Stato di Companion: {{status}}. {{headline}}",
-      "dialogTitle": "Stato di Companion",
+      "toolbarTooltip": "Sincronizzazione in background: {{status}}. {{headline}}",
+      "dialogTitle": "Sincronizzazione in background",
+      "dialogDescription": "Controlla lo stato di sincronizzazione dei file SMB che apri nelle app desktop.",
       "nativeEditUnavailableTitle": "Modifica SMB nativa non disponibile",
       "statuses": {
         "needs_attention": "La sincronizzazione richiede attenzione",
@@ -1736,7 +1737,7 @@
         "checking": "Verifica di Companion…",
         "unavailable": "Attività non disponibile"
       },
-      "lastUpdated": "Ultimo aggiornamento: {{timestamp}}",
+      "lastKnownActivity": "Sono mostrate le ultime informazioni disponibili. Attendi che Companion riporti lo stato attuale prima di eseguire un’azione.",
       "liveDataUnavailable": "Sambee non ha potuto caricare l’attività di modifica o sincronizzazione.",
       "openLocalDrives": "Apri Unità locali",
       "pairingHelp": "Apri Unità locali per associare questo browser a Companion.",
@@ -1774,10 +1775,10 @@
         "unavailable": "Controllo delle applicazioni non disponibile"
       },
       "storage": {
-        "title": "Spazio locale conservato",
+        "title": "Copie locali",
         "usage": "{{used}} usati su {{budget}}",
         "unavailable": "Non disponibile",
-        "breakdown": "File correlati: {{siblings}} · Recuperabile: {{reclaimable}}",
+        "breakdown": "Altri file locali: {{siblings}} · Spazio che puoi liberare: {{reclaimable}}",
         "additionalRetainedTitle": "Altre copie locali conservate ({{count}})"
       },
       "actions": {
@@ -1790,18 +1791,18 @@
         "keep_local_copy_only": "Mantieni solo la copia locale",
         "resume_editing_session": "Riprendi sessione di modifica",
         "remove_local_copy": "Rimuovi copia locale",
-        "remove_stopped_local_copies": "Rimuovi copie locali non monitorate",
+        "remove_stopped_local_copies": "Rimuovi copie locali",
         "discard_local_edits": "Scarta modifiche locali"
       },
       "messages": {
         "downloadStarted": "Download di {{name}} avviato.",
         "conflictCopyCreated": "Una copia di conflitto è stata salvata in {{path}}.",
         "actionCompleted": "Companion ha accettato la richiesta. Controlla lo stato aggiornato della sessione.",
-        "actionFailed": "Companion non ha potuto completare questa azione. Controlla lo stato di Companion e riprova.",
+        "actionFailed": "Companion non ha potuto completare questa azione. Controlla Sincronizzazione in background e riprova.",
         "storageActionCompleted": "Companion ha completato la pulizia dello spazio. Controlla i risultati qui sotto.",
-        "downloadAccountChanged": "Il tuo account Sambee è cambiato prima dell’avvio del download. Aggiorna lo stato di Companion e riprova.",
-        "saveAsCopyTimeoutOutcomeUnknown": "La richiesta Salva come copia è scaduta prima che Companion restituisse un risultato finale. La copia di conflitto potrebbe esistere già su SMB. Lo stato di Companion si sta aggiornando; controlla la cartella SMB prima di riprovare.",
-        "storageActionTimeoutOutcomeUnknown": "La richiesta di pulizia è scaduta prima che Companion restituisse un risultato finale. Alcune copie locali non monitorate potrebbero essere già state rimosse. Lo stato di Companion si sta aggiornando."
+        "downloadAccountChanged": "Il tuo account Sambee è cambiato prima dell’inizio del download. Riapri Sincronizzazione in background e riprova.",
+        "saveAsCopyTimeoutOutcomeUnknown": "Il tempo di attesa per Salva come copia è scaduto prima che Companion restituisse un risultato definitivo. La copia in conflitto potrebbe già esistere su SMB. Controlla la cartella SMB prima di riprovare. Sambee sta aggiornando lo stato di sincronizzazione.",
+        "storageActionTimeoutOutcomeUnknown": "Il tempo di attesa per la pulizia è scaduto prima che Companion restituisse un risultato definitivo. Alcune copie locali potrebbero essere già state rimosse. Sambee sta aggiornando lo stato di sincronizzazione."
       },
       "storageResults": {
         "removed": "{{name}} rimossa.",
@@ -1818,7 +1819,7 @@
         "discardWithoutCopyAck": "Ho salvato la modifica locale altrove o accetto di scartarla.",
         "removeLocalCopy": "Companion rimuoverà solo questa copia locale non monitorata e confermata pulita per {{name}}. I file correlati e il file SMB non sono interessati.",
         "removeMissingLocalCopy": "La copia di lavoro locale mantenuta per {{name}} è già assente. Companion ritirerà questa sessione interrotta e revocherà la sua autorizzazione in background. I file correlati e il file SMB non sono interessati.",
-        "removeStoppedLocalCopies": "Verranno rimosse solo le copie locali non monitorate e confermate pulite. I file correlati e i file SMB non sono interessati.",
+        "removeStoppedLocalCopies": "Companion rimuove solo le copie locali che non monitora più e per cui conferma l’assenza di modifiche non sincronizzate. I file SMB e gli altri file nella cartella locale non vengono modificati.",
         "discardLocalEdits": "Companion scarterà le modifiche locali mantenute per {{name}} e rimuoverà questa sessione locale. Il file SMB non verrà modificato.",
         "conflictCopyAlreadyConfirmed": "Una copia di conflitto SMB di questa esatta versione locale è già stata confermata.",
         "conflictCopyAlreadyConfirmedAtPath": "Una copia di conflitto SMB di questa esatta versione locale è già stata confermata in {{path}}.",
@@ -1866,7 +1867,7 @@
         "syncing": "Companion sta sincronizzando una modifica locale salvata.",
         "waiting": "Una modifica locale salvata è in attesa di sincronizzazione.",
         "watching": "Companion sta monitorando una copia di lavoro locale.",
-        "ready": "Companion non ha sincronizzazioni in sospeso."
+        "ready": "Nessuna modifica in attesa di sincronizzazione"
       },
       "capabilityReasons": {
         "companion_server_update_required": "Questo server Sambee non fornisce il contratto di stato V1 per la modifica nativa. Aggiorna Sambee per abilitare la modifica automatica.",

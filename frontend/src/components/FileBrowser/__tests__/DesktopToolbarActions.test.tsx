@@ -136,10 +136,10 @@ describe("DesktopToolbarActions", () => {
     expect(buttons.map((button) => button.getAttribute("aria-label"))).toEqual([
       "Help",
       "Open settings",
-      "Companion status: Syncing. Companion is syncing a saved local change.",
+      "Background sync: Syncing. Companion is syncing a saved local change.",
       "System health: OK. All checks are OK.",
     ]);
-    const companionButton = screen.getByRole("button", { name: /^Companion status:/ });
+    const companionButton = screen.getByRole("button", { name: /^Background sync:/ });
     expect(companionButton.querySelector('[data-companion-symbol="plug"][data-companion-shape="circle-sync"]')).toBeInTheDocument();
     expect(buttons[3]?.querySelector('[data-health-symbol="monitor-pulse"]')).toBeInTheDocument();
     fireEvent.click(companionButton);
@@ -160,7 +160,7 @@ describe("DesktopToolbarActions", () => {
         />
       </SambeeThemeProvider>
     );
-    expect(screen.getByRole("button", { name: /^Companion status: Ready/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Background sync: Ready/ })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^System health:/ })).not.toBeInTheDocument();
   });
 
@@ -184,7 +184,7 @@ describe("DesktopToolbarActions", () => {
         />
       </ThemeProvider>
     );
-    const notPairedButton = screen.getByRole("button", { name: /^Companion status: Not paired/ });
+    const notPairedButton = screen.getByRole("button", { name: /^Background sync: Not paired/ });
     expect(getComputedStyle(notPairedButton).backgroundColor).toBe("rgba(0, 0, 0, 0)");
     first.unmount();
 
@@ -202,7 +202,7 @@ describe("DesktopToolbarActions", () => {
         />
       </ThemeProvider>
     );
-    const unreachableButton = screen.getByRole("button", { name: /^Companion status: Companion unreachable/ });
+    const unreachableButton = screen.getByRole("button", { name: /^Background sync: Companion unreachable/ });
     expect(unreachableButton).toHaveStyle({
       "background-color": colors.warning.background,
       color: colors.warning.foreground,

@@ -212,7 +212,7 @@ describe("useCompanionNativeEditStatus", () => {
     expect(result.current.activity?.accountId).not.toBe("account-1");
   });
 
-  it("clears activity immediately when its freshness deadline passes", async () => {
+  it("keeps expired activity only as last known information and does not use it for recovery actions", async () => {
     vi.useFakeTimers();
     const now = Date.now();
     const companion = companionSnapshot("paired");
@@ -226,7 +226,51 @@ describe("useCompanionNativeEditStatus", () => {
     await act(async () => vi.advanceTimersByTime(501));
 
     expect(result.current.activity).toBeNull();
+    expect(result.current.lastKnownActivity?.sessions[0]?.sessionId).toBe("session-1");
     expect(result.current.status.status).toBe("unavailable");
+    const cleanup = vi.spyOn(companionService, "performNativeEditStorageAction");
+    await expect(result.current.performStorageAction("remove_stopped_local_copies")).rejects.toThrow(/Refresh Background sync/);
+    expect(cleanup).not.toHaveBeenCalled();
+  });
+
+  it("retains the last known snapshot during a failed poll, restores live actions on recovery, and clears on sign-out", async () => {
+    vi.useFakeTimers();
+    const first = makeStatus();
+    const recovered = makeStatus({ sessions: [makeSession({ state: "syncing" })] });
+    vi.spyOn(companionService, "getNativeEditStatus")
+      .mockResolvedValueOnce(first)
+      .mockRejectedValueOnce(new Error("Companion was not reachable"))
+      .mockResolvedValue(recovered);
+    const companion = companionSnapshot("paired");
+    const { result } = renderHook(() => useCompanionNativeEditStatus(companion));
+    await act(async () => Promise.resolve());
+    expect(result.current.activity).toBe(first);
+
+    await act(async () => vi.advanceTimersByTimeAsync(5_000));
+    expect(result.current.status.status).toBe("unreachable");
+    expect(result.current.activity).toBeNull();
+    expect(result.current.lastKnownActivity).toBe(first);
+
+    await act(async () => vi.advanceTimersByTimeAsync(5_000));
+    expect(result.current.status.status).toBe("syncing");
+    expect(result.current.activity).toBe(recovered);
+    expect(result.current.lastKnownActivity).toBeNull();
+
+    act(() => authSession.clear());
+    expect(result.current.activity).toBeNull();
+    expect(result.current.lastKnownActivity).toBeNull();
+  });
+
+  it("does not retain a last known snapshot when sign-in is required", async () => {
+    vi.spyOn(companionService, "getNativeEditStatus")
+      .mockResolvedValueOnce(makeStatus())
+      .mockRejectedValue(new CompanionNativeEditResponseError("authentication_required", "Sign in again"));
+    const companion = companionSnapshot("paired");
+    const { result } = renderHook(() => useCompanionNativeEditStatus(companion));
+    await waitFor(() => expect(result.current.activity).not.toBeNull());
+    await act(async () => result.current.refresh());
+    expect(result.current.activity).toBeNull();
+    expect(result.current.lastKnownActivity).toBeNull();
   });
 
   it("polls only while visible and refreshes on focus", async () => {

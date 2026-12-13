@@ -1201,7 +1201,7 @@
         "companionLaunchHint": "Begäran om inbyggd redigering skickades till Sambee Companion.",
         "nativeEditFailed": "Det gick inte att starta inbyggd redigering: {{reason}}.",
         "nativeSmbEditingUnsupported": "Inbyggd SMB-redigering är endast tillgänglig i Windows med en kompatibel Sambee Companion. Öppna filen i en Sambee-visare eller använd ett system som stöds.",
-        "openCompanionStatus": "Öppna Companion-status",
+        "openCompanionStatus": "Öppna status för bakgrundssynkronisering",
         "companionLifecycle": {
           "renewal_required": "Redigeringssessionen i Companion löpte ut innan filen kunde slutföras. Öppna filen från Sambee igen för att fortsätta redigera.",
           "auth_failed": "Companion kunde inte slutföra inloggningen på Sambee-servern. Slutför inloggningen i Companion om du uppmanas till det och öppna sedan filen från Sambee igen.",
@@ -1698,8 +1698,9 @@
       "restorationUnavailableNotice": "Sambee kunde inte spara de senaste ändringarna i dina mappflikar. Kontrollera att webbplatsen får lagra data och att det finns ledigt utrymme."
     },
     "companionStatus": {
-      "toolbarTooltip": "Companion-status: {{status}}. {{headline}}",
-      "dialogTitle": "Companion-status",
+      "toolbarTooltip": "Bakgrundssynkronisering: {{status}}. {{headline}}",
+      "dialogTitle": "Bakgrundssynkronisering",
+      "dialogDescription": "Kontrollera synkroniseringsstatus för SMB-filer som du öppnar i skrivbordsappar.",
       "nativeEditUnavailableTitle": "Inbyggd SMB-redigering är inte tillgänglig",
       "statuses": {
         "needs_attention": "Synkronisering behöver åtgärd",
@@ -1714,7 +1715,7 @@
         "checking": "Kontrollerar Companion…",
         "unavailable": "Aktivitet inte tillgänglig"
       },
-      "lastUpdated": "Senast uppdaterad: {{timestamp}}",
+      "lastKnownActivity": "Senast kända information visas. Vänta tills Companion rapporterar aktuell status innan du utför en åtgärd.",
       "liveDataUnavailable": "Sambee kunde inte läsa in redigerings- eller synkroniseringsaktivitet.",
       "openLocalDrives": "Öppna Lokala enheter",
       "pairingHelp": "Öppna Lokala enheter för att parkoppla den här webbläsaren med Companion.",
@@ -1752,10 +1753,10 @@
         "unavailable": "Appkontroll är inte tillgänglig"
       },
       "storage": {
-        "title": "Sparad lokal lagring",
+        "title": "Lokala kopior",
         "usage": "{{used}} av {{budget}} används",
         "unavailable": "Inte tillgänglig",
-        "breakdown": "Relaterade filer: {{siblings}} · Kan frigöras: {{reclaimable}}",
+        "breakdown": "Andra lokala filer: {{siblings}} · Utrymme du kan frigöra: {{reclaimable}}",
         "additionalRetainedTitle": "Ytterligare behållna lokala kopior ({{count}})"
       },
       "actions": {
@@ -1768,18 +1769,18 @@
         "keep_local_copy_only": "Behåll bara lokal kopia",
         "resume_editing_session": "Återuppta redigeringssession",
         "remove_local_copy": "Ta bort lokal kopia",
-        "remove_stopped_local_copies": "Ta bort lokala kopior som inte bevakas",
+        "remove_stopped_local_copies": "Ta bort lokala kopior",
         "discard_local_edits": "Kasta lokala ändringar"
       },
       "messages": {
         "downloadStarted": "Hämtningen av {{name}} har startat.",
         "conflictCopyCreated": "En konfliktkopia sparades på {{path}}.",
         "actionCompleted": "Companion godkände begäran. Kontrollera den uppdaterade sessionsstatusen.",
-        "actionFailed": "Companion kunde inte slutföra åtgärden. Kontrollera Companion-status och försök igen.",
+        "actionFailed": "Companion kunde inte slutföra åtgärden. Kontrollera Bakgrundssynkronisering och försök igen.",
         "storageActionCompleted": "Companion har slutfört lagringsrensningen. Granska resultaten nedan.",
-        "downloadAccountChanged": "Ditt Sambee-konto ändrades innan nedladdningen startade. Uppdatera Companion-status och försök igen.",
-        "saveAsCopyTimeoutOutcomeUnknown": "Begäran om Spara som kopia överskred tidsgränsen innan Companion returnerade ett slutresultat. Konfliktkopian kan redan finnas på SMB. Companion-status uppdateras; kontrollera SMB-mappen innan du försöker igen.",
-        "storageActionTimeoutOutcomeUnknown": "Rensningsbegäran överskred tidsgränsen innan Companion returnerade ett slutresultat. Vissa lokala kopior som inte bevakas kan redan ha tagits bort. Companion-status uppdateras."
+        "downloadAccountChanged": "Ditt Sambee-konto ändrades innan hämtningen började. Öppna Bakgrundssynkronisering igen och försök på nytt.",
+        "saveAsCopyTimeoutOutcomeUnknown": "Tidsgränsen för Spara som kopia nåddes innan Companion gav ett slutligt resultat. Konfliktkopian kan redan finnas på SMB. Kontrollera SMB-mappen innan du försöker igen. Sambee uppdaterar synkroniseringsstatusen.",
+        "storageActionTimeoutOutcomeUnknown": "Tidsgränsen för rensningen nåddes innan Companion gav ett slutligt resultat. Vissa lokala kopior kan redan ha tagits bort. Sambee uppdaterar synkroniseringsstatusen."
       },
       "storageResults": {
         "removed": "{{name}} togs bort.",
@@ -1796,7 +1797,7 @@
         "discardWithoutCopyAck": "Jag har sparat min lokala ändring någon annanstans eller godkänner att den kastas.",
         "removeLocalCopy": "Companion tar bara bort denna stoppade, bekräftat rena lokala kopia för {{name}}. Relaterade filer och SMB-filen påverkas inte.",
         "removeMissingLocalCopy": "Den behållna lokala arbetskopian för {{name}} saknas redan. Companion avslutar denna stoppade session och återkallar dess bakgrundsbehörighet. Relaterade filer och SMB-filen påverkas inte.",
-        "removeStoppedLocalCopies": "Endast lokala kopior som inte bevakas och är bekräftat rena tas bort. Relaterade filer och SMB-filer påverkas inte.",
+        "removeStoppedLocalCopies": "Companion tar bara bort lokala kopior som inte längre bevakas och som Companion har bekräftat saknar osynkroniserade ändringar. SMB-filerna och andra filer i den lokala mappen ändras inte.",
         "discardLocalEdits": "Companion kasserar de behållna lokala ändringarna för {{name}} och tar bort denna lokala session. SMB-filen ändras inte.",
         "conflictCopyAlreadyConfirmed": "En SMB-konfliktkopia av exakt denna lokala version har redan bekräftats.",
         "conflictCopyAlreadyConfirmedAtPath": "En SMB-konfliktkopia av exakt denna lokala version har redan bekräftats på {{path}}.",
@@ -1844,7 +1845,7 @@
         "syncing": "Companion synkroniserar en sparad lokal ändring.",
         "waiting": "En sparad lokal ändring väntar på synkronisering.",
         "watching": "Companion bevakar en lokal arbetskopia.",
-        "ready": "Companion har inget väntande synkroniseringsarbete."
+        "ready": "Inga ändringar väntar på synkronisering"
       },
       "capabilityReasons": {
         "companion_server_update_required": "Denna Sambee-server tillhandahåller inte V1-statuskontraktet för lokal redigering. Uppdatera Sambee för att aktivera automatisk redigering.",

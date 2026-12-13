@@ -28,7 +28,12 @@ import type {
 import { isCompanionTimeoutError } from "../../utils/companionErrors";
 import { ResponsiveDialogShell } from "../Dialog/ResponsiveDialogShell";
 import { FormSurface } from "../Form/FormLayout";
-import { settingsFormSurfaceUtilityButtonSx, settingsPrimaryButtonSx, settingsUtilityButtonSx } from "../Settings/settingsButtonStyles";
+import {
+  settingsDestructiveButtonSx,
+  settingsFormSurfaceUtilityButtonSx,
+  settingsPrimaryButtonSx,
+  settingsUtilityButtonSx,
+} from "../Settings/settingsButtonStyles";
 import { CompanionStatusIcon } from "./CompanionStatusIcon";
 
 interface CompanionStatusDialogProps {
@@ -201,6 +206,16 @@ export function CompanionStatusDialog({
     setDiscardConfirmed(false);
   }, [open, status.scope?.accountId, status.scope?.serverUrl]);
 
+  const activity = status.activity ?? status.lastKnownActivity;
+  const isLastKnown = status.activity === null && activity !== null;
+  const hasCurrentActivity = status.activity !== null;
+  useEffect(() => {
+    if (!hasCurrentActivity) {
+      setPendingConfirmation(null);
+      setDiscardConfirmed(false);
+    }
+  }, [hasCurrentActivity]);
+
   const localizeSessionReason = (reasonCode: string, fallback: string): string => {
     const key = lookupTranslationKey(SESSION_REASON_KEYS, reasonCode);
     return key ? t(key) : fallback;
@@ -364,7 +379,10 @@ export function CompanionStatusDialog({
 
   const renderSession = (session: CompanionNativeEditSession) => {
     const sessionFeedback = feedback?.sessionId === session.sessionId ? feedback : null;
-    const safeActions = session.actions.filter((action) => action.safe && (action.id !== "discard_local_edits" || session.discardVersion));
+    const safeActions = hasCurrentActivity
+      ? session.actions.filter((action) => action.safe && (action.id !== "discard_local_edits" || session.discardVersion))
+      : [];
+    const appUse = isLastKnown && session.appUse === "checking" ? "unavailable" : session.appUse;
     return (
       <FormSurface key={session.sessionId} testId={`companion-session-${session.sessionId}`}>
         <Stack spacing={0.75}>
@@ -399,10 +417,10 @@ export function CompanionStatusDialog({
             color="text.secondary"
             sx={{ display: "flex", alignItems: "center", gap: 0.75, overflowWrap: "anywhere" }}
           >
-            {session.appUse === "checking" && <CircularProgress size={12} color="inherit" />}
-            {session.appUse === "in_use"
+            {appUse === "checking" && <CircularProgress size={12} color="inherit" />}
+            {appUse === "in_use"
               ? t("fileBrowser.companionStatus.appUse.inUse", { names: session.appNames.join(", ") })
-              : t(`fileBrowser.companionStatus.appUse.${session.appUse}`)}
+              : t(`fileBrowser.companionStatus.appUse.${appUse}`)}
           </Typography>
           {session.sizeBytes !== null && (
             <Typography variant="caption" component="div" color="text.secondary">
@@ -459,9 +477,11 @@ export function CompanionStatusDialog({
     );
   };
 
-  const activeSessions = status.activity?.sessions ?? [];
-  const recentSessions = status.activity?.recentSessions ?? [];
-  const retainedCopies = status.activity?.storage?.retainedCopies ?? activeSessions;
+  const activeSessions = activity?.sessions ?? [];
+  const recentSessions = activity?.recentSessions ?? [];
+  const storage = activity?.storage;
+  const retainedCopies = storage?.retainedCopies ?? [];
+  const storageActions = hasCurrentActivity && storage && retainedCopies.length > 0 ? storage.actions.filter((action) => action.safe) : [];
   const activeSessionIds = new Set(activeSessions.map((session) => session.sessionId));
   const extraRetainedCopies = retainedCopies.filter((session) => !activeSessionIds.has(session.sessionId));
   const hasActivity = activeSessions.length > 0 || recentSessions.length > 0 || extraRetainedCopies.length > 0;
@@ -517,7 +537,7 @@ export function CompanionStatusDialog({
         ? (pendingConfirmation.session.discardReclaimableBytes ?? pendingConfirmation.session.sizeBytes)
         : (pendingConfirmation.session.reclaimableBytes ?? pendingConfirmation.session.sizeBytes)
       : pendingConfirmation?.kind === "storage"
-        ? (status.activity?.storage?.reclaimableBytes ?? null)
+        ? (storage?.reclaimableBytes ?? null)
         : null;
   const confirmationDescription = (() => {
     if (!pendingConfirmation) return t("fileBrowser.companionStatus.confirm.description");
@@ -550,6 +570,7 @@ export function CompanionStatusDialog({
         disableRestoreFocus={navigatingToLocalDrives}
         maxWidth="sm"
         title={t("fileBrowser.companionStatus.dialogTitle")}
+        description={t("fileBrowser.companionStatus.dialogDescription")}
         actions={
           showLocalDrives ? (
             <>
@@ -574,36 +595,36 @@ export function CompanionStatusDialog({
       >
         <Stack spacing={1.5}>
           <FormSurface testId="companion-status-summary">
-            <Box sx={{ display: "flex", alignItems: "flex-start", gap: 1 }}>
-              {connectionStatus === "checking" ? (
-                <CircularProgress size={24} color="inherit" aria-hidden sx={{ flexShrink: 0 }} />
-              ) : (
-                <CompanionStatusIcon status={connectionStatus} sx={{ color: statusColor, flexShrink: 0 }} />
-              )}
-              <Box sx={{ minWidth: 0 }}>
-                <Box role="status">
-                  <Typography variant="subtitle1" sx={{ fontWeight: 700, color: statusColor }}>
-                    {t(`fileBrowser.companionStatus.statuses.${status.status.status}`)}
-                  </Typography>
-                  {connectionStatus !== "checking" && (
-                    <Typography variant="body2" sx={{ overflowWrap: "anywhere" }}>
-                      {statusReasons[connectionStatus] ?? localizedConnectedSummaryReason}
-                    </Typography>
-                  )}
-                  {status.activity && (
-                    <Typography variant="caption" component="div" color="text.secondary" sx={{ mt: 0.5 }}>
-                      {t("fileBrowser.companionStatus.lastUpdated", { timestamp: formatDate(status.activity.generatedAt) })}
-                    </Typography>
-                  )}
-                </Box>
+            <Stack role="status" spacing={0.5}>
+              <Box sx={{ display: "flex", alignItems: "flex-start", gap: 1, color: statusColor }}>
+                <Typography variant="subtitle2" component="h3" sx={{ fontWeight: 700, overflowWrap: "anywhere", minWidth: 0 }}>
+                  {connectionStatus === "ready"
+                    ? t(SUMMARY_REASON_KEYS.ready)
+                    : t(`fileBrowser.companionStatus.statuses.${connectionStatus}`)}
+                </Typography>
+                {connectionStatus === "checking" ? (
+                  <CircularProgress size={20} color="inherit" aria-hidden sx={{ flexShrink: 0 }} />
+                ) : (
+                  <CompanionStatusIcon status={connectionStatus} fontSize="small" sx={{ flexShrink: 0 }} />
+                )}
               </Box>
-            </Box>
+              {connectionStatus !== "checking" && connectionStatus !== "ready" && (
+                <Typography variant="body2" sx={{ overflowWrap: "anywhere" }}>
+                  {statusReasons[connectionStatus] ?? localizedConnectedSummaryReason}
+                </Typography>
+              )}
+              {isLastKnown && (
+                <Typography variant="body2" color="text.secondary">
+                  {t("fileBrowser.companionStatus.lastKnownActivity")}
+                </Typography>
+              )}
+            </Stack>
           </FormSurface>
 
           {status.nativeSmbEditCapability.state === "unavailable" && (
             <FormSurface testId="companion-native-edit-capability">
               <Stack spacing={0.5}>
-                <Typography variant="subtitle2" sx={{ fontWeight: 700 }}>
+                <Typography variant="subtitle2" component="h3" sx={{ fontWeight: 700 }}>
                   {t("fileBrowser.companionStatus.nativeEditUnavailableTitle")}
                 </Typography>
                 <Typography variant="body2">
@@ -613,94 +634,7 @@ export function CompanionStatusDialog({
             </FormSurface>
           )}
 
-          {status.activity?.storage && (
-            <FormSurface testId="companion-storage-summary">
-              <Stack spacing={0.5}>
-                <Typography variant="subtitle2">{t("fileBrowser.companionStatus.storage.title")}</Typography>
-                <Typography variant="body2">
-                  {t("fileBrowser.companionStatus.storage.usage", {
-                    used:
-                      status.activity.storage.usedBytes === null
-                        ? t("fileBrowser.companionStatus.storage.unavailable")
-                        : formatFileSize(status.activity.storage.usedBytes),
-                    budget:
-                      status.activity.storage.budgetBytes === null
-                        ? t("fileBrowser.companionStatus.storage.unavailable")
-                        : formatFileSize(status.activity.storage.budgetBytes),
-                  })}
-                </Typography>
-                <Typography variant="caption" component="div" color="text.secondary">
-                  {t("fileBrowser.companionStatus.storage.breakdown", {
-                    siblings: formatFileSize(status.activity.storage.siblingsBytes),
-                    reclaimable: formatFileSize(status.activity.storage.reclaimableBytes),
-                  })}
-                </Typography>
-                {extraRetainedCopies.length > 0 && (
-                  <Box sx={{ pt: 0.75 }}>
-                    <Typography variant="caption" component="div" sx={{ fontWeight: 700 }}>
-                      {t("fileBrowser.companionStatus.storage.additionalRetainedTitle", { count: extraRetainedCopies.length })}
-                    </Typography>
-                    <Stack spacing={1} sx={{ mt: 0.5 }}>
-                      {extraRetainedCopies.map(renderSession)}
-                    </Stack>
-                  </Box>
-                )}
-                {status.activity.storage.actions.some((action) => action.safe) && (
-                  <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1, pt: 0.5 }}>
-                    {status.activity.storage.actions
-                      .filter((action) => action.safe)
-                      .map((action) => {
-                        const actionKey = `storage:${action.id}`;
-                        const busy = busyAction === actionKey;
-                        return (
-                          <Button
-                            key={action.id}
-                            size="small"
-                            variant="outlined"
-                            color="error"
-                            disabled={busyAction !== null}
-                            onClick={() => requestStorageAction(action)}
-                            startIcon={
-                              busy ? <CircularProgress size={14} color="inherit" /> : <DeleteForeverOutlinedIcon fontSize="small" />
-                            }
-                          >
-                            {t(actionLabelKey(action.id))}
-                          </Button>
-                        );
-                      })}
-                  </Box>
-                )}
-                {storageFeedback && (
-                  <Box sx={{ pt: 0.5 }}>
-                    <Typography
-                      role={storageFeedback.error ? "alert" : "status"}
-                      variant="caption"
-                      component="div"
-                      sx={{ color: storageFeedback.error ? "error.main" : "text.secondary", overflowWrap: "anywhere" }}
-                    >
-                      {storageFeedback.message}
-                    </Typography>
-                    {storageFeedback.outcomes.length > 0 && (
-                      <Stack spacing={0.25} sx={{ mt: 0.5 }}>
-                        {storageFeedback.outcomes.map((outcome) => (
-                          <Typography key={outcome.sessionId} variant="caption" component="div" sx={{ overflowWrap: "anywhere" }}>
-                            {outcome.result === "removed"
-                              ? t("fileBrowser.companionStatus.storageResults.removed", { name: outcome.originalName })
-                              : t("fileBrowser.companionStatus.storageResults.kept", {
-                                  name: outcome.originalName,
-                                  reason: localizeStorageOutcomeReason(outcome),
-                                })}
-                          </Typography>
-                        ))}
-                      </Stack>
-                    )}
-                  </Box>
-                )}
-              </Stack>
-            </FormSurface>
-          )}
-
-          {status.activity && (
+          {activity && (
             <Stack spacing={1.25}>
               {activeSessions.length > 0 && (
                 <Box>
@@ -737,11 +671,107 @@ export function CompanionStatusDialog({
               )}
             </Stack>
           )}
+
+          {storage && (
+            <FormSurface testId="companion-storage-summary">
+              <Stack spacing={0.5}>
+                <Box
+                  sx={{
+                    display: "flex",
+                    flexDirection: { xs: "column", sm: "row" },
+                    flexWrap: "wrap",
+                    alignItems: "flex-start",
+                    gap: 1,
+                  }}
+                >
+                  <Stack spacing={0.5} sx={{ minWidth: 0, maxWidth: "100%", overflowWrap: "anywhere" }}>
+                    <Typography variant="subtitle2" component="h3" sx={{ fontWeight: 700 }}>
+                      {t("fileBrowser.companionStatus.storage.title")}
+                    </Typography>
+                    <Typography variant="body2">
+                      {t("fileBrowser.companionStatus.storage.usage", {
+                        used:
+                          storage.usedBytes === null
+                            ? t("fileBrowser.companionStatus.storage.unavailable")
+                            : formatFileSize(storage.usedBytes),
+                        budget:
+                          storage.budgetBytes === null
+                            ? t("fileBrowser.companionStatus.storage.unavailable")
+                            : formatFileSize(storage.budgetBytes),
+                      })}
+                    </Typography>
+                    <Typography variant="caption" component="div" color="text.secondary">
+                      {t("fileBrowser.companionStatus.storage.breakdown", {
+                        siblings: formatFileSize(storage.siblingsBytes),
+                        reclaimable: formatFileSize(storage.reclaimableBytes),
+                      })}
+                    </Typography>
+                  </Stack>
+                  {storageActions.length > 0 && (
+                    <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1, maxWidth: "100%", marginInlineStart: { sm: "auto" } }}>
+                      {storageActions.map((action) => {
+                        const busy = busyAction === `storage:${action.id}`;
+                        return (
+                          <Button
+                            key={action.id}
+                            variant="outlined"
+                            color="error"
+                            sx={{ ...settingsDestructiveButtonSx, whiteSpace: "normal", overflowWrap: "anywhere", minWidth: 0 }}
+                            disabled={busyAction !== null}
+                            onClick={() => requestStorageAction(action)}
+                            startIcon={busy ? <CircularProgress size={14} color="inherit" /> : <DeleteForeverOutlinedIcon />}
+                          >
+                            {t(actionLabelKey(action.id))}
+                          </Button>
+                        );
+                      })}
+                    </Box>
+                  )}
+                </Box>
+                {extraRetainedCopies.length > 0 && (
+                  <Box sx={{ pt: 0.75 }}>
+                    <Typography variant="caption" component="div" sx={{ fontWeight: 700 }}>
+                      {t("fileBrowser.companionStatus.storage.additionalRetainedTitle", { count: extraRetainedCopies.length })}
+                    </Typography>
+                    <Stack spacing={1} sx={{ mt: 0.5 }}>
+                      {extraRetainedCopies.map(renderSession)}
+                    </Stack>
+                  </Box>
+                )}
+                {storageFeedback && (
+                  <Box sx={{ pt: 0.5 }}>
+                    <Typography
+                      role={storageFeedback.error ? "alert" : "status"}
+                      variant="caption"
+                      component="div"
+                      sx={{ color: storageFeedback.error ? "error.main" : "text.secondary", overflowWrap: "anywhere" }}
+                    >
+                      {storageFeedback.message}
+                    </Typography>
+                    {storageFeedback.outcomes.length > 0 && (
+                      <Stack spacing={0.25} sx={{ mt: 0.5 }}>
+                        {storageFeedback.outcomes.map((outcome) => (
+                          <Typography key={outcome.sessionId} variant="caption" component="div" sx={{ overflowWrap: "anywhere" }}>
+                            {outcome.result === "removed"
+                              ? t("fileBrowser.companionStatus.storageResults.removed", { name: outcome.originalName })
+                              : t("fileBrowser.companionStatus.storageResults.kept", {
+                                  name: outcome.originalName,
+                                  reason: localizeStorageOutcomeReason(outcome),
+                                })}
+                          </Typography>
+                        ))}
+                      </Stack>
+                    )}
+                  </Box>
+                )}
+              </Stack>
+            </FormSurface>
+          )}
         </Stack>
       </ResponsiveDialogShell>
 
       <ResponsiveDialogShell
-        open={pendingConfirmation !== null}
+        open={hasCurrentActivity && pendingConfirmation !== null}
         onClose={() => {
           setPendingConfirmation(null);
           setDiscardConfirmed(false);
@@ -769,11 +799,11 @@ export function CompanionStatusDialog({
                   ? "error"
                   : "primary"
               }
-              disabled={busyAction !== null || (requiresExplicitDiscardCheckbox && !discardConfirmed)}
+              disabled={!hasCurrentActivity || busyAction !== null || (requiresExplicitDiscardCheckbox && !discardConfirmed)}
               onClick={() => {
                 const pending = pendingConfirmation;
                 const confirmedWithoutCopy = discardConfirmed;
-                if (!pending) return;
+                if (!pending || !hasCurrentActivity) return;
                 setPendingConfirmation(null);
                 setDiscardConfirmed(false);
                 if (pending.kind === "session") {
