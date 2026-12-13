@@ -24,7 +24,7 @@ export interface ToolbarCompanionStatusAction {
   status: CompanionNativeEditDisplayStatus;
   headline: string;
   activeEditCount: number | null;
-  onOpen: (restoreFocusEl: HTMLElement) => void;
+  onOpen: () => void;
 }
 
 const MAX_VISIBLE_ACTIVE_EDITS = 99;
@@ -115,7 +115,7 @@ export function DesktopToolbarActions({
         <ToolbarIconButton
           label={companionLabel}
           tooltip={companionLabel}
-          onClick={(event) => companionStatus.onOpen(event.currentTarget)}
+          onClick={companionStatus.onOpen}
           onKeyDown={createEscapeHandler(onEscape)}
           tabIndex={disableTabFocus ? -1 : undefined}
           sx={

@@ -5080,7 +5080,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
                             status: companionNativeEdit.status.status,
                             headline: companionNativeEdit.status.reason,
                             activeEditCount,
-                            onOpen: openCompanionStatus,
+                            onOpen: () => openCompanionStatus(quickBarPane.listContainerEl),
                           }
                         : undefined
                     }

@@ -149,7 +149,7 @@ For an automatic SMB editing issue, record:
 - Windows and Companion versions
 - Sambee server version and server origin
 - whether browser and Companion use the compatible automatic contract
-- the status shown in **Background sync** and the reason code
+- the status shown in **Background Sync** and the reason code
 - the connection name and whether the SMB destination changed
 - whether the edit is safe locally, waiting, publishing, or uncertain
 - whether an app-held handle, lock loss, access change, storage limit, or restart preceded the issue

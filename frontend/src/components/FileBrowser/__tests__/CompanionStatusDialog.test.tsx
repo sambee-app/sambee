@@ -171,7 +171,7 @@ describe("CompanionStatusDialog", () => {
     );
     const user = userEvent.setup();
 
-    expect(screen.getByRole("dialog", { name: "Background sync" })).toHaveAccessibleDescription(
+    expect(screen.getByRole("dialog", { name: "Background Sync" })).toHaveAccessibleDescription(
       "Check the sync status of SMB files you open in desktop apps."
     );
     expect(screen.getByText("Companion unreachable")).toBeInTheDocument();
@@ -256,7 +256,7 @@ describe("CompanionStatusDialog", () => {
     expect(screen.queryByRole("menuitem", { name: "Resume watching" })).not.toBeInTheDocument();
     await user.keyboard("{Escape}");
     expect(menuButton).toHaveFocus();
-    expect(screen.getByRole("dialog", { name: "Background sync" })).toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: "Background Sync" })).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Stop watching" }));
     await waitFor(() => expect(status.performAction).toHaveBeenCalledWith("session-1", "stop_watching"));
@@ -406,7 +406,7 @@ describe("CompanionStatusDialog", () => {
         />
       </SambeeThemeProvider>
     );
-    const dialog = within(screen.getByRole("dialog", { name: "Background sync" }));
+    const dialog = within(screen.getByRole("dialog", { name: "Background Sync" }));
     expect(dialog.getByText("Open Local Drives to pair this browser with Companion.")).toBeInTheDocument();
     expect(dialog.queryByText("This browser is not paired with Sambee Companion.")).not.toBeInTheDocument();
     expect(dialog.getByRole("button", { name: "Open Local Drives" })).toHaveClass("MuiButton-contained");
@@ -594,14 +594,14 @@ describe("CompanionStatusDialog", () => {
     renderWithStyles(<DialogHarness />);
 
     await user.click(screen.getByRole("button", { name: "Open status" }));
-    const dialog = within(await screen.findByRole("dialog", { name: "Background sync" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Background Sync" }));
     expect(dialog.queryByRole("button", { name: "Close" })).not.toBeInTheDocument();
     expect(dialog.queryByRole("button", { name: "Stop watching" })).not.toBeInTheDocument();
     await openFileActions(user);
     expect(screen.getByRole("menuitem", { name: "Stop watching" })).toBeInTheDocument();
     await user.keyboard("{Escape}");
     await user.click(dialog.getByRole("button", { name: "Go back" }));
-    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Background sync" })).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Background Sync" })).not.toBeInTheDocument());
   });
 
   it("shows localized app-check states without inferring app closure or unknown reclaimable space", async () => {
@@ -745,10 +745,10 @@ describe("CompanionStatusDialog", () => {
     renderWithStyles(<DialogHarness />);
     const trigger = screen.getByRole("button", { name: "Open status" });
     await user.click(trigger);
-    expect(await screen.findByRole("dialog", { name: "Background sync" })).toBeInTheDocument();
+    expect(await screen.findByRole("dialog", { name: "Background Sync" })).toBeInTheDocument();
 
     await user.keyboard("{Escape}");
-    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Background sync" })).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Background Sync" })).not.toBeInTheDocument());
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 10));
     });

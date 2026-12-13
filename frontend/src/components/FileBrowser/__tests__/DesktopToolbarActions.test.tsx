@@ -145,7 +145,7 @@ describe("DesktopToolbarActions", () => {
     expect(companionButton).toHaveTextContent(/^1$/);
     expect(buttons[3]?.querySelector('[data-health-symbol="monitor-pulse"]')).toBeInTheDocument();
     fireEvent.click(companionButton);
-    expect(onOpenCompanion).toHaveBeenCalledWith(companionButton);
+    expect(onOpenCompanion).toHaveBeenCalledOnce();
 
     rerender(
       <SambeeThemeProvider>

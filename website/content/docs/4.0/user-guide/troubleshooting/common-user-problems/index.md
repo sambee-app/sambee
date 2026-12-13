@@ -51,13 +51,13 @@ If Sambee shows the action but does not hand off the request:
 
 - Confirm that Companion is installed and running.
 - Allow the browser to open the `sambee://` link if the browser asks.
-- Open **Background sync** and use the displayed setup or repair action.
+- Open **Background Sync** and use the displayed setup or repair action.
 
 Start with [Install and Pair the Companion App](../../use-local-drives-and-desktop-apps/install-and-pair-the-companion-app/) if Companion may not be installed or configured.
 
 ## Changes Do Not Sync after Saving
 
-Open **Background sync**.
+Open **Background Sync**.
 
 - **Saved locally · waiting for the app**: Companion will retry. Closing the document can help.
 - **Waiting to sync**: Companion keeps the local edit and waits for a safe connection, access, or lock recovery.

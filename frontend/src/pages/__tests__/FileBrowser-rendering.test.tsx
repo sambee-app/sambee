@@ -224,21 +224,26 @@ describe("Browser Component - Rendering", () => {
     }
   });
 
-  it("opens Companion status from command mode and returns focus to the file list", async () => {
+  it.each(["toolbar", "command palette"])("returns focus to the file list after opening Background Sync from the %s", async (source) => {
     setCompanionDesktopPlatformForTesting("windows");
     mockWindowsArchitecture("x86");
     vi.mocked(api.getCompanionDownloads).mockResolvedValueOnce(windowsDownloads);
     try {
       await renderBrowserAndFlush("/browse/smb/test-server-1");
-      expect(await screen.findByRole("button", { name: /^Background sync:/ })).toBeInTheDocument();
+      const syncButton = await screen.findByRole("button", { name: /^Background sync:/ });
       const user = userEvent.setup();
-      await user.keyboard("{Control>}p{/Control}");
-      await user.type(await screen.findByPlaceholderText("Run a command"), "companion status");
-      await screen.findByText("Open background sync status", { exact: true });
-      await user.keyboard("{Enter}");
+      if (source === "command palette") {
+        await user.keyboard("{Control>}p{/Control}");
+        await user.type(await screen.findByPlaceholderText("Run a command"), "companion status");
+        await screen.findByText("Open background sync status", { exact: true });
+        await user.keyboard("{Enter}");
+      } else {
+        await user.click(syncButton);
+      }
 
-      expect(await screen.findByRole("dialog", { name: "Background sync" })).toBeInTheDocument();
+      expect(await screen.findByRole("dialog", { name: "Background Sync" })).toBeInTheDocument();
       await user.keyboard("{Escape}");
+      await waitFor(() => expect(screen.queryByRole("dialog", { name: "Background Sync" })).not.toBeInTheDocument());
       await waitFor(() => expect(screen.getByTestId("file-list-container")).toHaveFocus());
     } finally {
       vi.unstubAllGlobals();
@@ -312,7 +317,7 @@ describe("Browser Component - Rendering", () => {
       expect(screen.queryByText(/Opening in Sambee Companion/)).not.toBeInTheDocument();
       const openStatus = screen.getByRole("button", { name: "Open background sync status" });
       await user.click(openStatus);
-      expect(await screen.findByRole("dialog", { name: "Background sync" })).toBeInTheDocument();
+      expect(await screen.findByRole("dialog", { name: "Background Sync" })).toBeInTheDocument();
       if (failure) expect(dispatch).not.toHaveBeenCalled();
       else expect(dispatch).toHaveBeenCalledOnce();
     } finally {
