@@ -13,8 +13,12 @@ mod recovery;
 mod worker;
 
 use std::collections::{BTreeMap, BTreeSet};
+#[cfg(windows)]
+use std::future::Future;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+#[cfg(windows)]
+use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -22,7 +26,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use log::warn;
 use notify::RecommendedWatcher;
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 use thiserror::Error;
 use tokio::sync::{mpsc, Mutex, Notify, Semaphore};
 use uuid::Uuid;
@@ -502,10 +506,153 @@ type TestAppInUseHook = Arc<dyn Fn(&Path) -> Result<Vec<String>, String> + Send 
 #[cfg(test)]
 type TestBeforeDeleteHook = Arc<dyn Fn() + Send + Sync>;
 
+const AUTOMATIC_STATUS_CHANGED_EVENT: &str = "automatic-native-edit-status-changed";
+#[cfg(all(windows, test))]
+const UNAVAILABLE_APP_HANDLE_MESSAGE: &str = "Companion app handle is unavailable.";
+
+#[cfg(windows)]
+type HostFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+/// Host services that the automatic native-edit runtime needs from Companion.
+///
+/// Kept behind a trait object so [`RuntimeInner`] does not store a concrete
+/// `Option<tauri::AppHandle>`: on Windows, `tauri_build::build()` links the
+/// Common Controls v6 manifest only into `[[bin]]` targets
+/// (`rustc-link-arg-bins`), so dropping `tauri::AppHandle<tauri::Wry>` in
+/// `--lib` unit tests pulls in `comctl32.dll` v6-only imports and fails at
+/// process startup with `STATUS_ENTRYPOINT_NOT_FOUND` (`0xc0000139`).
+trait RuntimeHost: Send + Sync {
+    fn emit_status_changed(&self);
+    fn pairing_state(&self) -> Option<Arc<crate::server::pairing::PairingState>>;
+    fn enable_autostart(&self);
+    #[cfg(windows)]
+    fn authenticate_reverse_proxy<'a>(
+        &'a self,
+        server: &'a str,
+        http_clients: &'a SambeeHttpClientStore,
+    ) -> HostFuture<'a, Result<(), String>>;
+    #[cfg(windows)]
+    fn prompt_for_app_selection<'a>(
+        &'a self,
+        extension: &'a str,
+        force_picker: bool,
+    ) -> HostFuture<'a, Result<Option<crate::commands::app_picker::SelectedApp>, String>>;
+    #[cfg(windows)]
+    fn open_in_native_app<'a>(
+        &'a self,
+        local_path: &'a Path,
+        app_executable: &'a str,
+        handler_id: Option<&'a str>,
+    ) -> HostFuture<'a, Result<(), String>>;
+}
+
+struct TauriRuntimeHost(AppHandle);
+
+impl RuntimeHost for TauriRuntimeHost {
+    fn emit_status_changed(&self) {
+        let _ = self.0.emit(AUTOMATIC_STATUS_CHANGED_EVENT, ());
+    }
+
+    fn pairing_state(&self) -> Option<Arc<crate::server::pairing::PairingState>> {
+        self.0
+            .try_state::<Arc<crate::server::pairing::PairingState>>()
+            .map(|pairing| pairing.inner().clone())
+    }
+
+    fn enable_autostart(&self) {
+        #[cfg(desktop)]
+        {
+            use tauri_plugin_autostart::ManagerExt;
+            if let Err(error) = self.0.autolaunch().enable() {
+                warn!("Could not enable Companion autostart for watched sessions: {error}");
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    fn authenticate_reverse_proxy<'a>(
+        &'a self,
+        server: &'a str,
+        http_clients: &'a SambeeHttpClientStore,
+    ) -> HostFuture<'a, Result<(), String>> {
+        Box::pin(crate::proxy_auth::authenticate_reverse_proxy(&self.0, server, http_clients))
+    }
+
+    #[cfg(windows)]
+    fn prompt_for_app_selection<'a>(
+        &'a self,
+        extension: &'a str,
+        force_picker: bool,
+    ) -> HostFuture<'a, Result<Option<crate::commands::app_picker::SelectedApp>, String>> {
+        Box::pin(crate::commands::open_file::prompt_for_app_selection(
+            &self.0,
+            extension,
+            force_picker,
+        ))
+    }
+
+    #[cfg(windows)]
+    fn open_in_native_app<'a>(
+        &'a self,
+        local_path: &'a Path,
+        app_executable: &'a str,
+        handler_id: Option<&'a str>,
+    ) -> HostFuture<'a, Result<(), String>> {
+        Box::pin(crate::commands::open_file::open_in_native_app(
+            &self.0,
+            local_path,
+            app_executable,
+            handler_id,
+        ))
+    }
+}
+
+#[cfg(test)]
+struct TestRuntimeHost {
+    pairing: Option<Arc<crate::server::pairing::PairingState>>,
+}
+
+#[cfg(test)]
+impl RuntimeHost for TestRuntimeHost {
+    fn emit_status_changed(&self) {}
+
+    fn pairing_state(&self) -> Option<Arc<crate::server::pairing::PairingState>> {
+        self.pairing.as_ref().map(Arc::clone)
+    }
+
+    fn enable_autostart(&self) {}
+
+    #[cfg(windows)]
+    fn authenticate_reverse_proxy<'a>(
+        &'a self,
+        _server: &'a str,
+        _http_clients: &'a SambeeHttpClientStore,
+    ) -> HostFuture<'a, Result<(), String>> {
+        Box::pin(std::future::ready(Err(UNAVAILABLE_APP_HANDLE_MESSAGE.to_string())))
+    }
+
+    #[cfg(windows)]
+    fn prompt_for_app_selection<'a>(
+        &'a self,
+        _extension: &'a str,
+        _force_picker: bool,
+    ) -> HostFuture<'a, Result<Option<crate::commands::app_picker::SelectedApp>, String>> {
+        Box::pin(std::future::ready(Err(UNAVAILABLE_APP_HANDLE_MESSAGE.to_string())))
+    }
+
+    #[cfg(windows)]
+    fn open_in_native_app<'a>(
+        &'a self,
+        _local_path: &'a Path,
+        _app_executable: &'a str,
+        _handler_id: Option<&'a str>,
+    ) -> HostFuture<'a, Result<(), String>> {
+        Box::pin(std::future::ready(Err(UNAVAILABLE_APP_HANDLE_MESSAGE.to_string())))
+    }
+}
+
 struct RuntimeInner {
-    app: Option<AppHandle>,
-    #[cfg(test)]
-    test_pairing: Option<Arc<crate::server::pairing::PairingState>>,
+    host: Arc<dyn RuntimeHost>,
     store: AutomaticTargetStore,
     http_clients: SambeeHttpClientStore,
     device_id: String,
@@ -547,15 +694,33 @@ impl AutomaticNativeEditRuntime {
         app_data_directory: impl Into<PathBuf>,
         http_clients: SambeeHttpClientStore,
     ) -> Result<Self, AutomaticRuntimeError> {
+        Self::with_host(Arc::new(TauriRuntimeHost(app)), app_data_directory, http_clients)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn new_for_test(
+        app_data_directory: impl Into<PathBuf>,
+        pairing: Option<Arc<crate::server::pairing::PairingState>>,
+    ) -> Result<Self, AutomaticRuntimeError> {
+        Self::with_host(
+            Arc::new(TestRuntimeHost { pairing }),
+            app_data_directory,
+            SambeeHttpClientStore::default(),
+        )
+    }
+
+    fn with_host(
+        host: Arc<dyn RuntimeHost>,
+        app_data_directory: impl Into<PathBuf>,
+        http_clients: SambeeHttpClientStore,
+    ) -> Result<Self, AutomaticRuntimeError> {
         let layout = AutomaticStorageLayout::from_app_data_directory(app_data_directory)?;
         layout.ensure_private_directories()?;
         let device_id = load_or_create_device_id(&layout)?;
         let (wake, wake_rx) = mpsc::channel(OBSERVER_WAKE_CAPACITY);
         Ok(Self {
             inner: Arc::new(RuntimeInner {
-                app: Some(app),
-                #[cfg(test)]
-                test_pairing: None,
+                host,
                 store: AutomaticTargetStore::new(layout),
                 http_clients,
                 device_id,
@@ -586,65 +751,12 @@ impl AutomaticNativeEditRuntime {
         })
     }
 
-    #[cfg(test)]
-    pub(crate) fn new_for_test(
-        app_data_directory: impl Into<PathBuf>,
-        pairing: Option<Arc<crate::server::pairing::PairingState>>,
-    ) -> Result<Self, AutomaticRuntimeError> {
-        let layout = AutomaticStorageLayout::from_app_data_directory(app_data_directory)?;
-        layout.ensure_private_directories()?;
-        let device_id = load_or_create_device_id(&layout)?;
-        let (wake, wake_rx) = mpsc::channel(OBSERVER_WAKE_CAPACITY);
-        Ok(Self {
-            inner: Arc::new(RuntimeInner {
-                app: None,
-                test_pairing: pairing,
-                store: AutomaticTargetStore::new(layout),
-                http_clients: SambeeHttpClientStore::default(),
-                device_id,
-                managed_policy: std::sync::Mutex::new(None),
-                test_app_in_use_hook: std::sync::Mutex::new(None),
-                test_before_delete_hook: std::sync::Mutex::new(None),
-                state: Mutex::new(RuntimeState::new()),
-                open_gate: Mutex::new(()),
-                target_open_locks: Mutex::new(BTreeMap::new()),
-                target_locks: Mutex::new(BTreeMap::new()),
-                target_network_locks: Mutex::new(BTreeMap::new()),
-                network_tasks: std::sync::Mutex::new(BTreeMap::new()),
-                accepting_work: AtomicBool::new(true),
-                started: AtomicBool::new(false),
-                dirty_targets: std::sync::Mutex::new(BTreeSet::new()),
-                dirty_all: AtomicBool::new(true),
-                working_root_dirty: AtomicBool::new(false),
-                active_work: AtomicUsize::new(0),
-                observer: Mutex::new(None),
-                wake,
-                wake_rx: Mutex::new(Some(wake_rx)),
-                shutdown: Notify::new(),
-                worker: Mutex::new(None),
-                publication_slots: Arc::new(Semaphore::new(MAX_CONCURRENT_PUBLICATIONS)),
-            }),
-        })
-    }
-
     pub(super) fn emit_status_changed(&self) {
-        if let Some(app) = &self.inner.app {
-            let _ = app.emit("automatic-native-edit-status-changed", ());
-        }
+        self.inner.host.emit_status_changed();
     }
 
     pub(super) fn pairing_state(&self) -> Option<Arc<crate::server::pairing::PairingState>> {
-        if let Some(app) = &self.inner.app {
-            use tauri::Manager;
-            if let Some(pairing) = app.try_state::<Arc<crate::server::pairing::PairingState>>() {
-                return Some(pairing.inner().clone());
-            }
-        }
-        #[cfg(test)]
-        if let Some(pairing) = &self.inner.test_pairing {
-            return Some(Arc::clone(pairing));
-        }
-        None
+        self.inner.host.pairing_state()
     }
 
     /// Restore durable state, reconcile interrupted work, and start the one observer/worker.
@@ -1185,14 +1297,8 @@ impl AutomaticNativeEditRuntime {
     }
 
     pub(super) fn enable_autostart_if_needed(&self, watching_sessions: usize) {
-        #[cfg(desktop)]
         if watching_sessions > 0 {
-            use tauri_plugin_autostart::ManagerExt;
-            if let Some(app) = &self.inner.app {
-                if let Err(error) = app.autolaunch().enable() {
-                    warn!("Could not enable Companion autostart for watched sessions: {error}");
-                }
-            }
+            self.inner.host.enable_autostart();
         }
     }
 

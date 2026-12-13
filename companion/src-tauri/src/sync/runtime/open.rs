@@ -268,12 +268,9 @@ impl AutomaticNativeEditRuntime {
         match client.exchange_grant(request, existing_grant).await {
             Ok(grant) => Ok(grant),
             Err(error) if error.is_proxy_auth_required() => {
-                let app = self
-                    .inner
-                    .app
-                    .as_ref()
-                    .ok_or_else(|| AutomaticRuntimeError::Rejected("Companion app handle is unavailable.".to_string()))?;
-                crate::proxy_auth::authenticate_reverse_proxy(app, server, &self.inner.http_clients)
+                self.inner
+                    .host
+                    .authenticate_reverse_proxy(server, &self.inner.http_clients)
                     .await
                     .map_err(AutomaticRuntimeError::Rejected)?;
                 client
@@ -646,12 +643,10 @@ impl AutomaticNativeEditRuntime {
             .extension()
             .and_then(|extension| extension.to_str())
             .unwrap_or("");
-        let app = self
+        let selection = self
             .inner
-            .app
-            .as_ref()
-            .ok_or_else(|| AutomaticRuntimeError::Rejected("Companion app handle is unavailable.".to_string()))?;
-        let selection = crate::commands::open_file::prompt_for_app_selection(app, extension, force_picker)
+            .host
+            .prompt_for_app_selection(extension, force_picker)
             .await
             .map_err(AutomaticRuntimeError::Rejected)?;
         let Some(selection) = selection else {
@@ -675,7 +670,9 @@ impl AutomaticNativeEditRuntime {
                     "The retained working copy changed while the app picker was open. Reopen the file from Sambee.".to_string(),
                 )
             })?;
-        crate::commands::open_file::open_in_native_app(app, &path, &selection.executable, selection.handler_id.as_deref())
+        self.inner
+            .host
+            .open_in_native_app(&path, &selection.executable, selection.handler_id.as_deref())
             .await
             .map_err(|error| {
                 AutomaticRuntimeError::Rejected(format!("The native application did not accept the retained copy: {error}"))
