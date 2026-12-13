@@ -95,7 +95,7 @@ describe("NativeEditStatus", () => {
     expect(await screen.findByText("Quarterly report.docx")).toBeInTheDocument();
     expect(screen.getByText("Legacy draft.docx")).toBeInTheDocument();
     expect(screen.getByText("The previous manual session could not be verified with a current grant.")).toBeInTheDocument();
-    expect(screen.getByText(/The SMB file changed after the last verified version/)).toBeInTheDocument();
+    expect(screen.getByText(/The shared file changed on the server/)).toBeInTheDocument();
     expect(screen.getByText("Sync needs attention")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Close" })).not.toBeInTheDocument();
     expect(screen.queryByText(/C:\\\\|\/home\/|operation-/i)).not.toBeInTheDocument();
@@ -117,7 +117,7 @@ describe("NativeEditStatus", () => {
 
     expect(await screen.findByText("Legacy edit recovery needs attention")).toBeInTheDocument();
     expect(
-      screen.getByText("Export or discard the legacy items below to clear this notice. No active sync sessions need attention.")
+      screen.getByText("Export or discard the legacy items below to clear this notice. No current files need attention.")
     ).toBeInTheDocument();
     expect(screen.queryByText("Sync needs attention")).not.toBeInTheDocument();
   });
@@ -194,13 +194,13 @@ describe("NativeEditStatus", () => {
     render(<NativeEditStatus />);
     await screen.findByText("Quarterly report.docx");
 
-    expect(screen.getByText(/Sibling files:/)).toBeInTheDocument();
-    expect(screen.getByText(/Reclaimable:/)).toBeInTheDocument();
+    expect(screen.getByText(/Other local files:/)).toBeInTheDocument();
+    expect(screen.getByText(/Space you can free:/)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Discard local edits" }));
     expect(await screen.findByRole("heading", { name: "Confirm Companion action" })).toBeInTheDocument();
-    expect(screen.getByText(/Close any affected documents/)).toBeInTheDocument();
-    expect(screen.getByText(/Local version to discard: Quarterly report\.docx/)).toBeInTheDocument();
+    expect(screen.getByText(/Close any affected files/)).toBeInTheDocument();
+    expect(screen.getByText(/Local file to discard: Quarterly report\.docx/)).toBeInTheDocument();
     const continueButton = screen.getByRole("button", { name: "Continue" });
     expect(continueButton).toBeDisabled();
     expect(invokeMock).not.toHaveBeenCalledWith("discard_native_edit_local_edits", expect.anything());
@@ -262,7 +262,7 @@ describe("NativeEditStatus", () => {
     await screen.findByText("Quarterly report.docx");
 
     fireEvent.click(screen.getByRole("button", { name: "Save as copy" }));
-    expect(await screen.findByText("Saved conflict copy to docs/Quarterly report (conflict copy).docx.")).toBeInTheDocument();
+    expect(await screen.findByText("Saved a separate copy at docs/Quarterly report (conflict copy).docx.")).toBeInTheDocument();
 
     const downloadButtons = screen.getAllByRole("button", { name: "Download edited copy" });
     fireEvent.click(downloadButtons[downloadButtons.length - 1]!);
@@ -357,7 +357,7 @@ describe("NativeEditStatus", () => {
     render(<NativeEditStatus />);
 
     // Wait for initial detailed dialog load to complete.
-    await screen.findByText(/Reclaimable: 6 KiB/);
+    await screen.findByText(/Space you can free: 6 KiB/);
     const olderArticle = (await screen.findByText("Older Retained.docx")).closest("article");
     expect(olderArticle).not.toBeNull();
     expect(within(olderArticle!).getByRole("button", { name: "Remove local copy" })).toBeInTheDocument();
@@ -374,7 +374,7 @@ describe("NativeEditStatus", () => {
     });
 
     // Reclaimable total and older retained copy's Remove local copy action must remain intact.
-    expect(screen.getByText(/Reclaimable: 6 KiB/)).toBeInTheDocument();
+    expect(screen.getByText(/Space you can free: 6 KiB/)).toBeInTheDocument();
     const olderAfterPoll = screen.getByText("Older Retained.docx").closest("article");
     expect(within(olderAfterPoll!).getByRole("button", { name: "Remove local copy" })).toBeInTheDocument();
 
@@ -384,8 +384,94 @@ describe("NativeEditStatus", () => {
     await act(async () => statusChangedListener!());
     expect(await screen.findByText(/The local copy changed/)).toBeInTheDocument();
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
-    expect(screen.getByText(/Reclaimable: 2 KiB/)).toBeInTheDocument();
+    expect(screen.getByText(/Space you can free: 2 KiB/)).toBeInTheDocument();
     expect(within(olderAfterPoll!).queryByRole("button", { name: "Remove local copy" })).not.toBeInTheDocument();
     expect(invokeMock).not.toHaveBeenCalledWith("remove_native_edit_local_copy", expect.anything());
+  });
+
+  it("keeps healthy synced rows compact, preserves Sync complete across polls, separates removed files, and supports search", async () => {
+    let statusChangedListener: (() => void) | undefined;
+    listenMock.mockImplementation(async (event: string, handler: () => void) => {
+      if (event === "automatic-native-edit-status-changed") statusChangedListener = handler;
+      return vi.fn();
+    });
+
+    const synced = {
+      ...STATUS.sessions[0]!,
+      sessionId: "note-1",
+      originalName: "note.txt",
+      localName: "note.txt",
+      state: "sync_complete" as const,
+      observation: "watching" as const,
+      syncPhase: "idle" as const,
+      needsAttention: null,
+      sizeBytes: 874,
+      fileVersion: "v1",
+      localSafety: "verified_safe" as const,
+      appNames: [],
+      appUseAvailable: true,
+      reclaimableBytes: null,
+      discardVersion: null,
+      actions: ["stop_watching" as const],
+    };
+    const removed = {
+      ...synced,
+      sessionId: "alarm-1",
+      originalName: "alarmLog.txt",
+      localName: "alarmLog.txt",
+      state: "removed" as const,
+      observation: "not_watching" as const,
+      localSafety: "unavailable" as const,
+      appUseAvailable: false,
+      sizeBytes: null,
+      fileVersion: null,
+      actions: [],
+    };
+
+    invokeMock.mockImplementation(async (command: string, args?: { includeDialogDetails?: boolean }) => {
+      if (command !== "get_native_edit_status") return undefined;
+      if (args?.includeDialogDetails) {
+        return { ...STATUS, overall: "watching", sessions: [synced, removed], retainedCopies: [synced], migrations: [] };
+      }
+      return {
+        ...STATUS,
+        overall: "watching",
+        sessions: [{ ...synced, state: "watching", localSafety: "unavailable", appUseAvailable: false }, removed],
+        retainedCopies: [{ ...synced, state: "watching", localSafety: "unavailable", appUseAvailable: false }],
+        migrations: [],
+      };
+    });
+
+    render(<NativeEditStatus />);
+
+    expect(await screen.findByRole("heading", { name: "Current files (1)" })).toBeInTheDocument();
+    expect(await screen.findByText("Sync complete")).toBeInTheDocument();
+    expect(screen.queryByText("alarmLog.txt")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Unavailable can be reclaimed/)).not.toBeInTheDocument();
+
+    // Basic background poll keeps Sync complete for unchanged fileVersion.
+    await act(async () => statusChangedListener?.());
+    expect(screen.getByText("Sync complete")).toBeInTheDocument();
+
+    // Expanding healthy row shows plain copy and size without routine checks.
+    fireEvent.click(screen.getByRole("button", { name: /note\.txt/ }));
+    expect(screen.getByText("Your latest saved version is synced. Companion will sync future saves.")).toBeInTheDocument();
+    expect(screen.getByText(/Updated:.*Local copy: 874 B/)).toBeInTheDocument();
+    expect(screen.queryByText(/No app detected|verified/)).not.toBeInTheDocument();
+
+    // Expanding Recent files shows removed file without active safety/app warnings.
+    fireEvent.click(screen.getByRole("button", { name: "Recent files (1)" }));
+    fireEvent.click(screen.getByRole("button", { name: /alarmLog\.txt/ }));
+    expect(screen.getByText("The local copy was removed from your computer.")).toBeInTheDocument();
+    expect(screen.queryByText(/Do not remove it|App check unavailable/)).not.toBeInTheDocument();
+
+    // Search filters both lists and shows inline count + Clear search.
+    const search = screen.getByRole("searchbox", { name: "Search by file name" });
+    fireEvent.input(search, { target: { value: "alarm" } });
+    expect(screen.getByText("0 of 1 current files")).toBeInTheDocument();
+    expect(screen.getByText("alarmLog.txt")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+    expect(search).toHaveValue("");
+    expect(screen.queryByText(/current files/)).not.toBeInTheDocument();
   });
 });

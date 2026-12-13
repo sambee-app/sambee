@@ -100,11 +100,11 @@ mod tests {
     }
 
     #[test]
-    fn interpolates_only_the_message_not_the_filename() {
+    fn interpolates_only_the_message_not_the_value() {
         let locale = NativeLocale { messages: None };
         assert_eq!(
-            locale.format("traySessionSyncing", &[("filename", "draft-{{status}}.txt")]),
-            "Syncing: draft-{{status}}.txt"
+            locale.format("trayStatusSyncing", &[("count", "{{other}}")]),
+            "Background Sync · Syncing ({{other}})"
         );
     }
 }

@@ -6,21 +6,13 @@
     "pairingTitle": "Sambee Companion — Begäran om parkoppling",
     "appPickerTitle": "Sambee Companion — Välj program",
     "authenticationTitle": "Sambee-autentisering",
-    "trayStatusAttention": "Companion · Synkronisering behöver åtgärd",
-    "trayStatusSyncing": "Companion · Synkroniserar",
-    "trayStatusWaiting": "Companion · Väntar på synkronisering",
-    "trayStatusWatching": "Companion · Bevakar lokal kopia",
-    "trayStatusReady": "Companion · Klar",
-    "traySessionAttention": "Behöver åtgärd: {{filename}}",
-    "traySessionSyncing": "Synkroniserar: {{filename}}",
-    "traySessionWaiting": "undefined: {{filename}}",
-    "traySessionWatching": "Bevakas: {{filename}}",
-    "traySessionStopped": "Bevakas inte: {{filename}}",
-    "trayMoreCopies": "+{{count}} more retained copies",
-    "trayMigrationAttention": "Legacy edit recovery needs attention",
+    "trayStatusAttention": "Bakgrundssynkronisering · Behöver åtgärd ({{count}})",
+    "trayStatusSyncing": "Bakgrundssynkronisering · Synkroniserar ({{count}})",
+    "trayStatusWaiting": "Bakgrundssynkronisering · Väntar på synkronisering ({{count}})",
+    "trayStatusWatching": "Bakgrundssynkronisering · Bevakar ({{count}})",
+    "trayStatusReady": "Bakgrundssynkronisering · Klar",
     "statusTitle": "Sambee Companion — Companion-status",
-    "nativeExportDialogTitle": "Export edited copy",
-    "trayRecoveryAttention": "Lokala återställningsproblem kräver åtgärd"
+    "nativeExportDialogTitle": "Export edited copy"
   },
   "pairing": {
     "title": "Bekräfta ursprunget till webbläsarens begäran",
@@ -175,11 +167,11 @@
   },
   "nativeEditStatus": {
     "title": "Companion-status",
-    "subtitle": "Automatic SMB edits and retained local copies",
+    "subtitle": "Synkroniseringsstatus för SMB-filer som du öppnar i skrivbordsappar.",
     "loading": "Loading Companion status…",
-    "runtimeUnavailable": "Automatic native-edit status is unavailable. Local Drives and native app selection remain available.",
-    "windowsOnly": "Automatic SMB native editing requires Windows. Local-drive editing remains available.",
-    "summary": "Companion reads durable runtime state; a browser is not required.",
+    "runtimeUnavailable": "Status för bakgrundssynkronisering är inte tillgänglig. Lokala enheter och val av skrivbordsapp är fortfarande tillgängliga.",
+    "windowsOnly": "Automatisk redigering av delade filer i skrivbordsappar kräver Windows. Redigering på lokala enheter är fortfarande tillgänglig.",
+    "summary": "Companion håller reda på lokala kopior även när Sambee är stängt.",
     "overall": {
       "needs_attention": "Synkronisering behöver åtgärd",
       "syncing": "Synkroniserar",
@@ -189,8 +181,15 @@
       "legacy_recovery_needs_attention": "Återställning av äldre redigeringar behöver åtgärd"
     },
     "sessions": {
-      "title": "Retained copies",
-      "empty": "No automatic native-edit copies are retained."
+      "title": "Aktuella filer",
+      "titleCount": "Aktuella filer ({{total}})",
+      "matches": "{{matched}} av {{total}} aktuella filer",
+      "recentTitle": "Senaste filer",
+      "recentCount": "Senaste filer ({{total}})",
+      "search": "Sök efter filnamn",
+      "clearSearch": "Rensa sökning",
+      "noMatches": "Inga filer matchar det här namnet.",
+      "empty": "Inga aktuella eller senaste filer."
     },
     "sessionStates": {
       "watching": "Bevakas",
@@ -202,28 +201,37 @@
       "sync_complete": "Synkronisering klar"
     },
     "session": {
-      "localName": "Lokalt namn: {{name}}.",
-      "changedAt": "Status ändrad: {{time}}",
-      "storage": "{{size}} sparat; {{reclaimable}} kan frigöras säkert."
+      "localName": "Lokalt namn: {{name}}. Companion anpassade det här namnet för ditt operativsystem.",
+      "changedAt": "Uppdaterad: {{time}}",
+      "storage": "Lokal kopia: {{size}} ({{reclaimable}} kan frigöras)",
+      "retainedSize": "Lokal kopia: {{size}}",
+      "staleCopy": "Den här lokala kopian kanske inte stämmer överens med den aktuella delade filen.",
+      "review": "Granska",
+      "watchingExplanation": "Companion bevakar den här filen och synkroniserar ändringar när du sparar.",
+      "syncCompleteExplanation": "Din senast sparade version är synkroniserad. Companion kommer att synkronisera framtida sparningar.",
+      "syncingExplanation": "Synkroniserar dina senast sparade ändringar…",
+      "waitingExplanation": "Dina sparade ändringar väntar på synkronisering.",
+      "stoppedExplanation": "Synkroniseringen är pausad. Den lokala kopian finns kvar på din dator och nya sparningar synkroniseras inte.",
+      "removedExplanation": "Den lokala kopian togs bort från din dator."
     },
     "attention": {
-      "local_journal_recovery_required": "Synkroniseringen är pausad eftersom Companion inte kunde återställa den lokala ändringen. Kontrollera åtkomsten till den lokala lagringen och starta om Companion.",
-      "storage_budget_invalid": "Companion-lagringsbudgeten för lokal appredigering är ogiltig. Synkronisera inställningarna för lokal appredigering från Sambee eller starta om Companion.",
-      "working_file_missing": "The retained working file is missing. Companion kept the durable edit state and did not start another download.",
-      "working_file_unreadable": "Companion cannot read the retained working file. Keep the copy available and check local storage permissions.",
-      "snapshot_missing": "A protected snapshot is missing. Companion kept the working copy and paused unsafe sync.",
-      "authorization_recovery_required": "Companion paused sync because saved authorization needs renewal. Resume the same editing session from Sambee.",
-      "destination_revision_changed": "The SMB connection now points to a different destination. The old edit remains local and can be exported.",
-      "content_conflict": "The SMB file changed after the last verified version. The local edit was kept and the SMB original was not overwritten.",
-      "remote_state_unverified": "Companion cannot currently verify the SMB version. It will retry, or you can export the retained copy.",
-      "storage_budget_unavailable": "The working-copy storage budget is exhausted. Existing copies can still sync.",
-      "storage_free_space_unavailable": "Free disk space is too low for a new protected copy or snapshot. Existing unresolved data was kept.",
-      "write_access_revoked": "Skrivbehörigheten till SMB-filen har återkallats. Ett nytt försök kan inte återställa åtkomsten; kontakta administratören och hämta den sparade redigerade kopian vid behov."
+      "local_journal_recovery_required": "Synkroniseringen är pausad eftersom Companion inte kunde återställa den här filen. Kontrollera åtkomsten till lokal lagring och starta om Companion.",
+      "storage_budget_invalid": "Den lokala lagringsgränsen är ogiltig. Synkronisera inställningarna från Sambee eller starta om Companion.",
+      "working_file_missing": "Den lokala kopian saknas. Companion behöll din synkroniseringspost och laddade inte ned en ny kopia.",
+      "working_file_unreadable": "Companion kan inte läsa den lokala kopian. Kontrollera filbehörigheterna och försök igen.",
+      "snapshot_missing": "En sparad kopia av dina ändringar saknas. Companion behöll den lokala filen och pausade synkroniseringen.",
+      "authorization_recovery_required": "Din inloggning i Sambee har gått ut för den här filen. Återuppta redigering eller öppna filen igen i Sambee för att fortsätta synkronisera.",
+      "destination_revision_changed": "Platsen för den delade filen har ändrats. Din lokala kopia finns kvar på din dator och kan exporteras.",
+      "content_conflict": "Den delade filen ändrades på servern. Dina lokala ändringar behölls och den delade filen skrevs inte över.",
+      "remote_state_unverified": "Companion kunde inte kontrollera den delade filen på servern. Det görs ett nytt försök, eller så kan du exportera din lokala kopia.",
+      "storage_budget_unavailable": "Lagringen för lokala kopior är full. Befintliga kopior kan fortfarande synkroniseras.",
+      "storage_free_space_unavailable": "Din dator har lite ledigt diskutrymme. Befintliga osynkroniserade ändringar behölls.",
+      "write_access_revoked": "Du har inte längre behörighet att spara ändringar i den här delade filen. Kontakta din administratör och ladda ned din redigerade kopia vid behov."
     },
     "localSafety": {
-      "verified_safe": "Den lokala redigeringen är tillgänglig och verifierad som säker av Companion.",
-      "unverified": "Redigeringen finns kvar lokalt, men Companion har inte verifierat att den kan tas bort säkert.",
-      "unavailable": "Companion kan inte verifiera den lokala redigeringen. Ta inte bort den sparade kopian."
+      "verified_safe": "Companion har verifierat att den här lokala kopian är säker.",
+      "unverified": "Den här lokala kopian finns på din dator, men Companion har inte verifierat att den kan tas bort säkert.",
+      "unavailable": "Companion kan inte verifiera den här lokala kopian. Ta inte bort den."
     },
     "appUse": {
       "checking": "Kontrollerar vilka appar som använder kopian…",
@@ -232,7 +240,8 @@
       "unavailable": "Appkontroll är inte tillgänglig"
     },
     "storage": {
-      "title": "Sparad lokal lagring",
+      "title": "Lokala kopior",
+      "help": "Companion sparar lokala kopior av delade filer på din dator. Öppna filen i Sambee för att visa den aktuella delade filen utan att ändra din lokala kopia.",
       "usage": "{{used}} av {{budget}} används",
       "unavailable": "Inte tillgänglig",
       "bytes": "{{value}} B",
@@ -242,52 +251,51 @@
       "removed": "{{name}} togs bort.",
       "kept": "{{name}} behölls. {{reason}}",
       "reasons": {
-        "watching": "the copy is still watching",
-        "working_file_missing": "the working file is missing",
-        "digest_mismatch": "the file changed after confirmation",
-        "app_in_use": "an application is using it",
-        "check_inconclusive": "the safety check was inconclusive",
-        "pending_capture": "a capture is pending",
-        "pending_snapshot": "an unresolved snapshot remains",
-        "uncertain_publication": "the SMB result is uncertain",
-        "local_only_pause": "the copy is explicitly local-only",
-        "needs_attention": "recovery is required",
-        "no_confirmed_baseline": "there is no confirmed baseline",
+        "watching": "Companion bevakar fortfarande den här kopian",
+        "working_file_missing": "den lokala kopian saknas",
+        "digest_mismatch": "kopian har osynkroniserade ändringar",
+        "app_in_use": "en skrivbordsapp använder den",
+        "check_inconclusive": "Companion kunde inte verifiera att den kan tas bort säkert",
+        "pending_capture": "Companion förbereder fortfarande sparade ändringar",
+        "pending_snapshot": "sparade ändringar väntar fortfarande på synkronisering",
+        "uncertain_publication": "en tidigare sparning kunde inte bekräftas",
+        "local_only_pause": "kopian är pausad som endast lokal",
+        "needs_attention": "den behöver åtgärd först",
+        "no_confirmed_baseline": "Companion kan inte verifiera att den stämmer överens med den delade filen",
         "already_removed": "it was already removed",
-        "unknown": "the copy is not safe to remove"
+        "unknown": "den kan inte tas bort säkert"
       },
-      "breakdown": "Relaterade filer: {{siblings}} · Kan frigöras: {{reclaimable}}",
-      "additionalRetainedTitle": "Ytterligare behållna lokala kopior ({{count}})"
+      "breakdown": "Andra lokala filer: {{siblings}} · Utrymme du kan frigöra: {{reclaimable}}"
     },
     "migrations": {
       "title": "Legacy edit recovery",
-      "description": "A previous manual edit was imported without uploading or opening the old Done Editing window. Export it for safety, or explicitly discard it.",
+      "description": "En tidigare manuell redigering importerades utan att laddas upp. Exportera en kopia för säkerhets skull, eller kassera den.",
       "discard": "Discard legacy copy"
     },
     "actions": {
       "stop_watching": "Sluta bevaka",
       "resume_watching": "Återuppta bevakning",
       "retry_sync": "Försök synkronisera igen",
-      "check_publication_status": "Kontrollera publiceringsstatus",
+      "check_publication_status": "Kontrollera sparstatus",
       "download_edited_copy": "Ladda ned redigerad kopia",
       "save_as_copy": "Spara som kopia",
       "keep_local_copy_only": "Behåll bara lokal kopia",
       "remove_local_copy": "Ta bort lokal kopia",
-      "remove_stopped_local_copies": "Ta bort lokala kopior som inte bevakas",
+      "remove_stopped_local_copies": "Ta bort lokala kopior",
       "refresh": "Refresh",
       "refreshing": "Refreshing…",
       "working": "Working…",
       "discard_local_edits": "Kasta lokala ändringar",
-      "resume_editing_session": "Återuppta redigeringssession"
+      "resume_editing_session": "Återuppta redigering"
     },
     "messages": {
-      "copyChanged": "Den lokala kopian har ändrats. Uppdatera Companions status och granska den aktuella kopian innan du fortsätter.",
-      "waitingForApp": "Saved locally · waiting for the app. Sync retries automatically; closing the document can help.",
-      "uncertainPublication": "The SMB publication result is unknown. Companion can check its receipt without sending another upload.",
-      "localOnly": "This copy remains local-only. Later saves are not uploaded automatically.",
-      "exportFinished": "Hämtningen av {{name}} har startat.",
-      "actionCompleted": "Companion godkände begäran. Kontrollera den uppdaterade sessionsstatusen.",
-      "conflictCopyCreated": "En konfliktkopia sparades på {{path}}."
+      "copyChanged": "Den lokala kopian har ändrats. Uppdatera Companion-status och granska filen innan du fortsätter.",
+      "waitingForApp": "Väntar på att appen ska spara klart. Synkroniseringen gör nya försök automatiskt; att stänga filen kan hjälpa.",
+      "uncertainPublication": "Sambee kunde inte bekräfta om din senaste sparning slutfördes. Companion kan kontrollera sparstatus utan att ladda upp igen.",
+      "localOnly": "Synkroniseringen är pausad som endast lokal. Nya sparningar laddas inte upp automatiskt.",
+      "exportFinished": "Exporterade kopia för {{name}}.",
+      "actionCompleted": "Companion tog emot begäran och uppdaterade statusen.",
+      "conflictCopyCreated": "Sparade en separat kopia på {{path}}."
     },
     "errors": {
       "actionFailed": "Companion kunde inte slutföra åtgärden. Kontrollera Companion-status och försök igen.",
@@ -295,18 +303,18 @@
     },
     "confirm": {
       "title": "Bekräfta Companion-åtgärd",
-      "body": "Den här åtgärden ändrar återställningen för den behållna lokala kopian. Stäng det berörda dokumentet först när borttagning eller kassering begärs.",
+      "body": "Bekräfta att Companion ska utföra den här åtgärden för den lokala kopian.",
       "continue": "Fortsätt",
-      "closeDocumentsFirst": "Stäng berörda dokument i sina skrivbordsappar innan du fortsätter.",
-      "localVersionToDiscard": "Lokal version att kasta: {{name}}",
-      "estimatedReclaimed": "Beräknat frigjort utrymme: {{size}}",
-      "discardWithoutCopyAck": "Jag har sparat min lokala ändring någon annanstans eller godkänner att den kastas."
+      "closeDocumentsFirst": "Stäng alla berörda filer i deras skrivbordsappar innan du fortsätter.",
+      "localVersionToDiscard": "Lokal fil att kasta: {{name}}",
+      "estimatedReclaimed": "Beräknat utrymme som frigörs: {{size}}",
+      "discardWithoutCopyAck": "Jag har sparat mina lokala ändringar någon annanstans eller godkänner att de kastas."
     },
-    "noActionsNeeded": "No recovery action is currently required for these retained copies.",
+    "noActionsNeeded": "Ingen åtgärd behövs för dina aktuella filer.",
     "recovery": {
       "title": "Lokal återställning kräver åtgärd",
-      "description": "Companion hittade {{count}} lokalt återställningsproblem vid start (till exempel en skadad journal, en overifierad fångst eller ett lagringsåtkomstfel). Kontrollera Companion-loggarna och följ den manuella lokala återställningsproceduren i Sambee Companion Support Reference."
+      "description": "Companion hittade {{count}} lokalt återställningsproblem vid start (till exempel en skadad lokal post eller ett fel vid lagringsåtkomst). Kontrollera Companion-loggarna och följ de manuella stegen för lokal återställning i Sambee Companion Support Reference."
     },
-    "legacyRecoverySummary": "Exportera eller kassera de äldre objekten nedan för att ta bort denna avisering. Inga aktiva synkroniseringssessioner behöver åtgärd."
+    "legacyRecoverySummary": "Exportera eller kassera de äldre objekten nedan för att ta bort denna avisering. Inga aktuella filer behöver åtgärd."
   }
 }

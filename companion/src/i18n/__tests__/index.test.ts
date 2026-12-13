@@ -21,7 +21,7 @@ describe("companion i18n", () => {
     expect(translate("pairing.eyebrow")).toBe("Approve Browser Origin");
     expect(translate("preferences.sections.pairedBrowsers")).toBe("Trusted Browser Origins");
     expect(translate("nativeEditStatus.actions.retry_sync")).toBe("Retry sync");
-    expect(translate("nativeEditStatus.actions.check_publication_status")).toBe("Check publication status");
+    expect(translate("nativeEditStatus.actions.check_publication_status")).toBe("Check save status");
     expect(translate("nativeEditStatus.actions.resume_watching")).toBe("Resume watching");
     expect(translate("appPicker.title", { extension: "docx" })).toBe("Choose an app to open this .docx file");
     expect(translate("preferences.title")).toBe("Preferences");
@@ -32,7 +32,7 @@ describe("companion i18n", () => {
     expect(translate("pairing.eyebrow")).toBe("[Åṕṕŕóṽé Ɓŕóŵšéŕ Óŕíğíń]");
     expect(translate("preferences.sections.pairedBrowsers")).toBe("[Ťŕúšťéď Ɓŕóŵšéŕ Óŕíğíńš]");
     expect(translate("nativeEditStatus.actions.retry_sync")).toBe("[Ŕéťŕý šýńć]");
-    expect(translate("nativeEditStatus.actions.check_publication_status")).toBe("[Ćħéćķ ṕúƀĺíćåťíóń šťåťúš]");
+    expect(translate("nativeEditStatus.actions.check_publication_status")).toBe("[Ćħéćķ šåṽé šťåťúš]");
     expect(translate("nativeEditStatus.actions.resume_watching")).toBe("[Ŕéšúḿé ŵåťćħíńğ]");
     expect(translate("appPicker.title", { extension: "docx" })).toBe("[Ćħóóšé åń åṕṕ ťó óṕéń ťħíš .docx ƒíĺé]");
     expect(translate("preferences.title")).toBe("[Ṕŕéƒéŕéńćéš]");
