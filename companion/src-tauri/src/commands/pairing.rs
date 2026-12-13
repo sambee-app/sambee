@@ -44,11 +44,13 @@ pub fn get_paired_origins(pairing_state: State<'_, Arc<PairingState>>) -> Vec<St
 /// Remove a previously trusted browser origin.
 #[tauri::command]
 pub async fn unpair_origin(app: AppHandle, pairing_state: State<'_, Arc<PairingState>>, origin: String) -> Result<(), String> {
-    pairing_state.unpair(&origin)?;
     if let Some(policy) = app.try_state::<Arc<DirectoryPolicyState>>().map(|policy| policy.inner().clone()) {
-        policy.handle_origin_unpaired(&origin, &app, &pairing_state).await;
-    } else if let Some(runtime) = app.try_state::<AutomaticNativeEditRuntime>().map(|runtime| runtime.inner().clone()) {
-        runtime.reconcile_policy_authority(&pairing_state).await;
+        policy.unpair_origin_and_sync(&origin, &app, &pairing_state).await?;
+    } else {
+        pairing_state.unpair(&origin)?;
+        if let Some(runtime) = app.try_state::<AutomaticNativeEditRuntime>().map(|runtime| runtime.inner().clone()) {
+            runtime.reconcile_policy_authority(&pairing_state).await;
+        }
     }
     let _ = app.emit(SETTINGS_STATUS_CHANGED_EVENT, ());
     info!("Trusted browser origin removed from companion preferences: {}", origin);

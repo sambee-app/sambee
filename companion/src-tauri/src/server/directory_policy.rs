@@ -392,16 +392,22 @@ fn save_native_edit_policy(directory: &Path, applied: &settings::Applied<setting
     save_private_json(directory, NATIVE_EDIT_POLICY_FILE, NATIVE_EDIT_POLICY_STAGE_FILE, applied)
 }
 
-fn remove_native_edit_policy(directory: &Path) {
+fn remove_native_edit_policy(directory: &Path) -> Result<(), ApiError> {
     let path = directory.join(NATIVE_EDIT_POLICY_FILE);
-    if let Err(error) = std::fs::remove_file(&path) {
-        if error.kind() != std::io::ErrorKind::NotFound {
-            log::warn!(
-                "Could not remove native editing policy file {} after unpairing: {error}",
-                path.display()
-            );
+    match std::fs::remove_file(&path) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => {
+            return Err(failure(&format!(
+                "Saved native editing policy could not be removed before unpairing. Check private configuration storage and retry: {error}"
+            )));
         }
     }
+    #[cfg(unix)]
+    File::open(directory)
+        .and_then(|file| file.sync_all())
+        .map_err(|_| failure("Approved policy directory could not be synchronized after removing native editing policy. Check configuration storage."))?;
+    Ok(())
 }
 
 fn load_native_edit_policy(path: &Path) -> Result<Option<settings::Applied<settings::NativeEditPolicy>>, ApiError> {
