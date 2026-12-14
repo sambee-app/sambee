@@ -206,9 +206,12 @@ def tearDownModule() -> None:
         _SHARED_BUILD_DIR = None
 
 
-class FilestashAlternativeBuildTests(unittest.TestCase):
-    """Verify the built /filestash-alternative/ page against architectural contracts."""
+class ComparisonPageBuildContractMixin:
+    """Shared architectural contract tests for standalone comparison pages."""
 
+    page_slug: str
+    expected_title: str
+    forbidden_competitor_href_regex: str
     build_dir: Path
     page_html: str
     inspector: MarketingHTMLInspector
@@ -216,7 +219,7 @@ class FilestashAlternativeBuildTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.build_dir = get_shared_production_build()
-        page_path = cls.build_dir / "filestash-alternative" / "index.html"
+        page_path = cls.build_dir / cls.page_slug / "index.html"
         if not page_path.is_file():
             raise AssertionError(f"Expected built page at {page_path}")
 
@@ -225,17 +228,14 @@ class FilestashAlternativeBuildTests(unittest.TestCase):
         cls.inspector.feed(cls.page_html)
 
     def test_title_and_canonical_metadata_have_no_duplicate_brand_suffix(self) -> None:
-        self.assertEqual(
-            self.inspector.title,
-            "Filestash Alternative for SMB Shares & Local Drives | Sambee",
-        )
+        self.assertEqual(self.inspector.title, self.expected_title)
         self.assertNotIn("| Sambee | Sambee", self.page_html)
         self.assertEqual(
             self.inspector.canonicals,
-            ["https://sambee.net/filestash-alternative/"],
+            [f"https://sambee.net/{self.page_slug}/"],
         )
 
-    def test_sitemap_and_pagefind_indexing_include_filestash_page(self) -> None:
+    def test_sitemap_and_pagefind_indexing_include_comparison_page(self) -> None:
         self.assertFalse(self.inspector.body_ignored)
         self.assertTrue(self.inspector.has_marketing_pagefind_body)
         self.assertIn("page_kind:site", self.inspector.pagefind_filters)
@@ -247,7 +247,7 @@ class FilestashAlternativeBuildTests(unittest.TestCase):
                 ".//{http://www.sitemaps.org/schemas/sitemap/0.9}loc"
             )
         }
-        self.assertIn("https://sambee.net/filestash-alternative/", locs)
+        self.assertIn(f"https://sambee.net/{self.page_slug}/", locs)
 
     def test_faq_json_ld_matches_visible_questions_and_answers(self) -> None:
         self.assertEqual(len(self.inspector.json_ld_blocks), 1)
@@ -286,7 +286,9 @@ class FilestashAlternativeBuildTests(unittest.TestCase):
         links = self.inspector.marketing_links
         for marker, href in {
             "hero-try-sambee": "#test-drive",
+            "subnav-fit": "#fit",
             "subnav-pillars": "#pillars",
+            "subnav-test-drive": "#test-drive",
             "subnav-faq": "#faq",
             "test-drive-deploy-guide": (
                 "/docs/admin-guide/installation-and-deployment/deploy-sambee-with-docker/"
@@ -326,7 +328,7 @@ class FilestashAlternativeBuildTests(unittest.TestCase):
         self.assertIn("ledger-shell", self.page_html)
         for marker in ("marketing-scorecard", "marketing-matrix", "marketing-arch"):
             self.assertNotIn(marker, self.page_html)
-        self.assertNotRegex(self.page_html, r'href="https?://[^"/]*filestash\.app[/"]')
+        self.assertNotRegex(self.page_html, self.forbidden_competitor_href_regex)
 
     def test_architectural_differences_renders_four_chapters_inside_the_shell(self) -> None:
         section = re.search(
@@ -344,15 +346,70 @@ class FilestashAlternativeBuildTests(unittest.TestCase):
     def test_single_semantic_type_utility_per_element_and_footer_nav(self) -> None:
         self.assertEqual(self.inspector.stacked_type_elements, [])
         self.assertEqual(
+            self.inspector.nav_labels.get("site-footer-product"), "Product"
+        )
+        self.assertEqual(
+            self.inspector.nav_labels.get("site-footer-docs"), "Documentation"
+        )
+        self.assertEqual(
             self.inspector.nav_labels.get("site-footer-compare"), "Comparisons"
         )
         self.assertEqual(
             self.inspector.nav_labels.get("site-footer-legal"), "Legal links"
         )
+        self.assertIn("site-footer-directory-band", self.page_html)
+        self.assertIn('href="/filestash-alternative/"', self.page_html)
+        self.assertIn('href="/myworkdrive-alternative/"', self.page_html)
+        self.assertRegex(
+            self.page_html,
+            r'GitHub</a>\s*</li>\s*<li class="nav-item">\s*'
+            r'<a class="nav-link" href="/docs/release-info/news-and-changes/whats-new/">What&#39;s New</a>',
+        )
+        product_nav = re.search(
+            r'<nav class="site-footer-column site-footer-product"[^>]*>(.*?)</nav>',
+            self.page_html,
+            re.DOTALL,
+        )
+        docs_nav = re.search(
+            r'<nav class="site-footer-column site-footer-docs"[^>]*>(.*?)</nav>',
+            self.page_html,
+            re.DOTALL,
+        )
+        self.assertIsNotNone(product_nav)
+        self.assertIsNotNone(docs_nav)
+        self.assertIn(
+            'href="/docs/release-info/news-and-changes/whats-new/"',
+            product_nav.group(1),
+        )
+        self.assertNotIn('href="/"', product_nav.group(1))
+        self.assertNotIn(
+            'href="/docs/release-info/news-and-changes/whats-new/"',
+            docs_nav.group(1),
+        )
 
     def test_cta_validator_passes_on_production_build(self) -> None:
         errors, _ = CTA_VALIDATOR.validate_site_ctas(self.build_dir)
         self.assertEqual(errors, [])
+
+
+class FilestashAlternativeBuildTests(
+    ComparisonPageBuildContractMixin, unittest.TestCase
+):
+    """Verify the built /filestash-alternative/ page against architectural contracts."""
+
+    page_slug = "filestash-alternative"
+    expected_title = "Filestash Alternative for SMB Shares & Local Drives | Sambee"
+    forbidden_competitor_href_regex = r'href="https?://[^"/]*filestash\.app[/"]'
+
+
+class MyWorkDriveAlternativeBuildTests(
+    ComparisonPageBuildContractMixin, unittest.TestCase
+):
+    """Verify the built /myworkdrive-alternative/ page against architectural contracts."""
+
+    page_slug = "myworkdrive-alternative"
+    expected_title = "MyWorkDrive Alternative for SMB Shares & Local Drives | Sambee"
+    forbidden_competitor_href_regex = r'href="https?://[^"/]*myworkdrive\.com[/"]'
 
 
 class UseCasesPageBuildTests(unittest.TestCase):

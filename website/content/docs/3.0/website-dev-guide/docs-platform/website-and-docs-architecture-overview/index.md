@@ -12,6 +12,7 @@ website/
   content/
     docs/
     filestash-alternative/
+    myworkdrive-alternative/
     use-cases/
   data/
     docs-nav/
@@ -19,6 +20,7 @@ website/
     filestash_alternative.yaml
     homepage.yaml
     managed-redirects.toml
+    myworkdrive_alternative.yaml
     use_cases.yaml
   scripts/
   tests/
@@ -32,7 +34,7 @@ In practice:
 - `config/_default/` holds site parameters (`params.toml`), menus, and Hugo module mounts.
 - `content/` holds authored website pages (including standalone legal pages, marketing pages, and comparison page bundles) and docs pages.
 - `content/docs/` holds the published versioned docs books.
-- `data/` holds structured YAML content for the homepage, marketing pages, and comparison pages (`homepage.yaml`, `use_cases.yaml`, `filestash_alternative.yaml`), `docs-versions.toml`, `docs-nav/<version>.toml`, and `managed-redirects.toml`.
+- `data/` holds structured YAML content for the homepage, marketing pages, and comparison pages (`homepage.yaml`, `use_cases.yaml`, `filestash_alternative.yaml`, `myworkdrive_alternative.yaml`), `docs-versions.toml`, `docs-nav/<version>.toml`, and `managed-redirects.toml`.
 - `scripts/` holds build helpers, docs validation, docs materialization, homepage and marketing CTA validation, media generation, and docs editor automation.
 - `tests/` holds Python `unittest` suites for docs routing, docs validation, managed redirects, docs reports, and built marketing pages.
 - `themes/sambee/` holds the Hugo layouts, partials, CSS, and JavaScript for the public site.

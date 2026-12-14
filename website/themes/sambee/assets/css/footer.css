@@ -4,8 +4,32 @@
 	@apply border-t-2 border-clr-rule-strong bg-clr-surface-page py-0 dark:border-clr-darkmode-rule-strong dark:bg-clr-darkmode-surface-page;
 }
 
+.site-footer-directory-band {
+	@apply border-b border-clr-rule-soft dark:border-clr-darkmode-rule-soft;
+}
+
+.site-footer-directory {
+	@apply grid grid-cols-1 gap-8 px-5 py-8 sm:grid-cols-3 md:px-8 md:py-10;
+}
+
+.site-footer-column {
+	@apply flex flex-col gap-3;
+}
+
+.site-footer-heading {
+	@apply m-0;
+}
+
+.site-footer-list {
+	@apply m-0 flex list-none flex-col gap-2 p-0;
+}
+
+.site-footer-dir-link {
+	@apply inline-block transition-colors duration-150;
+}
+
 .site-footer-inner {
-	@apply grid items-center gap-5 px-5 py-6 md:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] md:px-8 md:py-7;
+	@apply grid items-center gap-5 px-5 py-5 md:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] md:px-8 md:py-6;
 }
 
 .site-footer-copy {
@@ -22,14 +46,6 @@
 
 .site-footer-github-icon {
 	@apply h-5 w-5;
-}
-
-.site-footer-nav-group {
-	@apply flex flex-col items-center gap-x-4 gap-y-2.5 md:flex-row md:flex-wrap md:justify-end;
-}
-
-.site-footer-compare {
-	@apply flex flex-wrap justify-center gap-x-4 gap-y-2 md:justify-end md:border-r md:border-clr-rule-soft md:pr-4 dark:md:border-clr-darkmode-rule-soft;
 }
 
 .site-footer-legal {

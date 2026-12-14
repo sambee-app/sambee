@@ -1,14 +1,65 @@
-{{/* Purpose: Renders the simplified shared footer with copyright, repository, comparison, and legal links. */}}
+{{/* Purpose: Renders the two-tier shared footer with a directory band above the utility and legal bar. */}}
 {{ $linksParams := site.Params.links | default dict }}
 {{ $footerParams := site.Params.footer | default dict }}
 {{ $githubURL := index $linksParams "github_url" | default "" }}
+{{ $productLinks := index $footerParams "product" | default slice }}
+{{ $docLinks := index $footerParams "documentation" | default slice }}
 {{ $comparisons := index $footerParams "comparisons" | default slice }}
+{{ $hasDirectory := or (gt (len $productLinks) 0) (gt (len $docLinks) 0) (gt (len $comparisons) 0) }}
 {{ $imprintURL := index $footerParams "imprint_url" | default "#" }}
 {{ $privacyURL := index $footerParams "privacy_url" | default "#" }}
 {{ $imprintExternal := or (hasPrefix $imprintURL "http://") (hasPrefix $imprintURL "https://") }}
 {{ $privacyExternal := or (hasPrefix $privacyURL "http://") (hasPrefix $privacyURL "https://") }}
 
 <footer class="site-footer">
+  {{ if $hasDirectory }}
+  <div class="site-footer-directory-band">
+    <div class="site-frame site-footer-directory">
+      {{ with $productLinks }}
+      <nav class="site-footer-column site-footer-product" aria-label="Product">
+        <p class="site-footer-heading type-label-eyebrow-strong type-color-ink">Product</p>
+        <ul class="site-footer-list">
+          {{ range . }}
+          {{ $itemURL := .url | default "#" }}
+          {{ $itemExternal := or (hasPrefix $itemURL "http://") (hasPrefix $itemURL "https://") }}
+          <li>
+            <a class="site-footer-dir-link type-docs-nav type-color-muted type-hover-accent" href="{{ $itemURL }}"{{ if $itemExternal }} target="_blank" rel="noopener"{{ end }}>{{ .label }}</a>
+          </li>
+          {{ end }}
+        </ul>
+      </nav>
+      {{ end }}
+      {{ with $docLinks }}
+      <nav class="site-footer-column site-footer-docs" aria-label="Documentation">
+        <p class="site-footer-heading type-label-eyebrow-strong type-color-ink">Documentation</p>
+        <ul class="site-footer-list">
+          {{ range . }}
+          {{ $itemURL := .url | default "#" }}
+          {{ $itemExternal := or (hasPrefix $itemURL "http://") (hasPrefix $itemURL "https://") }}
+          <li>
+            <a class="site-footer-dir-link type-docs-nav type-color-muted type-hover-accent" href="{{ $itemURL }}"{{ if $itemExternal }} target="_blank" rel="noopener"{{ end }}>{{ .label }}</a>
+          </li>
+          {{ end }}
+        </ul>
+      </nav>
+      {{ end }}
+      {{ with $comparisons }}
+      <nav class="site-footer-column site-footer-compare" aria-label="Comparisons">
+        <p class="site-footer-heading type-label-eyebrow-strong type-color-ink">Compare</p>
+        <ul class="site-footer-list">
+          {{ range . }}
+          {{ $compURL := .url | default "#" }}
+          {{ $compExternal := or (hasPrefix $compURL "http://") (hasPrefix $compURL "https://") }}
+          <li>
+            <a class="site-footer-dir-link type-docs-nav type-color-muted type-hover-accent" href="{{ $compURL }}"{{ if $compExternal }} target="_blank" rel="noopener"{{ end }}>{{ .label }}</a>
+          </li>
+          {{ end }}
+        </ul>
+      </nav>
+      {{ end }}
+    </div>
+  </div>
+  {{ end }}
   <div class="site-frame site-footer-inner">
     <div class="site-footer-copy type-docs-nav type-color-muted">Sambee and its logo are trademarks of Helge Klein.</div>
     {{ if $githubURL }}
@@ -18,20 +69,9 @@
       </a>
     </div>
     {{ end }}
-    <div class="site-footer-nav-group">
-      {{ with $comparisons }}
-      <nav class="site-footer-compare" aria-label="Comparisons">
-        {{ range . }}
-        {{ $compURL := .url | default "#" }}
-        {{ $compExternal := or (hasPrefix $compURL "http://") (hasPrefix $compURL "https://") }}
-        <a class="site-footer-link type-label-eyebrow type-color-accent ui-hover-weight-strong" href="{{ $compURL }}"{{ if $compExternal }} target="_blank" rel="noopener"{{ end }}>{{ .label }}</a>
-        {{ end }}
-      </nav>
-      {{ end }}
-      <nav class="site-footer-legal" aria-label="Legal links">
-        <a class="site-footer-link type-label-eyebrow type-color-accent ui-hover-weight-strong" href="{{ $imprintURL }}"{{ if $imprintExternal }} target="_blank" rel="noopener"{{ end }}>Imprint</a>
-        <a class="site-footer-link type-label-eyebrow type-color-accent ui-hover-weight-strong" href="{{ $privacyURL }}"{{ if $privacyExternal }} target="_blank" rel="noopener"{{ end }}>Privacy Policy</a>
-      </nav>
-    </div>
+    <nav class="site-footer-legal" aria-label="Legal links">
+      <a class="site-footer-link type-label-eyebrow type-color-accent ui-hover-weight-strong" href="{{ $imprintURL }}"{{ if $imprintExternal }} target="_blank" rel="noopener"{{ end }}>Imprint</a>
+      <a class="site-footer-link type-label-eyebrow type-color-accent ui-hover-weight-strong" href="{{ $privacyURL }}"{{ if $privacyExternal }} target="_blank" rel="noopener"{{ end }}>Privacy Policy</a>
+    </nav>
   </div>
 </footer>

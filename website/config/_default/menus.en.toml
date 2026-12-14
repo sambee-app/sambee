@@ -14,3 +14,8 @@ name = "GitHub"
 identifier = "github"
 weight = 3
 
+[[main]]
+name = "What's New"
+url = "/docs/release-info/news-and-changes/whats-new/"
+weight = 4
+

@@ -9,9 +9,37 @@ github_url = "https://github.com/sambee-app/sambee"
 imprint_url = "/imprint/"
 privacy_url = "/privacy-policy/"
 
+[[footer.product]]
+label = "What's New"
+url = "/docs/release-info/news-and-changes/whats-new/"
+
+[[footer.product]]
+label = "Use Cases"
+url = "/use-cases/"
+
+[[footer.product]]
+label = "Deploy with Docker"
+url = "/docs/admin-guide/installation-and-deployment/deploy-sambee-with-docker/"
+
+[[footer.documentation]]
+label = "User Guide"
+url = "/docs/user-guide/"
+
+[[footer.documentation]]
+label = "Admin Guide"
+url = "/docs/admin-guide/"
+
+[[footer.documentation]]
+label = "Developer Guide"
+url = "/docs/developer-guide/"
+
 [[footer.comparisons]]
 label = "Filestash Alternative"
 url = "/filestash-alternative/"
+
+[[footer.comparisons]]
+label = "MyWorkDrive Alternative"
+url = "/myworkdrive-alternative/"
 
 [search]
 enable = true
