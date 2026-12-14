@@ -346,13 +346,46 @@ class ComparisonPageBuildContractMixin:
     def test_single_semantic_type_utility_per_element_and_footer_nav(self) -> None:
         self.assertEqual(self.inspector.stacked_type_elements, [])
         self.assertEqual(
+            self.inspector.nav_labels.get("site-footer-product"), "Product"
+        )
+        self.assertEqual(
+            self.inspector.nav_labels.get("site-footer-docs"), "Documentation"
+        )
+        self.assertEqual(
             self.inspector.nav_labels.get("site-footer-compare"), "Comparisons"
         )
         self.assertEqual(
             self.inspector.nav_labels.get("site-footer-legal"), "Legal links"
         )
+        self.assertIn("site-footer-directory-band", self.page_html)
         self.assertIn('href="/filestash-alternative/"', self.page_html)
         self.assertIn('href="/myworkdrive-alternative/"', self.page_html)
+        self.assertRegex(
+            self.page_html,
+            r'GitHub</a>\s*</li>\s*<li class="nav-item">\s*'
+            r'<a class="nav-link" href="/docs/release-info/news-and-changes/whats-new/">What&#39;s New</a>',
+        )
+        product_nav = re.search(
+            r'<nav class="site-footer-column site-footer-product"[^>]*>(.*?)</nav>',
+            self.page_html,
+            re.DOTALL,
+        )
+        docs_nav = re.search(
+            r'<nav class="site-footer-column site-footer-docs"[^>]*>(.*?)</nav>',
+            self.page_html,
+            re.DOTALL,
+        )
+        self.assertIsNotNone(product_nav)
+        self.assertIsNotNone(docs_nav)
+        self.assertIn(
+            'href="/docs/release-info/news-and-changes/whats-new/"',
+            product_nav.group(1),
+        )
+        self.assertNotIn('href="/"', product_nav.group(1))
+        self.assertNotIn(
+            'href="/docs/release-info/news-and-changes/whats-new/"',
+            docs_nav.group(1),
+        )
 
     def test_cta_validator_passes_on_production_build(self) -> None:
         errors, _ = CTA_VALIDATOR.validate_site_ctas(self.build_dir)
