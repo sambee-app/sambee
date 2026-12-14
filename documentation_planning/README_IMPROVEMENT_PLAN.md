@@ -92,7 +92,9 @@ The proposed README moves a visitor through five clear stages:
 
 ```markdown
 <p align="center">
-  <img src="images/icon/icon.svg" alt="Sambee logo" width="64" height="64">
+  <a href="https://sambee.net/">
+    <img src="images/icon/icon.svg" alt="Sambee logo" width="64" height="64">
+  </a>
 </p>
 
 <h1 align="center">Sambee</h1>
@@ -318,7 +320,9 @@ To avoid duplicating `README.md` and creating parallel maintenance work, each pu
 
 ```markdown
 <p align="center">
-  <img src="https://raw.githubusercontent.com/sambee-app/sambee/main/images/icon/icon.svg" alt="Sambee logo" width="64" height="64">
+  <a href="https://sambee.net/">
+    <img src="https://raw.githubusercontent.com/sambee-app/sambee/main/images/icon/icon.svg" alt="Sambee logo" width="64" height="64">
+  </a>
 </p>
 
 <h1 align="center">Sambee</h1>
@@ -338,9 +342,9 @@ To avoid duplicating `README.md` and creating parallel maintenance work, each pu
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/sambee-app/sambee/main/website/assets/images/home/sambee-screenshot-dark.png">
-    <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/sambee-app/sambee/main/website/assets/images/home/sambee-screenshot.png">
-    <img src="https://raw.githubusercontent.com/sambee-app/sambee/main/website/assets/images/home/sambee-screenshot.png" alt="Sambee browser workspace showing SMB shares and local drives side by side">
+    <source media="(prefers-color-scheme: dark)" srcset="https://media.githubusercontent.com/media/sambee-app/sambee/main/website/assets/images/home/sambee-screenshot-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="https://media.githubusercontent.com/media/sambee-app/sambee/main/website/assets/images/home/sambee-screenshot.png">
+    <img src="https://media.githubusercontent.com/media/sambee-app/sambee/main/website/assets/images/home/sambee-screenshot.png" alt="Sambee browser workspace showing SMB shares and local drives side by side">
   </picture>
 </p>
 
@@ -376,10 +380,10 @@ To avoid duplicating `README.md` and creating parallel maintenance work, each pu
 
 Review these items before implementing the new README and Level A cleanup:
 
-1. **Coupling to website image paths (`website/assets/images/home/...`)**
+1. **Coupling to website image paths and Git LFS (`website/assets/images/home/...`)**
    - *Benefit:* Reusing tracked website screenshots avoids duplicating ~550 KB of PNG binaries and keeps the README visually aligned with the homepage.
-   - *Risk:* Moving or renaming files under `website/assets/images/home/` will break images in `README.md`.
-   - *Mitigation:* Keep those canonical paths stable, or add a lightweight link check to CI. Note that relative paths render natively on GitHub repository pages, while external package descriptions (for example, Docker Hub) would need raw GitHub URLs if copied there.
+   - *Risk:* `website/assets/images/**` is tracked in **Git LFS** (see `.gitattributes`). Moving or renaming those files breaks images in both `README.md` and `sambee-app/.github`. Also, GitHub serves LFS images through `media.githubusercontent.com` (cached by GitHub Camo), which counts cache misses against the repository's Git LFS bandwidth quota.
+   - *Mitigation:* Keep those canonical paths stable. Inside `sambee-app/sambee/README.md`, relative paths resolve through GitHub's LFS redirect automatically; external references (such as `sambee-app/.github` or Docker Hub) must use `https://media.githubusercontent.com/media/sambee-app/sambee/main/...` instead of `raw.githubusercontent.com` (which returns the plain-text LFS pointer). If Git LFS bandwidth ever becomes a concern, store non-LFS copies under `images/` or serve them from `sambee.net`.
 2. **Dark/light `<picture>` fallback in non-GitHub Markdown viewers**
    - GitHub renders `<picture>` with `prefers-color-scheme` reliably, but some IDE previewers and third-party mirrors ignore `<source>` tags. Keeping the `<img src="...">` attribute set to the light screenshot ensures a clean fallback everywhere.
 3. **Third-party badge dependency (`img.shields.io`)**
@@ -395,7 +399,7 @@ Review these items before implementing the new README and Level A cleanup:
    - Moving `archive-contract/`, `archive_testdata/`, `imagemagick-policy.xml`, `.trivyignore.yaml`, `tools/trivy/`, and `website-meta/` touches `Dockerfile`, security/build workflows, `scripts/ci_change_detector.py`, Companion Rust code, and backend/website tests.
    - New and rebuilt devcontainers configure `scripts/githooks` automatically via `.devcontainer/post-create`, and adding a guard in `.devcontainer/post-start` migrates existing devcontainers automatically on next start. Only existing non-devcontainer host clones need to re-run `scripts/setup-git-hooks` once so `git config core.hooksPath` points to `scripts/githooks`.
 8. **Cross-repo image URLs in `sambee-app/.github`**
-   - Referencing `raw.githubusercontent.com/sambee-app/sambee/main/...` from `sambee-app/.github/profile/README.md` keeps one single source of truth for the icon and screenshots, but moving or renaming `images/icon/icon.svg` or `website/assets/images/home/*.png` in `sambee-app/sambee` will also break the org profile images.
+   - `images/icon/icon.svg` is a regular Git object (`raw.githubusercontent.com`), while `website/assets/images/home/*.png` are Git LFS objects and must use `https://media.githubusercontent.com/media/sambee-app/sambee/main/...`. Moving or renaming either path in `sambee-app/sambee` will break the org profile images.
 
 ---
 
