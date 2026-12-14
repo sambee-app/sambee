@@ -264,6 +264,10 @@ const OverwriteConflictDialog: React.FC<OverwriteConflictDialogProps> = ({
 
   const fallbackEnterHandler = useMemo(() => dialogEnterKeyHandler(handleContinue), [handleContinue]);
   const handleKeyDown = useCallback((event: React.KeyboardEvent) => fallbackEnterHandler(event), [fallbackEnterHandler]);
+  const cancelInitialFocus = () => {
+    // A delayed frame or transition must not override focus already inside the dialog.
+    shouldFocusInitialControlRef.current = false;
+  };
 
   const targetDetails = [
     { label: S.LABEL_PATH, value: joinDirectoryAndName(targetDirectory, existingTargetName), testId: "overwrite-conflict-target-path" },
@@ -297,11 +301,18 @@ const OverwriteConflictDialog: React.FC<OverwriteConflictDialogProps> = ({
       actionNotice={<DialogNotice message={displayedError} testId="overwrite-conflict-notice" />}
       actions={
         <>
-          <Button onClick={onCancel} disabled={isSubmittingOrPending} variant="outlined" sx={settingsUtilityButtonSx}>
+          <Button
+            onClick={onCancel}
+            onFocus={cancelInitialFocus}
+            disabled={isSubmittingOrPending}
+            variant="outlined"
+            sx={settingsUtilityButtonSx}
+          >
             {S.CANCEL_OPERATION(operation)}
           </Button>
           <Button
             onClick={handleContinue}
+            onFocus={cancelInitialFocus}
             variant="contained"
             color={resolution === "overwrite" || resolution === "overwrite-older" ? "error" : "primary"}
             disabled={!canContinue}
@@ -316,6 +327,7 @@ const OverwriteConflictDialog: React.FC<OverwriteConflictDialogProps> = ({
         aria-label={S.RESOLUTION_LABEL}
         tabIndex={hasAvailableResolution ? undefined : -1}
         aria-busy={isSubmittingOrPending}
+        onFocusCapture={cancelInitialFocus}
       >
         <Box component="section" aria-label={S.METADATA_LABEL} sx={{ mb: CONFLICT_METADATA_SECTION_MARGIN_BOTTOM }}>
           {[
