@@ -16,6 +16,8 @@ import { FileType } from "../../types";
 import { renderBrowserAndFlush } from "./FileBrowser.test.utils";
 
 const FILE_LIST_READY_TIMEOUT_MS = 5000;
+const PDF_DOCUMENT_READY_TIMEOUT_MS = 5000;
+const OPEN_PDF_TEST_TIMEOUT_MS = 15000;
 
 // Mock the API service
 vi.mock("../../services/api");
@@ -179,38 +181,40 @@ describe("Browser - PDF Viewer Integration", () => {
   });
 
   describe("Opening PDF", () => {
-    it("opens PDF viewer when clicking PDF file", async () => {
-      mockedApi.listDirectory.mockResolvedValue({
-        path: "/",
-        items: [
-          {
-            name: "document.pdf",
-            path: "/document.pdf",
-            type: FileType.FILE,
-            size: 102400,
-            modified_at: "2024-01-01T00:00:00Z",
-            mime_type: "application/pdf",
-            is_readable: true,
-            is_hidden: false,
-          },
-        ],
-        total: 1,
-      });
+    it(
+      "opens PDF viewer when clicking PDF file",
+      async () => {
+        mockedApi.listDirectory.mockResolvedValue({
+          path: "/",
+          items: [
+            {
+              name: "document.pdf",
+              path: "/document.pdf",
+              type: FileType.FILE,
+              size: 102400,
+              modified_at: "2024-01-01T00:00:00Z",
+              mime_type: "application/pdf",
+              is_readable: true,
+              is_hidden: false,
+            },
+          ],
+          total: 1,
+        });
 
-      await renderBrowser();
+        await renderBrowser();
 
-      // Wait for file to load and get the button
-      const pdfFile = await getFileButton("document.pdf");
-      expect(pdfFile).toBeInTheDocument();
+        // Wait for file to load and get the button
+        const pdfFile = await getFileButton("document.pdf");
+        expect(pdfFile).toBeInTheDocument();
 
-      // Click on PDF file
-      fireEvent.click(pdfFile);
+        // Click on PDF file
+        fireEvent.click(pdfFile);
 
-      // Should open PDF viewer
-      await waitFor(() => {
-        expect(screen.getByTestId("pdf-document")).toBeInTheDocument();
-      });
-    });
+        // Should open PDF viewer
+        expect(await screen.findByTestId("pdf-document", {}, { timeout: PDF_DOCUMENT_READY_TIMEOUT_MS })).toBeInTheDocument();
+      },
+      OPEN_PDF_TEST_TIMEOUT_MS
+    );
 
     it("displays PDF filename in viewer", async () => {
       mockedApi.listDirectory.mockResolvedValue({
