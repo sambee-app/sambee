@@ -1,0 +1,298 @@
+# README Improvement Plan
+
+## Purpose
+
+This document analyzes the current [README.md](../README.md) and proposes a new structure and complete draft to improve conversion on GitHub.
+
+For a self-hosted open-source workspace like Sambee, README conversion means turning first-time repository visitors into:
+
+- **Evaluators** who run the Docker container on a live SMB share in under 5 minutes.
+- **Decision-makers** (IT admins and team leads) who recognize their use case, confirm security and governance fit, and click through to the website or documentation.
+- **Community members** who star, watch, or bookmark the repository after seeing clear product proof.
+
+The proposal takes its positioning, proof points, and visual assets directly from the website homepage ([homepage.yaml](../website/data/homepage.yaml)) and the use-cases page ([use_cases.yaml](../website/data/use_cases.yaml)).
+
+---
+
+## Analysis of the Current State
+
+The current [README.md](../README.md) is 81 lines of plain text. Compared with the website, it has seven major conversion gaps:
+
+### 1. No Visual Proof Above or Below the Fold
+- The README has no logo, no badges, and no screenshots.
+- GitHub visitors judge a browser workspace in seconds. A text-only README hides Sambee's UI quality, dual-pane layout, tabs, `Ctrl+K` quick navigation, and combined SMB + local-drive switcher.
+- The repository already tracks high-contrast light and dark UI screenshots ([sambee-screenshot.png](../website/assets/images/home/sambee-screenshot.png), [sambee-screenshot-dark.png](../website/assets/images/home/sambee-screenshot-dark.png)), the Companion app-picker screenshot ([companion-screenshot.png](../website/assets/images/home/companion-screenshot.png)), and the brand icon ([icon.svg](../images/icon/icon.svg)).
+
+### 2. No Copy-Pasteable Quick Start
+- The current README mentions Docker in one sentence near the bottom (`Free & Open Source`) with no `docker-compose.yml`, no image name (`ghcr.io/sambee-app/sambee:stable`), and no first-login command.
+- Both the homepage hero (`Deploy with Docker`) and the use-cases page (`Run a 5-Minute Pilot`) treat immediate Docker deployment as the primary call to action.
+
+### 3. Weak Call-to-Action Hierarchy
+- The top of the README has one vague link (`See the website for details.`).
+- High-intent links are missing: **Quick Start**, **Use Cases**, **Deploy with Docker**, **Supported File Formats**, **What's New**, and **Releases**.
+
+### 4. Core Differentiators and Objection-Busters Are Missing
+- The opening paragraph describes what Sambee is, but omits the strongest website hooks:
+  - **Zero migration, zero syncing, zero proprietary database, zero cloud relay.**
+  - **No open-core paywall and no SSO tax**: OIDC single sign-on, IdP group-to-role mapping, Kerberos, and SMB3 encryption are included in the free MIT release.
+  - **Supply-chain trust**: single Docker container, Cosign signatures, and published SBOMs.
+
+### 5. Major v3.x and v4.0 Features Are Absent
+The current README reads like an early-release outline and omits capabilities that differentiate Sambee from generic web file browsers:
+- **Identity & security**: OIDC SSO (Keycloak, Authentik, Authelia, Microsoft Entra ID, OneLogin), IdP group-to-role mapping, optional passwordless OIDC-only sign-in, Kerberos, SMB2/SMB3 signing and encryption.
+- **Navigation & productivity**: persistent tabs, dual-pane mode, `Ctrl+K` quick jump, `/` live search, keyboard-first controls, and reliable >4 GiB streaming copy/move between SMB shares and local drives.
+- **Format coverage**: on-the-fly conversion for `HEIC`, `JXL`, `AVIF`, `WEBP`, `PSD`, `AI`, `EPS`, `TIFF`; full-text PDF search; virtual ZIP browsing (inspect and preview files inside ZIP archives without extracting).
+- **Automatic Background Sync (v4.0)**: native desktop edits sync back to the SMB share automatically with file locking and conflict handling.
+- **Zero-install mobile access**: phone and tablet browser access with touch controls and native OS sharing—no mobile app or MDM rollout.
+- **Localization & themes**: 12 UI languages and light/dark/custom themes.
+
+### 6. Fragmented Structure Does Not Guide Visitors
+- Headings break into short 1–2 sentence `###` subsections (`Browser-Based File Manager` -> `Works on PCs, Phones, and Tablets` -> `Supports SMB Shares and Local Drives`).
+- Visitors cannot quickly scan by persona (self-hoster / NAS user vs. IT admin / organization) or scan supported file formats in a table.
+
+### 7. Missing Expectation-Setting Details
+- The README mentions Sambee Companion without stating that it is **optional** for browser-only SMB access, requires **HTTPS** (or `http://localhost`), and currently supports **Windows 11 (x64)**.
+- It does not explain clearly how SMB permissions work on shared vs. private connections. Honest boundaries build technical trust and prevent avoidable support issues.
+
+---
+
+## Cues Taken From the Website
+
+| Website Source | Website Element | GitHub README Adaptation |
+| --- | --- | --- |
+| [homepage.yaml](../website/data/homepage.yaml) `hero` | "SMB and local files, in your browser" + "no migration, syncing, or cloud required" + `Deploy with Docker` CTA | Centered hero header with icon, headline, objection-busting subtitle, compact badge strip, and action link bar (`Quick Start`, `Website`, `Use Cases`, `Docs`, `What's New`). |
+| [homepage.yaml](../website/data/homepage.yaml) `ui_screenshot` | Light and dark UI screenshots | GitHub-native `<picture>` block that shows `sambee-screenshot-dark.png` in dark mode and `sambee-screenshot.png` in light mode automatically. |
+| [homepage.yaml](../website/data/homepage.yaml) `problem_value` + [use_cases.yaml](../website/data/use_cases.yaml) `drivers` | 3 value pillars (existing storage, browser + mobile + desktop apps, SSO & sovereignty) | 3-pillar **Why Sambee** summary right below the screenshot. |
+| [use_cases.yaml](../website/data/use_cases.yaml) `use_cases` | 4 organizational and practical scenarios | **Use Cases** section with 4 concise blocks linking directly to `sambee.net/use-cases/#...` anchors. |
+| [use_cases.yaml](../website/data/use_cases.yaml) `test_drive` | 5-minute pilot `docker-compose.yml` + safety assurances | **Quick Start (5-Minute Docker Pilot)** section with copy-pasteable Compose file, `./data` setup, initial password command, and read-only test tip. |
+| [homepage.yaml](../website/data/homepage.yaml) `features` + `preview_support` | Feature groups + 6 format categories | Scannable **Features at a Glance** list + 6-row **Viewers & Editors** format table linking to `supported-file-formats`. |
+| [homepage.yaml](../website/data/homepage.yaml) `companion` | Optional desktop bridge + screenshot + deployment note | Dedicated **Sambee Companion** section with compact `companion-screenshot.png`, Background Sync summary, and explicit Windows 11 x64 + HTTPS note. |
+| [use_cases.yaml](../website/data/use_cases.yaml) `data-sovereignty` + `faq` | OIDC SSO, Kerberos, SMB3, Cosign/SBOM, honest permission boundaries | **Security, Identity & Governance** section that reassures IT evaluators without overclaiming per-user AD/NTFS impersonation. |
+
+---
+
+## Proposed README Conversion Funnel
+
+The proposed README moves a visitor through five clear stages:
+
+1. **Instant clarity & visual proof (Top 1.5 screens)** — Logo, headline, value proposition, restrained badges, navigation links, and theme-aware UI screenshot.
+2. **Self-qualification (Why Sambee + Use Cases)** — Visitors immediately see if Sambee matches their situation (NAS modernization, mobile access, browser workstyle, or digital sovereignty).
+3. **Low-friction action (Quick Start)** — Copy-pasteable single-container Docker Compose pilot before the long feature details, so ready visitors can deploy immediately.
+4. **Technical verification (Features, Format Table, Companion, Security & Governance)** — Scannable answers to the top technical questions (supported formats, native editing, OIDC, SMB permissions, supply-chain security).
+5. **Next steps & project hygiene (Documentation, Comparisons, Issues, Contributing, License, Trademark)** — Preserves all existing community and legal notices while adding clear documentation entry points.
+
+### Messaging Guardrails (Aligned With Website Plans)
+- **Be exact about SMB permissions**: State that shared SMB connections use one configured SMB account with Sambee roles/read-only controls, while users can add private connections with their own SMB credentials, and the SMB server enforces NTFS/POSIX permissions for the connection's SMB account. Do not imply automatic per-user AD/NTFS impersonation from OIDC sign-in on a shared connection.
+- **State Companion limits honestly**: Browser access works on desktop and mobile with no client install; Sambee Companion is optional and currently supports Windows 11 (x64) over HTTPS (or `http://localhost`).
+- **Keep tone calm and factual**: Use ASD-STE100 and avoid hype or superlatives.
+
+---
+
+## Complete Proposed `README.md` Draft
+
+```markdown
+<p align="center">
+  <img src="images/icon/icon.svg" alt="Sambee logo" width="64" height="64">
+</p>
+
+<h1 align="center">Sambee</h1>
+
+<p align="center">
+  <strong>SMB and local files, in your browser.</strong><br>
+  Turn existing SMB shares, NAS systems, and local drives into a modern, self-hosted workspace—no migration, syncing, cloud relay, or open-core paywalls.
+</p>
+
+<p align="center">
+  <a href="https://github.com/sambee-app/sambee/releases/latest"><img src="https://img.shields.io/github/v/release/sambee-app/sambee?label=release" alt="Latest release"></a>
+  <a href="https://github.com/sambee-app/sambee/pkgs/container/sambee"><img src="https://img.shields.io/badge/docker-ghcr.io-2496ED?logo=docker&logoColor=white" alt="Docker image on GHCR"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="MIT License"></a>
+</p>
+
+<p align="center">
+  <a href="#quick-start-5-minute-docker-pilot"><strong>Quick Start</strong></a> ·
+  <a href="https://sambee.net/">Website</a> ·
+  <a href="https://sambee.net/use-cases/">Use Cases</a> ·
+  <a href="https://sambee.net/docs/">Documentation</a> ·
+  <a href="https://sambee.net/docs/release-info/news-and-changes/whats-new/">What's New</a>
+</p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="website/assets/images/home/sambee-screenshot-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="website/assets/images/home/sambee-screenshot.png">
+    <img src="website/assets/images/home/sambee-screenshot.png" alt="Sambee browser workspace showing dual-pane browsing, tabs, Quick Navigation (Ctrl+K), SMB shares, and local drives">
+  </picture>
+</p>
+
+## Why Sambee
+
+- **Use the storage you already have.** Connect directly to Windows file servers, NAS devices, Samba shares (SMB2/SMB3), and local drives. No file import, sync database, or proprietary storage format.
+- **Browser speed, mobile reach, desktop power.** Browse and preview files from PCs, phones, and tablets without installing a mobile app. Open files in installed desktop apps (Word, Excel, Photoshop, LibreOffice) with automatic Background Sync.
+- **Full digital sovereignty under MIT.** Run one Docker container inside your own network. OIDC single sign-on, identity-provider role mapping, Kerberos, and SMB3 encryption are included with zero paid tiers.
+
+## Use Cases
+
+- **[Modernize existing storage](https://sambee.net/use-cases/#existing-storage)** — Put a fast web workspace on Windows file servers, NAS devices, and Samba shares without migrating files or rebuilding folder structures.
+- **[Mobile access to NAS & file shares](https://sambee.net/use-cases/#mobile-access)** — Preview `HEIC`, `PSD`, `TIFF`, `AVIF`, `JXL`, PDFs, and ZIP archives from iOS and Android browsers with zero mobile app or MDM rollout.
+- **[Browser-based workstyle](https://sambee.net/use-cases/#browser-workstyle)** — Replace traditional file managers with persistent tabs, dual-pane mode, `Ctrl+K` quick jump, inline Markdown/code editors, and `Ctrl+Enter` native desktop handoff.
+- **[Stay in control of your data](https://sambee.net/use-cases/#data-sovereignty)** — Keep all files on-premises with OIDC SSO, Kerberos, SMB3 encryption, Cosign-signed container images, and published SBOMs.
+
+## Quick Start (5-Minute Docker Pilot)
+
+You can evaluate Sambee on an existing SMB share without changing files or permissions. Start with read-only SMB credentials if you want to test navigation and viewers safely first.
+
+1. Create a deployment directory and persistent data folder owned by UID/GID `1000`:
+
+   ```bash
+   mkdir -p sambee/data
+   cd sambee
+   chown -R 1000:1000 ./data
+   ```
+
+2. Create `docker-compose.yml` (see also [docker-compose.example.yml](docker-compose.example.yml)):
+
+   ```yaml
+   services:
+     sambee:
+       image: ghcr.io/sambee-app/sambee:stable
+       restart: unless-stopped
+       volumes:
+         - ./data:/app/data
+       ports:
+         - 8000:8000
+   ```
+
+3. Start Sambee and read the generated first-time `admin` password from the logs:
+
+   ```bash
+   docker compose up -d
+   docker compose logs sambee --tail 100 | grep -A 5 "FIRST-TIME SETUP"
+   ```
+
+4. Open `http://localhost:8000` and sign in as `admin`.
+
+For production use and Companion pairing, place Sambee behind an HTTPS reverse proxy. See the full [Deploy Sambee with Docker](https://sambee.net/docs/admin-guide/installation-and-deployment/deploy-sambee-with-docker/) and [Reverse Proxy](https://sambee.net/docs/admin-guide/network-and-reverse-proxy/put-sambee-behind-a-reverse-proxy/) guides.
+
+## Features at a Glance
+
+- **Fast navigation & search:** Single-pane and dual-pane layouts, persistent tabs, keyboard-first controls, instant folder/file jump (`Ctrl+K`), and live search (`/`) across shares and ZIP archives.
+- **Everyday & large-file operations:** Rename, delete, upload, download, and reliable streaming copy/move for files larger than 4 GiB between SMB shares and local drives.
+- **Virtual ZIP archives:** Browse inside ZIP files like regular folders and preview individual files without extracting the archive first.
+- **Rich in-browser editing:** Rendered Markdown viewer with WYSIWYG table editing and clean PDF printing, plus a CodeMirror text and code editor with syntax highlighting and search & replace.
+- **Mobile-ready UX:** Touch navigation, multi-file selection, on-the-fly conversion of heavy formats, and native OS share-sheet integration.
+- **Customizable & localized:** Light, dark, and custom themes, plus UI translations in 12 languages and built-in System Health monitoring.
+
+### Viewers & Editors
+
+Sambee previews and edits a wide range of formats directly in the browser, converting non-web formats on demand:
+
+| Category | Formats | Capabilities |
+| --- | --- | --- |
+| Classic images | `JPG`, `PNG`, `GIF`, `SVG`, `BMP`, `ICO` | Fast keyboard and touch swiping |
+| Modern images | `HEIC`, `JXL`, `AVIF`, `WEBP` | On-the-fly browser conversion |
+| Professional graphics | `PSD`, `AI`, `EPS`, `TIFF` | In-browser preview without desktop software |
+| Documents | `PDF`, `MD` | Full-text PDF search; rendered Markdown + WYSIWYG table editing |
+| Config & code | `YAML`, `JSON`, `TOML`, `INI`, `XML`, `JS/TS`, `HTML`, `CSS`, `PY`, `SH`, and more | CodeMirror editor with syntax highlighting |
+| Archives | `ZIP` | Virtual folder browsing, inline preview, create & extract |
+
+See the full [Supported File Formats](https://sambee.net/docs/user-guide/reference/supported-file-formats/) reference.
+
+## Sambee Companion (Optional Desktop Extension)
+
+Browser-only SMB access requires no client software. Install **Sambee Companion** on your desktop when you want to:
+
+- Browse **local drives** side by side with SMB shares.
+- Open any file in its **installed desktop app** (`Ctrl+Enter` for Word, Excel, Photoshop, LibreOffice, CAD tools, and more) with **automatic Background Sync** back to the original SMB share, file locking, and conflict handling.
+
+<p align="center">
+  <img src="website/assets/images/home/companion-screenshot.png" alt="Sambee Companion application picker showing Excel, LibreOffice Calc, and Visual Studio Code for an .xlsx file" width="420">
+</p>
+
+> **Platform note:** Sambee Companion is optional and currently supports **Windows 11 (x64)**. Pairing requires HTTPS (or `http://localhost` for local testing). See [Install and Pair the Companion App](https://sambee.net/docs/user-guide/use-local-drives-and-desktop-apps/install-and-pair-the-companion-app/).
+
+## Security, Identity & Governance
+
+- **Enterprise authentication included:** Connect OIDC identity providers (including Keycloak, Authentik, Authelia, Microsoft Entra ID, and OneLogin), map IdP groups to Administrator, Editor, or Viewer roles, and transition to passwordless OIDC-only sign-in when ready.
+- **Honest SMB permission model:** Administrators can define shared SMB connections (using a configured SMB account with Sambee role and read-only controls), and users can add private connections with their own SMB credentials. The SMB server always enforces Windows NTFS or Linux/POSIX permissions for the connection's SMB account.
+- **Protocol & session security:** Supports Kerberos authentication, SMB signing, SMB3 encryption, and revocable server-side sessions.
+- **Auditable supply chain:** Single Docker container, MIT open-source license, Cosign-signed container releases, and published SBOMs—no external cloud relay or telemetry.
+
+See the [Architecture Overview](https://sambee.net/docs/admin-guide/overview-and-planning/architecture-overview/) and [Authentication Overview](https://sambee.net/docs/admin-guide/authentication/authentication-overview/).
+
+## Documentation
+
+- [User guide](https://sambee.net/docs/user-guide/) — browsing, viewers, Markdown/code editing, and Sambee Companion
+- [Admin guide](https://sambee.net/docs/admin-guide/) — Docker deployment, reverse proxy, OIDC SSO, SMB settings, and operations
+- [Developer guide](https://sambee.net/docs/developer-guide/) — architecture, local setup, testing, and release workflows
+- [System requirements](https://sambee.net/docs/release-info/system-requirements/requirements/) & [What's new](https://sambee.net/docs/release-info/news-and-changes/whats-new/)
+
+Evaluating alternatives? See how Sambee compares as a [Filestash alternative](https://sambee.net/filestash-alternative/) or [MyWorkDrive alternative](https://sambee.net/myworkdrive-alternative/).
+
+## Reporting Issues
+
+Use the GitHub issue forms for bug reports and feature requests.
+
+- Search for an existing issue first.
+- Include logs and environment details for Companion, SMB, deployment, or browser-specific problems.
+- Check the troubleshooting and support reference docs before filing environment-specific bugs.
+
+## Contributing
+
+Contributions are welcome. Read the [contribution guidelines](CONTRIBUTING.md) for the development, validation, documentation, and pull-request workflow. All project participation is subject to the [Code of Conduct](CODE_OF_CONDUCT.md).
+
+## License
+
+[MIT](LICENSE)
+
+## Trademark Notice
+
+Sambee and the Sambee logo are trademarks of Helge Klein and are not licensed under the MIT License. See [TRADEMARKS.md](TRADEMARKS.md).
+```
+
+---
+
+## Risks, Complexity, and Trade-Offs
+
+Review these items before implementing the new README:
+
+1. **Coupling to website image paths (`website/assets/images/home/...`)**
+   - *Benefit:* Reusing tracked website screenshots avoids duplicating ~550 KB of PNG binaries and keeps the README visually aligned with the homepage.
+   - *Risk:* Moving or renaming files under `website/assets/images/home/` will break images in `README.md`.
+   - *Mitigation:* Keep those canonical paths stable, or add a lightweight link check to CI. Note that relative paths render natively on GitHub repository pages, while external package descriptions (for example, Docker Hub) would need raw GitHub URLs if copied there.
+2. **Dark/light `<picture>` fallback in non-GitHub Markdown viewers**
+   - GitHub renders `<picture>` with `prefers-color-scheme` reliably, but some IDE previewers and third-party mirrors ignore `<source>` tags. Keeping the `<img src="...">` attribute set to the light screenshot ensures a clean fallback everywhere.
+3. **Third-party badge dependency (`img.shields.io`)**
+   - *Risk:* External badge services can occasionally time out or rate-limit, and too many badges look cluttered.
+   - *Mitigation:* The draft uses only three concise badges (Release, GHCR Docker, MIT). If you want zero third-party image requests, replace them with plain-text links or a native GitHub Actions badge.
+4. **Length vs. scannability**
+   - The draft grows `README.md` from 81 lines to ~160 lines. This is still compact for a self-hosted project, and every section uses short bullets or tables. If you want an even shorter README, the **Viewers & Editors** table or **Companion** screenshot can be wrapped in `<details>` blocks.
+5. **Claim drift over time**
+   - Two specific facts can change in future releases: **12 languages** and **Windows 11 (x64)** for Sambee Companion. Update `README.md` alongside `website/data/use_cases.yaml` and `requirements/index.md` whenever those change.
+
+---
+
+## Decisions to Confirm Before Implementing
+
+1. **Quick Start position:** Keep **Quick Start** right after **Use Cases** (as drafted), or move it even higher (immediately after **Why Sambee**)?
+2. **Badges:** Keep the 3 `shields.io` badges (Release, GHCR, MIT), add a CI status badge, or omit badges completely?
+3. **Companion screenshot:** Keep `companion-screenshot.png` visible inline (`width="420"`), or tuck it inside a collapsible `<details>` block to keep vertical height tighter?
+4. **Comparison links:** Keep the single-line link to the `Filestash alternative` and `MyWorkDrive alternative` pages under **Documentation**, or keep comparison pages on the website only?
+
+---
+
+## Optional Phase 2 Enhancements (Higher Effort)
+
+These are **not** required for the initial README upgrade, but can lift conversion further later:
+
+- **Public demo CTA:** Once the public demo from [DEMO_ENVIRONMENT_PLAN.md](./DEMO_ENVIRONMENT_PLAN.md) is live, add a primary **Try Live Demo** link in the hero link bar.
+- **Short animated workflow clip (10–15 s):** A compact GitHub-hosted WebM/MP4 or GIF showing `Ctrl+K` quick jump, dual-pane browsing, PSD/PDF preview, and native desktop Background Sync would show speed that static images cannot convey (requires capture and periodic re-recording).
+- **Mobile screenshot pair:** Adding a phone-width screenshot next to the desktop screenshot would reinforce the mobile NAS/share access use case visually.
+
+---
+
+## Implementation Checklist (When Approved)
+
+1. Apply the approved draft to [README.md](../README.md).
+2. Verify all relative file links (`images/icon/icon.svg`, `website/assets/images/home/*.png`, `docker-compose.example.yml`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `LICENSE`, `TRADEMARKS.md`) resolve cleanly.
+3. Verify all `https://sambee.net/...` links match live routes in the built website.
+4. Preview rendered light and dark mode on GitHub (or VS Code Markdown preview) to check image widths and spacing.
