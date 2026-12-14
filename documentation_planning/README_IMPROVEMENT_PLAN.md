@@ -249,11 +249,56 @@ Contributions are welcome. Read the [contribution guidelines](CONTRIBUTING.md) f
 Sambee and the Sambee logo are trademarks of Helge Klein and are not licensed under the MIT License. See [TRADEMARKS.md](TRADEMARKS.md).
 ```
 
+> **Link note:** If Option 4, Level A below is applied, update the three links above to `.github/CONTRIBUTING.md`, `.github/CODE_OF_CONDUCT.md`, and `.github/TRADEMARKS.md`.
+
+---
+
+## Reducing Above-the-Fold File-Table Height (Option 4, Level A)
+
+GitHub always renders the repository file table above `README.md` on `https://github.com/sambee-app/sambee`. There is no setting to hide or move it.
+
+Today, the repository root contains **35 tracked entries** (~1,350–1,400 px, or 1.5–2 desktop screen heights) before `README.md` appears.
+
+### Complementary Zero-Risk GitHub Levers
+Before moving files, apply three zero-risk improvements:
+- **Use `#readme` on controlled outbound links:** Link to `https://github.com/sambee-app/sambee#readme` from announcements, social posts, and non-developer channels (or send non-developers to `https://sambee.net/` first).
+- **Add an organization profile (`sambee-app/.github`):** Publish `profile/README.md` so `https://github.com/sambee-app` opens directly on a product overview with no file table above it.
+- **Tune the GitHub About sidebar:** Keep a sharp 1-sentence description, the `https://sambee.net` website link, clean discovery topics, and visible **Releases** and **Packages** boxes next to the top of the file table.
+
+### Option 4, Level A: Root-Directory Cleanup Plan
+
+Level A removes **11–12 non-essential engineering, policy, and metadata entries** from the repository root while keeping all core monorepo folders (`backend/`, `companion/`, `frontend/`, `images/`, `localization/`, `scripts/`, `shared/`, `website/`), Docker entry points (`Dockerfile`, `.dockerignore`, `docker-compose.example.yml`, `config.example.toml`), and required root files (`README.md`, `LICENSE`, `VERSION`, `AGENTS.md`, `biome.json`, `.devcontainer/`, `.editorconfig`, `.gitattributes`, `.github/`, `.gitignore`, `.vscode/`) untouched.
+
+This reduces the root file table from **35 entries to 23 entries** (or **24 entries** if `documentation_planning/` stays at the root), removing roughly **420–456 px** (~31–34%) of vertical clutter.
+
+| Current Root Path | Proposed Target Path | Verified Impacted Files & Notes | Risk / Effort |
+| --- | --- | --- | --- |
+| `CODE_OF_CONDUCT.md` | `.github/CODE_OF_CONDUCT.md` | GitHub detects `.github/CODE_OF_CONDUCT.md` automatically. Update links in `README.md`, `CONTRIBUTING.md`, and `.dockerignore`. | Very low |
+| `CONTRIBUTING.md` | `.github/CONTRIBUTING.md` | GitHub detects `.github/CONTRIBUTING.md` automatically. Update links in `README.md`, `.github/ISSUE_TEMPLATE/config.yml`, and `.dockerignore`. | Very low |
+| `TRADEMARKS.md` | `.github/TRADEMARKS.md` | Update link in `README.md` and `.dockerignore`. Keep `LICENSE` at root for clear license detection. | Very low |
+| `TODO.md` | `documentation_planning/TODO.md` (or `.github/planning/TODO.md`) | No code or workflow references. | Very low |
+| `documentation_planning/` *(optional)* | `.github/planning/` *(or keep at root)* | Optional. Moving it saves 1 more root row, but changes the established planning-folder convention (`documentation_planning/`). | Very low (convention change) |
+| `tools/` (`tools/trivy/Dockerfile`) | `.github/trivy/Dockerfile` | `tools/` currently contains only `trivy/Dockerfile`. Update `.github/scripts/resolve_trivy_image.sh`, `.github/dependabot.yml`, and active developer security docs. | Low |
+| `.trivyignore.yaml` | `.github/trivy/.trivyignore.yaml` | Co-locate with the Trivy Dockerfile. Update `.github/workflows/docker-image-security-scan.yml`, `.github/workflows/docker-image-preview-publish.yml`, and active security docs. | Low |
+| `imagemagick-policy.xml` | `backend/imagemagick-policy.xml` | Update `COPY` path in `Dockerfile` and active image-conversion developer docs. | Low |
+| `.githooks/` | `scripts/githooks/` | Update `scripts/setup-git-hooks`, `.devcontainer/post-create`, and active local-development setup docs (`core.hooksPath`). Also add a `core.hooksPath` auto-migration guard in `.devcontainer/post-start` so existing devcontainers switch from `.githooks` to `scripts/githooks` automatically on next start. | Low |
+| `website-meta/` (`docs-reports/`) | `website/meta/` | Update `website/scripts/docs_editor/report.py`, `website/tests/test_docs_report.py`, `scripts/update-docs-derived-artifacts.py`, `scripts/ci_change_detector.py`, and active website-dev-guide docs. Confirm Hugo ignores `website/meta/` cleanly. | Low–Medium |
+| `archive-contract/` | `shared/archive-contract/` | Aligns with existing contracts in `shared/` (`cross-backend-transfer`, `directory-index`, `filesystem-search`). Update `Dockerfile`, `.gitattributes`, `scripts/ci_change_detector.py`, `scripts/check-archive-v2-cutover`, Companion Rust files (`handlers.rs`, `archive.rs`, `archive_sessions.rs`), and backend archive tests (~11 test files). | Medium |
+| `archive_testdata/` | `shared/archive_testdata/` | Co-locate with `shared/archive-contract/`. Update `generate_v2.py` and the referencing backend/Companion archive test paths. | Medium |
+
+### Phased Rollout for Level A
+Keep the README upgrade and path refactors in separate, independently verifiable steps:
+
+1. **Step 1 — README rewrite only:** Ship the improved `README.md` immediately with zero path-change risk.
+2. **Step 2 — Low-risk root cleanup (9 entries):** Move `CODE_OF_CONDUCT.md`, `CONTRIBUTING.md`, `TRADEMARKS.md`, `TODO.md`, `tools/trivy/`, `.trivyignore.yaml`, `imagemagick-policy.xml`, `.githooks/` (and optionally `documentation_planning/`), plus update `README.md` links, `Dockerfile`, Trivy workflows, and `scripts/setup-git-hooks`.
+3. **Step 3 — Moderate-risk contract/report moves (3 entries):** Move `website-meta/` into `website/meta/` and move `archive-contract/` + `archive_testdata/` into `shared/`, then run full backend, Companion, website, and Docker validation.
+4. **Documentation updates:** Update `repository-tour` and affected developer-guide pages only in the active docs version (following the `docs-update` workflow). Do not modify archived historical docs versions (`0.7`–`3.0`).
+
 ---
 
 ## Risks, Complexity, and Trade-Offs
 
-Review these items before implementing the new README:
+Review these items before implementing the new README and Level A cleanup:
 
 1. **Coupling to website image paths (`website/assets/images/home/...`)**
    - *Benefit:* Reusing tracked website screenshots avoids duplicating ~550 KB of PNG binaries and keeps the README visually aligned with the homepage.
@@ -268,15 +313,37 @@ Review these items before implementing the new README:
    - The draft grows `README.md` from 81 lines to ~160 lines. This is still compact for a self-hosted project, and every section uses short bullets or tables. If you want an even shorter README, the **Viewers & Editors** table or **Companion** screenshot can be wrapped in `<details>` blocks.
 5. **Claim drift over time**
    - Two specific facts can change in future releases: **12 languages** and **Windows 11 (x64)** for Sambee Companion. Update `README.md` alongside `website/data/use_cases.yaml` and `requirements/index.md` whenever those change.
+6. **Level A expectation check (height reduction vs. above-the-fold)**
+   - Reducing root entries from 35 to 23–24 cuts ~1/3 of the file-table height and makes the repository look much cleaner. However, 23 rows (~875–920 px) still push `README.md` near or below the fold on typical laptop screens. Level A improves clutter and scrolling distance, while `#readme` links, the **About** sidebar, and an org profile handle first-screen visibility.
+7. **Level A CI, Docker, and local-hook blast radius**
+   - Moving `archive-contract/`, `archive_testdata/`, `imagemagick-policy.xml`, `.trivyignore.yaml`, `tools/trivy/`, and `website-meta/` touches `Dockerfile`, security/build workflows, `scripts/ci_change_detector.py`, Companion Rust code, and backend/website tests.
+   - New and rebuilt devcontainers configure `scripts/githooks` automatically via `.devcontainer/post-create`, and adding a guard in `.devcontainer/post-start` migrates existing devcontainers automatically on next start. Only existing non-devcontainer host clones need to re-run `scripts/setup-git-hooks` once so `git config core.hooksPath` points to `scripts/githooks`.
 
 ---
 
 ## Decisions to Confirm Before Implementing
 
 1. **Quick Start position:** Keep **Quick Start** right after **Use Cases** (as drafted), or move it even higher (immediately after **Why Sambee**)?
+
+A: fine as planned now
+
 2. **Badges:** Keep the 3 `shields.io` badges (Release, GHCR, MIT), add a CI status badge, or omit badges completely?
+
+A: yes
+
 3. **Companion screenshot:** Keep `companion-screenshot.png` visible inline (`width="420"`), or tuck it inside a collapsible `<details>` block to keep vertical height tighter?
+
+A: Keep it visible
+
 4. **Comparison links:** Keep the single-line link to the `Filestash alternative` and `MyWorkDrive alternative` pages under **Documentation**, or keep comparison pages on the website only?
+
+A: keep comparision pages on the website only
+
+5. **Planning folder (`documentation_planning/`):** Keep `documentation_planning/` at the repository root (24 root entries after Level A), or move it to `.github/planning/` (23 root entries) and update the planning-folder convention?
+
+
+
+6. **Level A scope:** Run all three rollout steps (README + Step 2 low-risk moves + Step 3 `website-meta` & `archive-*` moves), or stop after Step 2 to avoid touching archive tests and Companion Rust paths?
 
 ---
 
@@ -292,7 +359,21 @@ These are **not** required for the initial README upgrade, but can lift conversi
 
 ## Implementation Checklist (When Approved)
 
+### Step 1 — README Update
 1. Apply the approved draft to [README.md](../README.md).
 2. Verify all relative file links (`images/icon/icon.svg`, `website/assets/images/home/*.png`, `docker-compose.example.yml`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `LICENSE`, `TRADEMARKS.md`) resolve cleanly.
 3. Verify all `https://sambee.net/...` links match live routes in the built website.
 4. Preview rendered light and dark mode on GitHub (or VS Code Markdown preview) to check image widths and spacing.
+
+### Step 2 — Level A Low-Risk Root Cleanup
+5. Move `CODE_OF_CONDUCT.md`, `CONTRIBUTING.md`, and `TRADEMARKS.md` into `.github/` and update links in `README.md`, `.github/ISSUE_TEMPLATE/config.yml`, and `.dockerignore`.
+6. Move `TODO.md` into `documentation_planning/` (or `.github/planning/` if moving `documentation_planning/`).
+7. Move `tools/trivy/Dockerfile` and `.trivyignore.yaml` into `.github/trivy/`, update `.github/scripts/resolve_trivy_image.sh`, `.github/dependabot.yml`, and Trivy workflows.
+8. Move `imagemagick-policy.xml` to `backend/imagemagick-policy.xml` and update `Dockerfile`.
+9. Move `.githooks/` to `scripts/githooks/`, update `scripts/setup-git-hooks` and `.devcontainer/post-create`, and add an automatic `.githooks` → `scripts/githooks` `core.hooksPath` migration check to `.devcontainer/post-start`.
+10. Verify Docker build, Trivy script/workflow syntax, and hook setup script.
+
+### Step 3 — Level A Contract & Report Moves
+11. Move `website-meta/` to `website/meta/`, update report scripts/tests and `scripts/ci_change_detector.py`, and run website tests (`pytest website/tests/`).
+12. Move `archive-contract/` and `archive_testdata/` into `shared/`, update `Dockerfile`, `.gitattributes`, `scripts/ci_change_detector.py`, `scripts/check-archive-v2-cutover`, Companion Rust references, and backend tests.
+13. Run backend archive + change-detector tests, Companion tests (`cargo test`), and active-version developer docs updates (`repository-tour` and affected pages).
