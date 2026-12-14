@@ -7,6 +7,8 @@ import { resolveHealthIndicatorColors } from "../../../theme/healthIndicatorColo
 import { resolveThemePalette } from "../../../theme/palette";
 import { SambeeThemeProvider } from "../../../theme/ThemeContext";
 import { getDefaultTheme } from "../../../theme/themes";
+import * as localeFormatting from "../../../utils/localeFormatting";
+import { CompanionStatusIcon, canRenderVectorCount } from "../CompanionStatusIcon";
 import { DesktopToolbarActions } from "../DesktopToolbarActions";
 
 function renderWithProvider(component: React.ReactElement) {
@@ -141,8 +143,10 @@ describe("DesktopToolbarActions", () => {
       "System health: OK. All checks are OK.",
     ]);
     const companionButton = screen.getByRole("button", { name: /^Background sync:/ });
-    expect(companionButton.querySelector('[data-companion-symbol="plug"]:not([data-companion-shape])')).toBeInTheDocument();
-    expect(companionButton).toHaveTextContent(/^1$/);
+    const syncingIcon = companionButton.querySelector('[data-companion-symbol="plug"]');
+    expect(syncingIcon).toHaveAttribute("data-companion-shape", "count-pill");
+    expect(syncingIcon).toHaveAttribute("data-companion-count", "1");
+    expect(syncingIcon).toHaveAttribute("data-companion-syncing-arc", "true");
     expect(buttons[3]?.querySelector('[data-health-symbol="monitor-pulse"]')).toBeInTheDocument();
     fireEvent.click(companionButton);
     expect(onOpenCompanion).toHaveBeenCalledOnce();
@@ -165,8 +169,10 @@ describe("DesktopToolbarActions", () => {
     );
     const ready = screen.getByRole("button", { name: /Background sync: Ready.*0 files with unsynced local changes\./ });
     expect(ready).toBe(companionButton);
-    expect(ready.querySelector('[data-companion-shape="circle"]')).toBeInTheDocument();
-    expect(ready).not.toHaveTextContent(/\d/);
+    const readyIcon = ready.querySelector('[data-companion-shape="circle"]');
+    expect(readyIcon).toBeInTheDocument();
+    expect(readyIcon).not.toHaveAttribute("data-companion-count");
+    expect(readyIcon).not.toHaveAttribute("data-companion-syncing-arc");
     expect(screen.queryByRole("button", { name: /^System health:/ })).not.toBeInTheDocument();
   });
 
@@ -193,6 +199,7 @@ describe("DesktopToolbarActions", () => {
     );
     const notPairedButton = screen.getByRole("button", { name: /^Background sync: Not paired/ });
     expect(getComputedStyle(notPairedButton).backgroundColor).toBe("rgba(0, 0, 0, 0)");
+    expect(notPairedButton.querySelector('[data-companion-shape="ring-dash"]')).toBeInTheDocument();
     first.unmount();
 
     renderWithStyles(
@@ -211,6 +218,7 @@ describe("DesktopToolbarActions", () => {
       </ThemeProvider>
     );
     const unreachableButton = screen.getByRole("button", { name: /^Background sync: Companion unreachable/ });
+    expect(unreachableButton.querySelector('[data-companion-shape="triangle"]')).toBeInTheDocument();
     expect(unreachableButton).toHaveStyle({
       "background-color": colors.warning.background,
       color: colors.warning.foreground,
@@ -229,13 +237,19 @@ describe("DesktopToolbarActions", () => {
     );
     const label = "Background sync: Waiting to sync. A saved change is waiting to sync. 105 files with unsynced local changes.";
     const button = screen.getByRole("button", { name: label });
-    expect(button).toHaveTextContent(/^99\+$/);
+    const icon = button.querySelector('[data-companion-symbol="plug"]');
+    expect(icon).toHaveAttribute("data-companion-count", "99+");
+    expect(icon).toHaveAttribute("data-companion-shape", "count-pill");
+    expect(icon).not.toHaveAttribute("data-companion-syncing-arc");
     await user.hover(button);
     expect(await screen.findByRole("tooltip")).toHaveTextContent(label);
   });
 
-  it("shows pending sync count on needs_attention when unsynced files exist, and keeps problem symbol when count is 0 or absent", () => {
-    const renderToolbar = (status: "needs_attention" | "watching" | "unavailable", pendingSyncCount: number | null) => (
+  it("shows pending sync count on needs_attention with an octagon pill, and keeps problem symbol when count is 0 or absent", () => {
+    const renderToolbar = (
+      status: "needs_attention" | "watching" | "unavailable" | "checking" | "pairing_required" | "update_required",
+      pendingSyncCount: number | null
+    ) => (
       <SambeeThemeProvider>
         <DesktopToolbarActions
           onOpenHelp={vi.fn()}
@@ -245,16 +259,17 @@ describe("DesktopToolbarActions", () => {
         />
       </SambeeThemeProvider>
     );
-    // needs_attention with unsynced files shows the numeric pill alongside the red fill.
+    // needs_attention with unsynced files preserves the chamfered octagon silhouette around the count.
     const { rerender } = renderWithStyles(renderToolbar("needs_attention", 12));
     const button = screen.getByRole("button", { name: /Sync needs attention.*12 files with unsynced local changes\./ });
-    expect(button.querySelector('[data-companion-shape="octagon"]')).not.toBeInTheDocument();
-    expect(button).toHaveTextContent(/^12$/);
+    const errorCountIcon = button.querySelector('[data-companion-symbol="plug"]');
+    expect(errorCountIcon).toHaveAttribute("data-companion-shape", "octagon-pill");
+    expect(errorCountIcon).toHaveAttribute("data-companion-count", "12");
 
     // needs_attention with 0 unsynced files (e.g., clean reopen needing auth recovery) keeps the ! octagon badge.
     rerender(renderToolbar("needs_attention", 0));
     expect(button.querySelector('[data-companion-shape="octagon"]')).toBeInTheDocument();
-    expect(button).not.toHaveTextContent(/\d/);
+    expect(button.querySelector("[data-companion-count]")).not.toBeInTheDocument();
 
     // Older Companion without pending_sync_count omits the numeric pill on needs_attention and routine states.
     rerender(renderToolbar("needs_attention", null));
@@ -263,10 +278,52 @@ describe("DesktopToolbarActions", () => {
 
     rerender(renderToolbar("watching", null));
     expect(button).toHaveAccessibleName("Background sync: Watching local copy. Check the sync status.");
-    expect(button).not.toHaveTextContent(/\d/);
+    expect(button.querySelector('[data-companion-shape="circle-eye"]')).toBeInTheDocument();
+    expect(button.querySelector("[data-companion-count]")).not.toBeInTheDocument();
+
+    rerender(renderToolbar("checking", null));
+    expect(button.querySelector('[data-companion-shape="circle-ellipsis"]')).toBeInTheDocument();
+
+    rerender(renderToolbar("pairing_required", null));
+    expect(button.querySelector('[data-companion-shape="circle-key"]')).toBeInTheDocument();
+
+    rerender(renderToolbar("update_required", null));
+    expect(button.querySelector('[data-companion-shape="circle-update"]')).toBeInTheDocument();
 
     rerender(renderToolbar("unavailable", null));
     expect(button).toHaveAccessibleName("Background sync: Activity Unavailable. Check the sync status.");
     expect(button.querySelector('[data-companion-shape="question-circle"]')).toBeInTheDocument();
+  });
+
+  it("falls back to an inverted-ink HTML pill for non-ASCII localized numerals and crops inline dialog icons", () => {
+    expect(canRenderVectorCount("1")).toBe(true);
+    expect(canRenderVectorCount("99+")).toBe(true);
+    expect(canRenderVectorCount("١٢")).toBe(false);
+
+    const spy = vi.spyOn(localeFormatting, "formatLocalizedNumber").mockReturnValue("١٢");
+    try {
+      renderWithProvider(
+        <DesktopToolbarActions
+          onOpenHelp={vi.fn()}
+          onOpenDocumentation={vi.fn()}
+          onOpenSettings={vi.fn()}
+          companionStatus={{ status: "waiting", headline: "Waiting.", pendingSyncCount: 12, onOpen: vi.fn() }}
+        />
+      );
+      const button = screen.getByRole("button", { name: /^Background sync:/ });
+      const externalBadge = button.querySelector('[data-companion-external-count="١٢"]');
+      expect(externalBadge).toBeInTheDocument();
+      expect(externalBadge).toHaveTextContent("١٢");
+      expect(button.querySelector("[data-companion-count]")).not.toBeInTheDocument();
+      const styles = getComputedStyle(externalBadge!);
+      expect(styles.backgroundColor).not.toBe(styles.color);
+    } finally {
+      spy.mockRestore();
+    }
+
+    const { container } = renderWithStyles(<CompanionStatusIcon status="syncing" fontSize="small" />);
+    const inlineSvg = container.querySelector('[data-companion-symbol="plug"]');
+    expect(inlineSvg).toHaveAttribute("viewBox", "7 7 31.5 31.5");
+    expect(inlineSvg).not.toHaveAttribute("data-companion-syncing-arc");
   });
 });

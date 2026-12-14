@@ -164,6 +164,30 @@ Passive status checks reuse the last digest only if the local file identity and 
 
 Companion rebuilds storage usage from disk and keeps active reservations in memory. The active budget comes from the server-managed `native_edit` policy (`native-edit-policy.json`) once synced for the current settings authority; before sync (or after authority switches away), Companion preserves any existing valid `storage-accounting.json` budget as an unmanaged fallback and defaults to 32 GiB when missing or unreadable (never `0`), clearing stale `StorageBudgetInvalid` attention once a valid budget is active. Companion Preferences displays a read-only **Native editing** summary instead of a local budget input.
 
+### Toolbar Status Icon and Badge Design
+
+`CompanionStatusIcon` (`frontend/src/components/FileBrowser/CompanionStatusIcon.tsx`) and `DesktopToolbarActions` (`frontend/src/components/FileBrowser/DesktopToolbarActions.tsx`) render the Background Sync indicator as one unified SVG system so symbolic states and numeric counts share the same anchor, polarity, and contrast rules:
+
+- **Base symbol and canvas:** The plug symbol stays distinct from the adjacent monitor silhouette of `HealthMonitorIcon`. Toolbar buttons render `variant="toolbar"` on a `44×44` SVG canvas (`p: 0` on the `44×44` `ToolbarIconButton`) for exact 1:1 CSS pixel alignment. Inline status rows in `CompanionStatusDialog` use the default `variant="inline"` (`viewBox="7 7 31.5 31.5"`) with transparent SVG knockout so the badge interior matches the dialog surface automatically.
+- **Unified badge geometry and cutout:** Both symbolic and numeric badges use a `15px` height (`15×15` circle for symbols and `1`–`9`, `20×15` pill for `10`–`99`, and `26×15` pill for `99+`) anchored at the lower-right corner with a `2px` transparent SVG `<mask>` cutout. The mask keeps hover overlays and custom-theme colors seamless while leaving roughly `3.9px` of clearance inside filled `44×44` warning and error buttons.
+- **Inverted-ink contrast:** Badges fill with `currentColor` instead of `background.paper`. `resolveCompanionBadgeColors` pairs attention fills (`healthIndicator.warning` and `healthIndicator.error`) with their own button background color, and pairs neutral toolbar ink with the highest-contrast inverse color (at least WCAG AA `4.5:1` across built-in light, dark, and custom themes).
+- **Geometric vector numerals with localized fallback:** For ASCII `0`–`9` and `+` (checked via `canRenderVectorCount`), the SVG draws monoline geometric digit paths (`1.55px` round-cap stroke, no bottom serif on `1`). This prevents OS font variance such as Windows Segoe UI's serifed `tabular-nums` `1`. When `formatLocalizedNumber` returns non-ASCII numerals, `CompanionStatusIcon` reserves the SVG cutout (`reserveExternalCountCutout`) and `DesktopToolbarActions` renders a matching inverted-ink `<bdi dir="ltr">` pill using `lining-nums proportional-nums` and `fontWeight: 600`.
+- **Preserved state semantics:** Active `syncing` adds an indeterminate rotating orbital arc (`r=19.5`) along the toolbar button rim, clipped by the badge cutout mask and paused under `prefers-reduced-motion: reduce`. The arc is indeterminate because V1 status responses expose discrete `syncPhase` states polled every 5 seconds rather than byte-level SMB commit progress. Counted `needs_attention` states switch to a chamfered octagon pill (`data-companion-shape="octagon-pill"`) so non-color shape encoding stays intact when `pendingSyncCount > 0`.
+
+| Status | Button fill | Symbolic shape (`count = 0` or absent) | Counted shape (`count > 0`) |
+|---|---|---|---|
+| `ready` | Neutral | `circle` (check) | — |
+| `watching` | Neutral | `circle-eye` (eye) | `count-pill` |
+| `waiting` | Neutral | `circle-clock` (clock) | `count-pill` |
+| `syncing` | Neutral | `circle-sync` (arrows) + orbital rim arc | `count-pill` + orbital rim arc |
+| `needs_attention` | Error | `octagon` (`!`) | `octagon-pill` |
+| `not_paired` | Neutral | `ring-dash` (outlined ring + dash) | — |
+| `checking` | Neutral | `circle-ellipsis` (`···`) | — |
+| `pairing_required` | Warning | `circle-key` (key) | — |
+| `update_required` | Warning | `circle-update` (`↑`) | — |
+| `unreachable` | Warning | `triangle` (`!`) | — |
+| `unavailable` | Warning | `question-circle` (`?`) | — |
+
 ## Legacy Manual Sessions
 
 Startup can perform one bounded read-only import of old manual sidecars (`operation.json`). Import is recovery only:
@@ -193,6 +217,8 @@ After the documented minimum-version window, remove the remaining read-only side
 | `companion/src-tauri/src/app_registry/` | native handler discovery and launch |
 | `backend/app/api/companion_native_edit.py` | bootstrap, grant exchange/self-revoke, lock recovery, publication, cancellation, and receipt API |
 | `backend/app/models/native_edit.py` | durable backend authorization and publication records |
+| `frontend/src/components/FileBrowser/CompanionStatusIcon.tsx` | unified Background Sync plug icon, geometric vector count digits, inline dialog crop, and syncing orbital arc |
+| `frontend/src/components/FileBrowser/DesktopToolbarActions.tsx` | toolbar button integration, contrast-safe badge colors, and non-ASCII localized count fallback |
 
 ## Validation Expectations
 
