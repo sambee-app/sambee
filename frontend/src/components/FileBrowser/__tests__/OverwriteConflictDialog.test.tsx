@@ -260,6 +260,45 @@ describe("OverwriteConflictDialog", () => {
     expect(skipRadio).toHaveFocus();
   });
 
+  it.each(["animation frame", "opening transition"])("keeps Rename focused when the delayed %s completes", async (callback) => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "requestAnimationFrame", "cancelAnimationFrame"] });
+    const frameSpy = callback === "opening transition" ? vi.spyOn(window, "requestAnimationFrame").mockReturnValue(1) : undefined;
+    const onResolve = vi.fn();
+    render(<OverwriteConflictDialog {...defaultProps} onResolve={onResolve} />);
+
+    const renameRadio = screen.getByRole("radio", { name: S.BUTTON_RENAME });
+    act(() => renameRadio.focus());
+    fireEvent.click(renameRadio);
+    const targetName = screen.getByRole("textbox", { name: S.LABEL_TARGET_NAME });
+    fireEvent.change(targetName, { target: { value: "renam" } });
+
+    if (callback === "animation frame") {
+      await act(async () => vi.advanceTimersToNextFrame());
+    }
+    await act(() => vi.advanceTimersByTimeAsync(createTheme().transitions.duration.enteringScreen));
+    frameSpy?.mockRestore();
+    expect(targetName).toHaveFocus();
+
+    fireEvent.change(targetName, { target: { value: "renamed.txt" } });
+    fireEvent.click(screen.getByRole("button", { name: S.BUTTON_CONTINUE }));
+    expect(onResolve).toHaveBeenCalledWith({ resolution: "rename", applyToAll: false, targetName: "renamed.txt" });
+  });
+
+  it.each(["resolution", "action"])("keeps a focused %s control when initial focus is pending", async (control) => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "requestAnimationFrame", "cancelAnimationFrame"] });
+    render(<OverwriteConflictDialog {...defaultProps} />);
+
+    const focusedControl =
+      control === "resolution"
+        ? screen.getByRole("radio", { name: S.BUTTON_OVERWRITE })
+        : screen.getByRole("button", { name: S.CANCEL_OPERATION("copy") });
+    act(() => focusedControl.focus());
+    await act(async () => vi.advanceTimersToNextFrame());
+    await act(() => vi.advanceTimersByTimeAsync(createTheme().transitions.duration.enteringScreen));
+
+    expect(focusedControl).toHaveFocus();
+  });
+
   it("shows the bulk-choice control for Overwrite only older", async () => {
     const user = userEvent.setup();
     render(<OverwriteConflictDialog {...defaultProps} progress={{ current: 1, total: 3, conflictsSoFar: 1 }} />);
