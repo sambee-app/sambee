@@ -8,7 +8,8 @@ import type { AggregateHealthSeverity } from "../../types";
 import { createEscapeHandler } from "../../utils/keyboardUtils";
 import { formatLocalizedNumber } from "../../utils/localeFormatting";
 import { HealthMonitorIcon } from "../HealthMonitoring/HealthStatusIcon";
-import { CompanionStatusIcon } from "./CompanionStatusIcon";
+import { resolveToolbarBadgeColors, TOOLBAR_FULL_CANVAS_BUTTON_SX } from "../ToolbarStatusBadge";
+import { CompanionStatusIcon, canRenderVectorCount } from "./CompanionStatusIcon";
 import { HelpMenu } from "./HelpMenu";
 import { ToolbarIconButton } from "./ToolbarIconButton";
 
@@ -28,6 +29,11 @@ export interface ToolbarCompanionStatusAction {
 }
 
 const MAX_VISIBLE_PENDING_SYNCS = 99;
+const EXTERNAL_COUNT_BADGE_HEIGHT_PX = 15;
+const EXTERNAL_COUNT_BADGE_INSET_BLOCK_END_PX = 7.5;
+const EXTERNAL_COUNT_BADGE_INSET_INLINE_END_PX = 6.5;
+const EXTERNAL_COUNT_OCTAGON_CLIP_PATH =
+  "polygon(4px 0, calc(100% - 4px) 0, 100% 4px, 100% calc(100% - 4px), calc(100% - 4px) 100%, 4px 100%, 0 calc(100% - 4px), 0 4px)";
 
 //
 // DesktopToolbarActions
@@ -54,7 +60,8 @@ export function DesktopToolbarActions({
   onEscape,
   disableTabFocus,
 }: DesktopToolbarActionsProps) {
-  const { healthIndicator } = useTheme().palette;
+  const theme = useTheme();
+  const { healthIndicator } = theme.palette;
   const healthPaint = systemHealth?.visible && systemHealth.severity !== "ok" ? healthIndicator?.[systemHealth.severity] : undefined;
   const healthStatusText = systemHealth ? translate(`systemHealth.statuses.${systemHealth.severity}`) : "";
   const healthLabel = systemHealth?.checkingVisibility
@@ -74,6 +81,12 @@ export function DesktopToolbarActions({
     syncStatus === "needs_attention";
   const pendingSyncCount = isSyncCountStatus ? (companionStatus?.pendingSyncCount ?? null) : null;
   const showCount = pendingSyncCount !== null && pendingSyncCount > 0;
+  const visibleCountLabel = showCount
+    ? pendingSyncCount > MAX_VISIBLE_PENDING_SYNCS
+      ? `${formatLocalizedNumber(MAX_VISIBLE_PENDING_SYNCS)}+`
+      : formatLocalizedNumber(pendingSyncCount)
+    : null;
+  const usesExternalCountPill = visibleCountLabel !== null && !canRenderVectorCount(visibleCountLabel);
   let companionLabel = "";
   if (companionStatus) {
     companionLabel = translate("fileBrowser.companionStatus.toolbarTooltip", {
@@ -97,6 +110,8 @@ export function DesktopToolbarActions({
         ? "warning"
         : undefined;
   const companionPaint = companionAttention ? healthIndicator?.[companionAttention] : undefined;
+  const companionBadgeColors = resolveToolbarBadgeColors(theme, companionPaint);
+  const healthBadgeColors = resolveToolbarBadgeColors(theme, healthPaint);
 
   return (
     <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
@@ -123,49 +138,52 @@ export function DesktopToolbarActions({
           onClick={companionStatus.onOpen}
           onKeyDown={createEscapeHandler(onEscape)}
           tabIndex={disableTabFocus ? -1 : undefined}
-          sx={
-            companionPaint && {
+          sx={{
+            ...TOOLBAR_FULL_CANVAS_BUTTON_SX,
+            ...(companionPaint && {
               bgcolor: companionPaint.background,
               color: companionPaint.foreground,
               "&:hover": {
                 bgcolor: companionPaint.hoverBackground,
                 "@media (hover: none)": { bgcolor: companionPaint.background },
               },
-            }
-          }
+            }),
+          }}
         >
-          <CompanionStatusIcon status={companionStatus.status} showStatusBadge={!showCount} />
-          {showCount && (
+          <CompanionStatusIcon
+            status={companionStatus.status}
+            variant="toolbar"
+            countLabel={visibleCountLabel}
+            reserveExternalCountCutout={usesExternalCountPill}
+            badgeForeground={companionBadgeColors.foreground}
+          />
+          {usesExternalCountPill && visibleCountLabel && (
             <Box
               component="span"
               aria-hidden="true"
+              data-companion-external-count={visibleCountLabel}
               sx={{
                 position: "absolute",
-                insetBlockEnd: 2,
-                insetInlineEnd: 0,
+                insetBlockEnd: EXTERNAL_COUNT_BADGE_INSET_BLOCK_END_PX,
+                insetInlineEnd: EXTERNAL_COUNT_BADGE_INSET_INLINE_END_PX,
                 display: "grid",
                 placeItems: "center",
-                minWidth: "1.5em",
-                minHeight: "1.5em",
-                px: 0.375,
-                borderRadius: "1em",
-                border: 1,
-                borderColor: "divider",
-                bgcolor: "background.paper",
-                color: "text.primary",
-                fontSize: "0.6875rem",
-                fontWeight: 700,
-                fontVariantNumeric: "tabular-nums",
+                minWidth: EXTERNAL_COUNT_BADGE_HEIGHT_PX,
+                height: EXTERNAL_COUNT_BADGE_HEIGHT_PX,
+                px: [...visibleCountLabel].length > 1 ? 0.5 : 0,
+                borderRadius: companionStatus.status === "needs_attention" ? 0 : `${EXTERNAL_COUNT_BADGE_HEIGHT_PX / 2}px`,
+                clipPath: companionStatus.status === "needs_attention" ? EXTERNAL_COUNT_OCTAGON_CLIP_PATH : undefined,
+                bgcolor: companionBadgeColors.fill,
+                color: companionBadgeColors.foreground,
+                fontSize: "0.625rem",
+                fontWeight: 600,
+                fontVariantNumeric: "lining-nums proportional-nums",
                 lineHeight: 1,
                 whiteSpace: "nowrap",
                 pointerEvents: "none",
               }}
             >
-              <bdi dir="ltr">
-                {pendingSyncCount > MAX_VISIBLE_PENDING_SYNCS
-                  ? `${formatLocalizedNumber(MAX_VISIBLE_PENDING_SYNCS)}+`
-                  : formatLocalizedNumber(pendingSyncCount)}
-              </bdi>
+              <bdi dir="ltr">{visibleCountLabel}</bdi>
             </Box>
           )}
         </ToolbarIconButton>
@@ -178,18 +196,19 @@ export function DesktopToolbarActions({
           onKeyDown={createEscapeHandler(onEscape)}
           tabIndex={disableTabFocus ? -1 : undefined}
           disabled={systemHealth.checkingVisibility}
-          sx={
-            healthPaint && {
+          sx={{
+            ...TOOLBAR_FULL_CANVAS_BUTTON_SX,
+            ...(healthPaint && {
               bgcolor: healthPaint.background,
               color: healthPaint.foreground,
               "&:hover": {
                 bgcolor: healthPaint.hoverBackground,
                 "@media (hover: none)": { bgcolor: healthPaint.background },
               },
-            }
-          }
+            }),
+          }}
         >
-          <HealthMonitorIcon status={systemHealth.severity} />
+          <HealthMonitorIcon status={systemHealth.severity} badgeForeground={healthBadgeColors.foreground} />
         </ToolbarIconButton>
       )}
     </Box>

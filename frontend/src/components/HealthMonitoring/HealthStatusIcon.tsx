@@ -6,41 +6,59 @@ import WarningAmberIcon from "@mui/icons-material/WarningAmber";
 import { SvgIcon, type SvgIconProps } from "@mui/material";
 import { useId } from "react";
 import type { AggregateHealthSeverity, HealthSeverity } from "../../types";
+import {
+  INLINE_STATUS_VIEW_BOX,
+  renderSharedStatusGlyph,
+  renderSymbolBadgeCutoutMask,
+  renderSymbolBadgeFill,
+  type SharedStatusGlyphKind,
+  SYMBOL_BADGE_CENTER_X,
+  SYMBOL_BADGE_CENTER_Y,
+  type SymbolBadgeSilhouette,
+  TOOLBAR_CANVAS_ICON_SX,
+  TOOLBAR_STATUS_VIEW_BOX,
+  type ToolbarStatusIconVariant,
+} from "../ToolbarStatusBadge";
 
 interface HealthStatusIconProps extends SvgIconProps {
   status: AggregateHealthSeverity | HealthSeverity;
 }
 
-const CIRCLE_BADGE = "M0-4.8a4.8 4.8 0 1 0 0 9.6 4.8 4.8 0 1 0 0-9.6";
-const EXCLAMATION_MARK = "M0-2.4V.8M0 2.7v.1";
-// Center the painted monitor and badge in the round toolbar button without changing their scale.
-const MONITOR_VIEW_BOX = "-0.5 -0.5 28 28";
+interface HealthMonitorIconProps extends HealthStatusIconProps {
+  /** Render full 44×44 toolbar button canvas or tightly cropped inline icon. */
+  variant?: ToolbarStatusIconVariant;
+  /** High-contrast fill/stroke for glyphs inside the solid badge; omitted uses transparent knockout. */
+  badgeForeground?: string;
+}
 
-const STATUS_BADGES: Record<HealthSeverity, { shape: string; outline: string; mark: string }> = {
+const MONITOR_STROKE_WIDTH = 2;
+const MONITOR_PULSE_STROKE_WIDTH = 1.75;
+
+const STATUS_BADGES: Record<HealthSeverity, { shape: string; silhouette: SymbolBadgeSilhouette; glyph: SharedStatusGlyphKind }> = {
   ok: {
     shape: "circle",
-    outline: CIRCLE_BADGE,
-    mark: "m-2.5 0 1.6 1.7L2.7-2",
+    silhouette: "circle",
+    glyph: "check",
   },
   warning: {
     shape: "triangle",
-    outline: "m0-5.3 5.7 10H-5.7Z",
-    mark: EXCLAMATION_MARK,
+    silhouette: "triangle",
+    glyph: "triangle-exclamation",
   },
   error: {
     shape: "octagon",
-    outline: "M-2.2-5.2h4.4l3 3v4.4l-3 3h-4.4l-3-3v-4.4Z",
-    mark: EXCLAMATION_MARK,
+    silhouette: "octagon",
+    glyph: "exclamation",
   },
   unknown: {
     shape: "question-circle",
-    outline: CIRCLE_BADGE,
-    mark: "M-1.6-1.7a1.6 1.6 0 0 1 3.2 0c0 1.3-1.6 1-1.6 2.7M0 2.5v.1",
+    silhouette: "circle",
+    glyph: "question",
   },
   informational: {
     shape: "info-circle",
-    outline: CIRCLE_BADGE,
-    mark: "M0-2.5v.1M0-.3v3",
+    silhouette: "circle",
+    glyph: "info",
   },
 };
 
@@ -57,35 +75,61 @@ export function HealthStatusIcon({ status, ...svgProps }: HealthStatusIconProps)
 }
 
 /** Identifies the toolbar's health action without relying on its status badge alone. */
-export function HealthMonitorIcon({ status, ...svgProps }: HealthStatusIconProps) {
+export function HealthMonitorIcon({ status, variant = "toolbar", badgeForeground, sx, ...svgProps }: HealthMonitorIconProps) {
   const id = useId();
+  const isToolbar = variant === "toolbar";
   const badge = STATUS_BADGES[status];
+  const usesTransparentKnockout = !badgeForeground;
+  const cutoutMaskId = `${id}-monitor`;
+  const knockoutMaskId = `${id}-badge`;
 
   return (
     <SvgIcon
       {...svgProps}
-      viewBox={MONITOR_VIEW_BOX}
+      viewBox={isToolbar ? TOOLBAR_STATUS_VIEW_BOX : INLINE_STATUS_VIEW_BOX}
       data-health-status={status}
       data-health-shape={badge.shape}
       data-health-symbol="monitor-pulse"
+      sx={[isToolbar ? TOOLBAR_CANVAS_ICON_SX : {}, ...(Array.isArray(sx) ? sx : sx ? [sx] : [])]}
     >
       <defs>
-        <mask id={`${id}-monitor`} maskUnits="userSpaceOnUse" x="0" y="0" width="28" height="28">
-          <rect width="28" height="28" fill="white" />
-          <circle cx="21" cy="20" r="6.3" fill="black" />
+        <mask id={cutoutMaskId} maskUnits="userSpaceOnUse" x="0" y="0" width="44" height="44">
+          <rect width="44" height="44" fill="white" />
+          {renderSymbolBadgeCutoutMask(badge.silhouette)}
         </mask>
-        <mask id={`${id}-badge`} maskUnits="userSpaceOnUse" x="-7" y="-7" width="14" height="14">
-          <rect x="-7" y="-7" width="14" height="14" fill="white" />
-          <path d={badge.mark} fill="none" stroke="black" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
-        </mask>
+        {usesTransparentKnockout && (
+          <mask id={knockoutMaskId} maskUnits="userSpaceOnUse" x="0" y="0" width="44" height="44">
+            <rect width="44" height="44" fill="white" />
+            <g transform={`translate(${SYMBOL_BADGE_CENTER_X} ${SYMBOL_BADGE_CENTER_Y})`}>
+              {renderSharedStatusGlyph(badge.glyph, "black")}
+            </g>
+          </mask>
+        )}
       </defs>
-      <g fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" mask={`url(#${id}-monitor)`}>
-        <rect x="2" y="3" width="19" height="14" rx="2" />
-        <path d="M5 10h3l2-4 3 8 2-4h3M11 17v4M7 21h8" />
+      <g
+        fill="none"
+        stroke="currentColor"
+        strokeWidth={MONITOR_STROKE_WIDTH}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        mask={`url(#${cutoutMaskId})`}
+      >
+        <rect x="7.5" y="10" width="20.5" height="14" rx="2.4" />
+        <path d="M10.6 17h2.9l1.8-3.9 2.5 7.4 1.9-3.5h4.9" strokeWidth={MONITOR_PULSE_STROKE_WIDTH} />
+        <path d="M17.75 24v4M13.25 28h9" />
       </g>
-      <g transform="translate(21 20)" mask={`url(#${id}-badge)`} fill="currentColor">
-        <path d={badge.outline} />
-      </g>
+      {usesTransparentKnockout ? (
+        <g mask={`url(#${knockoutMaskId})`} fill="currentColor">
+          {renderSymbolBadgeFill(badge.silhouette)}
+        </g>
+      ) : (
+        <>
+          <g fill="currentColor">{renderSymbolBadgeFill(badge.silhouette)}</g>
+          <g transform={`translate(${SYMBOL_BADGE_CENTER_X} ${SYMBOL_BADGE_CENTER_Y})`}>
+            {renderSharedStatusGlyph(badge.glyph, badgeForeground)}
+          </g>
+        </>
+      )}
     </SvgIcon>
   );
 }
