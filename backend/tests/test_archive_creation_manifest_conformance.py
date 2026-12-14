@@ -13,7 +13,7 @@ from app.services.archive.creation import build_archive_creation_manifest
 from app.services.archive.v2_checkpoint import canonical_v2_timestamp
 from app.services.archive.zip_reader import ArchiveFormatError
 
-CORPUS_PATH = Path(__file__).resolve().parents[2] / "archive-contract" / "v2" / "fixtures" / "creation-manifest-scenarios-v2.json"
+CORPUS_PATH = Path(__file__).resolve().parents[2] / "shared" / "archive-contract" / "v2" / "fixtures" / "creation-manifest-scenarios-v2.json"
 
 
 @dataclass(frozen=True)

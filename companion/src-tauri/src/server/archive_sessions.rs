@@ -2079,7 +2079,7 @@ mod tests {
 
     fn expected_trace(case_name: &str) -> serde_json::Value {
         let fixture: serde_json::Value = serde_json::from_str(include_str!(
-            "../../../../archive-contract/v2/fixtures/topology-execution-traces-v2.json"
+            "../../../../shared/archive-contract/v2/fixtures/topology-execution-traces-v2.json"
         ))
         .expect("topology trace fixture should be valid JSON");
         fixture["cases"]
@@ -3244,7 +3244,7 @@ mod tests {
     #[tokio::test]
     async fn direct_local_creation_faults_dispatch_every_fixture_case() {
         let fixture: serde_json::Value = serde_json::from_str(include_str!(
-            "../../../../archive-contract/v2/fixtures/topology-execution-traces-v2.json"
+            "../../../../shared/archive-contract/v2/fixtures/topology-execution-traces-v2.json"
         ))
         .expect("topology trace fixture should be valid JSON");
         let expected_cases = fixture["cases"]

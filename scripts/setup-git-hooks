@@ -2,7 +2,7 @@
 #
 # setup-git-hooks
 #
-# Configure Git to use hooks from .githooks/ directory
+# Configure Git to use hooks from scripts/githooks/ directory
 # This allows hooks to be version controlled
 
 set -euo pipefail
@@ -14,17 +14,17 @@ cd "$ROOT_DIR"
 
 echo "Configuring Git hooks..."
 
-# Configure Git to use .githooks directory instead of .git/hooks
-git config core.hooksPath .githooks
+# Configure Git to use scripts/githooks directory instead of .git/hooks
+git config core.hooksPath scripts/githooks
 
 # Refresh GIT_COMMIT with the full hash of the current commit.
 echo "Updating GIT_COMMIT file..."
 git rev-parse HEAD > GIT_COMMIT
 echo "✓ Updated GIT_COMMIT with current commit: $(cat GIT_COMMIT)"
 
-echo "✓ Git hooks configured to use .githooks/"
+echo "✓ Git hooks configured to use scripts/githooks/"
 echo ""
 echo "Active hooks:"
-ls -1 .githooks/ | grep -v "^\\." || echo "  (none)"
+ls -1 scripts/githooks/ | grep -v "^\\." || echo "  (none)"
 echo ""
 echo "Git hooks will automatically update GIT_COMMIT file after commits and checkouts."

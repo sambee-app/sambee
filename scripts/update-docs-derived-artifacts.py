@@ -10,7 +10,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DOCS_REPORT_SCRIPT = REPO_ROOT / "website" / "scripts" / "docs-report.py"
 DOCS_REPORT_OUTPUT = (
-    REPO_ROOT / "website-meta" / "docs-reports" / "docs-structure-report.html"
+    REPO_ROOT / "website" / "meta" / "docs-reports" / "docs-structure-report.html"
 )
 
 RELEVANT_PREFIXES = (

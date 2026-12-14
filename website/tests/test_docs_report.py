@@ -257,7 +257,7 @@ class DocsReportTests(unittest.TestCase):
         self.addCleanup(tempdir.cleanup)
 
         output_path = (
-            root / "website-meta" / "docs-reports" / "docs-structure-report.html"
+            root / "meta" / "docs-reports" / "docs-structure-report.html"
         )
         generate = subprocess.run(
             [

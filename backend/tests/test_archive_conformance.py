@@ -8,9 +8,9 @@ import pytest
 
 from app.services.archive.zip_reader import ArchiveFormatError, ArchiveInspectionManifestMember, ZipEntry, ZipReader
 
-CORPUS_ROOT = Path(__file__).resolve().parents[2] / "archive_testdata"
-INSPECTION_CORPUS_PATH = Path(__file__).resolve().parents[2] / "archive-contract" / "v2" / "fixtures" / "inspection-scenarios-v2.json"
-COMPATIBILITY_CORPUS_PATH = Path(__file__).resolve().parents[2] / "archive-contract" / "v2" / "fixtures" / "zip-compatibility-recovery.json"
+CORPUS_ROOT = Path(__file__).resolve().parents[2] / "shared" / "archive_testdata"
+INSPECTION_CORPUS_PATH = Path(__file__).resolve().parents[2] / "shared" / "archive-contract" / "v2" / "fixtures" / "inspection-scenarios-v2.json"
+COMPATIBILITY_CORPUS_PATH = Path(__file__).resolve().parents[2] / "shared" / "archive-contract" / "v2" / "fixtures" / "zip-compatibility-recovery.json"
 
 
 class FileRandomAccessReader:

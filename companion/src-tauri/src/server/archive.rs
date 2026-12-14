@@ -2991,8 +2991,8 @@ mod tests {
 
     #[test]
     fn temporary_archive_validates_output_and_enforces_cap() {
-        let corpus_path =
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../archive-contract/v2/fixtures/temporary-download-scenarios-v2.json");
+        let corpus_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../shared/archive-contract/v2/fixtures/temporary-download-scenarios-v2.json");
         let corpus: serde_json::Value = serde_json::from_slice(&fs::read(corpus_path).unwrap()).unwrap();
         let scenario = &corpus["physical_selection"];
         let source = tempdir().unwrap();
@@ -3331,13 +3331,15 @@ mod tests {
     }
 
     fn conformance_corpus_root() -> PathBuf {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..").join("archive_testdata")
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .join("shared/archive_testdata")
     }
 
     fn compatibility_recovery_corpus_path() -> PathBuf {
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../..")
-            .join("archive-contract/v2/fixtures/zip-compatibility-recovery.json")
+            .join("shared/archive-contract/v2/fixtures/zip-compatibility-recovery.json")
     }
 
     #[test]
@@ -4372,7 +4374,7 @@ mod tests {
     fn passes_v2_creation_result_conformance_scenarios() {
         let corpus_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../..")
-            .join("archive-contract/v2/fixtures/creation-outcome-scenarios-v2.json");
+            .join("shared/archive-contract/v2/fixtures/creation-outcome-scenarios-v2.json");
         let corpus: CreationOutcomeConformanceCorpus =
             serde_json::from_slice(&fs::read(corpus_path).expect("shared creation outcome corpus should be readable"))
                 .expect("shared creation outcome corpus should be valid JSON");
@@ -4439,7 +4441,7 @@ mod tests {
     fn passes_v2_target_write_resolution_scenarios() {
         let corpus_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../..")
-            .join("archive-contract/v2/fixtures/target-write-resolution-scenarios-v2.json");
+            .join("shared/archive-contract/v2/fixtures/target-write-resolution-scenarios-v2.json");
         let corpus: TargetWriteConformanceCorpus =
             serde_json::from_slice(&fs::read(corpus_path).expect("target-write corpus should be readable"))
                 .expect("target-write corpus should be valid JSON");
@@ -4493,7 +4495,7 @@ mod tests {
     fn passes_v2_target_write_attempt_scenarios() {
         let corpus_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../..")
-            .join("archive-contract/v2/fixtures/target-write-resolution-scenarios-v2.json");
+            .join("shared/archive-contract/v2/fixtures/target-write-resolution-scenarios-v2.json");
         let corpus: TargetWriteConformanceCorpus =
             serde_json::from_slice(&fs::read(corpus_path).expect("target-write corpus should be readable"))
                 .expect("target-write corpus should be valid JSON");
@@ -4587,7 +4589,7 @@ mod tests {
     fn live_relay_collision_policy_aliases_match_v2_fixture() {
         let corpus_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../..")
-            .join("archive-contract/v2/fixtures/target-write-resolution-scenarios-v2.json");
+            .join("shared/archive-contract/v2/fixtures/target-write-resolution-scenarios-v2.json");
         let corpus: TargetWriteConformanceCorpus =
             serde_json::from_slice(&fs::read(corpus_path).expect("target-write corpus should be readable"))
                 .expect("target-write corpus should be valid JSON");
@@ -4737,7 +4739,7 @@ mod tests {
     fn passes_v2_creation_manifest_conformance_scenarios() {
         let corpus_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../..")
-            .join("archive-contract/v2/fixtures/creation-outcome-scenarios-v2.json");
+            .join("shared/archive-contract/v2/fixtures/creation-outcome-scenarios-v2.json");
         let corpus: CreationOutcomeConformanceCorpus =
             serde_json::from_slice(&fs::read(corpus_path).expect("shared creation outcome corpus should be readable"))
                 .expect("shared creation outcome corpus should be valid JSON");
@@ -4786,7 +4788,7 @@ mod tests {
     fn passes_v2_creation_terminal_conformance_scenarios() {
         let corpus_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../..")
-            .join("archive-contract/v2/fixtures/creation-outcome-scenarios-v2.json");
+            .join("shared/archive-contract/v2/fixtures/creation-outcome-scenarios-v2.json");
         let corpus: CreationOutcomeConformanceCorpus =
             serde_json::from_slice(&fs::read(corpus_path).expect("shared creation outcome corpus should be readable"))
                 .expect("shared creation outcome corpus should be valid JSON");
@@ -4842,7 +4844,7 @@ mod tests {
     fn passes_v2_creation_trajectory_conformance_scenarios() {
         let corpus_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../..")
-            .join("archive-contract/v2/fixtures/creation-trajectory-scenarios-v2.json");
+            .join("shared/archive-contract/v2/fixtures/creation-trajectory-scenarios-v2.json");
         let corpus: CreationTrajectoryConformanceCorpus =
             serde_json::from_slice(&fs::read(corpus_path).expect("shared creation trajectory corpus should be readable"))
                 .expect("shared creation trajectory corpus should be valid JSON");
@@ -4949,7 +4951,7 @@ mod tests {
     #[test]
     fn loads_v2_topology_operation_compatibility_matrix() {
         let matrix_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../archive-contract/v2/fixtures/topology-operation-compatibility-matrix-v2.json");
+            .join("../../shared/archive-contract/v2/fixtures/topology-operation-compatibility-matrix-v2.json");
         let matrix: serde_json::Value = serde_json::from_slice(&fs::read(matrix_path).unwrap()).unwrap();
 
         assert_eq!(matrix["version"], 2);
@@ -4992,7 +4994,7 @@ mod tests {
         use std::os::unix::fs::symlink;
 
         let corpus_path =
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../archive-contract/v2/fixtures/creation-manifest-scenarios-v2.json");
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../shared/archive-contract/v2/fixtures/creation-manifest-scenarios-v2.json");
         let corpus: serde_json::Value = serde_json::from_slice(&fs::read(corpus_path).unwrap()).unwrap();
         for scenario in corpus["scenarios"].as_array().unwrap() {
             let root = tempdir().unwrap();

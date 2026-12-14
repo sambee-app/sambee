@@ -145,10 +145,8 @@ RUN python -m venv /workspace/backend/.venv && \
         -r /tmp/requirements-dev.lock.txt && \
     chown vscode:vscode /workspace/backend && \
     rm -rf /tmp/wheels /tmp/build-pip
-COPY --chown=vscode:vscode archive-contract/ ./archive-contract/
 COPY --chown=vscode:vscode companion/ ./companion/
 COPY --chown=vscode:vscode backend/ ./backend/
-COPY --chown=vscode:vscode archive_testdata/ ./archive_testdata/
 COPY --chown=vscode:vscode shared/ ./shared/
 COPY --chown=vscode:vscode VERSION ./VERSION
 COPY --chown=vscode:vscode .github/ ./.github/
@@ -166,7 +164,7 @@ WORKDIR /app
 RUN useradd -m -u 1000 sambee
 
 # Copy ImageMagick policy and metadata files
-COPY imagemagick-policy.xml /etc/ImageMagick-7/policy.xml
+COPY backend/imagemagick-policy.xml /etc/ImageMagick-7/policy.xml
 
 # Copy backend dependency lockfile first for better caching (changes rarely)
 COPY backend/requirements.lock.txt ./

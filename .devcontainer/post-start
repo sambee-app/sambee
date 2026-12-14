@@ -17,6 +17,13 @@ log "="
 # Configure git safe directory
 log "Configuring git safe directory..."
 git config --global safe.directory /workspace
+
+# Ensure Git hooks point to scripts/githooks (migrates existing devcontainers from .githooks)
+CURRENT_HOOKS_PATH=$(git -C /workspace config --get core.hooksPath 2>/dev/null || true)
+if [ -z "$CURRENT_HOOKS_PATH" ] || [ "$CURRENT_HOOKS_PATH" = ".githooks" ]; then
+    git -C /workspace config core.hooksPath scripts/githooks
+    log "🔧 Configured Git hooks path to scripts/githooks"
+fi
 log "✅ Git configured"
 
 # Ensure backend dependencies exist

@@ -55,7 +55,7 @@ COMPANION_EXTRAS = frozenset(
 WEBSITE_EXTRAS = frozenset({"VERSION"})
 FULL_TREE_DIFF_BASE = "__empty_tree__"
 ARCHIVE_TOPOLOGY_PREFIXES = (
-    "archive-contract/",
+    "shared/archive-contract/",
     "backend/app/services/archive/",
     "backend/tests/test_archive",
     "companion/src-tauri/src/server/archive",
@@ -99,10 +99,7 @@ def classify_paths(filenames: Iterable[str]) -> dict[str, bool]:
             path.startswith("companion/") or path in COMPANION_EXTRAS for path in paths
         ),
         "website": any(
-            path.startswith("website/")
-            or path.startswith("website-meta/")
-            or path in WEBSITE_EXTRAS
-            for path in paths
+            path.startswith("website/") or path in WEBSITE_EXTRAS for path in paths
         ),
     }
 

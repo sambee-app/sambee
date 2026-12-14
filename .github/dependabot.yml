@@ -216,7 +216,7 @@ updates:
           - "*"
 
   - package-ecosystem: docker
-    directory: "/tools/trivy"
+    directory: "/.github/tools/trivy"
     commit-message:
       prefix: "deps(ci)"
     schedule:

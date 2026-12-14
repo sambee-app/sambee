@@ -18,9 +18,9 @@ from app.services.archive.creation import ArchiveCreationMemberOutcome
 from app.services.archive.v2_checkpoint import new_v2_extraction_checkpoint, validate_v2_extraction_checkpoint
 
 WORKSPACE_ROOT = Path(__file__).resolve().parents[2]
-INVALID_CHECKPOINT_CORPUS_PATH = WORKSPACE_ROOT / "archive-contract" / "v2" / "fixtures" / "invalid-checkpoints-v2.json"
-CREATION_OUTCOME_CORPUS_PATH = WORKSPACE_ROOT / "archive-contract" / "v2" / "fixtures" / "creation-outcome-scenarios-v2.json"
-CREATION_TRAJECTORY_CORPUS_PATH = WORKSPACE_ROOT / "archive-contract" / "v2" / "fixtures" / "creation-trajectory-scenarios-v2.json"
+INVALID_CHECKPOINT_CORPUS_PATH = WORKSPACE_ROOT / "shared" / "archive-contract" / "v2" / "fixtures" / "invalid-checkpoints-v2.json"
+CREATION_OUTCOME_CORPUS_PATH = WORKSPACE_ROOT / "shared" / "archive-contract" / "v2" / "fixtures" / "creation-outcome-scenarios-v2.json"
+CREATION_TRAJECTORY_CORPUS_PATH = WORKSPACE_ROOT / "shared" / "archive-contract" / "v2" / "fixtures" / "creation-trajectory-scenarios-v2.json"
 
 
 def creation_manifest_for_reports(reports: list[dict[str, Any]]) -> ArchiveCreationManifest:

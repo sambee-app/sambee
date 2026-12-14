@@ -107,7 +107,7 @@ jobs:
           -v "$PWD:/work" \
           -w /work \
           "${TRIVY_IMAGE}" image \
-          --ignorefile ./.trivyignore.yaml \
+          --ignorefile ./.github/tools/trivy/.trivyignore.yaml \
           --show-suppressed \
           --severity HIGH,CRITICAL \
           --ignore-unfixed \

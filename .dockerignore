@@ -25,7 +25,7 @@ backend/.venv/
 
 # Documentation
 README.md
-TODO.md
+planning/
 documentation/
 documentation_developers/
 developer_docs/

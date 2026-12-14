@@ -3,7 +3,7 @@ name: "Release: Create Docker Image"
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
   IMAGE_TITLE: Sambee
-  TRIVY_IGNORE_FILE: ./.trivyignore.yaml
+  TRIVY_IGNORE_FILE: ./.github/tools/trivy/.trivyignore.yaml
 
 on:
   workflow_dispatch:
