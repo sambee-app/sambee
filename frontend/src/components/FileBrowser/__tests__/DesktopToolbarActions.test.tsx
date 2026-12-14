@@ -78,7 +78,7 @@ describe("DesktopToolbarActions", () => {
       "System health: Warning. One storage volume has low free space.",
     ]);
     expect(buttons[2]?.querySelector('[data-health-shape="triangle"]')).toBeTruthy();
-    expect(buttons[2]?.querySelector('[data-health-symbol="monitor-pulse"]')).toBeTruthy();
+    expect(buttons[2]?.querySelector('[data-health-symbol="monitor-pulse"]')).toHaveAttribute("viewBox", "0 0 44 44");
 
     fireEvent.click(buttons[2]!);
     expect(onOpenHealth).toHaveBeenCalledTimes(1);

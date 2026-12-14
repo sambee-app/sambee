@@ -1,5 +1,5 @@
 import SettingsIcon from "@mui/icons-material/Settings";
-import { Box, getContrastRatio, type Theme, useTheme } from "@mui/material";
+import { Box, useTheme } from "@mui/material";
 import { BROWSER_SHORTCUTS } from "../../config/keyboardShortcuts";
 import type { CompanionNativeEditDisplayStatus } from "../../hooks/useCompanionNativeEditStatus";
 import { withShortcut } from "../../hooks/useKeyboardShortcuts";
@@ -8,7 +8,8 @@ import type { AggregateHealthSeverity } from "../../types";
 import { createEscapeHandler } from "../../utils/keyboardUtils";
 import { formatLocalizedNumber } from "../../utils/localeFormatting";
 import { HealthMonitorIcon } from "../HealthMonitoring/HealthStatusIcon";
-import { CompanionStatusIcon, canRenderVectorCount, TOOLBAR_ICON_CANVAS_SIZE_PX } from "./CompanionStatusIcon";
+import { resolveToolbarBadgeColors, TOOLBAR_FULL_CANVAS_BUTTON_SX } from "../ToolbarStatusBadge";
+import { CompanionStatusIcon, canRenderVectorCount } from "./CompanionStatusIcon";
 import { HelpMenu } from "./HelpMenu";
 import { ToolbarIconButton } from "./ToolbarIconButton";
 
@@ -28,32 +29,11 @@ export interface ToolbarCompanionStatusAction {
 }
 
 const MAX_VISIBLE_PENDING_SYNCS = 99;
-const MIN_BADGE_TEXT_CONTRAST = 4.5;
-const FALLBACK_DARK_BADGE_INK = "#1F262B";
 const EXTERNAL_COUNT_BADGE_HEIGHT_PX = 15;
 const EXTERNAL_COUNT_BADGE_INSET_BLOCK_END_PX = 7.5;
 const EXTERNAL_COUNT_BADGE_INSET_INLINE_END_PX = 6.5;
 const EXTERNAL_COUNT_OCTAGON_CLIP_PATH =
   "polygon(4px 0, calc(100% - 4px) 0, 100% 4px, 100% calc(100% - 4px), calc(100% - 4px) 100%, 4px 100%, 0 calc(100% - 4px), 0 4px)";
-
-function resolveCompanionBadgeColors(
-  theme: Theme,
-  attentionPaint?: { background: string; foreground: string }
-): { fill: string; foreground: string } {
-  if (attentionPaint) {
-    return { fill: attentionPaint.foreground, foreground: attentionPaint.background };
-  }
-  const fill = theme.palette.appBar?.text ?? theme.palette.text.primary;
-  const white = theme.palette.common.white;
-  const darkCandidate = theme.palette.mode === "dark" ? theme.palette.background.default : FALLBACK_DARK_BADGE_INK;
-  if (getContrastRatio(white, fill) >= getContrastRatio(darkCandidate, fill)) {
-    return { fill, foreground: white };
-  }
-  return {
-    fill,
-    foreground: getContrastRatio(darkCandidate, fill) >= MIN_BADGE_TEXT_CONTRAST ? darkCandidate : theme.palette.common.black,
-  };
-}
 
 //
 // DesktopToolbarActions
@@ -130,7 +110,8 @@ export function DesktopToolbarActions({
         ? "warning"
         : undefined;
   const companionPaint = companionAttention ? healthIndicator?.[companionAttention] : undefined;
-  const companionBadgeColors = resolveCompanionBadgeColors(theme, companionPaint);
+  const companionBadgeColors = resolveToolbarBadgeColors(theme, companionPaint);
+  const healthBadgeColors = resolveToolbarBadgeColors(theme, healthPaint);
 
   return (
     <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
@@ -158,12 +139,7 @@ export function DesktopToolbarActions({
           onKeyDown={createEscapeHandler(onEscape)}
           tabIndex={disableTabFocus ? -1 : undefined}
           sx={{
-            p: 0,
-            width: TOOLBAR_ICON_CANVAS_SIZE_PX,
-            height: TOOLBAR_ICON_CANVAS_SIZE_PX,
-            "& .MuiSvgIcon-root": {
-              fontSize: TOOLBAR_ICON_CANVAS_SIZE_PX,
-            },
+            ...TOOLBAR_FULL_CANVAS_BUTTON_SX,
             ...(companionPaint && {
               bgcolor: companionPaint.background,
               color: companionPaint.foreground,
@@ -220,18 +196,19 @@ export function DesktopToolbarActions({
           onKeyDown={createEscapeHandler(onEscape)}
           tabIndex={disableTabFocus ? -1 : undefined}
           disabled={systemHealth.checkingVisibility}
-          sx={
-            healthPaint && {
+          sx={{
+            ...TOOLBAR_FULL_CANVAS_BUTTON_SX,
+            ...(healthPaint && {
               bgcolor: healthPaint.background,
               color: healthPaint.foreground,
               "&:hover": {
                 bgcolor: healthPaint.hoverBackground,
                 "@media (hover: none)": { bgcolor: healthPaint.background },
               },
-            }
-          }
+            }),
+          }}
         >
-          <HealthMonitorIcon status={systemHealth.severity} />
+          <HealthMonitorIcon status={systemHealth.severity} badgeForeground={healthBadgeColors.foreground} />
         </ToolbarIconButton>
       )}
     </Box>

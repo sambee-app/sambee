@@ -1,8 +1,21 @@
 import { keyframes, SvgIcon, type SvgIconProps } from "@mui/material";
 import { useId } from "react";
 import type { CompanionNativeEditDisplayStatus } from "../../hooks/useCompanionNativeEditStatus";
+import {
+  buildOctagonPath,
+  INLINE_STATUS_VIEW_BOX,
+  renderSharedStatusGlyph,
+  renderSymbolBadgeCutoutMask,
+  renderSymbolBadgeFill,
+  SYMBOL_BADGE_CENTER_X,
+  SYMBOL_BADGE_CENTER_Y,
+  type SymbolBadgeSilhouette,
+  TOOLBAR_CANVAS_ICON_SX,
+  TOOLBAR_STATUS_VIEW_BOX,
+  type ToolbarStatusIconVariant,
+} from "../ToolbarStatusBadge";
 
-export type CompanionStatusIconVariant = "toolbar" | "inline";
+export type CompanionStatusIconVariant = ToolbarStatusIconVariant;
 
 interface CompanionStatusIconProps extends SvgIconProps {
   status: CompanionNativeEditDisplayStatus;
@@ -16,22 +29,9 @@ interface CompanionStatusIconProps extends SvgIconProps {
   badgeForeground?: string;
 }
 
-const TOOLBAR_VIEW_BOX = "0 0 44 44";
-const INLINE_VIEW_BOX = "7 7 31.5 31.5";
-export const TOOLBAR_ICON_CANVAS_SIZE_PX = 44;
-
 const PLUG_CENTER = 19.5;
 const PLUG_ROTATION_DEG = 45;
 const PLUG_STROKE_WIDTH = 2;
-
-const SYMBOL_BADGE_CENTER_X = 30;
-const SYMBOL_BADGE_CENTER_Y = 29.5;
-const SYMBOL_BADGE_RADIUS = 7.5;
-const SYMBOL_BADGE_HALO_RADIUS = 9.5;
-const SYMBOL_OCTAGON_SIZE = 15.2;
-const SYMBOL_OCTAGON_CHAMFER = 4.3;
-const SYMBOL_OCTAGON_HALO_SIZE = 19.2;
-const SYMBOL_OCTAGON_HALO_CHAMFER = 5.4;
 
 const COUNT_BADGE_HEIGHT = 15;
 const COUNT_BADGE_RADIUS = 7.5;
@@ -129,12 +129,10 @@ export function canRenderVectorCount(label: string): boolean {
   return true;
 }
 
-function buildOctagonPath(cx: number, cy: number, width: number, height: number, chamfer: number): string {
-  const x0 = cx - width / 2;
-  const x1 = cx + width / 2;
-  const y0 = cy - height / 2;
-  const y1 = cy + height / 2;
-  return `M${x0 + chamfer} ${y0} H${x1 - chamfer} L${x1} ${y0 + chamfer} V${y1 - chamfer} L${x1 - chamfer} ${y1} H${x0 + chamfer} L${x0} ${y1 - chamfer} V${y0 + chamfer} Z`;
+function getSymbolSilhouette(status: CompanionNativeEditDisplayStatus): SymbolBadgeSilhouette {
+  if (status === "needs_attention") return "octagon";
+  if (status === "unreachable") return "triangle";
+  return "circle";
 }
 
 function getCountBadgeMetrics(label: string) {
@@ -172,9 +170,7 @@ function layoutVectorDigits(label: string, gap: number): Array<{ key: string; x:
 function renderSymbolGlyph(status: CompanionNativeEditDisplayStatus, paint: string) {
   switch (status) {
     case "ready":
-      return (
-        <path d="M-3.1.2l2.1 2.2 4.1-4.5" fill="none" stroke={paint} strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round" />
-      );
+      return renderSharedStatusGlyph("check", paint);
     case "watching":
       return (
         <>
@@ -198,12 +194,7 @@ function renderSymbolGlyph(status: CompanionNativeEditDisplayStatus, paint: stri
         </g>
       );
     case "needs_attention":
-      return (
-        <>
-          <path d="M0-3.7v4.3" stroke={paint} strokeWidth="1.95" strokeLinecap="round" />
-          <circle cx="0" cy="3.1" r="1.1" fill={paint} />
-        </>
-      );
+      return renderSharedStatusGlyph("exclamation", paint);
     case "not_paired":
       return <path d="M-2.7 0h5.4" stroke={paint} strokeWidth="1.75" strokeLinecap="round" />;
     case "checking":
@@ -233,19 +224,9 @@ function renderSymbolGlyph(status: CompanionNativeEditDisplayStatus, paint: stri
         />
       );
     case "unreachable":
-      return (
-        <g transform="translate(0 1)">
-          <path d="M0-3.4v3.4" stroke={paint} strokeWidth="1.8" strokeLinecap="round" />
-          <circle cx="0" cy="2.6" r="1" fill={paint} />
-        </g>
-      );
+      return renderSharedStatusGlyph("triangle-exclamation", paint);
     case "unavailable":
-      return (
-        <>
-          <path d="M-2-2a2.1 2.1 0 0 1 4.1.2c0 1.4-2.1 1.4-2.1 2.9" fill="none" stroke={paint} strokeWidth="1.75" strokeLinecap="round" />
-          <circle cx="0" cy="3.4" r="1.05" fill={paint} />
-        </>
-      );
+      return renderSharedStatusGlyph("question", paint);
   }
 }
 
@@ -264,6 +245,7 @@ export function CompanionStatusIcon({
   const hasAnyCount = hasVectorCount || reserveExternalCountCutout;
   const isAttentionOctagon = status === "needs_attention";
   const showOrbitalArc = isToolbar && status === "syncing";
+  const symbolSilhouette = getSymbolSilhouette(status);
 
   const shapeAttribute = hasAnyCount ? (isAttentionOctagon ? "octagon-pill" : "count-pill") : SYMBOL_SHAPES[status];
 
@@ -298,83 +280,18 @@ export function CompanionStatusIcon({
         />
       );
     }
-
-    if (isAttentionOctagon) {
-      return (
-        <path
-          d={buildOctagonPath(
-            SYMBOL_BADGE_CENTER_X,
-            SYMBOL_BADGE_CENTER_Y,
-            SYMBOL_OCTAGON_HALO_SIZE,
-            SYMBOL_OCTAGON_HALO_SIZE,
-            SYMBOL_OCTAGON_HALO_CHAMFER
-          )}
-          fill="black"
-        />
-      );
-    }
-
-    if (status === "unreachable") {
-      return (
-        <path
-          d={`M${SYMBOL_BADGE_CENTER_X} ${SYMBOL_BADGE_CENTER_Y - 10.2} L${SYMBOL_BADGE_CENTER_X + 10.4} ${SYMBOL_BADGE_CENTER_Y + 8.2} H${SYMBOL_BADGE_CENTER_X - 10.4} Z`}
-          stroke="black"
-          strokeWidth="3"
-          strokeLinejoin="round"
-          fill="black"
-        />
-      );
-    }
-
-    return <circle cx={SYMBOL_BADGE_CENTER_X} cy={SYMBOL_BADGE_CENTER_Y} r={SYMBOL_BADGE_HALO_RADIUS} fill="black" />;
+    return renderSymbolBadgeCutoutMask(symbolSilhouette);
   };
 
   const renderSolidBadgeFill = () => {
     if (hasVectorCount && countMetrics) {
       const { width, cx, cy } = countMetrics;
       if (isAttentionOctagon) {
-        return <path d={buildOctagonPath(cx, cy, width, COUNT_BADGE_HEIGHT, COUNT_OCTAGON_CHAMFER)} fill="currentColor" />;
+        return <path d={buildOctagonPath(cx, cy, width, COUNT_BADGE_HEIGHT, COUNT_OCTAGON_CHAMFER)} />;
       }
-      return (
-        <rect
-          x={cx - width / 2}
-          y={cy - COUNT_BADGE_HEIGHT / 2}
-          width={width}
-          height={COUNT_BADGE_HEIGHT}
-          rx={COUNT_BADGE_RADIUS}
-          fill="currentColor"
-        />
-      );
+      return <rect x={cx - width / 2} y={cy - COUNT_BADGE_HEIGHT / 2} width={width} height={COUNT_BADGE_HEIGHT} rx={COUNT_BADGE_RADIUS} />;
     }
-
-    if (isAttentionOctagon) {
-      return (
-        <path
-          d={buildOctagonPath(
-            SYMBOL_BADGE_CENTER_X,
-            SYMBOL_BADGE_CENTER_Y,
-            SYMBOL_OCTAGON_SIZE,
-            SYMBOL_OCTAGON_SIZE,
-            SYMBOL_OCTAGON_CHAMFER
-          )}
-          fill="currentColor"
-        />
-      );
-    }
-
-    if (status === "unreachable") {
-      return (
-        <path
-          d={`M${SYMBOL_BADGE_CENTER_X} ${SYMBOL_BADGE_CENTER_Y - 7.5} L${SYMBOL_BADGE_CENTER_X + 8} ${SYMBOL_BADGE_CENTER_Y + 6.6} H${SYMBOL_BADGE_CENTER_X - 8} Z`}
-          stroke="currentColor"
-          strokeWidth="1.5"
-          strokeLinejoin="round"
-          fill="currentColor"
-        />
-      );
-    }
-
-    return <circle cx={SYMBOL_BADGE_CENTER_X} cy={SYMBOL_BADGE_CENTER_Y} r={SYMBOL_BADGE_RADIUS} fill="currentColor" />;
+    return renderSymbolBadgeFill(symbolSilhouette);
   };
 
   const usesTransparentKnockout = !badgeForeground && status !== "not_paired" && !reserveExternalCountCutout;
@@ -384,28 +301,27 @@ export function CompanionStatusIcon({
   return (
     <SvgIcon
       {...svgProps}
-      viewBox={isToolbar ? TOOLBAR_VIEW_BOX : INLINE_VIEW_BOX}
+      viewBox={isToolbar ? TOOLBAR_STATUS_VIEW_BOX : INLINE_STATUS_VIEW_BOX}
       data-companion-status={status}
       data-companion-shape={shapeAttribute}
       data-companion-symbol="plug"
       data-companion-count={hasVectorCount && countLabel ? countLabel : undefined}
       data-companion-syncing-arc={showOrbitalArc ? "true" : undefined}
       sx={[
-        isToolbar
-          ? {
-              width: TOOLBAR_ICON_CANVAS_SIZE_PX,
-              height: TOOLBAR_ICON_CANVAS_SIZE_PX,
-              fontSize: TOOLBAR_ICON_CANVAS_SIZE_PX,
-              overflow: "visible",
-              "& .sambee-companion-orbital-arc": {
-                transformOrigin: "0px 0px",
-                animation: `${orbitalSpin} ${ORBITAL_SPIN_DURATION} linear infinite`,
-                "@media (prefers-reduced-motion: reduce)": {
-                  animation: "none",
+        ...(isToolbar
+          ? [
+              TOOLBAR_CANVAS_ICON_SX,
+              {
+                "& .sambee-companion-orbital-arc": {
+                  transformOrigin: "0px 0px",
+                  animation: `${orbitalSpin} ${ORBITAL_SPIN_DURATION} linear infinite`,
+                  "@media (prefers-reduced-motion: reduce)": {
+                    animation: "none",
+                  },
                 },
               },
-            }
-          : {},
+            ]
+          : []),
         ...(Array.isArray(sx) ? sx : sx ? [sx] : []),
       ]}
     >
@@ -481,10 +397,12 @@ export function CompanionStatusIcon({
             {renderSymbolGlyph(status, "currentColor")}
           </g>
         ) : usesTransparentKnockout ? (
-          <g mask={`url(#${knockoutMaskId})`}>{renderSolidBadgeFill()}</g>
+          <g mask={`url(#${knockoutMaskId})`} fill="currentColor">
+            {renderSolidBadgeFill()}
+          </g>
         ) : (
           <>
-            {renderSolidBadgeFill()}
+            <g fill="currentColor">{renderSolidBadgeFill()}</g>
             {hasVectorCount && countMetrics ? (
               <g
                 transform={`translate(${countMetrics.cx} ${countMetrics.cy}) scale(${countMetrics.scale})`}
