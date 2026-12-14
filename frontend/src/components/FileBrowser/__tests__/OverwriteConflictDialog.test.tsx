@@ -1,7 +1,8 @@
 import { createTheme } from "@mui/material/styles";
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { renderWithStyles as render } from "../../../test/utils/renderWithStyles";
 import { type ConflictInfo, FileType } from "../../../types";
 import OverwriteConflictDialog from "../OverwriteConflictDialog";
 import { OVERWRITE_CONFLICT_STRINGS as S } from "../overwriteConflictStrings";
@@ -301,9 +302,14 @@ describe("OverwriteConflictDialog", () => {
     expect(
       screen.getByRole("radiogroup").compareDocumentPosition(targetName.closest(".MuiFormControl-root")!) & Node.DOCUMENT_POSITION_FOLLOWING
     ).toBeTruthy();
+    const continueButton = screen.getByRole("button", { name: S.BUTTON_CONTINUE });
     await user.clear(targetName);
+    expect(continueButton).toBeDisabled();
+    expect(continueButton).toHaveStyle({ pointerEvents: "none" });
     await user.type(targetName, "renamed.txt");
-    await user.click(screen.getByRole("button", { name: S.BUTTON_CONTINUE }));
+    expect(continueButton).toBeEnabled();
+    expect(window.getComputedStyle(continueButton).pointerEvents).not.toBe("none");
+    await user.click(continueButton);
 
     expect(onResolve).toHaveBeenCalledWith({ resolution: "rename", applyToAll: false, targetName: "renamed.txt" });
   });
