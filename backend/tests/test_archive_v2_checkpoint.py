@@ -17,7 +17,7 @@ from app.services.archive.v2_checkpoint import (
     validate_v2_extraction_checkpoint,
 )
 
-INVALID_CHECKPOINTS_PATH = Path(__file__).resolve().parents[2] / "archive-contract" / "v2" / "fixtures" / "invalid-checkpoints-v2.json"
+INVALID_CHECKPOINTS_PATH = Path(__file__).resolve().parents[2] / "shared" / "archive-contract" / "v2" / "fixtures" / "invalid-checkpoints-v2.json"
 
 
 def test_canonical_v2_timestamp_uses_utc_z_suffix() -> None:

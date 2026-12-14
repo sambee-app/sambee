@@ -9488,7 +9488,7 @@ mod tests {
     #[tokio::test]
     async fn local_streamed_destination_publishes_only_after_complete_body() {
         let corpus_path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../archive-contract/v2/fixtures/browser-file-publish-scenarios-v2.json");
+            .join("../../shared/archive-contract/v2/fixtures/browser-file-publish-scenarios-v2.json");
         let corpus: serde_json::Value = serde_json::from_slice(&std::fs::read(corpus_path).unwrap()).unwrap();
         let scenario = &corpus["staged_publish"];
         let directory = tempfile::tempdir().expect("temporary transfer directory should be created");
@@ -9692,7 +9692,7 @@ mod tests {
     #[tokio::test]
     async fn local_streamed_destination_discards_a_truncated_body() {
         let corpus_path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../archive-contract/v2/fixtures/browser-file-publish-scenarios-v2.json");
+            .join("../../shared/archive-contract/v2/fixtures/browser-file-publish-scenarios-v2.json");
         let corpus: serde_json::Value = serde_json::from_slice(&std::fs::read(corpus_path).unwrap()).unwrap();
         let scenario = &corpus["staged_publish"];
         let directory = tempfile::tempdir().expect("temporary transfer directory should be created");
@@ -9800,7 +9800,7 @@ mod tests {
 
     fn relay_control_payload_example(name: &str) -> serde_json::Value {
         let fixture: serde_json::Value = serde_json::from_str(include_str!(
-            "../../../../archive-contract/v2/fixtures/relay-control-payloads-v2.json"
+            "../../../../shared/archive-contract/v2/fixtures/relay-control-payloads-v2.json"
         ))
         .expect("relay control payload fixture should be valid JSON");
         assert_eq!(fixture["version"], 2);
@@ -9815,7 +9815,7 @@ mod tests {
 
     fn expected_topology_trace(case_name: &str) -> serde_json::Value {
         let fixture: serde_json::Value = serde_json::from_str(include_str!(
-            "../../../../archive-contract/v2/fixtures/topology-execution-traces-v2.json"
+            "../../../../shared/archive-contract/v2/fixtures/topology-execution-traces-v2.json"
         ))
         .expect("topology trace fixture should be valid JSON");
         fixture["cases"]
@@ -9830,7 +9830,7 @@ mod tests {
     #[test]
     fn companion_topology_fixtures_resolve_through_the_production_plan() {
         let fixture: serde_json::Value = serde_json::from_str(include_str!(
-            "../../../../archive-contract/v2/fixtures/topology-execution-traces-v2.json"
+            "../../../../shared/archive-contract/v2/fixtures/topology-execution-traces-v2.json"
         ))
         .expect("topology trace fixture should be valid JSON");
         for case in fixture["cases"]
@@ -10286,7 +10286,7 @@ mod tests {
 
     async fn spawn_fixture_relay_server(case_name: &str) -> FixtureRelayServer {
         let fixture: serde_json::Value = serde_json::from_str(include_str!(
-            "../../../../archive-contract/v2/fixtures/topology-execution-traces-v2.json"
+            "../../../../shared/archive-contract/v2/fixtures/topology-execution-traces-v2.json"
         ))
         .expect("topology trace fixture should be valid JSON");
         let case = fixture["cases"]
@@ -10332,7 +10332,7 @@ mod tests {
 
     fn mixed_creation_trajectory_cases() -> Vec<serde_json::Value> {
         let fixture: serde_json::Value = serde_json::from_str(include_str!(
-            "../../../../archive-contract/v2/fixtures/topology-execution-traces-v2.json"
+            "../../../../shared/archive-contract/v2/fixtures/topology-execution-traces-v2.json"
         ))
         .expect("topology trace fixture should be valid JSON");
         fixture["trajectory_cases"]
@@ -10346,7 +10346,7 @@ mod tests {
 
     fn creation_corpus_scenario(name: &str) -> serde_json::Value {
         let corpus: serde_json::Value = serde_json::from_str(include_str!(
-            "../../../../archive-contract/v2/fixtures/creation-trajectory-scenarios-v2.json"
+            "../../../../shared/archive-contract/v2/fixtures/creation-trajectory-scenarios-v2.json"
         ))
         .expect("creation trajectory corpus should be valid JSON");
         corpus["scenarios"]
@@ -10471,7 +10471,7 @@ mod tests {
     #[test]
     fn topology_trace_fixture_assigns_mixed_execution_to_companion_relay_coordinators() {
         let fixture: serde_json::Value = serde_json::from_str(include_str!(
-            "../../../../archive-contract/v2/fixtures/topology-execution-traces-v2.json"
+            "../../../../shared/archive-contract/v2/fixtures/topology-execution-traces-v2.json"
         ))
         .expect("topology trace fixture should be valid JSON");
         assert_eq!(fixture["version"], 2);
@@ -10530,11 +10530,11 @@ mod tests {
             assert!(required_mixed_extraction_faults.iter().all(|fault| declared_faults.contains(fault)));
         }
         let creation_corpus: serde_json::Value = serde_json::from_str(include_str!(
-            "../../../../archive-contract/v2/fixtures/creation-trajectory-scenarios-v2.json"
+            "../../../../shared/archive-contract/v2/fixtures/creation-trajectory-scenarios-v2.json"
         ))
         .expect("creation trajectory corpus should be valid JSON");
         let extraction_corpus: serde_json::Value = serde_json::from_str(include_str!(
-            "../../../../archive-contract/v2/fixtures/extraction-trajectory-scenarios-v2.json"
+            "../../../../shared/archive-contract/v2/fixtures/extraction-trajectory-scenarios-v2.json"
         ))
         .expect("extraction trajectory corpus should be valid JSON");
         let corpus_scenarios = [("create", &creation_corpus), ("extract", &extraction_corpus)];
@@ -10560,9 +10560,10 @@ mod tests {
 
     #[test]
     fn v2_relay_binding_fixture_matches_companion_route_bindings() {
-        let fixture: serde_json::Value =
-            serde_json::from_str(include_str!("../../../../archive-contract/v2/fixtures/relay-bindings-v2.json"))
-                .expect("relay binding fixture should be valid JSON");
+        let fixture: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../shared/archive-contract/v2/fixtures/relay-bindings-v2.json"
+        ))
+        .expect("relay binding fixture should be valid JSON");
         assert_eq!(fixture["version"], 2);
         let fixture_bindings = fixture["bindings"]
             .as_array()
@@ -10920,7 +10921,7 @@ mod tests {
     #[tokio::test]
     async fn actual_relay_creation_coordinator_dispatches_every_mixed_fault() {
         let fixture: serde_json::Value = serde_json::from_str(include_str!(
-            "../../../../archive-contract/v2/fixtures/topology-execution-traces-v2.json"
+            "../../../../shared/archive-contract/v2/fixtures/topology-execution-traces-v2.json"
         ))
         .expect("topology trace fixture should be valid JSON");
         let cases = fixture["cases"]
@@ -11060,7 +11061,7 @@ mod tests {
     async fn mixed_creation_trajectory_matrix_dispatches_actual_coordinators() {
         let trajectories = mixed_creation_trajectory_cases();
         let topology_fixture: serde_json::Value = serde_json::from_str(include_str!(
-            "../../../../archive-contract/v2/fixtures/topology-execution-traces-v2.json"
+            "../../../../shared/archive-contract/v2/fixtures/topology-execution-traces-v2.json"
         ))
         .expect("topology trace fixture should be valid JSON");
         let expected_cases = topology_fixture["trajectory_cases"]

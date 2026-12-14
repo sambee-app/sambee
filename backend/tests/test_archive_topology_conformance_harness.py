@@ -72,11 +72,11 @@ TOPOLOGY_CASES = (
 )
 BACKEND_TOPOLOGY_CASES = tuple(case for case in TOPOLOGY_CASES if case.driver == ArchiveExecutionDriver.BACKEND)
 WORKSPACE_ROOT = Path(__file__).resolve().parents[2]
-EXTRACTION_TRAJECTORY_CORPUS_PATH = WORKSPACE_ROOT / "archive-contract" / "v2" / "fixtures" / "extraction-trajectory-scenarios-v2.json"
-CREATION_TRAJECTORY_CORPUS_PATH = WORKSPACE_ROOT / "archive-contract" / "v2" / "fixtures" / "creation-trajectory-scenarios-v2.json"
-TOPOLOGY_TRACE_FIXTURE_PATH = WORKSPACE_ROOT / "archive-contract" / "v2" / "fixtures" / "topology-execution-traces-v2.json"
-TRAJECTORY_TRACE_FIXTURE_PATH = WORKSPACE_ROOT / "archive-contract" / "v2" / "fixtures" / "topology-trajectory-traces-v2.json"
-TARGET_WRITE_CORPUS_PATH = WORKSPACE_ROOT / "archive-contract" / "v2" / "fixtures" / "target-write-resolution-scenarios-v2.json"
+EXTRACTION_TRAJECTORY_CORPUS_PATH = WORKSPACE_ROOT / "shared" / "archive-contract" / "v2" / "fixtures" / "extraction-trajectory-scenarios-v2.json"
+CREATION_TRAJECTORY_CORPUS_PATH = WORKSPACE_ROOT / "shared" / "archive-contract" / "v2" / "fixtures" / "creation-trajectory-scenarios-v2.json"
+TOPOLOGY_TRACE_FIXTURE_PATH = WORKSPACE_ROOT / "shared" / "archive-contract" / "v2" / "fixtures" / "topology-execution-traces-v2.json"
+TRAJECTORY_TRACE_FIXTURE_PATH = WORKSPACE_ROOT / "shared" / "archive-contract" / "v2" / "fixtures" / "topology-trajectory-traces-v2.json"
+TARGET_WRITE_CORPUS_PATH = WORKSPACE_ROOT / "shared" / "archive-contract" / "v2" / "fixtures" / "target-write-resolution-scenarios-v2.json"
 
 
 def _load_trajectory_scenarios(path: Path) -> tuple[dict[str, Any], ...]:

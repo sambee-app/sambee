@@ -14,9 +14,9 @@ from app.api.archive_operations import v2_router
 from app.models.connection import Connection
 
 WORKSPACE_ROOT = Path(__file__).resolve().parents[2]
-ROUTE_BINDINGS_PATH = WORKSPACE_ROOT / "archive-contract" / "v2" / "route-bindings.json"
-SCHEMA_PATH = WORKSPACE_ROOT / "archive-contract" / "v2" / "schema.json"
-CUTOVER_REJECTIONS_PATH = WORKSPACE_ROOT / "archive-contract" / "v2" / "fixtures" / "cutover-rejections-v2.json"
+ROUTE_BINDINGS_PATH = WORKSPACE_ROOT / "shared" / "archive-contract" / "v2" / "route-bindings.json"
+SCHEMA_PATH = WORKSPACE_ROOT / "shared" / "archive-contract" / "v2" / "schema.json"
+CUTOVER_REJECTIONS_PATH = WORKSPACE_ROOT / "shared" / "archive-contract" / "v2" / "fixtures" / "cutover-rejections-v2.json"
 COMPANION_ROUTER_PATH = WORKSPACE_ROOT / "companion" / "src-tauri" / "src" / "server" / "mod.rs"
 HTTP_METHODS = frozenset({"GET", "POST", "PUT", "DELETE"})
 BACKEND_PREFIX = "/api/archive"

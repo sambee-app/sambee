@@ -57,4 +57,4 @@ Formatting and linting are part of the project contract: use Ruff for Python, Bi
 
 ## License
 
-By contributing to this repository, you agree that your contributions are licensed under the project's [MIT License](LICENSE).
+By contributing to this repository, you agree that your contributions are licensed under the project's [MIT License](../LICENSE).

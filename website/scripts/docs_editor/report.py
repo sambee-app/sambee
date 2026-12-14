@@ -22,15 +22,15 @@ from .core import (
 
 DEFAULT_REPORT_FILENAME = "docs-structure-report.html"
 DEFAULT_REPORT_RELATIVE_PATH = (
-    Path("website-meta") / "docs-reports" / DEFAULT_REPORT_FILENAME
+    Path("website") / "meta" / "docs-reports" / DEFAULT_REPORT_FILENAME
 )
 
 
 def default_report_output(website_dir: Path) -> Path:
     """Return the default committed report path for one website root."""
     return (
-        website_dir.resolve().parent
-        / "website-meta"
+        website_dir.resolve()
+        / "meta"
         / "docs-reports"
         / DEFAULT_REPORT_FILENAME
     )
@@ -1309,7 +1309,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--output",
         type=Path,
-        help="output HTML path (defaults to website-meta/docs-reports/docs-structure-report.html)",
+        help="output HTML path (defaults to website/meta/docs-reports/docs-structure-report.html)",
     )
     parser.add_argument(
         "--check",

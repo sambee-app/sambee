@@ -92,7 +92,7 @@ class _Source:
 @pytest.mark.asyncio
 async def test_selected_roots_have_no_source_parent_and_preserve_empty_directories(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     scenario = json.loads(
-        (Path(__file__).resolve().parents[2] / "archive-contract/v2/fixtures/temporary-download-scenarios-v2.json").read_text()
+        (Path(__file__).resolve().parents[2] / "shared/archive-contract/v2/fixtures/temporary-download-scenarios-v2.json").read_text()
     )["physical_selection"]
     monkeypatch.setattr(temporary_download, "ARTIFACT_DIRECTORY", tmp_path)
     artifact = await create_temporary_download(_Source(), scenario["roots"], 1024 * 1024)
@@ -107,7 +107,7 @@ async def test_selected_roots_have_no_source_parent_and_preserve_empty_directori
 @pytest.mark.asyncio
 async def test_limit_failure_deletes_owned_artifact(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     scenario = json.loads(
-        (Path(__file__).resolve().parents[2] / "archive-contract/v2/fixtures/temporary-download-scenarios-v2.json").read_text()
+        (Path(__file__).resolve().parents[2] / "shared/archive-contract/v2/fixtures/temporary-download-scenarios-v2.json").read_text()
     )["physical_selection"]
     monkeypatch.setattr(temporary_download, "ARTIFACT_DIRECTORY", tmp_path)
     with pytest.raises(TemporaryArchiveSizeLimitExceeded):
@@ -118,7 +118,7 @@ async def test_limit_failure_deletes_owned_artifact(tmp_path: Path, monkeypatch:
 @pytest.mark.asyncio
 async def test_cancelled_selection_leaves_no_owned_artifact(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     scenario = json.loads(
-        (Path(__file__).resolve().parents[2] / "archive-contract/v2/fixtures/temporary-download-scenarios-v2.json").read_text()
+        (Path(__file__).resolve().parents[2] / "shared/archive-contract/v2/fixtures/temporary-download-scenarios-v2.json").read_text()
     )["physical_selection"]
     monkeypatch.setattr(temporary_download, "ARTIFACT_DIRECTORY", tmp_path)
 

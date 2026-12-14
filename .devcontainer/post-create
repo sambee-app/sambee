@@ -23,7 +23,7 @@ echo "🚀 Setting up Sambee development environment..."
 
 # Setup Git hooks for automatic commit tracking
 echo "🔧 Configuring Git hooks..."
-git config core.hooksPath .githooks
+git config core.hooksPath scripts/githooks
 echo "✓ Git hooks configured"
 
 # Fix cache directory ownership if it exists and is owned by root

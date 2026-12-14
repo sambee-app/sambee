@@ -18,7 +18,7 @@ from app.services.archive.live_extraction import (
 )
 from app.services.archive.zip_reader import ArchiveFormatError, ZipReader
 
-ARCHIVE_TESTDATA_ROOT = Path(__file__).resolve().parents[2] / "archive_testdata"
+ARCHIVE_TESTDATA_ROOT = Path(__file__).resolve().parents[2] / "shared" / "archive_testdata"
 
 
 class MemoryRandomAccessReader:

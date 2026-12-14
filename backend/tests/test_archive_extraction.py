@@ -32,11 +32,11 @@ from app.services.archive.target_write import (
 from app.services.archive.zip_reader import ZipReader
 
 WORKSPACE_ROOT = Path(__file__).resolve().parents[2]
-ARCHIVE_TESTDATA_ROOT = WORKSPACE_ROOT / "archive_testdata"
-EXTRACTION_OUTCOME_CORPUS_PATH = WORKSPACE_ROOT / "archive-contract" / "v2" / "fixtures" / "extraction-outcome-scenarios-v2.json"
-TARGET_WRITE_CORPUS_PATH = WORKSPACE_ROOT / "archive-contract" / "v2" / "fixtures" / "target-write-resolution-scenarios-v2.json"
-TOPOLOGY_TRACE_FIXTURE_PATH = WORKSPACE_ROOT / "archive-contract" / "v2" / "fixtures" / "topology-execution-traces-v2.json"
-ARCHIVE_CONTRACT_SCHEMA_PATH = WORKSPACE_ROOT / "archive-contract" / "v2" / "schema.json"
+ARCHIVE_TESTDATA_ROOT = WORKSPACE_ROOT / "shared" / "archive_testdata"
+EXTRACTION_OUTCOME_CORPUS_PATH = WORKSPACE_ROOT / "shared" / "archive-contract" / "v2" / "fixtures" / "extraction-outcome-scenarios-v2.json"
+TARGET_WRITE_CORPUS_PATH = WORKSPACE_ROOT / "shared" / "archive-contract" / "v2" / "fixtures" / "target-write-resolution-scenarios-v2.json"
+TOPOLOGY_TRACE_FIXTURE_PATH = WORKSPACE_ROOT / "shared" / "archive-contract" / "v2" / "fixtures" / "topology-execution-traces-v2.json"
+ARCHIVE_CONTRACT_SCHEMA_PATH = WORKSPACE_ROOT / "shared" / "archive-contract" / "v2" / "schema.json"
 
 
 class MemoryRandomReader:

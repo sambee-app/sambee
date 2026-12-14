@@ -4,7 +4,7 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 readonly REPO_ROOT
 readonly GUARD_SCRIPT_NAME="$(basename "$0")"
-readonly V2_TOPOLOGY_COMPATIBILITY_MATRIX="$REPO_ROOT/archive-contract/v2/fixtures/topology-operation-compatibility-matrix-v2.json"
+readonly V2_TOPOLOGY_COMPATIBILITY_MATRIX="$REPO_ROOT/shared/archive-contract/v2/fixtures/topology-operation-compatibility-matrix-v2.json"
 readonly -a PRODUCTION_ARCHIVE_PATHS=(
     "$REPO_ROOT/backend/app"
     "$REPO_ROOT/frontend/src"
@@ -33,14 +33,14 @@ fail_if_path_exists() {
 
 fail_if_v1_fixture_artifact_exists() {
     local artifact
-    artifact="$(find "$REPO_ROOT/archive_testdata" -maxdepth 1 -type f -iname '*v1*' -print -quit)"
+    artifact="$(find "$REPO_ROOT/shared/archive_testdata" -maxdepth 1 -type f -iname '*v1*' -print -quit)"
     if [[ -n "$artifact" ]]; then
         echo "Archive V2 cutover guard failed: retired V1 archive fixture artifact: ${artifact}" >&2
         exit 1
     fi
 }
 
-fail_if_path_exists "retired V1 archive contract directory" "$REPO_ROOT/archive-contract/v1"
+fail_if_path_exists "retired V1 archive contract directory" "$REPO_ROOT/shared/archive-contract/v1"
 fail_if_v1_fixture_artifact_exists
 fail_if_found "V2 topology matrix retains V1 migration language" \
     'legacy_source_only|retirement_condition|V1|v1' \

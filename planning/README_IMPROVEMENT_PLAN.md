@@ -423,9 +423,13 @@ A: keep comparision pages on the website only
 
 5. **Planning folder (`documentation_planning/`):** Keep `documentation_planning/` at the repository root (24 root entries after Level A), or move it to `.github/planning/` (23 root entries) and update the planning-folder convention?
 
-
+A:
+- Rename `documentation_planning/` to `planning/` but leave it in the root
+- Update the planning folder convention
 
 6. **Level A scope:** Run all three rollout steps (README + Step 2 low-risk moves + Step 3 `website-meta` & `archive-*` moves), or stop after Step 2 to avoid touching archive tests and Companion Rust paths?
+
+A: run all three rollout steps
 
 ---
 

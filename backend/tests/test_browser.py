@@ -35,7 +35,7 @@ from app.services.preprocessor import PreprocessorFileTooLargeError
 from app.storage.smb_errors import SMBMutationUncertain
 
 PUBLISH_CONTRACT = json.loads(
-    (Path(__file__).resolve().parents[2] / "archive-contract/v2/fixtures/browser-file-publish-scenarios-v2.json").read_text()
+    (Path(__file__).resolve().parents[2] / "shared/archive-contract/v2/fixtures/browser-file-publish-scenarios-v2.json").read_text()
 )["staged_publish"]
 
 
