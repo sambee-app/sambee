@@ -162,7 +162,7 @@ The browser's launch message reports only URI dispatch. It never supplies launch
 
 Passive status checks reuse the last digest only if the local file identity and change information still match. The **Background Sync** dialog invalidates removal details and confirmation if that version changes. Before removal or discard, Companion verifies the file again on a protected handle.
 
-Companion rebuilds storage usage from disk and keeps active reservations in memory. The active budget comes from the server-managed `native_edit` policy (`native-edit-policy.json`) once synced for the current settings authority; before sync (or after authority switches away), Companion preserves any existing valid `storage-accounting.json` budget as an unmanaged fallback and defaults to 32 GiB when missing or unreadable (never `0`), clearing stale `StorageBudgetInvalid` attention once a valid budget is active. Companion Preferences displays a read-only **Native Editing** summary instead of a local budget input.
+Companion rebuilds storage usage from disk and keeps active reservations in memory. The active budget comes from the server-managed `native_edit` policy (`native-edit-policy.json`) once synced for the current settings authority; before sync (or after authority switches away), Companion preserves any existing valid `storage-accounting.json` budget as an unmanaged fallback and defaults to 32 GiB when missing or unreadable (never `0`), clearing stale `StorageBudgetInvalid` attention once a valid budget is active. Companion Preferences displays a read-only **Native editing** summary instead of a local budget input.
 
 ## Legacy Manual Sessions
 

@@ -122,7 +122,7 @@ async fn scoped_session(runtime: &AutomaticNativeEditRuntime, session_id: &str) 
         .collect::<Vec<_>>();
     if matches.len() != 1 {
         return Err(AutomaticRuntimeError::Rejected(
-            "The requested retained copy is unavailable. Refresh Companion status and try again.".to_string(),
+            "The requested retained copy is unavailable. Refresh the status in Background Sync and try again.".to_string(),
         ));
     }
     Ok(matches.remove(0))
@@ -365,7 +365,7 @@ pub async fn resume_native_edit_editing_session(app: AppHandle, session_id: Stri
             let _ = app.shell().open(&session.server_url, None);
         }
         return Err(
-            "Sign in to Sambee in your browser and open Companion status or reopen this file to refresh background authorization."
+            "Sign in to Sambee in your browser and open Background Sync or reopen this file to refresh background authorization."
                 .to_string(),
         );
     }
@@ -509,7 +509,7 @@ pub async fn keep_native_edit_local_only(app: AppHandle, session_id: String) -> 
         .await
         .map_err(|error| error.to_string())?;
     let snapshot = latest_snapshot(&snapshots, |state| matches!(state, SnapshotDeliveryState::Uncertain { .. }))
-        .ok_or_else(|| "The uncertain publication is no longer available. Refresh Companion status.".to_string())?;
+        .ok_or_else(|| "The uncertain publication is no longer available. Refresh the status in Background Sync.".to_string())?;
     let SnapshotDeliveryState::Uncertain { attempt, .. } = &snapshot.state else {
         return Err("The publication result is not uncertain.".to_string());
     };

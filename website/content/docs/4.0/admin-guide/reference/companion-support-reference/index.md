@@ -59,7 +59,7 @@ Administrators configure Companion native editing policy in **Settings** > **Adm
 | **Automatic cleanup retention (hours)** | `8` | `1`–`720` | Hours of inactivity before Companion removes a confirmed-clean local copy. |
 | **Storage budget (GiB)** | `32` | `1`–`4096` | Maximum local storage Companion reserves for SMB working copies and snapshots. |
 
-Sambee delivers these values automatically through the shared Companion settings pipeline (`native_edit` section). Companion Preferences displays a read-only **Native Editing** summary (disk usage vs. budget and automatic cleanup state) instead of a local budget input.
+Sambee delivers these values automatically through the shared Companion settings pipeline (`native_edit` section). **Native editing** in Companion Preferences shows disk usage, the budget, and the automatic cleanup state. To see which server manages the settings, check **Settings source** under **Managed settings**.
 
 Safety rules for automatic cleanup:
 

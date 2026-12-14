@@ -2,16 +2,16 @@
   "native": {
     "trayPreferences": "Préférences…",
     "trayQuit": "Quitter Sambee Companion",
-    "preferencesTitle": "Sambee Companion — Préférences",
-    "pairingTitle": "Sambee Companion — Demande d’association",
-    "appPickerTitle": "Sambee Companion — Choisir une application",
+    "preferencesTitle": "Sambee Companion : Préférences",
+    "pairingTitle": "Sambee Companion : Demande d’association",
+    "appPickerTitle": "Sambee Companion : Choisir une application",
     "authenticationTitle": "Authentification Sambee",
     "trayStatusAttention": "Synchronisation en arrière-plan · Action requise ({{count}})",
     "trayStatusSyncing": "Synchronisation en arrière-plan · Synchronisation ({{count}})",
     "trayStatusWaiting": "Synchronisation en arrière-plan · En attente de synchronisation ({{count}})",
     "trayStatusWatching": "Synchronisation en arrière-plan · Surveillance ({{count}})",
     "trayStatusReady": "Synchronisation en arrière-plan · Prêt",
-    "statusTitle": "Sambee Companion — État de Companion",
+    "backgroundSyncTitle": "Sambee Companion : Synchronisation en arrière-plan",
     "nativeExportDialogTitle": "Export edited copy"
   },
   "pairing": {
@@ -83,7 +83,6 @@
       "unavailable": "Les règles de recherche de dossiers ne sont pas disponibles. Patientez un instant et actualisez leur état, ou redémarrez Companion.",
       "active": "Le serveur associé gère les paramètres de Companion. Associez un autre serveur pour lui confier la gestion.",
       "defaults": "Aucun serveur de gestion n’est sélectionné. Les paramètres par défaut ou les derniers paramètres valides restent actifs. Associez le serveur de votre choix.",
-      "owner": "Serveur de gestion",
       "revision": "Révision active",
       "refresh": "Actualiser l’état des règles"
     },
@@ -149,13 +148,14 @@
       "hint": "Géré par votre administrateur Sambee dans Paramètres > Administration > Édition native.",
       "status": "{{used}} GiB used of {{budget}} GiB",
       "unavailable": "L’état du stockage d’édition native est indisponible. Redémarrez Companion et réessayez.",
-      "openStatus": "Open Companion status",
+      "openStatus": "Ouvrir Synchronisation en arrière-plan",
       "storageLabel": "Utilisation du stockage",
       "cleanupLabel": "Nettoyage automatique",
       "usedOnly": "{{used}} Gio utilisés",
       "cleanupEnabled": "Activé ({{hours}} heures d’inactivité)",
       "cleanupDisabled": "Désactivé par la politique du serveur",
-      "cleanupWaiting": "Désactivé jusqu’à la synchronisation avec le serveur"
+      "cleanupWaiting": "Désactivé jusqu’à la synchronisation avec le serveur",
+      "openStatusFailed": "Impossible d’ouvrir Synchronisation en arrière-plan. Réessayez depuis le menu Companion dans la zone de notification."
     }
   },
   "common": {
@@ -166,9 +166,9 @@
     }
   },
   "nativeEditStatus": {
-    "title": "État de Companion",
+    "title": "Synchronisation en arrière-plan",
     "subtitle": "État de la synchronisation des fichiers SMB que vous ouvrez dans des applications de bureau.",
-    "loading": "Loading Companion status…",
+    "loading": "Chargement de l’état de la synchronisation en arrière-plan…",
     "runtimeUnavailable": "L’état de la synchronisation en arrière-plan est indisponible. Les lecteurs locaux et la sélection d’applications de bureau restent disponibles.",
     "windowsOnly": "La modification automatique des fichiers partagés dans les applications de bureau nécessite Windows. La modification sur les lecteurs locaux reste disponible.",
     "summary": "Companion suit les copies locales même lorsque Sambee est fermé.",
@@ -282,14 +282,14 @@
       "keep_local_copy_only": "Garder uniquement la copie locale",
       "remove_local_copy": "Supprimer la copie locale",
       "remove_stopped_local_copies": "Supprimer les copies locales",
-      "refresh": "Refresh",
-      "refreshing": "Refreshing…",
+      "refresh": "Actualiser l’état",
+      "refreshing": "Actualisation de l’état…",
       "working": "Working…",
       "discard_local_edits": "Ignorer les modifications locales",
       "resume_editing_session": "Reprendre la modification"
     },
     "messages": {
-      "copyChanged": "La copie locale a changé. Actualisez l’état de Companion et examinez le fichier avant de continuer.",
+      "copyChanged": "La copie locale a changé. Actualisez l’état dans Synchronisation en arrière-plan et examinez le fichier avant de continuer.",
       "waitingForApp": "En attente de la fin de l’enregistrement par l’application. La synchronisation réessaie automatiquement ; fermer le fichier peut aider.",
       "uncertainPublication": "Sambee n’a pas pu confirmer si votre dernier enregistrement s’est terminé. Companion peut vérifier l’état de l’enregistrement sans téléverser à nouveau.",
       "localOnly": "La synchronisation est mise en pause en mode local uniquement. Les nouveaux enregistrements ne seront pas téléversés automatiquement.",

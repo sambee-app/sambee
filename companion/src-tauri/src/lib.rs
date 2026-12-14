@@ -97,8 +97,8 @@ fn show_main_window_view(app: &tauri::AppHandle, event: &'static str) {
 /// ID used for the system tray icon, allowing retrieval via `app.tray_by_id()`.
 const TRAY_ICON_ID: &str = "sambee-main";
 
-/// Human-readable name used for the OS autostart entry.
-const AUTOSTART_APP_NAME: &str = "Sambee Companion";
+// localization-lint-ignore: Sambee Companion is the product name.
+const COMPANION_APP_NAME: &str = "Sambee Companion";
 
 /// CLI flag added when the app is launched automatically at sign-in.
 const AUTOSTART_LAUNCH_ARG: &str = "--from-autostart";
@@ -238,10 +238,9 @@ impl ThemeState {
 fn show_deep_link_error(app: &tauri::AppHandle, message: &str) {
     use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 
-    let title = native_i18n::NativeLocale::from_app(app).text("statusTitle");
     app.dialog()
         .message(message)
-        .title(title)
+        .title(COMPANION_APP_NAME)
         .kind(MessageDialogKind::Error)
         .show(|_| {});
 }
@@ -323,16 +322,17 @@ fn setup_system_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>>
                 .cloned()
                 .unwrap_or_else(|| tauri::image::Image::new(&[], 0, 0)),
         )
-        // localization-lint-ignore: Sambee Companion is the product name.
-        .tooltip("Sambee Companion")
+        .tooltip(COMPANION_APP_NAME)
         .menu(&menu)
         .on_menu_event(|app, event| {
             if event.id() == TRAY_MENU_QUIT {
                 info!("Quit requested from system tray");
                 app.exit(0);
             } else if event.id() == TRAY_MENU_STATUS {
-                info!("Companion status requested from system tray");
-                show_status_window(app);
+                info!("Background Sync requested from system tray");
+                if let Err(error) = show_status_window(app) {
+                    error!("Failed to open Background Sync from the system tray: {error}");
+                }
             } else if event.id() == TRAY_MENU_PREFERENCES {
                 info!("Preferences requested from system tray");
                 show_preferences_window(app);
@@ -446,25 +446,26 @@ pub(crate) fn show_preferences_window(app: &tauri::AppHandle) {
 }
 
 /// Open the reusable main window and show durable native-edit status.
-pub(crate) fn show_status_window(app: &tauri::AppHandle) {
-    let title = native_i18n::NativeLocale::from_app(app).text("statusTitle");
+pub(crate) fn show_status_window(app: &tauri::AppHandle) -> tauri::Result<()> {
+    let title = native_i18n::NativeLocale::from_app(app).text("backgroundSyncTitle");
     let created = if let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) {
-        let _ = window.set_resizable(true);
-        let _ = window.set_maximizable(false);
-        let _ = window.set_closable(true);
-        let _ = window.set_always_on_top(false);
-        let _ = window.set_size(tauri::Size::Logical(tauri::LogicalSize {
+        window.set_resizable(true)?;
+        window.set_maximizable(false)?;
+        window.set_minimizable(true)?;
+        window.set_closable(true)?;
+        window.set_always_on_top(false)?;
+        window.set_size(tauri::Size::Logical(tauri::LogicalSize {
             width: STATUS_WIDTH,
             height: STATUS_HEIGHT,
-        }));
-        let _ = window.set_title(title);
-        let _ = window.center();
-        let _ = window.unminimize();
-        let _ = window.show();
-        let _ = window.set_focus();
+        }))?;
+        window.set_title(title)?;
+        window.center()?;
+        window.unminimize()?;
+        window.show()?;
+        window.set_focus()?;
         false
     } else {
-        match tauri::WebviewWindowBuilder::new(app, MAIN_WINDOW_LABEL, tauri::WebviewUrl::App("/".into()))
+        tauri::WebviewWindowBuilder::new(app, MAIN_WINDOW_LABEL, tauri::WebviewUrl::App("/".into()))
             .title(title)
             .inner_size(STATUS_WIDTH, STATUS_HEIGHT)
             .resizable(true)
@@ -473,14 +474,8 @@ pub(crate) fn show_status_window(app: &tauri::AppHandle) {
             .fullscreen(false)
             .center()
             .focused(true)
-            .build()
-        {
-            Ok(_) => true,
-            Err(error) => {
-                error!("Failed to create Companion status window: {error}");
-                return;
-            }
-        }
+            .build()?;
+        true
     };
 
     let delay = if created {
@@ -496,6 +491,7 @@ pub(crate) fn show_status_window(app: &tauri::AppHandle) {
             let _ = app_handle.emit_to(MAIN_WINDOW_LABEL, "apply-theme", &theme);
         }
     });
+    Ok(())
 }
 
 /// Create (or focus) the dedicated pairing window and emit `show-pairing`
@@ -664,7 +660,7 @@ pub(crate) fn refresh_native_localization(app: &tauri::AppHandle) {
             MAIN_WINDOW_LABEL => match window.title() {
                 Ok(title) if native_i18n::NativeLocale::is_title("appPickerTitle", &title) => "appPickerTitle",
                 Ok(title) if native_i18n::NativeLocale::is_title("preferencesTitle", &title) => "preferencesTitle",
-                Ok(title) if native_i18n::NativeLocale::is_title("statusTitle", &title) => "statusTitle",
+                Ok(title) if native_i18n::NativeLocale::is_title("backgroundSyncTitle", &title) => "backgroundSyncTitle",
                 _ => continue,
             },
             PAIRING_WINDOW_LABEL => "pairingTitle",
@@ -734,7 +730,7 @@ pub fn run() {
         .plugin(tauri_plugin_deep_link::init())
         .plugin(
             tauri_plugin_autostart::Builder::new()
-                .app_name(AUTOSTART_APP_NAME)
+                .app_name(COMPANION_APP_NAME)
                 .args([AUTOSTART_LAUNCH_ARG])
                 .build(),
         )
@@ -777,6 +773,7 @@ pub fn run() {
             commands::pairing::unpair_origin,
             commands::update::check_for_companion_update,
             commands::update::install_companion_update,
+            commands::window::open_background_sync,
             commands::window::hide_window,
             logging::log_from_frontend,
         ])

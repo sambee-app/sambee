@@ -32,6 +32,7 @@
   --companion-btn-danger-border: var(--danger-text, #991b1b);
   --companion-btn-primary-shadow-rest: 0 2px 8px rgba(31, 38, 43, 0.16);
   --companion-btn-primary-shadow-hover: 0 6px 14px rgba(31, 38, 43, 0.22);
+  --companion-section-bg: color-mix(in srgb, var(--text-primary, #1f262b) 4%, var(--bg-default, #fbf9f4));
 
   color: var(--text-primary, #1f262b);
   background-color: var(--bg-default, #fbf9f4);
@@ -67,6 +68,32 @@ h1 {
 
 p {
   color: var(--text-secondary, #1f262bb3);
+}
+
+.companion-window-title {
+  margin: 0;
+  font-size: 1.125rem;
+  font-weight: 700;
+}
+
+.companion-action-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.companion-action-row__content {
+  flex: 1 1 15rem;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.companion-action-row > .companion-action-row__action {
+  inline-size: fit-content;
+  max-inline-size: 100%;
+  margin-inline-start: auto;
+  overflow-wrap: anywhere;
 }
 
 .dialog-btn,
@@ -231,6 +258,7 @@ p {
 html[data-theme="dark"] {
   --companion-btn-primary-shadow-rest: 0 2px 10px rgba(0, 0, 0, 0.34);
   --companion-btn-primary-shadow-hover: 0 6px 18px rgba(0, 0, 0, 0.42);
+  --companion-section-bg: color-mix(in srgb, var(--text-primary, #f6f1e8) 6%, var(--bg-default, #1f262b));
 }
 
 @media (prefers-color-scheme: dark) {

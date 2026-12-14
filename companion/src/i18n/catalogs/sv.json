@@ -2,16 +2,16 @@
   "native": {
     "trayPreferences": "Inställningar…",
     "trayQuit": "Avsluta Sambee Companion",
-    "preferencesTitle": "Sambee Companion — Inställningar",
-    "pairingTitle": "Sambee Companion — Begäran om parkoppling",
-    "appPickerTitle": "Sambee Companion — Välj program",
+    "preferencesTitle": "Sambee Companion: Inställningar",
+    "pairingTitle": "Sambee Companion: Begäran om parkoppling",
+    "appPickerTitle": "Sambee Companion: Välj program",
     "authenticationTitle": "Sambee-autentisering",
     "trayStatusAttention": "Bakgrundssynkronisering · Behöver åtgärd ({{count}})",
     "trayStatusSyncing": "Bakgrundssynkronisering · Synkroniserar ({{count}})",
     "trayStatusWaiting": "Bakgrundssynkronisering · Väntar på synkronisering ({{count}})",
     "trayStatusWatching": "Bakgrundssynkronisering · Bevakar ({{count}})",
     "trayStatusReady": "Bakgrundssynkronisering · Klar",
-    "statusTitle": "Sambee Companion — Companion-status",
+    "backgroundSyncTitle": "Sambee Companion: Bakgrundssynkronisering",
     "nativeExportDialogTitle": "Export edited copy"
   },
   "pairing": {
@@ -65,7 +65,6 @@
       "unavailable": "Reglerna för mappsökning är inte tillgängliga. Vänta en stund och läs in statusen igen eller starta om Companion.",
       "active": "Den parkopplade servern hanterar inställningarna för Companion. Parkoppla en annan server om den ska ta över hanteringen.",
       "defaults": "Ingen server har valts för att hantera inställningarna. Standardinställningarna eller de senaste giltiga inställningarna gäller. Parkoppla den server du vill använda.",
-      "owner": "Server som hanterar inställningarna",
       "revision": "Aktiv revision",
       "refresh": "Uppdatera regelstatus"
     },
@@ -131,13 +130,14 @@
       "hint": "Hanteras av din Sambee-administratör i Inställningar > Administration > Lokal appredigering.",
       "status": "{{used}} GiB used of {{budget}} GiB",
       "unavailable": "Lagringsstatus för lokal appredigering är inte tillgänglig. Starta om Companion och försök igen.",
-      "openStatus": "Open Companion status",
+      "openStatus": "Öppna Bakgrundssynkronisering",
       "storageLabel": "Lagringsanvändning",
       "cleanupLabel": "Automatisk rensning",
       "usedOnly": "{{used}} GiB använt",
       "cleanupEnabled": "Aktiverad ({{hours}} timmars inaktivitet)",
       "cleanupDisabled": "Inaktiverad av serverpolicy",
-      "cleanupWaiting": "Inaktiverad tills synkronisering från server"
+      "cleanupWaiting": "Inaktiverad tills synkronisering från server",
+      "openStatusFailed": "Det gick inte att öppna Bakgrundssynkronisering. Försök igen från Companion-menyn i meddelandefältet."
     }
   },
   "common": {
@@ -166,9 +166,9 @@
     "iconAlt": "Ikon för {{appName}}"
   },
   "nativeEditStatus": {
-    "title": "Companion-status",
+    "title": "Bakgrundssynkronisering",
     "subtitle": "Synkroniseringsstatus för SMB-filer som du öppnar i skrivbordsappar.",
-    "loading": "Loading Companion status…",
+    "loading": "Läser in status för bakgrundssynkronisering…",
     "runtimeUnavailable": "Status för bakgrundssynkronisering är inte tillgänglig. Lokala enheter och val av skrivbordsapp är fortfarande tillgängliga.",
     "windowsOnly": "Automatisk redigering av delade filer i skrivbordsappar kräver Windows. Redigering på lokala enheter är fortfarande tillgänglig.",
     "summary": "Companion håller reda på lokala kopior även när Sambee är stängt.",
@@ -282,14 +282,14 @@
       "keep_local_copy_only": "Behåll bara lokal kopia",
       "remove_local_copy": "Ta bort lokal kopia",
       "remove_stopped_local_copies": "Ta bort lokala kopior",
-      "refresh": "Refresh",
-      "refreshing": "Refreshing…",
+      "refresh": "Uppdatera status",
+      "refreshing": "Uppdaterar status…",
       "working": "Working…",
       "discard_local_edits": "Kasta lokala ändringar",
       "resume_editing_session": "Återuppta redigering"
     },
     "messages": {
-      "copyChanged": "Den lokala kopian har ändrats. Uppdatera Companion-status och granska filen innan du fortsätter.",
+      "copyChanged": "Den lokala kopian har ändrats. Uppdatera statusen i Bakgrundssynkronisering och granska filen innan du fortsätter.",
       "waitingForApp": "Väntar på att appen ska spara klart. Synkroniseringen gör nya försök automatiskt; att stänga filen kan hjälpa.",
       "uncertainPublication": "Sambee kunde inte bekräfta om din senaste sparning slutfördes. Companion kan kontrollera sparstatus utan att ladda upp igen.",
       "localOnly": "Synkroniseringen är pausad som endast lokal. Nya sparningar laddas inte upp automatiskt.",
