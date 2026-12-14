@@ -121,4 +121,3 @@ Treat action-version changes in these workflows as reviewed dependency changes, 
 ## How This Fits with Dependency Security
 
 Use [Dependency Security and Dependabot](../dependency-security-and-dependabot/) for the repository's dependency intake rules, Dependabot grouping, and scheduled dependency vulnerability audits.
-
