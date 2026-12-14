@@ -642,7 +642,20 @@ describe("MarkdownViewer", () => {
     vi.spyOn(apiService, "releaseEditLock").mockResolvedValue();
     vi.spyOn(apiService, "saveTextFile").mockResolvedValue();
     const onClose = vi.fn();
-    renderViewerWithProps({ onClose });
+    render(
+      <SambeeThemeProvider>
+        {/* Ripple exit timers can fire outside act during the async share flow. */}
+        <ThemeProvider
+          theme={createTheme({
+            components: {
+              MuiButtonBase: { defaultProps: { disableRipple: true } },
+            },
+          })}
+        >
+          <MarkdownViewer connectionId="conn1" path="/docs/readme.md" onClose={onClose} />
+        </ThemeProvider>
+      </SambeeThemeProvider>
+    );
     await user.click(await screen.findByRole("button", { name: "More actions" }));
     const edit = screen.getByRole("menuitem", { name: "Edit" });
     await waitFor(() => expect(edit).not.toHaveAttribute("aria-disabled", "true"));
