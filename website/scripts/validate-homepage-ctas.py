@@ -21,7 +21,7 @@ EXPECTED_LINKS = frozenset(
     }
 )
 
-EXPECTED_FILESTASH_MARKETING_LINKS = frozenset(
+EXPECTED_COMPARISON_MARKETING_LINKS = frozenset(
     {
         "hero-try-sambee",
         "subnav-fit",
@@ -32,6 +32,9 @@ EXPECTED_FILESTASH_MARKETING_LINKS = frozenset(
         "test-drive-github",
     }
 )
+
+EXPECTED_FILESTASH_MARKETING_LINKS = EXPECTED_COMPARISON_MARKETING_LINKS
+EXPECTED_MYWORKDRIVE_MARKETING_LINKS = EXPECTED_COMPARISON_MARKETING_LINKS
 
 EXPECTED_USE_CASES_MARKETING_LINKS = frozenset(
     {
@@ -77,6 +80,12 @@ PAGE_SPECS: tuple[PageLinkSpec, ...] = (
         relative_html_path="filestash-alternative/index.html",
         marker_attribute="data-marketing-link",
         expected_links=EXPECTED_FILESTASH_MARKETING_LINKS,
+    ),
+    PageLinkSpec(
+        label="myworkdrive-alternative",
+        relative_html_path="myworkdrive-alternative/index.html",
+        marker_attribute="data-marketing-link",
+        expected_links=EXPECTED_MYWORKDRIVE_MARKETING_LINKS,
     ),
     PageLinkSpec(
         label="use-cases",

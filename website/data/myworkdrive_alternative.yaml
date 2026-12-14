@@ -1,0 +1,162 @@
+hero:
+  enabled: true
+  kicker: SAMBEE VS. MYWORKDRIVE
+  title: "Sambee: The Open-Source MyWorkDrive Alternative for SMB Shares"
+  lead: >-
+    Give your team fast browser and mobile access to existing SMB shares—without a dedicated Windows Server, IIS, or per-user subscription fees. Sambee runs in one Linux Docker container, keeps your files where they live, and is 100% free under the MIT license.
+  ctas:
+    - id: hero-try-sambee
+      label: Try Sambee
+      kind: primary
+      target:
+        type: anchor
+        id: test-drive
+
+subnav:
+  enabled: true
+  aria_label: Comparison sections
+  items:
+    - id: subnav-fit
+      label: Best Fit
+      target:
+        type: anchor
+        id: fit
+    - id: subnav-pillars
+      label: Why Teams Switch
+      target:
+        type: anchor
+        id: pillars
+    - id: subnav-test-drive
+      label: 5-Min Test Drive
+      target:
+        type: anchor
+        id: test-drive
+    - id: subnav-faq
+      label: FAQ
+      target:
+        type: anchor
+        id: faq
+
+fit:
+  enabled: true
+  id: fit
+  eyebrow: DECISION GUIDE
+  title: Choose the Right Tool for Your Infrastructure
+  intro: >-
+    Both MyWorkDrive and Sambee provide VPN-free access to existing SMB shares without data migration. Their architecture, licensing, and client workflows differ sharply.
+  sambee:
+    title: Switch to Sambee if you want...
+    items:
+      - "**Single-container Linux Docker deployment** behind your own reverse proxy—no dedicated Windows Server, IIS, or desktop-only admin console."
+      - "**MIT open source with zero seat minimums**, including OIDC single sign-on, Kerberos, SMB3 encryption, and Cosign-signed container images."
+      - "**A modern browser workspace for desktop and mobile**, with dual panes, persistent tabs, `Ctrl+K` quick jump, virtual ZIP browsing, and zero mobile apps to install."
+      - "**Native desktop editing for heavy files** on Windows 11 with automatic Background Sync and streaming transfers above 4 GiB, plus local drives side by side."
+  competitor:
+    title: Keep MyWorkDrive if you need...
+    items:
+      - "**Automatic per-user Active Directory and NTFS impersonation** on a single shared file server connection (MyWorkDrive AD mode with Kerberos delegation)."
+      - "**Mapped virtual drive letters** (`Z:`) inside Windows File Explorer or macOS Finder."
+      - "**In-browser Microsoft 365, Office Online, or OnlyOffice** editing and simultaneous co-authoring."
+      - "**Enterprise DLP, external guest sharing, or cloud gateways**, including watermarking, public links, Entra B2B guests, Syslog audit trails, or SharePoint/S3/Azure Blob access."
+
+pillars:
+  enabled: true
+  id: pillars
+  eyebrow: ARCHITECTURAL DIFFERENCES
+  title: Four Reasons Teams Switch to Sambee
+  intro: How Sambee's container architecture, open license, and browser-first workflow reduce cost and operational complexity.
+  chapters:
+    - eyebrow: DEPLOYMENT & OPERATIONS
+      title: One Linux Container. No Dedicated Windows Server.
+      lead: Deploy Sambee in minutes on existing Linux or Docker hosts without maintaining an IIS gateway.
+      points:
+        - "**Single Docker container**: Run Sambee behind your existing reverse proxy (such as Caddy, Traefik, or Nginx) without a dedicated Windows Server license or IIS maintenance."
+        - "**Web-based administration**: Manage connections, OIDC authentication, SMB policy, and System Health from your browser—not only from a local Windows server desktop."
+        - "**Zero migration, live storage**: Connect directly to Windows file servers, NAS devices, and Samba shares over SMB2/SMB3 with live folder change updates."
+    - eyebrow: LICENSING & IDENTITY
+      title: MIT Open Source. No Seat Minimums or SSO Paywalls.
+      lead: Run the full release for 5 users or 500 without annual per-user subscriptions.
+      points:
+        - "**No seat minimums**: Small teams, schools, nonprofits, and departments get full access without buying unused seats."
+        - "**OIDC single sign-on included**: Connect Microsoft Entra ID, Keycloak, Authentik, Authelia, Okta, or OneLogin and map IdP groups to Administrator, Editor, and Viewer roles."
+        - "**Clear credential control**: Configure admin-managed shared SMB connections or let individual users add private connections with their own SMB credentials."
+    - eyebrow: SECURITY & SOVEREIGNTY
+      title: Smaller Attack Surface. Verifiable Open Code.
+      lead: Keep full control over your perimeter and supply chain without joining a public gateway to Active Directory.
+      points:
+        - "**No AD delegation on the gateway**: Avoid exposing a domain-joined Windows/IIS server trusted for Kerberos Constrained Delegation on the internet."
+        - "**End-to-end SMB protection**: Enforce Kerberos authentication, mandatory SMB message signing, SMB3 encryption, and revocable server-side sessions."
+        - "**Auditable supply chain**: Inspect the MIT source code, verify container images with Cosign signatures, and review published software bills of materials (SBOMs)."
+    - eyebrow: DESKTOP & MOBILE WORKFLOWS
+      title: Fast Browser Workspace. Native Apps for Heavy Files.
+      lead: Handle daily file work in any browser and open large or specialized files in installed Windows desktop apps.
+      points:
+        - "**Zero-client mobile access**: Browse shares, swipe through `HEIC`, `PSD`, `TIFF`, and `AVIF` images, search inside PDFs, and inspect ZIP archives from any phone or tablet browser."
+        - "**Built for daily speed**: Use dual panes, persistent folder tabs, `Ctrl+K` directory jump, live search, WYSIWYG Markdown tables, and a CodeMirror text/code editor."
+        - "**Background Sync for native editing**: With Sambee Companion on Windows 11, open Word, Excel, LibreOffice, or Photoshop files directly from SMB shares; saves sync back automatically with conflict checks and >4 GiB streaming support."
+
+test_drive:
+  enabled: true
+  id: test-drive
+  eyebrow: 5-MINUTE EVALUATION
+  title: Test Sambee Beside MyWorkDrive
+  body: >-
+    Sambee connects directly to the files already on your SMB server. Keep MyWorkDrive running, start Sambee in Docker on an available port such as 8000, and compare both interfaces on the same share.
+  assurances:
+    - Connect to an existing Windows file server or NAS share without changing NTFS or share permissions.
+    - No file import, sync database, Windows Server VM, or Active Directory schema change is required.
+    - Start safely with read-only SMB credentials or a read-only Sambee connection to evaluate browsing and previews first.
+  ctas:
+    - id: test-drive-deploy-guide
+      label: Deployment Guide
+      kind: primary
+      target:
+        type: docs
+        book: admin-guide
+        section: installation-and-deployment
+        page: deploy-sambee-with-docker
+    - id: test-drive-github
+      label: View on GitHub
+      kind: secondary
+      href: https://github.com/sambee-app/sambee
+  code_filename: docker-compose.yml
+  code_lang: yaml
+  code: |
+    services:
+      sambee:
+        image: ghcr.io/sambee-app/sambee:stable
+        restart: unless-stopped
+        volumes:
+          - ./data:/app/data
+        ports:
+          - 8000:8000
+
+faq:
+  enabled: true
+  id: faq
+  eyebrow: TECHNICAL FAQ
+  title: Common Questions from MyWorkDrive Evaluators
+  items:
+    - question: Does Sambee require a Windows Server or Active Directory domain join?
+      answer: >-
+        No. Sambee runs as a single Linux Docker container behind your reverse proxy and connects to Windows file servers, NAS devices, and Samba shares over SMB2 or SMB3. You do not need IIS, a dedicated Windows Server license, or a domain-joined gateway.
+
+    - question: How does Sambee handle Windows NTFS permissions compared to MyWorkDrive?
+      answer: >-
+        Sambee always connects to the SMB server using the credentials configured on each connection, so the file server enforces NTFS or POSIX permissions for that account. Administrators can publish shared connections for all users (with Sambee roles and optional read-only mode), and individual users can add private connections with their own SMB credentials. Unlike MyWorkDrive Active Directory mode, Sambee does not automatically impersonate each signed-in user through Kerberos delegation on a single shared connection.
+
+    - question: Can Sambee replace MyWorkDrive's mapped network drive client?
+      answer: >-
+        Sambee does not mount a virtual drive letter in Windows File Explorer or macOS Finder. Instead, it gives users a fast dual-pane browser workspace on any operating system, plus optional Sambee Companion on Windows 11 to browse local drives and open SMB files in installed desktop applications with automatic Background Sync. If your users must work through a mapped drive letter, MyWorkDrive is a better fit.
+
+    - question: How do users edit Office or design files without Microsoft 365 Online?
+      answer: >-
+        On Windows 11 desktops, pair Sambee Companion and press `Ctrl+Enter` to open a file from an SMB share in its installed desktop app, such as Microsoft Word, Excel, LibreOffice, or Adobe Photoshop. Companion tracks edits automatically in the background, locks the file during save-back, checks content hashes for conflicts, and streams large files back to the share. Built-in browser editors handle Markdown, code, and plain text on any OS.
+
+    - question: Does Sambee support public share links, Entra B2B guests, or DLP watermarks?
+      answer: >-
+        No. Sambee is designed for authenticated access to internal SMB shares and local drives. It does not include anonymous public share links, Entra B2B guest portals, watermarking, or download/print-blocking DLP. Keep MyWorkDrive if external guest sharing or DLP controls are mandatory.
+
+    - question: Is OIDC single sign-on really free in Sambee, including with Microsoft Entra ID?
+      answer: >-
+        Yes. Sambee is licensed under the MIT license with no seat minimums, annual subscriptions, or paid feature tiers. OIDC single sign-on (including Entra ID, Keycloak, Authentik, Authelia, Okta, and OneLogin), identity-provider group role mapping, Kerberos, and SMB3 encryption are included for personal and commercial use.

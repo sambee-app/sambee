@@ -13,6 +13,10 @@ privacy_url = "/privacy-policy/"
 label = "Filestash Alternative"
 url = "/filestash-alternative/"
 
+[[footer.comparisons]]
+label = "MyWorkDrive Alternative"
+url = "/myworkdrive-alternative/"
+
 [search]
 enable = true
 show_image = false
