@@ -19,7 +19,7 @@ describe("companion i18n", () => {
   it("switches representative companion strings when the locale changes", async () => {
     expect(translate("pairing.title")).toBe("Confirm this browser origin");
     expect(translate("pairing.eyebrow")).toBe("Approve Browser Origin");
-    expect(translate("preferences.sections.pairedBrowsers")).toBe("Trusted Browser Origins");
+    expect(translate("preferences.sections.pairedBrowsers")).toBe("Trusted browser origins");
     expect(translate("nativeEditStatus.actions.retry_sync")).toBe("Retry sync");
     expect(translate("nativeEditStatus.actions.check_publication_status")).toBe("Check save status");
     expect(translate("nativeEditStatus.actions.resume_watching")).toBe("Resume watching");
@@ -30,7 +30,7 @@ describe("companion i18n", () => {
 
     expect(translate("pairing.title")).toBe("[Ćóńƒíŕḿ ťħíš ƀŕóŵšéŕ óŕíğíń]");
     expect(translate("pairing.eyebrow")).toBe("[Åṕṕŕóṽé Ɓŕóŵšéŕ Óŕíğíń]");
-    expect(translate("preferences.sections.pairedBrowsers")).toBe("[Ťŕúšťéď Ɓŕóŵšéŕ Óŕíğíńš]");
+    expect(translate("preferences.sections.pairedBrowsers")).toBe("[Ťŕúšťéď ƀŕóŵšéŕ óŕíğíńš]");
     expect(translate("nativeEditStatus.actions.retry_sync")).toBe("[Ŕéťŕý šýńć]");
     expect(translate("nativeEditStatus.actions.check_publication_status")).toBe("[Ćħéćķ šåṽé šťåťúš]");
     expect(translate("nativeEditStatus.actions.resume_watching")).toBe("[Ŕéšúḿé ŵåťćħíńğ]");

@@ -35,7 +35,7 @@ const SAVED_INDICATOR_MS = 1500;
 
 interface PreferencesProps {
   /** Opens the durable recovery and storage view. */
-  onOpenStatus?: () => void;
+  onOpenStatus?: () => Promise<void>;
 }
 
 type UpdateActionState =
@@ -93,37 +93,51 @@ function useNativeSettingsStatus() {
 
 function DirectoryPolicyPreferences({ status, error, load }: ReturnType<typeof useNativeSettingsStatus>) {
   return (
-    <div class="preferences__section">
-      <span class="preferences__section-title">{translate("preferences.directoryPolicy.title")}</span>
-      <div class="preferences__field">
-        <span class="preferences__hint" role="status">
-          {error ??
-            status?.message ??
-            (!status
-              ? translate("preferences.directoryPolicy.loading")
-              : status.authoritative_origin
-                ? translate("preferences.directoryPolicy.active")
-                : translate("preferences.directoryPolicy.defaults"))}
-        </span>
-        {status?.authoritative_origin && (
-          <dl class="preferences__status-grid">
-            <div class="preferences__status-row">
-              <dt class="preferences__status-label">{translate("preferences.directoryPolicy.owner")}</dt>
-              <dd class="preferences__status-value preferences__status-value--code">{status.authoritative_origin}</dd>
-            </div>
-            <div class="preferences__status-row">
-              <dt class="preferences__status-label">{translate("preferences.directoryPolicy.revision")}</dt>
-              <dd class="preferences__status-value">{status.sections.directory_index?.marker ?? "-"}</dd>
-            </div>
-          </dl>
-        )}
-        <div class="preferences__confirm-actions">
-          <button type="button" class="preferences__confirm-btn preferences__confirm-btn--ghost" onClick={() => void load()}>
-            {translate("preferences.directoryPolicy.refresh")}
-          </button>
+    <section class="preferences__section">
+      <h2 class="preferences__section-title">{translate("preferences.directoryPolicy.title")}</h2>
+      <div class="preferences__status-surface companion-action-row">
+        <div class="preferences__field companion-action-row__content">
+          <p class="preferences__hint" role="status">
+            {error ??
+              status?.message ??
+              (!status
+                ? translate("preferences.directoryPolicy.loading")
+                : status.authoritative_origin
+                  ? translate("preferences.directoryPolicy.active")
+                  : translate("preferences.directoryPolicy.defaults"))}
+          </p>
+          {status && (
+            <dl class="preferences__status-list">
+              <div class="preferences__status-row">
+                <dt class="preferences__status-label">{translate("preferences.settingsSource.label")}</dt>
+                <dd class="preferences__status-value">
+                  {status.authoritative_origin ? (
+                    <bdi class="preferences__status-value--code" dir="ltr">
+                      {status.authoritative_origin}
+                    </bdi>
+                  ) : (
+                    translate("preferences.settingsSource.none")
+                  )}
+                </dd>
+              </div>
+              {status.authoritative_origin && (
+                <div class="preferences__status-row">
+                  <dt class="preferences__status-label">{translate("preferences.directoryPolicy.revision")}</dt>
+                  <dd class="preferences__status-value">{status.sections.directory_index?.marker ?? "-"}</dd>
+                </div>
+              )}
+            </dl>
+          )}
         </div>
+        <button
+          type="button"
+          class="preferences__action-btn preferences__action-btn--secondary companion-action-row__action"
+          onClick={() => void load()}
+        >
+          {translate("preferences.directoryPolicy.refresh")}
+        </button>
       </div>
-    </div>
+    </section>
   );
 }
 
@@ -171,6 +185,7 @@ export function Preferences({ onOpenStatus }: PreferencesProps = {}) {
   const [updateActionState, setUpdateActionState] = useState<UpdateActionState>({ kind: "idle" });
   const [lastCheckedAt, setLastCheckedAt] = useState<string | null>(null);
   const [storageSummary, setStorageSummary] = useState<NativeEditStorageSummary | null>(null);
+  const [openStatusState, setOpenStatusState] = useState<"opening" | "failed" | null>(null);
   const [preferenceError, setPreferenceError] = useState<string | null>(null);
   const nativeSettingsStatus = useNativeSettingsStatus();
   const savedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -521,63 +536,67 @@ export function Preferences({ onOpenStatus }: PreferencesProps = {}) {
           ? "preferences.localizationStatus.noneBadge"
           : "preferences.localizationStatus.syncedBadge";
 
+  const handleOpenStatus = async () => {
+    if (!onOpenStatus || openStatusState === "opening") return;
+    setOpenStatusState("opening");
+    try {
+      await onOpenStatus();
+      setOpenStatusState(null);
+    } catch (error) {
+      log.error("Failed to open Background Sync from Preferences:", error);
+      setOpenStatusState("failed");
+    }
+  };
+
   // ── Render ──────────────────────────────────────────────────────────
 
   if (loading || !prefs) {
     return (
-      <div class="preferences">
-        <p>{translate("preferences.loading")}</p>
-      </div>
+      <main class="preferences">
+        <p role="status">{translate("preferences.loading")}</p>
+      </main>
     );
   }
 
   return (
-    <div class="preferences">
+    <main class="preferences">
       {/* ── Header ── */}
-      <div class="preferences__header">
-        <h2 class="preferences__title">{translate("preferences.title")}</h2>
-      </div>
+      <h1 class="companion-window-title">{translate("preferences.title")}</h1>
 
       {/* ── Paired Browsers ── */}
-      <div class="preferences__section">
-        <span class="preferences__section-title">{translate("preferences.sections.pairedBrowsers")}</span>
-        <div class="preferences__field">
-          <dl class="preferences__status-grid">
-            <div class="preferences__status-row">
-              <dt class="preferences__status-label">{translate("preferences.settingsSource.label")}</dt>
-              <dd class="preferences__status-value preferences__status-value--code">
-                {authority ?? translate("preferences.settingsSource.none")}
-              </dd>
-            </div>
-          </dl>
-          <span class="preferences__hint">{translate("preferences.pairedBrowsersHint")}</span>
+      <section class="preferences__section">
+        <h2 class="preferences__section-title">{translate("preferences.sections.pairedBrowsers")}</h2>
+        <p class="preferences__hint">{translate("preferences.pairedBrowsersHint")}</p>
+        <div>
           {pairedOrigins.length > 0 ? (
-            <div class="preferences__server-list">
+            <ul class="preferences__server-list">
               {pairedOrigins.map((origin) => (
-                <div key={origin} class="preferences__server-item">
-                  <div>
-                    <span class="preferences__server-url">{origin}</span>
+                <li key={origin} class="preferences__server-item companion-action-row">
+                  <div class="preferences__server-identity companion-action-row__content">
+                    <bdi class="preferences__server-url" dir="ltr">
+                      {origin}
+                    </bdi>
                     {authority === origin && (
-                      <span class="preferences__status-badge">{translate("preferences.settingsSource.managesSettings")}</span>
+                      <span class="preferences__authority-badge">{translate("preferences.settingsSource.managesSettings")}</span>
                     )}
                   </div>
                   <button
                     type="button"
-                    class="preferences__server-remove-btn"
+                    class="preferences__server-remove-btn companion-action-row__action"
                     onClick={() => setPendingUnpairOrigin(origin)}
                     title={translate("preferences.unpairTitle")}
                     disabled={unpairingOrigin === origin}
                   >
                     {unpairingOrigin === origin ? translate("preferences.confirmUnpair.unpairing") : translate("preferences.unpairButton")}
                   </button>
-                </div>
+                </li>
               ))}
-            </div>
+            </ul>
           ) : (
             <span class="preferences__server-empty">{translate("preferences.pairedBrowsersEmpty")}</span>
           )}
         </div>
-      </div>
+      </section>
 
       <hr class="preferences__divider" />
 
@@ -585,9 +604,9 @@ export function Preferences({ onOpenStatus }: PreferencesProps = {}) {
       <hr class="preferences__divider" />
 
       {/* ── Localization Sync ── */}
-      <div class="preferences__section">
+      <section class="preferences__section">
         <div class="preferences__section-heading">
-          <span class="preferences__section-title">{translate("preferences.sections.localization")}</span>
+          <h2 class="preferences__section-title">{translate("preferences.sections.localization")}</h2>
           <span class="preferences__status-badge">{translate(localizationBadgeKey)}</span>
         </div>
         <div class="preferences__field">
@@ -615,18 +634,18 @@ export function Preferences({ onOpenStatus }: PreferencesProps = {}) {
             <span class="preferences__server-empty">{translate("preferences.localizationStatus.empty")}</span>
           )}
         </div>
-      </div>
+      </section>
 
       <hr class="preferences__divider" />
 
       {/* ── Native Editing ── */}
-      <div class="preferences__section">
-        <span class="preferences__section-title">{translate("preferences.sections.automaticStorage")}</span>
+      <section class="preferences__section">
+        <h2 class="preferences__section-title">{translate("preferences.sections.automaticStorage")}</h2>
         <div class="preferences__field">
           <span class="preferences__hint">{translate("preferences.storageBudget.hint")}</span>
           {storageSummary ? (
-            <>
-              <dl class="preferences__status-grid">
+            <div class="preferences__status-surface companion-action-row">
+              <dl class="preferences__status-list companion-action-row__content">
                 <div class="preferences__status-row">
                   <dt class="preferences__status-label">{translate("preferences.storageBudget.storageLabel")}</dt>
                   <dd class="preferences__status-value">
@@ -654,36 +673,44 @@ export function Preferences({ onOpenStatus }: PreferencesProps = {}) {
                 </div>
               </dl>
               {onOpenStatus && (
-                <div class="preferences__storage-row">
-                  <button type="button" class="preferences__action-btn preferences__action-btn--secondary" onClick={onOpenStatus}>
-                    {translate("preferences.storageBudget.openStatus")}
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  class="preferences__action-btn preferences__action-btn--secondary companion-action-row__action"
+                  onClick={() => void handleOpenStatus()}
+                  disabled={openStatusState === "opening"}
+                >
+                  {translate("preferences.storageBudget.openStatus")}
+                </button>
               )}
-            </>
+            </div>
           ) : (
             <span class="preferences__hint">{translate("preferences.storageBudget.unavailable")}</span>
           )}
+          {openStatusState === "failed" && (
+            <p class="preferences__error" role="alert">
+              {translate("preferences.storageBudget.openStatusFailed")}
+            </p>
+          )}
         </div>
-      </div>
+      </section>
 
       <hr class="preferences__divider" />
 
       {/* ── Startup ── */}
-      <div class="preferences__section">
-        <span class="preferences__section-title">{translate("preferences.sections.startup")}</span>
+      <section class="preferences__section">
+        <h2 class="preferences__section-title">{translate("preferences.sections.startup")}</h2>
         <label class="preferences__checkbox-row">
           <input type="checkbox" checked={prefs.autoStartOnLogin} onChange={handleAutostartChange} disabled={changingAutostart} />
           <span class="preferences__label">{translate("preferences.startupLabel")}</span>
         </label>
         <span class="preferences__hint">{translate("preferences.startupHint")}</span>
-      </div>
+      </section>
 
       <hr class="preferences__divider" />
 
-      {/* ── Notifications ── */}
-      <div class="preferences__section">
-        <span class="preferences__section-title">{translate("preferences.sections.updates")}</span>
+      {/* ── Updates ── */}
+      <section class="preferences__section">
+        <h2 class="preferences__section-title">{translate("preferences.sections.updates")}</h2>
         <div class="preferences__field">
           <label class="preferences__label" htmlFor="update-channel">
             {translate("preferences.updateChannelLabel")}
@@ -811,19 +838,19 @@ export function Preferences({ onOpenStatus }: PreferencesProps = {}) {
             </dl>
           )}
         </div>
-      </div>
+      </section>
 
       <hr class="preferences__divider" />
 
       {/* ── Notifications ── */}
-      <div class="preferences__section">
-        <span class="preferences__section-title">{translate("preferences.sections.notifications")}</span>
+      <section class="preferences__section">
+        <h2 class="preferences__section-title">{translate("preferences.sections.notifications")}</h2>
         <label class="preferences__checkbox-row">
           <input type="checkbox" checked={prefs.showNotifications} onChange={handleNotificationsChange} />
           <span class="preferences__label">{translate("preferences.notificationsLabel")}</span>
         </label>
         <span class="preferences__hint">{translate("preferences.notificationsHint")}</span>
-      </div>
+      </section>
 
       <hr class="preferences__divider" />
 
@@ -912,6 +939,6 @@ export function Preferences({ onOpenStatus }: PreferencesProps = {}) {
           </div>
         </ModalDialog>
       )}
-    </div>
+    </main>
   );
 }

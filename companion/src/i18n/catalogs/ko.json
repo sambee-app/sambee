@@ -2,16 +2,16 @@
   "native": {
     "trayPreferences": "환경설정…",
     "trayQuit": "Sambee Companion 종료",
-    "preferencesTitle": "Sambee Companion — 환경설정",
-    "pairingTitle": "Sambee Companion — 페어링 요청",
-    "appPickerTitle": "Sambee Companion — 앱 선택",
+    "preferencesTitle": "Sambee Companion: 환경설정",
+    "pairingTitle": "Sambee Companion: 페어링 요청",
+    "appPickerTitle": "Sambee Companion: 앱 선택",
     "authenticationTitle": "Sambee 인증",
     "trayStatusAttention": "백그라운드 동기화 · 주의 필요 ({{count}})",
     "trayStatusSyncing": "백그라운드 동기화 · 동기화 중 ({{count}})",
     "trayStatusWaiting": "백그라운드 동기화 · 동기화 대기 중 ({{count}})",
     "trayStatusWatching": "백그라운드 동기화 · 감시 중 ({{count}})",
     "trayStatusReady": "백그라운드 동기화 · 준비됨",
-    "statusTitle": "Sambee Companion — Companion 상태",
+    "backgroundSyncTitle": "Sambee Companion: 백그라운드 동기화",
     "nativeExportDialogTitle": "Export edited copy"
   },
   "pairing": {
@@ -65,7 +65,6 @@
       "unavailable": "폴더 검색 정책을 가져올 수 없습니다. 잠시 기다렸다가 상태를 새로 고치거나 Companion을 다시 시작하세요.",
       "active": "페어링된 서버가 Companion 설정을 관리합니다. 관리 서버를 변경하려면 다른 서버와 페어링하세요.",
       "defaults": "설정을 관리할 서버가 선택되지 않았습니다. 기본 설정 또는 마지막으로 유효했던 설정이 유지됩니다. 사용할 서버와 페어링하세요.",
-      "owner": "설정을 관리하는 서버",
       "revision": "적용 중인 리비전",
       "refresh": "정책 상태 새로 고침"
     },
@@ -131,13 +130,14 @@
       "hint": "Sambee 관리자가 설정 > 관리 > 네이티브 편집에서 관리합니다.",
       "status": "{{used}} GiB used of {{budget}} GiB",
       "unavailable": "네이티브 편집 저장소 상태를 사용할 수 없습니다. Companion을 다시 시작하고 다시 시도하세요.",
-      "openStatus": "Open Companion status",
+      "openStatus": "백그라운드 동기화 열기",
       "storageLabel": "저장소 사용량",
       "cleanupLabel": "자동 정리",
       "usedOnly": "{{used}} GiB 사용 중",
       "cleanupEnabled": "사용 ({{hours}}시간 비활성)",
       "cleanupDisabled": "서버 정책에 의해 비활성화됨",
-      "cleanupWaiting": "서버에서 동기화될 때까지 비활성화됨"
+      "cleanupWaiting": "서버에서 동기화될 때까지 비활성화됨",
+      "openStatusFailed": "백그라운드 동기화를 열 수 없습니다. 알림 영역의 Companion 메뉴에서 다시 시도하세요."
     }
   },
   "common": {
@@ -166,9 +166,9 @@
     "iconAlt": "{{appName}} 아이콘"
   },
   "nativeEditStatus": {
-    "title": "Companion 상태",
+    "title": "백그라운드 동기화",
     "subtitle": "데스크톱 앱에서 연 SMB 파일의 동기화 상태입니다.",
-    "loading": "Loading Companion status…",
+    "loading": "백그라운드 동기화 상태를 불러오는 중…",
     "runtimeUnavailable": "백그라운드 동기화 상태를 사용할 수 없습니다. 로컬 드라이브와 데스크톱 앱 선택은 계속 사용할 수 있습니다.",
     "windowsOnly": "공유 파일의 자동 데스크톱 앱 편집에는 Windows가 필요합니다. 로컬 드라이브 편집은 계속 사용할 수 있습니다.",
     "summary": "Sambee가 닫혀 있어도 Companion이 로컬 사본을 추적합니다.",
@@ -282,14 +282,14 @@
       "keep_local_copy_only": "로컬 사본만 유지",
       "remove_local_copy": "로컬 사본 제거",
       "remove_stopped_local_copies": "로컬 사본 제거",
-      "refresh": "Refresh",
-      "refreshing": "Refreshing…",
+      "refresh": "상태 새로 고침",
+      "refreshing": "상태를 새로 고치는 중…",
       "working": "Working…",
       "discard_local_edits": "로컬 편집 내용 버리기",
       "resume_editing_session": "편집 재개"
     },
     "messages": {
-      "copyChanged": "로컬 사본이 변경되었습니다. 계속하기 전에 Companion 상태를 새로 고치고 파일을 검토하세요.",
+      "copyChanged": "로컬 사본이 변경되었습니다. 계속하기 전에 백그라운드 동기화에서 상태를 새로 고치고 파일을 확인하세요.",
       "waitingForApp": "앱에서 저장을 완료하기를 기다리는 중입니다. 동기화는 자동으로 다시 시도되며, 파일을 닫으면 도움이 될 수 있습니다.",
       "uncertainPublication": "마지막 저장이 완료되었는지 Sambee가 확인하지 못했습니다. Companion이 다시 업로드하지 않고 저장 상태를 확인할 수 있습니다.",
       "localOnly": "동기화가 로컬 전용으로 일시 중지되었습니다. 새 저장 내용은 자동으로 업로드되지 않습니다.",

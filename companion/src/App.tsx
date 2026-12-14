@@ -144,7 +144,7 @@ export function App() {
     case "app-picker":
       return <AppPicker extension={view.extension} onSelect={handleAppSelected} onCancel={handleCancel} />;
     case "preferences":
-      return <Preferences onOpenStatus={() => setView({ kind: "status" })} />;
+      return <Preferences onOpenStatus={() => invoke<void>("open_background_sync")} />;
     case "status":
       return <NativeEditStatus />;
     default:

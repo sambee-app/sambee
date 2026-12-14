@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/preact";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/preact";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setLocale, translate } from "../../i18n";
 import type { UserPreferences } from "../../stores/userPreferences";
@@ -72,7 +72,8 @@ describe("Preferences", () => {
         };
     });
     render(<Preferences />);
-    expect((await screen.findAllByText("https://owner.example")).length).toBeGreaterThan(0);
+    expect(await screen.findByText("https://owner.example")).toBeInTheDocument();
+    expect(screen.getByText(translate("preferences.settingsSource.label"))).toBeInTheDocument();
     expect(await screen.findByText(translate("preferences.localizationStatus.waitingBadge"))).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Reset Policy Owner" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "✕" })).not.toBeInTheDocument();
@@ -97,7 +98,7 @@ describe("Preferences", () => {
     await setLocale("en");
   });
 
-  it("renders a read-only Native Editing summary and refreshes on settings and status events", async () => {
+  it("refreshes the read-only Native editing summary and allows retry after Background Sync fails to open", async () => {
     getUserPreferencesMock.mockResolvedValue({
       allowedServers: [],
       autoStartOnLogin: false,
@@ -130,7 +131,7 @@ describe("Preferences", () => {
       if (command === "get_native_edit_storage_summary") return summary;
       return null;
     });
-    const onOpenStatus = vi.fn();
+    const onOpenStatus = vi.fn<() => Promise<void>>().mockRejectedValueOnce(new Error("Window unavailable")).mockResolvedValue(undefined);
     render(<Preferences onOpenStatus={onOpenStatus} />);
 
     expect(await screen.findByText("1.5 GiB used of 32.0 GiB")).toBeInTheDocument();
@@ -157,8 +158,12 @@ describe("Preferences", () => {
     });
     expect(await screen.findByText("Disabled by server policy")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: translate("preferences.storageBudget.openStatus") }));
-    expect(onOpenStatus).toHaveBeenCalledTimes(1);
+    const openStatus = screen.getByRole("button", { name: translate("preferences.storageBudget.openStatus") });
+    fireEvent.click(openStatus);
+    expect(await screen.findByRole("alert")).toHaveTextContent(translate("preferences.storageBudget.openStatusFailed"));
+    fireEvent.click(openStatus);
+    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+    expect(onOpenStatus).toHaveBeenCalledTimes(2);
     expect(invokeMock).not.toHaveBeenCalledWith("set_native_edit_storage_budget", expect.anything());
   });
 
@@ -224,7 +229,7 @@ describe("Preferences", () => {
         })
       )
     ).toBeInTheDocument();
-    expect(screen.getAllByText("https://example.test")).toHaveLength(4);
+    expect(screen.getAllByText("https://example.test")).toHaveLength(3);
 
     fireEvent.click(screen.getByRole("button", { name: translate("preferences.unpairButton") }));
 
@@ -408,7 +413,10 @@ describe("Preferences", () => {
     });
 
     render(<Preferences />);
-    expect((await screen.findAllByText("https://first.example")).length).toBeGreaterThan(0);
+    const [first, second] = await screen.findAllByRole("listitem");
+    const managesSettings = translate("preferences.settingsSource.managesSettings");
+    expect(await within(first!).findByText(managesSettings)).toBeInTheDocument();
+    expect(within(second!).queryByText(managesSettings)).not.toBeInTheDocument();
 
     authority = "https://second.example";
     await act(async () => {
@@ -419,7 +427,8 @@ describe("Preferences", () => {
 
     await waitFor(() => {
       expect(screen.getAllByText("https://second.example").length).toBeGreaterThan(0);
-      expect(screen.getByText(translate("preferences.settingsSource.managesSettings"))).toBeInTheDocument();
+      expect(within(first!).queryByText(managesSettings)).not.toBeInTheDocument();
+      expect(within(second!).getByText(managesSettings)).toBeInTheDocument();
     });
   });
 

@@ -127,7 +127,7 @@ impl AutomaticNativeEditRuntime {
                         .is_some_and(|attention| attention.reason == AttentionReason::AuthorizationRecoveryRequired)
                 {
                     return Err(AutomaticRuntimeError::Rejected(
-                        "This retained copy does not require authorization recovery. Refresh Companion status.".to_string(),
+                        "This retained copy does not require authorization recovery. Refresh the status in Background Sync.".to_string(),
                     ));
                 }
                 (
@@ -291,12 +291,13 @@ impl AutomaticNativeEditRuntime {
         let Some(response) = self.publish_snapshot(&identity, &client, &grant, None, &intent, &snapshot).await? else {
             self.require_accepting()?;
             return Err(AutomaticRuntimeError::Rejected(
-                "The local edit changed or is no longer in conflict. Refresh Companion status and review the current version.".to_string(),
+                "The local edit changed or is no longer in conflict. Refresh the status in Background Sync and review the current version."
+                    .to_string(),
             ));
         };
         if response.state != NativeEditSaveState::Published || response.publication_certainty != NativeEditPublicationCertainty::Published {
             return Err(AutomaticRuntimeError::Rejected(response.failure_message.unwrap_or_else(|| {
-                "Sambee did not publish the conflict copy. Check Companion status before retrying.".to_string()
+                "Sambee did not publish the conflict copy. Open Background Sync to check the status before you try again.".to_string()
             })));
         }
         Ok(AutomaticPublicationOutcome {
@@ -486,7 +487,8 @@ impl AutomaticNativeEditRuntime {
                         }
                         Ok(_) => {
                             return Err(AutomaticRuntimeError::Rejected(
-                                "The working file reappeared on disk. Refresh Companion status and verify it before removing.".to_string(),
+                                "The working file reappeared on disk. Refresh the status in Background Sync and verify the file before removal."
+                                    .to_string(),
                             ));
                         }
                         Err(error) => return Err(error.into()),
@@ -585,7 +587,7 @@ impl AutomaticNativeEditRuntime {
                     .filter(|review| review.version == discard_version)
                     .ok_or_else(|| {
                         AutomaticRuntimeError::Rejected(
-                            "The local version changed since you reviewed it. Check Companion status and confirm the current version before discarding it."
+                            "The local version changed since you reviewed it. Open Background Sync and confirm the current version before discarding it."
                                 .to_string(),
                         )
                     })?;

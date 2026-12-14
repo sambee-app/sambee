@@ -2,16 +2,16 @@
   "native": {
     "trayPreferences": "Einstellungen…",
     "trayQuit": "Sambee Companion beenden",
-    "preferencesTitle": "Sambee Companion — Einstellungen",
-    "pairingTitle": "Sambee Companion — Kopplungsanfrage",
-    "appPickerTitle": "Sambee Companion — Anwendung auswählen",
+    "preferencesTitle": "Sambee Companion: Einstellungen",
+    "pairingTitle": "Sambee Companion: Kopplungsanfrage",
+    "appPickerTitle": "Sambee Companion: Anwendung auswählen",
     "authenticationTitle": "Sambee-Anmeldung",
     "trayStatusAttention": "Hintergrundsynchronisierung · Erfordert Aufmerksamkeit ({{count}})",
     "trayStatusSyncing": "Hintergrundsynchronisierung · Wird synchronisiert ({{count}})",
     "trayStatusWaiting": "Hintergrundsynchronisierung · Warten auf Synchronisierung ({{count}})",
     "trayStatusWatching": "Hintergrundsynchronisierung · Wird überwacht ({{count}})",
     "trayStatusReady": "Hintergrundsynchronisierung · Bereit",
-    "statusTitle": "Sambee Companion — Companion-Status",
+    "backgroundSyncTitle": "Sambee Companion: Hintergrundsynchronisierung",
     "nativeExportDialogTitle": "Export edited copy"
   },
   "pairing": {
@@ -83,7 +83,6 @@
       "unavailable": "Die Regeln für die Ordnersuche sind nicht verfügbar. Warten Sie kurz und aktualisieren Sie den Status oder starten Sie Companion neu.",
       "active": "Der gekoppelte Server verwaltet die Einstellungen von Companion. Koppeln Sie einen anderen Server, um die Verwaltung zu wechseln.",
       "defaults": "Es ist kein verwaltender Server ausgewählt. Die Standardeinstellungen oder die letzten gültigen Einstellungen gelten weiterhin. Koppeln Sie den gewünschten Server.",
-      "owner": "Verwaltender Server",
       "revision": "Aktive Revision",
       "refresh": "Regelstatus aktualisieren"
     },
@@ -149,13 +148,14 @@
       "hint": "Wird von Ihrem Sambee-Administrator unter Einstellungen > Administration > Native Bearbeitung verwaltet.",
       "status": "{{used}} GiB used of {{budget}} GiB",
       "unavailable": "Speicherstatus für die native Bearbeitung ist nicht verfügbar. Starten Sie Companion neu und versuchen Sie es erneut.",
-      "openStatus": "Open Companion status",
+      "openStatus": "Hintergrundsynchronisierung öffnen",
       "storageLabel": "Speichernutzung",
       "cleanupLabel": "Automatische Bereinigung",
       "usedOnly": "{{used}} GiB verwendet",
       "cleanupEnabled": "Aktiviert ({{hours}} Stunden Inaktivität)",
       "cleanupDisabled": "Durch Serverrichtlinie deaktiviert",
-      "cleanupWaiting": "Deaktiviert bis zur Serversynchronisierung"
+      "cleanupWaiting": "Deaktiviert bis zur Serversynchronisierung",
+      "openStatusFailed": "Die Hintergrundsynchronisierung konnte nicht geöffnet werden. Versuchen Sie es erneut über das Companion-Menü im Infobereich."
     }
   },
   "common": {
@@ -166,9 +166,9 @@
     }
   },
   "nativeEditStatus": {
-    "title": "Companion-Status",
+    "title": "Hintergrundsynchronisierung",
     "subtitle": "Synchronisierungsstatus von SMB-Dateien, die Sie in Desktop-Apps öffnen.",
-    "loading": "Loading Companion status…",
+    "loading": "Status der Hintergrundsynchronisierung wird geladen…",
     "runtimeUnavailable": "Der Status der Hintergrundsynchronisierung ist nicht verfügbar. Lokale Laufwerke und die Auswahl von Desktop-Apps bleiben verfügbar.",
     "windowsOnly": "Die automatische Bearbeitung freigegebener Dateien in Desktop-Apps erfordert Windows. Die Bearbeitung auf lokalen Laufwerken bleibt verfügbar.",
     "summary": "Companion verfolgt lokale Kopien auch dann, wenn Sambee geschlossen ist.",
@@ -282,14 +282,14 @@
       "keep_local_copy_only": "Nur lokale Kopie behalten",
       "remove_local_copy": "Lokale Kopie entfernen",
       "remove_stopped_local_copies": "Lokale Kopien entfernen",
-      "refresh": "Refresh",
-      "refreshing": "Refreshing…",
+      "refresh": "Status aktualisieren",
+      "refreshing": "Status wird aktualisiert…",
       "working": "Working…",
       "discard_local_edits": "Lokale Änderungen verwerfen",
       "resume_editing_session": "Bearbeitung fortsetzen"
     },
     "messages": {
-      "copyChanged": "Die lokale Kopie wurde geändert. Aktualisieren Sie den Companion-Status und prüfen Sie die Datei, bevor Sie fortfahren.",
+      "copyChanged": "Die lokale Kopie wurde geändert. Aktualisieren Sie den Status in der Hintergrundsynchronisierung und prüfen Sie die Datei, bevor Sie fortfahren.",
       "waitingForApp": "Es wird darauf gewartet, dass die App das Speichern abschließt. Die Synchronisierung wird automatisch wiederholt; das Schließen der Datei kann helfen.",
       "uncertainPublication": "Sambee konnte nicht bestätigen, ob Ihre letzte Speicherung abgeschlossen wurde. Companion kann den Speicherstatus prüfen, ohne erneut hochzuladen.",
       "localOnly": "Die Synchronisierung ist als nur lokal pausiert. Neue Speicherungen werden nicht automatisch hochgeladen.",

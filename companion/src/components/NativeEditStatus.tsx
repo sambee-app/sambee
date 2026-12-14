@@ -579,11 +579,19 @@ export function NativeEditStatus() {
 
   return (
     <main class="native-edit-status">
-      <header class="native-edit-status__header">
-        <div>
-          <h1>{translate("nativeEditStatus.title")}</h1>
+      <header class="native-edit-status__header companion-action-row">
+        <div class="companion-action-row__content">
+          <h1 class="companion-window-title">{translate("nativeEditStatus.title")}</h1>
           <p>{translate("nativeEditStatus.subtitle")}</p>
         </div>
+        <button
+          type="button"
+          class="dialog-btn dialog-btn--ghost companion-action-row__action"
+          onClick={() => void refresh({ includeDialogDetails: true, clearFeedback: true })}
+          disabled={loading}
+        >
+          {loading ? translate("nativeEditStatus.actions.refreshing") : translate("nativeEditStatus.actions.refresh")}
+        </button>
       </header>
 
       {openStatusOnlyCommands(status) === 0 && status && status.runtimeAvailable && currentSessions.length > 0 && (
@@ -611,14 +619,6 @@ export function NativeEditStatus() {
                       : translate("nativeEditStatus.windowsOnly")}
               </p>
             </div>
-            <button
-              type="button"
-              class="dialog-btn dialog-btn--ghost native-edit-status__row-btn"
-              onClick={() => void refresh({ includeDialogDetails: true, clearFeedback: true })}
-              disabled={loading}
-            >
-              {loading ? translate("nativeEditStatus.actions.refreshing") : translate("nativeEditStatus.actions.refresh")}
-            </button>
           </section>
 
           {(status?.startupRecoveryIssueCount ?? 0) > 0 && (
@@ -739,8 +739,8 @@ export function NativeEditStatus() {
 
           {status?.storage && (
             <section class="native-edit-status__storage">
-              <div class="native-edit-status__storage-row">
-                <div class="native-edit-status__storage-meta">
+              <div class="companion-action-row">
+                <div class="native-edit-status__storage-meta companion-action-row__content">
                   <h2>{translate("nativeEditStatus.storage.title")}</h2>
                   <p>
                     {translate("nativeEditStatus.storage.usage", {
@@ -760,7 +760,7 @@ export function NativeEditStatus() {
                 </div>
                 <button
                   type="button"
-                  class="dialog-btn dialog-btn--danger native-edit-status__row-btn"
+                  class="dialog-btn dialog-btn--danger companion-action-row__action"
                   disabled={busy !== null}
                   onClick={() => {
                     setDiscardConfirmed(false);

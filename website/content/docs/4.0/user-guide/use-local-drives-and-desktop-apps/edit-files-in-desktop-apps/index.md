@@ -45,6 +45,8 @@ Only the selected working file syncs. Backups, temporary files, and **Save As** 
 
 Open **Background Sync** from the file-browser toolbar or select **Open background sync status** in a Companion message.
 
+If the browser is closed, open **Background Sync** from the Companion tray menu. You can also select **Open Background Sync** under **Native editing** in Companion Preferences.
+
 The toolbar badge shows how many files have unsynced local changes, including files that need attention because a saved change hasn't synced yet. When sync needs attention with no unsynced local changes, or when status is unavailable, the toolbar shows a status symbol instead. Older Companion versions don't report this count and show only the status symbol.
 
 The dialog shows whether Companion is paired and reachable. Files that need attention appear first in **Current files** and show **Review**. Select the file name or status for the reason. Open **More actions** to see the available recovery options.

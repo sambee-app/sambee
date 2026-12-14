@@ -1019,7 +1019,9 @@ impl NativeEditStatusService {
             NativeEditActionId::SaveAsCopy => RuntimeMutation::SaveAsCopy,
             NativeEditActionId::DiscardLocalEdits => {
                 let (version, confirmed_without_copy) = discard_confirmation.ok_or_else(|| {
-                    NativeEditApiError::action_rejected("Refresh Companion status and confirm the local version before discarding it.")
+                    NativeEditApiError::action_rejected(
+                        "Refresh the status in Background Sync and confirm the local version before discarding it.",
+                    )
                 })?;
                 RuntimeMutation::DiscardLocalEdits {
                     version,

@@ -2,16 +2,16 @@
   "native": {
     "trayPreferences": "偏好设置…",
     "trayQuit": "退出 Sambee Companion",
-    "preferencesTitle": "Sambee Companion — 偏好设置",
-    "pairingTitle": "Sambee Companion — 配对请求",
-    "appPickerTitle": "Sambee Companion — 选择应用",
+    "preferencesTitle": "Sambee Companion：偏好设置",
+    "pairingTitle": "Sambee Companion：配对请求",
+    "appPickerTitle": "Sambee Companion：选择应用",
     "authenticationTitle": "Sambee 身份验证",
     "trayStatusAttention": "后台同步 · 需要处理（{{count}}）",
     "trayStatusSyncing": "后台同步 · 正在同步（{{count}}）",
     "trayStatusWaiting": "后台同步 · 等待同步（{{count}}）",
     "trayStatusWatching": "后台同步 · 正在监视（{{count}}）",
     "trayStatusReady": "后台同步 · 就绪",
-    "statusTitle": "Sambee Companion — Companion 状态",
+    "backgroundSyncTitle": "Sambee Companion：后台同步",
     "nativeExportDialogTitle": "Export edited copy"
   },
   "pairing": {
@@ -83,7 +83,6 @@
       "unavailable": "无法获取文件夹搜索策略。请稍候再刷新状态，或重新启动 Companion。",
       "active": "已配对的服务器管理 Companion 设置。若要更换管理服务器，请与另一台服务器配对。",
       "defaults": "尚未选择设置管理服务器。目前使用默认设置或上次有效的设置。请与所需的服务器配对。",
-      "owner": "设置管理服务器",
       "revision": "生效的修订版本",
       "refresh": "刷新策略状态"
     },
@@ -149,13 +148,14 @@
       "hint": "由您的 Sambee 管理员在“设置 > 管理 > 本地应用编辑”中管理。",
       "status": "{{used}} GiB used of {{budget}} GiB",
       "unavailable": "无法获取本地应用编辑存储状态。请重启 Companion 并重试。",
-      "openStatus": "Open Companion status",
+      "openStatus": "打开后台同步",
       "storageLabel": "存储使用情况",
       "cleanupLabel": "自动清理",
       "usedOnly": "已使用 {{used}} GiB",
       "cleanupEnabled": "已启用（闲置 {{hours}} 小时）",
       "cleanupDisabled": "已由服务器策略禁用",
-      "cleanupWaiting": "在从服务器同步前保持禁用"
+      "cleanupWaiting": "在从服务器同步前保持禁用",
+      "openStatusFailed": "无法打开后台同步。请从通知区域的 Companion 菜单重试。"
     }
   },
   "common": {
@@ -166,9 +166,9 @@
     }
   },
   "nativeEditStatus": {
-    "title": "Companion 状态",
+    "title": "后台同步",
     "subtitle": "在桌面应用中打开的 SMB 文件的同步状态。",
-    "loading": "Loading Companion status…",
+    "loading": "正在加载后台同步状态…",
     "runtimeUnavailable": "后台同步状态不可用。本地驱动器和桌面应用选择仍可使用。",
     "windowsOnly": "在桌面应用中自动编辑共享文件需要 Windows。本地驱动器编辑仍可使用。",
     "summary": "即使 Sambee 已关闭，Companion 也会跟踪本地副本。",
@@ -282,14 +282,14 @@
       "keep_local_copy_only": "仅保留本地副本",
       "remove_local_copy": "删除本地副本",
       "remove_stopped_local_copies": "移除本地副本",
-      "refresh": "Refresh",
-      "refreshing": "Refreshing…",
+      "refresh": "刷新状态",
+      "refreshing": "正在刷新状态…",
       "working": "Working…",
       "discard_local_edits": "放弃本地编辑",
       "resume_editing_session": "恢复编辑"
     },
     "messages": {
-      "copyChanged": "本地副本已更改。请先刷新 Companion 状态并查看该文件，然后再继续。",
+      "copyChanged": "本地副本已更改。请先在后台同步中刷新状态并检查文件，然后再继续。",
       "waitingForApp": "正在等待应用完成保存。同步会自动重试；关闭文件可能会有所帮助。",
       "uncertainPublication": "Sambee 无法确认你上次的保存是否已完成。Companion 可以检查保存状态，而无需再次上传。",
       "localOnly": "同步已暂停为仅本地保留。新保存的内容不会自动上传。",

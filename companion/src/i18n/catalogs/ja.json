@@ -2,16 +2,16 @@
   "native": {
     "trayPreferences": "設定…",
     "trayQuit": "Sambee Companion を終了",
-    "preferencesTitle": "Sambee Companion — 設定",
-    "pairingTitle": "Sambee Companion — ペアリング要求",
-    "appPickerTitle": "Sambee Companion — アプリの選択",
+    "preferencesTitle": "Sambee Companion：設定",
+    "pairingTitle": "Sambee Companion：ペアリング要求",
+    "appPickerTitle": "Sambee Companion：アプリの選択",
     "authenticationTitle": "Sambee の認証",
     "trayStatusAttention": "バックグラウンド同期 · 対応が必要（{{count}}）",
     "trayStatusSyncing": "バックグラウンド同期 · 同期中（{{count}}）",
     "trayStatusWaiting": "バックグラウンド同期 · 同期待機中（{{count}}）",
     "trayStatusWatching": "バックグラウンド同期 · 監視中（{{count}}）",
     "trayStatusReady": "バックグラウンド同期 · 準備完了",
-    "statusTitle": "Sambee Companion — Companion の状態",
+    "backgroundSyncTitle": "Sambee Companion：バックグラウンド同期",
     "nativeExportDialogTitle": "Export edited copy"
   },
   "pairing": {
@@ -65,7 +65,6 @@
       "unavailable": "フォルダー検索ポリシーを取得できません。少し待ってから状態を更新するか、Companion を再起動してください。",
       "active": "ペアリング済みのサーバーが Companion の設定を管理しています。管理するサーバーを変更するには、別のサーバーとペアリングしてください。",
       "defaults": "設定を管理するサーバーが選択されていません。既定の設定または最後に有効だった設定が適用されています。使用するサーバーとペアリングしてください。",
-      "owner": "設定管理サーバー",
       "revision": "適用中のリビジョン",
       "refresh": "ポリシーの状態を更新"
     },
@@ -131,13 +130,14 @@
       "hint": "Sambee 管理者が「設定 > 管理 > ネイティブ編集」で管理しています。",
       "status": "{{used}} GiB used of {{budget}} GiB",
       "unavailable": "ネイティブ編集ストレージの状態を取得できません。Companion を再起動して再試行してください。",
-      "openStatus": "Open Companion status",
+      "openStatus": "バックグラウンド同期を開く",
       "storageLabel": "ストレージ使用量",
       "cleanupLabel": "自動クリーンアップ",
       "usedOnly": "{{used}} GiB 使用中",
       "cleanupEnabled": "有効（{{hours}} 時間非アクティブ後）",
       "cleanupDisabled": "サーバーポリシーにより無効",
-      "cleanupWaiting": "サーバーから同期されるまで無効"
+      "cleanupWaiting": "サーバーから同期されるまで無効",
+      "openStatusFailed": "バックグラウンド同期を開けませんでした。通知領域の Companion メニューからもう一度お試しください。"
     }
   },
   "common": {
@@ -166,9 +166,9 @@
     "iconAlt": "{{appName}} のアイコン"
   },
   "nativeEditStatus": {
-    "title": "Companion の状態",
+    "title": "バックグラウンド同期",
     "subtitle": "デスクトップアプリで開いた SMB ファイルの同期状態です。",
-    "loading": "Loading Companion status…",
+    "loading": "バックグラウンド同期の状態を読み込んでいます…",
     "runtimeUnavailable": "バックグラウンド同期の状態を取得できません。ローカルドライブおよびデスクトップアプリの選択は引き続き利用できます。",
     "windowsOnly": "共有ファイルをデスクトップアプリで自動編集するには Windows が必要です。ローカルドライブでの編集は引き続き利用できます。",
     "summary": "Sambee を閉じている間も、Companion はローカルコピーを追跡します。",
@@ -282,14 +282,14 @@
       "keep_local_copy_only": "ローカルコピーのみ保持",
       "remove_local_copy": "ローカルコピーを削除",
       "remove_stopped_local_copies": "ローカルコピーを削除",
-      "refresh": "Refresh",
-      "refreshing": "Refreshing…",
+      "refresh": "状態を更新",
+      "refreshing": "状態を更新しています…",
       "working": "Working…",
       "discard_local_edits": "ローカルの編集を破棄",
       "resume_editing_session": "編集を再開"
     },
     "messages": {
-      "copyChanged": "ローカルコピーが変更されました。続行する前に Companion の状態を更新し、ファイルを確認してください。",
+      "copyChanged": "ローカルコピーが変更されました。続行する前に、バックグラウンド同期で状態を更新し、ファイルを確認してください。",
       "waitingForApp": "アプリでの保存完了を待っています。同期は自動的に再試行されますが、ファイルを閉じると解決する場合があります。",
       "uncertainPublication": "前回の保存が完了したかどうかを Sambee が確認できませんでした。Companion は再アップロードせずに保存状態を確認できます。",
       "localOnly": "同期はローカル専用として一時停止しています。新しい保存は自動的にアップロードされません。",

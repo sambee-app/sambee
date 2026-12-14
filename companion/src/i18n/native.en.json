@@ -1,15 +1,15 @@
 {
   "trayPreferences": "Preferences…",
   "trayQuit": "Quit Sambee Companion",
-  "preferencesTitle": "Sambee Companion — Preferences",
-  "pairingTitle": "Sambee Companion — Pairing Request",
-  "appPickerTitle": "Sambee Companion — Choose Application",
+  "preferencesTitle": "Sambee Companion: Preferences",
+  "pairingTitle": "Sambee Companion: Pairing Request",
+  "appPickerTitle": "Sambee Companion: Choose Application",
   "authenticationTitle": "Sambee Authentication",
   "trayStatusAttention": "Background Sync · Needs attention ({{count}})",
   "trayStatusSyncing": "Background Sync · Syncing ({{count}})",
   "trayStatusWaiting": "Background Sync · Waiting to sync ({{count}})",
   "trayStatusWatching": "Background Sync · Watching ({{count}})",
   "trayStatusReady": "Background Sync · Ready",
-  "statusTitle": "Sambee Companion — Status",
+  "backgroundSyncTitle": "Sambee Companion: Background Sync",
   "nativeExportDialogTitle": "Export edited copy"
 }

@@ -101,6 +101,19 @@ describe("NativeEditStatus", () => {
     expect(screen.queryByText(/C:\\\\|\/home\/|operation-/i)).not.toBeInTheDocument();
   });
 
+  it("refreshes detailed status from the Background Sync header", async () => {
+    render(<NativeEditStatus />);
+
+    const refresh = await screen.findByRole("button", { name: "Refresh status" });
+    const title = screen.getByRole("heading", { name: "Background Sync" });
+    expect(title.closest("header")).toContainElement(refresh);
+    expect(refresh).toBeEnabled();
+
+    invokeMock.mockClear();
+    fireEvent.click(refresh);
+    await waitFor(() => expect(invokeMock).toHaveBeenCalledWith("get_native_edit_status", { includeDialogDetails: true }));
+  });
+
   it("shows legacy-recovery banner text when attention is caused only by legacy edit recovery items", async () => {
     const legacyOnlyStatus: NativeEditStatusResponse = {
       ...structuredClone(STATUS),

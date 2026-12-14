@@ -2,16 +2,16 @@
   "native": {
     "trayPreferences": "Ustawienia…",
     "trayQuit": "Zamknij Sambee Companion",
-    "preferencesTitle": "Sambee Companion — Ustawienia",
-    "pairingTitle": "Sambee Companion — Żądanie parowania",
-    "appPickerTitle": "Sambee Companion — Wybierz aplikację",
+    "preferencesTitle": "Sambee Companion: Ustawienia",
+    "pairingTitle": "Sambee Companion: Żądanie parowania",
+    "appPickerTitle": "Sambee Companion: Wybierz aplikację",
     "authenticationTitle": "Uwierzytelnianie Sambee",
     "trayStatusAttention": "Synchronizacja w tle · Wymaga uwagi ({{count}})",
     "trayStatusSyncing": "Synchronizacja w tle · Synchronizacja ({{count}})",
     "trayStatusWaiting": "Synchronizacja w tle · Oczekiwanie na synchronizację ({{count}})",
     "trayStatusWatching": "Synchronizacja w tle · Obserwowanie ({{count}})",
     "trayStatusReady": "Synchronizacja w tle · Gotowy",
-    "statusTitle": "Sambee Companion — Stan Companion",
+    "backgroundSyncTitle": "Sambee Companion: Synchronizacja w tle",
     "nativeExportDialogTitle": "Export edited copy"
   },
   "pairing": {
@@ -65,7 +65,6 @@
       "unavailable": "Zasady wyszukiwania folderów są niedostępne. Odczekaj chwilę i odśwież ich stan lub uruchom ponownie Companion.",
       "active": "Sparowany serwer zarządza ustawieniami Companion. Sparuj inny serwer, aby przekazać mu zarządzanie.",
       "defaults": "Nie wybrano serwera zarządzającego. Nadal obowiązują ustawienia domyślne lub ostatnie poprawne ustawienia. Sparuj serwer, którego chcesz użyć.",
-      "owner": "Serwer zarządzający",
       "revision": "Aktywna wersja zasad",
       "refresh": "Odśwież stan zasad"
     },
@@ -131,13 +130,14 @@
       "hint": "Zarządzane przez administratora Sambee w Ustawienia > Administracja > Edycja natywna.",
       "status": "{{used}} GiB used of {{budget}} GiB",
       "unavailable": "Stan pamięci edycji natywnej jest niedostępny. Uruchom Companion ponownie i spróbuj jeszcze raz.",
-      "openStatus": "Open Companion status",
+      "openStatus": "Otwórz Synchronizację w tle",
       "storageLabel": "Użycie pamięci",
       "cleanupLabel": "Automatyczne czyszczenie",
       "usedOnly": "Użyto {{used}} GiB",
       "cleanupEnabled": "Włączone ({{hours}} godz. bezczynności)",
       "cleanupDisabled": "Wyłączone przez politykę serwera",
-      "cleanupWaiting": "Wyłączone do czasu synchronizacji z serwerem"
+      "cleanupWaiting": "Wyłączone do czasu synchronizacji z serwerem",
+      "openStatusFailed": "Nie można otworzyć okna Synchronizacja w tle. Spróbuj ponownie z menu Companion w obszarze powiadomień."
     }
   },
   "common": {
@@ -166,9 +166,9 @@
     "iconAlt": "Ikona aplikacji {{appName}}"
   },
   "nativeEditStatus": {
-    "title": "Stan Companion",
+    "title": "Synchronizacja w tle",
     "subtitle": "Stan synchronizacji plików SMB otwieranych w aplikacjach komputerowych.",
-    "loading": "Loading Companion status…",
+    "loading": "Wczytywanie stanu synchronizacji w tle…",
     "runtimeUnavailable": "Stan synchronizacji w tle jest niedostępny. Dyski lokalne i wybór aplikacji komputerowej pozostają dostępne.",
     "windowsOnly": "Automatyczna edycja udostępnionych plików w aplikacjach komputerowych wymaga systemu Windows. Edycja na dyskach lokalnych pozostaje dostępna.",
     "summary": "Companion śledzi kopie lokalne nawet wtedy, gdy Sambee jest zamknięte.",
@@ -282,14 +282,14 @@
       "keep_local_copy_only": "Zachowaj tylko kopię lokalną",
       "remove_local_copy": "Usuń kopię lokalną",
       "remove_stopped_local_copies": "Usuń kopie lokalne",
-      "refresh": "Refresh",
-      "refreshing": "Refreshing…",
+      "refresh": "Odśwież stan",
+      "refreshing": "Odświeżanie stanu…",
       "working": "Working…",
       "discard_local_edits": "Odrzuć zmiany lokalne",
       "resume_editing_session": "Wznów edycję"
     },
     "messages": {
-      "copyChanged": "Kopia lokalna uległa zmianie. Odśwież stan Companion i sprawdź plik przed kontynuowaniem.",
+      "copyChanged": "Kopia lokalna uległa zmianie. Odśwież stan w oknie Synchronizacja w tle i sprawdź plik przed kontynuowaniem.",
       "waitingForApp": "Oczekiwanie, aż aplikacja zakończy zapisywanie. Synchronizacja ponowi próbę automatycznie; zamknięcie pliku może pomóc.",
       "uncertainPublication": "Sambee nie mógł potwierdzić, czy ostatni zapis został ukończony. Companion może sprawdzić stan zapisu bez ponownego przesyłania.",
       "localOnly": "Synchronizacja jest wstrzymana w trybie tylko lokalnym. Nowe zapisy nie będą przesyłane automatycznie.",

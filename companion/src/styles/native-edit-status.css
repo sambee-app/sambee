@@ -1,36 +1,23 @@
 .native-edit-status {
   width: 100%;
-  min-width: 320px;
   padding: 1.25rem;
   color: var(--text-primary, #1f262b);
   display: flex;
   flex-direction: column;
   gap: 1rem;
-  --status-card-bg: color-mix(in srgb, var(--text-primary, #1f262b) 4%, var(--bg-default, #fbf9f4));
   --status-success-text: #166534;
   --status-success-bg: color-mix(in srgb, #16a34a 10%, var(--bg-default, #fbf9f4));
 }
 
 html[data-theme="dark"] .native-edit-status {
-  --status-card-bg: color-mix(in srgb, var(--text-primary, #f6f1e8) 6%, var(--bg-default, #1f262b));
   --status-success-text: #86efac;
   --status-success-bg: color-mix(in srgb, #22c55e 16%, var(--bg-default, #1f262b));
 }
 
-.native-edit-status__header,
-.native-edit-status__summary,
-.native-edit-status__storage-row,
 .native-edit-status__actions {
   display: flex;
   align-items: center;
   gap: 0.75rem;
-}
-
-.native-edit-status__header,
-.native-edit-status__summary,
-.native-edit-status__storage-row {
-  justify-content: space-between;
-  flex-wrap: wrap;
 }
 
 .native-edit-status h1,
@@ -40,8 +27,6 @@ html[data-theme="dark"] .native-edit-status {
 }
 
 .native-edit-status__header h1 {
-  font-size: 1.125rem;
-  font-weight: 700;
   margin-bottom: 0.2rem;
 }
 
@@ -67,7 +52,7 @@ html[data-theme="dark"] .native-edit-status {
 .native-edit-status__confirm {
   padding: 0.9rem 1rem;
   border-radius: 8px;
-  background: var(--status-card-bg);
+  background: var(--companion-section-bg);
 }
 
 .native-edit-status__summary p {

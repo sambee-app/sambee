@@ -2,16 +2,16 @@
   "native": {
     "trayPreferences": "Preferências…",
     "trayQuit": "Fechar o Sambee Companion",
-    "preferencesTitle": "Sambee Companion — Preferências",
-    "pairingTitle": "Sambee Companion — Pedido de emparelhamento",
-    "appPickerTitle": "Sambee Companion — Escolher uma aplicação",
+    "preferencesTitle": "Sambee Companion: Preferências",
+    "pairingTitle": "Sambee Companion: Pedido de emparelhamento",
+    "appPickerTitle": "Sambee Companion: Escolher uma aplicação",
     "authenticationTitle": "Autenticação do Sambee",
     "trayStatusAttention": "Sincronização em segundo plano · Precisa de atenção ({{count}})",
     "trayStatusSyncing": "Sincronização em segundo plano · Sincronizando ({{count}})",
     "trayStatusWaiting": "Sincronização em segundo plano · Aguardando sincronização ({{count}})",
     "trayStatusWatching": "Sincronização em segundo plano · Observando ({{count}})",
     "trayStatusReady": "Sincronização em segundo plano · Pronto",
-    "statusTitle": "Sambee Companion — Status do Companion",
+    "backgroundSyncTitle": "Sambee Companion: Sincronização em segundo plano",
     "nativeExportDialogTitle": "Export edited copy"
   },
   "pairing": {
@@ -65,7 +65,6 @@
       "unavailable": "A política de pesquisa de pastas não está disponível. Aguarde um momento e atualize o estado ou reinicie Companion.",
       "active": "O servidor associado gerencia as configurações do Companion. Associe outro servidor para lhe transferir a gestão.",
       "defaults": "Nenhum servidor de gestão está selecionado. Continuam ativas as configurações padrão ou as últimas configurações válidas. Associe o servidor que quer usar.",
-      "owner": "Servidor de gestão",
       "revision": "Revisão ativa",
       "refresh": "Atualizar o estado da política"
     },
@@ -131,13 +130,14 @@
       "hint": "Gerenciado pelo administrador do Sambee em Configurações > Administração > Edição nativa.",
       "status": "{{used}} GiB used of {{budget}} GiB",
       "unavailable": "O status de armazenamento da edição nativa não está disponível. Reinicie o Companion e tente novamente.",
-      "openStatus": "Open Companion status",
+      "openStatus": "Abrir Sincronização em segundo plano",
       "storageLabel": "Uso de armazenamento",
       "cleanupLabel": "Limpeza automática",
       "usedOnly": "{{used}} GiB usados",
       "cleanupEnabled": "Ativada ({{hours}} horas de inatividade)",
       "cleanupDisabled": "Desativada pela política do servidor",
-      "cleanupWaiting": "Desativada até sincronizar do servidor"
+      "cleanupWaiting": "Desativada até sincronizar do servidor",
+      "openStatusFailed": "Não foi possível abrir Sincronização em segundo plano. Tente novamente pelo menu do Companion na área de notificação."
     }
   },
   "common": {
@@ -166,9 +166,9 @@
     "iconAlt": "Ícone de {{appName}}"
   },
   "nativeEditStatus": {
-    "title": "Status do Companion",
+    "title": "Sincronização em segundo plano",
     "subtitle": "Status da sincronização dos arquivos SMB que você abre em aplicativos de desktop.",
-    "loading": "Loading Companion status…",
+    "loading": "Carregando o estado da sincronização em segundo plano…",
     "runtimeUnavailable": "O status da sincronização em segundo plano está indisponível. Unidades locais e a seleção de aplicativos de desktop continuam disponíveis.",
     "windowsOnly": "A edição automática em aplicativos de desktop para arquivos compartilhados exige Windows. A edição em unidades locais continua disponível.",
     "summary": "O Companion acompanha as cópias locais mesmo quando o Sambee está fechado.",
@@ -282,14 +282,14 @@
       "keep_local_copy_only": "Manter somente a cópia local",
       "remove_local_copy": "Remover cópia local",
       "remove_stopped_local_copies": "Remover cópias locais",
-      "refresh": "Refresh",
-      "refreshing": "Refreshing…",
+      "refresh": "Atualizar estado",
+      "refreshing": "Atualizando o estado…",
       "working": "Working…",
       "discard_local_edits": "Descartar edições locais",
       "resume_editing_session": "Retomar edição"
     },
     "messages": {
-      "copyChanged": "A cópia local foi alterada. Atualize o status do Companion e revise o arquivo antes de continuar.",
+      "copyChanged": "A cópia local foi alterada. Atualize o estado em Sincronização em segundo plano e verifique o arquivo antes de continuar.",
       "waitingForApp": "Aguardando o aplicativo concluir o salvamento. A sincronização tenta novamente de forma automática; fechar o arquivo pode ajudar.",
       "uncertainPublication": "O Sambee não conseguiu confirmar se seu último salvamento foi concluído. O Companion pode verificar o status do salvamento sem enviar novamente.",
       "localOnly": "A sincronização está pausada como somente local. Novos salvamentos não serão enviados automaticamente.",

@@ -3,6 +3,12 @@
 use log::info;
 use tauri::{AppHandle, Manager};
 
+/// Open the same Background Sync window as the system tray.
+#[tauri::command]
+pub fn open_background_sync(app: AppHandle) -> Result<(), String> {
+    crate::show_status_window(&app).map_err(|error| error.to_string())
+}
+
 /// Hide an existing companion window by label.
 #[tauri::command]
 pub fn hide_window(app: AppHandle, label: String) -> Result<(), String> {
