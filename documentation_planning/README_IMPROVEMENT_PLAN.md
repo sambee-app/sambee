@@ -262,7 +262,7 @@ Today, the repository root contains **35 tracked entries** (~1,350–1,400 px, o
 ### Complementary Zero-Risk GitHub Levers
 Before moving files, apply three zero-risk improvements:
 - **Use `#readme` on controlled outbound links:** Link to `https://github.com/sambee-app/sambee#readme` from announcements, social posts, and non-developer channels (or send non-developers to `https://sambee.net/` first).
-- **Add an organization profile (`sambee-app/.github`):** Publish `profile/README.md` so `https://github.com/sambee-app` opens directly on a product overview with no file table above it.
+- **Add an organization profile (`sambee-app/.github`):** Publish an evergreen front-door `profile/README.md` so `https://github.com/sambee-app` opens directly on a visual overview and project directory with no file table above it (see the dedicated section below).
 - **Tune the GitHub About sidebar:** Keep a sharp 1-sentence description, the `https://sambee.net` website link, clean discovery topics, and visible **Releases** and **Packages** boxes next to the top of the file table.
 
 ### Option 4, Level A: Root-Directory Cleanup Plan
@@ -296,6 +296,82 @@ Keep the README upgrade and path refactors in separate, independently verifiable
 
 ---
 
+## GitHub Organization Profile (`sambee-app/.github`)
+
+The `sambee-app` GitHub organization currently contains two public repositories (`sambee-app/sambee` and `sambee-app/sambee-companion`) and no `.github` profile repository.
+
+To avoid duplicating `README.md` and creating parallel maintenance work, each public surface gets a distinct job:
+
+| Surface | Primary Visitor | Primary Job | Maintenance Cadence |
+| --- | --- | --- | --- |
+| **`sambee.net`** | Non-developers, IT leaders, evaluators | Full product story, use cases, interactive diagrams, comparisons, versioned docs | Updated with marketing & docs |
+| **`github.com/sambee-app`** (Org Profile) | Visitors landing on the org (no file table above the fold) | **20-second front door & router:** what Sambee stands for, one visual proof, and clear links to the right repo, package, or website page | **Evergreen** (rarely needs edits) |
+| **`github.com/sambee-app/sambee`** (`README.md`) | Self-hosters, sysadmins, developers | **Hands-on evaluation & setup:** Docker Compose Quick Start, feature & format tables, Companion details, SMB permission model, contributing | Updated as major features ship |
+
+### Design Rules for the Organization Profile
+- **Keep it short (~45–55 lines) and evergreen:** Omit `docker-compose.yml`, format matrices, long feature lists, version numbers, and language counts.
+- **Show the product immediately:** Use the theme-aware `<picture>` screenshot above the fold with zero file table in the way.
+- **State project principles, not feature bullets:** Focus on storage ownership, full MIT open source with no SSO tax, and verifiable self-hosted supply chain.
+- **Clarify the two-repository ecosystem:** Explain cleanly how `sambee-app/sambee`, `sambee-app/sambee-companion`, `ghcr.io/sambee-app/sambee`, and `sambee.net` fit together.
+
+### Proposed Draft (`sambee-app/.github/profile/README.md`)
+
+```markdown
+<p align="center">
+  <img src="https://raw.githubusercontent.com/sambee-app/sambee/main/images/icon/icon.svg" alt="Sambee logo" width="64" height="64">
+</p>
+
+<h1 align="center">Sambee</h1>
+
+<p align="center">
+  <strong>Turn existing SMB shares and local drives into a modern, self-hosted browser workspace.</strong><br>
+  Free and open-source software built for organizations and individuals who want to keep control of their storage.
+</p>
+
+<p align="center">
+  <a href="https://sambee.net/"><strong>Website</strong></a> ·
+  <a href="https://sambee.net/use-cases/">Use Cases</a> ·
+  <a href="https://sambee.net/docs/admin-guide/installation-and-deployment/deploy-sambee-with-docker/">Deploy with Docker</a> ·
+  <a href="https://sambee.net/docs/">Documentation</a> ·
+  <a href="https://github.com/sambee-app/sambee#readme">Main Repository</a>
+</p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/sambee-app/sambee/main/website/assets/images/home/sambee-screenshot-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/sambee-app/sambee/main/website/assets/images/home/sambee-screenshot.png">
+    <img src="https://raw.githubusercontent.com/sambee-app/sambee/main/website/assets/images/home/sambee-screenshot.png" alt="Sambee browser workspace showing SMB shares and local drives side by side">
+  </picture>
+</p>
+
+## What We Build Around
+
+- **Keep the storage you already run.** Sambee connects directly to live SMB2/SMB3 shares and local drives—no data migration, sync database, or external cloud relay.
+- **Full open source, zero open-core paywalls.** Every capability—including OIDC single sign-on, Kerberos, SMB3 encryption, and native desktop app integration—ships in one MIT-licensed release.
+- **Built for verification and control.** Single Docker container, Cosign-signed releases, published SBOMs, and no telemetry.
+
+## Start Here
+
+| If you want to… | Go to |
+| --- | --- |
+| Evaluate Sambee for your organization or NAS | [sambee.net](https://sambee.net/) · [Use Cases](https://sambee.net/use-cases/) |
+| Run Sambee with Docker, inspect code, or open an issue | [sambee-app/sambee](https://github.com/sambee-app/sambee#readme) · [Container Image (GHCR)](https://github.com/sambee-app/sambee/pkgs/container/sambee) |
+| Download the optional desktop app for local drives & native editing | [sambee-app/sambee-companion](https://github.com/sambee-app/sambee-companion/releases) |
+| Read User, Admin, or Developer documentation | [sambee.net/docs](https://sambee.net/docs/) |
+```
+
+### Setup Steps for the Required Public Repository (`sambee-app/.github`)
+1. Open `https://github.com/organizations/sambee-app/repositories/new` as an organization owner.
+2. Set **Repository name** to `.github` (exact name, including the leading dot).
+3. Set visibility to **Public** (GitHub shows the public organization profile only when `sambee-app/.github` is public).
+4. Set a short description (for example, `Public organization profile for Sambee`) and create the repository on the default branch (`main`).
+5. Create the file at the exact path `profile/README.md` (not at the root `README.md`) and paste the approved draft.
+6. Optionally disable unused features in `sambee-app/.github` **Settings → General** (Issues, Projects, Wiki, Discussions) so all user issues stay in `sambee-app/sambee`.
+7. Optionally protect `main` so only maintainers can edit the public org profile.
+8. Open `https://github.com/sambee-app` in both GitHub light mode and dark mode to verify the logo, `<picture>` theme switch, links, and pinned repositories (`sambee` and `sambee-companion`).
+
+---
+
 ## Risks, Complexity, and Trade-Offs
 
 Review these items before implementing the new README and Level A cleanup:
@@ -318,6 +394,8 @@ Review these items before implementing the new README and Level A cleanup:
 7. **Level A CI, Docker, and local-hook blast radius**
    - Moving `archive-contract/`, `archive_testdata/`, `imagemagick-policy.xml`, `.trivyignore.yaml`, `tools/trivy/`, and `website-meta/` touches `Dockerfile`, security/build workflows, `scripts/ci_change_detector.py`, Companion Rust code, and backend/website tests.
    - New and rebuilt devcontainers configure `scripts/githooks` automatically via `.devcontainer/post-create`, and adding a guard in `.devcontainer/post-start` migrates existing devcontainers automatically on next start. Only existing non-devcontainer host clones need to re-run `scripts/setup-git-hooks` once so `git config core.hooksPath` points to `scripts/githooks`.
+8. **Cross-repo image URLs in `sambee-app/.github`**
+   - Referencing `raw.githubusercontent.com/sambee-app/sambee/main/...` from `sambee-app/.github/profile/README.md` keeps one single source of truth for the icon and screenshots, but moving or renaming `images/icon/icon.svg` or `website/assets/images/home/*.png` in `sambee-app/sambee` will also break the org profile images.
 
 ---
 
@@ -377,3 +455,8 @@ These are **not** required for the initial README upgrade, but can lift conversi
 11. Move `website-meta/` to `website/meta/`, update report scripts/tests and `scripts/ci_change_detector.py`, and run website tests (`pytest website/tests/`).
 12. Move `archive-contract/` and `archive_testdata/` into `shared/`, update `Dockerfile`, `.gitattributes`, `scripts/ci_change_detector.py`, `scripts/check-archive-v2-cutover`, Companion Rust references, and backend tests.
 13. Run backend archive + change-detector tests, Companion tests (`cargo test`), and active-version developer docs updates (`repository-tour` and affected pages).
+
+### Step 4 — GitHub Organization Profile (`sambee-app/.github`)
+14. Create the public `sambee-app/.github` repository and commit `profile/README.md`.
+15. Disable Issues/Wiki/Projects on `sambee-app/.github` so community reports stay in `sambee-app/sambee`, and pin `sambee` and `sambee-companion` on `https://github.com/sambee-app`.
+16. Verify `https://github.com/sambee-app` in both GitHub light and dark themes.
