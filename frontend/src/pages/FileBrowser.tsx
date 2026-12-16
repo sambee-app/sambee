@@ -566,8 +566,6 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
   const companion = useCompanion();
   const companionNativeEdit = useCompanionNativeEditStatus(companion, isCompanionDesktopPlatform());
   const companionStatusAvailable = useCompanionStatusAvailability();
-  const currentEditActivity = companionNativeEdit.activity;
-  const pendingSyncCount = currentEditActivity?.connection.state === "connected" ? (currentEditActivity.pendingSyncCount ?? null) : null;
   const nativeSmbEditAvailability =
     companionNativeEdit.nativeSmbEditCapability.state === "checking" &&
     (!companionNativeEdit.scope || companionNativeEdit.status.status !== "checking")
@@ -5073,9 +5071,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
                     companionStatus={
                       companionStatusAvailable
                         ? {
-                            status: companionNativeEdit.status.status,
-                            headline: companionNativeEdit.status.reason,
-                            pendingSyncCount,
+                            ...companionNativeEdit.toolbar,
                             onOpen: () => openCompanionStatus(quickBarPane.listContainerEl),
                           }
                         : undefined

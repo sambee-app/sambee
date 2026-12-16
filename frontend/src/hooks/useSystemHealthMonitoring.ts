@@ -24,7 +24,8 @@ import {
   type MetricAvailability,
   type StorageMetric,
 } from "../types";
-import { createHealthPoll, HEALTH_RECOVERY_MS, HEALTH_TICK_MS, healthRequest, isHealthPollingGap } from "./healthPolling";
+import { createHealthPoll, HEALTH_TICK_MS, healthRequest } from "./healthPolling";
+import { hasPollingGap, POLLING_RECOVERY_MS, readPollingClock } from "./pollingRecovery";
 import type { CompanionStatus } from "./useCompanion";
 
 const SUMMARY_POLL_MS = 15_000;
@@ -296,7 +297,7 @@ export function useSystemHealthMonitoring({
   const smbIdsKey = smbConnectionIds.join(",");
   const policyRef = useRef<HealthMonitoringClientPolicy | null>(null);
   const policyValidUntil = useRef(0);
-  const lastTick = useRef({ elapsed: performance.now(), wall: Date.now() });
+  const lastTick = useRef(readPollingClock());
   const recoveryUntil = useRef(0);
   const noLocalAccess =
     companionStatus === "needs_repair" || companionLifecycleStatus === "renewal_required" || companionLifecycleStatus === "auth_failed";
@@ -529,10 +530,10 @@ export function useSystemHealthMonitoring({
     }, interval);
 
     const observeClock = () => {
-      const current = { elapsed: performance.now(), wall: Date.now() };
-      if (visible() && isHealthPollingGap(lastTick.current, current)) {
+      const current = readPollingClock();
+      if (visible() && hasPollingGap(lastTick.current, current)) {
         if (current.elapsed >= recoveryUntil.current && lastSeverity.current !== "unknown") {
-          recoveryUntil.current = current.elapsed + HEALTH_RECOVERY_MS;
+          recoveryUntil.current = current.elapsed + POLLING_RECOVERY_MS;
           setRecovery({ startedAt: current.elapsed, until: recoveryUntil.current, severity: lastSeverity.current });
           setPendingRefresh({ backend: true, companion: requiresCompanion && !noLocalAccess && !companionUnsupported });
           setNow(current.elapsed);

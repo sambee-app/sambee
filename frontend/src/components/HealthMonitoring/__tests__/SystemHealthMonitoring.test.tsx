@@ -41,7 +41,8 @@ vi.mock(import("../../../services/companion"), async (importOriginal) => {
   };
 });
 
-import { HEALTH_RECOVERY_MS, HEALTH_REQUEST_TIMEOUT_MS } from "../../../hooks/healthPolling";
+import { HEALTH_REQUEST_TIMEOUT_MS } from "../../../hooks/healthPolling";
+import { POLLING_RECOVERY_MS } from "../../../hooks/pollingRecovery";
 import api from "../../../services/api";
 import { authSession } from "../../../services/authSession";
 import companionService from "../../../services/companion";
@@ -1512,7 +1513,7 @@ describe("System Health Monitoring UI and Hook", () => {
       await act(async () => {
         window.dispatchEvent(new Event("focus"));
       });
-      await advance(HEALTH_RECOVERY_MS - 1_000);
+      await advance(POLLING_RECOVERY_MS - 1_000);
       await act(async () => {
         window.dispatchEvent(new Event("online"));
       });

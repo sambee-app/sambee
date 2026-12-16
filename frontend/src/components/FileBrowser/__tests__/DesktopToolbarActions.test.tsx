@@ -176,6 +176,20 @@ describe("DesktopToolbarActions", () => {
     expect(screen.queryByRole("button", { name: /^System health:/ })).not.toBeInTheDocument();
   });
 
+  it("labels the retained Companion badge as checking without announcing an old count as current", () => {
+    renderWithProvider(
+      <DesktopToolbarActions
+        onOpenHelp={vi.fn()}
+        onOpenDocumentation={vi.fn()}
+        onOpenSettings={vi.fn()}
+        companionStatus={{ status: "waiting", headline: "Waiting to sync.", pendingSyncCount: 2, refreshing: true, onOpen: vi.fn() }}
+      />
+    );
+
+    const button = screen.getByRole("button", { name: /^Background sync:.*Checking Companion…$/ });
+    expect(button.querySelector('[data-companion-status="waiting"]')).toHaveAttribute("data-companion-count", "2");
+  });
+
   it("uses neutral styling for not_paired and warning styling for actionable unreachable state", () => {
     const config = getDefaultTheme("light");
     const theme = createTheme({ palette: resolveThemePalette(config) });

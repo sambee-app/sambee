@@ -1,11 +1,14 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { type AuthIdentity, authSession } from "../services/authSession";
 import companionService, {
   assertCompanionNativeEditStatusCurrent,
   CompanionNativeEditResponseError,
   hasStoredSecret,
   isCompanionPairingRejected,
+  isCompanionTimestampRejected,
 } from "../services/companion";
+import { companionSession } from "../services/companionSession";
+import { logger } from "../services/logger";
 import { getCurrentSambeeServerUrl, normalizeSambeeServerUrl } from "../services/sambeeServerScope";
 import { isApiError } from "../types";
 import {
@@ -21,6 +24,7 @@ import {
   type NativeSmbEditCapability,
 } from "../types/companionNativeEdit";
 import { type CompanionDesktopPlatform, getCompanionDesktopPlatform } from "../utils/platform";
+import { hasPollingGap, POLLING_RECOVERY_MS, readPollingClock } from "./pollingRecovery";
 import type { CompanionStatus } from "./useCompanion";
 
 export type CompanionNativeEditDisplayStatus =
@@ -50,6 +54,12 @@ interface CompanionConnectionSnapshot {
 
 export interface UseCompanionNativeEditStatusResult {
   status: CompanionNativeEditConnectionView;
+  toolbar: {
+    status: CompanionNativeEditDisplayStatus;
+    headline: string;
+    pendingSyncCount: number | null;
+    refreshing: boolean;
+  };
   activity: CompanionNativeEditStatus | null;
   lastKnownActivity: CompanionNativeEditStatus | null;
   scope: { accountId: string; serverUrl: string } | null;
@@ -67,9 +77,63 @@ export interface UseCompanionNativeEditStatusResult {
 
 type StatusFailure = "unreachable" | "pairing_required" | "update_required" | "unavailable" | null;
 type StatusFailureDetails = { kind: Exclude<StatusFailure, null>; reason: string; retainSnapshot?: boolean };
+type ConfirmedStatus = { activity: CompanionNativeEditStatus; pairingRevision: number };
+type ToolbarRecovery = { confirmed: ConfirmedStatus; until: number | null; remainingMs: number };
+type ObservedStatus = {
+  confirmed: ConfirmedStatus | null;
+  failure: StatusFailureDetails | null;
+  recovery: ToolbarRecovery | null;
+};
 
+const EMPTY_STATUS: ObservedStatus = { confirmed: null, failure: null, recovery: null };
 const STATUS_POLL_INTERVAL_MS = 5_000;
 const MAX_TIMEOUT_MS = 2_147_483_647;
+const CONTRACT_UNAVAILABLE_REASON = "contract_unavailable";
+const SERVER_CONTRACT_REDIRECTED_REASON = "server_contract_redirected";
+
+const subscribeCompanion = (listener: () => void) => companionSession.subscribe(listener);
+const getCompanionPairingRevision = () => companionSession.getPairingRevision();
+
+function isTransientBackendUnavailable(status: CompanionNativeEditStatus): boolean {
+  return (
+    status.connection.state === "unavailable" &&
+    status.connection.reasonCode === CONTRACT_UNAVAILABLE_REASON &&
+    status.capability.reasonCode !== SERVER_CONTRACT_REDIRECTED_REASON
+  );
+}
+
+function retainToolbarStatus(
+  { confirmed, failure, recovery }: ObservedStatus,
+  nowElapsed: number,
+  hidden: boolean,
+  canStart: boolean
+): ToolbarRecovery | null {
+  if (recovery) {
+    if (hidden) {
+      if (recovery.until === null) return recovery;
+      // Pause the remaining recovery budget while the tab is hidden and not polling.
+      const remainingMs = Math.max(0, recovery.until - nowElapsed);
+      return remainingMs > 0 ? { ...recovery, until: null, remainingMs } : null;
+    }
+    // A hidden tab has no deadline until it returns. Later visible events must not extend it.
+    return recovery.until === null ? { ...recovery, until: nowElapsed + recovery.remainingMs } : recovery;
+  }
+  if (!canStart || failure || confirmed?.activity.connection.state !== "connected") return null;
+  return { confirmed, until: hidden ? null : nowElapsed + POLLING_RECOVERY_MS, remainingMs: POLLING_RECOVERY_MS };
+}
+
+function scopeActivity(
+  status: CompanionStatus,
+  scope: UseCompanionNativeEditStatusResult["scope"],
+  snapshot?: CompanionNativeEditStatus
+): CompanionNativeEditStatus | null {
+  return status === "paired" &&
+    scope &&
+    snapshot?.accountId === scope.accountId &&
+    normalizeSambeeServerUrl(snapshot.serverUrl) === scope.serverUrl
+    ? snapshot
+    : null;
+}
 
 function apiErrorReason(error: unknown): string | null {
   if (!isApiError(error)) return error instanceof Error && error.message ? error.message : null;
@@ -90,6 +154,9 @@ function apiErrorReason(error: unknown): string | null {
 function classifyStatusFailure(error: unknown): StatusFailureDetails {
   if (isCompanionPairingRejected(error)) {
     return { kind: "pairing_required", reason: apiErrorReason(error) ?? "The saved Companion pairing needs repair." };
+  }
+  if (isCompanionTimestampRejected(error)) {
+    return { kind: "unavailable", reason: "The Companion status request expired. Retry to get the current status.", retainSnapshot: true };
   }
   if (error instanceof CompanionNativeEditResponseError) {
     if (error.code === "contract_mismatch") return { kind: "update_required", reason: error.message };
@@ -257,26 +324,61 @@ function identityMatches(left: AuthIdentity, right: AuthIdentity): boolean {
 
 export function useCompanionNativeEditStatus(companion: CompanionConnectionSnapshot, enabled = true): UseCompanionNativeEditStatusResult {
   const [identity, setIdentity] = useState(() => authSession.getIdentity());
-  const [snapshot, setSnapshot] = useState<CompanionNativeEditStatus | null>(null);
+  const [{ confirmed, failure, recovery }, setObserved] = useState(EMPTY_STATUS);
   const [loading, setLoading] = useState(false);
-  const [failure, setFailure] = useState<StatusFailureDetails | null>(null);
+  const pairingRevision = useSyncExternalStore(subscribeCompanion, getCompanionPairingRevision);
   const requestIdRef = useRef(0);
   const requestRef = useRef<AbortController | null>(null);
   const mountedRef = useRef(true);
+  const lastPollTick = useRef(readPollingClock());
   const serverUrl = getCurrentSambeeServerUrl();
   const scope = useMemo(
     () => (enabled && identity.userId ? { accountId: identity.userId, serverUrl } : null),
     [enabled, identity.userId, serverUrl]
   );
-  const scopedSnapshot =
-    companion.status === "paired" &&
-    scope &&
-    snapshot?.accountId === scope.accountId &&
-    normalizeSambeeServerUrl(snapshot.serverUrl) === scope.serverUrl
-      ? snapshot
-      : null;
+  const currentConfirmed = confirmed?.pairingRevision === pairingRevision ? confirmed : null;
+  const scopedSnapshot = scopeActivity(companion.status, scope, currentConfirmed?.activity);
   const activity = failure === null ? scopedSnapshot : null;
   const lastKnownActivity = failure?.retainSnapshot && scopedSnapshot?.connection.state === "connected" ? scopedSnapshot : null;
+  const beginRecovery = useCallback((elapsed: number, hidden: boolean) => {
+    setObserved((current) => {
+      const next = retainToolbarStatus(current, elapsed, hidden, true);
+      return next === current.recovery ? current : { ...current, recovery: next };
+    });
+  }, []);
+  const checkPollGap = useCallback((recordTick: boolean) => {
+    const now = readPollingClock();
+    const gap = hasPollingGap(lastPollTick.current, now, STATUS_POLL_INTERVAL_MS);
+    if (recordTick) lastPollTick.current = now;
+    return { gap, elapsed: now.elapsed };
+  }, []);
+  const reportFailure = useCallback(
+    (next: StatusFailureDetails, expired?: CompanionNativeEditStatus) => {
+      const hidden = document.visibilityState === "hidden";
+      const { gap, elapsed } = checkPollGap(false);
+      setObserved((current) => {
+        if (expired && (current.failure || current.confirmed?.activity !== expired)) return current;
+        if (!next.retainSnapshot) return { ...EMPTY_STATUS, failure: next };
+        // A late response or expiry timer can run before the browser sends focus.
+        return { ...current, failure: next, recovery: retainToolbarStatus(current, elapsed, hidden, hidden || gap) };
+      });
+    },
+    [checkPollGap]
+  );
+  const saveConfirmed = useCallback(
+    (next: CompanionNativeEditStatus, revision: number) => {
+      const observed = { ...EMPTY_STATUS, confirmed: { activity: next, pairingRevision: revision } };
+      if (!isTransientBackendUnavailable(next)) {
+        setObserved(observed);
+        return;
+      }
+      // Companion can reply with fresh recovery data even when it cannot reach the Sambee backend.
+      const hidden = document.visibilityState === "hidden";
+      const { gap, elapsed } = checkPollGap(false);
+      setObserved((current) => ({ ...observed, recovery: retainToolbarStatus(current, elapsed, hidden, hidden || gap) }));
+    },
+    [checkPollGap]
+  );
 
   useEffect(() => {
     return authSession.subscribeToIdentity((nextIdentity) => {
@@ -284,8 +386,7 @@ export function useCompanionNativeEditStatus(companion: CompanionConnectionSnaps
       requestRef.current?.abort();
       requestRef.current = null;
       setIdentity(nextIdentity);
-      setSnapshot(null);
-      setFailure(null);
+      setObserved(EMPTY_STATUS);
     });
   }, []);
 
@@ -303,14 +404,14 @@ export function useCompanionNativeEditStatus(companion: CompanionConnectionSnaps
       if (!enabled || companion.status !== "paired" || !scope) {
         requestRef.current?.abort();
         requestRef.current = null;
-        setSnapshot(null);
+        setObserved(EMPTY_STATUS);
         setLoading(false);
-        setFailure(null);
         return;
       }
 
       const requestIdentity = authSession.getIdentity();
       if (requestIdentity.userId !== scope.accountId || !identityMatches(requestIdentity, identity)) return;
+      const requestRevision = getCompanionPairingRevision();
       requestRef.current?.abort();
       const controller = new AbortController();
       requestRef.current = controller;
@@ -327,25 +428,24 @@ export function useCompanionNativeEditStatus(companion: CompanionConnectionSnaps
           !mountedRef.current ||
           controller.signal.aborted ||
           requestId !== requestIdRef.current ||
+          getCompanionPairingRevision() !== requestRevision ||
           !identityMatches(currentIdentity, requestIdentity) ||
           currentIdentity.userId !== scope.accountId
         ) {
           return;
         }
-        setSnapshot(next);
-        setFailure(null);
+        saveConfirmed(next, requestRevision);
       } catch (error) {
         if (
           controller.signal.aborted ||
           !mountedRef.current ||
           requestId !== requestIdRef.current ||
+          getCompanionPairingRevision() !== requestRevision ||
           (typeof error === "object" && error !== null && "name" in error && error.name === "CanceledError")
         ) {
           return;
         }
-        const classified = classifyStatusFailure(error);
-        if (!classified.retainSnapshot) setSnapshot(null);
-        setFailure(classified);
+        reportFailure(classifyStatusFailure(error));
       } finally {
         if (mountedRef.current && requestId === requestIdRef.current) {
           requestRef.current = null;
@@ -353,7 +453,7 @@ export function useCompanionNativeEditStatus(companion: CompanionConnectionSnaps
         }
       }
     },
-    [companion.status, enabled, identity, scope]
+    [companion.status, enabled, identity, reportFailure, saveConfirmed, scope]
   );
 
   const refresh = useCallback(
@@ -369,6 +469,23 @@ export function useCompanionNativeEditStatus(companion: CompanionConnectionSnaps
     void requestStatus();
 
     let pollTimer: number | null = null;
+    let automaticRefresh: Promise<void> | null = null;
+    const visible = () => document.visibilityState !== "hidden";
+    const refreshOnReturn = () => {
+      if (automaticRefresh) return;
+      const attempt = companion
+        .refresh()
+        .then(() => {
+          if (automaticRefresh === attempt && visible()) return requestStatus();
+        })
+        .catch((error: unknown) => {
+          logger.warn("Could not refresh Companion after returning to Sambee", { error }, "companion");
+        })
+        .finally(() => {
+          if (automaticRefresh === attempt) automaticRefresh = null;
+        });
+      automaticRefresh = attempt;
+    };
     const clearPoll = () => {
       if (pollTimer !== null) {
         window.clearInterval(pollTimer);
@@ -376,37 +493,46 @@ export function useCompanionNativeEditStatus(companion: CompanionConnectionSnaps
       }
     };
     const startPoll = () => {
-      clearPoll();
-      if (companion.status === "paired" && document.visibilityState !== "hidden") {
+      if (pollTimer === null && companion.status === "paired" && visible()) {
         pollTimer = window.setInterval(() => {
-          if (!requestRef.current) void requestStatus();
+          const { gap, elapsed } = checkPollGap(true);
+          if (gap) {
+            beginRecovery(elapsed, false);
+            refreshOnReturn();
+          } else if (!automaticRefresh && !requestRef.current) {
+            void requestStatus();
+          }
         }, STATUS_POLL_INTERVAL_MS);
       }
     };
-    const handleFocus = () => {
-      if (document.visibilityState !== "hidden") {
-        void refresh();
-        startPoll();
-      }
+    const handleReturn = () => {
+      if (!visible()) return;
+      const { elapsed } = checkPollGap(true);
+      beginRecovery(elapsed, false);
+      refreshOnReturn();
+      startPoll();
     };
     const handleVisibility = () => {
-      if (document.visibilityState === "hidden") {
+      if (!visible()) {
+        beginRecovery(readPollingClock().elapsed, true);
         clearPoll();
+        automaticRefresh = null;
         requestRef.current?.abort();
       } else {
-        void refresh();
-        startPoll();
+        handleReturn();
       }
     };
+    lastPollTick.current = readPollingClock();
     startPoll();
-    window.addEventListener("focus", handleFocus);
+    window.addEventListener("focus", handleReturn);
     document.addEventListener("visibilitychange", handleVisibility);
     return () => {
       clearPoll();
-      window.removeEventListener("focus", handleFocus);
+      automaticRefresh = null;
+      window.removeEventListener("focus", handleReturn);
       document.removeEventListener("visibilitychange", handleVisibility);
     };
-  }, [companion.status, enabled, refresh, requestStatus]);
+  }, [beginRecovery, checkPollGap, companion.refresh, companion.status, enabled, requestStatus]);
 
   useEffect(() => {
     if (!activity) return;
@@ -415,14 +541,21 @@ export function useCompanionNativeEditStatus(companion: CompanionConnectionSnaps
     const timer = window.setTimeout(
       () => {
         if (!mountedRef.current) return;
-        setFailure(
-          (current) => current ?? { kind: "unavailable", reason: "The Companion status response is stale.", retainSnapshot: true }
-        );
+        reportFailure({ kind: "unavailable", reason: "The Companion status response is stale.", retainSnapshot: true }, activity);
       },
       Math.max(0, remaining)
     );
     return () => window.clearTimeout(timer);
-  }, [activity]);
+  }, [activity, reportFailure]);
+
+  useEffect(() => {
+    if (recovery?.until == null) return;
+    const timer = window.setTimeout(
+      () => setObserved((current) => (current.recovery === recovery ? { ...current, recovery: null } : current)),
+      Math.max(0, recovery.until - performance.now())
+    );
+    return () => window.clearTimeout(timer);
+  }, [recovery]);
 
   useEffect(() => {
     if (!enabled || !activity?.sessions.some((session) => session.appUse === "checking")) return;
@@ -446,19 +579,20 @@ export function useCompanionNativeEditStatus(companion: CompanionConnectionSnaps
         throw new Error("Companion did not declare this action safe for the current session.");
       }
       const requestIdentity = authSession.getIdentity();
+      const requestRevision = getCompanionPairingRevision();
       const result = await companionService.performNativeEditAction(scope, sessionId, action, options);
       if (!identityMatches(requestIdentity, authSession.getIdentity()) || authSession.getUserId() !== scope.accountId) {
         throw new CompanionNativeEditResponseError("scope_mismatch", "The account changed before the action completed.");
       }
-      if (result.status) {
+      if (result.status && getCompanionPairingRevision() === requestRevision) {
         assertCompanionNativeEditStatusCurrent(result.status, scope);
-        setSnapshot(result.status);
+        saveConfirmed(result.status, requestRevision);
       } else {
         await requestStatus();
       }
       return result;
     },
-    [activity, requestStatus, scope]
+    [activity, requestStatus, saveConfirmed, scope]
   );
 
   const download = useCallback(
@@ -490,19 +624,20 @@ export function useCompanionNativeEditStatus(companion: CompanionConnectionSnaps
         throw new Error("Companion did not declare this storage action safe.");
       }
       const requestIdentity = authSession.getIdentity();
+      const requestRevision = getCompanionPairingRevision();
       const result = await companionService.performNativeEditStorageAction(scope, action);
       if (!identityMatches(requestIdentity, authSession.getIdentity()) || authSession.getUserId() !== scope.accountId) {
         throw new CompanionNativeEditResponseError("scope_mismatch", "The account changed before the storage action completed.");
       }
-      if (result.status) {
+      if (result.status && getCompanionPairingRevision() === requestRevision) {
         assertCompanionNativeEditStatusCurrent(result.status, scope);
-        setSnapshot(result.status);
+        saveConfirmed(result.status, requestRevision);
       } else {
         await requestStatus();
       }
       return result;
     },
-    [activity, requestStatus, scope]
+    [activity, requestStatus, saveConfirmed, scope]
   );
 
   const isChecking = loading || companion.loading;
@@ -517,9 +652,19 @@ export function useCompanionNativeEditStatus(companion: CompanionConnectionSnaps
     () => deriveNativeSmbEditCapability(activity, desktopPlatform, display.reason),
     [activity, desktopPlatform, display.reason]
   );
+  const retained =
+    recovery?.confirmed.pairingRevision === pairingRevision ? scopeActivity(companion.status, scope, recovery.confirmed.activity) : null;
+  const toolbarDisplay = retained ? deriveCompanionNativeEditDisplayStatus(companion.status, retained, null) : display;
+  const toolbarActivity = retained ?? activity;
 
   return {
     status: display,
+    toolbar: {
+      status: toolbarDisplay.status,
+      headline: toolbarDisplay.reason,
+      pendingSyncCount: toolbarActivity?.connection.state === "connected" ? (toolbarActivity.pendingSyncCount ?? null) : null,
+      refreshing: retained !== null && recovery?.until != null,
+    },
     activity,
     lastKnownActivity,
     scope,

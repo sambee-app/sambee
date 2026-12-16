@@ -25,6 +25,7 @@ export interface ToolbarCompanionStatusAction {
   status: CompanionNativeEditDisplayStatus;
   headline: string;
   pendingSyncCount: number | null;
+  refreshing?: boolean;
   onOpen: () => void;
 }
 
@@ -91,9 +92,9 @@ export function DesktopToolbarActions({
   if (companionStatus) {
     companionLabel = translate("fileBrowser.companionStatus.toolbarTooltip", {
       status: translate(`fileBrowser.companionStatus.statuses.${companionStatus.status}`),
-      headline: companionStatus.headline,
+      headline: companionStatus.refreshing ? translate("fileBrowser.companionStatus.statuses.checking") : companionStatus.headline,
     });
-    if (pendingSyncCount !== null) {
+    if (!companionStatus.refreshing && pendingSyncCount !== null) {
       companionLabel += ` ${translate("fileBrowser.companionStatus.toolbarPendingSyncCount", {
         count: pendingSyncCount,
         total: formatLocalizedNumber(pendingSyncCount),

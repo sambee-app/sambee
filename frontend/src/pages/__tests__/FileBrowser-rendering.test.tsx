@@ -305,6 +305,7 @@ describe("Browser Component - Rendering", () => {
     });
     const statusSpy = vi.spyOn(companionNativeEditHook, "useCompanionNativeEditStatus").mockReturnValue({
       status: { status: "ready", reason: "Companion has no pending sync work." },
+      toolbar: { status: "ready", headline: "Companion has no pending sync work.", pendingSyncCount: null, refreshing: false },
       activity: null,
       lastKnownActivity: null,
       scope: { accountId: "account-1", serverUrl: "http://localhost:3000" },

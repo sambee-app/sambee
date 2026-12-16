@@ -96,6 +96,7 @@ function activity(overrides: Partial<CompanionNativeEditStatus> = {}): Companion
 function result(overrides: Partial<UseCompanionNativeEditStatusResult> = {}): UseCompanionNativeEditStatusResult {
   return {
     status: { status: "watching", reasonCode: "watching", reason: "Companion is watching a local working copy." },
+    toolbar: { status: "watching", headline: "Companion is watching a local working copy.", pendingSyncCount: null, refreshing: false },
     activity: activity(),
     lastKnownActivity: null,
     scope: { accountId: "account-1", serverUrl: "https://sambee.example.com" },
