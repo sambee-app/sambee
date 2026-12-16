@@ -8,7 +8,9 @@ No more "Done Editing" dialog to tell Sambee Companion when you've finished work
 
 Use **Background Sync** to see which desktop edits have synced to SMB and which need attention. See [Edit Files in Desktop Apps](../../../user-guide/use-local-drives-and-desktop-apps/edit-files-in-desktop-apps/) for details.
 
-## Reliable Streaming Copies and Moves Between SMB Shares and Local Drives
+## File Browser
+
+### Reliable Streaming Copies and Moves Between SMB Shares and Local Drives
 
 Copying and moving files between SMB shares and local drives now streams data over a dedicated single-file WebSocket with per-block acknowledgments instead of relying on HTTP/1.1 streaming uploads. This fixes `The transfer outcome is unknown. Both locations were refreshed.` errors.
 
@@ -18,6 +20,10 @@ What improved:
 - Streams files larger than 4 GiB with flat memory usage in the browser, backend, and Companion instead of buffering whole files in memory.
 - Protects cross-backend moves with handle-verified file deletion so a source file that changed after it was read is kept instead of silently deleted.
 - Distinguishes outdated Companion versions, blocked reverse-proxy WebSocket upgrades, connection failures, and retained source files with clear, actionable messages.
+
+### Icon Visibility During Item Selection
+
+In item selection mode, the icons are no longer replaced with selection checkboxes. Instead, those are now overlaid, to better allow visual identification of the items to be selected.
 
 ## Security
 
