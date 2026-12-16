@@ -444,22 +444,169 @@ describe("useCompanionNativeEditStatus", () => {
     expect(result.current.toolbar).toMatchObject({ status: "ready", refreshing: false });
   });
 
-  it("does not keep a retained toolbar badge after the pairing is replaced", async () => {
+  it("does not keep retained or confirmed status after the pairing is replaced", async () => {
     vi.useFakeTimers();
     vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    let resolveInFlight!: (status: CompanionNativeEditStatus) => void;
     vi.spyOn(companionService, "getNativeEditStatus")
       .mockResolvedValueOnce(makeStatus())
-      .mockRejectedValue(new Error("Companion did not respond"));
+      .mockRejectedValueOnce(new Error("Companion did not respond"))
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveInFlight = resolve;
+          })
+      );
     const companion = companionSnapshot("paired");
     const { result } = renderHook(() => useCompanionNativeEditStatus(companion));
     await act(async () => {});
     vi.setSystemTime(Date.now() + 60_000);
     await act(async () => window.dispatchEvent(new Event("focus")));
     expect(result.current.toolbar).toMatchObject({ status: "watching", refreshing: true });
+    expect(result.current.lastKnownActivity).not.toBeNull();
 
+    await act(async () => vi.advanceTimersByTimeAsync(5_000));
     act(() => companionSession.storeSecret("replacement-test-secret"));
     expect(result.current.toolbar).toMatchObject({ status: "unreachable", refreshing: false });
+    expect(result.current.activity).toBeNull();
+    expect(result.current.lastKnownActivity).toBeNull();
+
+    // A response started before pairing replacement must not repopulate the new pairing.
+    await act(async () => resolveInFlight(makeStatus()));
+    expect(result.current.activity).toBeNull();
     act(() => companionSession.clearPairing());
+  });
+
+  it("keeps the retained toolbar badge when local drives change during recovery", async () => {
+    vi.useFakeTimers();
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    const first = makeStatus({ freshUntil: new Date(Date.now() + 500).toISOString(), pendingSyncCount: 1 });
+    let resolveRefresh!: () => void;
+    const refresh = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveRefresh = resolve;
+        })
+    );
+    vi.spyOn(companionService, "getNativeEditStatus")
+      .mockResolvedValueOnce(first)
+      .mockResolvedValue(makeStatus({ sessions: [], pendingSyncCount: 0 }));
+    const { result } = renderHook(() => useCompanionNativeEditStatus({ status: "paired", loading: false, refresh }));
+    await act(async () => {});
+
+    act(() => {
+      visibility.mockReturnValue("hidden");
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await act(async () => vi.advanceTimersByTimeAsync(1_000));
+
+    act(() => {
+      visibility.mockReturnValue("visible");
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    act(() => companionSession.setState("paired", [{ driveId: "usb-1", name: "USB Drive", path: "" }]));
+    expect(result.current.toolbar).toMatchObject({ status: "watching", pendingSyncCount: 1, refreshing: true });
+
+    await act(async () => resolveRefresh());
+    expect(result.current.toolbar).toMatchObject({ status: "ready", pendingSyncCount: 0, refreshing: false });
+    act(() => companionSession.clearPairing());
+  });
+
+  it("pauses recovery while hidden so a brief return then hide does not flash a warning, without extending a real outage", async () => {
+    vi.useFakeTimers();
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    const first = makeStatus({ freshUntil: new Date(Date.now() + 10_000).toISOString(), pendingSyncCount: 1 });
+    let resolveFirstReturn!: () => void;
+    const refresh = vi
+      .fn<() => Promise<void>>()
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            resolveFirstReturn = resolve;
+          })
+      )
+      .mockResolvedValue(undefined);
+    vi.spyOn(companionService, "getNativeEditStatus")
+      .mockResolvedValueOnce(first)
+      .mockRejectedValue(new Error("Companion did not respond"));
+    const { result } = renderHook(() => useCompanionNativeEditStatus({ status: "paired", loading: false, refresh }));
+    await act(async () => {});
+
+    // Brief return starts recovery, then hiding aborts the refresh before freshness expires.
+    act(() => window.dispatchEvent(new Event("focus")));
+    await act(async () => vi.advanceTimersByTimeAsync(2_000));
+    act(() => {
+      visibility.mockReturnValue("hidden");
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    resolveFirstReturn();
+
+    // Freshness expires and more than POLLING_RECOVERY_MS passes while hidden.
+    await act(async () => vi.advanceTimersByTimeAsync(POLLING_RECOVERY_MS + 10_000));
+    expect(result.current.status.status).toBe("unavailable");
+    expect(result.current.toolbar).toMatchObject({ status: "watching", pendingSyncCount: 1, refreshing: false });
+
+    // Returning resumes only the remaining recovery budget (18 s, not a fresh 20 s).
+    await act(async () => {
+      visibility.mockReturnValue("visible");
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    expect(result.current.toolbar).toMatchObject({ status: "watching", pendingSyncCount: 1, refreshing: true });
+    await act(async () => vi.advanceTimersByTimeAsync(POLLING_RECOVERY_MS - 2_001));
+    expect(result.current.toolbar).toMatchObject({ status: "watching", refreshing: true });
+    await act(async () => vi.advanceTimersByTimeAsync(1));
+    expect(result.current.toolbar).toMatchObject({ status: "unreachable", refreshing: false });
+  });
+
+  it("keeps the previous badge on non-Windows platforms when the Sambee backend is temporarily unavailable", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    const readyOnMac = makeStatus({
+      sessions: [],
+      pendingSyncCount: 0,
+      capability: {
+        automaticSync: false,
+        platform: "macos",
+        serverContractVersion: 1,
+        companionContractVersion: 1,
+        reasonCode: "platform_unsupported",
+        reason: "Automatic SMB native editing is available only on Windows.",
+      },
+    });
+    const backendUnavailableOnMac = makeStatus({
+      sessions: [],
+      pendingSyncCount: 0,
+      connection: { state: "unavailable", reasonCode: "contract_unavailable", reason: "The Sambee native-edit contract is unavailable." },
+      capability: readyOnMac.capability,
+    });
+    const backendRedirectedOnWindows = makeStatus({
+      sessions: [],
+      pendingSyncCount: 0,
+      connection: {
+        state: "unavailable",
+        reasonCode: "contract_unavailable",
+        reason: "The Sambee native-edit contract rejected a redirect.",
+      },
+      capability: { ...makeStatus().capability, automaticSync: false, reasonCode: "server_contract_redirected" },
+    });
+    vi.spyOn(companionService, "getNativeEditStatus")
+      .mockResolvedValueOnce(readyOnMac)
+      .mockResolvedValueOnce(backendUnavailableOnMac)
+      .mockResolvedValueOnce(readyOnMac)
+      .mockResolvedValueOnce(backendRedirectedOnWindows);
+    const companion = companionSnapshot("paired");
+    const { result } = renderHook(() => useCompanionNativeEditStatus(companion));
+    await act(async () => {});
+
+    await act(async () => window.dispatchEvent(new Event("focus")));
+    expect(result.current.status.status).toBe("unavailable");
+    expect(result.current.toolbar).toMatchObject({ status: "ready", refreshing: true });
+
+    await act(async () => vi.advanceTimersByTimeAsync(5_000));
+    expect(result.current.toolbar).toMatchObject({ status: "ready", refreshing: false });
+
+    await act(async () => window.dispatchEvent(new Event("focus")));
+    expect(result.current.toolbar).toMatchObject({ status: "unavailable", refreshing: false });
   });
 
   it("uses attention, syncing, waiting, watching, then ready priority", () => {

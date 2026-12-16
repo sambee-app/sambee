@@ -77,8 +77,8 @@ export interface UseCompanionNativeEditStatusResult {
 
 type StatusFailure = "unreachable" | "pairing_required" | "update_required" | "unavailable" | null;
 type StatusFailureDetails = { kind: Exclude<StatusFailure, null>; reason: string; retainSnapshot?: boolean };
-type ConfirmedStatus = { activity: CompanionNativeEditStatus; companionRevision: number };
-type ToolbarRecovery = { confirmed: ConfirmedStatus; until: number | null };
+type ConfirmedStatus = { activity: CompanionNativeEditStatus; pairingRevision: number };
+type ToolbarRecovery = { confirmed: ConfirmedStatus; until: number | null; remainingMs: number };
 type ObservedStatus = {
   confirmed: ConfirmedStatus | null;
   failure: StatusFailureDetails | null;
@@ -88,17 +88,38 @@ type ObservedStatus = {
 const EMPTY_STATUS: ObservedStatus = { confirmed: null, failure: null, recovery: null };
 const STATUS_POLL_INTERVAL_MS = 5_000;
 const MAX_TIMEOUT_MS = 2_147_483_647;
-const SERVER_CONTRACT_UNAVAILABLE = "server_contract_unavailable";
+const CONTRACT_UNAVAILABLE_REASON = "contract_unavailable";
+const SERVER_CONTRACT_REDIRECTED_REASON = "server_contract_redirected";
 
 const subscribeCompanion = (listener: () => void) => companionSession.subscribe(listener);
-const getCompanionRevision = () => companionSession.getSnapshot().revision;
+const getCompanionPairingRevision = () => companionSession.getPairingRevision();
 
-function retainToolbarStatus({ confirmed, failure, recovery }: ObservedStatus, until: number | null, canStart: boolean) {
+function isTransientBackendUnavailable(status: CompanionNativeEditStatus): boolean {
+  return (
+    status.connection.state === "unavailable" &&
+    status.connection.reasonCode === CONTRACT_UNAVAILABLE_REASON &&
+    status.capability.reasonCode !== SERVER_CONTRACT_REDIRECTED_REASON
+  );
+}
+
+function retainToolbarStatus(
+  { confirmed, failure, recovery }: ObservedStatus,
+  nowElapsed: number,
+  hidden: boolean,
+  canStart: boolean
+): ToolbarRecovery | null {
   if (recovery) {
-    // A hidden tab has no deadline until it returns. Later events must not extend it.
-    return recovery.until === null && until !== null ? { ...recovery, until } : recovery;
+    if (hidden) {
+      if (recovery.until === null) return recovery;
+      // Pause the remaining recovery budget while the tab is hidden and not polling.
+      const remainingMs = Math.max(0, recovery.until - nowElapsed);
+      return remainingMs > 0 ? { ...recovery, until: null, remainingMs } : null;
+    }
+    // A hidden tab has no deadline until it returns. Later visible events must not extend it.
+    return recovery.until === null ? { ...recovery, until: nowElapsed + recovery.remainingMs } : recovery;
   }
-  return canStart && !failure && confirmed?.activity.connection.state === "connected" ? { confirmed, until } : null;
+  if (!canStart || failure || confirmed?.activity.connection.state !== "connected") return null;
+  return { confirmed, until: hidden ? null : nowElapsed + POLLING_RECOVERY_MS, remainingMs: POLLING_RECOVERY_MS };
 }
 
 function scopeActivity(
@@ -305,7 +326,7 @@ export function useCompanionNativeEditStatus(companion: CompanionConnectionSnaps
   const [identity, setIdentity] = useState(() => authSession.getIdentity());
   const [{ confirmed, failure, recovery }, setObserved] = useState(EMPTY_STATUS);
   const [loading, setLoading] = useState(false);
-  const companionRevision = useSyncExternalStore(subscribeCompanion, getCompanionRevision);
+  const pairingRevision = useSyncExternalStore(subscribeCompanion, getCompanionPairingRevision);
   const requestIdRef = useRef(0);
   const requestRef = useRef<AbortController | null>(null);
   const mountedRef = useRef(true);
@@ -315,12 +336,13 @@ export function useCompanionNativeEditStatus(companion: CompanionConnectionSnaps
     () => (enabled && identity.userId ? { accountId: identity.userId, serverUrl } : null),
     [enabled, identity.userId, serverUrl]
   );
-  const scopedSnapshot = scopeActivity(companion.status, scope, confirmed?.activity);
+  const currentConfirmed = confirmed?.pairingRevision === pairingRevision ? confirmed : null;
+  const scopedSnapshot = scopeActivity(companion.status, scope, currentConfirmed?.activity);
   const activity = failure === null ? scopedSnapshot : null;
   const lastKnownActivity = failure?.retainSnapshot && scopedSnapshot?.connection.state === "connected" ? scopedSnapshot : null;
-  const beginRecovery = useCallback((until: number | null) => {
+  const beginRecovery = useCallback((elapsed: number, hidden: boolean) => {
     setObserved((current) => {
-      const next = retainToolbarStatus(current, until, true);
+      const next = retainToolbarStatus(current, elapsed, hidden, true);
       return next === current.recovery ? current : { ...current, recovery: next };
     });
   }, []);
@@ -328,32 +350,32 @@ export function useCompanionNativeEditStatus(companion: CompanionConnectionSnaps
     const now = readPollingClock();
     const gap = hasPollingGap(lastPollTick.current, now, STATUS_POLL_INTERVAL_MS);
     if (recordTick) lastPollTick.current = now;
-    return { gap, until: now.elapsed + POLLING_RECOVERY_MS };
+    return { gap, elapsed: now.elapsed };
   }, []);
   const reportFailure = useCallback(
     (next: StatusFailureDetails, expired?: CompanionNativeEditStatus) => {
       const hidden = document.visibilityState === "hidden";
-      const { gap, until } = checkPollGap(false);
+      const { gap, elapsed } = checkPollGap(false);
       setObserved((current) => {
         if (expired && (current.failure || current.confirmed?.activity !== expired)) return current;
         if (!next.retainSnapshot) return { ...EMPTY_STATUS, failure: next };
         // A late response or expiry timer can run before the browser sends focus.
-        return { ...current, failure: next, recovery: retainToolbarStatus(current, hidden ? null : until, hidden || gap) };
+        return { ...current, failure: next, recovery: retainToolbarStatus(current, elapsed, hidden, hidden || gap) };
       });
     },
     [checkPollGap]
   );
   const saveConfirmed = useCallback(
     (next: CompanionNativeEditStatus, revision: number) => {
-      const observed = { ...EMPTY_STATUS, confirmed: { activity: next, companionRevision: revision } };
-      if (next.connection.state !== "unavailable" || next.capability.reasonCode !== SERVER_CONTRACT_UNAVAILABLE) {
+      const observed = { ...EMPTY_STATUS, confirmed: { activity: next, pairingRevision: revision } };
+      if (!isTransientBackendUnavailable(next)) {
         setObserved(observed);
         return;
       }
       // Companion can reply with fresh recovery data even when it cannot reach the Sambee backend.
       const hidden = document.visibilityState === "hidden";
-      const { gap, until } = checkPollGap(false);
-      setObserved((current) => ({ ...observed, recovery: retainToolbarStatus(current, hidden ? null : until, hidden || gap) }));
+      const { gap, elapsed } = checkPollGap(false);
+      setObserved((current) => ({ ...observed, recovery: retainToolbarStatus(current, elapsed, hidden, hidden || gap) }));
     },
     [checkPollGap]
   );
@@ -389,7 +411,7 @@ export function useCompanionNativeEditStatus(companion: CompanionConnectionSnaps
 
       const requestIdentity = authSession.getIdentity();
       if (requestIdentity.userId !== scope.accountId || !identityMatches(requestIdentity, identity)) return;
-      const requestRevision = getCompanionRevision();
+      const requestRevision = getCompanionPairingRevision();
       requestRef.current?.abort();
       const controller = new AbortController();
       requestRef.current = controller;
@@ -406,6 +428,7 @@ export function useCompanionNativeEditStatus(companion: CompanionConnectionSnaps
           !mountedRef.current ||
           controller.signal.aborted ||
           requestId !== requestIdRef.current ||
+          getCompanionPairingRevision() !== requestRevision ||
           !identityMatches(currentIdentity, requestIdentity) ||
           currentIdentity.userId !== scope.accountId
         ) {
@@ -417,6 +440,7 @@ export function useCompanionNativeEditStatus(companion: CompanionConnectionSnaps
           controller.signal.aborted ||
           !mountedRef.current ||
           requestId !== requestIdRef.current ||
+          getCompanionPairingRevision() !== requestRevision ||
           (typeof error === "object" && error !== null && "name" in error && error.name === "CanceledError")
         ) {
           return;
@@ -471,9 +495,9 @@ export function useCompanionNativeEditStatus(companion: CompanionConnectionSnaps
     const startPoll = () => {
       if (pollTimer === null && companion.status === "paired" && visible()) {
         pollTimer = window.setInterval(() => {
-          const { gap, until } = checkPollGap(true);
+          const { gap, elapsed } = checkPollGap(true);
           if (gap) {
-            beginRecovery(until);
+            beginRecovery(elapsed, false);
             refreshOnReturn();
           } else if (!automaticRefresh && !requestRef.current) {
             void requestStatus();
@@ -483,14 +507,14 @@ export function useCompanionNativeEditStatus(companion: CompanionConnectionSnaps
     };
     const handleReturn = () => {
       if (!visible()) return;
-      const { until } = checkPollGap(true);
-      beginRecovery(until);
+      const { elapsed } = checkPollGap(true);
+      beginRecovery(elapsed, false);
       refreshOnReturn();
       startPoll();
     };
     const handleVisibility = () => {
       if (!visible()) {
-        beginRecovery(null);
+        beginRecovery(readPollingClock().elapsed, true);
         clearPoll();
         automaticRefresh = null;
         requestRef.current?.abort();
@@ -555,12 +579,12 @@ export function useCompanionNativeEditStatus(companion: CompanionConnectionSnaps
         throw new Error("Companion did not declare this action safe for the current session.");
       }
       const requestIdentity = authSession.getIdentity();
-      const requestRevision = getCompanionRevision();
+      const requestRevision = getCompanionPairingRevision();
       const result = await companionService.performNativeEditAction(scope, sessionId, action, options);
       if (!identityMatches(requestIdentity, authSession.getIdentity()) || authSession.getUserId() !== scope.accountId) {
         throw new CompanionNativeEditResponseError("scope_mismatch", "The account changed before the action completed.");
       }
-      if (result.status) {
+      if (result.status && getCompanionPairingRevision() === requestRevision) {
         assertCompanionNativeEditStatusCurrent(result.status, scope);
         saveConfirmed(result.status, requestRevision);
       } else {
@@ -600,12 +624,12 @@ export function useCompanionNativeEditStatus(companion: CompanionConnectionSnaps
         throw new Error("Companion did not declare this storage action safe.");
       }
       const requestIdentity = authSession.getIdentity();
-      const requestRevision = getCompanionRevision();
+      const requestRevision = getCompanionPairingRevision();
       const result = await companionService.performNativeEditStorageAction(scope, action);
       if (!identityMatches(requestIdentity, authSession.getIdentity()) || authSession.getUserId() !== scope.accountId) {
         throw new CompanionNativeEditResponseError("scope_mismatch", "The account changed before the storage action completed.");
       }
-      if (result.status) {
+      if (result.status && getCompanionPairingRevision() === requestRevision) {
         assertCompanionNativeEditStatusCurrent(result.status, scope);
         saveConfirmed(result.status, requestRevision);
       } else {
@@ -629,9 +653,7 @@ export function useCompanionNativeEditStatus(companion: CompanionConnectionSnaps
     [activity, desktopPlatform, display.reason]
   );
   const retained =
-    recovery?.confirmed.companionRevision === companionRevision
-      ? scopeActivity(companion.status, scope, recovery.confirmed.activity)
-      : null;
+    recovery?.confirmed.pairingRevision === pairingRevision ? scopeActivity(companion.status, scope, recovery.confirmed.activity) : null;
   const toolbarDisplay = retained ? deriveCompanionNativeEditDisplayStatus(companion.status, retained, null) : display;
   const toolbarActivity = retained ?? activity;
 

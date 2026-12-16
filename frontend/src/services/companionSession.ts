@@ -37,11 +37,16 @@ function compareCodePoints(left: string, right: string): number {
 
 export class CompanionSession {
   private revision = 0;
+  private pairingRevision = 0;
   private snapshot: CompanionSessionSnapshot = { status: "unpaired", revision: 0, drives: [], error: null };
   private readonly listeners = new Set<Listener>();
 
   getSnapshot(): CompanionSessionSnapshot {
     return this.snapshot;
+  }
+
+  getPairingRevision(): number {
+    return this.pairingRevision;
   }
 
   subscribe(listener: Listener): () => void {
@@ -79,6 +84,7 @@ export class CompanionSession {
     const changed = localStorage.getItem(COMPANION_SECRET_KEY) !== secret;
     localStorage.setItem(COMPANION_SECRET_KEY, secret);
     if (changed) {
+      this.pairingRevision += 1;
       this.publish("paired", this.snapshot.drives, null);
     } else {
       this.setState("paired", this.snapshot.drives);
@@ -86,8 +92,12 @@ export class CompanionSession {
   }
 
   clearPairing(): void {
+    const hadSecret = localStorage.getItem(COMPANION_SECRET_KEY) !== null;
     localStorage.removeItem(COMPANION_SECRET_KEY);
-    this.setState("unpaired");
+    if (hadSecret || this.snapshot.status !== "unpaired") {
+      this.pairingRevision += 1;
+      this.publish("unpaired", [], null);
+    }
   }
 
   async getSigningHeaders(method: string, url: string): Promise<Record<string, string>> {
