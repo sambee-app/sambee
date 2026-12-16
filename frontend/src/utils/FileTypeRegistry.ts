@@ -447,6 +447,46 @@ const FILE_TYPE_REGISTRY: FileTypeDefinition[] = [
     color: "#d24726",
     description: "PowerPoint",
   },
+  {
+    extensions: [".odt", ".ott"],
+    mimeTypes: [],
+    category: "document",
+    icon: "doc",
+    color: "#2b579a",
+    description: "OpenDocument Text",
+  },
+  {
+    extensions: [".odp", ".otp"],
+    mimeTypes: [],
+    category: "document",
+    icon: "doc",
+    color: "#d24726",
+    description: "OpenDocument Presentation",
+  },
+  {
+    extensions: [".odg", ".otg"],
+    mimeTypes: [],
+    category: "document",
+    icon: "doc",
+    color: "#b26a00",
+    description: "OpenDocument Drawing",
+  },
+  {
+    extensions: [".odf"],
+    mimeTypes: [],
+    category: "document",
+    icon: "doc",
+    color: "#7030a0",
+    description: "OpenDocument Formula",
+  },
+  {
+    extensions: [".odb"],
+    mimeTypes: [],
+    category: "document",
+    icon: "doc",
+    color: "#8e3b46",
+    description: "OpenDocument Database",
+  },
 
   // Spreadsheets
   {
@@ -456,6 +496,14 @@ const FILE_TYPE_REGISTRY: FileTypeDefinition[] = [
     icon: "spreadsheet",
     color: "#1d6f42",
     description: "Excel Spreadsheet",
+  },
+  {
+    extensions: [".ods", ".ots"],
+    mimeTypes: [],
+    category: "spreadsheet",
+    icon: "spreadsheet",
+    color: "#1d6f42",
+    description: "OpenDocument Spreadsheet",
   },
   {
     extensions: [".csv"],
