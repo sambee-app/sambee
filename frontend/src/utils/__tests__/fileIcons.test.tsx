@@ -1,8 +1,40 @@
 import { render } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
+import { renderWithStyles } from "../../test/utils/renderWithStyles";
+import { getCompatibleViewerIds, getFileIcon as getFileIconInfo } from "../FileTypeRegistry";
 import { getFileIcon } from "../fileIcons";
 
 describe("getFileIcon", () => {
+  it.each([
+    ["odt", "doc", "#2b579a"],
+    ["ott", "doc", "#2b579a"],
+    ["ods", "spreadsheet", "#1d6f42"],
+    ["ots", "spreadsheet", "#1d6f42"],
+    ["odp", "doc", "#d24726"],
+    ["otp", "doc", "#d24726"],
+    ["odg", "doc", "#b26a00"],
+    ["otg", "doc", "#b26a00"],
+    ["odf", "doc", "#7030a0"],
+    ["odb", "doc", "#8e3b46"],
+  ])("recognizes OpenDocument .%s without changing viewer routing", (extension, icon, color) => {
+    for (const variant of [extension, extension.toUpperCase()]) {
+      const filename = `example.${variant}`;
+      expect(getFileIconInfo({ filename, isDirectory: false })).toEqual({ icon, color });
+      expect(getCompatibleViewerIds(filename, "application/octet-stream")).toEqual([]);
+      expect(getCompatibleViewerIds(filename, "text/plain")).toEqual([]);
+    }
+  });
+
+  it("renders the spreadsheet icon for OpenDocument spreadsheets", () => {
+    const { getByTestId } = renderWithStyles(getFileIcon({ filename: "example.ods", isDirectory: false }));
+    expect(getByTestId("TableChartIcon")).toBeInTheDocument();
+  });
+
+  it("keeps directory and unknown-file icons", () => {
+    expect(getFileIconInfo({ filename: "example.ods", isDirectory: true }).icon).toBe("folder");
+    expect(getFileIconInfo({ filename: "example.unknown", isDirectory: false }).icon).toBe("file");
+  });
+
   it("should render folder icon for directories", () => {
     const { container } = render(getFileIcon({ filename: "test-folder", isDirectory: true }));
     const svg = container.querySelector("svg");

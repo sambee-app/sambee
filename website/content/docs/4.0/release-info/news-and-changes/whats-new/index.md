@@ -21,9 +21,10 @@ What improved:
 - Protects cross-backend moves with handle-verified file deletion so a source file that changed after it was read is kept instead of silently deleted.
 - Distinguishes outdated Companion versions, blocked reverse-proxy WebSocket upgrades, connection failures, and retained source files with clear, actionable messages.
 
-### Icon Visibility During Item Selection
+### Icons
 
-In item selection mode, the icons are no longer replaced with selection checkboxes. Instead, those are now overlaid, to better allow visual identification of the items to be selected.
+- In item selection mode, the icons are no longer replaced with selection checkboxes. Instead, those are now overlaid, to better allow visual identification of the items to be selected.
+- LibreOffice OpenDocument file types are now recognized so they don't get a generic icon anymore.
 
 ## Security
 
