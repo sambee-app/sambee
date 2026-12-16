@@ -276,14 +276,35 @@ describe("FileRow", () => {
     expect(screen.getByRole("button", { name: /report\.pdf/i })).toHaveAttribute("aria-pressed", "true");
   });
 
-  it("shows an unselected icon for compact rows in selection mode", () => {
+  it("keeps the file icon visible with an unselected badge for compact rows in selection mode", () => {
     const props = createDefaultFileRowProps();
     props.isMultiSelected = false;
 
-    render(<FileRow {...props} useCompactLayout selectionMode />);
+    const { container } = renderWithStyles(<FileRow {...props} useCompactLayout selectionMode />);
 
-    expect(screen.getByTestId("CircleOutlinedIcon")).toHaveStyle({ fontSize: "28px" });
-    expect(screen.queryByTestId("CheckCircleIcon")).not.toBeInTheDocument();
+    expect(screen.getByTestId("PictureAsPdfIcon")).toHaveStyle({ fontSize: "28px" });
+    expect(container.querySelector('[data-selection-badge="unselected"]')).toBeInTheDocument();
+    expect(container.querySelector('[data-selection-badge="selected"]')).not.toBeInTheDocument();
+  });
+
+  it("keeps the file icon visible inside the desktop selection target across idle, unselected, and selected states", () => {
+    const props = createDefaultFileRowProps();
+    props.isMultiSelected = false;
+    const onIconClick = vi.fn();
+
+    const { rerender } = renderWithStyles(<FileRow {...props} selectionMode={false} onIconClick={onIconClick} />);
+    const checkbox = screen.getByRole("checkbox", { name: "Select: report.pdf" });
+    expect(checkbox.querySelector('[data-testid="PictureAsPdfIcon"]')).toBeInTheDocument();
+    expect(checkbox.querySelector('[data-selection-badge="hover"]')).toBeInTheDocument();
+    expect(screen.getAllByTestId("PictureAsPdfIcon")).toHaveLength(1);
+
+    rerender(<FileRow {...props} selectionMode onIconClick={onIconClick} />);
+    expect(checkbox.querySelector('[data-testid="PictureAsPdfIcon"]')).toBeInTheDocument();
+    expect(checkbox.querySelector('[data-selection-badge="unselected"]')).toBeInTheDocument();
+
+    rerender(<FileRow {...props} isMultiSelected selectionMode onIconClick={onIconClick} />);
+    expect(checkbox.querySelector('[data-testid="PictureAsPdfIcon"]')).toBeInTheDocument();
+    expect(checkbox.querySelector('[data-selection-badge="selected"]')).toBeInTheDocument();
   });
 
   it("renders a shortcut's full target path", () => {
@@ -333,12 +354,13 @@ describe("FileRow", () => {
 
   it("rerenders when compact layout changes", () => {
     const props = createDefaultFileRowProps();
-    const { rerender } = render(<FileRow {...props} />);
+    const { container, rerender } = renderWithStyles(<FileRow {...props} />);
 
     rerender(<FileRow {...props} useCompactLayout />);
 
     expect(screen.getByText("report.pdf")).toHaveStyle({ fontSize: "17px" });
-    expect(screen.getByTestId("CheckCircleIcon")).toHaveStyle({ fontSize: "28px" });
+    expect(screen.getByTestId("PictureAsPdfIcon")).toHaveStyle({ fontSize: "28px" });
+    expect(container.querySelector('[data-selection-badge="selected"]')).toHaveStyle({ width: "14px", height: "14px" });
   });
 
   it("renders compact file metadata in a fixed-height secondary line", () => {

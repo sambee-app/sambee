@@ -43,15 +43,8 @@ export const TOOLBAR_CANVAS_ICON_SX: SxProps<Theme> = {
   overflow: "visible",
 };
 
-/** Resolve inverted-ink badge fill and interior foreground colors with WCAG AA+ contrast across all themes. */
-export function resolveToolbarBadgeColors(
-  theme: Theme,
-  attentionPaint?: { background: string; foreground: string }
-): { fill: string; foreground: string } {
-  if (attentionPaint) {
-    return { fill: attentionPaint.foreground, foreground: attentionPaint.background };
-  }
-  const fill = theme.palette.appBar?.text ?? theme.palette.text.primary;
+/** Resolve inverted-ink badge fill and interior foreground colors with WCAG AA+ contrast for a given fill color. */
+export function resolveInvertedBadgeColors(theme: Theme, fill: string): { fill: string; foreground: string } {
   const white = theme.palette.common.white;
   const darkCandidate = theme.palette.mode === "dark" ? theme.palette.background.default : FALLBACK_DARK_BADGE_INK;
   if (getContrastRatio(white, fill) >= getContrastRatio(darkCandidate, fill)) {
@@ -61,6 +54,17 @@ export function resolveToolbarBadgeColors(
     fill,
     foreground: getContrastRatio(darkCandidate, fill) >= MIN_BADGE_TEXT_CONTRAST ? darkCandidate : theme.palette.common.black,
   };
+}
+
+/** Resolve inverted-ink badge fill and interior foreground colors with WCAG AA+ contrast across all themes. */
+export function resolveToolbarBadgeColors(
+  theme: Theme,
+  attentionPaint?: { background: string; foreground: string }
+): { fill: string; foreground: string } {
+  if (attentionPaint) {
+    return { fill: attentionPaint.foreground, foreground: attentionPaint.background };
+  }
+  return resolveInvertedBadgeColors(theme, theme.palette.appBar?.text ?? theme.palette.text.primary);
 }
 
 export function buildOctagonPath(cx: number, cy: number, width: number, height: number, chamfer: number): string {

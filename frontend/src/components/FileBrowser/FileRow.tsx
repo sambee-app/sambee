@@ -2,11 +2,8 @@
 // FileRow
 //
 
-import CheckCircleIcon from "@mui/icons-material/CheckCircle";
-import CircleOutlinedIcon from "@mui/icons-material/CircleOutlined";
 import EditNoteIcon from "@mui/icons-material/EditNote";
 import MoreVertIcon from "@mui/icons-material/MoreVert";
-import ShortcutIcon from "@mui/icons-material/Shortcut";
 import { Box, IconButton, Tooltip, Typography } from "@mui/material";
 import React, { useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
@@ -15,10 +12,16 @@ import type { ViewMode } from "../../pages/FileBrowser/types";
 import { COMPACT_LAYOUT_SIZE, FILE_BROWSER_ROW_HEIGHT } from "../../theme/constants";
 import type { FileEntry } from "../../types";
 import { getArchiveMemberUnavailableMessageKey, isShortcutFile } from "../../utils/fileEntries";
-import { getFileIcon } from "../../utils/fileIcons";
 import { abbreviatePath } from "../../utils/pathDisplay";
 import { AbbreviatedPathLabel } from "./AbbreviatedPathLabel";
 import { FileRowButton } from "./FileRowButton";
+import {
+  FILE_SELECTION_CUTOUT_MASK_VAR,
+  FILE_SELECTION_HOVER_BADGE_CLASS,
+  FILE_SELECTION_ICON_BASE_CLASS,
+  FILE_SELECTION_UNSELECTED_BADGE_CLASS,
+  FileSelectionIcon,
+} from "./FileSelectionIcon";
 
 const LONG_PRESS_DURATION_MS = 450;
 const LONG_PRESS_MOVE_TOLERANCE_PX = 10;
@@ -294,27 +297,20 @@ export const FileRow = React.memo(
             ariaLabel={unavailableMessage ? `${ariaLabel}. ${unavailableMessage}` : ariaLabel}
             ariaPressed={useTouchSelectionControls && selectionMode ? isMultiSelected : undefined}
           >
-            {/* Selection mode uses an explicit selected/unselected icon pair. */}
+            {/* Regular icon remains visible with a corner badge overlay for selection state. */}
             {(() => {
-              const icon = (() => {
-                if (isMultiSelected) {
-                  return <CheckCircleIcon sx={{ fontSize: fileIconSize, color: "primary.main" }} />;
-                }
-
-                if (selectionMode) {
-                  return <CircleOutlinedIcon sx={{ fontSize: fileIconSize, color: "text.secondary" }} />;
-                }
-
-                if (isShortcut) {
-                  return <ShortcutIcon sx={{ fontSize: fileIconSize, color: "text.secondary" }} />;
-                }
-
-                return getFileIcon({
-                  filename: file.name,
-                  isDirectory: file.type === "directory",
-                  size: fileIconSize,
-                });
-              })();
+              const icon = desktopSelection ? (
+                <Box aria-hidden="true" sx={{ width: fileIconSize, height: fileIconSize, flexShrink: 0 }} />
+              ) : (
+                <FileSelectionIcon
+                  filename={file.name}
+                  isDirectory={file.type === "directory"}
+                  isShortcut={isShortcut}
+                  iconSize={fileIconSize}
+                  isSelected={isMultiSelected}
+                  selectionMode={selectionMode}
+                />
+              );
 
               if (isSearchResult) {
                 const showDetails = !stackSearchResults && !isListMode;
@@ -336,9 +332,7 @@ export const FileRow = React.memo(
                           }),
                     }}
                   >
-                    <Box sx={{ ...fileRowStyles.iconBox, gridArea: "icon", visibility: desktopSelection ? "hidden" : undefined }}>
-                      {icon}
-                    </Box>
+                    <Box sx={{ ...fileRowStyles.iconBox, gridArea: "icon" }}>{icon}</Box>
                     <Box data-search-name sx={{ gridArea: "name", minWidth: 0 }}>
                       {fileName}
                     </Box>
@@ -377,7 +371,7 @@ export const FileRow = React.memo(
               }
               return useCompactLayout ? (
                 <>
-                  <Box sx={{ ...fileRowStyles.iconBox, visibility: desktopSelection ? "hidden" : undefined }}>{icon}</Box>
+                  <Box sx={fileRowStyles.iconBox}>{icon}</Box>
                   <Box sx={{ ...fileRowStyles.contentBox, display: "flex", flexDirection: "column", minWidth: 0 }}>
                     {fileName}
                     {compactMetadata ? (
@@ -404,7 +398,7 @@ export const FileRow = React.memo(
               ) : isListMode ? (
                 // List mode: icon + name only
                 <>
-                  <Box sx={{ ...fileRowStyles.iconBox, visibility: desktopSelection ? "hidden" : undefined }}>{icon}</Box>
+                  <Box sx={fileRowStyles.iconBox}>{icon}</Box>
                   <Box sx={{ ...fileRowStyles.contentBox, minWidth: 0 }}>{fileName}</Box>
                 </>
               ) : (
@@ -418,7 +412,7 @@ export const FileRow = React.memo(
                     width: "100%",
                   }}
                 >
-                  <Box sx={{ ...fileRowStyles.iconBox, visibility: desktopSelection ? "hidden" : undefined }}>{icon}</Box>
+                  <Box sx={fileRowStyles.iconBox}>{icon}</Box>
                   <Box sx={{ ...fileRowStyles.contentBox, minWidth: 0 }}>{fileName}</Box>
                   <Typography
                     variant="body2"
@@ -459,29 +453,30 @@ export const FileRow = React.memo(
                 width: 40,
                 height: virtualSize,
                 paddingBlock: 0,
-                "& .selection-affordance": { display: "none" },
-                "&:hover .selection-affordance, &:focus-visible .selection-affordance": { display: "block" },
-                "&:hover .file-icon, &:focus-visible .file-icon": { display: "none" },
+                [`&:not(:disabled):hover .${FILE_SELECTION_HOVER_BADGE_CLASS}, &:not(:disabled):focus-visible .${FILE_SELECTION_HOVER_BADGE_CLASS}`]:
+                  {
+                    display: "block",
+                  },
+                [`&:not(:disabled):hover .${FILE_SELECTION_ICON_BASE_CLASS}, &:not(:disabled):focus-visible .${FILE_SELECTION_ICON_BASE_CLASS}`]:
+                  {
+                    maskImage: `var(${FILE_SELECTION_CUTOUT_MASK_VAR})`,
+                    WebkitMaskImage: `var(${FILE_SELECTION_CUTOUT_MASK_VAR})`,
+                  },
+                [`&:not(:disabled):hover .${FILE_SELECTION_UNSELECTED_BADGE_CLASS}, &:not(:disabled):focus-visible .${FILE_SELECTION_UNSELECTED_BADGE_CLASS}`]:
+                  {
+                    color: "text.primary",
+                  },
               }}
             >
-              {selectionMode ? (
-                isMultiSelected ? (
-                  <CheckCircleIcon sx={{ fontSize: fileIconSize, color: "primary.main" }} />
-                ) : (
-                  <CircleOutlinedIcon sx={{ fontSize: fileIconSize }} />
-                )
-              ) : (
-                <>
-                  <Box className="file-icon" sx={{ display: "flex" }}>
-                    {isShortcut ? (
-                      <ShortcutIcon sx={{ fontSize: fileIconSize }} />
-                    ) : (
-                      getFileIcon({ filename: file.name, isDirectory: file.type === "directory", size: fileIconSize })
-                    )}
-                  </Box>
-                  <CircleOutlinedIcon className="selection-affordance" sx={{ fontSize: fileIconSize }} />
-                </>
-              )}
+              <FileSelectionIcon
+                filename={file.name}
+                isDirectory={file.type === "directory"}
+                isShortcut={isShortcut}
+                iconSize={fileIconSize}
+                isSelected={isMultiSelected}
+                selectionMode={selectionMode}
+                showHoverAffordance
+              />
             </IconButton>
           )}
           {canOpenItemActions ? (
