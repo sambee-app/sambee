@@ -8,6 +8,8 @@ No more "Done Editing" dialog to tell Sambee Companion when you've finished work
 
 Use **Background Sync** to see which desktop edits have synced to SMB and which need attention. See [Edit Files in Desktop Apps](../../../user-guide/use-local-drives-and-desktop-apps/edit-files-in-desktop-apps/) for details.
 
+When you return to Sambee after a break, the **Background Sync** icon keeps its last known status while it checks Companion. A short delay no longer causes a warning to flash.
+
 ## File Browser
 
 ### Reliable Streaming Copies and Moves Between SMB Shares and Local Drives

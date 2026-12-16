@@ -2,16 +2,10 @@ const RETRY_MIN_MS = 2_000;
 const RETRY_MAX_MS = 30_000;
 
 export const HEALTH_REQUEST_TIMEOUT_MS = 8_000;
-export const HEALTH_RECOVERY_MS = 20_000;
 export const HEALTH_TICK_MS = 1_000;
-export const HEALTH_RESUME_GAP_MS = 5_000;
 
 export function healthRetryDelay(failures: number): number {
   return Math.min(RETRY_MIN_MS * 2 ** Math.min(failures - 1, 4), RETRY_MAX_MS);
-}
-
-export function isHealthPollingGap(previous: { elapsed: number; wall: number }, current: typeof previous): boolean {
-  return Math.max(current.elapsed - previous.elapsed, current.wall - previous.wall) >= HEALTH_RESUME_GAP_MS;
 }
 
 export type PollResult = "ok" | "retry" | "collecting";
