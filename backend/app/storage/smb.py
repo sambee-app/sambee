@@ -2661,6 +2661,7 @@ class SMBBackend(StorageBackend):
                             late_handle = await wait_for_worker(open_future)
                         except Exception:
                             return
+                        use_fresh_connection = False
                         try:
                             await self._run_blocking_smb_operation(
                                 "close late transfer stage",
@@ -2668,23 +2669,53 @@ class SMBBackend(StorageBackend):
                                 SMB_FILE_CLOSE_TIMEOUT_SECONDS,
                                 smb_path=smb_stage_path,
                             )
-                        except (TimeoutError, SMBConnectionRetired):
-                            logger.warning("Late SMB transfer stage handle close timed out or aborted.", exc_info=True)
+                        except TimeoutError:
+                            logger.warning(
+                                "Late SMB transfer stage handle close timed out; temporary stage file may remain in place.",
+                                exc_info=True,
+                            )
                             return
+                        except SMBConnectionRetired:
+                            # Handle closed on an already-aborting generation; remove the stage on a fresh pooled connection.
+                            use_fresh_connection = True
                         except Exception:
                             logger.warning("Late SMB transfer stage handle close failed.", exc_info=True)
+                            use_fresh_connection = pool.generation_aborting(self._connection_cache)
                         try:
-                            await self._run_blocking_smb_operation(
-                                "discard late transfer stage",
-                                lambda: smbclient.remove(smb_stage_path, **self._smb_auth_kwargs()),
-                                SMB_DELETE_TIMEOUT_SECONDS,
-                                smb_path=smb_stage_path,
-                                mutation_paths=(smb_stage_path,),
-                            )
+                            if use_fresh_connection:
+                                use_shared_context = (
+                                    self._connection_context_key is not None
+                                    and get_smb_connection_cache(self._connection_context_key) is not self._connection_cache
+                                )
+                                cleanup_backend = SMBBackend(
+                                    host=self.host,
+                                    share_name=self.share_name,
+                                    username=self.username,
+                                    password=self.password,
+                                    port=self.port,
+                                    path_prefix=self._path_prefix or "/",
+                                    connection_context_key=self._connection_context_key if use_shared_context else None,
+                                    close_connection_cache_on_disconnect=not use_shared_context,
+                                )
+                                try:
+                                    await cleanup_backend.remove_file(stage_path)
+                                finally:
+                                    await cleanup_backend.disconnect()
+                            else:
+                                await self._run_blocking_smb_operation(
+                                    "discard late transfer stage",
+                                    lambda: smbclient.remove(smb_stage_path, **self._smb_auth_kwargs()),
+                                    SMB_DELETE_TIMEOUT_SECONDS,
+                                    smb_path=smb_stage_path,
+                                    mutation_paths=(smb_stage_path,),
+                                )
                         except FileNotFoundError:
                             pass
                         except Exception:
-                            logger.warning("Late SMB transfer stage removal failed.", exc_info=True)
+                            logger.warning(
+                                "Late SMB transfer stage removal failed; temporary stage file may remain in place.",
+                                exc_info=True,
+                            )
 
                     dispose_task = asyncio.create_task(_dispose_late_stage_open())
                     _retain_move_cleanup(dispose_task)

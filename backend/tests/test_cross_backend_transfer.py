@@ -1661,3 +1661,69 @@ async def test_smb_late_stage_close_timeout_aborts_connection_and_retains_lease_
         assert await asyncio.to_thread(reset_done.wait, 5.0)
 
     assert remove_called is False
+
+
+@pytest.mark.asyncio
+async def test_smb_open_timeout_late_close_removes_stage_through_fresh_pooled_connection() -> None:
+    """After an open timeout aborts the old connection, a successful late close still removes the stage via a fresh connection."""
+    import threading
+
+    from app.storage.smb_pool import SMBConnectionPool
+
+    pool = SMBConnectionPool()
+    backend = SMBBackend(host="smb.local", share_name="share", username="u", password="p")
+
+    open_entered = threading.Event()
+    allow_open_finish = threading.Event()
+    close_done = threading.Event()
+    remove_done = threading.Event()
+    old_reset_done = threading.Event()
+    removed: list[tuple[str, dict[str, Any]]] = []
+
+    class _FastLateHandle:
+        def close(self) -> None:
+            close_done.set()
+
+    def _slow_open(*_args: Any, **_kwargs: Any) -> _FastLateHandle:
+        open_entered.set()
+        allow_open_finish.wait(timeout=5.0)
+        return _FastLateHandle()
+
+    def _fake_remove(smb_path: str, **kwargs: Any) -> None:
+        removed.append((smb_path, kwargs["connection_cache"]))
+        remove_done.set()
+
+    def _fake_reset(*_args: Any, **kwargs: Any) -> None:
+        if kwargs.get("connection_cache") is backend._connection_cache:
+            old_reset_done.set()
+
+    async def _empty_stream() -> Any:
+        if False:
+            yield b""
+
+    with (
+        patch("app.storage.smb.SMB_FILE_OPEN_TIMEOUT_SECONDS", 0.05),
+        patch("app.storage.smb.get_connection_pool", AsyncMock(return_value=pool)),
+        patch("app.storage.smb_pool.ScanCreditConnection"),
+        patch("app.storage.smb_pool.smbclient.register_session"),
+        patch("app.storage.smb_pool.smbclient.reset_connection_cache", side_effect=_fake_reset),
+        patch("app.storage.smb.smbclient.open_file", side_effect=_slow_open),
+        patch("app.storage.smb.smbclient.remove", side_effect=_fake_remove),
+    ):
+        with pytest.raises(SMBTransferStageError):
+            await backend.stage_and_commit_new_file_from_stream(
+                "open-timeout.bin",
+                _empty_stream(),
+                before_commit=AsyncMock(return_value=False),
+            )
+
+        assert pool.generation_aborting(backend._connection_cache) is True
+        allow_open_finish.set()
+        assert await asyncio.to_thread(close_done.wait, 5.0)
+        assert await asyncio.to_thread(remove_done.wait, 5.0)
+        assert await asyncio.to_thread(old_reset_done.wait, 5.0)
+
+    assert len(removed) == 1
+    stage_path, remove_cache = removed[0]
+    assert ".open-timeout.bin.sambee-stage-" in stage_path
+    assert remove_cache is not backend._connection_cache
