@@ -54,10 +54,22 @@ import apiService, {
   setOidcExchangePending,
   startControlledReauthentication,
 } from "../api";
-import { AuthSessionError, authSession } from "../authSession";
+import { AuthSessionError, authSession, OIDC_REFRESH_REQUEST_TIMEOUT_MS } from "../authSession";
 import { getBackendAvailabilitySnapshot, markBackendUnavailable, resetBackendAvailabilityForTests } from "../backendAvailability";
 import * as backendRouter from "../backendRouter";
 import { companionSession } from "../companionSession";
+import {
+  INACTIVITY_TIMEOUT_MS,
+  TRANSFER_CANCEL_LOG_THRESHOLD_MS,
+  TRANSFER_METADATA_TIMEOUT_MS,
+  TRANSFER_PHASES,
+  TRANSFER_SOURCE_BLOCK_DEADLINE_MS,
+  TRANSFER_SOURCE_HEADERS_TIMEOUT_MS,
+  TRANSFER_START_READY_TIMEOUT_MS,
+  TRANSFER_TICKET_TIMEOUT_MS,
+  TRANSFER_VERIFIED_DELETE_TIMEOUT_MS,
+  TRANSFER_WS_CONNECT_TIMEOUT_MS,
+} from "../crossBackendTransferContract";
 import * as draftRecovery from "../draftRecovery";
 import { logger } from "../logger";
 
@@ -72,7 +84,7 @@ const mockAxiosInstance = mockedAxios.create() as ReturnType<typeof mockedAxios.
 const requestInterceptorUse = vi.mocked(mockAxiosInstance.interceptors.request.use);
 const requestInterceptorHandlers = requestInterceptorUse.mock.calls[0] as
   | [
-      ((config: { url?: string; method?: string; headers: Record<string, string> }) => Promise<unknown>)?,
+      ((config: { url?: string; method?: string; headers: Record<string, string>; signal?: AbortSignal }) => Promise<unknown>)?,
       ((error: unknown) => Promise<never>)?,
     ]
   | undefined;
@@ -131,6 +143,7 @@ describe("API Service", () => {
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     setOidcExchangePending(false);
     vi.unstubAllGlobals();
     vi.clearAllMocks();
@@ -276,6 +289,58 @@ describe("API Service", () => {
       await requestHandler?.({ url: "/auth/oidc/exchange", headers: {} });
 
       expect(refreshIfNeeded).not.toHaveBeenCalled();
+    });
+
+    it("forwards AbortSignal to proactive refresh and honors _skipProactiveRefresh", async () => {
+      const refreshIfNeeded = vi.spyOn(authSession, "refreshIfNeeded").mockResolvedValue();
+      const controller = new AbortController();
+
+      await requestHandler?.({ url: "/browse/smb-1/info", method: "get", headers: {}, signal: controller.signal });
+      expect(refreshIfNeeded).toHaveBeenCalledWith({ signal: controller.signal });
+
+      refreshIfNeeded.mockClear();
+      await requestHandler?.({
+        url: "/browse/smb-1/info",
+        method: "get",
+        headers: {},
+        signal: controller.signal,
+        _skipProactiveRefresh: true,
+      } as never);
+      expect(refreshIfNeeded).not.toHaveBeenCalled();
+    });
+
+    it("aborts a pending 401 safe-GET refresh wait without retrying or redirecting when config.signal aborts", async () => {
+      let resolveSharedRefresh!: (token: AuthToken) => void;
+      const sharedRefresh = new Promise<AuthToken>((resolve) => {
+        resolveSharedRefresh = resolve;
+      });
+      const requestRefresh = vi.spyOn(authSession, "requestRefresh").mockImplementation(
+        (options) =>
+          new Promise<AuthToken>((resolve, reject) => {
+            options?.signal?.addEventListener("abort", () => reject(new DOMException("The operation was aborted.", "AbortError")), {
+              once: true,
+            });
+            void sharedRefresh.then(resolve, reject);
+          })
+      );
+      const controller = new AbortController();
+      const error = {
+        response: { status: 401, headers: {} },
+        message: "Unauthorized",
+        config: { url: "/browse/smb-1/info", method: "get", headers: {}, signal: controller.signal },
+      };
+
+      const pending = responseErrorHandler?.(error as never);
+      expect(requestRefresh).toHaveBeenCalledWith({ signal: controller.signal });
+
+      controller.abort();
+      await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+      expect(mockAxiosInstance.request).not.toHaveBeenCalled();
+      expect(window.location.assign).not.toHaveBeenCalled();
+
+      // Shared refresh can still finish cleanly for other callers.
+      resolveSharedRefresh({ access_token: "renewed-token", token_type: "bearer", username: "testuser" });
+      await expect(sharedRefresh).resolves.toMatchObject({ access_token: "renewed-token" });
     });
 
     it("retries a session-control 401 after refreshing the OIDC token", async () => {
@@ -887,6 +952,7 @@ describe("API Service", () => {
 
   interface MockTransferWs {
     url: string;
+    readyState: number;
     sent: Array<string | Uint8Array>;
     receivedBytes: number;
     emit(payload: Record<string, unknown>): void;
@@ -896,6 +962,7 @@ describe("API Service", () => {
   function installTransferSocketMock(
     handlers: {
       blockOpen?: boolean;
+      hangOpen?: boolean;
       maxBlockSize?: number;
       onStart?: (socket: MockTransferWs, msg: Record<string, unknown>) => void;
       onBinary?: (socket: MockTransferWs, bytes: Uint8Array, total: number) => void;
@@ -918,6 +985,9 @@ describe("API Service", () => {
       receivedBytes = 0;
       constructor(public url: string) {
         sockets.push(this);
+        if (handlers.hangOpen) {
+          return;
+        }
         queueMicrotask(() => {
           if (handlers.blockOpen) {
             this.readyState = MockWs.CLOSED;
@@ -1563,6 +1633,726 @@ describe("API Service", () => {
 
     expect(fetchMock).not.toHaveBeenCalled();
     expect(mockAxiosInstance.post).not.toHaveBeenCalled();
+  });
+
+  it("bounds and cancels source and 409 conflict getFileInfo lookups and sets _skipProactiveRefresh when token is usable", async () => {
+    vi.useFakeTimers();
+    authSession.setAuthenticated(
+      createMockAuthToken({
+        access_token: "usable-token",
+        token_type: "bearer",
+        access_token_expires_at: new Date(Date.now() + 30 * 60_000).toISOString(),
+      }),
+      true
+    );
+
+    // 1. Source getFileInfo times out at TRANSFER_METADATA_TIMEOUT_MS and passes _skipProactiveRefresh.
+    mockAxiosInstance.get.mockImplementationOnce(
+      (_url: string, config?: { signal?: AbortSignal; _skipProactiveRefresh?: boolean }) =>
+        new Promise((_resolve, reject) => {
+          expect(config?._skipProactiveRefresh).toBe(true);
+          config?.signal?.addEventListener("abort", () => reject(new DOMException("Timed out", "AbortError")), { once: true });
+        })
+    );
+    const timeoutPromise = apiService.transferAcrossBackends("copy", "smb-source", "source.txt", "local-drive:c", "target.txt");
+    await vi.advanceTimersByTimeAsync(TRANSFER_METADATA_TIMEOUT_MS);
+    await expect(timeoutPromise).resolves.toMatchObject({
+      status: "failed",
+      error: { code: "transport", category: "source_read_failed", retryable: true },
+    });
+
+    // 2. Canceling during 409 conflict getFileInfo in handleServerTerminalMessage returns cancelled.
+    const abortController = new AbortController();
+    installTransferSocketMock({
+      onStart: (socket) => {
+        socket.emit({
+          type: "result",
+          http_status: 409,
+          result: {
+            status: "failed",
+            replaced: false,
+            effects: { source: "unchanged", destination: "unchanged" },
+            error: { code: "conflict", detail: "Exists" },
+          },
+        });
+      },
+    });
+    mockAxiosInstance.get
+      .mockResolvedValueOnce({
+        data: { name: "source.txt", path: "source.txt", type: FileType.FILE, size: 1, is_readable: true, is_hidden: false },
+      } as AxiosResponse)
+      .mockImplementationOnce(
+        (_url: string, config?: { signal?: AbortSignal; _skipProactiveRefresh?: boolean }) =>
+          new Promise((_resolve, reject) => {
+            expect(config?._skipProactiveRefresh).toBe(true);
+            config?.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), { once: true });
+            abortController.abort();
+          })
+      );
+    fetchMock.mockResolvedValueOnce(
+      new Response(JSON.stringify({ ticket: "t-conflict-cancel", expires_in_seconds: 30, max_block_size: 1048576 }), { status: 200 })
+    );
+    await expect(
+      apiService.transferAcrossBackends("copy", "smb-source", "source.txt", "destination", "target.txt", "ask", {
+        signal: abortController.signal,
+      })
+    ).resolves.toMatchObject({ status: "cancelled" });
+
+    // 3. resolveTransferResponse (via publishBrowserFile) bounds and cancels its 409 conflict getFileInfo lookup.
+    const uploadAbort = new AbortController();
+    mockAxiosInstance.get.mockImplementationOnce(
+      (_url: string, config?: { signal?: AbortSignal; _skipProactiveRefresh?: boolean }) =>
+        new Promise((_resolve, reject) => {
+          expect(config?._skipProactiveRefresh).toBe(true);
+          config?.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), { once: true });
+          uploadAbort.abort();
+        })
+    );
+    const uploadPromise = apiService.publishBrowserFile(new File(["abc"], "upload.txt"), "destination", "upload.txt", "ask", {
+      signal: uploadAbort.signal,
+    });
+    await Promise.resolve();
+    const xhr = uploadRequests[uploadRequests.length - 1]!;
+    xhr.status = 409;
+    xhr.statusText = "Conflict";
+    xhr.responseText = JSON.stringify({ detail: "Conflict" });
+    xhr.onload?.();
+    await expect(uploadPromise).resolves.toMatchObject({ status: "cancelled" });
+  });
+
+  it("bounds ticket fetch and response body parsing without misclassifying timeout or cancel", async () => {
+    vi.useFakeTimers();
+    const signSpy = vi
+      .spyOn(companionSession, "getSigningHeaders")
+      .mockResolvedValue({ "X-Companion-Secret": "hmac", "X-Companion-Timestamp": "1700000000" });
+    try {
+      const fileInfo = {
+        data: { name: "source.txt", path: "source.txt", type: FileType.FILE, size: 0, is_readable: true, is_hidden: false },
+      } as AxiosResponse;
+
+      // 1. Ticket fetch timeout returns retryable connection_failed.
+      mockAxiosInstance.get.mockResolvedValueOnce(fileInfo);
+      fetchMock.mockImplementationOnce(
+        (_url: string, init?: RequestInit) =>
+          new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), { once: true });
+          })
+      );
+      const fetchTimeout = apiService.transferAcrossBackends("copy", "smb-source", "source.txt", "local-drive:c", "target.txt");
+      await vi.advanceTimersByTimeAsync(TRANSFER_TICKET_TIMEOUT_MS);
+      await expect(fetchTimeout).resolves.toMatchObject({
+        status: "failed",
+        error: { code: "transport", category: "connection_failed", retryable: true },
+      });
+
+      // 2. Timed-out 404 body read returns connection_failed, NOT companion-update-required.
+      mockAxiosInstance.get.mockResolvedValueOnce(fileInfo);
+      fetchMock.mockResolvedValueOnce({
+        ok: false,
+        status: 404,
+        statusText: "Not Found",
+        text: () => new Promise<string>(() => {}),
+      } as Response);
+      const errorBodyTimeout = apiService.transferAcrossBackends("copy", "smb-source", "source.txt", "local-drive:c", "target.txt");
+      await vi.advanceTimersByTimeAsync(TRANSFER_TICKET_TIMEOUT_MS);
+      await expect(errorBodyTimeout).resolves.toMatchObject({
+        status: "failed",
+        error: { code: "transport", category: "connection_failed", retryable: true },
+      });
+
+      // 3. Timed-out ticket JSON body read returns connection_failed, NOT protocol_error.
+      mockAxiosInstance.get.mockResolvedValueOnce(fileInfo);
+      fetchMock.mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: () => new Promise(() => {}),
+      } as Response);
+      const jsonTimeout = apiService.transferAcrossBackends("copy", "smb-source", "source.txt", "local-drive:c", "target.txt");
+      await vi.advanceTimersByTimeAsync(TRANSFER_TICKET_TIMEOUT_MS);
+      await expect(jsonTimeout).resolves.toMatchObject({
+        status: "failed",
+        error: { code: "transport", category: "connection_failed", retryable: true },
+      });
+
+      // 4. Genuine invalid ticket JSON still returns protocol_error.
+      mockAxiosInstance.get.mockResolvedValueOnce(fileInfo);
+      fetchMock.mockResolvedValueOnce(new Response("not-json", { status: 200 }));
+      await expect(
+        apiService.transferAcrossBackends("copy", "smb-source", "source.txt", "local-drive:c", "target.txt")
+      ).resolves.toMatchObject({
+        status: "failed",
+        error: { code: "transport", category: "protocol_error", retryable: false },
+      });
+    } finally {
+      signSpy.mockRestore();
+    }
+  });
+
+  it("times out a stalled WebSocket handshake, closes the socket, and logs ws_connect phase", async () => {
+    vi.useFakeTimers();
+    const warnSpy = vi.spyOn(logger, "warn");
+    const sockets = installTransferSocketMock({ hangOpen: true });
+    mockAxiosInstance.get.mockResolvedValueOnce({
+      data: { name: "source.txt", path: "source.txt", type: FileType.FILE, size: 0, is_readable: true, is_hidden: false },
+    } as AxiosResponse);
+    fetchMock.mockResolvedValueOnce(
+      new Response(JSON.stringify({ ticket: "t-ws-hang", expires_in_seconds: 30, max_block_size: 1048576 }), { status: 200 })
+    );
+
+    const pending = apiService.transferAcrossBackends("copy", "local-drive:c", "source.txt", "destination", "target.txt");
+    await vi.advanceTimersByTimeAsync(TRANSFER_WS_CONNECT_TIMEOUT_MS);
+
+    await expect(pending).resolves.toMatchObject({
+      status: "failed",
+      error: { code: "transport", category: "connection_failed", retryable: true },
+    });
+    expect(sockets).toHaveLength(1);
+    expect(sockets[0]!.readyState).toBe(3);
+    expect(warnSpy).toHaveBeenCalledWith(
+      "Cross-backend transfer failed",
+      expect.objectContaining({
+        direction: "local-to-smb",
+        phase: TRANSFER_PHASES.WS_CONNECT,
+        category: "connection_failed",
+        timedOut: true,
+      }),
+      "file-browser"
+    );
+    warnSpy.mockRestore();
+  });
+
+  it("times out start-to-ready wait at TRANSFER_START_READY_TIMEOUT_MS instead of 180s", async () => {
+    vi.useFakeTimers();
+    installTransferSocketMock({ onStart: () => {} });
+    mockAxiosInstance.get.mockResolvedValueOnce({
+      data: { name: "source.txt", path: "source.txt", type: FileType.FILE, size: 0, is_readable: true, is_hidden: false },
+    } as AxiosResponse);
+    fetchMock.mockResolvedValueOnce(
+      new Response(JSON.stringify({ ticket: "t-ready-hang", expires_in_seconds: 30, max_block_size: 1048576 }), { status: 200 })
+    );
+
+    const pending = apiService.transferAcrossBackends("copy", "local-drive:c", "source.txt", "destination", "target.txt");
+    await vi.advanceTimersByTimeAsync(TRANSFER_START_READY_TIMEOUT_MS);
+
+    await expect(pending).resolves.toMatchObject({
+      status: "failed",
+      error: { code: "transport", category: "destination_write_failed", retryable: true },
+    });
+  });
+
+  it("does not dispatch viewer download when the destination socket closes during post-ready auth", async () => {
+    const signSpy = vi
+      .spyOn(companionSession, "getSigningHeaders")
+      .mockResolvedValue({ "X-Companion-Secret": "hmac", "X-Companion-Timestamp": "1700000000" });
+    let activeSocket: MockTransferWs | null = null;
+    installTransferSocketMock({
+      onStart: (socket) => {
+        activeSocket = socket;
+        socket.emit({ type: "ready", max_block_size: 1048576 });
+      },
+    });
+    let refreshCalls = 0;
+    const refreshSpy = vi.spyOn(authSession, "refreshIfNeeded").mockImplementation(async (options) => {
+      refreshCalls += 1;
+      if (refreshCalls === 2) {
+        return new Promise<void>((_resolve, reject) => {
+          options?.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), { once: true });
+          activeSocket?.close(1006);
+        });
+      }
+    });
+    try {
+      mockAxiosInstance.get.mockResolvedValueOnce({
+        data: { name: "source.txt", path: "source.txt", type: FileType.FILE, size: 5, is_readable: true, is_hidden: false },
+      } as AxiosResponse);
+      fetchMock.mockResolvedValueOnce(
+        new Response(JSON.stringify({ ticket: "t-close-auth", expires_in_seconds: 30, max_block_size: 1048576 }), { status: 200 })
+      );
+
+      await expect(
+        apiService.transferAcrossBackends("copy", "smb-source", "source.txt", "local-drive:c", "target.txt")
+      ).resolves.toMatchObject({
+        status: "failed",
+        error: { code: "transport", category: "connection_failed" },
+      });
+      // Only ticket fetch ran; viewer/{source}/download was never dispatched.
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    } finally {
+      refreshSpy.mockRestore();
+      signSpy.mockRestore();
+    }
+  });
+
+  it("bounds download headers at 70s and keeps the parent abort link active after headers arrive", async () => {
+    vi.useFakeTimers();
+    const signSpy = vi
+      .spyOn(companionSession, "getSigningHeaders")
+      .mockResolvedValue({ "X-Companion-Secret": "hmac", "X-Companion-Timestamp": "1700000000" });
+    try {
+      // 1. Stalled response headers fail at TRANSFER_SOURCE_HEADERS_TIMEOUT_MS.
+      installTransferSocketMock();
+      mockAxiosInstance.get.mockResolvedValueOnce({
+        data: { name: "source.bin", path: "source.bin", type: FileType.FILE, size: 10, is_readable: true, is_hidden: false },
+      } as AxiosResponse);
+      fetchMock
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ ticket: "t-hdr-timeout", expires_in_seconds: 30, max_block_size: 1048576 }), { status: 200 })
+        )
+        .mockImplementationOnce(
+          (_url: string, init?: RequestInit) =>
+            new Promise<Response>((_resolve, reject) => {
+              init?.signal?.addEventListener("abort", () => reject(new DOMException("Timed out", "AbortError")), { once: true });
+            })
+        );
+      const headersTimeout = apiService.transferAcrossBackends("copy", "smb-source", "source.bin", "local-drive:c", "target.bin");
+      await vi.advanceTimersByTimeAsync(TRANSFER_SOURCE_HEADERS_TIMEOUT_MS);
+      await expect(headersTimeout).resolves.toMatchObject({
+        status: "failed",
+        error: { code: "transport", category: "source_read_failed", retryable: true },
+      });
+
+      // 2. Once headers arrive, clearTimer() does not disconnect parent abort: stream survives past 70s and aborts on user cancel.
+      installTransferSocketMock();
+      const abortController = new AbortController();
+      let streamSignal: AbortSignal | undefined;
+      mockAxiosInstance.get.mockResolvedValueOnce({
+        data: { name: "source.bin", path: "source.bin", type: FileType.FILE, size: 10, is_readable: true, is_hidden: false },
+      } as AxiosResponse);
+      fetchMock
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ ticket: "t-hdr-cancel", expires_in_seconds: 30, max_block_size: 1048576 }), { status: 200 })
+        )
+        .mockImplementationOnce(async (_url: string, init?: RequestInit) => {
+          streamSignal = init?.signal ?? undefined;
+          return new Response(new ReadableStream<Uint8Array>({ start: () => {} }));
+        });
+      const streamCancel = apiService.transferAcrossBackends("copy", "smb-source", "source.bin", "local-drive:c", "target.bin", "ask", {
+        signal: abortController.signal,
+      });
+      await vi.advanceTimersByTimeAsync(TRANSFER_SOURCE_HEADERS_TIMEOUT_MS + 5_000);
+      expect(streamSignal?.aborted).toBe(false);
+      abortController.abort();
+      await expect(streamCancel).resolves.toMatchObject({ status: "cancelled" });
+      expect(streamSignal?.aborted).toBe(true);
+    } finally {
+      signSpy.mockRestore();
+    }
+  });
+
+  it("enforces block-production deadline with SMB-only ack adjustment and full 120s budget for Companion", async () => {
+    vi.useFakeTimers();
+    const signSpy = vi
+      .spyOn(companionSession, "getSigningHeaders")
+      .mockResolvedValue({ "X-Companion-Secret": "hmac", "X-Companion-Timestamp": "1700000000" });
+    try {
+      // 1. Small trickling chunks do not reset the 120s block-production deadline.
+      installTransferSocketMock({ maxBlockSize: 4 });
+      mockAxiosInstance.get.mockResolvedValueOnce({
+        data: { name: "trickle.bin", path: "trickle.bin", type: FileType.FILE, size: 4, is_readable: true, is_hidden: false },
+      } as AxiosResponse);
+      let trickleController!: ReadableStreamDefaultController<Uint8Array>;
+      fetchMock
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ ticket: "t-trickle", expires_in_seconds: 30, max_block_size: 4 }), { status: 200 })
+        )
+        .mockResolvedValueOnce(
+          new Response(
+            new ReadableStream<Uint8Array>({
+              start: (controller) => {
+                trickleController = controller;
+              },
+            })
+          )
+        );
+      const tricklePromise = apiService.transferAcrossBackends("copy", "local-drive:c", "trickle.bin", "destination", "trickle.bin");
+      await vi.advanceTimersByTimeAsync(50_000);
+      trickleController.enqueue(new Uint8Array([1]));
+      await vi.advanceTimersByTimeAsync(50_000);
+      trickleController.enqueue(new Uint8Array([2]));
+      await vi.advanceTimersByTimeAsync(TRANSFER_SOURCE_BLOCK_DEADLINE_MS - 100_000);
+      await expect(tricklePromise).resolves.toMatchObject({
+        status: "failed",
+        error: { code: "transport", category: "source_read_failed", retryable: true },
+      });
+
+      // 2. SMB destination: 110s ack leaves 70s on server -> next block times out at 55s (15s margin).
+      installTransferSocketMock({
+        maxBlockSize: 4,
+        onBinary: (socket, _bytes, total) => {
+          window.setTimeout(() => socket.emit({ type: "ack", bytes_received: total }), 110_000);
+        },
+      });
+      mockAxiosInstance.get.mockResolvedValueOnce({
+        data: { name: "smb-slow.bin", path: "smb-slow.bin", type: FileType.FILE, size: 8, is_readable: true, is_hidden: false },
+      } as AxiosResponse);
+      fetchMock
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ ticket: "t-smb-ack", expires_in_seconds: 30, max_block_size: 4 }), { status: 200 })
+        )
+        .mockResolvedValueOnce(
+          new Response(
+            new ReadableStream<Uint8Array>({
+              start: (controller) => {
+                controller.enqueue(new Uint8Array([1, 2, 3, 4]));
+              },
+            })
+          )
+        );
+      const smbSlowPromise = apiService.transferAcrossBackends("copy", "local-drive:c", "smb-slow.bin", "destination", "smb-slow.bin");
+      let smbSettled = false;
+      void smbSlowPromise.then(() => {
+        smbSettled = true;
+      });
+      await vi.advanceTimersByTimeAsync(110_000);
+      await vi.advanceTimersByTimeAsync(54_000);
+      expect(smbSettled).toBe(false);
+      await vi.advanceTimersByTimeAsync(1_000);
+      await expect(smbSlowPromise).resolves.toMatchObject({
+        status: "failed",
+        error: { code: "transport", category: "source_read_failed", retryable: true },
+      });
+
+      // 3. Companion destination: 150s ack still retains the full 120s budget for the next block.
+      installTransferSocketMock({
+        maxBlockSize: 4,
+        onBinary: (socket, _bytes, total) => {
+          window.setTimeout(() => socket.emit({ type: "ack", bytes_received: total }), 150_000);
+        },
+      });
+      mockAxiosInstance.get.mockResolvedValueOnce({
+        data: { name: "local-slow.bin", path: "local-slow.bin", type: FileType.FILE, size: 8, is_readable: true, is_hidden: false },
+      } as AxiosResponse);
+      let companionStreamController!: ReadableStreamDefaultController<Uint8Array>;
+      fetchMock
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ ticket: "t-local-ack", expires_in_seconds: 30, max_block_size: 4 }), { status: 200 })
+        )
+        .mockResolvedValueOnce(
+          new Response(
+            new ReadableStream<Uint8Array>({
+              start: (controller) => {
+                companionStreamController = controller;
+                controller.enqueue(new Uint8Array([1, 2, 3, 4]));
+              },
+            })
+          )
+        );
+      const companionSlowPromise = apiService.transferAcrossBackends(
+        "copy",
+        "smb-source",
+        "local-slow.bin",
+        "local-drive:c",
+        "local-slow.bin"
+      );
+      let companionSettled = false;
+      void companionSlowPromise.then(() => {
+        companionSettled = true;
+      });
+      await vi.advanceTimersByTimeAsync(150_000);
+      await vi.advanceTimersByTimeAsync(119_000);
+      expect(companionSettled).toBe(false);
+      companionStreamController.enqueue(new Uint8Array([5, 6, 7, 8]));
+      companionStreamController.close();
+      await vi.advanceTimersByTimeAsync(150_000);
+      await expect(companionSlowPromise).resolves.toMatchObject({ status: "completed" });
+    } finally {
+      signSpy.mockRestore();
+    }
+  });
+
+  it("disarms the source block deadline before finish so publication keeps the full 180s window", async () => {
+    vi.useFakeTimers();
+    const signSpy = vi
+      .spyOn(companionSession, "getSigningHeaders")
+      .mockResolvedValue({ "X-Companion-Secret": "hmac", "X-Companion-Timestamp": "1700000000" });
+    try {
+      // 1. Exact block-size transfer whose finish result arrives at 150s (>120s source deadline) completes cleanly.
+      installTransferSocketMock({
+        maxBlockSize: 4,
+        onFinish: (socket) => {
+          window.setTimeout(() => {
+            socket.emit({
+              type: "result",
+              result: { status: "completed", replaced: false, effects: { source: "unchanged", destination: "mutated" } },
+            });
+          }, 150_000);
+        },
+      });
+      mockAxiosInstance.get.mockResolvedValueOnce({
+        data: { name: "exact.bin", path: "exact.bin", type: FileType.FILE, size: 4, is_readable: true, is_hidden: false },
+      } as AxiosResponse);
+      fetchMock
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ ticket: "t-finish-ok", expires_in_seconds: 30, max_block_size: 4 }), { status: 200 })
+        )
+        .mockResolvedValueOnce(
+          new Response(
+            new ReadableStream<Uint8Array>({
+              start: (controller) => {
+                controller.enqueue(new Uint8Array([1, 2, 3, 4]));
+                controller.close();
+              },
+            })
+          )
+        );
+      const finishOk = apiService.transferAcrossBackends("copy", "local-drive:c", "exact.bin", "destination", "exact.bin");
+      await vi.advanceTimersByTimeAsync(150_000);
+      await expect(finishOk).resolves.toMatchObject({ status: "completed" });
+
+      // 2. 0-byte transfer with no finish result within 180s returns outcome_unknown (publication), never source_read_failed.
+      installTransferSocketMock({ onFinish: () => {} });
+      mockAxiosInstance.get.mockResolvedValueOnce({
+        data: { name: "empty.bin", path: "empty.bin", type: FileType.FILE, size: 0, is_readable: true, is_hidden: false },
+      } as AxiosResponse);
+      fetchMock
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ ticket: "t-finish-unknown", expires_in_seconds: 30, max_block_size: 1048576 }), { status: 200 })
+        )
+        .mockResolvedValueOnce(new Response(new ReadableStream({ start: (controller) => controller.close() })));
+      const finishUnknown = apiService.transferAcrossBackends("copy", "local-drive:c", "empty.bin", "destination", "empty.bin");
+      await vi.advanceTimersByTimeAsync(INACTIVITY_TIMEOUT_MS);
+      await expect(finishUnknown).resolves.toMatchObject({
+        status: "outcome_unknown",
+        uncertainPhase: "publication",
+        effects: { source: "unchanged", destination: "unknown" },
+      });
+    } finally {
+      signSpy.mockRestore();
+    }
+  });
+
+  it("handles pre-publication OIDC refresh timeout, transient outage, usable-token fallback, and refresh-uncertain", async () => {
+    vi.useFakeTimers();
+    const signSpy = vi
+      .spyOn(companionSession, "getSigningHeaders")
+      .mockResolvedValue({ "X-Companion-Secret": "hmac", "X-Companion-Timestamp": "1700000000" });
+
+    // 1. Timeout with usable token continues transfer cleanly.
+    authSession.setAuthenticated(
+      createMockAuthToken({
+        access_token: "usable-token",
+        token_type: "bearer",
+        access_token_expires_at: new Date(Date.now() + 30 * 60_000).toISOString(),
+      }),
+      true
+    );
+    const refreshSpy = vi.spyOn(authSession, "refreshIfNeeded").mockImplementation(
+      (options) =>
+        new Promise<void>((_resolve, reject) => {
+          options?.signal?.addEventListener("abort", () => reject(new DOMException("Timed out", "AbortError")), { once: true });
+        })
+    );
+    try {
+      installTransferSocketMock();
+      mockAxiosInstance.get.mockResolvedValueOnce({
+        data: { name: "ok.txt", path: "ok.txt", type: FileType.FILE, size: 0, is_readable: true, is_hidden: false },
+      } as AxiosResponse);
+      fetchMock
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ ticket: "t-usable", expires_in_seconds: 30, max_block_size: 1048576 }), { status: 200 })
+        )
+        .mockResolvedValueOnce(new Response(new ReadableStream({ start: (controller) => controller.close() })));
+      const fallbackTransfer = apiService.transferAcrossBackends("copy", "local-drive:c", "ok.txt", "destination", "ok.txt");
+      await vi.advanceTimersByTimeAsync(OIDC_REFRESH_REQUEST_TIMEOUT_MS);
+      await vi.advanceTimersByTimeAsync(OIDC_REFRESH_REQUEST_TIMEOUT_MS);
+      await expect(fallbackTransfer).resolves.toMatchObject({ status: "completed" });
+
+      // 2. Timeout without usable token returns retryable auth_failed.
+      authSession.clear();
+      const timeoutNoToken = apiService.transferAcrossBackends("copy", "local-drive:c", "ok.txt", "destination", "ok.txt");
+      await vi.advanceTimersByTimeAsync(OIDC_REFRESH_REQUEST_TIMEOUT_MS);
+      await expect(timeoutNoToken).resolves.toMatchObject({
+        status: "failed",
+        error: { code: "transport", category: "auth_failed", retryable: true },
+      });
+
+      // 3. Transient AuthSessionError without usable token returns retryable auth_failed.
+      refreshSpy.mockRejectedValueOnce(new AuthSessionError("transient", "Auth service unavailable."));
+      await expect(apiService.transferAcrossBackends("copy", "local-drive:c", "ok.txt", "destination", "ok.txt")).resolves.toMatchObject({
+        status: "failed",
+        error: { code: "transport", category: "auth_failed", retryable: true },
+      });
+
+      // 4. Expired refresh-uncertain returns non-retryable auth_failed.
+      refreshSpy.mockRejectedValueOnce(new AuthSessionError("refresh-uncertain", "Uncertain."));
+      await expect(apiService.transferAcrossBackends("copy", "local-drive:c", "ok.txt", "destination", "ok.txt")).resolves.toMatchObject({
+        status: "failed",
+        error: { code: "transport", category: "auth_failed", retryable: false },
+      });
+
+      // 5. Confirmed reauthentication-required returns non-retryable auth_failed.
+      refreshSpy.mockRejectedValueOnce(new AuthSessionError("reauthentication-required", "Sign in required."));
+      await expect(apiService.transferAcrossBackends("copy", "local-drive:c", "ok.txt", "destination", "ok.txt")).resolves.toMatchObject({
+        status: "failed",
+        error: { code: "transport", category: "auth_failed", retryable: false },
+      });
+    } finally {
+      refreshSpy.mockRestore();
+      signSpy.mockRestore();
+    }
+  });
+
+  it("retains source on remove-verified-file auth failures, continues with usable token, and bounds error body parsing at 195s", async () => {
+    vi.useFakeTimers();
+    const signSpy = vi
+      .spyOn(companionSession, "getSigningHeaders")
+      .mockResolvedValue({ "X-Companion-Secret": "hmac", "X-Companion-Timestamp": "1700000000" });
+
+    // 1. Refresh timeout with no usable token returns completed_with_source_retained (never failed).
+    installTransferSocketMock();
+    let callCount = 0;
+    const refreshSpy = vi.spyOn(authSession, "refreshIfNeeded").mockImplementation(async (options) => {
+      callCount += 1;
+      if (callCount === 3) {
+        authSession.clear();
+        return new Promise<void>((_resolve, reject) => {
+          options?.signal?.addEventListener("abort", () => reject(new DOMException("Timed out", "AbortError")), { once: true });
+        });
+      }
+    });
+    try {
+      mockAxiosInstance.get.mockResolvedValueOnce({
+        data: { name: "source.txt", path: "source.txt", type: FileType.FILE, size: 0, is_readable: true, is_hidden: false },
+      } as AxiosResponse);
+      fetchMock
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ ticket: "t-del-auth", expires_in_seconds: 30, max_block_size: 1048576 }), { status: 200 })
+        )
+        .mockResolvedValueOnce(
+          new Response(new ReadableStream({ start: (controller) => controller.close() }), {
+            headers: { "X-Sambee-Source-Fingerprint": "v1:smb:7:0:100" },
+          })
+        );
+      const retainedPromise = apiService.transferAcrossBackends("move", "smb-source", "source.txt", "local-drive:c", "target.txt");
+      await vi.advanceTimersByTimeAsync(OIDC_REFRESH_REQUEST_TIMEOUT_MS);
+      await expect(retainedPromise).resolves.toMatchObject({
+        status: "completed_with_source_retained",
+        effects: { source: "unchanged", destination: "mutated" },
+      });
+
+      // 2. Refresh timeout with usable token proceeds to remove-verified-file and completes move.
+      callCount = 0;
+      authSession.setAuthenticated(
+        createMockAuthToken({
+          access_token: "usable-token",
+          token_type: "bearer",
+          access_token_expires_at: new Date(Date.now() + 30 * 60_000).toISOString(),
+        }),
+        true
+      );
+      refreshSpy.mockImplementation(async (options) => {
+        callCount += 1;
+        if (callCount === 3) {
+          return new Promise<void>((_resolve, reject) => {
+            options?.signal?.addEventListener("abort", () => reject(new DOMException("Timed out", "AbortError")), { once: true });
+          });
+        }
+      });
+      mockAxiosInstance.get.mockResolvedValueOnce({
+        data: { name: "source.txt", path: "source.txt", type: FileType.FILE, size: 0, is_readable: true, is_hidden: false },
+      } as AxiosResponse);
+      fetchMock
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ ticket: "t-del-usable", expires_in_seconds: 30, max_block_size: 1048576 }), { status: 200 })
+        )
+        .mockResolvedValueOnce(
+          new Response(new ReadableStream({ start: (controller) => controller.close() }), {
+            headers: { "X-Sambee-Source-Fingerprint": "v1:smb:7:0:100" },
+          })
+        )
+        .mockResolvedValueOnce(new Response(null, { status: 204 }));
+      const moveWithFallback = apiService.transferAcrossBackends("move", "smb-source", "source.txt", "local-drive:c", "target.txt");
+      await vi.advanceTimersByTimeAsync(OIDC_REFRESH_REQUEST_TIMEOUT_MS);
+      await expect(moveWithFallback).resolves.toMatchObject({
+        status: "completed",
+        effects: { source: "mutated", destination: "mutated" },
+      });
+
+      // 3. Stalled 404 error body read after dispatch ignores user cancel and resolves to outcome_unknown at 195s.
+      refreshSpy.mockResolvedValue(undefined);
+      const userAbort = new AbortController();
+      mockAxiosInstance.get.mockResolvedValueOnce({
+        data: { name: "source.txt", path: "source.txt", type: FileType.FILE, size: 0, is_readable: true, is_hidden: false },
+      } as AxiosResponse);
+      fetchMock
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ ticket: "t-del-body-timeout", expires_in_seconds: 30, max_block_size: 1048576 }), { status: 200 })
+        )
+        .mockResolvedValueOnce(
+          new Response(new ReadableStream({ start: (controller) => controller.close() }), {
+            headers: { "X-Sambee-Source-Fingerprint": "v1:unix:1:2:0:100" },
+          })
+        )
+        .mockImplementationOnce(async () => {
+          userAbort.abort();
+          return {
+            ok: false,
+            status: 404,
+            statusText: "Not Found",
+            type: "basic",
+            text: () => new Promise<string>(() => {}),
+          } as Response;
+        });
+      const deleteTimeout = apiService.transferAcrossBackends("move", "local-drive:c", "source.txt", "destination", "target.txt", "ask", {
+        signal: userAbort.signal,
+      });
+      await vi.advanceTimersByTimeAsync(TRANSFER_VERIFIED_DELETE_TIMEOUT_MS);
+      await expect(deleteTimeout).resolves.toMatchObject({
+        status: "outcome_unknown",
+        uncertainPhase: "source_delete",
+        effects: { source: "unknown", destination: "mutated" },
+      });
+    } finally {
+      refreshSpy.mockRestore();
+      signSpy.mockRestore();
+    }
+  });
+
+  it("logs a privacy-safe warning with phase and elapsed time when user cancels a stalled transfer", async () => {
+    vi.useFakeTimers();
+    const warnSpy = vi.spyOn(logger, "warn");
+    const abortController = new AbortController();
+    installTransferSocketMock({ onStart: () => {} });
+    mockAxiosInstance.get.mockResolvedValueOnce({
+      data: {
+        name: "secret-file.txt",
+        path: "private/secret-file.txt",
+        type: FileType.FILE,
+        size: 10,
+        is_readable: true,
+        is_hidden: false,
+      },
+    } as AxiosResponse);
+    fetchMock.mockResolvedValueOnce(
+      new Response(JSON.stringify({ ticket: "t-cancel-log", expires_in_seconds: 30, max_block_size: 1048576 }), { status: 200 })
+    );
+
+    const pending = apiService.transferAcrossBackends(
+      "copy",
+      "local-drive:c",
+      "private/secret-file.txt",
+      "destination",
+      "private/target.txt",
+      "ask",
+      { signal: abortController.signal }
+    );
+    await vi.advanceTimersByTimeAsync(TRANSFER_CANCEL_LOG_THRESHOLD_MS + 500);
+    abortController.abort();
+
+    await expect(pending).resolves.toMatchObject({ status: "cancelled" });
+    expect(warnSpy).toHaveBeenCalledWith(
+      "Cross-backend transfer cancelled",
+      expect.objectContaining({
+        direction: "local-to-smb",
+        phase: TRANSFER_PHASES.AWAIT_READY,
+        bytesSent: 0,
+      }),
+      "file-browser"
+    );
+    const loggedMeta = warnSpy.mock.calls.find(([msg]) => msg === "Cross-backend transfer cancelled")?.[1];
+    expect(JSON.stringify(loggedMeta)).not.toContain("secret-file.txt");
+    expect(JSON.stringify(loggedMeta)).not.toContain("private");
+    warnSpy.mockRestore();
   });
 
   it("phase_10_stabilization_no_response_returns_unknown_without_retry", async () => {

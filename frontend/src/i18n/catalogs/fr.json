@@ -2094,6 +2094,7 @@
       "errorConnectionFailed": "Impossible de se connecter au fournisseur de stockage. Vérifiez que le serveur et Sambee Companion fonctionnent, puis réessayez.",
       "errorDestinationBusy": "Le partage de destination compte trop de transferts actifs. Attendez qu'un transfert se termine et réessayez.",
       "errorAuthFailed": "L'authentification ou l'association de Companion a expiré. Reconnectez-vous ou associez Companion à nouveau, puis réessayez.",
+      "errorAuthTemporarilyUnavailable": "Le service d’authentification est temporairement indisponible. Patientez un instant et réessayez.",
       "errorPermissionDenied": "Autorisation refusée à la destination. Vérifiez les droits d'écriture et réessayez.",
       "warningSourceRetained": "La copie a été créée à la destination et le fichier d'origine a été conservé.",
       "errorOutcomeUnknownPublication": "Le résultat du transfert est inconnu. Les deux emplacements ont été actualisés. Vérifiez la destination avant de réessayer.",

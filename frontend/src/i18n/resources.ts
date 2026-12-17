@@ -2053,6 +2053,7 @@ export const EN_TRANSLATIONS = {
         "Could not connect to the storage provider. Check that the server and Sambee Companion are running and try again.",
       errorDestinationBusy: "The destination share has too many active transfers. Wait for a transfer to finish and try again.",
       errorAuthFailed: "Authentication or Companion pairing expired. Sign in or pair Companion again and retry.",
+      errorAuthTemporarilyUnavailable: "The authentication service is temporarily unavailable. Wait a moment and try again.",
       errorPermissionDenied: "Permission denied at the destination. Check write permissions and try again.",
       warningSourceRetained: "The copy was created at the destination, and the original file was kept.",
       errorOutcomeUnknownPublication:

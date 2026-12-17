@@ -2081,6 +2081,7 @@
       "errorConnectionFailed": "Det gick inte att ansluta till lagringsleverantören. Kontrollera att servern och Sambee Companion körs och försök igen.",
       "errorDestinationBusy": "Målresursen har för många aktiva överföringar. Vänta tills en överföring är klar och försök igen.",
       "errorAuthFailed": "Autentiseringen eller Companion-parkopplingen har gått ut. Logga in eller parkoppla Companion igen och försök på nytt.",
+      "errorAuthTemporarilyUnavailable": "Autentiseringstjänsten är tillfälligt otillgänglig. Vänta ett ögonblick och försök igen.",
       "errorPermissionDenied": "Åtkomst nekades vid målet. Kontrollera skrivbehörigheterna och försök igen.",
       "warningSourceRetained": "Kopian skapades på målet och originalfilen behölls.",
       "errorOutcomeUnknownPublication": "Överföringens resultat är okänt. Båda platserna har uppdaterats. Kontrollera målet innan du försöker igen.",

@@ -2139,6 +2139,7 @@
       "errorConnectionFailed": "No se pudo conectar con el proveedor de almacenamiento. Compruebe que el servidor y Sambee Companion estén en ejecución e inténtelo de nuevo.",
       "errorDestinationBusy": "El recurso compartido de destino tiene demasiadas transferencias activas. Espere a que termine una transferencia e inténtelo de nuevo.",
       "errorAuthFailed": "La autenticación o el emparejamiento de Companion ha caducado. Inicie sesión o empareje Companion de nuevo y vuelva a intentarlo.",
+      "errorAuthTemporarilyUnavailable": "El servicio de autenticación no está disponible temporalmente. Espere un momento e inténtelo de nuevo.",
       "errorPermissionDenied": "Permiso denegado en el destino. Compruebe los permisos de escritura e inténtelo de nuevo.",
       "warningSourceRetained": "La copia se creó en el destino y el archivo original se conservó.",
       "errorOutcomeUnknownPublication": "Se desconoce el resultado de la transferencia. Se actualizaron ambas ubicaciones. Compruebe el destino antes de volver a intentarlo.",

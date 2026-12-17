@@ -37,6 +37,7 @@ from app.models.system_settings import SystemSetting
 from app.models.user import User
 from app.services.cross_backend_transfer import (
     TransferTicketStore,
+    build_share_concurrency_key,
     normalize_origin,
     transfer_ticket_store,
 )
@@ -1008,3 +1009,375 @@ async def test_smb_remove_verified_file_closes_late_handle_after_cancel_during_o
         assert await asyncio.to_thread(late_closed.wait, 5.0)
 
     fake_pool.retain_connection_until_future_complete.assert_awaited_once()
+
+
+class _SingleOwnerTestWebSocket:
+    """Async WebSocket double that fails if two coroutines call receive() concurrently."""
+
+    def __init__(
+        self,
+        *,
+        ticket: str,
+        origin: str = ALLOWED_ORIGIN,
+        accept_error: Exception | None = None,
+    ) -> None:
+        self.query_params = {"ticket": ticket}
+        self.headers = {"origin": origin, "host": "testserver"}
+        self.url = MagicMock(netloc="testserver")
+        self.app = MagicMock()
+        self.accept_error = accept_error
+        self.accepted = False
+        self.close_calls: list[tuple[int, str | None]] = []
+        self.sent_json: list[dict[str, Any]] = []
+        self.active_receivers = 0
+        self.max_concurrent_receivers = 0
+        self.receive_cancelled_count = 0
+        self.receive_active_on_send_result: list[int] = []
+        self._incoming: asyncio.Queue[dict[str, Any] | BaseException] = asyncio.Queue()
+
+    def push_json(self, payload: dict[str, Any]) -> None:
+        self._incoming.put_nowait({"type": "websocket.receive", "text": json.dumps(payload)})
+
+    def push_bytes(self, data: bytes) -> None:
+        self._incoming.put_nowait({"type": "websocket.receive", "bytes": data})
+
+    def push_disconnect(self) -> None:
+        self._incoming.put_nowait({"type": "websocket.disconnect", "code": 1006})
+
+    async def accept(self) -> None:
+        if self.accept_error is not None:
+            raise self.accept_error
+        self.accepted = True
+
+    async def receive(self) -> dict[str, Any]:
+        self.active_receivers += 1
+        self.max_concurrent_receivers = max(self.max_concurrent_receivers, self.active_receivers)
+        assert self.active_receivers == 1, "Concurrent websocket.receive() detected"
+        try:
+            item = await self._incoming.get()
+            if isinstance(item, BaseException):
+                raise item
+            return item
+        except asyncio.CancelledError:
+            self.receive_cancelled_count += 1
+            raise
+        finally:
+            self.active_receivers -= 1
+
+    async def send_json(self, data: dict[str, Any]) -> None:
+        if data.get("type") == "result":
+            self.receive_active_on_send_result.append(self.active_receivers)
+        self.sent_json.append(data)
+
+    async def close(self, code: int = 1000, reason: str | None = None) -> None:
+        self.close_calls.append((code, reason))
+
+
+def _issue_direct_ticket(user: User, connection: Connection) -> tuple[str, str]:
+    from app.core.security import BrowserAuthentication
+
+    share_key = build_share_concurrency_key(connection)
+    issued = transfer_ticket_store.issue_ticket(
+        origin=ALLOWED_ORIGIN,
+        connection=connection,
+        authentication=BrowserAuthentication(
+            user=user,
+            oidc_browser_session_id=None,
+            authentication_enforced=True,
+            token_version_current=True,
+        ),
+    )
+    return issued.ticket_id, share_key
+
+
+@pytest.mark.asyncio
+async def test_ws_accept_failure_releases_slot_without_closing_unaccepted_socket(
+    session: Session,
+    admin_user: User,
+    test_connection: Connection,
+) -> None:
+    """An exception or disconnect during websocket.accept() releases the ticket slot and skips close()."""
+    from contextlib import contextmanager
+
+    from app.api.browser import transfer_ws_endpoint
+
+    ticket, share_key = _issue_direct_ticket(admin_user, test_connection)
+    ws = _SingleOwnerTestWebSocket(ticket=ticket, accept_error=WebSocketDisconnect(code=1006))
+
+    @contextmanager
+    def _fake_session(_ws: Any) -> Any:
+        yield session
+
+    with (
+        patch("app.api.browser._open_websocket_session", side_effect=_fake_session),
+        pytest.raises(WebSocketDisconnect),
+    ):
+        await transfer_ws_endpoint(ws, test_connection.id)  # type: ignore[arg-type]
+
+    assert ws.accepted is False
+    assert ws.close_calls == []
+    assert transfer_ticket_store.active_count_for_share(share_key) == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["cancel", "disconnect"])
+async def test_ws_pre_ready_cancel_and_disconnect_before_handoff(
+    session: Session,
+    admin_user: User,
+    test_connection: Connection,
+    mode: str,
+) -> None:
+    """Pre-ready cancel or disconnect stops blocked SMB preparation without sending ready and releases the slot."""
+    from contextlib import contextmanager
+
+    from app.api.browser import transfer_ws_endpoint
+
+    ticket, share_key = _issue_direct_ticket(admin_user, test_connection)
+    ws = _SingleOwnerTestWebSocket(ticket=ticket)
+    ws.push_json(
+        {
+            "type": "start",
+            "path": "slow.bin",
+            "expected_size": 4,
+            "target_resolution_policy": "ask",
+        }
+    )
+
+    entered_stage_open = asyncio.Event()
+    cleanup_ran = False
+
+    class _BlockedPreReadyBackend(_FakeTransferSMBBackend):
+        async def stage_and_commit_new_file_from_stream(self, path: str, stream: Any, **kwargs: Any) -> int:
+            nonlocal cleanup_ran
+            entered_stage_open.set()
+            try:
+                await asyncio.Future()
+            finally:
+                cleanup_ran = True
+                self.stage_discarded.append(path)
+
+    fake_backend = _BlockedPreReadyBackend()
+
+    @contextmanager
+    def _fake_session(_ws: Any) -> Any:
+        yield session
+
+    with (
+        patch("app.api.browser._open_websocket_session", side_effect=_fake_session),
+        patch("app.api.browser.SMBBackend", return_value=fake_backend),
+    ):
+        endpoint_task = asyncio.create_task(transfer_ws_endpoint(ws, test_connection.id))  # type: ignore[arg-type]
+        await asyncio.wait_for(entered_stage_open.wait(), timeout=2.0)
+        assert transfer_ticket_store.active_count_for_share(share_key) == 1
+
+        if mode == "cancel":
+            ws.push_json({"type": "cancel"})
+        else:
+            ws.push_disconnect()
+
+        await asyncio.wait_for(endpoint_task, timeout=2.0)
+
+    assert cleanup_ran is True
+    assert fake_backend.stage_discarded == ["slow.bin"]
+    assert all(msg.get("type") != "ready" for msg in ws.sent_json)
+    assert ws.max_concurrent_receivers == 1
+    assert transfer_ticket_store.active_count_for_share(share_key) == 0
+    if mode == "cancel":
+        assert len(ws.sent_json) == 1
+        assert ws.sent_json[0]["type"] == "result"
+        assert ws.sent_json[0]["result"]["status"] == "cancelled"
+        assert ws.receive_active_on_send_result == [0]
+    else:
+        assert ws.sent_json == []
+        assert ws.close_calls == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["happy", "cancel_after_ready"])
+async def test_ws_post_handoff_happy_path_and_cancel_single_owner_receive(
+    session: Session,
+    admin_user: User,
+    test_connection: Connection,
+    mode: str,
+) -> None:
+    """Transition from pre-ready watcher to post-ready reader never overlaps websocket.receive()."""
+    from contextlib import contextmanager
+
+    from app.api.browser import transfer_ws_endpoint
+
+    ticket, share_key = _issue_direct_ticket(admin_user, test_connection)
+    ws = _SingleOwnerTestWebSocket(ticket=ticket)
+    ws.push_json(
+        {
+            "type": "start",
+            "path": "handoff.bin",
+            "expected_size": 4,
+            "target_resolution_policy": "ask",
+        }
+    )
+
+    ready_seen = asyncio.Event()
+    original_send_json = ws.send_json
+
+    async def _observing_send_json(data: dict[str, Any]) -> None:
+        await original_send_json(data)
+        if data.get("type") == "ready":
+            ready_seen.set()
+
+    ws.send_json = _observing_send_json  # type: ignore[method-assign]
+    fake_backend = _FakeTransferSMBBackend()
+
+    @contextmanager
+    def _fake_session(_ws: Any) -> Any:
+        yield session
+
+    with (
+        patch("app.api.browser._open_websocket_session", side_effect=_fake_session),
+        patch("app.api.browser.SMBBackend", return_value=fake_backend),
+    ):
+        endpoint_task = asyncio.create_task(transfer_ws_endpoint(ws, test_connection.id))  # type: ignore[arg-type]
+        await asyncio.wait_for(ready_seen.wait(), timeout=2.0)
+
+        if mode == "happy":
+            ws.push_bytes(b"data")
+            ws.push_json({"type": "finish", "bytes_sent": 4})
+        else:
+            ws.push_json({"type": "cancel"})
+
+        await asyncio.wait_for(endpoint_task, timeout=2.0)
+
+    assert ws.max_concurrent_receivers == 1
+    assert transfer_ticket_store.active_count_for_share(share_key) == 0
+    if mode == "happy":
+        assert fake_backend.files["handoff.bin"] == b"data"
+        assert ws.sent_json[-1]["result"]["status"] == "completed"
+    else:
+        assert fake_backend.stage_discarded == ["handoff.bin"]
+        assert ws.sent_json[-1]["result"]["status"] == "cancelled"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case", ["conflict", "skip", "smb_error"])
+async def test_ws_pre_ready_conflict_skip_and_error_stop_watcher_cleanly(
+    session: Session,
+    admin_user: User,
+    test_connection: Connection,
+    case: str,
+) -> None:
+    """Pre-ready conflict, skip, or SMB error stops and awaits pre_ready_watcher before sending result."""
+    from contextlib import contextmanager
+
+    from app.api.browser import transfer_ws_endpoint
+
+    ticket, share_key = _issue_direct_ticket(admin_user, test_connection)
+    ws = _SingleOwnerTestWebSocket(ticket=ticket)
+    policy = "skip" if case == "skip" else "ask"
+    ws.push_json(
+        {
+            "type": "start",
+            "path": "existing.bin",
+            "expected_size": 4,
+            "target_resolution_policy": policy,
+        }
+    )
+
+    fake_backend = _FakeTransferSMBBackend()
+    if case in ("conflict", "skip"):
+        fake_backend.files["existing.bin"] = b"old!"
+    else:
+        fake_backend.stage_open_error = SMBTransferStageError("Stage open failed")
+
+    @contextmanager
+    def _fake_session(_ws: Any) -> Any:
+        yield session
+
+    with (
+        patch("app.api.browser._open_websocket_session", side_effect=_fake_session),
+        patch("app.api.browser.SMBBackend", return_value=fake_backend),
+    ):
+        await asyncio.wait_for(transfer_ws_endpoint(ws, test_connection.id), timeout=2.0)  # type: ignore[arg-type]
+
+    assert ws.max_concurrent_receivers == 1
+    assert ws.active_receivers == 0
+    assert ws.receive_active_on_send_result == [0]
+    assert transfer_ticket_store.active_count_for_share(share_key) == 0
+    assert len(ws.sent_json) == 1
+    if case == "conflict":
+        assert ws.sent_json[0]["http_status"] == 409
+    elif case == "skip":
+        assert ws.sent_json[0]["result"]["status"] == "skipped"
+    else:
+        assert ws.sent_json[0]["category"] == "destination_write_failed"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("with_client_cancel_first", [False, True])
+async def test_ws_outer_endpoint_shutdown_propagates_cancelled_error_and_releases_slot(
+    session: Session,
+    admin_user: User,
+    test_connection: Connection,
+    with_client_cancel_first: bool,
+) -> None:
+    """Outer shutdown propagates CancelledError even after watcher_outcome is set, never sends ready, and releases the slot."""
+    from contextlib import contextmanager
+
+    from app.api.browser import transfer_ws_endpoint
+
+    ticket, share_key = _issue_direct_ticket(admin_user, test_connection)
+    ws = _SingleOwnerTestWebSocket(ticket=ticket)
+    ws.push_json(
+        {
+            "type": "start",
+            "path": "shutdown.bin",
+            "expected_size": 4,
+            "target_resolution_policy": "ask",
+        }
+    )
+
+    entered_pre_ready = asyncio.Event()
+    entered_shielded_cleanup = asyncio.Event()
+    allow_cleanup_finish = asyncio.Event()
+    publish_cancelled = False
+
+    class _ShutdownTestBackend(_FakeTransferSMBBackend):
+        async def stage_and_commit_new_file_from_stream(self, path: str, stream: Any, **kwargs: Any) -> int:
+            nonlocal publish_cancelled
+            entered_pre_ready.set()
+            try:
+                await asyncio.Future()
+            except asyncio.CancelledError:
+                publish_cancelled = True
+                if with_client_cancel_first:
+                    entered_shielded_cleanup.set()
+                    await asyncio.shield(allow_cleanup_finish.wait())
+                raise
+
+    fake_backend = _ShutdownTestBackend()
+
+    @contextmanager
+    def _fake_session(_ws: Any) -> Any:
+        yield session
+
+    with (
+        patch("app.api.browser._open_websocket_session", side_effect=_fake_session),
+        patch("app.api.browser.SMBBackend", return_value=fake_backend),
+    ):
+        endpoint_task = asyncio.create_task(transfer_ws_endpoint(ws, test_connection.id))  # type: ignore[arg-type]
+        await asyncio.wait_for(entered_pre_ready.wait(), timeout=2.0)
+
+        if with_client_cancel_first:
+            ws.push_json({"type": "cancel"})
+            await asyncio.wait_for(entered_shielded_cleanup.wait(), timeout=2.0)
+            # Cancel outer endpoint while publish_task is mid-cleanup after watcher_outcome == "cancelled".
+            endpoint_task.cancel()
+            allow_cleanup_finish.set()
+        else:
+            endpoint_task.cancel()
+
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(endpoint_task, timeout=2.0)
+
+    assert publish_cancelled is True
+    assert all(msg.get("type") != "ready" for msg in ws.sent_json)
+    assert ws.active_receivers == 0
+    assert transfer_ticket_store.active_count_for_share(share_key) == 0

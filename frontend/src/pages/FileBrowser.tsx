@@ -273,6 +273,44 @@ export function targetResolutionPolicyForConflictResolution(resolution: Conflict
   return "ask";
 }
 
+type CopyMoveTransferErrorKey =
+  | "fileBrowser.copyMove.errorCompanionUpdateRequired"
+  | "fileBrowser.copyMove.errorWebSocketUpgradeBlocked"
+  | "fileBrowser.copyMove.errorConnectionFailed"
+  | "fileBrowser.copyMove.errorDestinationBusy"
+  | "fileBrowser.copyMove.errorAuthTemporarilyUnavailable"
+  | "fileBrowser.copyMove.errorAuthFailed"
+  | "fileBrowser.copyMove.errorPermissionDenied"
+  | "fileBrowser.copyMove.errorGeneric";
+
+export function formatCopyMoveTransferFailure(
+  result: Extract<ContentTransferResult, { status: "failed" }>,
+  translate: (key: CopyMoveTransferErrorKey) => string
+): string {
+  if (result.error.code === "unavailable" && result.error.reason === "companion-update-required") {
+    return translate("fileBrowser.copyMove.errorCompanionUpdateRequired");
+  }
+  if (result.error.code === "transport" && result.error.category) {
+    switch (result.error.category) {
+      case "websocket_upgrade_blocked":
+        return translate("fileBrowser.copyMove.errorWebSocketUpgradeBlocked");
+      case "connection_failed":
+        return translate("fileBrowser.copyMove.errorConnectionFailed");
+      case "destination_busy":
+        return translate("fileBrowser.copyMove.errorDestinationBusy");
+      case "auth_failed":
+        return result.error.retryable
+          ? translate("fileBrowser.copyMove.errorAuthTemporarilyUnavailable")
+          : translate("fileBrowser.copyMove.errorAuthFailed");
+      case "permission_denied":
+        return translate("fileBrowser.copyMove.errorPermissionDenied");
+      default:
+        return result.error.detail || translate("fileBrowser.copyMove.errorGeneric");
+    }
+  }
+  return `Content transfer failed: ${result.error.code}`;
+}
+
 type RealtimeMessage =
   | { type: "directory_changed"; change: DirectoryChange }
   | { type: "subscribed" | "subscription_error"; change: DirectoryChange; requestId: string; code?: string }
@@ -3228,28 +3266,8 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
                 contentOperationEnvironment
               )
             : executeTransfer({ ...request, targetName, targetResolutionPolicy }, contentOperationEnvironment);
-        const formatTransferFailure = (result: Extract<ContentTransferResult, { status: "failed" }>): string => {
-          if (result.error.code === "unavailable" && result.error.reason === "companion-update-required") {
-            return t("fileBrowser.copyMove.errorCompanionUpdateRequired");
-          }
-          if (result.error.code === "transport" && result.error.category) {
-            switch (result.error.category) {
-              case "websocket_upgrade_blocked":
-                return t("fileBrowser.copyMove.errorWebSocketUpgradeBlocked");
-              case "connection_failed":
-                return t("fileBrowser.copyMove.errorConnectionFailed");
-              case "destination_busy":
-                return t("fileBrowser.copyMove.errorDestinationBusy");
-              case "auth_failed":
-                return t("fileBrowser.copyMove.errorAuthFailed");
-              case "permission_denied":
-                return t("fileBrowser.copyMove.errorPermissionDenied");
-              default:
-                return result.error.detail || t("fileBrowser.copyMove.errorGeneric");
-            }
-          }
-          return `Content transfer failed: ${result.error.code}`;
-        };
+        const formatTransferFailure = (result: Extract<ContentTransferResult, { status: "failed" }>): string =>
+          formatCopyMoveTransferFailure(result, (key) => t(key));
         const applyTransferResult = (result: ContentTransferResult) => {
           if (result.status === "completed" || result.status === "skipped") return;
           if (result.status === "completed_with_source_retained") {

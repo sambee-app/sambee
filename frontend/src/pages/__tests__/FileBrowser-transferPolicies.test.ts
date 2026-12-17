@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { getCopyMoveConflictActions, targetResolutionPolicyForConflictResolution } from "../FileBrowser";
+import { formatCopyMoveTransferFailure, getCopyMoveConflictActions, targetResolutionPolicyForConflictResolution } from "../FileBrowser";
 
 describe("targetResolutionPolicyForConflictResolution", () => {
   it("exposes all regular-file transfer policies", () => {
@@ -14,5 +14,35 @@ describe("targetResolutionPolicyForConflictResolution", () => {
     expect(targetResolutionPolicyForConflictResolution("overwrite")).toBe("replace");
     expect(targetResolutionPolicyForConflictResolution("overwrite-older")).toBe("replace_older");
     expect(targetResolutionPolicyForConflictResolution("rename")).toBe("ask");
+  });
+});
+
+describe("formatCopyMoveTransferFailure", () => {
+  const translate = (key: string) => key;
+
+  it("distinguishes temporary retryable auth outages from confirmed auth expiry", () => {
+    expect(
+      formatCopyMoveTransferFailure(
+        {
+          status: "failed",
+          replaced: false,
+          effects: { source: "unchanged", destination: "unchanged" },
+          error: { code: "transport", category: "auth_failed", detail: "Temporary outage", retryable: true },
+        },
+        translate
+      )
+    ).toBe("fileBrowser.copyMove.errorAuthTemporarilyUnavailable");
+
+    expect(
+      formatCopyMoveTransferFailure(
+        {
+          status: "failed",
+          replaced: false,
+          effects: { source: "unchanged", destination: "unchanged" },
+          error: { code: "transport", category: "auth_failed", detail: "Expired", retryable: false },
+        },
+        translate
+      )
+    ).toBe("fileBrowser.copyMove.errorAuthFailed");
   });
 });

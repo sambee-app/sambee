@@ -2050,6 +2050,7 @@
       "errorConnectionFailed": "스토리지 공급자에 연결할 수 없습니다. 서버와 Sambee Companion이 실행 중인지 확인하고 다시 시도하세요.",
       "errorDestinationBusy": "대상 공유에 활성 전송이 너무 많습니다. 전송이 완료될 때까지 기다린 후 다시 시도하세요.",
       "errorAuthFailed": "인증 또는 Companion 페어링이 만료되었습니다. 다시 로그인하거나 Companion을 다시 페어링한 후 시도하세요.",
+      "errorAuthTemporarilyUnavailable": "인증 서비스를 일시적으로 사용할 수 없습니다. 잠시 후 다시 시도하세요.",
       "errorPermissionDenied": "대상에서 권한이 거부되었습니다. 쓰기 권한을 확인하고 다시 시도하세요.",
       "warningSourceRetained": "대상에 복사본이 생성되었으며 원본 파일은 유지되었습니다.",
       "errorOutcomeUnknownPublication": "전송 결과를 알 수 없습니다. 두 위치를 모두 새로 고쳤습니다. 다시 시도하기 전에 대상을 확인하세요.",

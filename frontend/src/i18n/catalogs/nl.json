@@ -1953,6 +1953,7 @@
       "errorConnectionFailed": "Kan geen verbinding maken met de opslagprovider. Controleer of de server en Sambee Companion actief zijn en probeer het opnieuw.",
       "errorDestinationBusy": "De doelshare heeft te veel actieve overdrachten. Wacht tot een overdracht is voltooid en probeer het opnieuw.",
       "errorAuthFailed": "Verificatie of Companion-koppeling is verlopen. Meld u opnieuw aan of koppel Companion opnieuw en probeer het nogmaals.",
+      "errorAuthTemporarilyUnavailable": "De verificatieservice is tijdelijk niet beschikbaar. Wacht even en probeer het opnieuw.",
       "errorPermissionDenied": "Toegang geweigerd op de bestemming. Controleer de schrijfrechten en probeer het opnieuw.",
       "warningSourceRetained": "De kopie is op de bestemming gemaakt en het oorspronkelijke bestand is behouden.",
       "errorOutcomeUnknownPublication": "Het resultaat van de overdracht is onbekend. Beide locaties zijn vernieuwd. Controleer de bestemming voordat u het opnieuw probeert.",
