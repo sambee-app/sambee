@@ -56,6 +56,37 @@ When a user copies or moves a regular file between an SMB share and a local driv
 
 Both providers share the contract constants and fixtures in `shared/cross-backend-transfer/contract.json` and `shared/cross-backend-transfer/fixtures.json`. The backend runs Uvicorn with `--ws-max-size 1048576 --ws-per-message-deflate false` so 1 MiB incompressible blocks never expand past the frame limit. In `SMBBackend.stage_and_commit_new_file_from_stream`, pre-commit stage errors keep the destination unchanged (`failed`), while commit-phase `SMBMutationUncertain` reports an uncertain publication (`outcome_unknown`) without automatic retry. Uncommitted SMB stages use late-open disposal and shielded cleanup on cancellation.
 
+#### Client-Side Transfer and OIDC Refresh Deadlines
+
+Alongside the 180-second wire inactivity timeout (`INACTIVITY_TIMEOUT_MS`), the frontend defines named per-phase deadlines in `frontend/src/services/crossBackendTransferContract.ts` and `frontend/src/services/authSession.ts` so stalled sockets after standby or slow storage wake-up fail with actionable errors instead of hanging indefinitely:
+
+| Phase / Operation | Constant | Timeout | Scope and Behavior |
+|---|---|---|---|
+| OIDC refresh HTTP request | `OIDC_REFRESH_REQUEST_TIMEOUT_MS` | 45 s | Bounds `POST /api/auth/oidc/refresh` on `AuthSessionManager.refreshClient` and each transfer refresh call. |
+| OIDC refresh Web Lock wait | `OIDC_REFRESH_LOCK_TIMEOUT_MS` | 50 s | Bounds internal `navigator.locks.request("sambee-oidc-refresh", ...)` acquisition with login-generation and token guards so stale timeouts don't overwrite a newer session. Caller `AbortSignal`s unblock only their own wait without aborting the shared refresh. |
+| Metadata and 409 conflict lookups | `TRANSFER_METADATA_TIMEOUT_MS` | 45 s | Bounds source `getFileInfo` and 409 conflict `getFileInfo` calls with cancelable signals (Companion retains its 10 s Axios timeout). |
+| Ticket request and body parsing | `TRANSFER_TICKET_TIMEOUT_MS` | 15 s | Covers both `POST .../transfer-ws/v1/ticket` and reading its response or error body. |
+| WebSocket handshake | `TRANSFER_WS_CONNECT_TIMEOUT_MS` | 15 s | Bounds dedicated WebSocket upgrade (`openPromise`); timeout closes the socket and reports `connection_failed`. |
+| Destination preparation (`start` -> `ready`) | `TRANSFER_START_READY_TIMEOUT_MS` | 65 s | Bounds pre-`ready` destination setup (down from 180 s). |
+| Source download headers | `TRANSFER_SOURCE_HEADERS_TIMEOUT_MS` | 70 s | Bounds `GET /api/viewer/{source}/download` response headers only; cleared once headers arrive while keeping the parent abort link active for body reads. |
+| Source block production | `TRANSFER_SOURCE_BLOCK_DEADLINE_MS` (`TRANSFER_SOURCE_DEADLINE_MARGIN_MS` = 15 s) | 120 s | Starts at `ready`, pauses while awaiting each `ack`, and disarms before sending `finish` so publication keeps the full 180 s window. For Companion destinations (`smb-to-local`), each post-`ack` block keeps the full 120 s budget; for SMB destinations (`local-to-smb`), the budget subtracts elapsed `ack` time from the 180 s wire window minus the 15 s margin so source stalls report `source_read_failed` before the SMB reader times out. |
+| Verified source delete (move) | `TRANSFER_VERIFIED_DELETE_TIMEOUT_MS` | 195 s | Timer-only deadline covering `POST .../remove-verified-file` and error body parsing; ignores user cancellation once dispatched and reports `outcome_unknown` (`source_delete`) on timeout. |
+
+Pre-publication OIDC refresh timeouts or transient failures continue if `authSession.hasUsableAccessToken()` is still true, and otherwise return a retryable `auth_failed` error (distinct from confirmed auth expiry or expired `refresh-uncertain` sessions). Post-publication `remove-verified-file` auth failures always keep the source (`completed_with_source_retained`).
+
+#### Symmetric Pre-`ready` Cancellation and Cleanup Boundaries
+
+Both destinations watch the WebSocket for client `cancel` frames and disconnects while preparing the target before sending `ready`:
+
+- **SMB backend (`backend/app/api/browser.py`):** `websocket.accept()` runs inside the ticket-slot `try/finally` block so failed handshakes never leak per-share concurrency slots. A `pre_ready_watcher` task monitors `websocket.receive()` while SMB setup and stage open run in `publish_task`, handing off single ownership of `websocket.receive()` at `on_stage_ready()` before sending `ready` and starting `_read_transfer_frames()`.
+  - Cancellations accepted before handoff suppress `ready`. If stage open hasn't completed, `SMBBackend` disposes any late handle and releases the slot immediately; if `open_file` already finished on the same turn, `on_stage_ready()` raises into `SMBBackend`'s bounded shielded stage close (5 s) and delete (120 s) before releasing the slot.
+  - Cancellations accepted after handoff are handled by `_read_transfer_frames()` with the same bounded stage cleanup.
+  - Outer server shutdown (`current_task().cancelling() > 0`) always propagates `CancelledError`, cancels `publish_task` and watchers, and releases the concurrency slot.
+- **Companion local drives (`companion/src-tauri/src/server/handlers.rs`):** Synchronous drive resolution, safe-path checks, filename validation, and `symlink_metadata` run inside `tokio::task::spawn_blocking`, and the pre-`ready` preparation sequence (`spawn_blocking` checks, `create_parent`, and `LocalStageSession::open`) is raced in `tokio::select!` against `socket.recv()` for `cancel` or disconnect (ignoring `Ping`/`Pong`).
+  - Dropping the preparation future stops the WebSocket handler from waiting immediately, though Tokio can't forcibly terminate an already-started blocking syscall thread mid-flight.
+  - Any already-dispatched `LocalStageSession::open` finishes in the background and removes its late stage file via RAII drop cleanup. One narrow exception applies to prompt async cancellation: if `LocalStageSession::open` completes just as cancellation or disconnect wins `tokio::select!`, Tokio drops the completed `JoinHandle` result on the async worker thread, so `LocalStageFileGuard::drop` runs `std::fs::remove_file` synchronously on that worker before returning.
+  - Any already-dispatched `create_parent` (`std::fs::create_dir_all`) may still finish creating an empty parent directory.
+
 ### Storage Timestamps
 
 Storage metadata must use timezone-aware UTC timestamps. Directory listings, path-based metadata lookup, and metadata read from an open file handle must use the same time basis. Convert Unix timestamps with an explicit UTC timezone, not the backend process timezone.

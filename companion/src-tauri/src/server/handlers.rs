@@ -2640,6 +2640,16 @@ impl LocalStageSession {
         replace_existing: bool,
         target_policy: Option<(TargetResolutionPolicy, Option<UtcTimestamp>)>,
     ) -> Result<Self, LocalTransferWriteError> {
+        Self::open_with_after_create(destination, expected_size, replace_existing, target_policy, |_| {}).await
+    }
+
+    async fn open_with_after_create(
+        destination: &FsPath,
+        expected_size: u64,
+        replace_existing: bool,
+        target_policy: Option<(TargetResolutionPolicy, Option<UtcTimestamp>)>,
+        after_create: impl FnOnce(&FsPath) + Send + 'static,
+    ) -> Result<Self, LocalTransferWriteError> {
         let parent = destination
             .parent()
             .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "Transfer target has no parent"))?;
@@ -2654,6 +2664,7 @@ impl LocalStageSession {
         let (std_file, guard) = tokio::task::spawn_blocking(move || -> std::io::Result<(std::fs::File, LocalStageFileGuard)> {
             let file = std::fs::OpenOptions::new().write(true).create_new(true).open(&stage)?;
             let guard = LocalStageFileGuard::new(stage);
+            after_create(&guard.path);
             Ok((file, guard))
         })
         .await
@@ -2948,6 +2959,241 @@ fn ws_cancelled_transfer_result() -> ContentTransferResult {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PreReadyClientInterrupt {
+    Cancelled,
+    Disconnected,
+}
+
+enum PreReadySelectOutcome<T> {
+    Prepared(T),
+    Interrupted(PreReadyClientInterrupt),
+}
+
+enum BlockingTargetCheckOutcome {
+    Continue {
+        base_path: PathBuf,
+        destination: PathBuf,
+        disposition: TargetResolutionDisposition,
+    },
+    Terminal {
+        result: ContentTransferResult,
+        http_status: Option<u16>,
+        retryable: Option<bool>,
+        category: Option<&'static str>,
+    },
+}
+
+enum PreReadyPreparationOutcome {
+    Ready {
+        destination: PathBuf,
+        stage_session: LocalStageSession,
+    },
+    Terminal {
+        result: ContentTransferResult,
+        http_status: Option<u16>,
+        retryable: Option<bool>,
+        category: Option<&'static str>,
+    },
+}
+
+trait PreReadyMessageSource {
+    fn recv_message(&mut self) -> impl std::future::Future<Output = Option<Result<Message, axum::Error>>> + Send;
+}
+
+impl PreReadyMessageSource for WebSocket {
+    fn recv_message(&mut self) -> impl std::future::Future<Output = Option<Result<Message, axum::Error>>> + Send {
+        self.recv()
+    }
+}
+
+async fn wait_for_pre_ready_interrupt<S: PreReadyMessageSource>(source: &mut S) -> PreReadyClientInterrupt {
+    loop {
+        match source.recv_message().await {
+            Some(Ok(Message::Ping(_) | Message::Pong(_))) => continue,
+            Some(Ok(Message::Text(text))) => {
+                if matches!(parse_streaming_control_message(&text), Ok(StreamingControlMessage::Cancel)) {
+                    return PreReadyClientInterrupt::Cancelled;
+                }
+            }
+            Some(Ok(Message::Binary(_))) => continue,
+            Some(Ok(Message::Close(_))) | None | Some(Err(_)) => {
+                return PreReadyClientInterrupt::Disconnected;
+            }
+        }
+    }
+}
+
+async fn select_pre_ready_preparation<T, PrepFut, S>(prepare_future: PrepFut, source: &mut S) -> PreReadySelectOutcome<T>
+where
+    PrepFut: std::future::Future<Output = T>,
+    S: PreReadyMessageSource,
+{
+    tokio::select! {
+        biased;
+        interrupt = wait_for_pre_ready_interrupt(source) => {
+            PreReadySelectOutcome::Interrupted(interrupt)
+        }
+        outcome = prepare_future => PreReadySelectOutcome::Prepared(outcome),
+    }
+}
+
+/// Offload synchronous drive/path/metadata validation into the blocking pool, create the parent
+/// directory, and open the local staging file before `ready` is sent.
+///
+/// Dropping this future stops the WebSocket handler from waiting immediately, though Tokio cannot
+/// forcibly terminate an already-started blocking syscall thread mid-flight:
+/// - Any already-dispatched `LocalStageSession::open` finishes in the background and removes its
+///   late stage file via RAII drop cleanup. If `LocalStageSession::open` finishes just as
+///   cancellation or disconnect wins `tokio::select!`, Tokio drops the completed `JoinHandle`
+///   result on the async worker thread, so `LocalStageFileGuard::drop` runs `std::fs::remove_file`
+///   synchronously on that worker.
+/// - Any already-dispatched `create_parent` (`std::fs::create_dir_all`) may still finish creating
+///   an empty parent directory.
+async fn prepare_ws_transfer_stage(
+    directory_indexes: Arc<super::directory_manager::LocalDirectoryManager>,
+    drive: String,
+    req_path: String,
+    expected_size: u64,
+    source_modified_at: Option<UtcTimestamp>,
+    target_policy: TargetResolutionPolicy,
+) -> PreReadyPreparationOutcome {
+    let drive_for_check = drive.clone();
+    let req_path_for_check = req_path.clone();
+    let check_outcome = match tokio::task::spawn_blocking(move || {
+        let Some(base_path) = drives::resolve_drive_path(&drive_for_check) else {
+            return BlockingTargetCheckOutcome::Terminal {
+                result: ws_failed_transfer_result("transport", format!("Unknown drive: {drive_for_check}")),
+                http_status: Some(404),
+                retryable: Some(false),
+                category: Some("destination_write_failed"),
+            };
+        };
+        let destination = match resolve_safe_path_for_new(&base_path, &drive_for_check, &req_path_for_check) {
+            Ok(path) => path,
+            Err(error) => {
+                return BlockingTargetCheckOutcome::Terminal {
+                    result: ws_failed_transfer_result("transport", format!("Transfer destination is invalid: {error:?}")),
+                    http_status: Some(400),
+                    retryable: Some(false),
+                    category: Some("protocol_error"),
+                };
+            }
+        };
+        let Some(name) = destination.file_name().and_then(|value| value.to_str()) else {
+            return BlockingTargetCheckOutcome::Terminal {
+                result: ws_failed_transfer_result("transport", "Transfer destination is invalid".to_string()),
+                http_status: Some(400),
+                retryable: Some(false),
+                category: Some("protocol_error"),
+            };
+        };
+        if let Err(error) = validate_name(name) {
+            return BlockingTargetCheckOutcome::Terminal {
+                result: ws_failed_transfer_result("transport", format!("Transfer destination name is invalid: {error:?}")),
+                http_status: Some(400),
+                retryable: Some(false),
+                category: Some("protocol_error"),
+            };
+        }
+        let target_metadata = match std::fs::symlink_metadata(&destination) {
+            Ok(metadata) => Some(metadata),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(error) => {
+                return BlockingTargetCheckOutcome::Terminal {
+                    result: ws_failed_transfer_result("transport", format!("Transfer destination failed: {error}")),
+                    http_status: Some(500),
+                    retryable: Some(false),
+                    category: Some("destination_write_failed"),
+                };
+            }
+        };
+        let disposition = resolve_target_mutation(target_policy, source_modified_at, target_snapshot(target_metadata.as_ref()));
+        match disposition {
+            TargetResolutionDisposition::Skip => BlockingTargetCheckOutcome::Terminal {
+                result: skipped_transfer_result(),
+                http_status: None,
+                retryable: None,
+                category: None,
+            },
+            TargetResolutionDisposition::AwaitCollision => BlockingTargetCheckOutcome::Terminal {
+                result: ws_failed_transfer_result("conflict", format!("Destination already exists: {req_path_for_check}")),
+                http_status: Some(409),
+                retryable: Some(false),
+                category: None,
+            },
+            TargetResolutionDisposition::CreateNew | TargetResolutionDisposition::ReplaceExisting => BlockingTargetCheckOutcome::Continue {
+                base_path,
+                destination,
+                disposition,
+            },
+        }
+    })
+    .await
+    {
+        Ok(outcome) => outcome,
+        Err(error) => {
+            return PreReadyPreparationOutcome::Terminal {
+                result: ws_failed_transfer_result("transport", format!("Transfer destination failed: {error}")),
+                http_status: Some(500),
+                retryable: Some(false),
+                category: Some("destination_write_failed"),
+            };
+        }
+    };
+
+    let (base_path, destination, disposition) = match check_outcome {
+        BlockingTargetCheckOutcome::Continue {
+            base_path,
+            destination,
+            disposition,
+        } => (base_path, destination, disposition),
+        BlockingTargetCheckOutcome::Terminal {
+            result,
+            http_status,
+            retryable,
+            category,
+        } => {
+            return PreReadyPreparationOutcome::Terminal {
+                result,
+                http_status,
+                retryable,
+                category,
+            };
+        }
+    };
+
+    let indexes = DirectoryMutationState(directory_indexes);
+    if let Err(error) = indexes.create_parent(&drive, &base_path, &destination).await {
+        return PreReadyPreparationOutcome::Terminal {
+            result: ws_failed_transfer_result("transport", format!("Failed to prepare destination directory: {error}")),
+            http_status: Some(500),
+            retryable: Some(false),
+            category: Some("destination_write_failed"),
+        };
+    }
+
+    match LocalStageSession::open(
+        &destination,
+        expected_size,
+        disposition == TargetResolutionDisposition::ReplaceExisting,
+        Some((target_policy, source_modified_at)),
+    )
+    .await
+    {
+        Ok(stage_session) => PreReadyPreparationOutcome::Ready {
+            destination,
+            stage_session,
+        },
+        Err(error) => PreReadyPreparationOutcome::Terminal {
+            result: ws_failed_transfer_result("transport", format!("Failed to open transfer stage: {error:?}")),
+            http_status: Some(500),
+            retryable: Some(false),
+            category: Some("destination_write_failed"),
+        },
+    }
+}
+
 async fn recv_ws_transfer_message(socket: &mut WebSocket, timeout_secs: u64) -> Result<Option<Result<Message, axum::Error>>, ()> {
     tokio::time::timeout(Duration::from_secs(timeout_secs), socket.recv())
         .await
@@ -3028,122 +3274,35 @@ async fn handle_transfer_ws_connection(mut socket: WebSocket, state: TransferWsS
         return;
     }
 
-    // 3. Validate drive, destination path, filename, and initial target policy.
-    let Some(base_path) = drives::resolve_drive_path(&drive) else {
-        send_ws_transfer_result(
-            &mut socket,
-            ws_failed_transfer_result("transport", format!("Unknown drive: {drive}")),
-            Some(404),
-            Some(false),
-            Some("destination_write_failed"),
-        )
-        .await;
-        return;
-    };
-    let destination = match resolve_safe_path_for_new(&base_path, &drive, &req_path) {
-        Ok(path) => path,
-        Err(error) => {
-            send_ws_transfer_result(
-                &mut socket,
-                ws_failed_transfer_result("transport", format!("Transfer destination is invalid: {error:?}")),
-                Some(400),
-                Some(false),
-                Some("protocol_error"),
-            )
-            .await;
-            return;
-        }
-    };
-    let Some(name) = destination.file_name().and_then(|value| value.to_str()) else {
-        send_ws_transfer_result(
-            &mut socket,
-            ws_failed_transfer_result("transport", "Transfer destination is invalid".to_string()),
-            Some(400),
-            Some(false),
-            Some("protocol_error"),
-        )
-        .await;
-        return;
-    };
-    if let Err(error) = validate_name(name) {
-        send_ws_transfer_result(
-            &mut socket,
-            ws_failed_transfer_result("transport", format!("Transfer destination name is invalid: {error:?}")),
-            Some(400),
-            Some(false),
-            Some("protocol_error"),
-        )
-        .await;
-        return;
-    }
-    let target_metadata = match tokio::fs::symlink_metadata(&destination).await {
-        Ok(metadata) => Some(metadata),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-        Err(error) => {
-            send_ws_transfer_result(
-                &mut socket,
-                ws_failed_transfer_result("transport", format!("Transfer destination failed: {error}")),
-                Some(500),
-                Some(false),
-                Some("destination_write_failed"),
-            )
-            .await;
-            return;
-        }
-    };
-    let disposition = resolve_target_mutation(target_policy, source_modified_at, target_snapshot(target_metadata.as_ref()));
-    match disposition {
-        TargetResolutionDisposition::Skip => {
-            send_ws_transfer_result(&mut socket, skipped_transfer_result(), None, None, None).await;
-            return;
-        }
-        TargetResolutionDisposition::AwaitCollision => {
-            send_ws_transfer_result(
-                &mut socket,
-                ws_failed_transfer_result("conflict", format!("Destination already exists: {req_path}")),
-                Some(409),
-                Some(false),
-                None,
-            )
-            .await;
-            return;
-        }
-        TargetResolutionDisposition::CreateNew | TargetResolutionDisposition::ReplaceExisting => {}
-    }
-
-    let indexes = DirectoryMutationState(Arc::clone(&state.directory_indexes));
-    if let Err(error) = indexes.create_parent(&drive, &base_path, &destination).await {
-        send_ws_transfer_result(
-            &mut socket,
-            ws_failed_transfer_result("transport", format!("Failed to prepare destination directory: {error}")),
-            Some(500),
-            Some(false),
-            Some("destination_write_failed"),
-        )
-        .await;
-        return;
-    }
-
-    let mut stage_session = match LocalStageSession::open(
-        &destination,
+    // 3. Validate drive, destination path, filename, initial target policy, and open staging off the
+    // async worker while watching for pre-`ready` client cancellation or disconnect.
+    let prepare_future = prepare_ws_transfer_stage(
+        Arc::clone(&state.directory_indexes),
+        drive,
+        req_path.clone(),
         expected_size,
-        disposition == TargetResolutionDisposition::ReplaceExisting,
-        Some((target_policy, source_modified_at)),
-    )
-    .await
-    {
-        Ok(session) => session,
-        Err(error) => {
-            send_ws_transfer_result(
-                &mut socket,
-                ws_failed_transfer_result("transport", format!("Failed to open transfer stage: {error:?}")),
-                Some(500),
-                Some(false),
-                Some("destination_write_failed"),
-            )
-            .await;
+        source_modified_at,
+        target_policy,
+    );
+    let (destination, mut stage_session) = match select_pre_ready_preparation(prepare_future, &mut socket).await {
+        PreReadySelectOutcome::Interrupted(PreReadyClientInterrupt::Cancelled) => {
+            send_ws_transfer_result(&mut socket, ws_cancelled_transfer_result(), None, None, None).await;
             return;
         }
+        PreReadySelectOutcome::Interrupted(PreReadyClientInterrupt::Disconnected) => return,
+        PreReadySelectOutcome::Prepared(PreReadyPreparationOutcome::Terminal {
+            result,
+            http_status,
+            retryable,
+            category,
+        }) => {
+            send_ws_transfer_result(&mut socket, result, http_status, retryable, category).await;
+            return;
+        }
+        PreReadySelectOutcome::Prepared(PreReadyPreparationOutcome::Ready {
+            destination,
+            stage_session,
+        }) => (destination, stage_session),
     };
 
     // 4. Stage is ready; send `ready` with max block size.
@@ -9184,6 +9343,113 @@ mod tests {
             .filter(|entry| entry.file_name().to_string_lossy().contains(".sambee-stage-"))
             .collect();
         assert!(remaining.is_empty(), "stage file leaked after dropped open future: {remaining:?}");
+    }
+
+    struct ChannelPreReadyMessageSource(tokio::sync::mpsc::UnboundedReceiver<Result<axum::extract::ws::Message, axum::Error>>);
+
+    impl super::PreReadyMessageSource for ChannelPreReadyMessageSource {
+        async fn recv_message(&mut self) -> Option<Result<axum::extract::ws::Message, axum::Error>> {
+            self.0.recv().await
+        }
+    }
+
+    #[tokio::test]
+    async fn pre_ready_cancel_interrupts_blocked_spawn_blocking_check_promptly() {
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut source = ChannelPreReadyMessageSource(rx);
+        let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+
+        let prepare_future = async move {
+            let _ = tokio::task::spawn_blocking(move || {
+                let _ = entered_tx.send(());
+                let _ = release_rx.recv();
+            })
+            .await;
+        };
+
+        let sender_task = tokio::spawn(async move {
+            entered_rx.await.unwrap();
+            // Ping/Pong frames must be ignored until an actual cancel or close arrives.
+            tx.send(Ok(axum::extract::ws::Message::Ping(vec![1, 2, 3].into()))).unwrap();
+            tx.send(Ok(axum::extract::ws::Message::Text(r#"{"type":"cancel"}"#.into())))
+                .unwrap();
+        });
+
+        let outcome = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            super::select_pre_ready_preparation(prepare_future, &mut source),
+        )
+        .await
+        .expect("pre-ready cancel should not wait for blocked spawn_blocking work");
+        assert!(matches!(
+            outcome,
+            super::PreReadySelectOutcome::Interrupted(super::PreReadyClientInterrupt::Cancelled)
+        ));
+
+        sender_task.await.unwrap();
+        let _ = release_tx.send(());
+    }
+
+    #[tokio::test]
+    async fn pre_ready_disconnect_interrupts_pending_stage_open_and_cleans_up_late_stage_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let destination = dir.path().join("disconnect-pre-ready.bin");
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut source = ChannelPreReadyMessageSource(rx);
+        let (created_tx, created_rx) = tokio::sync::oneshot::channel::<std::path::PathBuf>();
+        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+        let destination_for_open = destination.clone();
+
+        // Gate the real `LocalStageSession::open` blocking worker right after stage file creation.
+        let prepare_future = super::LocalStageSession::open_with_after_create(&destination_for_open, 10, false, None, move |stage_path| {
+            let _ = created_tx.send(stage_path.to_path_buf());
+            let _ = release_rx.recv();
+        });
+
+        let disconnect_task = tokio::spawn(async move {
+            let stage_path = created_rx.await.unwrap();
+            assert!(stage_path.exists(), "stage file must exist on disk before client disconnects");
+            drop(tx);
+            stage_path
+        });
+
+        let outcome = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            super::select_pre_ready_preparation(prepare_future, &mut source),
+        )
+        .await
+        .expect("pre-ready disconnect should exit promptly");
+        assert!(matches!(
+            outcome,
+            super::PreReadySelectOutcome::Interrupted(super::PreReadyClientInterrupt::Disconnected)
+        ));
+
+        let stage_path = disconnect_task.await.unwrap();
+        // The blocking worker is still gated, so the stage file exists until we release it.
+        assert!(stage_path.exists());
+        let _ = release_tx.send(());
+
+        // Wait for the blocking worker to return `(File, LocalStageFileGuard)` into the dropped handle and delete it.
+        for _ in 0..50 {
+            if !stage_path.exists() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+
+        assert!(
+            !stage_path.exists(),
+            "late stage file was not removed on drop: {}",
+            stage_path.display()
+        );
+        let remaining: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|entry| entry.file_name().to_string_lossy().contains(".sambee-stage-"))
+            .collect();
+        assert!(remaining.is_empty(), "stage file leaked after pre-ready disconnect: {remaining:?}");
+        assert!(!destination.exists());
     }
 
     fn futures_noop_waker() -> std::task::Waker {

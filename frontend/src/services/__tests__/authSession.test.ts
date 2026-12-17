@@ -2,7 +2,7 @@ import { HttpResponse, http } from "msw";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createMockAuthToken } from "../../test/fixtures/users";
 import { server } from "../../test/mocks/server";
-import { type AuthSessionError, AuthSessionManager } from "../authSession";
+import { type AuthSessionError, AuthSessionManager, OIDC_REFRESH_LOCK_TIMEOUT_MS, OIDC_REFRESH_REQUEST_TIMEOUT_MS } from "../authSession";
 
 const OIDC_REFRESH_URL = "http://localhost:3000/api/auth/oidc/refresh";
 
@@ -12,6 +12,7 @@ describe("AuthSessionManager", () => {
   afterEach(() => {
     session?.clear();
     session = null;
+    vi.useRealTimers();
     vi.unstubAllGlobals();
   });
 
@@ -347,6 +348,186 @@ describe("AuthSessionManager", () => {
       } finally {
         clock.mockRestore();
       }
+    }
+  );
+
+  it("configures refreshClient with the bounded OIDC HTTP refresh timeout", () => {
+    session = new AuthSessionManager();
+    const internal = session as unknown as { refreshClient: { defaults: { timeout?: number } } };
+    expect(internal.refreshClient.defaults.timeout).toBe(OIDC_REFRESH_REQUEST_TIMEOUT_MS);
+  });
+
+  it("times out stalled Web Lock acquisition for callers without a cancel signal and clears the timer once granted", async () => {
+    vi.useFakeTimers();
+    const lockSignals: AbortSignal[] = [];
+    vi.stubGlobal("navigator", {
+      locks: {
+        request: (_name: string, options: { signal?: AbortSignal }, _callback: () => Promise<unknown>) =>
+          new Promise((_resolve, reject) => {
+            if (options.signal) {
+              lockSignals.push(options.signal);
+              options.signal.addEventListener("abort", () => reject(options.signal?.reason ?? new DOMException("Aborted", "AbortError")), {
+                once: true,
+              });
+            }
+          }),
+      },
+    });
+    session = new AuthSessionManager();
+
+    const bootstrapPromise = session.bootstrap();
+    await vi.advanceTimersByTimeAsync(OIDC_REFRESH_LOCK_TIMEOUT_MS - 1);
+    expect(lockSignals).toHaveLength(1);
+    expect(lockSignals[0]?.aborted).toBe(false);
+
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(bootstrapPromise).resolves.toBe("transiently-unavailable");
+    expect(lockSignals[0]?.aborted).toBe(true);
+    expect(session.getState()).toBe("transiently-unavailable");
+
+    // Verify lock timer is cleared when lock is granted so a long-running refresh callback is not aborted by lock timeout.
+    session.clear();
+    let releaseRefresh!: () => void;
+    const refreshWait = new Promise<void>((resolve) => {
+      releaseRefresh = resolve;
+    });
+    let grantedLockSignal: AbortSignal | undefined;
+    vi.stubGlobal("navigator", {
+      locks: {
+        request: async (_name: string, options: { signal?: AbortSignal }, callback: () => Promise<unknown>) => {
+          grantedLockSignal = options.signal;
+          return callback();
+        },
+      },
+    });
+    const refreshPost = vi
+      .spyOn((session as unknown as { refreshClient: { post: (...args: unknown[]) => Promise<unknown> } }).refreshClient, "post")
+      .mockImplementation(async () => {
+        await refreshWait;
+        return { data: { access_token: "granted-token", token_type: "bearer" } };
+      });
+    try {
+      const grantedRefresh = session.requestRefresh();
+      await vi.advanceTimersByTimeAsync(OIDC_REFRESH_LOCK_TIMEOUT_MS + 5_000);
+      expect(grantedLockSignal?.aborted).toBe(false);
+      releaseRefresh();
+      await expect(grantedRefresh).resolves.toMatchObject({ access_token: "granted-token" });
+    } finally {
+      refreshPost.mockRestore();
+    }
+  });
+
+  it.each(["new-login", "superseded-token"] as const)(
+    "does not overwrite active state when a stale Web Lock wait times out after %s",
+    async (mode) => {
+      vi.useFakeTimers();
+      vi.stubGlobal("navigator", {
+        locks: {
+          request: (_name: string, options: { signal?: AbortSignal }, _callback: () => Promise<unknown>) =>
+            new Promise((_resolve, reject) => {
+              options.signal?.addEventListener("abort", () => reject(options.signal?.reason ?? new DOMException("Aborted", "AbortError")), {
+                once: true,
+              });
+            }),
+        },
+      });
+      session = new AuthSessionManager();
+      session.setAuthenticated(
+        createMockAuthToken({
+          access_token: "token-before",
+          token_type: "bearer",
+          access_token_expires_at: new Date(Date.now() + 60 * 60_000).toISOString(),
+        }),
+        true
+      );
+      const staleRefresh = session.requestRefresh();
+      const staleRejection = expect(staleRefresh).rejects.toMatchObject<Partial<AuthSessionError>>({
+        code: mode === "new-login" ? "unauthenticated" : "transient",
+      });
+
+      if (mode === "new-login") {
+        session.beginNewLogin();
+      }
+      session.setAuthenticated(
+        createMockAuthToken({
+          access_token: "token-after",
+          token_type: "bearer",
+          access_token_expires_at: new Date(Date.now() + 60 * 60_000).toISOString(),
+        }),
+        true
+      );
+      const internal = session as unknown as { refreshTimer: number | null };
+      const activeTimerBeforeTimeout = internal.refreshTimer;
+
+      await vi.advanceTimersByTimeAsync(OIDC_REFRESH_LOCK_TIMEOUT_MS);
+      await staleRejection;
+
+      expect(session.getState()).toBe("active");
+      expect(session.getAccessToken()).toBe("token-after");
+      expect(internal.refreshTimer).toBe(activeTimerBeforeTimeout);
+    }
+  );
+
+  it.each(["lock", "http"] as const)(
+    "unblocks aborted callers waiting on %s without aborting the shared refresh for other callers",
+    async (waitStage) => {
+      let releaseWait!: () => void;
+      const wait = new Promise<void>((resolve) => {
+        releaseWait = resolve;
+      });
+      let lockSignal: AbortSignal | undefined;
+      if (waitStage === "lock") {
+        vi.stubGlobal("navigator", {
+          locks: {
+            request: async (_name: string, options: { signal?: AbortSignal }, callback: () => Promise<unknown>) => {
+              lockSignal = options.signal;
+              await wait;
+              return callback();
+            },
+          },
+        });
+      }
+      let refreshCalls = 0;
+      server.use(
+        http.post(OIDC_REFRESH_URL, async () => {
+          refreshCalls += 1;
+          if (waitStage === "http") {
+            await wait;
+          }
+          return HttpResponse.json({
+            access_token: "shared-refreshed-token",
+            token_type: "bearer",
+            access_token_expires_at: new Date(Date.now() + 30 * 60_000).toISOString(),
+          });
+        })
+      );
+
+      session = new AuthSessionManager();
+      session.setAuthenticated(
+        createMockAuthToken({
+          access_token: "expiring-token",
+          token_type: "bearer",
+          access_token_expires_at: new Date(Date.now() + 60_000).toISOString(),
+        }),
+        true
+      );
+
+      const caller1 = new AbortController();
+      const caller2 = new AbortController();
+      const waiter1 = session.refreshIfNeeded({ signal: caller1.signal });
+      const waiter2 = session.requestRefresh({ signal: caller2.signal });
+      const sharedCaller = session.requestRefresh();
+
+      caller1.abort();
+      await expect(waiter1).rejects.toMatchObject({ name: "AbortError" });
+      caller2.abort();
+      await expect(waiter2).rejects.toMatchObject({ name: "AbortError" });
+
+      expect(lockSignal?.aborted ?? false).toBe(false);
+      releaseWait();
+      await expect(sharedCaller).resolves.toMatchObject({ access_token: "shared-refreshed-token" });
+      expect(refreshCalls).toBe(1);
+      expect(session.getAccessToken()).toBe("shared-refreshed-token");
     }
   );
 });

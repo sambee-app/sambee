@@ -2050,6 +2050,7 @@
       "errorConnectionFailed": "ストレージプロバイダーに接続できませんでした。サーバーとSambee Companionが起動しているか確認して再試行してください。",
       "errorDestinationBusy": "転送先共有でアクティブな転送が多すぎます。別の転送が完了するまで待ってから再試行してください。",
       "errorAuthFailed": "認証またはCompanionのペアリングの有効期限が切れました。再度サインインまたはペアリングしてからやり直してください。",
+      "errorAuthTemporarilyUnavailable": "認証サービスが一時的に利用できません。しばらく待ってからもう一度お試しください。",
       "errorPermissionDenied": "転送先へのアクセスが拒否されました。書き込み権限を確認して再試行してください。",
       "warningSourceRetained": "コピーは転送先に作成され、元のファイルは保持されました。",
       "errorOutcomeUnknownPublication": "転送結果が不明です。両方の場所を更新しました。再試行する前に転送先を確認してください。",

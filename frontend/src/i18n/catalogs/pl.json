@@ -2143,6 +2143,7 @@
       "errorConnectionFailed": "Nie można połączyć się z dostawcą pamięci masowej. Sprawdź, czy serwer i Sambee Companion działają, i spróbuj ponownie.",
       "errorDestinationBusy": "Docelowy udział ma zbyt wiele aktywnych transferów. Poczekaj na zakończenie transferu i spróbuj ponownie.",
       "errorAuthFailed": "Uwierzytelnianie lub parowanie Companion wygasło. Zaloguj się lub sparuj Companion ponownie i spróbuj jeszcze raz.",
+      "errorAuthTemporarilyUnavailable": "Usługa uwierzytelniania jest tymczasowo niedostępna. Poczekaj chwilę i spróbuj ponownie.",
       "errorPermissionDenied": "Odmowa dostępu w miejscu docelowym. Sprawdź uprawnienia do zapisu i spróbuj ponownie.",
       "warningSourceRetained": "Kopia została utworzona w miejscu docelowym, a oryginalny plik został zachowany.",
       "errorOutcomeUnknownPublication": "Wynik transferu jest nieznany. Odświeżono obie lokalizacje. Sprawdź miejsce docelowe przed ponowną próbą.",

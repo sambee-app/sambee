@@ -74,7 +74,7 @@ import { FileType } from "../types";
 import { COMPANION_NATIVE_EDIT_CONTRACT_VERSION } from "../types/companionNativeEdit";
 import type { CompanionSettingsGrant, CompanionSettingsGrantBinding, CompanionSettingsMetadata } from "../types/companionSettings";
 import { randomUuid } from "../utils/randomUuid";
-import { AuthSessionError, authSession } from "./authSession";
+import { AuthSessionError, authSession, OIDC_REFRESH_REQUEST_TIMEOUT_MS } from "./authSession";
 import {
   getBackendAvailabilitySnapshot,
   isBackendConnectivityError,
@@ -93,7 +93,18 @@ import {
   INACTIVITY_TIMEOUT_MS,
   MAX_BINARY_BLOCK_BYTES,
   SOURCE_FINGERPRINT_HEADER,
+  TRANSFER_CANCEL_LOG_THRESHOLD_MS,
+  TRANSFER_METADATA_TIMEOUT_MS,
+  TRANSFER_PHASES,
+  TRANSFER_SOURCE_BLOCK_DEADLINE_MS,
+  TRANSFER_SOURCE_DEADLINE_MARGIN_MS,
+  TRANSFER_SOURCE_HEADERS_TIMEOUT_MS,
+  TRANSFER_START_READY_TIMEOUT_MS,
+  TRANSFER_TICKET_TIMEOUT_MS,
+  TRANSFER_VERIFIED_DELETE_TIMEOUT_MS,
+  TRANSFER_WS_CONNECT_TIMEOUT_MS,
   type TransferErrorCategory,
+  type TransferPhase,
   VERIFIED_DELETE_CONFIRMED_UNCHANGED_CODES,
   VERIFIED_DELETE_UNCERTAIN_CODES,
 } from "./crossBackendTransferContract";
@@ -110,6 +121,93 @@ export { ExpiredEditLockError } from "./storageContracts";
 
 const COMPANION_TIMING_BROWSE_OPERATIONS = new Set(["directories", "list", "info"]);
 const COMPANION_TIMING_OTHER_ROUTE = "/{route}";
+
+interface TimedSignal {
+  signal: AbortSignal;
+  timedOut: () => boolean;
+  clearTimer: () => void;
+  dispose: () => void;
+}
+
+/**
+ * Create an AbortSignal bounded by timeoutMs while optionally forwarding parent aborts.
+ * Use clearTimer() to stop only the timeout once streaming begins, and dispose() on teardown.
+ */
+function createTimedSignal(parentSignal: AbortSignal | undefined, timeoutMs: number): TimedSignal {
+  const controller = new AbortController();
+  if (parentSignal?.aborted) {
+    controller.abort(parentSignal.reason);
+    return {
+      signal: controller.signal,
+      timedOut: () => false,
+      clearTimer: () => undefined,
+      dispose: () => undefined,
+    };
+  }
+
+  let didTimeout = false;
+  let timer: number | null = null;
+  const clearTimer = () => {
+    if (timer !== null) {
+      window.clearTimeout(timer);
+      timer = null;
+    }
+  };
+  const onParentAbort = () => {
+    clearTimer();
+    controller.abort(parentSignal?.reason);
+  };
+  parentSignal?.addEventListener("abort", onParentAbort, { once: true });
+  timer = window.setTimeout(() => {
+    timer = null;
+    didTimeout = true;
+    controller.abort(new DOMException("The operation timed out.", "AbortError"));
+  }, timeoutMs);
+
+  return {
+    signal: controller.signal,
+    timedOut: () => didTimeout,
+    clearTimer,
+    dispose: () => {
+      clearTimer();
+      parentSignal?.removeEventListener("abort", onParentAbort);
+    },
+  };
+}
+
+function createAbortDomError(reason?: unknown): DOMException {
+  if (reason instanceof DOMException && reason.name === "AbortError") {
+    return reason;
+  }
+  return new DOMException("The operation was aborted.", "AbortError");
+}
+
+function raceWithAbortSignal<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) {
+    return promise;
+  }
+  if (signal.aborted) {
+    void promise.catch(() => undefined);
+    return Promise.reject(createAbortDomError(signal.reason));
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => {
+      void promise.catch(() => undefined);
+      reject(createAbortDomError(signal.reason));
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (error) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(error);
+      }
+    );
+  });
+}
 
 export interface DirectorySearchOptions {
   includeDotDirectories?: boolean;
@@ -404,12 +502,17 @@ class ApiService {
     // Add auth token to requests
     this.api.interceptors.request.use(
       async (config) => {
+        const requestConfig = config as typeof config & {
+          _oidcExchangePending?: boolean;
+          _skipProactiveRefresh?: boolean;
+        };
         const url = config.url ?? "";
         const publicAuthRequest = isPublicAuthRequest(url);
-        if (!publicAuthRequest && !oidcExchangePending) {
+        const signal = config.signal instanceof AbortSignal ? config.signal : undefined;
+        if (!publicAuthRequest && !oidcExchangePending && !requestConfig._skipProactiveRefresh) {
           const tokenBeforeRefresh = authSession.getAccessToken();
           try {
-            await authSession.refreshIfNeeded();
+            await authSession.refreshIfNeeded(signal ? { signal } : undefined);
           } catch (error) {
             if (error instanceof AuthSessionError && error.code === "reauthentication-required") {
               if (!oidcExchangePending && (!authSession.getAccessToken() || authSession.getAccessToken() === tokenBeforeRefresh)) {
@@ -423,7 +526,7 @@ class ApiService {
           }
         }
         const token = authSession.getAccessToken();
-        (config as typeof config & { _oidcExchangePending?: boolean })._oidcExchangePending = oidcExchangePending;
+        requestConfig._oidcExchangePending = oidcExchangePending;
         if (token) {
           config.headers["Authorization"] = `Bearer ${token}`;
         }
@@ -538,13 +641,25 @@ class ApiService {
           }
           if (safeMethod && !publicAuthRequest && config !== undefined && !config._oidcRetried) {
             const retryConfig = config;
-            return authSession.requestRefresh().then(
+            const signal = retryConfig.signal instanceof AbortSignal ? retryConfig.signal : undefined;
+            const createSignalAbortError = () =>
+              signal?.reason instanceof DOMException && signal.reason.name === "AbortError"
+                ? signal.reason
+                : new DOMException("The operation was aborted.", "AbortError");
+            if (signal?.aborted) {
+              return Promise.reject(createSignalAbortError());
+            }
+            return authSession.requestRefresh(signal ? { signal } : undefined).then(
               () => {
+                if (signal?.aborted) return Promise.reject(createSignalAbortError());
                 if (obsoleteSession() || oidcExchangePending) return Promise.reject(error);
                 retryConfig._oidcRetried = true;
                 return this.api.request(retryConfig);
               },
               (refreshError: unknown) => {
+                if (signal?.aborted || isLocalAbortError(refreshError)) {
+                  return Promise.reject(isLocalAbortError(refreshError) ? refreshError : createSignalAbortError());
+                }
                 if (obsoleteSession() || oidcExchangePending) return Promise.reject(error);
                 if (
                   refreshError instanceof AuthSessionError &&
@@ -1649,14 +1764,20 @@ class ApiService {
     return response.data;
   }
 
-  async getFileInfo(connectionId: string, path: string, options: { signal?: AbortSignal } = {}): Promise<FileInfo> {
+  async getFileInfo(
+    connectionId: string,
+    path: string,
+    options: { signal?: AbortSignal; skipProactiveRefresh?: boolean } = {}
+  ): Promise<FileInfo> {
     const segment = getBrowseSegment(connectionId);
     const { client, extraConfig } = await this.getClientConfig(connectionId);
-    const response = await client.get<FileInfo>(`/browse/${segment}/info`, {
+    const requestConfig: AxiosRequestConfig & { _skipProactiveRefresh?: boolean } = {
       ...extraConfig,
       params: { path },
       signal: options.signal,
-    });
+      ...(options.skipProactiveRefresh ? { _skipProactiveRefresh: true } : {}),
+    };
+    const response = await client.get<FileInfo>(`/browse/${segment}/info`, requestConfig);
     return response.data;
   }
 
@@ -1855,6 +1976,159 @@ class ApiService {
     );
   }
 
+  private logTransferFailure(
+    direction: "smb-to-local" | "local-to-smb",
+    phase: TransferPhase,
+    category: TransferErrorCategory,
+    startedAt: number,
+    timedOut = false
+  ): void {
+    logger.warn(
+      "Cross-backend transfer failed",
+      {
+        direction,
+        phase,
+        category,
+        elapsedMs: Math.round(performance.now() - startedAt),
+        timedOut,
+      },
+      "file-browser"
+    );
+  }
+
+  private logTransferCancellation(
+    direction: "smb-to-local" | "local-to-smb",
+    phase: TransferPhase,
+    startedAt: number,
+    bytesSent: number
+  ): void {
+    const elapsedMs = Math.round(performance.now() - startedAt);
+    if (elapsedMs >= TRANSFER_CANCEL_LOG_THRESHOLD_MS || bytesSent === 0) {
+      logger.warn(
+        "Cross-backend transfer cancelled",
+        {
+          direction,
+          phase,
+          elapsedMs,
+          bytesSent,
+        },
+        "file-browser"
+      );
+    }
+  }
+
+  private createFailedTransferResult(
+    direction: "smb-to-local" | "local-to-smb",
+    category: TransferErrorCategory,
+    detail: string,
+    phase: TransferPhase,
+    startedAt: number,
+    retryable = false,
+    timedOut = false
+  ): ContentTransferResult {
+    this.logTransferFailure(direction, phase, category, startedAt, timedOut);
+    return {
+      status: "failed",
+      replaced: false,
+      effects: { source: "unchanged", destination: "unchanged" },
+      error: { code: "transport", detail, category, retryable },
+    };
+  }
+
+  private createCancelledTransferResult(
+    direction: "smb-to-local" | "local-to-smb",
+    phase: TransferPhase,
+    startedAt: number,
+    bytesSent: number
+  ): ContentTransferResult {
+    this.logTransferCancellation(direction, phase, startedAt, bytesSent);
+    return { status: "cancelled", replaced: false, effects: { source: "unchanged", destination: "unchanged" } };
+  }
+
+  private async refreshTransferAuthPrePublication(
+    direction: "smb-to-local" | "local-to-smb",
+    phase: TransferPhase,
+    parentSignal: AbortSignal | undefined,
+    userSignal: AbortSignal | undefined,
+    startedAt: number
+  ): Promise<
+    { outcome: "ok" } | { outcome: "cancelled" } | { outcome: "parent_aborted" } | { outcome: "failed"; result: ContentTransferResult }
+  > {
+    if (userSignal?.aborted) {
+      return { outcome: "cancelled" };
+    }
+    if (parentSignal?.aborted) {
+      return { outcome: "parent_aborted" };
+    }
+
+    const authTimed = createTimedSignal(parentSignal, OIDC_REFRESH_REQUEST_TIMEOUT_MS);
+    try {
+      await authSession.refreshIfNeeded({ signal: authTimed.signal });
+    } catch (error) {
+      if (userSignal?.aborted) {
+        return { outcome: "cancelled" };
+      }
+      if (!authTimed.timedOut() && parentSignal?.aborted) {
+        return { outcome: "parent_aborted" };
+      }
+      const isRefreshUncertain = error instanceof AuthSessionError && error.code === "refresh-uncertain";
+      const isTimeoutOrTransient = authTimed.timedOut() || (error instanceof AuthSessionError && error.code === "transient");
+      if ((isTimeoutOrTransient || isRefreshUncertain) && authSession.hasUsableAccessToken()) {
+        return { outcome: "ok" };
+      }
+      if (!authSession.hasUsableAccessToken() && isTimeoutOrTransient && authSession.getState() !== "refresh-uncertain") {
+        return {
+          outcome: "failed",
+          result: this.createFailedTransferResult(
+            direction,
+            "auth_failed",
+            "The authentication service is temporarily unavailable. Wait a moment and try again.",
+            phase,
+            startedAt,
+            true,
+            authTimed.timedOut()
+          ),
+        };
+      }
+      return {
+        outcome: "failed",
+        result: this.createFailedTransferResult(
+          direction,
+          "auth_failed",
+          error instanceof Error ? error.message : "Authentication refresh failed.",
+          phase,
+          startedAt,
+          false,
+          false
+        ),
+      };
+    } finally {
+      authTimed.dispose();
+    }
+
+    if (userSignal?.aborted) {
+      return { outcome: "cancelled" };
+    }
+    if (parentSignal?.aborted) {
+      return { outcome: "parent_aborted" };
+    }
+    if (authSession.getState() === "refresh-uncertain" && !authSession.hasUsableAccessToken()) {
+      return {
+        outcome: "failed",
+        result: this.createFailedTransferResult(
+          direction,
+          "auth_failed",
+          "The OIDC refresh result is uncertain.",
+          phase,
+          startedAt,
+          false,
+          false
+        ),
+      };
+    }
+    return { outcome: "ok" };
+  }
+
   /**
    * Relay one regular file between different provider origins without reading
    * its bytes into browser memory. The destination endpoint owns staging and
@@ -1869,7 +2143,57 @@ class ApiService {
     targetResolutionPolicy: TargetResolutionPolicy = "ask",
     options: CrossBackendTransferOptions = {}
   ): Promise<ContentTransferResult> {
-    const sourceInfo = await this.getFileInfo(sourceConnectionId, sourcePath);
+    const direction = isLocalDrive(sourceConnectionId) ? "local-to-smb" : "smb-to-local";
+    const startedAt = performance.now();
+
+    if (options.signal?.aborted) {
+      return this.createCancelledTransferResult(direction, TRANSFER_PHASES.SOURCE_INFO, startedAt, 0);
+    }
+
+    // Run one bounded pre-request OIDC refresh up front so cold refreshes do not consume the metadata budget.
+    if (!isLocalDrive(sourceConnectionId) || !isLocalDrive(destinationConnectionId)) {
+      const authOutcome = await this.refreshTransferAuthPrePublication(
+        direction,
+        TRANSFER_PHASES.AUTH_REFRESH,
+        options.signal,
+        options.signal,
+        startedAt
+      );
+      if (authOutcome.outcome === "cancelled" || authOutcome.outcome === "parent_aborted") {
+        return this.createCancelledTransferResult(direction, TRANSFER_PHASES.AUTH_REFRESH, startedAt, 0);
+      }
+      if (authOutcome.outcome === "failed") {
+        return authOutcome.result;
+      }
+    }
+
+    let sourceInfo: FileInfo;
+    const metadataTimed = createTimedSignal(options.signal, TRANSFER_METADATA_TIMEOUT_MS);
+    try {
+      sourceInfo = await this.getFileInfo(sourceConnectionId, sourcePath, {
+        signal: metadataTimed.signal,
+        skipProactiveRefresh: authSession.hasUsableAccessToken(),
+      });
+    } catch (error) {
+      if (options.signal?.aborted) {
+        return this.createCancelledTransferResult(direction, TRANSFER_PHASES.SOURCE_INFO, startedAt, 0);
+      }
+      if (metadataTimed.timedOut()) {
+        return this.createFailedTransferResult(
+          direction,
+          "source_read_failed",
+          "Transfer source timed out while reading the file. Check the source drive or connection and try again.",
+          TRANSFER_PHASES.SOURCE_INFO,
+          startedAt,
+          true,
+          true
+        );
+      }
+      throw error;
+    } finally {
+      metadataTimed.dispose();
+    }
+
     if (sourceInfo.type === "directory") {
       return {
         status: "failed",
@@ -1896,7 +2220,6 @@ class ApiService {
       };
     }
 
-    const direction = isLocalDrive(sourceConnectionId) ? "local-to-smb" : "smb-to-local";
     const { result, sourceFingerprint } = await this.publishTransferOverWebSocket(
       direction,
       sourceConnectionId,
@@ -1906,12 +2229,13 @@ class ApiService {
       destinationConnectionId,
       destinationPath,
       targetResolutionPolicy,
-      options
+      options,
+      startedAt
     );
     if (kind !== "move" || result.status !== "completed") {
       return result;
     }
-    return this.removeVerifiedSourceFile(direction, sourceConnectionId, sourcePath, sourceFingerprint, result, options.signal);
+    return this.removeVerifiedSourceFile(direction, sourceConnectionId, sourcePath, sourceFingerprint, result, options.signal, startedAt);
   }
 
   async publishBrowserFile(
@@ -1991,7 +2315,7 @@ class ApiService {
           ? { status: "outcome_unknown", replaced: false, effects: { source: "unchanged", destination: "unknown" } }
           : { status: "cancelled", replaced: false, effects: { source: "unchanged", destination: "unchanged" } };
       }
-      return await this.resolveTransferResponse(response, destinationConnectionId, destinationPath, sourceInfo);
+      return await this.resolveTransferResponse(response, destinationConnectionId, destinationPath, sourceInfo, options.signal);
     } finally {
       const finishedAt = performance.now();
       logger.debug(
@@ -2007,8 +2331,11 @@ class ApiService {
     }
   }
 
-  private async parseErrorResponse(response: Response): Promise<{ detail: unknown; code?: string; message?: string }> {
-    const text = await response.text().catch(() => "");
+  private async parseErrorResponse(
+    response: Response,
+    signal?: AbortSignal
+  ): Promise<{ detail: unknown; code?: string; message?: string }> {
+    const text = await raceWithAbortSignal(response.text(), signal).catch(() => "");
     let payload: unknown;
     try {
       payload = text ? JSON.parse(text) : undefined;
@@ -2039,41 +2366,27 @@ class ApiService {
     destinationConnectionId: string,
     destinationPath: string,
     targetResolutionPolicy: TargetResolutionPolicy,
-    options: CrossBackendTransferOptions
+    options: CrossBackendTransferOptions,
+    startedAt: number
   ): Promise<{ result: ContentTransferResult; sourceFingerprint: string | null }> {
+    let phase: TransferPhase = TRANSFER_PHASES.TICKET;
+    let bytesSent = 0;
+
     const failed = (
       category: TransferErrorCategory,
       detail: string,
-      phase: string,
-      retryable = false
-    ): { result: ContentTransferResult; sourceFingerprint: string | null } => {
-      logger.warn("Cross-backend transfer failed", { direction, phase, category }, "file-browser");
-      return {
-        sourceFingerprint: null,
-        result: {
-          status: "failed",
-          replaced: false,
-          effects: { source: "unchanged", destination: "unchanged" },
-          error: { code: "transport", detail, category, retryable },
-        },
-      };
-    };
-
-    const cancelled = (): { result: ContentTransferResult; sourceFingerprint: string | null } => ({
+      failedPhase: TransferPhase,
+      retryable = false,
+      timedOut = false
+    ): { result: ContentTransferResult; sourceFingerprint: string | null } => ({
       sourceFingerprint: null,
-      result: { status: "cancelled", replaced: false, effects: { source: "unchanged", destination: "unchanged" } },
+      result: this.createFailedTransferResult(direction, category, detail, failedPhase, startedAt, retryable, timedOut),
     });
 
-    if (options.signal?.aborted) {
-      return cancelled();
-    }
-
-    // Refresh browser credentials before the destination ticket request.
-    try {
-      await authSession.refreshIfNeeded();
-    } catch (error) {
-      return failed("auth_failed", error instanceof Error ? error.message : "Authentication refresh failed.", "ticket");
-    }
+    const cancelled = (cancelPhase: TransferPhase = phase): { result: ContentTransferResult; sourceFingerprint: string | null } => ({
+      sourceFingerprint: null,
+      result: this.createCancelledTransferResult(direction, cancelPhase, startedAt, bytesSent),
+    });
 
     if (options.signal?.aborted) {
       return cancelled();
@@ -2083,57 +2396,88 @@ class ApiService {
     const destSegment = getBrowseSegment(destinationConnectionId);
     const ticketUrl = `${destBaseUrl}/browse/${destSegment}/transfer-ws/v1/ticket`;
 
-    let ticketResponse: Response;
-    try {
-      const headers = await this.getTransferFetchHeaders(destinationConnectionId, "POST", ticketUrl);
-      ticketResponse = await fetch(ticketUrl, { method: "POST", headers, signal: options.signal });
-    } catch {
-      if (options.signal?.aborted) return cancelled();
-      return failed("connection_failed", "Could not connect to the transfer destination.", "ticket");
-    }
-
-    if (!ticketResponse.ok) {
-      const { detail, message } = await this.parseErrorResponse(ticketResponse);
-      const isOlderCompanion =
-        isLocalDrive(destinationConnectionId) && ticketResponse.status === 404 && (detail === undefined || detail === "Not Found");
-      if (isOlderCompanion) {
-        logger.warn(
-          "Cross-backend transfer destination requires Companion update",
-          { direction, phase: "ticket", category: "companion_update_required" },
-          "file-browser"
-        );
-        return {
-          sourceFingerprint: null,
-          result: {
-            status: "failed",
-            replaced: false,
-            effects: { source: "unchanged", destination: "unchanged" },
-            error: { code: "unavailable", reason: "companion-update-required" },
-          },
-        };
-      }
-      if (ticketResponse.status === 401) {
-        return failed("auth_failed", message ?? "Authentication failed.", "ticket");
-      }
-      if (ticketResponse.status === 403) {
-        return failed("permission_denied", message ?? "Write access to the destination was denied.", "ticket");
-      }
-      if (ticketResponse.status === 503) {
-        return failed("destination_busy", message ?? "Too many active transfers on the destination.", "ticket", true);
-      }
-      return failed("destination_write_failed", message ?? `Transfer destination rejected request (${ticketResponse.status}).`, "ticket");
-    }
-
     let ticketPayload: { ticket?: unknown; max_block_size?: unknown };
+    const ticketTimed = createTimedSignal(options.signal, TRANSFER_TICKET_TIMEOUT_MS);
     try {
-      ticketPayload = (await ticketResponse.json()) as { ticket?: unknown; max_block_size?: unknown };
-    } catch {
-      return failed("protocol_error", "Transfer destination returned an invalid ticket response.", "ticket");
-    }
-    if (typeof ticketPayload.ticket !== "string" || !ticketPayload.ticket) {
-      return failed("protocol_error", "Transfer destination returned an empty transfer ticket.", "ticket");
+      let ticketResponse: Response;
+      try {
+        const headers = await this.getTransferFetchHeaders(destinationConnectionId, "POST", ticketUrl);
+        if (options.signal?.aborted) return cancelled();
+        if (ticketTimed.timedOut()) {
+          return failed("connection_failed", "Transfer destination timed out while starting the transfer.", phase, true, true);
+        }
+        ticketResponse = await fetch(ticketUrl, { method: "POST", headers, signal: ticketTimed.signal });
+      } catch {
+        if (options.signal?.aborted) return cancelled();
+        if (ticketTimed.timedOut()) {
+          return failed("connection_failed", "Transfer destination timed out while starting the transfer.", phase, true, true);
+        }
+        return failed("connection_failed", "Could not connect to the transfer destination.", phase);
+      }
+
+      if (!ticketResponse.ok) {
+        const { detail, message } = await this.parseErrorResponse(ticketResponse, ticketTimed.signal);
+        if (options.signal?.aborted) return cancelled();
+        if (ticketTimed.timedOut()) {
+          return failed("connection_failed", "Transfer destination timed out while starting the transfer.", phase, true, true);
+        }
+        const isOlderCompanion =
+          isLocalDrive(destinationConnectionId) && ticketResponse.status === 404 && (detail === undefined || detail === "Not Found");
+        if (isOlderCompanion) {
+          logger.warn(
+            "Cross-backend transfer destination requires Companion update",
+            {
+              direction,
+              phase,
+              category: "companion_update_required",
+              elapsedMs: Math.round(performance.now() - startedAt),
+              timedOut: false,
+            },
+            "file-browser"
+          );
+          return {
+            sourceFingerprint: null,
+            result: {
+              status: "failed",
+              replaced: false,
+              effects: { source: "unchanged", destination: "unchanged" },
+              error: { code: "unavailable", reason: "companion-update-required" },
+            },
+          };
+        }
+        if (ticketResponse.status === 401) {
+          return failed("auth_failed", message ?? "Authentication failed.", phase);
+        }
+        if (ticketResponse.status === 403) {
+          return failed("permission_denied", message ?? "Write access to the destination was denied.", phase);
+        }
+        if (ticketResponse.status === 503) {
+          return failed("destination_busy", message ?? "Too many active transfers on the destination.", phase, true);
+        }
+        return failed("destination_write_failed", message ?? `Transfer destination rejected request (${ticketResponse.status}).`, phase);
+      }
+
+      try {
+        ticketPayload = (await raceWithAbortSignal(ticketResponse.json(), ticketTimed.signal)) as {
+          ticket?: unknown;
+          max_block_size?: unknown;
+        };
+      } catch {
+        if (options.signal?.aborted) return cancelled();
+        if (ticketTimed.timedOut()) {
+          return failed("connection_failed", "Transfer destination timed out while starting the transfer.", phase, true, true);
+        }
+        return failed("protocol_error", "Transfer destination returned an invalid ticket response.", phase);
+      }
+    } finally {
+      ticketTimed.dispose();
     }
 
+    if (typeof ticketPayload.ticket !== "string" || !ticketPayload.ticket) {
+      return failed("protocol_error", "Transfer destination returned an empty transfer ticket.", phase);
+    }
+
+    phase = TRANSFER_PHASES.WS_CONNECT;
     const wsUrl = buildTransferWebSocketUrl(destBaseUrl, destSegment, ticketPayload.ticket);
     const ws = new WebSocket(wsUrl);
     ws.binaryType = "arraybuffer";
@@ -2145,11 +2489,16 @@ class ApiService {
       | { kind: "timeout" }
       | { kind: "aborted" };
 
+    type OpenOutcome = "opened" | "failed" | "timeout" | "aborted";
+
     const incomingQueue: SocketEvent[] = [];
     let waiter: ((event: SocketEvent) => void) | null = null;
     let socketClosed = false;
     let opened = false;
     let finishSent = false;
+    let sourceBlockTimer: number | null = null;
+    let sourceBlockTimedOut = false;
+    let disposeHeadersSignal: (() => void) | null = null;
 
     const pushEvent = (event: SocketEvent) => {
       if (waiter) {
@@ -2198,19 +2547,52 @@ class ApiService {
     };
 
     const sourceAbortController = new AbortController();
-    const onAbort = () => {
-      sourceAbortController.abort();
-      if (!finishSent) {
-        pushEvent({ kind: "aborted" });
-        closeSocketSafely(true);
+
+    const clearSourceBlockTimer = () => {
+      if (sourceBlockTimer !== null) {
+        window.clearTimeout(sourceBlockTimer);
+        sourceBlockTimer = null;
       }
     };
-    options.signal?.addEventListener("abort", onAbort, { once: true });
 
-    const openPromise = new Promise<boolean>((resolve) => {
+    const armSourceBlockTimer = (budgetMs: number) => {
+      clearSourceBlockTimer();
+      sourceBlockTimer = window.setTimeout(() => {
+        sourceBlockTimer = null;
+        sourceBlockTimedOut = true;
+        sourceAbortController.abort(new DOMException("Transfer source timed out.", "AbortError"));
+        closeSocketSafely(true);
+      }, budgetMs);
+    };
+
+    let openSettled = false;
+    let openTimer: number | null = null;
+    let resolveOpen!: (outcome: OpenOutcome) => void;
+    const clearOpenTimer = () => {
+      if (openTimer !== null) {
+        window.clearTimeout(openTimer);
+        openTimer = null;
+      }
+    };
+    const settleOpen = (outcome: OpenOutcome) => {
+      if (openSettled) return;
+      openSettled = true;
+      clearOpenTimer();
+      resolveOpen(outcome);
+    };
+
+    const openPromise = new Promise<OpenOutcome>((resolve) => {
+      resolveOpen = resolve;
+      openTimer = window.setTimeout(() => {
+        openTimer = null;
+        if (!opened && !openSettled) {
+          settleOpen("timeout");
+          closeSocketSafely(false);
+        }
+      }, TRANSFER_WS_CONNECT_TIMEOUT_MS);
       ws.onopen = () => {
         opened = true;
-        resolve(true);
+        settleOpen("opened");
       };
       ws.onmessage = (event: MessageEvent) => {
         if (typeof event.data !== "string") {
@@ -2234,7 +2616,7 @@ class ApiService {
       ws.onerror = () => {
         if (!opened) {
           socketClosed = true;
-          resolve(false);
+          settleOpen("failed");
         }
       };
       ws.onclose = (closeEvent: CloseEvent) => {
@@ -2243,12 +2625,28 @@ class ApiService {
           sourceAbortController.abort();
         }
         if (!opened) {
-          resolve(false);
+          settleOpen("failed");
         } else {
           pushEvent({ kind: "closed", code: closeEvent.code });
         }
       };
     });
+
+    const onAbort = () => {
+      clearSourceBlockTimer();
+      sourceAbortController.abort();
+      if (!opened) {
+        settleOpen("aborted");
+      }
+      if (!finishSent) {
+        pushEvent({ kind: "aborted" });
+        closeSocketSafely(true);
+      }
+    };
+    options.signal?.addEventListener("abort", onAbort, { once: true });
+    if (options.signal?.aborted) {
+      onAbort();
+    }
 
     const handleServerTerminalMessage = async (
       msg: Record<string, unknown>,
@@ -2259,21 +2657,34 @@ class ApiService {
       const category = typeof msg["category"] === "string" ? (msg["category"] as TransferErrorCategory) : undefined;
       const retryable = typeof msg["retryable"] === "boolean" ? msg["retryable"] : undefined;
       if (!rawResult || typeof rawResult !== "object") {
-        return failed("protocol_error", "Transfer destination returned an invalid result.", "finish");
+        return failed("protocol_error", "Transfer destination returned an invalid result.", phase);
       }
       if (httpStatus === 409 || (rawResult.status === "failed" && rawResult.error.code === "conflict")) {
-        const existingFile = await this.getFileInfo(destinationConnectionId, destinationPath).catch(() => null);
+        if (options.signal?.aborted) {
+          return cancelled();
+        }
+        const conflictTimed = createTimedSignal(options.signal, TRANSFER_METADATA_TIMEOUT_MS);
+        let existingFile: FileInfo | null = null;
+        try {
+          existingFile = await this.getFileInfo(destinationConnectionId, destinationPath, {
+            signal: conflictTimed.signal,
+            skipProactiveRefresh: authSession.hasUsableAccessToken(),
+          });
+        } catch {
+          existingFile = null;
+        } finally {
+          conflictTimed.dispose();
+        }
+        if (options.signal?.aborted) {
+          return cancelled();
+        }
         if (existingFile) {
           throw this.createTransferConflictError(existingFile, sourceInfo);
         }
       }
       const normalized = this.normalizeTransferResult(rawResult);
       if (normalized.status === "failed" && normalized.error.code === "transport" && (category || retryable !== undefined)) {
-        logger.warn(
-          "Cross-backend transfer failed",
-          { direction, phase: "destination", category: category ?? "destination_write_failed" },
-          "file-browser"
-        );
+        this.logTransferFailure(direction, phase, category ?? "destination_write_failed", startedAt, false);
         return {
           sourceFingerprint,
           result: {
@@ -2290,20 +2701,23 @@ class ApiService {
     };
 
     try {
-      const connected = await openPromise;
-      if (!connected) {
-        if (options.signal?.aborted) return cancelled();
-        return failed(
-          "websocket_upgrade_blocked",
-          "The WebSocket transfer connection could not be established after ticket issuance.",
-          "connect"
-        );
-      }
-      if (options.signal?.aborted) {
+      const connectStatus = await openPromise;
+      if (connectStatus === "aborted" || options.signal?.aborted) {
         closeSocketSafely(true);
         return cancelled();
       }
+      if (connectStatus === "timeout") {
+        return failed("connection_failed", "Transfer destination timed out while opening the transfer connection.", phase, true, true);
+      }
+      if (connectStatus !== "opened") {
+        return failed(
+          "websocket_upgrade_blocked",
+          "The WebSocket transfer connection could not be established after ticket issuance.",
+          phase
+        );
+      }
 
+      phase = TRANSFER_PHASES.AWAIT_READY;
       ws.send(
         JSON.stringify({
           type: "start",
@@ -2314,35 +2728,31 @@ class ApiService {
         })
       );
 
-      const startReply = await nextSocketEvent(INACTIVITY_TIMEOUT_MS);
+      const startReply = await nextSocketEvent(TRANSFER_START_READY_TIMEOUT_MS);
       if (startReply.kind === "aborted" || options.signal?.aborted) return cancelled();
-      if (startReply.kind === "timeout") return failed("destination_write_failed", "Transfer destination timed out before start.", "start");
-      if (startReply.kind === "closed") return failed("connection_failed", "Transfer connection closed before ready.", "start");
-      if (startReply.kind === "protocol_error") return failed("protocol_error", startReply.detail, "start");
+      if (startReply.kind === "timeout") {
+        return failed(
+          "destination_write_failed",
+          "Transfer destination timed out while preparing the file. Wait briefly and try again.",
+          phase,
+          true,
+          true
+        );
+      }
+      if (startReply.kind === "closed") return failed("connection_failed", "Transfer connection closed before ready.", phase);
+      if (startReply.kind === "protocol_error") return failed("protocol_error", startReply.detail, phase);
 
       if (startReply.data["type"] === "result") {
         return await handleServerTerminalMessage(startReply.data, null);
       }
       if (startReply.data["type"] !== "ready") {
-        return failed("protocol_error", "Unexpected start response from transfer destination.", "start");
+        return failed("protocol_error", "Unexpected start response from transfer destination.", phase);
       }
       const advertisedLimit = startReply.data["max_block_size"];
       if (typeof advertisedLimit !== "number" || !Number.isSafeInteger(advertisedLimit) || advertisedLimit < 1) {
-        return failed("protocol_error", "Transfer destination advertised an invalid block size.", "start");
+        return failed("protocol_error", "Transfer destination advertised an invalid block size.", phase);
       }
       const maxBlockSize = Math.min(advertisedLimit, MAX_BINARY_BLOCK_BYTES);
-
-      // Refresh credentials again if needed before opening the source download stream.
-      try {
-        await authSession.refreshIfNeeded();
-      } catch (error) {
-        closeSocketSafely(true);
-        return failed("auth_failed", error instanceof Error ? error.message : "Authentication refresh failed.", "download");
-      }
-      if (options.signal?.aborted) {
-        closeSocketSafely(true);
-        return cancelled();
-      }
 
       const resolveEarlyDestinationEvent = async (
         fingerprint: string | null
@@ -2355,20 +2765,84 @@ class ApiService {
           return await handleServerTerminalMessage(early.data, fingerprint);
         }
         if (early.kind === "protocol_error") {
-          return failed("protocol_error", early.detail, "stream");
+          return failed("protocol_error", early.detail, phase);
         }
-        return failed("connection_failed", "Transfer connection closed unexpectedly.", "stream");
+        return failed("connection_failed", "Transfer connection closed unexpectedly.", phase);
       };
 
+      // Bound the time to produce and send the first WebSocket frame starting at ready.
+      armSourceBlockTimer(TRANSFER_SOURCE_BLOCK_DEADLINE_MS);
+
+      // Refresh credentials again if needed before opening the source download stream.
+      phase = TRANSFER_PHASES.AUTH_REFRESH;
+      const postReadyAuth = await this.refreshTransferAuthPrePublication(
+        direction,
+        phase,
+        sourceAbortController.signal,
+        options.signal,
+        startedAt
+      );
+      if (postReadyAuth.outcome === "cancelled") {
+        closeSocketSafely(true);
+        return cancelled();
+      }
+      if (postReadyAuth.outcome === "failed") {
+        closeSocketSafely(true);
+        return { sourceFingerprint: null, result: postReadyAuth.result };
+      }
+      if (postReadyAuth.outcome === "parent_aborted") {
+        if (sourceBlockTimedOut) {
+          closeSocketSafely(true);
+          return failed(
+            "source_read_failed",
+            "Transfer source timed out while reading the file. Check the source drive or connection and try again.",
+            phase,
+            true,
+            true
+          );
+        }
+        const earlyAfterAuth = await resolveEarlyDestinationEvent(null);
+        if (earlyAfterAuth) {
+          closeSocketSafely(false);
+          return earlyAfterAuth;
+        }
+      }
+      if (options.signal?.aborted) {
+        closeSocketSafely(true);
+        return cancelled();
+      }
+      const earlyBeforeDownload = await resolveEarlyDestinationEvent(null);
+      if (earlyBeforeDownload) {
+        closeSocketSafely(false);
+        return earlyBeforeDownload;
+      }
+
+      phase = TRANSFER_PHASES.SOURCE_DOWNLOAD;
+      const headersTimed = createTimedSignal(sourceAbortController.signal, TRANSFER_SOURCE_HEADERS_TIMEOUT_MS);
+      disposeHeadersSignal = headersTimed.dispose;
       let sourceResponse: Response;
       try {
         sourceResponse = await this.fetchRawFileStream(sourceConnectionId, sourcePath, {
-          signal: sourceAbortController.signal,
+          signal: headersTimed.signal,
         });
+        // Keep the parent abort link active for body streaming; clear only the headers deadline timer.
+        headersTimed.clearTimer();
       } catch (error) {
+        headersTimed.dispose();
+        disposeHeadersSignal = null;
         if (options.signal?.aborted) {
           closeSocketSafely(true);
           return cancelled();
+        }
+        if (headersTimed.timedOut() || sourceBlockTimedOut) {
+          closeSocketSafely(true);
+          return failed(
+            "source_read_failed",
+            "Transfer source timed out while reading the file. Check the source drive or connection and try again.",
+            phase,
+            true,
+            true
+          );
         }
         const earlyOnDownloadError = await resolveEarlyDestinationEvent(null);
         if (earlyOnDownloadError) {
@@ -2379,18 +2853,18 @@ class ApiService {
         return failed(
           "source_read_failed",
           `Transfer source download failed: ${error instanceof Error ? error.message : "unknown error"}`,
-          "download"
+          phase
         );
       }
 
       const sourceFingerprint = sourceResponse.headers.get(SOURCE_FINGERPRINT_HEADER);
       if (!sourceResponse.body) {
         closeSocketSafely(true);
-        return failed("source_read_failed", "Transfer source did not return a readable stream.", "download");
+        return failed("source_read_failed", "Transfer source did not return a readable stream.", phase);
       }
 
+      phase = TRANSFER_PHASES.STREAMING;
       const reader = sourceResponse.body.getReader();
-      let bytesSent = 0;
       const pendingParts: Uint8Array[] = [];
       let pendingBytes = 0;
 
@@ -2398,26 +2872,43 @@ class ApiService {
         block: Uint8Array
       ): Promise<{ result: ContentTransferResult; sourceFingerprint: string | null } | null> => {
         if (block.byteLength === 0 || block.byteLength > maxBlockSize) {
-          return failed("protocol_error", "Internal transfer block size out of bounds.", "stream");
+          return failed("protocol_error", "Internal transfer block size out of bounds.", phase);
         }
         if (bytesSent + block.byteLength > expectedSize) {
-          return failed("source_read_failed", `Transfer source size mismatch: expected ${expectedSize} bytes but received more.`, "stream");
+          return failed("source_read_failed", `Transfer source size mismatch: expected ${expectedSize} bytes but received more.`, phase);
         }
+        clearSourceBlockTimer();
+        const sentAt = performance.now();
         bytesSent += block.byteLength;
         ws.send(block.buffer instanceof ArrayBuffer ? (block as Uint8Array<ArrayBuffer>) : new Uint8Array(block));
         const reply = await nextSocketEvent(INACTIVITY_TIMEOUT_MS);
         if (reply.kind === "aborted" || options.signal?.aborted) return cancelled();
-        if (reply.kind === "timeout")
-          return failed("destination_write_failed", "Transfer destination timed out acknowledging data.", "stream");
-        if (reply.kind === "closed") return failed("connection_failed", "Transfer connection closed before completion.", "stream");
-        if (reply.kind === "protocol_error") return failed("protocol_error", reply.detail, "stream");
+        if (reply.kind === "timeout") {
+          return failed("destination_write_failed", "Transfer destination timed out acknowledging data.", phase, true, true);
+        }
+        if (reply.kind === "closed") return failed("connection_failed", "Transfer connection closed before completion.", phase);
+        if (reply.kind === "protocol_error") return failed("protocol_error", reply.detail, phase);
         if (reply.data["type"] === "result") {
           return await handleServerTerminalMessage(reply.data, sourceFingerprint);
         }
         if (reply.data["type"] !== "ack" || reply.data["bytes_received"] !== bytesSent) {
-          return failed("protocol_error", "Transfer destination returned an invalid byte acknowledgment.", "stream");
+          return failed("protocol_error", "Transfer destination returned an invalid byte acknowledgment.", phase);
         }
         options.onProgress?.(bytesSent, expectedSize);
+        // Companion starts its inactivity timer after sending ack; SMB starts receiving while writing the block.
+        const nextBlockBudgetMs = isLocalDrive(destinationConnectionId)
+          ? TRANSFER_SOURCE_BLOCK_DEADLINE_MS
+          : (() => {
+              const ackElapsedMs = performance.now() - sentAt;
+              const remainingMs = Math.max(0, INACTIVITY_TIMEOUT_MS - ackElapsedMs);
+              return Math.min(
+                TRANSFER_SOURCE_BLOCK_DEADLINE_MS,
+                remainingMs > TRANSFER_SOURCE_DEADLINE_MARGIN_MS
+                  ? remainingMs - TRANSFER_SOURCE_DEADLINE_MARGIN_MS
+                  : Math.max(1_000, Math.floor(remainingMs / 2))
+              );
+            })();
+        armSourceBlockTimer(nextBlockBudgetMs);
         return null;
       };
 
@@ -2445,17 +2936,37 @@ class ApiService {
             closeSocketSafely(true);
             return cancelled();
           }
+          if (sourceBlockTimedOut) {
+            closeSocketSafely(true);
+            return failed(
+              "source_read_failed",
+              "Transfer source timed out while reading the file. Check the source drive or connection and try again.",
+              phase,
+              true,
+              true
+            );
+          }
           // Check if the destination already sent an early terminal message or closed.
           const earlyBeforeRead = await resolveEarlyDestinationEvent(sourceFingerprint);
           if (earlyBeforeRead) return earlyBeforeRead;
 
           let readResult: ReadableStreamReadResult<Uint8Array>;
           try {
-            readResult = await reader.read();
+            readResult = await raceWithAbortSignal(reader.read(), sourceAbortController.signal);
           } catch (error) {
             if (options.signal?.aborted) {
               closeSocketSafely(true);
               return cancelled();
+            }
+            if (sourceBlockTimedOut) {
+              closeSocketSafely(true);
+              return failed(
+                "source_read_failed",
+                "Transfer source timed out while reading the file. Check the source drive or connection and try again.",
+                phase,
+                true,
+                true
+              );
             }
             const earlyOnReadError = await resolveEarlyDestinationEvent(sourceFingerprint);
             if (earlyOnReadError) {
@@ -2466,7 +2977,7 @@ class ApiService {
             return failed(
               "source_read_failed",
               `Transfer source stream failed: ${error instanceof Error ? error.message : "unknown error"}`,
-              "stream"
+              phase
             );
           }
 
@@ -2504,15 +3015,17 @@ class ApiService {
           if (earlyResult) return earlyResult;
         }
       } finally {
+        clearSourceBlockTimer();
         await reader.cancel().catch(() => undefined);
       }
 
+      phase = TRANSFER_PHASES.FINISH;
       if (bytesSent !== expectedSize) {
         closeSocketSafely(true);
         return failed(
           "source_read_failed",
           `Transfer source size mismatch: expected ${expectedSize} bytes but received ${bytesSent} bytes.`,
-          "finish"
+          phase
         );
       }
 
@@ -2528,7 +3041,13 @@ class ApiService {
       if (finalEvent.kind !== "message" || finalEvent.data["type"] !== "result") {
         logger.warn(
           "Cross-backend transfer publication confirmation lost",
-          { direction, phase: "finish", category: "destination_write_failed" },
+          {
+            direction,
+            phase,
+            category: "destination_write_failed",
+            elapsedMs: Math.round(performance.now() - startedAt),
+            timedOut: finalEvent.kind === "timeout",
+          },
           "file-browser"
         );
         return {
@@ -2543,6 +3062,10 @@ class ApiService {
       }
       return await handleServerTerminalMessage(finalEvent.data, sourceFingerprint);
     } finally {
+      clearOpenTimer();
+      clearSourceBlockTimer();
+      disposeHeadersSignal?.();
+      disposeHeadersSignal = null;
       options.signal?.removeEventListener("abort", onAbort);
       sourceAbortController.abort();
       closeSocketSafely(false);
@@ -2555,7 +3078,8 @@ class ApiService {
     sourcePath: string,
     sourceFingerprint: string | null,
     destinationResult: Extract<ContentTransferResult, { status: "completed" }>,
-    signal?: AbortSignal
+    signal: AbortSignal | undefined,
+    startedAt: number
   ): Promise<ContentTransferResult> {
     const retained = (detail: string): ContentTransferResult => ({
       status: "completed_with_source_retained",
@@ -2564,10 +3088,16 @@ class ApiService {
       error: { code: "source_delete_failed", detail },
     });
 
-    const uncertain = (): ContentTransferResult => {
+    const uncertain = (timedOut = false): ContentTransferResult => {
       logger.warn(
         "Cross-backend move source deletion outcome uncertain",
-        { direction, phase: "remove_source", category: "source_read_failed" },
+        {
+          direction,
+          phase: TRANSFER_PHASES.REMOVE_SOURCE,
+          category: "source_read_failed",
+          elapsedMs: Math.round(performance.now() - startedAt),
+          timedOut,
+        },
         "file-browser"
       );
       return {
@@ -2586,13 +3116,28 @@ class ApiService {
     }
 
     if (!isLocalDrive(sourceConnectionId)) {
+      const authTimed = createTimedSignal(signal, OIDC_REFRESH_REQUEST_TIMEOUT_MS);
       try {
-        await authSession.refreshIfNeeded();
-      } catch {
-        return retained("The copy succeeded, and the original file was kept because authentication could not be refreshed.");
+        await authSession.refreshIfNeeded({ signal: authTimed.signal });
+      } catch (error) {
+        if (signal?.aborted) {
+          return retained("Move was cancelled after destination publication; the original file was kept.");
+        }
+        const canContinueWithCurrentToken =
+          (authTimed.timedOut() ||
+            (error instanceof AuthSessionError && (error.code === "transient" || error.code === "refresh-uncertain"))) &&
+          authSession.hasUsableAccessToken();
+        if (!canContinueWithCurrentToken) {
+          return retained("The copy succeeded, and the original file was kept because authentication could not be refreshed.");
+        }
+      } finally {
+        authTimed.dispose();
       }
       if (signal?.aborted) {
         return retained("Move was cancelled after destination publication; the original file was kept.");
+      }
+      if (authSession.getState() === "refresh-uncertain" && !authSession.hasUsableAccessToken()) {
+        return retained("The copy succeeded, and the original file was kept because authentication could not be refreshed.");
       }
     }
 
@@ -2607,54 +3152,81 @@ class ApiService {
       return retained("Move was cancelled after destination publication; the original file was kept.");
     }
 
-    let response: Response;
+    const deleteTimed = createTimedSignal(undefined, TRANSFER_VERIFIED_DELETE_TIMEOUT_MS);
     try {
-      response = await fetch(deleteUrl, {
-        method: "POST",
-        redirect: "manual",
-        headers: { ...headers, "Content-Type": "application/json" },
-        body: JSON.stringify({ path: sourcePath, fingerprint: sourceFingerprint }),
-      });
-    } catch {
-      return uncertain();
-    }
-
-    if (response.status === 204 && response.type !== "opaqueredirect") {
-      return { ...destinationResult, effects: { source: "mutated", destination: "mutated" } };
-    }
-    if (response.type === "opaqueredirect" || response.ok || (response.status >= 300 && response.status < 400)) {
-      return uncertain();
-    }
-
-    const { detail, code, message } = await this.parseErrorResponse(response);
-    const isOlderCompanionMissingRoute =
-      isLocalDrive(sourceConnectionId) && response.status === 404 && (detail === undefined || detail === "Not Found");
-    if (isOlderCompanionMissingRoute) {
-      return retained("The copy succeeded, and the original file was kept because Companion needs an update.");
-    }
-    if (response.status === 403 || response.status === 401 || response.status === 400) {
-      return retained(message ?? "The copy succeeded, and the original file was kept.");
-    }
-    if (response.status === 409) {
-      if (code && VERIFIED_DELETE_UNCERTAIN_CODES.has(code)) {
-        return uncertain();
+      let response: Response;
+      try {
+        response = await fetch(deleteUrl, {
+          method: "POST",
+          redirect: "manual",
+          headers: { ...headers, "Content-Type": "application/json" },
+          body: JSON.stringify({ path: sourcePath, fingerprint: sourceFingerprint }),
+          signal: deleteTimed.signal,
+        });
+      } catch {
+        return uncertain(deleteTimed.timedOut());
       }
-      if (code && VERIFIED_DELETE_CONFIRMED_UNCHANGED_CODES.has(code)) {
-        return retained(message ?? "The copy succeeded, and the original file was kept because it changed.");
+
+      if (response.status === 204 && response.type !== "opaqueredirect") {
+        return { ...destinationResult, effects: { source: "mutated", destination: "mutated" } };
       }
+      if (response.type === "opaqueredirect" || response.ok || (response.status >= 300 && response.status < 400)) {
+        return uncertain(false);
+      }
+
+      const { detail, code, message } = await this.parseErrorResponse(response, deleteTimed.signal);
+      if (deleteTimed.timedOut()) {
+        return uncertain(true);
+      }
+      const isOlderCompanionMissingRoute =
+        isLocalDrive(sourceConnectionId) && response.status === 404 && (detail === undefined || detail === "Not Found");
+      if (isOlderCompanionMissingRoute) {
+        return retained("The copy succeeded, and the original file was kept because Companion needs an update.");
+      }
+      if (response.status === 403 || response.status === 401 || response.status === 400) {
+        return retained(message ?? "The copy succeeded, and the original file was kept.");
+      }
+      if (response.status === 409) {
+        if (code && VERIFIED_DELETE_UNCERTAIN_CODES.has(code)) {
+          return uncertain(false);
+        }
+        if (code && VERIFIED_DELETE_CONFIRMED_UNCHANGED_CODES.has(code)) {
+          return retained(message ?? "The copy succeeded, and the original file was kept because it changed.");
+        }
+      }
+      return uncertain(false);
+    } finally {
+      deleteTimed.dispose();
     }
-    return uncertain();
   }
 
   private async resolveTransferResponse(
     destinationResponse: Response,
     destinationConnectionId: string,
     destinationPath: string,
-    sourceInfo: FileInfo
+    sourceInfo: FileInfo,
+    signal?: AbortSignal
   ): Promise<ContentTransferResult> {
     if (!destinationResponse.ok) {
       if (destinationResponse.status === 409) {
-        const existingFile = await this.getFileInfo(destinationConnectionId, destinationPath).catch(() => null);
+        if (signal?.aborted) {
+          return { status: "cancelled", replaced: false, effects: { source: "unchanged", destination: "unchanged" } };
+        }
+        const conflictTimed = createTimedSignal(signal, TRANSFER_METADATA_TIMEOUT_MS);
+        let existingFile: FileInfo | null = null;
+        try {
+          existingFile = await this.getFileInfo(destinationConnectionId, destinationPath, {
+            signal: conflictTimed.signal,
+            skipProactiveRefresh: authSession.hasUsableAccessToken(),
+          });
+        } catch {
+          existingFile = null;
+        } finally {
+          conflictTimed.dispose();
+        }
+        if (signal?.aborted) {
+          return { status: "cancelled", replaced: false, effects: { source: "unchanged", destination: "unchanged" } };
+        }
         if (existingFile) {
           throw this.createTransferConflictError(existingFile, sourceInfo);
         }

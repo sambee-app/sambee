@@ -20,6 +20,7 @@ What improved:
 - Streams files larger than 4 GiB with flat memory usage in the browser, backend, and Companion instead of buffering whole files in memory.
 - Protects cross-backend moves with handle-verified file deletion so a source file that changed after it was read is kept instead of silently deleted.
 - Distinguishes outdated Companion versions, blocked reverse-proxy WebSocket upgrades, connection failures, and retained source files with clear, actionable messages.
+- Bounds cross-backend transfer steps and OIDC token refreshes with clear timeouts and responsive pre-commit cancellation on both SMB shares and local drives, so stalled connections fail faster with clearer errors and separate temporary authentication outages from expired sign-ins.
 
 ### Icons
 

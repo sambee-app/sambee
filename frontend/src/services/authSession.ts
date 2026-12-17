@@ -20,6 +20,40 @@ const REFRESH_SAFETY_MARGIN_MS = 5 * 60_000;
 const REFRESH_JITTER_RATIO = 0.05;
 const REFRESH_RETRY_DELAY_MS = 30_000;
 const MAX_REFRESH_DELAY_MS = 2_147_483_647;
+export const OIDC_REFRESH_REQUEST_TIMEOUT_MS = 45_000;
+export const OIDC_REFRESH_LOCK_TIMEOUT_MS = 50_000;
+
+function createAbortError(reason?: unknown): DOMException {
+  if (reason instanceof DOMException && reason.name === "AbortError") {
+    return reason;
+  }
+  return new DOMException("The operation was aborted.", "AbortError");
+}
+
+function awaitWithAbortSignal<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) {
+    return promise;
+  }
+  if (signal.aborted) {
+    return Promise.reject(createAbortError(signal.reason));
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => {
+      reject(createAbortError(signal.reason));
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (error) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(error);
+      }
+    );
+  });
+}
 
 export class AuthSessionError extends Error {
   constructor(
@@ -46,7 +80,11 @@ export class AuthSessionManager {
   private refreshAt: number | null = null;
   private refreshGeneration: number | null = null;
   private readonly refreshChannel: BroadcastChannel | null;
-  private readonly refreshClient = axios.create({ baseURL: API_BASE_URL, withCredentials: true });
+  private readonly refreshClient = axios.create({
+    baseURL: API_BASE_URL,
+    withCredentials: true,
+    timeout: OIDC_REFRESH_REQUEST_TIMEOUT_MS,
+  });
   private readonly clearListeners = new Set<() => void>();
   private readonly identityListeners = new Set<(identity: AuthIdentity) => void>();
   private readonly bootstrapListeners = new Set<() => void>();
@@ -187,23 +225,31 @@ export class AuthSessionManager {
     return this.bootstrapPromise;
   }
 
-  async requestRefresh(options?: { newLogin?: boolean }): Promise<AuthToken> {
+  async requestRefresh(options?: { newLogin?: boolean; signal?: AbortSignal }): Promise<AuthToken> {
+    if (options?.signal?.aborted) {
+      throw createAbortError(options.signal.reason);
+    }
     if (options?.newLogin) {
       this.beginNewLogin();
       this.clear();
     }
-    if (this.refreshPromise) {
-      return this.refreshPromise;
+    let refresh = this.refreshPromise;
+    if (!refresh) {
+      const generation = this.loginGeneration;
+      refresh = this.performRefresh(generation).finally(() => {
+        if (this.refreshPromise === refresh) this.refreshPromise = null;
+      });
+      // Prevent an unhandled rejection if the initiating caller aborts before the shared refresh settles.
+      void refresh.catch(() => undefined);
+      this.refreshPromise = refresh;
     }
-    const generation = this.loginGeneration;
-    const refresh = this.performRefresh(generation).finally(() => {
-      if (this.refreshPromise === refresh) this.refreshPromise = null;
-    });
-    this.refreshPromise = refresh;
-    return refresh;
+    return awaitWithAbortSignal(refresh, options?.signal);
   }
 
-  async refreshIfNeeded(): Promise<void> {
+  async refreshIfNeeded(options?: { signal?: AbortSignal }): Promise<void> {
+    if (options?.signal?.aborted) {
+      throw createAbortError(options.signal.reason);
+    }
     if (this.sessionDeadline !== null && this.sessionDeadline <= Date.now()) {
       this.requireReauthentication();
     }
@@ -214,7 +260,7 @@ export class AuthSessionManager {
       return;
     }
     if (this.expiresAt - Date.now() <= REFRESH_SAFETY_MARGIN_MS) {
-      await this.requestRefresh();
+      await this.requestRefresh(options?.signal ? { signal: options.signal } : undefined);
     }
   }
 
@@ -230,7 +276,42 @@ export class AuthSessionManager {
 
   private async performRefresh(generation: number): Promise<AuthToken> {
     if (typeof navigator !== "undefined" && "locks" in navigator) {
-      return navigator.locks.request("sambee-oidc-refresh", { mode: "exclusive" }, () => this.performRefreshRequest(generation));
+      const tokenBeforeRefresh = this.accessToken;
+      const lockController = new AbortController();
+      let lockTimedOut = false;
+      let lockTimer: number | null = window.setTimeout(() => {
+        lockTimer = null;
+        lockTimedOut = true;
+        lockController.abort(createAbortError());
+      }, OIDC_REFRESH_LOCK_TIMEOUT_MS);
+      const clearLockTimer = () => {
+        if (lockTimer !== null) {
+          window.clearTimeout(lockTimer);
+          lockTimer = null;
+        }
+      };
+      try {
+        return await navigator.locks.request("sambee-oidc-refresh", { mode: "exclusive", signal: lockController.signal }, () => {
+          clearLockTimer();
+          return this.performRefreshRequest(generation);
+        });
+      } catch (error) {
+        clearLockTimer();
+        if (lockTimedOut) {
+          if (generation !== this.loginGeneration) {
+            throw new AuthSessionError("unauthenticated", "An earlier refresh was superseded by a new sign-in.");
+          }
+          if (this.accessToken !== tokenBeforeRefresh) {
+            throw new AuthSessionError("transient", "The authentication service is unavailable.");
+          }
+          this.state = "transiently-unavailable";
+          this.scheduleRefresh(REFRESH_RETRY_DELAY_MS);
+          throw new AuthSessionError("transient", "The authentication service is unavailable.");
+        }
+        throw error;
+      } finally {
+        clearLockTimer();
+      }
     }
     return this.performRefreshRequest(generation);
   }

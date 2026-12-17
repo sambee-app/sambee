@@ -1513,6 +1513,7 @@
   "fileBrowser.copyMove.errorConnectionFailed": "9bf17f419cf75d005dd9def91286a9e6638efb763478c1b19e28ebe45d4f9798",
   "fileBrowser.copyMove.errorDestinationBusy": "f950cdcc722b9cbda4f8f49f311c906e833f316141e79f3c7248ad5d3e0e09e7",
   "fileBrowser.copyMove.errorAuthFailed": "ee1b526688b2845eb8005ce57aba9cf6c7872ba143f3daf5e3f866fb9c3647b5",
+  "fileBrowser.copyMove.errorAuthTemporarilyUnavailable": "b2019a97de55a1621f90c41f018c298345f862a2ca6184cc4aa83ff73baf8b80",
   "fileBrowser.copyMove.errorPermissionDenied": "390a2f1fe5947670f7b9b2dc0f6edabb04675b3df2fcbdafcf3da84fe2474824",
   "fileBrowser.copyMove.warningSourceRetained": "b89777d818a823659a2b09816966ac08b5ae5c23e1ab90aaef27a8cd84855bbe",
   "fileBrowser.copyMove.errorOutcomeUnknownPublication": "25625fc6eddfe0794b7226943de11a7dc070037b4799976fef4075c060f836dd",

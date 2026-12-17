@@ -1815,7 +1815,6 @@ class SMBBackend(StorageBackend):
                     diagnostics=pool.connection_diagnostics(self._connection_cache),
                 )
             except (asyncio.TimeoutError, asyncio.CancelledError) as error:
-                await pool.retain_connection_until_future_complete(self._connection_cache, open_future)
 
                 async def _dispose_late_delete_open() -> None:
                     try:
@@ -1823,11 +1822,18 @@ class SMBBackend(StorageBackend):
                     except Exception:
                         return
                     try:
-                        await loop.run_in_executor(None, late_handle.close)
+                        await self._run_blocking_smb_operation(
+                            "close late verified-delete target",
+                            late_handle.close,
+                            SMB_FILE_CLOSE_TIMEOUT_SECONDS,
+                            smb_path=smb_path,
+                        )
                     except Exception:
                         logger.warning("Failed to close late SMB verified-delete handle.", exc_info=True)
 
-                _retain_move_cleanup(asyncio.create_task(_dispose_late_delete_open()))
+                dispose_task = asyncio.create_task(_dispose_late_delete_open())
+                _retain_move_cleanup(dispose_task)
+                await pool.retain_connection_until_future_complete(self._connection_cache, dispose_task)
                 if isinstance(error, asyncio.TimeoutError):
                     try:
                         await self._invalidate_pooled_connection("timeout during open_verified_delete_target", abort=True)
@@ -2651,28 +2657,71 @@ class SMBBackend(StorageBackend):
                         diagnostics=pool.connection_diagnostics(self._connection_cache),
                     )
                 except (asyncio.TimeoutError, asyncio.CancelledError) as error:
-                    await pool.retain_connection_until_future_complete(self._connection_cache, open_future)
 
                     async def _dispose_late_stage_open() -> None:
                         try:
                             late_handle = await wait_for_worker(open_future)
                         except Exception:
                             return
+                        use_fresh_connection = False
                         try:
-                            await loop.run_in_executor(None, late_handle.close)
+                            await self._run_blocking_smb_operation(
+                                "close late transfer stage",
+                                late_handle.close,
+                                SMB_FILE_CLOSE_TIMEOUT_SECONDS,
+                                smb_path=smb_stage_path,
+                            )
+                        except TimeoutError:
+                            logger.warning(
+                                "Late SMB transfer stage handle close timed out; temporary stage file may remain in place.",
+                                exc_info=True,
+                            )
+                            return
+                        except SMBConnectionRetired:
+                            # Handle closed on an already-aborting generation; remove the stage on a fresh pooled connection.
+                            use_fresh_connection = True
                         except Exception:
                             logger.warning("Late SMB transfer stage handle close failed.", exc_info=True)
+                            use_fresh_connection = pool.generation_aborting(self._connection_cache)
                         try:
-                            await loop.run_in_executor(
-                                None,
-                                lambda: smbclient.remove(smb_stage_path, **self._smb_auth_kwargs()),
-                            )
+                            if use_fresh_connection:
+                                use_shared_context = (
+                                    self._connection_context_key is not None
+                                    and get_smb_connection_cache(self._connection_context_key) is not self._connection_cache
+                                )
+                                cleanup_backend = SMBBackend(
+                                    host=self.host,
+                                    share_name=self.share_name,
+                                    username=self.username,
+                                    password=self.password,
+                                    port=self.port,
+                                    path_prefix=self._path_prefix or "/",
+                                    connection_context_key=self._connection_context_key if use_shared_context else None,
+                                    close_connection_cache_on_disconnect=not use_shared_context,
+                                )
+                                try:
+                                    await cleanup_backend.remove_file(stage_path)
+                                finally:
+                                    await cleanup_backend.disconnect()
+                            else:
+                                await self._run_blocking_smb_operation(
+                                    "discard late transfer stage",
+                                    lambda: smbclient.remove(smb_stage_path, **self._smb_auth_kwargs()),
+                                    SMB_DELETE_TIMEOUT_SECONDS,
+                                    smb_path=smb_stage_path,
+                                    mutation_paths=(smb_stage_path,),
+                                )
                         except FileNotFoundError:
                             pass
                         except Exception:
-                            logger.warning("Late SMB transfer stage removal failed.", exc_info=True)
+                            logger.warning(
+                                "Late SMB transfer stage removal failed; temporary stage file may remain in place.",
+                                exc_info=True,
+                            )
 
-                    _retain_move_cleanup(asyncio.create_task(_dispose_late_stage_open()))
+                    dispose_task = asyncio.create_task(_dispose_late_stage_open())
+                    _retain_move_cleanup(dispose_task)
+                    await pool.retain_connection_until_future_complete(self._connection_cache, dispose_task)
                     if isinstance(error, asyncio.TimeoutError):
                         try:
                             await self._invalidate_pooled_connection("timeout during open transfer stage", abort=True)
@@ -2769,21 +2818,20 @@ class SMBBackend(StorageBackend):
                 raise FileExistsError(f"Destination already exists: {path}") from error
             raise
         finally:
-            if not committed and not publication_uncertain and stage_opened:
-                cleanup_task = asyncio.create_task(remove_stage())
-                _retain_move_cleanup(cleanup_task)
-                try:
+            try:
+                if not committed and not publication_uncertain and stage_opened:
+                    cleanup_task = asyncio.create_task(remove_stage())
+                    _retain_move_cleanup(cleanup_task)
                     await asyncio.shield(cleanup_task)
-                except asyncio.CancelledError:
-                    pass
-            logger.info(
-                "SMB transfer staging: bytes=%s, write_calls=%s, smb_write_ms=%.0f, total_ms=%.0f, committed=%s",
-                bytes_written,
-                write_calls,
-                write_seconds * 1000,
-                (monotonic() - started_at) * 1000,
-                committed,
-            )
+            finally:
+                logger.info(
+                    "SMB transfer staging: bytes=%s, write_calls=%s, smb_write_ms=%.0f, total_ms=%.0f, committed=%s",
+                    bytes_written,
+                    write_calls,
+                    write_seconds * 1000,
+                    (monotonic() - started_at) * 1000,
+                    committed,
+                )
 
     async def stage_and_publish_native_edit_from_stream(
         self,

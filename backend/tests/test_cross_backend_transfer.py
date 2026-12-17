@@ -37,6 +37,7 @@ from app.models.system_settings import SystemSetting
 from app.models.user import User
 from app.services.cross_backend_transfer import (
     TransferTicketStore,
+    build_share_concurrency_key,
     normalize_origin,
     transfer_ticket_store,
 )
@@ -1008,3 +1009,721 @@ async def test_smb_remove_verified_file_closes_late_handle_after_cancel_during_o
         assert await asyncio.to_thread(late_closed.wait, 5.0)
 
     fake_pool.retain_connection_until_future_complete.assert_awaited_once()
+
+
+class _SingleOwnerTestWebSocket:
+    """Async WebSocket double that fails if two coroutines call receive() concurrently."""
+
+    def __init__(
+        self,
+        *,
+        ticket: str,
+        origin: str = ALLOWED_ORIGIN,
+        accept_error: Exception | None = None,
+    ) -> None:
+        self.query_params = {"ticket": ticket}
+        self.headers = {"origin": origin, "host": "testserver"}
+        self.url = MagicMock(netloc="testserver")
+        self.app = MagicMock()
+        self.accept_error = accept_error
+        self.accepted = False
+        self.close_calls: list[tuple[int, str | None]] = []
+        self.sent_json: list[dict[str, Any]] = []
+        self.active_receivers = 0
+        self.max_concurrent_receivers = 0
+        self.receive_cancelled_count = 0
+        self.receive_active_on_send_result: list[int] = []
+        self._incoming: asyncio.Queue[dict[str, Any] | BaseException] = asyncio.Queue()
+
+    def push_json(self, payload: dict[str, Any]) -> None:
+        self._incoming.put_nowait({"type": "websocket.receive", "text": json.dumps(payload)})
+
+    def push_bytes(self, data: bytes) -> None:
+        self._incoming.put_nowait({"type": "websocket.receive", "bytes": data})
+
+    def push_disconnect(self) -> None:
+        self._incoming.put_nowait({"type": "websocket.disconnect", "code": 1006})
+
+    async def accept(self) -> None:
+        if self.accept_error is not None:
+            raise self.accept_error
+        self.accepted = True
+
+    async def receive(self) -> dict[str, Any]:
+        self.active_receivers += 1
+        self.max_concurrent_receivers = max(self.max_concurrent_receivers, self.active_receivers)
+        assert self.active_receivers == 1, "Concurrent websocket.receive() detected"
+        try:
+            item = await self._incoming.get()
+            if isinstance(item, BaseException):
+                raise item
+            return item
+        except asyncio.CancelledError:
+            self.receive_cancelled_count += 1
+            raise
+        finally:
+            self.active_receivers -= 1
+
+    async def send_json(self, data: dict[str, Any]) -> None:
+        if data.get("type") == "result":
+            self.receive_active_on_send_result.append(self.active_receivers)
+        self.sent_json.append(data)
+
+    async def close(self, code: int = 1000, reason: str | None = None) -> None:
+        self.close_calls.append((code, reason))
+
+
+def _issue_direct_ticket(user: User, connection: Connection) -> tuple[str, str]:
+    from app.core.security import BrowserAuthentication
+
+    share_key = build_share_concurrency_key(connection)
+    issued = transfer_ticket_store.issue_ticket(
+        origin=ALLOWED_ORIGIN,
+        connection=connection,
+        authentication=BrowserAuthentication(
+            user=user,
+            oidc_browser_session_id=None,
+            authentication_enforced=True,
+            token_version_current=True,
+        ),
+    )
+    return issued.ticket_id, share_key
+
+
+@pytest.mark.asyncio
+async def test_ws_accept_failure_releases_slot_without_closing_unaccepted_socket(
+    session: Session,
+    admin_user: User,
+    test_connection: Connection,
+) -> None:
+    """An exception or disconnect during websocket.accept() releases the ticket slot and skips close()."""
+    from contextlib import contextmanager
+
+    from app.api.browser import transfer_ws_endpoint
+
+    ticket, share_key = _issue_direct_ticket(admin_user, test_connection)
+    ws = _SingleOwnerTestWebSocket(ticket=ticket, accept_error=WebSocketDisconnect(code=1006))
+
+    @contextmanager
+    def _fake_session(_ws: Any) -> Any:
+        yield session
+
+    with (
+        patch("app.api.browser._open_websocket_session", side_effect=_fake_session),
+        pytest.raises(WebSocketDisconnect),
+    ):
+        await transfer_ws_endpoint(ws, test_connection.id)  # type: ignore[arg-type]
+
+    assert ws.accepted is False
+    assert ws.close_calls == []
+    assert transfer_ticket_store.active_count_for_share(share_key) == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["cancel", "disconnect"])
+async def test_ws_pre_ready_cancel_and_disconnect_before_handoff(
+    session: Session,
+    admin_user: User,
+    test_connection: Connection,
+    mode: str,
+) -> None:
+    """Pre-ready cancel or disconnect stops blocked SMB preparation without sending ready and releases the slot."""
+    from contextlib import contextmanager
+
+    from app.api.browser import transfer_ws_endpoint
+
+    ticket, share_key = _issue_direct_ticket(admin_user, test_connection)
+    ws = _SingleOwnerTestWebSocket(ticket=ticket)
+    ws.push_json(
+        {
+            "type": "start",
+            "path": "slow.bin",
+            "expected_size": 4,
+            "target_resolution_policy": "ask",
+        }
+    )
+
+    entered_stage_open = asyncio.Event()
+    cleanup_ran = False
+
+    class _BlockedPreReadyBackend(_FakeTransferSMBBackend):
+        async def stage_and_commit_new_file_from_stream(self, path: str, stream: Any, **kwargs: Any) -> int:
+            nonlocal cleanup_ran
+            entered_stage_open.set()
+            try:
+                await asyncio.Future()
+            finally:
+                cleanup_ran = True
+                self.stage_discarded.append(path)
+
+    fake_backend = _BlockedPreReadyBackend()
+
+    @contextmanager
+    def _fake_session(_ws: Any) -> Any:
+        yield session
+
+    with (
+        patch("app.api.browser._open_websocket_session", side_effect=_fake_session),
+        patch("app.api.browser.SMBBackend", return_value=fake_backend),
+    ):
+        endpoint_task = asyncio.create_task(transfer_ws_endpoint(ws, test_connection.id))  # type: ignore[arg-type]
+        await asyncio.wait_for(entered_stage_open.wait(), timeout=2.0)
+        assert transfer_ticket_store.active_count_for_share(share_key) == 1
+
+        if mode == "cancel":
+            ws.push_json({"type": "cancel"})
+        else:
+            ws.push_disconnect()
+
+        await asyncio.wait_for(endpoint_task, timeout=2.0)
+
+    assert cleanup_ran is True
+    assert fake_backend.stage_discarded == ["slow.bin"]
+    assert all(msg.get("type") != "ready" for msg in ws.sent_json)
+    assert ws.max_concurrent_receivers == 1
+    assert transfer_ticket_store.active_count_for_share(share_key) == 0
+    if mode == "cancel":
+        assert len(ws.sent_json) == 1
+        assert ws.sent_json[0]["type"] == "result"
+        assert ws.sent_json[0]["result"]["status"] == "cancelled"
+        assert ws.receive_active_on_send_result == [0]
+    else:
+        assert ws.sent_json == []
+        assert ws.close_calls == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["happy", "cancel_after_ready"])
+async def test_ws_post_handoff_happy_path_and_cancel_single_owner_receive(
+    session: Session,
+    admin_user: User,
+    test_connection: Connection,
+    mode: str,
+) -> None:
+    """Transition from pre-ready watcher to post-ready reader never overlaps websocket.receive()."""
+    from contextlib import contextmanager
+
+    from app.api.browser import transfer_ws_endpoint
+
+    ticket, share_key = _issue_direct_ticket(admin_user, test_connection)
+    ws = _SingleOwnerTestWebSocket(ticket=ticket)
+    ws.push_json(
+        {
+            "type": "start",
+            "path": "handoff.bin",
+            "expected_size": 4,
+            "target_resolution_policy": "ask",
+        }
+    )
+
+    ready_seen = asyncio.Event()
+    original_send_json = ws.send_json
+
+    async def _observing_send_json(data: dict[str, Any]) -> None:
+        await original_send_json(data)
+        if data.get("type") == "ready":
+            ready_seen.set()
+
+    ws.send_json = _observing_send_json  # type: ignore[method-assign]
+    fake_backend = _FakeTransferSMBBackend()
+
+    @contextmanager
+    def _fake_session(_ws: Any) -> Any:
+        yield session
+
+    with (
+        patch("app.api.browser._open_websocket_session", side_effect=_fake_session),
+        patch("app.api.browser.SMBBackend", return_value=fake_backend),
+    ):
+        endpoint_task = asyncio.create_task(transfer_ws_endpoint(ws, test_connection.id))  # type: ignore[arg-type]
+        await asyncio.wait_for(ready_seen.wait(), timeout=2.0)
+
+        if mode == "happy":
+            ws.push_bytes(b"data")
+            ws.push_json({"type": "finish", "bytes_sent": 4})
+        else:
+            ws.push_json({"type": "cancel"})
+
+        await asyncio.wait_for(endpoint_task, timeout=2.0)
+
+    assert ws.max_concurrent_receivers == 1
+    assert transfer_ticket_store.active_count_for_share(share_key) == 0
+    if mode == "happy":
+        assert fake_backend.files["handoff.bin"] == b"data"
+        assert ws.sent_json[-1]["result"]["status"] == "completed"
+    else:
+        assert fake_backend.stage_discarded == ["handoff.bin"]
+        assert ws.sent_json[-1]["result"]["status"] == "cancelled"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case", ["conflict", "skip", "smb_error"])
+async def test_ws_pre_ready_conflict_skip_and_error_stop_watcher_cleanly(
+    session: Session,
+    admin_user: User,
+    test_connection: Connection,
+    case: str,
+) -> None:
+    """Pre-ready conflict, skip, or SMB error stops and awaits pre_ready_watcher before sending result."""
+    from contextlib import contextmanager
+
+    from app.api.browser import transfer_ws_endpoint
+
+    ticket, share_key = _issue_direct_ticket(admin_user, test_connection)
+    ws = _SingleOwnerTestWebSocket(ticket=ticket)
+    policy = "skip" if case == "skip" else "ask"
+    ws.push_json(
+        {
+            "type": "start",
+            "path": "existing.bin",
+            "expected_size": 4,
+            "target_resolution_policy": policy,
+        }
+    )
+
+    fake_backend = _FakeTransferSMBBackend()
+    if case in ("conflict", "skip"):
+        fake_backend.files["existing.bin"] = b"old!"
+    else:
+        fake_backend.stage_open_error = SMBTransferStageError("Stage open failed")
+
+    @contextmanager
+    def _fake_session(_ws: Any) -> Any:
+        yield session
+
+    with (
+        patch("app.api.browser._open_websocket_session", side_effect=_fake_session),
+        patch("app.api.browser.SMBBackend", return_value=fake_backend),
+    ):
+        await asyncio.wait_for(transfer_ws_endpoint(ws, test_connection.id), timeout=2.0)  # type: ignore[arg-type]
+
+    assert ws.max_concurrent_receivers == 1
+    assert ws.active_receivers == 0
+    assert ws.receive_active_on_send_result == [0]
+    assert transfer_ticket_store.active_count_for_share(share_key) == 0
+    assert len(ws.sent_json) == 1
+    if case == "conflict":
+        assert ws.sent_json[0]["http_status"] == 409
+    elif case == "skip":
+        assert ws.sent_json[0]["result"]["status"] == "skipped"
+    else:
+        assert ws.sent_json[0]["category"] == "destination_write_failed"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("with_client_cancel_first", [False, True])
+async def test_ws_outer_endpoint_shutdown_propagates_cancelled_error_and_releases_slot(
+    session: Session,
+    admin_user: User,
+    test_connection: Connection,
+    with_client_cancel_first: bool,
+) -> None:
+    """Outer shutdown propagates CancelledError even after watcher_outcome is set, never sends ready, and releases the slot."""
+    from contextlib import contextmanager
+
+    from app.api.browser import transfer_ws_endpoint
+
+    ticket, share_key = _issue_direct_ticket(admin_user, test_connection)
+    ws = _SingleOwnerTestWebSocket(ticket=ticket)
+    ws.push_json(
+        {
+            "type": "start",
+            "path": "shutdown.bin",
+            "expected_size": 4,
+            "target_resolution_policy": "ask",
+        }
+    )
+
+    entered_pre_ready = asyncio.Event()
+    entered_shielded_cleanup = asyncio.Event()
+    allow_cleanup_finish = asyncio.Event()
+    publish_cancelled = False
+
+    class _ShutdownTestBackend(_FakeTransferSMBBackend):
+        async def stage_and_commit_new_file_from_stream(self, path: str, stream: Any, **kwargs: Any) -> int:
+            nonlocal publish_cancelled
+            entered_pre_ready.set()
+            try:
+                await asyncio.Future()
+            except asyncio.CancelledError:
+                publish_cancelled = True
+                if with_client_cancel_first:
+                    entered_shielded_cleanup.set()
+                    await asyncio.shield(allow_cleanup_finish.wait())
+                raise
+
+    fake_backend = _ShutdownTestBackend()
+
+    @contextmanager
+    def _fake_session(_ws: Any) -> Any:
+        yield session
+
+    with (
+        patch("app.api.browser._open_websocket_session", side_effect=_fake_session),
+        patch("app.api.browser.SMBBackend", return_value=fake_backend),
+    ):
+        endpoint_task = asyncio.create_task(transfer_ws_endpoint(ws, test_connection.id))  # type: ignore[arg-type]
+        await asyncio.wait_for(entered_pre_ready.wait(), timeout=2.0)
+
+        if with_client_cancel_first:
+            ws.push_json({"type": "cancel"})
+            await asyncio.wait_for(entered_shielded_cleanup.wait(), timeout=2.0)
+            # Cancel outer endpoint while publish_task is mid-cleanup after watcher_outcome == "cancelled".
+            endpoint_task.cancel()
+            allow_cleanup_finish.set()
+        else:
+            endpoint_task.cancel()
+
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(endpoint_task, timeout=2.0)
+
+    assert publish_cancelled is True
+    assert all(msg.get("type") != "ready" for msg in ws.sent_json)
+    assert ws.active_receivers == 0
+    assert transfer_ticket_store.active_count_for_share(share_key) == 0
+
+
+@pytest.mark.asyncio
+async def test_smb_stage_cleanup_propagates_shutdown_cancellation_after_skip() -> None:
+    """Shutdown cancellation during shielded stage removal after a skip propagates while background removal finishes."""
+    import threading
+
+    from app.api.browser import _SkipDestinationCommit
+
+    backend = SMBBackend(host="smb.local", share_name="share", username="u", password="p")
+    remove_entered = threading.Event()
+    allow_remove_finish = threading.Event()
+    removed_paths: list[str] = []
+
+    class _FakeHandle:
+        def write(self, data: bytes) -> int:
+            return len(data)
+
+        def close(self) -> None:
+            return None
+
+    fake_pool = MagicMock()
+    fake_pool.connection_diagnostics.return_value = {}
+    fake_pool.generation_aborting.return_value = False
+    fake_pool.retain_connection_until_future_complete = AsyncMock()
+
+    class _Lease:
+        async def __aenter__(self) -> None:
+            return None
+
+        async def __aexit__(self, *args: object) -> None:
+            return None
+
+    fake_pool.get_connection.return_value = _Lease()
+
+    def _blocking_remove(path: str, **_kw: Any) -> None:
+        remove_entered.set()
+        allow_remove_finish.wait(timeout=5.0)
+        removed_paths.append(path)
+
+    async def _one_chunk() -> Any:
+        yield b"abc"
+
+    async def _skip_before_commit() -> bool:
+        raise _SkipDestinationCommit()
+
+    with (
+        patch("app.storage.smb.get_connection_pool", AsyncMock(return_value=fake_pool)),
+        patch("app.storage.smb.smbclient.open_file", return_value=_FakeHandle()),
+        patch("app.storage.smb.smbclient.remove", side_effect=_blocking_remove),
+    ):
+        task = asyncio.create_task(
+            backend.stage_and_commit_new_file_from_stream(
+                "file.bin",
+                _one_chunk(),
+                before_commit=_skip_before_commit,
+            )
+        )
+        assert await asyncio.to_thread(remove_entered.wait, 5.0)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(task, timeout=2.0)
+
+        allow_remove_finish.set()
+        for _ in range(50):
+            if removed_paths:
+                break
+            await asyncio.sleep(0.01)
+
+    assert len(removed_paths) == 1
+    assert ".file.bin.sambee-stage-" in removed_paths[0]
+
+
+@pytest.mark.asyncio
+async def test_ws_shutdown_before_terminal_result_suppresses_frame_and_propagates_cancel(
+    session: Session,
+    admin_user: User,
+    test_connection: Connection,
+) -> None:
+    """Shutdown arriving after publish_task returns skipped suppresses the terminal frame and propagates CancelledError."""
+    from contextlib import contextmanager
+
+    from app.api.browser import transfer_ws_endpoint
+
+    ticket, share_key = _issue_direct_ticket(admin_user, test_connection)
+    ws = _SingleOwnerTestWebSocket(ticket=ticket)
+    ws.push_json(
+        {
+            "type": "start",
+            "path": "existing.bin",
+            "expected_size": 4,
+            "target_resolution_policy": "skip",
+        }
+    )
+
+    endpoint_task_ref: list[asyncio.Task[None]] = []
+    publish_returned = False
+    original_receive = ws.receive
+
+    async def _cancel_endpoint_when_watcher_stops() -> dict[str, Any]:
+        try:
+            return await original_receive()
+        except asyncio.CancelledError:
+            # Fires inside send_terminal_result -> stop_pre_ready_watcher after publish_task returned skipped.
+            if publish_returned and endpoint_task_ref:
+                endpoint_task_ref[0].cancel()
+            raise
+
+    ws.receive = _cancel_endpoint_when_watcher_stops  # type: ignore[method-assign]
+
+    class _TrackingSkipBackend(_FakeTransferSMBBackend):
+        async def disconnect(self) -> None:
+            nonlocal publish_returned
+            publish_returned = True
+
+    fake_backend = _TrackingSkipBackend()
+    fake_backend.files["existing.bin"] = b"old!"
+
+    @contextmanager
+    def _fake_session(_ws: Any) -> Any:
+        yield session
+
+    with (
+        patch("app.api.browser._open_websocket_session", side_effect=_fake_session),
+        patch("app.api.browser.SMBBackend", return_value=fake_backend),
+    ):
+        endpoint_task = asyncio.create_task(transfer_ws_endpoint(ws, test_connection.id))  # type: ignore[arg-type]
+        endpoint_task_ref.append(endpoint_task)
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(endpoint_task, timeout=2.0)
+
+    assert publish_returned is True
+    assert ws.sent_json == []
+    assert ws.active_receivers == 0
+    assert transfer_ticket_store.active_count_for_share(share_key) == 0
+
+
+@pytest.mark.asyncio
+async def test_smb_stage_open_cancel_retains_pool_lease_until_late_cleanup_finishes() -> None:
+    """Retiring the pooled SMB connection waits until late handle close and stage removal complete."""
+    import threading
+
+    from app.storage.smb_pool import SMBConnectionPool
+
+    pool = SMBConnectionPool()
+    backend = SMBBackend(host="smb.local", share_name="share", username="u", password="p")
+
+    events: list[str] = []
+    open_entered = threading.Event()
+    allow_open_finish = threading.Event()
+    reset_done = threading.Event()
+
+    class _FakeLateHandle:
+        def close(self) -> None:
+            events.append("close")
+
+    def _blocking_open(*_args: Any, **_kwargs: Any) -> _FakeLateHandle:
+        open_entered.set()
+        allow_open_finish.wait(timeout=5.0)
+        events.append("open")
+        return _FakeLateHandle()
+
+    def _fake_remove(*_args: Any, **_kwargs: Any) -> None:
+        events.append("remove")
+
+    def _fake_reset(*_args: Any, **_kwargs: Any) -> None:
+        events.append("reset")
+        reset_done.set()
+
+    async def _empty_stream() -> Any:
+        if False:
+            yield b""
+
+    with (
+        patch("app.storage.smb.get_connection_pool", AsyncMock(return_value=pool)),
+        patch("app.storage.smb_pool.ScanCreditConnection"),
+        patch("app.storage.smb_pool.smbclient.register_session"),
+        patch("app.storage.smb_pool.smbclient.reset_connection_cache", side_effect=_fake_reset),
+        patch("app.storage.smb.smbclient.open_file", side_effect=_blocking_open),
+        patch("app.storage.smb.smbclient.remove", side_effect=_fake_remove),
+    ):
+        task = asyncio.create_task(
+            backend.stage_and_commit_new_file_from_stream(
+                "late-cleanup.bin",
+                _empty_stream(),
+                before_commit=AsyncMock(return_value=False),
+            )
+        )
+        assert await asyncio.to_thread(open_entered.wait, 5.0)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(task, timeout=2.0)
+
+        # Retire the connection as an SMB connection update does while late cleanup is still pending.
+        await pool.invalidate_connection_cache(backend._connection_cache)
+        assert reset_done.is_set() is False
+
+        allow_open_finish.set()
+        assert await asyncio.to_thread(reset_done.wait, 5.0)
+
+    assert events == ["open", "close", "remove", "reset"]
+
+
+@pytest.mark.asyncio
+async def test_smb_late_stage_close_timeout_aborts_connection_and_retains_lease_until_worker_exits() -> None:
+    """A stalled late stage handle close times out, aborts the connection, and retains the pool lease until the worker exits."""
+    import threading
+
+    from app.storage.smb_pool import SMBConnectionPool
+
+    pool = SMBConnectionPool()
+    backend = SMBBackend(host="smb.local", share_name="share", username="u", password="p")
+
+    open_entered = threading.Event()
+    allow_open_finish = threading.Event()
+    close_entered = threading.Event()
+    allow_close_finish = threading.Event()
+    reset_done = threading.Event()
+    remove_called = False
+
+    class _StalledLateHandle:
+        def close(self) -> None:
+            close_entered.set()
+            allow_close_finish.wait(timeout=5.0)
+
+    def _blocking_open(*_args: Any, **_kwargs: Any) -> _StalledLateHandle:
+        open_entered.set()
+        allow_open_finish.wait(timeout=5.0)
+        return _StalledLateHandle()
+
+    def _fake_remove(*_args: Any, **_kwargs: Any) -> None:
+        nonlocal remove_called
+        remove_called = True
+
+    def _fake_reset(*_args: Any, **_kwargs: Any) -> None:
+        reset_done.set()
+
+    async def _empty_stream() -> Any:
+        if False:
+            yield b""
+
+    with (
+        patch("app.storage.smb.SMB_FILE_CLOSE_TIMEOUT_SECONDS", 0.05),
+        patch("app.storage.smb.get_connection_pool", AsyncMock(return_value=pool)),
+        patch("app.storage.smb_pool.ScanCreditConnection"),
+        patch("app.storage.smb_pool.smbclient.register_session"),
+        patch("app.storage.smb_pool.smbclient.reset_connection_cache", side_effect=_fake_reset),
+        patch("app.storage.smb.smbclient.open_file", side_effect=_blocking_open),
+        patch("app.storage.smb.smbclient.remove", side_effect=_fake_remove),
+    ):
+        task = asyncio.create_task(
+            backend.stage_and_commit_new_file_from_stream(
+                "stalled-close.bin",
+                _empty_stream(),
+                before_commit=AsyncMock(return_value=False),
+            )
+        )
+        assert await asyncio.to_thread(open_entered.wait, 5.0)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(task, timeout=2.0)
+
+        allow_open_finish.set()
+        assert await asyncio.to_thread(close_entered.wait, 5.0)
+
+        # Wait past the 50 ms close timeout for connection abort to trigger while the close worker is still blocked.
+        for _ in range(100):
+            if pool.generation_aborting(backend._connection_cache):
+                break
+            await asyncio.sleep(0.01)
+
+        assert pool.generation_aborting(backend._connection_cache) is True
+        # The pool lease stays held until the blocked close worker exits, so reset hasn't run yet.
+        assert reset_done.is_set() is False
+        assert remove_called is False
+
+        allow_close_finish.set()
+        assert await asyncio.to_thread(reset_done.wait, 5.0)
+
+    assert remove_called is False
+
+
+@pytest.mark.asyncio
+async def test_smb_open_timeout_late_close_removes_stage_through_fresh_pooled_connection() -> None:
+    """After an open timeout aborts the old connection, a successful late close still removes the stage via a fresh connection."""
+    import threading
+
+    from app.storage.smb_pool import SMBConnectionPool
+
+    pool = SMBConnectionPool()
+    backend = SMBBackend(host="smb.local", share_name="share", username="u", password="p")
+
+    open_entered = threading.Event()
+    allow_open_finish = threading.Event()
+    close_done = threading.Event()
+    remove_done = threading.Event()
+    old_reset_done = threading.Event()
+    removed: list[tuple[str, dict[str, Any]]] = []
+
+    class _FastLateHandle:
+        def close(self) -> None:
+            close_done.set()
+
+    def _slow_open(*_args: Any, **_kwargs: Any) -> _FastLateHandle:
+        open_entered.set()
+        allow_open_finish.wait(timeout=5.0)
+        return _FastLateHandle()
+
+    def _fake_remove(smb_path: str, **kwargs: Any) -> None:
+        removed.append((smb_path, kwargs["connection_cache"]))
+        remove_done.set()
+
+    def _fake_reset(*_args: Any, **kwargs: Any) -> None:
+        if kwargs.get("connection_cache") is backend._connection_cache:
+            old_reset_done.set()
+
+    async def _empty_stream() -> Any:
+        if False:
+            yield b""
+
+    with (
+        patch("app.storage.smb.SMB_FILE_OPEN_TIMEOUT_SECONDS", 0.05),
+        patch("app.storage.smb.get_connection_pool", AsyncMock(return_value=pool)),
+        patch("app.storage.smb_pool.ScanCreditConnection"),
+        patch("app.storage.smb_pool.smbclient.register_session"),
+        patch("app.storage.smb_pool.smbclient.reset_connection_cache", side_effect=_fake_reset),
+        patch("app.storage.smb.smbclient.open_file", side_effect=_slow_open),
+        patch("app.storage.smb.smbclient.remove", side_effect=_fake_remove),
+    ):
+        with pytest.raises(SMBTransferStageError):
+            await backend.stage_and_commit_new_file_from_stream(
+                "open-timeout.bin",
+                _empty_stream(),
+                before_commit=AsyncMock(return_value=False),
+            )
+
+        assert pool.generation_aborting(backend._connection_cache) is True
+        allow_open_finish.set()
+        assert await asyncio.to_thread(close_done.wait, 5.0)
+        assert await asyncio.to_thread(remove_done.wait, 5.0)
+        assert await asyncio.to_thread(old_reset_done.wait, 5.0)
+
+    assert len(removed) == 1
+    stage_path, remove_cache = removed[0]
+    assert ".open-timeout.bin.sambee-stage-" in stage_path
+    assert remove_cache is not backend._connection_cache

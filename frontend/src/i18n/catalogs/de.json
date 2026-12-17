@@ -1592,6 +1592,7 @@
       "errorConnectionFailed": "Verbindung zum Speicheranbieter fehlgeschlagen. Prüfen Sie, ob der Server und Sambee Companion laufen, und versuchen Sie es erneut.",
       "errorDestinationBusy": "Auf der Zielfreigabe laufen zu viele Übertragungen gleichzeitig. Warten Sie, bis eine Übertragung abgeschlossen ist, und versuchen Sie es erneut.",
       "errorAuthFailed": "Die Anmeldung oder Companion-Kopplung ist abgelaufen. Melden Sie sich erneut an oder koppeln Sie Companion erneut und versuchen Sie es noch einmal.",
+      "errorAuthTemporarilyUnavailable": "Der Authentifizierungsdienst ist vorübergehend nicht verfügbar. Warten Sie einen Moment und versuchen Sie es erneut.",
       "errorPermissionDenied": "Zugriff am Ziel verweigert. Prüfen Sie die Schreibberechtigungen und versuchen Sie es erneut.",
       "warningSourceRetained": "Die Kopie wurde am Ziel erstellt und die Originaldatei wurde behalten.",
       "errorOutcomeUnknownPublication": "Das Übertragungsergebnis ist unbekannt. Beide Speicherorte wurden aktualisiert. Prüfen Sie das Ziel, bevor Sie es erneut versuchen.",

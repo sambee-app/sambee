@@ -1974,10 +1974,12 @@ async def transfer_ws_endpoint(websocket: WebSocket, connection_id: uuid.UUID) -
         return
 
     ticket, release_slot = consumed
-    await websocket.accept()
+    accepted = False
     disconnected = False
     reader_task: asyncio.Task[None] | None = None
     try:
+        await websocket.accept()
+        accepted = True
         try:
             first_event = await asyncio.wait_for(websocket.receive(), timeout=INACTIVITY_TIMEOUT_SECONDS)
         except asyncio.TimeoutError:
@@ -2134,8 +2136,97 @@ async def transfer_ws_endpoint(websocket: WebSocket, connection_id: uuid.UUID) -
                 else:
                     raise item
 
+        handoff_started = asyncio.Event()
+        watcher_outcome: Literal["cancelled", "disconnected"] | None = None
+        pre_ready_watcher: asyncio.Task[None] | None = None
+        publish_task: asyncio.Task[ContentTransferResult] | None = None
+
+        async def stop_pre_ready_watcher() -> None:
+            nonlocal pre_ready_watcher
+            watcher = pre_ready_watcher
+            if watcher is None:
+                return
+            pre_ready_watcher = None
+            if not watcher.done():
+                watcher.cancel()
+            try:
+                await watcher
+            except asyncio.CancelledError:
+                current = asyncio.current_task()
+                if current is not None and current.cancelling() > 0:
+                    raise
+            except Exception:
+                pass
+
+        async def _watch_pre_ready_cancel() -> None:
+            nonlocal watcher_outcome, disconnected
+            try:
+                while not handoff_started.is_set():
+                    try:
+                        event = await websocket.receive()
+                    except WebSocketDisconnect:
+                        if not handoff_started.is_set():
+                            watcher_outcome = "disconnected"
+                            disconnected = True
+                            if publish_task is not None and not publish_task.done():
+                                publish_task.cancel()
+                        return
+
+                    if handoff_started.is_set():
+                        return
+                    if event.get("type") == "websocket.disconnect":
+                        watcher_outcome = "disconnected"
+                        disconnected = True
+                        if publish_task is not None and not publish_task.done():
+                            publish_task.cancel()
+                        return
+
+                    raw_text = event.get("text")
+                    if raw_text is not None and len(raw_text.encode("utf-8")) <= MAX_CONTROL_MESSAGE_BYTES:
+                        try:
+                            control = parse_streaming_control_message(raw_text)
+                        except TransferProtocolError:
+                            continue
+                        if isinstance(control, TransferCancelMessage):
+                            watcher_outcome = "cancelled"
+                            if publish_task is not None and not publish_task.done():
+                                publish_task.cancel()
+                            return
+            except asyncio.CancelledError:
+                raise
+
+        def _raise_if_endpoint_cancelling() -> None:
+            current = asyncio.current_task()
+            if current is not None and current.cancelling() > 0:
+                raise asyncio.CancelledError
+
+        async def send_terminal_result(
+            result: ContentTransferResult,
+            *,
+            http_status: int | None = None,
+            retryable: bool | None = None,
+            category: str | None = None,
+        ) -> None:
+            _raise_if_endpoint_cancelling()
+            await stop_pre_ready_watcher()
+            _raise_if_endpoint_cancelling()
+            await _send_ws_transfer_result(
+                websocket,
+                result,
+                http_status=http_status,
+                retryable=retryable,
+                category=category,
+            )
+
         async def on_stage_ready() -> None:
-            nonlocal reader_task
+            nonlocal reader_task, disconnected
+            handoff_started.set()
+            await stop_pre_ready_watcher()
+            if watcher_outcome == "cancelled":
+                raise _TransferStreamCancelled("Transfer cancelled by client")
+            if watcher_outcome == "disconnected":
+                disconnected = True
+                raise _TransferStreamDisconnected("WebSocket closed before ready.")
             await websocket.send_json({"type": "ready", "max_block_size": MAX_BINARY_BLOCK_BYTES})
             reader_task = asyncio.create_task(_read_transfer_frames())
 
@@ -2147,42 +2238,59 @@ async def transfer_ws_endpoint(websocket: WebSocket, connection_id: uuid.UUID) -
                 reverify_live_transfer_authorization(session, ticket, target_path=target_path)
 
         try:
-            result = await _publish_staged_destination_stream(
-                connection_id=connection_id,
-                connection=connection,
-                current_user=current_user,
-                target_path=target_path,
-                expected_size=parsed_first.expected_size,
-                target_resolution_policy=parsed_first.target_resolution_policy,
-                parsed_source_modified_at=parsed_first.source_modified_at,
-                byte_stream=ws_byte_stream(),
-                get_received_size=lambda: received_size,
-                before_commit_auth_check=before_commit_auth_check,
-                on_stage_ready=on_stage_ready,
-                on_block_written=on_block_written,
+            publish_task = asyncio.create_task(
+                _publish_staged_destination_stream(
+                    connection_id=connection_id,
+                    connection=connection,
+                    current_user=current_user,
+                    target_path=target_path,
+                    expected_size=parsed_first.expected_size,
+                    target_resolution_policy=parsed_first.target_resolution_policy,
+                    parsed_source_modified_at=parsed_first.source_modified_at,
+                    byte_stream=ws_byte_stream(),
+                    get_received_size=lambda: received_size,
+                    before_commit_auth_check=before_commit_auth_check,
+                    on_stage_ready=on_stage_ready,
+                    on_block_written=on_block_written,
+                )
             )
-            await _send_ws_transfer_result(websocket, result)
+            pre_ready_watcher = asyncio.create_task(_watch_pre_ready_cancel())
+            result = await publish_task
+            await send_terminal_result(result)
+        except asyncio.CancelledError:
+            current = asyncio.current_task()
+            if current is not None and current.cancelling() > 0:
+                raise
+            if watcher_outcome == "cancelled":
+                await send_terminal_result(
+                    ContentTransferResult(
+                        status="cancelled",
+                        effects=ContentTransferEffects(source="unchanged", destination="unchanged"),
+                    )
+                )
+            elif watcher_outcome == "disconnected":
+                disconnected = True
+            else:
+                raise
         except _TransferStreamDisconnected:
+            _raise_if_endpoint_cancelling()
             disconnected = True
         except _TransferStreamCancelled:
-            await _send_ws_transfer_result(
-                websocket,
+            await send_terminal_result(
                 ContentTransferResult(
                     status="cancelled",
                     effects=ContentTransferEffects(source="unchanged", destination="unchanged"),
-                ),
+                )
             )
         except TransferProtocolError as error:
-            await _send_ws_transfer_result(
-                websocket,
+            await send_terminal_result(
                 _ws_failed_result("transport", str(error)),
                 http_status=422,
                 retryable=False,
                 category="protocol_error",
             )
         except SMBMutationUncertain:
-            await _send_ws_transfer_result(
-                websocket,
+            await send_terminal_result(
                 ContentTransferResult(
                     status="outcome_unknown",
                     effects=ContentTransferEffects(source="unchanged", destination="unknown"),
@@ -2190,71 +2298,62 @@ async def transfer_ws_endpoint(websocket: WebSocket, connection_id: uuid.UUID) -
                 retryable=False,
             )
         except SMBTransferStageError as error:
-            await _send_ws_transfer_result(
-                websocket,
+            await send_terminal_result(
                 _ws_failed_result("transport", str(error)),
                 http_status=500,
                 retryable=False,
                 category="destination_write_failed",
             )
         except SMBConnectionRetired as error:
-            await _send_ws_transfer_result(
-                websocket,
+            await send_terminal_result(
                 _ws_failed_result("transport", str(error)),
                 http_status=503,
                 retryable=True,
                 category="destination_busy",
             )
         except FileExistsError:
-            await _send_ws_transfer_result(
-                websocket,
+            await send_terminal_result(
                 _ws_failed_result("conflict", f"Destination already exists: {target_path}"),
                 http_status=409,
                 retryable=False,
             )
         except HTTPException as error:
             if error.status_code == status.HTTP_409_CONFLICT:
-                await _send_ws_transfer_result(
-                    websocket,
+                await send_terminal_result(
                     _ws_failed_result("conflict", _http_exception_detail_text(error)),
                     http_status=409,
                     retryable=False,
                 )
             elif error.status_code == status.HTTP_401_UNAUTHORIZED:
-                await _send_ws_transfer_result(
-                    websocket,
+                await send_terminal_result(
                     _ws_failed_result("transport", _http_exception_detail_text(error)),
                     http_status=401,
                     retryable=False,
                     category="auth_failed",
                 )
             elif error.status_code == status.HTTP_403_FORBIDDEN:
-                await _send_ws_transfer_result(
-                    websocket,
+                await send_terminal_result(
                     _ws_failed_result("transport", _http_exception_detail_text(error)),
                     http_status=403,
                     retryable=False,
                     category="permission_denied",
                 )
             elif error.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT:
-                await _send_ws_transfer_result(
-                    websocket,
+                await send_terminal_result(
                     _ws_failed_result("transport", _http_exception_detail_text(error)),
                     http_status=422,
                     retryable=False,
                     category="protocol_error",
                 )
             else:
-                await _send_ws_transfer_result(
-                    websocket,
+                await send_terminal_result(
                     _ws_failed_result("transport", _http_exception_detail_text(error)),
                     http_status=error.status_code,
                     retryable=False,
                     category="destination_write_failed",
                 )
         except (_TransferStreamTimeout, TimeoutError):
-            await _send_ws_transfer_result(
-                websocket,
+            await send_terminal_result(
                 _ws_failed_result("transport", "Transfer destination timed out."),
                 http_status=504,
                 retryable=False,
@@ -2262,23 +2361,37 @@ async def transfer_ws_endpoint(websocket: WebSocket, connection_id: uuid.UUID) -
             )
         except OSError as error:
             logger.error("Failed to publish WebSocket transfer destination '%s': %s", target_path, error, exc_info=True)
-            await _send_ws_transfer_result(
-                websocket,
+            await send_terminal_result(
                 _ws_failed_result("transport", f"Transfer destination failed: {error}"),
                 http_status=500,
                 retryable=False,
                 category="destination_write_failed",
             )
         finally:
+            if publish_task is not None and not publish_task.done():
+                publish_task.cancel()
+            if pre_ready_watcher is not None and not pre_ready_watcher.done():
+                pre_ready_watcher.cancel()
             if reader_task is not None and not reader_task.done():
                 reader_task.cancel()
+            try:
+                if publish_task is not None:
+                    try:
+                        await publish_task
+                    except (asyncio.CancelledError, Exception):
+                        pass
+            finally:
                 try:
-                    await reader_task
-                except (asyncio.CancelledError, Exception):
-                    pass
+                    await stop_pre_ready_watcher()
+                finally:
+                    if reader_task is not None:
+                        try:
+                            await reader_task
+                        except (asyncio.CancelledError, Exception):
+                            pass
     finally:
         release_slot()
-        if not disconnected:
+        if accepted and not disconnected:
             try:
                 await websocket.close(code=1000)
             except Exception:
