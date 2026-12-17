@@ -93,8 +93,8 @@ Define a typed `TransferPhase` union / constant map for phase tracking (`source_
 
 Create a small internal helper (for example, `createTimedSignal(parentSignal, timeoutMs)` returning `{ signal, timedOut: () => boolean, clearTimer: () => void, dispose: () => void }`):
 - Creates a local `AbortController`.
-- Forwards aborts from `parentSignal` (if provided and not already aborted).
-- Starts a `window.setTimeout` that marks `didTimeout = true` and aborts the local controller after `timeoutMs`.
+- **Already-aborted parent:** If `parentSignal?.aborted` is already `true` when called, immediately call `controller.abort(parentSignal.reason)`, skip registering an event listener, skip starting `window.setTimeout` (`timedOut()` returns `false`), and return no-op `clearTimer`/`dispose`. This ensures that if the destination closes during post-`ready` auth (`sourceAbortController.abort()`), `fetchRawFileStream()` never starts a new download or leaks a timer.
+- Otherwise, forwards aborts from `parentSignal` (if provided) and starts a `window.setTimeout` that marks `didTimeout = true` and aborts the local controller after `timeoutMs`.
 - **`clearTimer()`** clears **only** the `setTimeout` timer and leaves the `parentSignal` abort listener attached. This is required for streaming `fetch()` calls whose `response.body` stays bound to `signal` after headers arrive.
 - **`dispose()`** clears any pending timer **and** removes the `parentSignal` event listener. Call `dispose()` only once the entire operation (including body reading or stream teardown) is finished.
 - Distinguishing `parentSignal?.aborted` from `timedOut()` ensures timeouts return a clear retryable failure instead of looking like user cancellation.
@@ -135,7 +135,8 @@ Create a small internal helper (for example, `createTimedSignal(parentSignal, ti
        - `nextBlockBudgetMs = Math.min(TRANSFER_SOURCE_BLOCK_DEADLINE_MS, remainingMs > TRANSFER_SOURCE_DEADLINE_MARGIN_MS ? remainingMs - TRANSFER_SOURCE_DEADLINE_MARGIN_MS : Math.max(1_000, Math.floor(remainingMs / 2)))`
        - Example: fast SMB write (`~0 s`) -> `120 s`; slow `110 s` SMB write (`70 s` left on server) -> `55 s` (`15 s` before server timeout); `120 s` SMB write (`60 s` left) -> `45 s`.
    - Start the next block's timer with `nextBlockBudgetMs` only after `ack` returns to reading (never reset on individual small HTTP chunks).
-   - On expiry, mark `sourceBlockTimedOut = true`, abort `sourceAbortController`, send WebSocket `cancel`, and return `failed("source_read_failed", ..., "stream")`.
+   - **Disarm before `finish`:** Clear the source block timer unconditionally inside the stream loop's `finally` block (alongside `await reader.cancel()` and strictly **before** `finishSent = true; ws.send({ type: "finish" })`), as well as in the outer `finally`. This explicitly hands off from the source deadline to the `180 s` publication result wait (`nextSocketEvent(INACTIVITY_TIMEOUT_MS)`), even for 0-byte files or exact `maxBlockSize` multiples, so a slow valid commit result completes cleanly and a missing result stays `outcome_unknown` (never `source_read_failed`).
+   - On expiry (while still reading the source before `finish`), mark `sourceBlockTimedOut = true`, abort `sourceAbortController`, send WebSocket `cancel`, and return `failed("source_read_failed", ..., "stream")`.
 8. **Verified source delete (`removeVerifiedSourceFile`) and error body parsing:**
    - Pass `{ signal }` (wrapped with `OIDC_REFRESH_REQUEST_TIMEOUT_MS`) to `authSession.refreshIfNeeded` before dispatching `POST /remove-verified-file`.
    - If proactive refresh times out or fails transiently while `authSession.hasUsableAccessToken()` is still `true`, continue with the still-usable token so the move can finish. Otherwise, **always** return `retained(...)` (`completed_with_source_retained`) on user cancel, refresh timeout, transient auth outage, `refresh-uncertain` with expired token, or confirmed auth failure—never return `failed()` after destination publication.
@@ -166,12 +167,14 @@ Create a small internal helper (for example, `createTimedSignal(parentSignal, ti
 
 #### 2.2 Support Caller-Scoped `AbortSignal` and Distinguish Transient Outages, `refresh-uncertain`, and Confirmed Auth Errors
 
-- Update `refreshIfNeeded(options?: { signal?: AbortSignal }): Promise<void>` in [authSession.ts](../frontend/src/services/authSession.ts).
+- Update both `requestRefresh(options?: { newLogin?: boolean; signal?: AbortSignal }): Promise<AuthToken>` and `refreshIfNeeded(options?: { signal?: AbortSignal }): Promise<void>` in [authSession.ts](../frontend/src/services/authSession.ts).
 - When `options?.signal` is provided:
-  - Check `options.signal.throwIfAborted()` (or reject cleanly with an `AbortError`) before awaiting `this.requestRefresh()`.
-  - Race the caller's `await this.requestRefresh()` against an abort listener on `options.signal` (cleaning up the listener in `finally`). Because `this.requestRefresh()` wraps both `navigator.locks.request(...)` and `this.refreshClient.post(...)`, this single race lets any caller stop waiting immediately across both lock acquisition and HTTP execution.
+  - Check `options.signal.throwIfAborted()` (or reject cleanly with an `AbortError`) before awaiting the shared `this.refreshPromise`.
+  - Race the caller's wait against an abort listener on `options.signal` (cleaning up the listener in `finally`). Because `this.refreshPromise` wraps both `navigator.locks.request(...)` and `this.refreshClient.post(...)`, this single race lets any caller stop waiting immediately across both lock acquisition and HTTP execution.
   - **Do not abort the shared `this.refreshPromise`, `lockController`, or underlying HTTP request.** Other concurrent API calls and tabs still receive the refreshed token without causing duplicate OIDC refresh-token rotations.
-- Forward `config.signal` (when it is an `AbortSignal` and `_skipProactiveRefresh` is not set) inside `this.api`'s Axios request interceptor ([api.ts](../frontend/src/services/api.ts)) to `authSession.refreshIfNeeded({ signal })`, protecting cancelable Axios requests across the frontend.
+- Forward `config.signal` (when it is an `AbortSignal`) in **both** `this.api` Axios interceptors ([api.ts](../frontend/src/services/api.ts)):
+  - **Request interceptor:** Pass `{ signal }` to `authSession.refreshIfNeeded({ signal })` when `_skipProactiveRefresh` is not set.
+  - **`401` safe-GET response interceptor:** Extract `signal = config.signal instanceof AbortSignal ? config.signal : undefined`. If `signal?.aborted`, reject immediately. Pass `signal ? { signal } : undefined` to `authSession.requestRefresh(...)`. In `.then()`, reject immediately if `signal?.aborted` before sending `this.api.request(retryConfig)`. In `.catch()`, reject immediately if `signal?.aborted || isLocalAbortError(refreshError)` **before** calling `startControlledReauthentication()` (preventing user cancel or a metadata deadline from triggering a retry or `/login` redirect).
 - At **pre-publication** cross-backend transfer refresh calls (`transferAcrossBackends` up-front refresh and post-`ready` refresh — **not** `removeVerifiedSourceFile`, which keeps `completed_with_source_retained` per Workstream 1.3 item 8):
   - If `options.signal?.aborted`: return `cancelled()`.
   - If a refresh timeout (`authTimed.timedOut()`), transient `AuthSessionError("transient")`, or `AuthSessionError("refresh-uncertain")` occurs while `authSession.hasUsableAccessToken()` is still `true`: continue with the still-usable access token (matching [companion.ts](../frontend/src/services/companion.ts)), and pass `skipProactiveRefresh: true` to subsequent transfer `getFileInfo` calls so the Axios interceptor does not rejoin the same stalled refresh.
@@ -190,11 +193,12 @@ Create a small internal helper (for example, `createTimedSignal(parentSignal, ti
 #### 3.1 SMB Backend (`browser.py`)
 
 In `transfer_ws_endpoint` ([browser.py](../backend/app/api/browser.py)):
+- **Fix handshake slot leak:** Move `await websocket.accept()` **inside** the `try: ... finally: release_slot()` block (tracking `accepted = False`, setting `accepted = True` right after `accept()`, and guarding `websocket.close(code=1000)` in `finally` with `if accepted and not disconnected:`). Currently `consume_ticket()` reserves a per-share slot before `accept()`, so a client disconnect or connect-timeout abort during `accept()` leaks the slot permanently.
 - Currently, `_read_transfer_frames()` starts only inside `on_stage_ready()`, after `backend.get_file_info()` and `smbclient.open_file()` complete.
 - Add an explicit pre-`ready` disconnect/cancel watcher with a strict single-owner handoff to `_read_transfer_frames()`:
   - Run `_publish_staged_destination_stream` in an explicit `publish_task = asyncio.create_task(...)` and run a lightweight `pre_ready_watcher` task waiting on `websocket.receive()` while pre-`ready` SMB setup (`get_file_info` and `open_file`) runs.
   - Maintain `handoff_started = False` and `watcher_outcome: Literal["cancelled", "disconnected"] | None = None`.
-  - Add a small helper `stop_pre_ready_watcher()` that cancels and awaits `pre_ready_watcher` safely (no-op if already stopped).
+  - Add a small helper `stop_pre_ready_watcher()` that cancels and awaits `pre_ready_watcher` (no-op if already stopped). Inside its `except asyncio.CancelledError:` block, check `current = asyncio.current_task(); if current is not None and current.cancelling() > 0: raise` so it suppresses **only** the watcher's own cancellation—never the calling task's cancellation during shutdown (a blanket catch would let `on_stage_ready()` continue and send `ready`).
   - If `pre_ready_watcher` receives `websocket.disconnect`, `WebSocketDisconnect`, or a `cancel` control frame **before** `handoff_started` becomes `True`, it sets `watcher_outcome` (`"cancelled"` or `"disconnected"`) and calls `publish_task.cancel()`.
   - At the very start of `on_stage_ready()` (before sending `ready` or starting `_read_transfer_frames()`):
     1. Set `handoff_started = True`.
@@ -295,11 +299,14 @@ Run only focused, fast test suites covering each modified component:
 - **Files to update:**
   - [frontend/src/services/__tests__/api.test.ts](../frontend/src/services/__tests__/api.test.ts):
     - Source `getFileInfo` and 409 conflict `getFileInfo` lookups (`handleServerTerminalMessage` and `resolveTransferResponse`) receive bounded, cancelable signals; when up-front refresh already ran with a usable token, `skipProactiveRefresh` prevents `this.api`'s interceptor from rejoining the same stalled refresh and burning the metadata deadline.
+    - When SMB `getFileInfo` gets a `401` and enters the safe-GET response interceptor while `authSession.requestRefresh()` is pending, canceling or hitting the metadata deadline stops the wait immediately, sends no retry, does not trigger `startControlledReauthentication()`, and leaves the shared `refreshPromise` running.
     - Ticket timeout covers both `fetch()` and `ticketResponse.json()` / `parseErrorResponse()`, distinguishing user cancel (`cancelled`), timeout (`connection_failed`, retryable), and genuine invalid JSON (`protocol_error`), and never misclassifying a timed-out `404` body as `companion-update-required`.
     - WebSocket `openPromise` timeout closes socket, returns `connection_failed`, and logs phase `"connect"`.
     - `start` -> `ready` wait uses `TRANSFER_START_READY_TIMEOUT_MS` (`65 s`), not `180 s`.
+    - `createTimedSignal` with an already-aborted parent produces an already-aborted signal with no timer started: if the destination WebSocket closes during post-`ready` auth, assert that no network request is dispatched for `viewer/{source}/download` (either `fetch()` is not called, or it receives an already-aborted `signal` and rejects without sending a request).
     - `fetchRawFileStream` times out at `TRANSFER_SOURCE_HEADERS_TIMEOUT_MS` (`70 s`) if response headers stall; once headers arrive, clearing the header timer (`clearTimer()`) keeps the parent abort link active so user cancel, destination close, and block-production deadline still abort a pending `reader.read()`.
     - Block-production deadline starts at `ready` (`120 s`), does not reset on small trickling HTTP chunks, pauses while waiting for destination `ack`, subtracts elapsed `ack` duration **only for SMB destinations** (testing a `110 s` SMB `ack` followed by a source stall -> `source_read_failed` at `55 s` after `ack`, AND testing a `150 s` Companion `ack` -> full `120 s` budget retained).
+    - Source block deadline is disarmed before sending `finish` (tested on exact 1 MiB / 0-byte transfers): a valid `result` arriving after the old `120 s` source deadline (e.g., at `150 s`) completes cleanly, and no `result` arriving within `180 s` returns `outcome_unknown` (`uncertainPhase: "publication"`), not `source_read_failed`.
     - Pre-publication OIDC refresh timeout or transient failure continues when `hasUsableAccessToken()` is `true`, and returns `category: "auth_failed", retryable: true` when no usable token remains; expired `refresh-uncertain` and confirmed auth failures return `retryable: false`.
     - `removeVerifiedSourceFile` keeps returning `completed_with_source_retained` (never `failed`) on any auth failure or refresh timeout when no usable token remains, continues on proactive refresh timeout if `hasUsableAccessToken()` is `true`, keeps its `195 s` timer active through `parseErrorResponse()` (resolving to `outcome_unknown` on timeout), and ignores user cancel after dispatch.
     - User cancellation after delay logs a `WARN` entry with `{ direction, phase, elapsedMs, bytesSent }` and no file paths.
@@ -307,7 +314,7 @@ Run only focused, fast test suites covering each modified component:
     - `refreshClient` is configured with `OIDC_REFRESH_REQUEST_TIMEOUT_MS` (`45 s`).
     - `performRefresh()` times out internal Web Lock acquisition at `OIDC_REFRESH_LOCK_TIMEOUT_MS` (`50 s`) for callers without a cancel signal (such as `bootstrap()`), setting `transiently-unavailable` and throwing `AuthSessionError("transient")`, and clears the lock timer as soon as the lock is granted.
     - An expired Web Lock wait from an older `loginGeneration` (or superseded `accessToken`) throws without overwriting the new session's `"active"` state or refresh timer.
-    - `refreshIfNeeded({ signal })` unblocks promptly when `signal` aborts while waiting on either `navigator.locks.request` or `refreshClient.post`, without aborting `lockController` or the shared `refreshPromise` for other callers.
+    - Both `refreshIfNeeded({ signal })` and `requestRefresh({ signal })` unblock promptly when `signal` aborts while waiting on either `navigator.locks.request` or `refreshClient.post`, without aborting `lockController` or the shared `refreshPromise` for other callers.
   - [frontend/src/pages/__tests__/FileBrowser-transferPolicies.test.ts](../frontend/src/pages/__tests__/FileBrowser-transferPolicies.test.ts) (or focused `FileBrowser` test):
     - `auth_failed` with `retryable: true` displays `fileBrowser.copyMove.errorAuthTemporarilyUnavailable`; `auth_failed` with `retryable: false` displays `fileBrowser.copyMove.errorAuthFailed`.
 - **Commands:**
@@ -318,10 +325,11 @@ Run only focused, fast test suites covering each modified component:
 
 - **File to update:**
   - [backend/tests/test_cross_backend_transfer.py](../backend/tests/test_cross_backend_transfer.py):
-    - Cancel or disconnect accepted **before handoff** (while blocked in `get_file_info` or `open_file`, before `stage_opened = True`, and when already recorded by the watcher before `on_stage_ready()` runs) -> `ready` is not sent, `CancelledError` maps to `"cancelled"` result or clean disconnect, `transfer_ticket_store` slot is released (immediately when pre-open; after bounded stage cleanup if `open_file` already resolved), and late stage disposal runs cleanly.
+    - Disconnect or exception during `websocket.accept()` releases the consumed `transfer_ticket_store` slot (`active_count_for_share == 0`) without attempting to send a close frame on an unaccepted socket.
+    - Cancel or disconnect accepted **before handoff** (while blocked in `get_file_info` or `open_file`, before `stage_opened = True`, without adding artificial pauses) -> `ready` is not sent, `CancelledError` maps to `"cancelled"` result or clean disconnect, `transfer_ticket_store` slot is released immediately, and late stage disposal runs cleanly.
     - Cancel or disconnect accepted **after handoff** (arriving after `handoff_started = True` and read by `_read_transfer_frames()` after `ready`) -> exits cleanly via `_TransferStreamCancelled` with stage cleanup and slot release, with no concurrent `websocket.receive()` errors.
     - Pre-`ready` 409 conflict, skip, or SMB error stops and awaits `pre_ready_watcher` cleanly before sending the terminal result and closing the WebSocket.
-    - Outer endpoint shutdown (`CancelledError` with `current.cancelling() > 0`) **while child cleanup is running after `watcher_outcome` is already set** (and also when `watcher_outcome is None`) -> `CancelledError` propagates instead of being swallowed, `publish_task` is canceled, and `release_slot()` still runs.
+    - Outer endpoint shutdown (`CancelledError` with `current.cancelling() > 0`) **while stopping the watcher or waiting on child cleanup** (both when `watcher_outcome` is already set and when `watcher_outcome is None`) -> `CancelledError` propagates instead of being swallowed, `publish_task` is canceled (never continuing to send `ready`), and `release_slot()` still runs.
     - Normal happy path transitions cleanly from the pre-`ready` watcher to post-`ready` `_read_transfer_frames()` without concurrent `websocket.receive()` errors.
 - **Command:**
   - `pytest tests/test_cross_backend_transfer.py` (from `backend/`)
