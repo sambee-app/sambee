@@ -2195,6 +2195,11 @@ async def transfer_ws_endpoint(websocket: WebSocket, connection_id: uuid.UUID) -
             except asyncio.CancelledError:
                 raise
 
+        def _raise_if_endpoint_cancelling() -> None:
+            current = asyncio.current_task()
+            if current is not None and current.cancelling() > 0:
+                raise asyncio.CancelledError
+
         async def send_terminal_result(
             result: ContentTransferResult,
             *,
@@ -2202,7 +2207,9 @@ async def transfer_ws_endpoint(websocket: WebSocket, connection_id: uuid.UUID) -
             retryable: bool | None = None,
             category: str | None = None,
         ) -> None:
+            _raise_if_endpoint_cancelling()
             await stop_pre_ready_watcher()
+            _raise_if_endpoint_cancelling()
             await _send_ws_transfer_result(
                 websocket,
                 result,
@@ -2266,6 +2273,7 @@ async def transfer_ws_endpoint(websocket: WebSocket, connection_id: uuid.UUID) -
             else:
                 raise
         except _TransferStreamDisconnected:
+            _raise_if_endpoint_cancelling()
             disconnected = True
         except _TransferStreamCancelled:
             await send_terminal_result(

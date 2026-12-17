@@ -2640,6 +2640,16 @@ impl LocalStageSession {
         replace_existing: bool,
         target_policy: Option<(TargetResolutionPolicy, Option<UtcTimestamp>)>,
     ) -> Result<Self, LocalTransferWriteError> {
+        Self::open_with_after_create(destination, expected_size, replace_existing, target_policy, |_| {}).await
+    }
+
+    async fn open_with_after_create(
+        destination: &FsPath,
+        expected_size: u64,
+        replace_existing: bool,
+        target_policy: Option<(TargetResolutionPolicy, Option<UtcTimestamp>)>,
+        after_create: impl FnOnce(&FsPath) + Send + 'static,
+    ) -> Result<Self, LocalTransferWriteError> {
         let parent = destination
             .parent()
             .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "Transfer target has no parent"))?;
@@ -2654,6 +2664,7 @@ impl LocalStageSession {
         let (std_file, guard) = tokio::task::spawn_blocking(move || -> std::io::Result<(std::fs::File, LocalStageFileGuard)> {
             let file = std::fs::OpenOptions::new().write(true).create_new(true).open(&stage)?;
             let guard = LocalStageFileGuard::new(stage);
+            after_create(&guard.path);
             Ok((file, guard))
         })
         .await
@@ -9404,23 +9415,27 @@ mod tests {
         let destination = dir.path().join("disconnect-pre-ready.bin");
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
         let mut source = ChannelPreReadyMessageSource(rx);
-        let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
+        let (created_tx, created_rx) = tokio::sync::oneshot::channel::<std::path::PathBuf>();
         let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
         let destination_for_open = destination.clone();
 
-        let prepare_future = async move {
-            // Simulate a slow blocking check followed by LocalStageSession::open.
-            let _ = tokio::task::spawn_blocking(move || {
-                let _ = entered_tx.send(());
+        // Gate the real `LocalStageSession::open` blocking worker right after stage file creation.
+        let prepare_future = super::LocalStageSession::open_with_after_create(
+            &destination_for_open,
+            10,
+            false,
+            None,
+            move |stage_path| {
+                let _ = created_tx.send(stage_path.to_path_buf());
                 let _ = release_rx.recv();
-            })
-            .await;
-            super::LocalStageSession::open(&destination_for_open, 10, false, None).await
-        };
+            },
+        );
 
         let disconnect_task = tokio::spawn(async move {
-            entered_rx.await.unwrap();
+            let stage_path = created_rx.await.unwrap();
+            assert!(stage_path.exists(), "stage file must exist on disk before client disconnects");
             drop(tx);
+            stage_path
         });
 
         let outcome = tokio::time::timeout(
@@ -9434,10 +9449,20 @@ mod tests {
             super::PreReadySelectOutcome::Interrupted(super::PreReadyClientInterrupt::Disconnected)
         ));
 
-        disconnect_task.await.unwrap();
+        let stage_path = disconnect_task.await.unwrap();
+        // The blocking worker is still gated, so the stage file exists until we release it.
+        assert!(stage_path.exists());
         let _ = release_tx.send(());
 
-        // Verify no stage files or destination files exist after disconnect.
+        // Wait for the blocking worker to return `(File, LocalStageFileGuard)` into the dropped handle and delete it.
+        for _ in 0..50 {
+            if !stage_path.exists() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+
+        assert!(!stage_path.exists(), "late stage file was not removed on drop: {}", stage_path.display());
         let remaining: Vec<_> = std::fs::read_dir(dir.path())
             .unwrap()
             .filter_map(Result::ok)

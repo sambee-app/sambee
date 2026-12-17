@@ -2769,21 +2769,20 @@ class SMBBackend(StorageBackend):
                 raise FileExistsError(f"Destination already exists: {path}") from error
             raise
         finally:
-            if not committed and not publication_uncertain and stage_opened:
-                cleanup_task = asyncio.create_task(remove_stage())
-                _retain_move_cleanup(cleanup_task)
-                try:
+            try:
+                if not committed and not publication_uncertain and stage_opened:
+                    cleanup_task = asyncio.create_task(remove_stage())
+                    _retain_move_cleanup(cleanup_task)
                     await asyncio.shield(cleanup_task)
-                except asyncio.CancelledError:
-                    pass
-            logger.info(
-                "SMB transfer staging: bytes=%s, write_calls=%s, smb_write_ms=%.0f, total_ms=%.0f, committed=%s",
-                bytes_written,
-                write_calls,
-                write_seconds * 1000,
-                (monotonic() - started_at) * 1000,
-                committed,
-            )
+            finally:
+                logger.info(
+                    "SMB transfer staging: bytes=%s, write_calls=%s, smb_write_ms=%.0f, total_ms=%.0f, committed=%s",
+                    bytes_written,
+                    write_calls,
+                    write_seconds * 1000,
+                    (monotonic() - started_at) * 1000,
+                    committed,
+                )
 
     async def stage_and_publish_native_edit_from_stream(
         self,
