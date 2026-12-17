@@ -728,7 +728,11 @@ class CompanionService {
     if (options?.includeAppUse) params["include_app_use"] = "true";
     const query = new URLSearchParams(params).toString();
     const path = `${COMPANION_NATIVE_EDIT_ROOT}/status?${query}`;
+    options?.signal?.throwIfAborted();
+    await authSession.refreshIfNeeded();
+    options?.signal?.throwIfAborted();
     const headers = await this.buildNativeEditAuthHeaders("GET", path);
+    options?.signal?.throwIfAborted();
     const response = await this.client.get<unknown>(`${COMPANION_NATIVE_EDIT_ROOT}/status`, {
       headers,
       params,

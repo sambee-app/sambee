@@ -83,6 +83,7 @@ describe("useCompanionNativeEditStatus", () => {
     localStorage.clear();
     authSession.clear();
     authSession.setAuthenticated(createMockAuthToken({ user_id: "account-1" }), false);
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
   });
 
   afterEach(() => {
@@ -372,6 +373,77 @@ describe("useCompanionNativeEditStatus", () => {
     await act(async () => window.dispatchEvent(new Event("focus")));
     expect(result.current.toolbar).toMatchObject({ status: "pairing_required", refreshing: false });
     expect(result.current.lastKnownActivity).toBeNull();
+  });
+
+  it("does not spend wake-up recovery while the visible window is unfocused", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    const focused = vi.mocked(document.hasFocus);
+    const request = vi
+      .spyOn(companionService, "getNativeEditStatus")
+      .mockResolvedValueOnce(makeStatus())
+      .mockRejectedValue(new Error("Companion did not respond"));
+    const companion = companionSnapshot("paired");
+    const { result } = renderHook(() => useCompanionNativeEditStatus(companion));
+    await act(async () => {});
+
+    focused.mockReturnValue(false);
+    act(() => window.dispatchEvent(new Event("blur")));
+    vi.setSystemTime(Date.now() + 60_000);
+    await act(async () => vi.advanceTimersByTimeAsync(POLLING_RECOVERY_MS + 5_000));
+    expect(request.mock.calls.length).toBeGreaterThan(1);
+    expect(result.current.activity).toBeNull();
+
+    focused.mockReturnValue(true);
+    await act(async () => window.dispatchEvent(new Event("focus")));
+    expect(result.current.toolbar).toMatchObject({ status: "watching", refreshing: true });
+
+    await act(async () => vi.advanceTimersByTimeAsync(POLLING_RECOVERY_MS - 1));
+    expect(result.current.toolbar.status).toBe("watching");
+    await act(async () => vi.advanceTimersByTimeAsync(1));
+    expect(result.current.toolbar).toMatchObject({ status: "unreachable", refreshing: false });
+  });
+
+  it.each([
+    ["native_edit_bearer_invalid", "watching"],
+    ["native_edit_bearer_required", "unavailable"],
+  ])("handles a transient or confirmed status authorization error on return (%s)", async (code, badge) => {
+    vi.useFakeTimers();
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    vi.spyOn(companionService, "getNativeEditStatus")
+      .mockResolvedValueOnce(makeStatus())
+      .mockRejectedValueOnce({ response: { status: 401, data: { code } } })
+      .mockResolvedValue(makeStatus({ sessions: [] }));
+    const companion = companionSnapshot("paired");
+    const { result } = renderHook(() => useCompanionNativeEditStatus(companion));
+    await act(async () => {});
+
+    vi.setSystemTime(Date.now() + 60_000);
+    await act(async () => window.dispatchEvent(new Event("focus")));
+    expect(result.current.toolbar.status).toBe(badge);
+    expect(result.current.activity).toBeNull();
+    await act(async () => vi.advanceTimersByTimeAsync(5_000));
+    expect(result.current.toolbar).toMatchObject({ status: "ready", refreshing: false });
+  });
+
+  it("releases a stalled status request and polls again within the recovery window", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    const request = vi
+      .spyOn(companionService, "getNativeEditStatus")
+      .mockResolvedValueOnce(makeStatus())
+      .mockImplementationOnce(() => new Promise(() => {}))
+      .mockResolvedValue(makeStatus({ sessions: [] }));
+    const companion = companionSnapshot("paired");
+    const { result } = renderHook(() => useCompanionNativeEditStatus(companion));
+    await act(async () => {});
+    await act(async () => window.dispatchEvent(new Event("focus")));
+    const signal = request.mock.calls[1]?.[1]?.signal;
+    expect(signal?.aborted).toBe(false);
+
+    await act(async () => vi.advanceTimersByTimeAsync(POLLING_RECOVERY_MS));
+    expect(signal?.reason).toMatchObject({ name: "TimeoutError" });
+    expect(result.current.toolbar).toMatchObject({ status: "ready", refreshing: false });
   });
 
   it("keeps the previous badge when Companion responds but the Sambee backend is temporarily unavailable", async () => {

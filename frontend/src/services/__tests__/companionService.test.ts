@@ -398,6 +398,7 @@ describe("companionService native-edit status", () => {
     mockAxiosInstance.get.mockResolvedValueOnce({
       data: { ...rawStatus, pending_sync_count: 3 },
     });
+
     const parsed = await companionService.getNativeEditStatus(scope);
     expect(parsed.pendingSyncCount).toBe(3);
 
@@ -405,6 +406,34 @@ describe("companionService native-edit status", () => {
       data: { ...rawStatus, pending_sync_count: -1 },
     });
     await expect(companionService.getNativeEditStatus(scope)).rejects.toMatchObject({ code: "malformed" });
+  });
+
+  it.each([false, true])("waits for token renewal before sending status (aborted: %s)", async (aborted) => {
+    let finishRefresh!: () => void;
+    vi.spyOn(authSession, "refreshIfNeeded").mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishRefresh = resolve;
+        })
+    );
+    const controller = new AbortController();
+    const status = companionService.getNativeEditStatus(scope, { signal: controller.signal });
+    expect(mockAxiosInstance.get).not.toHaveBeenCalled();
+
+    vi.mocked(authSession.getAccessToken).mockReturnValue("renewed-browser-token");
+    if (aborted) controller.abort();
+    finishRefresh();
+    if (aborted) {
+      await expect(status).rejects.toMatchObject({ name: "AbortError" });
+      expect(mockAxiosInstance.get).not.toHaveBeenCalled();
+    } else {
+      mockAxiosInstance.get.mockResolvedValueOnce({ data: rawStatus });
+      await status;
+      expect(mockAxiosInstance.get).toHaveBeenCalledWith(
+        "/native-edit/v1/status",
+        expect.objectContaining({ headers: expect.objectContaining({ Authorization: "Bearer renewed-browser-token" }) })
+      );
+    }
   });
 
   it("rejects an account-mismatched status response", async () => {
