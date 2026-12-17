@@ -82,7 +82,8 @@ Derive every client deadline from the full server request path plus a small netw
 | `TRANSFER_WS_CONNECT_TIMEOUT_MS` | `15_000` | Dedicated WebSocket handshake (`openPromise`): upgrade + DB/Origin check only. |
 | `TRANSFER_START_READY_TIMEOUT_MS` | `65_000` | SMB `start` -> `ready`: `30 s` pool setup + `10 s` `stat` + `15 s` stage open = `55 s` server work + `10 s` margin (down from `180 s`). |
 | `TRANSFER_SOURCE_HEADERS_TIMEOUT_MS` | `70_000` | SMB `GET /viewer/{id}/download` headers ([viewer.py](../backend/app/api/viewer.py)): `30 s` setup + `10 s` `stat` + `15 s` open + `10 s` handle query = `65 s` server work + `5 s` margin. Strictly below `TRANSFER_SOURCE_BLOCK_DEADLINE_MS` and does not limit body streaming. |
-| `TRANSFER_SOURCE_BLOCK_DEADLINE_MS` | `120_000` | Total client budget to produce and send the next complete WebSocket frame (one block up to 1 MiB, or `finish`), starting at `ready` and resetting only after each sent block is acknowledged. Stays `60 s` below the destination's `180 s` `INACTIVITY_TIMEOUT_MS` so source stalls and slow trickles fail as `source_read_failed` before the destination times out with `destination_write_failed`. |
+| `TRANSFER_SOURCE_BLOCK_DEADLINE_MS` | `120_000` | Upper bound on client time to produce and send the next complete WebSocket frame (one block up to 1 MiB, or `finish`), starting at `ready`. After each sent block is acknowledged, the next block's budget also subtracts elapsed acknowledgment time from `INACTIVITY_TIMEOUT_MS` (leaving `TRANSFER_SOURCE_DEADLINE_MARGIN_MS`) because the SMB reader starts its next `180 s` wait while writing the previous block. |
+| `TRANSFER_SOURCE_DEADLINE_MARGIN_MS` | `15_000` | Margin kept below the destination's remaining `180 s` inactivity window so source stalls and slow trickles fail as `source_read_failed` before the destination fires `destination_write_failed`. |
 | `TRANSFER_VERIFIED_DELETE_TIMEOUT_MS` | `195_000` | SMB `remove_verified_file` ([smb.py](../backend/app/storage/smb.py)) + error body parsing: `30 s` setup + `15 s` open + `10 s` verify + `120 s` delete + `5 s` close = `180 s` server work + `15 s` margin. |
 | `TRANSFER_CANCEL_LOG_THRESHOLD_MS` | `2_000` | Threshold for diagnostic cancel logging (see Workstream 4). |
 
@@ -123,11 +124,15 @@ Create a small internal helper (for example, `createTimedSignal(parentSignal, ti
    - Wrap `fetch(url, ...)` with `createTimedSignal(sourceAbortController.signal, TRANSFER_SOURCE_HEADERS_TIMEOUT_MS)`.
    - Once `fetch()` resolves its response headers, call **`clearTimer()` only** (NOT `dispose()`), so `sourceAbortController.signal` remains linked to `response.body` for user cancel, destination close, and block-production timeouts.
    - Call `dispose()` in the outer `finally` block of `publishTransferOverWebSocket` after `reader.cancel()` finishes (and on early errors before entering the stream loop).
-7. **Source block-production deadline (replacing per-chunk 180 s timeout):**
+7. **Source block-production deadline (accounting for slow SMB writes):**
    - Start one `TRANSFER_SOURCE_BLOCK_DEADLINE_MS` (`120 s`) timer as soon as `ready` is received. It covers post-`ready` `authSession.refreshIfNeeded` (if needed), `fetchRawFileStream()` headers, and all `reader.read()` chunks required to accumulate and send the first complete WebSocket frame (one block up to `maxBlockSize`, or `finish`).
-   - **Pause/clear** this timer while `sendBlockAndAwaitAck` waits for the destination's `ack` (which is bounded by the destination's `180 s` `nextSocketEvent` timer so a slow 110 s SMB write cannot be misattributed to the source).
-   - **Reset** the `120 s` timer only after the `ack` arrives and reading resumes for the next block (never reset on individual small HTTP chunks).
-   - On expiry, mark `sourceBlockTimedOut = true`, abort `sourceAbortController`, send WebSocket `cancel`, and return `failed("source_read_failed", ..., "stream")`. Because `120 s < 180 s`, source stalls and slow trickles reliably report `source_read_failed` before the destination's 180 s timer fires.
+   - Record `sentAt = performance.now()` right before `ws.send(block)` and **pause/clear** the source block timer while `sendBlockAndAwaitAck` waits for the destination's `ack` (so a slow destination write is bounded by `nextSocketEvent(INACTIVITY_TIMEOUT_MS)` and never misattributed to the source).
+   - When `ack` arrives, compute `ackElapsedMs = performance.now() - sentAt`. Because the SMB backend's `_read_transfer_frames()` ([browser.py](../backend/app/api/browser.py)) queues the block and starts its next `180 s` `websocket.receive()` wait *while* SMB is still writing that block, compute the next block's source budget from the remaining destination window:
+     - `remainingMs = Math.max(0, INACTIVITY_TIMEOUT_MS - ackElapsedMs)`
+     - `nextBlockBudgetMs = Math.min(TRANSFER_SOURCE_BLOCK_DEADLINE_MS, remainingMs > TRANSFER_SOURCE_DEADLINE_MARGIN_MS ? remainingMs - TRANSFER_SOURCE_DEADLINE_MARGIN_MS : Math.max(1_000, Math.floor(remainingMs / 2)))`
+     - Example: fast write (`~0 s`) -> `120 s`; slow `110 s` write (`70 s` left on SMB) -> `55 s` (`15 s` before server timeout); `120 s` write (`60 s` left) -> `45 s`.
+   - Start the next block's timer with `nextBlockBudgetMs` only after `ack` returns to reading (never reset on individual small HTTP chunks).
+   - On expiry, mark `sourceBlockTimedOut = true`, abort `sourceAbortController`, send WebSocket `cancel`, and return `failed("source_read_failed", ..., "stream")`.
 8. **Verified source delete (`removeVerifiedSourceFile`) and error body parsing:**
    - Pass `{ signal }` (wrapped with `OIDC_REFRESH_REQUEST_TIMEOUT_MS`) to `authSession.refreshIfNeeded` before dispatching `POST /remove-verified-file` (user cancel before dispatch safely returns `completed_with_source_retained`).
    - Wrap **both** `fetch(deleteUrl, ...)` **and** `parseErrorResponse(response)` under one timer-only signal (`createTimedSignal(undefined, TRANSFER_VERIFIED_DELETE_TIMEOUT_MS)` = `195 s`), calling `dispose()` in `finally` after body parsing completes.
@@ -135,27 +140,35 @@ Create a small internal helper (for example, `createTimedSignal(parentSignal, ti
 
 ---
 
-### Workstream 2: Bound OIDC Token Refresh and Support Caller-Scoped Cancellation
+### Workstream 2: Bound OIDC Token Refresh, Web Lock Acquisition, and Caller-Scoped Cancellation
 
 **Target files:**
 - [frontend/src/services/authSession.ts](../frontend/src/services/authSession.ts)
 - [frontend/src/services/api.ts](../frontend/src/services/api.ts)
 
-#### 2.1 Add a Request Timeout Aligned With the Server Lease to `refreshClient`
+#### 2.1 Add Separate HTTP Request and Web Lock Acquisition Timeouts
 
-- Define `export const OIDC_REFRESH_REQUEST_TIMEOUT_MS = 45_000;` in [authSession.ts](../frontend/src/services/authSession.ts).
-- Pass `timeout: OIDC_REFRESH_REQUEST_TIMEOUT_MS` when creating `this.refreshClient` (`axios.create({ baseURL: API_BASE_URL, withCredentials: true, timeout: OIDC_REFRESH_REQUEST_TIMEOUT_MS })`).
-- Rationale: A cold OIDC refresh on the backend ([auth.py](../backend/app/api/auth.py), [oidc_client.py](../backend/app/services/oidc_client.py)) can execute up to 4–5 sequential provider HTTP calls (discovery, JWKS, token exchange, optional JWKS reload or UserInfo, each with `3 s` connect + `5 s` read in [oidc_http.py](../backend/app/services/oidc_http.py)) and is bounded server-side by `OIDC_REFRESH_LEASE_SECONDS = 45` ([oidc_browser_session.py](../backend/app/services/oidc_browser_session.py)). Matching `45 s` avoids false timeouts on slow IdPs (which could leave rotated tokens in `refresh-uncertain`) while still guaranteeing a dead post-standby socket eventually fails into the `transiently-unavailable` retry path and releases the Web Lock.
+- Define two named constants in [authSession.ts](../frontend/src/services/authSession.ts):
+  - `export const OIDC_REFRESH_REQUEST_TIMEOUT_MS = 45_000;` — passed as `timeout` to `this.refreshClient`.
+    - Rationale: `OIDC_REFRESH_LEASE_SECONDS = 45` ([oidc_browser_session.py](../backend/app/services/oidc_browser_session.py)) only prevents concurrent reuse of a refresh token whose outcome is unknown; it does **not** cancel an active server request. The actual server upper bound for a cold refresh is the sum of up to 4–5 sequential provider HTTP calls (discovery, JWKS, token exchange, optional JWKS reload, optional UserInfo, each with `3 s` connect + `5 s` read in [oidc_http.py](../backend/app/services/oidc_http.py), totaling ~`32–40 s`) plus `OIDC_REFRESH_WAIT_SECONDS = 2` ([auth.py](../backend/app/api/auth.py)). Setting `45 s` covers that full cold-refresh path plus margin while ensuring dead post-standby sockets still fail cleanly.
+  - `export const OIDC_REFRESH_LOCK_TIMEOUT_MS = 50_000;` — internal lock-acquisition deadline inside `performRefresh()` ([authSession.ts](../frontend/src/services/authSession.ts)).
+    - Rationale: `refreshClient`'s Axios timeout starts only *after* `navigator.locks.request("sambee-oidc-refresh", ...)` grants the lock. Non-transfer callers without a caller signal (such as `bootstrap()` or `refreshAfterReturn()`) would otherwise wait indefinitely if another tab holds the lock.
+    - Implementation: Inside `performRefresh()`, create a dedicated internal `lockController = new AbortController()` + `setTimeout(..., OIDC_REFRESH_LOCK_TIMEOUT_MS)` and pass `{ mode: "exclusive", signal: lockController.signal }` to `navigator.locks.request(...)`. Never wire this lock controller to any individual caller's cancel signal.
+    - Clear the lock timer immediately when the lock callback enters `performRefreshRequest()`. If lock acquisition aborts on timeout, set `this.state = "transiently-unavailable"`, call `this.scheduleRefresh(REFRESH_RETRY_DELAY_MS)`, and throw `new AuthSessionError("transient", "The authentication service is unavailable.")`.
 
-#### 2.2 Support Caller-Scoped `AbortSignal` Across Both Web Lock Wait and HTTP Request
+#### 2.2 Support Caller-Scoped `AbortSignal` and Distinguish Transient vs Confirmed Auth Errors
 
 - Update `refreshIfNeeded(options?: { signal?: AbortSignal }): Promise<void>` in [authSession.ts](../frontend/src/services/authSession.ts).
 - When `options?.signal` is provided:
   - Check `options.signal.throwIfAborted()` (or reject cleanly with an `AbortError`) before awaiting `this.requestRefresh()`.
-  - Race the caller's `await this.requestRefresh()` against an abort listener on `options.signal` (cleaning up the listener in `finally`). Because `this.requestRefresh()` wraps `navigator.locks.request("sambee-oidc-refresh", ...)` and `this.refreshClient.post(...)`, this single race bounds **both** waiting for another tab's Web Lock and waiting on the HTTP request.
-  - **Do not abort the shared `this.refreshPromise` or underlying HTTP request.** Other concurrent API calls and tabs still receive the refreshed token without causing duplicate OIDC refresh-token rotations.
+  - Race the caller's `await this.requestRefresh()` against an abort listener on `options.signal` (cleaning up the listener in `finally`). Because `this.requestRefresh()` wraps both `navigator.locks.request(...)` and `this.refreshClient.post(...)`, this single race lets any caller stop waiting immediately across both lock acquisition and HTTP execution.
+  - **Do not abort the shared `this.refreshPromise`, `lockController`, or underlying HTTP request.** Other concurrent API calls and tabs still receive the refreshed token without causing duplicate OIDC refresh-token rotations.
 - Forward `config.signal` (when it is an `AbortSignal`) inside `this.api`'s Axios request interceptor ([api.ts](../frontend/src/services/api.ts)) to `authSession.refreshIfNeeded({ signal })`, protecting SMB `getFileInfo` and every other cancelable Axios request across the frontend.
-- Pass bounded, cancelable signals at every direct `authSession.refreshIfNeeded` call in cross-backend transfers (`transferAcrossBackends`, post-`ready` check, and `removeVerifiedSourceFile`), treating `options.signal?.aborted` as `cancelled()` (or `retained(...)` in `removeVerifiedSourceFile`) and timeout as a retryable `auth_failed`.
+- At every direct `authSession.refreshIfNeeded` call in cross-backend transfers (`transferAcrossBackends`, post-`ready` check, and `removeVerifiedSourceFile`):
+  - If `options.signal?.aborted`: return `cancelled()` (or `retained(...)` in `removeVerifiedSourceFile`).
+  - If a refresh timeout (`authTimed.timedOut()`) or transient `AuthSessionError` (`"transient"` or `"refresh-uncertain"`) occurs while `authSession.hasUsableAccessToken()` is still `true` (inside the 5-minute proactive refresh window): continue with the still-usable access token (matching [companion.ts](../frontend/src/services/companion.ts)).
+  - If `!authSession.hasUsableAccessToken()` on a refresh timeout or transient `AuthSessionError`: return `failed("auth_failed", "The authentication service is temporarily unavailable. Wait a moment and try again.", phase, true)` (with **`retryable: true`** — see Workstream 4.2 for the distinct user-facing message).
+  - Reserve `retryable: false` (`auth_failed`) strictly for **confirmed** auth failures (`AuthSessionError` with `"reauthentication-required"` or `"unauthenticated"`, or server HTTP `401`).
 
 ---
 
@@ -170,17 +183,24 @@ Create a small internal helper (for example, `createTimedSignal(parentSignal, ti
 In `transfer_ws_endpoint` ([browser.py](../backend/app/api/browser.py)):
 - Currently, `_read_transfer_frames()` starts only inside `on_stage_ready()`, after `backend.get_file_info()` and `smbclient.open_file()` complete.
 - Add an explicit pre-`ready` disconnect/cancel watcher with a strict single-owner handoff to `_read_transfer_frames()`:
-  - Run a lightweight pre-`ready` watcher task waiting on `websocket.receive()` while `_publish_staged_destination_stream` executes pre-`ready` SMB setup (`get_file_info` and `open_file`).
-  - Maintain a `handoff_started` flag and a recorded pre-`ready` outcome (`None`, `"cancelled"`, or `"disconnected"`).
-  - If the watcher sees `websocket.disconnect`, `WebSocketDisconnect`, or a `cancel` control frame **before** `handoff_started` becomes `True`, it records the outcome and cancels the publish task.
+  - Run `_publish_staged_destination_stream` in an explicit `publish_task = asyncio.create_task(...)` and run a lightweight `pre_ready_watcher` task waiting on `websocket.receive()` while pre-`ready` SMB setup (`get_file_info` and `open_file`) runs.
+  - Maintain `handoff_started = False` and `watcher_outcome: Literal["cancelled", "disconnected"] | None = None`.
+  - Add a small helper `stop_pre_ready_watcher()` that cancels and awaits `pre_ready_watcher` safely (no-op if already stopped).
+  - If `pre_ready_watcher` receives `websocket.disconnect`, `WebSocketDisconnect`, or a `cancel` control frame **before** `handoff_started` becomes `True`, it sets `watcher_outcome` (`"cancelled"` or `"disconnected"`) and calls `publish_task.cancel()`.
   - At the very start of `on_stage_ready()` (before sending `ready` or starting `_read_transfer_frames()`):
     1. Set `handoff_started = True`.
-    2. Cancel and await the pre-`ready` watcher task so no other coroutine holds `websocket.receive()`.
-    3. If the watcher already recorded `"cancelled"` or `"disconnected"`, raise `_TransferStreamCancelled` or `_TransferStreamDisconnected` cleanly (do not send `ready`).
+    2. Call `await stop_pre_ready_watcher()` so no other coroutine holds `websocket.receive()`.
+    3. If `watcher_outcome == "cancelled"`, raise `_TransferStreamCancelled(...)`. If `watcher_outcome == "disconnected"`, set `disconnected = True` and raise `_TransferStreamDisconnected(...)`.
     4. Otherwise, send `{"type": "ready", ...}` and start `_read_transfer_frames()`.
+  - **Acceptance boundary (not client send time):** Because the watcher stops before `ready` is sent, a client `cancel` frame that arrives on the wire *after* `handoff_started` becomes `True` is accepted by `_read_transfer_frames()` after `ready` and exits cleanly through the existing `_TransferStreamCancelled` path. Only cancellations **accepted by the server before handoff starts** suppress `ready`.
+  - **`CancelledError` mapping:** Wrap `await publish_task` with `except asyncio.CancelledError:`:
+    - If `watcher_outcome == "cancelled"`: send `ContentTransferResult(status="cancelled", ...)` via `_send_ws_transfer_result(...)` (matching `_TransferStreamCancelled`).
+    - Else if `watcher_outcome == "disconnected"`: set `disconnected = True` (matching `_TransferStreamDisconnected`).
+    - Else: re-raise `asyncio.CancelledError` (preserving external server-shutdown cancellation).
+  - **Cleanup on every exit path:** Call `await stop_pre_ready_watcher()` in the endpoint's `finally` block (and before sending any terminal WebSocket result on early pre-`ready` skips, 409 conflicts, or SMB errors) so the watcher task is never left dangling on `websocket.receive()`.
   - **Precise cleanup and slot-release guarantee:** Keep [smb.py](../backend/app/storage/smb.py)'s existing shielded cleanup completely intact (zero risk to SMB pool leases or stage-file deletion):
-    - If cancel/disconnect wins **before** `stage_opened = True` (during pool setup, `get_file_info`, or blocked `open_file`), [smb.py](../backend/app/storage/smb.py) schedules `_dispose_late_stage_open()` via `_retain_move_cleanup` and propagates `CancelledError` immediately, so `transfer_ws_endpoint`'s `finally` calls `release_slot()` **immediately**.
-    - If cancel/disconnect wins in the narrow window **after** `stage_opened = True` and **before** `ready` is sent, `smb.py`'s existing `finally` closes the handle (up to `5 s`) and removes the stage file (up to `120 s`) before `transfer_ws_endpoint` exits and calls `release_slot()`.
+    - If cancel/disconnect is accepted **before** `stage_opened = True` (during pool setup, `get_file_info`, or blocked `open_file`), [smb.py](../backend/app/storage/smb.py) schedules `_dispose_late_stage_open()` via `_retain_move_cleanup` and propagates `CancelledError` immediately, so `transfer_ws_endpoint`'s `finally` calls `release_slot()` **immediately**.
+    - If cancel/disconnect is accepted in the narrow window **after** `stage_opened = True` and **before** handoff sends `ready`, `smb.py`'s existing `finally` closes the handle (up to `5 s`) and removes the stage file (up to `120 s`) before `transfer_ws_endpoint` exits and calls `release_slot()`.
   - **Safety boundary:** Once `ready` is sent, post-`ready` cancellation and commit-phase safety (`SMBMutationUncertain`) remain completely unchanged.
 
 #### 3.2 Companion Local-Drive Backend (`handlers.rs`)
@@ -202,7 +222,8 @@ In `handle_transfer_ws_connection` ([handlers.rs](../companion/src-tauri/src/ser
 
 **Target files:**
 - [frontend/src/services/api.ts](../frontend/src/services/api.ts)
-- [frontend/src/pages/FileBrowser.tsx](../frontend/src/pages/FileBrowser.tsx) (only if error formatting needs adjustment)
+- [frontend/src/pages/FileBrowser.tsx](../frontend/src/pages/FileBrowser.tsx)
+- [frontend/src/i18n/resources.ts](../frontend/src/i18n/resources.ts) (plus the 11 locale catalogs and fingerprints under `frontend/src/i18n/`)
 
 #### 4.1 Phase Tracking and Structured Logs
 
@@ -217,11 +238,13 @@ In `transferAcrossBackends` and `publishTransferOverWebSocket` ([api.ts](../fron
 
 #### 4.2 Actionable Timeout Messages and Localization Hygiene
 
-- Reuse the existing `TransferErrorCategory` values (`connection_failed`, `websocket_upgrade_blocked`, `source_read_failed`, `destination_write_failed`, `auth_failed`) and localized UI strings in [resources.ts](../frontend/src/i18n/resources.ts) wherever they already give clear, actionable guidance:
+- Keep `shared/cross-backend-transfer/contract.json` unchanged and distinguish temporary refresh timeouts from confirmed authentication failures in [FileBrowser.tsx](../frontend/src/pages/FileBrowser.tsx):
+  - `auth_failed` with `retryable === true` (OIDC refresh timeout or transient auth-service failure when no usable token remains): display a new localized key `fileBrowser.copyMove.errorAuthTemporarilyUnavailable` (`"The authentication service is temporarily unavailable. Wait a moment and try again."`).
+  - `auth_failed` with `retryable !== true` (confirmed `401`, `reauthentication-required`, `unauthenticated`, or Companion pairing expiry): keep `fileBrowser.copyMove.errorAuthFailed` (`"Authentication or Companion pairing expired. Sign in or pair Companion again and retry."`).
   - Ticket timeout / WS connect timeout -> `connection_failed` (already localized as `fileBrowser.copyMove.errorConnectionFailed`).
   - `await_ready` timeout -> `destination_write_failed` with clear detail (`"Transfer destination timed out while preparing the file. Wait briefly and try again."`).
-  - Source download header / chunk read timeout -> `source_read_failed` with clear detail (`"Transfer source timed out while reading the file. Check the source drive or connection and try again."`).
-- **Localization check:** If we add any new i18n keys to [resources.ts](../frontend/src/i18n/resources.ts), update all 11 locale catalogs and fingerprints and validate with `node scripts/validate-localization.mjs --release`. Reusing existing categories avoids catalog churn unless localized phase-specific strings are explicitly desired.
+  - Source download header / block-production timeout -> `source_read_failed` with clear detail (`"Transfer source timed out while reading the file. Check the source drive or connection and try again."`).
+- **Localization requirement:** Add `fileBrowser.copyMove.errorAuthTemporarilyUnavailable` to [resources.ts](../frontend/src/i18n/resources.ts) and all 11 locale catalogs and fingerprints, and validate with `node scripts/validate-localization.mjs --release`.
 
 ---
 
@@ -231,8 +254,8 @@ In `transferAcrossBackends` and `publishTransferOverWebSocket` ([api.ts](../fron
 - [website/content/docs/4.0/developer-guide/backend-architecture/file-operations-and-edit-locking/index.md](../website/content/docs/4.0/developer-guide/backend-architecture/file-operations-and-edit-locking/index.md)
 
 Follow the `docs-update` skill when implementing:
-- Document the bounded frontend metadata, handshake, `ready`, source-header, block-production, OIDC refresh, and verified-delete timeouts alongside the existing 180 s wire inactivity timeout.
-- Document symmetric pre-`ready` disconnect/cancellation handling and background cleanup boundaries on both SMB and Companion destinations.
+- Document the bounded frontend metadata, handshake, `ready`, source-header, ack-adjusted block-production, OIDC refresh/lock, and verified-delete timeouts alongside the existing 180 s wire inactivity timeout.
+- Document symmetric pre-`ready` disconnect/cancellation handling, server-acceptance boundaries, and background cleanup boundaries on both SMB and Companion destinations.
 
 ---
 
@@ -248,11 +271,11 @@ Follow the `docs-update` skill when implementing:
 
 | Area | Risk / Complexity | Mitigation |
 |---|---|---|
-| **Workstream 3 (`browser.py` pre-`ready` handoff)** | **Moderate delicacy.** Two coroutines must never call `websocket.receive()` concurrently, and cancellation after `stage_opened = True` runs shielded stage cleanup before slot release. | Enforce an explicit `handoff_started` guard inside `on_stage_ready()` that stops and awaits the pre-`ready` watcher before sending `ready` or starting `_read_transfer_frames()`. Keep `smb.py` shielded cleanup unchanged and test both pre-open and post-open/pre-ready cancel windows. |
+| **Workstream 3 (`browser.py` pre-`ready` handoff)** | **Moderate delicacy.** Two coroutines must never call `websocket.receive()` concurrently; early skips/409s/errors must stop the watcher; and cancellation accepted after `stage_opened = True` runs shielded stage cleanup before slot release. | Enforce an explicit `handoff_started` guard inside `on_stage_ready()`, map watcher-triggered `CancelledError` via `watcher_outcome` (re-raising external cancellation), stop and await `pre_ready_watcher` on every exit path, define the boundary by server acceptance, and test pre-open, post-open/pre-ready, and pre-ready 409/error exits. |
 | **Workstream 3 (Companion background `spawn_blocking` work)** | Tokio cannot forcibly kill an already-started blocking filesystem call; `create_parent` may still create an empty parent directory if canceled mid-syscall. | Move synchronous path checks off the async worker so `tokio::select!` remains responsive, rely on `LocalStageSession`'s drop cleanup for stage files, and document parent-creation behavior instead of adding complex rollback logic. |
-| **Workstream 3 (SMB NAS wake-up reality)** | Canceling a stuck transfer frees the backend concurrency slot (immediately when pre-open) and stops abandoned work, but cannot speed up a physical NAS that is still spinning up drives. | Pair with the `65 s` `ready` timeout so genuine spin-up succeeds while dead sockets recover cleanly. |
-| **Workstream 1 & 2 (Timeout tuning)** | Too-short timeouts could cause false failures on slow VPNs, cold NAS drives, or cold OIDC IdP refreshes. | Derive every client timeout from the full server path plus margin (`45 s` OIDC vs `45 s` server lease; `45 s` SMB metadata vs `40 s`; `65 s` `ready` vs `55 s`; `70 s` SMB headers vs `65 s`; `120 s` block production vs `180 s` destination inactivity; `195 s` verified delete vs `180 s`). |
-| **Workstream 2 (Shared OIDC refresh)** | Aborting the shared `refreshPromise` on one canceled transfer would break concurrent requests and risk refresh-token rotation races. | Race only the caller's wait (across both Web Lock and HTTP) against `options.signal`; let the shared `refreshPromise` finish within its `45 s` timeout. |
+| **Workstream 3 (SMB NAS wake-up reality)** | Canceling a stuck transfer frees the backend concurrency slot (immediately when accepted pre-open) and stops abandoned work, but cannot speed up a physical NAS that is still spinning up drives. | Pair with the `65 s` `ready` timeout so genuine spin-up succeeds while dead sockets recover cleanly. |
+| **Workstream 1 & 2 (Timeout tuning)** | Too-short timeouts could cause false failures on slow VPNs, cold NAS drives, or cold OIDC IdP refreshes. | Derive every client timeout from the full server path plus margin (`45 s` OIDC HTTP vs ~`32–40 s` cold IdP calls + `2 s` wait; `50 s` internal Web Lock acquisition; `45 s` SMB metadata vs `40 s`; `65 s` `ready` vs `55 s`; `70 s` SMB headers vs `65 s`; ack-adjusted `120 s` block production vs `180 s` destination inactivity; `195 s` verified delete vs `180 s`). |
+| **Workstream 2 (Shared OIDC refresh and Web Lock)** | Aborting the shared `refreshPromise` or Web Lock from one caller's cancel signal would break concurrent requests and risk refresh-token rotation races. | Keep `lockController` strictly internal (`50 s`), race only each caller's wait against `options.signal`, and let the shared `refreshPromise` finish within its `45 s` HTTP timeout. |
 
 ---
 
@@ -269,12 +292,16 @@ Run only focused, fast test suites covering each modified component:
     - WebSocket `openPromise` timeout closes socket, returns `connection_failed`, and logs phase `"connect"`.
     - `start` -> `ready` wait uses `TRANSFER_START_READY_TIMEOUT_MS` (`65 s`), not `180 s`.
     - `fetchRawFileStream` times out at `TRANSFER_SOURCE_HEADERS_TIMEOUT_MS` (`70 s`) if response headers stall; once headers arrive, clearing the header timer (`clearTimer()`) keeps the parent abort link active so user cancel, destination close, and block-production deadline still abort a pending `reader.read()`.
-    - Block-production deadline (`120 s`) starts at `ready`, does not reset on small trickling HTTP chunks, pauses while waiting for destination `ack`, and fires `source_read_failed` before the destination's `180 s` timer fires.
+    - Block-production deadline starts at `ready` (`120 s`), does not reset on small trickling HTTP chunks, pauses while waiting for destination `ack`, subtracts elapsed `ack` duration for the next block (specifically testing a `110 s` `ack` followed by a source stall so `source_read_failed` fires at `55 s` after `ack`, before the destination's `180 s` total deadline), and reports `source_read_failed`.
+    - OIDC refresh timeout or transient failure continues when `hasUsableAccessToken()` is `true`, and returns `category: "auth_failed", retryable: true` when no usable token remains; confirmed auth failures return `retryable: false`.
     - `removeVerifiedSourceFile` keeps its `195 s` timer active through `parseErrorResponse()` and resolves to `outcome_unknown` on timeout (never `retained` or `companion-update-required`), while ignoring user cancel after dispatch.
     - User cancellation after delay logs a `WARN` entry with `{ direction, phase, elapsedMs, bytesSent }` and no file paths.
   - [frontend/src/services/__tests__/authSession.test.ts](../frontend/src/services/__tests__/authSession.test.ts):
     - `refreshClient` is configured with `OIDC_REFRESH_REQUEST_TIMEOUT_MS` (`45 s`).
-    - `refreshIfNeeded({ signal })` unblocks promptly when `signal` aborts while waiting on either `navigator.locks.request` or `refreshClient.post`, without aborting the shared `refreshPromise` for other callers.
+    - `performRefresh()` times out internal Web Lock acquisition at `OIDC_REFRESH_LOCK_TIMEOUT_MS` (`50 s`) for callers without a cancel signal (such as `bootstrap()`), setting `transiently-unavailable` and throwing `AuthSessionError("transient")`, and clears the lock timer as soon as the lock is granted.
+    - `refreshIfNeeded({ signal })` unblocks promptly when `signal` aborts while waiting on either `navigator.locks.request` or `refreshClient.post`, without aborting `lockController` or the shared `refreshPromise` for other callers.
+  - [frontend/src/pages/__tests__/FileBrowser-transferPolicies.test.ts](../frontend/src/pages/__tests__/FileBrowser-transferPolicies.test.ts) (or focused `FileBrowser` test):
+    - `auth_failed` with `retryable: true` displays `fileBrowser.copyMove.errorAuthTemporarilyUnavailable`; `auth_failed` with `retryable: false` displays `fileBrowser.copyMove.errorAuthFailed`.
 - **Commands:**
   - `npx vitest run src/services/__tests__/api.test.ts src/services/__tests__/authSession.test.ts` (from `frontend/`)
   - Type-check / lint via the repository's existing frontend commands.
@@ -283,8 +310,11 @@ Run only focused, fast test suites covering each modified component:
 
 - **File to update:**
   - [backend/tests/test_cross_backend_transfer.py](../backend/tests/test_cross_backend_transfer.py):
-    - Client disconnects or sends `{"type": "cancel"}` while pre-`ready` SMB setup (`get_file_info` or blocked `open_file`, before `stage_opened = True`) is running -> pre-`ready` task cancels promptly, `transfer_ticket_store` slot is released immediately, and late stage disposal runs cleanly.
-    - Client disconnects or sends `{"type": "cancel"}` in the post-open/pre-`ready` handoff window (`stage_opened = True`, before `ready` is sent) -> `ready` is not sent, no concurrent `websocket.receive()` error occurs, stage handle closes and removes cleanly, and `transfer_ticket_store` slot releases when cleanup completes.
+    - Client disconnects or sends `{"type": "cancel"}` while pre-`ready` SMB setup (`get_file_info` or blocked `open_file`, before `stage_opened = True`) is running -> pre-`ready` watcher cancels `publish_task`, `CancelledError` maps to `"cancelled"` result or clean disconnect, `transfer_ticket_store` slot is released immediately, and late stage disposal runs cleanly.
+    - Server-accepted cancel/disconnect in the post-open/pre-`ready` handoff window (`stage_opened = True`, before handoff completes) -> `ready` is not sent, no concurrent `websocket.receive()` error occurs, stage handle closes and removes cleanly, and `transfer_ticket_store` slot releases when cleanup completes.
+    - Client `cancel` arriving *after* handoff starts is accepted cleanly by `_read_transfer_frames()` after `ready` without errors or leaked stages.
+    - Pre-`ready` 409 conflict, skip, or SMB error stops and awaits `pre_ready_watcher` cleanly before sending the terminal result and closing the WebSocket.
+    - External `CancelledError` (with `watcher_outcome is None`) propagates instead of being swallowed as client cancel.
     - Normal happy path transitions cleanly from the pre-`ready` watcher to post-`ready` `_read_transfer_frames()` without concurrent `websocket.receive()` errors.
 - **Command:**
   - `pytest tests/test_cross_backend_transfer.py` (from `backend/`)
@@ -299,14 +329,14 @@ Run only focused, fast test suites covering each modified component:
 
 ### 4. Documentation & Localization
 
-- If any i18n key is touched: `node scripts/validate-localization.mjs --release`.
+- Run `node scripts/validate-localization.mjs --release` after adding `fileBrowser.copyMove.errorAuthTemporarilyUnavailable` across all 11 locale catalogs and fingerprints.
 - Verify docs build/checks per the `docs-update` skill for [file-operations-and-edit-locking/index.md](../website/content/docs/4.0/developer-guide/backend-architecture/file-operations-and-edit-locking/index.md).
 
 ---
 
 ## Recommended Implementation Order
 
-1. **Workstream 2 (OIDC refresh timeout + caller-scoped cancel + Axios interceptor forwarding):** Small, self-contained, immediately protects the entire app after standby.
-2. **Workstream 1 + Workstream 4 (Frontend transfer timeouts, split `clearTimer`/`dispose`, block-production deadline, response-body timeouts, phase logging):** Highest direct user impact for both `local-to-smb` and `smb-to-local`.
-3. **Workstream 3 (Backend SMB + Companion pre-`ready` disconnect/cancel handling and blocking-work offload):** Symmetric server-side cleanup and explicit handoff guarantees.
+1. **Workstream 2 (OIDC refresh HTTP + internal Web Lock timeouts + caller-scoped cancel + Axios interceptor forwarding):** Small, self-contained, immediately protects the entire app after standby.
+2. **Workstream 1 + Workstream 4 (Frontend transfer timeouts, split `clearTimer`/`dispose`, ack-adjusted block-production deadline, response-body timeouts, retryable temporary auth error, phase logging):** Highest direct user impact for both `local-to-smb` and `smb-to-local`.
+3. **Workstream 3 (Backend SMB + Companion pre-`ready` disconnect/cancel handling, server-acceptance handoff, watcher teardown on all exits, blocking-work offload):** Symmetric server-side cleanup and explicit handoff guarantees.
 4. **Workstream 5 (Developer documentation update):** Keep architecture docs aligned with the implemented timeouts and cancellation behavior.
