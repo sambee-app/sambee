@@ -1815,6 +1815,7 @@ class SMBBackend(StorageBackend):
                     diagnostics=pool.connection_diagnostics(self._connection_cache),
                 )
             except (asyncio.TimeoutError, asyncio.CancelledError) as error:
+
                 async def _dispose_late_delete_open() -> None:
                     try:
                         late_handle = await wait_for_worker(open_future)
@@ -2656,6 +2657,7 @@ class SMBBackend(StorageBackend):
                         diagnostics=pool.connection_diagnostics(self._connection_cache),
                     )
                 except (asyncio.TimeoutError, asyncio.CancelledError) as error:
+
                     async def _dispose_late_stage_open() -> None:
                         try:
                             late_handle = await wait_for_worker(open_future)
