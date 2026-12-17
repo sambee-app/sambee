@@ -42,7 +42,7 @@
     "@testing-library/preact": "^3.2.4",
     "jsdom": "29.0.2",
     "typescript": "^6.0.3",
-    "vite": "8.3.5",
+    "vite": "8.4.4",
     "vitest": "^4.1.12"
   }
 }
