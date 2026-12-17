@@ -1582,3 +1582,82 @@ async def test_smb_stage_open_cancel_retains_pool_lease_until_late_cleanup_finis
         assert await asyncio.to_thread(reset_done.wait, 5.0)
 
     assert events == ["open", "close", "remove", "reset"]
+
+
+@pytest.mark.asyncio
+async def test_smb_late_stage_close_timeout_aborts_connection_and_retains_lease_until_worker_exits() -> None:
+    """A stalled late stage handle close times out, aborts the connection, and retains the pool lease until the worker exits."""
+    import threading
+
+    from app.storage.smb_pool import SMBConnectionPool
+
+    pool = SMBConnectionPool()
+    backend = SMBBackend(host="smb.local", share_name="share", username="u", password="p")
+
+    open_entered = threading.Event()
+    allow_open_finish = threading.Event()
+    close_entered = threading.Event()
+    allow_close_finish = threading.Event()
+    reset_done = threading.Event()
+    remove_called = False
+
+    class _StalledLateHandle:
+        def close(self) -> None:
+            close_entered.set()
+            allow_close_finish.wait(timeout=5.0)
+
+    def _blocking_open(*_args: Any, **_kwargs: Any) -> _StalledLateHandle:
+        open_entered.set()
+        allow_open_finish.wait(timeout=5.0)
+        return _StalledLateHandle()
+
+    def _fake_remove(*_args: Any, **_kwargs: Any) -> None:
+        nonlocal remove_called
+        remove_called = True
+
+    def _fake_reset(*_args: Any, **_kwargs: Any) -> None:
+        reset_done.set()
+
+    async def _empty_stream() -> Any:
+        if False:
+            yield b""
+
+    with (
+        patch("app.storage.smb.SMB_FILE_CLOSE_TIMEOUT_SECONDS", 0.05),
+        patch("app.storage.smb.get_connection_pool", AsyncMock(return_value=pool)),
+        patch("app.storage.smb_pool.ScanCreditConnection"),
+        patch("app.storage.smb_pool.smbclient.register_session"),
+        patch("app.storage.smb_pool.smbclient.reset_connection_cache", side_effect=_fake_reset),
+        patch("app.storage.smb.smbclient.open_file", side_effect=_blocking_open),
+        patch("app.storage.smb.smbclient.remove", side_effect=_fake_remove),
+    ):
+        task = asyncio.create_task(
+            backend.stage_and_commit_new_file_from_stream(
+                "stalled-close.bin",
+                _empty_stream(),
+                before_commit=AsyncMock(return_value=False),
+            )
+        )
+        assert await asyncio.to_thread(open_entered.wait, 5.0)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(task, timeout=2.0)
+
+        allow_open_finish.set()
+        assert await asyncio.to_thread(close_entered.wait, 5.0)
+
+        # Wait past the 50 ms close timeout for connection abort to trigger while the close worker is still blocked.
+        for _ in range(100):
+            if pool.generation_aborting(backend._connection_cache):
+                break
+            await asyncio.sleep(0.01)
+
+        assert pool.generation_aborting(backend._connection_cache) is True
+        # The pool lease stays held until the blocked close worker exits, so reset hasn't run yet.
+        assert reset_done.is_set() is False
+        assert remove_called is False
+
+        allow_close_finish.set()
+        assert await asyncio.to_thread(reset_done.wait, 5.0)
+
+    assert remove_called is False

@@ -1821,7 +1821,12 @@ class SMBBackend(StorageBackend):
                     except Exception:
                         return
                     try:
-                        await loop.run_in_executor(None, late_handle.close)
+                        await self._run_blocking_smb_operation(
+                            "close late verified-delete target",
+                            late_handle.close,
+                            SMB_FILE_CLOSE_TIMEOUT_SECONDS,
+                            smb_path=smb_path,
+                        )
                     except Exception:
                         logger.warning("Failed to close late SMB verified-delete handle.", exc_info=True)
 
@@ -2657,13 +2662,24 @@ class SMBBackend(StorageBackend):
                         except Exception:
                             return
                         try:
-                            await loop.run_in_executor(None, late_handle.close)
+                            await self._run_blocking_smb_operation(
+                                "close late transfer stage",
+                                late_handle.close,
+                                SMB_FILE_CLOSE_TIMEOUT_SECONDS,
+                                smb_path=smb_stage_path,
+                            )
+                        except (TimeoutError, SMBConnectionRetired):
+                            logger.warning("Late SMB transfer stage handle close timed out or aborted.", exc_info=True)
+                            return
                         except Exception:
                             logger.warning("Late SMB transfer stage handle close failed.", exc_info=True)
                         try:
-                            await loop.run_in_executor(
-                                None,
+                            await self._run_blocking_smb_operation(
+                                "discard late transfer stage",
                                 lambda: smbclient.remove(smb_stage_path, **self._smb_auth_kwargs()),
+                                SMB_DELETE_TIMEOUT_SECONDS,
+                                smb_path=smb_stage_path,
+                                mutation_paths=(smb_stage_path,),
                             )
                         except FileNotFoundError:
                             pass
