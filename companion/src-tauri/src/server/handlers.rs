@@ -3047,7 +3047,10 @@ where
 /// Dropping this future stops the WebSocket handler from waiting immediately, though Tokio cannot
 /// forcibly terminate an already-started blocking syscall thread mid-flight:
 /// - Any already-dispatched `LocalStageSession::open` finishes in the background and removes its
-///   late stage file via RAII drop cleanup.
+///   late stage file via RAII drop cleanup. If `LocalStageSession::open` finishes just as
+///   cancellation or disconnect wins `tokio::select!`, Tokio drops the completed `JoinHandle`
+///   result on the async worker thread, so `LocalStageFileGuard::drop` runs `std::fs::remove_file`
+///   synchronously on that worker.
 /// - Any already-dispatched `create_parent` (`std::fs::create_dir_all`) may still finish creating
 ///   an empty parent directory.
 async fn prepare_ws_transfer_stage(

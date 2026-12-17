@@ -84,7 +84,7 @@ Both destinations watch the WebSocket for client `cancel` frames and disconnects
   - Outer server shutdown (`current_task().cancelling() > 0`) always propagates `CancelledError`, cancels `publish_task` and watchers, and releases the concurrency slot.
 - **Companion local drives (`companion/src-tauri/src/server/handlers.rs`):** Synchronous drive resolution, safe-path checks, filename validation, and `symlink_metadata` run inside `tokio::task::spawn_blocking`, and the pre-`ready` preparation sequence (`spawn_blocking` checks, `create_parent`, and `LocalStageSession::open`) is raced in `tokio::select!` against `socket.recv()` for `cancel` or disconnect (ignoring `Ping`/`Pong`).
   - Dropping the preparation future stops the WebSocket handler from waiting immediately, though Tokio can't forcibly terminate an already-started blocking syscall thread mid-flight.
-  - Any already-dispatched `LocalStageSession::open` finishes in the background and removes its late stage file via RAII drop cleanup.
+  - Any already-dispatched `LocalStageSession::open` finishes in the background and removes its late stage file via RAII drop cleanup. One narrow exception applies to prompt async cancellation: if `LocalStageSession::open` completes just as cancellation or disconnect wins `tokio::select!`, Tokio drops the completed `JoinHandle` result on the async worker thread, so `LocalStageFileGuard::drop` runs `std::fs::remove_file` synchronously on that worker before returning.
   - Any already-dispatched `create_parent` (`std::fs::create_dir_all`) may still finish creating an empty parent directory.
 
 ### Storage Timestamps

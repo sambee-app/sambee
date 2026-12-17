@@ -1815,8 +1815,6 @@ class SMBBackend(StorageBackend):
                     diagnostics=pool.connection_diagnostics(self._connection_cache),
                 )
             except (asyncio.TimeoutError, asyncio.CancelledError) as error:
-                await pool.retain_connection_until_future_complete(self._connection_cache, open_future)
-
                 async def _dispose_late_delete_open() -> None:
                     try:
                         late_handle = await wait_for_worker(open_future)
@@ -1827,7 +1825,9 @@ class SMBBackend(StorageBackend):
                     except Exception:
                         logger.warning("Failed to close late SMB verified-delete handle.", exc_info=True)
 
-                _retain_move_cleanup(asyncio.create_task(_dispose_late_delete_open()))
+                dispose_task = asyncio.create_task(_dispose_late_delete_open())
+                _retain_move_cleanup(dispose_task)
+                await pool.retain_connection_until_future_complete(self._connection_cache, dispose_task)
                 if isinstance(error, asyncio.TimeoutError):
                     try:
                         await self._invalidate_pooled_connection("timeout during open_verified_delete_target", abort=True)
@@ -2651,8 +2651,6 @@ class SMBBackend(StorageBackend):
                         diagnostics=pool.connection_diagnostics(self._connection_cache),
                     )
                 except (asyncio.TimeoutError, asyncio.CancelledError) as error:
-                    await pool.retain_connection_until_future_complete(self._connection_cache, open_future)
-
                     async def _dispose_late_stage_open() -> None:
                         try:
                             late_handle = await wait_for_worker(open_future)
@@ -2672,7 +2670,9 @@ class SMBBackend(StorageBackend):
                         except Exception:
                             logger.warning("Late SMB transfer stage removal failed.", exc_info=True)
 
-                    _retain_move_cleanup(asyncio.create_task(_dispose_late_stage_open()))
+                    dispose_task = asyncio.create_task(_dispose_late_stage_open())
+                    _retain_move_cleanup(dispose_task)
+                    await pool.retain_connection_until_future_complete(self._connection_cache, dispose_task)
                     if isinstance(error, asyncio.TimeoutError):
                         try:
                             await self._invalidate_pooled_connection("timeout during open transfer stage", abort=True)
