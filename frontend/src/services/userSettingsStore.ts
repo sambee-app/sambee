@@ -85,6 +85,8 @@ function getFieldValue<Field extends CurrentUserSettingsField>(
       return settings.browser.pane_mode as ValueForField<Field>;
     case "browser.selected_connection_id":
       return settings.browser.selected_connection_id as ValueForField<Field>;
+    case "browser.live_directory_updates":
+      return settings.browser.live_directory_updates as ValueForField<Field>;
     case "browser.viewer_associations":
       return settings.browser.viewer_associations as ValueForField<Field>;
     case "text_editor.max_file_size_bytes":
