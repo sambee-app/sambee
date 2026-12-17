@@ -295,55 +295,58 @@ describe("AuthSessionManager", () => {
     expect(session.getState()).toBe("active");
   });
 
-  it("does not repeatedly refresh reauthorization_only sessions whose token already reaches the session deadline", async () => {
-    const now = Date.now();
-    const deadline = now + 4 * 60_000;
-    const earlierExpiry = now + 2 * 60_000;
-    let refreshRequests = 0;
-    server.use(
-      http.post(OIDC_REFRESH_URL, () => {
-        refreshRequests += 1;
-        return HttpResponse.json({
-          access_token: "capped-token",
+  it.each(["reauthorization_only", "renewable"] as const)(
+    "does not repeatedly refresh %s sessions whose token already reaches the session deadline",
+    async (capability) => {
+      const now = Date.now();
+      const deadline = now + 4 * 60_000;
+      const earlierExpiry = now + 2 * 60_000;
+      let refreshRequests = 0;
+      server.use(
+        http.post(OIDC_REFRESH_URL, () => {
+          refreshRequests += 1;
+          return HttpResponse.json({
+            access_token: "capped-token",
+            token_type: "bearer",
+            user_id: "user-1",
+            oidc_session_capability: capability,
+            oidc_session_expires_at: new Date(deadline).toISOString(),
+            access_token_expires_at: new Date(deadline).toISOString(),
+          });
+        })
+      );
+      session = new AuthSessionManager();
+      session.setAuthenticated(
+        createMockAuthToken({
+          access_token: "earlier-token",
           token_type: "bearer",
           user_id: "user-1",
-          oidc_session_capability: "reauthorization_only",
+          oidc_session_capability: capability,
           oidc_session_expires_at: new Date(deadline).toISOString(),
-          access_token_expires_at: new Date(deadline).toISOString(),
+          access_token_expires_at: new Date(earlierExpiry).toISOString(),
+        }),
+        true
+      );
+
+      // An earlier token shorter than the session deadline still refreshes once to reach the deadline.
+      await session.refreshIfNeeded();
+      expect(refreshRequests).toBe(1);
+      expect(session.getAccessToken()).toBe("capped-token");
+
+      // Repeated calls while the token already reaches the deadline do not trigger redundant refreshes.
+      await session.refreshIfNeeded();
+      await session.refreshIfNeeded();
+      expect(refreshRequests).toBe(1);
+
+      // Once the session deadline passes, reauthentication is still required.
+      const clock = vi.spyOn(Date, "now").mockReturnValue(deadline);
+      try {
+        await expect(session.refreshIfNeeded()).rejects.toMatchObject<Partial<AuthSessionError>>({
+          code: "reauthentication-required",
         });
-      })
-    );
-    session = new AuthSessionManager();
-    session.setAuthenticated(
-      createMockAuthToken({
-        access_token: "earlier-token",
-        token_type: "bearer",
-        user_id: "user-1",
-        oidc_session_capability: "reauthorization_only",
-        oidc_session_expires_at: new Date(deadline).toISOString(),
-        access_token_expires_at: new Date(earlierExpiry).toISOString(),
-      }),
-      true
-    );
-
-    // An earlier token shorter than the session deadline still refreshes once to reach the deadline.
-    await session.refreshIfNeeded();
-    expect(refreshRequests).toBe(1);
-    expect(session.getAccessToken()).toBe("capped-token");
-
-    // Repeated calls while the token already reaches the deadline do not trigger redundant refreshes.
-    await session.refreshIfNeeded();
-    await session.refreshIfNeeded();
-    expect(refreshRequests).toBe(1);
-
-    // Once the session deadline passes, reauthentication is still required.
-    const clock = vi.spyOn(Date, "now").mockReturnValue(deadline);
-    try {
-      await expect(session.refreshIfNeeded()).rejects.toMatchObject<Partial<AuthSessionError>>({
-        code: "reauthentication-required",
-      });
-    } finally {
-      clock.mockRestore();
+      } finally {
+        clock.mockRestore();
+      }
     }
-  });
+  );
 });

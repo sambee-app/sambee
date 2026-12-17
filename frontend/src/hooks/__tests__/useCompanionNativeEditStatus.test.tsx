@@ -445,6 +445,52 @@ describe("useCompanionNativeEditStatus", () => {
     expect(result.current.toolbar).toMatchObject({ status: "unreachable", refreshing: false });
   });
 
+  it.each([true, false])(
+    "does not spend active recovery budget during sleep when the elapsed clock advances (blur before focus: %s)",
+    async (blurBeforeFocus) => {
+      vi.useFakeTimers();
+      vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+      const focused = vi.mocked(document.hasFocus);
+      const baseNow = performance.now.bind(performance);
+      let sleepOffsetMs = 0;
+      vi.spyOn(performance, "now").mockImplementation(() => baseNow() + sleepOffsetMs);
+
+      vi.spyOn(companionService, "getNativeEditStatus")
+        .mockResolvedValueOnce(makeStatus())
+        .mockRejectedValue(new Error("Companion did not respond"));
+      const companion = companionSnapshot("paired");
+      const { result } = renderHook(() => useCompanionNativeEditStatus(companion));
+      await act(async () => {});
+
+      await act(async () => window.dispatchEvent(new Event("focus")));
+      expect(result.current.toolbar).toMatchObject({ status: "watching", refreshing: true });
+
+      // Spend 5 s awake (one poll tick records lastPollTick; 15 s of recovery remain).
+      await act(async () => vi.advanceTimersByTimeAsync(5_000));
+      expect(result.current.toolbar).toMatchObject({ status: "watching", refreshing: true });
+
+      // Simulate machine sleep where both wall and elapsed clocks jump past recovery.until.
+      sleepOffsetMs = 60_000;
+      vi.setSystemTime(Date.now() + 60_000);
+
+      if (blurBeforeFocus) {
+        focused.mockReturnValue(false);
+        act(() => window.dispatchEvent(new Event("blur")));
+        expect(result.current.toolbar).toMatchObject({ status: "watching", refreshing: false });
+        focused.mockReturnValue(true);
+      }
+
+      await act(async () => window.dispatchEvent(new Event("focus")));
+      expect(result.current.toolbar).toMatchObject({ status: "watching", refreshing: true });
+
+      // Only the unspent 15 s remain; sleep time was not deducted, and awake time was not reset.
+      await act(async () => vi.advanceTimersByTimeAsync(POLLING_RECOVERY_MS - 5_001));
+      expect(result.current.toolbar).toMatchObject({ status: "watching", refreshing: true });
+      await act(async () => vi.advanceTimersByTimeAsync(1));
+      expect(result.current.toolbar).toMatchObject({ status: "unreachable", refreshing: false });
+    }
+  );
+
   it.each([
     ["native_edit_bearer_invalid", "watching"],
     ["native_edit_bearer_required", "unavailable"],
