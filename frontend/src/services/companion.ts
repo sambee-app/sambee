@@ -29,7 +29,7 @@ import {
   type CompanionNativeEditStorageActionResult,
 } from "../types/companionNativeEdit";
 import { COMPANION_SETTINGS_VERSION, type CompanionSettingsStatus } from "../types/companionSettings";
-import { authSession } from "./authSession";
+import { AuthSessionError, authSession } from "./authSession";
 import { companionSession } from "./companionSession";
 import { notifyCompanionSettingsChanged } from "./companionSettingsEvents";
 import { logger } from "./logger";
@@ -728,7 +728,21 @@ class CompanionService {
     if (options?.includeAppUse) params["include_app_use"] = "true";
     const query = new URLSearchParams(params).toString();
     const path = `${COMPANION_NATIVE_EDIT_ROOT}/status?${query}`;
+    options?.signal?.throwIfAborted();
+    try {
+      await authSession.refreshIfNeeded();
+    } catch (error) {
+      if (
+        !(error instanceof AuthSessionError) ||
+        (error.code !== "transient" && error.code !== "refresh-uncertain") ||
+        !authSession.hasUsableAccessToken()
+      ) {
+        throw error;
+      }
+    }
+    options?.signal?.throwIfAborted();
     const headers = await this.buildNativeEditAuthHeaders("GET", path);
+    options?.signal?.throwIfAborted();
     const response = await this.client.get<unknown>(`${COMPANION_NATIVE_EDIT_ROOT}/status`, {
       headers,
       params,
