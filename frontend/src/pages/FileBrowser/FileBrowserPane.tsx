@@ -16,8 +16,9 @@
 
 import BlockOutlinedIcon from "@mui/icons-material/BlockOutlined";
 import CloudUploadOutlinedIcon from "@mui/icons-material/CloudUploadOutlined";
+import RefreshIcon from "@mui/icons-material/Refresh";
 import SearchIcon from "@mui/icons-material/Search";
-import { alpha, Box, Button, CircularProgress, LinearProgress, Typography, useTheme } from "@mui/material";
+import { alpha, Box, Button, CircularProgress, FormControlLabel, IconButton, LinearProgress, Switch, Typography, useTheme } from "@mui/material";
 import React, { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import { CompactBadge as Chip } from "../../components/CompactBadge";
@@ -52,6 +53,7 @@ import { isConnectionReadOnly } from "./access";
 import type { BrowserItem } from "./contentProviders";
 import type { FileOperationAction, FileOperationPolicyContext } from "./fileOperationActions";
 import { getPaneTabLabel } from "./tabSessions";
+import { useLiveDirectoryUpdatesPreference } from "./preferences";
 import type { PaneId, PaneMode, UseFileBrowserPaneReturn } from "./types";
 
 const PANE_PROGRESS_DELAY_MS = 200;
@@ -156,6 +158,7 @@ export const FileBrowserPane: React.FC<FileBrowserPaneProps> = ({
   const { t } = useTranslation();
   const shortcutScope = useContext(KeyboardShortcutScopeContext);
   const isDualMode = paneMode === "dual";
+  const [liveDirectoryUpdates, setLiveDirectoryUpdates] = useLiveDirectoryUpdatesPreference(pane.connectionId);
   const [fileDragActive, setFileDragActive] = useState(false);
   const dragDepthRef = useRef(0);
   const dragLocationRef = useRef("");
@@ -809,6 +812,22 @@ export const FileBrowserPane: React.FC<FileBrowserPaneProps> = ({
             sx={{ ml: 1, flexShrink: 0 }}
           />
         )}
+        <IconButton
+          aria-label={t("fileBrowser.shortcuts.refresh")}
+          disabled={loading}
+          onClick={pane.handleRefresh}
+          size="small"
+          title={t("fileBrowser.shortcuts.refresh")}
+        >
+          <RefreshIcon fontSize="small" />
+        </IconButton>
+        <FormControlLabel
+          sx={{ flexShrink: 0 }}
+          control={
+            <Switch size="small" checked={liveDirectoryUpdates} onChange={(event: React.ChangeEvent<HTMLInputElement>) => setLiveDirectoryUpdates(event.target.checked)} />
+          }
+          label={t("fileBrowser.liveDirectoryUpdates")}
+        />
         {pane.directoryMonitorError && !pane.isSearchTab && (
           <Button size="small" onClick={pane.handleRefresh} sx={{ ml: "auto", flexShrink: 0, whiteSpace: "nowrap" }}>
             {t("common.actions.monitoringStopped")}

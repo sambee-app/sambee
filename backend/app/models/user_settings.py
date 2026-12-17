@@ -40,6 +40,7 @@ class BrowserUserSettingsRead(SQLModel):
     pane_mode: str
     selected_connection_id: Optional[str] = None
     viewer_associations: dict[str, str] = Field(default_factory=dict)
+    live_directory_updates: dict[str, bool] = Field(default_factory=dict)
 
 
 class TextEditorUserSettingsRead(SQLModel):

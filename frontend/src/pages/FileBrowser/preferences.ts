@@ -154,6 +154,22 @@ export function useQuickNavIncludeDotDirectoriesPreference(): [boolean, (enabled
   return [setting.confirmedValue ?? false, (enabled) => void setting.commit(enabled).catch(() => undefined)];
 }
 
+export function shouldApplyLiveDirectoryChange(connectionId: string, liveDirectoryUpdates: Record<string, boolean> | undefined): boolean {
+  return liveDirectoryUpdates?.[connectionId] !== false;
+}
+
+export function useLiveDirectoryUpdatesPreference(connectionId: string): [boolean, (enabled: boolean) => void] {
+  const preferences = getConfirmedCurrentUserSetting("browser.live_directory_updates") ?? {};
+  return [
+    preferences[connectionId] ?? true,
+    (enabled) =>
+      void commitCurrentUserSetting({
+        field: "browser.live_directory_updates",
+        value: { ...preferences, [connectionId]: enabled },
+      }).catch(() => undefined),
+  ];
+}
+
 export function useTextEditorMaxFileSizeBytesPreference(): [number, (maxFileSizeBytes: number) => void] {
   const setting = useCurrentUserSetting("text_editor.max_file_size_bytes");
   return [

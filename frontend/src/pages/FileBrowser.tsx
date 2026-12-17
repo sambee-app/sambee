@@ -150,6 +150,7 @@ import {
   readFileBrowserPaneModePreference,
   readSelectedConnectionIdPreference,
   setFileBrowserPaneModePreference,
+  shouldApplyLiveDirectoryChange,
   shouldUseTouchSelectionControls,
   shouldUseTouchTabControls,
   useQuickBarKeyboardHints,
@@ -2241,6 +2242,9 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
    * the socket would leak. `disposed` prevents reconnection after unmount.
    */
   const handleRealtimeDirectoryChange = (change: DirectoryChange) => {
+    if (!shouldApplyLiveDirectoryChange(change.connectionId, getConfirmedCurrentUserSetting("browser.live_directory_updates"))) {
+      return;
+    }
     const deferReload = deferDirectoryChange(change.connectionId, change.path);
     leftPane.handleDirectoryChanged(change, { invalidateOnly: deferReload });
     rightPane.handleDirectoryChanged(change, { invalidateOnly: deferReload });
