@@ -3024,10 +3024,7 @@ async fn wait_for_pre_ready_interrupt<S: PreReadyMessageSource>(source: &mut S) 
     }
 }
 
-async fn select_pre_ready_preparation<T, PrepFut, S>(
-    prepare_future: PrepFut,
-    source: &mut S,
-) -> PreReadySelectOutcome<T>
+async fn select_pre_ready_preparation<T, PrepFut, S>(prepare_future: PrepFut, source: &mut S) -> PreReadySelectOutcome<T>
 where
     PrepFut: std::future::Future<Output = T>,
     S: PreReadyMessageSource,
@@ -3076,10 +3073,7 @@ async fn prepare_ws_transfer_stage(
             Ok(path) => path,
             Err(error) => {
                 return BlockingTargetCheckOutcome::Terminal {
-                    result: ws_failed_transfer_result(
-                        "transport",
-                        format!("Transfer destination is invalid: {error:?}"),
-                    ),
+                    result: ws_failed_transfer_result("transport", format!("Transfer destination is invalid: {error:?}")),
                     http_status: Some(400),
                     retryable: Some(false),
                     category: Some("protocol_error"),
@@ -3096,10 +3090,7 @@ async fn prepare_ws_transfer_stage(
         };
         if let Err(error) = validate_name(name) {
             return BlockingTargetCheckOutcome::Terminal {
-                result: ws_failed_transfer_result(
-                    "transport",
-                    format!("Transfer destination name is invalid: {error:?}"),
-                ),
+                result: ws_failed_transfer_result("transport", format!("Transfer destination name is invalid: {error:?}")),
                 http_status: Some(400),
                 retryable: Some(false),
                 category: Some("protocol_error"),
@@ -3117,11 +3108,7 @@ async fn prepare_ws_transfer_stage(
                 };
             }
         };
-        let disposition = resolve_target_mutation(
-            target_policy,
-            source_modified_at,
-            target_snapshot(target_metadata.as_ref()),
-        );
+        let disposition = resolve_target_mutation(target_policy, source_modified_at, target_snapshot(target_metadata.as_ref()));
         match disposition {
             TargetResolutionDisposition::Skip => BlockingTargetCheckOutcome::Terminal {
                 result: skipped_transfer_result(),
@@ -3130,21 +3117,16 @@ async fn prepare_ws_transfer_stage(
                 category: None,
             },
             TargetResolutionDisposition::AwaitCollision => BlockingTargetCheckOutcome::Terminal {
-                result: ws_failed_transfer_result(
-                    "conflict",
-                    format!("Destination already exists: {req_path_for_check}"),
-                ),
+                result: ws_failed_transfer_result("conflict", format!("Destination already exists: {req_path_for_check}")),
                 http_status: Some(409),
                 retryable: Some(false),
                 category: None,
             },
-            TargetResolutionDisposition::CreateNew | TargetResolutionDisposition::ReplaceExisting => {
-                BlockingTargetCheckOutcome::Continue {
-                    base_path,
-                    destination,
-                    disposition,
-                }
-            }
+            TargetResolutionDisposition::CreateNew | TargetResolutionDisposition::ReplaceExisting => BlockingTargetCheckOutcome::Continue {
+                base_path,
+                destination,
+                disposition,
+            },
         }
     })
     .await
@@ -3184,10 +3166,7 @@ async fn prepare_ws_transfer_stage(
     let indexes = DirectoryMutationState(directory_indexes);
     if let Err(error) = indexes.create_parent(&drive, &base_path, &destination).await {
         return PreReadyPreparationOutcome::Terminal {
-            result: ws_failed_transfer_result(
-                "transport",
-                format!("Failed to prepare destination directory: {error}"),
-            ),
+            result: ws_failed_transfer_result("transport", format!("Failed to prepare destination directory: {error}")),
             http_status: Some(500),
             retryable: Some(false),
             category: Some("destination_write_failed"),
@@ -9423,16 +9402,10 @@ mod tests {
         let destination_for_open = destination.clone();
 
         // Gate the real `LocalStageSession::open` blocking worker right after stage file creation.
-        let prepare_future = super::LocalStageSession::open_with_after_create(
-            &destination_for_open,
-            10,
-            false,
-            None,
-            move |stage_path| {
-                let _ = created_tx.send(stage_path.to_path_buf());
-                let _ = release_rx.recv();
-            },
-        );
+        let prepare_future = super::LocalStageSession::open_with_after_create(&destination_for_open, 10, false, None, move |stage_path| {
+            let _ = created_tx.send(stage_path.to_path_buf());
+            let _ = release_rx.recv();
+        });
 
         let disconnect_task = tokio::spawn(async move {
             let stage_path = created_rx.await.unwrap();
@@ -9465,7 +9438,11 @@ mod tests {
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }
 
-        assert!(!stage_path.exists(), "late stage file was not removed on drop: {}", stage_path.display());
+        assert!(
+            !stage_path.exists(),
+            "late stage file was not removed on drop: {}",
+            stage_path.display()
+        );
         let remaining: Vec<_> = std::fs::read_dir(dir.path())
             .unwrap()
             .filter_map(Result::ok)
