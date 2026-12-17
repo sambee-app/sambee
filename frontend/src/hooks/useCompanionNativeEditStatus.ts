@@ -88,7 +88,7 @@ type ObservedStatus = {
 
 const EMPTY_STATUS: ObservedStatus = { confirmed: null, failure: null, recovery: null };
 const STATUS_POLL_INTERVAL_MS = 5_000;
-const STATUS_REQUEST_TIMEOUT_MS = 15_000;
+const STATUS_REQUEST_TIMEOUT_MS = 10_000;
 const MAX_TIMEOUT_MS = 2_147_483_647;
 const CONTRACT_UNAVAILABLE_REASON = "contract_unavailable";
 const SERVER_BEARER_UNVERIFIED_CODE = "native_edit_bearer_invalid";
@@ -359,9 +359,9 @@ export function useCompanionNativeEditStatus(companion: CompanionConnectionSnaps
   const scopedSnapshot = scopeActivity(companion.status, scope, currentConfirmed?.activity);
   const activity = failure === null ? scopedSnapshot : null;
   const lastKnownActivity = failure?.retainSnapshot && scopedSnapshot?.connection.state === "connected" ? scopedSnapshot : null;
-  const beginRecovery = useCallback((elapsed: number, foreground: boolean) => {
+  const beginRecovery = useCallback((elapsed: number, foreground: boolean, canStart = true) => {
     setObserved((current) => {
-      const next = retainToolbarStatus(current, elapsed, foreground, true);
+      const next = retainToolbarStatus(current, elapsed, foreground, canStart);
       return next === current.recovery ? current : { ...current, recovery: next };
     });
   }, []);
@@ -373,13 +373,14 @@ export function useCompanionNativeEditStatus(companion: CompanionConnectionSnaps
   }, []);
   const reportFailure = useCallback(
     (next: StatusFailureDetails, expired?: CompanionNativeEditStatus) => {
+      const hidden = document.visibilityState === "hidden";
       const foreground = isToolbarInForeground();
       const { gap, elapsed } = checkPollGap(false);
       setObserved((current) => {
         if (expired && (current.failure || current.confirmed?.activity !== expired)) return current;
         if (!next.retainSnapshot) return { ...EMPTY_STATUS, failure: next };
         // A late response or expiry timer can run before the browser sends focus.
-        return { ...current, failure: next, recovery: retainToolbarStatus(current, elapsed, foreground, !foreground || gap) };
+        return { ...current, failure: next, recovery: retainToolbarStatus(current, elapsed, foreground, hidden || gap) };
       });
     },
     [checkPollGap]
@@ -392,9 +393,10 @@ export function useCompanionNativeEditStatus(companion: CompanionConnectionSnaps
         return;
       }
       // Companion can reply with fresh recovery data even when it cannot reach the Sambee backend.
+      const hidden = document.visibilityState === "hidden";
       const foreground = isToolbarInForeground();
       const { gap, elapsed } = checkPollGap(false);
-      setObserved((current) => ({ ...observed, recovery: retainToolbarStatus(current, elapsed, foreground, !foreground || gap) }));
+      setObserved((current) => ({ ...observed, recovery: retainToolbarStatus(current, elapsed, foreground, hidden || gap) }));
     },
     [checkPollGap]
   );
@@ -540,10 +542,11 @@ export function useCompanionNativeEditStatus(companion: CompanionConnectionSnaps
       refreshOnReturn();
       startPoll();
     };
-    const handleBlur = () => beginRecovery(readPollingClock().elapsed, false);
+    // Pause an active recovery on blur without hiding normal outages on a visible unfocused window.
+    const handleBlur = () => beginRecovery(readPollingClock().elapsed, false, false);
     const handleVisibility = () => {
       if (!visible()) {
-        handleBlur();
+        beginRecovery(readPollingClock().elapsed, false, true);
         clearPoll();
         automaticRefresh = null;
         requestRef.current?.abort();

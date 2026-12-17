@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { authSession } from "../authSession";
+import { AuthSessionError, authSession } from "../authSession";
 import {
   COMPANION_AUTH_PROTOCOL_VERSION,
   COMPANION_PAIR_CONFIRMATION_PENDING_CODE,
@@ -434,6 +434,35 @@ describe("companionService native-edit status", () => {
         expect.objectContaining({ headers: expect.objectContaining({ Authorization: "Bearer renewed-browser-token" }) })
       );
     }
+  });
+
+  it.each(["transient", "refresh-uncertain"] as const)(
+    "uses a still-usable token when proactive renewal fails with %s, and rethrows when unusable",
+    async (code) => {
+      vi.spyOn(authSession, "refreshIfNeeded").mockRejectedValueOnce(new AuthSessionError(code, "Temporary failure"));
+      vi.spyOn(authSession, "hasUsableAccessToken").mockReturnValueOnce(true);
+      mockAxiosInstance.get.mockResolvedValueOnce({ data: rawStatus });
+
+      await companionService.getNativeEditStatus(scope);
+      expect(mockAxiosInstance.get).toHaveBeenCalledWith(
+        "/native-edit/v1/status",
+        expect.objectContaining({ headers: expect.objectContaining({ Authorization: "Bearer sambee-browser-token" }) })
+      );
+
+      vi.spyOn(authSession, "refreshIfNeeded").mockRejectedValueOnce(new AuthSessionError(code, "Temporary failure"));
+      vi.spyOn(authSession, "hasUsableAccessToken").mockReturnValueOnce(false);
+      await expect(companionService.getNativeEditStatus(scope)).rejects.toMatchObject({ code });
+    }
+  );
+
+  it("rethrows reauthentication-required even if hasUsableAccessToken returns true", async () => {
+    vi.spyOn(authSession, "refreshIfNeeded").mockRejectedValueOnce(
+      new AuthSessionError("reauthentication-required", "OIDC sign-in is required.")
+    );
+    vi.spyOn(authSession, "hasUsableAccessToken").mockReturnValueOnce(true);
+
+    await expect(companionService.getNativeEditStatus(scope)).rejects.toMatchObject({ code: "reauthentication-required" });
+    expect(mockAxiosInstance.get).not.toHaveBeenCalled();
   });
 
   it("rejects an account-mismatched status response", async () => {

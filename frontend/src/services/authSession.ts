@@ -210,6 +210,14 @@ export class AuthSessionManager {
     if (!this.renewable || this.expiresAt === null || this.state === "refresh-uncertain") {
       return;
     }
+    if (
+      this.sessionCapability === "reauthorization_only" &&
+      this.sessionDeadline !== null &&
+      this.accessToken !== null &&
+      this.expiresAt >= this.sessionDeadline
+    ) {
+      return;
+    }
     if (this.expiresAt - Date.now() <= REFRESH_SAFETY_MARGIN_MS) {
       await this.requestRefresh();
     }
