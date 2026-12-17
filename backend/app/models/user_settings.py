@@ -114,6 +114,11 @@ class ViewerAssociationsUserSettingUpdate(StrictCurrentUserSettingUpdate):
     value: dict[str, str]
 
 
+class LiveDirectoryUpdatesUserSettingUpdate(StrictCurrentUserSettingUpdate):
+    field: Literal["browser.live_directory_updates"]
+    value: dict[str, bool]
+
+
 class TextEditorMaxFileSizeUserSettingUpdate(StrictCurrentUserSettingUpdate):
     field: Literal["text_editor.max_file_size_bytes"]
     value: int
@@ -140,6 +145,7 @@ CurrentUserSettingsUpdate = Annotated[
     | PaneModeUserSettingUpdate
     | SelectedConnectionUserSettingUpdate
     | ViewerAssociationsUserSettingUpdate
+    | LiveDirectoryUpdatesUserSettingUpdate
     | TextEditorMaxFileSizeUserSettingUpdate
     | TextEditorWordWrapUserSettingUpdate
     | ImageViewerTransitionUserSettingUpdate,
