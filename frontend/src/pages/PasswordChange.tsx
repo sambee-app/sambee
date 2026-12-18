@@ -1,5 +1,5 @@
 import { Alert, Button, Container, Stack, TextField, Typography } from "@mui/material";
-import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import { Navigate, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { FormGroup, FormRow, FormSurface, formOutlinedControlSx } from "../components/Form/FormLayout";
@@ -18,7 +18,15 @@ import {
 } from "../services/passwordChange";
 import { getApiErrorMessage } from "../utils/apiErrors";
 
-export function PasswordChangeGate({ ready, onAccess }: { ready: boolean; onAccess?: (epoch: number | null) => void }) {
+export function PasswordChangeGate({
+  ready,
+  onAccess,
+  children,
+}: {
+  ready: boolean;
+  onAccess?: (epoch: number | null) => void;
+  children?: ReactNode;
+}) {
   const { t } = useTranslation();
   const location = useLocation();
   const required = useSyncExternalStore(subscribePasswordChange, isPasswordChangeRequired);
@@ -75,7 +83,7 @@ export function PasswordChangeGate({ ready, onAccess }: { ready: boolean; onAcce
         {t("auth.passwordChange.checking")}
       </Container>
     );
-  return <Outlet />;
+  return children ?? <Outlet />;
 }
 
 export default function PasswordChange() {

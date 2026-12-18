@@ -179,6 +179,52 @@ describe("workspace tab storage", () => {
     expect(localStorage.getItem(key("closed"))).not.toBeNull();
   });
 
+  it.each(["expired", "malformed"] as const)("removes an %s snapshot after rejection or on a later launch", async (kind) => {
+    const snapshot = () => {
+      const { id, key } = stage();
+      const record = JSON.parse(localStorage.getItem(key)!);
+      record.updatedAt -= 30 * 60 * 1000;
+      localStorage.setItem(key, kind === "expired" ? JSON.stringify(record) : "{");
+      return { id, key };
+    };
+    const rejected = snapshot();
+    const claim = await startCopy(rejected.id).claim;
+    expect(claim.copyFailed).toBe(true);
+    expect(localStorage.getItem(rejected.key)).not.toBeNull();
+    claim.finishCopy();
+    expect(localStorage.getItem(rejected.key)).toBeNull();
+
+    const abandoned = snapshot();
+    const next = stage();
+    expect(localStorage.getItem(abandoned.key)).toBeNull();
+    expect(localStorage.getItem(next.key)).not.toBeNull();
+  });
+
+  it("does not adopt a record stored under an invalid launch ID", async () => {
+    const staged = stage();
+    const id = "not-a-launch-id";
+    const invalidKey = WORKSPACE_COPY_PREFIX + id;
+    localStorage.setItem(invalidKey, localStorage.getItem(staged.key)!);
+    const claim = await startCopy(id).claim;
+    expect(claim.copyFailed).toBe(true);
+    expect(localStorage.getItem(key(claim.pageId))).toBeNull();
+    claim.finishCopy();
+    expect(localStorage.getItem(staged.key)).not.toBeNull();
+  });
+
+  it("gives two receivers independent records if both read the snapshot before cleanup", async () => {
+    const launch = stage();
+    const [first, second] = await Promise.all([startCopy(launch.id).claim, startCopy(launch.id).claim]);
+    expect(first.record?.left).toEqual(second.record?.left);
+    expect(first.pageId).not.toBe(second.pageId);
+    first.finishCopy();
+    second.finishCopy();
+    expect(localStorage.getItem(launch.key)).toBeNull();
+    first.save({ ...state, leftTabs: [tab("only-in-first")], leftSelectedTabId: "only-in-first" }, vi.fn());
+    expect(first.record?.left.tabs).toHaveLength(1);
+    expect(JSON.parse(localStorage.getItem(key(second.pageId))!).left.tabs).toHaveLength(state.leftTabs.length);
+  });
+
   it("does not write or consume a staged copy if clearance is lost while acquiring ownership", async () => {
     const launch = stage();
     const request = navigator.locks.request.bind(navigator.locks);

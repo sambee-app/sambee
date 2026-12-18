@@ -1,6 +1,6 @@
-import { ThemeProvider } from "@mui/material";
+import { Alert, Button, Container, ThemeProvider } from "@mui/material";
 import CssBaseline from "@mui/material/CssBaseline";
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   createBrowserRouter,
   createRoutesFromElements,
@@ -37,6 +37,8 @@ import { startControlledReauthentication } from "./services/api";
 import { authSession } from "./services/authSession";
 import { useBackendAvailability } from "./services/backendAvailability";
 import { emitBackendRecoveryConfirmed, emitBackendRecoveryReconnect } from "./services/backendRecoveryEvents";
+import { LOGIN_PATH, OIDC_CALLBACK_PATH } from "./services/oidcAuth";
+import { PASSWORD_CHANGE_PATH } from "./services/passwordChange";
 import { SambeeThemeProvider, useSambeeTheme } from "./theme";
 
 // Lazy load route components for better code splitting
@@ -50,8 +52,28 @@ function SettingsRoutePage({ item }: { item: SettingsCategory }) {
 }
 
 function ProtectedRoutes() {
-  const { ready, onAccess } = useOutletContext<{ ready: boolean; onAccess: (epoch: number | null) => void }>();
-  return <PasswordChangeGate ready={ready} onAccess={onAccess} />;
+  const { ready, onAccess, copyPending, retryCopy } = useOutletContext<{
+    ready: boolean;
+    onAccess: (epoch: number | null) => void;
+    copyPending: boolean;
+    retryCopy: (() => void) | null;
+  }>();
+  return (
+    <PasswordChangeGate ready={ready} onAccess={onAccess}>
+      {copyPending ? (
+        <Container maxWidth="sm" sx={{ py: 4 }}>
+          {retryCopy ? (
+            <>
+              <Alert severity="error">{translate("auth.passwordChange.checkFailed")}</Alert>
+              <Button onClick={retryCopy}>{translate("common.actions.retry")}</Button>
+            </>
+          ) : (
+            <div role="status">{translate("app.loading")}</div>
+          )}
+        </Container>
+      ) : undefined}
+    </PasswordChangeGate>
+  );
 }
 
 //
@@ -88,15 +110,19 @@ function AppContent() {
   const workspaceClaim = copy.claim ?? ordinaryClaim;
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: each router entry needs the page ID, even when the owner is unchanged
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (workspaceClaim?.pageId) {
       stampWorkspacePageHistory([workspaceClaim.pageId, ...readWorkspacePageIds().filter((id) => id !== workspaceClaim.pageId)]);
     } else {
       stampWorkspacePageHistory();
     }
-    const fresh = workspaceClaim?.freshWorkspace ?? readFreshWorkspace();
-    if (fresh) stampFreshWorkspace(fresh);
   }, [location, workspaceClaim]);
+
+  useLayoutEffect(() => {
+    const stampFreshMarker = () => stampFreshWorkspace(readFreshWorkspace());
+    stampFreshMarker();
+    return router.subscribe(stampFreshMarker);
+  }, []);
 
   useFocusTrap(appRef);
   useDraftRecoveryCleanup();
@@ -130,7 +156,9 @@ function AppContent() {
       <div ref={appRef}>
         <Suspense fallback={<div>{translate("app.loading")}</div>}>
           <WorkspaceTabClaimContext.Provider value={workspaceClaim}>
-            <Outlet context={{ ready: authBootstrapComplete, onAccess: setAccessEpoch }} />
+            <Outlet
+              context={{ ready: authBootstrapComplete, onAccess: setAccessEpoch, copyPending: copy.pending, retryCopy: copy.retry }}
+            />
           </WorkspaceTabClaimContext.Provider>
         </Suspense>
       </div>
@@ -145,9 +173,9 @@ function AppContent() {
 const router = createBrowserRouter(
   createRoutesFromElements(
     <Route element={<AppContent />}>
-      <Route path="/login" element={<Login />} />
-      <Route path="/login/oidc/callback" element={<OidcCallback />} />
-      <Route path="/change-password" element={<PasswordChange />} />
+      <Route path={LOGIN_PATH} element={<Login />} />
+      <Route path={OIDC_CALLBACK_PATH} element={<OidcCallback />} />
+      <Route path={PASSWORD_CHANGE_PATH} element={<PasswordChange />} />
       <Route element={<ProtectedRoutes />}>
         <Route path="/browse/:targetType/:targetId/*" element={<FileBrowser />} />
         <Route path="/browse" element={<FileBrowser />} />

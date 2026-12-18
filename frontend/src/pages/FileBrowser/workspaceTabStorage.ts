@@ -228,19 +228,24 @@ export function stampWorkspacePageHistory(pageIds = readWorkspacePageIds()): voi
   }
 }
 
+// A Router navigation can replace history state while session storage is unavailable.
+let freshWorkspaceOnPage: FreshWorkspace | null | undefined;
+
 export function readFreshWorkspace(): FreshWorkspace | null {
+  if (freshWorkspaceOnPage !== undefined) return freshWorkspaceOnPage;
+  const state: unknown = window.history.state;
+  if (isObject(state) && FRESH_WORKSPACE_HISTORY_KEY in state) {
+    freshWorkspaceOnPage = parseFreshWorkspace(state[FRESH_WORKSPACE_HISTORY_KEY]);
+    return freshWorkspaceOnPage;
+  }
   try {
     const raw = sessionStorage.getItem(FRESH_WORKSPACE_HISTORY_KEY);
-    if (raw !== null) return parseFreshWorkspace(parseJson(raw));
+    freshWorkspaceOnPage = raw === null ? null : parseFreshWorkspace(parseJson(raw));
   } catch (error) {
     logger.debug("Cannot read the fresh workspace reference from session storage", { error }, "browser");
+    freshWorkspaceOnPage = null;
   }
-  const state: unknown = window.history.state;
-  if (!isObject(state)) return null;
-  const { usr } = state;
-  return parseFreshWorkspace(
-    FRESH_WORKSPACE_HISTORY_KEY in state ? state[FRESH_WORKSPACE_HISTORY_KEY] : isObject(usr) ? usr[FRESH_WORKSPACE_HISTORY_KEY] : null
-  );
+  return freshWorkspaceOnPage;
 }
 
 function parseFreshWorkspace(value: unknown): FreshWorkspace | null {
@@ -251,9 +256,18 @@ function parseFreshWorkspace(value: unknown): FreshWorkspace | null {
 }
 
 export function stampFreshWorkspace(fresh: FreshWorkspace | null): void {
+  const previous = readFreshWorkspace();
+  freshWorkspaceOnPage = fresh;
   const state: unknown = window.history.state;
-  const previous = isObject(state) ? parseFreshWorkspace(state[FRESH_WORKSPACE_HISTORY_KEY]) : null;
-  if (previous?.pageId === fresh?.pageId && previous?.userScope === fresh?.userScope && (fresh || !readFreshWorkspace())) return;
+  const entry = isObject(state) ? parseFreshWorkspace(state[FRESH_WORKSPACE_HISTORY_KEY]) : null;
+  if (
+    previous?.pageId === fresh?.pageId &&
+    previous?.userScope === fresh?.userScope &&
+    entry?.pageId === fresh?.pageId &&
+    entry?.userScope === fresh?.userScope
+  ) {
+    return;
+  }
   try {
     sessionStorage.setItem(FRESH_WORKSPACE_HISTORY_KEY, JSON.stringify(fresh));
   } catch (error) {
@@ -503,6 +517,7 @@ let hasReportedStorageUnavailable = false;
 
 export function resetPaneTabsStorageStateForTesting(): void {
   hasReportedStorageUnavailable = false;
+  freshWorkspaceOnPage = undefined;
 }
 
 function reportUnavailable(error: unknown): boolean {
@@ -611,7 +626,7 @@ export interface WorkspaceTabClaim {
   readonly fromClosed: boolean;
   readonly notifyUnavailable: boolean;
   readonly copyFailed: boolean;
-  readonly freshWorkspace: FreshWorkspace | null;
+  readonly isCopy: boolean;
   finishCopy(): void;
   markHydrated(): void;
   save(state: WorkspaceTabState, notify: (unavailable: boolean) => void): void;
@@ -785,8 +800,8 @@ export async function claimWorkspaceTabs(
           rememberPageId(pageId, scope);
           if (record && readWorkspacePageIds().includes(pageId)) {
             freshWorkspace = null;
-            stampFreshWorkspace(null);
           }
+          stampFreshWorkspace(freshWorkspace);
         }
       } else if (!stopped) {
         const live = hasWorkspaceRecords() ? await findLivePages(locks, channel) : new Set<string>();
@@ -868,9 +883,7 @@ export async function claimWorkspaceTabs(
       get copyFailed() {
         return Boolean(copy && !record);
       },
-      get freshWorkspace() {
-        return freshWorkspace;
-      },
+      isCopy: copy !== undefined,
       finishCopy() {
         if (!copy || stopped || copyFinished || scope === undefined) return;
         copyFinished = true;

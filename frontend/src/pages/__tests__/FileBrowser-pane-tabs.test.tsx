@@ -4,11 +4,13 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NOTICE_DURATION_MS } from "../../components/OperationNotifications";
 import type { UseCompanionResult } from "../../hooks/useCompanion";
+import { clearCurrentBrowserSession } from "../../services/accountSession";
 import api from "../../services/api";
 import * as authConfigModule from "../../services/authConfig";
 import { authSession } from "../../services/authSession";
 import { saveBrowserRecoverySnapshot } from "../../services/browserRecoverySnapshot";
 import type { FilesystemSearchRecord } from "../../services/filesystemSearchContract";
+import { loginReturnPath } from "../../services/oidcAuth";
 import { resetCurrentUserSettingsStoreForTests } from "../../services/userSettingsStore";
 import { createMockAuthToken } from "../../test/fixtures/users";
 import { type ApiMock, createMockCurrentUserSettings, setupSuccessfulApiMocks } from "../../test/helpers";
@@ -19,9 +21,11 @@ import { FileType } from "../../types";
 import { setApplePlatformForTesting } from "../../utils/platform";
 import {
   type PersistedWorkspaceTabsRecord,
+  readFreshWorkspace,
   readPaneTabHistoryState,
   readWorkspacePageIds,
   resetPaneTabsStorageStateForTesting,
+  stampFreshWorkspace,
   WORKSPACE_COPY_PREFIX,
   WORKSPACE_TAB_RECORD_PREFIX,
 } from "../FileBrowser/workspaceTabStorage";
@@ -70,6 +74,39 @@ function deferred<T>() {
   return { promise, resolve: (value: T) => resolve(value) };
 }
 
+function stageCopy(overrides?: Partial<PersistedWorkspaceTabsRecord>) {
+  const id = crypto.randomUUID();
+  const key = WORKSPACE_COPY_PREFIX + id;
+  const snapshot: PersistedWorkspaceTabsRecord = {
+    schemaVersion: 2,
+    userScope: "user-1",
+    updatedAt: Date.now(),
+    paneMode: "single",
+    activePaneId: "left",
+    left: {
+      selectedTabId: "docs",
+      tabs: [
+        { id: "root", kind: "smb", targetId: "test-server-1", path: "" },
+        { id: "docs", kind: "smb", targetId: "test-server-1", path: "Documents" },
+      ],
+    },
+    right: null,
+    ...overrides,
+  };
+  localStorage.setItem(key, JSON.stringify(snapshot));
+  return { id, key, snapshot, url: `/browse?workspace-copy=${id}` };
+}
+
+async function renderApp(url: string) {
+  const { default: App } = await import("../../App");
+  const router = requireTestValue(appRouter.current);
+  await router.navigate(url);
+  await act(async () => {
+    renderWithStyles(<App />);
+  });
+  return router;
+}
+
 describe("FileBrowser — Pane Tabs Integration", () => {
   beforeEach(() => {
     mockWebLocks();
@@ -90,6 +127,9 @@ describe("FileBrowser — Pane Tabs Integration", () => {
       loading: false,
     });
     setupSuccessfulApiMocks(api as unknown as ApiMock);
+    vi.mocked(api.getCurrentAccount).mockResolvedValue({ password_change_required: false } as Awaited<
+      ReturnType<typeof api.getCurrentAccount>
+    >);
   });
 
   afterEach(() => {
@@ -985,24 +1025,7 @@ describe("FileBrowser — Pane Tabs Integration", () => {
   it.each(["loaded", "empty", "failed", "left"] as const)("finishes or cancels an app-owned copy with %s startup", async (startup) => {
     const { default: App } = await import("../../App");
     const router = requireTestValue(appRouter.current);
-    const id = "aa2fbcd6-ba9e-4e51-98a3-de7f4c726485";
-    const stagedKey = WORKSPACE_COPY_PREFIX + id;
-    const snapshot: PersistedWorkspaceTabsRecord = {
-      schemaVersion: 2,
-      userScope: "user-1",
-      updatedAt: Date.now(),
-      paneMode: "single",
-      activePaneId: "left",
-      left: {
-        selectedTabId: "docs",
-        tabs: [
-          { id: "root", kind: "smb", targetId: "test-server-1", path: "" },
-          { id: "docs", kind: "smb", targetId: "test-server-1", path: "Documents" },
-        ],
-      },
-      right: null,
-    };
-    localStorage.setItem(stagedKey, JSON.stringify(snapshot));
+    const { id, key: stagedKey, url } = stageCopy();
     vi.mocked(api.getCurrentAccount).mockResolvedValue({ password_change_required: false } as Awaited<
       ReturnType<typeof api.getCurrentAccount>
     >);
@@ -1015,14 +1038,12 @@ describe("FileBrowser — Pane Tabs Integration", () => {
       return request(name, options, callback);
     });
 
-    await router.navigate(`/browse?workspace-copy=${id}&keep=1#anchor`, { state: { caller: true } });
+    await router.navigate(`${url}&keep=1#anchor`, { state: { caller: true } });
     await act(async () => {
       renderWithStyles(<App />);
     });
-    await waitFor(() => {
-      expect(lock).toHaveBeenCalledTimes(1);
-      expect(api.getConnections).toHaveBeenCalled();
-    });
+    await waitFor(() => expect(lock).toHaveBeenCalledTimes(1));
+    expect(api.getConnections).not.toHaveBeenCalled();
     expect(router.state.location.search).toContain(id);
     expect(readWorkspacePageIds()).toEqual([]);
 
@@ -1036,10 +1057,190 @@ describe("FileBrowser — Pane Tabs Integration", () => {
       await waitFor(() =>
         expect(router.state.location.pathname).toBe(startup === "loaded" ? "/browse/smb/test-server-1/Documents" : "/browse")
       );
+      await waitFor(() => expect(api.getConnections).toHaveBeenCalledOnce());
       expect(router.state.location).toMatchObject({ search: "?keep=1", hash: "#anchor", state: { caller: true } });
       expect(localStorage.getItem(stagedKey)).toBeNull();
       expect(readWorkspacePageIds()).toHaveLength(1);
     }
+  });
+
+  it("reconciles a second copy in the same browser tab and restores its hidden right pane", async () => {
+    const first = stageCopy();
+    const router = await renderApp(first.url);
+    await screen.findByTestId("pane-tab-item-left-1");
+    const [firstPageId] = readWorkspacePageIds();
+    const second = stageCopy({
+      right: {
+        selectedTabId: "right-docs",
+        tabs: [
+          { id: "right-root", kind: "smb", targetId: "test-server-1", path: "" },
+          { id: "right-docs", kind: "smb", targetId: "test-server-1", path: "Documents" },
+        ],
+      },
+      left: {
+        selectedTabId: "root",
+        tabs: [{ id: "root", kind: "smb", targetId: "test-server-1", path: "" }],
+      },
+    });
+    const allowClaim = deferred<void>();
+    const request = navigator.locks.request.bind(navigator.locks);
+    vi.spyOn(navigator.locks, "request").mockImplementation(async (name, options, callback) => {
+      await allowClaim.promise;
+      return request(name, options, callback);
+    });
+    await act(() => router.navigate(second.url));
+    expect(router.state.location.search).toContain(second.id);
+    expect(screen.queryByTestId("pane-tab-bar-left")).not.toBeInTheDocument();
+
+    await act(async () => allowClaim.resolve(undefined));
+    await screen.findByTestId("pane-tab-item-left-0");
+    expect(router.state.location).toMatchObject({ pathname: "/browse/smb/test-server-1", search: "" });
+    expect(readWorkspacePageIds()[0]).not.toBe(firstPageId);
+    expect(localStorage.getItem(second.key)).toBeNull();
+    expect(screen.queryByTestId("pane-tab-item-left-1")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("pane-tab-bar-right")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Toggle dual-pane view" }));
+    expect(await screen.findByTestId("pane-tab-item-right-1")).toHaveAttribute("data-selected", "true");
+  });
+
+  it("releases a provisional record and its lock if access expires after the write", async () => {
+    const copy = stageCopy();
+    const token = vi.spyOn(authSession, "hasUsableAccessToken");
+    const { setItem } = localStorage;
+    vi.spyOn(localStorage, "setItem").mockImplementation((key, value) => {
+      setItem.call(localStorage, key, value);
+      if (key.startsWith(WORKSPACE_TAB_RECORD_PREFIX)) token.mockReturnValue(false);
+    });
+    const router = await renderApp(copy.url);
+    expect(await screen.findByRole("button", { name: "Retry" })).toBeInTheDocument();
+    expect(router.state.location.search).toContain(copy.id);
+    expect(localStorage.getItem(copy.key)).not.toBeNull();
+    expect(Object.keys(localStorage).some((key) => key.startsWith(WORKSPACE_TAB_RECORD_PREFIX))).toBe(false);
+    expect((await navigator.locks.query()).held).toEqual([]);
+  });
+
+  it("keeps an anonymous copy pending after an auth error and restores it after Retry", async () => {
+    authSession.clear();
+    authSession.completeLoginBootstrap();
+    const copy = stageCopy({ userScope: null });
+    const authRequired = vi.spyOn(authConfigModule, "isAuthRequired").mockRejectedValue(new Error("Auth service unavailable"));
+    const router = await renderApp(copy.url);
+    const retry = await screen.findByRole("button", { name: "Retry" });
+    expect(router.state.location.search).toContain(copy.id);
+    expect(localStorage.getItem(copy.key)).not.toBeNull();
+    expect(api.getConnections).not.toHaveBeenCalled();
+    expect((await navigator.locks.query()).held).toEqual([]);
+    authRequired.mockResolvedValue(false);
+    fireEvent.click(retry);
+    expect(await screen.findByTestId("pane-tab-item-left-1")).toHaveAttribute("data-selected", "true");
+    expect(router.state.location).toMatchObject({ pathname: "/browse/smb/test-server-1/Documents", search: "" });
+    expect(localStorage.getItem(copy.key)).toBeNull();
+  });
+
+  it("does not claim an anonymous copy on a protected server or start ordinary recovery on its sign-in route", async () => {
+    vi.spyOn(authConfigModule, "getAuthConfig").mockResolvedValue({ sign_in_mode: "password_only", oidc: null });
+    const router = await renderApp("/browse/smb/test-server-1");
+    await screen.findByTestId("pane-tab-item-left-0");
+    const copy = stageCopy({ userScope: null });
+    const authCheck = deferred<boolean>();
+    const authRequired = vi.spyOn(authConfigModule, "isAuthRequired").mockReturnValue(authCheck.promise);
+    await act(async () => {
+      authSession.clear();
+      await router.navigate(copy.url);
+    });
+    await waitFor(() => expect(authRequired).toHaveBeenCalled());
+    expect((await navigator.locks.query()).held).toEqual([]);
+    await act(async () => authCheck.resolve(true));
+    await screen.findByRole("button", { name: "Sign In" });
+    expect(new URLSearchParams(router.state.location.search).get("return_path")).toBe(copy.url);
+    expect(localStorage.getItem(copy.key)).not.toBeNull();
+    expect((await navigator.locks.query()).held).toEqual([]);
+  });
+
+  it("discards a pending copy only after a successful mandatory password change", async () => {
+    vi.spyOn(authConfigModule, "getAuthConfig").mockResolvedValue({ sign_in_mode: "password_only", oidc: null });
+    vi.spyOn(authSession, "logout").mockResolvedValue();
+    vi.mocked(api.getCurrentAccount).mockResolvedValue({ password_change_required: true } as Awaited<
+      ReturnType<typeof api.getCurrentAccount>
+    >);
+    vi.mocked(api.changePassword).mockRejectedValueOnce(new Error("Change failed")).mockResolvedValueOnce(undefined);
+    authSession.setAuthenticated(createMockAuthToken({ user_id: "user-1", password_change_required: true }), false);
+    const copy = stageCopy();
+    const router = await renderApp(copy.url);
+    const submit = await screen.findByRole("button", { name: /^Change password$/ });
+    expect(router.state.location.pathname).toBe("/change-password");
+    expect(localStorage.getItem(copy.key)).not.toBeNull();
+    fireEvent.change(screen.getByLabelText(/^Current password/), { target: { value: "old-password" } });
+    fireEvent.change(screen.getByLabelText(/^New password/), { target: { value: "new-password" } });
+    fireEvent.change(screen.getByLabelText(/^Confirm new password/), { target: { value: "new-password" } });
+    fireEvent.click(submit);
+    await screen.findByRole("alert");
+    expect(localStorage.getItem(copy.key)).not.toBeNull();
+    fireEvent.click(submit);
+    await screen.findByRole("button", { name: "Sign In" });
+    expect(localStorage.getItem(copy.key)).toBeNull();
+    expect(loginReturnPath(router.state.location.search)).toBe("/browse");
+  });
+
+  it("starts fresh after an invalid copy and uses that marker on a later sign-in before the first save", async () => {
+    vi.mocked(api.getConnections).mockResolvedValue([]);
+    const router = await renderApp("/browse?workspace-copy=invalid");
+    await screen.findByText(/Sambee could not restore the copy/);
+    const fresh = requireTestValue(readFreshWorkspace());
+    const closed = stageCopy();
+    localStorage.setItem(`${WORKSPACE_TAB_RECORD_PREFIX}closed-workspace`, JSON.stringify(closed.snapshot));
+    localStorage.removeItem(closed.key);
+    await act(async () => {
+      await router.navigate("/unknown-workspace-test-route");
+      authSession.clear();
+    });
+    await act(async () => {
+      authSession.setAuthenticated(createMockAuthToken({ user_id: "user-1" }), false);
+      await router.navigate("/browse");
+    });
+    await waitFor(async () => expect((await navigator.locks.query()).held).toEqual([{ name: WORKSPACE_TAB_RECORD_PREFIX + fresh.pageId }]));
+    expect(readFreshWorkspace()).toEqual(fresh);
+  });
+
+  it("does not reuse the fresh-start marker from before sign-out", async () => {
+    const fresh = { userScope: "user-1", pageId: "fresh-before-sign-out" };
+    stampFreshWorkspace(fresh);
+    vi.mocked(api.getConnections).mockResolvedValue([]);
+    const router = await renderApp("/browse");
+    await waitFor(() => expect(readWorkspacePageIds()).toContain(fresh.pageId));
+    await act(async () => {
+      await router.navigate("/unknown-workspace-test-route");
+      clearCurrentBrowserSession();
+    });
+    expect(readFreshWorkspace()).toBeNull();
+    const closed = stageCopy();
+    const closedKey = `${WORKSPACE_TAB_RECORD_PREFIX}closed-after-sign-out`;
+    localStorage.setItem(closedKey, JSON.stringify(closed.snapshot));
+    localStorage.removeItem(closed.key);
+    vi.mocked(api.getConnections).mockResolvedValue(mockConnections);
+    await act(async () => {
+      authSession.setAuthenticated(createMockAuthToken({ user_id: "user-1" }), false);
+      await router.navigate("/browse");
+    });
+    expect(await screen.findByTestId("pane-tab-item-left-1")).toHaveAttribute("data-selected", "true");
+    expect(router.state.location.pathname).toBe("/browse/smb/test-server-1/Documents");
+  });
+
+  it("warns without opening a browser tab if staging the copy fails", async () => {
+    await renderBrowserAndFlush("/browse/smb/test-server-1");
+    const list = await screen.findByTestId("file-list-container");
+    const open = vi.spyOn(window, "open").mockImplementation(() => null);
+    const { setItem } = localStorage;
+    vi.spyOn(localStorage, "setItem").mockImplementation((key, value) => {
+      if (key.startsWith(WORKSPACE_COPY_PREFIX)) throw new DOMException("Full", "QuotaExceededError");
+      setItem.call(localStorage, key, value);
+    });
+    act(() => list.focus());
+    const user = userEvent.setup();
+    await user.keyboard("{Control>}{Alt>}t{/Alt}{/Control}");
+    expect(await screen.findByText(/Sambee could not copy the workspace/)).toBeInTheDocument();
+    expect(open).not.toHaveBeenCalled();
+    expect(Object.keys(localStorage).some((key) => key.startsWith(WORKSPACE_COPY_PREFIX))).toBe(false);
   });
 
   it("exposes all 5 tab actions in the keyboard command palette", async () => {

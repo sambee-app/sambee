@@ -510,10 +510,13 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
   );
   const theme = useTheme();
   const { t } = useTranslation();
-  const initialRecoverySnapshotRef = React.useRef(
-    searchParams.has(WORKSPACE_COPY_QUERY_KEY) ? null : loadBrowserRecoverySnapshot(location.pathname + actualLocation.search)
-  );
   const appClaim = React.useContext(WorkspaceTabClaimContext);
+  const isWorkspaceCopy = appClaim?.isCopy ?? false;
+  const initialRecoverySnapshotRef = React.useRef(
+    isWorkspaceCopy || searchParams.has(WORKSPACE_COPY_QUERY_KEY)
+      ? null
+      : loadBrowserRecoverySnapshot(location.pathname + actualLocation.search)
+  );
   const standaloneClaim = useWorkspaceTabClaim(currentRoute, appClaim === undefined);
   const workspaceClaim = appClaim === undefined ? standaloneClaim : appClaim;
   const [paneTabsHydrated, setPaneTabsHydrated] = useState(false);
@@ -521,6 +524,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
   const unresolvedTabTargetsRef = React.useRef<Map<string, BrowseRouteTarget>>(new Map());
   const hasHydratedRecoverySnapshotRef = React.useRef(false);
   const hasStartedInitialConnectionLoadRef = React.useRef(false);
+  const workspaceMountedRef = React.useRef(false);
   const [recoveryPhase, setRecoveryPhase] = useState<RecoveryPhase>(() =>
     initialRecoverySnapshotRef.current === null ? "ready" : "pending"
   );
@@ -2072,6 +2076,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
       const preserveVisibleUi = mode === "background-revalidate";
       let bootstrapNeedsReconcile = false;
       const requestLogin = () => {
+        if (!workspaceMountedRef.current) return;
         const current = getLocation();
         navigate(loginPath(current.pathname + current.search), {
           replace: new URLSearchParams(current.search).has(WORKSPACE_COPY_QUERY_KEY),
@@ -2084,9 +2089,10 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
         }
 
         const token = authSession.getAccessToken();
-        if (!token) {
+        if (!token && !isWorkspaceCopy) {
           const { isAuthRequired } = await import("../services/authConfig");
           const authRequired = await isAuthRequired();
+          if (!workspaceMountedRef.current) return;
           if (authRequired) {
             if (!preserveVisibleUi) {
               requestLogin();
@@ -2103,6 +2109,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
         setInitialTabViewMode((current) => current ?? legacyViewMode);
 
         const data = await browserContentServices.connections.getConnections();
+        if (!workspaceMountedRef.current) return;
         setConnections(data);
 
         if (preserveVisibleUi) {
@@ -2113,7 +2120,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
         setBootstrapRoute({ connections: data, selectedConnectionId: persistedSelectedConnectionId });
       } catch (err: unknown) {
         logger.error("Error loading connections", { error: err }, "browser");
-        if (preserveVisibleUi) return;
+        if (preserveVisibleUi || !workspaceMountedRef.current) return;
         if (isApiError(err)) {
           if (err.response?.status === 401) {
             requestLogin();
@@ -2126,12 +2133,12 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
           leftPane.setError("Failed to load connections. Please try again.");
         }
       } finally {
-        if (!preserveVisibleUi && !bootstrapNeedsReconcile) {
+        if (workspaceMountedRef.current && !preserveVisibleUi && !bootstrapNeedsReconcile) {
           setLoadingConnections(false);
         }
       }
     },
-    [getLocation, navigate]
+    [getLocation, isWorkspaceCopy, navigate]
   );
 
   // ──────────────────────────────────────────────────────────────────────────
@@ -2140,6 +2147,13 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
 
   useEffect(() => {
     scheduleRuntimeWarmup();
+  }, []);
+
+  useLayoutEffect(() => {
+    workspaceMountedRef.current = true;
+    return () => {
+      workspaceMountedRef.current = false;
+    };
   }, []);
 
   // Initial load - run once on mount.

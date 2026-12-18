@@ -2204,6 +2204,7 @@ test.describe("production CI correctness", () => {
   test(CI_WORKSPACE_COPY_CASE, async ({ context, page }) => {
     await serveProductionAssets(context);
     const handleApi = createMarkdownViewerApiHandler({ initialMarkdown: markdown, includeDirectory: true });
+    let noConnections = false;
     await context.route("**/api/**", async (route) => {
       switch (new URL(route.request().url()).pathname) {
         case "/api/auth/config":
@@ -2212,6 +2213,8 @@ test.describe("production CI correctness", () => {
           return fulfillJson(route, { detail: "No OIDC session" }, 401);
         case "/api/auth/token":
           return fulfillJson(route, { access_token: "ci-browser-token", token_type: "bearer", username: "admin", user_id: "user-1" });
+        case "/api/connections":
+          return noConnections ? fulfillJson(route, []) : handleApi(route);
         case `/api/browse/${DEMO_CONNECTION_ID}/filesystem-search`:
           return route.fulfill({
             contentType: "application/x-ndjson",
@@ -2277,6 +2280,40 @@ test.describe("production CI correctness", () => {
     await expect(tabs(copy, "left")).toHaveCount(3);
     await expect(tabs(copy, "right")).toHaveCount(2);
     await copy.close();
+
+    const fresh = await context.newPage();
+    const marker = "sambeeFreshWorkspace";
+    await fresh.addInitScript((markerKey) => {
+      const workspaceKeys = new Set([markerKey, "sambee:workspace-page-id"]);
+      const { getItem, setItem } = Storage.prototype;
+      Storage.prototype.getItem = function (key) {
+        if (this === sessionStorage && workspaceKeys.has(key)) throw new DOMException("Storage unavailable", "SecurityError");
+        return getItem.call(this, key);
+      };
+      Storage.prototype.setItem = function (key, value) {
+        if (this === sessionStorage && workspaceKeys.has(key)) throw new DOMException("Storage unavailable", "SecurityError");
+        return setItem.call(this, key, value);
+      };
+    }, marker);
+    const freshMarker = () => fresh.evaluate((key) => history.state?.[key], marker);
+    noConnections = true;
+    await fresh.goto(`/browse?workspace-copy=${crypto.randomUUID()}`);
+    await signIn(fresh);
+    await expect(fresh).toHaveURL(/\/browse$/);
+    await expect(fresh.getByText(/Sambee could not restore the copy/)).toBeVisible();
+    await expect(fresh.getByText("Welcome to Sambee!", { exact: true })).toBeVisible();
+    await expect.poll(freshMarker).toMatchObject({ userScope: "user-1", pageId: expect.any(String) });
+    expect(await fresh.evaluate((key) => history.state?.usr?.[key], marker)).toBeUndefined();
+
+    noConnections = false;
+    await fresh.reload();
+    await signIn(fresh);
+    await expect(tabs(fresh, "left")).toHaveCount(1);
+    await expect.poll(async () => (await freshMarker()) ?? null).toBeNull();
+    await fresh.getByRole("button", { name: `Folder: ${DEMO_DIRECTORY}`, exact: true }).dblclick();
+    await expect(fresh).toHaveURL(new RegExp(`/browse/smb/demo/${DEMO_DIRECTORY}`));
+    expect((await freshMarker()) ?? null).toBeNull();
+    await fresh.close();
   });
 
   for (const kind of CI_SOURCE_EDITORS) {
