@@ -187,6 +187,62 @@ describe("AuthSessionManager", () => {
     ]);
   });
 
+  it("advances the epoch once per explicit login and when OIDC replaces the browser session", () => {
+    session = new AuthSessionManager();
+    const identities = vi.fn();
+    session.subscribeToIdentity(identities);
+    const passwordToken = createMockAuthToken({ user_id: "user-1" });
+    const oidcToken = (sid: string, version: number) =>
+      createMockAuthToken({
+        user_id: "user-2",
+        access_token: `header.${btoa(JSON.stringify({ sid, version })).replace(/=+$/, "")}.signature`,
+      });
+
+    session.installLogin(passwordToken, false);
+    session.installLogin(passwordToken, false);
+    session.installLogin(oidcToken("session-1", 1), true);
+    session.setAuthenticated(oidcToken("session-1", 2), true);
+    session.setAuthenticated(oidcToken("session-2", 1), true);
+
+    expect(identities.mock.calls.map(([identity]) => identity)).toEqual([
+      { epoch: 1, userId: "user-1" },
+      { epoch: 2, userId: "user-1" },
+      { epoch: 3, userId: "user-2" },
+      { epoch: 4, userId: "user-2" },
+    ]);
+  });
+
+  it("keeps the local refresh generation after a sibling renews", async () => {
+    let onRefreshHint!: (event: MessageEvent) => void;
+    vi.stubGlobal(
+      "BroadcastChannel",
+      class {
+        addEventListener(_type: string, callback: (event: MessageEvent) => void) {
+          onRefreshHint = callback;
+        }
+        postMessage() {}
+      }
+    );
+    const sentGenerations: Array<string | null> = [];
+    server.use(
+      http.post(OIDC_REFRESH_URL, ({ request }) => {
+        sentGenerations.push(request.headers.get("X-Sambee-OIDC-Refresh-Generation"));
+        return HttpResponse.json(createMockAuthToken({ access_token: "renewed", oidc_refresh_generation: 8 }));
+      })
+    );
+    session = new AuthSessionManager();
+    session.setAuthenticated(
+      createMockAuthToken({ oidc_refresh_generation: 7, access_token_expires_at: new Date(Date.now() + 60_000).toISOString() }),
+      true
+    );
+    onRefreshHint(new MessageEvent("message", { data: { type: "completed", generation: 8 } }));
+
+    await session.requestRefresh();
+
+    expect(sentGenerations).toEqual(["7"]);
+    expect(session.getAccessToken()).toBe("renewed");
+  });
+
   it.each(["success", "failure"])("keeps a new login when an older bootstrap refresh finishes with %s", async (outcome) => {
     let finishRefresh!: () => void;
     const refreshWait = new Promise<void>((resolve) => {

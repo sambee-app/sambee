@@ -22,10 +22,8 @@ vi.mock("../authConfig", () => ({ isAuthRequired: async () => true }));
 vi.mock("../authSession", () => ({
   authSession: {
     getUserId: () => "user",
-    beginNewLogin: vi.fn(),
-    setAuthenticated: vi.fn(),
+    installLogin: vi.fn(),
     completeLoginBootstrap: vi.fn(),
-    notifyNewLogin: vi.fn(),
     hasUsableAccessToken: () => mocks.authenticated,
     subscribeToIdentity: (listener: () => void) => {
       mocks.identity = listener;

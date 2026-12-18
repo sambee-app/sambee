@@ -46,7 +46,7 @@ The backend should stay authoritative here, even when the frontend tries to make
 
 When a user copies or moves a regular file between an SMB share and a local drive, the browser stays between both providers without buffering the whole file in memory:
 
-1. The browser refreshes its credentials if needed and requests a single-use, 30-second transfer ticket from `POST /api/browse/{target}/transfer-ws/v1/ticket`. The destination validates authentication, the browser `Origin` header, write permission, and (on SMB) a per-share concurrency cap of 4 active transfers (returning HTTP `503` when full).
+1. The browser reads the source metadata and requests a single-use, 30-second transfer ticket from `POST /api/browse/{target}/transfer-ws/v1/ticket`. The destination checks authentication, the browser `Origin` header, write permission, and (on SMB) a per-share limit of 4 active transfers (returning HTTP `503` when full).
 1. The browser opens a dedicated WebSocket to `GET /api/browse/{target}/transfer-ws/v1?ticket=<ticket>`. The destination validates `Origin`, consumes the ticket atomically before accepting the upgrade, and waits for a `start` control message.
 1. After live authorization, path validation, target-policy checks, and private sibling stage creation succeed, the destination replies with `ready` and the 1 MiB (`1,048,576`-byte) block limit.
 1. Only after receiving `ready` does the browser start the HTTP source download (`GET /api/viewer/{source}/download`), capturing the handle-derived `X-Sambee-Source-Fingerprint` response header.
@@ -72,7 +72,9 @@ Alongside the 180-second wire inactivity timeout (`INACTIVITY_TIMEOUT_MS`), the 
 | Source block production | `TRANSFER_SOURCE_BLOCK_DEADLINE_MS` (`TRANSFER_SOURCE_DEADLINE_MARGIN_MS` = 15 s) | 120 s | Starts at `ready`, pauses while awaiting each `ack`, and disarms before sending `finish` so publication keeps the full 180 s window. For Companion destinations (`smb-to-local`), each post-`ack` block keeps the full 120 s budget; for SMB destinations (`local-to-smb`), the budget subtracts elapsed `ack` time from the 180 s wire window minus the 15 s margin so source stalls report `source_read_failed` before the SMB reader times out. |
 | Verified source delete (move) | `TRANSFER_VERIFIED_DELETE_TIMEOUT_MS` | 195 s | Timer-only deadline covering `POST .../remove-verified-file` and error body parsing; ignores user cancellation once dispatched and reports `outcome_unknown` (`source_delete`) on timeout. |
 
-Pre-publication OIDC refresh timeouts or transient failures continue if `authSession.hasUsableAccessToken()` is still true, and otherwise return a retryable `auth_failed` error (distinct from confirmed auth expiry or expired `refresh-uncertain` sessions). Post-publication `remove-verified-file` auth failures always keep the source (`completed_with_source_retained`).
+The browser checks credentials at each SMB request: source metadata, destination ticket, source download, or verified source deletion. It uses the current token without waiting for background renewal if the token and the session are valid for more than two seconds. If renewal is necessary, it waits for the shared, bounded refresh and checks the installed credentials again. A request can omit the token only if the current policy permits access without sign-in. Companion requests use Companion signing, with no OIDC wait.
+
+A transfer does not continue under a different browser session. If the session changes or delete credentials are unavailable after confirmed publication but before verified deletion, the browser keeps the source (`completed_with_source_retained`). It does not retry publication or deletion. Debug timings cover required authentication waits, source metadata, ticket, socket construction to `open`, destination preparation, source headers, and the first acknowledged block. They do not identify the files or include credentials.
 
 #### Symmetric Pre-`ready` Cancellation and Cleanup Boundaries
 
@@ -144,6 +146,8 @@ Do not blur those two paths when changing edit behavior.
 ## Adjacent Concern: Freshness after Operations
 
 After file operations complete, the browser still needs fresh directory state. That is where change notification and WebSocket refresh behavior become relevant.
+
+The directory notification socket has its own five-second connection deadline and retry schedule. It waits during a known backend outage and checks access before it retries a failed connection. On focus or visibility return, the browser checks the socket's captured credentials and uses `ping` and `pong` to check if an open socket still responds. These checks do not change the transfer socket's 15-second deadline.
 
 Ordinary CRUD operations and companion-assisted edit completion both depend on the rest of the system noticing that directory state has changed.
 

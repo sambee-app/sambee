@@ -3,6 +3,10 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import type { Duplex } from "node:stream";
 import { expect, test } from "@playwright/test";
 
+const PROTECTED_TEST_TOKEN = "browser-fixture-smb-token";
+const ACCESS_TOKEN_LIFETIME_MS = 60 * 60_000;
+const TRANSFER_SERVICES_PATH = "/e2e/fixtures/transfer-services.ts";
+
 interface StoredFile {
   bytes: Buffer;
   fingerprint: string;
@@ -101,6 +105,11 @@ async function startHttp11Provider(kind: "smb" | "local"): Promise<ProviderServe
 
     const url = new URL(req.url ?? "/", "http://127.0.0.1");
     const pathname = url.pathname;
+    if (kind === "smb" && req.headers.authorization !== `Bearer ${PROTECTED_TEST_TOKEN}`) {
+      res.writeHead(401);
+      res.end();
+      return;
+    }
 
     // 1. Ticket endpoint
     const ticketMatch = pathname.match(/^\/api\/browse\/([^/]+)\/transfer-ws\/v1\/ticket$/);
@@ -238,6 +247,10 @@ async function startHttp11Provider(kind: "smb" | "local"): Promise<ProviderServe
 
     // Directory notification channel (/api/ws)
     if (url.pathname === "/api/ws") {
+      if (kind === "smb" && url.searchParams.get("token") !== PROTECTED_TEST_TOKEN) {
+        socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
+        return;
+      }
       socket.write(
         `HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${acceptKey(secKey)}\r\n\r\n`
       );
@@ -423,7 +436,7 @@ async function startHttp11Provider(kind: "smb" | "local"): Promise<ProviderServe
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
   const address = server.address();
   if (!address || typeof address === "string") throw new Error("Failed to bind test provider");
-  state.origin = `http://127.0.0.1:${address.port}`;
+  state.origin = `http://localhost:${address.port}`;
   state.baseUrl = `${state.origin}/api`;
   state.close = () =>
     new Promise<void>((resolve) => {
@@ -436,6 +449,8 @@ async function startHttp11Provider(kind: "smb" | "local"): Promise<ProviderServe
 
 test.describe("cross-backend WebSocket streaming transfer over HTTP/1.1", () => {
   test("transfers both directions (empty, multi-block, Unicode, slow destination, verified move), keeps notifications alive, and classifies 404/1006", async ({
+    browserName,
+    context,
     page,
   }) => {
     const smbServer = await startHttp11Provider("smb");
@@ -464,23 +479,35 @@ test.describe("cross-backend WebSocket streaming transfer over HTTP/1.1", () => 
         modifiedAt: "2026-09-07T12:00:00Z",
       });
 
-      await page.goto("/", { waitUntil: "domcontentloaded" });
+      await page.route("**/browse/smb/demo", (route) =>
+        route.fulfill({ contentType: "text/html", body: "<!doctype html><title>Transfer fixture</title>" })
+      );
+      await page.goto("/browse/smb/demo", { waitUntil: "domcontentloaded" });
+      if (browserName === "chromium") {
+        await context.grantPermissions(["local-network-access"], { origin: new URL(page.url()).origin });
+      }
 
       // Push a directory notification while the browser is connected to confirm /api/ws delivers live events
       const notifPushTimer = setInterval(() => smbServer.pushDirectoryNotification("smb-conn", "folder"), 50);
       const outcome = await page
         .evaluate(
-          async ({ smbBase, companionBase }) => {
-            const load = (path: string) => import(/* @vite-ignore */ path);
-            const { apiService } = (await load("/src/services/api.ts")) as typeof import("../src/services/api");
-            const backendRouter = (await load("/src/services/backendRouter.ts")) as typeof import("../src/services/backendRouter");
-            const { companionSession } = (await load(
-              "/src/services/companionSession.ts"
-            )) as typeof import("../src/services/companionSession");
+          async ({ smbBase, companionBase, token, lifetimeMs, servicesPath }) => {
+            const { apiService, backendRouter, companionSession, authSession } = (await import(
+              /* @vite-ignore */ servicesPath
+            )) as typeof import("./fixtures/transfer-services");
+            authSession.installLogin(
+              {
+                access_token: token,
+                token_type: "bearer",
+                username: "browser-fixture",
+                access_token_expires_at: new Date(Date.now() + lifetimeMs).toISOString(),
+              },
+              false
+            );
 
             // Verify directory notification WebSocket stays alive and receives events while transfers run
             const notifReceived: string[] = [];
-            const notifWs = new WebSocket(`${smbBase.replace(/^http/, "ws").replace(/\/api$/, "")}/api/ws`);
+            const notifWs = new WebSocket(`${smbBase.replace(/^http/, "ws")}/ws?token=${encodeURIComponent(token)}`);
             await new Promise<void>((resolve, reject) => {
               notifWs.onopen = () => resolve();
               notifWs.onerror = () => reject(new Error("notif ws failed"));
@@ -538,7 +565,8 @@ test.describe("cross-backend WebSocket streaming transfer over HTTP/1.1", () => 
             apiService.getFileInfo = async (connectionId: string, path: string) => {
               const base = backendRouter.isLocalDrive(connectionId) ? compApi : smbApi;
               const seg = backendRouter.getBrowseSegment(connectionId);
-              const r = await realFetch(`${base}/browse/${seg}/info?path=${encodeURIComponent(path)}`);
+              const headers = backendRouter.isLocalDrive(connectionId) ? undefined : { Authorization: `Bearer ${token}` };
+              const r = await realFetch(`${base}/browse/${seg}/info?path=${encodeURIComponent(path)}`, { headers });
               if (!r.ok) throw new Error(`info ${r.status}`);
               return r.json();
             };
@@ -579,12 +607,22 @@ test.describe("cross-backend WebSocket streaming transfer over HTTP/1.1", () => 
               notifCount: notifReceived.length,
             };
           },
-          { smbBase: smbServer.baseUrl, companionBase: companionServer.baseUrl }
+          {
+            smbBase: smbServer.baseUrl,
+            companionBase: companionServer.baseUrl,
+            token: PROTECTED_TEST_TOKEN,
+            lifetimeMs: ACCESS_TOKEN_LIFETIME_MS,
+            servicesPath: TRANSFER_SERVICES_PATH,
+          }
         )
         .finally(() => clearInterval(notifPushTimer));
 
-      expect(outcome.emptyRes.status).toBe("completed");
-      expect(outcome.unicodeRes.status).toBe("completed");
+      expect(outcome.emptyRes).toEqual({ status: "completed", replaced: false, effects: { source: "unchanged", destination: "mutated" } });
+      expect(outcome.unicodeRes).toEqual({
+        status: "completed",
+        replaced: false,
+        effects: { source: "unchanged", destination: "mutated" },
+      });
       expect(outcome.moveRes).toMatchObject({
         status: "completed",
         effects: { source: "mutated", destination: "mutated" },
@@ -605,20 +643,18 @@ test.describe("cross-backend WebSocket streaming transfer over HTTP/1.1", () => 
 
       // 4. Slow destination backpressure test + older Companion 404 + blocked WebSocket upgrade (1006)
       companionServer.mode = "slow-ack";
-      const slowOutcome = await page.evaluate(async () => {
-        const load = (path: string) => import(/* @vite-ignore */ path);
-        const { apiService } = (await load("/src/services/api.ts")) as typeof import("../src/services/api");
+      const slowOutcome = await page.evaluate(async (servicesPath) => {
+        const { apiService } = (await import(/* @vite-ignore */ servicesPath)) as typeof import("./fixtures/transfer-services");
         return apiService.transferAcrossBackends("copy", "smb-conn", "folder/日本語-über-📄.bin", "local-drive:d", "slow-copy.bin");
-      });
+      }, TRANSFER_SERVICES_PATH);
       expect(slowOutcome.status).toBe("completed");
       expect(createHash("sha256").update(companionServer.files.get("slow-copy.bin")!.bytes).digest("hex")).toBe(expectedSha);
 
       companionServer.mode = "older-companion-404";
-      const olderCompanionOutcome = await page.evaluate(async () => {
-        const load = (path: string) => import(/* @vite-ignore */ path);
-        const { apiService } = (await load("/src/services/api.ts")) as typeof import("../src/services/api");
+      const olderCompanionOutcome = await page.evaluate(async (servicesPath) => {
+        const { apiService } = (await import(/* @vite-ignore */ servicesPath)) as typeof import("./fixtures/transfer-services");
         return apiService.transferAcrossBackends("move", "smb-conn", "empty.txt", "local-drive:d", "should-not-write.txt");
-      });
+      }, TRANSFER_SERVICES_PATH);
       expect(olderCompanionOutcome).toEqual({
         status: "failed",
         replaced: false,
@@ -628,11 +664,10 @@ test.describe("cross-backend WebSocket streaming transfer over HTTP/1.1", () => 
       expect(smbServer.files.has("empty.txt")).toBe(true);
 
       companionServer.mode = "block-ws-upgrade";
-      const blockedUpgradeOutcome = await page.evaluate(async () => {
-        const load = (path: string) => import(/* @vite-ignore */ path);
-        const { apiService } = (await load("/src/services/api.ts")) as typeof import("../src/services/api");
+      const blockedUpgradeOutcome = await page.evaluate(async (servicesPath) => {
+        const { apiService } = (await import(/* @vite-ignore */ servicesPath)) as typeof import("./fixtures/transfer-services");
         return apiService.transferAcrossBackends("move", "smb-conn", "empty.txt", "local-drive:d", "blocked-upgrade.txt");
-      });
+      }, TRANSFER_SERVICES_PATH);
       expect(blockedUpgradeOutcome).toMatchObject({
         status: "failed",
         effects: { source: "unchanged", destination: "unchanged" },

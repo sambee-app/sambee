@@ -1,4 +1,5 @@
 import axios from "axios";
+import { awaitWithAbortSignal } from "./authSession";
 import { logger } from "./logger";
 
 export type SignInMode = "none" | "password_only" | "oidc_or_password" | "oidc_only";
@@ -19,25 +20,37 @@ interface CanonicalAuthConfigResponse {
 }
 
 let authConfigCache: AuthConfig | null = null;
+let pendingAuthConfig: Promise<AuthConfig> | null = null;
+const AUTH_CONFIG_TIMEOUT_MS = 2_500;
 
-/**
- * Get authentication configuration from backend
- */
-export async function getAuthConfig(): Promise<AuthConfig> {
-  if (authConfigCache) {
-    return authConfigCache;
-  }
+export function getCachedAuthConfig(): AuthConfig | null {
+  return authConfigCache;
+}
 
-  try {
+export async function getAuthConfig(signal?: AbortSignal): Promise<AuthConfig> {
+  signal?.throwIfAborted();
+  if (authConfigCache) return authConfigCache;
+
+  if (!pendingAuthConfig) {
     const baseURL = import.meta.env["VITE_API_URL"] || "/api";
-    const response = await axios.get<unknown>(`${baseURL}/auth/config`);
-    authConfigCache = parseAuthConfig(response.data);
-    logger.info(`Auth configuration loaded: ${authConfigCache.sign_in_mode}`, {}, "auth");
-    return authConfigCache;
-  } catch (error) {
-    logger.error("Failed to load auth configuration", { error }, "auth");
-    throw error;
+    const lookup = axios
+      .get<unknown>(`${baseURL}/auth/config`, { timeout: AUTH_CONFIG_TIMEOUT_MS })
+      .then(({ data }) => {
+        if (pendingAuthConfig !== lookup) throw new Error("Authentication configuration changed during lookup.");
+        authConfigCache = parseAuthConfig(data);
+        logger.info(`Auth configuration loaded: ${authConfigCache.sign_in_mode}`, {}, "auth");
+        return authConfigCache;
+      })
+      .catch((error: unknown) => {
+        logger.error("Failed to load auth configuration", { error }, "auth");
+        throw error;
+      })
+      .finally(() => {
+        if (pendingAuthConfig === lookup) pendingAuthConfig = null;
+      });
+    pendingAuthConfig = lookup;
   }
+  return awaitWithAbortSignal(pendingAuthConfig, signal);
 }
 
 function isOidcPublicConfig(value: unknown): value is OidcPublicConfig {
@@ -86,4 +99,5 @@ export async function isAuthRequired(): Promise<boolean> {
  */
 export function clearAuthConfigCache(): void {
   authConfigCache = null;
+  pendingAuthConfig = null;
 }

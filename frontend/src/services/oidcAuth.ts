@@ -10,6 +10,15 @@ export const OIDC_RETURN_PATH_MARKER = "sambee_oidc_return_path";
 export const OIDC_LOGIN_CHANNEL = "sambee-oidc-login";
 export const LOGIN_PATH = "/login";
 export const OIDC_CALLBACK_PATH = "/login/oidc/callback";
+const PASSWORD_REAUTHENTICATION_MARKER = "sambee_password_reauthentication";
+
+export function requireExplicitSignIn(): void {
+  sessionStorage.setItem(PASSWORD_REAUTHENTICATION_MARKER, "1");
+}
+
+export function requiresExplicitSignIn(): boolean {
+  return sessionStorage.getItem(PASSWORD_REAUTHENTICATION_MARKER) === "1";
+}
 
 export function notifyOidcLogin(): void {
   if (typeof BroadcastChannel === "undefined") return;
@@ -52,14 +61,12 @@ export function startOidcAuthorization(path: string, returnPath = "/browse"): vo
 }
 
 export async function completeAuthentication(response: AuthToken, fallbackReturnPath?: string, renewable = true): Promise<string> {
-  const previousUserId = authSession.getUserId();
-  authSession.beginNewLogin();
-  authSession.setAuthenticated(response, renewable);
+  authSession.installLogin(response, renewable);
   authSession.completeLoginBootstrap();
-  if (renewable && previousUserId === (response.user_id ?? null)) authSession.notifyNewLogin();
   notifyCompanionSettingsChanged(true);
   sessionStorage.removeItem(OIDC_ATTEMPT_MARKER);
   sessionStorage.removeItem(OIDC_LOGOUT_MARKER);
+  sessionStorage.removeItem(PASSWORD_REAUTHENTICATION_MARKER);
   const returnPath = sanitizeReturnPath(response.return_path ?? fallbackReturnPath ?? sessionStorage.getItem(OIDC_RETURN_PATH_MARKER));
   sessionStorage.removeItem(OIDC_RETURN_PATH_MARKER);
   if (response.password_change_required) return `${PASSWORD_CHANGE_PATH}?return_path=${encodeURIComponent(returnPath)}`;

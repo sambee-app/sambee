@@ -62,8 +62,6 @@ class ConnectionManager:
 
     async def is_authorized(self, websocket: WebSocket) -> bool:
         token = self.authentication_tokens.get(websocket)
-        if token is None:
-            return True
         try:
             with DBSession(engine) as session:
                 await get_current_user_for_token(token, session)

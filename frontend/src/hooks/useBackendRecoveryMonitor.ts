@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from "react";
+import { useEffect, useRef } from "react";
 import { isOidcExchangePending } from "../services/api";
 import { AuthSessionError, authSession } from "../services/authSession";
 import {
@@ -8,294 +8,206 @@ import {
   markBackendReconnecting,
   markBackendUnavailable,
 } from "../services/backendAvailability";
-import { getServerBaseUrl } from "../services/backendRouter";
+import {
+  getBackendAuthCheck,
+  isCurrentBackendProbe,
+  probeBackend,
+  subscribeBackendProbeAuthRejection,
+} from "../services/backendRecoveryProbe";
 import { logger } from "../services/logger";
+import { getRequestCredentials, invalidateAnonymousAuthPolicy } from "../services/requestCredentials";
 
-const HEALTH_CHECK_PATH = "/health";
-const AUTHENTICATED_PROBE_PATH = "/auth/me";
-const HEALTH_CHECK_TIMEOUT_MS = 2_500;
 const PROBE_FAILURES_BEFORE_UNAVAILABLE = 3;
 const RECOVERY_RETRY_DELAYS_MS = [500, 750, 1_250, 2_000] as const;
 const PROACTIVE_PROBE_MIN_INTERVAL_MS = 30_000;
-const TOKEN_REFRESH_SUCCESS_REASON = "token-refresh-success";
+const RECOVERY_SUCCESS_REASON = "health-probe-success";
 const PROACTIVE_RECOVERY_REASONS = new Set(["visibility-visible", "window-focus", "window-online", "window-pageshow"]);
 
 interface BackendRecoveryMonitorOptions {
   enabled?: boolean;
   status: BackendAvailabilityStatus;
-  onRecovered?: (reason: string, wasRecovering: boolean) => void;
+  onRecovered?: (reason: string, availabilityChanged: boolean) => void;
   onReconnectNow?: (reason: string) => void;
-  onAuthenticationFailure?: () => void;
 }
 
-function getRecoveryDelay(failures: number): number {
-  const index = Math.min(failures, RECOVERY_RETRY_DELAYS_MS.length - 1);
-  return RECOVERY_RETRY_DELAYS_MS[index] ?? RECOVERY_RETRY_DELAYS_MS[0];
-}
+export function useBackendRecoveryMonitor({ enabled = true, status, onRecovered, onReconnectNow }: BackendRecoveryMonitorOptions): void {
+  const callbacks = useRef({ onRecovered, onReconnectNow });
+  callbacks.current = { onRecovered, onReconnectNow };
+  const applyStatus = useRef<(status: BackendAvailabilityStatus) => void>(() => undefined);
 
-interface RecoveryProbeRequest {
-  url: string;
-  headers: Record<string, string>;
-}
+  useEffect(() => {
+    if (!enabled) return;
 
-function buildRecoveryProbeRequest(): RecoveryProbeRequest {
-  const baseUrl = getServerBaseUrl();
-  const accessToken = authSession.getAccessToken();
+    const lifetime = new AbortController();
+    const { signal } = lifetime;
+    let timer: number | null = null;
+    let inFlight = false;
+    let deferredAuthProbe = false;
+    let failures = 0;
+    let lastStartedAt = -Infinity;
 
-  if (accessToken) {
-    return {
-      url: `${baseUrl}${AUTHENTICATED_PROBE_PATH}`,
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-        "Cache-Control": "no-cache",
-      },
+    const clearTimer = () => {
+      if (timer !== null) window.clearTimeout(timer);
+      timer = null;
     };
-  }
 
-  return {
-    url: `${baseUrl}${HEALTH_CHECK_PATH}`,
-    headers: {
-      "Cache-Control": "no-cache",
-    },
-  };
-}
+    const scheduleProbe = (delay: number, reason: string) => {
+      timer = window.setTimeout(() => {
+        timer = null;
+        void runProbe(reason);
+      }, delay);
+    };
 
-export function useBackendRecoveryMonitor({
-  enabled = true,
-  status,
-  onRecovered,
-  onReconnectNow,
-  onAuthenticationFailure,
-}: BackendRecoveryMonitorOptions): void {
-  const timerRef = useRef<number | null>(null);
-  const probeInFlightRef = useRef(false);
-  const queuedProbeReasonRef = useRef<string | null>(null);
-  const consecutiveFailuresRef = useRef(0);
-  const lastProbeStartedAtRef = useRef<number>(0);
-  const onRecoveredRef = useRef(onRecovered);
-  const onReconnectNowRef = useRef(onReconnectNow);
-  const onAuthenticationFailureRef = useRef(onAuthenticationFailure);
-  const runHealthProbeRef = useRef<(reason: string) => void>(() => undefined);
+    const runProbe = async (reason: string) => {
+      if (signal.aborted || inFlight) return;
 
-  onRecoveredRef.current = onRecovered;
-  onReconnectNowRef.current = onReconnectNow;
-  onAuthenticationFailureRef.current = onAuthenticationFailure;
+      inFlight = true;
+      lastStartedAt = Date.now();
+      clearTimer();
 
-  const clearProbeTimer = useCallback(() => {
-    if (timerRef.current !== null) {
-      window.clearTimeout(timerRef.current);
-      timerRef.current = null;
-    }
-  }, []);
-
-  const scheduleProbe = useCallback(
-    (delayMs: number, reason: string) => {
-      clearProbeTimer();
-      timerRef.current = window.setTimeout(() => {
-        timerRef.current = null;
-        void runHealthProbeRef.current(reason);
-      }, delayMs);
-    },
-    [clearProbeTimer]
-  );
-
-  const runHealthProbe = useCallback(
-    async (reason: string) => {
-      if (!enabled) {
-        return;
-      }
-
-      if (probeInFlightRef.current) {
-        queuedProbeReasonRef.current = reason;
-        return;
-      }
-
-      probeInFlightRef.current = true;
-      lastProbeStartedAtRef.current = Date.now();
-      clearProbeTimer();
-
-      const abortController = new AbortController();
-      const timeoutId = window.setTimeout(() => {
-        abortController.abort();
-      }, HEALTH_CHECK_TIMEOUT_MS);
-      const probeRequest = buildRecoveryProbeRequest();
+      const { epoch } = authSession.getIdentity();
+      const credentials = { epoch, token: authSession.getAccessToken() };
+      const hadAuthRejection = getBackendAuthCheck(credentials) !== "not-required";
+      let dispatchedCredentials = credentials;
       const exchangePendingAtDispatch = isOidcExchangePending();
-      const isSuperseded = () => {
-        const currentToken = authSession.getAccessToken();
-        return Boolean(
-          probeRequest.headers["Authorization"] && currentToken && probeRequest.headers["Authorization"] !== `Bearer ${currentToken}`
-        );
-      };
+      const stillActive = () => !signal.aborted && authSession.getIdentity().epoch === epoch;
+      const canRecoverAuth = () => stillActive() && !exchangePendingAtDispatch && !isOidcExchangePending();
+      let refreshed = false;
 
       try {
-        const response = await fetch(probeRequest.url, {
-          method: "GET",
-          cache: "no-store",
-          signal: abortController.signal,
-          headers: probeRequest.headers,
-        });
-        if (isSuperseded()) return;
-        if (response.status === 401 && (exchangePendingAtDispatch || isOidcExchangePending())) return;
+        let response = await probeBackend(credentials, signal);
+        if (!stillActive() || !isCurrentBackendProbe(credentials)) return;
 
-        if (response.status === 401 && probeRequest.headers["Authorization"]) {
-          markBackendAvailable();
-          await authSession.requestRefresh();
-          if (isSuperseded()) return;
-          logger.info("Backend recovery token refresh succeeded", { reason, url: probeRequest.url }, "backend-recovery");
-          scheduleProbe(0, TOKEN_REFRESH_SUCCESS_REASON);
-          return;
+        if (response.status === 401) {
+          if (!canRecoverAuth()) return;
+          if (credentials.token === null) {
+            invalidateAnonymousAuthPolicy();
+          } else if (!authSession.canRenewAccessToken()) {
+            authSession.rejectPasswordCredentials();
+            return;
+          } else {
+            if (document.visibilityState !== "visible") {
+              deferredAuthProbe = true;
+              return;
+            }
+            refreshed = true;
+            await authSession.requestRefresh({ signal });
+            if (!canRecoverAuth()) return;
+
+            const replacement = await getRequestCredentials(epoch, { signal, renew: false, checkPolicy: false });
+            if (!canRecoverAuth()) return;
+            if (!replacement?.token || replacement.token === credentials.token) {
+              throw new Error("Backend recovery did not obtain a new usable access token.");
+            }
+            dispatchedCredentials = replacement;
+            response = await probeBackend(replacement, signal);
+            if (!canRecoverAuth() || !isCurrentBackendProbe(replacement)) return;
+          }
         }
 
-        if (!response.ok) {
-          throw new Error(`Backend recovery probe failed with status ${response.status}`);
-        }
+        if (!response.ok) throw new Error(`Backend recovery probe failed with status ${response.status}`);
 
-        const wasRecovering =
-          getBackendAvailabilitySnapshot().status !== "available" ||
-          consecutiveFailuresRef.current > 0 ||
-          reason === TOKEN_REFRESH_SUCCESS_REASON;
-        const shouldNotifyRecovery = wasRecovering || PROACTIVE_RECOVERY_REASONS.has(reason);
-        consecutiveFailuresRef.current = 0;
+        // A public health response can restore reachability, but it does not check protected access.
+        const checkedAnonymous =
+          credentials.token === null ? await getRequestCredentials(epoch, { signal, renew: false }).catch(() => null) : null;
+        if (!stillActive() || (credentials.token === null && !isCurrentBackendProbe(credentials))) return;
+        const availabilityChanged = getBackendAvailabilitySnapshot().status !== "available";
+        const recovered = availabilityChanged || failures > 0 || refreshed || hadAuthRejection;
+        failures = 0;
         markBackendAvailable();
 
-        if (shouldNotifyRecovery) {
-          logger.info("Backend recovery probe succeeded", { reason, url: probeRequest.url }, "backend-recovery");
-          onReconnectNowRef.current?.("health-probe-success");
-          onRecoveredRef.current?.("health-probe-success", wasRecovering);
+        if (recovered && (credentials.token !== null || checkedAnonymous?.token === null)) {
+          callbacks.current.onReconnectNow?.(RECOVERY_SUCCESS_REASON);
+        }
+        if (recovered || PROACTIVE_RECOVERY_REASONS.has(reason)) {
+          logger.info("Backend recovery probe succeeded", { reason }, "backend-recovery");
+          callbacks.current.onRecovered?.(RECOVERY_SUCCESS_REASON, availabilityChanged);
         }
       } catch (error) {
-        if (isSuperseded() || exchangePendingAtDispatch || isOidcExchangePending()) return;
-        const shouldKeepRecovering =
+        if (!canRecoverAuth() || (!refreshed && !isCurrentBackendProbe(credentials))) return;
+        if (
           error instanceof AuthSessionError &&
-          (error.code === "transient" || (error.code === "refresh-uncertain" && authSession.hasUsableAccessToken()));
-
-        if (error instanceof AuthSessionError && !shouldKeepRecovering) {
-          logger.warn("Backend recovery requires authentication", { reason, url: probeRequest.url, error }, "backend-recovery");
-          markBackendAvailable();
-          onAuthenticationFailureRef.current?.();
+          error.code !== "transient" &&
+          !(error.code === "refresh-uncertain" && authSession.hasUsableAccessToken())
+        ) {
+          // The auth manager handles terminal OIDC errors and any necessary redirect.
           return;
         }
 
-        consecutiveFailuresRef.current += 1;
-
-        if (consecutiveFailuresRef.current >= PROBE_FAILURES_BEFORE_UNAVAILABLE) {
+        failures += 1;
+        const delay = RECOVERY_RETRY_DELAYS_MS[Math.min(failures - 1, RECOVERY_RETRY_DELAYS_MS.length - 1)] ?? RECOVERY_RETRY_DELAYS_MS[0];
+        scheduleProbe(delay, "retry-after-failure");
+        if (failures >= PROBE_FAILURES_BEFORE_UNAVAILABLE) {
           markBackendUnavailable("Backend health checks are still failing.");
         } else {
           markBackendReconnecting("Backend recovery check in progress.");
         }
-
-        logger.warn(
-          "Backend recovery probe failed",
-          {
-            reason,
-            url: probeRequest.url,
-            failures: consecutiveFailuresRef.current,
-            error,
-          },
-          "backend-recovery"
-        );
-
-        scheduleProbe(getRecoveryDelay(consecutiveFailuresRef.current - 1), "retry-after-failure");
+        logger.warn("Backend recovery probe failed", { reason, failures, error }, "backend-recovery");
       } finally {
-        window.clearTimeout(timeoutId);
-        probeInFlightRef.current = false;
-
-        if (queuedProbeReasonRef.current) {
-          const queuedReason = queuedProbeReasonRef.current;
-          queuedProbeReasonRef.current = null;
-          void runHealthProbe(queuedReason);
+        inFlight = false;
+        if (
+          !signal.aborted &&
+          timer === null &&
+          getBackendAvailabilitySnapshot().status !== "available" &&
+          !isCurrentBackendProbe(dispatchedCredentials)
+        ) {
+          scheduleProbe(RECOVERY_RETRY_DELAYS_MS[0], "credentials-changed");
         }
       }
-    },
-    [clearProbeTimer, enabled, scheduleProbe]
-  );
-
-  runHealthProbeRef.current = (reason: string) => {
-    void runHealthProbe(reason);
-  };
-
-  useEffect(() => {
-    if (!enabled) {
-      clearProbeTimer();
-      consecutiveFailuresRef.current = 0;
-      queuedProbeReasonRef.current = null;
-      return;
-    }
-
-    if (status === "available") {
-      clearProbeTimer();
-      consecutiveFailuresRef.current = 0;
-      queuedProbeReasonRef.current = null;
-      return;
-    }
-
-    onReconnectNowRef.current?.("backend-status-change");
-    void runHealthProbe("backend-status-change");
-  }, [clearProbeTimer, enabled, runHealthProbe, status]);
-
-  useEffect(() => {
-    if (!enabled) {
-      return;
-    }
-
-    const shouldRunProactiveProbe = () => Date.now() - lastProbeStartedAtRef.current >= PROACTIVE_PROBE_MIN_INTERVAL_MS;
-
-    const triggerImmediateRecovery = (reason: string) => {
-      if (getBackendAvailabilitySnapshot().status === "available") {
-        if (!shouldRunProactiveProbe()) {
-          return;
-        }
-
-        void runHealthProbe(reason);
-        return;
-      }
-
-      onReconnectNowRef.current?.(reason);
-      void runHealthProbe(reason);
     };
 
-    const handleVisibilityChange = () => {
-      if (document.visibilityState === "visible") {
-        triggerImmediateRecovery("visibility-visible");
+    applyStatus.current = (nextStatus) => {
+      if (nextStatus === "available") {
+        clearTimer();
+        failures = 0;
+      } else if (timer === null) {
+        void runProbe("backend-status-change");
       }
     };
 
-    const handleFocus = () => {
-      triggerImmediateRecovery("window-focus");
+    const triggerProbe = (reason: string) => {
+      const available = getBackendAvailabilitySnapshot().status === "available";
+      const resumeAuthProbe = deferredAuthProbe && document.visibilityState === "visible" && !inFlight;
+      if (resumeAuthProbe) deferredAuthProbe = false;
+      if (resumeAuthProbe || !available || Date.now() - lastStartedAt >= PROACTIVE_PROBE_MIN_INTERVAL_MS) void runProbe(reason);
     };
-
-    const handleOnline = () => {
-      triggerImmediateRecovery("window-online");
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible") triggerProbe("visibility-visible");
     };
-
+    const handleFocus = () => triggerProbe("window-focus");
+    const handleOnline = () => triggerProbe("window-online");
     const handlePageShow = (event: PageTransitionEvent) => {
-      if (!event.persisted) {
+      if (event.persisted) triggerProbe("window-pageshow");
+    };
+    const unsubscribeAuthRejection = subscribeBackendProbeAuthRejection(() => {
+      if (inFlight) return;
+      if (document.visibilityState !== "visible") {
+        deferredAuthProbe = true;
         return;
       }
+      void runProbe("notification-auth-rejected");
+    });
 
-      triggerImmediateRecovery("window-pageshow");
-    };
-
-    document.addEventListener("visibilitychange", handleVisibilityChange);
+    document.addEventListener("visibilitychange", handleVisibility);
     window.addEventListener("focus", handleFocus);
     window.addEventListener("online", handleOnline);
     window.addEventListener("pageshow", handlePageShow);
 
     return () => {
-      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      lifetime.abort();
+      clearTimer();
+      applyStatus.current = () => undefined;
+      unsubscribeAuthRejection();
+      document.removeEventListener("visibilitychange", handleVisibility);
       window.removeEventListener("focus", handleFocus);
       window.removeEventListener("online", handleOnline);
       window.removeEventListener("pageshow", handlePageShow);
     };
-  }, [enabled, runHealthProbe]);
+  }, [enabled]);
 
   useEffect(() => {
-    return () => {
-      clearProbeTimer();
-      queuedProbeReasonRef.current = null;
-      consecutiveFailuresRef.current = 0;
-    };
-  }, [clearProbeTimer]);
+    if (enabled) applyStatus.current(status);
+  }, [enabled, status]);
 }
 
 export default useBackendRecoveryMonitor;

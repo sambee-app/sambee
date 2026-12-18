@@ -1,6 +1,7 @@
 import type { TFunction } from "i18next";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ConflictDecision, ConflictResolution } from "../../components/FileBrowser/OverwriteConflictDialog";
+import { authSession } from "../../services/authSession";
 import { isLocalDrive } from "../../services/backendRouter";
 import { logger } from "../../services/logger";
 import type { StorageBackendRegistry, TargetResolutionPolicy } from "../../services/storageContracts";
@@ -107,6 +108,8 @@ export function useBrowserUpload({
     (paneId: PaneId, destination: PhysicalLocation, prepare: (signal: AbortSignal) => Promise<BrowserUploadEntry[]>) => {
       if (abortRef.current || blockedRef.current) return;
       const controller = new AbortController();
+      const sessionEpoch = authSession.getIdentity().epoch;
+      const isCurrentSession = () => authSession.getIdentity().epoch === sessionEpoch;
       const directoryChanges: UploadDirectoryChanges = {
         connectionId: destination.connectionId,
         writingPaths: new Set<string>(),
@@ -128,12 +131,19 @@ export function useBrowserUpload({
           actions: readonly ConflictResolution[],
           path: string
         ) => {
+          if (!isCurrentSession()) {
+            controller.abort();
+            return null;
+          }
           setUploadConflict({ info, kind, actions, path, connectionId: destination.connectionId });
           const decision = await new Promise<ConflictDecision | null>((resolve) => {
             conflictResolveRef.current = resolve;
           });
           setUploadConflict(null);
-          if (!decision) controller.abort();
+          if (!decision || !isCurrentSession()) {
+            controller.abort();
+            return null;
+          }
           return decision;
         };
         try {

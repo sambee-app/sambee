@@ -39,6 +39,7 @@ vi.mock("axios", () => {
   return {
     default: {
       create: vi.fn(() => mockAxiosInstance),
+      get: vi.fn(),
       isAxiosError: vi.fn((error: unknown) => Boolean(error && typeof error === "object" && "isAxiosError" in error)),
       isCancel: vi.fn(() => false),
     },
@@ -54,7 +55,8 @@ import apiService, {
   setOidcExchangePending,
   startControlledReauthentication,
 } from "../api";
-import { AuthSessionError, authSession, OIDC_REFRESH_REQUEST_TIMEOUT_MS } from "../authSession";
+import { clearAuthConfigCache, getAuthConfig } from "../authConfig";
+import { AUTH_DISPATCH_MARGIN_MS, AuthSessionError, authSession, OIDC_REFRESH_REQUEST_TIMEOUT_MS } from "../authSession";
 import { getBackendAvailabilitySnapshot, markBackendUnavailable, resetBackendAvailabilityForTests } from "../backendAvailability";
 import * as backendRouter from "../backendRouter";
 import { companionSession } from "../companionSession";
@@ -72,6 +74,7 @@ import {
 } from "../crossBackendTransferContract";
 import * as draftRecovery from "../draftRecovery";
 import { logger } from "../logger";
+import { requiresExplicitSignIn } from "../oidcAuth";
 
 const mockedAxios = vi.mocked(axios);
 const mockAxiosInstance = mockedAxios.create() as ReturnType<typeof mockedAxios.create> & {
@@ -131,7 +134,9 @@ describe("API Service", () => {
     setOidcExchangePending(false);
     // Clear localStorage
     localStorage.clear();
+    sessionStorage.clear();
     authSession.clear();
+    clearAuthConfigCache();
     resetBackendAvailabilityForTests();
 
     vi.stubGlobal("fetch", fetchMock);
@@ -140,6 +145,7 @@ describe("API Service", () => {
 
     // Reset all mock function calls
     vi.clearAllMocks();
+    mockedAxios.get.mockReset().mockResolvedValue({ data: { sign_in_mode: "none", oidc: null } });
   });
 
   afterEach(() => {
@@ -175,7 +181,7 @@ describe("API Service", () => {
       const error = {
         response: { status: 401, data: code ? { detail: { code } } : {}, headers: {} },
         message: "Unauthorized",
-        config: { url: "/themes", method: "get", headers: request.headers },
+        config: request,
       };
 
       await expect(responseErrorHandler?.(error as never)).rejects.toBe(error);
@@ -193,25 +199,52 @@ describe("API Service", () => {
 
     it("keeps current-token 401 handling and never replays a write", async () => {
       authSession.setAuthenticated(createMockAuthToken({ access_token: "session-b", token_type: "bearer" }), true);
-      const refresh = vi
-        .spyOn(authSession, "requestRefresh")
-        .mockResolvedValue(createMockAuthToken({ access_token: "renewed", token_type: "bearer" }));
+      const readConfig = await requestHandler?.({ url: "/themes", method: "get", headers: {} });
+      const refresh = vi.spyOn(authSession, "requestRefresh").mockImplementation(async () => {
+        const renewed = createMockAuthToken({ access_token: "renewed", token_type: "bearer" });
+        authSession.setAuthenticated(renewed, true);
+        return renewed;
+      });
       const error = {
         response: { status: 401, headers: {} },
         message: "Unauthorized",
-        config: { url: "/themes", method: "get", headers: { Authorization: "Bearer session-b" } },
+        config: readConfig,
       };
       mockAxiosInstance.request.mockResolvedValue({ data: {} });
       await expect(responseErrorHandler?.(error as never)).resolves.toEqual({ data: {} });
       expect(refresh).toHaveBeenCalledOnce();
+      expect(mockAxiosInstance.request).toHaveBeenCalledWith(
+        expect.objectContaining({ _fixedRequestCredentials: expect.objectContaining({ token: "renewed" }) })
+      );
 
-      const writeError = { ...error, config: { url: "/settings", method: "post", headers: { Authorization: "Bearer session-b" } } };
+      const writeError = { ...error, config: await requestHandler?.({ url: "/settings", method: "post", headers: {} }) };
       await expect(responseErrorHandler?.(writeError as never)).rejects.toBe(writeError);
       expect(mockAxiosInstance.request).toHaveBeenCalledTimes(1);
     });
 
-    it.each(["success", "failure"])("does not act on A's 401 when its refresh settles after B (%s)", async (outcome) => {
+    it("keeps the rejected password account's drafts and requests explicit sign-in without OIDC", async () => {
+      authSession.installLogin(createMockAuthToken({ access_token: "password-token", user_id: "password-account" }), false);
+      const config = await requestHandler?.({ url: "/themes", method: "get", headers: {} });
+      const refresh = vi.spyOn(authSession, "requestRefresh");
+      const snapshot = vi.fn(() => expect(authSession.getUserId()).toBe("password-account"));
+      const unregister = draftRecovery.registerDraftSnapshot(snapshot);
+      try {
+        const error = { response: { status: 401, headers: {} }, message: "Unauthorized", config };
+        await expect(responseErrorHandler?.(error as never)).rejects.toBe(error);
+        expect(snapshot).toHaveBeenCalledOnce();
+        expect(refresh).not.toHaveBeenCalled();
+        expect(mockAxiosInstance.post).not.toHaveBeenCalled();
+        expect(authSession.getAccessToken()).toBeNull();
+        expect(requiresExplicitSignIn()).toBe(true);
+        expect(window.location.assign).toHaveBeenCalledOnce();
+      } finally {
+        unregister();
+      }
+    });
+
+    it.each(["success", "failure", "sign-out"])("does not act on A's 401 after supersession (%s)", async (outcome) => {
       authSession.setAuthenticated(createMockAuthToken({ access_token: "session-a", token_type: "bearer" }), true);
+      const config = await requestHandler?.({ url: "/themes", method: "get", headers: {} });
       let finishRefresh!: (response: AuthToken) => void;
       let failRefresh!: (reason: Error) => void;
       const refresh = new Promise<AuthToken>((resolve, reject) => {
@@ -223,15 +256,16 @@ describe("API Service", () => {
       const error = {
         response: { status: 401, headers: {} },
         message: "Unauthorized",
-        config: { url: "/themes", method: "get", headers: { Authorization: "Bearer session-a" } },
+        config,
       };
       const pending = responseErrorHandler?.(error as never);
-      authSession.setAuthenticated(createMockAuthToken({ access_token: "session-b", token_type: "bearer" }), true);
-      if (outcome === "success") finishRefresh(createMockAuthToken({ access_token: "old-refresh", token_type: "bearer" }));
-      else failRefresh(new Error("Refresh failed"));
+      if (outcome === "sign-out") authSession.clear();
+      else authSession.installLogin(createMockAuthToken({ access_token: "session-b", token_type: "bearer" }), true);
+      if (outcome === "failure") failRefresh(new Error("Refresh failed"));
+      else finishRefresh(createMockAuthToken({ access_token: "old-refresh", token_type: "bearer" }));
 
       await expect(pending).rejects.toBe(error);
-      expect(authSession.getAccessToken()).toBe("session-b");
+      expect(authSession.getAccessToken()).toBe(outcome === "sign-out" ? null : "session-b");
       expect(mockAxiosInstance.request).not.toHaveBeenCalled();
       expect(snapshot).not.toHaveBeenCalled();
       expect(window.location.assign).not.toHaveBeenCalled();
@@ -254,6 +288,7 @@ describe("API Service", () => {
     });
 
     it("suppresses exchange-time 401s even when they arrive after a failed exchange", async () => {
+      authSession.installLogin(createMockAuthToken({ access_token: "old-oidc-token" }), true);
       setOidcExchangePending(true);
       const refresh = vi.spyOn(authSession, "requestRefresh");
       const config = await requestHandler?.({ url: "/themes", method: "get", headers: {} });
@@ -324,10 +359,11 @@ describe("API Service", () => {
           })
       );
       const controller = new AbortController();
+      authSession.installLogin(createMockAuthToken({ access_token: "oidc-token" }), true);
       const error = {
         response: { status: 401, headers: {} },
         message: "Unauthorized",
-        config: { url: "/browse/smb-1/info", method: "get", headers: {}, signal: controller.signal },
+        config: await requestHandler?.({ url: "/browse/smb-1/info", method: "get", headers: {}, signal: controller.signal }),
       };
 
       const pending = responseErrorHandler?.(error as never);
@@ -344,14 +380,17 @@ describe("API Service", () => {
     });
 
     it("retries a session-control 401 after refreshing the OIDC token", async () => {
-      const requestRefresh = vi
-        .spyOn(authSession, "requestRefresh")
-        .mockResolvedValue({ access_token: "renewed-token", token_type: "bearer", username: "testuser" });
+      authSession.installLogin(createMockAuthToken({ access_token: "old-oidc-token" }), true);
+      const requestRefresh = vi.spyOn(authSession, "requestRefresh").mockImplementation(async () => {
+        const renewed = createMockAuthToken({ access_token: "renewed-token" });
+        authSession.setAuthenticated(renewed, true);
+        return renewed;
+      });
       mockAxiosInstance.request.mockResolvedValue({ data: { sessions: [] } });
       const error = {
         response: { status: 401, headers: {} },
         message: "Unauthorized",
-        config: { url: "/auth/oidc/sessions", method: "get", headers: {} },
+        config: await requestHandler?.({ url: "/auth/oidc/sessions", method: "get", headers: {} }),
       };
 
       await expect(responseErrorHandler?.(error as never)).resolves.toEqual({ data: { sessions: [] } });
@@ -361,18 +400,20 @@ describe("API Service", () => {
     });
 
     it("preserves drafts and redirects after a confirmed reauthentication response to a write", async () => {
+      authSession.installLogin(createMockAuthToken({ access_token: "old-oidc-token" }), true);
       const snapshotDrafts = vi.spyOn(draftRecovery, "snapshotRegisteredDrafts");
+      const refresh = vi.spyOn(authSession, "requestRefresh");
       const error = {
         response: { status: 401, data: { detail: { code: "oidc_reauthentication_required" } }, headers: {} },
         message: "Unauthorized",
-        config: { url: "/auth/change-password", method: "post", headers: {} },
+        config: await requestHandler?.({ url: "/auth/change-password", method: "post", headers: {} }),
       };
 
       await expect(responseErrorHandler?.(error as never)).rejects.toEqual(error);
 
       expect(snapshotDrafts).toHaveBeenCalledOnce();
       expect(window.location.assign).toHaveBeenCalledWith("/login?return_path=%2F");
-      expect(authSession.requestRefresh).not.toHaveBeenCalled();
+      expect(refresh).not.toHaveBeenCalled();
     });
 
     it("attempts a synchronous snapshot before sign-in without requiring a storage acknowledgement", () => {
@@ -643,8 +684,8 @@ describe("API Service", () => {
 
   it("relays a cross-provider regular file over WebSocket after ticket issuance", async () => {
     const sockets = installTransferSocketMock();
+    const debug = vi.spyOn(logger, "debug");
     try {
-      const refreshSpy = vi.spyOn(authSession, "refreshIfNeeded").mockResolvedValue(undefined);
       mockAxiosInstance.get.mockResolvedValue({
         data: {
           name: "source.txt",
@@ -666,7 +707,7 @@ describe("API Service", () => {
         status: "completed",
       });
 
-      expect(refreshSpy).toHaveBeenCalledTimes(2);
+      expect(mockedAxios.get).toHaveBeenCalledOnce();
       expect(fetchMock).toHaveBeenNthCalledWith(
         1,
         "http://localhost:3000/api/browse/destination/transfer-ws/v1/ticket",
@@ -683,8 +724,16 @@ describe("API Service", () => {
         target_resolution_policy: "ask",
       });
       expect(JSON.parse(sockets[0]!.sent[1] as string)).toEqual({ type: "finish", bytes_sent: 0 });
-      refreshSpy.mockRestore();
+      expect(debug).toHaveBeenCalledWith(
+        "Cross-backend transfer startup timing",
+        expect.objectContaining({
+          milestone: "empty_file_result",
+          phaseDurationsMs: expect.objectContaining({ finish: expect.any(Number) }),
+        }),
+        "file-browser"
+      );
     } finally {
+      debug.mockRestore();
       vi.unstubAllGlobals();
     }
   });
@@ -792,6 +841,7 @@ describe("API Service", () => {
   });
 
   it("returns conflict metadata for a browser file without implicit replacement", async () => {
+    await getAuthConfig();
     const file = new File([], "report.txt");
     const existing = { name: "report.txt", path: "folder/report.txt", type: FileType.FILE, size: 4, is_readable: true, is_hidden: false };
     mockAxiosInstance.get.mockResolvedValueOnce({ data: existing } as AxiosResponse);
@@ -807,6 +857,64 @@ describe("API Service", () => {
     });
     expect(request.url).toContain("target_resolution_policy=ask");
   });
+
+  it("keeps checked conflict credentials at Axios dispatch instead of substituting the current token", async () => {
+    installTransferToken(60_000, "checked-token");
+    const config = {
+      url: "/browse/destination/info",
+      method: "get",
+      headers: {} as Record<string, string>,
+      _fixedRequestCredentials: {
+        epoch: authSession.getIdentity().epoch,
+        token: "checked-token",
+        deadline: authSession.getCredentialDeadline(),
+      },
+      _skipAuthRecovery: true,
+    };
+    installTransferToken(60_000, "replacement-token");
+    const proactive = vi.spyOn(authSession, "refreshIfNeeded");
+    try {
+      await expect(requestHandler?.(config)).resolves.toMatchObject({
+        headers: { Authorization: "Bearer checked-token" },
+        _authDispatch: { epoch: config._fixedRequestCredentials.epoch, token: "checked-token" },
+      });
+      expect(proactive).not.toHaveBeenCalled();
+    } finally {
+      proactive.mockRestore();
+    }
+  });
+
+  it.each(["unusable", "changed before lookup", "changed during lookup"])(
+    "keeps a plain browser upload conflict when credentials are %s",
+    async (change) => {
+      vi.useFakeTimers();
+      installTransferToken(AUTH_DISPATCH_MARGIN_MS + 5_000);
+      const refresh = vi.spyOn(authSession, "requestRefresh");
+      try {
+        const upload = apiService.publishBrowserFile(new File([], "report.txt"), "destination", "report.txt");
+        await Promise.resolve();
+        const request = uploadRequests[0]!;
+        if (change === "unusable") vi.setSystemTime(Date.now() + 5_001);
+        else if (change === "changed before lookup") authSession.notifyNewLogin();
+        else {
+          mockAxiosInstance.get.mockImplementationOnce(async () => {
+            authSession.notifyNewLogin();
+            return { data: { name: "report.txt", type: FileType.FILE } };
+          });
+        }
+        request.status = 409;
+        request.responseText = "Destination already exists";
+        request.onload?.();
+
+        await expect(upload).resolves.toMatchObject({ status: "failed", error: { code: "conflict" } });
+        expect(mockAxiosInstance.get).toHaveBeenCalledTimes(change === "changed during lookup" ? 1 : 0);
+        expect(refresh).not.toHaveBeenCalled();
+        expect(mockedAxios.get).not.toHaveBeenCalled();
+      } finally {
+        refresh.mockRestore();
+      }
+    }
+  );
 
   it("reports an interrupted browser-file destination request as outcome unknown", async () => {
     const file = new File([], "report.txt");
@@ -959,10 +1067,20 @@ describe("API Service", () => {
     close(code?: number): void;
   }
 
+  function installTransferToken(validForMs: number, token = "transfer-token"): AuthToken {
+    const grant = createMockAuthToken({
+      access_token: token,
+      access_token_expires_at: new Date(Date.now() + validForMs).toISOString(),
+    });
+    authSession.setAuthenticated(grant, true);
+    return grant;
+  }
+
   function installTransferSocketMock(
     handlers: {
       blockOpen?: boolean;
       hangOpen?: boolean;
+      openDelayMs?: number;
       maxBlockSize?: number;
       onStart?: (socket: MockTransferWs, msg: Record<string, unknown>) => void;
       onBinary?: (socket: MockTransferWs, bytes: Uint8Array, total: number) => void;
@@ -988,7 +1106,7 @@ describe("API Service", () => {
         if (handlers.hangOpen) {
           return;
         }
-        queueMicrotask(() => {
+        const open = () => {
           if (handlers.blockOpen) {
             this.readyState = MockWs.CLOSED;
             this.onerror?.();
@@ -997,7 +1115,9 @@ describe("API Service", () => {
           }
           this.readyState = MockWs.OPEN;
           this.onopen?.();
-        });
+        };
+        if (handlers.openDelayMs !== undefined) setTimeout(open, handlers.openDelayMs);
+        else queueMicrotask(open);
       }
       emit(payload: Record<string, unknown>) {
         queueMicrotask(() => this.onmessage?.(new MessageEvent("message", { data: JSON.stringify(payload) })));
@@ -1073,6 +1193,68 @@ describe("API Service", () => {
       ]);
     } finally {
       vi.unstubAllGlobals();
+    }
+  });
+
+  it("logs one startup summary with measured phase durations and no transfer identifiers", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    const debug = vi.spyOn(logger, "debug");
+    const sign = vi.spyOn(companionSession, "getSigningHeaders").mockResolvedValue({ "X-Companion-Secret": "private-header" });
+    const resolveAfter = <T>(ms: number, value: T) => new Promise<T>((resolve) => setTimeout(() => resolve(value), ms));
+    try {
+      installTransferSocketMock({
+        openDelayMs: 11,
+        onStart: (socket) => {
+          setTimeout(() => socket.emit({ type: "ready", max_block_size: 1 }), 13);
+        },
+        onBinary: (socket, _bytes, total) => {
+          setTimeout(() => socket.emit({ type: "ack", bytes_received: total }), 19);
+        },
+      });
+      mockAxiosInstance.get.mockImplementationOnce(() =>
+        resolveAfter(3, { data: { name: "private-source", path: "private-source", type: FileType.FILE, size: 2 } })
+      );
+      mockedAxios.get.mockImplementationOnce(() => resolveAfter(5, { data: { sign_in_mode: "none" } }));
+      fetchMock
+        .mockImplementationOnce(() => resolveAfter(7, new Response(JSON.stringify({ ticket: "private-ticket" }))))
+        .mockImplementationOnce(() =>
+          resolveAfter(
+            17,
+            new Response(
+              new ReadableStream({
+                start(controller) {
+                  controller.enqueue(new Uint8Array([1, 2]));
+                  controller.close();
+                },
+              })
+            )
+          )
+        );
+
+      const transfer = apiService.transferAcrossBackends("copy", "local-drive:c", "private-source", "smb-dest", "private-dest");
+      await vi.advanceTimersByTimeAsync(100);
+      await expect(transfer).resolves.toMatchObject({ status: "completed" });
+      const startupLogs = debug.mock.calls.filter(([message]) => message === "Cross-backend transfer startup timing");
+      expect(startupLogs).toHaveLength(1);
+      expect(startupLogs[0]?.[1]).toEqual({
+        direction: "local-to-smb",
+        phases: ["source_info", "auth_refresh", "ticket", "ws_connect", "await_ready", "source_download", "streaming"],
+        elapsedMs: 75,
+        milestone: "first_ack",
+        firstBlockAckMs: 19,
+        phaseDurationsMs: {
+          source_info: 3,
+          auth_refresh: 5,
+          ticket: 7,
+          ws_connect: 11,
+          await_ready: 13,
+          source_download: 17,
+          streaming: 19,
+        },
+      });
+    } finally {
+      debug.mockRestore();
+      sign.mockRestore();
     }
   });
 
@@ -1431,12 +1613,13 @@ describe("API Service", () => {
     }
   });
 
-  it("refreshes SMB auth before remove-verified-file and retains source if cancelled during refresh", async () => {
+  it("uses ready SMB credentials for verified deletion and retains the source if cancelled during required renewal", async () => {
+    vi.useFakeTimers();
     localStorage.setItem("companion_secret", "test-companion-secret");
     installTransferSocketMock();
-    const refreshSpy = vi.spyOn(authSession, "refreshIfNeeded").mockResolvedValue(undefined);
+    installTransferToken(AUTH_DISPATCH_MARGIN_MS + 5_000);
+    const refreshSpy = vi.spyOn(authSession, "requestRefresh");
     try {
-      // 1. Happy path: refreshIfNeeded is called before ticket, before download, AND before SMB remove-verified-file (3 times).
       mockAxiosInstance.get.mockResolvedValueOnce({
         data: { name: "source.txt", path: "source.txt", type: FileType.FILE, size: 0, is_readable: true, is_hidden: false },
       } as AxiosResponse);
@@ -1457,15 +1640,22 @@ describe("API Service", () => {
         status: "completed",
         effects: { source: "mutated", destination: "mutated" },
       });
-      expect(refreshSpy).toHaveBeenCalledTimes(3);
+      expect(refreshSpy).not.toHaveBeenCalled();
+      expect(fetchMock).toHaveBeenLastCalledWith(
+        expect.stringContaining("/remove-verified-file"),
+        expect.objectContaining({ headers: expect.objectContaining({ Authorization: "Bearer transfer-token" }) })
+      );
 
-      // 2. Abort while refreshIfNeeded runs before remove-verified-file retains source without sending delete.
-      refreshSpy.mockClear();
       const abortController = new AbortController();
-      let calls = 0;
+      installTransferSocketMock({
+        onFinish: (socket) => {
+          vi.setSystemTime(Date.now() + 5_001);
+          socket.emit({ type: "result", result: { status: "completed", replaced: false } });
+        },
+      });
       refreshSpy.mockImplementation(async () => {
-        calls += 1;
-        if (calls === 3) abortController.abort();
+        abortController.abort();
+        return createMockAuthToken();
       });
       mockAxiosInstance.get.mockResolvedValueOnce({
         data: { name: "source.txt", path: "source.txt", type: FileType.FILE, size: 0, is_readable: true, is_hidden: false },
@@ -1635,7 +1825,7 @@ describe("API Service", () => {
     expect(mockAxiosInstance.post).not.toHaveBeenCalled();
   });
 
-  it("bounds and cancels source and 409 conflict getFileInfo lookups and sets _skipProactiveRefresh when token is usable", async () => {
+  it("bounds source metadata and cancels conflict lookups with fixed SMB credentials", async () => {
     vi.useFakeTimers();
     authSession.setAuthenticated(
       createMockAuthToken({
@@ -1646,11 +1836,12 @@ describe("API Service", () => {
       true
     );
 
-    // 1. Source getFileInfo times out at TRANSFER_METADATA_TIMEOUT_MS and passes _skipProactiveRefresh.
+    // Source metadata still permits the bounded 401 safe-read retry.
     mockAxiosInstance.get.mockImplementationOnce(
-      (_url: string, config?: { signal?: AbortSignal; _skipProactiveRefresh?: boolean }) =>
+      (_url: string, config?: { signal?: AbortSignal }) =>
         new Promise((_resolve, reject) => {
-          expect(config?._skipProactiveRefresh).toBe(true);
+          expect(config).toMatchObject({ _fixedRequestCredentials: { token: "usable-token" } });
+          expect(config).not.toHaveProperty("_skipAuthRecovery");
           config?.signal?.addEventListener("abort", () => reject(new DOMException("Timed out", "AbortError")), { once: true });
         })
     );
@@ -1682,9 +1873,9 @@ describe("API Service", () => {
         data: { name: "source.txt", path: "source.txt", type: FileType.FILE, size: 1, is_readable: true, is_hidden: false },
       } as AxiosResponse)
       .mockImplementationOnce(
-        (_url: string, config?: { signal?: AbortSignal; _skipProactiveRefresh?: boolean }) =>
+        (_url: string, config?: { signal?: AbortSignal }) =>
           new Promise((_resolve, reject) => {
-            expect(config?._skipProactiveRefresh).toBe(true);
+            expect(config).toMatchObject({ _fixedRequestCredentials: { token: "usable-token" }, _skipAuthRecovery: true });
             config?.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), { once: true });
             abortController.abort();
           })
@@ -1701,9 +1892,9 @@ describe("API Service", () => {
     // 3. resolveTransferResponse (via publishBrowserFile) bounds and cancels its 409 conflict getFileInfo lookup.
     const uploadAbort = new AbortController();
     mockAxiosInstance.get.mockImplementationOnce(
-      (_url: string, config?: { signal?: AbortSignal; _skipProactiveRefresh?: boolean }) =>
+      (_url: string, config?: { signal?: AbortSignal }) =>
         new Promise((_resolve, reject) => {
-          expect(config?._skipProactiveRefresh).toBe(true);
+          expect(config).toMatchObject({ _fixedRequestCredentials: { token: "usable-token" }, _skipAuthRecovery: true });
           config?.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), { once: true });
           uploadAbort.abort();
         })
@@ -1718,6 +1909,49 @@ describe("API Service", () => {
     xhr.responseText = JSON.stringify({ detail: "Conflict" });
     xhr.onload?.();
     await expect(uploadPromise).resolves.toMatchObject({ status: "cancelled" });
+  });
+
+  it.each(["unusable", "changed during lookup"])("keeps a plain WebSocket conflict when credentials are %s", async (change) => {
+    vi.useFakeTimers();
+    installTransferToken(AUTH_DISPATCH_MARGIN_MS + 5_000);
+    const refresh = vi.spyOn(authSession, "requestRefresh");
+    try {
+      installTransferSocketMock({
+        onStart: (socket) => {
+          if (change === "unusable") vi.setSystemTime(Date.now() + 5_001);
+          socket.emit({
+            type: "result",
+            http_status: 409,
+            result: {
+              status: "failed",
+              replaced: false,
+              effects: { source: "unchanged", destination: "unchanged" },
+              error: { code: "conflict", detail: "Destination already exists" },
+            },
+          });
+        },
+      });
+      mockAxiosInstance.get.mockResolvedValueOnce({ data: { name: "source.txt", type: FileType.FILE, size: 5 } });
+      if (change === "changed during lookup") {
+        mockAxiosInstance.get.mockImplementationOnce(async () => {
+          authSession.notifyNewLogin();
+          return { data: { name: "target.txt", type: FileType.FILE } };
+        });
+      }
+      fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ ticket: "t-conflict" })));
+      await expect(
+        apiService.transferAcrossBackends("copy", "local-drive:c", "source.txt", "smb-dest", "target.txt")
+      ).resolves.toMatchObject({
+        status: "failed",
+        error: { code: "conflict" },
+      });
+      expect(mockAxiosInstance.get).toHaveBeenCalledTimes(change === "unusable" ? 1 : 2);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(refresh).not.toHaveBeenCalled();
+      expect(mockedAxios.get).not.toHaveBeenCalled();
+    } finally {
+      refresh.mockRestore();
+    }
   });
 
   it("bounds ticket fetch and response body parsing without misclassifying timeout or cancel", async () => {
@@ -1841,6 +2075,8 @@ describe("API Service", () => {
   });
 
   it("does not dispatch viewer download when the destination socket closes during post-ready auth", async () => {
+    vi.useFakeTimers();
+    installTransferToken(AUTH_DISPATCH_MARGIN_MS + 5_000);
     const signSpy = vi
       .spyOn(companionSession, "getSigningHeaders")
       .mockResolvedValue({ "X-Companion-Secret": "hmac", "X-Companion-Timestamp": "1700000000" });
@@ -1848,19 +2084,17 @@ describe("API Service", () => {
     installTransferSocketMock({
       onStart: (socket) => {
         activeSocket = socket;
+        vi.setSystemTime(Date.now() + 5_001);
         socket.emit({ type: "ready", max_block_size: 1048576 });
       },
     });
-    let refreshCalls = 0;
-    const refreshSpy = vi.spyOn(authSession, "refreshIfNeeded").mockImplementation(async (options) => {
-      refreshCalls += 1;
-      if (refreshCalls === 2) {
-        return new Promise<void>((_resolve, reject) => {
+    const refreshSpy = vi.spyOn(authSession, "requestRefresh").mockImplementation(
+      (options) =>
+        new Promise<AuthToken>((_resolve, reject) => {
           options?.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), { once: true });
           activeSocket?.close(1006);
-        });
-      }
-    });
+        })
+    );
     try {
       mockAxiosInstance.get.mockResolvedValueOnce({
         data: { name: "source.txt", path: "source.txt", type: FileType.FILE, size: 5, is_readable: true, is_hidden: false },
@@ -1877,9 +2111,49 @@ describe("API Service", () => {
       });
       // Only ticket fetch ran; viewer/{source}/download was never dispatched.
       expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(refreshSpy).toHaveBeenCalledOnce();
     } finally {
       refreshSpy.mockRestore();
       signSpy.mockRestore();
+    }
+  });
+
+  it("uses renewed SMB download credentials after ready and returns auth failure without replaying a raw 401", async () => {
+    vi.useFakeTimers();
+    installTransferToken(AUTH_DISPATCH_MARGIN_MS + 5_000, "metadata-token");
+    const sign = vi.spyOn(companionSession, "getSigningHeaders").mockResolvedValue({ "X-Companion-Secret": "hmac" });
+    const refresh = vi.spyOn(authSession, "requestRefresh").mockImplementation(async () => installTransferToken(60_000, "download-token"));
+    try {
+      installTransferSocketMock({
+        onStart: (socket) => {
+          vi.setSystemTime(Date.now() + 5_001);
+          socket.emit({ type: "ready", max_block_size: 1048576 });
+        },
+      });
+      mockAxiosInstance.get.mockResolvedValueOnce({ data: { name: "source.txt", type: FileType.FILE, size: 5 } });
+      fetchMock
+        .mockResolvedValueOnce(new Response(JSON.stringify({ ticket: "t-raw-401" })))
+        .mockResolvedValueOnce(new Response(null, { status: 401 }));
+
+      await expect(
+        apiService.transferAcrossBackends("copy", "smb-source", "source.txt", "local-drive:c", "target.txt")
+      ).resolves.toMatchObject({
+        status: "failed",
+        error: { category: "auth_failed", retryable: false },
+      });
+      expect(mockAxiosInstance.get).toHaveBeenCalledWith(
+        "/browse/smb-source/info",
+        expect.objectContaining({ _fixedRequestCredentials: expect.objectContaining({ token: "metadata-token" }) })
+      );
+      expect(fetchMock).toHaveBeenLastCalledWith(
+        expect.stringContaining("/viewer/smb-source/download"),
+        expect.objectContaining({ headers: { Authorization: "Bearer download-token" } })
+      );
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(refresh).toHaveBeenCalledOnce();
+    } finally {
+      refresh.mockRestore();
+      sign.mockRestore();
     }
   });
 
@@ -2121,29 +2395,24 @@ describe("API Service", () => {
     }
   });
 
-  it("handles pre-publication OIDC refresh timeout, transient outage, usable-token fallback, and refresh-uncertain", async () => {
+  it("starts local metadata and download without waiting for proactive renewal", async () => {
     vi.useFakeTimers();
     const signSpy = vi
       .spyOn(companionSession, "getSigningHeaders")
       .mockResolvedValue({ "X-Companion-Secret": "hmac", "X-Companion-Timestamp": "1700000000" });
-
-    // 1. Timeout with usable token continues transfer cleanly.
-    authSession.setAuthenticated(
-      createMockAuthToken({
-        access_token: "usable-token",
-        token_type: "bearer",
-        access_token_expires_at: new Date(Date.now() + 30 * 60_000).toISOString(),
-      }),
-      true
-    );
-    const refreshSpy = vi.spyOn(authSession, "refreshIfNeeded").mockImplementation(
-      (options) =>
-        new Promise<void>((_resolve, reject) => {
-          options?.signal?.addEventListener("abort", () => reject(new DOMException("Timed out", "AbortError")), { once: true });
-        })
-    );
+    installTransferToken(AUTH_DISPATCH_MARGIN_MS + 5_000, "usable-token");
+    const refreshSpy = vi.spyOn(authSession, "requestRefresh").mockReturnValue(new Promise<AuthToken>(() => {}));
+    const proactive = vi.spyOn(authSession, "refreshIfNeeded").mockImplementation(async () => {
+      await authSession.requestRefresh();
+    });
     try {
-      installTransferSocketMock();
+      void authSession.refreshIfNeeded();
+      installTransferSocketMock({
+        onStart: (socket) => {
+          vi.setSystemTime(Date.now() + AUTH_DISPATCH_MARGIN_MS + 5_001);
+          socket.emit({ type: "ready", max_block_size: 1048576 });
+        },
+      });
       mockAxiosInstance.get.mockResolvedValueOnce({
         data: { name: "ok.txt", path: "ok.txt", type: FileType.FILE, size: 0, is_readable: true, is_hidden: false },
       } as AxiosResponse);
@@ -2152,124 +2421,138 @@ describe("API Service", () => {
           new Response(JSON.stringify({ ticket: "t-usable", expires_in_seconds: 30, max_block_size: 1048576 }), { status: 200 })
         )
         .mockResolvedValueOnce(new Response(new ReadableStream({ start: (controller) => controller.close() })));
-      const fallbackTransfer = apiService.transferAcrossBackends("copy", "local-drive:c", "ok.txt", "destination", "ok.txt");
-      await vi.advanceTimersByTimeAsync(OIDC_REFRESH_REQUEST_TIMEOUT_MS);
-      await vi.advanceTimersByTimeAsync(OIDC_REFRESH_REQUEST_TIMEOUT_MS);
-      await expect(fallbackTransfer).resolves.toMatchObject({ status: "completed" });
+      await expect(apiService.transferAcrossBackends("copy", "local-drive:c", "ok.txt", "destination", "ok.txt")).resolves.toMatchObject({
+        status: "completed",
+      });
+      expect(proactive).toHaveBeenCalledOnce();
+      expect(refreshSpy).toHaveBeenCalledOnce();
+      expect(mockAxiosInstance.get.mock.invocationCallOrder[0]).toBeLessThan(fetchMock.mock.invocationCallOrder[0]!);
+      expect(fetchMock).toHaveBeenNthCalledWith(
+        1,
+        expect.stringContaining("/ticket"),
+        expect.objectContaining({ headers: { Authorization: "Bearer usable-token" } })
+      );
+      expect(fetchMock).toHaveBeenNthCalledWith(
+        2,
+        expect.stringContaining("/viewer/c/download"),
+        expect.objectContaining({ headers: expect.objectContaining({ "X-Companion-Secret": "hmac" }) })
+      );
+    } finally {
+      proactive.mockRestore();
+      refreshSpy.mockRestore();
+      signSpy.mockRestore();
+    }
+  });
 
-      // 2. Timeout without usable token returns retryable auth_failed.
-      authSession.clear();
-      const timeoutNoToken = apiService.transferAcrossBackends("copy", "local-drive:c", "ok.txt", "destination", "ok.txt");
+  it("fails safely when required SMB ticket credentials cannot be obtained", async () => {
+    vi.useFakeTimers();
+    installTransferToken(AUTH_DISPATCH_MARGIN_MS);
+    mockAxiosInstance.get.mockResolvedValue({
+      data: { name: "ok.txt", path: "ok.txt", type: FileType.FILE, size: 0, is_readable: true, is_hidden: false },
+    } as AxiosResponse);
+    const refreshSpy = vi.spyOn(authSession, "requestRefresh").mockReturnValue(new Promise<AuthToken>(() => {}));
+    try {
+      const timedOut = apiService.transferAcrossBackends("copy", "local-drive:c", "ok.txt", "destination", "ok.txt");
       await vi.advanceTimersByTimeAsync(OIDC_REFRESH_REQUEST_TIMEOUT_MS);
-      await expect(timeoutNoToken).resolves.toMatchObject({
+      await expect(timedOut).resolves.toMatchObject({
         status: "failed",
         error: { code: "transport", category: "auth_failed", retryable: true },
       });
 
-      // 3. Transient AuthSessionError without usable token returns retryable auth_failed.
       refreshSpy.mockRejectedValueOnce(new AuthSessionError("transient", "Auth service unavailable."));
       await expect(apiService.transferAcrossBackends("copy", "local-drive:c", "ok.txt", "destination", "ok.txt")).resolves.toMatchObject({
         status: "failed",
         error: { code: "transport", category: "auth_failed", retryable: true },
       });
 
-      // 4. Expired refresh-uncertain returns non-retryable auth_failed.
       refreshSpy.mockRejectedValueOnce(new AuthSessionError("refresh-uncertain", "Uncertain."));
       await expect(apiService.transferAcrossBackends("copy", "local-drive:c", "ok.txt", "destination", "ok.txt")).resolves.toMatchObject({
         status: "failed",
         error: { code: "transport", category: "auth_failed", retryable: false },
       });
 
-      // 5. Confirmed reauthentication-required returns non-retryable auth_failed.
-      refreshSpy.mockRejectedValueOnce(new AuthSessionError("reauthentication-required", "Sign in required."));
+      // Renewal must install usable credentials, not just return a successful value.
+      refreshSpy.mockResolvedValueOnce(createMockAuthToken());
       await expect(apiService.transferAcrossBackends("copy", "local-drive:c", "ok.txt", "destination", "ok.txt")).resolves.toMatchObject({
         status: "failed",
         error: { code: "transport", category: "auth_failed", retryable: false },
       });
+      expect(mockAxiosInstance.get).toHaveBeenCalledTimes(4);
+      expect(fetchMock).not.toHaveBeenCalled();
     } finally {
       refreshSpy.mockRestore();
-      signSpy.mockRestore();
     }
   });
 
-  it("retains source on remove-verified-file auth failures, continues with usable token, and bounds error body parsing at 195s", async () => {
-    vi.useFakeTimers();
-    const signSpy = vi
-      .spyOn(companionSession, "getSigningHeaders")
-      .mockResolvedValue({ "X-Companion-Secret": "hmac", "X-Companion-Timestamp": "1700000000" });
-
-    // 1. Refresh timeout with no usable token returns completed_with_source_retained (never failed).
-    installTransferSocketMock();
-    let callCount = 0;
-    const refreshSpy = vi.spyOn(authSession, "refreshIfNeeded").mockImplementation(async (options) => {
-      callCount += 1;
-      if (callCount === 3) {
-        authSession.clear();
-        return new Promise<void>((_resolve, reject) => {
-          options?.signal?.addEventListener("abort", () => reject(new DOMException("Timed out", "AbortError")), { once: true });
-        });
+  it("reports a retryable failure if the server auth policy cannot be checked", async () => {
+    mockAxiosInstance.get.mockResolvedValueOnce({ data: { name: "source.txt", type: FileType.FILE, size: 0 } });
+    mockedAxios.get.mockRejectedValueOnce(new Error("Auth policy lookup failed"));
+    await expect(apiService.transferAcrossBackends("copy", "local-drive:c", "source.txt", "smb-dest", "target.txt")).resolves.toMatchObject(
+      {
+        status: "failed",
+        error: { code: "transport", category: "auth_failed", retryable: true },
       }
+    );
+    expect(mockAxiosInstance.get).toHaveBeenCalledOnce();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("does not send finish if the session changed after the last block was acknowledged", async () => {
+    const sockets = installTransferSocketMock();
+    mockAxiosInstance.get.mockResolvedValueOnce({ data: { name: "source.txt", type: FileType.FILE, size: 1 } });
+    fetchMock
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ticket: "t-stale-finish" })))
+      .mockResolvedValueOnce(new Response(new Uint8Array([1])));
+    await expect(
+      apiService.transferAcrossBackends("copy", "smb-source", "source.txt", "smb-dest", "target.txt", "ask", {
+        onProgress: () => authSession.notifyNewLogin(),
+      })
+    ).resolves.toMatchObject({ status: "failed", error: { category: "auth_failed" } });
+    expect(sockets[0]?.sent.filter((item): item is string => typeof item === "string").map((item) => JSON.parse(item).type)).toEqual([
+      "start",
+      "cancel",
+    ]);
+  });
+
+  it("retains the source when the session changes after publication", async () => {
+    const signSpy = vi.spyOn(companionSession, "getSigningHeaders").mockResolvedValue({ "X-Companion-Secret": "hmac" });
+    installTransferSocketMock({
+      onFinish: (socket) => {
+        authSession.clear();
+        socket.emit({
+          type: "result",
+          result: { status: "completed", replaced: false, effects: { source: "unchanged", destination: "mutated" } },
+        });
+      },
     });
     try {
       mockAxiosInstance.get.mockResolvedValueOnce({
         data: { name: "source.txt", path: "source.txt", type: FileType.FILE, size: 0, is_readable: true, is_hidden: false },
       } as AxiosResponse);
-      fetchMock
-        .mockResolvedValueOnce(
-          new Response(JSON.stringify({ ticket: "t-del-auth", expires_in_seconds: 30, max_block_size: 1048576 }), { status: 200 })
-        )
-        .mockResolvedValueOnce(
-          new Response(new ReadableStream({ start: (controller) => controller.close() }), {
-            headers: { "X-Sambee-Source-Fingerprint": "v1:smb:7:0:100" },
-          })
-        );
-      const retainedPromise = apiService.transferAcrossBackends("move", "smb-source", "source.txt", "local-drive:c", "target.txt");
-      await vi.advanceTimersByTimeAsync(OIDC_REFRESH_REQUEST_TIMEOUT_MS);
-      await expect(retainedPromise).resolves.toMatchObject({
+      fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ ticket: "t-session-change" }), { status: 200 })).mockResolvedValueOnce(
+        new Response(new ReadableStream({ start: (controller) => controller.close() }), {
+          headers: { "X-Sambee-Source-Fingerprint": "v1:smb:7:0:100" },
+        })
+      );
+      await expect(
+        apiService.transferAcrossBackends("move", "smb-source", "source.txt", "local-drive:c", "target.txt")
+      ).resolves.toMatchObject({
         status: "completed_with_source_retained",
         effects: { source: "unchanged", destination: "mutated" },
       });
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    } finally {
+      signSpy.mockRestore();
+    }
+  });
 
-      // 2. Refresh timeout with usable token proceeds to remove-verified-file and completes move.
-      callCount = 0;
-      authSession.setAuthenticated(
-        createMockAuthToken({
-          access_token: "usable-token",
-          token_type: "bearer",
-          access_token_expires_at: new Date(Date.now() + 30 * 60_000).toISOString(),
-        }),
-        true
-      );
-      refreshSpy.mockImplementation(async (options) => {
-        callCount += 1;
-        if (callCount === 3) {
-          return new Promise<void>((_resolve, reject) => {
-            options?.signal?.addEventListener("abort", () => reject(new DOMException("Timed out", "AbortError")), { once: true });
-          });
-        }
-      });
-      mockAxiosInstance.get.mockResolvedValueOnce({
-        data: { name: "source.txt", path: "source.txt", type: FileType.FILE, size: 0, is_readable: true, is_hidden: false },
-      } as AxiosResponse);
-      fetchMock
-        .mockResolvedValueOnce(
-          new Response(JSON.stringify({ ticket: "t-del-usable", expires_in_seconds: 30, max_block_size: 1048576 }), { status: 200 })
-        )
-        .mockResolvedValueOnce(
-          new Response(new ReadableStream({ start: (controller) => controller.close() }), {
-            headers: { "X-Sambee-Source-Fingerprint": "v1:smb:7:0:100" },
-          })
-        )
-        .mockResolvedValueOnce(new Response(null, { status: 204 }));
-      const moveWithFallback = apiService.transferAcrossBackends("move", "smb-source", "source.txt", "local-drive:c", "target.txt");
-      await vi.advanceTimersByTimeAsync(OIDC_REFRESH_REQUEST_TIMEOUT_MS);
-      await expect(moveWithFallback).resolves.toMatchObject({
-        status: "completed",
-        effects: { source: "mutated", destination: "mutated" },
-      });
-
-      // 3. Stalled 404 error body read after dispatch ignores user cancel and resolves to outcome_unknown at 195s.
-      refreshSpy.mockResolvedValue(undefined);
+  it("bounds verified deletion error body parsing after dispatch and ignores late cancellation", async () => {
+    vi.useFakeTimers();
+    const signSpy = vi
+      .spyOn(companionSession, "getSigningHeaders")
+      .mockResolvedValue({ "X-Companion-Secret": "hmac", "X-Companion-Timestamp": "1700000000" });
+    installTransferSocketMock();
+    try {
       const userAbort = new AbortController();
       mockAxiosInstance.get.mockResolvedValueOnce({
         data: { name: "source.txt", path: "source.txt", type: FileType.FILE, size: 0, is_readable: true, is_hidden: false },
@@ -2303,13 +2586,12 @@ describe("API Service", () => {
         effects: { source: "unknown", destination: "mutated" },
       });
     } finally {
-      refreshSpy.mockRestore();
       signSpy.mockRestore();
     }
   });
 
   it("logs a privacy-safe warning with phase and elapsed time when user cancels a stalled transfer", async () => {
-    vi.useFakeTimers();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
     const warnSpy = vi.spyOn(logger, "warn");
     const abortController = new AbortController();
     installTransferSocketMock({ onStart: () => {} });
@@ -2346,6 +2628,7 @@ describe("API Service", () => {
         direction: "local-to-smb",
         phase: TRANSFER_PHASES.AWAIT_READY,
         bytesSent: 0,
+        phaseDurationsMs: expect.objectContaining({ await_ready: TRANSFER_CANCEL_LOG_THRESHOLD_MS + 500 }),
       }),
       "file-browser"
     );
@@ -2406,7 +2689,7 @@ describe("API Service", () => {
   });
 
   describe("Authentication", () => {
-    it("login() sets access token and returns auth data", async () => {
+    it("login() returns credentials without installing them", async () => {
       const mockAuthToken: AuthToken = {
         access_token: "test-token",
         token_type: "bearer",
@@ -2421,7 +2704,7 @@ describe("API Service", () => {
       const result = await apiService.login("testuser", "password123");
 
       expect(result).toEqual(mockAuthToken);
-      expect(authSession.getAccessToken()).toBe("test-token");
+      expect(authSession.getAccessToken()).toBeNull();
       expect(mockAxiosInstance.post).toHaveBeenCalledWith("/auth/token", expect.any(FormData));
     });
 
@@ -3590,17 +3873,17 @@ describe("API Service", () => {
 
     it("does not clear the token or redirect on 401 while backend recovery is active", async () => {
       const networkErrorHandler = responseErrorHandler;
+      authSession.installLogin(createMockAuthToken({ access_token: "token-123" }), true);
       const authError = {
         response: { status: 401, data: { detail: "Unauthorized" }, headers: {} },
         message: "Unauthorized",
-        config: { url: "/auth/me", method: "get" },
+        config: await requestHandler?.({ url: "/auth/me", method: "get", headers: {} }),
       };
 
-      localStorage.setItem("access_token", "token-123");
       markBackendUnavailable("Recovery in progress");
 
       await expect(networkErrorHandler?.(authError as never)).rejects.toEqual(authError);
-      expect(localStorage.getItem("access_token")).toBe("token-123");
+      expect(authSession.getAccessToken()).toBe("token-123");
       expect(getBackendAvailabilitySnapshot()).toMatchObject({
         status: "reconnecting",
         recoveryLock: true,
@@ -3631,7 +3914,7 @@ describe("API Service", () => {
       const result = await login("user", "pass");
 
       expect(result).toEqual(authResponse.data);
-      expect(authSession.getAccessToken()).toBe("token123");
+      expect(authSession.getAccessToken()).toBeNull();
     });
 
     it("browseFiles() convenience function returns items from first connection", async () => {

@@ -10,6 +10,7 @@ export function createMockAuthToken(overrides: Partial<AuthToken> = {}): AuthTok
     access_token: "mock-token",
     token_type: "bearer",
     username: "test-user",
+    access_token_expires_at: new Date(Date.now() + 60 * 60_000).toISOString(),
     ...overrides,
   };
 }

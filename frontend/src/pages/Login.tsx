@@ -16,6 +16,7 @@ import {
   OIDC_LOGIN_CHANNEL,
   OIDC_LOGOUT_MARKER,
   OIDC_RETURN_PATH_MARKER,
+  requiresExplicitSignIn,
   startOidcAuthorization,
 } from "../services/oidcAuth";
 import { PASSWORD_CHANGED_MARKER } from "../services/passwordChange";
@@ -69,6 +70,7 @@ const Login: React.FC = () => {
       recoveredInAnotherTab.current ||
       passwordLoginPending.current ||
       sessionStorage.getItem(OIDC_LOGOUT_MARKER) ||
+      requiresExplicitSignIn() ||
       !authSession.hasUsableAccessToken()
     )
       return false;
@@ -103,6 +105,7 @@ const Login: React.FC = () => {
         passwordLoginPending.current ||
         signInMode.current === "none" ||
         signInMode.current === "password_only" ||
+        requiresExplicitSignIn() ||
         sessionStorage.getItem(OIDC_LOGOUT_MARKER)
       )
         return;
@@ -160,6 +163,7 @@ const Login: React.FC = () => {
         signInMode.current = config.sign_in_mode;
         if (
           (config.sign_in_mode === "oidc_only" || config.sign_in_mode === "oidc_or_password") &&
+          !requiresExplicitSignIn() &&
           !sessionStorage.getItem(OIDC_LOGOUT_MARKER)
         )
           await authSession.bootstrap();
@@ -175,7 +179,7 @@ const Login: React.FC = () => {
         }
         setAuthConfig(config);
         if (config.sign_in_mode === "oidc_only" && config.oidc) {
-          if (sessionStorage.getItem(OIDC_LOGOUT_MARKER)) {
+          if (sessionStorage.getItem(OIDC_LOGOUT_MARKER) || requiresExplicitSignIn()) {
             setOidcOnlyState("signed-out");
           } else if (sessionStorage.getItem(OIDC_ATTEMPT_MARKER)) {
             setOidcOnlyState("failed");
