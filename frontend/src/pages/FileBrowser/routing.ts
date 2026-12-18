@@ -18,6 +18,7 @@ export function getBrowseParentPath(path: string): string {
 
 export const VIEWER_QUERY_KEYS = ["file", "viewer", "mode", "pane", "virtual"] as const;
 export const WORKSPACE_QUERY_KEYS = [...VIEWER_QUERY_KEYS, "settings"] as const;
+export const WORKSPACE_COPY_QUERY_KEY = "workspace-copy";
 const VIEWER_IDS: readonly string[] = ["image", "markdown", "pdf", "text"];
 
 export interface ViewerRoute {
@@ -187,7 +188,7 @@ export const parseBrowseRoute = ({ targetType, targetId, path, searchParams }: P
   const viewer = parseViewerRoute(searchParams, Boolean(right));
   const settings = searchParams.get("settings");
   const extra = new URLSearchParams(searchParams);
-  for (const key of [...WORKSPACE_QUERY_KEYS, RIGHT_PANE_QUERY_KEY, ACTIVE_PANE_QUERY_KEY]) extra.delete(key);
+  for (const key of [...WORKSPACE_QUERY_KEYS, RIGHT_PANE_QUERY_KEY, ACTIVE_PANE_QUERY_KEY, WORKSPACE_COPY_QUERY_KEY]) extra.delete(key);
 
   return {
     left,
@@ -239,7 +240,8 @@ export const serializeBrowseRoute = ({ left, right, activePaneId, viewer, settin
     : "/browse";
 
   const queryParams = new URLSearchParams(extraSearch);
-  for (const key of [...WORKSPACE_QUERY_KEYS, RIGHT_PANE_QUERY_KEY, ACTIVE_PANE_QUERY_KEY]) queryParams.delete(key);
+  for (const key of [...WORKSPACE_QUERY_KEYS, RIGHT_PANE_QUERY_KEY, ACTIVE_PANE_QUERY_KEY, WORKSPACE_COPY_QUERY_KEY])
+    queryParams.delete(key);
   if (right) {
     const encodedRightTargetId = encodeURIComponent(right.targetId);
     const encodedRightPath = encodePath(buildRoutePath(right.path, right.virtualLocation));

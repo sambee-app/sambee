@@ -1,5 +1,5 @@
 import { Alert, Button, Container, Stack, TextField, Typography } from "@mui/material";
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import { Navigate, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { FormGroup, FormRow, FormSurface, formOutlinedControlSx } from "../components/Form/FormLayout";
@@ -18,16 +18,22 @@ import {
 } from "../services/passwordChange";
 import { getApiErrorMessage } from "../utils/apiErrors";
 
-export function PasswordChangeGate({ ready }: { ready: boolean }) {
+export function PasswordChangeGate({ ready, onAccess }: { ready: boolean; onAccess?: (epoch: number | null) => void }) {
   const { t } = useTranslation();
   const location = useLocation();
   const required = useSyncExternalStore(subscribePasswordChange, isPasswordChangeRequired);
-  const [identityEpoch, setIdentityEpoch] = useState(0);
+  const [identityEpoch, setIdentityEpoch] = useState(() => authSession.getIdentity().epoch);
   const [checkedEpoch, setCheckedEpoch] = useState<number | null>(null);
   const [error, setError] = useState<{ detail: string } | null>(null);
   const [attempt, setAttempt] = useState(0);
 
-  useEffect(() => authSession.subscribeToIdentity(() => setIdentityEpoch((value) => value + 1)), []);
+  useEffect(() => authSession.subscribeToIdentity(({ epoch }) => setIdentityEpoch(epoch)), []);
+  const accessGranted = ready && !required && !error && checkedEpoch === identityEpoch;
+  useLayoutEffect(() => {
+    if (!accessGranted || !onAccess) return;
+    onAccess(identityEpoch);
+    return () => onAccess(null);
+  }, [accessGranted, identityEpoch, onAccess]);
   useEffect(() => {
     if (!ready || required) return;
     let active = true;

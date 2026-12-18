@@ -12,7 +12,11 @@ import PasswordChange, { PasswordChangeGate } from "../PasswordChange";
 vi.mock("../../services/api", () => ({ default: { getCurrentAccount: vi.fn(), changePassword: vi.fn() } }));
 vi.mock("../../services/accountSession", () => ({ signOutCurrentBrowser: vi.fn() }));
 vi.mock("../../services/authSession", () => ({
-  authSession: { hasUsableAccessToken: vi.fn(() => true), subscribeToIdentity: vi.fn(() => () => undefined) },
+  authSession: {
+    getIdentity: () => ({ epoch: 0 }),
+    hasUsableAccessToken: vi.fn(() => true),
+    subscribeToIdentity: vi.fn(() => () => undefined),
+  },
 }));
 
 const account: CurrentAccount = {

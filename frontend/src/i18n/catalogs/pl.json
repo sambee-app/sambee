@@ -1509,7 +1509,7 @@
           "title": "Przełącz widok dwupanelowy"
         },
         "openLocationInNewTab": {
-          "title": "Otwórz bieżącą lokalizację w nowej karcie"
+          "title": "Otwórz obszar roboczy w nowej karcie przeglądarki"
         },
         "matchLeftPaneLocation": {
           "title": "Otwórz lokalizację prawego panelu w lewym panelu"
@@ -1725,7 +1725,7 @@
       "nextTab": "Wybierz następną kartę folderu",
       "newTab": "Nowa karta folderu",
       "closeTab": "Zamknij wybraną kartę folderu",
-      "openLocationInNewTab": "Otwórz bieżącą lokalizację w nowej karcie",
+      "openLocationInNewTab": "Otwórz obszar roboczy w nowej karcie przeglądarki",
       "matchLeftPaneLocation": "Otwórz lokalizację prawego panelu w lewym panelu",
       "matchRightPaneLocation": "Otwórz lokalizację lewego panelu w prawym panelu",
       "toggleDualPane": "Przełącz widok dwupanelowy",
@@ -1767,7 +1767,9 @@
       "undo": "Cofnij",
       "selectedAnnouncement": "{{name}}, karta {{index}} z {{total}}",
       "listInstructions": "Użyj strzałek w lewo i w prawo, aby przełączać karty folderów, {{newTabShortcut}}, aby otworzyć nową kartę, oraz {{closeTabShortcut}}, aby zamknąć wybraną kartę.",
-      "restorationUnavailableNotice": "Sambee nie zapisał ostatnich zmian na kartach folderów. Sprawdź, czy witryna może zapisywać dane i czy jest wolne miejsce."
+      "restorationUnavailableNotice": "Sambee nie zapisał ostatnich zmian na kartach folderów. Sprawdź, czy witryna może zapisywać dane i czy jest wolne miejsce.",
+      "copyOpenFailed": "Sambee nie mógł skopiować obszaru roboczego. Sprawdź, czy witryna może zapisywać dane i czy jest wolne miejsce, a następnie spróbuj ponownie.",
+      "copyRestoreFailed": "Sambee nie mógł przywrócić kopii. Otwórz nową kopię z pierwotnej karty przeglądarki."
     },
     "companionStatus": {
       "toolbarTooltip": "Synchronizacja w tle: {{status}}. {{headline}}",

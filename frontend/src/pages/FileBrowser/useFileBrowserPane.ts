@@ -5281,6 +5281,19 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
   return {
     // Pane tabs
     tabs,
+    getTabSummaries: () =>
+      toPaneTabSummaries(tabCollectionRef.current).map((tab) =>
+        tab.id === activeTabIdRef.current
+          ? {
+              ...tab,
+              connectionId: connectionIdRef.current,
+              currentPath: currentPathRef.current,
+              archiveLocation: archiveLocationRef.current,
+              sortBy: sortByRef.current,
+              sortDirection: sortDirectionRef.current,
+            }
+          : tab
+      ),
     selectedTabId,
     isSearchTab: Boolean(activeSearchId),
     stackSearchResults,

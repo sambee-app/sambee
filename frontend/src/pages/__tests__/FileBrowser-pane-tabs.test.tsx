@@ -22,6 +22,7 @@ import {
   readPaneTabHistoryState,
   readWorkspacePageIds,
   resetPaneTabsStorageStateForTesting,
+  WORKSPACE_COPY_PREFIX,
   WORKSPACE_TAB_RECORD_PREFIX,
 } from "../FileBrowser/workspaceTabStorage";
 import {
@@ -978,6 +979,60 @@ describe("FileBrowser — Pane Tabs Integration", () => {
       await waitFor(() => expect(JSON.parse(requireTestValue(localStorage.getItem(otherKey))).left.tabs).toHaveLength(3));
     } finally {
       cleanup();
+    }
+  });
+
+  it.each(["loaded", "empty", "left"] as const)("finishes or cancels an app-owned copy with %s startup", async (startup) => {
+    const { default: App } = await import("../../App");
+    const router = requireTestValue(appRouter.current);
+    const id = "aa2fbcd6-ba9e-4e51-98a3-de7f4c726485";
+    const stagedKey = WORKSPACE_COPY_PREFIX + id;
+    const snapshot: PersistedWorkspaceTabsRecord = {
+      schemaVersion: 2,
+      userScope: "user-1",
+      updatedAt: Date.now(),
+      paneMode: "single",
+      activePaneId: "left",
+      left: {
+        selectedTabId: "docs",
+        tabs: [
+          { id: "root", kind: "smb", targetId: "test-server-1", path: "" },
+          { id: "docs", kind: "smb", targetId: "test-server-1", path: "Documents" },
+        ],
+      },
+      right: null,
+    };
+    localStorage.setItem(stagedKey, JSON.stringify(snapshot));
+    vi.mocked(api.getConnections).mockResolvedValue(startup === "empty" ? [] : mockConnections);
+    const lockReady = deferred<void>();
+    const request = navigator.locks.request.bind(navigator.locks);
+    const lock = vi.spyOn(navigator.locks, "request").mockImplementation(async (name, options, callback) => {
+      await lockReady.promise;
+      return request(name, options, callback);
+    });
+
+    await router.navigate(`/browse?workspace-copy=${id}&keep=1#anchor`, { state: { caller: true } });
+    await act(async () => {
+      renderWithStyles(<App />);
+    });
+    await waitFor(() => {
+      expect(lock).toHaveBeenCalledTimes(1);
+      expect(api.getConnections).toHaveBeenCalled();
+    });
+    expect(router.state.location.search).toContain(id);
+    expect(readWorkspacePageIds()).toEqual([]);
+
+    if (startup === "left") await act(async () => router.navigate("/unknown-workspace-test-route"));
+    await act(async () => lockReady.resolve(undefined));
+    if (startup === "left") {
+      expect(router.state.location.pathname).toBe("/unknown-workspace-test-route");
+      expect(localStorage.getItem(stagedKey)).not.toBeNull();
+      expect(Object.keys(localStorage).some((key) => key.startsWith(WORKSPACE_TAB_RECORD_PREFIX))).toBe(false);
+    } else {
+      await waitFor(() => expect(router.state.location.pathname).toBe(startup === "empty" ? "/browse" : "/browse/smb/test-server-1/Documents"));
+      expect(router.state.location).toMatchObject({ search: "?keep=1", hash: "#anchor", state: { caller: true } });
+      expect(localStorage.getItem(stagedKey)).toBeNull();
+      expect(readWorkspacePageIds()).toHaveLength(1);
     }
   });
 

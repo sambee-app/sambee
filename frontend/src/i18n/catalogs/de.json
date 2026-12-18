@@ -1614,7 +1614,9 @@
       "undo": "Rückgängig",
       "selectedAnnouncement": "{{name}}, Tab {{index}} von {{total}}",
       "listInstructions": "Wechseln Sie mit der linken und rechten Pfeiltaste zwischen den Ordner-Tabs. Mit {{newTabShortcut}} öffnen Sie einen neuen Tab und mit {{closeTabShortcut}} schließen Sie den ausgewählten Tab.",
-      "restorationUnavailableNotice": "Sambee konnte die letzten Änderungen an Ihren Ordnertabs nicht speichern. Prüfen Sie, ob Website-Speicher erlaubt und genügend Speicherplatz verfügbar ist."
+      "restorationUnavailableNotice": "Sambee konnte die letzten Änderungen an Ihren Ordnertabs nicht speichern. Prüfen Sie, ob Website-Speicher erlaubt und genügend Speicherplatz verfügbar ist.",
+      "copyOpenFailed": "Sambee konnte den Arbeitsbereich nicht kopieren. Prüfen Sie, ob Website-Speicher erlaubt und genügend Platz verfügbar ist. Versuchen Sie es dann erneut.",
+      "copyRestoreFailed": "Sambee konnte die Kopie nicht wiederherstellen. Öffnen Sie eine neue Kopie aus dem ursprünglichen Browser-Tab."
     },
     "search": {
       "modeSelectorAriaLabel": "Modus der Schnellleiste wechseln",
@@ -1839,7 +1841,7 @@
           "title": "Ansicht mit zwei Bereichen umschalten"
         },
         "openLocationInNewTab": {
-          "title": "Aktuellen Speicherort in einem neuen Tab öffnen"
+          "title": "Arbeitsbereich in einem neuen Browser-Tab öffnen"
         },
         "matchLeftPaneLocation": {
           "title": "Speicherort des rechten Bereichs links öffnen"
@@ -1928,7 +1930,7 @@
       "nextTab": "Nächsten Ordner-Tab auswählen",
       "newTab": "Neuer Ordner-Tab",
       "closeTab": "Ausgewählten Ordner-Tab schließen",
-      "openLocationInNewTab": "Aktuellen Speicherort in einem neuen Tab öffnen",
+      "openLocationInNewTab": "Arbeitsbereich in einem neuen Browser-Tab öffnen",
       "matchLeftPaneLocation": "Speicherort des rechten Bereichs links öffnen",
       "matchRightPaneLocation": "Speicherort des linken Bereichs rechts öffnen",
       "toggleDualPane": "Ansicht mit zwei Bereichen umschalten",

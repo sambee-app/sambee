@@ -10,6 +10,10 @@ Use **Background Sync** to see which desktop edits have synced to SMB and which 
 
 ## File Browser
 
+### Copy Folder Tabs to a New Browser Tab
+
+Press <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>T</kbd> (<kbd>Control</kbd> + <kbd>Option</kbd> + <kbd>T</kbd> on macOS) to open an independent copy of your Sambee folder tabs. Search results stay in the original browser tab.
+
 ### Reliable Streaming Copies and Moves Between SMB Shares and Local Drives
 
 Copying and moving files between SMB shares and local drives now streams data over a dedicated single-file WebSocket with per-block acknowledgments instead of relying on HTTP/1.1 streaming uploads. This fixes `The transfer outcome is unknown. Both locations were refreshed.` errors.

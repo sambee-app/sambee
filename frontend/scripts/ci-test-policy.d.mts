@@ -6,6 +6,7 @@ export const CI_BROWSER_WIDTHS: readonly number[];
 export const CI_PRODUCTION_SCENARIOS: readonly string[];
 export const CI_MARKDOWN_PRINT_MODES: readonly ["light", "dark"];
 export const CI_SOURCE_EDITORS: readonly ["Text", "Markdown"];
+export const CI_WORKSPACE_COPY_CASE: string;
 export const CI_DEVELOPMENT_SCENARIO: string;
 
 export interface BrowserCase {

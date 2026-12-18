@@ -166,6 +166,7 @@ import {
   resolveBrowseRouteTarget,
   serializeBrowseRoute,
   VIEWER_QUERY_KEYS,
+  WORKSPACE_COPY_QUERY_KEY,
 } from "./FileBrowser/routing";
 import { type ClosedPaneTabRecord, DEFAULT_TAB_VIEW_MODE, getLastFolderTabId } from "./FileBrowser/tabSessions";
 import type {
@@ -189,6 +190,7 @@ import {
   type PaneTabHistoryMetadata,
   readPaneTabHistoryState,
   resolveRestoredWorkspaceTabs,
+  stageWorkspaceCopy,
   withPaneTabHistoryState,
 } from "./FileBrowser/workspaceTabStorage";
 
@@ -508,7 +510,9 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
   );
   const theme = useTheme();
   const { t } = useTranslation();
-  const initialRecoverySnapshotRef = React.useRef(loadBrowserRecoverySnapshot(location.pathname + actualLocation.search));
+  const initialRecoverySnapshotRef = React.useRef(
+    searchParams.has(WORKSPACE_COPY_QUERY_KEY) ? null : loadBrowserRecoverySnapshot(location.pathname + actualLocation.search)
+  );
   const appClaim = React.useContext(WorkspaceTabClaimContext);
   const standaloneClaim = useWorkspaceTabClaim(currentRoute, appClaim === undefined);
   const workspaceClaim = appClaim === undefined ? standaloneClaim : appClaim;
@@ -522,8 +526,10 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
   );
   const [closedTabRecord, setClosedTabRecord] = useState<ClosedPaneTabRecord | null>(null);
   const [tabStorageUnavailableNotice, setTabStorageUnavailableNotice] = useState(false);
+  const [workspaceCopyNotice, setWorkspaceCopyNotice] = useState<"copyOpenFailed" | "copyRestoreFailed" | null>(null);
   useEffect(() => {
     if (workspaceClaim?.notifyUnavailable) setTabStorageUnavailableNotice(true);
+    if (workspaceClaim?.copyFailed) setWorkspaceCopyNotice("copyRestoreFailed");
   }, [workspaceClaim]);
 
   // ──────────────────────────────────────────────────────────────────────────
@@ -1673,20 +1679,27 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
     },
     [currentRoute.left, currentRoute.right, getCurrentLeftTarget, getCurrentRightTarget, leftPane, rightPane]
   );
-  const canOpenLocationInNewTab = !browserOverlayOpen && Boolean(getSettledPaneTarget(effectiveActivePaneId));
-  const canOpenQuickBarLocationInNewTab =
-    !browserOverlayOpen && Boolean(getSettledPaneTarget(quickBarPaneId === "right" && isDualMode ? "right" : "left"));
+  const canCopyWorkspace = (paneId: PaneId) =>
+    !browserOverlayOpen && paneTabsHydrated && Boolean(getPaneForId(paneId).isSearchTab || getSettledPaneTarget(paneId));
+  const canOpenLocationInNewTab = canCopyWorkspace(effectiveActivePaneId);
+  const canOpenQuickBarLocationInNewTab = canCopyWorkspace(quickBarPaneId === "right" && isDualMode ? "right" : "left");
   const canMatchPaneLocations = !browserOverlayOpen && isDualMode && Boolean(getSettledPaneTarget("left") && getSettledPaneTarget("right"));
 
-  const handleOpenLocationInNewTab = useCallback(
-    (paneId: PaneId) => {
-      if (browserOverlayOpen) return;
-      const target = getSettledPaneTarget(paneId);
-      if (!target) return;
-      openExternalUrl(serializeBrowseRoute({ left: target, right: null, activePaneId: "left" }));
-    },
-    [browserOverlayOpen, getSettledPaneTarget]
-  );
+  const handleOpenLocationInNewTab = useCallback(() => {
+    if (browserOverlayOpen || !paneTabsHydrated) return;
+    const url = stageWorkspaceCopy({
+      paneMode,
+      activePaneId,
+      leftTabs: leftPane.getTabSummaries(),
+      leftSelectedTabId: leftPane.selectedTabIdRef.current,
+      rightTabs: rightPane.getTabSummaries(),
+      rightSelectedTabId: rightPane.selectedTabIdRef.current,
+      connections: allConnections,
+      fallbackTargets: unresolvedTabTargetsRef.current,
+    });
+    if (url) openExternalUrl(url);
+    else setWorkspaceCopyNotice("copyOpenFailed");
+  }, [activePaneId, allConnections, browserOverlayOpen, leftPane, paneMode, paneTabsHydrated, rightPane]);
 
   const handleMatchPaneLocation = useCallback(
     (destinationPaneId: PaneId) => {
@@ -2058,6 +2071,12 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
     async (mode: "bootstrap" | "background-revalidate") => {
       const preserveVisibleUi = mode === "background-revalidate";
       let bootstrapNeedsReconcile = false;
+      const requestLogin = () => {
+        const current = getLocation();
+        navigate(loginPath(current.pathname + current.search), {
+          replace: new URLSearchParams(current.search).has(WORKSPACE_COPY_QUERY_KEY),
+        });
+      };
 
       try {
         if (!preserveVisibleUi) {
@@ -2070,7 +2089,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
           const authRequired = await isAuthRequired();
           if (authRequired) {
             if (!preserveVisibleUi) {
-              navigate(loginPath(window.location.pathname + window.location.search));
+              requestLogin();
             }
             return;
           }
@@ -2097,7 +2116,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
         if (preserveVisibleUi) return;
         if (isApiError(err)) {
           if (err.response?.status === 401) {
-            navigate(loginPath(window.location.pathname + window.location.search));
+            requestLogin();
           } else if (err.response?.status === 403) {
             leftPane.setError("Access denied. Please contact an administrator to configure connections.");
           } else {
@@ -2112,7 +2131,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
         }
       }
     },
-    [navigate]
+    [getLocation, navigate]
   );
 
   // ──────────────────────────────────────────────────────────────────────────
@@ -4248,7 +4267,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
       canOpenFocusedFileInApp: quickBarCanOpenInApp,
       canCopyToOtherPane: quickBarCanCopyToOtherPane,
       canMoveToOtherPane: quickBarCanMoveToOtherPane,
-      canOpenLocationInNewTab: !quickBarPane.isSearchTab && canOpenQuickBarLocationInNewTab,
+      canOpenLocationInNewTab: canOpenQuickBarLocationInNewTab,
       canMatchPaneLocations: !leftPane.isSearchTab && !rightPane.isSearchTab && canMatchPaneLocations,
       canOpenSystemHealth: systemHealth.visible && !browserOverlayOpen,
       canOpenCompanionStatus: companionStatusAvailable && !browserOverlayOpen,
@@ -4257,7 +4276,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
         !browserOverlayOpen && quickBarPane.tabs.length > 1 && getLastFolderTabId(quickBarPane.tabs) !== quickBarPane.selectedTabId,
       canUndoCloseTab: !browserOverlayOpen && closedTabRecord !== null,
       canSwitchTab: !browserOverlayOpen && quickBarPane.tabs.length > 1,
-      openLocationInNewTab: () => handleOpenLocationInNewTab(quickBarPaneId === "right" && isDualMode ? "right" : "left"),
+      openLocationInNewTab: handleOpenLocationInNewTab,
       matchLeftPaneLocation: () => handleMatchPaneLocation("left"),
       matchRightPaneLocation: () => handleMatchPaneLocation("right"),
       createTab: () => handleCreatePaneTab(quickBarPaneId === "right" && isDualMode ? "right" : "left"),
@@ -4724,7 +4743,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
       {
         ...BROWSER_SHORTCUTS.OPEN_LOCATION_IN_NEW_TAB,
         handler: (event) => {
-          if (!event?.repeat) handleOpenLocationInNewTab(effectiveActivePaneId);
+          if (!event?.repeat) handleOpenLocationInNewTab();
         },
         enabled: canOpenLocationInNewTab,
         onUnavailable: (event) => handleUnavailableLocationShortcut(event, false),
@@ -5595,6 +5614,22 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
               : []
           }
           onDismiss={() => setTabStorageUnavailableNotice(false)}
+        />
+        <OperationNotifications
+          notices={
+            workspaceCopyNotice
+              ? [
+                  {
+                    id: workspaceCopyNotice,
+                    message: t(`fileBrowser.tabs.${workspaceCopyNotice}`),
+                    severity: "warning",
+                    duration: TRANSFER_NOTICE_AUTOHIDE_MS,
+                    onExpire: () => setWorkspaceCopyNotice(null),
+                  },
+                ]
+              : []
+          }
+          onDismiss={() => setWorkspaceCopyNotice(null)}
         />
         {/* Copy / Move Dialog (dual-pane F5/F6) */}
         <CopyMoveDialog

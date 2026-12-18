@@ -1485,7 +1485,7 @@
           "title": "Växla tvåpanelsvy"
         },
         "openLocationInNewTab": {
-          "title": "Öppna aktuell plats i en ny flik"
+          "title": "Öppna arbetsytan i en ny webbläsarflik"
         },
         "matchLeftPaneLocation": {
           "title": "Visa högra panelens plats till vänster"
@@ -1681,7 +1681,7 @@
       "nextTab": "Välj nästa mappflik",
       "newTab": "Ny mappflik",
       "closeTab": "Stäng vald mappflik",
-      "openLocationInNewTab": "Öppna aktuell plats i en ny flik",
+      "openLocationInNewTab": "Öppna arbetsytan i en ny webbläsarflik",
       "matchLeftPaneLocation": "Visa högra panelens plats till vänster",
       "matchRightPaneLocation": "Visa vänstra panelens plats till höger",
       "toggleDualPane": "Växla tvåpanelsvy",
@@ -1723,7 +1723,9 @@
       "undo": "Ångra",
       "selectedAnnouncement": "{{name}}, flik {{index}} av {{total}}",
       "listInstructions": "Använd vänster och höger piltangent för att byta mappflik, {{newTabShortcut}} för att öppna en ny flik och {{closeTabShortcut}} för att stänga den valda fliken.",
-      "restorationUnavailableNotice": "Sambee kunde inte spara de senaste ändringarna i dina mappflikar. Kontrollera att webbplatsen får lagra data och att det finns ledigt utrymme."
+      "restorationUnavailableNotice": "Sambee kunde inte spara de senaste ändringarna i dina mappflikar. Kontrollera att webbplatsen får lagra data och att det finns ledigt utrymme.",
+      "copyOpenFailed": "Sambee kunde inte kopiera arbetsytan. Kontrollera att webbplatsen får lagra data och att det finns ledigt utrymme. Försök sedan igen.",
+      "copyRestoreFailed": "Sambee kunde inte återställa kopian. Öppna en ny kopia från den ursprungliga webbläsarfliken."
     },
     "companionStatus": {
       "toolbarTooltip": "Bakgrundssynkronisering: {{status}}. {{headline}}",

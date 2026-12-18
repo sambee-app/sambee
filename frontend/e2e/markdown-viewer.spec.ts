@@ -7,7 +7,7 @@ import { createServer } from "node:http";
 import { extname, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import filesystemSearchContract from "../../shared/filesystem-search/contract.json" with { type: "json" };
-import { CI_BROWSER_WIDTHS, CI_MARKDOWN_PRINT_MODES, CI_SOURCE_EDITORS, markdownPrintCaseTitle, sourceEditorScrollCaseTitle } from "../scripts/ci-test-policy.mjs";
+import { CI_BROWSER_WIDTHS, CI_MARKDOWN_PRINT_MODES, CI_SOURCE_EDITORS, CI_WORKSPACE_COPY_CASE, markdownPrintCaseTitle, sourceEditorScrollCaseTitle } from "../scripts/ci-test-policy.mjs";
 import type { StoredTheme } from "../src/services/api";
 import type { CompanionDownloadMetadata } from "../src/types";
 import type { HealthMonitoringClientPolicy } from "../src/types/healthMonitoring";
@@ -1032,7 +1032,7 @@ test("keeps the read-only lock at the end of the filename area on a narrow phone
   }).toBe(true);
 });
 
-async function serveProductionAssets(page: Page, transformJavaScript?: (source: string, pathname: string) => string): Promise<void> {
+async function serveProductionAssets(page: Page | BrowserContext, transformJavaScript?: (source: string, pathname: string) => string): Promise<void> {
   const dist = resolve(fileURLToPath(new URL("../dist/", import.meta.url)));
   await page.route("http://localhost:3000/**", async (route) => {
     const request = route.request();
@@ -2200,6 +2200,76 @@ const readCiProbe = (page: Page) => page.evaluate(() => {
 test.describe("production CI correctness", () => {
   test.skip(process.env.SAMBEE_E2E_PRODUCTION !== "1", "Requires a normal production build");
   const markdown = "# CI preview\n\n[CI tail](#ci-tail)\n\nA &amp; B and &#x1F680;\n\n```javascript\nconst alpha = 1;\n```\n\n## CI tail\n\nLast paragraph.\n" + " ".repeat(INLINE_MARKDOWN_NORMALIZATION_MAX_UNITS);
+
+  test(CI_WORKSPACE_COPY_CASE, async ({ context, page }) => {
+    await serveProductionAssets(context);
+    const handleApi = createMarkdownViewerApiHandler({ initialMarkdown: markdown, includeDirectory: true });
+    await context.route("**/api/**", async (route) => {
+      switch (new URL(route.request().url()).pathname) {
+        case "/api/auth/config":
+          return fulfillJson(route, { sign_in_mode: "password_only", oidc: null });
+        case "/api/auth/oidc/refresh":
+          return fulfillJson(route, { detail: "No OIDC session" }, 401);
+        case "/api/auth/token":
+          return fulfillJson(route, { access_token: "ci-browser-token", token_type: "bearer", username: "admin", user_id: "user-1" });
+        case `/api/browse/${DEMO_CONNECTION_ID}/filesystem-search`:
+          return route.fulfill({
+            contentType: "application/x-ndjson",
+            body: [
+              { type: "start", version: 1, request_id: "f1b3d56d-6d3e-454d-9456-8c2683e51b69", limits: { max_seconds: 30, max_results: 500 } },
+              { type: "terminal", reason: "complete", counts: { matches: 0, scanned_directories: 1, skipped: 0 }, skips: [] },
+            ].map((record) => `${JSON.stringify(record)}\n`).join(""),
+          });
+        default:
+          return handleApi(route);
+      }
+    });
+
+    async function signIn(tab: Page) {
+      await tab.getByRole("button", { name: "Later", exact: true }).click();
+      await tab.getByRole("textbox", { name: "Username" }).fill("admin");
+      await tab.locator('input[type="password"]').fill("123");
+      await tab.getByRole("button", { name: "Sign In", exact: true }).click();
+    }
+
+    await page.goto("/browse/smb/demo");
+    await signIn(page);
+    const addTab = (tab: Page) => tab.getByTestId("pane-tab-add-left");
+    const tabs = (tab: Page) => tab.getByTestId(/^pane-tab-item-left-/);
+    await addTab(page).click();
+    await expect(tabs(page)).toHaveCount(2);
+    await page.getByTestId("file-list-container").first().press("/");
+    await page.getByRole("textbox", { name: "Search files and folders" }).fill("report");
+    await page.getByRole("textbox", { name: "Search files and folders" }).press("Enter");
+    const searchTab = (tab: Page) => tab.getByRole("button", { name: "Search results 1", exact: true });
+    await expect(searchTab(page)).toBeVisible();
+    const closedKey = "sambee:workspace-tabs:closed-copy-test";
+    await page.evaluate((key) => {
+      const tabs = ["one", "two", "three"].map((id) => ({ id, kind: "smb", targetId: "demo", path: "" }));
+      localStorage.setItem(key, JSON.stringify({
+        schemaVersion: 2, userScope: "user-1", updatedAt: Date.now(), paneMode: "single", activePaneId: "left",
+        left: { selectedTabId: "one", tabs }, right: null,
+      }));
+    }, closedKey);
+    await page.getByTestId("file-list-container").first().focus();
+    const [copy] = await Promise.all([context.waitForEvent("page"), page.keyboard.press("Control+Alt+t")]);
+    await expect(copy).toHaveURL(/\/login\?return_path=.*workspace-copy/);
+    await signIn(copy);
+    await expect(copy).toHaveURL(/\/browse\/smb\/demo$/);
+    await expect(tabs(copy)).toHaveCount(2);
+    await expect(tabs(copy).first()).toHaveAttribute("data-selected", "true");
+    await expect(searchTab(copy)).toHaveCount(0);
+    expect(await copy.evaluate(() => window.opener)).toBeNull();
+    expect(await copy.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? "null")?.left.tabs.length, closedKey)).toBe(3);
+
+    await addTab(copy).click();
+    await expect(tabs(copy)).toHaveCount(3);
+    await expect(searchTab(page)).toBeVisible();
+    await copy.reload();
+    await signIn(copy);
+    await expect(tabs(copy)).toHaveCount(3);
+    await copy.close();
+  });
 
   for (const kind of CI_SOURCE_EDITORS) {
     for (const width of CI_BROWSER_WIDTHS) {
