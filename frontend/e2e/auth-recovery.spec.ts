@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 
 const DEMO_PAGE = "/browse/smb/demo";
+const DEMO_CONNECTION_ID = "00000000-0000-4000-8000-000000000001";
 const AUTH_RECOVERY_TIMEOUT_MS = 60_000;
 const ACCESS_TOKEN_LIFETIME_MS = 60 * 60_000;
 const TAB_COUNT = 4;
@@ -20,6 +21,15 @@ for (const broadcastsEnabled of [true, false]) {
         Object.defineProperty(window, "BroadcastChannel", { value: undefined });
       });
     }
+
+    // Keep the notification socket in the same fixture as the synthetic access tokens.
+    await context.routeWebSocket(/\/api\/ws(?:\?|$)/, (socket) => {
+      socket.onMessage((message) => {
+        if (typeof message === "string" && JSON.parse(message).action === "ping") {
+          socket.send(JSON.stringify({ type: "pong" }));
+        }
+      });
+    });
 
     await context.route("**/api/**", async (route) => {
       const request = route.request();
@@ -57,17 +67,41 @@ for (const broadcastsEnabled of [true, false]) {
           return;
         case "/api/auth/oidc/refresh":
         case "/api/auth/me":
+        case "/api/auth/account":
           await route.fulfill(
             signedIn
               ? { json: { ...token, id: token.user_id, is_active: true } }
               : { status: 401, json: { detail: { code: "oidc_reauthentication_required" } } }
           );
           return;
-        default: {
-          const headers = { ...request.headers() };
-          delete headers["authorization"];
-          await route.continue({ headers });
-        }
+        case "/api/connections":
+          await route.fulfill({
+            json: [
+              {
+                id: DEMO_CONNECTION_ID,
+                name: "Demo",
+                slug: "demo",
+                type: "smb",
+                host: "demo.invalid",
+                share_name: "demo",
+                scope: "private",
+                access_mode: "read_write",
+              },
+            ],
+          });
+          return;
+        case `/api/browse/${DEMO_CONNECTION_ID}/list`:
+          await route.fulfill({ json: { path: "", items: [] } });
+          return;
+        case "/api/health":
+          await route.fulfill({ json: { status: "healthy" } });
+          return;
+        case "/api/themes":
+          await route.fulfill({ json: { themes: [], site_default_id: "sambee-light" } });
+          return;
+        default:
+          await route.fulfill({ status: 404, json: { detail: "Not available in the OIDC recovery fixture." } });
+          return;
       }
     });
 
@@ -88,7 +122,7 @@ for (const broadcastsEnabled of [true, false]) {
 
     for (const tab of tabs.slice(1)) {
       await tab.bringToFront();
-      await tab.evaluate(() => window.dispatchEvent(new Event("focus")));
+      await tab.locator("body").dispatchEvent("focus", { bubbles: true });
       await expect(tab.getByRole("textbox", { name: /username/i })).toBeVisible();
     }
 
@@ -102,7 +136,7 @@ for (const broadcastsEnabled of [true, false]) {
       if (tabIndex === 0) continue;
       if (!broadcastsEnabled) {
         await tab.bringToFront();
-        await tab.evaluate(() => window.dispatchEvent(new Event("focus")));
+        await tab.locator("body").dispatchEvent("focus", { bubbles: true });
       }
       await expect(tab).toHaveURL(new RegExp(`${destination(tabIndex).replace("?", "\\?")}$`));
       await expect(tab.getByRole("button", { name: "Open settings", exact: true })).toBeVisible();

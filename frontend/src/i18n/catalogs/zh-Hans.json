@@ -1755,6 +1755,7 @@
       "errorAuthTemporarilyUnavailable": "身份验证服务暂时不可用。请稍等片刻后重试。",
       "errorPermissionDenied": "目标位置拒绝访问。请检查写入权限后重试。",
       "warningSourceRetained": "已在目标位置创建副本，原文件已保留。",
+      "warningPartialMoveSessionChanged": "登录会话已更改，移动操作已停止。请先检查源位置和目标位置，再重试。",
       "errorOutcomeUnknownPublication": "传输结果未知。两个位置均已刷新。请先检查目标位置再重试。",
       "errorOutcomeUnknownSourceDelete": "传输结果未知：副本已完成，但无法确认原文件是否已删除。两个位置均已刷新。请检查原文件是否已被移除。"
     },

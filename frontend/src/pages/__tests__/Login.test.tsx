@@ -3,7 +3,13 @@ import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, MemoryRouter, Route, RouterProvider, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { authSession } from "../../services/authSession";
-import { OIDC_ATTEMPT_MARKER, OIDC_LOGIN_CHANNEL, OIDC_LOGOUT_MARKER, OIDC_RETURN_PATH_MARKER } from "../../services/oidcAuth";
+import {
+  OIDC_ATTEMPT_MARKER,
+  OIDC_LOGIN_CHANNEL,
+  OIDC_LOGOUT_MARKER,
+  OIDC_RETURN_PATH_MARKER,
+  requireExplicitSignIn,
+} from "../../services/oidcAuth";
 import { createMockAuthToken } from "../../test/fixtures/users";
 import { render } from "../../test/utils/test-utils";
 import type { AuthToken } from "../../types";
@@ -103,6 +109,35 @@ describe("Login Component", () => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
+
+  it.each(["password_only", "oidc_or_password", "oidc_only"] as const)(
+    "does not adopt an OIDC session after password reauthentication in %s mode",
+    async (signInMode) => {
+      requireExplicitSignIn();
+      vi.stubGlobal("BroadcastChannel", LoginChannel);
+      const refresh = vi.spyOn(authSession, "requestRefresh");
+      vi.mocked(mockGetAuthConfig).mockResolvedValue({
+        sign_in_mode: signInMode,
+        oidc: signInMode === "password_only" ? null : { display_name: "Example Identity", authorization_path: "/api/auth/oidc/authorize" },
+      });
+
+      renderLoginRoute();
+      if (signInMode === "oidc_only") await screen.findByRole("button", { name: "Sign in again" });
+      else await screen.findByLabelText(/^password/i);
+      act(() => {
+        window.dispatchEvent(new Event("focus"));
+        LoginChannel.channels.find((channel) => channel.name === OIDC_LOGIN_CHANNEL)?.emit("completed");
+      });
+
+      expect(authSession.bootstrap).not.toHaveBeenCalled();
+      expect(refresh).not.toHaveBeenCalled();
+      expect(window.location.assign).not.toHaveBeenCalled();
+      if (signInMode !== "password_only") {
+        await userEvent.click(screen.getByRole("button", { name: signInMode === "oidc_only" ? "Sign in again" : /Example Identity/i }));
+        expect(window.location.assign).toHaveBeenCalledWith("/api/auth/oidc/authorize?return_path=%2Fbrowse");
+      }
+    }
+  );
 
   it.each(["/browse/smb/demo", "/settings/appearance"])("recovers the tab's own destination %s after another OIDC login", async (path) => {
     vi.stubGlobal("BroadcastChannel", LoginChannel);

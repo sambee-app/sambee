@@ -30,7 +30,7 @@ describe("AuthSessionManager", () => {
     expect(onIdentityChange).not.toHaveBeenCalled();
   });
 
-  it("preserves a usable session when the OIDC refresh result is uncertain", async () => {
+  it.each(["expired", "rejected"] as const)("preserves an uncertain OIDC session until its token is %s", async (reason) => {
     server.use(
       http.post(OIDC_REFRESH_URL, ({ request }) => {
         expect(request.headers.get("X-Sambee-OIDC-Refresh-Generation")).toBe("7");
@@ -38,11 +38,14 @@ describe("AuthSessionManager", () => {
       })
     );
     session = new AuthSessionManager();
+    const deadline = Date.now() + 60_000;
+    const redirect = vi.fn();
+    session.setReauthenticationHandler(redirect);
     session.setAuthenticated(
       createMockAuthToken({
         access_token: "still-usable-token",
         token_type: "bearer",
-        access_token_expires_at: new Date(Date.now() + 60_000).toISOString(),
+        access_token_expires_at: new Date(deadline).toISOString(),
         oidc_refresh_generation: 7,
       }),
       true
@@ -53,6 +56,22 @@ describe("AuthSessionManager", () => {
     expect(session.getState()).toBe("refresh-uncertain");
     expect(session.getAccessToken()).toBe("still-usable-token");
     expect(session.hasUsableAccessToken()).toBe(true);
+    expect(redirect).not.toHaveBeenCalled();
+
+    if (reason === "rejected") {
+      expect(session.canRecoverRejectedAccess({ epoch: session.getIdentity().epoch, token: "still-usable-token" })).toBe(false);
+    } else {
+      const clock = vi.spyOn(Date, "now").mockReturnValue(deadline);
+      try {
+        await expect(session.refreshIfNeeded()).rejects.toMatchObject({ code: "reauthentication-required" });
+      } finally {
+        clock.mockRestore();
+      }
+    }
+
+    expect(session.getState()).toBe("reauthentication-required");
+    expect(session.getAccessToken()).toBeNull();
+    expect(redirect).toHaveBeenCalledExactlyOnceWith();
   });
 
   it("requires controlled reauthorization at a no-refresh absolute deadline", async () => {
@@ -185,6 +204,62 @@ describe("AuthSessionManager", () => {
       { epoch: 2, userId: null },
       { epoch: 3, userId: "user-1" },
     ]);
+  });
+
+  it("advances the epoch once per explicit login and when OIDC replaces the browser session", () => {
+    session = new AuthSessionManager();
+    const identities = vi.fn();
+    session.subscribeToIdentity(identities);
+    const passwordToken = createMockAuthToken({ user_id: "user-1" });
+    const oidcToken = (sid: string, version: number) =>
+      createMockAuthToken({
+        user_id: "user-2",
+        access_token: `header.${btoa(JSON.stringify({ sid, version })).replace(/=+$/, "")}.signature`,
+      });
+
+    session.installLogin(passwordToken, false);
+    session.installLogin(passwordToken, false);
+    session.installLogin(oidcToken("session-1", 1), true);
+    session.setAuthenticated(oidcToken("session-1", 2), true);
+    session.setAuthenticated(oidcToken("session-2", 1), true);
+
+    expect(identities.mock.calls.map(([identity]) => identity)).toEqual([
+      { epoch: 1, userId: "user-1" },
+      { epoch: 2, userId: "user-1" },
+      { epoch: 3, userId: "user-2" },
+      { epoch: 4, userId: "user-2" },
+    ]);
+  });
+
+  it("keeps the local refresh generation after a sibling renews", async () => {
+    let onRefreshHint!: (event: MessageEvent) => void;
+    vi.stubGlobal(
+      "BroadcastChannel",
+      class {
+        addEventListener(_type: string, callback: (event: MessageEvent) => void) {
+          onRefreshHint = callback;
+        }
+        postMessage() {}
+      }
+    );
+    const sentGenerations: Array<string | null> = [];
+    server.use(
+      http.post(OIDC_REFRESH_URL, ({ request }) => {
+        sentGenerations.push(request.headers.get("X-Sambee-OIDC-Refresh-Generation"));
+        return HttpResponse.json(createMockAuthToken({ access_token: "renewed", oidc_refresh_generation: 8 }));
+      })
+    );
+    session = new AuthSessionManager();
+    session.setAuthenticated(
+      createMockAuthToken({ oidc_refresh_generation: 7, access_token_expires_at: new Date(Date.now() + 60_000).toISOString() }),
+      true
+    );
+    onRefreshHint(new MessageEvent("message", { data: { type: "completed", generation: 8 } }));
+
+    await session.requestRefresh();
+
+    expect(sentGenerations).toEqual(["7"]);
+    expect(session.getAccessToken()).toBe("renewed");
   });
 
   it.each(["success", "failure"])("keeps a new login when an older bootstrap refresh finishes with %s", async (outcome) => {

@@ -2058,6 +2058,7 @@ export const EN_TRANSLATIONS = {
       errorAuthTemporarilyUnavailable: "The authentication service is temporarily unavailable. Wait a moment and try again.",
       errorPermissionDenied: "Permission denied at the destination. Check write permissions and try again.",
       warningSourceRetained: "The copy was created at the destination, and the original file was kept.",
+      warningPartialMoveSessionChanged: "The move stopped when the sign-in session changed. Check both locations before you try again.",
       errorOutcomeUnknownPublication:
         "The transfer outcome is unknown. Both locations were refreshed. Check the destination before trying again.",
       errorOutcomeUnknownSourceDelete:

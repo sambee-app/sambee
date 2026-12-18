@@ -7,6 +7,7 @@ export interface BackendRecoveryReconnectDetail {
 
 export interface BackendRecoveryConfirmedDetail {
   reason: string;
+  availabilityChanged: boolean;
 }
 
 export function emitBackendRecoveryReconnect(reason: string): void {
@@ -17,10 +18,10 @@ export function emitBackendRecoveryReconnect(reason: string): void {
   );
 }
 
-export function emitBackendRecoveryConfirmed(reason: string): void {
+export function emitBackendRecoveryConfirmed(reason: string, availabilityChanged = false): void {
   window.dispatchEvent(
     new CustomEvent<BackendRecoveryConfirmedDetail>(BACKEND_RECOVERY_CONFIRMED_EVENT, {
-      detail: { reason },
+      detail: { reason, availabilityChanged },
     })
   );
 }

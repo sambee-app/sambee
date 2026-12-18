@@ -18,6 +18,7 @@ import api from "../services/api";
 import { authSession } from "../services/authSession";
 import { markBackendUnavailable, resetBackendAvailabilityForTests } from "../services/backendAvailability";
 import { subscribeBackendRecoveryConfirmed, subscribeBackendRecoveryReconnect } from "../services/backendRecoveryEvents";
+import { requireExplicitSignIn } from "../services/oidcAuth";
 
 vi.mock("../components/AppUpdatePrompt", () => ({
   __esModule: true,
@@ -42,16 +43,25 @@ vi.mock("../services/authSession", async (importOriginal) => {
       isBootstrapComplete: vi.fn(() => true),
       bootstrap: vi.fn().mockResolvedValue("idle"),
       subscribeToBootstrap: vi.fn(() => () => undefined),
-      getAccessToken: () => null,
+      getAccessToken: vi.fn<() => string | null>(() => null),
+      getCredentialDeadline: () => null,
       getState: vi.fn<typeof actual.authSession.getState>(() => "idle"),
       getIdentity: () => ({ epoch: 0, userId: null }),
+      assertCurrentEpoch: vi.fn(),
       getUserId: () => null,
       hasUsableAccessToken: () => false,
+      canRenewAccessToken: () => false,
+      canStartScheduledRefresh: () => false,
+      rejectPasswordCredentials: vi.fn(),
+      canRecoverRejectedAccess: () => false,
+      checkUncertainSessionExpiry: vi.fn(),
+      subscribeToCredentials: vi.fn(() => () => undefined),
       subscribeToClear: vi.fn(() => () => undefined),
       subscribeToIdentity: vi.fn(() => () => undefined),
       requestRefresh: vi.fn().mockRejectedValue(new Error("No renewable session")),
       refreshIfNeeded: vi.fn().mockResolvedValue(undefined),
       setAuthenticated: vi.fn(),
+      installLogin: vi.fn(),
       setReauthenticationHandler: vi.fn(),
       beginNewLogin: vi.fn(),
       completeLoginBootstrap: vi.fn(),
@@ -107,6 +117,8 @@ vi.mock("../pages/FileBrowser", () => ({
 
 describe("App backend recovery integration", () => {
   beforeEach(() => {
+    sessionStorage.clear();
+    vi.mocked(authSession.getAccessToken).mockReturnValue(null);
     vi.spyOn(api, "getThemes").mockResolvedValue({ themes: [], site_default_id: "sambee-light" });
     vi.spyOn(api, "getCurrentUser").mockRejectedValue(new Error("No authenticated user"));
   });
@@ -131,6 +143,17 @@ describe("App backend recovery integration", () => {
     expect(await screen.findByTestId("mock-file-browser")).toBeInTheDocument();
   });
 
+  it("does not restore the shared OIDC cookie after password reauthentication", async () => {
+    requireExplicitSignIn();
+    vi.mocked(authSession.bootstrap).mockClear();
+    vi.mocked(authSession.completeLoginBootstrap).mockClear();
+
+    render(<App />);
+
+    await waitFor(() => expect(authSession.completeLoginBootstrap).toHaveBeenCalledOnce());
+    expect(authSession.bootstrap).not.toHaveBeenCalled();
+  });
+
   it("commits synchronous category navigation before the keyboard handler returns", async () => {
     render(<App />);
     const category = await screen.findByRole("button", { name: "Next settings category" });
@@ -138,10 +161,11 @@ describe("App backend recovery integration", () => {
     expect(category).toHaveAttribute("data-committed-search", "?settings=account");
   });
 
-  it("emits a reconnect event on focus when backend recovery is needed", async () => {
+  it("waits for a successful probe before it emits a reconnect event", async () => {
     resetBackendAvailabilityForTests();
 
     const fetchMock = vi.fn<typeof fetch>().mockRejectedValue(new Error("offline"));
+    vi.mocked(authSession.getAccessToken).mockReturnValue("current-token");
     vi.stubGlobal("fetch", fetchMock);
 
     render(<App />);
@@ -153,15 +177,17 @@ describe("App backend recovery integration", () => {
     });
 
     await waitFor(() => {
-      expect(screen.getByTestId("mock-file-browser")).toHaveTextContent("backend-status-change");
+      expect(fetchMock).toHaveBeenCalled();
     });
+    expect(screen.getByTestId("mock-file-browser")).toHaveTextContent("none");
 
+    fetchMock.mockResolvedValue(new Response(null, { status: 200 }));
     act(() => {
       window.dispatchEvent(new Event("focus"));
     });
 
     await waitFor(() => {
-      expect(screen.getByTestId("mock-file-browser")).toHaveTextContent("window-focus");
+      expect(screen.getByTestId("mock-file-browser")).toHaveTextContent("health-probe-success");
     });
     expect(fetchMock).toHaveBeenCalled();
   });
@@ -185,8 +211,9 @@ describe("App backend recovery integration", () => {
     });
   });
 
-  it("does not emit a confirmed recovery event during a normal backend recovery transition", async () => {
+  it("publishes confirmed recovery during an availability transition", async () => {
     markBackendUnavailable("offline");
+    vi.mocked(authSession.getAccessToken).mockReturnValue("current-token");
 
     const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
@@ -197,6 +224,6 @@ describe("App backend recovery integration", () => {
       expect(screen.getByTestId("mock-file-browser")).toHaveTextContent("health-probe-success");
     });
 
-    expect(screen.getByTestId("mock-file-browser-recovered")).toHaveTextContent("none");
+    expect(screen.getByTestId("mock-file-browser-recovered")).toHaveTextContent("health-probe-success");
   });
 });

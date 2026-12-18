@@ -1,9 +1,15 @@
+import { AuthSessionError, authSession } from "../../services/authSession";
 import { isLocalDrive } from "../../services/backendRouter";
 import type { BrowserHistoryService } from "../../services/browserHistoryService";
 import { logger } from "../../services/logger";
 import { publishRecentFilesChanged } from "../../services/recentFilesSync";
 import type { StorageArchiveOperationCoordinator } from "../../services/storageArchiveOperations";
-import type { ContentTransferResult, StorageBackendRegistry, TargetResolutionPolicy } from "../../services/storageContracts";
+import type {
+  ContentTransferResult,
+  StorageBackendRegistry,
+  StorageDispatchOptions,
+  TargetResolutionPolicy,
+} from "../../services/storageContracts";
 import {
   downloadPhysicalFile,
   downloadPhysicalSelection,
@@ -140,13 +146,12 @@ export interface ContentOperationProgress {
   total: number;
 }
 
-export interface TransferRequest {
+export interface TransferRequest extends StorageDispatchOptions {
   kind: "copy" | "move";
   source: ContentItemHandle;
   destination: ContentLocation;
   targetName?: string;
   targetResolutionPolicy?: TargetResolutionPolicy;
-  signal?: AbortSignal;
   onProgress?: (bytesTransferred: number, totalBytes: number | null) => void;
   onAttemptStart?: (transferAttemptId: string) => void;
   onAttemptSettled?: (transferAttemptId: string) => void;
@@ -408,6 +413,7 @@ export function getTransferAvailability(
 }
 
 export async function executeTransfer(request: TransferRequest, environment: ContentOperationEnvironment): Promise<ContentTransferResult> {
+  authSession.assertCurrentEpoch(request.sessionEpoch);
   if (!isPhysicalItem(request.source) || !isPhysicalLocation(request.destination)) {
     const availability = getTransferAvailability(request, environment);
     throw new Error(`Content transfer is unavailable: ${availability.reason ?? "unsupported"}`);
@@ -433,7 +439,7 @@ export async function executeTransfer(request: TransferRequest, environment: Con
   const requiresStreamRelay = source.target.kind !== destination.target.kind;
   if (requiresStreamRelay) {
     const targetPath = `${destination.path}/${targetName}`.replace(/^\//, "");
-    if (request.signal || request.onProgress) {
+    if (request.signal || request.onProgress || request.sessionEpoch !== undefined) {
       return transferAcrossStorageBackends(
         request.kind,
         request.source.location.connectionId,
@@ -441,7 +447,11 @@ export async function executeTransfer(request: TransferRequest, environment: Con
         request.destination.connectionId,
         targetPath,
         targetResolutionPolicy,
-        { signal: request.signal, onProgress: request.onProgress }
+        {
+          signal: request.signal,
+          onProgress: request.onProgress,
+          ...(request.sessionEpoch === undefined ? {} : { sessionEpoch: request.sessionEpoch }),
+        }
       );
     }
     return transferAcrossStorageBackends(
@@ -463,6 +473,7 @@ export async function executeTransfer(request: TransferRequest, environment: Con
     idempotencyKey,
     transferAttemptId,
     signal: request.signal,
+    ...(request.sessionEpoch === undefined ? {} : { sessionEpoch: request.sessionEpoch }),
   };
   request.onAttemptStart?.(transferAttemptId);
   try {
@@ -507,29 +518,34 @@ export async function executeTransferTree(
   let destinationUnknown = false;
   let replaced = false;
 
+  const sessionEpoch = request.sessionEpoch ?? authSession.getIdentity().epoch;
+  const ensureCurrentSession = () => authSession.assertCurrentEpoch(sessionEpoch);
   const reportProgress = () => request.onTreeProgress?.(completed, discovered);
   const isMissing = (error: unknown) => isApiError(error) && error.response?.status === 404;
   const isConflict = (error: unknown) => isApiError(error) && error.response?.status === 409;
   const getInfo = async (connectionId: string, path: string): Promise<FileInfo | null> => {
+    ensureCurrentSession();
     const resolved = environment.storageRegistry.resolveItem({ connectionId, path });
     try {
-      return await environment.storageRegistry.getBackend(resolved.target).getInfo(resolved);
+      return await environment.storageRegistry.getBackend(resolved.target).getInfo(resolved, { sessionEpoch });
     } catch (error) {
       if (isMissing(error)) return null;
       throw error;
     }
   };
   const listDirectoryEntries = async (connectionId: string, parentPath: string): Promise<Map<string, FileInfo>> => {
+    ensureCurrentSession();
     const parent = environment.storageRegistry.resolveDirectory({ connectionId, path: parentPath });
-    const listing = await environment.storageRegistry.getBackend(parent.target).list(parent, { signal: request.signal });
+    const listing = await environment.storageRegistry.getBackend(parent.target).list(parent, { signal: request.signal, sessionEpoch });
     return new Map(listing.items.map((item) => [item.name, item]));
   };
   const createDirectory = async (connectionId: string, parentPath: string, name: string) => {
+    ensureCurrentSession();
     logger.debug("Directory transfer request", { ...operationContext, phase: "create", connectionId, parentPath, name }, "browser");
     const resolved = environment.storageRegistry.resolveDirectory({ connectionId, path: parentPath });
     const result = await environment.storageRegistry
       .getBackend(resolved.target)
-      .create(resolved, { name, kind: "directory", signal: request.signal });
+      .create(resolved, { name, kind: "directory", signal: request.signal, sessionEpoch });
     if (result.status !== "completed") throw new Error(`Directory creation failed: ${result.status}`);
     destinationMutated = true;
   };
@@ -561,7 +577,9 @@ export async function executeTransferTree(
     existing: FileInfo,
     actions: readonly ("skip" | "overwrite" | "overwrite-older" | "rename")[]
   ) => {
+    ensureCurrentSession();
     const decision = await request.onConflict({ incoming_file: incoming, existing_file: existing }, actions, { completed, discovered });
+    ensureCurrentSession();
     if (decision?.applyToAll && decision.resolution !== "rename") {
       policy = targetResolutionPolicyForTreeDecision(decision.resolution);
       request.onPolicyChange?.(policy);
@@ -617,6 +635,7 @@ export async function executeTransferTree(
         return await executeTransfer(
           {
             ...request,
+            sessionEpoch,
             source,
             destination: physicalLocation(request.destination.connectionId, destinationParent),
             targetName: currentTargetName,
@@ -656,11 +675,14 @@ export async function executeTransferTree(
     }
   };
   const walk = async (sourcePath: string, destinationPath: string): Promise<ContentTransferResult | null> => {
+    ensureCurrentSession();
     const sourceDirectory = environment.storageRegistry.resolveDirectory({
       connectionId: request.source.location.connectionId,
       path: sourcePath,
     });
-    const listing = await environment.storageRegistry.getBackend(sourceDirectory.target).list(sourceDirectory, { signal: request.signal });
+    const listing = await environment.storageRegistry
+      .getBackend(sourceDirectory.target)
+      .list(sourceDirectory, { signal: request.signal, sessionEpoch });
     if (!validateDirectoryListing(sourcePath, listing)) {
       logger.warn("Directory transfer received an invalid source listing", { sourcePath }, "browser");
       return {
@@ -672,6 +694,7 @@ export async function executeTransferTree(
     }
     const destinationEntries = await listDirectoryEntries(request.destination.connectionId, destinationPath);
     for (const entry of listing.items) {
+      ensureCurrentSession();
       if (request.signal?.aborted) return cancelledTreeResult();
       discovered += 1;
       reportProgress();
@@ -712,56 +735,68 @@ export async function executeTransferTree(
       reportProgress();
     }
     if (request.kind === "move") {
+      ensureCurrentSession();
       logger.debug("Directory transfer request", { ...operationContext, phase: "remove_empty_directory", sourcePath }, "browser");
       const sourceDirectory = environment.storageRegistry.resolveItem({
         connectionId: request.source.location.connectionId,
         path: sourcePath,
       });
-      const removal = await environment.storageRegistry.getBackend(sourceDirectory.target).removeEmptyDirectory(sourceDirectory);
+      const removal = await environment.storageRegistry
+        .getBackend(sourceDirectory.target)
+        .removeEmptyDirectory(sourceDirectory, { sessionEpoch });
       if (removal.status === "not_empty") sourceRetained = true;
       else sourceMutated = true;
     }
     return null;
   };
 
-  const sourceInfo = await getInfo(request.source.location.connectionId, sourceRoot);
-  if (!sourceInfo)
-    return {
-      status: "failed",
-      replaced: false,
-      effects: { source: "unchanged", destination: "unchanged" },
-      error: { code: "unavailable", reason: "missing-target" },
-    };
-  if (sourceInfo.type !== FileType.DIRECTORY) {
-    return {
-      status: "failed",
-      replaced: false,
-      effects: { source: "unchanged", destination: "unchanged" },
-      error: { code: "source_changed", detail: "Directory source changed before transfer began" },
-    };
+  const transferRoot = async (): Promise<ContentTransferResult> => {
+    const sourceInfo = await getInfo(request.source.location.connectionId, sourceRoot);
+    if (!sourceInfo)
+      return {
+        status: "failed",
+        replaced: false,
+        effects: { source: "unchanged", destination: "unchanged" },
+        error: { code: "unavailable", reason: "missing-target" },
+      };
+    if (sourceInfo.type !== FileType.DIRECTORY) {
+      return {
+        status: "failed",
+        replaced: false,
+        effects: { source: "unchanged", destination: "unchanged" },
+        error: { code: "source_changed", detail: "Directory source changed before transfer began" },
+      };
+    }
+    const rootDestinationPath = `${request.destination.path}/${rootName}`.replace(/^\//, "");
+    const normalizedSourceRoot = normalizeDirectoryPath(sourceRoot);
+    const normalizedRootDestination = normalizeDirectoryPath(rootDestinationPath);
+    if (
+      request.source.location.connectionId === request.destination.connectionId &&
+      (normalizedRootDestination === normalizedSourceRoot || normalizedRootDestination.startsWith(`${normalizedSourceRoot}/`))
+    ) {
+      return {
+        status: "failed",
+        replaced: false,
+        effects: { source: "unchanged", destination: "unchanged" },
+        error: { code: "validation", reason: "target-inside-source" },
+      };
+    }
+    const rootExisting = await getInfo(request.destination.connectionId, rootDestinationPath);
+    ensureCurrentSession();
+    const rootDestinationEntries = new Map(rootExisting ? [[rootName, rootExisting]] : []);
+    const rootTarget = await prepareDirectoryTarget(sourceInfo, request.destination.path, rootName, rootDestinationEntries);
+    if (rootTarget.status === "cancelled") return cancelledTreeResult();
+    if (rootTarget.status === "skipped")
+      return { status: "skipped", replaced: false, effects: { source: "unchanged", destination: "unchanged" } };
+    const result = await walk(sourceRoot, rootTarget.path);
+    return result ?? completedTreeResult(request.kind, sourceRetained, destinationMutated, sourceMutated, replaced);
+  };
+  try {
+    return await transferRoot();
+  } catch (error) {
+    if (error instanceof AuthSessionError && error.code === "session-changed") return cancelledTreeResult();
+    throw error;
   }
-  const rootDestinationPath = `${request.destination.path}/${rootName}`.replace(/^\//, "");
-  const normalizedSourceRoot = normalizeDirectoryPath(sourceRoot);
-  const normalizedRootDestination = normalizeDirectoryPath(rootDestinationPath);
-  if (
-    request.source.location.connectionId === request.destination.connectionId &&
-    (normalizedRootDestination === normalizedSourceRoot || normalizedRootDestination.startsWith(`${normalizedSourceRoot}/`))
-  ) {
-    return {
-      status: "failed",
-      replaced: false,
-      effects: { source: "unchanged", destination: "unchanged" },
-      error: { code: "validation", reason: "target-inside-source" },
-    };
-  }
-  const rootExisting = await getInfo(request.destination.connectionId, rootDestinationPath);
-  const rootDestinationEntries = new Map(rootExisting ? [[rootName, rootExisting]] : []);
-  const rootTarget = await prepareDirectoryTarget(sourceInfo, request.destination.path, rootName, rootDestinationEntries);
-  if (rootTarget.status === "cancelled") return cancelledTreeResult();
-  if (rootTarget.status === "skipped")
-    return { status: "skipped", replaced: false, effects: { source: "unchanged", destination: "unchanged" } };
-  const result = await walk(sourceRoot, rootTarget.path);
-  return result ?? completedTreeResult(request.kind, sourceRetained, destinationMutated, sourceMutated, replaced);
 }
 
 function completedTreeResult(
@@ -962,14 +997,15 @@ export async function createContentItem(
   location: ContentLocation,
   name: string,
   type: "file" | "directory",
-  environment: ContentOperationEnvironment
+  environment: ContentOperationEnvironment,
+  options?: Pick<StorageDispatchOptions, "sessionEpoch">
 ): Promise<void> {
   const availability = getCreateContentItemAvailability(location, environment);
   if (!availability.available || !isPhysicalLocation(location)) {
     throw new Error(`Content creation is unavailable: ${availability.reason ?? "unsupported"}`);
   }
   const resolved = environment.storageRegistry.resolveDirectory(location);
-  const result = await environment.storageRegistry.getBackend(resolved.target).create(resolved, { name, kind: type });
+  const result = await environment.storageRegistry.getBackend(resolved.target).create(resolved, { name, kind: type, ...options });
   if (result.status !== "completed") throw new Error(`Content creation failed: ${result.status}`);
 }
 

@@ -10,6 +10,7 @@ from starlette.websockets import WebSocketDisconnect
 
 import app.api.websocket as websocket_module
 from app.api.websocket import ConnectionManager, manager
+from app.core.auth_methods import AuthenticationMode
 from app.models.connection import Connection
 
 
@@ -98,7 +99,10 @@ async def test_transfer_progress_drops_stalled_subscriber_without_blocking_other
     local_manager.subscriptions[stalled] = {key}
     local_manager.subscriptions[ready] = {key}
 
-    with patch.object(websocket_module, "TRANSFER_PROGRESS_SEND_TIMEOUT_SECONDS", 0.2):
+    with (
+        patch.object(websocket_module, "TRANSFER_PROGRESS_SEND_TIMEOUT_SECONDS", 0.2),
+        patch.object(local_manager, "is_authorized", AsyncMock(return_value=True)),
+    ):
         broadcast = asyncio.create_task(local_manager.broadcast_transfer_progress("connection", "", 1, 2, "file.txt", "attempt"))
         await asyncio.wait_for(ready_sent.wait(), timeout=0.1)
         assert not broadcast.done()
@@ -138,6 +142,31 @@ class TestWebSocketAuthentication:
         with client.websocket_connect(_ws_path(admin_token)) as websocket:
             ws_client = WebSocketClient(websocket)
             assert ws_client.ping() == {"type": "pong"}
+
+    @pytest.mark.parametrize("event", ["directory", "progress"])
+    def test_anonymous_subscriber_is_checked_before_broadcast(
+        self, client, admin_user, test_connection: Connection, websocket_state, event: str
+    ) -> None:
+        connection_id = str(test_connection.id)
+        path = "/documents"
+        with (
+            patch("app.core.security.get_effective_authentication_mode", return_value=AuthenticationMode.NONE) as mode,
+            patch("app.core.security.settings.admin_username", admin_user.username),
+            patch("app.api.websocket.get_monitor") as get_monitor,
+            client.websocket_connect(_ws_path(None)) as websocket,
+        ):
+            get_monitor.return_value.start_monitoring_async = AsyncMock()
+            ws_client = WebSocketClient(websocket)
+            assert ws_client.subscribe(connection_id, path)["type"] == "subscribed"
+            mode.return_value = AuthenticationMode.PASSWORD_ONLY
+
+            if event == "directory":
+                websocket.portal.call(manager.notify_directory_change, connection_id, path)
+            else:
+                websocket.portal.call(manager.broadcast_transfer_progress, connection_id, path, 1, 2, "file.txt")
+            with pytest.raises(WebSocketDisconnect) as closed:
+                ws_client.receive_json()
+            assert closed.value.code == 1008
 
 
 @pytest.mark.integration

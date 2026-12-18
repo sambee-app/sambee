@@ -5,6 +5,7 @@ import { act, createEvent, fireEvent, screen, waitFor, within } from "@testing-l
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, type Mock, vi } from "vitest";
 import api from "../../services/api";
+import { authSession } from "../../services/authSession";
 import { createNotFoundError } from "../../test/helpers";
 import { requireTestValue } from "../../test/helpers/assertions";
 import { type ConflictInfo, FileType } from "../../types";
@@ -158,10 +159,10 @@ describe("Browser Component - Interactions", () => {
           } else await waitFor(() => expect(api.moveItem).toHaveBeenCalledOnce());
           await waitFor(() => {
             if (childStatus === "outcome_unknown") expect(screen.getByText(/transfer outcome is unknown/i)).toBeInTheDocument();
-            else expect(api.createItem).toHaveBeenCalledWith("conn-2", "Documents", "Pictures", "directory");
+            else expect(api.createItem).toHaveBeenCalledWith("conn-2", "Documents", "Pictures", "directory", expect.any(Object));
           });
-          expect(api.createItem).toHaveBeenCalledWith("conn-2", "Documents", "Documents", "directory");
-          expect(api.createItem).toHaveBeenCalledWith("conn-2", "Documents/Documents", "nested", "directory");
+          expect(api.createItem).toHaveBeenCalledWith("conn-2", "Documents", "Documents", "directory", expect.any(Object));
+          expect(api.createItem).toHaveBeenCalledWith("conn-2", "Documents/Documents", "nested", "directory", expect.any(Object));
           expect(api.moveItem).toHaveBeenCalledWith(
             "conn-1",
             "Documents/nested/report.txt",
@@ -181,7 +182,7 @@ describe("Browser Component - Interactions", () => {
             fireEvent.keyDown(screen.getByRole("dialog"), { key: "Enter" });
             expect(api.moveItem).toHaveBeenCalledTimes(calls);
           } else {
-            expect(api.removeEmptyDirectory).toHaveBeenCalledWith("conn-1", "Pictures");
+            expect(api.removeEmptyDirectory).toHaveBeenCalledWith("conn-1", "Pictures", expect.any(Object));
           }
         } finally {
           vi.unstubAllGlobals();
@@ -327,6 +328,58 @@ describe("Browser Component - Interactions", () => {
       await waitFor(() => expect(screen.getByText("Content transfer failed: transport")).toBeInTheDocument());
     });
 
+    it.each(["file", "folder"] as const)("reports a partial %s move without old session details", async (kind) => {
+      const user = userEvent.setup();
+      const retainedNotice = "The copy was created at the destination, and the original file was kept.";
+      const partialNotice = "The move stopped when the sign-in session changed. Check both locations before you try again.";
+      const privateDetail = "Previous account's private location";
+      setupRegularFileTransferListing();
+
+      if (kind === "file") {
+        vi.mocked(api.moveItem).mockImplementationOnce(async () => {
+          authSession.notifyNewLogin();
+          return {
+            status: "completed_with_source_retained",
+            replaced: false,
+            effects: { source: "unchanged", destination: "mutated" },
+            error: { code: "source_delete_failed", detail: privateDetail },
+          };
+        });
+      } else {
+        const folder = { ...regularTransferTestItems[0]!, type: FileType.DIRECTORY };
+        vi.mocked(api.listDirectory).mockImplementation(async (connectionId, path = "") => ({
+          path,
+          items: connectionId === "conn-1" && path === "" ? [folder] : [],
+          total: 0,
+        }));
+        vi.mocked(api.getFileInfo).mockImplementation(async (connectionId, path) => {
+          if (connectionId === "conn-1" && path === folder.path) return folder;
+          throw createNotFoundError();
+        });
+        vi.mocked(api.createItem).mockImplementationOnce(async (_connectionId, parent, name) => {
+          authSession.notifyNewLogin();
+          return { ...folder, name, path: `${parent}/${name}` };
+        });
+      }
+
+      await renderBrowserAndFlush("/browse/smb/test-server-1?p2=smb/test-server-2/Documents");
+      const [list] = await screen.findAllByTestId("virtual-list");
+      await user.click(requireTestValue(list));
+      await user.keyboard(" ");
+      await user.keyboard("{F6}");
+      await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Move" }));
+
+      expect(await screen.findByText(kind === "file" ? retainedNotice : partialNotice)).toBeInTheDocument();
+      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+      expect(screen.queryByText(privateDetail, { exact: false })).not.toBeInTheDocument();
+      if (kind === "folder") {
+        expect(api.createItem).toHaveBeenCalledOnce();
+        expect(api.moveItem).not.toHaveBeenCalled();
+        expect(api.removeEmptyDirectory).not.toHaveBeenCalled();
+        expect(screen.queryByText(retainedNotice)).not.toBeInTheDocument();
+      }
+    });
+
     it.each([
       {
         label: "Companion update required",
@@ -465,6 +518,10 @@ describe("Browser Component - Interactions", () => {
       expect(screen.getByRole("radio", { name: "Rename" })).toBeInTheDocument();
       expect(screen.getByRole("radio", { name: "Overwrite" })).toBeInTheDocument();
       expect(screen.getByRole("radio", { name: "Overwrite only older" })).toBeInTheDocument();
+
+      await act(async () => authSession.notifyNewLogin());
+      await waitFor(() => expect(screen.queryByRole("radio", { name: "Overwrite" })).not.toBeInTheDocument());
+      expect(api.copyItem).toHaveBeenCalledOnce();
     });
 
     it("reopens resolution when a renamed copy target also exists", async () => {

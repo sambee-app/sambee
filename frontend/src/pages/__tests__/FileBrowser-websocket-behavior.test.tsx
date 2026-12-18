@@ -1,9 +1,18 @@
-import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import axios from "axios";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { UseCompanionResult } from "../../hooks/useCompanion";
 import api from "../../services/api";
-import { authSession } from "../../services/authSession";
-import { getBackendAvailabilitySnapshot, resetBackendAvailabilityForTests } from "../../services/backendAvailability";
+import { clearAuthConfigCache } from "../../services/authConfig";
+import { authSession, MAX_REFRESH_DELAY_MS } from "../../services/authSession";
+import {
+  getBackendAvailabilitySnapshot,
+  markBackendAvailable,
+  markBackendUnavailable,
+  resetBackendAvailabilityForTests,
+} from "../../services/backendAvailability";
+import { emitBackendRecoveryReconnect } from "../../services/backendRecoveryEvents";
+import { probeBackend } from "../../services/backendRecoveryProbe";
 import { logger } from "../../services/logger";
 import { createMockAuthToken } from "../../test/fixtures/users";
 import { type ApiMock, setupSuccessfulApiMocks } from "../../test/helpers";
@@ -78,8 +87,20 @@ const parseSentMessages = (socket: InspectableWebSocket | undefined) =>
       })
     : [];
 
-const isServerSocket = (socket: InspectableWebSocket) => socket.url.includes("token=fake-token");
+const isServerSocket = (socket: InspectableWebSocket) => socket.url.startsWith("ws://localhost:3000/api/ws");
 const isCompanionSocket = (socket: InspectableWebSocket) => socket.url.includes("21549");
+
+function getServerSocket() {
+  return requireTestValue(InspectableWebSocket.instances.filter(isServerSocket).at(-1));
+}
+
+async function advanceTimers(ms: number) {
+  await act(async () => vi.advanceTimersByTimeAsync(ms));
+}
+
+function useSocketTimers() {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+}
 
 async function acknowledgeSubscriptions(socket: InspectableWebSocket | undefined) {
   await waitFor(() => expect(socket?.sentMessages.length).toBeGreaterThan(0));
@@ -102,12 +123,20 @@ const buildDefaultCompanionResult = (): UseCompanionResult => ({
 });
 
 describe("FileBrowser WebSocket behavior", () => {
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => {
+    cleanup();
+    authSession.clear();
+    clearAuthConfigCache();
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
 
   beforeEach(() => {
     vi.clearAllMocks();
     resetBackendAvailabilityForTests();
     authSession.setAuthenticated(createMockAuthToken({ access_token: "fake-token", token_type: "bearer" }), false);
+    vi.stubGlobal("fetch", vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 200 })));
     InspectableWebSocket.instances = [];
     Object.defineProperty(globalThis, "WebSocket", {
       configurable: true,
@@ -187,6 +216,229 @@ describe("FileBrowser WebSocket behavior", () => {
     });
 
     expect(getBackendAvailabilitySnapshot().status).toBe("available");
+  });
+
+  it("uses one liveness ping for nearby return events and retries through HTTP when a pong is missing", async () => {
+    useSocketTimers();
+    await renderBrowserAndFlush("/browse/smb/test-server-1");
+    const socket = getServerSocket();
+    act(() => socket.open());
+
+    act(() => {
+      window.dispatchEvent(new Event("focus"));
+      socket.onmessage?.(new MessageEvent("message", { data: '{"type":"pong"}' }));
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    expect(parseSentMessages(socket).filter(({ action }) => action === "ping")).toHaveLength(1);
+    await advanceTimers(2_000);
+    expect(socket.readyState).toBe(InspectableWebSocket.OPEN);
+
+    act(() => window.dispatchEvent(new Event("focus")));
+    await advanceTimers(2_000);
+    expect(socket.readyState).toBe(InspectableWebSocket.CLOSED);
+    act(() => emitBackendRecoveryReconnect("health-probe-success"));
+    await advanceTimers(499);
+    expect(InspectableWebSocket.instances.filter(isServerSocket)).toHaveLength(1);
+    expect(fetch).not.toHaveBeenCalled();
+
+    await advanceTimers(1);
+    expect(InspectableWebSocket.instances.filter(isServerSocket)).toHaveLength(2);
+    expect(fetch).toHaveBeenCalledExactlyOnceWith(
+      "http://localhost:3000/api/auth/me",
+      expect.objectContaining({ headers: expect.objectContaining({ Authorization: "Bearer fake-token" }) })
+    );
+  });
+
+  it("closes a stuck upgrade, ignores late open, and reuses recovery proof without bypassing cooldown", async () => {
+    useSocketTimers();
+    await renderBrowserAndFlush("/browse/smb/test-server-1");
+    const socket = getServerSocket();
+    const lateOpen = requireTestValue(socket.onopen);
+    await advanceTimers(5_000);
+    expect(socket.readyState).toBe(InspectableWebSocket.CLOSED);
+    act(() => lateOpen(new Event("open")));
+    expect(socket.sentMessages).toHaveLength(0);
+
+    act(() => markBackendUnavailable());
+    act(() => window.dispatchEvent(new Event("focus")));
+    await advanceTimers(500);
+    expect(InspectableWebSocket.instances.filter(isServerSocket)).toHaveLength(1);
+    expect(fetch).not.toHaveBeenCalled();
+
+    await act(async () => {
+      await probeBackend({ epoch: authSession.getIdentity().epoch, token: "fake-token" }, new AbortController().signal);
+      markBackendAvailable();
+      emitBackendRecoveryReconnect("health-probe-success");
+    });
+    expect(InspectableWebSocket.instances.filter(isServerSocket)).toHaveLength(2);
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("requires a successful authenticated check after a 401 even when availability does not change", async () => {
+    let finishFollowUp!: (response: Response) => void;
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(null, { status: 401 }))
+      .mockReturnValueOnce(new Promise((resolve) => (finishFollowUp = resolve)));
+    vi.stubGlobal("fetch", fetchMock);
+    const { epoch } = authSession.getIdentity();
+    await probeBackend({ epoch, token: "fake-token" }, new AbortController().signal);
+    expect(getBackendAvailabilitySnapshot().status).toBe("available");
+
+    await renderBrowserAndFlush("/browse/smb/test-server-1");
+    expect(InspectableWebSocket.instances.filter(isServerSocket)).toHaveLength(0);
+
+    await act(async () => authSession.setAuthenticated(createMockAuthToken({ access_token: "replacement" }), false));
+    expect(authSession.getIdentity().epoch).toBe(epoch);
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      "http://localhost:3000/api/auth/me",
+      expect.objectContaining({ headers: expect.objectContaining({ Authorization: "Bearer replacement" }) })
+    );
+    expect(InspectableWebSocket.instances.filter(isServerSocket)).toHaveLength(0);
+
+    await act(async () => finishFollowUp(new Response(null, { status: 200 })));
+    expect(getServerSocket().url).toContain("token=replacement");
+    expect(getBackendAvailabilitySnapshot().status).toBe("available");
+  });
+
+  it("advances the retry ladder on brief connections and resets it only after a stable connection", async () => {
+    useSocketTimers();
+    await renderBrowserAndFlush("/browse/smb/test-server-1");
+    for (const delay of [500, 1_000, 2_000, 5_000, 10_000, 20_000, 30_000, 30_000]) {
+      const socket = getServerSocket();
+      act(() => {
+        socket.open();
+        socket.close();
+        window.dispatchEvent(new Event("focus"));
+      });
+      await advanceTimers(delay - 1);
+      expect(getServerSocket()).toBe(socket);
+      await advanceTimers(1);
+      expect(getServerSocket()).not.toBe(socket);
+    }
+
+    const stable = getServerSocket();
+    act(() => stable.open());
+    await advanceTimers(30_000);
+    act(() => stable.close());
+    await advanceTimers(500);
+    expect(getServerSocket()).not.toBe(stable);
+  });
+
+  it("keeps a pending upgrade through same-session replacement and closes it at the captured deadline", async () => {
+    useSocketTimers();
+    authSession.setAuthenticated(
+      createMockAuthToken({ access_token: "fake-token", access_token_expires_at: new Date(Date.now() + 10_000).toISOString() }),
+      false
+    );
+    await renderBrowserAndFlush("/browse/smb/test-server-1");
+    const pending = getServerSocket();
+    await act(async () => {
+      authSession.setAuthenticated(createMockAuthToken({ access_token: "replacement" }), false);
+    });
+    expect(pending.readyState).toBe(InspectableWebSocket.CONNECTING);
+    expect(getServerSocket()).toBe(pending);
+    act(() => pending.open());
+    await advanceTimers(9_999);
+    expect(pending.readyState).toBe(InspectableWebSocket.OPEN);
+    await advanceTimers(1);
+    expect(pending.readyState).toBe(InspectableWebSocket.CLOSED);
+    const next = getServerSocket();
+    expect(next.url).toContain("token=replacement");
+
+    await act(async () => authSession.installLogin(createMockAuthToken({ access_token: "new-session" }), false));
+    expect(next.readyState).toBe(InspectableWebSocket.CLOSED);
+    expect(getServerSocket().url).toContain("token=new-session");
+  });
+
+  it("clamps a long expiry timer and rechecks the wall clock before closing", async () => {
+    useSocketTimers();
+    const timer = vi.spyOn(window, "setTimeout");
+    const now = Date.now();
+    authSession.setAuthenticated(
+      createMockAuthToken({
+        access_token: "fake-token",
+        access_token_expires_at: new Date(now + MAX_REFRESH_DELAY_MS + 10_000).toISOString(),
+      }),
+      false
+    );
+    await renderBrowserAndFlush("/browse/smb/test-server-1");
+    const socket = getServerSocket();
+    act(() => socket.open());
+    const expiryCallbacks = (delay: number) => timer.mock.calls.filter(([, ms]) => ms === delay).map(([callback]) => callback);
+
+    vi.setSystemTime(now + MAX_REFRESH_DELAY_MS);
+    const first = requireTestValue(expiryCallbacks(MAX_REFRESH_DELAY_MS)[0]);
+    const pendingExpiryCount = expiryCallbacks(10_000).length;
+    act(() => {
+      if (typeof first === "function") first();
+    });
+    expect(socket.readyState).toBe(InspectableWebSocket.OPEN);
+    expect(expiryCallbacks(10_000)).toHaveLength(pendingExpiryCount + 1);
+  });
+
+  it("waits while hidden with expired credentials and opens one socket after renewal on return", async () => {
+    useSocketTimers();
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    const replacement = createMockAuthToken({ access_token: "replacement" });
+    let finishRefresh!: () => void;
+    const refresh = vi.spyOn(authSession, "requestRefresh").mockReturnValue(
+      new Promise((resolve) => {
+        finishRefresh = () => {
+          authSession.setAuthenticated(replacement, true);
+          resolve(replacement);
+        };
+      })
+    );
+    authSession.setAuthenticated(
+      createMockAuthToken({ access_token: "expired", access_token_expires_at: new Date(Date.now() - 1).toISOString() }),
+      true
+    );
+    await renderBrowserAndFlush("/browse/smb/test-server-1");
+    expect(refresh).not.toHaveBeenCalled();
+    expect(InspectableWebSocket.instances.filter(isServerSocket)).toHaveLength(0);
+
+    visibility.mockReturnValue("visible");
+    await act(async () => {
+      document.dispatchEvent(new Event("visibilitychange"));
+      window.dispatchEvent(new Event("focus"));
+    });
+    expect(refresh).toHaveBeenCalled();
+    expect(InspectableWebSocket.instances.filter(isServerSocket)).toHaveLength(0);
+    expect(fetch).not.toHaveBeenCalled();
+
+    await act(async () => finishRefresh());
+    expect(InspectableWebSocket.instances.filter(isServerSocket)).toHaveLength(1);
+    expect(getServerSocket().url).toContain("token=replacement");
+  });
+
+  it("retries a failed policy lookup and rechecks policy after an anonymous upgrade fails", async () => {
+    useSocketTimers();
+    authSession.clear();
+    clearAuthConfigCache();
+    let failLookup!: () => void;
+    const lookup = vi
+      .spyOn(axios, "get")
+      .mockReturnValueOnce(
+        new Promise((_, reject) => {
+          failLookup = () => reject(new Error("Policy request timed out."));
+        })
+      )
+      .mockResolvedValueOnce({ data: { sign_in_mode: "none", oidc: null } })
+      .mockResolvedValueOnce({ data: { sign_in_mode: "password_only", oidc: null } });
+    await renderBrowserAndFlush("/browse/smb/test-server-1");
+    expect(InspectableWebSocket.instances.filter(isServerSocket)).toHaveLength(0);
+    expect(lookup).toHaveBeenCalledTimes(1);
+    await act(async () => failLookup());
+    await advanceTimers(500);
+    expect(lookup).toHaveBeenCalledTimes(2);
+    const anonymous = getServerSocket();
+    expect(anonymous.url).toBe("ws://localhost:3000/api/ws");
+    act(() => anonymous.close());
+    await advanceTimers(500);
+    expect(lookup).toHaveBeenCalledTimes(3);
+    expect(InspectableWebSocket.instances.filter(isServerSocket)).toHaveLength(1);
   });
 
   it("ignores malformed WebSocket frames and continues handling later directory changes", async () => {

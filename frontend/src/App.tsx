@@ -33,11 +33,10 @@ import {
   stampWorkspacePageHistory,
 } from "./pages/FileBrowser/workspaceTabStorage";
 import PasswordChange, { PasswordChangeGate } from "./pages/PasswordChange";
-import { startControlledReauthentication } from "./services/api";
 import { authSession } from "./services/authSession";
 import { useBackendAvailability } from "./services/backendAvailability";
 import { emitBackendRecoveryConfirmed, emitBackendRecoveryReconnect } from "./services/backendRecoveryEvents";
-import { LOGIN_PATH, OIDC_CALLBACK_PATH } from "./services/oidcAuth";
+import { LOGIN_PATH, OIDC_CALLBACK_PATH, requiresExplicitSignIn } from "./services/oidcAuth";
 import { PASSWORD_CHANGE_PATH } from "./services/passwordChange";
 import { SambeeThemeProvider, useSambeeTheme } from "./theme";
 
@@ -129,7 +128,8 @@ function AppContent() {
 
   useEffect(() => {
     const unsubscribe = authSession.subscribeToBootstrap(() => setAuthBootstrapComplete(true));
-    void authSession.bootstrap().finally(() => setAuthBootstrapComplete(true));
+    if (requiresExplicitSignIn()) authSession.completeLoginBootstrap();
+    else void authSession.bootstrap().finally(() => setAuthBootstrapComplete(true));
     return unsubscribe;
   }, []);
 
@@ -138,13 +138,8 @@ function AppContent() {
     onReconnectNow: (reason) => {
       emitBackendRecoveryReconnect(reason);
     },
-    onAuthenticationFailure: startControlledReauthentication,
-    onRecovered: (_reason, wasRecovering) => {
-      if (wasRecovering) {
-        return;
-      }
-
-      emitBackendRecoveryConfirmed("health-probe-success");
+    onRecovered: (reason, availabilityChanged) => {
+      emitBackendRecoveryConfirmed(reason, availabilityChanged);
     },
   });
 

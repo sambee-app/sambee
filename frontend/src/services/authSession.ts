@@ -15,11 +15,23 @@ export interface AuthIdentity {
   userId: string | null;
 }
 
+export interface AuthDispatch {
+  epoch: number;
+  token: string | null;
+}
+
+export function getAuthRejectionCode(data: unknown): string | undefined {
+  if (typeof data !== "object" || data === null || !("detail" in data)) return;
+  const { detail } = data;
+  return typeof detail === "object" && detail !== null && "code" in detail && typeof detail.code === "string" ? detail.code : undefined;
+}
+
 const API_BASE_URL = import.meta.env["VITE_API_URL"] || (import.meta.env.MODE === "test" ? "http://localhost:3000/api" : "/api");
 const REFRESH_SAFETY_MARGIN_MS = 5 * 60_000;
 const REFRESH_JITTER_RATIO = 0.05;
 const REFRESH_RETRY_DELAY_MS = 30_000;
-const MAX_REFRESH_DELAY_MS = 2_147_483_647;
+export const MAX_REFRESH_DELAY_MS = 2_147_483_647;
+export const AUTH_DISPATCH_MARGIN_MS = 2_000;
 export const OIDC_REFRESH_REQUEST_TIMEOUT_MS = 45_000;
 export const OIDC_REFRESH_LOCK_TIMEOUT_MS = 50_000;
 
@@ -30,7 +42,7 @@ function createAbortError(reason?: unknown): DOMException {
   return new DOMException("The operation was aborted.", "AbortError");
 }
 
-function awaitWithAbortSignal<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+export function awaitWithAbortSignal<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
   if (!signal) {
     return promise;
   }
@@ -55,9 +67,20 @@ function awaitWithAbortSignal<T>(promise: Promise<T>, signal?: AbortSignal): Pro
   });
 }
 
+function getBrowserSessionId(token: string): string | null {
+  const payload = token.split(".")[1];
+  if (!payload) return null;
+  try {
+    const claims: unknown = JSON.parse(atob(payload.replaceAll("-", "+").replaceAll("_", "/")));
+    return typeof claims === "object" && claims !== null && "sid" in claims && typeof claims.sid === "string" ? claims.sid : null;
+  } catch {
+    return null;
+  }
+}
+
 export class AuthSessionError extends Error {
   constructor(
-    readonly code: "unauthenticated" | "reauthentication-required" | "refresh-uncertain" | "transient",
+    readonly code: "unauthenticated" | "session-changed" | "reauthentication-required" | "refresh-uncertain" | "transient",
     message: string
   ) {
     super(message);
@@ -70,8 +93,10 @@ export class AuthSessionManager {
   private renewable = false;
   private sessionDeadline: number | null = null;
   private sessionCapability: AuthToken["oidc_session_capability"] = undefined;
-  private reauthenticationHandler: (() => void) | null = null;
+  private reauthenticationHandler: ((method?: "password") => void) | null = null;
+  private beforeReauthentication: (() => void) | null = null;
   private userId: string | null = null;
+  private browserSessionId: string | null = null;
   private refreshPromise: Promise<AuthToken> | null = null;
   private refreshTimer: number | null = null;
   private state: AuthSessionState = "idle";
@@ -87,6 +112,7 @@ export class AuthSessionManager {
   });
   private readonly clearListeners = new Set<() => void>();
   private readonly identityListeners = new Set<(identity: AuthIdentity) => void>();
+  private readonly credentialListeners = new Set<() => void>();
   private readonly bootstrapListeners = new Set<() => void>();
   private identityEpoch = 0;
   private loginGeneration = 0;
@@ -115,37 +141,91 @@ export class AuthSessionManager {
     return { epoch: this.identityEpoch, userId: this.userId };
   }
 
+  assertCurrentEpoch(epoch?: number): void {
+    if (epoch !== undefined && epoch !== this.identityEpoch) {
+      throw new AuthSessionError("session-changed", "The sign-in session changed before the request was sent.");
+    }
+  }
+
   isBootstrapComplete(): boolean {
     return this.bootstrapComplete;
   }
 
-  hasUsableAccessToken(): boolean {
+  getCredentialDeadline(): number | null {
+    if (this.expiresAt === null && this.sessionDeadline === null) return null;
+    return Math.min(this.expiresAt ?? Infinity, this.sessionDeadline ?? Infinity);
+  }
+
+  hasUsableAccessToken(marginMs = 0): boolean {
+    const deadline = this.getCredentialDeadline();
     return (
-      this.accessToken !== null &&
-      (this.expiresAt === null || this.expiresAt > Date.now()) &&
-      (this.sessionDeadline === null || this.sessionDeadline > Date.now())
+      this.accessToken !== null && (marginMs === 0 || this.expiresAt !== null) && (deadline === null || deadline > Date.now() + marginMs)
     );
   }
 
-  setReauthenticationHandler(handler: () => void): void {
-    this.reauthenticationHandler = handler;
+  canRenewAccessToken(): boolean {
+    return this.renewable && this.state !== "refresh-uncertain" && this.state !== "reauthentication-required";
   }
 
-  setAuthenticated(response: AuthToken, renewable: boolean): void {
+  canStartScheduledRefresh(): boolean {
+    return this.state !== "transiently-unavailable" || this.refreshAt === null || this.refreshAt <= Date.now();
+  }
+
+  setReauthenticationHandler(handler: (method?: "password") => void, beforeClear?: () => void): void {
+    this.reauthenticationHandler = handler;
+    this.beforeReauthentication = beforeClear ?? null;
+  }
+
+  rejectPasswordCredentials(): void {
+    if (this.accessToken === null || this.renewable) return;
+    this.beforeReauthentication?.();
+    this.clear();
+    this.state = "reauthentication-required";
+    this.reauthenticationHandler?.("password");
+  }
+
+  /** Returns true only when the rejected credentials still belong to a session that can refresh. */
+  canRecoverRejectedAccess({ epoch, token }: AuthDispatch, code?: string): boolean {
+    if (epoch !== this.identityEpoch || token === null || token !== this.accessToken) return false;
+    if (!this.renewable) {
+      this.rejectPasswordCredentials();
+      return false;
+    }
+    if (code === "oidc_reauthentication_required" || this.state === "refresh-uncertain") {
+      this.clearForOidcReauthentication();
+      return false;
+    }
+    return this.canRenewAccessToken();
+  }
+
+  checkUncertainSessionExpiry(): void {
+    if (this.state === "refresh-uncertain" && !this.hasUsableAccessToken()) this.requireReauthentication();
+  }
+
+  installLogin(response: AuthToken, renewable: boolean): void {
+    this.beginNewLogin();
+    this.setAuthenticated(response, renewable, true);
+  }
+
+  setAuthenticated(response: AuthToken, renewable: boolean, newLogin = false): void {
     setPasswordChangeRequired(response.password_change_required ?? false);
     const nextUserId = response.user_id ?? null;
-    const identityChanged = this.userId !== nextUserId;
+    // The JWT claim identifies browser session continuity only. The server authorizes requests.
+    const nextSessionId = renewable ? getBrowserSessionId(response.access_token) : null;
+    const identityChanged = newLogin || this.userId !== nextUserId || this.browserSessionId !== nextSessionId;
     this.userId = nextUserId;
+    this.browserSessionId = nextSessionId;
     this.accessToken = response.access_token;
     this.renewable = renewable;
     this.expiresAt = response.access_token_expires_at ? Date.parse(response.access_token_expires_at) : null;
     this.sessionDeadline = response.oidc_session_expires_at ? Date.parse(response.oidc_session_expires_at) : null;
     this.sessionCapability = response.oidc_session_capability;
-    this.refreshGeneration = response.oidc_refresh_generation ?? this.refreshGeneration;
+    this.refreshGeneration = response.oidc_refresh_generation ?? (identityChanged ? null : this.refreshGeneration);
     this.refreshAt = this.expiresAt === null ? null : Date.now() + Math.max(0, (this.expiresAt - Date.now()) / 2);
     this.state = "active";
-    this.scheduleRefresh();
     if (identityChanged) this.publishIdentityChange();
+    for (const listener of this.credentialListeners) listener();
+    this.scheduleRefresh();
   }
 
   beginNewLogin(): void {
@@ -181,7 +261,13 @@ export class AuthSessionManager {
     };
   }
 
+  subscribeToCredentials(listener: () => void): () => void {
+    this.credentialListeners.add(listener);
+    return () => this.credentialListeners.delete(listener);
+  }
+
   clear(): void {
+    this.beginNewLogin();
     setPasswordChangeRequired(false);
     this.accessToken = null;
     this.expiresAt = null;
@@ -189,11 +275,13 @@ export class AuthSessionManager {
     this.sessionCapability = undefined;
     this.renewable = false;
     this.userId = null;
-    this.publishIdentityChange();
+    this.browserSessionId = null;
     this.refreshAt = null;
     this.refreshGeneration = null;
     this.state = "idle";
     this.clearRefreshTimer();
+    this.publishIdentityChange();
+    for (const listener of this.credentialListeners) listener();
     for (const listener of this.clearListeners) {
       listener();
     }
@@ -231,12 +319,11 @@ export class AuthSessionManager {
     }
     if (options?.newLogin) {
       this.beginNewLogin();
-      this.clear();
     }
     let refresh = this.refreshPromise;
     if (!refresh) {
       const generation = this.loginGeneration;
-      refresh = this.performRefresh(generation).finally(() => {
+      refresh = this.performRefresh(generation, options?.newLogin ?? false).finally(() => {
         if (this.refreshPromise === refresh) this.refreshPromise = null;
       });
       // Prevent an unhandled rejection if the initiating caller aborts before the shared refresh settles.
@@ -253,6 +340,7 @@ export class AuthSessionManager {
     if (this.sessionDeadline !== null && this.sessionDeadline <= Date.now()) {
       this.requireReauthentication();
     }
+    this.checkUncertainSessionExpiry();
     if (!this.renewable || this.expiresAt === null || this.state === "refresh-uncertain") {
       return;
     }
@@ -265,16 +353,15 @@ export class AuthSessionManager {
   }
 
   async logout(): Promise<void> {
+    if (this.accessToken !== null || this.refreshPromise !== null) this.clear();
     try {
       await this.refreshClient.post("/auth/oidc/logout");
     } catch {
-      // The local state must still be cleared if the server session already expired.
-    } finally {
-      this.clear();
+      // The local state is already cleared if the server session expired.
     }
   }
 
-  private async performRefresh(generation: number): Promise<AuthToken> {
+  private async performRefresh(generation: number, newLogin: boolean): Promise<AuthToken> {
     if (typeof navigator !== "undefined" && "locks" in navigator) {
       const tokenBeforeRefresh = this.accessToken;
       const lockController = new AbortController();
@@ -293,7 +380,7 @@ export class AuthSessionManager {
       try {
         return await navigator.locks.request("sambee-oidc-refresh", { mode: "exclusive", signal: lockController.signal }, () => {
           clearLockTimer();
-          return this.performRefreshRequest(generation);
+          return this.performRefreshRequest(generation, newLogin);
         });
       } catch (error) {
         clearLockTimer();
@@ -313,23 +400,26 @@ export class AuthSessionManager {
         clearLockTimer();
       }
     }
-    return this.performRefreshRequest(generation);
+    return this.performRefreshRequest(generation, newLogin);
   }
 
-  private async performRefreshRequest(generation: number): Promise<AuthToken> {
+  private async performRefreshRequest(generation: number, newLogin: boolean): Promise<AuthToken> {
     if (generation !== this.loginGeneration)
       throw new AuthSessionError("unauthenticated", "An earlier refresh was superseded by a new sign-in.");
-    if (this.sessionDeadline !== null && this.sessionDeadline <= Date.now()) this.requireReauthentication();
+    if (!newLogin && this.sessionDeadline !== null && this.sessionDeadline <= Date.now()) this.requireReauthentication();
     const tokenBeforeRefresh = this.accessToken;
     this.state = "refreshing";
     try {
       const response = await this.refreshClient.post<AuthToken>("/auth/oidc/refresh", undefined, {
-        headers: this.refreshGeneration === null ? undefined : { "X-Sambee-OIDC-Refresh-Generation": this.refreshGeneration.toString() },
+        headers:
+          newLogin || this.refreshGeneration === null
+            ? undefined
+            : { "X-Sambee-OIDC-Refresh-Generation": this.refreshGeneration.toString() },
       });
       if (generation !== this.loginGeneration)
         throw new AuthSessionError("unauthenticated", "An earlier refresh was superseded by a new sign-in.");
-      if (this.accessToken === tokenBeforeRefresh) this.setAuthenticated(response.data, true);
-      this.refreshChannel?.postMessage({ type: "completed", generation: this.refreshGeneration });
+      if (this.accessToken === tokenBeforeRefresh) this.setAuthenticated(response.data, true, newLogin);
+      this.refreshChannel?.postMessage({ type: "completed" });
       return response.data;
     } catch (error) {
       if (generation !== this.loginGeneration || this.accessToken !== tokenBeforeRefresh) throw error;
@@ -337,10 +427,13 @@ export class AuthSessionManager {
       const code = response?.data?.detail?.code;
       if (response?.status === 401 && code === "oidc_refresh_uncertain") {
         this.state = "refresh-uncertain";
+        this.checkUncertainSessionExpiry();
+        this.scheduleRefresh();
         throw new AuthSessionError("refresh-uncertain", "The OIDC refresh result is uncertain.");
       }
-      if (response?.status === 401) {
+      if (response?.status === 401 && !newLogin) {
         const wasAuthenticated = this.userId !== null;
+        if (wasAuthenticated) this.beforeReauthentication?.();
         if (wasAuthenticated || tokenBeforeRefresh !== null) this.clear();
         this.state = "reauthentication-required";
         if (wasAuthenticated) this.reauthenticationHandler?.();
@@ -358,9 +451,24 @@ export class AuthSessionManager {
 
   private scheduleRefresh(delayOverride?: number): void {
     this.clearRefreshTimer();
-    if (!this.renewable || this.expiresAt === null || this.state === "refresh-uncertain" || document.visibilityState !== "visible") {
+    if (delayOverride !== undefined) this.refreshAt = Date.now() + delayOverride;
+    if (!this.renewable || document.visibilityState !== "visible") {
       return;
     }
+    if (this.state === "refresh-uncertain") {
+      const deadline = this.getCredentialDeadline();
+      if (deadline !== null) {
+        this.refreshTimer = window.setTimeout(
+          () => {
+            if (!this.hasUsableAccessToken()) this.clearForOidcReauthentication();
+            else this.scheduleRefresh();
+          },
+          Math.min(MAX_REFRESH_DELAY_MS, Math.max(0, deadline - Date.now()))
+        );
+      }
+      return;
+    }
+    if (this.expiresAt === null) return;
     if (this.sessionDeadline !== null && this.sessionDeadline <= Date.now()) {
       this.requireReauthentication();
     }
@@ -380,7 +488,10 @@ export class AuthSessionManager {
     const remaining = this.expiresAt - Date.now();
     const jitter = Math.floor(remaining * REFRESH_JITTER_RATIO * (Math.random() - 0.5) * 2);
     const nextRefreshAt = this.refreshAt ?? Date.now() + remaining / 2;
-    const delay = delayOverride ?? Math.max(0, Math.min(MAX_REFRESH_DELAY_MS, Math.floor(nextRefreshAt - Date.now() + jitter)));
+    const deadline = this.getCredentialDeadline() ?? this.expiresAt;
+    const nextAttempt =
+      this.state === "transiently-unavailable" ? nextRefreshAt : Math.min(nextRefreshAt + jitter, deadline - AUTH_DISPATCH_MARGIN_MS);
+    const delay = Math.max(0, Math.min(MAX_REFRESH_DELAY_MS, Math.floor(nextAttempt - Date.now())));
     this.refreshTimer = window.setTimeout(() => {
       void this.requestRefresh().catch(() => undefined);
     }, delay);
@@ -393,17 +504,27 @@ export class AuthSessionManager {
     }
   }
 
-  private requireReauthentication(): never {
-    const wasAuthenticated = this.userId !== null;
+  private clearForOidcReauthentication(): void {
+    const wasAuthenticated = this.accessToken !== null || this.userId !== null;
+    if (wasAuthenticated) this.beforeReauthentication?.();
     this.clear();
     this.state = "reauthentication-required";
     if (wasAuthenticated) this.reauthenticationHandler?.();
+  }
+
+  private requireReauthentication(): never {
+    this.clearForOidcReauthentication();
     throw new AuthSessionError("reauthentication-required", "OIDC sign-in is required.");
   }
 
   private refreshAfterReturn = (): void => {
     if (document.visibilityState !== "visible") {
       this.clearRefreshTimer();
+      return;
+    }
+    if (this.state === "refresh-uncertain") {
+      if (!this.hasUsableAccessToken()) this.clearForOidcReauthentication();
+      else this.scheduleRefresh();
       return;
     }
     if (this.renewable && this.refreshAt !== null && this.refreshAt <= Date.now()) {
@@ -413,14 +534,13 @@ export class AuthSessionManager {
     this.scheduleRefresh();
   };
 
-  private handleRefreshMessage = (event: MessageEvent<{ type?: string; generation?: number }>): void => {
+  private handleRefreshMessage = (event: MessageEvent<{ type?: string }>): void => {
     if (event.data?.type !== "completed" || !this.renewable || this.expiresAt === null) {
       return;
     }
-    if (typeof event.data.generation === "number") {
-      this.refreshGeneration = Math.max(this.refreshGeneration ?? 0, event.data.generation);
-    }
-    this.refreshAt = Math.max(this.refreshAt ?? 0, Date.now() + REFRESH_SAFETY_MARGIN_MS);
+    const deadline = this.getCredentialDeadline();
+    if (deadline === null || this.state === "transiently-unavailable") return;
+    this.refreshAt = Math.min(Math.max(this.refreshAt ?? 0, Date.now() + REFRESH_SAFETY_MARGIN_MS), deadline - AUTH_DISPATCH_MARGIN_MS);
     this.scheduleRefresh();
   };
 }

@@ -1,6 +1,7 @@
 import type { TFunction } from "i18next";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ConflictDecision, ConflictResolution } from "../../components/FileBrowser/OverwriteConflictDialog";
+import { authSession } from "../../services/authSession";
 import { isLocalDrive } from "../../services/backendRouter";
 import { logger } from "../../services/logger";
 import type { StorageBackendRegistry, TargetResolutionPolicy } from "../../services/storageContracts";
@@ -77,19 +78,23 @@ export function useBrowserUpload({
   const [uploadProgress, setUploadProgress] = useState<UploadProgress | null>(null);
   const [uploadConflict, setUploadConflict] = useState<UploadConflict | null>(null);
 
-  useEffect(
-    () => () => {
-      abortRef.current?.abort();
-      conflictResolveRef.current?.(null);
-      conflictResolveRef.current = null;
-    },
-    []
-  );
-
   const resolveUploadConflict = useCallback((decision: ConflictDecision | null) => {
-    conflictResolveRef.current?.(decision);
+    const resolve = conflictResolveRef.current;
     conflictResolveRef.current = null;
+    resolve?.(decision);
   }, []);
+
+  useEffect(() => {
+    const unsubscribe = authSession.subscribeToIdentity(() => {
+      setUploadConflict(null);
+      resolveUploadConflict(null);
+    });
+    return () => {
+      unsubscribe();
+      abortRef.current?.abort();
+      resolveUploadConflict(null);
+    };
+  }, [resolveUploadConflict]);
 
   const cancelUpload = useCallback(() => {
     abortRef.current?.abort();
@@ -107,6 +112,9 @@ export function useBrowserUpload({
     (paneId: PaneId, destination: PhysicalLocation, prepare: (signal: AbortSignal) => Promise<BrowserUploadEntry[]>) => {
       if (abortRef.current || blockedRef.current) return;
       const controller = new AbortController();
+      const sessionEpoch = authSession.getIdentity().epoch;
+      const isCurrentSession = () => authSession.getIdentity().epoch === sessionEpoch;
+      const shouldStop = () => controller.signal.aborted || !isCurrentSession();
       const directoryChanges: UploadDirectoryChanges = {
         connectionId: destination.connectionId,
         writingPaths: new Set<string>(),
@@ -128,12 +136,16 @@ export function useBrowserUpload({
           actions: readonly ConflictResolution[],
           path: string
         ) => {
+          if (shouldStop()) return null;
           setUploadConflict({ info, kind, actions, path, connectionId: destination.connectionId });
           const decision = await new Promise<ConflictDecision | null>((resolve) => {
             conflictResolveRef.current = resolve;
           });
           setUploadConflict(null);
-          if (!decision) controller.abort();
+          if (!decision || !isCurrentSession()) {
+            controller.abort();
+            return null;
+          }
           return decision;
         };
         try {
@@ -143,7 +155,7 @@ export function useBrowserUpload({
           const current = getPaneForId(paneId);
           const location = current.currentLocation;
           if (
-            controller.signal.aborted ||
+            shouldStop() ||
             location.kind !== "physical" ||
             location.connectionId !== destination.connectionId ||
             location.path !== destination.path ||
@@ -151,7 +163,7 @@ export function useBrowserUpload({
             !isConnectionWritable(getConnectionById(connections, destination.connectionId)) ||
             (isLocalDrive(destination.connectionId) && !environment.isCompanionPaired)
           ) {
-            if (!controller.signal.aborted) showNotice(t("fileBrowser.transfers.uploadDestinationChanged"));
+            if (!shouldStop()) showNotice(t("fileBrowser.transfers.uploadDestinationChanged"));
             return;
           }
           const mappedDirectories = new Map<string, string>();
@@ -159,7 +171,7 @@ export function useBrowserUpload({
           const failedDirectories = new Set<string>();
           let fileIndex = 0;
           for (const entry of manifest) {
-            if (controller.signal.aborted) break;
+            if (shouldStop()) break;
             if (entry.kind === "file") fileIndex++;
             if (halted && (entry.kind === "directory" || entry.segments.length > 1)) continue;
             const relativeParent = entry.segments.slice(0, -1).join("/");
@@ -178,15 +190,16 @@ export function useBrowserUpload({
               let name = originalName;
               let resolved = false;
               let creationConflicts = 0;
-              while (!controller.signal.aborted && !resolved) {
+              while (!shouldStop() && !resolved) {
                 const path = joinPath(parent, name);
                 const target = registry.resolveItem({ connectionId: destination.connectionId, path });
                 let existing = null;
                 try {
-                  existing = await registry.getBackend(target.target).getInfo(target);
+                  existing = await registry.getBackend(target.target).getInfo(target, { sessionEpoch, signal: controller.signal });
                 } catch (error) {
                   if (!isApiError(error) || error.response?.status !== 404) throw error;
                 }
+                if (shouldStop()) break;
                 if (existing?.type === FileType.DIRECTORY) {
                   counts.merged++;
                   mappedDirectories.set(entry.segments.join("/"), path);
@@ -212,14 +225,17 @@ export function useBrowserUpload({
                   } else if (decision.targetName) name = decision.targetName;
                 } else {
                   try {
-                    if (controller.signal.aborted) break;
+                    if (shouldStop()) break;
                     directoryChanges.writingPaths.add(parent);
-                    await createContentItem(physicalLocation(destination.connectionId, parent), name, "directory", environment);
+                    await createContentItem(physicalLocation(destination.connectionId, parent), name, "directory", environment, {
+                      sessionEpoch,
+                    });
                     changedPaths.add(parent);
                     counts.created++;
                     mappedDirectories.set(entry.segments.join("/"), path);
                     resolved = true;
                   } catch (error) {
+                    if (shouldStop()) break;
                     if (isApiError(error) && error.response?.status === 409 && ++creationConflicts < MAX_UPLOAD_DIRECTORY_CREATE_RETRIES) {
                       continue;
                     }
@@ -254,12 +270,13 @@ export function useBrowserUpload({
             setUploadPreparing(false);
             let name = originalName;
             let policy: TargetResolutionPolicy = "ask";
-            while (!controller.signal.aborted) {
+            while (!shouldStop()) {
               try {
                 updateProgress(null);
                 directoryChanges.writingPaths.add(parent);
                 const result = await publishBrowserFile(file, destination.connectionId, joinPath(parent, name), policy, {
                   signal: controller.signal,
+                  sessionEpoch,
                   onProgress: (bytes) => updateProgress(bytes),
                   onUploadSent: () => updateProgress(file.size, "publishing"),
                 });
@@ -277,6 +294,7 @@ export function useBrowserUpload({
                 }
                 break;
               } catch (error) {
+                if (shouldStop()) break;
                 const detail = isApiError(error) ? error.response?.data?.detail : null;
                 if (isApiError(error) && error.response?.status === 409 && typeof detail === "object" && detail !== null) {
                   const conflict = detail as ConflictInfo;
@@ -292,15 +310,13 @@ export function useBrowserUpload({
                   policy = resolvePolicy(decision.resolution);
                   continue;
                 }
-                if (!controller.signal.aborted) {
-                  counts.failed++;
-                  logger.error("File upload failed", { name: entry.segments.join("/"), error }, "file-browser");
-                }
+                counts.failed++;
+                logger.error("File upload failed", { name: entry.segments.join("/"), error }, "file-browser");
                 break;
               }
             }
           }
-          const cancelled = controller.signal.aborted ? totalFiles - counts.completed - counts.skipped - counts.failed - counts.unknown : 0;
+          const cancelled = shouldStop() ? totalFiles - counts.completed - counts.skipped - counts.failed - counts.unknown : 0;
           const problems = [
             counts.skipped && t("fileBrowser.transfers.uploadSkipped", { count: counts.skipped }),
             counts.failed && t("fileBrowser.transfers.uploadFailed", { count: counts.failed }),
@@ -312,7 +328,7 @@ export function useBrowserUpload({
               t("fileBrowser.transfers.uploadRemaining", {
                 count: totalFiles - counts.completed - counts.skipped - counts.failed - counts.unknown,
               }),
-            (controller.signal.aborted || counts.failedFolders > 0) && changedPaths.size > 0 && t("fileBrowser.transfers.uploadPartial"),
+            (shouldStop() || counts.failedFolders > 0) && changedPaths.size > 0 && t("fileBrowser.transfers.uploadPartial"),
           ]
             .filter(Boolean)
             .join(", ");
@@ -326,7 +342,7 @@ export function useBrowserUpload({
               .join(" · ")
           );
         } catch (error) {
-          if (!controller.signal.aborted) {
+          if (!shouldStop()) {
             logger.error("Browser upload failed", { error, destination }, "file-browser");
             const message = error instanceof Error ? error.message : t("fileBrowser.transfers.uploadFailed", { count: 1 });
             showNotice(changedPaths.size ? `${message} ${t("fileBrowser.transfers.uploadPartial")}` : message);
@@ -344,11 +360,11 @@ export function useBrowserUpload({
           setUploadSessionActive(false);
           abortRef.current = null;
           directoryChangesRef.current = null;
-          if (changedPaths.size) {
+          if (isCurrentSession() && changedPaths.size) {
             getPaneForId("left").invalidateConnectionCache(destination.connectionId);
             getPaneForId("right").invalidateConnectionCache(destination.connectionId);
           }
-          if (changedPaths.size || directoryChanges.deferredPaths.size) {
+          if (isCurrentSession() && (changedPaths.size || directoryChanges.deferredPaths.size)) {
             const affectedPaths = new Set([...changedPaths, ...directoryChanges.deferredPaths]);
             for (const paneId of ["left", "right"] as const) {
               const visiblePane = getPaneForId(paneId);

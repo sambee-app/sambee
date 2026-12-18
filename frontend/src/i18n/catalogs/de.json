@@ -1595,6 +1595,7 @@
       "errorAuthTemporarilyUnavailable": "Der Authentifizierungsdienst ist vorübergehend nicht verfügbar. Warten Sie einen Moment und versuchen Sie es erneut.",
       "errorPermissionDenied": "Zugriff am Ziel verweigert. Prüfen Sie die Schreibberechtigungen und versuchen Sie es erneut.",
       "warningSourceRetained": "Die Kopie wurde am Ziel erstellt und die Originaldatei wurde behalten.",
+      "warningPartialMoveSessionChanged": "Der Verschiebevorgang wurde gestoppt, weil sich die Anmeldesitzung geändert hat. Prüfen Sie beide Speicherorte, bevor Sie es erneut versuchen.",
       "errorOutcomeUnknownPublication": "Das Übertragungsergebnis ist unbekannt. Beide Speicherorte wurden aktualisiert. Prüfen Sie das Ziel, bevor Sie es erneut versuchen.",
       "errorOutcomeUnknownSourceDelete": "Das Übertragungsergebnis ist unbekannt: Die Kopie wurde erstellt, aber das Entfernen der Originaldatei konnte nicht bestätigt werden. Beide Speicherorte wurden aktualisiert. Prüfen Sie, ob die Originaldatei entfernt wurde."
     },

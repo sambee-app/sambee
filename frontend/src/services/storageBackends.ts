@@ -158,7 +158,14 @@ abstract class ApiStorageBackend implements StorageBackend {
 
   async create(destination: ResolvedStorageDirectoryLocation, request: StorageCreateRequest): Promise<StorageOperationResult> {
     assertOwned(this.kind, destination.resolvedTarget);
-    await api.createItem(connectionId(destination.target), destination.path, request.name, request.kind);
+    const { name, kind, sessionEpoch } = request;
+    await api.createItem(
+      connectionId(destination.target),
+      destination.path,
+      name,
+      kind,
+      ...(sessionEpoch === undefined ? [] : [{ sessionEpoch }])
+    );
     return COMPLETED;
   }
 
@@ -176,10 +183,13 @@ abstract class ApiStorageBackend implements StorageBackend {
     assertOwned(this.kind, item.resolvedTarget);
     await api.removeFile(connectionId(item.target), item.path);
   }
-  async removeEmptyDirectory(item: ResolvedStorageItemLocation): Promise<StorageEmptyDirectoryRemovalResult> {
+  async removeEmptyDirectory(
+    item: ResolvedStorageItemLocation,
+    options?: Pick<StorageRequestOptions, "sessionEpoch">
+  ): Promise<StorageEmptyDirectoryRemovalResult> {
     assertOwned(this.kind, item.resolvedTarget);
     try {
-      await api.removeEmptyDirectory(connectionId(item.target), item.path);
+      await api.removeEmptyDirectory(connectionId(item.target), item.path, ...(options ? [options] : []));
       return { status: "removed" };
     } catch (error) {
       const detail = isApiError(error) ? error.response?.data?.detail : null;
@@ -206,6 +216,11 @@ abstract class ApiStorageBackend implements StorageBackend {
     const destination = `${request.destination.path}/${name}`.replace(/^\//, "");
     const sourceConnectionId = connectionId(request.source.target);
     const destinationConnectionId = connectionId(request.destination.target);
+    const options = {
+      signal: request.signal,
+      transferAttemptId: request.transferAttemptId,
+      ...(request.sessionEpoch === undefined ? {} : { sessionEpoch: request.sessionEpoch }),
+    };
     if (move) {
       return api.moveItem(
         sourceConnectionId,
@@ -214,7 +229,7 @@ abstract class ApiStorageBackend implements StorageBackend {
         request.idempotencyKey,
         destinationConnectionId,
         request.targetResolutionPolicy,
-        { signal: request.signal, transferAttemptId: request.transferAttemptId }
+        options
       );
     } else {
       return api.copyItem(
@@ -224,7 +239,7 @@ abstract class ApiStorageBackend implements StorageBackend {
         request.idempotencyKey,
         destinationConnectionId,
         request.targetResolutionPolicy,
-        { signal: request.signal, transferAttemptId: request.transferAttemptId }
+        options
       );
     }
   }

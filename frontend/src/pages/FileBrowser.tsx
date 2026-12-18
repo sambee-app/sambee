@@ -70,9 +70,10 @@ import { type KeyboardShortcut, useKeyboardShortcuts } from "../hooks/useKeyboar
 import { type ViewerLeaveGuard, WorkspaceNavigationGuard } from "../hooks/useRoutedViewerEditing";
 import { useSystemHealthMonitoring } from "../hooks/useSystemHealthMonitoring";
 import { signOutCurrentBrowser } from "../services/accountSession";
-import { authSession } from "../services/authSession";
-import { markBackendAvailable, useBackendAvailability } from "../services/backendAvailability";
+import { AuthSessionError, authSession, MAX_REFRESH_DELAY_MS } from "../services/authSession";
+import { getBackendAvailabilitySnapshot, subscribeBackendAvailability, useBackendAvailability } from "../services/backendAvailability";
 import { subscribeBackendRecoveryConfirmed, subscribeBackendRecoveryReconnect } from "../services/backendRecoveryEvents";
+import { getBackendAuthCheck, getBackendProbeSequence, hasSuccessfulBackendProbe, probeBackend } from "../services/backendRecoveryProbe";
 import { isLocalDrive, mergeConnections } from "../services/backendRouter";
 import { createBrowserContentServices } from "../services/browserContentServices";
 import { loadBrowserRecoverySnapshot, saveBrowserRecoverySnapshot } from "../services/browserRecoverySnapshot";
@@ -86,6 +87,12 @@ import { logger } from "../services/logger";
 import { loginPath } from "../services/oidcAuth";
 import { RECENT_DIRECTORIES_CHANGED_EVENT } from "../services/recentDirectoriesSync";
 import { RECENT_FILES_CHANGED_EVENT } from "../services/recentFilesSync";
+import {
+  getReadyRequestCredentials,
+  getRequestCredentials,
+  invalidateAnonymousAuthPolicy,
+  type RequestCredentials,
+} from "../services/requestCredentials";
 import { scheduleRuntimeWarmup } from "../services/runtimeWarmup";
 import { buildServerWebSocketUrl } from "../services/serverWebsocket";
 import type { ContentTransferResult, TargetResolutionPolicy } from "../services/storageContracts";
@@ -200,14 +207,19 @@ import {
 
 const FULL_ARCHIVE_EXTRACTION_SCOPE: ArchiveExtractionScope = { kind: "archive" };
 
-const SERVER_WEBSOCKET_RECONNECT_DELAYS_MS = [500, 1_000, 2_000, 5_000] as const;
+const SERVER_WEBSOCKET_RECONNECT_DELAYS_MS = [500, 1_000, 2_000, 5_000, 10_000, 20_000, 30_000] as const;
+const SERVER_WEBSOCKET_CONNECT_TIMEOUT_MS = 5_000;
+const SERVER_WEBSOCKET_PONG_TIMEOUT_MS = 2_000;
+const SERVER_WEBSOCKET_PING_MIN_INTERVAL_MS = 250;
+const SERVER_WEBSOCKET_STABILITY_MS = 30_000;
+const WEBSOCKET_POLICY_VIOLATION_CODE = 1008;
 const COMPANION_WEBSOCKET_RECONNECT_DELAY_MS = 5_000;
 const COMPANION_WEBSOCKET_CONNECT_TIMEOUT_MS = 15_000;
 const DIRECTORY_SUBSCRIPTION_ACK_TIMEOUT_MS = 30_000;
 const TRANSFER_NOTICE_AUTOHIDE_MS = NOTICE_DURATION_MS.information;
 
 const COMPANION_STATUS_QUERY_PARAM = "companion_status";
-const IGNORED_REALTIME_MESSAGE_TYPES = new Set(["subscribed", "unsubscribed", "pong"]);
+const IGNORED_REALTIME_MESSAGE_TYPES = new Set(["subscribed", "unsubscribed"]);
 const COPY_MOVE_FILE_CONFLICT_ACTIONS: readonly ConflictResolution[] = ["skip", "overwrite", "overwrite-older", "rename"];
 const COPY_MOVE_DIRECTORY_CONFLICT_ACTIONS: readonly ConflictResolution[] = ["skip", "rename"];
 const TEXT_ENTRY_SELECTOR = 'input, textarea, select, [contenteditable="true"]';
@@ -317,7 +329,7 @@ type RealtimeMessage =
   | { type: "directory_changed"; change: DirectoryChange }
   | { type: "subscribed" | "subscription_error"; change: DirectoryChange; requestId: string; code?: string }
   | { type: "transfer_progress"; transferAttemptId: string; bytesTransferred: number; totalBytes: number | null; itemName: string }
-  | { type: "ignored" };
+  | { type: "pong" | "ignored" };
 
 function parseRealtimeMessage(rawMessage: unknown): RealtimeMessage | null {
   if (typeof rawMessage !== "string") {
@@ -343,6 +355,7 @@ function parseRealtimeMessage(rawMessage: unknown): RealtimeMessage | null {
         code: typeof message["code"] === "string" ? message["code"] : undefined,
       };
     }
+    if (message["type"] === "pong") return { type: "pong" };
     if (typeof message["type"] === "string" && IGNORED_REALTIME_MESSAGE_TYPES.has(message["type"])) {
       return { type: "ignored" };
     }
@@ -572,6 +585,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
 
   const [connections, setConnections] = useState<Connection[]>(() => initialRecoverySnapshotRef.current?.connections ?? []);
   const [loadingConnections, setLoadingConnections] = useState(() => initialRecoverySnapshotRef.current === null);
+  const [bootstrapConnectionError, setBootstrapConnectionError] = useState<string | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const mobileMenuTriggerRef = React.useRef<HTMLElement | null>(null);
   const [systemHealthDialogOpen, setSystemHealthDialogOpen] = useState(false);
@@ -769,6 +783,24 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
   const [treeConflictAllowsApplyToAll, setTreeConflictAllowsApplyToAll] = useState(false);
   /** Ref holding the resolve function of a Promise used to pause the processing loop while the conflict dialog is open. */
   const conflictResolveRef = React.useRef<((value: ConflictDecision | null) => void) | null>(null);
+  const resolveCopyMoveConflict = useCallback((decision: ConflictDecision | null) => {
+    const resolve = conflictResolveRef.current;
+    conflictResolveRef.current = null;
+    resolve?.(decision);
+  }, []);
+
+  useEffect(() => {
+    const unsubscribe = authSession.subscribeToIdentity(() => {
+      setConflictDialogOpen(false);
+      setConflictInfo(null);
+      setTreeConflictAllowsApplyToAll(false);
+      resolveCopyMoveConflict(null);
+    });
+    return () => {
+      unsubscribe();
+      resolveCopyMoveConflict(null);
+    };
+  }, [resolveCopyMoveConflict]);
 
   // ──────────────────────────────────────────────────────────────────────────
   // Dual-Pane State
@@ -834,10 +866,6 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
   const workspaceRef = React.useRef<WorkspaceViewerHandle | null>(null);
 
   // WebSocket for real-time directory updates (server)
-  const wsRef = React.useRef<WebSocket | null>(null);
-  const reconnectTimeoutRef = React.useRef<number | null>(null);
-  const serverReconnectAttemptRef = React.useRef(0);
-  const triggerServerReconnectRef = React.useRef<(reason: string) => void>(() => undefined);
   const [serverDirectoryWs, setServerDirectoryWs] = useState<WebSocket | null>(null);
   const serverAppliedSubscriptionsRef = React.useRef<Map<string, DirectorySubscription>>(new Map());
   const subscriptionRequestsRef = React.useRef(new Map<string, { socket: WebSocket; requestId: string; timeoutId: number }>());
@@ -1479,32 +1507,21 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
     }
   }, [leftPane, paneMode, rightPane]);
 
-  const previousBackendStatusRef = React.useRef(backendAvailability.status);
+  const refreshPanesOnAvailability = React.useEffectEvent(refreshVisiblePanesAfterRecovery);
 
   useEffect(() => {
-    const previousStatus = previousBackendStatusRef.current;
-    previousBackendStatusRef.current = backendAvailability.status;
-
-    if (backendAvailability.status !== "available") {
-      return;
-    }
-
-    if (previousStatus === "available") {
-      return;
-    }
-
-    refreshVisiblePanesAfterRecovery();
-  }, [backendAvailability.status, refreshVisiblePanesAfterRecovery]);
-
-  useEffect(() => {
-    return subscribeBackendRecoveryReconnect(({ reason }) => {
-      triggerServerReconnectRef.current(reason);
+    let previousStatus = getBackendAvailabilitySnapshot().status;
+    return subscribeBackendAvailability(() => {
+      const currentStatus = getBackendAvailabilitySnapshot().status;
+      const recovered = currentStatus === "available" && previousStatus !== "available";
+      previousStatus = currentStatus;
+      if (recovered) refreshPanesOnAvailability();
     });
   }, []);
 
   useEffect(() => {
-    return subscribeBackendRecoveryConfirmed(() => {
-      refreshVisiblePanesAfterRecovery();
+    return subscribeBackendRecoveryConfirmed(({ availabilityChanged }) => {
+      if (!availabilityChanged) refreshVisiblePanesAfterRecovery();
     });
   }, [refreshVisiblePanesAfterRecovery]);
 
@@ -2086,6 +2103,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
       try {
         if (!preserveVisibleUi) {
           setLoadingConnections(true);
+          setBootstrapConnectionError(null);
         }
 
         const token = authSession.getAccessToken();
@@ -2125,12 +2143,12 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
           if (err.response?.status === 401) {
             requestLogin();
           } else if (err.response?.status === 403) {
-            leftPane.setError("Access denied. Please contact an administrator to configure connections.");
+            setBootstrapConnectionError("Access denied. Please contact an administrator to configure connections.");
           } else {
-            leftPane.setError("Failed to load connections. Please try again.");
+            setBootstrapConnectionError(t("settings.connectionManagement.notifications.loadFailed"));
           }
         } else {
-          leftPane.setError("Failed to load connections. Please try again.");
+          setBootstrapConnectionError(t("settings.connectionManagement.notifications.loadFailed"));
         }
       } finally {
         if (workspaceMountedRef.current && !preserveVisibleUi && !bootstrapNeedsReconcile) {
@@ -2138,7 +2156,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
         }
       }
     },
-    [getLocation, isWorkspaceCopy, navigate]
+    [getLocation, isWorkspaceCopy, navigate, t]
   );
 
   // ──────────────────────────────────────────────────────────────────────────
@@ -2298,19 +2316,6 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
   // WebSocket Real-Time Updates
   // ──────────────────────────────────────────────────────────────────────────
 
-  /**
-   * WebSocket connection for real-time directory change notifications.
-   * Features:
-   * - Automatic reconnection with an adaptive backoff ladder on disconnect
-   * - Cache invalidation when remote changes detected
-   * - Selective directory subscription based on current path
-   *
-   * The socket is tracked in a local variable (`activeWs`) rather than only
-   * in `wsRef`, because `wsRef.current` is set inside the async `onopen`
-   * callback. If cleanup runs before `onopen` fires (React StrictMode
-   * double-mount or Vite HMR), `wsRef.current` would still be `null` and
-   * the socket would leak. `disposed` prevents reconnection after unmount.
-   */
   const handleRealtimeDirectoryChange = (change: DirectoryChange) => {
     const deferReload = deferDirectoryChange(change.connectionId, change.path);
     leftPane.handleDirectoryChanged(change, { invalidateOnly: deferReload });
@@ -2368,70 +2373,134 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
     socket.send(JSON.stringify({ action: "subscribe", connection_id: sub.connectionId, path: sub.path, request_id: requestId }));
   });
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: WebSocket created once on mount. handleDirectoryChanged refs are stable.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: The server notification owner lives for the workspace. Its pane handlers use stable refs.
   useEffect(() => {
-    let disposed = false;
-    let activeWs: WebSocket | null = null;
+    interface Attempt {
+      socket: WebSocket;
+      credentials: RequestCredentials;
+      connectDeadline: number;
+      connectTimer?: number;
+      expiryTimer?: number;
+      pingTimer?: number;
+      pingDeadline?: number;
+      lastPingAt?: number;
+      openedAt?: number;
+    }
 
-    const clearReconnectTimer = () => {
-      if (reconnectTimeoutRef.current !== null) {
-        window.clearTimeout(reconnectTimeoutRef.current);
-        reconnectTimeoutRef.current = null;
+    const lifetime = new AbortController();
+    let activeAttempt: Attempt | null = null;
+    let preparation: AbortController | null = null;
+    let queuedWake: string | null = null;
+    let retryTimer: number | null = null;
+    let failures = 0;
+    let backendAvailable = getBackendAvailabilitySnapshot().status === "available";
+    let requiredProbeSequence = backendAvailable ? null : getBackendProbeSequence();
+
+    const scheduleRetry = (reason: string, countFailure = true) => {
+      if (lifetime.signal.aborted || retryTimer !== null) return;
+      const delay = SERVER_WEBSOCKET_RECONNECT_DELAYS_MS[Math.min(failures, SERVER_WEBSOCKET_RECONNECT_DELAYS_MS.length - 1)];
+      if (countFailure) failures += 1;
+      retryTimer = window.setTimeout(() => {
+        retryTimer = null;
+        wake(reason);
+      }, delay);
+    };
+
+    const clearAttempt = (attempt: Attempt) => {
+      if (activeAttempt !== attempt) return;
+      activeAttempt = null;
+      const { socket } = attempt;
+      window.clearTimeout(attempt.connectTimer);
+      window.clearTimeout(attempt.expiryTimer);
+      window.clearTimeout(attempt.pingTimer);
+      socket.onopen = null;
+      socket.onclose = null;
+      socket.onerror = null;
+      socket.onmessage = null;
+      clearSocketSubscriptions(socket);
+      serverAppliedSubscriptionsRef.current = new Map();
+      setServerDirectoryWs((current) => (current === socket ? null : current));
+      if (socket.readyState === WebSocket.CONNECTING || socket.readyState === WebSocket.OPEN) socket.close();
+    };
+
+    const failAttempt = (attempt: Attempt, reason: string, policyViolation = false) => {
+      if (activeAttempt !== attempt) return;
+      if (attempt.openedAt !== undefined && Date.now() - attempt.openedAt >= SERVER_WEBSOCKET_STABILITY_MS) failures = 0;
+      if (attempt.credentials.token === null && (attempt.openedAt === undefined || policyViolation)) {
+        invalidateAnonymousAuthPolicy();
+      }
+      requiredProbeSequence = getBackendProbeSequence();
+      clearAttempt(attempt);
+      logger.warn("WebSocket disconnected; retry scheduled", { reason }, "websocket");
+      scheduleRetry(reason);
+    };
+
+    const hasAccess = ({ credentials: { epoch, token, deadline } }: Attempt) =>
+      authSession.getIdentity().epoch === epoch &&
+      (deadline === null || deadline > Date.now()) &&
+      (token === null ? getReadyRequestCredentials(epoch)?.token === null : authSession.getAccessToken() !== null);
+
+    const armExpiry = (attempt: Attempt) => {
+      if (activeAttempt !== attempt || attempt.credentials.deadline === null) return;
+      const remaining = attempt.credentials.deadline - Date.now();
+      if (remaining <= 0) {
+        wake("credential-expiry");
+      } else {
+        attempt.expiryTimer = window.setTimeout(() => armExpiry(attempt), Math.min(remaining, MAX_REFRESH_DELAY_MS));
       }
     };
 
-    const scheduleReconnect = (reason: string, immediate = false) => {
-      if (disposed) {
-        return;
-      }
-
-      clearReconnectTimer();
-      const delayMs = immediate
-        ? 0
-        : SERVER_WEBSOCKET_RECONNECT_DELAYS_MS[
-            Math.min(serverReconnectAttemptRef.current, SERVER_WEBSOCKET_RECONNECT_DELAYS_MS.length - 1)
-          ];
-
-      if (!immediate) {
-        serverReconnectAttemptRef.current += 1;
-      }
-
-      reconnectTimeoutRef.current = window.setTimeout(() => {
-        reconnectTimeoutRef.current = null;
-        connectWebSocket(reason);
-      }, delayMs);
-    };
-
-    const connectWebSocket = (reason = "initial") => {
-      if (disposed) return;
-
-      clearReconnectTimer();
-
-      const accessToken = authSession.getAccessToken();
-      const wsUrl = buildServerWebSocketUrl(window.location, accessToken);
+    const openConnection = (credentials: RequestCredentials, reason: string) => {
+      const wsUrl = buildServerWebSocketUrl(window.location, credentials.token);
       const wsLogUrl = getSafeWebSocketLogUrl(wsUrl);
 
       logger.info("Connecting to WebSocket", { wsUrl: wsLogUrl, reason }, "websocket");
-      const ws = new WebSocket(wsUrl);
-      activeWs = ws;
+      let ws: WebSocket;
+      try {
+        ws = new WebSocket(wsUrl);
+      } catch {
+        if (credentials.token === null) invalidateAnonymousAuthPolicy();
+        requiredProbeSequence = getBackendProbeSequence();
+        logger.warn("Could not start the WebSocket connection", { wsUrl: wsLogUrl }, "websocket");
+        scheduleRetry("socket-construction");
+        return;
+      }
+      const attempt: Attempt = { socket: ws, credentials, connectDeadline: Date.now() + SERVER_WEBSOCKET_CONNECT_TIMEOUT_MS };
+      activeAttempt = attempt;
+      attempt.connectTimer = window.setTimeout(() => failAttempt(attempt, "connect-timeout"), SERVER_WEBSOCKET_CONNECT_TIMEOUT_MS);
+      armExpiry(attempt);
 
       ws.onopen = () => {
-        if (disposed || activeWs !== ws) {
-          ws.close();
+        if (activeAttempt !== attempt) return;
+        if (!hasAccess(attempt) || Date.now() >= attempt.connectDeadline) {
+          wake("late-open");
           return;
         }
-        serverReconnectAttemptRef.current = 0;
-        markBackendAvailable();
+        window.clearTimeout(attempt.connectTimer);
+        attempt.openedAt = Date.now();
+        if (backendAvailable) requiredProbeSequence = null;
         logger.info("WebSocket connected", { wsUrl: wsLogUrl }, "websocket");
-        wsRef.current = ws;
         setServerDirectoryWs(ws);
       };
 
       ws.onmessage = (event) => {
-        if (disposed || activeWs !== ws) return;
+        if (activeAttempt !== attempt || attempt.openedAt === undefined) return;
+        if (!hasAccess(attempt)) {
+          wake("credentials-changed");
+          return;
+        }
         const message = parseRealtimeMessage(event.data);
         if (!message) {
           logger.warn("Ignoring malformed WebSocket message", undefined, "websocket");
+          return;
+        }
+        if (message.type === "pong") {
+          if (attempt.pingDeadline !== undefined && Date.now() >= attempt.pingDeadline) {
+            failAttempt(attempt, "pong-timeout");
+            return;
+          }
+          window.clearTimeout(attempt.pingTimer);
+          attempt.pingDeadline = undefined;
           return;
         }
         handleSubscriptionReply(ws, message);
@@ -2451,76 +2520,142 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
         }
       };
 
-      ws.onerror = (error) => {
-        if (disposed || activeWs !== ws) {
-          return;
-        }
-        logger.error("WebSocket error", { wsUrl: wsLogUrl, error: String(error) }, "websocket");
-      };
-
-      ws.onclose = () => {
-        clearSocketSubscriptions(ws);
-        if (activeWs !== ws) return;
-        if (disposed) {
-          if (activeWs === ws) {
-            activeWs = null;
-          }
-          wsRef.current = null;
-          serverAppliedSubscriptionsRef.current = new Map();
-          setServerDirectoryWs((current) => (current === ws ? null : current));
-          return;
-        }
-
-        logger.warn("WebSocket disconnected", { wsUrl: wsLogUrl, willReconnect: !disposed }, "websocket");
-        if (activeWs === ws) {
-          activeWs = null;
-        }
-        wsRef.current = null;
-        serverAppliedSubscriptionsRef.current = new Map();
-        setServerDirectoryWs((current) => (current === ws ? null : current));
-
-        if (!disposed) {
-          scheduleReconnect("socket-close");
-        }
-      };
+      ws.onerror = () => failAttempt(attempt, "socket-error");
+      ws.onclose = (event) => failAttempt(attempt, "socket-close", event.code === WEBSOCKET_POLICY_VIOLATION_CODE);
     };
 
-    triggerServerReconnectRef.current = (reason: string) => {
-      if (disposed) {
+    const prepareConnection = async (reason: string) => {
+      const controller = new AbortController();
+      preparation = controller;
+      const { signal } = controller;
+      const { epoch } = authSession.getIdentity();
+      const isAvailable = () => getBackendAvailabilitySnapshot().status === "available";
+      try {
+        const credentials = await getRequestCredentials(epoch, {
+          signal,
+          renew: document.visibilityState === "visible",
+          respectRefreshSchedule: true,
+        });
+        if (signal.aborted || !credentials || !isAvailable()) return;
+
+        const authCheck = getBackendAuthCheck(credentials);
+        if (authCheck === "rejected") return;
+        if (
+          authCheck === "required" ||
+          (requiredProbeSequence !== null && !hasSuccessfulBackendProbe(credentials, requiredProbeSequence))
+        ) {
+          const result = await probeBackend(credentials, signal);
+          if (signal.aborted || !isAvailable()) return;
+          const current = getReadyRequestCredentials(epoch);
+          if (!current || current.token !== credentials.token) {
+            queuedWake ??= "credentials-recheck";
+            return;
+          }
+          if (!result.ok) {
+            if (result.status === 401) {
+              if (credentials.token === null) invalidateAnonymousAuthPolicy();
+              if (document.visibilityState !== "visible") return;
+            }
+            scheduleRetry("probe-failure", false);
+            return;
+          }
+        }
+
+        // The probe can outlast the token, or an outage can start while it is in flight.
+        const current = getReadyRequestCredentials(epoch);
+        if (!current || current.token !== credentials.token || !isAvailable()) return;
+        if (getBackendAuthCheck(current) !== "not-required") return;
+        if (requiredProbeSequence !== null && !hasSuccessfulBackendProbe(current, requiredProbeSequence)) return;
+        openConnection(current, reason);
+      } catch (error) {
+        if (signal.aborted) return;
+        if (error instanceof AuthSessionError) return; // The auth manager owns retry scheduling.
+        logger.warn("Could not check access for the WebSocket connection", { reason }, "websocket");
+        scheduleRetry("access-check-failure", false);
+      } finally {
+        preparation = null;
+        const nextReason = queuedWake;
+        queuedWake = null;
+        if (nextReason !== null) wake(nextReason);
+      }
+    };
+
+    const wake = (reason: string, checkLiveness = false) => {
+      if (lifetime.signal.aborted) return;
+      const attempt = activeAttempt;
+      if (attempt !== null) {
+        if (!hasAccess(attempt)) {
+          clearAttempt(attempt);
+        } else {
+          const now = Date.now();
+          if (attempt.openedAt === undefined && now >= attempt.connectDeadline) {
+            failAttempt(attempt, "connect-timeout");
+          } else if (attempt.pingDeadline !== undefined && now >= attempt.pingDeadline) {
+            failAttempt(attempt, "pong-timeout");
+          } else if (
+            checkLiveness &&
+            document.visibilityState === "visible" &&
+            attempt.socket.readyState === WebSocket.OPEN &&
+            attempt.pingDeadline === undefined &&
+            now - (attempt.lastPingAt ?? -Infinity) >= SERVER_WEBSOCKET_PING_MIN_INTERVAL_MS
+          ) {
+            attempt.lastPingAt = now;
+            attempt.pingDeadline = now + SERVER_WEBSOCKET_PONG_TIMEOUT_MS;
+            attempt.pingTimer = window.setTimeout(() => failAttempt(attempt, "pong-timeout"), SERVER_WEBSOCKET_PONG_TIMEOUT_MS);
+            try {
+              attempt.socket.send(JSON.stringify({ action: "ping" }));
+            } catch {
+              failAttempt(attempt, "ping-failure");
+            }
+          } else if (attempt.socket.readyState === WebSocket.CLOSED || attempt.socket.readyState === WebSocket.CLOSING) {
+            failAttempt(attempt, "socket-closed");
+          }
+          return;
+        }
+      }
+
+      if (retryTimer !== null || !backendAvailable) return;
+      if (preparation !== null) {
+        queuedWake = reason;
         return;
       }
-
-      serverReconnectAttemptRef.current = 0;
-      clearReconnectTimer();
-
-      if (activeWs) {
-        const previousSocket = activeWs;
-        activeWs = null;
-        clearSocketSubscriptions(previousSocket);
-        previousSocket.close();
-        wsRef.current = null;
-        serverAppliedSubscriptionsRef.current = new Map();
-        setServerDirectoryWs(null);
-      }
-
-      scheduleReconnect(reason, true);
+      void prepareConnection(reason);
     };
 
-    scheduleReconnect("initial", true);
+    const handleFocus = () => wake("window-focus", true);
+    const handleVisibility = () => wake("visibility-change", document.visibilityState === "visible");
+    const unsubscribeRecovery = subscribeBackendRecoveryReconnect(({ reason }) => wake(reason, true));
+    const unsubscribeAvailability = subscribeBackendAvailability(() => {
+      const available = getBackendAvailabilitySnapshot().status === "available";
+      if (available === backendAvailable) return;
+      backendAvailable = available;
+      if (!available) {
+        requiredProbeSequence = getBackendProbeSequence();
+        preparation?.abort();
+      } else {
+        wake("backend-available");
+      }
+    });
+    const unsubscribeCredentials = authSession.subscribeToCredentials(() => wake("credentials-changed"));
+    const unsubscribeIdentity = authSession.subscribeToIdentity(() => {
+      preparation?.abort();
+      wake("session-changed");
+    });
+    window.addEventListener("focus", handleFocus);
+    document.addEventListener("visibilitychange", handleVisibility);
+    wake("initial");
 
     return () => {
-      disposed = true;
-      clearReconnectTimer();
-      // Close the locally-tracked socket — works even if onopen hasn't fired yet
-      if (activeWs) {
-        clearSocketSubscriptions(activeWs);
-        activeWs.close();
-        activeWs = null;
-      }
-      wsRef.current = null;
-      serverAppliedSubscriptionsRef.current = new Map();
-      setServerDirectoryWs(null);
-      triggerServerReconnectRef.current = () => undefined;
+      lifetime.abort();
+      preparation?.abort();
+      if (retryTimer !== null) window.clearTimeout(retryTimer);
+      if (activeAttempt) clearAttempt(activeAttempt);
+      unsubscribeAvailability();
+      unsubscribeRecovery();
+      unsubscribeCredentials();
+      unsubscribeIdentity();
+      window.removeEventListener("focus", handleFocus);
+      document.removeEventListener("visibilitychange", handleVisibility);
     };
   }, []);
 
@@ -3228,23 +3363,33 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
       setCopyMoveProgress({ current: 0, total: copyMoveItems.length });
       setTreeConflictAllowsApplyToAll(false);
       const abortController = new AbortController();
+      const sessionEpoch = authSession.getIdentity().epoch;
+      const isCurrentSession = () => authSession.getIdentity().epoch === sessionEpoch;
       copyMoveAbortControllerRef.current = abortController;
       const errors: string[] = [];
       const warnings: string[] = [];
       let effectiveStrategy: CopyMoveConflictPolicy = "ask";
       let conflictCount = 0;
       let operationCancelled = false;
+      let moveChangedDestination = false;
+      let moveRetainedFile = false;
       let outcomeUnknown = false;
       let outcomeUnknownMessage: string = t("fileBrowser.copyMove.errorOutcomeUnknownPublication");
 
       for (let index = 0; index < copyMoveItems.length; index += 1) {
+        if (!isCurrentSession()) {
+          operationCancelled = true;
+          break;
+        }
         const item = copyMoveItems[index]!;
+        const directory = isDirectory(item);
         const request = {
           kind: copyMoveMode,
           source: item.handle,
           destination: copyMoveDestination,
           targetName: destFileName,
           signal: abortController.signal,
+          sessionEpoch,
           onProgress: (bytesTransferred: number, totalBytes: number | null) =>
             setCopyMoveTransferProgress({ bytesTransferred, totalBytes, itemName: item.entry.name }),
           onAttemptStart: (transferAttemptId: string) => {
@@ -3264,6 +3409,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
           _allowedActions: readonly ConflictDecision["resolution"][],
           treeProgress: { completed: number; discovered: number }
         ) => {
+          if (!isCurrentSession()) return null;
           conflictCount += 1;
           setConflictInfo(conflict);
           setConflictProgress({
@@ -3273,17 +3419,18 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
           });
           setTreeConflictAllowsApplyToAll(true);
           try {
-            return await new Promise<ConflictDecision | null>((resolve) => {
+            const decision = await new Promise<ConflictDecision | null>((resolve) => {
               conflictResolveRef.current = resolve;
               setConflictDialogOpen(true);
             });
+            return isCurrentSession() ? decision : null;
           } finally {
             setConflictDialogOpen(false);
             setTreeConflictAllowsApplyToAll(false);
           }
         };
         const execute = (targetResolutionPolicy: TargetResolutionPolicy = effectiveStrategy) =>
-          isDirectory(item)
+          directory
             ? executeTransferTree(
                 {
                   ...request,
@@ -3302,6 +3449,13 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
         const formatTransferFailure = (result: Extract<ContentTransferResult, { status: "failed" }>): string =>
           formatCopyMoveTransferFailure(result, (key) => t(key));
         const applyTransferResult = (result: ContentTransferResult) => {
+          if (copyMoveMode === "move" && result.effects.destination === "mutated") {
+            if (result.status === "cancelled") moveChangedDestination = true;
+            if (result.status === "completed_with_source_retained") {
+              if (directory) moveChangedDestination = true;
+              else moveRetainedFile = true;
+            }
+          }
           if (result.status === "completed" || result.status === "skipped") return;
           if (result.status === "completed_with_source_retained") {
             const warningText = result.error.detail
@@ -3332,7 +3486,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
             errors.push(outcomeUnknownMessage);
             break;
           }
-          if (abortController.signal.aborted) {
+          if (abortController.signal.aborted || !isCurrentSession()) {
             operationCancelled = true;
             break;
           }
@@ -3350,7 +3504,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
                   setConflictDialogOpen(true);
                 });
                 setConflictDialogOpen(false);
-                if (!decision) {
+                if (!decision || !isCurrentSession()) {
                   operationCancelled = true;
                   break;
                 }
@@ -3373,6 +3527,10 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
                 try {
                   applyTransferResult(await execute(targetResolutionPolicyForConflictResolution(decision.resolution)));
                 } catch (retryError) {
+                  if (!isCurrentSession() && !outcomeUnknown) {
+                    operationCancelled = true;
+                    break;
+                  }
                   const retryDetail = isApiError(retryError) ? retryError.response?.data?.detail : null;
                   const retryConflict = typeof retryDetail === "object" && retryDetail !== null ? (retryDetail as ConflictInfo) : null;
                   if (isApiError(retryError) && retryError.response?.status === 409 && retryConflict) {
@@ -3412,9 +3570,19 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
         copyMoveAbortControllerRef.current = null;
       }
       const sourcePane = copyMoveSourcePaneId === "left" ? leftPane : rightPane;
-      refreshCapturedContentLocation(copyMoveDestination);
-      refreshCapturedContentLocation(copyMoveSourceLocation);
+      const sessionChanged = !isCurrentSession();
+      if (!sessionChanged) {
+        refreshCapturedContentLocation(copyMoveDestination);
+        refreshCapturedContentLocation(copyMoveSourceLocation);
+      } else if (!outcomeUnknown) {
+        operationCancelled = true;
+      }
       if (operationCancelled) {
+        if (sessionChanged && moveChangedDestination) {
+          setTransferNotice(t("fileBrowser.copyMove.warningPartialMoveSessionChanged"));
+        } else if (sessionChanged && moveRetainedFile) {
+          setTransferNotice(t("fileBrowser.copyMove.warningSourceRetained"));
+        }
         setConflictInfo(null);
         setCopyMoveError(null);
         setCopyMoveWarning(null);
@@ -3461,10 +3629,9 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
         resolveUploadConflict(decision);
         return;
       }
-      conflictResolveRef.current?.(decision);
-      conflictResolveRef.current = null;
+      resolveCopyMoveConflict(decision);
     },
-    [resolveUploadConflict, uploadConflict]
+    [resolveCopyMoveConflict, resolveUploadConflict, uploadConflict]
   );
 
   const handleConflictCancel = useCallback(() => {
@@ -3472,9 +3639,8 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
       resolveUploadConflict(null);
       return;
     }
-    conflictResolveRef.current?.(null);
-    conflictResolveRef.current = null;
-  }, [resolveUploadConflict, uploadConflict]);
+    resolveCopyMoveConflict(null);
+  }, [resolveCopyMoveConflict, resolveUploadConflict, uploadConflict]);
 
   /** Cancel the copy/move dialog. */
   const handleCopyMoveCancel = useCallback(() => {
@@ -5185,7 +5351,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
           }}
         >
           <FileBrowserAlerts
-            error={leftPane.connectionId ? null : leftPane.error}
+            error={bootstrapConnectionError ?? (leftPane.connectionId ? null : leftPane.error)}
             companionPairingError={leftPane.companionPairingError}
             onOpenLocalDrivesSettings={openLocalDrivesSettings}
             companionLifecycleStatus={companionLifecycleStatus}
@@ -5199,7 +5365,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
                 viewerLeaveGuard.requestLeave({ proceed: () => window.location.reload(), reset: () => {} });
               else window.location.reload();
             }}
-            onRetry={leftPane.handleRefresh}
+            onRetry={bootstrapConnectionError ? () => void loadConnections("bootstrap") : leftPane.handleRefresh}
             onOpenConnectionsSettings={openConnectionsSettings}
           />
 

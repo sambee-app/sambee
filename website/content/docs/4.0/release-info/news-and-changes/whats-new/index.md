@@ -21,6 +21,7 @@ What improved:
 - Protects cross-backend moves with handle-verified file deletion so a source file that changed after it was read is kept instead of silently deleted.
 - Distinguishes outdated Companion versions, blocked reverse-proxy WebSocket upgrades, connection failures, and retained source files with clear, actionable messages.
 - Bounds cross-backend transfer steps and OIDC token refreshes with clear timeouts and responsive pre-commit cancellation on both SMB shares and local drives, so stalled connections fail faster with clearer errors and separate temporary authentication outages from expired sign-ins.
+- Copies and moves between SMB shares and local drives start without waiting for a background sign-in refresh when authentication is already valid. Local Companion steps do not need that refresh.
 
 ### Icons
 
@@ -30,6 +31,7 @@ What improved:
 ### Other Changes
 
 - When opening a new browser tab (<kbd>Ctrl+Alt+T</kbd>), you'll get the same Sambee tabs as in your current Sambee session. If the current Sambee tabs cannot be restored in the new browser tab, it starts with a fresh workspace instead of reopening older tabs.
+- Folder updates recover more reliably after sleep, network outages, and sign-in renewal. Healthy notification connections stay open when you return to a tab. Sambee closes stalled connections and checks access before it tries again.
 
 ## Security
 

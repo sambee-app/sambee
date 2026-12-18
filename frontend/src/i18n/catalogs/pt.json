@@ -1978,6 +1978,7 @@
       "errorAuthTemporarilyUnavailable": "O serviço de autenticação está temporariamente indisponível. Aguarde um momento e tente novamente.",
       "errorPermissionDenied": "Permissão negada no destino. Verifique as permissões de gravação e tente novamente.",
       "warningSourceRetained": "A cópia foi criada no destino e o arquivo original foi mantido.",
+      "warningPartialMoveSessionChanged": "A movimentação foi interrompida porque a sessão de login mudou. Verifique os dois locais antes de tentar novamente.",
       "errorOutcomeUnknownPublication": "O resultado da transferência é desconhecido. Ambos os locais foram atualizados. Verifique o destino antes de tentar novamente.",
       "errorOutcomeUnknownSourceDelete": "O resultado da transferência é desconhecido: a cópia foi concluída, mas não foi possível confirmar a remoção do arquivo original. Ambos os locais foram atualizados. Verifique se o arquivo original foi removido."
     },

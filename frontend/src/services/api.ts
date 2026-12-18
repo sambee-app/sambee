@@ -74,7 +74,14 @@ import { FileType } from "../types";
 import { COMPANION_NATIVE_EDIT_CONTRACT_VERSION } from "../types/companionNativeEdit";
 import type { CompanionSettingsGrant, CompanionSettingsGrantBinding, CompanionSettingsMetadata } from "../types/companionSettings";
 import { randomUuid } from "../utils/randomUuid";
-import { AuthSessionError, authSession, OIDC_REFRESH_REQUEST_TIMEOUT_MS } from "./authSession";
+import {
+  AUTH_DISPATCH_MARGIN_MS,
+  type AuthDispatch,
+  AuthSessionError,
+  authSession,
+  getAuthRejectionCode,
+  OIDC_REFRESH_REQUEST_TIMEOUT_MS,
+} from "./authSession";
 import {
   getBackendAvailabilitySnapshot,
   isBackendConnectivityError,
@@ -112,10 +119,21 @@ import { snapshotRegisteredDrafts } from "./draftRecovery";
 import { COMPANION_SEARCH_UPDATE_REQUIRED, type FilesystemSearchRecord, type FilesystemSearchRequest } from "./filesystemSearchContract";
 import { consumeFilesystemSearchStream } from "./filesystemSearchStream";
 import { logger } from "./logger";
-import { sanitizeReturnPath } from "./oidcAuth";
+import { LOGIN_PATH, loginPath, requireExplicitSignIn } from "./oidcAuth";
 import { setPasswordChangeRequired } from "./passwordChange";
+import {
+  getReadyRequestCredentials,
+  getRequestCredentials,
+  invalidateAnonymousAuthPolicy,
+  type RequestCredentials,
+} from "./requestCredentials";
 import { getSambeeServerUrl } from "./sambeeServerScope";
-import { type ContentTransferResult, ExpiredEditLockError, type TargetResolutionPolicy } from "./storageContracts";
+import {
+  type ContentTransferResult,
+  ExpiredEditLockError,
+  type StorageDispatchOptions,
+  type TargetResolutionPolicy,
+} from "./storageContracts";
 
 export { ExpiredEditLockError } from "./storageContracts";
 
@@ -263,14 +281,126 @@ export function getThemeRequestError(cause: unknown): string {
   return cause instanceof Error ? cause.message : "Could not change the theme. Check the connection and try again.";
 }
 
-export interface CrossBackendTransferOptions {
-  signal?: AbortSignal;
+export interface CrossBackendTransferOptions extends StorageDispatchOptions {
   transferAttemptId?: string;
   onProgress?: (bytesTransferred: number, totalBytes: number | null) => void;
   onUploadSent?: () => void;
 }
 
-type ClientConfig = Pick<AxiosRequestConfig, "headers">;
+type ClientConfig = Pick<AxiosRequestConfig, "headers"> & { _requestSessionEpoch?: number };
+
+function bindStorageDispatch(
+  options?: StorageDispatchOptions
+): Pick<AxiosRequestConfig, "signal"> & Pick<ClientConfig, "_requestSessionEpoch"> {
+  return {
+    ...(options?.signal ? { signal: options.signal } : {}),
+    ...(options?.sessionEpoch !== undefined ? { _requestSessionEpoch: options.sessionEpoch } : {}),
+  };
+}
+
+type TransferDirection = "smb-to-local" | "local-to-smb";
+
+type TransferRequestConfig = AxiosRequestConfig &
+  Pick<ClientConfig, "_requestSessionEpoch"> & {
+    _fixedRequestCredentials?: RequestCredentials;
+    _skipAuthRecovery?: boolean;
+    _transferEpoch?: number;
+  };
+
+type ServerRequestConfig = TransferRequestConfig & {
+  _authDispatch?: AuthDispatch;
+  _oidcExchangePending?: boolean;
+  _oidcRetried?: boolean;
+  _skipProactiveRefresh?: boolean;
+};
+
+interface TransferRequestContext {
+  epoch: number;
+  credentials: RequestCredentials | null;
+}
+
+class TransferCredentialsError extends Error {
+  constructor(
+    message: string,
+    readonly retryable = false,
+    readonly timedOut = false
+  ) {
+    super(message);
+  }
+}
+
+class RawFileDownloadError extends Error {
+  constructor(
+    readonly status: number,
+    statusText: string
+  ) {
+    super(`Download failed (${status}): ${statusText}`);
+  }
+}
+
+function canDispatchCredentials({ epoch, token, deadline }: RequestCredentials): boolean {
+  return token === null
+    ? getReadyRequestCredentials(epoch)?.token === null
+    : deadline !== null && deadline > Date.now() + AUTH_DISPATCH_MARGIN_MS;
+}
+
+function assertTransferDispatch(epoch: number, signal?: AbortSignal, credentials?: RequestCredentials | null): void {
+  signal?.throwIfAborted();
+  if (epoch !== authSession.getIdentity().epoch || (credentials && credentials.epoch !== epoch)) {
+    throw new TransferCredentialsError("The sign-in session changed. Start the transfer again.");
+  }
+  if (credentials && !canDispatchCredentials(credentials)) {
+    throw new TransferCredentialsError("Authentication is not ready. Sign in and try the transfer again.");
+  }
+}
+
+class TransferTiming {
+  private readonly startedAt = performance.now();
+  private readonly phases: TransferPhase[] = [];
+  private readonly durations: Partial<Record<TransferPhase, number>> = {};
+  private active: { phase: TransferPhase; startedAt: number } | null = null;
+  private startupLogged = false;
+
+  constructor(readonly direction: TransferDirection) {}
+
+  enter(phase: TransferPhase): void {
+    this.end();
+    this.phases.push(phase);
+    this.active = { phase, startedAt: performance.now() };
+  }
+
+  end(): void {
+    if (!this.active) return;
+    const { phase, startedAt } = this.active;
+    this.durations[phase] = (this.durations[phase] ?? 0) + performance.now() - startedAt;
+    this.active = null;
+  }
+
+  summary() {
+    const now = performance.now();
+    const durations = { ...this.durations };
+    if (this.active) {
+      const { phase, startedAt } = this.active;
+      durations[phase] = (durations[phase] ?? 0) + now - startedAt;
+    }
+    return {
+      direction: this.direction,
+      phases: [...this.phases],
+      elapsedMs: Math.round(now - this.startedAt),
+      phaseDurationsMs: Object.fromEntries(Object.entries(durations).map(([phase, duration]) => [phase, Math.round(duration)])),
+    };
+  }
+
+  logStartup(milestone: "first_ack" | "empty_file_result", firstBlockAckMs?: number): void {
+    if (this.startupLogged) return;
+    this.startupLogged = true;
+    logger.debug(
+      "Cross-backend transfer startup timing",
+      { ...this.summary(), milestone, ...(firstBlockAckMs === undefined ? {} : { firstBlockAckMs: Math.round(firstBlockAckMs) }) },
+      "file-browser"
+    );
+  }
+}
 
 const EXPIRED_EDIT_LOCK_CODE = "edit_lock_lost";
 
@@ -440,24 +570,27 @@ function isPublicAuthRequest(url: string): boolean {
   }
 }
 
-export function startControlledReauthentication(): void {
+function prepareControlledReauthentication(): void {
   if (oidcExchangePending) return;
-  controlledReauthenticationInProgress = true;
   clearBrowserRecoverySnapshot();
   snapshotRegisteredDrafts();
-  if (window.location.pathname !== "/login") {
-    window.location.assign(
-      `/login?return_path=${encodeURIComponent(sanitizeReturnPath(window.location.pathname + window.location.search))}`
-    );
+}
+
+function redirectForControlledReauthentication(method?: "password"): void {
+  if (oidcExchangePending) return;
+  if (method === "password") requireExplicitSignIn();
+  controlledReauthenticationInProgress = true;
+  if (window.location.pathname !== LOGIN_PATH) {
+    window.location.assign(loginPath(window.location.pathname + window.location.search));
   }
 }
 
-authSession.setReauthenticationHandler(startControlledReauthentication);
-
-function isConfirmedOidcReauthentication(error: AxiosError): boolean {
-  const data = error.response?.data as { detail?: { code?: string } } | undefined;
-  return data?.detail?.code === "oidc_reauthentication_required";
+export function startControlledReauthentication(): void {
+  prepareControlledReauthentication();
+  redirectForControlledReauthentication();
 }
+
+authSession.setReauthenticationHandler(redirectForControlledReauthentication, prepareControlledReauthentication);
 
 function isViewerBlobRequest(config: AxiosError["config"] | undefined): boolean {
   const method = config?.method?.toLowerCase();
@@ -502,33 +635,58 @@ class ApiService {
     // Add auth token to requests
     this.api.interceptors.request.use(
       async (config) => {
-        const requestConfig = config as typeof config & {
-          _oidcExchangePending?: boolean;
-          _skipProactiveRefresh?: boolean;
-        };
+        const requestConfig = config as typeof config & ServerRequestConfig;
         const url = config.url ?? "";
         const publicAuthRequest = isPublicAuthRequest(url);
         const signal = config.signal instanceof AbortSignal ? config.signal : undefined;
+        const epoch = authSession.getIdentity().epoch;
+        const expectedEpoch = requestConfig._requestSessionEpoch;
+        signal?.throwIfAborted();
+        authSession.assertCurrentEpoch(expectedEpoch);
+        const fixed = requestConfig._fixedRequestCredentials;
+        if (fixed) {
+          if (requestConfig._oidcRetried) {
+            if (oidcExchangePending) {
+              throw new AuthSessionError("unauthenticated", "Sign-in started before the read could be retried.");
+            }
+            if (requestConfig._transferEpoch !== undefined) {
+              assertTransferDispatch(requestConfig._transferEpoch, signal, fixed);
+            } else {
+              authSession.assertCurrentEpoch(fixed.epoch);
+              if (!canDispatchCredentials(fixed)) {
+                throw new AuthSessionError("unauthenticated", "Authentication is not ready. Sign in and try the request again.");
+              }
+            }
+          } else {
+            assertTransferDispatch(fixed.epoch, signal, fixed);
+          }
+          requestConfig._authDispatch = { epoch: fixed.epoch, token: fixed.token };
+          requestConfig._oidcExchangePending = oidcExchangePending;
+          if (fixed.token) {
+            config.headers["Authorization"] = `Bearer ${fixed.token}`;
+          } else {
+            delete config.headers["Authorization"];
+          }
+          return config;
+        }
         if (!publicAuthRequest && !oidcExchangePending && !requestConfig._skipProactiveRefresh) {
-          const tokenBeforeRefresh = authSession.getAccessToken();
           try {
             await authSession.refreshIfNeeded(signal ? { signal } : undefined);
           } catch (error) {
-            if (error instanceof AuthSessionError && error.code === "reauthentication-required") {
-              if (!oidcExchangePending && (!authSession.getAccessToken() || authSession.getAccessToken() === tokenBeforeRefresh)) {
-                startControlledReauthentication();
-              }
-              return Promise.reject(error);
-            }
-            if (!(error instanceof AuthSessionError)) {
+            if (!(error instanceof AuthSessionError) || error.code === "reauthentication-required") {
               return Promise.reject(error);
             }
           }
         }
+        signal?.throwIfAborted();
+        if (!publicAuthRequest) authSession.assertCurrentEpoch(expectedEpoch ?? epoch);
         const token = authSession.getAccessToken();
+        requestConfig._authDispatch = { epoch, token };
         requestConfig._oidcExchangePending = oidcExchangePending;
         if (token) {
           config.headers["Authorization"] = `Bearer ${token}`;
+        } else {
+          delete config.headers["Authorization"];
         }
 
         // Log API request
@@ -562,30 +720,29 @@ class ApiService {
         );
         return response;
       },
-      (error: AxiosError) => {
-        const config = error.config as (AxiosRequestConfig & { _oidcRetried?: boolean; _oidcExchangePending?: boolean }) | undefined;
-        const sentAuthorization = error.config?.headers?.get?.("Authorization") ?? error.config?.headers?.Authorization;
-        const obsoleteSession = () => {
-          const currentToken = authSession.getAccessToken();
-          return currentToken !== null && sentAuthorization !== `Bearer ${currentToken}`;
-        };
-        if (error.response?.status === 403 && !obsoleteSession()) {
-          const body = error.response.data as { detail?: { code?: string } } | undefined;
+      async (error: AxiosError) => {
+        const config = error.config as ServerRequestConfig | undefined;
+        const sent = config?._authDispatch;
+        const signal = config?.signal instanceof AbortSignal ? config.signal : undefined;
+        const obsoleteSession = () => !sent || authSession.getIdentity().epoch !== sent.epoch;
+        const obsoleteCredentials = () => obsoleteSession() || sent?.token !== authSession.getAccessToken();
+        const status = error.response?.status;
+        if (signal?.aborted || axios.isCancel(error) || error.code === "ERR_CANCELED" || isLocalAbortError(error)) {
+          throw error;
+        }
+        if (status === 403 && !obsoleteCredentials()) {
+          const body = error.response?.data as { detail?: { code?: string } } | undefined;
           if (body?.detail?.code === "password_change_required") {
             setPasswordChangeRequired(true);
             return Promise.reject(error);
           }
         }
-        if (error.response?.status === 401 && (oidcExchangePending || config?._oidcExchangePending || obsoleteSession())) {
+        if (status === 401 && (oidcExchangePending || config?._oidcExchangePending || obsoleteCredentials())) {
           return Promise.reject(error);
         }
         const backendSnapshot = getBackendAvailabilitySnapshot();
         const viewerBlobRequest = isViewerBlobRequest(error.config);
         const suppressViewerBlobErrorLog = viewerBlobRequest && isBackendConnectivityError(error);
-
-        if (axios.isCancel(error) || error.code === "ERR_CANCELED" || isLocalAbortError(error)) {
-          return Promise.reject(error);
-        }
 
         if (!viewerBlobRequest && isBackendConnectivityError(error)) {
           if (backendSnapshot.status === "unavailable") {
@@ -601,8 +758,6 @@ class ApiService {
           }
         }
 
-        const requestId = logger.extractRequestId(error.response?.headers as Record<string, string>);
-
         // Log the error with context
         if (!suppressViewerBlobErrorLog) {
           logger.error(
@@ -617,60 +772,36 @@ class ApiService {
             "api"
           );
         }
-        if (error.response?.status === 401) {
-          const confirmedOidcReauthentication = isConfirmedOidcReauthentication(error);
-          if (backendSnapshot.recoveryLock && !confirmedOidcReauthentication) {
-            logger.warn(
-              "Suppressing logout redirect during backend recovery",
-              {
-                url: error.config?.url,
-                requestId,
-              },
-              "api"
-            );
-            return Promise.reject(error);
-          }
-
+        if (status === 401 && config && sent && !isPublicAuthRequest(config.url ?? "")) {
+          if (sent.token === null) invalidateAnonymousAuthPolicy();
+          if (config._skipAuthRecovery || sent.token === null) throw error;
+          if (!authSession.canRecoverRejectedAccess(sent, getAuthRejectionCode(error.response?.data))) throw error;
           const method = config?.method?.toLowerCase();
           const safeMethod = method === "get" || method === "head" || method === "options";
-          const url = config?.url ?? "";
-          const publicAuthRequest = isPublicAuthRequest(url);
-          if (!publicAuthRequest && confirmedOidcReauthentication) {
-            startControlledReauthentication();
-            return Promise.reject(error);
-          }
-          if (safeMethod && !publicAuthRequest && config !== undefined && !config._oidcRetried) {
-            const retryConfig = config;
-            const signal = retryConfig.signal instanceof AbortSignal ? retryConfig.signal : undefined;
-            const createSignalAbortError = () =>
-              signal?.reason instanceof DOMException && signal.reason.name === "AbortError"
-                ? signal.reason
-                : new DOMException("The operation was aborted.", "AbortError");
-            if (signal?.aborted) {
-              return Promise.reject(createSignalAbortError());
-            }
-            return authSession.requestRefresh(signal ? { signal } : undefined).then(
-              () => {
-                if (signal?.aborted) return Promise.reject(createSignalAbortError());
-                if (obsoleteSession() || oidcExchangePending) return Promise.reject(error);
-                retryConfig._oidcRetried = true;
-                return this.api.request(retryConfig);
-              },
-              (refreshError: unknown) => {
-                if (signal?.aborted || isLocalAbortError(refreshError)) {
-                  return Promise.reject(isLocalAbortError(refreshError) ? refreshError : createSignalAbortError());
+          if (safeMethod && !config._oidcRetried && !backendSnapshot.recoveryLock) {
+            try {
+              await authSession.requestRefresh(signal ? { signal } : undefined);
+            } catch (refreshError) {
+              signal?.throwIfAborted();
+              if (isLocalAbortError(refreshError)) throw refreshError;
+              if (!obsoleteSession() && !oidcExchangePending) {
+                if (refreshError instanceof AuthSessionError && refreshError.code === "refresh-uncertain") {
+                  authSession.canRecoverRejectedAccess(sent);
                 }
-                if (obsoleteSession() || oidcExchangePending) return Promise.reject(error);
-                if (
-                  refreshError instanceof AuthSessionError &&
-                  (refreshError.code === "transient" || (refreshError.code === "refresh-uncertain" && authSession.hasUsableAccessToken()))
-                ) {
-                  return Promise.reject(error);
-                }
-                startControlledReauthentication();
-                return Promise.reject(error);
+                logger.warn(
+                  "Cannot renew credentials for the rejected read",
+                  { code: refreshError instanceof AuthSessionError ? refreshError.code : "unexpected" },
+                  "auth"
+                );
               }
-            );
+              throw error;
+            }
+            signal?.throwIfAborted();
+            const credentials = getReadyRequestCredentials(sent.epoch);
+            if (oidcExchangePending || !credentials?.token || credentials.token === sent.token) throw error;
+            config._oidcRetried = true;
+            config._fixedRequestCredentials = credentials;
+            return this.api.request(config);
           }
         }
         return Promise.reject(error);
@@ -683,7 +814,14 @@ class ApiService {
       timeout: 10_000,
     });
     this.companionApi.interceptors.request.use(async (config) => {
-      Object.assign(config.headers, await companionSession.getSigningHeaders(config.method ?? "GET", this.companionApi.getUri(config)));
+      const { _transferEpoch: epoch, _requestSessionEpoch: expectedEpoch } = config as typeof config & TransferRequestConfig;
+      const signal = config.signal instanceof AbortSignal ? config.signal : undefined;
+      authSession.assertCurrentEpoch(expectedEpoch);
+      if (epoch !== undefined) assertTransferDispatch(epoch, signal);
+      const headers = await companionSession.getSigningHeaders(config.method ?? "GET", this.companionApi.getUri(config));
+      authSession.assertCurrentEpoch(expectedEpoch);
+      if (epoch !== undefined) assertTransferDispatch(epoch, signal);
+      Object.assign(config.headers, headers);
       this.companionRequestStarts.set(config, performance.now());
       return config;
     });
@@ -788,7 +926,6 @@ class ApiService {
     formData.append("password", password);
 
     const response = await this.api.post<AuthToken>("/auth/token", formData);
-    authSession.setAuthenticated(response.data, false);
 
     logger.info(
       "Login successful",
@@ -1333,7 +1470,7 @@ class ApiService {
   async listDirectory(
     connectionId: string,
     path: string = "",
-    options?: { signal?: AbortSignal; timeoutMs?: number }
+    options?: StorageDispatchOptions & { timeoutMs?: number }
   ): Promise<DirectoryListing> {
     const segment = getBrowseSegment(connectionId);
     const { client, extraConfig } = await this.getClientConfig(connectionId);
@@ -1341,7 +1478,7 @@ class ApiService {
       ...extraConfig,
       params: { path },
       timeout: options?.timeoutMs ?? DIRECTORY_LIST_REQUEST_TIMEOUT_MS,
-      ...(options?.signal ? { signal: options.signal } : {}),
+      ...bindStorageDispatch(options),
     });
     return response.data;
   }
@@ -1767,17 +1904,22 @@ class ApiService {
   async getFileInfo(
     connectionId: string,
     path: string,
-    options: { signal?: AbortSignal; skipProactiveRefresh?: boolean } = {}
+    options: StorageDispatchOptions & { transfer?: TransferRequestContext; skipAuthRecovery?: boolean } = {}
   ): Promise<FileInfo> {
     const segment = getBrowseSegment(connectionId);
     const { client, extraConfig } = await this.getClientConfig(connectionId);
-    const requestConfig: AxiosRequestConfig & { _skipProactiveRefresh?: boolean } = {
+    const { transfer, signal } = options;
+    if (transfer) assertTransferDispatch(transfer.epoch, signal, transfer.credentials);
+    const requestConfig: TransferRequestConfig = {
       ...extraConfig,
       params: { path },
-      signal: options.signal,
-      ...(options.skipProactiveRefresh ? { _skipProactiveRefresh: true } : {}),
+      ...bindStorageDispatch(options),
+      ...(transfer?.credentials ? { _fixedRequestCredentials: transfer.credentials } : {}),
+      ...(transfer ? { _transferEpoch: transfer.epoch } : {}),
+      ...(options.skipAuthRecovery ? { _skipAuthRecovery: true } : {}),
     };
-    const response = await client.get<FileInfo>(`/browse/${segment}/info`, requestConfig);
+    const request = client.get<FileInfo>(`/browse/${segment}/info`, requestConfig);
+    const response = await (transfer ? raceWithAbortSignal(request, signal) : request);
     return response.data;
   }
 
@@ -1858,12 +2000,13 @@ class ApiService {
   }
 
   /** Remove a directory only when it contains no entries. */
-  async removeEmptyDirectory(connectionId: string, path: string): Promise<void> {
+  async removeEmptyDirectory(connectionId: string, path: string, options?: StorageDispatchOptions): Promise<void> {
     const segment = getBrowseSegment(connectionId);
     const { client, extraConfig } = await this.getClientConfig(connectionId);
     await client.delete(`/browse/${segment}/empty-directory`, {
       ...extraConfig,
       params: { path },
+      ...bindStorageDispatch(options),
     });
   }
 
@@ -1891,7 +2034,13 @@ class ApiService {
    *
    * Returns the FileInfo for the newly created item.
    */
-  async createItem(connectionId: string, parentPath: string, name: string, type: "file" | "directory"): Promise<FileInfo> {
+  async createItem(
+    connectionId: string,
+    parentPath: string,
+    name: string,
+    type: "file" | "directory",
+    options?: StorageDispatchOptions
+  ): Promise<FileInfo> {
     const segment = getBrowseSegment(connectionId);
     const { client, extraConfig } = await this.getClientConfig(connectionId);
     const response = await client.post<FileInfo>(
@@ -1901,7 +2050,7 @@ class ApiService {
         name,
         type,
       },
-      extraConfig
+      { ...extraConfig, ...bindStorageDispatch(options) }
     );
     return response.data;
   }
@@ -1920,7 +2069,7 @@ class ApiService {
     idempotencyKey: string,
     destConnectionId?: string,
     targetResolutionPolicy: TargetResolutionPolicy = "ask",
-    options: Pick<CrossBackendTransferOptions, "signal" | "transferAttemptId"> = {}
+    options: StorageDispatchOptions & Pick<CrossBackendTransferOptions, "transferAttemptId"> = {}
   ): Promise<ContentTransferResult> {
     if (destConnectionId && this.isCrossBackendTransfer(connectionId, destConnectionId)) {
       return this.transferAcrossBackends("copy", connectionId, sourcePath, destConnectionId, destPath, targetResolutionPolicy, options);
@@ -1939,8 +2088,8 @@ class ApiService {
         idempotency_key: idempotencyKey,
         transfer_attempt_id: transferAttemptId,
       },
-      { ...extraConfig, signal: options.signal },
-      () => this.cancelTransferAttempt(client, segment, transferAttemptId, extraConfig)
+      { ...extraConfig, ...bindStorageDispatch(options) },
+      () => this.cancelTransferAttempt(client, segment, transferAttemptId, { ...extraConfig, _requestSessionEpoch: options.sessionEpoch })
     );
   }
 
@@ -1952,7 +2101,7 @@ class ApiService {
     idempotencyKey: string,
     destConnectionId?: string,
     targetResolutionPolicy: TargetResolutionPolicy = "ask",
-    options: Pick<CrossBackendTransferOptions, "signal" | "transferAttemptId"> = {}
+    options: StorageDispatchOptions & Pick<CrossBackendTransferOptions, "transferAttemptId"> = {}
   ): Promise<ContentTransferResult> {
     if (destConnectionId && this.isCrossBackendTransfer(connectionId, destConnectionId)) {
       return this.transferAcrossBackends("move", connectionId, sourcePath, destConnectionId, destPath, targetResolutionPolicy, options);
@@ -1971,45 +2120,32 @@ class ApiService {
         idempotency_key: idempotencyKey,
         transfer_attempt_id: transferAttemptId,
       },
-      { ...extraConfig, signal: options.signal },
-      () => this.cancelTransferAttempt(client, segment, transferAttemptId, extraConfig)
+      { ...extraConfig, ...bindStorageDispatch(options) },
+      () => this.cancelTransferAttempt(client, segment, transferAttemptId, { ...extraConfig, _requestSessionEpoch: options.sessionEpoch })
     );
   }
 
-  private logTransferFailure(
-    direction: "smb-to-local" | "local-to-smb",
-    phase: TransferPhase,
-    category: TransferErrorCategory,
-    startedAt: number,
-    timedOut = false
-  ): void {
+  private logTransferFailure(timing: TransferTiming, phase: TransferPhase, category: TransferErrorCategory, timedOut = false): void {
     logger.warn(
       "Cross-backend transfer failed",
       {
-        direction,
+        ...timing.summary(),
         phase,
         category,
-        elapsedMs: Math.round(performance.now() - startedAt),
         timedOut,
       },
       "file-browser"
     );
   }
 
-  private logTransferCancellation(
-    direction: "smb-to-local" | "local-to-smb",
-    phase: TransferPhase,
-    startedAt: number,
-    bytesSent: number
-  ): void {
-    const elapsedMs = Math.round(performance.now() - startedAt);
-    if (elapsedMs >= TRANSFER_CANCEL_LOG_THRESHOLD_MS || bytesSent === 0) {
+  private logTransferCancellation(timing: TransferTiming, phase: TransferPhase, bytesSent: number): void {
+    const summary = timing.summary();
+    if (summary.elapsedMs >= TRANSFER_CANCEL_LOG_THRESHOLD_MS || bytesSent === 0) {
       logger.warn(
         "Cross-backend transfer cancelled",
         {
-          direction,
+          ...summary,
           phase,
-          elapsedMs,
           bytesSent,
         },
         "file-browser"
@@ -2018,15 +2154,14 @@ class ApiService {
   }
 
   private createFailedTransferResult(
-    direction: "smb-to-local" | "local-to-smb",
+    timing: TransferTiming,
     category: TransferErrorCategory,
     detail: string,
     phase: TransferPhase,
-    startedAt: number,
     retryable = false,
     timedOut = false
   ): ContentTransferResult {
-    this.logTransferFailure(direction, phase, category, startedAt, timedOut);
+    this.logTransferFailure(timing, phase, category, timedOut);
     return {
       status: "failed",
       replaced: false,
@@ -2035,98 +2170,44 @@ class ApiService {
     };
   }
 
-  private createCancelledTransferResult(
-    direction: "smb-to-local" | "local-to-smb",
-    phase: TransferPhase,
-    startedAt: number,
-    bytesSent: number
-  ): ContentTransferResult {
-    this.logTransferCancellation(direction, phase, startedAt, bytesSent);
+  private createCancelledTransferResult(timing: TransferTiming, phase: TransferPhase, bytesSent: number): ContentTransferResult {
+    this.logTransferCancellation(timing, phase, bytesSent);
     return { status: "cancelled", replaced: false, effects: { source: "unchanged", destination: "unchanged" } };
   }
 
-  private async refreshTransferAuthPrePublication(
-    direction: "smb-to-local" | "local-to-smb",
-    phase: TransferPhase,
-    parentSignal: AbortSignal | undefined,
-    userSignal: AbortSignal | undefined,
-    startedAt: number
-  ): Promise<
-    { outcome: "ok" } | { outcome: "cancelled" } | { outcome: "parent_aborted" } | { outcome: "failed"; result: ContentTransferResult }
-  > {
-    if (userSignal?.aborted) {
-      return { outcome: "cancelled" };
-    }
-    if (parentSignal?.aborted) {
-      return { outcome: "parent_aborted" };
-    }
+  private async getTransferCredentials(
+    epoch: number,
+    signal: AbortSignal | undefined,
+    timing: TransferTiming
+  ): Promise<RequestCredentials> {
+    assertTransferDispatch(epoch, signal);
+    const ready = getReadyRequestCredentials(epoch);
+    if (ready) return ready;
 
-    const authTimed = createTimedSignal(parentSignal, OIDC_REFRESH_REQUEST_TIMEOUT_MS);
+    timing.enter(TRANSFER_PHASES.AUTH_REFRESH);
+    const authTimed = createTimedSignal(signal, OIDC_REFRESH_REQUEST_TIMEOUT_MS);
     try {
-      await authSession.refreshIfNeeded({ signal: authTimed.signal });
+      const credentials = await raceWithAbortSignal(getRequestCredentials(epoch, { signal: authTimed.signal }), authTimed.signal);
+      assertTransferDispatch(epoch, signal, credentials);
+      if (!credentials) {
+        throw new TransferCredentialsError("Authentication is not ready. Sign in and try the transfer again.");
+      }
+      return credentials;
     } catch (error) {
-      if (userSignal?.aborted) {
-        return { outcome: "cancelled" };
-      }
-      if (!authTimed.timedOut() && parentSignal?.aborted) {
-        return { outcome: "parent_aborted" };
-      }
-      const isRefreshUncertain = error instanceof AuthSessionError && error.code === "refresh-uncertain";
-      const isTimeoutOrTransient = authTimed.timedOut() || (error instanceof AuthSessionError && error.code === "transient");
-      if ((isTimeoutOrTransient || isRefreshUncertain) && authSession.hasUsableAccessToken()) {
-        return { outcome: "ok" };
-      }
-      if (!authSession.hasUsableAccessToken() && isTimeoutOrTransient && authSession.getState() !== "refresh-uncertain") {
-        return {
-          outcome: "failed",
-          result: this.createFailedTransferResult(
-            direction,
-            "auth_failed",
-            "The authentication service is temporarily unavailable. Wait a moment and try again.",
-            phase,
-            startedAt,
-            true,
-            authTimed.timedOut()
-          ),
-        };
-      }
-      return {
-        outcome: "failed",
-        result: this.createFailedTransferResult(
-          direction,
-          "auth_failed",
-          error instanceof Error ? error.message : "Authentication refresh failed.",
-          phase,
-          startedAt,
-          false,
-          false
-        ),
-      };
+      assertTransferDispatch(epoch, signal);
+      if (error instanceof TransferCredentialsError) throw error;
+      const retryable = authTimed.timedOut() || !(error instanceof AuthSessionError) || error.code === "transient";
+      throw new TransferCredentialsError(
+        retryable
+          ? "Could not check authentication. Wait a moment and try the transfer again."
+          : "Authentication failed. Sign in and try the transfer again.",
+        retryable,
+        authTimed.timedOut()
+      );
     } finally {
       authTimed.dispose();
+      timing.end();
     }
-
-    if (userSignal?.aborted) {
-      return { outcome: "cancelled" };
-    }
-    if (parentSignal?.aborted) {
-      return { outcome: "parent_aborted" };
-    }
-    if (authSession.getState() === "refresh-uncertain" && !authSession.hasUsableAccessToken()) {
-      return {
-        outcome: "failed",
-        result: this.createFailedTransferResult(
-          direction,
-          "auth_failed",
-          "The OIDC refresh result is uncertain.",
-          phase,
-          startedAt,
-          false,
-          false
-        ),
-      };
-    }
-    return { outcome: "ok" };
   }
 
   /**
@@ -2143,55 +2224,51 @@ class ApiService {
     targetResolutionPolicy: TargetResolutionPolicy = "ask",
     options: CrossBackendTransferOptions = {}
   ): Promise<ContentTransferResult> {
-    const direction = isLocalDrive(sourceConnectionId) ? "local-to-smb" : "smb-to-local";
-    const startedAt = performance.now();
+    const sourceIsLocal = isLocalDrive(sourceConnectionId);
+    const timing = new TransferTiming(sourceIsLocal ? "local-to-smb" : "smb-to-local");
+    const epoch = options.sessionEpoch ?? authSession.getIdentity().epoch;
 
     if (options.signal?.aborted) {
-      return this.createCancelledTransferResult(direction, TRANSFER_PHASES.SOURCE_INFO, startedAt, 0);
-    }
-
-    // Run one bounded pre-request OIDC refresh up front so cold refreshes do not consume the metadata budget.
-    if (!isLocalDrive(sourceConnectionId) || !isLocalDrive(destinationConnectionId)) {
-      const authOutcome = await this.refreshTransferAuthPrePublication(
-        direction,
-        TRANSFER_PHASES.AUTH_REFRESH,
-        options.signal,
-        options.signal,
-        startedAt
-      );
-      if (authOutcome.outcome === "cancelled" || authOutcome.outcome === "parent_aborted") {
-        return this.createCancelledTransferResult(direction, TRANSFER_PHASES.AUTH_REFRESH, startedAt, 0);
-      }
-      if (authOutcome.outcome === "failed") {
-        return authOutcome.result;
-      }
+      return this.createCancelledTransferResult(timing, TRANSFER_PHASES.SOURCE_INFO, 0);
     }
 
     let sourceInfo: FileInfo;
-    const metadataTimed = createTimedSignal(options.signal, TRANSFER_METADATA_TIMEOUT_MS);
+    let phase: TransferPhase = sourceIsLocal ? TRANSFER_PHASES.SOURCE_INFO : TRANSFER_PHASES.AUTH_REFRESH;
+    let metadataTimed: TimedSignal | undefined;
     try {
+      const credentials = sourceIsLocal ? null : await this.getTransferCredentials(epoch, options.signal, timing);
+      phase = TRANSFER_PHASES.SOURCE_INFO;
+      timing.enter(phase);
+      metadataTimed = createTimedSignal(options.signal, TRANSFER_METADATA_TIMEOUT_MS);
       sourceInfo = await this.getFileInfo(sourceConnectionId, sourcePath, {
         signal: metadataTimed.signal,
-        skipProactiveRefresh: authSession.hasUsableAccessToken(),
+        transfer: { epoch, credentials },
       });
+      assertTransferDispatch(epoch, options.signal);
     } catch (error) {
       if (options.signal?.aborted) {
-        return this.createCancelledTransferResult(direction, TRANSFER_PHASES.SOURCE_INFO, startedAt, 0);
+        return this.createCancelledTransferResult(timing, phase, 0);
       }
-      if (metadataTimed.timedOut()) {
+      if (error instanceof TransferCredentialsError) {
+        return this.createFailedTransferResult(timing, "auth_failed", error.message, phase, error.retryable, error.timedOut);
+      }
+      if (!sourceIsLocal && axios.isAxiosError(error) && error.response?.status === 401) {
+        return this.createFailedTransferResult(timing, "auth_failed", "Authentication failed. Sign in and try the transfer again.", phase);
+      }
+      if (metadataTimed?.timedOut()) {
         return this.createFailedTransferResult(
-          direction,
+          timing,
           "source_read_failed",
           "Transfer source timed out while reading the file. Check the source drive or connection and try again.",
-          TRANSFER_PHASES.SOURCE_INFO,
-          startedAt,
+          phase,
           true,
           true
         );
       }
       throw error;
     } finally {
-      metadataTimed.dispose();
+      metadataTimed?.dispose();
+      timing.end();
     }
 
     if (sourceInfo.type === "directory") {
@@ -2221,7 +2298,7 @@ class ApiService {
     }
 
     const { result, sourceFingerprint } = await this.publishTransferOverWebSocket(
-      direction,
+      timing,
       sourceConnectionId,
       sourcePath,
       sourceSize,
@@ -2230,12 +2307,12 @@ class ApiService {
       destinationPath,
       targetResolutionPolicy,
       options,
-      startedAt
+      epoch
     );
     if (kind !== "move" || result.status !== "completed") {
       return result;
     }
-    return this.removeVerifiedSourceFile(direction, sourceConnectionId, sourcePath, sourceFingerprint, result, options.signal, startedAt);
+    return this.removeVerifiedSourceFile(timing, sourceConnectionId, sourcePath, sourceFingerprint, result, options.signal, epoch);
   }
 
   async publishBrowserFile(
@@ -2245,6 +2322,8 @@ class ApiService {
     targetResolutionPolicy: TargetResolutionPolicy = "ask",
     options: CrossBackendTransferOptions = {}
   ): Promise<ContentTransferResult> {
+    const epoch = options.sessionEpoch ?? authSession.getIdentity().epoch;
+    authSession.assertCurrentEpoch(epoch);
     if (!Number.isSafeInteger(file.size) || file.size < 0) throw new Error("Invalid upload file size");
     if (!file.name || file.name === "." || file.name === ".." || /[/\\\0]/.test(file.name)) {
       throw new Error("Invalid upload filename");
@@ -2265,6 +2344,19 @@ class ApiService {
       const headers = await this.getTransferFetchHeaders(destinationConnectionId, "POST", destinationUrl);
       if (options.signal?.aborted) {
         return { status: "cancelled", replaced: false, effects: { source: "unchanged", destination: "unchanged" } };
+      }
+      if (epoch !== authSession.getIdentity().epoch) {
+        return {
+          status: "failed",
+          replaced: false,
+          effects: { source: "unchanged", destination: "unchanged" },
+          error: {
+            code: "transport",
+            category: "auth_failed",
+            detail: "The sign-in session changed. Start the upload again.",
+            retryable: false,
+          },
+        };
       }
       let sent = false;
       const response = await new Promise<Response | null>((resolve) => {
@@ -2315,7 +2407,15 @@ class ApiService {
           ? { status: "outcome_unknown", replaced: false, effects: { source: "unchanged", destination: "unknown" } }
           : { status: "cancelled", replaced: false, effects: { source: "unchanged", destination: "unchanged" } };
       }
-      return await this.resolveTransferResponse(response, destinationConnectionId, destinationPath, sourceInfo, options.signal);
+      if (
+        response.status === 401 &&
+        !isLocalDrive(destinationConnectionId) &&
+        !headers["Authorization"] &&
+        epoch === authSession.getIdentity().epoch
+      ) {
+        invalidateAnonymousAuthPolicy();
+      }
+      return await this.resolveTransferResponse(response, destinationConnectionId, destinationPath, sourceInfo, epoch, options.signal);
     } finally {
       const finishedAt = performance.now();
       logger.debug(
@@ -2358,7 +2458,7 @@ class ApiService {
   }
 
   private async publishTransferOverWebSocket(
-    direction: "smb-to-local" | "local-to-smb",
+    timing: TransferTiming,
     sourceConnectionId: string,
     sourcePath: string,
     expectedSize: number,
@@ -2367,7 +2467,7 @@ class ApiService {
     destinationPath: string,
     targetResolutionPolicy: TargetResolutionPolicy,
     options: CrossBackendTransferOptions,
-    startedAt: number
+    epoch: number
   ): Promise<{ result: ContentTransferResult; sourceFingerprint: string | null }> {
     let phase: TransferPhase = TRANSFER_PHASES.TICKET;
     let bytesSent = 0;
@@ -2380,12 +2480,15 @@ class ApiService {
       timedOut = false
     ): { result: ContentTransferResult; sourceFingerprint: string | null } => ({
       sourceFingerprint: null,
-      result: this.createFailedTransferResult(direction, category, detail, failedPhase, startedAt, retryable, timedOut),
+      result: this.createFailedTransferResult(timing, category, detail, failedPhase, retryable, timedOut),
     });
+
+    const authFailed = (error: TransferCredentialsError, failedPhase: TransferPhase = phase) =>
+      failed("auth_failed", error.message, failedPhase, error.retryable, error.timedOut);
 
     const cancelled = (cancelPhase: TransferPhase = phase): { result: ContentTransferResult; sourceFingerprint: string | null } => ({
       sourceFingerprint: null,
-      result: this.createCancelledTransferResult(direction, cancelPhase, startedAt, bytesSent),
+      result: this.createCancelledTransferResult(timing, cancelPhase, bytesSent),
     });
 
     if (options.signal?.aborted) {
@@ -2396,19 +2499,36 @@ class ApiService {
     const destSegment = getBrowseSegment(destinationConnectionId);
     const ticketUrl = `${destBaseUrl}/browse/${destSegment}/transfer-ws/v1/ticket`;
 
+    let ticketCredentials: RequestCredentials | null = null;
+    if (!isLocalDrive(destinationConnectionId)) {
+      try {
+        ticketCredentials = await this.getTransferCredentials(epoch, options.signal, timing);
+      } catch (error) {
+        if (options.signal?.aborted) return cancelled(TRANSFER_PHASES.AUTH_REFRESH);
+        if (error instanceof TransferCredentialsError) return authFailed(error, TRANSFER_PHASES.AUTH_REFRESH);
+        throw error;
+      }
+    }
+
+    timing.enter(phase);
     let ticketPayload: { ticket?: unknown; max_block_size?: unknown };
     const ticketTimed = createTimedSignal(options.signal, TRANSFER_TICKET_TIMEOUT_MS);
     try {
       let ticketResponse: Response;
       try {
-        const headers = await this.getTransferFetchHeaders(destinationConnectionId, "POST", ticketUrl);
+        assertTransferDispatch(epoch, ticketTimed.signal, ticketCredentials);
+        const headers = ticketCredentials
+          ? this.getCredentialHeaders(ticketCredentials)
+          : await raceWithAbortSignal(this.buildCompanionHeaders("POST", ticketUrl), ticketTimed.signal);
         if (options.signal?.aborted) return cancelled();
         if (ticketTimed.timedOut()) {
           return failed("connection_failed", "Transfer destination timed out while starting the transfer.", phase, true, true);
         }
+        assertTransferDispatch(epoch, ticketTimed.signal, ticketCredentials);
         ticketResponse = await fetch(ticketUrl, { method: "POST", headers, signal: ticketTimed.signal });
-      } catch {
+      } catch (error) {
         if (options.signal?.aborted) return cancelled();
+        if (error instanceof TransferCredentialsError) return authFailed(error);
         if (ticketTimed.timedOut()) {
           return failed("connection_failed", "Transfer destination timed out while starting the transfer.", phase, true, true);
         }
@@ -2416,6 +2536,7 @@ class ApiService {
       }
 
       if (!ticketResponse.ok) {
+        this.handleAnonymousTransferRejection(ticketResponse, ticketCredentials);
         const { detail, message } = await this.parseErrorResponse(ticketResponse, ticketTimed.signal);
         if (options.signal?.aborted) return cancelled();
         if (ticketTimed.timedOut()) {
@@ -2427,10 +2548,9 @@ class ApiService {
           logger.warn(
             "Cross-backend transfer destination requires Companion update",
             {
-              direction,
+              ...timing.summary(),
               phase,
               category: "companion_update_required",
-              elapsedMs: Math.round(performance.now() - startedAt),
               timedOut: false,
             },
             "file-browser"
@@ -2471,14 +2591,24 @@ class ApiService {
       }
     } finally {
       ticketTimed.dispose();
+      timing.end();
     }
 
     if (typeof ticketPayload.ticket !== "string" || !ticketPayload.ticket) {
       return failed("protocol_error", "Transfer destination returned an empty transfer ticket.", phase);
     }
 
+    if (options.signal?.aborted) return cancelled();
+    try {
+      assertTransferDispatch(epoch);
+    } catch (error) {
+      if (error instanceof TransferCredentialsError) return authFailed(error);
+      throw error;
+    }
+
     phase = TRANSFER_PHASES.WS_CONNECT;
     const wsUrl = buildTransferWebSocketUrl(destBaseUrl, destSegment, ticketPayload.ticket);
+    timing.enter(phase);
     const ws = new WebSocket(wsUrl);
     ws.binaryType = "arraybuffer";
 
@@ -2591,6 +2721,7 @@ class ApiService {
         }
       }, TRANSFER_WS_CONNECT_TIMEOUT_MS);
       ws.onopen = () => {
+        if (!openSettled) timing.end();
         opened = true;
         settleOpen("opened");
       };
@@ -2659,32 +2790,22 @@ class ApiService {
       if (!rawResult || typeof rawResult !== "object") {
         return failed("protocol_error", "Transfer destination returned an invalid result.", phase);
       }
+      if (expectedSize === 0) timing.logStartup("empty_file_result");
       if (httpStatus === 409 || (rawResult.status === "failed" && rawResult.error.code === "conflict")) {
         if (options.signal?.aborted) {
           return cancelled();
         }
-        const conflictTimed = createTimedSignal(options.signal, TRANSFER_METADATA_TIMEOUT_MS);
-        let existingFile: FileInfo | null = null;
-        try {
-          existingFile = await this.getFileInfo(destinationConnectionId, destinationPath, {
-            signal: conflictTimed.signal,
-            skipProactiveRefresh: authSession.hasUsableAccessToken(),
-          });
-        } catch {
-          existingFile = null;
-        } finally {
-          conflictTimed.dispose();
-        }
+        const existingFile = await this.getTransferConflictFile(destinationConnectionId, destinationPath, epoch, options.signal);
         if (options.signal?.aborted) {
           return cancelled();
         }
-        if (existingFile) {
+        if (existingFile && epoch === authSession.getIdentity().epoch) {
           throw this.createTransferConflictError(existingFile, sourceInfo);
         }
       }
       const normalized = this.normalizeTransferResult(rawResult);
       if (normalized.status === "failed" && normalized.error.code === "transport" && (category || retryable !== undefined)) {
-        this.logTransferFailure(direction, phase, category ?? "destination_write_failed", startedAt, false);
+        this.logTransferFailure(timing, phase, category ?? "destination_write_failed");
         return {
           sourceFingerprint,
           result: {
@@ -2717,7 +2838,9 @@ class ApiService {
         );
       }
 
+      assertTransferDispatch(epoch);
       phase = TRANSFER_PHASES.AWAIT_READY;
+      timing.enter(phase);
       ws.send(
         JSON.stringify({
           type: "start",
@@ -2753,6 +2876,7 @@ class ApiService {
         return failed("protocol_error", "Transfer destination advertised an invalid block size.", phase);
       }
       const maxBlockSize = Math.min(advertisedLimit, MAX_BINARY_BLOCK_BYTES);
+      timing.end();
 
       const resolveEarlyDestinationEvent = async (
         fingerprint: string | null
@@ -2773,57 +2897,43 @@ class ApiService {
       // Bound the time to produce and send the first WebSocket frame starting at ready.
       armSourceBlockTimer(TRANSFER_SOURCE_BLOCK_DEADLINE_MS);
 
-      // Refresh credentials again if needed before opening the source download stream.
-      phase = TRANSFER_PHASES.AUTH_REFRESH;
-      const postReadyAuth = await this.refreshTransferAuthPrePublication(
-        direction,
-        phase,
-        sourceAbortController.signal,
-        options.signal,
-        startedAt
-      );
-      if (postReadyAuth.outcome === "cancelled") {
-        closeSocketSafely(true);
-        return cancelled();
-      }
-      if (postReadyAuth.outcome === "failed") {
-        closeSocketSafely(true);
-        return { sourceFingerprint: null, result: postReadyAuth.result };
-      }
-      if (postReadyAuth.outcome === "parent_aborted") {
-        if (sourceBlockTimedOut) {
-          closeSocketSafely(true);
-          return failed(
-            "source_read_failed",
-            "Transfer source timed out while reading the file. Check the source drive or connection and try again.",
-            phase,
-            true,
-            true
-          );
-        }
-        const earlyAfterAuth = await resolveEarlyDestinationEvent(null);
-        if (earlyAfterAuth) {
-          closeSocketSafely(false);
-          return earlyAfterAuth;
-        }
-      }
-      if (options.signal?.aborted) {
-        closeSocketSafely(true);
-        return cancelled();
-      }
       const earlyBeforeDownload = await resolveEarlyDestinationEvent(null);
       if (earlyBeforeDownload) {
         closeSocketSafely(false);
         return earlyBeforeDownload;
       }
 
+      let sourceCredentials: RequestCredentials | null = null;
+      if (!isLocalDrive(sourceConnectionId)) {
+        phase = TRANSFER_PHASES.AUTH_REFRESH;
+        try {
+          sourceCredentials = await this.getTransferCredentials(epoch, sourceAbortController.signal, timing);
+        } catch (error) {
+          if (options.signal?.aborted) return cancelled();
+          if (sourceBlockTimedOut) {
+            return failed(
+              "source_read_failed",
+              "Transfer source timed out while reading the file. Check the source drive or connection and try again.",
+              phase,
+              true,
+              true
+            );
+          }
+          const earlyAfterAuth = await resolveEarlyDestinationEvent(null);
+          if (earlyAfterAuth) return earlyAfterAuth;
+          throw error;
+        }
+      }
+
       phase = TRANSFER_PHASES.SOURCE_DOWNLOAD;
+      timing.enter(phase);
       const headersTimed = createTimedSignal(sourceAbortController.signal, TRANSFER_SOURCE_HEADERS_TIMEOUT_MS);
       disposeHeadersSignal = headersTimed.dispose;
       let sourceResponse: Response;
       try {
         sourceResponse = await this.fetchRawFileStream(sourceConnectionId, sourcePath, {
           signal: headersTimed.signal,
+          transfer: { epoch, credentials: sourceCredentials },
         });
         // Keep the parent abort link active for body streaming; clear only the headers deadline timer.
         headersTimed.clearTimer();
@@ -2850,6 +2960,10 @@ class ApiService {
           return earlyOnDownloadError;
         }
         closeSocketSafely(true);
+        if (error instanceof TransferCredentialsError) return authFailed(error);
+        if (!isLocalDrive(sourceConnectionId) && error instanceof RawFileDownloadError && error.status === 401) {
+          return failed("auth_failed", "Authentication failed. Sign in and try the transfer again.", phase);
+        }
         return failed(
           "source_read_failed",
           `Transfer source download failed: ${error instanceof Error ? error.message : "unknown error"}`,
@@ -2864,6 +2978,7 @@ class ApiService {
       }
 
       phase = TRANSFER_PHASES.STREAMING;
+      timing.enter(phase);
       const reader = sourceResponse.body.getReader();
       const pendingParts: Uint8Array[] = [];
       let pendingBytes = 0;
@@ -2871,6 +2986,8 @@ class ApiService {
       const sendBlockAndAwaitAck = async (
         block: Uint8Array
       ): Promise<{ result: ContentTransferResult; sourceFingerprint: string | null } | null> => {
+        if (options.signal?.aborted) return cancelled();
+        assertTransferDispatch(epoch);
         if (block.byteLength === 0 || block.byteLength > maxBlockSize) {
           return failed("protocol_error", "Internal transfer block size out of bounds.", phase);
         }
@@ -2894,6 +3011,7 @@ class ApiService {
         if (reply.data["type"] !== "ack" || reply.data["bytes_received"] !== bytesSent) {
           return failed("protocol_error", "Transfer destination returned an invalid byte acknowledgment.", phase);
         }
+        timing.logStartup("first_ack", performance.now() - sentAt);
         options.onProgress?.(bytesSent, expectedSize);
         // Companion starts its inactivity timer after sending ack; SMB starts receiving while writing the block.
         const nextBlockBudgetMs = isLocalDrive(destinationConnectionId)
@@ -3020,6 +3138,7 @@ class ApiService {
       }
 
       phase = TRANSFER_PHASES.FINISH;
+      timing.enter(phase);
       if (bytesSent !== expectedSize) {
         closeSocketSafely(true);
         return failed(
@@ -3034,6 +3153,7 @@ class ApiService {
         return cancelled();
       }
 
+      assertTransferDispatch(epoch);
       finishSent = true;
       ws.send(JSON.stringify({ type: "finish", bytes_sent: bytesSent }));
 
@@ -3042,10 +3162,9 @@ class ApiService {
         logger.warn(
           "Cross-backend transfer publication confirmation lost",
           {
-            direction,
+            ...timing.summary(),
             phase,
             category: "destination_write_failed",
-            elapsedMs: Math.round(performance.now() - startedAt),
             timedOut: finalEvent.kind === "timeout",
           },
           "file-browser"
@@ -3061,7 +3180,12 @@ class ApiService {
         };
       }
       return await handleServerTerminalMessage(finalEvent.data, sourceFingerprint);
+    } catch (error) {
+      if (!(error instanceof TransferCredentialsError)) throw error;
+      closeSocketSafely(true);
+      return authFailed(error);
     } finally {
+      timing.end();
       clearOpenTimer();
       clearSourceBlockTimer();
       disposeHeadersSignal?.();
@@ -3073,13 +3197,13 @@ class ApiService {
   }
 
   private async removeVerifiedSourceFile(
-    direction: "smb-to-local" | "local-to-smb",
+    timing: TransferTiming,
     sourceConnectionId: string,
     sourcePath: string,
     sourceFingerprint: string | null,
     destinationResult: Extract<ContentTransferResult, { status: "completed" }>,
     signal: AbortSignal | undefined,
-    startedAt: number
+    epoch: number
   ): Promise<ContentTransferResult> {
     const retained = (detail: string): ContentTransferResult => ({
       status: "completed_with_source_retained",
@@ -3092,10 +3216,9 @@ class ApiService {
       logger.warn(
         "Cross-backend move source deletion outcome uncertain",
         {
-          direction,
+          ...timing.summary(),
           phase: TRANSFER_PHASES.REMOVE_SOURCE,
           category: "source_read_failed",
-          elapsedMs: Math.round(performance.now() - startedAt),
           timedOut,
         },
         "file-browser"
@@ -3115,43 +3238,29 @@ class ApiService {
       return retained("The copy succeeded, but the original file could not be verified for removal.");
     }
 
-    if (!isLocalDrive(sourceConnectionId)) {
-      const authTimed = createTimedSignal(signal, OIDC_REFRESH_REQUEST_TIMEOUT_MS);
-      try {
-        await authSession.refreshIfNeeded({ signal: authTimed.signal });
-      } catch (error) {
-        if (signal?.aborted) {
-          return retained("Move was cancelled after destination publication; the original file was kept.");
-        }
-        const canContinueWithCurrentToken =
-          (authTimed.timedOut() ||
-            (error instanceof AuthSessionError && (error.code === "transient" || error.code === "refresh-uncertain"))) &&
-          authSession.hasUsableAccessToken();
-        if (!canContinueWithCurrentToken) {
-          return retained("The copy succeeded, and the original file was kept because authentication could not be refreshed.");
-        }
-      } finally {
-        authTimed.dispose();
-      }
-      if (signal?.aborted) {
-        return retained("Move was cancelled after destination publication; the original file was kept.");
-      }
-      if (authSession.getState() === "refresh-uncertain" && !authSession.hasUsableAccessToken()) {
-        return retained("The copy succeeded, and the original file was kept because authentication could not be refreshed.");
-      }
-    }
-
     const deleteUrl = `${getBaseUrl(sourceConnectionId)}/browse/${getBrowseSegment(sourceConnectionId)}/remove-verified-file`;
+    let credentials: RequestCredentials | null;
     let headers: Record<string, string>;
     try {
-      headers = await this.getTransferFetchHeaders(sourceConnectionId, "POST", deleteUrl);
-    } catch {
-      return retained("The copy succeeded, and the original file was kept because deletion could not be signed.");
-    }
-    if (signal?.aborted) {
-      return retained("Move was cancelled after destination publication; the original file was kept.");
+      assertTransferDispatch(epoch, signal);
+      credentials = isLocalDrive(sourceConnectionId) ? null : await this.getTransferCredentials(epoch, signal, timing);
+      headers = credentials
+        ? this.getCredentialHeaders(credentials)
+        : await raceWithAbortSignal(this.buildCompanionHeaders("POST", deleteUrl), signal);
+      assertTransferDispatch(epoch, signal, credentials);
+    } catch (error) {
+      if (signal?.aborted) return retained("Move was cancelled after destination publication; the original file was kept.");
+      if (epoch !== authSession.getIdentity().epoch) {
+        return retained("The copy succeeded, and the original file was kept because the sign-in session changed.");
+      }
+      return retained(
+        error instanceof TransferCredentialsError
+          ? "The copy succeeded, and the original file was kept because authentication is not ready."
+          : "The copy succeeded, and the original file was kept because deletion could not be signed."
+      );
     }
 
+    timing.enter(TRANSFER_PHASES.REMOVE_SOURCE);
     const deleteTimed = createTimedSignal(undefined, TRANSFER_VERIFIED_DELETE_TIMEOUT_MS);
     try {
       let response: Response;
@@ -3166,6 +3275,7 @@ class ApiService {
       } catch {
         return uncertain(deleteTimed.timedOut());
       }
+      this.handleAnonymousTransferRejection(response, credentials);
 
       if (response.status === 204 && response.type !== "opaqueredirect") {
         return { ...destinationResult, effects: { source: "mutated", destination: "mutated" } };
@@ -3197,6 +3307,7 @@ class ApiService {
       return uncertain(false);
     } finally {
       deleteTimed.dispose();
+      timing.end();
     }
   }
 
@@ -3205,6 +3316,7 @@ class ApiService {
     destinationConnectionId: string,
     destinationPath: string,
     sourceInfo: FileInfo,
+    epoch: number,
     signal?: AbortSignal
   ): Promise<ContentTransferResult> {
     if (!destinationResponse.ok) {
@@ -3212,22 +3324,11 @@ class ApiService {
         if (signal?.aborted) {
           return { status: "cancelled", replaced: false, effects: { source: "unchanged", destination: "unchanged" } };
         }
-        const conflictTimed = createTimedSignal(signal, TRANSFER_METADATA_TIMEOUT_MS);
-        let existingFile: FileInfo | null = null;
-        try {
-          existingFile = await this.getFileInfo(destinationConnectionId, destinationPath, {
-            signal: conflictTimed.signal,
-            skipProactiveRefresh: authSession.hasUsableAccessToken(),
-          });
-        } catch {
-          existingFile = null;
-        } finally {
-          conflictTimed.dispose();
-        }
+        const existingFile = await this.getTransferConflictFile(destinationConnectionId, destinationPath, epoch, signal);
         if (signal?.aborted) {
           return { status: "cancelled", replaced: false, effects: { source: "unchanged", destination: "unchanged" } };
         }
-        if (existingFile) {
+        if (existingFile && epoch === authSession.getIdentity().epoch) {
           throw this.createTransferConflictError(existingFile, sourceInfo);
         }
       }
@@ -3243,6 +3344,34 @@ class ApiService {
       };
     }
     return this.normalizeTransferResult((await destinationResponse.json()) as ContentTransferResult);
+  }
+
+  private async getTransferConflictFile(connectionId: string, path: string, epoch: number, signal?: AbortSignal): Promise<FileInfo | null> {
+    if (signal?.aborted || epoch !== authSession.getIdentity().epoch) return null;
+    const local = isLocalDrive(connectionId);
+    const credentials = local ? null : getReadyRequestCredentials(epoch);
+    if (!local && !credentials) return null;
+
+    const timed = createTimedSignal(signal, TRANSFER_METADATA_TIMEOUT_MS);
+    try {
+      const info = await this.getFileInfo(connectionId, path, {
+        signal: timed.signal,
+        transfer: { epoch, credentials },
+        skipAuthRecovery: true,
+      });
+      return epoch === authSession.getIdentity().epoch && !timed.signal.aborted ? info : null;
+    } catch (error) {
+      if (!timed.signal.aborted && epoch === authSession.getIdentity().epoch) {
+        logger.debug(
+          "Could not read the existing destination; keeping the conflict without overwrite details",
+          { status: axios.isAxiosError(error) ? error.response?.status : undefined },
+          "file-browser"
+        );
+      }
+      return null;
+    } finally {
+      timed.dispose();
+    }
   }
 
   // ── Transfer routing helpers ────────────────────────────────────────────
@@ -3306,6 +3435,16 @@ class ApiService {
   /** Check whether source and destination are on different backend types. */
   private isCrossBackendTransfer(sourceConnectionId: string, destConnectionId: string): boolean {
     return isLocalDrive(sourceConnectionId) !== isLocalDrive(destConnectionId);
+  }
+
+  private getCredentialHeaders({ token }: RequestCredentials): Record<string, string> {
+    return token ? { Authorization: `Bearer ${token}` } : {};
+  }
+
+  private handleAnonymousTransferRejection(response: Response, credentials: RequestCredentials | null): void {
+    if (response.status === 401 && credentials?.token === null && credentials.epoch === authSession.getIdentity().epoch) {
+      invalidateAnonymousAuthPolicy();
+    }
   }
 
   private async getTransferFetchHeaders(connectionId: string, method: string, url: string): Promise<Record<string, string>> {
@@ -3372,11 +3511,23 @@ class ApiService {
     return consumeFilesystemSearchStream(response.body, onRecord);
   }
 
-  private async fetchRawFileStream(connectionId: string, path: string, options: { signal?: AbortSignal } = {}): Promise<Response> {
+  private async fetchRawFileStream(
+    connectionId: string,
+    path: string,
+    { signal, transfer }: { signal?: AbortSignal; transfer?: TransferRequestContext } = {}
+  ): Promise<Response> {
     const url = `${getBaseUrl(connectionId)}/viewer/${getBrowseSegment(connectionId)}/download?path=${encodeURIComponent(path)}`;
-    const response = await fetch(url, { headers: await this.getTransferFetchHeaders(connectionId, "GET", url), signal: options.signal });
+    if (transfer) assertTransferDispatch(transfer.epoch, signal, transfer.credentials);
+    const headers = transfer
+      ? transfer.credentials
+        ? this.getCredentialHeaders(transfer.credentials)
+        : await raceWithAbortSignal(this.buildCompanionHeaders("GET", url), signal)
+      : await this.getTransferFetchHeaders(connectionId, "GET", url);
+    if (transfer) assertTransferDispatch(transfer.epoch, signal, transfer.credentials);
+    const response = await fetch(url, { headers, signal });
     if (!response.ok) {
-      throw new Error(`Download failed (${response.status}): ${response.statusText}`);
+      if (transfer) this.handleAnonymousTransferRejection(response, transfer.credentials);
+      throw new RawFileDownloadError(response.status, response.statusText);
     }
     return response;
   }

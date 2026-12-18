@@ -5,6 +5,7 @@ import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
 import api from "../../services/api";
+import { authSession } from "../../services/authSession";
 import { createNotFoundError } from "../../test/helpers";
 import { requireTestValue } from "../../test/helpers/assertions";
 import { FileType } from "../../types";
@@ -226,7 +227,7 @@ describe("Browser Component - Interactions", () => {
       await waitFor(() =>
         expect(api.publishBrowserFile).toHaveBeenCalledWith(expect.any(File), "conn-1", "NewFolder/hello.txt", "ask", expect.any(Object))
       );
-      expect(api.createItem).toHaveBeenCalledWith("conn-1", "", "NewFolder", "directory");
+      expect(api.createItem).toHaveBeenCalledWith("conn-1", "", "NewFolder", "directory", expect.any(Object));
       expect(vi.mocked(api.createItem).mock.invocationCallOrder[0]).toBeLessThan(
         vi.mocked(api.publishBrowserFile).mock.invocationCallOrder[0]!
       );
@@ -290,14 +291,14 @@ describe("Browser Component - Interactions", () => {
       fireEvent.click(screen.getByRole("button", { name: "Continue" }));
 
       await waitFor(() => expect(api.publishBrowserFile).toHaveBeenCalledOnce());
-      expect(api.createItem).toHaveBeenCalledWith("conn-1", "", "Renamed", "directory");
+      expect(api.createItem).toHaveBeenCalledWith("conn-1", "", "Renamed", "directory", expect.any(Object));
       expect(api.publishBrowserFile).toHaveBeenCalledWith(expect.any(File), "conn-1", "Renamed/hello.txt", "ask", expect.any(Object));
     } finally {
       pickerClick.mockRestore();
     }
   });
 
-  it("skips a conflicting folder and all its descendants without writing", async () => {
+  it.each(["skip", "session change"])("does not write a conflicting folder or its descendants after %s", async (action) => {
     const pickerClick = vi.spyOn(HTMLInputElement.prototype, "click").mockImplementation(function (this: HTMLInputElement) {
       if (this.type !== "file") return;
       const file = new File(["hello"], "hello.txt");
@@ -315,9 +316,11 @@ describe("Browser Component - Interactions", () => {
       fireEvent.click(trigger);
       fireEvent.click(await screen.findByRole("menuitem", { name: "Folder" }));
       expect(await screen.findByRole("button", { name: "Cancel upload" })).toBeInTheDocument();
-      fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+      if (action === "skip") fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+      else await act(async () => authSession.notifyNewLogin());
 
       await waitFor(() => expect(trigger).toBeEnabled());
+      expect(screen.queryByRole("button", { name: "Cancel upload" })).not.toBeInTheDocument();
       expect(api.createItem).not.toHaveBeenCalled();
       expect(api.publishBrowserFile).not.toHaveBeenCalled();
     } finally {
@@ -354,22 +357,36 @@ describe("Browser Component - Interactions", () => {
     }
   });
 
-  it("continues a flat file selection after an uncertain file outcome", async () => {
+  it.each(["uncertain publication", "session change"])("handles the rest of a flat file selection after %s", async (event) => {
     const pickerClick = vi.spyOn(HTMLInputElement.prototype, "click").mockImplementation(function (this: HTMLInputElement) {
       if (this.type !== "file") return;
       Object.defineProperty(this, "files", { value: [new File(["one"], "one.txt"), new File(["two"], "two.txt")], configurable: true });
       this.dispatchEvent(new Event("change", { bubbles: true }));
     });
     vi.mocked(api.publishBrowserFile)
-      .mockResolvedValueOnce({ status: "outcome_unknown", replaced: false, effects: { source: "unchanged", destination: "unknown" } })
-      .mockResolvedValueOnce(completedTransferResult);
+      .mockImplementationOnce(async () => {
+        if (event === "session change") {
+          authSession.notifyNewLogin();
+          return completedTransferResult;
+        }
+        return { status: "outcome_unknown", replaced: false, effects: { source: "unchanged", destination: "unknown" } };
+      })
+      .mockResolvedValue(completedTransferResult);
     try {
       await renderBrowserAndFlush("/browse/smb/test-server-1");
-      fireEvent.click(await screen.findByRole("button", { name: "Upload" }));
+      const upload = await screen.findByRole("button", { name: "Upload" });
+      fireEvent.click(upload);
       fireEvent.click(await screen.findByRole("menuitem", { name: "Files" }));
 
-      await waitFor(() => expect(api.publishBrowserFile).toHaveBeenCalledTimes(2));
-      expect(api.publishBrowserFile).toHaveBeenLastCalledWith(expect.any(File), "conn-1", "two.txt", "ask", expect.any(Object));
+      await waitFor(() => expect(upload).toBeEnabled());
+      expect(api.publishBrowserFile).toHaveBeenCalledTimes(event === "session change" ? 1 : 2);
+      expect(api.publishBrowserFile).toHaveBeenLastCalledWith(
+        expect.any(File),
+        "conn-1",
+        event === "session change" ? "one.txt" : "two.txt",
+        "ask",
+        expect.any(Object)
+      );
     } finally {
       pickerClick.mockRestore();
     }
