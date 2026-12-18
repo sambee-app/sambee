@@ -229,6 +229,7 @@ export interface UseFileBrowserPaneConfig {
 export interface UseFileBrowserPaneReturn {
   // ── Pane Tabs ───────────────────────────────────────────────────────────
   tabs: PaneTabSummary[];
+  getTabSummaries(): readonly PaneTabSummary[];
   selectedTabId: string;
   selectedTabIdRef: React.MutableRefObject<string>;
   tabRevealToken: number;

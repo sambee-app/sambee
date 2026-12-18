@@ -1646,7 +1646,7 @@
           "title": "Activer ou désactiver l’affichage à deux volets"
         },
         "openLocationInNewTab": {
-          "title": "Ouvrir l’emplacement actuel dans un nouvel onglet"
+          "title": "Ouvrir l’espace de travail dans un nouvel onglet du navigateur"
         },
         "matchLeftPaneLocation": {
           "title": "Ouvrir l’emplacement du volet droit dans le volet gauche"
@@ -1831,7 +1831,9 @@
       "undo": "Annuler",
       "selectedAnnouncement": "{{name}}, onglet {{index}} sur {{total}}",
       "listInstructions": "Utilisez les flèches gauche et droite pour passer d’un onglet à l’autre, {{newTabShortcut}} pour ouvrir un nouvel onglet et {{closeTabShortcut}} pour fermer l’onglet sélectionné.",
-      "restorationUnavailableNotice": "Sambee n’a pas pu enregistrer les dernières modifications de vos onglets de dossiers. Vérifiez que le stockage des données du site est autorisé et qu’il reste de l’espace."
+      "restorationUnavailableNotice": "Sambee n’a pas pu enregistrer les dernières modifications de vos onglets de dossiers. Vérifiez que le stockage des données du site est autorisé et qu’il reste de l’espace.",
+      "copyOpenFailed": "Sambee n’a pas pu copier l’espace de travail. Vérifiez que le stockage des données du site est autorisé et qu’il reste de l’espace, puis réessayez.",
+      "copyRestoreFailed": "Sambee n’a pas pu restaurer la copie. Ouvrez une nouvelle copie depuis l’onglet d’origine."
     },
     "companionStatus": {
       "toolbarTooltip": "Synchronisation en arrière-plan : {{status}}. {{headline}}",
@@ -2168,7 +2170,7 @@
       "nextTab": "Sélectionner l’onglet de dossier suivant",
       "newTab": "Nouvel onglet de dossier",
       "closeTab": "Fermer l’onglet de dossier sélectionné",
-      "openLocationInNewTab": "Ouvrir l’emplacement actuel dans un nouvel onglet",
+      "openLocationInNewTab": "Ouvrir l’espace de travail dans un nouvel onglet du navigateur",
       "matchLeftPaneLocation": "Ouvrir l’emplacement du volet droit dans le volet gauche",
       "matchRightPaneLocation": "Ouvrir l’emplacement du volet gauche dans le volet droit",
       "toggleDualPane": "Activer ou désactiver l’affichage à deux volets",

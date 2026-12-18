@@ -1529,7 +1529,7 @@
           "title": "Weergave met twee panelen omschakelen"
         },
         "openLocationInNewTab": {
-          "title": "Huidige locatie in nieuw tabblad openen"
+          "title": "Werkruimte in een nieuw browsertabblad openen"
         },
         "matchLeftPaneLocation": {
           "title": "Locatie van rechterpaneel openen in linkerpaneel"
@@ -1924,7 +1924,7 @@
       "nextTab": "Volgend maptabblad selecteren",
       "newTab": "Nieuw maptabblad",
       "closeTab": "Geselecteerd maptabblad sluiten",
-      "openLocationInNewTab": "Huidige locatie in nieuw tabblad openen",
+      "openLocationInNewTab": "Werkruimte in een nieuw browsertabblad openen",
       "matchLeftPaneLocation": "Locatie van rechterpaneel openen in linkerpaneel",
       "matchRightPaneLocation": "Locatie van linkerpaneel openen in rechterpaneel",
       "toggleDualPane": "Weergave met twee panelen omschakelen",
@@ -2101,7 +2101,9 @@
       "undo": "Ongedaan maken",
       "selectedAnnouncement": "{{name}}, tabblad {{index}} van {{total}}",
       "listInstructions": "Gebruik Pijl-links en Pijl-rechts om tussen maptabbladen te wisselen. Gebruik {{newTabShortcut}} om een nieuw tabblad te openen en {{closeTabShortcut}} om het geselecteerde tabblad te sluiten.",
-      "restorationUnavailableNotice": "Sambee kon de laatste wijzigingen aan je maptabbladen niet opslaan. Controleer of de site gegevens mag opslaan en of er vrije ruimte is."
+      "restorationUnavailableNotice": "Sambee kon de laatste wijzigingen aan je maptabbladen niet opslaan. Controleer of de site gegevens mag opslaan en of er vrije ruimte is.",
+      "copyOpenFailed": "Sambee kon de werkruimte niet kopiëren. Controleer of de site gegevens mag opslaan en of er vrije ruimte is. Probeer het daarna opnieuw.",
+      "copyRestoreFailed": "Sambee kon de kopie niet herstellen. Open een nieuwe kopie vanuit het oorspronkelijke browsertabblad."
     },
     "rename": {
       "titleFile": "Bestandsnaam wijzigen",

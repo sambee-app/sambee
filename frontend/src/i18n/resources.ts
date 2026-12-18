@@ -1307,7 +1307,7 @@ export const EN_TRANSLATIONS = {
           title: "Toggle Dual-Pane View",
         },
         openLocationInNewTab: {
-          title: "Open Current Location In New Tab",
+          title: "Open Workspace in New Browser Tab",
         },
         matchLeftPaneLocation: {
           title: "Set Left Pane To Right Pane Location",
@@ -1510,7 +1510,7 @@ export const EN_TRANSLATIONS = {
       nextTab: "Select next folder tab",
       newTab: "New folder tab",
       closeTab: "Close selected folder tab",
-      openLocationInNewTab: "Open current location in new tab",
+      openLocationInNewTab: "Open workspace in a new browser tab",
       matchLeftPaneLocation: "Set left pane to right pane location",
       matchRightPaneLocation: "Set right pane to left pane location",
       toggleDualPane: "Toggle dual-pane view",
@@ -1555,6 +1555,8 @@ export const EN_TRANSLATIONS = {
         "Use Left and Right Arrow to switch folder tabs, {{newTabShortcut}} to open a new tab, and {{closeTabShortcut}} to close the selected tab.",
       restorationUnavailableNotice:
         "Sambee could not save your latest folder tab changes. Check that site storage is allowed and has free space.",
+      copyOpenFailed: "Sambee could not copy the workspace. Check that site storage is allowed and has free space, then try again.",
+      copyRestoreFailed: "Sambee could not restore the copy. Open a new copy from the original browser tab.",
     },
     chrome: {
       breadcrumb: {

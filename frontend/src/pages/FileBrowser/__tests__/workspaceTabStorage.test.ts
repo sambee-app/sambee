@@ -3,6 +3,7 @@ import { clearCurrentBrowserSession } from "../../../services/accountSession";
 import { authSession } from "../../../services/authSession";
 import { createMockAuthToken } from "../../../test/fixtures/users";
 import { mockWebLocks } from "../../../test/mocks/webLocks";
+import { randomUuid } from "../../../utils/randomUuid";
 import type { BrowseRouteTarget } from "../routing";
 import { createEmptyTabSession } from "../tabSessions";
 import {
@@ -12,9 +13,12 @@ import {
   getWorkspaceBrowseIdentity,
   LEGACY_PANE_TABS_KEY,
   type PersistedWorkspaceTabsRecord,
+  readFreshWorkspace,
   readWorkspacePageIds,
   resetPaneTabsStorageStateForTesting,
   resolveRestoredWorkspaceTabs,
+  stageWorkspaceCopy,
+  WORKSPACE_COPY_PREFIX,
   WORKSPACE_PAGE_HISTORY_KEY,
   WORKSPACE_PAGE_ID_KEY,
   WORKSPACE_TAB_CHANNEL,
@@ -131,6 +135,190 @@ describe("workspace tab storage", () => {
     duplicate.save({ ...state, leftTabs: [tab("copy")], leftSelectedTabId: "copy" }, vi.fn());
     expect(JSON.parse(localStorage.getItem(key(original.pageId))!).left.tabs).toHaveLength(4);
     expect(JSON.parse(localStorage.getItem(key(duplicate.pageId))!).left.tabs).toHaveLength(1);
+  });
+
+  function stage(next: WorkspaceTabState = state) {
+    const url = stageWorkspaceCopy(next);
+    if (!url) throw new Error("Missing workspace launch URL");
+    const id = new URL(url, window.location.origin).searchParams.get("workspace-copy");
+    if (!id) throw new Error("Missing workspace launch ID");
+    return { id, key: WORKSPACE_COPY_PREFIX + id };
+  }
+
+  function startCopy(id: string, isCurrent = () => true) {
+    const owner = new AbortController();
+    owners.push(owner);
+    return {
+      claim: claimWorkspaceTabs(authSession.getUserId(), route(), owner.signal, { copy: { id, isCurrent } }),
+      close: () => owner.abort(),
+    };
+  }
+
+  it("copies compact folder tabs without the selected search and consumes the snapshot only on commit", async () => {
+    seed("closed", Date.now());
+    const next = {
+      ...state,
+      leftTabs: [...state.leftTabs, { ...tab("search"), searchTitle: "Search results 1" }],
+      leftSelectedTabId: "search",
+    };
+    const launch = stage(next);
+    const first = startCopy(launch.id);
+    const provisional = await first.claim;
+    expect(provisional.record?.left.selectedTabId).toBe("folder");
+    expect(provisional.record?.left.tabs.map(({ id }) => id)).toEqual(["folder", "drive", "zip", "missing"]);
+    expect(provisional.record?.right?.selectedTabId).toBe("right");
+    expect(readWorkspacePageIds()).toEqual([]);
+    first.close();
+    expect(localStorage.getItem(key(provisional.pageId))).toBeNull();
+    expect(localStorage.getItem(launch.key)).not.toBeNull();
+
+    const claim = await startCopy(launch.id).claim;
+    claim.finishCopy();
+    expect(claim.copyFailed).toBe(false);
+    expect(readWorkspacePageIds()).toEqual([claim.pageId]);
+    expect(localStorage.getItem(launch.key)).toBeNull();
+    expect(localStorage.getItem(key("closed"))).not.toBeNull();
+  });
+
+  it.each(["expired", "malformed"] as const)("removes an %s snapshot after rejection or on a later launch", async (kind) => {
+    const snapshot = () => {
+      const { id, key } = stage();
+      const record = JSON.parse(localStorage.getItem(key)!);
+      record.updatedAt -= 30 * 60 * 1000;
+      localStorage.setItem(key, kind === "expired" ? JSON.stringify(record) : "{");
+      return { id, key };
+    };
+    const rejected = snapshot();
+    const claim = await startCopy(rejected.id).claim;
+    expect(claim.copyFailed).toBe(true);
+    expect(localStorage.getItem(rejected.key)).not.toBeNull();
+    claim.finishCopy();
+    expect(localStorage.getItem(rejected.key)).toBeNull();
+
+    const abandoned = snapshot();
+    const next = stage();
+    expect(localStorage.getItem(abandoned.key)).toBeNull();
+    expect(localStorage.getItem(next.key)).not.toBeNull();
+  });
+
+  it("does not adopt a record stored under an invalid launch ID", async () => {
+    const staged = stage();
+    const id = "not-a-launch-id";
+    const invalidKey = WORKSPACE_COPY_PREFIX + id;
+    localStorage.setItem(invalidKey, localStorage.getItem(staged.key)!);
+    const claim = await startCopy(id).claim;
+    expect(claim.copyFailed).toBe(true);
+    expect(localStorage.getItem(key(claim.pageId))).toBeNull();
+    claim.finishCopy();
+    expect(localStorage.getItem(staged.key)).not.toBeNull();
+  });
+
+  it("gives two receivers independent records if both read the snapshot before cleanup", async () => {
+    const launch = stage();
+    const [first, second] = await Promise.all([startCopy(launch.id).claim, startCopy(launch.id).claim]);
+    expect(first.record?.left).toEqual(second.record?.left);
+    expect(first.pageId).not.toBe(second.pageId);
+    first.finishCopy();
+    second.finishCopy();
+    expect(localStorage.getItem(launch.key)).toBeNull();
+    first.save({ ...state, leftTabs: [tab("only-in-first")], leftSelectedTabId: "only-in-first" }, vi.fn());
+    expect(first.record?.left.tabs).toHaveLength(1);
+    expect(JSON.parse(localStorage.getItem(key(second.pageId))!).left.tabs).toHaveLength(state.leftTabs.length);
+  });
+
+  it("does not write or consume a staged copy if clearance is lost while acquiring ownership", async () => {
+    const launch = stage();
+    const request = navigator.locks.request.bind(navigator.locks);
+    let current = true;
+    vi.spyOn(navigator.locks, "request").mockImplementation((name, options, callback) => {
+      current = false;
+      return request(name, options, callback);
+    });
+    const claim = await startCopy(launch.id, () => current).claim;
+    expect(claim.record).toBeNull();
+    expect(localStorage.getItem(key(claim.pageId))).toBeNull();
+    expect(localStorage.getItem(launch.key)).not.toBeNull();
+  });
+
+  it.each(["getItem", "setItem"] as const)("starts fresh if copy storage %s throws", async (method) => {
+    const launch = stage();
+    seed("closed", Date.now());
+    seed("stale", Date.now());
+    sessionStorage.setItem(WORKSPACE_PAGE_ID_KEY, "stale");
+    const failure = vi.spyOn(localStorage, method).mockImplementation(() => {
+      throw new DOMException("Unavailable", "SecurityError");
+    });
+    const attempt = startCopy(launch.id);
+    const claim = await attempt.claim;
+    claim.finishCopy();
+    expect(claim.copyFailed).toBe(true);
+    expect(claim.record).toBeNull();
+    const fresh = readFreshWorkspace();
+    expect(fresh).toEqual({ userScope: "alice", pageId: claim.pageId });
+    attempt.close();
+    failure.mockRestore();
+    sessionStorage.setItem(WORKSPACE_PAGE_ID_KEY, "stale");
+    const owner = new AbortController();
+    owners.push(owner);
+    const reloaded = await claimWorkspaceTabs("alice", route(), owner.signal, { fresh });
+    expect(reloaded.record).toBeNull();
+    reloaded.save(state, vi.fn());
+    expect(readWorkspacePageIds()).toContain(reloaded.pageId);
+    expect(readFreshWorkspace()).toBeNull();
+  });
+
+  it.each([
+    { receiver: "alice", keepMarker: false },
+    { receiver: "bob", keepMarker: true },
+  ])("preserves the marker only if it belongs to another account when $receiver adopts a copy", async ({ receiver, keepMarker }) => {
+    const failed = startCopy(randomUuid());
+    const failedClaim = await failed.claim;
+    failedClaim.finishCopy();
+    const marker = { userScope: "alice", pageId: failedClaim.pageId };
+    expect(readFreshWorkspace()).toEqual(marker);
+    failed.close();
+
+    authSession.setAuthenticated(createMockAuthToken({ user_id: receiver }), false);
+    const launch = stage();
+    const claim = await startCopy(launch.id).claim;
+    expect(claim.copyFailed).toBe(false);
+    claim.finishCopy();
+
+    expect(readFreshWorkspace()).toEqual(keepMarker ? marker : null);
+    expect(localStorage.getItem(launch.key)).toBeNull();
+  });
+
+  it("does not consume another account's snapshot and removes only the signed-out account's copies", async () => {
+    const alice = stage();
+    authSession.setAuthenticated(createMockAuthToken({ user_id: "bob" }), false);
+    const bob = stage();
+    const claim = await startCopy(alice.id).claim;
+    claim.finishCopy();
+    expect(claim.copyFailed).toBe(true);
+    expect(localStorage.getItem(alice.key)).not.toBeNull();
+    clearCurrentBrowserSession();
+    expect(localStorage.getItem(alice.key)).not.toBeNull();
+    expect(localStorage.getItem(bob.key)).toBeNull();
+  });
+
+  it("removes all signed-out snapshots even if storage reorders its keys after a removal", () => {
+    const first = stage();
+    const second = stage();
+    authSession.setAuthenticated(createMockAuthToken({ user_id: "bob" }), false);
+    const foreign = stage();
+    authSession.setAuthenticated(createMockAuthToken({ user_id: "alice" }), false);
+
+    const initialKeys = [first.key, second.key, foreign.key];
+    vi.spyOn(localStorage, "key").mockImplementation((index) => {
+      const remaining = initialKeys.filter((key) => localStorage.getItem(key) !== null);
+      if (remaining.length !== initialKeys.length) remaining.reverse();
+      return remaining[index] ?? null;
+    });
+
+    clearCurrentBrowserSession();
+    expect(localStorage.getItem(first.key)).toBeNull();
+    expect(localStorage.getItem(second.key)).toBeNull();
+    expect(localStorage.getItem(foreign.key)).not.toBeNull();
   });
 
   it("prefers the URL match, then the newest available record, without sharing a claim", async () => {

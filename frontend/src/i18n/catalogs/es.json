@@ -1524,7 +1524,7 @@
           "title": "Alternar vista de dos paneles"
         },
         "openLocationInNewTab": {
-          "title": "Abrir la ubicación actual en otra pestaña"
+          "title": "Abrir el espacio de trabajo en otra pestaña del navegador"
         },
         "matchLeftPaneLocation": {
           "title": "Mostrar en el panel izquierdo la ubicación del derecho"
@@ -1730,7 +1730,7 @@
       "nextTab": "Seleccionar la pestaña de carpeta siguiente",
       "newTab": "Nueva pestaña de carpeta",
       "closeTab": "Cerrar la pestaña de carpeta seleccionada",
-      "openLocationInNewTab": "Abrir la ubicación actual en otra pestaña",
+      "openLocationInNewTab": "Abrir el espacio de trabajo en otra pestaña del navegador",
       "matchLeftPaneLocation": "Mostrar en el panel izquierdo la ubicación del derecho",
       "matchRightPaneLocation": "Mostrar en el panel derecho la ubicación del izquierdo",
       "toggleDualPane": "Alternar vista de dos paneles",
@@ -1772,7 +1772,9 @@
       "undo": "Deshacer",
       "selectedAnnouncement": "{{name}}, pestaña {{index}} de {{total}}",
       "listInstructions": "Usa las flechas izquierda y derecha para cambiar de pestaña de carpeta, {{newTabShortcut}} para abrir una nueva y {{closeTabShortcut}} para cerrar la seleccionada.",
-      "restorationUnavailableNotice": "Sambee no pudo guardar los últimos cambios en las pestañas de carpetas. Comprueba que se permite almacenar datos del sitio y que hay espacio libre."
+      "restorationUnavailableNotice": "Sambee no pudo guardar los últimos cambios en las pestañas de carpetas. Comprueba que se permite almacenar datos del sitio y que hay espacio libre.",
+      "copyOpenFailed": "Sambee no pudo copiar el espacio de trabajo. Comprueba que se permite almacenar datos del sitio y que hay espacio libre. Vuelve a intentarlo.",
+      "copyRestoreFailed": "Sambee no pudo restaurar la copia. Abre otra copia desde la pestaña original del navegador."
     },
     "companionStatus": {
       "toolbarTooltip": "Sincronización en segundo plano: {{status}}. {{headline}}",

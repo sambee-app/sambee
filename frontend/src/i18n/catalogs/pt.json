@@ -1670,7 +1670,7 @@
           "title": "Alternar visualização com dois painéis"
         },
         "openLocationInNewTab": {
-          "title": "Abrir local atual em nova aba"
+          "title": "Abrir espaço de trabalho em uma nova aba do navegador"
         },
         "matchLeftPaneLocation": {
           "title": "Usar o local do painel direito no esquerdo"
@@ -1944,7 +1944,7 @@
       "nextTab": "Selecionar próxima aba de pasta",
       "newTab": "Nova aba de pasta",
       "closeTab": "Fechar aba de pasta selecionada",
-      "openLocationInNewTab": "Abrir local atual em nova aba",
+      "openLocationInNewTab": "Abrir espaço de trabalho em uma nova aba do navegador",
       "matchLeftPaneLocation": "Usar o local do painel direito no esquerdo",
       "matchRightPaneLocation": "Usar o local do painel esquerdo no direito",
       "toggleDualPane": "Alternar visualização com dois painéis",
@@ -2133,7 +2133,9 @@
       "undo": "Desfazer",
       "selectedAnnouncement": "{{name}}, aba {{index}} de {{total}}",
       "listInstructions": "Use as setas esquerda e direita para trocar de aba de pasta, {{newTabShortcut}} para abrir uma nova aba e {{closeTabShortcut}} para fechar a aba selecionada.",
-      "restorationUnavailableNotice": "O Sambee não conseguiu salvar as alterações mais recentes nas abas de pastas. Verifique se o site pode armazenar dados e se há espaço livre."
+      "restorationUnavailableNotice": "O Sambee não conseguiu salvar as alterações mais recentes nas abas de pastas. Verifique se o site pode armazenar dados e se há espaço livre.",
+      "copyOpenFailed": "O Sambee não conseguiu copiar o espaço de trabalho. Verifique se o site pode armazenar dados e se há espaço livre. Depois, tente novamente.",
+      "copyRestoreFailed": "O Sambee não conseguiu restaurar a cópia. Abra uma nova cópia na aba original do navegador."
     },
     "rename": {
       "titleFile": "Renomear arquivo",

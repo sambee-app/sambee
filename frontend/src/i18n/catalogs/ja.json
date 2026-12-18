@@ -1473,7 +1473,7 @@
           "title": "2 ペイン表示を切り替え"
         },
         "openLocationInNewTab": {
-          "title": "現在の場所を新しいタブで開く"
+          "title": "ワークスペースを新しいブラウザータブで開く"
         },
         "matchLeftPaneLocation": {
           "title": "左ペインの場所を右ペインに合わせる"
@@ -1659,7 +1659,7 @@
       "nextTab": "次のフォルダータブを選択",
       "newTab": "新しいフォルダータブ",
       "closeTab": "選択中のフォルダータブを閉じる",
-      "openLocationInNewTab": "現在の場所を新しいタブで開く",
+      "openLocationInNewTab": "ワークスペースを新しいブラウザータブで開く",
       "matchLeftPaneLocation": "左ペインの場所を右ペインに合わせる",
       "matchRightPaneLocation": "右ペインの場所を左ペインに合わせる",
       "toggleDualPane": "2 ペイン表示を切り替え",
@@ -1701,7 +1701,9 @@
       "undo": "元に戻す",
       "selectedAnnouncement": "{{name}}、{{total}} 個中 {{index}} 番目のタブ",
       "listInstructions": "左右の矢印キーでフォルダータブを切り替え、{{newTabShortcut}} で新しいタブを開き、{{closeTabShortcut}} で選択中のタブを閉じます。",
-      "restorationUnavailableNotice": "Sambee はフォルダーのタブへの最新の変更を保存できませんでした。サイトデータの保存が許可されており、空き容量があることを確認してください。"
+      "restorationUnavailableNotice": "Sambee はフォルダーのタブへの最新の変更を保存できませんでした。サイトデータの保存が許可されており、空き容量があることを確認してください。",
+      "copyOpenFailed": "Sambee はワークスペースをコピーできませんでした。サイトデータの保存が許可されており、空き容量があることを確認してから、もう一度お試しください。",
+      "copyRestoreFailed": "Sambee はコピーを復元できませんでした。元のブラウザータブから新しいコピーを開いてください。"
     },
     "companionStatus": {
       "toolbarTooltip": "バックグラウンド同期: {{status}}。{{headline}}",

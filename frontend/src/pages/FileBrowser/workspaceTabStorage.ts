@@ -10,6 +10,7 @@ import {
   getBrowseParentPath,
   resolveBrowseRouteTarget,
   serializeBrowseRoute,
+  WORKSPACE_COPY_QUERY_KEY,
 } from "./routing";
 import {
   createEmptyTabSession,
@@ -26,6 +27,10 @@ export const LEGACY_PANE_TABS_KEY = "sambee:pane-tabs-session";
 export const WORKSPACE_TAB_RECORD_PREFIX = "sambee:workspace-tabs:";
 export const WORKSPACE_PAGE_ID_KEY = "sambee:workspace-page-id";
 export const WORKSPACE_PAGE_HISTORY_KEY = "sambeeWorkspacePageId";
+export const FRESH_WORKSPACE_HISTORY_KEY = "sambeeFreshWorkspace";
+export const WORKSPACE_COPY_PREFIX = "sambee:workspace-copy:";
+const WORKSPACE_COPY_TTL_MS = 30 * 60 * 1000;
+const WORKSPACE_COPY_ID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
 export const PANE_TAB_HISTORY_STATE_KEY = "sambeePaneTabs";
 export const CLOSED_WORKSPACE_TAB_BUDGET_BYTES = 256 * 1024;
 const UTF16_BYTES_PER_CODE_UNIT = 2;
@@ -33,6 +38,15 @@ export const WORKSPACE_TAB_CHANNEL = "sambee-workspace-tabs";
 const LIVENESS_WAIT_MS = 250;
 
 type UserScope = string | null;
+interface FreshWorkspace {
+  userScope: UserScope;
+  pageId: string;
+}
+
+interface WorkspaceCopyAttempt {
+  id: string;
+  isCurrent(): boolean;
+}
 type WorkspaceRoute = Pick<BrowseRouteState, "left" | "right" | "activePaneId">;
 type Connections = readonly Pick<Connection, "id" | "slug">[];
 
@@ -163,6 +177,20 @@ function listRecords(scope: UserScope) {
   return records;
 }
 
+function cleanStagedCopies(scope?: UserScope): void {
+  const keysToRemove: string[] = [];
+  for (let index = 0; index < localStorage.length; index += 1) {
+    const key = localStorage.key(index);
+    if (!key?.startsWith(WORKSPACE_COPY_PREFIX)) continue;
+    const raw = localStorage.getItem(key);
+    const record = raw === null ? null : parseJson(raw);
+    if (!isStoredRecord(record) || record.updatedAt + WORKSPACE_COPY_TTL_MS <= Date.now() || record.userScope === scope) {
+      keysToRemove.push(key);
+    }
+  }
+  for (const key of keysToRemove) localStorage.removeItem(key);
+}
+
 function hasWorkspaceRecords(): boolean {
   for (let index = 0; index < localStorage.length; index += 1) {
     if (localStorage.key(index)?.startsWith(WORKSPACE_TAB_RECORD_PREFIX)) return true;
@@ -199,6 +227,58 @@ export function stampWorkspacePageHistory(pageIds = readWorkspacePageIds()): voi
     window.history.replaceState({ ...(isObject(state) ? state : {}), [WORKSPACE_PAGE_HISTORY_KEY]: pageIds }, "");
   } catch (error) {
     logger.debug("Cannot update the workspace page ID in history", { error }, "browser");
+  }
+}
+
+// A Router navigation can replace history state while session storage is unavailable.
+let freshWorkspaceOnPage: FreshWorkspace | null | undefined;
+
+export function readFreshWorkspace(): FreshWorkspace | null {
+  if (freshWorkspaceOnPage !== undefined) return freshWorkspaceOnPage;
+  const state: unknown = window.history.state;
+  if (isObject(state) && FRESH_WORKSPACE_HISTORY_KEY in state) {
+    freshWorkspaceOnPage = parseFreshWorkspace(state[FRESH_WORKSPACE_HISTORY_KEY]);
+    return freshWorkspaceOnPage;
+  }
+  try {
+    const raw = sessionStorage.getItem(FRESH_WORKSPACE_HISTORY_KEY);
+    freshWorkspaceOnPage = raw === null ? null : parseFreshWorkspace(parseJson(raw));
+  } catch (error) {
+    logger.debug("Cannot read the fresh workspace reference from session storage", { error }, "browser");
+    freshWorkspaceOnPage = null;
+  }
+  return freshWorkspaceOnPage;
+}
+
+function parseFreshWorkspace(value: unknown): FreshWorkspace | null {
+  if (!isObject(value)) return null;
+  const { pageId, userScope } = value;
+  if (!nonempty(pageId) || (userScope !== null && typeof userScope !== "string")) return null;
+  return { pageId, userScope };
+}
+
+export function stampFreshWorkspace(fresh: FreshWorkspace | null): void {
+  const previous = readFreshWorkspace();
+  freshWorkspaceOnPage = fresh;
+  const state: unknown = window.history.state;
+  const entry = isObject(state) ? parseFreshWorkspace(state[FRESH_WORKSPACE_HISTORY_KEY]) : null;
+  if (
+    previous?.pageId === fresh?.pageId &&
+    previous?.userScope === fresh?.userScope &&
+    entry?.pageId === fresh?.pageId &&
+    entry?.userScope === fresh?.userScope
+  ) {
+    return;
+  }
+  try {
+    sessionStorage.setItem(FRESH_WORKSPACE_HISTORY_KEY, JSON.stringify(fresh));
+  } catch (error) {
+    logger.debug("Cannot store the fresh workspace reference in session storage", { error }, "browser");
+  }
+  try {
+    window.history.replaceState({ ...(isObject(state) ? state : {}), [FRESH_WORKSPACE_HISTORY_KEY]: fresh }, "");
+  } catch (error) {
+    logger.warn("Cannot update the fresh workspace reference in history", { error }, "browser");
   }
 }
 
@@ -384,7 +464,7 @@ function serializePane(
 ): StoredPane | null {
   const stored: StoredTab[] = [];
   for (const tab of tabs) {
-    if (tab.searchTitle) continue;
+    if (tab.searchTitle !== undefined) continue;
     if (!tab.connectionId || !tab.id) continue;
     const archive = tab.archiveLocation;
     const target =
@@ -404,10 +484,42 @@ function serializePane(
   return first ? { tabs: stored, selectedTabId: stored.some((tab) => tab.id === selectedTabId) ? selectedTabId : first.id } : null;
 }
 
+function serializeWorkspace(state: WorkspaceTabState, userScope: UserScope): PersistedWorkspaceTabsRecord | null {
+  const left = serializePane(state.leftTabs, state.leftSelectedTabId, state);
+  if (!left) return null;
+  return {
+    schemaVersion: 2,
+    userScope,
+    updatedAt: Date.now(),
+    paneMode: state.paneMode,
+    activePaneId: state.paneMode === "dual" ? state.activePaneId : "left",
+    left,
+    right: serializePane(state.rightTabs, state.rightSelectedTabId, state),
+  };
+}
+
+export function stageWorkspaceCopy(state: WorkspaceTabState): string | null {
+  try {
+    const record = serializeWorkspace(state, authSession.getUserId());
+    if (!record) {
+      logger.warn("Cannot copy a workspace without a folder tab", {}, "browser");
+      return null;
+    }
+    cleanStagedCopies();
+    const id = randomUuid();
+    localStorage.setItem(WORKSPACE_COPY_PREFIX + id, JSON.stringify(record));
+    return `/browse?${new URLSearchParams({ [WORKSPACE_COPY_QUERY_KEY]: id })}`;
+  } catch (error) {
+    logger.warn("Cannot stage a workspace copy", { error }, "browser");
+    return null;
+  }
+}
+
 let hasReportedStorageUnavailable = false;
 
 export function resetPaneTabsStorageStateForTesting(): void {
   hasReportedStorageUnavailable = false;
+  freshWorkspaceOnPage = undefined;
 }
 
 function reportUnavailable(error: unknown): boolean {
@@ -515,6 +627,9 @@ export interface WorkspaceTabClaim {
   readonly record: PersistedWorkspaceTabsRecord | null;
   readonly fromClosed: boolean;
   readonly notifyUnavailable: boolean;
+  readonly copyFailed: boolean;
+  readonly isCopy: boolean;
+  finishCopy(): void;
   markHydrated(): void;
   save(state: WorkspaceTabState, notify: (unavailable: boolean) => void): void;
 }
@@ -523,8 +638,10 @@ export interface WorkspaceTabClaim {
 export async function claimWorkspaceTabs(
   scopeReady: UserScope | Promise<UserScope>,
   route: WorkspaceRoute,
-  signal: AbortSignal
+  signal: AbortSignal,
+  options?: { copy?: WorkspaceCopyAttempt; fresh?: FreshWorkspace | null }
 ): Promise<WorkspaceTabClaim> {
+  const copy = options?.copy;
   const references = readWorkspacePageIds();
   const locks = navigator.locks;
   const channel = openChannel();
@@ -537,6 +654,9 @@ export async function claimWorkspaceTabs(
   let stopped = false;
   let storedJson: string | null = null;
   let migrationPending = false;
+  let freshWorkspace: FreshWorkspace | null = null;
+  let stagedKeyToRemove: string | null = null;
+  let copyFinished = false;
   const signOuts = new Set<UserScope>();
 
   const releaseOwnership = () => {
@@ -546,6 +666,14 @@ export async function claimWorkspaceTabs(
   const stop = () => {
     if (stopped) return;
     stopped = true;
+    if (copy && !copyFinished && pageId && storedJson !== null) {
+      try {
+        const key = WORKSPACE_TAB_RECORD_PREFIX + pageId;
+        if (localStorage.getItem(key) === storedJson) localStorage.removeItem(key);
+      } catch (error) {
+        logger.warn("Cannot remove the canceled workspace copy", { error }, "browser");
+      }
+    }
     activeOwners.delete(onSignOut);
     releaseOwnership();
     channel?.close();
@@ -628,13 +756,58 @@ export async function claimWorkspaceTabs(
     }
   };
 
-  if (!stopped) {
+  if (copy && !stopped) {
     try {
-      const livePages = hasWorkspaceRecords() ? findLivePages(locks, channel) : new Set<string>();
-      const [resolvedScope, live] = await Promise.all([scopeReady, livePages]);
-      scope = resolvedScope;
+      scope = await scopeReady;
+      if (signOuts.has(scope) || !copy.isCurrent()) stop();
+      if (!stopped && (await own(randomUuid(), new Set()))) {
+        if (!copy.isCurrent()) stop();
+        else if (WORKSPACE_COPY_ID.test(copy.id)) {
+          const key = WORKSPACE_COPY_PREFIX + copy.id;
+          const raw = localStorage.getItem(key);
+          const staged = raw === null ? null : parseJson(raw);
+          if (isStoredRecord(staged) && staged.updatedAt + WORKSPACE_COPY_TTL_MS > Date.now()) {
+            const next = { ...staged, updatedAt: Date.now() };
+            if (staged.userScope === scope && write(JSON.stringify(next))) {
+              record = next;
+              stagedKeyToRemove = key;
+            }
+          } else if (raw !== null) {
+            stagedKeyToRemove = key;
+          }
+        }
+      }
+    } catch (error) {
+      logger.warn("Cannot adopt the workspace copy", { error }, "browser");
+    }
+    if (!stopped && scope !== undefined && !record) freshWorkspace = { userScope: scope, pageId: pageId ?? randomUuid() };
+  } else if (!stopped) {
+    try {
+      scope = await scopeReady;
       if (signOuts.has(scope)) stop();
-      if (!stopped) {
+      const fresh = options?.fresh;
+      if (!stopped && fresh && fresh.userScope === scope) {
+        freshWorkspace = fresh;
+        if (await own(fresh.pageId, new Set())) {
+          record = readRecord(fresh.pageId);
+          if (record?.userScope === scope) {
+            storedJson = JSON.stringify(record);
+          } else {
+            record = null;
+          }
+        } else if (!stopped && (await own(randomUuid(), new Set())) && pageId) {
+          freshWorkspace = { userScope: scope, pageId };
+        }
+        if (pageId && !stopped) {
+          rememberPageId(pageId, scope);
+          if (record && readWorkspacePageIds().includes(pageId)) {
+            freshWorkspace = null;
+          }
+          stampFreshWorkspace(freshWorkspace);
+        }
+      } else if (!stopped) {
+        const live = hasWorkspaceRecords() ? await findLivePages(locks, channel) : new Set<string>();
+        if (stopped) return result();
         const reference = findReferencedPage(references, scope);
         if (reference) {
           if (await own(reference, live)) {
@@ -693,40 +866,62 @@ export async function claimWorkspaceTabs(
     }
   }
 
-  return {
-    get pageId() {
-      return pageId;
-    },
-    get record() {
-      return record;
-    },
-    get fromClosed() {
-      return fromClosed;
-    },
-    get notifyUnavailable() {
-      return notifyUnavailable;
-    },
-    markHydrated() {
-      fromClosed = false;
-    },
-    save(state, notify) {
-      if (stopped || !pageId || scope === undefined || scope !== authSession.getUserId()) return;
-      const left = serializePane(state.leftTabs, state.leftSelectedTabId, state);
-      if (!left) return;
-      save(
-        {
-          schemaVersion: 2,
-          userScope: scope,
-          updatedAt: Date.now(),
-          paneMode: state.paneMode,
-          activePaneId: state.paneMode === "dual" ? state.activePaneId : "left",
-          left,
-          right: serializePane(state.rightTabs, state.rightSelectedTabId, state),
-        },
-        notify
-      );
-    },
-  };
+  return result();
+
+  function result(): WorkspaceTabClaim {
+    return {
+      get pageId() {
+        return pageId;
+      },
+      get record() {
+        return record;
+      },
+      get fromClosed() {
+        return fromClosed;
+      },
+      get notifyUnavailable() {
+        return notifyUnavailable;
+      },
+      get copyFailed() {
+        return Boolean(copy && !record);
+      },
+      isCopy: copy !== undefined,
+      finishCopy() {
+        if (!copy || stopped || copyFinished || scope === undefined) return;
+        copyFinished = true;
+        if (pageId) {
+          try {
+            rememberPageId(pageId, scope);
+          } catch (error) {
+            logger.warn("Cannot store the workspace copy reference", { error }, "browser");
+          }
+          stampWorkspacePageHistory([pageId, ...readWorkspacePageIds().filter((id) => id !== pageId)]);
+        }
+        if (freshWorkspace || readFreshWorkspace()?.userScope === scope) stampFreshWorkspace(freshWorkspace);
+        if (stagedKeyToRemove) {
+          try {
+            localStorage.removeItem(stagedKeyToRemove);
+          } catch (error) {
+            logger.warn("Cannot remove the staged workspace copy", { error }, "browser");
+          }
+        }
+      },
+      markHydrated() {
+        fromClosed = false;
+      },
+      save(state, notify) {
+        if (stopped || !pageId || scope === undefined || scope !== authSession.getUserId()) return;
+        const next = serializeWorkspace(state, scope);
+        if (next && save(next, notify) && freshWorkspace && pageId) {
+          stampWorkspacePageHistory([pageId, ...readWorkspacePageIds().filter((id) => id !== pageId)]);
+          if (readWorkspacePageIds().includes(pageId)) {
+            freshWorkspace = null;
+            stampFreshWorkspace(null);
+          }
+        }
+      },
+    };
+  }
 }
 
 const activeOwners = new Set<(scope: UserScope) => void>();
@@ -746,6 +941,12 @@ export function clearSignedOutWorkspaceTabs(scope: UserScope): void {
   } catch (error) {
     logger.warn("Cannot clear workspace tabs on sign-out", { error }, "browser");
   }
+  try {
+    cleanStagedCopies(scope);
+  } catch (error) {
+    logger.warn("Cannot clear staged workspace copies on sign-out", { error }, "browser");
+  }
+  if (readFreshWorkspace()?.userScope === scope) stampFreshWorkspace(null);
 }
 
 function restoreTab(entry: StoredTab, connections: Connections, unresolvedTargets: Map<string, BrowseRouteTarget>) {

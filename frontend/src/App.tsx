@@ -1,6 +1,6 @@
-import { ThemeProvider } from "@mui/material";
+import { Alert, Button, Container, ThemeProvider } from "@mui/material";
 import CssBaseline from "@mui/material/CssBaseline";
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   createBrowserRouter,
   createRoutesFromElements,
@@ -25,13 +25,20 @@ import { translate } from "./i18n";
 import { CompanionSettingsSync } from "./i18n/CompanionSettingsSync";
 import { LocalePreferencesProvider } from "./i18n/LocalePreferencesProvider";
 import { parseBrowseRoute } from "./pages/FileBrowser/routing";
-import { useWorkspaceTabClaim, WorkspaceTabClaimContext } from "./pages/FileBrowser/useWorkspaceTabClaim";
-import { readWorkspacePageIds, stampWorkspacePageHistory } from "./pages/FileBrowser/workspaceTabStorage";
+import { useWorkspaceCopyClaim, useWorkspaceTabClaim, WorkspaceTabClaimContext } from "./pages/FileBrowser/useWorkspaceTabClaim";
+import {
+  readFreshWorkspace,
+  readWorkspacePageIds,
+  stampFreshWorkspace,
+  stampWorkspacePageHistory,
+} from "./pages/FileBrowser/workspaceTabStorage";
 import PasswordChange, { PasswordChangeGate } from "./pages/PasswordChange";
 import { startControlledReauthentication } from "./services/api";
 import { authSession } from "./services/authSession";
 import { useBackendAvailability } from "./services/backendAvailability";
 import { emitBackendRecoveryConfirmed, emitBackendRecoveryReconnect } from "./services/backendRecoveryEvents";
+import { LOGIN_PATH, OIDC_CALLBACK_PATH } from "./services/oidcAuth";
+import { PASSWORD_CHANGE_PATH } from "./services/passwordChange";
 import { SambeeThemeProvider, useSambeeTheme } from "./theme";
 
 // Lazy load route components for better code splitting
@@ -45,8 +52,28 @@ function SettingsRoutePage({ item }: { item: SettingsCategory }) {
 }
 
 function ProtectedRoutes() {
-  const ready = useOutletContext<boolean>();
-  return <PasswordChangeGate ready={ready} />;
+  const { ready, onAccess, copyPending, retryCopy } = useOutletContext<{
+    ready: boolean;
+    onAccess: (epoch: number | null) => void;
+    copyPending: boolean;
+    retryCopy: (() => void) | null;
+  }>();
+  return (
+    <PasswordChangeGate ready={ready} onAccess={onAccess}>
+      {copyPending ? (
+        <Container maxWidth="sm" sx={{ py: 4 }}>
+          {retryCopy ? (
+            <>
+              <Alert severity="error">{translate("auth.passwordChange.checkFailed")}</Alert>
+              <Button onClick={retryCopy}>{translate("common.actions.retry")}</Button>
+            </>
+          ) : (
+            <div role="status">{translate("app.loading")}</div>
+          )}
+        </Container>
+      ) : undefined}
+    </PasswordChangeGate>
+  );
 }
 
 //
@@ -60,6 +87,7 @@ function AppContent() {
   const { muiTheme } = useSambeeTheme();
   const appRef = useRef<HTMLDivElement>(null);
   const [authBootstrapComplete, setAuthBootstrapComplete] = useState(authSession.isBootstrapComplete());
+  const [accessEpoch, setAccessEpoch] = useState<number | null>(null);
   const backendAvailability = useBackendAvailability();
   const location = useLocation();
   const browseMatch = useMatch("/browse/:targetType/:targetId/*");
@@ -67,21 +95,34 @@ function AppContent() {
   const settingsMatch = useMatch("/settings/*");
   const shouldStartWorkspace =
     location.pathname === "/" || Boolean(browseMatch || browseIndex) || (settingsMatch !== null && readWorkspacePageIds().length > 0);
-  const workspaceClaim = useWorkspaceTabClaim(
+  const copy = useWorkspaceCopyClaim(router, accessEpoch);
+  const ordinaryClaim = useWorkspaceTabClaim(
     parseBrowseRoute({
       targetType: browseMatch?.params.targetType,
       targetId: browseMatch?.params.targetId,
       path: browseMatch?.params["*"],
       searchParams: new URLSearchParams(location.search),
     }),
-    shouldStartWorkspace,
-    true
+    shouldStartWorkspace && !copy.active,
+    true,
+    copy.active
   );
+  const workspaceClaim = copy.claim ?? ordinaryClaim;
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: each router entry needs the page ID, even when the owner is unchanged
-  useEffect(() => {
-    stampWorkspacePageHistory();
+  useLayoutEffect(() => {
+    if (workspaceClaim?.pageId) {
+      stampWorkspacePageHistory([workspaceClaim.pageId, ...readWorkspacePageIds().filter((id) => id !== workspaceClaim.pageId)]);
+    } else {
+      stampWorkspacePageHistory();
+    }
   }, [location, workspaceClaim]);
+
+  useLayoutEffect(() => {
+    const stampFreshMarker = () => stampFreshWorkspace(readFreshWorkspace());
+    stampFreshMarker();
+    return router.subscribe(stampFreshMarker);
+  }, []);
 
   useFocusTrap(appRef);
   useDraftRecoveryCleanup();
@@ -115,7 +156,9 @@ function AppContent() {
       <div ref={appRef}>
         <Suspense fallback={<div>{translate("app.loading")}</div>}>
           <WorkspaceTabClaimContext.Provider value={workspaceClaim}>
-            <Outlet context={authBootstrapComplete} />
+            <Outlet
+              context={{ ready: authBootstrapComplete, onAccess: setAccessEpoch, copyPending: copy.pending, retryCopy: copy.retry }}
+            />
           </WorkspaceTabClaimContext.Provider>
         </Suspense>
       </div>
@@ -130,9 +173,9 @@ function AppContent() {
 const router = createBrowserRouter(
   createRoutesFromElements(
     <Route element={<AppContent />}>
-      <Route path="/login" element={<Login />} />
-      <Route path="/login/oidc/callback" element={<OidcCallback />} />
-      <Route path="/change-password" element={<PasswordChange />} />
+      <Route path={LOGIN_PATH} element={<Login />} />
+      <Route path={OIDC_CALLBACK_PATH} element={<OidcCallback />} />
+      <Route path={PASSWORD_CHANGE_PATH} element={<PasswordChange />} />
       <Route element={<ProtectedRoutes />}>
         <Route path="/browse/:targetType/:targetId/*" element={<FileBrowser />} />
         <Route path="/browse" element={<FileBrowser />} />

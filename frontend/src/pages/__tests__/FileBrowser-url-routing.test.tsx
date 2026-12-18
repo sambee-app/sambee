@@ -15,7 +15,7 @@ import { createMockAuthToken } from "../../test/fixtures/users";
 
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from "vitest";
 import * as companionHook from "../../hooks/useCompanion";
 import api from "../../services/api";
 import { authSession } from "../../services/authSession";
@@ -25,6 +25,7 @@ import { FileType } from "../../types";
 import type { ViewerComponentProps } from "../../utils/FileTypeRegistry";
 import { type BrowseRouteState, parseBrowseRoute, serializeBrowseRoute } from "../FileBrowser/routing";
 import { ACTIVE_PANE_QUERY_KEY, RIGHT_PANE_QUERY_KEY } from "../FileBrowser/types";
+import { getStoredWorkspaceRoute, type PersistedWorkspaceTabsRecord, WORKSPACE_COPY_PREFIX } from "../FileBrowser/workspaceTabStorage";
 import { mockConnections, mockDirectoryListing, renderBrowserAndFlush } from "./FileBrowser.test.utils";
 
 const expectDirectoryLoad = (connectionId: string, path: string) => {
@@ -36,6 +37,16 @@ const expectDirectoryLoad = (connectionId: string, path: string) => {
     })
   );
 };
+
+function expectWorkspaceLaunch(open: MockInstance<typeof window.open>, route: BrowseRouteState) {
+  expect(open).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/^\/browse\?workspace-copy=/), "_blank", "noopener,noreferrer");
+  const launch = new URL(String(open.mock.calls[0]?.[0]), window.location.origin);
+  const snapshot = localStorage.getItem(WORKSPACE_COPY_PREFIX + launch.searchParams.get("workspace-copy"));
+  if (!snapshot) throw new Error("Missing staged workspace");
+  expect(serializeBrowseRoute(getStoredWorkspaceRoute(JSON.parse(snapshot) as PersistedWorkspaceTabsRecord))).toBe(
+    serializeBrowseRoute(route)
+  );
+}
 
 // Mock the API module
 vi.mock("../../services/api");
@@ -752,7 +763,7 @@ describe("FileBrowser — URL Routing (Phase 3)", () => {
   // --------------------------------------------------------------------------
 
   describe("location commands", () => {
-    it.each(["left", "right"] as const)("opens only the %s pane location in a new tab", async (activePaneId) => {
+    it.each(["left", "right"] as const)("copies both panes with %s active", async (activePaneId) => {
       const open = vi.spyOn(window, "open").mockReturnValue(null);
       const user = userEvent.setup();
       const left = { kind: "smb" as const, targetId: "test-server-1", path: "Reports # ready" };
@@ -766,15 +777,11 @@ describe("FileBrowser — URL Routing (Phase 3)", () => {
 
       await user.keyboard("{Control>}{Alt>}t{/Alt}{/Control}");
 
-      expect(open).toHaveBeenCalledExactlyOnceWith(
-        serializeBrowseRoute({ left: activePaneId === "left" ? left : right, right: null, activePaneId: "left" }),
-        "_blank",
-        "noopener,noreferrer"
-      );
+      expectWorkspaceLaunch(open, { left, right, activePaneId });
       expect(router.state.location.pathname + router.state.location.search).toBe(initialUrl);
     });
 
-    it.each(["left", "right"] as const)("opens the captured %s pane location from command search", async (activePaneId) => {
+    it.each(["left", "right"] as const)("copies the workspace from command search with %s active", async (activePaneId) => {
       const open = vi.spyOn(window, "open").mockReturnValue(null);
       const user = userEvent.setup();
       await renderBrowserAndFlush(
@@ -785,12 +792,12 @@ describe("FileBrowser — URL Routing (Phase 3)", () => {
         expectDirectoryLoad("conn-2", "Pictures");
       });
       await user.keyboard("{Control>}p{/Control}");
-      await user.click(await screen.findByText("Open Current Location In New Tab"));
-      expect(open).toHaveBeenCalledExactlyOnceWith(
-        activePaneId === "right" ? "/browse/smb/test-server-2/Pictures" : "/browse/smb/test-server-1/Documents",
-        "_blank",
-        "noopener,noreferrer"
-      );
+      await user.click(await screen.findByText("Open Workspace in New Browser Tab"));
+      expectWorkspaceLaunch(open, {
+        left: { kind: "smb", targetId: "test-server-1", path: "Documents" },
+        right: { kind: "smb", targetId: "test-server-2", path: "Pictures" },
+        activePaneId,
+      });
     });
 
     it("does not repeat new tabs or handle location shortcuts in an input", async () => {
@@ -905,7 +912,16 @@ describe("FileBrowser — URL Routing (Phase 3)", () => {
         });
       });
       await user.keyboard("{Control>}{Alt>}t{/Alt}{/Control}");
-      expect(open).toHaveBeenCalledExactlyOnceWith("/browse/smb/test-server-2/Archives/backup.zip/nested", "_blank", "noopener,noreferrer");
+      expectWorkspaceLaunch(open, {
+        left: { kind: "smb", targetId: "test-server-1", path: "Documents" },
+        right: {
+          kind: "smb",
+          targetId: "test-server-2",
+          path: "Archives/backup.zip/nested",
+          virtualLocation: { providerId: "zip", sourcePath: "Archives/backup.zip", virtualPath: "nested" },
+        },
+        activePaneId: "right",
+      });
       await user.keyboard("{Control>}{ArrowLeft}{/Control}");
       await waitFor(() => expect(router.state.location.pathname).toBe("/browse/smb/test-server-2/Archives/backup.zip/nested"));
       expect(new URLSearchParams(router.state.location.search).get("p2")).toBe("smb/test-server-2/Archives/backup.zip/nested");
@@ -934,7 +950,11 @@ describe("FileBrowser — URL Routing (Phase 3)", () => {
       expect(router.state.location.key).toBe(initialKey);
       await act(async () => finishLoading(mockDirectoryListing));
       await user.keyboard("{Control>}{Alt>}t{/Alt}{/Control}");
-      expect(open).toHaveBeenCalledExactlyOnceWith("/browse/smb/test-server-2/Pictures", "_blank", "noopener,noreferrer");
+      expectWorkspaceLaunch(open, {
+        left: { kind: "smb", targetId: "test-server-1", path: "Documents" },
+        right: { kind: "smb", targetId: "test-server-2", path: "Pictures" },
+        activePaneId: "right",
+      });
     });
   });
 
@@ -947,7 +967,11 @@ describe("FileBrowser — URL Routing (Phase 3)", () => {
 
       await user.keyboard("{Control>}{Alt>}t{/Alt}{/Control}");
 
-      expect(open).toHaveBeenCalledWith("/browse/smb/test-server-1/Documents", "_blank", "noopener,noreferrer");
+      expectWorkspaceLaunch(open, {
+        left: { kind: "smb", targetId: "test-server-1", path: "Documents" },
+        right: null,
+        activePaneId: "left",
+      });
       expect(router.state.location.pathname).toBe("/browse/smb/test-server-1/Documents");
       expect(router.state.location.search).toBe("?keep=1");
       open.mockRestore();

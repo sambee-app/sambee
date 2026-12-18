@@ -8,7 +8,8 @@ export const OIDC_ATTEMPT_MARKER = "sambee_oidc_attempted";
 export const OIDC_LOGOUT_MARKER = "sambee_oidc_logout";
 export const OIDC_RETURN_PATH_MARKER = "sambee_oidc_return_path";
 export const OIDC_LOGIN_CHANNEL = "sambee-oidc-login";
-const LOGIN_PATH = "/login";
+export const LOGIN_PATH = "/login";
+export const OIDC_CALLBACK_PATH = "/login/oidc/callback";
 
 export function notifyOidcLogin(): void {
   if (typeof BroadcastChannel === "undefined") return;
@@ -40,7 +41,7 @@ export function loginReturnPath(search: string): string {
 }
 
 export function loginPath(returnPath: string): string {
-  return `/login?return_path=${encodeURIComponent(sanitizeReturnPath(returnPath))}`;
+  return `${LOGIN_PATH}?return_path=${encodeURIComponent(sanitizeReturnPath(returnPath))}`;
 }
 
 export function startOidcAuthorization(path: string, returnPath = "/browse"): void {

@@ -27,6 +27,10 @@ What improved:
 - In item selection mode, the icons are no longer replaced with selection checkboxes. Instead, those are now overlaid, to better allow visual identification of the items to be selected.
 - LibreOffice OpenDocument file types are now recognized so they don't get a generic icon anymore.
 
+### Other Changes
+
+- When opening a new browser tab (<kbd>Ctrl+Alt+T</kbd>), you'll get the same Sambee tabs as in your current Sambee session. If the current Sambee tabs cannot be restored in the new browser tab, it starts with a fresh workspace instead of reopening older tabs.
+
 ## Security
 
 - Updated all dependencies with known issues or vulnerabilities to fixed versions.

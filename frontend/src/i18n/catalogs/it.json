@@ -1497,7 +1497,7 @@
           "title": "Attiva o disattiva la vista a due riquadri"
         },
         "openLocationInNewTab": {
-          "title": "Apri posizione attuale in una nuova scheda"
+          "title": "Apri area di lavoro in una nuova scheda del browser"
         },
         "matchLeftPaneLocation": {
           "title": "Apri nel riquadro sinistro la posizione del destro"
@@ -1703,7 +1703,7 @@
       "nextTab": "Seleziona la scheda cartella successiva",
       "newTab": "Nuova scheda cartella",
       "closeTab": "Chiudi la scheda cartella selezionata",
-      "openLocationInNewTab": "Apri posizione attuale in una nuova scheda",
+      "openLocationInNewTab": "Apri area di lavoro in una nuova scheda del browser",
       "matchLeftPaneLocation": "Apri nel riquadro sinistro la posizione del destro",
       "matchRightPaneLocation": "Apri nel riquadro destro la posizione del sinistro",
       "toggleDualPane": "Attiva o disattiva la vista a due riquadri",
@@ -1745,7 +1745,9 @@
       "undo": "Annulla",
       "selectedAnnouncement": "{{name}}, scheda {{index}} di {{total}}",
       "listInstructions": "Usa le frecce sinistra e destra per cambiare scheda cartella, {{newTabShortcut}} per aprire una nuova scheda e {{closeTabShortcut}} per chiudere quella selezionata.",
-      "restorationUnavailableNotice": "Sambee non ha potuto salvare le ultime modifiche alle schede delle cartelle. Verifica che il sito possa memorizzare dati e che ci sia spazio libero."
+      "restorationUnavailableNotice": "Sambee non ha potuto salvare le ultime modifiche alle schede delle cartelle. Verifica che il sito possa memorizzare dati e che ci sia spazio libero.",
+      "copyOpenFailed": "Sambee non ha potuto copiare l’area di lavoro. Verifica che il sito possa memorizzare dati e che ci sia spazio libero, poi riprova.",
+      "copyRestoreFailed": "Sambee non ha potuto ripristinare la copia. Apri una nuova copia dalla scheda originale del browser."
     },
     "companionStatus": {
       "toolbarTooltip": "Sincronizzazione in background: {{status}}. {{headline}}",

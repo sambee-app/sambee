@@ -313,6 +313,7 @@ function createMockPane(overrides: Partial<UseFileBrowserPaneReturn> = {}): UseF
     clearCaches: vi.fn(),
     invalidateConnectionCache: vi.fn(),
 
+    getTabSummaries: () => [],
     ...overrides,
   };
 }
