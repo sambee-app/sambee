@@ -19,6 +19,7 @@ import { mockWebLocks } from "../../test/mocks/webLocks";
 import { renderWithStyles } from "../../test/utils/renderWithStyles";
 import { FileType } from "../../types";
 import { setApplePlatformForTesting } from "../../utils/platform";
+import { randomUuid } from "../../utils/randomUuid";
 import {
   type PersistedWorkspaceTabsRecord,
   readFreshWorkspace,
@@ -75,7 +76,7 @@ function deferred<T>() {
 }
 
 function stageCopy(overrides?: Partial<PersistedWorkspaceTabsRecord>) {
-  const id = crypto.randomUUID();
+  const id = randomUuid();
   const key = WORKSPACE_COPY_PREFIX + id;
   const snapshot: PersistedWorkspaceTabsRecord = {
     schemaVersion: 2,

@@ -3,6 +3,7 @@ import { clearCurrentBrowserSession } from "../../../services/accountSession";
 import { authSession } from "../../../services/authSession";
 import { createMockAuthToken } from "../../../test/fixtures/users";
 import { mockWebLocks } from "../../../test/mocks/webLocks";
+import { randomUuid } from "../../../utils/randomUuid";
 import type { BrowseRouteTarget } from "../routing";
 import { createEmptyTabSession } from "../tabSessions";
 import {
@@ -270,7 +271,7 @@ describe("workspace tab storage", () => {
     { receiver: "alice", keepMarker: false },
     { receiver: "bob", keepMarker: true },
   ])("preserves the marker only if it belongs to another account when $receiver adopts a copy", async ({ receiver, keepMarker }) => {
-    const failed = startCopy(crypto.randomUUID());
+    const failed = startCopy(randomUuid());
     const failedClaim = await failed.claim;
     failedClaim.finishCopy();
     const marker = { userScope: "alice", pageId: failedClaim.pageId };
