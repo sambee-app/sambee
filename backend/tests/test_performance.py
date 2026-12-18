@@ -493,13 +493,15 @@ class TestWebSocketPerformance:
             manager.active_connections.setdefault(key, set()).add(client)  # type: ignore[arg-type]
 
         # Broadcast a change notification
-        start_time = time.time()
-        await manager.notify_directory_change(connection_id, path)
-        elapsed = time.time() - start_time
+        with patch.object(manager, "is_authorized", AsyncMock(return_value=True)) as is_authorized:
+            start_time = time.monotonic()
+            await manager.notify_directory_change(connection_id, path)
+            elapsed = time.monotonic() - start_time
 
         # All clients should receive notification
-        assert all(len(c.messages) == 1 for c in clients)
-        assert all(c.messages[0]["type"] == "directory_changed" for c in clients)
+        assert is_authorized.await_count == len(clients)
+        assert {call.args[0] for call in is_authorized.await_args_list} == set(clients)
+        assert all(c.messages == [{"type": "directory_changed", "connection_id": connection_id, "path": path}] for c in clients)
         # Broadcast to 50 clients should be fast (< 200ms with delays)
         assert elapsed < 0.2, f"Broadcast to 50 clients took {elapsed:.2f}s"
 
