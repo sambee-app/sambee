@@ -2148,6 +2148,7 @@
       "errorAuthTemporarilyUnavailable": "Usługa uwierzytelniania jest tymczasowo niedostępna. Poczekaj chwilę i spróbuj ponownie.",
       "errorPermissionDenied": "Odmowa dostępu w miejscu docelowym. Sprawdź uprawnienia do zapisu i spróbuj ponownie.",
       "warningSourceRetained": "Kopia została utworzona w miejscu docelowym, a oryginalny plik został zachowany.",
+      "warningPartialMoveSessionChanged": "Przenoszenie zostało przerwane, ponieważ zmieniła się sesja logowania. Sprawdź obie lokalizacje przed ponowną próbą.",
       "errorOutcomeUnknownPublication": "Wynik transferu jest nieznany. Odświeżono obie lokalizacje. Sprawdź miejsce docelowe przed ponowną próbą.",
       "errorOutcomeUnknownSourceDelete": "Wynik transferu jest nieznany: kopiowanie zakończyło się powodzeniem, ale nie można potwierdzić usunięcia oryginalnego pliku. Odświeżono obie lokalizacje. Sprawdź, czy oryginalny plik został usunięty."
     },

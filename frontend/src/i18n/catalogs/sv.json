@@ -2086,6 +2086,7 @@
       "errorAuthTemporarilyUnavailable": "Autentiseringstjänsten är tillfälligt otillgänglig. Vänta ett ögonblick och försök igen.",
       "errorPermissionDenied": "Åtkomst nekades vid målet. Kontrollera skrivbehörigheterna och försök igen.",
       "warningSourceRetained": "Kopian skapades på målet och originalfilen behölls.",
+      "warningPartialMoveSessionChanged": "Flytten avbröts eftersom inloggningssessionen ändrades. Kontrollera båda platserna innan du försöker igen.",
       "errorOutcomeUnknownPublication": "Överföringens resultat är okänt. Båda platserna har uppdaterats. Kontrollera målet innan du försöker igen.",
       "errorOutcomeUnknownSourceDelete": "Överföringens resultat är okänt: kopieringen lyckades, men borttagningen av originalfilen kunde inte bekräftas. Båda platserna har uppdaterats. Kontrollera om originalfilen togs bort."
     },

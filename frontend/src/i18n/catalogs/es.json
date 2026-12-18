@@ -2144,6 +2144,7 @@
       "errorAuthTemporarilyUnavailable": "El servicio de autenticación no está disponible temporalmente. Espere un momento e inténtelo de nuevo.",
       "errorPermissionDenied": "Permiso denegado en el destino. Compruebe los permisos de escritura e inténtelo de nuevo.",
       "warningSourceRetained": "La copia se creó en el destino y el archivo original se conservó.",
+      "warningPartialMoveSessionChanged": "El traslado se detuvo porque cambió la sesión. Comprueba ambas ubicaciones antes de volver a intentarlo.",
       "errorOutcomeUnknownPublication": "Se desconoce el resultado de la transferencia. Se actualizaron ambas ubicaciones. Compruebe el destino antes de volver a intentarlo.",
       "errorOutcomeUnknownSourceDelete": "Se desconoce el resultado de la transferencia: la copia se completó, pero no se pudo confirmar la eliminación del archivo original. Se actualizaron ambas ubicaciones. Compruebe si se eliminó el archivo original."
     },

@@ -10,7 +10,7 @@ import {
   resetBackendAvailabilityForTests,
   useBackendAvailability,
 } from "../../services/backendAvailability";
-import { probeBackend } from "../../services/backendRecoveryProbe";
+import { getBackendAuthCheck, probeBackend, subscribeBackendProbeAuthRejection } from "../../services/backendRecoveryProbe";
 import { createMockAuthToken } from "../../test/fixtures/users";
 import { useBackendRecoveryMonitor } from "../useBackendRecoveryMonitor";
 
@@ -34,6 +34,32 @@ describe("useBackendRecoveryMonitor", () => {
     vi.restoreAllMocks();
     vi.useRealTimers();
     vi.unstubAllGlobals();
+  });
+
+  it.each(["stalls", "fails"] as const)("records a 401 even when its optional body %s", async (failure) => {
+    let closeBody: (() => void) | undefined;
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        if (failure === "fails") controller.error(new TypeError("Response stream was interrupted"));
+        else closeBody = () => controller.close();
+      },
+    });
+    vi.stubGlobal("fetch", vi.fn<typeof fetch>().mockResolvedValue(new Response(body, { status: 401 })));
+    authSession.installLogin(createMockAuthToken({ access_token: "rejected-token" }), false);
+    const credentials = { epoch: authSession.getIdentity().epoch, token: "rejected-token" };
+    const onRejected = vi.fn();
+    const unsubscribe = subscribeBackendProbeAuthRejection(onRejected);
+
+    try {
+      const result = expect(probeBackend(credentials, new AbortController().signal)).resolves.toEqual({ ok: false, status: 401 });
+      await vi.advanceTimersByTimeAsync(2_500);
+      await result;
+      expect(getBackendAuthCheck(credentials)).toBe("rejected");
+      expect(onRejected).toHaveBeenCalledExactlyOnceWith(credentials);
+    } finally {
+      unsubscribe();
+      closeBody?.();
+    }
   });
 
   it("keeps probing until the backend recovers", async () => {

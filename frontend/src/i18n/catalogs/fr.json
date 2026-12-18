@@ -2099,6 +2099,7 @@
       "errorAuthTemporarilyUnavailable": "Le service d’authentification est temporairement indisponible. Patientez un instant et réessayez.",
       "errorPermissionDenied": "Autorisation refusée à la destination. Vérifiez les droits d'écriture et réessayez.",
       "warningSourceRetained": "La copie a été créée à la destination et le fichier d'origine a été conservé.",
+      "warningPartialMoveSessionChanged": "Le déplacement s'est arrêté parce que la session de connexion a changé. Vérifiez les deux emplacements avant de réessayer.",
       "errorOutcomeUnknownPublication": "Le résultat du transfert est inconnu. Les deux emplacements ont été actualisés. Vérifiez la destination avant de réessayer.",
       "errorOutcomeUnknownSourceDelete": "Le résultat du transfert est inconnu : la copie a réussi, mais la suppression du fichier d'origine n'a pas pu être confirmée. Les deux emplacements ont été actualisés. Vérifiez si le fichier d'origine a été supprimé."
     },

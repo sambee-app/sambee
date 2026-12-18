@@ -328,6 +328,58 @@ describe("Browser Component - Interactions", () => {
       await waitFor(() => expect(screen.getByText("Content transfer failed: transport")).toBeInTheDocument());
     });
 
+    it.each(["file", "folder"] as const)("reports a partial %s move without old session details", async (kind) => {
+      const user = userEvent.setup();
+      const retainedNotice = "The copy was created at the destination, and the original file was kept.";
+      const partialNotice = "The move stopped when the sign-in session changed. Check both locations before you try again.";
+      const privateDetail = "Previous account's private location";
+      setupRegularFileTransferListing();
+
+      if (kind === "file") {
+        vi.mocked(api.moveItem).mockImplementationOnce(async () => {
+          authSession.notifyNewLogin();
+          return {
+            status: "completed_with_source_retained",
+            replaced: false,
+            effects: { source: "unchanged", destination: "mutated" },
+            error: { code: "source_delete_failed", detail: privateDetail },
+          };
+        });
+      } else {
+        const folder = { ...regularTransferTestItems[0]!, type: FileType.DIRECTORY };
+        vi.mocked(api.listDirectory).mockImplementation(async (connectionId, path = "") => ({
+          path,
+          items: connectionId === "conn-1" && path === "" ? [folder] : [],
+          total: 0,
+        }));
+        vi.mocked(api.getFileInfo).mockImplementation(async (connectionId, path) => {
+          if (connectionId === "conn-1" && path === folder.path) return folder;
+          throw createNotFoundError();
+        });
+        vi.mocked(api.createItem).mockImplementationOnce(async (_connectionId, parent, name) => {
+          authSession.notifyNewLogin();
+          return { ...folder, name, path: `${parent}/${name}` };
+        });
+      }
+
+      await renderBrowserAndFlush("/browse/smb/test-server-1?p2=smb/test-server-2/Documents");
+      const [list] = await screen.findAllByTestId("virtual-list");
+      await user.click(requireTestValue(list));
+      await user.keyboard(" ");
+      await user.keyboard("{F6}");
+      await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Move" }));
+
+      expect(await screen.findByText(kind === "file" ? retainedNotice : partialNotice)).toBeInTheDocument();
+      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+      expect(screen.queryByText(privateDetail, { exact: false })).not.toBeInTheDocument();
+      if (kind === "folder") {
+        expect(api.createItem).toHaveBeenCalledOnce();
+        expect(api.moveItem).not.toHaveBeenCalled();
+        expect(api.removeEmptyDirectory).not.toHaveBeenCalled();
+        expect(screen.queryByText(retainedNotice)).not.toBeInTheDocument();
+      }
+    });
+
     it.each([
       {
         label: "Companion update required",

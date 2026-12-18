@@ -2055,6 +2055,7 @@
       "errorAuthTemporarilyUnavailable": "認証サービスが一時的に利用できません。しばらく待ってからもう一度お試しください。",
       "errorPermissionDenied": "転送先へのアクセスが拒否されました。書き込み権限を確認して再試行してください。",
       "warningSourceRetained": "コピーは転送先に作成され、元のファイルは保持されました。",
+      "warningPartialMoveSessionChanged": "サインインセッションが変わったため、移動を中止しました。再試行する前に、移動元と移動先の両方を確認してください。",
       "errorOutcomeUnknownPublication": "転送結果が不明です。両方の場所を更新しました。再試行する前に転送先を確認してください。",
       "errorOutcomeUnknownSourceDelete": "転送結果が不明です。コピーは完了しましたが、元のファイルの削除を確認できませんでした。両方の場所を更新しました。元のファイルが削除されたか確認してください。"
     },

@@ -2117,6 +2117,7 @@
       "errorAuthTemporarilyUnavailable": "Il servizio di autenticazione è temporaneamente non disponibile. Attendi un momento e riprova.",
       "errorPermissionDenied": "Permesso negato sulla destinazione. Controlla i permessi di scrittura e riprova.",
       "warningSourceRetained": "La copia è stata creata nella destinazione e il file originale è stato mantenuto.",
+      "warningPartialMoveSessionChanged": "Lo spostamento si è interrotto perché la sessione di accesso è cambiata. Controlla entrambe le posizioni prima di riprovare.",
       "errorOutcomeUnknownPublication": "L'esito del trasferimento è sconosciuto. Entrambe le posizioni sono state aggiornate. Controlla la destinazione prima di riprovare.",
       "errorOutcomeUnknownSourceDelete": "L'esito del trasferimento è sconosciuto: la copia è riuscita, ma non è stato possibile confermare la rimozione del file originale. Entrambe le posizioni sono state aggiornate. Verifica se il file originale è stato rimosso."
     },

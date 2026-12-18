@@ -1,5 +1,6 @@
 import { type AuthDispatch, authSession, awaitWithAbortSignal, getAuthRejectionCode } from "./authSession";
 import { getServerBaseUrl } from "./backendRouter";
+import { logger } from "./logger";
 
 const HEALTH_CHECK_PATH = "/health";
 const AUTHENTICATED_PROBE_PATH = "/auth/me";
@@ -74,9 +75,8 @@ async function fetchProbe(credentials: AuthDispatch): Promise<BackendProbeResult
     if (response.status === 401 && token !== null && response.body) {
       try {
         authCode = getAuthRejectionCode(await awaitWithAbortSignal(response.json(), controller.signal));
-      } catch (error) {
-        // A proxy can return a non-JSON 401. It still rejects the dispatched token.
-        if (!(error instanceof SyntaxError)) throw error;
+      } catch {
+        logger.debug("Could not read the optional authentication rejection details", {}, "backend-recovery");
       }
     }
     if (isCurrentBackendProbe(credentials)) {

@@ -1956,6 +1956,7 @@
       "errorAuthTemporarilyUnavailable": "De verificatieservice is tijdelijk niet beschikbaar. Wacht even en probeer het opnieuw.",
       "errorPermissionDenied": "Toegang geweigerd op de bestemming. Controleer de schrijfrechten en probeer het opnieuw.",
       "warningSourceRetained": "De kopie is op de bestemming gemaakt en het oorspronkelijke bestand is behouden.",
+      "warningPartialMoveSessionChanged": "Het verplaatsen is gestopt omdat de aanmeldsessie is gewijzigd. Controleer beide locaties voordat je het opnieuw probeert.",
       "errorOutcomeUnknownPublication": "Het resultaat van de overdracht is onbekend. Beide locaties zijn vernieuwd. Controleer de bestemming voordat u het opnieuw probeert.",
       "errorOutcomeUnknownSourceDelete": "Het resultaat van de overdracht is onbekend: het kopiëren is gelukt, maar het verwijderen van het oorspronkelijke bestand kon niet worden bevestigd. Beide locaties zijn vernieuwd. Controleer of het oorspronkelijke bestand is verwijderd."
     },

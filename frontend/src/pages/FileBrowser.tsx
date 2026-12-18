@@ -3371,6 +3371,8 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
       let effectiveStrategy: CopyMoveConflictPolicy = "ask";
       let conflictCount = 0;
       let operationCancelled = false;
+      let moveChangedDestination = false;
+      let moveRetainedFile = false;
       let outcomeUnknown = false;
       let outcomeUnknownMessage: string = t("fileBrowser.copyMove.errorOutcomeUnknownPublication");
 
@@ -3380,6 +3382,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
           break;
         }
         const item = copyMoveItems[index]!;
+        const directory = isDirectory(item);
         const request = {
           kind: copyMoveMode,
           source: item.handle,
@@ -3427,7 +3430,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
           }
         };
         const execute = (targetResolutionPolicy: TargetResolutionPolicy = effectiveStrategy) =>
-          isDirectory(item)
+          directory
             ? executeTransferTree(
                 {
                   ...request,
@@ -3446,6 +3449,13 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
         const formatTransferFailure = (result: Extract<ContentTransferResult, { status: "failed" }>): string =>
           formatCopyMoveTransferFailure(result, (key) => t(key));
         const applyTransferResult = (result: ContentTransferResult) => {
+          if (copyMoveMode === "move" && result.effects.destination === "mutated") {
+            if (result.status === "cancelled") moveChangedDestination = true;
+            if (result.status === "completed_with_source_retained") {
+              if (directory) moveChangedDestination = true;
+              else moveRetainedFile = true;
+            }
+          }
           if (result.status === "completed" || result.status === "skipped") return;
           if (result.status === "completed_with_source_retained") {
             const warningText = result.error.detail
@@ -3560,13 +3570,19 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
         copyMoveAbortControllerRef.current = null;
       }
       const sourcePane = copyMoveSourcePaneId === "left" ? leftPane : rightPane;
-      if (isCurrentSession()) {
+      const sessionChanged = !isCurrentSession();
+      if (!sessionChanged) {
         refreshCapturedContentLocation(copyMoveDestination);
         refreshCapturedContentLocation(copyMoveSourceLocation);
       } else if (!outcomeUnknown) {
         operationCancelled = true;
       }
       if (operationCancelled) {
+        if (sessionChanged && moveChangedDestination) {
+          setTransferNotice(t("fileBrowser.copyMove.warningPartialMoveSessionChanged"));
+        } else if (sessionChanged && moveRetainedFile) {
+          setTransferNotice(t("fileBrowser.copyMove.warningSourceRetained"));
+        }
         setConflictInfo(null);
         setCopyMoveError(null);
         setCopyMoveWarning(null);
