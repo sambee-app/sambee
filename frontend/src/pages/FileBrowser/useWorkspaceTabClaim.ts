@@ -56,7 +56,7 @@ export function useWorkspaceCopyClaim(router: ReturnType<typeof createBrowserRou
   const location = useLocation();
   const scope = useWorkspaceTabUserScope();
   const id = /^\/browse\/?$/i.test(location.pathname) ? new URLSearchParams(location.search).get(WORKSPACE_COPY_QUERY_KEY) : null;
-  const [completed, setCompleted] = useState<{ scope: string | null; claim: WorkspaceTabClaim } | null>(null);
+  const [completed, setCompleted] = useState<{ scope: string | null; claim: WorkspaceTabClaim; signal: AbortSignal } | null>(null);
   const [attemptEntry, setAttemptEntry] = useState<string | null>(null);
   const owner = useRef<{ scope: string | null; lifetime: AbortController } | null>(null);
 
@@ -104,7 +104,7 @@ export function useWorkspaceCopyClaim(router: ReturnType<typeof createBrowserRou
         committed = true;
         owner.current?.lifetime.abort();
         owner.current = { scope, lifetime };
-        setCompleted({ scope, claim: prepared });
+        setCompleted({ scope, claim: prepared, signal: lifetime.signal });
       } else {
         lifetime.abort();
       }
@@ -137,7 +137,7 @@ export function useWorkspaceCopyClaim(router: ReturnType<typeof createBrowserRou
     };
   }, [accessEpoch, id, location, router, scope]);
 
-  const claim = completed?.scope === scope ? completed.claim : null;
+  const claim = completed?.scope === scope && !completed.signal.aborted ? completed.claim : null;
   const replacing = !completed && attemptEntry !== null && location.state?.[COPY_ENTRY_KEY] === attemptEntry;
   return { claim, active: id !== null || replacing || claim !== null };
 }

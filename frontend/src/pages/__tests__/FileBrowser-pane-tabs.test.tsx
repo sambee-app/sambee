@@ -982,7 +982,7 @@ describe("FileBrowser — Pane Tabs Integration", () => {
     }
   });
 
-  it.each(["loaded", "empty", "left"] as const)("finishes or cancels an app-owned copy with %s startup", async (startup) => {
+  it.each(["loaded", "empty", "failed", "left"] as const)("finishes or cancels an app-owned copy with %s startup", async (startup) => {
     const { default: App } = await import("../../App");
     const router = requireTestValue(appRouter.current);
     const id = "aa2fbcd6-ba9e-4e51-98a3-de7f4c726485";
@@ -1003,7 +1003,11 @@ describe("FileBrowser — Pane Tabs Integration", () => {
       right: null,
     };
     localStorage.setItem(stagedKey, JSON.stringify(snapshot));
-    vi.mocked(api.getConnections).mockResolvedValue(startup === "empty" ? [] : mockConnections);
+    vi.mocked(api.getCurrentAccount).mockResolvedValue({ password_change_required: false } as Awaited<
+      ReturnType<typeof api.getCurrentAccount>
+    >);
+    if (startup === "failed") vi.mocked(api.getConnections).mockRejectedValue(new Error("Connection list unavailable"));
+    else vi.mocked(api.getConnections).mockResolvedValue(startup === "empty" ? [] : mockConnections);
     const lockReady = deferred<void>();
     const request = navigator.locks.request.bind(navigator.locks);
     const lock = vi.spyOn(navigator.locks, "request").mockImplementation(async (name, options, callback) => {
@@ -1029,7 +1033,9 @@ describe("FileBrowser — Pane Tabs Integration", () => {
       expect(localStorage.getItem(stagedKey)).not.toBeNull();
       expect(Object.keys(localStorage).some((key) => key.startsWith(WORKSPACE_TAB_RECORD_PREFIX))).toBe(false);
     } else {
-      await waitFor(() => expect(router.state.location.pathname).toBe(startup === "empty" ? "/browse" : "/browse/smb/test-server-1/Documents"));
+      await waitFor(() =>
+        expect(router.state.location.pathname).toBe(startup === "loaded" ? "/browse/smb/test-server-1/Documents" : "/browse")
+      );
       expect(router.state.location).toMatchObject({ search: "?keep=1", hash: "#anchor", state: { caller: true } });
       expect(localStorage.getItem(stagedKey)).toBeNull();
       expect(readWorkspacePageIds()).toHaveLength(1);

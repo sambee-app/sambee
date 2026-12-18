@@ -2234,11 +2234,15 @@ test.describe("production CI correctness", () => {
 
     await page.goto("/browse/smb/demo");
     await signIn(page);
-    const addTab = (tab: Page) => tab.getByTestId("pane-tab-add-left");
-    const tabs = (tab: Page) => tab.getByTestId(/^pane-tab-item-left-/);
-    await addTab(page).click();
-    await expect(tabs(page)).toHaveCount(2);
-    await page.getByTestId("file-list-container").first().press("/");
+    const addTab = (tab: Page, pane: "left" | "right") => tab.getByTestId(`pane-tab-add-${pane}`);
+    const tabs = (tab: Page, pane: "left" | "right") => tab.getByTestId(new RegExp(`^pane-tab-item-${pane}-`));
+    await page.getByRole("button", { name: "Toggle dual-pane view" }).click();
+    await addTab(page, "left").click();
+    await addTab(page, "right").click();
+    await expect(tabs(page, "left")).toHaveCount(2);
+    await expect(tabs(page, "right")).toHaveCount(2);
+    const rightList = page.locator('[data-pane-id="right"]').getByTestId("file-list-container");
+    await rightList.press("/");
     await page.getByRole("textbox", { name: "Search files and folders" }).fill("report");
     await page.getByRole("textbox", { name: "Search files and folders" }).press("Enter");
     const searchTab = (tab: Page) => tab.getByRole("button", { name: "Search results 1", exact: true });
@@ -2251,23 +2255,27 @@ test.describe("production CI correctness", () => {
         left: { selectedTabId: "one", tabs }, right: null,
       }));
     }, closedKey);
-    await page.getByTestId("file-list-container").first().focus();
+    await rightList.focus();
     const [copy] = await Promise.all([context.waitForEvent("page"), page.keyboard.press("Control+Alt+t")]);
     await expect(copy).toHaveURL(/\/login\?return_path=.*workspace-copy/);
     await signIn(copy);
-    await expect(copy).toHaveURL(/\/browse\/smb\/demo$/);
-    await expect(tabs(copy)).toHaveCount(2);
-    await expect(tabs(copy).first()).toHaveAttribute("data-selected", "true");
+    await expect(copy).toHaveURL(/\/browse\/smb\/demo\?p2=smb%2Fdemo&active=2$/);
+    await expect(tabs(copy, "left")).toHaveCount(2);
+    await expect(tabs(copy, "right")).toHaveCount(2);
+    await expect(tabs(copy, "left").nth(1)).toHaveAttribute("data-selected", "true");
+    await expect(tabs(copy, "right").first()).toHaveAttribute("data-selected", "true");
     await expect(searchTab(copy)).toHaveCount(0);
     expect(await copy.evaluate(() => window.opener)).toBeNull();
     expect(await copy.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? "null")?.left.tabs.length, closedKey)).toBe(3);
 
-    await addTab(copy).click();
-    await expect(tabs(copy)).toHaveCount(3);
+    await addTab(copy, "left").click();
+    await expect(tabs(copy, "left")).toHaveCount(3);
+    await expect(tabs(page, "left")).toHaveCount(2);
     await expect(searchTab(page)).toBeVisible();
     await copy.reload();
     await signIn(copy);
-    await expect(tabs(copy)).toHaveCount(3);
+    await expect(tabs(copy, "left")).toHaveCount(3);
+    await expect(tabs(copy, "right")).toHaveCount(2);
     await copy.close();
   });
 
