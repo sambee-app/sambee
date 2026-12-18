@@ -78,15 +78,18 @@ export interface StoragePdfScreenProfile {
   zoomPercent: number;
 }
 
-export interface StorageListOptions {
-  cursor?: string;
-  pageSize?: number;
+export interface StorageDispatchOptions {
   signal?: AbortSignal;
+  sessionEpoch?: number;
 }
 
-export interface StorageRequestOptions {
+export interface StorageListOptions extends StorageDispatchOptions {
+  cursor?: string;
+  pageSize?: number;
+}
+
+export interface StorageRequestOptions extends StorageDispatchOptions {
   download?: boolean;
-  signal?: AbortSignal;
 }
 
 export interface WriteFileRequest {
@@ -129,22 +132,20 @@ export interface StorageEditingOperations {
   begin(item: ResolvedStorageItemLocation): Promise<StorageEditStartResult>;
 }
 
-export interface StorageCreateRequest {
+export interface StorageCreateRequest extends StorageDispatchOptions {
   name: string;
   kind: "file" | "directory";
-  signal?: AbortSignal;
 }
 
 export type StorageEmptyDirectoryRemovalResult = { status: "removed" } | { status: "not_empty" };
 
-export interface SameBackendTransferRequest {
+export interface SameBackendTransferRequest extends StorageDispatchOptions {
   source: ResolvedStorageItemLocation;
   destination: ResolvedStorageDirectoryLocation;
   targetName?: string;
   targetResolutionPolicy: TargetResolutionPolicy;
   idempotencyKey: string;
   transferAttemptId?: string;
-  signal?: AbortSignal;
 }
 
 export interface StorageMutationEffects {
@@ -262,7 +263,7 @@ export interface StorageBackend {
   rename(item: ResolvedStorageItemLocation, name: string): Promise<StorageOperationResult>;
   remove(item: ResolvedStorageItemLocation): Promise<StorageOperationResult>;
   removeFile(item: ResolvedStorageItemLocation): Promise<void>;
-  removeEmptyDirectory(item: ResolvedStorageItemLocation): Promise<StorageEmptyDirectoryRemovalResult>;
+  removeEmptyDirectory(item: ResolvedStorageItemLocation, options?: StorageDispatchOptions): Promise<StorageEmptyDirectoryRemovalResult>;
   copyWithinBackend(request: SameBackendTransferRequest): Promise<ContentTransferResult>;
   moveWithinBackend(request: SameBackendTransferRequest): Promise<ContentTransferResult>;
   resolveActivation?(item: ResolvedStorageItemLocation): Promise<StorageActivationResult>;

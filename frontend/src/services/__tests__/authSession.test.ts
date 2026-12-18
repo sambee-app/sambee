@@ -30,7 +30,7 @@ describe("AuthSessionManager", () => {
     expect(onIdentityChange).not.toHaveBeenCalled();
   });
 
-  it("preserves a usable session when the OIDC refresh result is uncertain", async () => {
+  it.each(["expired", "rejected"] as const)("preserves an uncertain OIDC session until its token is %s", async (reason) => {
     server.use(
       http.post(OIDC_REFRESH_URL, ({ request }) => {
         expect(request.headers.get("X-Sambee-OIDC-Refresh-Generation")).toBe("7");
@@ -38,11 +38,14 @@ describe("AuthSessionManager", () => {
       })
     );
     session = new AuthSessionManager();
+    const deadline = Date.now() + 60_000;
+    const redirect = vi.fn();
+    session.setReauthenticationHandler(redirect);
     session.setAuthenticated(
       createMockAuthToken({
         access_token: "still-usable-token",
         token_type: "bearer",
-        access_token_expires_at: new Date(Date.now() + 60_000).toISOString(),
+        access_token_expires_at: new Date(deadline).toISOString(),
         oidc_refresh_generation: 7,
       }),
       true
@@ -53,6 +56,22 @@ describe("AuthSessionManager", () => {
     expect(session.getState()).toBe("refresh-uncertain");
     expect(session.getAccessToken()).toBe("still-usable-token");
     expect(session.hasUsableAccessToken()).toBe(true);
+    expect(redirect).not.toHaveBeenCalled();
+
+    if (reason === "rejected") {
+      expect(session.canRecoverRejectedAccess({ epoch: session.getIdentity().epoch, token: "still-usable-token" })).toBe(false);
+    } else {
+      const clock = vi.spyOn(Date, "now").mockReturnValue(deadline);
+      try {
+        await expect(session.refreshIfNeeded()).rejects.toMatchObject({ code: "reauthentication-required" });
+      } finally {
+        clock.mockRestore();
+      }
+    }
+
+    expect(session.getState()).toBe("reauthentication-required");
+    expect(session.getAccessToken()).toBeNull();
+    expect(redirect).toHaveBeenCalledExactlyOnceWith();
   });
 
   it("requires controlled reauthorization at a no-refresh absolute deadline", async () => {

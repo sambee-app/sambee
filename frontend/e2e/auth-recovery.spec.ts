@@ -22,6 +22,15 @@ for (const broadcastsEnabled of [true, false]) {
       });
     }
 
+    // Keep the notification socket in the same fixture as the synthetic access tokens.
+    await context.routeWebSocket(/\/api\/ws(?:\?|$)/, (socket) => {
+      socket.onMessage((message) => {
+        if (typeof message === "string" && JSON.parse(message).action === "ping") {
+          socket.send(JSON.stringify({ type: "pong" }));
+        }
+      });
+    });
+
     await context.route("**/api/**", async (route) => {
       const request = route.request();
       const url = new URL(request.url());
@@ -113,7 +122,7 @@ for (const broadcastsEnabled of [true, false]) {
 
     for (const tab of tabs.slice(1)) {
       await tab.bringToFront();
-      await tab.evaluate(() => window.dispatchEvent(new Event("focus")));
+      await tab.locator("body").dispatchEvent("focus", { bubbles: true });
       await expect(tab.getByRole("textbox", { name: /username/i })).toBeVisible();
     }
 
@@ -127,7 +136,7 @@ for (const broadcastsEnabled of [true, false]) {
       if (tabIndex === 0) continue;
       if (!broadcastsEnabled) {
         await tab.bringToFront();
-        await tab.evaluate(() => window.dispatchEvent(new Event("focus")));
+        await tab.locator("body").dispatchEvent("focus", { bubbles: true });
       }
       await expect(tab).toHaveURL(new RegExp(`${destination(tabIndex).replace("?", "\\?")}$`));
       await expect(tab.getByRole("button", { name: "Open settings", exact: true })).toBeVisible();

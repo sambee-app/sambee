@@ -149,6 +149,8 @@ After file operations complete, the browser still needs fresh directory state. T
 
 The directory notification socket has its own five-second connection deadline and retry schedule. It waits during a known backend outage and checks access before it retries a failed connection. On focus or visibility return, the browser checks the socket's captured credentials and uses `ping` and `pong` to check if an open socket still responds. These checks do not change the transfer socket's 15-second deadline.
 
+Directory copies and moves, and browser upload batches, use the session that started the operation. If that session changes, the browser closes any pending conflict dialog and stops sending new requests for the operation. Requests already sent can still complete, so folders and files already written can remain in place.
+
 Ordinary CRUD operations and companion-assisted edit completion both depend on the rest of the system noticing that directory state has changed.
 
 ## Validation Expectations

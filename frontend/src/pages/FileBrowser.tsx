@@ -585,6 +585,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
 
   const [connections, setConnections] = useState<Connection[]>(() => initialRecoverySnapshotRef.current?.connections ?? []);
   const [loadingConnections, setLoadingConnections] = useState(() => initialRecoverySnapshotRef.current === null);
+  const [bootstrapConnectionError, setBootstrapConnectionError] = useState<string | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const mobileMenuTriggerRef = React.useRef<HTMLElement | null>(null);
   const [systemHealthDialogOpen, setSystemHealthDialogOpen] = useState(false);
@@ -782,6 +783,24 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
   const [treeConflictAllowsApplyToAll, setTreeConflictAllowsApplyToAll] = useState(false);
   /** Ref holding the resolve function of a Promise used to pause the processing loop while the conflict dialog is open. */
   const conflictResolveRef = React.useRef<((value: ConflictDecision | null) => void) | null>(null);
+  const resolveCopyMoveConflict = useCallback((decision: ConflictDecision | null) => {
+    const resolve = conflictResolveRef.current;
+    conflictResolveRef.current = null;
+    resolve?.(decision);
+  }, []);
+
+  useEffect(() => {
+    const unsubscribe = authSession.subscribeToIdentity(() => {
+      setConflictDialogOpen(false);
+      setConflictInfo(null);
+      setTreeConflictAllowsApplyToAll(false);
+      resolveCopyMoveConflict(null);
+    });
+    return () => {
+      unsubscribe();
+      resolveCopyMoveConflict(null);
+    };
+  }, [resolveCopyMoveConflict]);
 
   // ──────────────────────────────────────────────────────────────────────────
   // Dual-Pane State
@@ -2084,6 +2103,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
       try {
         if (!preserveVisibleUi) {
           setLoadingConnections(true);
+          setBootstrapConnectionError(null);
         }
 
         const token = authSession.getAccessToken();
@@ -2123,12 +2143,12 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
           if (err.response?.status === 401) {
             requestLogin();
           } else if (err.response?.status === 403) {
-            leftPane.setError("Access denied. Please contact an administrator to configure connections.");
+            setBootstrapConnectionError("Access denied. Please contact an administrator to configure connections.");
           } else {
-            leftPane.setError("Failed to load connections. Please try again.");
+            setBootstrapConnectionError(t("settings.connectionManagement.notifications.loadFailed"));
           }
         } else {
-          leftPane.setError("Failed to load connections. Please try again.");
+          setBootstrapConnectionError(t("settings.connectionManagement.notifications.loadFailed"));
         }
       } finally {
         if (workspaceMountedRef.current && !preserveVisibleUi && !bootstrapNeedsReconcile) {
@@ -2136,7 +2156,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
         }
       }
     },
-    [getLocation, isWorkspaceCopy, navigate]
+    [getLocation, isWorkspaceCopy, navigate, t]
   );
 
   // ──────────────────────────────────────────────────────────────────────────
@@ -3366,6 +3386,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
           destination: copyMoveDestination,
           targetName: destFileName,
           signal: abortController.signal,
+          sessionEpoch,
           onProgress: (bytesTransferred: number, totalBytes: number | null) =>
             setCopyMoveTransferProgress({ bytesTransferred, totalBytes, itemName: item.entry.name }),
           onAttemptStart: (transferAttemptId: string) => {
@@ -3539,8 +3560,12 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
         copyMoveAbortControllerRef.current = null;
       }
       const sourcePane = copyMoveSourcePaneId === "left" ? leftPane : rightPane;
-      refreshCapturedContentLocation(copyMoveDestination);
-      refreshCapturedContentLocation(copyMoveSourceLocation);
+      if (isCurrentSession()) {
+        refreshCapturedContentLocation(copyMoveDestination);
+        refreshCapturedContentLocation(copyMoveSourceLocation);
+      } else if (!outcomeUnknown) {
+        operationCancelled = true;
+      }
       if (operationCancelled) {
         setConflictInfo(null);
         setCopyMoveError(null);
@@ -3588,10 +3613,9 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
         resolveUploadConflict(decision);
         return;
       }
-      conflictResolveRef.current?.(decision);
-      conflictResolveRef.current = null;
+      resolveCopyMoveConflict(decision);
     },
-    [resolveUploadConflict, uploadConflict]
+    [resolveCopyMoveConflict, resolveUploadConflict, uploadConflict]
   );
 
   const handleConflictCancel = useCallback(() => {
@@ -3599,9 +3623,8 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
       resolveUploadConflict(null);
       return;
     }
-    conflictResolveRef.current?.(null);
-    conflictResolveRef.current = null;
-  }, [resolveUploadConflict, uploadConflict]);
+    resolveCopyMoveConflict(null);
+  }, [resolveCopyMoveConflict, resolveUploadConflict, uploadConflict]);
 
   /** Cancel the copy/move dialog. */
   const handleCopyMoveCancel = useCallback(() => {
@@ -5312,7 +5335,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
           }}
         >
           <FileBrowserAlerts
-            error={leftPane.connectionId ? null : leftPane.error}
+            error={bootstrapConnectionError ?? (leftPane.connectionId ? null : leftPane.error)}
             companionPairingError={leftPane.companionPairingError}
             onOpenLocalDrivesSettings={openLocalDrivesSettings}
             companionLifecycleStatus={companionLifecycleStatus}
@@ -5326,7 +5349,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
                 viewerLeaveGuard.requestLeave({ proceed: () => window.location.reload(), reset: () => {} });
               else window.location.reload();
             }}
-            onRetry={leftPane.handleRefresh}
+            onRetry={bootstrapConnectionError ? () => void loadConnections("bootstrap") : leftPane.handleRefresh}
             onOpenConnectionsSettings={openConnectionsSettings}
           />
 

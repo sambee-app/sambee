@@ -21,7 +21,7 @@ interface CanonicalAuthConfigResponse {
 
 let authConfigCache: AuthConfig | null = null;
 let pendingAuthConfig: Promise<AuthConfig> | null = null;
-const AUTH_CONFIG_TIMEOUT_MS = 2_500;
+const AUTH_CONFIG_TIMEOUT_MS = 10_000;
 
 export function getCachedAuthConfig(): AuthConfig | null {
   return authConfigCache;

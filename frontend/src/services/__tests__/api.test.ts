@@ -242,6 +242,65 @@ describe("API Service", () => {
       }
     });
 
+    it.each(["oidc_reauthentication_required", undefined])("recovers a rejected uncertain OIDC session (%s)", async (code) => {
+      if (vi.isMockFunction(authSession.requestRefresh)) vi.mocked(authSession.requestRefresh).mockRestore();
+      authSession.installLogin(createMockAuthToken({ access_token: "oidc-token", user_id: "oidc-account" }), true);
+      mockAxiosInstance.post.mockRejectedValueOnce({ response: { status: 401, data: { detail: { code: "oidc_refresh_uncertain" } } } });
+      await expect(authSession.requestRefresh()).rejects.toMatchObject({ code: "refresh-uncertain" });
+      const config = await requestHandler?.({ url: "/themes", method: "get", headers: {} });
+
+      const error = { response: { status: 401, headers: {}, data: { detail: { code } } }, message: "Unauthorized", config };
+      await expect(responseErrorHandler?.(error as never)).rejects.toBe(error);
+
+      expect(mockAxiosInstance.post).toHaveBeenCalledOnce();
+      expect(mockAxiosInstance.request).not.toHaveBeenCalled();
+      expect(authSession.getAccessToken()).toBeNull();
+      expect(authSession.getState()).toBe("reauthentication-required");
+      expect(requiresExplicitSignIn()).toBe(false);
+      expect(window.location.assign).toHaveBeenCalledOnce();
+    });
+
+    it("uses request wording when checked credentials expire before a normal read retry", async () => {
+      const config = {
+        url: "/settings",
+        method: "get",
+        headers: {},
+        _oidcRetried: true,
+        _fixedRequestCredentials: { epoch: authSession.getIdentity().epoch, token: "expired-token", deadline: Date.now() },
+      };
+
+      await expect(requestHandler?.(config)).rejects.toThrow("Sign in and try the request again.");
+    });
+
+    it("does not send an empty-directory removal if the session changes while preparing the request", async () => {
+      let finishRefresh!: () => void;
+      let noteRefreshStarted!: () => void;
+      const refreshStarted = new Promise<void>((resolve) => (noteRefreshStarted = resolve));
+      const refresh = vi.spyOn(authSession, "refreshIfNeeded").mockImplementation(
+        () =>
+          new Promise<void>((resolve) => {
+            finishRefresh = resolve;
+            noteRefreshStarted();
+          })
+      );
+      const dispatch = vi.fn();
+      mockAxiosInstance.delete.mockImplementationOnce(async (_path, config) => {
+        dispatch(await requestHandler?.({ ...config, headers: {}, method: "delete", url: _path }));
+      });
+
+      try {
+        const sessionEpoch = authSession.getIdentity().epoch;
+        const removal = apiService.removeEmptyDirectory("source", "root", { sessionEpoch });
+        await refreshStarted;
+        authSession.notifyNewLogin();
+        finishRefresh();
+        await expect(removal).rejects.toMatchObject({ code: "session-changed" });
+        expect(dispatch).not.toHaveBeenCalled();
+      } finally {
+        refresh.mockRestore();
+      }
+    });
+
     it.each(["success", "failure", "sign-out"])("does not act on A's 401 after supersession (%s)", async (outcome) => {
       authSession.setAuthenticated(createMockAuthToken({ access_token: "session-a", token_type: "bearer" }), true);
       const config = await requestHandler?.({ url: "/themes", method: "get", headers: {} });
@@ -1196,9 +1255,10 @@ describe("API Service", () => {
     }
   });
 
-  it("logs one startup summary with measured phase durations and no transfer identifiers", async () => {
+  it("logs startup and a later streaming failure with separate durations and no transfer identifiers", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
     const debug = vi.spyOn(logger, "debug");
+    const warn = vi.spyOn(logger, "warn");
     const sign = vi.spyOn(companionSession, "getSigningHeaders").mockResolvedValue({ "X-Companion-Secret": "private-header" });
     const resolveAfter = <T>(ms: number, value: T) => new Promise<T>((resolve) => setTimeout(() => resolve(value), ms));
     try {
@@ -1208,7 +1268,7 @@ describe("API Service", () => {
           setTimeout(() => socket.emit({ type: "ready", max_block_size: 1 }), 13);
         },
         onBinary: (socket, _bytes, total) => {
-          setTimeout(() => socket.emit({ type: "ack", bytes_received: total }), 19);
+          setTimeout(() => socket.emit({ type: "ack", bytes_received: 1 }), total === 1 ? 19 : 23);
         },
       });
       mockAxiosInstance.get.mockImplementationOnce(() =>
@@ -1233,7 +1293,7 @@ describe("API Service", () => {
 
       const transfer = apiService.transferAcrossBackends("copy", "local-drive:c", "private-source", "smb-dest", "private-dest");
       await vi.advanceTimersByTimeAsync(100);
-      await expect(transfer).resolves.toMatchObject({ status: "completed" });
+      await expect(transfer).resolves.toMatchObject({ status: "failed", error: { category: "protocol_error" } });
       const startupLogs = debug.mock.calls.filter(([message]) => message === "Cross-backend transfer startup timing");
       expect(startupLogs).toHaveLength(1);
       expect(startupLogs[0]?.[1]).toEqual({
@@ -1252,8 +1312,14 @@ describe("API Service", () => {
           streaming: 19,
         },
       });
+      expect(warn).toHaveBeenCalledWith(
+        "Cross-backend transfer failed",
+        expect.objectContaining({ phase: "streaming", phaseDurationsMs: expect.objectContaining({ streaming: 42 }) }),
+        "file-browser"
+      );
     } finally {
       debug.mockRestore();
+      warn.mockRestore();
       sign.mockRestore();
     }
   });

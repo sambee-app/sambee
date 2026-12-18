@@ -305,6 +305,64 @@ describe("useBackendRecoveryMonitor", () => {
     expect(authSession.getAccessToken()).toBe("session-b");
   });
 
+  it("drains a rejection for the new token when the old probe finishes while available", async () => {
+    let finishOldProbe!: (response: Response) => void;
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockReturnValueOnce(new Promise((resolve) => (finishOldProbe = resolve)))
+      .mockResolvedValueOnce(new Response(null, { status: 401 }))
+      .mockResolvedValueOnce(new Response(null, { status: 401 }))
+      .mockResolvedValueOnce(new Response(null, { status: 200 }));
+    const replacement = createMockAuthToken({ access_token: "recovered" });
+    const refresh = vi.spyOn(authSession, "requestRefresh").mockImplementation(async () => {
+      authSession.setAuthenticated(replacement, true);
+      return replacement;
+    });
+    const onReconnectNow = vi.fn();
+    authSession.installLogin(createMockAuthToken({ access_token: "before-renewal" }), true);
+    const { epoch } = authSession.getIdentity();
+    vi.stubGlobal("fetch", fetchMock);
+    renderHook(() => useBackendRecoveryMonitor({ status: "available", onReconnectNow }));
+
+    act(() => window.dispatchEvent(new Event("focus")));
+    authSession.setAuthenticated(createMockAuthToken({ access_token: "rejected-after-renewal" }), true);
+    await act(async () => {
+      await probeBackend({ epoch, token: "rejected-after-renewal" }, new AbortController().signal);
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(refresh).not.toHaveBeenCalled();
+    expect(getBackendAvailabilitySnapshot().status).toBe("available");
+
+    await act(async () => finishOldProbe(new Response(null, { status: 401 })));
+
+    expect(fetchMock.mock.calls.map(([, options]) => (options?.headers as Record<string, string>)?.["Authorization"])).toEqual([
+      "Bearer before-renewal",
+      "Bearer rejected-after-renewal",
+      "Bearer rejected-after-renewal",
+      "Bearer recovered",
+    ]);
+    expect(refresh).toHaveBeenCalledOnce();
+    expect(onReconnectNow).toHaveBeenCalledExactlyOnceWith("health-probe-success");
+  });
+
+  it("requests OIDC sign-in without renewal after an explicit probe rejection", async () => {
+    const refresh = vi.spyOn(authSession, "requestRefresh");
+    const redirect = vi.spyOn(window.location, "assign").mockImplementation(() => undefined);
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(new Response(JSON.stringify({ detail: { code: "oidc_reauthentication_required" } }), { status: 401 }));
+    authSession.installLogin(createMockAuthToken({ access_token: "revoked-oidc" }), true);
+    vi.stubGlobal("fetch", fetchMock);
+    renderHook(() => useBackendRecoveryMonitor({ status: "available" }));
+    act(() => window.dispatchEvent(new Event("focus")));
+    await flushAsyncWork();
+
+    expect(refresh).not.toHaveBeenCalled();
+    expect(authSession.getAccessToken()).toBeNull();
+    expect(authSession.getState()).toBe("reauthentication-required");
+    expect(redirect).toHaveBeenCalledOnce();
+  });
+
   it("checks current credentials again when a stale probe finishes during an outage", async () => {
     let finishProbe!: (response: Response) => void;
     const fetchMock = vi

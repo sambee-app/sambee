@@ -1,7 +1,7 @@
 import axios, { AxiosHeaders, type AxiosResponse } from "axios";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createMockAuthToken } from "../../test/fixtures/users";
-import { clearAuthConfigCache } from "../authConfig";
+import { clearAuthConfigCache, getAuthConfig } from "../authConfig";
 import { AUTH_DISPATCH_MARGIN_MS, authSession } from "../authSession";
 import { getReadyRequestCredentials, getRequestCredentials, invalidateAnonymousAuthPolicy } from "../requestCredentials";
 
@@ -25,6 +25,7 @@ describe("request credentials", () => {
     authSession.clear();
     clearAuthConfigCache();
     vi.restoreAllMocks();
+    vi.useRealTimers();
   });
 
   it("uses the earlier credential deadline and does not join proactive renewal for a usable token", async () => {
@@ -86,5 +87,22 @@ describe("request credentials", () => {
     expect(getReadyRequestCredentials(epoch)).toBeNull();
     await expect(getRequestCredentials(epoch)).resolves.toBeNull();
     expect(lookup).toHaveBeenCalledTimes(4);
+  });
+
+  it("limits the dispatch wait without canceling a slower bootstrap policy lookup", async () => {
+    vi.useFakeTimers();
+    let respond!: (response: AxiosResponse<unknown>) => void;
+    const lookup = vi.spyOn(axios, "get").mockReturnValue(new Promise((resolve) => (respond = resolve)));
+
+    const bootstrap = getAuthConfig();
+    const dispatch = expect(getRequestCredentials(authSession.getIdentity().epoch)).rejects.toMatchObject({ name: "TimeoutError" });
+    await vi.advanceTimersByTimeAsync(2_500);
+    await dispatch;
+    expect(lookup).toHaveBeenCalledOnce();
+    expect(getReadyRequestCredentials(authSession.getIdentity().epoch)).toBeNull();
+
+    respond(authConfigResponse("none"));
+    await expect(bootstrap).resolves.toMatchObject({ sign_in_mode: "none" });
+    await expect(getRequestCredentials(authSession.getIdentity().epoch)).resolves.toMatchObject({ token: null });
   });
 });

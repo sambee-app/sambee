@@ -5,6 +5,7 @@ import { act, createEvent, fireEvent, screen, waitFor, within } from "@testing-l
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, type Mock, vi } from "vitest";
 import api from "../../services/api";
+import { authSession } from "../../services/authSession";
 import { createNotFoundError } from "../../test/helpers";
 import { requireTestValue } from "../../test/helpers/assertions";
 import { type ConflictInfo, FileType } from "../../types";
@@ -158,10 +159,10 @@ describe("Browser Component - Interactions", () => {
           } else await waitFor(() => expect(api.moveItem).toHaveBeenCalledOnce());
           await waitFor(() => {
             if (childStatus === "outcome_unknown") expect(screen.getByText(/transfer outcome is unknown/i)).toBeInTheDocument();
-            else expect(api.createItem).toHaveBeenCalledWith("conn-2", "Documents", "Pictures", "directory");
+            else expect(api.createItem).toHaveBeenCalledWith("conn-2", "Documents", "Pictures", "directory", expect.any(Object));
           });
-          expect(api.createItem).toHaveBeenCalledWith("conn-2", "Documents", "Documents", "directory");
-          expect(api.createItem).toHaveBeenCalledWith("conn-2", "Documents/Documents", "nested", "directory");
+          expect(api.createItem).toHaveBeenCalledWith("conn-2", "Documents", "Documents", "directory", expect.any(Object));
+          expect(api.createItem).toHaveBeenCalledWith("conn-2", "Documents/Documents", "nested", "directory", expect.any(Object));
           expect(api.moveItem).toHaveBeenCalledWith(
             "conn-1",
             "Documents/nested/report.txt",
@@ -181,7 +182,7 @@ describe("Browser Component - Interactions", () => {
             fireEvent.keyDown(screen.getByRole("dialog"), { key: "Enter" });
             expect(api.moveItem).toHaveBeenCalledTimes(calls);
           } else {
-            expect(api.removeEmptyDirectory).toHaveBeenCalledWith("conn-1", "Pictures");
+            expect(api.removeEmptyDirectory).toHaveBeenCalledWith("conn-1", "Pictures", expect.any(Object));
           }
         } finally {
           vi.unstubAllGlobals();
@@ -465,6 +466,10 @@ describe("Browser Component - Interactions", () => {
       expect(screen.getByRole("radio", { name: "Rename" })).toBeInTheDocument();
       expect(screen.getByRole("radio", { name: "Overwrite" })).toBeInTheDocument();
       expect(screen.getByRole("radio", { name: "Overwrite only older" })).toBeInTheDocument();
+
+      await act(async () => authSession.notifyNewLogin());
+      await waitFor(() => expect(screen.queryByRole("radio", { name: "Overwrite" })).not.toBeInTheDocument());
+      expect(api.copyItem).toHaveBeenCalledOnce();
     });
 
     it("reopens resolution when a renamed copy target also exists", async () => {

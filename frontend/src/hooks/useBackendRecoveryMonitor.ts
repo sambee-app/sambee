@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { isOidcExchangePending } from "../services/api";
-import { AuthSessionError, authSession } from "../services/authSession";
+import { type AuthDispatch, AuthSessionError, authSession } from "../services/authSession";
 import {
   type BackendAvailabilityStatus,
   getBackendAvailabilitySnapshot,
@@ -41,8 +41,8 @@ export function useBackendRecoveryMonitor({ enabled = true, status, onRecovered,
     const lifetime = new AbortController();
     const { signal } = lifetime;
     let timer: number | null = null;
-    let inFlight = false;
-    let deferredAuthProbe = false;
+    let inFlight: AuthDispatch | null = null;
+    let deferredAuthProbe: AuthDispatch | null = null;
     let failures = 0;
     let lastStartedAt = -Infinity;
 
@@ -58,15 +58,24 @@ export function useBackendRecoveryMonitor({ enabled = true, status, onRecovered,
       }, delay);
     };
 
+    const drainAuthProbe = (): boolean => {
+      if (signal.aborted || inFlight || !deferredAuthProbe || document.visibilityState !== "visible") return false;
+      const credentials = deferredAuthProbe;
+      deferredAuthProbe = null;
+      if (!isCurrentBackendProbe(credentials) || getBackendAuthCheck(credentials) !== "rejected") return false;
+      void runProbe("notification-auth-rejected");
+      return true;
+    };
+
     const runProbe = async (reason: string) => {
       if (signal.aborted || inFlight) return;
 
-      inFlight = true;
       lastStartedAt = Date.now();
       clearTimer();
 
       const { epoch } = authSession.getIdentity();
       const credentials = { epoch, token: authSession.getAccessToken() };
+      inFlight = credentials;
       const hadAuthRejection = getBackendAuthCheck(credentials) !== "not-required";
       let dispatchedCredentials = credentials;
       const exchangePendingAtDispatch = isOidcExchangePending();
@@ -82,12 +91,11 @@ export function useBackendRecoveryMonitor({ enabled = true, status, onRecovered,
           if (!canRecoverAuth()) return;
           if (credentials.token === null) {
             invalidateAnonymousAuthPolicy();
-          } else if (!authSession.canRenewAccessToken()) {
-            authSession.rejectPasswordCredentials();
+          } else if (!authSession.canRecoverRejectedAccess(credentials, response.authCode)) {
             return;
           } else {
             if (document.visibilityState !== "visible") {
-              deferredAuthProbe = true;
+              deferredAuthProbe = credentials;
               return;
             }
             refreshed = true;
@@ -100,8 +108,10 @@ export function useBackendRecoveryMonitor({ enabled = true, status, onRecovered,
               throw new Error("Backend recovery did not obtain a new usable access token.");
             }
             dispatchedCredentials = replacement;
+            inFlight = replacement;
             response = await probeBackend(replacement, signal);
             if (!canRecoverAuth() || !isCurrentBackendProbe(replacement)) return;
+            if (response.status === 401 && !authSession.canRecoverRejectedAccess(replacement, response.authCode)) return;
           }
         }
 
@@ -125,11 +135,9 @@ export function useBackendRecoveryMonitor({ enabled = true, status, onRecovered,
         }
       } catch (error) {
         if (!canRecoverAuth() || (!refreshed && !isCurrentBackendProbe(credentials))) return;
-        if (
-          error instanceof AuthSessionError &&
-          error.code !== "transient" &&
-          !(error.code === "refresh-uncertain" && authSession.hasUsableAccessToken())
-        ) {
+        if (error instanceof AuthSessionError && error.code === "refresh-uncertain" && !authSession.canRecoverRejectedAccess(credentials))
+          return;
+        if (error instanceof AuthSessionError && error.code !== "transient" && error.code !== "refresh-uncertain") {
           // The auth manager handles terminal OIDC errors and any necessary redirect.
           return;
         }
@@ -144,8 +152,9 @@ export function useBackendRecoveryMonitor({ enabled = true, status, onRecovered,
         }
         logger.warn("Backend recovery probe failed", { reason, failures, error }, "backend-recovery");
       } finally {
-        inFlight = false;
+        inFlight = null;
         if (
+          !drainAuthProbe() &&
           !signal.aborted &&
           timer === null &&
           getBackendAvailabilitySnapshot().status !== "available" &&
@@ -166,10 +175,9 @@ export function useBackendRecoveryMonitor({ enabled = true, status, onRecovered,
     };
 
     const triggerProbe = (reason: string) => {
+      if (drainAuthProbe()) return;
       const available = getBackendAvailabilitySnapshot().status === "available";
-      const resumeAuthProbe = deferredAuthProbe && document.visibilityState === "visible" && !inFlight;
-      if (resumeAuthProbe) deferredAuthProbe = false;
-      if (resumeAuthProbe || !available || Date.now() - lastStartedAt >= PROACTIVE_PROBE_MIN_INTERVAL_MS) void runProbe(reason);
+      if (!available || Date.now() - lastStartedAt >= PROACTIVE_PROBE_MIN_INTERVAL_MS) void runProbe(reason);
     };
     const handleVisibility = () => {
       if (document.visibilityState === "visible") triggerProbe("visibility-visible");
@@ -179,13 +187,10 @@ export function useBackendRecoveryMonitor({ enabled = true, status, onRecovered,
     const handlePageShow = (event: PageTransitionEvent) => {
       if (event.persisted) triggerProbe("window-pageshow");
     };
-    const unsubscribeAuthRejection = subscribeBackendProbeAuthRejection(() => {
-      if (inFlight) return;
-      if (document.visibilityState !== "visible") {
-        deferredAuthProbe = true;
-        return;
-      }
-      void runProbe("notification-auth-rejected");
+    const unsubscribeAuthRejection = subscribeBackendProbeAuthRejection((credentials) => {
+      if (inFlight?.epoch === credentials.epoch && inFlight.token === credentials.token) return;
+      deferredAuthProbe = credentials;
+      drainAuthProbe();
     });
 
     document.addEventListener("visibilitychange", handleVisibility);

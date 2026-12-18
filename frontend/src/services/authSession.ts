@@ -15,6 +15,17 @@ export interface AuthIdentity {
   userId: string | null;
 }
 
+export interface AuthDispatch {
+  epoch: number;
+  token: string | null;
+}
+
+export function getAuthRejectionCode(data: unknown): string | undefined {
+  if (typeof data !== "object" || data === null || !("detail" in data)) return;
+  const { detail } = data;
+  return typeof detail === "object" && detail !== null && "code" in detail && typeof detail.code === "string" ? detail.code : undefined;
+}
+
 const API_BASE_URL = import.meta.env["VITE_API_URL"] || (import.meta.env.MODE === "test" ? "http://localhost:3000/api" : "/api");
 const REFRESH_SAFETY_MARGIN_MS = 5 * 60_000;
 const REFRESH_JITTER_RATIO = 0.05;
@@ -69,7 +80,7 @@ function getBrowserSessionId(token: string): string | null {
 
 export class AuthSessionError extends Error {
   constructor(
-    readonly code: "unauthenticated" | "reauthentication-required" | "refresh-uncertain" | "transient",
+    readonly code: "unauthenticated" | "session-changed" | "reauthentication-required" | "refresh-uncertain" | "transient",
     message: string
   ) {
     super(message);
@@ -130,6 +141,12 @@ export class AuthSessionManager {
     return { epoch: this.identityEpoch, userId: this.userId };
   }
 
+  assertCurrentEpoch(epoch?: number): void {
+    if (epoch !== undefined && epoch !== this.identityEpoch) {
+      throw new AuthSessionError("session-changed", "The sign-in session changed before the request was sent.");
+    }
+  }
+
   isBootstrapComplete(): boolean {
     return this.bootstrapComplete;
   }
@@ -165,6 +182,24 @@ export class AuthSessionManager {
     this.clear();
     this.state = "reauthentication-required";
     this.reauthenticationHandler?.("password");
+  }
+
+  /** Returns true only when the rejected credentials still belong to a session that can refresh. */
+  canRecoverRejectedAccess({ epoch, token }: AuthDispatch, code?: string): boolean {
+    if (epoch !== this.identityEpoch || token === null || token !== this.accessToken) return false;
+    if (!this.renewable) {
+      this.rejectPasswordCredentials();
+      return false;
+    }
+    if (code === "oidc_reauthentication_required" || this.state === "refresh-uncertain") {
+      this.clearForOidcReauthentication();
+      return false;
+    }
+    return this.canRenewAccessToken();
+  }
+
+  checkUncertainSessionExpiry(): void {
+    if (this.state === "refresh-uncertain" && !this.hasUsableAccessToken()) this.requireReauthentication();
   }
 
   installLogin(response: AuthToken, renewable: boolean): void {
@@ -305,6 +340,7 @@ export class AuthSessionManager {
     if (this.sessionDeadline !== null && this.sessionDeadline <= Date.now()) {
       this.requireReauthentication();
     }
+    this.checkUncertainSessionExpiry();
     if (!this.renewable || this.expiresAt === null || this.state === "refresh-uncertain") {
       return;
     }
@@ -391,6 +427,8 @@ export class AuthSessionManager {
       const code = response?.data?.detail?.code;
       if (response?.status === 401 && code === "oidc_refresh_uncertain") {
         this.state = "refresh-uncertain";
+        this.checkUncertainSessionExpiry();
+        this.scheduleRefresh();
         throw new AuthSessionError("refresh-uncertain", "The OIDC refresh result is uncertain.");
       }
       if (response?.status === 401 && !newLogin) {
@@ -414,9 +452,23 @@ export class AuthSessionManager {
   private scheduleRefresh(delayOverride?: number): void {
     this.clearRefreshTimer();
     if (delayOverride !== undefined) this.refreshAt = Date.now() + delayOverride;
-    if (!this.renewable || this.expiresAt === null || this.state === "refresh-uncertain" || document.visibilityState !== "visible") {
+    if (!this.renewable || document.visibilityState !== "visible") {
       return;
     }
+    if (this.state === "refresh-uncertain") {
+      const deadline = this.getCredentialDeadline();
+      if (deadline !== null) {
+        this.refreshTimer = window.setTimeout(
+          () => {
+            if (!this.hasUsableAccessToken()) this.clearForOidcReauthentication();
+            else this.scheduleRefresh();
+          },
+          Math.min(MAX_REFRESH_DELAY_MS, Math.max(0, deadline - Date.now()))
+        );
+      }
+      return;
+    }
+    if (this.expiresAt === null) return;
     if (this.sessionDeadline !== null && this.sessionDeadline <= Date.now()) {
       this.requireReauthentication();
     }
@@ -452,18 +504,27 @@ export class AuthSessionManager {
     }
   }
 
-  private requireReauthentication(): never {
-    const wasAuthenticated = this.userId !== null;
+  private clearForOidcReauthentication(): void {
+    const wasAuthenticated = this.accessToken !== null || this.userId !== null;
     if (wasAuthenticated) this.beforeReauthentication?.();
     this.clear();
     this.state = "reauthentication-required";
     if (wasAuthenticated) this.reauthenticationHandler?.();
+  }
+
+  private requireReauthentication(): never {
+    this.clearForOidcReauthentication();
     throw new AuthSessionError("reauthentication-required", "OIDC sign-in is required.");
   }
 
   private refreshAfterReturn = (): void => {
     if (document.visibilityState !== "visible") {
       this.clearRefreshTimer();
+      return;
+    }
+    if (this.state === "refresh-uncertain") {
+      if (!this.hasUsableAccessToken()) this.clearForOidcReauthentication();
+      else this.scheduleRefresh();
       return;
     }
     if (this.renewable && this.refreshAt !== null && this.refreshAt <= Date.now()) {

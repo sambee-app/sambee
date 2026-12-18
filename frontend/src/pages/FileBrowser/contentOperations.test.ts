@@ -2,6 +2,7 @@ import { act, renderHook } from "@testing-library/react";
 import type { TFunction } from "i18next";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import api from "../../services/api";
+import { authSession } from "../../services/authSession";
 import { browserHistoryService } from "../../services/browserHistoryService";
 import { StorageArchiveOperationCoordinator } from "../../services/storageArchiveOperations";
 import type { StorageBackendRegistry } from "../../services/storageContracts";
@@ -880,6 +881,53 @@ describe("content operations", () => {
     });
   });
 
+  it.each([1, 2])("stops a directory move with %i files after the first child publishes and the session changes", async (fileCount) => {
+    const root = { name: "root", path: "root", type: FileType.DIRECTORY };
+    const sourceBackend = {
+      getInfo: vi.fn(async () => root),
+      list: vi.fn().mockResolvedValue({
+        items: Array.from({ length: fileCount }, (_, index) => ({
+          name: `${index}.txt`,
+          path: `root/${index}.txt`,
+          type: FileType.FILE,
+        })),
+      }),
+      moveWithinBackend: vi.fn(async () => {
+        authSession.notifyNewLogin();
+        return {
+          status: "completed_with_source_retained",
+          replaced: false,
+          effects: { source: "unchanged", destination: "mutated" },
+          error: { code: "source_delete_failed" },
+        };
+      }),
+      removeEmptyDirectory: vi.fn(),
+    };
+    const destinationBackend = {
+      getInfo: vi.fn(async () => root),
+      list: vi.fn().mockResolvedValue({ items: [] }),
+    };
+    const storageRegistry = {
+      resolveItem: vi.fn(({ connectionId, path }) => ({ target: { connectionId }, path })),
+      resolveDirectory: vi.fn(({ connectionId, path }) => ({ target: { connectionId }, path })),
+      getCapabilities: vi.fn(() => ({ writable: true })),
+      getBackend: vi.fn((target: { connectionId: string }) => (target.connectionId === "source" ? sourceBackend : destinationBackend)),
+    };
+
+    await expect(
+      executeTransferTree(
+        {
+          kind: "move",
+          source: physicalItemHandle("source", "root"),
+          destination: physicalLocation("destination", "output"),
+          onConflict: vi.fn(),
+        },
+        { ...environment, storageRegistry } as never
+      )
+    ).resolves.toMatchObject({ status: "cancelled", effects: { source: "unchanged", destination: "mutated" } });
+    expect(sourceBackend.moveWithinBackend).toHaveBeenCalledOnce();
+    expect(sourceBackend.removeEmptyDirectory).not.toHaveBeenCalled();
+  });
   it.each(["outcome_unknown", "failed", "cancelled"] as const)(
     "preserves previous mutations and replacement when a child is %s",
     async (status) => {

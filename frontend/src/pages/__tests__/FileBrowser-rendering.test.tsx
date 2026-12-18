@@ -4,7 +4,7 @@ import { createMockAuthToken } from "../../test/fixtures/users";
  * Tests for basic rendering, loading states, errors, and empty states
  */
 
-import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { FileBrowserAlerts } from "../../components/FileBrowser/FileBrowserAlerts";
@@ -144,6 +144,18 @@ describe("Browser Component - Rendering", () => {
       logSpy.mockRestore();
     }
   );
+
+  it("retries a failed connection bootstrap without reloading the workspace", async () => {
+    vi.mocked(api.getConnections).mockRejectedValueOnce(createTimeoutError());
+    await renderBrowserAndFlush("/browse/smb/test-server-1");
+
+    const error = await screen.findByRole("alert");
+    expect(error).toHaveTextContent("Failed to load connections");
+    await userEvent.click(within(error).getByRole("button", { name: "Retry" }));
+
+    expect((await screen.findAllByText("Documents")).length).toBeGreaterThan(0);
+    expect(screen.queryByText("Failed to load connections")).not.toBeInTheDocument();
+  });
 
   it("ignores stale recovery navigation and legacy viewer state for an explicit URL", async () => {
     saveBrowserRecoverySnapshot({
