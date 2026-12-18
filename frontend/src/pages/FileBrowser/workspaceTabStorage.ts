@@ -178,15 +178,17 @@ function listRecords(scope: UserScope) {
 }
 
 function cleanStagedCopies(scope?: UserScope): void {
-  for (let index = localStorage.length - 1; index >= 0; index -= 1) {
+  const keysToRemove: string[] = [];
+  for (let index = 0; index < localStorage.length; index += 1) {
     const key = localStorage.key(index);
     if (!key?.startsWith(WORKSPACE_COPY_PREFIX)) continue;
     const raw = localStorage.getItem(key);
     const record = raw === null ? null : parseJson(raw);
     if (!isStoredRecord(record) || record.updatedAt + WORKSPACE_COPY_TTL_MS <= Date.now() || record.userScope === scope) {
-      localStorage.removeItem(key);
+      keysToRemove.push(key);
     }
   }
+  for (const key of keysToRemove) localStorage.removeItem(key);
 }
 
 function hasWorkspaceRecords(): boolean {
@@ -895,7 +897,7 @@ export async function claimWorkspaceTabs(
           }
           stampWorkspacePageHistory([pageId, ...readWorkspacePageIds().filter((id) => id !== pageId)]);
         }
-        stampFreshWorkspace(freshWorkspace);
+        if (freshWorkspace || readFreshWorkspace()?.userScope === scope) stampFreshWorkspace(freshWorkspace);
         if (stagedKeyToRemove) {
           try {
             localStorage.removeItem(stagedKeyToRemove);

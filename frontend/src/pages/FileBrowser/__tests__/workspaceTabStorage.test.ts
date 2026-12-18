@@ -266,6 +266,27 @@ describe("workspace tab storage", () => {
     expect(readFreshWorkspace()).toBeNull();
   });
 
+  it.each([
+    { receiver: "alice", keepMarker: false },
+    { receiver: "bob", keepMarker: true },
+  ])("preserves the marker only if it belongs to another account when $receiver adopts a copy", async ({ receiver, keepMarker }) => {
+    const failed = startCopy(crypto.randomUUID());
+    const failedClaim = await failed.claim;
+    failedClaim.finishCopy();
+    const marker = { userScope: "alice", pageId: failedClaim.pageId };
+    expect(readFreshWorkspace()).toEqual(marker);
+    failed.close();
+
+    authSession.setAuthenticated(createMockAuthToken({ user_id: receiver }), false);
+    const launch = stage();
+    const claim = await startCopy(launch.id).claim;
+    expect(claim.copyFailed).toBe(false);
+    claim.finishCopy();
+
+    expect(readFreshWorkspace()).toEqual(keepMarker ? marker : null);
+    expect(localStorage.getItem(launch.key)).toBeNull();
+  });
+
   it("does not consume another account's snapshot and removes only the signed-out account's copies", async () => {
     const alice = stage();
     authSession.setAuthenticated(createMockAuthToken({ user_id: "bob" }), false);
@@ -277,6 +298,26 @@ describe("workspace tab storage", () => {
     clearCurrentBrowserSession();
     expect(localStorage.getItem(alice.key)).not.toBeNull();
     expect(localStorage.getItem(bob.key)).toBeNull();
+  });
+
+  it("removes all signed-out snapshots even if storage reorders its keys after a removal", () => {
+    const first = stage();
+    const second = stage();
+    authSession.setAuthenticated(createMockAuthToken({ user_id: "bob" }), false);
+    const foreign = stage();
+    authSession.setAuthenticated(createMockAuthToken({ user_id: "alice" }), false);
+
+    const initialKeys = [first.key, second.key, foreign.key];
+    vi.spyOn(localStorage, "key").mockImplementation((index) => {
+      const remaining = initialKeys.filter((key) => localStorage.getItem(key) !== null);
+      if (remaining.length !== initialKeys.length) remaining.reverse();
+      return remaining[index] ?? null;
+    });
+
+    clearCurrentBrowserSession();
+    expect(localStorage.getItem(first.key)).toBeNull();
+    expect(localStorage.getItem(second.key)).toBeNull();
+    expect(localStorage.getItem(foreign.key)).not.toBeNull();
   });
 
   it("prefers the URL match, then the newest available record, without sharing a claim", async () => {
