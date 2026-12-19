@@ -16,8 +16,10 @@ import { ToolbarIconButton } from "./ToolbarIconButton";
 export interface ToolbarSystemHealthAction {
   visible: boolean;
   checkingVisibility?: boolean;
+  checking?: boolean;
   severity: AggregateHealthSeverity;
   headline: string;
+  smbCoverageNotes?: string[];
   onOpen: () => void;
 }
 
@@ -64,14 +66,20 @@ export function DesktopToolbarActions({
   const theme = useTheme();
   const { healthIndicator } = theme.palette;
   const healthPaint = systemHealth?.visible && systemHealth.severity !== "ok" ? healthIndicator?.[systemHealth.severity] : undefined;
-  const healthStatusText = systemHealth ? translate(`systemHealth.statuses.${systemHealth.severity}`) : "";
+  const healthStatusText = systemHealth?.checking
+    ? translate("systemHealth.overview.checking")
+    : systemHealth
+      ? translate(`systemHealth.statuses.${systemHealth.severity}`)
+      : "";
   const healthLabel = systemHealth?.checkingVisibility
     ? translate("systemHealth.overview.checking")
     : systemHealth?.visible
       ? translate("fileBrowser.chrome.toolbar.systemHealthTooltip", {
           status: healthStatusText,
-          headline: systemHealth.headline,
-        })
+          headline: [systemHealth.headline !== healthStatusText ? systemHealth.headline : "", ...(systemHealth.smbCoverageNotes ?? [])]
+            .filter(Boolean)
+            .join(" · "),
+        }).trim()
       : "";
   const syncStatus = companionStatus?.status;
   const isSyncCountStatus =

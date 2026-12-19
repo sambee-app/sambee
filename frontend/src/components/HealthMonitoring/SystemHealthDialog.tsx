@@ -264,9 +264,11 @@ export function SystemHealthDialog({ open, onClose, health, restoreFocusEl = nul
       ? t("systemHealth.overview.oldData")
       : metric.availability === "collecting"
         ? t("systemHealth.overview.checking")
-        : !current
-          ? t("systemHealth.statuses.notAvailable")
-          : t(`systemHealth.statuses.${severity}`);
+        : metric.availability === "permission_denied"
+          ? t("systemHealth.availability.permission_denied")
+          : !current
+            ? t("systemHealth.statuses.notAvailable")
+            : t(`systemHealth.statuses.${severity}`);
     return { severity, current, label } as const;
   };
 
@@ -445,6 +447,11 @@ export function SystemHealthDialog({ open, onClose, health, restoreFocusEl = nul
                   {health.checking ? t("systemHealth.overview.checking") : t(`systemHealth.overview.${health.severity}`)}
                 </Typography>
                 {health.refreshing && <Typography variant="body2">{t("systemHealth.summary.refreshing")}</Typography>}
+                {health.smbCoverageNotes?.map((note) => (
+                  <Typography key={note} variant="body2" sx={{ color: "text.secondary" }}>
+                    {note}
+                  </Typography>
+                ))}
                 {health.retryNotes?.map((note) => (
                   <Typography key={note} variant="body2" sx={{ color: "text.secondary" }}>
                     {note}
@@ -453,7 +460,7 @@ export function SystemHealthDialog({ open, onClose, health, restoreFocusEl = nul
                 {(health.backendUnavailable ||
                   health.severity === "warning" ||
                   health.severity === "error" ||
-                  (health.severity === "ok" && health.incompleteCoverage)) && (
+                  (health.severity === "ok" && health.incompleteCoverage && !health.checking)) && (
                   <Typography variant="body2" sx={{ mt: 0.5, color: "text.secondary" }}>
                     {health.backendUnavailable
                       ? t("systemHealth.overview.connectionHelp")

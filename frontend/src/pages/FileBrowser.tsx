@@ -5216,8 +5216,10 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
           onOpenSettings={handleOpenSettings}
           systemHealth={{
             visible: systemHealth.visible,
+            checking: systemHealth.checking,
             severity: systemHealth.severity,
             headline: systemHealth.headline,
+            smbCoverageNotes: systemHealth.smbCoverageNotes,
             onOpen: () => openSystemHealth(mobileMenuTriggerRef.current),
           }}
           onLogout={handleLogout}
@@ -5296,8 +5298,10 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
                     systemHealth={{
                       visible: systemHealth.visible,
                       checkingVisibility: systemHealth.checkingVisibility,
+                      checking: systemHealth.checking,
                       severity: systemHealth.severity,
                       headline: systemHealth.headline,
+                      smbCoverageNotes: systemHealth.smbCoverageNotes,
                       onOpen: () => openSystemHealth(quickBarPane.listContainerEl),
                     }}
                   />

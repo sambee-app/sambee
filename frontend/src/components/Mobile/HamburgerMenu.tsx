@@ -25,8 +25,10 @@ import { HealthStatusIcon } from "../HealthMonitoring/HealthStatusIcon";
 
 export interface MobileMenuSystemHealthItem {
   visible: boolean;
+  checking?: boolean;
   severity: AggregateHealthSeverity;
   headline: string;
+  smbCoverageNotes?: string[];
   onOpen: () => void;
 }
 
@@ -70,7 +72,11 @@ const HamburgerMenu: React.FC<HamburgerMenuProps> = ({
   };
 
   const selectedConnection = connections.find((c) => c.id === selectedConnectionId);
-  const statusText = systemHealth ? t(`systemHealth.statuses.${systemHealth.severity}`) : "";
+  const statusText = systemHealth?.checking
+    ? t("systemHealth.overview.checking")
+    : systemHealth
+      ? t(`systemHealth.statuses.${systemHealth.severity}`)
+      : "";
 
   return (
     <Drawer
@@ -179,13 +185,18 @@ const HamburgerMenu: React.FC<HamburgerMenuProps> = ({
               }}
               aria-label={t("fileBrowser.chrome.mobileMenu.openSystemHealthAriaLabel", {
                 status: statusText,
-                headline: systemHealth.headline,
-              })}
+                headline: [systemHealth.headline !== statusText ? systemHealth.headline : "", ...(systemHealth.smbCoverageNotes ?? [])]
+                  .filter(Boolean)
+                  .join(" · "),
+              }).trim()}
             >
               <ListItemIcon>
                 <HealthStatusIcon status={systemHealth.severity} />
               </ListItemIcon>
-              <ListItemText primary={t("fileBrowser.chrome.mobileMenu.systemHealth")} secondary={statusText} />
+              <ListItemText
+                primary={t("fileBrowser.chrome.mobileMenu.systemHealth")}
+                secondary={[statusText, ...(systemHealth.smbCoverageNotes ?? [])].join(" · ")}
+              />
             </ListItemButton>
           </ListItem>
         )}
