@@ -1370,6 +1370,47 @@ describe("System Health Monitoring UI and Hook", () => {
       ],
     });
 
+    it.each([
+      { phase: "startup", first: "backend" },
+      { phase: "startup", first: "Companion" },
+      { phase: "policy renewal", first: "backend" },
+      { phase: "policy renewal", first: "Companion" },
+    ])("keeps Checking without an OK badge when $first responds first during $phase", async ({ phase, first }) => {
+      const backend = deferred<HealthMonitoringSnapshot>();
+      const capacity = deferred<Awaited<ReturnType<typeof companionService.getDrivesCapacity>>>();
+      const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+      const delayReadings = () => {
+        vi.mocked(api.getHealthMonitoringSnapshot).mockReturnValueOnce(backend.promise);
+        vi.mocked(companionService.getDrivesCapacity).mockReturnValueOnce(capacity.promise);
+      };
+      if (phase === "startup") delayReadings();
+      else vi.mocked(api.getHealthMonitoringSnapshot).mockImplementation(async () => freshSnapshot());
+      const { result } = renderHook(useSystemHealthMonitoring, { initialProps: options });
+      await act(async () => {});
+
+      if (phase === "policy renewal") {
+        expect(result.current.severity).toBe("ok");
+        visibility.mockReturnValue("hidden");
+        await advance(120_000);
+        delayReadings();
+        visibility.mockReturnValue("visible");
+        await act(async () => document.dispatchEvent(new Event("visibilitychange")));
+      }
+
+      expect(result.current).toMatchObject({ severity: "unknown", checking: true });
+      await act(async () => {
+        if (first === "backend") backend.resolve(freshSnapshot());
+        else capacity.resolve(healthyCapacity());
+      });
+      expect(result.current).toMatchObject({ severity: "unknown", checking: true, headline: "Checking" });
+
+      await act(async () => {
+        if (first === "backend") capacity.resolve(healthyCapacity());
+        else backend.resolve(freshSnapshot());
+      });
+      expect(result.current).toMatchObject({ severity: "ok", checking: false });
+    });
+
     it("waits for new paired-drive readings after monitoring is re-enabled", async () => {
       vi.mocked(api.getHealthMonitoringSnapshot).mockImplementation(async () => freshSnapshot());
       vi.mocked(companionService.getDrivesCapacity)
@@ -1670,6 +1711,36 @@ describe("System Health Monitoring UI and Hook", () => {
       expect(api.getHealthMonitoringSnapshot).toHaveBeenCalledTimes(5);
     });
 
+    it("keeps the retry note for an unchanged SMB share with a retained reading until its check succeeds", async () => {
+      const next = deferred<HealthMonitoringSnapshot>();
+      vi.mocked(api.getHealthMonitoringSnapshot)
+        .mockResolvedValueOnce(freshSnapshot(["a", "b"]))
+        .mockImplementationOnce(async () => {
+          const snapshot = freshSnapshot(["a", "b"]);
+          const share = requireTestValue(snapshot.smb_storage[1]);
+          share.availability = "collecting";
+          share.severity = "unknown";
+          return snapshot;
+        })
+        .mockReturnValueOnce(next.promise);
+      const { result, rerender } = renderHook(useSystemHealthMonitoring, {
+        initialProps: { ...options, activeConnectionIds: ["a", "b"] },
+      });
+      await act(async () => {});
+      await advance(13_000);
+      expect(result.current.retryNotes).toEqual([expect.stringContaining("Sambee will retry")]);
+
+      await act(async () => rerender({ ...options, activeConnectionIds: ["b", "c"] }));
+      expect(result.current).toMatchObject({
+        checking: true,
+        severity: "ok",
+        retryNotes: [expect.stringContaining("Sambee will retry")],
+        snapshot: { smb_storage: [{ connection_id: "b", availability: "available" }] },
+      });
+      await act(async () => next.resolve(freshSnapshot(["b", "c"])));
+      expect(result.current).toMatchObject({ checking: false, severity: "ok", retryNotes: [] });
+    });
+
     it.each(["server metric", "request"] as const)("keeps the backend-wide %s retry schedule after an SMB scope change", async (source) => {
       vi.mocked(api.getHealthMonitoringSnapshot)
         .mockImplementationOnce(async (ids) => freshSnapshot(ids))
@@ -1799,6 +1870,7 @@ describe("System Health Monitoring UI and Hook", () => {
           severity: "unknown",
           refreshing: true,
           snapshot: { host_memory: { is_stale: true }, smb_storage: [] },
+          smbCoverageNotes: ["Some SMB storage readings are unavailable."],
         });
       }
     });
@@ -1892,6 +1964,86 @@ describe("System Health Monitoring UI and Hook", () => {
       await advance(3_000);
       expect(result.current.severity).toBe("ok");
       expect(result.current.refreshing).toBe(false);
+    });
+
+    it.each(["collecting", "stale"] as const)(
+      "does not report lost SMB access during same-scope wake refresh with %s data",
+      async (availability) => {
+        const backend = deferred<HealthMonitoringSnapshot>();
+        const capacity = deferred<Awaited<ReturnType<typeof companionService.getDrivesCapacity>>>();
+        vi.mocked(api.getHealthMonitoringSnapshot).mockResolvedValueOnce(freshSnapshot()).mockReturnValueOnce(backend.promise);
+        vi.mocked(companionService.getDrivesCapacity).mockResolvedValueOnce(healthyCapacity()).mockReturnValueOnce(capacity.promise);
+        const { result } = renderHook(useSystemHealthMonitoring, { initialProps: options });
+        await act(async () => {});
+
+        vi.setSystemTime(Date.now() + 60_000);
+        await act(async () => window.dispatchEvent(new Event("focus")));
+        expect(result.current).toMatchObject({
+          severity: "ok",
+          headline: "Refreshing health checks",
+          refreshing: true,
+          smbCoverageNotes: [],
+          snapshot: { smb_storage: [{ is_stale: true }] },
+        });
+
+        const snapshot = freshSnapshot();
+        const share = requireTestValue(snapshot.smb_storage[0]);
+        share.availability = availability;
+        share.severity = "unknown";
+        await act(async () => backend.resolve(snapshot));
+        expect(result.current).toMatchObject({
+          severity: "ok",
+          headline: "Refreshing health checks",
+          refreshing: true,
+          smbCoverageNotes: [],
+          snapshot: { smb_storage: [{ availability }] },
+        });
+
+        await act(async () => capacity.resolve(healthyCapacity()));
+        expect(result.current).toMatchObject({
+          severity: "unknown",
+          refreshing: false,
+          smbCoverageNotes: ["Some SMB storage readings are unavailable."],
+        });
+      }
+    );
+
+    it.each(["response", "timeout"])("starts the wake badge window on return after a hidden snapshot %s", async (outcome) => {
+      const preWake = deferred<HealthMonitoringSnapshot>();
+      const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+      vi.mocked(api.getHealthMonitoringSnapshot)
+        .mockResolvedValueOnce(freshSnapshot())
+        .mockReturnValueOnce(preWake.promise)
+        .mockRejectedValue(new Error("offline"));
+      const { result } = renderHook(useSystemHealthMonitoring, { initialProps: { ...options, dialogOpen: true } });
+      await act(async () => {});
+      expect(result.current.severity).toBe("ok");
+      await advance(5_000);
+      expect(api.getHealthMonitoringSnapshot).toHaveBeenCalledTimes(2);
+
+      visibility.mockReturnValue("hidden");
+      await advance(6_000);
+      if (outcome === "response") {
+        const hidden = freshSnapshot();
+        hidden.host_memory.used_percent = 30;
+        await act(async () => preWake.resolve(hidden));
+      } else {
+        await advance(HEALTH_REQUEST_TIMEOUT_MS - 6_000);
+      }
+      expect(result.current).toMatchObject({
+        refreshing: false,
+        snapshot: { host_memory: { is_stale: true, used_percent: baseSnapshot.host_memory.used_percent } },
+      });
+      await advance(POLLING_RECOVERY_MS);
+      expect(api.getHealthMonitoringSnapshot).toHaveBeenCalledTimes(2);
+
+      visibility.mockReturnValue("visible");
+      await act(async () => document.dispatchEvent(new Event("visibilitychange")));
+      expect(api.getHealthMonitoringSnapshot).toHaveBeenCalledTimes(3);
+      await advance(POLLING_RECOVERY_MS - 1);
+      expect(result.current).toMatchObject({ severity: "ok", refreshing: true });
+      await advance(1);
+      expect(result.current).toMatchObject({ severity: "unknown", refreshing: false });
     });
 
     it("refreshes before a current host sample can expire during normal operation", async () => {

@@ -234,6 +234,11 @@ interface SmbChecks {
   retry: readonly string[];
 }
 
+interface WakeBadge {
+  severity: AggregateHealthSeverity;
+  scopeMarker: number;
+}
+
 const noPending = { backend: false, companion: false };
 const emptySmbChecks = (scope: SmbScope): SmbChecks => ({ scope, rows: [], pending: scope.ids, invalidated: [], retry: [] });
 
@@ -389,7 +394,7 @@ export function useSystemHealthMonitoring({
   const [companionReady, setCompanionReady] = useState(false);
   const [now, setNow] = useState(() => performance.now());
   const [startup, setStartup] = useState<({ until: number; scopeMarker: number } & typeof noPending) | null>(null);
-  const [recovery, setRecovery] = useState<{ until: number; severity: AggregateHealthSeverity; scopeMarker: number } | null>(null);
+  const [recovery, setRecovery] = useState<(WakeBadge & { until: number }) | null>(null);
   const [pendingRefresh, setPendingRefresh] = useState(noPending);
   const [wakeGeneration, setWakeGeneration] = useState(0);
   const currentGeneration = useRef(0);
@@ -397,6 +402,7 @@ export function useSystemHealthMonitoring({
   const driveTrackersRef = useRef<Map<string, LocalDriveEvaluationTracker>>(new Map());
   const companionRevision = useSyncExternalStore(subscribeCompanion, getCompanionRevision);
   const lastSeverity = useRef<AggregateHealthSeverity>("unknown");
+  const hiddenWakeBadge = useRef<WakeBadge | null>(null);
   const pollControl = useRef<{ dialogChanged: (open: boolean) => void; observeClock: () => void; refreshScope: () => void } | null>(null);
   const readDialogOpen = useEffectEvent(() => dialogOpen);
 
@@ -445,6 +451,7 @@ export function useSystemHealthMonitoring({
         setRecovery(null);
         setPendingRefresh(noPending);
         lastSeverity.current = "unknown";
+        hiddenWakeBadge.current = null;
         recoveryUntil.current = 0;
       }
     };
@@ -714,18 +721,26 @@ export function useSystemHealthMonitoring({
     const observeClock = () => {
       const current = readPollingClock();
       if (disposed || sessionCleared) return current;
+      const isVisible = visible();
       if (hasPollingGap(lastTick.current, current)) {
         setWakeGeneration(++currentGeneration.current);
+        setNow(current.elapsed);
+        const badge = hiddenWakeBadge.current ?? { severity: lastSeverity.current, scopeMarker: smbScope.current.marker };
+        // Save the badge before the gap makes readings stale, but start the window only when visible.
+        if (!isVisible) {
+          hiddenWakeBadge.current = badge;
+          return current;
+        }
+        hiddenWakeBadge.current = null;
         if (current.elapsed >= recoveryUntil.current) {
           recoveryUntil.current = current.elapsed + POLLING_RECOVERY_MS;
-          setRecovery({ until: recoveryUntil.current, severity: lastSeverity.current, scopeMarker: smbScope.current.marker });
+          setRecovery({ ...badge, until: recoveryUntil.current });
         }
         setPendingRefresh({ backend: true, companion: requiresCompanion && !noLocalAccess && !companionUnsupported && samePairing() });
-        setNow(current.elapsed);
         requestRefresh(true);
         policyPoll.tick(current.elapsed, visible);
       }
-      lastTick.current = current;
+      if (isVisible) lastTick.current = current;
       return current;
     };
     const tick = () => {
@@ -816,7 +831,7 @@ export function useSystemHealthMonitoring({
       rows: checks.rows.filter((row) => belongsTo(row, scope.ids)),
       pending: scope.ids.filter((id) => !checks.scope.ids.includes(id) || checks.pending.includes(id)),
       invalidated: checks.invalidated.filter((id) => scope.ids.includes(id)),
-      retry: [],
+      retry: checks.retry.filter((id) => scope.ids.includes(id)),
     }));
     pollControl.current?.refreshScope();
   }, [smbConnectionIds, smbIdsKey]);
@@ -828,6 +843,8 @@ export function useSystemHealthMonitoring({
   }, [dialogOpen]);
 
   const refreshing = recovery !== null && now < recovery.until && (pendingRefresh.backend || pendingRefresh.companion);
+  const refreshingInScope = refreshing && recovery.scopeMarker === smb.scope.marker && smb.scope.key === smbIdsKey;
+  const smbAccessLost = smb.invalidated.length > 0;
   const startupChecking = startup !== null && now < startup.until;
   const backendChecking = startupChecking && startup.backend;
   const companionChecking = startupChecking && startup.companion;
@@ -849,9 +866,13 @@ export function useSystemHealthMonitoring({
   const isPendingSmb = (id: string) => !smb.scope.ids.includes(id) || (!startupSmbExpired && smb.pending.includes(id));
   const smbChecking = uncheckedSmbIds.some(isPendingSmb);
   const smbMissing = uncheckedSmbIds.some((id) => !isPendingSmb(id));
+  const showSmbMissing = smbMissing && (!refreshingInScope || smbAccessLost || !backendReadings);
   const smbCoverageNotes = useMemo(
-    () => [...(smbChecking ? [t("systemHealth.summary.smbChecking")] : []), ...(smbMissing ? [t("systemHealth.summary.smbMissing")] : [])],
-    [smbChecking, smbMissing, t]
+    () => [
+      ...(smbChecking ? [t("systemHealth.summary.smbChecking")] : []),
+      ...(showSmbMissing ? [t("systemHealth.summary.smbMissing")] : []),
+    ],
+    [smbChecking, showSmbMissing, t]
   );
   const snapshot = useMemo((): HealthMonitoringSnapshot | null => {
     if (!backendReadings) return null;
@@ -1067,22 +1088,21 @@ export function useSystemHealthMonitoring({
 
     const backendSeverity = snapshot?.summary.severity ?? "unknown";
     const missing = smbMissing || localMissing || (snapshot ? backendSeverity === "unknown" : !backendChecking);
+    const requiredSourceNotReady = !snapshot || (requiresCompanion && !companionReady);
 
     const liveSeverity = aggregateSeverity(
       [...(snapshot ? [snapshot.summary] : []), ...evaluatedLocalDrives.filter((item) => item.severity !== "unknown")],
-      missing
+      missing || requiredSourceNotReady
     );
     let severity = liveSeverity;
-    const currentSmbLoss = smb.invalidated.length > 0 || (smbMissing && smb.rows.some((row) => !isReading(row)));
     const accessLost =
-      currentSmbLoss ||
+      smbAccessLost ||
       companionRejected ||
       noLocalAccess ||
       companionUpdateRequired ||
       (snapshot && backendMetrics(snapshot).some((item) => item.availability === "permission_denied")) ||
       evaluatedLocalDrives.some((item) => item.availability === "permission_denied");
-    const savedBadgeApplies = recovery?.scopeMarker === smb.scope.marker && smb.scope.key === smbIdsKey;
-    if (refreshing && recovery && savedBadgeApplies && !accessLost) {
+    if (refreshingInScope && recovery && !requiredSourceNotReady && !accessLost) {
       if (
         severity === "unknown" ||
         (severity !== "error" && recovery.severity === "error") ||
@@ -1136,6 +1156,7 @@ export function useSystemHealthMonitoring({
     backendChecking,
     backendUnavailable,
     companionChecking,
+    companionReady,
     companionRejected,
     companionUpdateRequired,
     evaluatedLocalDrives,
@@ -1143,10 +1164,11 @@ export function useSystemHealthMonitoring({
     policy,
     recovery,
     refreshing,
-    smb,
+    refreshingInScope,
+    requiresCompanion,
+    smbAccessLost,
     smbChecking,
     smbCoverageNotes,
-    smbIdsKey,
     smbMissing,
     smbRows,
     snapshot,
