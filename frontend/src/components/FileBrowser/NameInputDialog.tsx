@@ -72,8 +72,8 @@ interface NameInputDialogProps {
    */
   extraValidate?: (name: string) => string | null;
   /**
-   * Optional auto-select range [start, end] applied after the dialog opens.
-   * If not provided, the entire value is selected.
+   * Optional selection range [start, end] for the initial value.
+   * If the value has changed or no range is provided, select the entire value.
    */
   autoSelectRange?: [number, number];
   /** Prevent the dialog from returning focus to its trigger. */
@@ -125,7 +125,7 @@ const NameInputDialog: React.FC<NameInputDialogProps> = ({
     const input = inputRef.current;
     if (!input || input.disabled) return;
     input.focus();
-    if (autoSelectRange) {
+    if (autoSelectRange && input.value === initialValue) {
       input.setSelectionRange(autoSelectRange[0], autoSelectRange[1]);
     } else {
       input.setSelectionRange(0, input.value.length);

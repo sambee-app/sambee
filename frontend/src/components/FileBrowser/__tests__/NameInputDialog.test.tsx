@@ -127,6 +127,23 @@ describe("NameInputDialog", () => {
     expect(dialog).toHaveFocus();
   });
 
+  it("defers pending Cancel focus until a failed cancellation can be retried", async () => {
+    vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] });
+    const props = { ...defaultProps, isSubmitting: true, onCancelSubmitting: vi.fn() };
+    const { rerender } = render(<NameInputDialog {...props} />);
+    const cancelButton = screen.getByRole("button", { name: NAME_DIALOG_STRINGS.BUTTON_CANCEL });
+    const focusCancel = vi.spyOn(cancelButton, "focus");
+
+    rerender(<NameInputDialog {...props} isCancelling />);
+    await act(async () => vi.advanceTimersToNextFrame());
+    expect(cancelButton).toBeDisabled();
+    expect(focusCancel).not.toHaveBeenCalled();
+
+    rerender(<NameInputDialog {...props} apiError="Could not cancel archive creation" />);
+    await act(async () => vi.advanceTimersToNextFrame());
+    expect(cancelButton).toHaveFocus();
+  });
+
   it("replaces the form with active-operation content while submitting", () => {
     render(
       <NameInputDialog
@@ -179,13 +196,48 @@ describe("NameInputDialog", () => {
     rerender(<NameInputDialog {...props} autoSelectRange={[0, 7]} />);
     await act(async () => vi.advanceTimersToNextFrame());
     expect(cancelButton).toHaveFocus();
+  });
 
+  it.each([
+    { draft: "archive.zip", selected: "archive" },
+    { draft: "quarterly-report.zip", selected: "quarterly-report.zip" },
+  ])("selects $selected when the API rejects $draft", async ({ draft, selected }) => {
+    vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] });
+    const autoSelectRange: [number, number] = [0, "archive".length];
+    const props = { ...defaultProps, initialValue: "archive.zip", autoSelectRange };
+    const { rerender } = render(<NameInputDialog {...props} />);
+    const input = screen.getByRole<HTMLInputElement>("textbox", { name: "Name" });
+    await act(async () => vi.advanceTimersToNextFrame());
+    fireEvent.change(input, { target: { value: draft } });
+    input.setSelectionRange(draft.length, draft.length);
+
+    const cancelButton = screen.getByRole("button", { name: NAME_DIALOG_STRINGS.BUTTON_CANCEL });
+    await act(async () => cancelButton.focus());
     await act(async () => {
-      rerender(<NameInputDialog {...props} autoSelectRange={[0, 7]} apiError="Item already exists" />);
+      rerender(<NameInputDialog {...props} apiError="Item already exists" />);
     });
+    expect(input).toHaveValue(draft);
     expect(input).toHaveFocus();
     expect(input.selectionStart).toBe(0);
-    expect(input.selectionEnd).toBe(7);
+    expect(input.selectionEnd).toBe(selected.length);
+  });
+
+  it("does not focus or select the disabled name field when an API error arrives during submission", async () => {
+    vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] });
+    const props = { ...defaultProps, initialValue: "archive.zip", isSubmitting: true };
+    const { rerender } = render(<NameInputDialog {...props} />);
+    const input = screen.getByRole<HTMLInputElement>("textbox", { name: "Name" });
+    await act(async () => vi.advanceTimersToNextFrame());
+    expect(input).toBeDisabled();
+    input.setSelectionRange(4, 4);
+    const focusInput = vi.spyOn(input, "focus");
+
+    rerender(<NameInputDialog {...props} apiError="Could not cancel archive creation" />);
+
+    expect(screen.getByRole("alert")).toHaveTextContent("Could not cancel archive creation");
+    expect(focusInput).not.toHaveBeenCalled();
+    expect(input.selectionStart).toBe(4);
+    expect(input.selectionEnd).toBe(4);
   });
 
   // ── Submit ─────────────────────────────────────────────────────────────

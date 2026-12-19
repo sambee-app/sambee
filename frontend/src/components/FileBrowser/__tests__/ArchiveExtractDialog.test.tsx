@@ -156,6 +156,23 @@ describe("ArchiveExtractDialog", () => {
     expect(dialog).toHaveFocus();
   });
 
+  it("defers pending Cancel focus until a failed cancellation can be retried", async () => {
+    vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] });
+    const props = { ...defaultProps, isExtracting: true, onCancelExtraction: vi.fn() };
+    const { rerender } = render(<ArchiveExtractDialog {...props} />);
+    const cancelButton = screen.getByRole("button", { name: "fileBrowser.archive.buttonCancelExtraction" });
+    const focusCancel = vi.spyOn(cancelButton, "focus");
+
+    rerender(<ArchiveExtractDialog {...props} isCancelling />);
+    await act(async () => vi.advanceTimersToNextFrame());
+    expect(cancelButton).toBeDisabled();
+    expect(focusCancel).not.toHaveBeenCalled();
+
+    rerender(<ArchiveExtractDialog {...props} error="Could not cancel archive extraction" />);
+    await act(async () => vi.advanceTimersToNextFrame());
+    expect(cancelButton).toHaveFocus();
+  });
+
   it("cancels active extraction when Escape is pressed", () => {
     const onCancelExtraction = vi.fn();
     render(<ArchiveExtractDialog {...defaultProps} isExtracting={true} onCancelExtraction={onCancelExtraction} />);
