@@ -1966,9 +1966,17 @@ describe("System Health Monitoring UI and Hook", () => {
       expect(result.current.refreshing).toBe(false);
     });
 
-    it.each(["collecting", "stale"] as const)(
-      "does not report lost SMB access during same-scope wake refresh with %s data",
-      async (availability) => {
+    it.each([
+      { availability: "collecting", pendingSeverity: "ok" },
+      { availability: "stale", pendingSeverity: "ok" },
+      { availability: "offline", pendingSeverity: "unknown" },
+      { availability: "timeout", pendingSeverity: "unknown" },
+      { availability: "unavailable", pendingSeverity: "unknown" },
+      { availability: "invalid", pendingSeverity: "unknown" },
+      { availability: "unsupported", pendingSeverity: "unknown" },
+    ] as const)(
+      "shows $pendingSeverity for a post-wake $availability SMB result while Companion is still pending",
+      async ({ availability, pendingSeverity }) => {
         const backend = deferred<HealthMonitoringSnapshot>();
         const capacity = deferred<Awaited<ReturnType<typeof companionService.getDrivesCapacity>>>();
         vi.mocked(api.getHealthMonitoringSnapshot).mockResolvedValueOnce(freshSnapshot()).mockReturnValueOnce(backend.promise);
@@ -1992,10 +2000,10 @@ describe("System Health Monitoring UI and Hook", () => {
         share.severity = "unknown";
         await act(async () => backend.resolve(snapshot));
         expect(result.current).toMatchObject({
-          severity: "ok",
-          headline: "Refreshing health checks",
+          severity: pendingSeverity,
+          headline: pendingSeverity === "ok" ? "Refreshing health checks" : "Some checks are unavailable",
           refreshing: true,
-          smbCoverageNotes: [],
+          smbCoverageNotes: pendingSeverity === "ok" ? [] : ["Some SMB storage readings are unavailable."],
           snapshot: { smb_storage: [{ availability }] },
         });
 
@@ -2044,6 +2052,43 @@ describe("System Health Monitoring UI and Hook", () => {
       expect(result.current).toMatchObject({ severity: "ok", refreshing: true });
       await advance(1);
       expect(result.current).toMatchObject({ severity: "unknown", refreshing: false });
+    });
+
+    it("does not reuse the hidden wake badge if the wall clock was corrected before return", async () => {
+      const hiddenSnapshot = deferred<HealthMonitoringSnapshot>();
+      const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+      vi.mocked(api.getHealthMonitoringSnapshot)
+        .mockResolvedValueOnce(freshSnapshot())
+        .mockReturnValueOnce(hiddenSnapshot.promise)
+        .mockImplementationOnce(async () => {
+          const snapshot = freshSnapshot();
+          snapshot.host_memory.severity = "warning";
+          return snapshot;
+        })
+        .mockImplementation(() => new Promise(() => undefined));
+      const { result } = renderHook(useSystemHealthMonitoring, { initialProps: { ...options, dialogOpen: true } });
+      await act(async () => {});
+      expect(result.current.severity).toBe("ok");
+      await advance(5_000);
+
+      const originalTime = Date.now();
+      visibility.mockReturnValue("hidden");
+      vi.setSystemTime(originalTime + 60_000);
+      await act(async () => hiddenSnapshot.resolve(freshSnapshot()));
+      expect(result.current).toMatchObject({ refreshing: false, snapshot: { host_memory: { is_stale: true } } });
+
+      vi.setSystemTime(originalTime);
+      visibility.mockReturnValue("visible");
+      await act(async () => document.dispatchEvent(new Event("visibilitychange")));
+      expect(result.current).toMatchObject({ severity: "warning", refreshing: false });
+
+      vi.setSystemTime(originalTime + 60_000);
+      await act(async () => window.dispatchEvent(new Event("focus")));
+      expect(result.current).toMatchObject({
+        severity: "warning",
+        refreshing: true,
+        snapshot: { host_memory: { is_stale: true } },
+      });
     });
 
     it("refreshes before a current host sample can expire during normal operation", async () => {
