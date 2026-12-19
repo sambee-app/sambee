@@ -250,7 +250,13 @@ describe("System Health Monitoring UI and Hook", () => {
     }
   });
 
-  it.each(["unknown", "warning", "error", "ok"] as const)("puts the %s status color on the toolbar button, not the glyph", (severity) => {
+  it.each([
+    { severity: "unknown", checking: false },
+    { severity: "warning", checking: false },
+    { severity: "error", checking: false },
+    { severity: "ok", checking: false },
+    { severity: "unknown", checking: true },
+  ] as const)("uses the expected toolbar background for $severity (checking: $checking)", ({ severity, checking }) => {
     const config = getDefaultTheme("light");
     const theme = createTheme({ palette: resolveThemePalette(config) });
     const colors = resolveHealthIndicatorColors(config, theme.palette);
@@ -261,12 +267,12 @@ describe("System Health Monitoring UI and Hook", () => {
           onOpenHelp={vi.fn()}
           onOpenDocumentation={vi.fn()}
           onOpenSettings={vi.fn()}
-          systemHealth={{ visible: true, severity, headline: "Health test", onOpen: vi.fn() }}
+          systemHealth={{ visible: true, severity, checking, headline: "Health test", onOpen: vi.fn() }}
         />
       </ThemeProvider>
     );
-    const button = screen.getByRole("button", { name: /^System health:/ });
-    if (severity === "ok") {
+    const button = screen.getByRole("button", { name: checking ? /^System health: Checking/ : /^System health:/ });
+    if (severity === "ok" || checking) {
       expect(getComputedStyle(button).backgroundColor).toBe("rgba(0, 0, 0, 0)");
     } else {
       expect(button).toHaveStyle({ "background-color": colors[severity].background, color: colors[severity].foreground });
@@ -1018,6 +1024,7 @@ describe("System Health Monitoring UI and Hook", () => {
 
     beforeEach(() => {
       vi.useFakeTimers();
+      vi.spyOn(document, "hasFocus").mockReturnValue(true);
       sessionStorage.clear();
       vi.mocked(api.getHealthMonitoringClientPolicy).mockReset().mockResolvedValue(permittedPolicy);
       vi.mocked(api.getHealthMonitoringSnapshot).mockReset().mockResolvedValue(baseSnapshot);
@@ -1397,7 +1404,7 @@ describe("System Health Monitoring UI and Hook", () => {
         await act(async () => document.dispatchEvent(new Event("visibilitychange")));
       }
 
-      expect(result.current).toMatchObject({ severity: "unknown", checking: true });
+      expect(result.current).toMatchObject({ severity: "unknown", checking: true, snapshot: null });
       await act(async () => {
         if (first === "backend") backend.resolve(freshSnapshot());
         else capacity.resolve(healthyCapacity());
@@ -1964,6 +1971,77 @@ describe("System Health Monitoring UI and Hook", () => {
       await advance(3_000);
       expect(result.current.severity).toBe("ok");
       expect(result.current.refreshing).toBe(false);
+    });
+
+    it.each(["backend", "Companion"] as const)("keeps the wake badge at first focus while %s is still recovering", async (source) => {
+      vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+      const focused = vi.mocked(document.hasFocus);
+      const snapshot = vi.mocked(api.getHealthMonitoringSnapshot).mockImplementation(async () => freshSnapshot());
+      const capacity = vi.mocked(companionService.getDrivesCapacity).mockImplementation(async () => healthyCapacity());
+      const { result } = renderHook(useSystemHealthMonitoring, { initialProps: options });
+      await act(async () => {});
+      expect(result.current).toMatchObject({ severity: "ok", refreshing: false });
+
+      focused.mockReturnValue(false);
+      act(() => window.dispatchEvent(new Event("blur")));
+      expect(result.current.refreshing).toBe(false);
+      if (source === "backend") snapshot.mockRejectedValue(new Error("Network unavailable"));
+      else capacity.mockRejectedValue(new Error("Companion unavailable"));
+      vi.setSystemTime(Date.now() + 60_000);
+      await advance(POLLING_RECOVERY_MS + 5_000);
+      expect(snapshot.mock.calls.length).toBeGreaterThan(1);
+      expect(capacity.mock.calls.length).toBeGreaterThan(1);
+
+      const backend = deferred<HealthMonitoringSnapshot>();
+      const local = deferred<Awaited<ReturnType<typeof companionService.getDrivesCapacity>>>();
+      if (source === "backend") snapshot.mockReturnValueOnce(backend.promise);
+      else capacity.mockReturnValueOnce(local.promise);
+      focused.mockReturnValue(true);
+      await act(async () => window.dispatchEvent(new Event("focus")));
+      expect(result.current).toMatchObject({ severity: "ok", refreshing: true, headline: "Refreshing health checks" });
+      if (source === "backend") expect(result.current.snapshot?.host_memory.is_stale).toBe(true);
+      else expect(result.current.localDrives[0]?.is_stale).toBe(true);
+
+      await advance(500);
+      expect(result.current.severity).toBe("ok");
+      await act(async () => {
+        if (source === "backend") backend.resolve(freshSnapshot());
+        else local.resolve(healthyCapacity());
+      });
+      expect(result.current).toMatchObject({ severity: "ok", refreshing: false });
+    });
+
+    it("uses only the remaining badge time after another sleep and blur during recovery", async () => {
+      vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+      const focused = vi.mocked(document.hasFocus);
+      const elapsed = performance.now.bind(performance);
+      let sleepOffset = 0;
+      vi.spyOn(performance, "now").mockImplementation(() => elapsed() + sleepOffset);
+      vi.mocked(api.getHealthMonitoringSnapshot)
+        .mockImplementationOnce(async () => freshSnapshot())
+        .mockRejectedValue(new Error("Network unavailable"));
+      const { result } = renderHook(useSystemHealthMonitoring, { initialProps: options });
+      await act(async () => {});
+
+      vi.setSystemTime(Date.now() + 60_000);
+      await act(async () => window.dispatchEvent(new Event("focus")));
+      const spent = 5_000;
+      await advance(spent);
+      expect(result.current).toMatchObject({ severity: "ok", refreshing: true });
+
+      sleepOffset = 60_000;
+      vi.setSystemTime(Date.now() + sleepOffset);
+      focused.mockReturnValue(false);
+      act(() => window.dispatchEvent(new Event("blur")));
+      await advance(POLLING_RECOVERY_MS + spent);
+
+      focused.mockReturnValue(true);
+      await act(async () => window.dispatchEvent(new Event("focus")));
+      await advance(POLLING_RECOVERY_MS - spent - 1);
+      await act(async () => window.dispatchEvent(new Event("focus")));
+      expect(result.current).toMatchObject({ severity: "ok", refreshing: true });
+      await advance(1);
+      expect(result.current).toMatchObject({ severity: "unknown", refreshing: false });
     });
 
     it.each([

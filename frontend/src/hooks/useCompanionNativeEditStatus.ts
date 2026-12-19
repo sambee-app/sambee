@@ -25,7 +25,14 @@ import {
 } from "../types/companionNativeEdit";
 import { type CompanionDesktopPlatform, getCompanionDesktopPlatform } from "../utils/platform";
 import { healthRequest } from "./healthPolling";
-import { hasPollingGap, POLLING_RECOVERY_MS, readPollingClock } from "./pollingRecovery";
+import {
+  hasPollingGap,
+  isToolbarInForeground,
+  movePollingRecoveryBudget,
+  type PollingRecoveryBudget,
+  readPollingClock,
+  startPollingRecoveryBudget,
+} from "./pollingRecovery";
 import type { CompanionStatus } from "./useCompanion";
 
 export type CompanionNativeEditDisplayStatus =
@@ -79,7 +86,7 @@ export interface UseCompanionNativeEditStatusResult {
 type StatusFailure = "unreachable" | "pairing_required" | "update_required" | "unavailable" | null;
 type StatusFailureDetails = { kind: Exclude<StatusFailure, null>; reason: string; retainSnapshot?: boolean };
 type ConfirmedStatus = { activity: CompanionNativeEditStatus; pairingRevision: number };
-type ToolbarRecovery = { confirmed: ConfirmedStatus; until: number | null; remainingMs: number };
+type ToolbarRecovery = PollingRecoveryBudget & { confirmed: ConfirmedStatus };
 type ObservedStatus = {
   confirmed: ConfirmedStatus | null;
   failure: StatusFailureDetails | null;
@@ -105,16 +112,6 @@ function isTransientBackendUnavailable(status: CompanionNativeEditStatus): boole
   );
 }
 
-function isToolbarInForeground(): boolean {
-  return document.visibilityState !== "hidden" && document.hasFocus();
-}
-
-function remainingRecoveryMs(recovery: ToolbarRecovery, nowElapsed: number, sleepGap: boolean, lastTickElapsed: number): number {
-  if (recovery.until === null) return recovery.remainingMs;
-  const elapsedAtPause = sleepGap ? lastTickElapsed : nowElapsed;
-  return Math.min(recovery.remainingMs, Math.max(0, recovery.until - elapsedAtPause));
-}
-
 function retainToolbarStatus(
   { confirmed, failure, recovery }: ObservedStatus,
   nowElapsed: number,
@@ -124,23 +121,11 @@ function retainToolbarStatus(
   lastTickElapsed = nowElapsed
 ): ToolbarRecovery | null {
   if (recovery) {
-    if (!foreground) {
-      if (recovery.until === null) return recovery;
-      // The window can stay visible and keep polling while another app has focus.
-      const remainingMs = remainingRecoveryMs(recovery, nowElapsed, sleepGap, lastTickElapsed);
-      return remainingMs > 0 ? { ...recovery, until: null, remainingMs } : null;
-    }
-    if (recovery.until === null) {
-      return { ...recovery, until: nowElapsed + recovery.remainingMs };
-    }
-    if (sleepGap) {
-      const remainingMs = remainingRecoveryMs(recovery, nowElapsed, true, lastTickElapsed);
-      return remainingMs > 0 ? { ...recovery, until: nowElapsed + remainingMs, remainingMs } : null;
-    }
-    return recovery;
+    const budget = movePollingRecoveryBudget(recovery, nowElapsed, foreground, sleepGap ? lastTickElapsed : undefined);
+    return budget === recovery ? recovery : budget && { ...recovery, ...budget };
   }
   if (!canStart || failure || confirmed?.activity.connection.state !== "connected") return null;
-  return { confirmed, until: foreground ? nowElapsed + POLLING_RECOVERY_MS : null, remainingMs: POLLING_RECOVERY_MS };
+  return { confirmed, ...startPollingRecoveryBudget(nowElapsed, foreground) };
 }
 
 function scopeActivity(
