@@ -19,7 +19,7 @@
 
 import { Box, Button, CircularProgress, TextField } from "@mui/material";
 import type React from "react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import { DialogNotice } from "../Dialog/DialogNotice";
 import { ResponsiveDialogShell } from "../Dialog/ResponsiveDialogShell";
 import { FormGroup, FormRow, FormSurface, formOutlinedControlSx } from "../Form/FormLayout";
@@ -72,8 +72,8 @@ interface NameInputDialogProps {
    */
   extraValidate?: (name: string) => string | null;
   /**
-   * Optional auto-select range [start, end] applied after the dialog opens.
-   * If not provided, the entire value is selected.
+   * Optional selection range [start, end] for the initial value.
+   * If the value has changed or no range is provided, select the entire value.
    */
   autoSelectRange?: [number, number];
   /** Prevent the dialog from returning focus to its trigger. */
@@ -121,17 +121,16 @@ const NameInputDialog: React.FC<NameInputDialogProps> = ({
     }
   }, [open, initialValue]);
 
-  // Auto-select text when the dialog opens
-  const selectText = useCallback(() => {
+  const selectText = useEffectEvent(() => {
     const input = inputRef.current;
-    if (!input) return;
+    if (!input || input.disabled) return;
     input.focus();
-    if (autoSelectRange) {
+    if (autoSelectRange && input.value === initialValue) {
       input.setSelectionRange(autoSelectRange[0], autoSelectRange[1]);
     } else {
       input.setSelectionRange(0, input.value.length);
     }
-  }, [autoSelectRange]);
+  });
 
   // Focus and select text immediately when dialog opens (no transition delay)
   useEffect(() => {
@@ -140,7 +139,7 @@ const NameInputDialog: React.FC<NameInputDialogProps> = ({
       const frame = requestAnimationFrame(() => selectText());
       return () => cancelAnimationFrame(frame);
     }
-  }, [open, selectText]);
+  }, [open]);
 
   // Re-focus and select when a *new* API error arrives
   const prevApiErrorRef = useRef<string | null | undefined>(null);
@@ -150,13 +149,14 @@ const NameInputDialog: React.FC<NameInputDialogProps> = ({
     if (isNewError && open) {
       selectText();
     }
-  }, [apiError, open, selectText]);
+  }, [apiError, open]);
 
+  const canCancelSubmission = open && isSubmitting && !isCancelling && Boolean(onCancelSubmitting);
   useEffect(() => {
-    if (!open || !isSubmitting || !onCancelSubmitting) return;
+    if (!canCancelSubmission) return;
     const frame = requestAnimationFrame(() => cancelSubmittingRef.current?.focus());
     return () => cancelAnimationFrame(frame);
-  }, [isSubmitting, onCancelSubmitting, open]);
+  }, [canCancelSubmission]);
 
   //
   // handleChange

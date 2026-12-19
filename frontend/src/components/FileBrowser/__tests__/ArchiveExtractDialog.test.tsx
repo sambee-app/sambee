@@ -1,6 +1,7 @@
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { renderWithStyles as render } from "../../../test/utils/renderWithStyles";
 import { ArchiveExtractDialog } from "../ArchiveExtractDialog";
 import { OVERWRITE_CONFLICT_STRINGS as S } from "../overwriteConflictStrings";
 
@@ -37,6 +38,10 @@ function mockMobileMode(isMobile: boolean) {
 }
 
 describe("ArchiveExtractDialog", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it("describes full archive extraction", () => {
     render(<ArchiveExtractDialog {...defaultProps} />);
 
@@ -137,10 +142,35 @@ describe("ArchiveExtractDialog", () => {
     expect(screen.getByRole("button", { name: "fileBrowser.archive.buttonCancelExtraction" })).toBeEnabled();
   });
 
-  it("focuses Cancel extraction while extraction is pending", async () => {
-    render(<ArchiveExtractDialog {...defaultProps} isExtracting onCancelExtraction={vi.fn()} />);
+  it("focuses Cancel when extraction starts, but not when its callback changes", async () => {
+    vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] });
+    const { rerender } = render(<ArchiveExtractDialog {...defaultProps} />);
+    rerender(<ArchiveExtractDialog {...defaultProps} isExtracting onCancelExtraction={vi.fn()} />);
+    await act(async () => vi.advanceTimersToNextFrame());
+    expect(screen.getByRole("button", { name: "fileBrowser.archive.buttonCancelExtraction" })).toHaveFocus();
 
-    await waitFor(() => expect(screen.getByRole("button", { name: "fileBrowser.archive.buttonCancelExtraction" })).toHaveFocus());
+    const dialog = screen.getByRole("dialog");
+    await act(async () => dialog.focus());
+    rerender(<ArchiveExtractDialog {...defaultProps} isExtracting onCancelExtraction={vi.fn()} />);
+    await act(async () => vi.advanceTimersToNextFrame());
+    expect(dialog).toHaveFocus();
+  });
+
+  it("defers pending Cancel focus until a failed cancellation can be retried", async () => {
+    vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] });
+    const props = { ...defaultProps, isExtracting: true, onCancelExtraction: vi.fn() };
+    const { rerender } = render(<ArchiveExtractDialog {...props} />);
+    const cancelButton = screen.getByRole("button", { name: "fileBrowser.archive.buttonCancelExtraction" });
+    const focusCancel = vi.spyOn(cancelButton, "focus");
+
+    rerender(<ArchiveExtractDialog {...props} isCancelling />);
+    await act(async () => vi.advanceTimersToNextFrame());
+    expect(cancelButton).toBeDisabled();
+    expect(focusCancel).not.toHaveBeenCalled();
+
+    rerender(<ArchiveExtractDialog {...props} error="Could not cancel archive extraction" />);
+    await act(async () => vi.advanceTimersToNextFrame());
+    expect(cancelButton).toHaveFocus();
   });
 
   it("cancels active extraction when Escape is pressed", () => {

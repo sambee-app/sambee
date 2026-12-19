@@ -225,11 +225,13 @@ export function ArchiveExtractDialog({
     return () => cancelAnimationFrame(frameId);
   }, [isCancelling, isSubmittingConflictDecision, memberError]);
 
+  const canCancelProgress =
+    open && isExtracting && !isCancelling && !awaitingConflictDecision && !memberError && Boolean(onCancelExtraction);
   useEffect(() => {
-    if (!open || !isExtracting || awaitingConflictDecision || memberError || !onCancelExtraction) return;
+    if (!canCancelProgress) return;
     const frameId = requestAnimationFrame(() => cancelExtractionButtonRef.current?.focus());
     return () => cancelAnimationFrame(frameId);
-  }, [awaitingConflictDecision, isExtracting, memberError, onCancelExtraction, open]);
+  }, [canCancelProgress]);
 
   if (awaitingConflictDecision && currentConflict && onConflictDecision) {
     const conflictResolutions = toConflictResolutions(allowedConflictActions);
