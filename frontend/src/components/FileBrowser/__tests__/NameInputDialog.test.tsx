@@ -17,10 +17,11 @@
  * - Preserves whitespace before confirming
  */
 
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { renderWithStyles as render } from "../../../test/utils/renderWithStyles";
 import NameInputDialog from "../NameInputDialog";
 import { NAME_DIALOG_STRINGS } from "../nameDialogStrings";
 
@@ -38,6 +39,10 @@ const defaultProps = {
 };
 
 describe("NameInputDialog", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   // ── Rendering ──────────────────────────────────────────────────────────
 
   it("renders with the provided title", () => {
@@ -108,10 +113,18 @@ describe("NameInputDialog", () => {
     expect(onCancelSubmitting).toHaveBeenCalledOnce();
   });
 
-  it("focuses the active-operation cancellation action while submitting", async () => {
-    render(<NameInputDialog {...defaultProps} isSubmitting cancelSubmittingLabel="Cancel archive creation" onCancelSubmitting={vi.fn()} />);
+  it("focuses Cancel when submission starts, but not when its callback changes", async () => {
+    vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] });
+    const { rerender } = render(<NameInputDialog {...defaultProps} />);
+    rerender(<NameInputDialog {...defaultProps} isSubmitting onCancelSubmitting={vi.fn()} />);
+    await act(async () => vi.advanceTimersToNextFrame());
+    expect(screen.getByRole("button", { name: NAME_DIALOG_STRINGS.BUTTON_CANCEL })).toHaveFocus();
 
-    await waitFor(() => expect(screen.getByRole("button", { name: "Cancel archive creation" })).toHaveFocus());
+    const dialog = screen.getByRole("dialog");
+    await act(async () => dialog.focus());
+    rerender(<NameInputDialog {...defaultProps} isSubmitting onCancelSubmitting={vi.fn()} />);
+    await act(async () => vi.advanceTimersToNextFrame());
+    expect(dialog).toHaveFocus();
   });
 
   it("replaces the form with active-operation content while submitting", () => {
@@ -141,6 +154,38 @@ describe("NameInputDialog", () => {
     await waitFor(() => {
       expect(screen.getByLabelText("Name")).toHaveFocus();
     });
+  });
+
+  it("keeps the draft, caret, and focus on rerender with a new selection range array", async () => {
+    vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] });
+    const props = { ...defaultProps, initialValue: "archive.zip" };
+    const { rerender } = render(<NameInputDialog {...props} autoSelectRange={[0, 7]} />);
+    const input = screen.getByRole<HTMLInputElement>("textbox", { name: "Name" });
+    await act(async () => vi.advanceTimersToNextFrame());
+    expect(input).toHaveFocus();
+    expect(input.selectionStart).toBe(0);
+    expect(input.selectionEnd).toBe(7);
+
+    fireEvent.change(input, { target: { value: "reports.zip" } });
+    input.setSelectionRange(4, 4);
+    rerender(<NameInputDialog {...props} autoSelectRange={[0, 7]} />);
+    await act(async () => vi.advanceTimersToNextFrame());
+    expect(input).toHaveValue("reports.zip");
+    expect(input.selectionStart).toBe(4);
+    expect(input.selectionEnd).toBe(4);
+
+    const cancelButton = screen.getByRole("button", { name: NAME_DIALOG_STRINGS.BUTTON_CANCEL });
+    await act(async () => cancelButton.focus());
+    rerender(<NameInputDialog {...props} autoSelectRange={[0, 7]} />);
+    await act(async () => vi.advanceTimersToNextFrame());
+    expect(cancelButton).toHaveFocus();
+
+    await act(async () => {
+      rerender(<NameInputDialog {...props} autoSelectRange={[0, 7]} apiError="Item already exists" />);
+    });
+    expect(input).toHaveFocus();
+    expect(input.selectionStart).toBe(0);
+    expect(input.selectionEnd).toBe(7);
   });
 
   // ── Submit ─────────────────────────────────────────────────────────────
