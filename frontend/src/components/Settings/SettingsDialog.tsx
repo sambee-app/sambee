@@ -8,6 +8,7 @@ import { type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRe
 import { useTranslation } from "react-i18next";
 import { FORM_SURFACE_CSS_VARIABLE, getOverlaySurfaceTokens, OVERLAY_SURFACE_CSS_VARIABLE } from "../../theme/palette";
 import type { NativeSmbEditCapability } from "../../types/companionNativeEdit";
+import type { ConnectionSettingsChange } from "../../types/connectionSettingsChange";
 import { RESIZABLE_DIALOG_VIEWPORT_GUTTER_PX, ResizableDialogHandle, useResizableDialogSize } from "../ResizableDialog";
 import { SettingsCategoryContent } from "./SettingsCategoryContent";
 import { SettingsCategoryList } from "./SettingsCategoryList";
@@ -34,7 +35,7 @@ interface SettingsDialogProps {
   category?: SettingsCategory;
   onNavigate?: (item: SettingsNavItem) => void;
   /** Callback when connections are added, updated, or deleted */
-  onConnectionsChanged?: () => void;
+  onConnectionsChanged?: (change: ConnectionSettingsChange) => void;
   nativeSmbEditAvailability?: NativeSmbEditCapability["state"];
 }
 

@@ -15,6 +15,7 @@ import {
 } from "../../theme/mobileShell";
 import { FORM_SURFACE_CSS_VARIABLE, getOverlaySurfaceTokens, OVERLAY_SURFACE_CSS_VARIABLE } from "../../theme/palette";
 import type { NativeSmbEditCapability } from "../../types/companionNativeEdit";
+import type { ConnectionSettingsChange } from "../../types/connectionSettingsChange";
 import { DirectionalBackButton } from "../DirectionalBackButton";
 import { SettingsCategoryContent } from "../Settings/SettingsCategoryContent";
 import { SettingsCategoryList } from "../Settings/SettingsCategoryList";
@@ -28,7 +29,7 @@ interface MobileSettingsDrawerProps {
   open: boolean;
   onClose: () => void;
   /** Callback when connections are added, updated, or deleted */
-  onConnectionsChanged?: () => void;
+  onConnectionsChanged?: (change: ConnectionSettingsChange) => void;
   nativeSmbEditAvailability?: NativeSmbEditCapability["state"];
   /** Initial view to show when drawer opens */
   initialView?: MobileSettingsView;

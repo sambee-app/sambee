@@ -1,3 +1,4 @@
+import { matchPath } from "react-router-dom";
 import { SETTINGS_CATEGORY_ORDER, type SettingsCategory } from "../../components/Settings/settingsCategories";
 import type { MobileSettingsView } from "../../components/Settings/settingsNavigation";
 import { extractDriveId, isLocalDrive, LOCAL_DRIVE_PREFIX } from "../../services/backendRouter";
@@ -172,6 +173,18 @@ export const resolveBrowseRouteState = (
     right: resolveBrowseRouteTarget(state.right, connections),
     activePaneId: state.activePaneId,
   };
+};
+
+export const BROWSE_ROUTE_PATTERN = "/browse/:targetType/:targetId/*";
+
+export const parseBrowseLocation = (location: { pathname: string; search: string }): BrowseRouteState => {
+  const match = matchPath(BROWSE_ROUTE_PATTERN, location.pathname);
+  return parseBrowseRoute({
+    targetType: match?.params.targetType,
+    targetId: match?.params.targetId,
+    path: match?.params["*"],
+    searchParams: new URLSearchParams(location.search),
+  });
 };
 
 export const parseBrowseRoute = ({ targetType, targetId, path, searchParams }: ParseBrowseRouteInput): BrowseRouteState => {

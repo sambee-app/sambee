@@ -13,6 +13,7 @@ import type { CompanionPairingErrorKind } from "../../services/localDrivePairing
 import type { StorageBackendRegistry } from "../../services/storageContracts";
 import type { Connection, FileEntry, FileType } from "../../types";
 import type { NativeSmbEditCapability } from "../../types/companionNativeEdit";
+import type { ConnectionScope } from "../../types/connectionSettingsChange";
 import type { ViewerId } from "../../utils/FileTypeRegistry";
 import type {
   BrowserItem,
@@ -152,6 +153,11 @@ export interface VirtualRouteLocation {
 // Pane hook configuration & return types
 // ============================================================================
 
+export type CatalogConnectionStatus =
+  | { status: "ready" }
+  | { status: "pending" }
+  | { status: "failed"; error: string; onRetry: () => void };
+
 /** Configuration for the useFileBrowserPane hook. */
 export interface UseFileBrowserPaneConfig {
   /** Base row height in pixels for the current layout density. */
@@ -211,6 +217,12 @@ export interface UseFileBrowserPaneConfig {
 
   /** Reports whether another visible pane currently holds a live subscription for this physical directory. */
   isLocationMonitoredElsewhere?: (connectionId: string, path: string) => boolean;
+
+  /** Called when an operation changed the contents of a physical directory or archive parent. */
+  onDirectoryContentsChanged?: (location: ContentLocation) => void;
+
+  /** Reports whether a connection's catalog refresh is pending or failed. */
+  getCatalogState?: (connectionId: string) => CatalogConnectionStatus;
 
   /** Called when tab create, select, close, or undo changes the pane's selected tab session. */
   onTabSessionChange?: (event: {
@@ -273,6 +285,7 @@ export interface UseFileBrowserPaneReturn {
   monitoredLocation?: { connectionId: string; path: string } | null;
   handleDirectorySubscribed?: (change: { connectionId: string; path: string }) => void;
   directoryUnavailable?: boolean;
+  listingFailed?: boolean;
   setError: React.Dispatch<React.SetStateAction<string | null>>;
   companionPairingError: CompanionPairingErrorKind | null;
 
@@ -377,6 +390,7 @@ export interface UseFileBrowserPaneReturn {
   handleClose: () => void;
   handleFocusSearch: () => void;
   handleRefresh: () => void;
+  handleRetry?: () => void;
   reloadCurrentLocation: (options?: { forceRefresh?: boolean; preserveVisibleContent?: boolean }) => Promise<void>;
 
   // ── Viewer Handlers ────────────────────────────────────────────────────
@@ -423,6 +437,10 @@ export interface UseFileBrowserPaneReturn {
   clearCaches: () => void;
   /** Invalidate cached entries for a specific connection (e.g. after settings change). */
   invalidateConnectionCache: (targetConnectionId: string) => void;
+  /** Strictly evict cached listings, tabs, selections, and matching searches after a settings change. */
+  evictConnectionListings: (scope: ConnectionScope) => void;
+  /** Display a catalog refresh failure on this pane when its active tab matches the affected scope. */
+  applyCatalogFailure: (scope: ConnectionScope, message: string, onRetry: () => void) => boolean;
   /** Seed directory contents and cache from already-known data for a matching connection/path. */
   seedDirectorySnapshot: (connectionId: string, path: string, items: FileEntry[]) => void;
   /** Apply route-driven state from the browser location without triggering navigation again. */

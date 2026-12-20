@@ -13,7 +13,7 @@
  */
 
 import axios, { type AxiosInstance } from "axios";
-import { type CompanionDriveCapacityListing, isApiError } from "../types";
+import { type CompanionDriveCapacityListing, type DriveInfo, isApiError } from "../types";
 import {
   COMPANION_NATIVE_EDIT_CONTRACT_VERSION,
   type CompanionNativeEditActionId,
@@ -139,12 +139,7 @@ export interface PairTestResponse {
   origin: string;
 }
 
-/** Drive/volume information returned by the companion. */
-export interface DriveInfo {
-  id: string;
-  name: string;
-  drive_type: "fixed" | "removable" | "network" | "virtual" | "unknown";
-}
+export type { DriveInfo };
 
 export interface CompanionArchiveCreationResult {
   files_created: number;

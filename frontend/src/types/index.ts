@@ -194,6 +194,13 @@ export interface Connection {
   updated_at: string;
 }
 
+/** Drive/volume information returned by the companion. */
+export interface DriveInfo {
+  id: string;
+  name: string;
+  drive_type: "fixed" | "removable" | "network" | "virtual" | "unknown";
+}
+
 export interface ConnectionCreate {
   name: string;
   type: string;

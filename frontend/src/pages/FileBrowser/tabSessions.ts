@@ -39,6 +39,7 @@ export interface TabSessionState extends TabDisplayOptions {
   invalidated: boolean;
   unmonitoredWhileHidden: boolean;
   evicted: boolean;
+  archiveLoadFailed?: boolean;
   archiveNextCursor: string | null;
   archiveHasMore: boolean;
   selectedFiles: Set<string>;
@@ -206,6 +207,34 @@ export function evictOverflowTabListings(
   return {
     ...collection,
     sessions,
+  };
+}
+
+/**
+ * Evicts a tab session after a connection-settings or pairing change.
+ * Clears retained rows, listing flags, ZIP cursor, selection, anchor, and errors
+ * while preserving safe tab metadata such as location, sort order, and view mode.
+ */
+export function evictTabSessionForSettingsChange(session: TabSessionState): TabSessionState {
+  return {
+    ...session,
+    items: [],
+    hasPhysicalListing: false,
+    hasArchiveListing: false,
+    listingTimestamp: null,
+    invalidated: true,
+    evicted: true,
+    archiveLoadFailed: false,
+    archiveNextCursor: null,
+    archiveHasMore: false,
+    selectedFiles: new Set(),
+    selectionAnchor: null,
+    error: null,
+    errorSeverity: "error",
+    failedTarget: null,
+    companionPairingError: null,
+    directoryMonitorError: null,
+    directoryMonitorErrorSummary: undefined,
   };
 }
 

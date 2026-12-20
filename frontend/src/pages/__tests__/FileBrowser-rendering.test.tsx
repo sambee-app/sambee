@@ -251,6 +251,9 @@ describe("Browser Component - Rendering", () => {
               initiatePairing: vi.fn(),
               confirmPairing: vi.fn(),
               refresh: vi.fn(),
+              refreshFresh: vi
+                .fn()
+                .mockResolvedValue({ ok: true, drives: [{ id: "c", name: "Test drive", drive_type: "fixed" }], status: "paired" }),
             })
           : null;
       try {
@@ -313,6 +316,7 @@ describe("Browser Component - Rendering", () => {
       initiatePairing: vi.fn(),
       confirmPairing: vi.fn(),
       refresh: vi.fn().mockResolvedValue(undefined),
+      refreshFresh: vi.fn().mockResolvedValue({ ok: true, drives: [], status: "paired" }),
       loading: false,
     });
     const statusSpy = vi.spyOn(companionNativeEditHook, "useCompanionNativeEditStatus").mockReturnValue({

@@ -29,6 +29,7 @@ import { useSettingsAccess } from "../components/Settings/useSettingsAccess";
 import { useCachedAsyncData } from "../hooks/useCachedAsyncData";
 import api from "../services/api";
 import type { Connection } from "../types";
+import type { ConnectionSettingsChange } from "../types/connectionSettingsChange";
 import { getApiErrorMessage } from "../utils/apiErrors";
 
 /**
@@ -42,7 +43,7 @@ import { getApiErrorMessage } from "../utils/apiErrors";
 interface ConnectionSettingsProps {
   isAdmin?: boolean;
   /** Callback when connections are added, updated, or deleted */
-  onConnectionsChanged?: () => void;
+  onConnectionsChanged?: (change: ConnectionSettingsChange) => void;
   /**
    * Force desktop layout regardless of screen size.
    * Used when rendered inside SettingsDialog where the mobile 3-dot menu
@@ -150,6 +151,7 @@ export function ConnectionSettings({
   };
 
   const handleConnectionSave = (savedConnection: Connection, requestedScope: "shared" | "private") => {
+    onConnectionsChanged?.({ kind: "smb", connectionId: savedConnection.id });
     void refresh();
     if (savedConnection.scope !== requestedScope) {
       showNotification(
@@ -169,20 +171,20 @@ export function ConnectionSettings({
       );
     }
     handleConnectionDialogClose();
-    onConnectionsChanged?.();
   };
 
   const handleDeleteConfirm = async () => {
     if (!selectedConnection) return;
+    const deletedConnectionId = selectedConnection.id;
 
     try {
       setDeleteSubmitting(true);
-      await api.deleteConnection(selectedConnection.id);
+      await api.deleteConnection(deletedConnectionId);
+      onConnectionsChanged?.({ kind: "smb", connectionId: deletedConnectionId });
       showNotification(t("settings.connectionManagement.notifications.deletedSuccess"), "success");
       await refresh();
       setDeleteDialogOpen(false);
       setSelectedConnection(null);
-      onConnectionsChanged?.();
     } catch (error: unknown) {
       const message = getApiErrorMessage(error, t("settings.connectionManagement.notifications.deleteFailed"));
       showNotification(message, "error");

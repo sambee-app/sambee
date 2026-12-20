@@ -848,7 +848,7 @@ export const FileBrowserPane: React.FC<FileBrowserPaneProps> = ({
         >
           <CircularProgress />
         </Box>
-      ) : pane.directoryUnavailable && pane.error ? (
+      ) : (pane.directoryUnavailable || pane.listingFailed) && pane.error ? (
         <Box
           ref={listContainerRef}
           data-testid="file-list-container"
@@ -867,7 +867,7 @@ export const FileBrowserPane: React.FC<FileBrowserPaneProps> = ({
             companionPairingError={pane.companionPairingError}
             onOpenLocalDrivesSettings={onOpenLocalDrivesSettings}
             onReload={onReload}
-            onRetry={pane.handleRefresh}
+            onRetry={pane.handleRetry ?? pane.handleRefresh}
             loadingConnections={false}
             connectionsCount={connections.length}
             backendAvailabilityStatus="available"
