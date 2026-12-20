@@ -45,7 +45,8 @@ import { HEALTH_REQUEST_TIMEOUT_MS } from "../../../hooks/healthPolling";
 import { POLLING_RECOVERY_MS } from "../../../hooks/pollingRecovery";
 import api from "../../../services/api";
 import { authSession } from "../../../services/authSession";
-import companionService from "../../../services/companion";
+import companionService, { hasStoredSecret } from "../../../services/companion";
+import { companionSession } from "../../../services/companionSession";
 
 const baseSnapshot: HealthMonitoringSnapshot = {
   generated_at: "2026-11-13T12:00:00Z",
@@ -250,7 +251,13 @@ describe("System Health Monitoring UI and Hook", () => {
     }
   });
 
-  it.each(["unknown", "warning", "error", "ok"] as const)("puts the %s status color on the toolbar button, not the glyph", (severity) => {
+  it.each([
+    { severity: "unknown", checking: false },
+    { severity: "warning", checking: false },
+    { severity: "error", checking: false },
+    { severity: "ok", checking: false },
+    { severity: "unknown", checking: true },
+  ] as const)("uses the expected toolbar background for $severity (checking: $checking)", ({ severity, checking }) => {
     const config = getDefaultTheme("light");
     const theme = createTheme({ palette: resolveThemePalette(config) });
     const colors = resolveHealthIndicatorColors(config, theme.palette);
@@ -261,12 +268,12 @@ describe("System Health Monitoring UI and Hook", () => {
           onOpenHelp={vi.fn()}
           onOpenDocumentation={vi.fn()}
           onOpenSettings={vi.fn()}
-          systemHealth={{ visible: true, severity, headline: "Health test", onOpen: vi.fn() }}
+          systemHealth={{ visible: true, severity, checking, headline: "Health test", onOpen: vi.fn() }}
         />
       </ThemeProvider>
     );
-    const button = screen.getByRole("button", { name: /^System health:/ });
-    if (severity === "ok") {
+    const button = screen.getByRole("button", { name: checking ? /^System health: Checking/ : /^System health:/ });
+    if (severity === "ok" || checking) {
       expect(getComputedStyle(button).backgroundColor).toBe("rgba(0, 0, 0, 0)");
     } else {
       expect(button).toHaveStyle({ "background-color": colors[severity].background, color: colors[severity].foreground });
@@ -1018,6 +1025,8 @@ describe("System Health Monitoring UI and Hook", () => {
 
     beforeEach(() => {
       vi.useFakeTimers();
+      vi.spyOn(document, "hasFocus").mockReturnValue(true);
+      vi.mocked(hasStoredSecret).mockReturnValue(true);
       sessionStorage.clear();
       vi.mocked(api.getHealthMonitoringClientPolicy).mockReset().mockResolvedValue(permittedPolicy);
       vi.mocked(api.getHealthMonitoringSnapshot).mockReset().mockResolvedValue(baseSnapshot);
@@ -1029,6 +1038,7 @@ describe("System Health Monitoring UI and Hook", () => {
 
     afterEach(() => {
       cleanup();
+      companionSession.clearPairing();
       sessionStorage.clear();
       vi.useRealTimers();
       vi.restoreAllMocks();
@@ -1397,7 +1407,7 @@ describe("System Health Monitoring UI and Hook", () => {
         await act(async () => document.dispatchEvent(new Event("visibilitychange")));
       }
 
-      expect(result.current).toMatchObject({ severity: "unknown", checking: true });
+      expect(result.current).toMatchObject({ severity: "unknown", checking: true, snapshot: null });
       await act(async () => {
         if (first === "backend") backend.resolve(freshSnapshot());
         else capacity.resolve(healthyCapacity());
@@ -1470,6 +1480,70 @@ describe("System Health Monitoring UI and Hook", () => {
       expect(result.current.severity).toBe("ok");
       expect(result.current.localDrives[0]?.label).toBe("System");
     });
+
+    it.each(["drive-list change", "wake"] as const)("continues a dialog's unsupported-capacity recheck after %s", async (reason) => {
+      const drive = { driveId: "c", name: "System", path: "" };
+      companionSession.setState("paired", [drive]);
+      vi.mocked(api.getHealthMonitoringSnapshot).mockImplementation(async () => freshSnapshot());
+      const firstRecheck = deferred<Awaited<ReturnType<typeof companionService.getDrivesCapacity>>>();
+      const replacement = deferred<Awaited<ReturnType<typeof companionService.getDrivesCapacity>>>();
+      const capacity = vi
+        .mocked(companionService.getDrivesCapacity)
+        .mockRejectedValueOnce({ response: { status: 404, data: { detail: "Not Found" } } })
+        .mockReturnValueOnce(firstRecheck.promise)
+        .mockReturnValueOnce(replacement.promise);
+      const { result, rerender } = renderHook(useSystemHealthMonitoring, { initialProps: options });
+      await act(async () => {});
+      expect(result.current.companionUpdateRequired).toBe(true);
+
+      await act(async () => rerender({ ...options, dialogOpen: true }));
+      const firstSignal = requireTestValue(capacity.mock.calls[1]?.[0]?.signal);
+      if (reason === "drive-list change") {
+        await act(async () => companionSession.setState("paired", [{ ...drive, name: "Renamed" }]));
+        expect(firstSignal.aborted).toBe(true);
+      } else {
+        vi.setSystemTime(Date.now() + 60_000);
+        await act(async () => window.dispatchEvent(new Event("focus")));
+        await act(async () => firstRecheck.resolve(healthyCapacity()));
+      }
+      expect(capacity).toHaveBeenCalledTimes(3);
+      expect(result.current.companionUpdateRequired).toBe(true);
+
+      await act(async () => replacement.resolve(healthyCapacity()));
+      expect(result.current).toMatchObject({ companionUpdateRequired: false, severity: "ok" });
+    });
+
+    it.each(["unsupported", "timeout"] as const)(
+      "rechecks capacity after reopening the dialog during an earlier check (%s)",
+      async (outcome) => {
+        vi.mocked(api.getHealthMonitoringSnapshot).mockImplementation(async (ids) => freshSnapshot(ids));
+        const unsupported = { response: { status: 404, data: { detail: "Not Found" } } };
+        const firstRecheck = deferred<Awaited<ReturnType<typeof companionService.getDrivesCapacity>>>();
+        const secondRecheck = deferred<Awaited<ReturnType<typeof companionService.getDrivesCapacity>>>();
+        const capacity = vi
+          .mocked(companionService.getDrivesCapacity)
+          .mockRejectedValueOnce(unsupported)
+          .mockReturnValueOnce(firstRecheck.promise)
+          .mockReturnValueOnce(secondRecheck.promise);
+        const { result, rerender } = renderHook(useSystemHealthMonitoring, { initialProps: optionsWithoutSmb });
+        await act(async () => {});
+        expect(result.current.companionUpdateRequired).toBe(true);
+
+        const open = { ...optionsWithoutSmb, dialogOpen: true };
+        await act(async () => rerender(open));
+        await act(async () => rerender(optionsWithoutSmb));
+        await act(async () => rerender(open));
+        expect(capacity).toHaveBeenCalledTimes(2);
+
+        if (outcome === "timeout") await advance(HEALTH_REQUEST_TIMEOUT_MS);
+        else await act(async () => firstRecheck.reject(unsupported));
+        expect(capacity).toHaveBeenCalledTimes(3);
+        expect(result.current.companionUpdateRequired).toBe(true);
+
+        await act(async () => secondRecheck.resolve(healthyCapacity()));
+        expect(result.current).toMatchObject({ companionUpdateRequired: false, severity: "ok" });
+      }
+    );
 
     it("keeps server and Companion readings while SMB and local tabs switch with 500 ms snapshot delays", async () => {
       vi.mocked(api.getHealthMonitoringSnapshot).mockImplementationOnce(async (ids) => freshSnapshot(ids));
@@ -1933,7 +2007,7 @@ describe("System Health Monitoring UI and Hook", () => {
       expect(result.current.localDrives).toEqual([]);
     });
 
-    it.each([false, true])("avoids Unknown after a sleep gap (elapsed clock advances: %s)", async (elapsedAdvances) => {
+    it.each([false, true])("keeps the wake badge or shows Checking after sleep (elapsed clock advances: %s)", async (elapsedAdvances) => {
       const first = freshSnapshot();
       vi.mocked(api.getHealthMonitoringSnapshot)
         .mockResolvedValueOnce(first)
@@ -1953,8 +2027,7 @@ describe("System Health Monitoring UI and Hook", () => {
       await act(async () => {
         window.dispatchEvent(new Event("focus"));
       });
-      expect(result.current.severity).toBe("ok");
-      expect(result.current.refreshing).toBe(true);
+      expect(result.current).toMatchObject({ severity: elapsedAdvances ? "unknown" : "ok", checking: elapsedAdvances, refreshing: true });
       expect(result.current.snapshot?.host_memory.is_stale).toBe(true);
       clock.mockRestore();
       if (elapsedAdvances) {
@@ -1964,6 +2037,401 @@ describe("System Health Monitoring UI and Hook", () => {
       await advance(3_000);
       expect(result.current.severity).toBe("ok");
       expect(result.current.refreshing).toBe(false);
+    });
+
+    it.each(["backend", "Companion"] as const)("keeps the wake badge at first focus while %s is still recovering", async (source) => {
+      vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+      const focused = vi.mocked(document.hasFocus);
+      const snapshot = vi.mocked(api.getHealthMonitoringSnapshot).mockImplementation(async () => freshSnapshot());
+      const capacity = vi.mocked(companionService.getDrivesCapacity).mockImplementation(async () => healthyCapacity());
+      const { result } = renderHook(useSystemHealthMonitoring, { initialProps: options });
+      await act(async () => {});
+      expect(result.current).toMatchObject({ severity: "ok", refreshing: false });
+
+      focused.mockReturnValue(false);
+      act(() => window.dispatchEvent(new Event("blur")));
+      expect(result.current.refreshing).toBe(false);
+      if (source === "backend") snapshot.mockRejectedValue(new Error("Network unavailable"));
+      else capacity.mockRejectedValue(new Error("Companion unavailable"));
+      vi.setSystemTime(Date.now() + 60_000);
+      await advance(POLLING_RECOVERY_MS + 5_000);
+      expect(snapshot.mock.calls.length).toBeGreaterThan(1);
+      expect(capacity.mock.calls.length).toBeGreaterThan(1);
+
+      const backend = deferred<HealthMonitoringSnapshot>();
+      const local = deferred<Awaited<ReturnType<typeof companionService.getDrivesCapacity>>>();
+      if (source === "backend") snapshot.mockReturnValueOnce(backend.promise);
+      else capacity.mockReturnValueOnce(local.promise);
+      focused.mockReturnValue(true);
+      await act(async () => window.dispatchEvent(new Event("focus")));
+      expect(result.current).toMatchObject({ severity: "ok", refreshing: true, headline: "Refreshing health checks" });
+      if (source === "backend") expect(result.current.snapshot?.host_memory.is_stale).toBe(true);
+      else expect(result.current.localDrives[0]?.is_stale).toBe(true);
+
+      await advance(500);
+      expect(result.current.severity).toBe("ok");
+      await act(async () => {
+        if (source === "backend") backend.resolve(freshSnapshot());
+        else local.resolve(healthyCapacity());
+      });
+      expect(result.current).toMatchObject({ severity: "ok", refreshing: false });
+    });
+
+    it.each(["stale", "collecting", "denied", "backend failure", "Companion timeout"] as const)(
+      "handles %s during wake recovery after policy renewal",
+      async (outcome) => {
+        const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+        const focused = vi.mocked(document.hasFocus);
+        const snapshot = vi.mocked(api.getHealthMonitoringSnapshot).mockImplementation(async () => freshSnapshot());
+        const capacity = vi.mocked(companionService.getDrivesCapacity).mockImplementation(async () => healthyCapacity());
+        const { result } = renderHook(useSystemHealthMonitoring, { initialProps: options });
+        await act(async () => {});
+        expect(result.current.severity).toBe("ok");
+
+        focused.mockReturnValue(false);
+        visibility.mockReturnValue("hidden");
+        await act(async () => document.dispatchEvent(new Event("visibilitychange")));
+        await advance(120_000);
+
+        if (outcome === "backend failure") snapshot.mockRejectedValue(new Error("Network unavailable"));
+        else {
+          snapshot.mockImplementation(async () => {
+            const next = freshSnapshot();
+            if (outcome === "denied") next.smb_storage = [];
+            if (outcome === "stale" || outcome === "collecting") {
+              next.host_memory = { ...next.host_memory, availability: outcome, severity: "unknown", is_stale: outcome === "stale" };
+            }
+            return next;
+          });
+        }
+        const local = deferred<Awaited<ReturnType<typeof companionService.getDrivesCapacity>>>();
+        capacity.mockReturnValue(local.promise);
+        visibility.mockReturnValue("visible");
+        await act(async () => document.dispatchEvent(new Event("visibilitychange")));
+        expect(result.current).toMatchObject({ severity: "unknown", checking: outcome !== "denied" });
+
+        // Wait past the first capacity request's timeout and the normal startup limit before taking focus.
+        await advance(16_000);
+        focused.mockReturnValue(true);
+        await act(async () => window.dispatchEvent(new Event("focus")));
+        expect(result.current).toMatchObject({ severity: "unknown", checking: outcome !== "denied" });
+
+        await act(async () => local.resolve(healthyCapacity()));
+        expect(result.current).toMatchObject({
+          severity: outcome === "Companion timeout" ? "ok" : "unknown",
+          checking: outcome !== "denied" && outcome !== "Companion timeout",
+        });
+
+        snapshot.mockImplementation(async () => freshSnapshot());
+        await act(async () => window.dispatchEvent(new Event("online")));
+        expect(result.current).toMatchObject({ severity: "ok", checking: false, refreshing: false });
+      }
+    );
+
+    it("reports a sustained Companion outage without waiting for a visible window to get focus", async () => {
+      vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+      const focused = vi.mocked(document.hasFocus);
+      vi.mocked(api.getHealthMonitoringSnapshot).mockImplementation(async () => freshSnapshot());
+      vi.mocked(companionService.getDrivesCapacity)
+        .mockImplementationOnce(async () => healthyCapacity())
+        .mockRejectedValue(new Error("Companion unavailable"));
+      const { result } = renderHook(useSystemHealthMonitoring, { initialProps: options });
+      await act(async () => {});
+      expect(result.current.severity).toBe("ok");
+
+      focused.mockReturnValue(false);
+      await act(async () => window.dispatchEvent(new Event("blur")));
+      vi.setSystemTime(Date.now() + 60_000);
+      await advance(30_000);
+      expect(result.current).toMatchObject({ severity: "ok", refreshing: true });
+      await advance(1_000);
+      expect(result.current).toMatchObject({ visible: true, severity: "unknown", refreshing: false });
+
+      focused.mockReturnValue(true);
+      await act(async () => window.dispatchEvent(new Event("focus")));
+      expect(result.current).toMatchObject({ severity: "unknown", refreshing: false });
+    });
+
+    it.each(["unpaired", "needs_repair", "replacement", "cross-tab replacement", "secret removal"] as const)(
+      "discards a saved local-drive error after %s",
+      async (change) => {
+        const originalSecret = "original-test-secret";
+        companionSession.storeSecret(originalSecret);
+        const failingDrive = healthyCapacity();
+        requireTestValue(failingDrive.items[0]).available_bytes = 0;
+        const oldCapacity = deferred<Awaited<ReturnType<typeof companionService.getDrivesCapacity>>>();
+        vi.mocked(api.getHealthMonitoringSnapshot).mockImplementation(async () => freshSnapshot());
+        vi.mocked(companionService.getDrivesCapacity)
+          .mockResolvedValueOnce(failingDrive)
+          .mockReturnValueOnce(oldCapacity.promise)
+          .mockRejectedValue(new Error("Companion unavailable"));
+        const initialProps: Parameters<typeof useSystemHealthMonitoring>[0] = options;
+        const { result, rerender } = renderHook(useSystemHealthMonitoring, { initialProps });
+        await act(async () => {});
+        expect(result.current.severity).toBe("error");
+
+        vi.setSystemTime(Date.now() + 60_000);
+        await act(async () => window.dispatchEvent(new Event("focus")));
+        expect(result.current).toMatchObject({ severity: "error", refreshing: true });
+
+        if (change === "replacement") await act(async () => companionSession.storeSecret("replacement-test-secret"));
+        else if (change === "cross-tab replacement" || change === "secret removal") {
+          const key = "companion_secret";
+          const newValue = change === "cross-tab replacement" ? "replacement-test-secret" : null;
+          if (newValue === null) {
+            vi.mocked(hasStoredSecret).mockReturnValue(false);
+            localStorage.removeItem(key);
+          } else localStorage.setItem(key, newValue);
+          const event = new StorageEvent("storage", { key, oldValue: originalSecret, newValue });
+          Object.defineProperty(event, "storageArea", { value: window.localStorage });
+          await act(async () => window.dispatchEvent(event));
+        } else await act(async () => rerender({ ...options, companionStatus: change }));
+
+        const severity = change === "unpaired" ? "ok" : "unknown";
+        expect(result.current).toMatchObject({ severity, refreshing: false });
+        await act(async () => oldCapacity.resolve(failingDrive));
+        expect(result.current).toMatchObject({ severity, refreshing: false });
+      }
+    );
+
+    it.each(["ok", "error"] as const)("keeps a committed %s badge across unpairing and a later wake", async (severity) => {
+      const snapshot = vi.mocked(api.getHealthMonitoringSnapshot).mockImplementation(async () => {
+        const next = freshSnapshot();
+        next.host_memory.severity = severity;
+        return next;
+      });
+      const initialProps: Parameters<typeof useSystemHealthMonitoring>[0] = options;
+      const { result, rerender } = renderHook(useSystemHealthMonitoring, { initialProps });
+      await act(async () => {});
+      expect(result.current.severity).toBe(severity);
+
+      await act(async () => rerender({ ...options, companionStatus: "unpaired" }));
+      expect(result.current.severity).toBe(severity);
+
+      const backend = deferred<HealthMonitoringSnapshot>();
+      snapshot.mockReturnValue(backend.promise);
+      vi.setSystemTime(Date.now() + 60_000);
+      await act(async () => window.dispatchEvent(new Event("focus")));
+      expect(result.current).toMatchObject({ severity, refreshing: true, snapshot: { host_memory: { is_stale: true } } });
+    });
+
+    it("refreshes only local capacity and removes departed drives on a same-pairing list update", async () => {
+      const system = { driveId: "c", name: "System", path: "" };
+      const usb = { driveId: "usb", name: "USB", path: "" };
+      companionSession.setState("paired", [system, usb]);
+      const originalCapacity = healthyCapacity();
+      originalCapacity.items.push({ ...requireTestValue(originalCapacity.items[0]), id: usb.driveId, name: usb.name });
+      const backend = deferred<HealthMonitoringSnapshot>();
+      const previousLocal = deferred<Awaited<ReturnType<typeof companionService.getDrivesCapacity>>>();
+      const nextLocal = deferred<Awaited<ReturnType<typeof companionService.getDrivesCapacity>>>();
+      const snapshot = vi.mocked(api.getHealthMonitoringSnapshot).mockResolvedValueOnce(freshSnapshot()).mockReturnValue(backend.promise);
+      const capacity = vi
+        .mocked(companionService.getDrivesCapacity)
+        .mockResolvedValueOnce(originalCapacity)
+        .mockReturnValueOnce(previousLocal.promise)
+        .mockReturnValue(nextLocal.promise);
+      const { result } = renderHook(useSystemHealthMonitoring, { initialProps: options });
+      await act(async () => {});
+      expect(result.current.severity).toBe("ok");
+
+      vi.setSystemTime(Date.now() + 60_000);
+      await act(async () => window.dispatchEvent(new Event("focus")));
+      expect(result.current).toMatchObject({ severity: "ok", refreshing: true });
+      const policyCalls = vi.mocked(api.getHealthMonitoringClientPolicy).mock.calls.length;
+      const backendSignal = requireTestValue(snapshot.mock.calls[1]?.[1]?.signal);
+      const oldCapacitySignal = requireTestValue(capacity.mock.calls[1]?.[0]?.signal);
+
+      await act(async () => companionSession.setState("paired", [system]));
+      expect(result.current).toMatchObject({ severity: "ok", refreshing: true });
+      expect(result.current.localDrives.map((row) => row.label)).toEqual(["System"]);
+      expect(backendSignal.aborted).toBe(false);
+      expect(snapshot).toHaveBeenCalledTimes(2);
+      expect(api.getHealthMonitoringClientPolicy).toHaveBeenCalledTimes(policyCalls);
+      expect(oldCapacitySignal.aborted).toBe(true);
+      expect(capacity).toHaveBeenCalledTimes(3);
+
+      await act(async () => previousLocal.resolve(originalCapacity));
+      expect(result.current.localDrives.map((row) => row.label)).toEqual(["System"]);
+      await act(async () => backend.resolve(freshSnapshot()));
+      await act(async () => nextLocal.resolve(healthyCapacity()));
+      expect(result.current).toMatchObject({ severity: "ok", refreshing: false });
+    });
+
+    it.each([
+      { outcome: "failure", backendSeverity: "ok" },
+      { outcome: "timeout", backendSeverity: "ok" },
+      { outcome: "omission", backendSeverity: "ok" },
+      { outcome: "failure", backendSeverity: "warning" },
+    ] as const)(
+      "reports incomplete local coverage after $outcome while backend is $backendSeverity",
+      async ({ outcome, backendSeverity }) => {
+        const system = { driveId: "c", name: "System", path: "" };
+        const usb = { driveId: "usb", name: "USB", path: "" };
+        companionSession.setState("paired", [system]);
+        vi.mocked(api.getHealthMonitoringSnapshot).mockImplementation(async () => {
+          const snapshot = freshSnapshot();
+          snapshot.host_memory.severity = backendSeverity;
+          snapshot.cpu_temperature = {
+            ...snapshot.cpu_temperature,
+            availability: "available",
+            severity: "ok",
+            incomplete_coverage: false,
+          };
+          return snapshot;
+        });
+        const firstCheck = deferred<Awaited<ReturnType<typeof companionService.getDrivesCapacity>>>();
+        vi.mocked(companionService.getDrivesCapacity)
+          .mockResolvedValueOnce(healthyCapacity())
+          .mockReturnValueOnce(firstCheck.promise)
+          .mockImplementation(async () => {
+            const listing = healthyCapacity();
+            listing.items.push({ ...requireTestValue(listing.items[0]), id: usb.driveId, name: usb.name });
+            return listing;
+          });
+        const { result } = renderHook(useSystemHealthMonitoring, { initialProps: options });
+        await act(async () => {});
+        expect(result.current).toMatchObject({ severity: backendSeverity, incompleteCoverage: false });
+
+        const waitingSeverity = backendSeverity === "ok" ? "unknown" : backendSeverity;
+        await act(async () => companionSession.setState("paired", [system, usb]));
+        expect(result.current).toMatchObject({
+          severity: waitingSeverity,
+          checking: backendSeverity === "ok",
+          incompleteCoverage: true,
+          localDrives: [{ label: "System", severity: "ok" }],
+        });
+
+        if (outcome === "timeout") await advance(HEALTH_REQUEST_TIMEOUT_MS);
+        else if (outcome === "failure") await act(async () => firstCheck.reject(new Error("Companion unavailable")));
+        else await act(async () => firstCheck.resolve(healthyCapacity()));
+        expect(result.current).toMatchObject({
+          severity: waitingSeverity,
+          checking: false,
+          incompleteCoverage: true,
+          localDrives: [{ label: "System", severity: "ok" }],
+        });
+
+        await advance(2_000);
+        expect(result.current).toMatchObject({ severity: backendSeverity, checking: false, incompleteCoverage: false });
+        expect(result.current.localDrives.map((row) => row.label)).toEqual(["System", "USB"]);
+      }
+    );
+
+    it.each(["policy expiry", "policy denial", "sign-out"] as const)("resets missing added-drive coverage after %s", async (reset) => {
+      const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+      const system = { driveId: "c", name: "System", path: "" };
+      const usb = { driveId: "usb", name: "USB", path: "" };
+      companionSession.setState("paired", [system]);
+      const policy = vi.mocked(api.getHealthMonitoringClientPolicy);
+      const snapshot = vi.mocked(api.getHealthMonitoringSnapshot).mockImplementation(async (ids) => freshSnapshot(ids));
+      const capacity = vi.mocked(companionService.getDrivesCapacity).mockImplementation(async () => healthyCapacity());
+      const { result, rerender } = renderHook(useSystemHealthMonitoring, { initialProps: optionsWithoutSmb });
+      await act(async () => {});
+      expect(result.current.severity).toBe("ok");
+
+      await act(async () => companionSession.setState("paired", [system, usb]));
+      expect(result.current).toMatchObject({ severity: "unknown", checking: false });
+
+      if (reset === "policy expiry") {
+        visibility.mockReturnValue("hidden");
+        await act(async () => document.dispatchEvent(new Event("visibilitychange")));
+        await advance(120_000);
+      } else if (reset === "policy denial") {
+        policy.mockResolvedValueOnce({ ...permittedPolicy, permitted: false, thresholds: null });
+        await act(async () => publishHealthMonitoringSettingsChanged());
+      } else {
+        await act(async () => rerender({ ...optionsWithoutSmb, authenticated: false }));
+      }
+
+      const backend = deferred<HealthMonitoringSnapshot>();
+      const local = deferred<Awaited<ReturnType<typeof companionService.getDrivesCapacity>>>();
+      snapshot.mockReturnValueOnce(backend.promise);
+      capacity.mockReturnValueOnce(local.promise);
+      if (reset === "policy expiry") {
+        visibility.mockReturnValue("visible");
+        await act(async () => document.dispatchEvent(new Event("visibilitychange")));
+      } else if (reset === "policy denial") {
+        expect(result.current.visible).toBe(false);
+        await act(async () => publishHealthMonitoringSettingsChanged());
+      } else {
+        expect(result.current.visible).toBe(false);
+        await act(async () => rerender(optionsWithoutSmb));
+      }
+      expect(result.current).toMatchObject({ visible: true, severity: "unknown", checking: true });
+
+      await act(async () => backend.resolve(freshSnapshot([])));
+      expect(result.current.checking).toBe(true);
+      await act(async () => local.resolve(healthyCapacity()));
+      expect(result.current).toMatchObject({ severity: reset === "policy expiry" ? "unknown" : "ok", checking: false });
+    });
+
+    it.each(["ok", "warning", "error"] as const)(
+      "handles a saved %s badge while checking a new drive after wake",
+      async (savedSeverity) => {
+        const system = { driveId: "c", name: "System", path: "" };
+        const usb = { driveId: "usb", name: "USB", path: "" };
+        companionSession.setState("paired", [system]);
+        const initial = freshSnapshot([]);
+        initial.host_memory.severity = savedSeverity;
+        const backend = deferred<HealthMonitoringSnapshot>();
+        vi.mocked(api.getHealthMonitoringSnapshot).mockResolvedValueOnce(initial).mockReturnValueOnce(backend.promise);
+        const capacity = vi.mocked(companionService.getDrivesCapacity).mockImplementation(async () => healthyCapacity());
+        const { result } = renderHook(useSystemHealthMonitoring, { initialProps: optionsWithoutSmb });
+        await act(async () => {});
+        expect(result.current.severity).toBe(savedSeverity);
+
+        vi.setSystemTime(Date.now() + 60_000);
+        await act(async () => window.dispatchEvent(new Event("focus")));
+        expect(result.current).toMatchObject({ severity: savedSeverity, refreshing: true });
+
+        const local = deferred<Awaited<ReturnType<typeof companionService.getDrivesCapacity>>>();
+        capacity.mockReturnValueOnce(local.promise);
+        await act(async () => companionSession.setState("paired", [system, usb]));
+        expect(result.current).toMatchObject({
+          severity: savedSeverity === "ok" ? "unknown" : savedSeverity,
+          checking: savedSeverity === "ok",
+          refreshing: true,
+        });
+
+        const listing = healthyCapacity();
+        listing.items.push({ ...requireTestValue(listing.items[0]), id: usb.driveId, name: usb.name });
+        await act(async () => local.resolve(listing));
+        await act(async () => backend.resolve(freshSnapshot([])));
+        expect(result.current).toMatchObject({ severity: "ok", checking: false, refreshing: false });
+      }
+    );
+
+    it("uses only the remaining badge time after another sleep and blur during recovery", async () => {
+      vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+      const focused = vi.mocked(document.hasFocus);
+      const elapsed = performance.now.bind(performance);
+      let sleepOffset = 0;
+      vi.spyOn(performance, "now").mockImplementation(() => elapsed() + sleepOffset);
+      vi.mocked(api.getHealthMonitoringSnapshot)
+        .mockImplementationOnce(async () => freshSnapshot())
+        .mockRejectedValue(new Error("Network unavailable"));
+      const { result } = renderHook(useSystemHealthMonitoring, { initialProps: options });
+      await act(async () => {});
+
+      vi.setSystemTime(Date.now() + 60_000);
+      await act(async () => window.dispatchEvent(new Event("focus")));
+      const spent = 5_000;
+      await advance(spent);
+      expect(result.current).toMatchObject({ severity: "ok", refreshing: true });
+
+      sleepOffset = 60_000;
+      vi.setSystemTime(Date.now() + sleepOffset);
+      focused.mockReturnValue(false);
+      act(() => window.dispatchEvent(new Event("blur")));
+      await advance(POLLING_RECOVERY_MS + spent);
+
+      focused.mockReturnValue(true);
+      await act(async () => window.dispatchEvent(new Event("focus")));
+      await advance(POLLING_RECOVERY_MS - spent - 1);
+      await act(async () => window.dispatchEvent(new Event("focus")));
+      expect(result.current).toMatchObject({ severity: "ok", refreshing: true });
+      await advance(1);
+      expect(result.current).toMatchObject({ severity: "unknown", refreshing: false });
     });
 
     it.each([

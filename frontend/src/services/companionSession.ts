@@ -50,9 +50,20 @@ export class CompanionSession {
   }
 
   subscribe(listener: Listener): () => void {
+    if (this.listeners.size === 0) window.addEventListener("storage", this.onStorage);
     this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
+    return () => {
+      this.listeners.delete(listener);
+      if (this.listeners.size === 0) window.removeEventListener("storage", this.onStorage);
+    };
   }
+
+  private readonly onStorage = (event: StorageEvent): void => {
+    if (event.key !== null && (event.key !== COMPANION_SECRET_KEY || event.oldValue === event.newValue)) return;
+    if (event.storageArea !== window.localStorage) return;
+    this.pairingRevision += 1;
+    for (const listener of this.listeners) listener();
+  };
 
   setState(
     status: CompanionSessionSnapshot["status"],

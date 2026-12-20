@@ -1,6 +1,6 @@
 [package]
 name = "sambee-companion"
-version = "4.0.8"
+version = "4.0.9"
 edition = "2021"
 description = "Sambee Companion — opens files from Sambee in native desktop editors"
 authors = []

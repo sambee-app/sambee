@@ -65,7 +65,10 @@ export function DesktopToolbarActions({
 }: DesktopToolbarActionsProps) {
   const theme = useTheme();
   const { healthIndicator } = theme.palette;
-  const healthPaint = systemHealth?.visible && systemHealth.severity !== "ok" ? healthIndicator?.[systemHealth.severity] : undefined;
+  const healthPaint =
+    systemHealth?.visible && systemHealth.severity !== "ok" && !(systemHealth.severity === "unknown" && systemHealth.checking)
+      ? healthIndicator?.[systemHealth.severity]
+      : undefined;
   const healthStatusText = systemHealth?.checking
     ? translate("systemHealth.overview.checking")
     : systemHealth
