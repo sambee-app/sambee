@@ -496,8 +496,15 @@ export function useSystemHealthMonitoring({
       setPolicyRetry(false);
       setStartup(null);
       driveTrackersRef.current.clear();
-      if (preserveWakeBadge) setRecovery((active) => (active ? { ...active, afterPolicyExpiry: true } : null));
-      else discardWakeBadge();
+      if (preserveWakeBadge) {
+        for (const id of uncheckedLocalDrives.keys()) uncheckedLocalDrives.set(id, "checking");
+        publishAddedDriveCoverage();
+        setRecovery((active) => (active ? { ...active, afterPolicyExpiry: true } : null));
+      } else {
+        uncheckedLocalDrives.clear();
+        setAddedDriveCoverage(COMPLETE_ADDED_DRIVE_CHECKS);
+        discardWakeBadge();
+      }
     };
     const updatePolicy = (next: HealthMonitoringClientPolicy | null) => {
       policyRef.current = next;
@@ -514,7 +521,8 @@ export function useSystemHealthMonitoring({
     let disposed = false;
     let sessionCleared = false;
     let companionUnsupported = false;
-    let recheckUnsupported = false;
+    let dialogOpenToken = 0;
+    let recheckUnsupportedToken: number | null = null;
     let hostRefreshIn = Infinity;
     const visible = () => !disposed && !sessionCleared && document.visibilityState !== "hidden";
     const permitted = () =>
@@ -698,11 +706,15 @@ export function useSystemHealthMonitoring({
     );
     const samePairing = () => pairingRevision === getCompanionPairingRevision() && hasStoredSecret();
     const canReadLocal = () =>
-      canRead() && requiresCompanion && !noLocalAccess && (!companionUnsupported || recheckUnsupported) && samePairing();
+      canRead() && requiresCompanion && !noLocalAccess && (!companionUnsupported || recheckUnsupportedToken !== null) && samePairing();
+    const finishUnsupportedRecheck = (token: number | null) => {
+      // A result from an earlier dialog opening cannot use up the next opening's recheck.
+      if (recheckUnsupportedToken === token) recheckUnsupportedToken = null;
+    };
     const localPoll = createHealthPoll(async (signal) => {
       observeClock();
       const generation = currentGeneration.current;
-      const hadRecheckPermission = recheckUnsupported;
+      const recheckToken = recheckUnsupportedToken;
       try {
         const getCapacity = () => healthRequest(signal, () => companionService.getDrivesCapacity({ signal }));
         const listing = await getCapacity().catch((error: unknown) => {
@@ -715,7 +727,7 @@ export function useSystemHealthMonitoring({
         signal.throwIfAborted();
         const at = observeClock().elapsed;
         if (!samePairing() || !permitted() || generation !== currentGeneration.current) return null;
-        recheckUnsupported = false;
+        finishUnsupportedRecheck(recheckToken);
         companionUnsupported = false;
         reportedLocalDriveIds = new Set(listing.items.map(({ id }) => id));
         const addedDriveMissing = finishAddedDriveChecks(reportedLocalDriveIds);
@@ -748,8 +760,7 @@ export function useSystemHealthMonitoring({
         const unsupported = isCompanionCapacityUnsupported(error);
         const currentWake = generation === currentGeneration.current;
         if (currentWake) {
-          // A canceled or superseded request does not use up the dialog's recheck.
-          if (hadRecheckPermission) recheckUnsupported = false;
+          finishUnsupportedRecheck(recheckToken);
           finishAddedDriveChecks();
         }
         if (denied || (unsupported && currentWake)) {
@@ -879,8 +890,6 @@ export function useSystemHealthMonitoring({
     };
     const resetSession = () => {
       sessionCleared = true;
-      uncheckedLocalDrives.clear();
-      publishAddedDriveCoverage();
       policyPoll.cancel();
       deny();
     };
@@ -903,7 +912,7 @@ export function useSystemHealthMonitoring({
         tick();
       },
       dialogChanged: (open) => {
-        recheckUnsupported = open;
+        recheckUnsupportedToken = open ? ++dialogOpenToken : null;
         refresh(open);
       },
     };
@@ -1221,7 +1230,7 @@ export function useSystemHealthMonitoring({
       !recovery.afterPolicyExpiry &&
       !requiredSourceNotReady &&
       !knownUnavailable &&
-      !addedDriveCoverage.checking
+      (!addedDriveCoverage.checking || recovery.badge.severity !== "ok")
     ) {
       if (
         severity === "unknown" ||
@@ -1232,7 +1241,7 @@ export function useSystemHealthMonitoring({
     }
 
     const checkingDuringRecovery =
-      refreshingInScope && (recovery?.afterPolicyExpiry || addedDriveCoverage.checking) && liveSeverity === "unknown";
+      refreshingInScope && (recovery?.afterPolicyExpiry || addedDriveCoverage.checking) && severity === "unknown";
     const checking =
       !knownUnavailable &&
       (checkingDuringRecovery ||
