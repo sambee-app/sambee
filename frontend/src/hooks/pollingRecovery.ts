@@ -1,33 +1,52 @@
 const RESUME_GAP_MS = 5_000;
 
 export const POLLING_RECOVERY_MS = 20_000;
+const UNFOCUSED_RECOVERY_MS = 30_000;
+
+export type PollingRecoveryPresence = "foreground" | "unfocused" | "hidden";
 
 export interface PollingRecoveryBudget {
+  presence: PollingRecoveryPresence;
   until: number | null;
   remainingMs: number;
+  unfocusedRemainingMs: number;
 }
 
-export function isToolbarInForeground(): boolean {
-  return document.visibilityState !== "hidden" && document.hasFocus();
+export function getPollingRecoveryPresence(focused = document.hasFocus()): PollingRecoveryPresence {
+  return document.visibilityState === "hidden" ? "hidden" : focused ? "foreground" : "unfocused";
 }
 
-export function startPollingRecoveryBudget(elapsed: number, foreground: boolean): PollingRecoveryBudget {
-  return { until: foreground ? elapsed + POLLING_RECOVERY_MS : null, remainingMs: POLLING_RECOVERY_MS };
+function recoveryDeadline(presence: PollingRecoveryPresence, elapsed: number, remainingMs: number, unfocusedRemainingMs: number) {
+  if (presence === "hidden") return null;
+  return elapsed + (presence === "foreground" ? remainingMs : unfocusedRemainingMs);
 }
 
-/** Pause or resume the budget without charging time spent asleep. */
+export function startPollingRecoveryBudget(elapsed: number, presence: PollingRecoveryPresence): PollingRecoveryBudget {
+  return {
+    presence,
+    until: recoveryDeadline(presence, elapsed, POLLING_RECOVERY_MS, UNFOCUSED_RECOVERY_MS),
+    remainingMs: POLLING_RECOVERY_MS,
+    unfocusedRemainingMs: UNFOCUSED_RECOVERY_MS,
+  };
+}
+
+/** Hidden time costs neither budget. Only the foreground budget discounts sleep gaps. */
 export function movePollingRecoveryBudget(
   budget: PollingRecoveryBudget,
   elapsed: number,
-  foreground: boolean,
+  presence: PollingRecoveryPresence,
   beforeGap?: number
 ): PollingRecoveryBudget | null {
-  if (budget.until === null) {
-    return foreground ? { ...budget, until: elapsed + budget.remainingMs } : budget;
+  if (presence === budget.presence && (presence !== "foreground" || beforeGap === undefined)) {
+    return budget.until === null || elapsed < budget.until ? budget : null;
   }
-  if (foreground && beforeGap === undefined) return budget;
-  const remainingMs = Math.min(budget.remainingMs, budget.until - (beforeGap ?? elapsed));
-  return remainingMs > 0 ? { until: foreground ? elapsed + remainingMs : null, remainingMs } : null;
+  let { remainingMs, unfocusedRemainingMs } = budget;
+  if (budget.until !== null) {
+    if (budget.presence === "foreground") remainingMs = Math.min(remainingMs, budget.until - (beforeGap ?? elapsed));
+    else unfocusedRemainingMs = budget.until - elapsed;
+  }
+  if (remainingMs <= 0 || unfocusedRemainingMs <= 0) return null;
+  return { presence, until: recoveryDeadline(presence, elapsed, remainingMs, unfocusedRemainingMs), remainingMs, unfocusedRemainingMs };
 }
 
 export function readPollingClock() {

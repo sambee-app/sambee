@@ -17,7 +17,7 @@ The dialog groups readings under **Server**, **Container**, and **Connection sto
 
 Sambee updates the readings automatically while the tab is visible. When you switch tabs, current readings stay visible for resources that still apply. **Checking** means Sambee is waiting for a first reading, for example for an SMB connection you just opened. The desktop toolbar shows **Checking** without an alert color. Warnings and errors stay visible during that check.
 
-If a check fails, Sambee keeps its last reading until it gets too old or access is lost. When you return to Sambee after your PC wakes, **Refreshing health checks** means Sambee is getting new readings. The previous status can stay visible briefly. Sambee does not show old values as current.
+If a check fails, Sambee keeps its last reading until it gets too old or access is lost. After your PC wakes, **Refreshing health checks** means Sambee is getting new readings. The previous status can stay visible briefly, even in an unfocused window. If Sambee must confirm access again, it shows **Checking** instead of the previous status while it waits for new readings. Sambee does not show old values as current.
 
 Each reading has its own expandable row for capacity, check limits, and its data source. The current value appears only once.
 

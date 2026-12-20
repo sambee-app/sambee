@@ -26,10 +26,11 @@ import {
 import { type CompanionDesktopPlatform, getCompanionDesktopPlatform } from "../utils/platform";
 import { healthRequest } from "./healthPolling";
 import {
+  getPollingRecoveryPresence,
   hasPollingGap,
-  isToolbarInForeground,
   movePollingRecoveryBudget,
   type PollingRecoveryBudget,
+  type PollingRecoveryPresence,
   readPollingClock,
   startPollingRecoveryBudget,
 } from "./pollingRecovery";
@@ -115,17 +116,17 @@ function isTransientBackendUnavailable(status: CompanionNativeEditStatus): boole
 function retainToolbarStatus(
   { confirmed, failure, recovery }: ObservedStatus,
   nowElapsed: number,
-  foreground: boolean,
+  presence: PollingRecoveryPresence,
   canStart: boolean,
   sleepGap = false,
   lastTickElapsed = nowElapsed
 ): ToolbarRecovery | null {
   if (recovery) {
-    const budget = movePollingRecoveryBudget(recovery, nowElapsed, foreground, sleepGap ? lastTickElapsed : undefined);
+    const budget = movePollingRecoveryBudget(recovery, nowElapsed, presence, sleepGap ? lastTickElapsed : undefined);
     return budget === recovery ? recovery : budget && { ...recovery, ...budget };
   }
   if (!canStart || failure || confirmed?.activity.connection.state !== "connected") return null;
-  return { confirmed, ...startPollingRecoveryBudget(nowElapsed, foreground) };
+  return { confirmed, ...startPollingRecoveryBudget(nowElapsed, presence) };
 }
 
 function scopeActivity(
@@ -360,9 +361,9 @@ export function useCompanionNativeEditStatus(companion: CompanionConnectionSnaps
   const activity = failure === null ? scopedSnapshot : null;
   const lastKnownActivity = failure?.retainSnapshot && scopedSnapshot?.connection.state === "connected" ? scopedSnapshot : null;
   const beginRecovery = useCallback(
-    (elapsed: number, foreground: boolean, canStart = true, sleepGap = false, previousElapsed = elapsed) => {
+    (elapsed: number, presence: PollingRecoveryPresence, canStart = true, sleepGap = false, previousElapsed = elapsed) => {
       setObserved((current) => {
-        const next = retainToolbarStatus(current, elapsed, foreground, canStart, sleepGap, previousElapsed);
+        const next = retainToolbarStatus(current, elapsed, presence, canStart, sleepGap, previousElapsed);
         return next === current.recovery ? current : { ...current, recovery: next };
       });
     },
@@ -377,8 +378,7 @@ export function useCompanionNativeEditStatus(companion: CompanionConnectionSnaps
   }, []);
   const reportFailure = useCallback(
     (next: StatusFailureDetails, expired?: CompanionNativeEditStatus) => {
-      const hidden = document.visibilityState === "hidden";
-      const foreground = isToolbarInForeground();
+      const presence = getPollingRecoveryPresence();
       const { gap, elapsed, previousElapsed } = checkPollGap(false);
       setObserved((current) => {
         if (expired && (current.failure || current.confirmed?.activity !== expired)) return current;
@@ -387,7 +387,7 @@ export function useCompanionNativeEditStatus(companion: CompanionConnectionSnaps
         return {
           ...current,
           failure: next,
-          recovery: retainToolbarStatus(current, elapsed, foreground, hidden || gap, gap, previousElapsed),
+          recovery: retainToolbarStatus(current, elapsed, presence, presence === "hidden" || gap, gap, previousElapsed),
         };
       });
     },
@@ -401,12 +401,11 @@ export function useCompanionNativeEditStatus(companion: CompanionConnectionSnaps
         return;
       }
       // Companion can reply with fresh recovery data even when it cannot reach the Sambee backend.
-      const hidden = document.visibilityState === "hidden";
-      const foreground = isToolbarInForeground();
+      const presence = getPollingRecoveryPresence();
       const { gap, elapsed, previousElapsed } = checkPollGap(false);
       setObserved((current) => ({
         ...observed,
-        recovery: retainToolbarStatus(current, elapsed, foreground, hidden || gap, gap, previousElapsed),
+        recovery: retainToolbarStatus(current, elapsed, presence, presence === "hidden" || gap, gap, previousElapsed),
       }));
     },
     [checkPollGap]
@@ -538,7 +537,7 @@ export function useCompanionNativeEditStatus(companion: CompanionConnectionSnaps
         pollTimer = window.setInterval(() => {
           const { gap, elapsed, previousElapsed } = checkPollGap(true);
           if (gap) {
-            beginRecovery(elapsed, isToolbarInForeground(), true, true, previousElapsed);
+            beginRecovery(elapsed, getPollingRecoveryPresence(), true, true, previousElapsed);
             refreshOnReturn();
           } else if (!automaticRefresh && !requestRef.current) {
             void requestStatus();
@@ -549,19 +548,18 @@ export function useCompanionNativeEditStatus(companion: CompanionConnectionSnaps
     const handleReturn = () => {
       if (!visible()) return;
       const { gap, elapsed, previousElapsed } = checkPollGap(true);
-      beginRecovery(elapsed, isToolbarInForeground(), true, gap, previousElapsed);
+      beginRecovery(elapsed, getPollingRecoveryPresence(), true, gap, previousElapsed);
       refreshOnReturn();
       startPoll();
     };
-    // Pause an active recovery on blur without hiding normal outages on a visible unfocused window.
     const handleBlur = () => {
       const { gap, elapsed, previousElapsed } = checkPollGap(false);
-      beginRecovery(elapsed, false, false, gap, previousElapsed);
+      beginRecovery(elapsed, getPollingRecoveryPresence(false), false, gap, previousElapsed);
     };
     const handleVisibility = () => {
       if (!visible()) {
         const { gap, elapsed, previousElapsed } = checkPollGap(false);
-        beginRecovery(elapsed, false, true, gap, previousElapsed);
+        beginRecovery(elapsed, "hidden", true, gap, previousElapsed);
         clearPoll();
         automaticRefresh = null;
         requestRef.current?.abort();
@@ -602,14 +600,14 @@ export function useCompanionNativeEditStatus(companion: CompanionConnectionSnaps
     const timer = window.setTimeout(
       () => {
         const { gap, elapsed, previousElapsed } = checkPollGap(false);
+        const presence = getPollingRecoveryPresence();
         setObserved((current) => {
           if (current.recovery !== recovery) return current;
-          if (!gap) return { ...current, recovery: null };
-          const next = retainToolbarStatus(current, elapsed, isToolbarInForeground(), false, true, previousElapsed);
+          const next = retainToolbarStatus(current, elapsed, presence, false, gap, previousElapsed);
           return next === current.recovery ? current : { ...current, recovery: next };
         });
       },
-      Math.max(0, recovery.until - performance.now())
+      Math.max(0, Math.ceil(recovery.until - performance.now()))
     );
     return () => window.clearTimeout(timer);
   }, [checkPollGap, recovery]);
@@ -720,7 +718,7 @@ export function useCompanionNativeEditStatus(companion: CompanionConnectionSnaps
       status: toolbarDisplay.status,
       headline: toolbarDisplay.reason,
       pendingSyncCount: toolbarActivity?.connection.state === "connected" ? (toolbarActivity.pendingSyncCount ?? null) : null,
-      refreshing: retained !== null && recovery?.until != null,
+      refreshing: retained !== null && recovery?.presence === "foreground",
     },
     activity,
     lastKnownActivity,

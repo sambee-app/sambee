@@ -404,6 +404,30 @@ describe("useCompanionNativeEditStatus", () => {
     expect(result.current.toolbar).toMatchObject({ status: "unreachable", refreshing: false });
   });
 
+  it("reports a sustained outage while the window is still visible and unfocused", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    const focused = vi.mocked(document.hasFocus);
+    vi.spyOn(companionService, "getNativeEditStatus")
+      .mockResolvedValueOnce(makeStatus())
+      .mockRejectedValue(new Error("Companion did not respond"));
+    const companion = companionSnapshot("paired");
+    const { result } = renderHook(() => useCompanionNativeEditStatus(companion));
+    await act(async () => {});
+
+    focused.mockReturnValue(false);
+    act(() => window.dispatchEvent(new Event("blur")));
+    vi.setSystemTime(Date.now() + 60_000);
+    await act(async () => vi.advanceTimersByTimeAsync(34_999));
+    expect(result.current.toolbar.status).toBe("watching");
+    await act(async () => vi.advanceTimersByTimeAsync(1));
+    expect(result.current.toolbar).toMatchObject({ status: "unreachable", refreshing: false });
+
+    focused.mockReturnValue(true);
+    await act(async () => window.dispatchEvent(new Event("focus")));
+    expect(result.current.toolbar).toMatchObject({ status: "unreachable", refreshing: false });
+  });
+
   it("reports a normal outage on a visible unfocused window while still pausing an active recovery on blur", async () => {
     vi.useFakeTimers();
     vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");

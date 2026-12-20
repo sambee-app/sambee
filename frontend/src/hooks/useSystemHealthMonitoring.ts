@@ -27,10 +27,11 @@ import {
 } from "../types";
 import { createHealthPoll, HEALTH_TICK_MS, healthRequest, type PollResult } from "./healthPolling";
 import {
+  getPollingRecoveryPresence,
   hasPollingGap,
-  isToolbarInForeground,
   movePollingRecoveryBudget,
   type PollingRecoveryBudget,
+  type PollingRecoveryPresence,
   readPollingClock,
   startPollingRecoveryBudget,
 } from "./pollingRecovery";
@@ -255,6 +256,7 @@ interface WakeRecovery {
   badge: WakeBadge;
   budget: PollingRecoveryBudget;
   pending: PendingSources;
+  afterPolicyExpiry: boolean;
 }
 
 const emptySmbChecks = (scope: SmbScope): SmbChecks => ({ scope, rows: [], pending: scope.ids, invalidated: [], retry: [] });
@@ -382,7 +384,14 @@ function isAccessDenied(error: unknown) {
   return isApiError(error) && (error.response?.status === 401 || error.response?.status === 403);
 }
 
-const subscribeCompanion = (listener: () => void) => companionSession.subscribe(listener);
+const subscribeCompanion = (listener: () => void) => {
+  const unsubscribe = companionSession.subscribe(listener);
+  window.addEventListener("storage", listener);
+  return () => {
+    unsubscribe();
+    window.removeEventListener("storage", listener);
+  };
+};
 const getCompanionRevision = () => companionSession.getSnapshot().revision;
 
 export function useSystemHealthMonitoring({
@@ -417,6 +426,7 @@ export function useSystemHealthMonitoring({
   const timings = useRef(new WeakMap<TimedMetric, { expiresAt: number; generation: number }>()).current;
   const driveTrackersRef = useRef<Map<string, LocalDriveEvaluationTracker>>(new Map());
   const companionRevision = useSyncExternalStore(subscribeCompanion, getCompanionRevision);
+  const pairingRevision = companionSession.getPairingRevision();
   const lastSeverity = useRef<AggregateHealthSeverity>("unknown");
   const hiddenWakeBadge = useRef<WakeBadge | null>(null);
   const pollControl = useRef<{ dialogChanged: (open: boolean) => void; observeClock: () => void; refreshScope: () => void } | null>(null);
@@ -425,9 +435,13 @@ export function useSystemHealthMonitoring({
   const policyRef = useRef<HealthMonitoringClientPolicy | null>(null);
   const policyValidUntil = useRef(0);
   const lastTick = useRef(readPollingClock());
-  const noLocalAccess =
-    companionStatus === "needs_repair" || companionLifecycleStatus === "renewal_required" || companionLifecycleStatus === "auth_failed";
   const requiresCompanion = companionStatus === "paired";
+  const hasPairingSecret = useSyncExternalStore(subscribeCompanion, () => !requiresCompanion || hasStoredSecret());
+  const noLocalAccess =
+    !hasPairingSecret ||
+    companionStatus === "needs_repair" ||
+    companionLifecycleStatus === "renewal_required" ||
+    companionLifecycleStatus === "auth_failed";
 
   const nextExpiry = useEffectEvent((at: number) => {
     const metrics = [...(backendReadings ? backendMetrics(backendReadings) : []), ...smb.rows, ...rawLocalDrives];
@@ -438,8 +452,19 @@ export function useSystemHealthMonitoring({
     }
   });
 
+  const discardWakeBadge = useCallback(() => {
+    setRecovery(null);
+    lastSeverity.current = "unknown";
+    hiddenWakeBadge.current = null;
+  }, []);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: The saved badge only applies to the same pairing and access.
+  useLayoutEffect(() => {
+    discardWakeBadge();
+  }, [discardWakeBadge, noLocalAccess, pairingRevision, requiresCompanion]);
+
   // biome-ignore lint/correctness/useExhaustiveDependencies: Pairing and access changes invalidate cached readings even if the UI status is unchanged.
-  useEffect(() => {
+  useLayoutEffect(() => {
     setRawLocalDrives([]);
     setCompanionRejected(false);
     setCompanionReady(false);
@@ -460,11 +485,8 @@ export function useSystemHealthMonitoring({
       setPolicyRetry(false);
       setStartup(null);
       driveTrackersRef.current.clear();
-      if (!preserveWakeBadge) {
-        setRecovery(null);
-        lastSeverity.current = "unknown";
-        hiddenWakeBadge.current = null;
-      }
+      if (preserveWakeBadge) setRecovery((active) => (active ? { ...active, afterPolicyExpiry: true } : null));
+      else discardWakeBadge();
     };
     const updatePolicy = (next: HealthMonitoringClientPolicy | null) => {
       policyRef.current = next;
@@ -718,10 +740,8 @@ export function useSystemHealthMonitoring({
           setCompanionReady(false);
           driveTrackersRef.current.clear();
           setCompanionRetry(false);
-          if (currentWake) {
-            finishWakeRefresh("companion");
-            finishInitial("companion");
-          }
+          discardWakeBadge();
+          if (currentWake) finishInitial("companion");
           return currentWake ? "ok" : null;
         }
         if (!currentWake) return null;
@@ -736,11 +756,16 @@ export function useSystemHealthMonitoring({
       }
     }, interval);
 
-    const adjustRecovery = (elapsed: number, foreground: boolean, beforeGap: number | undefined, wake?: Omit<WakeRecovery, "budget">) => {
+    const adjustRecovery = (
+      elapsed: number,
+      presence: PollingRecoveryPresence,
+      beforeGap: number | undefined,
+      wake?: Pick<WakeRecovery, "badge" | "pending">
+    ) => {
       setRecovery((active) => {
-        if (!active) return wake ? { ...wake, budget: startPollingRecoveryBudget(elapsed, foreground) } : null;
-        const budget = movePollingRecoveryBudget(active.budget, elapsed, foreground, beforeGap);
-        if (!budget || (budget.until !== null && elapsed >= budget.until)) return null;
+        if (!active) return wake ? { ...wake, budget: startPollingRecoveryBudget(elapsed, presence), afterPolicyExpiry: false } : null;
+        const budget = movePollingRecoveryBudget(active.budget, elapsed, presence, beforeGap);
+        if (!budget) return null;
         if (budget === active.budget && !wake) return active;
         return { ...active, budget, pending: wake?.pending ?? active.pending };
       });
@@ -751,7 +776,7 @@ export function useSystemHealthMonitoring({
       const isVisible = visible();
       const previous = lastTick.current;
       const gap = hasPollingGap(previous, current);
-      let wake: Omit<WakeRecovery, "budget"> | undefined;
+      let wake: Pick<WakeRecovery, "badge" | "pending"> | undefined;
       if (gap) {
         setWakeGeneration(++currentGeneration.current);
         setNow(current.elapsed);
@@ -763,7 +788,7 @@ export function useSystemHealthMonitoring({
           };
         } else hiddenWakeBadge.current = badge;
       }
-      adjustRecovery(current.elapsed, isToolbarInForeground(), gap ? previous.elapsed : undefined, wake);
+      adjustRecovery(current.elapsed, getPollingRecoveryPresence(), gap ? previous.elapsed : undefined, wake);
       if (isVisible) {
         hiddenWakeBadge.current = null;
         lastTick.current = current;
@@ -778,7 +803,7 @@ export function useSystemHealthMonitoring({
       if (!visible()) return;
       const current = observeClock();
       if (policyRef.current?.enabled && policyRef.current.permitted && current.elapsed >= policyValidUntil.current) {
-        // Expiry clears readings. A saved badge can apply only after renewed access and new responses.
+        // Keep only the recovery window, not readings or the saved severity.
         invalidatePolicy(true);
         setVisibilityCheck("renewal");
       }
@@ -800,7 +825,7 @@ export function useSystemHealthMonitoring({
     const onBlur = () => {
       const current = readPollingClock();
       const previous = lastTick.current;
-      adjustRecovery(current.elapsed, false, hasPollingGap(previous, current) ? previous.elapsed : undefined);
+      adjustRecovery(current.elapsed, getPollingRecoveryPresence(false), hasPollingGap(previous, current) ? previous.elapsed : undefined);
     };
     const onVisibility = () => {
       if (visible()) refresh(true);
@@ -857,7 +882,7 @@ export function useSystemHealthMonitoring({
       window.removeEventListener("online", onReturn);
       window.removeEventListener("pageshow", onReturn);
     };
-  }, [authenticated, companionRevision, noLocalAccess, requiresCompanion, timings]);
+  }, [authenticated, companionRevision, discardWakeBadge, noLocalAccess, requiresCompanion, timings]);
 
   useLayoutEffect(() => {
     const previous = smbScope.current;
@@ -938,14 +963,7 @@ export function useSystemHealthMonitoring({
         message: t("systemHealth.metrics.updateCompanion"),
         action: t("systemHealth.metrics.updateCompanion"),
       };
-    } else if (
-      companionStatus === "needs_repair" ||
-      companionLifecycleStatus === "renewal_required" ||
-      companionLifecycleStatus === "auth_failed" ||
-      companionRejected ||
-      companionStatus === "reconnecting" ||
-      (requiresCompanion && !companionReady)
-    ) {
+    } else if (noLocalAccess || companionRejected || companionStatus === "reconnecting" || (requiresCompanion && !companionReady)) {
       placeholder = {
         id: "companion-unavailable",
         severity: "unknown",
@@ -1083,7 +1101,6 @@ export function useSystemHealthMonitoring({
     companionChecking,
     companionRejected,
     companionReady,
-    companionLifecycleStatus,
     companionStatus,
     companionUpdateRequired,
     rawLocalDrives,
@@ -1143,7 +1160,7 @@ export function useSystemHealthMonitoring({
       companionUpdateRequired ||
       (snapshot && backendMetrics(snapshot).some((item) => item.availability === "permission_denied")) ||
       evaluatedLocalDrives.some((item) => item.availability === "permission_denied");
-    if (refreshingInScope && recovery && !requiredSourceNotReady && !knownUnavailable) {
+    if (refreshingInScope && recovery && !recovery.afterPolicyExpiry && !requiredSourceNotReady && !knownUnavailable) {
       if (
         severity === "unknown" ||
         (severity !== "error" && recovery.badge.severity === "error") ||
@@ -1152,7 +1169,11 @@ export function useSystemHealthMonitoring({
         severity = recovery.badge.severity;
     }
 
-    const checking = !missing && (backendChecking || companionChecking || smbChecking) && (severity === "ok" || severity === "unknown");
+    const checkingAfterRenewal = refreshingInScope && recovery?.afterPolicyExpiry && liveSeverity === "unknown";
+    const checking =
+      !knownUnavailable &&
+      (checkingAfterRenewal ||
+        (!missing && (backendChecking || companionChecking || smbChecking) && (severity === "ok" || severity === "unknown")));
     let headline = snapshot?.summary.headline ?? t("systemHealth.summary.neverUpdated");
     if (backendUnavailable && severity === "unknown") {
       headline = t("systemHealth.summary.backendUnavailableHeadline");
