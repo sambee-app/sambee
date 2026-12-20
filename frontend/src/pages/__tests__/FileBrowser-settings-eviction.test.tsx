@@ -1122,6 +1122,102 @@ describe("FileBrowser — Settings Change Eviction, Scoped Refresh, and Recovery
     expect(api.listArchiveDirectory).not.toHaveBeenCalled();
   });
 
+  it("stops loading and retries route resolution when a deferred .zip route fails item-info after catalog recovery", async () => {
+    vi.mocked(api.getFileInfo)
+      .mockRejectedValueOnce(new Error("item info failed"))
+      .mockResolvedValueOnce({
+        name: "docs.zip",
+        path: "docs.zip",
+        type: FileType.FILE,
+        size: 100,
+        is_readable: true,
+        is_hidden: false,
+      } as FileEntry);
+    vi.mocked(api.listArchiveDirectory).mockResolvedValue(makeArchiveListing("docs.zip", ["resolved-member.txt"]));
+    vi.mocked(api.listDirectory).mockImplementation(async (_connId, path = "") => makeListing(path, ["root-file.txt"]));
+
+    const { router } = await renderBrowserAndFlush("/browse/smb/test-server-1");
+    await screen.findAllByText("root-file.txt");
+
+    const pendingCatalog = deferred<Connection[]>();
+    vi.mocked(api.getConnections).mockReturnValueOnce(pendingCatalog.promise);
+    vi.mocked(api.getFileInfo).mockClear();
+    vi.mocked(api.listDirectory).mockClear();
+
+    act(() => {
+      emitSettingsChange?.({ kind: "smb", connectionId: "conn-1" });
+    });
+
+    await act(async () => {
+      await router.navigate("/browse/smb/test-server-1/docs.zip");
+    });
+
+    // Catalog succeeds, but getFileInfo fails -> spinner must stop and show inline Retry (not physical listDirectory)
+    await act(async () => {
+      pendingCatalog.resolve(mockConnections);
+      await Promise.resolve();
+    });
+    const alert = await within(screen.getByTestId("file-list-container")).findByRole("alert");
+    expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+    expect(api.listDirectory).not.toHaveBeenCalled();
+
+    // Clicking Retry resolves the route again via getFileInfo instead of requesting a physical directory listing
+    await act(async () => {
+      fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
+      await Promise.resolve();
+    });
+    await screen.findAllByText("resolved-member.txt");
+    expect(api.getFileInfo).toHaveBeenCalledTimes(2);
+    expect(api.listDirectory).not.toHaveBeenCalled();
+  });
+
+  it("surfaces the catalog Retry notification when leaving a tab that failed inline, and hides it again on return", async () => {
+    vi.mocked(api.listDirectory).mockImplementation(async (connId, path = "") => makeListing(path, [`${connId}-file.txt`]));
+
+    const { router } = await renderBrowserAndFlush("/browse/smb/test-server-1");
+    await screen.findAllByText("conn-1-file.txt");
+
+    // Add tab 2 on unrelated conn-2, then switch back to tab 1 (conn-1)
+    fireEvent.click(screen.getByTestId("pane-tab-add-left"));
+    await waitFor(() => expect(screen.getAllByTestId(/^pane-tab-item-left-/)).toHaveLength(2));
+    await act(async () => {
+      await router.navigate("/browse/smb/test-server-2");
+    });
+    await screen.findAllByText("conn-2-file.txt");
+    fireEvent.click(within(screen.getByTestId("pane-tab-item-left-0")).getAllByRole("button")[0]!);
+    await screen.findAllByText("conn-1-file.txt");
+
+    // Fail SMB catalog while affected tab 1 IS active -> inline alert shows, no duplicate toast
+    vi.mocked(api.getConnections).mockRejectedValueOnce({ response: { data: { detail: "SMB catalog offline" } } });
+    await act(async () => {
+      emitSettingsChange?.({ kind: "smb", connectionId: "conn-1" });
+      await Promise.resolve();
+    });
+    await within(screen.getByTestId("file-list-container")).findByRole("alert");
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: "Retry" })).toHaveLength(1);
+
+    // Switch to unrelated tab 2 -> persistent catalog failure notification with Retry appears automatically
+    fireEvent.click(within(screen.getByTestId("pane-tab-item-left-1")).getAllByRole("button")[0]!);
+    await screen.findAllByText("conn-2-file.txt");
+    await screen.findByText("SMB catalog offline");
+    expect(screen.getAllByRole("button", { name: "Retry" })).toHaveLength(1);
+
+    // Switch back to affected tab 1 -> duplicate toast hides again (still 1 alert, 1 Retry)
+    fireEvent.click(within(screen.getByTestId("pane-tab-item-left-0")).getAllByRole("button")[0]!);
+    await within(screen.getByTestId("file-list-container")).findByRole("alert");
+    await waitFor(() => {
+      expect(screen.getAllByRole("alert")).toHaveLength(1);
+      expect(screen.getAllByRole("button", { name: "Retry" })).toHaveLength(1);
+    });
+
+    // Leave to tab 2 and dismiss the toast -> stays dismissed on tab 2
+    fireEvent.click(within(screen.getByTestId("pane-tab-item-left-1")).getAllByRole("button")[0]!);
+    await screen.findByText("SMB catalog offline");
+    fireEvent.click(within(screen.getByRole("alert")).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByText("SMB catalog offline")).not.toBeInTheDocument());
+  });
+
   it("ignores a late background loadConnections response after a newer SMB settings refresh", async () => {
     saveBrowserRecoverySnapshot({
       savedAt: Date.now(),

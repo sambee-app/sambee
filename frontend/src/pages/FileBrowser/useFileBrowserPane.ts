@@ -88,6 +88,7 @@ import {
 import type {
   ArchiveLocation,
   BrowserOpenMode,
+  CatalogConnectionStatus,
   DirectoryChange,
   FileBrowserPaneRecoverySnapshot,
   SortField,
@@ -1626,6 +1627,9 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
         const catalogState = getCatalogStateRef.current?.(deferredRoute.connectionId);
         if (catalogState && catalogState.status !== "ready") return;
         deferredRouteResolutionsRef.current.delete(activeTabId);
+        loadingRef.current = true;
+        setLoading(true);
+        setError(null);
         startRouteResolutionRef.current?.(deferredRoute.connectionId, deferredRoute.normalizedPath, activeTabId);
         return;
       }
@@ -1642,7 +1646,7 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
         options.preserveVisibleContent ?? false
       );
     },
-    []
+    [setError]
   );
 
   const reloadCurrentLocation = useCallback(
@@ -4376,6 +4380,40 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
     [clearIncrementalSearch, prepareDirectoryTransition, transitionListingLocation, updateFocus]
   );
 
+  const applyCatalogWaitOrFailure = useCallback(
+    (
+      targetConnectionId: string,
+      targetPath: string,
+      catalogState: Exclude<CatalogConnectionStatus, { status: "ready" }>,
+      options?: { isArchive?: boolean }
+    ) => {
+      setNavigationPending(false);
+      rawItemsRef.current = [];
+      setItems([]);
+      hasPhysicalListingRef.current = false;
+      hasArchiveListingRef.current = false;
+      setMonitoredLocation(null);
+      if (catalogState.status === "pending") {
+        archiveLoadFailedRef.current = false;
+        setArchiveLoadFailed(false);
+        loadingRef.current = true;
+        setLoading(true);
+        setError(null);
+      } else {
+        const isArchive = Boolean(options?.isArchive);
+        archiveLoadFailedRef.current = isArchive;
+        setArchiveLoadFailed(isArchive);
+        loadingRef.current = false;
+        setLoading(false);
+        identifyFailedTarget(targetConnectionId, targetPath);
+        failedNavigationRetryRef.current = catalogState.onRetry;
+        setErrorSeverity("error");
+        setError(catalogState.error);
+      }
+    },
+    [identifyFailedTarget, setError]
+  );
+
   requestPhysicalNavigationRef.current = (targetConnectionId, targetPath, commit) => {
     const originatingTabId = activeTabIdRef.current;
     failedNavigationRetryRef.current = undefined;
@@ -4396,22 +4434,7 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
       ) {
         return;
       }
-      setNavigationPending(false);
-      setItems([]);
-      hasPhysicalListingRef.current = false;
-      setMonitoredLocation(null);
-      if (targetCatalogState.status === "pending") {
-        loadingRef.current = true;
-        setLoading(true);
-        setError(null);
-      } else {
-        loadingRef.current = false;
-        setLoading(false);
-        identifyFailedTarget(targetConnectionId, targetPath);
-        failedNavigationRetryRef.current = targetCatalogState.onRetry;
-        setErrorSeverity("error");
-        setError(targetCatalogState.error);
-      }
+      applyCatalogWaitOrFailure(targetConnectionId, targetPath, targetCatalogState);
       return;
     }
     const cached = directoryCache.current.get(`${targetConnectionId}:${targetPath}`);
@@ -5388,8 +5411,6 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
       latestLinkTargetLoadRequestIdRef.current += 1;
       setNavigationPending(false);
 
-      hasPhysicalListingRef.current = false;
-      hasArchiveListingRef.current = false;
       listingTimestampRef.current = null;
       archiveNextCursorRef.current = null;
       archiveHasMoreRef.current = false;
@@ -5397,29 +5418,25 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
       setArchiveHasMore(false);
       setArchiveLoadingMore(false);
 
-      rawItemsRef.current = [];
-      setItems([]);
       selectedFilesRef.current = new Set();
       setSelectedFiles(new Set());
       selectionAnchorRef.current = null;
 
       const isArchive = archiveLocationRef.current !== null;
-      archiveLoadFailedRef.current = isArchive;
-      setArchiveLoadFailed(isArchive);
       tabCollectionRef.current.sessions.set(activeTabIdRef.current, {
         ...evictTabSessionForSettingsChange(activeSession),
         archiveLoadFailed: isArchive,
       });
 
-      loadingRef.current = false;
-      setLoading(false);
-      identifyFailedTarget(connectionIdRef.current, currentPathRef.current);
-      failedNavigationRetryRef.current = onRetry;
-      setErrorSeverity("error");
-      setError(message);
+      applyCatalogWaitOrFailure(
+        connectionIdRef.current,
+        currentPathRef.current,
+        { status: "failed", error: message, onRetry },
+        { isArchive }
+      );
       return true;
     },
-    [identifyFailedTarget, setError]
+    [applyCatalogWaitOrFailure]
   );
 
   const restoreClosedTab = useCallback(
@@ -5501,10 +5518,22 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
           }
 
           logger.error("Error resolving browser route", { error, connectionId: nextConnectionId, path: normalizedPath }, "browser");
+          deferredRouteResolutionsRef.current.set(originatingTabId, { connectionId: nextConnectionId, normalizedPath });
+          loadingRef.current = false;
+          setLoading(false);
+          identifyFailedTarget(nextConnectionId, normalizedPath);
+          failedNavigationRetryRef.current = () => {
+            deferredRouteResolutionsRef.current.delete(originatingTabId);
+            loadingRef.current = true;
+            setLoading(true);
+            setError(null);
+            startRouteResolutionRef.current?.(nextConnectionId, normalizedPath, originatingTabId);
+          };
+          setErrorSeverity("error");
           setError(DIRECTORY_LOAD_GENERIC_ERROR);
         });
     },
-    [applyResolvedLocation, resolveRouteLocation, setError]
+    [applyResolvedLocation, identifyFailedTarget, resolveRouteLocation, setError]
   );
   startRouteResolutionRef.current = startRouteResolution;
 
@@ -5566,8 +5595,20 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
         .filter(Boolean)
         .some((_, index, segments) => providerRegistry.getVirtualProviderIdForFilename(segments.slice(0, index + 1).join("/")) !== null);
 
+      if (targetCatalogState && targetCatalogState.status !== "ready") {
+        applyResolvedLocation(nextConnectionId, normalizedPath, null);
+        if (hasArchiveCandidate) {
+          // Defer archive vs directory resolution until the catalog is ready instead of assuming a .zip segment is an archive.
+          deferredRouteResolutionsRef.current.set(originatingTabId, { connectionId: nextConnectionId, normalizedPath });
+        } else {
+          deferredRouteResolutionsRef.current.delete(originatingTabId);
+        }
+        applyCatalogWaitOrFailure(nextConnectionId, normalizedPath, targetCatalogState);
+        return;
+      }
+
+      deferredRouteResolutionsRef.current.delete(originatingTabId);
       if (!hasArchiveCandidate) {
-        deferredRouteResolutionsRef.current.delete(originatingTabId);
         if (
           nextConnectionId &&
           hasPhysicalListingRef.current &&
@@ -5579,61 +5620,19 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
           return;
         }
         applyResolvedLocation(nextConnectionId, normalizedPath, null);
-        if (targetCatalogState && targetCatalogState.status !== "ready") {
-          setItems([]);
-          hasPhysicalListingRef.current = false;
-          setMonitoredLocation(null);
-          if (targetCatalogState.status === "pending") {
-            loadingRef.current = true;
-            setLoading(true);
-            setError(null);
-          } else {
-            loadingRef.current = false;
-            setLoading(false);
-            identifyFailedTarget(nextConnectionId, normalizedPath);
-            failedNavigationRetryRef.current = targetCatalogState.onRetry;
-            setErrorSeverity("error");
-            setError(targetCatalogState.error);
-          }
-        }
         return;
       }
 
-      if (targetCatalogState && targetCatalogState.status !== "ready") {
-        // Defer archive vs directory resolution until the catalog is ready instead of assuming a .zip segment is an archive.
-        applyResolvedLocation(nextConnectionId, normalizedPath, null);
-        deferredRouteResolutionsRef.current.set(originatingTabId, { connectionId: nextConnectionId, normalizedPath });
-        setItems([]);
-        hasPhysicalListingRef.current = false;
-        hasArchiveListingRef.current = false;
-        setMonitoredLocation(null);
-        if (targetCatalogState.status === "pending") {
-          loadingRef.current = true;
-          setLoading(true);
-          setError(null);
-        } else {
-          loadingRef.current = false;
-          setLoading(false);
-          identifyFailedTarget(nextConnectionId, normalizedPath);
-          failedNavigationRetryRef.current = targetCatalogState.onRetry;
-          setErrorSeverity("error");
-          setError(targetCatalogState.error);
-        }
-        return;
-      }
-
-      deferredRouteResolutionsRef.current.delete(originatingTabId);
       startRouteResolution(nextConnectionId, normalizedPath, originatingTabId);
     },
     [
       applyActivatedTabSession,
+      applyCatalogWaitOrFailure,
       applyResolvedLocation,
       captureActiveTabSessionIntoCollection,
-      identifyFailedTarget,
       maxInactiveRetainedTabListings,
       providerRegistry,
       startRouteResolution,
-      setError,
     ]
   );
 

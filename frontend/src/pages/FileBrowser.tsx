@@ -517,6 +517,27 @@ interface BrowserWorkspaceProps {
   navigate: NavigateFunction;
 }
 
+type CatalogRefreshState = {
+  smb: {
+    pendingIds: Set<string>;
+    failedIds: Set<string>;
+    error: string | null;
+    occurrence: number;
+    noticeDismissed: boolean;
+  };
+  localDrives: {
+    status: "ready" | "pending" | "failed";
+    error: string | null;
+    occurrence: number;
+    noticeDismissed: boolean;
+  };
+};
+
+const INITIAL_CATALOG_REFRESH_STATE: CatalogRefreshState = {
+  smb: { pendingIds: new Set(), failedIds: new Set(), error: null, occurrence: 0, noticeDismissed: false },
+  localDrives: { status: "ready", error: null, occurrence: 0, noticeDismissed: false },
+};
+
 const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location, getLocation, navigate }: BrowserWorkspaceProps) {
   // Track renders for performance monitoring
   const renderCountRef = React.useRef(0);
@@ -599,36 +620,35 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
   const confirmedConnectionsRef = React.useRef<Connection[]>(connections);
   const confirmedDrivesRef = React.useRef<DriveInfo[]>([]);
   const smbCatalogSeqRef = React.useRef(0);
-  const pendingSmbIdsRef = React.useRef<Set<string>>(new Set());
-  const failedSmbErrorsRef = React.useRef<Map<string, string>>(new Map());
   const companionCatalogSeqRef = React.useRef(0);
-  const localDrivesCatalogStateRef = React.useRef<"ready" | "pending" | "failed">("ready");
-  const localDrivesCatalogErrorRef = React.useRef<string | null>(null);
-  const [catalogSnapshotBlocked, setCatalogSnapshotBlocked] = useState(false);
-  const [catalogFailureNotices, setCatalogFailureNotices] = useState<
-    Partial<Record<"smb" | "local-drives", { message: string; occurrence: number; onRetry: () => void }>>
-  >({});
-  const catalogFailureOccurrenceRef = React.useRef(0);
+  const [catalogRefreshState, setCatalogRefreshState] = useState<CatalogRefreshState>(INITIAL_CATALOG_REFRESH_STATE);
+  const catalogRefreshStateRef = React.useRef<CatalogRefreshState>(catalogRefreshState);
+  const updateCatalogRefreshState = useCallback((updater: (current: CatalogRefreshState) => CatalogRefreshState) => {
+    const next = updater(catalogRefreshStateRef.current);
+    catalogRefreshStateRef.current = next;
+    setCatalogRefreshState(next);
+    return next;
+  }, []);
+  const catalogSnapshotBlocked =
+    catalogRefreshState.smb.pendingIds.size > 0 ||
+    catalogRefreshState.smb.failedIds.size > 0 ||
+    catalogRefreshState.localDrives.status !== "ready";
   const refreshSmbCatalogRef = React.useRef<() => Promise<void>>(async () => undefined);
   const refreshLocalDrivesCatalogRef = React.useRef<(options: { clearDrives: boolean }) => Promise<void>>(async () => undefined);
-  const syncCatalogSnapshotBlocked = useCallback(() => {
-    setCatalogSnapshotBlocked(
-      pendingSmbIdsRef.current.size > 0 || failedSmbErrorsRef.current.size > 0 || localDrivesCatalogStateRef.current !== "ready"
-    );
-  }, []);
   useEffect(() => {
-    if (pendingSmbIdsRef.current.size === 0) {
+    if (catalogRefreshStateRef.current.smb.pendingIds.size === 0) {
       confirmedConnectionsRef.current = connections;
     }
   }, [connections]);
   const getCatalogState = useCallback(
     (connectionId: string): CatalogConnectionStatus => {
+      const state = catalogRefreshStateRef.current;
       if (isLocalDrive(connectionId)) {
-        if (localDrivesCatalogStateRef.current === "pending") return { status: "pending" };
-        if (localDrivesCatalogStateRef.current === "failed") {
+        if (state.localDrives.status === "pending") return { status: "pending" };
+        if (state.localDrives.status === "failed") {
           return {
             status: "failed",
-            error: localDrivesCatalogErrorRef.current ?? t("settings.connectionManagement.notifications.loadFailed"),
+            error: state.localDrives.error ?? t("settings.connectionManagement.notifications.loadFailed"),
             onRetry: () => {
               void refreshLocalDrivesCatalogRef.current({ clearDrives: false });
             },
@@ -636,12 +656,11 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
         }
         return { status: "ready" };
       }
-      if (pendingSmbIdsRef.current.has(connectionId)) return { status: "pending" };
-      const smbError = failedSmbErrorsRef.current.get(connectionId);
-      if (smbError !== undefined) {
+      if (state.smb.pendingIds.has(connectionId)) return { status: "pending" };
+      if (state.smb.failedIds.has(connectionId)) {
         return {
           status: "failed",
-          error: smbError,
+          error: state.smb.error ?? t("settings.connectionManagement.notifications.loadFailed"),
           onRetry: () => {
             void refreshSmbCatalogRef.current();
           },
@@ -694,7 +713,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
   // ── Companion detection & drive management ──────────────────────────────
   const companion = useCompanion();
   useEffect(() => {
-    if (localDrivesCatalogStateRef.current !== "pending") {
+    if (catalogRefreshStateRef.current.localDrives.status !== "pending") {
       confirmedDrivesRef.current = companion.drives;
     }
   }, [companion.drives]);
@@ -2215,7 +2234,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
         const smbSeqAtStart = smbCatalogSeqRef.current;
         const data = await browserContentServices.connections.getConnections();
         if (!workspaceMountedRef.current) return;
-        if (smbCatalogSeqRef.current !== smbSeqAtStart || pendingSmbIdsRef.current.size > 0) {
+        if (smbCatalogSeqRef.current !== smbSeqAtStart || catalogRefreshStateRef.current.smb.pendingIds.size > 0) {
           return;
         }
         confirmedConnectionsRef.current = data;
@@ -5234,31 +5253,23 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
     [leftPane, navigate, navigateToBrowseState, rightPane, useCompactLayout]
   );
 
-  const showCatalogFailureNotice = useCallback((scopeKey: "smb" | "local-drives", message: string, onRetry: () => void) => {
-    catalogFailureOccurrenceRef.current += 1;
-    const occurrence = catalogFailureOccurrenceRef.current;
-    setCatalogFailureNotices((previous) => ({ ...previous, [scopeKey]: { message, occurrence, onRetry } }));
-  }, []);
-
-  const clearCatalogFailureNotice = useCallback((scopeKey: "smb" | "local-drives") => {
-    setCatalogFailureNotices((previous) => {
-      if (!(scopeKey in previous)) return previous;
-      const next = { ...previous };
-      delete next[scopeKey];
-      return next;
-    });
-  }, []);
-
   const refreshSmbCatalog = useCallback(async () => {
-    for (const failedId of failedSmbErrorsRef.current.keys()) {
-      pendingSmbIdsRef.current.add(failedId);
+    const failedIdsToRetry = [...catalogRefreshStateRef.current.smb.failedIds];
+    updateCatalogRefreshState((current) => ({
+      ...current,
+      smb: {
+        ...current.smb,
+        pendingIds: new Set([...current.smb.pendingIds, ...failedIdsToRetry]),
+        failedIds: new Set(),
+        error: null,
+        noticeDismissed: false,
+      },
+    }));
+    for (const failedId of failedIdsToRetry) {
       const scope: ConnectionScope = { kind: "smb", connectionId: failedId };
       leftPane.evictConnectionListings(scope);
       rightPane.evictConnectionListings(scope);
     }
-    failedSmbErrorsRef.current.clear();
-    clearCatalogFailureNotice("smb");
-    syncCatalogSnapshotBlocked();
 
     const seq = smbCatalogSeqRef.current + 1;
     smbCatalogSeqRef.current = seq;
@@ -5267,11 +5278,13 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
       if (!workspaceMountedRef.current || smbCatalogSeqRef.current !== seq) {
         return;
       }
-      const handledIds = new Set(pendingSmbIdsRef.current);
-      pendingSmbIdsRef.current.clear();
+      const handledIds = new Set(catalogRefreshStateRef.current.smb.pendingIds);
+      updateCatalogRefreshState((current) => ({
+        ...current,
+        smb: { ...current.smb, pendingIds: new Set(), failedIds: new Set(), error: null, noticeDismissed: false },
+      }));
       confirmedConnectionsRef.current = data;
       setConnections(data);
-      syncCatalogSnapshotBlocked();
 
       const availableConnections = mergeConnections(data, confirmedDrivesRef.current);
       applyCatalogResolution(availableConnections, (connectionId) => handledIds.has(connectionId));
@@ -5280,53 +5293,45 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
         return;
       }
       logger.error("Error refreshing connections", { error: err }, "browser");
-      const handledIds = new Set(pendingSmbIdsRef.current);
-      pendingSmbIdsRef.current.clear();
+      const handledIds = new Set(catalogRefreshStateRef.current.smb.pendingIds);
       const message = getApiErrorMessage(err, t("settings.connectionManagement.notifications.loadFailed"));
+      updateCatalogRefreshState((current) => ({
+        ...current,
+        smb: {
+          pendingIds: new Set(),
+          failedIds: handledIds,
+          error: message,
+          occurrence: current.smb.occurrence + 1,
+          noticeDismissed: false,
+        },
+      }));
       const retry = () => {
         void refreshSmbCatalogRef.current();
       };
-      let displayedInline = false;
       for (const connectionId of handledIds) {
-        failedSmbErrorsRef.current.set(connectionId, message);
         const scope: ConnectionScope = { kind: "smb", connectionId };
-        const leftHandled = leftPane.applyCatalogFailure(scope, message, retry);
-        const rightApplied = rightPane.applyCatalogFailure(scope, message, retry);
-        if (leftHandled || (paneModeRef.current === "dual" && rightApplied)) {
-          displayedInline = true;
-        }
-      }
-      syncCatalogSnapshotBlocked();
-      if (!displayedInline) {
-        showCatalogFailureNotice("smb", message, retry);
+        leftPane.applyCatalogFailure(scope, message, retry);
+        rightPane.applyCatalogFailure(scope, message, retry);
       }
     }
-  }, [
-    applyCatalogResolution,
-    browserContentServices.connections.getConnections,
-    clearCatalogFailureNotice,
-    leftPane,
-    rightPane,
-    showCatalogFailureNotice,
-    syncCatalogSnapshotBlocked,
-    t,
-  ]);
+  }, [applyCatalogResolution, browserContentServices.connections.getConnections, leftPane, rightPane, t, updateCatalogRefreshState]);
   refreshSmbCatalogRef.current = refreshSmbCatalog;
 
   const refreshLocalDrivesCatalog = useCallback(
     async ({ clearDrives }: { clearDrives: boolean }) => {
       const scope: ConnectionScope = { kind: "local-drives" };
+      const wasFailed = catalogRefreshStateRef.current.localDrives.status === "failed";
       if (clearDrives) {
         confirmedDrivesRef.current = [];
       }
-      if (localDrivesCatalogStateRef.current === "failed") {
+      updateCatalogRefreshState((current) => ({
+        ...current,
+        localDrives: { ...current.localDrives, status: "pending", error: null, noticeDismissed: false },
+      }));
+      if (wasFailed) {
         leftPane.evictConnectionListings(scope);
         rightPane.evictConnectionListings(scope);
       }
-      localDrivesCatalogStateRef.current = "pending";
-      localDrivesCatalogErrorRef.current = null;
-      clearCatalogFailureNotice("local-drives");
-      syncCatalogSnapshotBlocked();
 
       const seq = companionCatalogSeqRef.current + 1;
       companionCatalogSeqRef.current = seq;
@@ -5337,9 +5342,10 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
       if (outcome.ok || clearDrives) {
         const nextDrives = clearDrives ? [] : outcome.ok ? outcome.drives : [];
         confirmedDrivesRef.current = nextDrives;
-        localDrivesCatalogStateRef.current = "ready";
-        localDrivesCatalogErrorRef.current = null;
-        syncCatalogSnapshotBlocked();
+        updateCatalogRefreshState((current) => ({
+          ...current,
+          localDrives: { ...current.localDrives, status: "ready", error: null, noticeDismissed: false },
+        }));
 
         if (!outcome.ok) {
           logger.warn("Companion status probe failed after confirmed unpairing", { status: outcome.status }, "companion");
@@ -5352,29 +5358,23 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
 
       logger.warn("Failed to refresh companion drives after settings change", { status: outcome.status }, "companion");
       const message = t("settings.connectionManagement.notifications.loadFailed");
-      localDrivesCatalogStateRef.current = "failed";
-      localDrivesCatalogErrorRef.current = message;
-      syncCatalogSnapshotBlocked();
+      updateCatalogRefreshState((current) => ({
+        ...current,
+        localDrives: {
+          status: "failed",
+          error: message,
+          occurrence: current.localDrives.occurrence + 1,
+          noticeDismissed: false,
+        },
+      }));
 
       const retry = () => {
         void refreshLocalDrivesCatalogRef.current({ clearDrives: false });
       };
-      const leftHandled = leftPane.applyCatalogFailure(scope, message, retry);
-      const rightApplied = rightPane.applyCatalogFailure(scope, message, retry);
-      if (!leftHandled && !(paneModeRef.current === "dual" && rightApplied)) {
-        showCatalogFailureNotice("local-drives", message, retry);
-      }
+      leftPane.applyCatalogFailure(scope, message, retry);
+      rightPane.applyCatalogFailure(scope, message, retry);
     },
-    [
-      applyCatalogResolution,
-      clearCatalogFailureNotice,
-      companion,
-      leftPane,
-      rightPane,
-      showCatalogFailureNotice,
-      syncCatalogSnapshotBlocked,
-      t,
-    ]
+    [applyCatalogResolution, companion, leftPane, rightPane, t, updateCatalogRefreshState]
   );
   refreshLocalDrivesCatalogRef.current = refreshLocalDrivesCatalog;
 
@@ -5391,16 +5391,25 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
         change.kind === "local-drives" ? { kind: "local-drives" } : { kind: "smb", connectionId: change.connectionId };
 
       if (change.kind === "smb") {
-        pendingSmbIdsRef.current.add(change.connectionId);
-        failedSmbErrorsRef.current.delete(change.connectionId);
+        updateCatalogRefreshState((current) => {
+          const pendingIds = new Set(current.smb.pendingIds);
+          pendingIds.add(change.connectionId);
+          const failedIds = new Set(current.smb.failedIds);
+          failedIds.delete(change.connectionId);
+          return {
+            ...current,
+            smb: { ...current.smb, pendingIds, failedIds, ...(failedIds.size === 0 ? { error: null, noticeDismissed: false } : {}) },
+          };
+        });
       } else {
-        localDrivesCatalogStateRef.current = "pending";
-        localDrivesCatalogErrorRef.current = null;
         if (change.action === "unpaired") {
           confirmedDrivesRef.current = [];
         }
+        updateCatalogRefreshState((current) => ({
+          ...current,
+          localDrives: { ...current.localDrives, status: "pending", error: null, noticeDismissed: false },
+        }));
       }
-      syncCatalogSnapshotBlocked();
       clearBrowserRecoverySnapshot();
 
       setClosedTabRecord((previous) => {
@@ -5419,7 +5428,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
         await refreshLocalDrivesCatalog({ clearDrives: change.action === "unpaired" });
       }
     },
-    [leftPane, refreshLocalDrivesCatalog, refreshSmbCatalog, rightPane, syncCatalogSnapshotBlocked]
+    [leftPane, refreshLocalDrivesCatalog, refreshSmbCatalog, rightPane, updateCatalogRefreshState]
   );
 
   // ── Computed values for the active pane (used in toolbar / mobile) ────────
@@ -6087,29 +6096,38 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
         />
         <OperationNotifications
           notices={(["smb", "local-drives"] as const).flatMap((scopeKey) => {
-            const notice = catalogFailureNotices[scopeKey];
-            if (!notice) return [];
+            const entry = scopeKey === "smb" ? catalogRefreshState.smb : catalogRefreshState.localDrives;
+            const isFailed =
+              scopeKey === "smb" ? catalogRefreshState.smb.failedIds.size > 0 : catalogRefreshState.localDrives.status === "failed";
+            if (!isFailed || !entry.error || entry.noticeDismissed) return [];
             const visiblePanes = isDualMode ? [leftPane, rightPane] : [leftPane];
             const displayedInline = visiblePanes.some((pane) => {
               if (pane.isSearchTab || pane.loading || !pane.error || (!pane.directoryUnavailable && !pane.listingFailed)) {
                 return false;
               }
               if (!pane.connectionId) return false;
-              if (scopeKey === "local-drives") {
-                return isLocalDrive(pane.connectionId) && getCatalogState(pane.connectionId).status === "failed";
-              }
-              return !isLocalDrive(pane.connectionId) && getCatalogState(pane.connectionId).status === "failed";
+              return scopeKey === "local-drives"
+                ? isLocalDrive(pane.connectionId)
+                : catalogRefreshState.smb.failedIds.has(pane.connectionId);
             });
             if (displayedInline) return [];
             return [
               {
                 id: `catalog-refresh-failed:${scopeKey}`,
-                message: notice.message,
+                message: entry.error,
                 severity: "error" as const,
-                occurrence: notice.occurrence,
+                occurrence: entry.occurrence,
                 persistent: true,
-                onRetry: notice.onRetry,
-                onDismiss: () => clearCatalogFailureNotice(scopeKey),
+                onRetry:
+                  scopeKey === "smb"
+                    ? () => void refreshSmbCatalogRef.current()
+                    : () => void refreshLocalDrivesCatalogRef.current({ clearDrives: false }),
+                onDismiss: () =>
+                  updateCatalogRefreshState((current) =>
+                    scopeKey === "smb"
+                      ? { ...current, smb: { ...current.smb, noticeDismissed: true } }
+                      : { ...current, localDrives: { ...current.localDrives, noticeDismissed: true } }
+                  ),
               },
             ];
           })}
