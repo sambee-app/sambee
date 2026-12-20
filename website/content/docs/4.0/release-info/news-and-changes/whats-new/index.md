@@ -33,6 +33,7 @@ What improved:
 - When opening a new browser tab (<kbd>Ctrl+Alt+T</kbd>), you'll get the same Sambee tabs as in your current Sambee session. If the current Sambee tabs cannot be restored in the new browser tab, it starts with a fresh workspace instead of reopening older tabs.
 - Folder updates recover more reliably after sleep, network outages, and sign-in renewal. Healthy notification connections stay open when you return to a tab. Sambee closes stalled connections and checks access before it tries again.
 - Switching tabs no longer clears current System Health readings for resources that still apply.
+- After your computer wakes, the System Health and Companion icons give slow checks a short time to finish before they show an alert. If System Health must confirm access again, it shows **Checking** without an alert color while it waits for new readings.
 - In the "Create ZIP Archive" and "Extract from ZIP Archive" dialogs, background updates no longer move focus or reselect text while you type.
 
 ## Security
