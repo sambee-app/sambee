@@ -1171,6 +1171,73 @@ describe("FileBrowser — Settings Change Eviction, Scoped Refresh, and Recovery
     expect(api.listDirectory).not.toHaveBeenCalled();
   });
 
+  it("skips physical listing reloads when Refresh is clicked while a resumed deferred ZIP route is still resolving", async () => {
+    const infoDeferred = deferred<FileEntry>();
+    vi.mocked(api.getFileInfo).mockReturnValueOnce(infoDeferred.promise);
+    vi.mocked(api.listArchiveDirectory).mockImplementation(async (_connId, archivePath, virtualPath = "") => {
+      if (virtualPath === "") {
+        return {
+          archive: { path: archivePath, size: 100 },
+          path: "",
+          items: [{ name: "sub", path: "sub", type: FileType.DIRECTORY, state: "readable" as const, is_hidden: false }],
+          page_size: 100,
+        };
+      }
+      return makeArchiveListing(archivePath, ["nested-member.txt"]);
+    });
+    vi.mocked(api.listDirectory).mockImplementation(async (_connId, path = "") => {
+      if (path === "docs.zip/sub") {
+        throw { response: { status: 404, data: { detail: { code: "directory_not_found" } } } };
+      }
+      return makeListing(path, ["root-file.txt"]);
+    });
+
+    const { router } = await renderBrowserAndFlush("/browse/smb/test-server-1");
+    await screen.findAllByText("root-file.txt");
+
+    const pendingCatalog = deferred<Connection[]>();
+    vi.mocked(api.getConnections).mockReturnValueOnce(pendingCatalog.promise);
+    vi.mocked(api.listDirectory).mockClear();
+
+    act(() => {
+      emitSettingsChange?.({ kind: "smb", connectionId: "conn-1" });
+    });
+
+    await act(async () => {
+      await router.navigate("/browse/smb/test-server-1/docs.zip/sub");
+    });
+
+    // Catalog completes -> deferred route resolution starts (getFileInfo held pending)
+    await act(async () => {
+      pendingCatalog.resolve(mockConnections);
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(api.getFileInfo).toHaveBeenCalledWith("conn-1", "docs.zip", undefined));
+
+    // Click Refresh while getFileInfo is still in flight -> must NOT request physical listDirectory or redirect to share root
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+      await Promise.resolve();
+    });
+    expect(api.listDirectory).not.toHaveBeenCalled();
+
+    // Resolve item lookup -> stays on /browse/smb/test-server-1/docs.zip/sub and renders the nested ZIP member
+    await act(async () => {
+      infoDeferred.resolve({
+        name: "docs.zip",
+        path: "docs.zip",
+        type: FileType.FILE,
+        size: 100,
+        is_readable: true,
+        is_hidden: false,
+      } as FileEntry);
+      await Promise.resolve();
+    });
+    await screen.findAllByText("nested-member.txt");
+    expect(router.state.location.pathname).toBe("/browse/smb/test-server-1/docs.zip/sub");
+    expect(api.listDirectory).not.toHaveBeenCalled();
+  });
+
   it("surfaces the catalog Retry notification when leaving a tab that failed inline, and hides it again on return", async () => {
     vi.mocked(api.listDirectory).mockImplementation(async (connId, path = "") => makeListing(path, [`${connId}-file.txt`]));
 

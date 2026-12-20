@@ -993,8 +993,14 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
   const pendingSelectedFilesRestoreRef = React.useRef<Set<string> | null>(null);
   const lastAppliedRouteSyncTokenRef = React.useRef<number>(0);
   const routeLocationResolutionIdRef = React.useRef<number>(0);
-  const pendingRouteResolutionRef = React.useRef<{ id: number; connectionId: string; normalizedPath: string } | null>(null);
+  const pendingRouteResolutionRef = React.useRef<{ id: number; tabId: string; connectionId: string; normalizedPath: string } | null>(null);
   const deferredRouteResolutionsRef = React.useRef<Map<string, { connectionId: string; normalizedPath: string }>>(new Map());
+  const isRouteResolutionPendingForLocation = useCallback((tabId: string, targetConnectionId: string, targetPath: string): boolean => {
+    const pending = pendingRouteResolutionRef.current;
+    return (
+      pending !== null && pending.tabId === tabId && pending.connectionId === targetConnectionId && pending.normalizedPath === targetPath
+    );
+  }, []);
   const startRouteResolutionRef = React.useRef<
     ((nextConnectionId: string, normalizedPath: string, originatingTabId: string) => void) | undefined
   >(undefined);
@@ -1277,6 +1283,7 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
       if (!targetConnectionId || archiveLocationRef.current !== null) return;
       const catalogState = getCatalogStateRef.current?.(targetConnectionId);
       if (catalogState && catalogState.status !== "ready") return;
+      if (isRouteResolutionPendingForLocation(targetTabId, targetConnectionId, path)) return;
 
       directoryLoadAbortRef.current?.abort();
       linkTargetLoadAbortRef.current?.abort();
@@ -1479,6 +1486,7 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
       clearPendingRecentDirectoryVisit,
       connections,
       identifyFailedTarget,
+      isRouteResolutionPendingForLocation,
       loadLocalLinkTargets,
       physicalRequestOwnsLocation,
       providerRegistry,
@@ -1622,11 +1630,17 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
         lastForceReloadRef.current = Date.now();
       }
 
+      if (
+        archiveLocationRef.current === null &&
+        isRouteResolutionPendingForLocation(activeTabId, connectionIdRef.current, currentPathRef.current)
+      ) {
+        return;
+      }
+
       const deferredRoute = deferredRouteResolutionsRef.current.get(activeTabId);
       if (deferredRoute && deferredRoute.connectionId === connectionIdRef.current) {
         const catalogState = getCatalogStateRef.current?.(deferredRoute.connectionId);
         if (catalogState && catalogState.status !== "ready") return;
-        deferredRouteResolutionsRef.current.delete(activeTabId);
         loadingRef.current = true;
         setLoading(true);
         setError(null);
@@ -1646,7 +1660,7 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
         options.preserveVisibleContent ?? false
       );
     },
-    [setError]
+    [isRouteResolutionPendingForLocation, setError]
   );
 
   const reloadCurrentLocation = useCallback(
@@ -5481,7 +5495,7 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
       const resolutionId = routeLocationResolutionIdRef.current + 1;
       routeLocationResolutionIdRef.current = resolutionId;
       latestLocalActivationRequestIdRef.current += 1;
-      pendingRouteResolutionRef.current = { id: resolutionId, connectionId: nextConnectionId, normalizedPath };
+      pendingRouteResolutionRef.current = { id: resolutionId, tabId: originatingTabId, connectionId: nextConnectionId, normalizedPath };
 
       void resolveRouteLocation(nextConnectionId, normalizedPath)
         .then((resolvedLocation) => {
@@ -5492,6 +5506,7 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
             return;
           }
 
+          deferredRouteResolutionsRef.current.delete(originatingTabId);
           const alreadyAtPhysicalTarget =
             resolvedLocation.archiveLocation === null &&
             archiveLocationRef.current === null &&
@@ -5523,7 +5538,6 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
           setLoading(false);
           identifyFailedTarget(nextConnectionId, normalizedPath);
           failedNavigationRetryRef.current = () => {
-            deferredRouteResolutionsRef.current.delete(originatingTabId);
             loadingRef.current = true;
             setLoading(true);
             setError(null);
@@ -5576,11 +5590,7 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
         return;
       }
 
-      const isSamePendingResolution =
-        pendingRouteResolutionRef.current !== null &&
-        pendingRouteResolutionRef.current.connectionId === nextConnectionId &&
-        pendingRouteResolutionRef.current.normalizedPath === normalizedPath;
-      if (isSamePendingResolution) {
+      if (isRouteResolutionPendingForLocation(originatingTabId, nextConnectionId, normalizedPath)) {
         return;
       }
 
@@ -5630,6 +5640,7 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
       applyCatalogWaitOrFailure,
       applyResolvedLocation,
       captureActiveTabSessionIntoCollection,
+      isRouteResolutionPendingForLocation,
       maxInactiveRetainedTabListings,
       providerRegistry,
       startRouteResolution,
