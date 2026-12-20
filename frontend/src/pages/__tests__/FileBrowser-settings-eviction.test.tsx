@@ -1304,6 +1304,55 @@ describe("FileBrowser — Settings Change Eviction, Scoped Refresh, and Recovery
     expect(api.listDirectory).not.toHaveBeenCalled();
   });
 
+  it("keeps a cross-connection ZIP lookup on share B intact when settings for share A finish first", async () => {
+    const shareBZipInfo = deferred<FileEntry>();
+
+    vi.mocked(api.getFileInfo).mockImplementation((connId) => {
+      if (connId === "conn-2") return shareBZipInfo.promise;
+      return Promise.reject(new Error(`Unexpected getFileInfo for ${connId}`));
+    });
+    vi.mocked(api.listArchiveDirectory).mockImplementation(async (connId, archivePath) =>
+      connId === "conn-2" ? makeArchiveListing(archivePath, ["share-b-zip-file.txt"]) : makeArchiveListing(archivePath, [])
+    );
+    vi.mocked(api.listDirectory).mockImplementation(async (connId, path = "") =>
+      makeListing(path, [connId === "conn-1" ? "share-a-file.txt" : "share-b-file.txt"])
+    );
+
+    const { router } = await renderBrowserAndFlush("/browse/smb/test-server-1");
+    await screen.findAllByText("share-a-file.txt");
+
+    // Open a ZIP on share B (conn-2) from share A (conn-1), holding B's item lookup pending
+    await act(async () => {
+      await router.navigate("/browse/smb/test-server-2/bundle.zip");
+    });
+    await waitFor(() => expect(api.getFileInfo).toHaveBeenCalledWith("conn-2", "bundle.zip", undefined));
+
+    // Save settings for share A (conn-1) and complete A's catalog refresh BEFORE B's ZIP lookup finishes
+    vi.mocked(api.listDirectory).mockClear();
+    await act(async () => {
+      emitSettingsChange?.({ kind: "smb", connectionId: "conn-1" });
+      await Promise.resolve();
+    });
+    expect(api.listDirectory).not.toHaveBeenCalled();
+
+    // Now B's ZIP lookup finishes -> pane must display share B's ZIP contents matching the URL (not share A's files)
+    await act(async () => {
+      shareBZipInfo.resolve({
+        name: "bundle.zip",
+        path: "bundle.zip",
+        type: FileType.FILE,
+        size: 100,
+        is_readable: true,
+        is_hidden: false,
+      } as FileEntry);
+      await Promise.resolve();
+    });
+
+    await screen.findAllByText("share-b-zip-file.txt");
+    expect(router.state.location.pathname).toBe("/browse/smb/test-server-2/bundle.zip");
+    expect(screen.queryByText("share-a-file.txt")).not.toBeInTheDocument();
+  });
+
   it("surfaces the catalog Retry notification when leaving a tab that failed inline, and hides it again on return", async () => {
     vi.mocked(api.listDirectory).mockImplementation(async (connId, path = "") => makeListing(path, [`${connId}-file.txt`]));
 

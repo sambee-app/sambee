@@ -1279,7 +1279,7 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
       const catalogState = getCatalogStateRef.current?.(targetConnectionId);
       if (catalogState && catalogState.status !== "ready") return;
       const tabResolution = routeResolutionsRef.current.get(targetTabId);
-      if (tabResolution && tabResolution.connectionId === targetConnectionId && tabResolution.activeResolutionId !== null) return;
+      if (tabResolution && tabResolution.activeResolutionId !== null) return;
 
       directoryLoadAbortRef.current?.abort();
       linkTargetLoadAbortRef.current?.abort();
@@ -1626,8 +1626,8 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
       }
 
       const tabResolution = routeResolutionsRef.current.get(activeTabId);
+      if (tabResolution && tabResolution.activeResolutionId !== null) return;
       if (tabResolution && tabResolution.connectionId === connectionIdRef.current) {
-        if (tabResolution.activeResolutionId !== null) return;
         const catalogState = getCatalogStateRef.current?.(tabResolution.connectionId);
         if (catalogState && catalogState.status !== "ready") return;
         loadingRef.current = true;
@@ -5345,8 +5345,10 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
           realtimeRefreshTimerRef.current = null;
         }
         lastRealtimeRefreshRef.current = null;
-        navigationAbortRef.current?.abort();
-        navigationAbortRef.current = null;
+        if (!pendingNavigationTargetRef.current || matchesConnectionScope(pendingNavigationTargetRef.current.connectionId, scope)) {
+          navigationAbortRef.current?.abort();
+          navigationAbortRef.current = null;
+        }
         directoryLoadAbortRef.current?.abort();
         directoryLoadAbortRef.current = null;
         linkTargetLoadAbortRef.current?.abort();
@@ -5355,7 +5357,6 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
         latestLinkTargetLoadRequestIdRef.current += 1;
         latestLocalActivationRequestIdRef.current += 1;
         latestVirtualActivationIdRef.current += 1;
-        routeLocationResolutionIdRef.current += 1;
         setNavigationPending(false);
 
         hasPhysicalListingRef.current = false;
