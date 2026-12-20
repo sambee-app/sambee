@@ -1361,6 +1361,60 @@ describe("FileBrowser — Settings Change Eviction, Scoped Refresh, and Recovery
     }
   );
 
+  it("keeps a mixed-case /Browse URL on its current share when saving settings for an unrelated share", async () => {
+    vi.mocked(api.listDirectory).mockImplementation(async (connId, path = "") =>
+      makeListing(path, [connId === "conn-2" && path === "DeepFolder" ? "deep-file.txt" : `${connId}-root.txt`])
+    );
+
+    const { router } = await renderBrowserAndFlush("/Browse/smb/test-server-2/DeepFolder");
+    await screen.findAllByText("deep-file.txt");
+
+    const conn2CallsBefore = vi.mocked(api.listDirectory).mock.calls.filter(([id]) => id === "conn-2").length;
+
+    await act(async () => {
+      emitSettingsChange?.({ kind: "smb", connectionId: "conn-1" });
+      await Promise.resolve();
+    });
+
+    expect(router.state.location.pathname).toBe("/Browse/smb/test-server-2/DeepFolder");
+    expect(screen.getAllByText("deep-file.txt").length).toBeGreaterThan(0);
+    expect(vi.mocked(api.listDirectory).mock.calls.filter(([id]) => id === "conn-2")).toHaveLength(conn2CallsBefore);
+  });
+
+  it("does not reload the folder the user is leaving when a same-share settings save settles during navigation", async () => {
+    const firstFolderB = deferred<DirectoryListing>();
+    let folderBAttempts = 0;
+
+    vi.mocked(api.listDirectory).mockImplementation(async (_connId, path = "") => {
+      if (path === "FolderB") {
+        folderBAttempts += 1;
+        if (folderBAttempts === 1) return firstFolderB.promise;
+        return makeListing(path, ["folder-b-file.txt"]);
+      }
+      return makeListing(path, ["folder-a-file.txt"]);
+    });
+
+    const { router } = await renderBrowserAndFlush("/browse/smb/test-server-1/FolderA");
+    await screen.findAllByText("folder-a-file.txt");
+
+    // Navigate to FolderB on the same share while FolderB listing is held pending
+    await act(async () => {
+      await router.navigate("/browse/smb/test-server-1/FolderB");
+    });
+    await waitFor(() => expect(folderBAttempts).toBe(1));
+
+    // Save settings for conn-1 -> must open FolderB after catalog settles without re-requesting FolderA
+    vi.mocked(api.listDirectory).mockClear();
+    await act(async () => {
+      emitSettingsChange?.({ kind: "smb", connectionId: "conn-1" });
+      await Promise.resolve();
+    });
+
+    await screen.findAllByText("folder-b-file.txt");
+    expect(router.state.location.pathname).toBe("/browse/smb/test-server-1/FolderB");
+    expect(vi.mocked(api.listDirectory).mock.calls.some(([, path]) => path === "FolderA")).toBe(false);
+  });
+
   it("surfaces the catalog Retry notification when leaving a tab that failed inline, and hides it again on return", async () => {
     vi.mocked(api.listDirectory).mockImplementation(async (connId, path = "") => makeListing(path, [`${connId}-file.txt`]));
 

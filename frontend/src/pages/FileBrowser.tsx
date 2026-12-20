@@ -81,7 +81,6 @@ import {
   loadBrowserRecoverySnapshot,
   saveBrowserRecoverySnapshot,
 } from "../services/browserRecoverySnapshot";
-import type { DriveInfo } from "../services/companion";
 import { companionSession } from "../services/companionSession";
 import {
   hasForegroundArchiveWork,
@@ -104,7 +103,7 @@ import type { ContentTransferResult, TargetResolutionPolicy } from "../services/
 import { getConfirmedCurrentUserSetting, refreshCurrentUserSettings } from "../services/userSettingsStore";
 import { FILE_BROWSER_ROW_HEIGHT } from "../theme/constants";
 import { getMobileViewportShellSx, mobileSafeAreaAppBarSx, mobileSafeAreaToolbarSx, SAFE_AREA_INSET } from "../theme/mobileShell";
-import type { ConflictInfo, Connection, FileEntry } from "../types";
+import type { ConflictInfo, Connection, DriveInfo, FileEntry } from "../types";
 import { FileType, isApiError } from "../types";
 import { type ConnectionScope, type ConnectionSettingsChange, matchesConnectionScope } from "../types/connectionSettingsChange";
 import { getApiErrorMessage, getStorageErrorCode } from "../utils/apiErrors";
@@ -5184,14 +5183,31 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
       const hasRightRoute = liveRoute.right !== null;
       const leftConnId = leftPane.connectionIdRef.current;
       const retainedRightConnId = rightPane.connectionIdRef.current;
+      const getPaneRoutePath = (pane: typeof leftPane) =>
+        buildBrowseRouteTarget(
+          pane.connectionIdRef.current,
+          pane.currentPathRef.current,
+          availableConnections,
+          toVirtualRouteLocation(pane.archiveLocationRef.current)
+        )?.path ?? null;
 
       if (leftConnId && resolvedLeftConnId === leftConnId && isHandledConnection(leftConnId)) {
-        void leftPane.reloadCurrentLocation({ forceRefresh: true, preserveVisibleContent: false });
+        const targetLeftPath = resolvedLiveRoute.left?.path ?? "";
+        if (targetLeftPath === getPaneRoutePath(leftPane)) {
+          void leftPane.reloadCurrentLocation({ forceRefresh: true, preserveVisibleContent: false });
+        } else {
+          leftPane.applyLocation(resolvedLeftConnId, targetLeftPath);
+        }
       }
       if (retainedRightConnId && isHandledConnection(retainedRightConnId)) {
         if (hasRightRoute) {
           if (resolvedRightConnId === retainedRightConnId) {
-            void rightPane.reloadCurrentLocation({ forceRefresh: true, preserveVisibleContent: false });
+            const targetRightPath = resolvedLiveRoute.right?.path ?? "";
+            if (targetRightPath === getPaneRoutePath(rightPane)) {
+              void rightPane.reloadCurrentLocation({ forceRefresh: true, preserveVisibleContent: false });
+            } else {
+              rightPane.applyLocation(resolvedRightConnId, targetRightPath);
+            }
           }
         } else if (hasConnection(retainedRightConnId)) {
           void rightPane.reloadCurrentLocation({ forceRefresh: true, preserveVisibleContent: false });
