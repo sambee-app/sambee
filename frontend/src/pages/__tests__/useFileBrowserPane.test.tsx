@@ -3911,4 +3911,201 @@ describe("useFileBrowserPane", () => {
     });
     expect(result.current.viewInfo?.path).toBe(updatePresentation ? "second.jpg" : "first.jpg");
   });
+
+  it("aborts a pending cross-connection navigation on eviction and gates navigation on catalog state", async () => {
+    const conn2Deferred = deferred<typeof mockDirectoryListing>();
+    let conn2CatalogStatus: "ready" | "pending" | "failed" = "ready";
+    const onRetry = vi.fn();
+
+    vi.mocked(api.listDirectory).mockImplementation((connId) =>
+      connId === "conn-2" ? conn2Deferred.promise : Promise.resolve(mockDirectoryListing)
+    );
+
+    const { result } = renderHook(
+      () =>
+        useFileBrowserPane({
+          rowHeight: 40,
+          connections: mockConnections,
+          getCatalogState: (connectionId) => {
+            if (connectionId !== "conn-2" || conn2CatalogStatus === "ready") return { status: "ready" };
+            return conn2CatalogStatus === "pending" ? { status: "pending" } : { status: "failed", error: "Catalog failed", onRetry };
+          },
+        }),
+      { wrapper }
+    );
+
+    await act(async () => {
+      result.current.applyLocation("conn-1", "");
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(result.current.files).toHaveLength(mockDirectoryListing.items.length));
+
+    // Start cross-connection navigation from conn-1 to conn-2 while conn-2 listing is pending
+    await act(async () => {
+      result.current.applyLocation("conn-2", "Remote");
+      await Promise.resolve();
+    });
+    expect(api.listDirectory).toHaveBeenCalledWith("conn-2", "Remote", expect.anything());
+
+    // Evict conn-2 while pane still displays conn-1 — must abort the pending cross-connection navigation
+    conn2CatalogStatus = "pending";
+    await act(async () => {
+      result.current.evictConnectionListings({ kind: "smb", connectionId: "conn-2" });
+      await Promise.resolve();
+    });
+
+    // Late response from the aborted navigation must NOT commit or populate conn-2
+    await act(async () => {
+      conn2Deferred.resolve(mockNestedDirectory);
+      await Promise.resolve();
+    });
+    expect(result.current.connectionId).toBe("conn-1");
+    expect(result.current.files).toEqual(mockDirectoryListing.items);
+
+    // Navigating to conn-2 while its catalog is failed must not start a listing request and shows catalog retry
+    const conn2CallsBefore = vi.mocked(api.listDirectory).mock.calls.filter(([id]) => id === "conn-2").length;
+    conn2CatalogStatus = "failed";
+    await act(async () => {
+      result.current.applyLocation("conn-2", "Remote");
+      await Promise.resolve();
+    });
+    expect(vi.mocked(api.listDirectory).mock.calls.filter(([id]) => id === "conn-2")).toHaveLength(conn2CallsBefore);
+    expect(result.current.connectionId).toBe("conn-2");
+    expect(result.current.error).toBe("Catalog failed");
+    act(() => result.current.handleRetry?.());
+    expect(onRetry).toHaveBeenCalledTimes(1);
+  });
+
+  it("invalidates a pending cross-connection ZIP route resolution on eviction and cancels superseded ZIP navigation on return", async () => {
+    const zipBInfo = deferred<Awaited<ReturnType<typeof api.getFileInfo>>>();
+    const conn2ZipInfo = deferred<Awaited<ReturnType<typeof api.getFileInfo>>>();
+    const zipAListing = {
+      archive: { path: "a.zip", size: 100 },
+      path: "",
+      items: [{ name: "inside-a.txt", path: "inside-a.txt", type: FileType.FILE, state: "readable" as const, is_hidden: false }],
+      page_size: 100,
+    };
+    const zipBListing = {
+      archive: { path: "b.zip", size: 100 },
+      path: "",
+      items: [{ name: "inside-b.txt", path: "inside-b.txt", type: FileType.FILE, state: "readable" as const, is_hidden: false }],
+      page_size: 100,
+    };
+
+    vi.mocked(api.getFileInfo).mockImplementation((connId, path) => {
+      if (connId === "conn-2") return conn2ZipInfo.promise;
+      if (path === "b.zip") return zipBInfo.promise;
+      return Promise.resolve({ name: "a.zip", path: "a.zip", type: FileType.FILE, size: 100, is_readable: true, is_hidden: false });
+    });
+    vi.mocked(api.listArchiveDirectory).mockImplementation(async (_connId, archivePath) =>
+      archivePath === "b.zip" ? zipBListing : zipAListing
+    );
+
+    const storageRegistry = createSmbStorageRegistry();
+    const { result } = renderHook(() => useFileBrowserPane({ rowHeight: 40, connections: mockConnections, storageRegistry }), { wrapper });
+
+    // Open ZIP A on conn-1
+    await act(async () => {
+      result.current.applyLocation("conn-1", "a.zip");
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(result.current.archiveLocation?.archivePath).toBe("a.zip"));
+    await waitFor(() => expect(result.current.files.map((f) => f.name)).toEqual(["inside-a.txt"]));
+
+    // Start navigating to ZIP B on conn-1, then return to ZIP A before B resolves
+    await act(async () => {
+      result.current.applyLocation("conn-1", "b.zip");
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(api.getFileInfo).toHaveBeenCalledWith("conn-1", "b.zip", undefined));
+    await act(async () => {
+      result.current.applyLocation("conn-1", "a.zip");
+      await Promise.resolve();
+    });
+
+    await act(async () => {
+      zipBInfo.resolve({ name: "b.zip", path: "b.zip", type: FileType.FILE, size: 100, is_readable: true, is_hidden: false });
+      await Promise.resolve();
+    });
+    expect(result.current.archiveLocation?.archivePath).toBe("a.zip");
+    expect(result.current.files.map((f) => f.name)).toEqual(["inside-a.txt"]);
+
+    // Start cross-connection ZIP resolution on conn-2 while still showing conn-1, then evict conn-2
+    await act(async () => {
+      result.current.applyLocation("conn-2", "other.zip");
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(api.getFileInfo).toHaveBeenCalledWith("conn-2", "other.zip", undefined));
+    await act(async () => {
+      result.current.evictConnectionListings({ kind: "smb", connectionId: "conn-2" });
+      await Promise.resolve();
+    });
+
+    await act(async () => {
+      conn2ZipInfo.resolve({ name: "other.zip", path: "other.zip", type: FileType.FILE, size: 100, is_readable: true, is_hidden: false });
+      await Promise.resolve();
+    });
+    expect(result.current.connectionId).toBe("conn-1");
+    expect(result.current.archiveLocation?.archivePath).toBe("a.zip");
+  });
+
+  it("keeps loaded ZIP page 1 rows visible when appending page 2 fails and retries page 2", async () => {
+    const page1 = {
+      archive: { path: "paged.zip", size: 200 },
+      path: "",
+      items: [{ name: "page1.txt", path: "page1.txt", type: FileType.FILE, state: "readable" as const, is_hidden: false }],
+      next_cursor: "cursor-2",
+      page_size: 1,
+    };
+    const page2 = {
+      archive: { path: "paged.zip", size: 200 },
+      path: "",
+      items: [{ name: "page2.txt", path: "page2.txt", type: FileType.FILE, state: "readable" as const, is_hidden: false }],
+      next_cursor: null,
+      page_size: 1,
+    };
+
+    vi.mocked(api.getFileInfo).mockResolvedValue({
+      name: "paged.zip",
+      path: "paged.zip",
+      type: FileType.FILE,
+      size: 200,
+      is_readable: true,
+      is_hidden: false,
+    });
+    let page2Attempts = 0;
+    vi.mocked(api.listArchiveDirectory).mockImplementation(async (_connId, _archivePath, _virtualPath, options) => {
+      if (!options?.cursor) return page1;
+      page2Attempts += 1;
+      if (page2Attempts === 1) throw new Error("page 2 failed");
+      return page2;
+    });
+
+    const storageRegistry = createSmbStorageRegistry();
+    const { result } = renderHook(() => useFileBrowserPane({ rowHeight: 40, connections: mockConnections, storageRegistry }), { wrapper });
+    await act(async () => {
+      result.current.applyLocation("conn-1", "paged.zip");
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(result.current.files.map((f) => f.name)).toEqual(["page1.txt"]));
+    expect(result.current.archiveHasMore).toBe(true);
+
+    // Append page 2 fails — page 1 rows must stay visible and listingFailed stays false
+    await act(async () => {
+      await result.current.loadMoreArchive();
+    });
+    expect(result.current.files.map((f) => f.name)).toEqual(["page1.txt"]);
+    expect(result.current.listingFailed).toBe(false);
+    expect(result.current.error).not.toBeNull();
+    expect(result.current.notification?.onRetry).toBeDefined();
+
+    // Retrying appends page 2 using the cursor rather than restarting from page 1
+    await act(async () => {
+      result.current.notification?.onRetry?.();
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(result.current.files.map((f) => f.name)).toEqual(["page1.txt", "page2.txt"]));
+    expect(page2Attempts).toBe(2);
+    expect(result.current.error).toBeNull();
+  });
 });

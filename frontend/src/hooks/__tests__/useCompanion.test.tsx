@@ -133,4 +133,40 @@ describe("useCompanion fresh probes and unpairing", () => {
     expect(result.current.drives).toEqual([]);
     expect(result.current.status).toBe("unavailable");
   });
+
+  it("shares the in-flight refreshFresh probe so a background detect() cannot preempt it", async () => {
+    const freshHealth = deferred<{ status: string } | null>();
+    vi.mocked(companionService.checkHealth)
+      .mockResolvedValueOnce(null as never) // initial mount fails -> installs retry listeners
+      .mockReturnValueOnce(freshHealth.promise as never);
+    vi.mocked(companionService.getPairStatus).mockResolvedValue({ status: "paired" } as never);
+    vi.mocked(companionService.getDrives).mockResolvedValue([DRIVE_C]);
+
+    const { result } = renderHook(() => useCompanion());
+    await waitFor(() => expect(result.current.status).toBe("reconnecting"));
+    expect(companionService.checkHealth).toHaveBeenCalledTimes(1);
+
+    let freshPromise!: ReturnType<typeof result.current.refreshFresh>;
+    act(() => {
+      freshPromise = result.current.refreshFresh();
+    });
+    expect(companionService.checkHealth).toHaveBeenCalledTimes(2);
+
+    // Background focus/refresh fires while refreshFresh() is in flight — must reuse it, not preempt it
+    act(() => {
+      window.dispatchEvent(new Event("focus"));
+      void result.current.refresh();
+    });
+    expect(companionService.checkHealth).toHaveBeenCalledTimes(2);
+
+    let outcome: Awaited<ReturnType<typeof result.current.refreshFresh>> | undefined;
+    await act(async () => {
+      freshHealth.resolve({ status: "ok" });
+      outcome = await freshPromise;
+    });
+    expect(outcome).toEqual({ ok: true, drives: [DRIVE_C], status: "paired" });
+    expect(result.current.status).toBe("paired");
+    expect(result.current.drives).toEqual([DRIVE_C]);
+    expect(result.current.loading).toBe(false);
+  });
 });

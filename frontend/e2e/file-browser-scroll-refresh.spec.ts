@@ -1,3 +1,6 @@
+import { readFile } from "node:fs/promises";
+import { extname, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 import { type BrowserContext, expect, type Page, test, type WebSocketRoute } from "@playwright/test";
 import { CI_SCROLL_REFRESH_CASES } from "../scripts/ci-test-policy.mjs";
 
@@ -10,6 +13,35 @@ const COPIED_NAME = "zzz-new-copy.txt";
 const LAST_NAME = "zzz-original-last.txt";
 const MOVED_NAME = "zzz-moved-item.txt";
 const CREATED_ZIP_NAME = "zzz-archive.zip";
+
+const PRODUCTION_ASSET_CONTENT_TYPES: Record<string, string> = {
+  ".html": "text/html",
+  ".js": "text/javascript",
+  ".css": "text/css",
+  ".svg": "image/svg+xml",
+  ".json": "application/json",
+  ".woff2": "font/woff2",
+};
+
+async function serveProductionAssets(context: BrowserContext): Promise<void> {
+  const dist = resolve(fileURLToPath(new URL("../dist/", import.meta.url)));
+  await context.route("http://localhost:3000/**", async (route) => {
+    const request = route.request();
+    const pathname = new URL(request.url()).pathname;
+    if (pathname.startsWith("/api/")) return route.fallback();
+    const filePath = request.isNavigationRequest() ? resolve(dist, "index.html") : resolve(dist, `.${pathname}`);
+    if (!filePath.startsWith(`${dist}${sep}`)) return route.abort();
+    try {
+      const body = await readFile(filePath);
+      await route.fulfill({
+        body,
+        contentType: PRODUCTION_ASSET_CONTENT_TYPES[extname(filePath)] ?? "application/octet-stream",
+      });
+    } catch {
+      await route.fulfill({ status: 404, body: "Production asset not found" });
+    }
+  });
+}
 
 interface MockEntry {
   name: string;
@@ -73,16 +105,25 @@ async function setupScrollFixture(
     localFiles: MockEntry[];
     holdNextSmbList?: DeferredGate | null;
     holdNextLocalList?: DeferredGate | null;
+    onBeforeSmbTransferResult?: () => Promise<void>;
   }
 ) {
+  if (process.env.SAMBEE_E2E_PRODUCTION === "1") {
+    await serveProductionAssets(context);
+  }
+
   const smbFiles = new Map(options.smbFiles.map((entry) => [entry.name, entry]));
   const localFiles = new Map(options.localFiles.map((entry) => [entry.name, entry]));
   let holdSmbList = options.holdNextSmbList ?? null;
   let holdLocalList = options.holdNextLocalList ?? null;
+  let onBeforeSmbTransferResult = options.onBeforeSmbTransferResult ?? null;
   let smbListCount = 0;
+  let smbListCompletedCount = 0;
   let localListCount = 0;
+  let localListCompletedCount = 0;
   let ticketSeq = 0;
   const smbSockets = new Set<WebSocketRoute>();
+  let smbSubscribed = false;
 
   const pushSmbDirectoryChanged = (path = "") => {
     const payload = JSON.stringify({ type: "directory_changed", connection_id: SMB_CONNECTION_ID, path });
@@ -101,11 +142,21 @@ async function setupScrollFixture(
     smbSockets.add(socket);
     socket.onMessage((message) => {
       if (typeof message !== "string") return;
-      const payload = JSON.parse(message) as { action?: string; connection_id?: string; path?: string };
+      const payload = JSON.parse(message) as { action?: string; connection_id?: string; path?: string; request_id?: string };
       if (payload.action === "ping") {
         socket.send(JSON.stringify({ type: "pong" }));
       } else if (payload.action === "subscribe") {
-        socket.send(JSON.stringify({ type: "subscribed", connection_id: payload.connection_id, path: payload.path ?? "" }));
+        socket.send(
+          JSON.stringify({
+            type: "subscribed",
+            request_id: payload.request_id,
+            connection_id: payload.connection_id,
+            path: payload.path ?? "",
+          })
+        );
+        if (payload.connection_id === SMB_CONNECTION_ID) {
+          smbSubscribed = true;
+        }
       }
     });
     socket.onClose(() => smbSockets.delete(socket));
@@ -116,7 +167,7 @@ async function setupScrollFixture(
     let targetPath = "";
     let expectedSize = 0;
     let chunks: Buffer[] = [];
-    socket.onMessage((message) => {
+    socket.onMessage(async (message) => {
       if (typeof message === "string") {
         const msg = JSON.parse(message) as Record<string, unknown>;
         if (msg["type"] === "start") {
@@ -128,6 +179,11 @@ async function setupScrollFixture(
           const combined = Buffer.concat(chunks);
           const name = targetPath.split("/").pop() ?? targetPath;
           targetFiles.set(name, { name, content: combined, modifiedAt: "2026-10-01T12:05:00Z" });
+          if (kind === "smb" && onBeforeSmbTransferResult) {
+            const hook = onBeforeSmbTransferResult;
+            onBeforeSmbTransferResult = null;
+            await hook();
+          }
           socket.send(
             JSON.stringify({
               type: "result",
@@ -153,7 +209,6 @@ async function setupScrollFixture(
       const bytes = Buffer.from(message);
       chunks.push(bytes);
       socket.send(JSON.stringify({ type: "ack", bytes_received: chunks.reduce((sum, part) => sum + part.length, 0) }));
-      void kind;
     });
   };
   await context.routeWebSocket(/\/api\/browse\/[^/]+\/transfer-ws\/v1(?:\?|$)/, (socket) => {
@@ -165,110 +220,14 @@ async function setupScrollFixture(
     }
   });
 
-  // Mock Companion HTTP API
-  await context.route(`${COMPANION_ORIGIN}/api/**`, async (route) => {
+  // Mock Sambee backend HTTP API (matches both production localhost:3000 and Vite dev 127.0.0.1:4173)
+  await context.route("**/api/**", async (route) => {
     const request = route.request();
     const url = new URL(request.url());
-    const origin = request.headers()["origin"] ?? "http://localhost:3000";
-    if (request.method() === "OPTIONS") {
-      await route.fulfill({ status: 204, headers: setCorsHeaders({}, origin) });
+    if (url.port === "21549") {
+      await route.fallback();
       return;
     }
-
-    const fulfillJson = (json: unknown, status = 200, extraHeaders: Record<string, string> = {}) =>
-      route.fulfill({ status, json, headers: setCorsHeaders(extraHeaders, origin) });
-
-    if (url.pathname === "/api/health") {
-      await fulfillJson({ status: "ok", auth_protocol_version: 2, version: "4.0.10" });
-      return;
-    }
-    if (url.pathname === "/api/pair/status") {
-      await fulfillJson({ status: "paired" });
-      return;
-    }
-    if (url.pathname === "/api/drives") {
-      await fulfillJson([{ id: LOCAL_DRIVE_ID, name: "Local C", drive_type: "fixed" }]);
-      return;
-    }
-    if (url.pathname === "/api/native-edit/v1/status") {
-      await fulfillJson({ status: "ready", contract_version: 1 });
-      return;
-    }
-    if (url.pathname === `/api/browse/${LOCAL_DRIVE_ID}/list`) {
-      localListCount += 1;
-      if (holdLocalList) {
-        const gate = holdLocalList;
-        holdLocalList = null;
-        await gate.promise;
-      }
-      const items = [...localFiles.values()].map((entry) => toApiEntry(entry));
-      await fulfillJson({ path: "", total: items.length, items });
-      return;
-    }
-    if (url.pathname === `/api/browse/${LOCAL_DRIVE_ID}/info`) {
-      const name = (url.searchParams.get("path") ?? "").replace(/^\/+/, "");
-      const entry = localFiles.get(name);
-      if (!entry) {
-        await fulfillJson({ detail: "Not found" }, 404);
-        return;
-      }
-      await fulfillJson(toApiEntry(entry));
-      return;
-    }
-    if (url.pathname === `/api/viewer/${LOCAL_DRIVE_ID}/download`) {
-      const name = (url.searchParams.get("path") ?? "").replace(/^\/+/, "");
-      const entry = localFiles.get(name);
-      if (!entry) {
-        await fulfillJson({ detail: "Not found" }, 404);
-        return;
-      }
-      await route.fulfill({
-        status: 200,
-        body: entry.content,
-        headers: setCorsHeaders(
-          { "Content-Type": "application/octet-stream", "X-Sambee-Source-Fingerprint": `fp-local-${name}-${entry.content.length}` },
-          origin
-        ),
-      });
-      return;
-    }
-    if (url.pathname === `/api/browse/${LOCAL_DRIVE_ID}/transfer-ws/v1/ticket`) {
-      await fulfillJson({ ticket: `local-ticket-${++ticketSeq}`, expires_in_seconds: 30, max_block_size: 1_048_576 });
-      return;
-    }
-    if (
-      request.method() === "DELETE" &&
-      (url.pathname === `/api/browse/${LOCAL_DRIVE_ID}/item` || url.pathname === `/api/browse/${LOCAL_DRIVE_ID}/file`)
-    ) {
-      const target = (url.searchParams.get("path") ?? "").replace(/^\/+/, "");
-      localFiles.delete(target);
-      await fulfillJson({ status: "deleted" });
-      return;
-    }
-    if (url.pathname === `/api/browse/${LOCAL_DRIVE_ID}/remove-verified-file`) {
-      const body = request.postDataJSON() as { path?: string };
-      localFiles.delete(String(body.path ?? "").replace(/^\/+/, ""));
-      await route.fulfill({ status: 204, headers: setCorsHeaders({}, origin) });
-      return;
-    }
-    if (url.pathname === `/api/browse/${LOCAL_DRIVE_ID}/archive/v2/relay/creation`) {
-      smbFiles.set(CREATED_ZIP_NAME, { name: CREATED_ZIP_NAME, content: Buffer.from("PK\x05\x06"), modifiedAt: "2026-10-01T12:10:00Z" });
-      await fulfillJson({ id: "zip-op-1", status: "completed", archive_path: CREATED_ZIP_NAME });
-      return;
-    }
-    if (url.pathname === `/api/browse/${LOCAL_DRIVE_ID}/remove`) {
-      const body = request.postDataJSON() as { path?: string };
-      localFiles.delete(String(body.path ?? "").replace(/^\/+/, ""));
-      await fulfillJson({ status: "deleted" });
-      return;
-    }
-    await fulfillJson({ detail: `Unmocked companion route: ${url.pathname}` }, 404);
-  });
-
-  // Mock Sambee backend HTTP API
-  await context.route("http://localhost:3000/api/**", async (route) => {
-    const request = route.request();
-    const url = new URL(request.url());
     const token = {
       access_token: "scroll-fixture-token",
       token_type: "bearer",
@@ -345,6 +304,7 @@ async function setupScrollFixture(
           await gate.promise;
         }
         const items = [...smbFiles.values()].map((entry) => toApiEntry(entry));
+        smbListCompletedCount += 1;
         await route.fulfill({ json: { path: "", total: items.length, items } });
         return;
       }
@@ -426,6 +386,107 @@ async function setupScrollFixture(
     }
   });
 
+  // Mock Companion HTTP API
+  await context.route(`${COMPANION_ORIGIN}/api/**`, async (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    const origin = request.headers()["origin"] ?? "http://localhost:3000";
+    if (request.method() === "OPTIONS") {
+      await route.fulfill({ status: 204, headers: setCorsHeaders({}, origin) });
+      return;
+    }
+
+    const fulfillJson = (json: unknown, status = 200, extraHeaders: Record<string, string> = {}) =>
+      route.fulfill({ status, json, headers: setCorsHeaders(extraHeaders, origin) });
+
+    if (url.pathname === "/api/health") {
+      await fulfillJson({ status: "ok", auth_protocol_version: 2, version: "4.0.10" });
+      return;
+    }
+    if (url.pathname === "/api/pair/status") {
+      await fulfillJson({ status: "paired" });
+      return;
+    }
+    if (url.pathname === "/api/drives") {
+      await fulfillJson([{ id: LOCAL_DRIVE_ID, name: "Local C", drive_type: "fixed" }]);
+      return;
+    }
+    if (url.pathname === "/api/native-edit/v1/status") {
+      await fulfillJson({ status: "ready", contract_version: 1 });
+      return;
+    }
+    if (url.pathname === `/api/browse/${LOCAL_DRIVE_ID}/list`) {
+      localListCount += 1;
+      if (holdLocalList) {
+        const gate = holdLocalList;
+        holdLocalList = null;
+        await gate.promise;
+      }
+      const items = [...localFiles.values()].map((entry) => toApiEntry(entry));
+      localListCompletedCount += 1;
+      await fulfillJson({ path: "", total: items.length, items });
+      return;
+    }
+    if (url.pathname === `/api/browse/${LOCAL_DRIVE_ID}/info`) {
+      const name = (url.searchParams.get("path") ?? "").replace(/^\/+/, "");
+      const entry = localFiles.get(name);
+      if (!entry) {
+        await fulfillJson({ detail: "Not found" }, 404);
+        return;
+      }
+      await fulfillJson(toApiEntry(entry));
+      return;
+    }
+    if (url.pathname === `/api/viewer/${LOCAL_DRIVE_ID}/download`) {
+      const name = (url.searchParams.get("path") ?? "").replace(/^\/+/, "");
+      const entry = localFiles.get(name);
+      if (!entry) {
+        await fulfillJson({ detail: "Not found" }, 404);
+        return;
+      }
+      await route.fulfill({
+        status: 200,
+        body: entry.content,
+        headers: setCorsHeaders(
+          { "Content-Type": "application/octet-stream", "X-Sambee-Source-Fingerprint": `fp-local-${name}-${entry.content.length}` },
+          origin
+        ),
+      });
+      return;
+    }
+    if (url.pathname === `/api/browse/${LOCAL_DRIVE_ID}/transfer-ws/v1/ticket`) {
+      await fulfillJson({ ticket: `local-ticket-${++ticketSeq}`, expires_in_seconds: 30, max_block_size: 1_048_576 });
+      return;
+    }
+    if (
+      request.method() === "DELETE" &&
+      (url.pathname === `/api/browse/${LOCAL_DRIVE_ID}/item` || url.pathname === `/api/browse/${LOCAL_DRIVE_ID}/file`)
+    ) {
+      const target = (url.searchParams.get("path") ?? "").replace(/^\/+/, "");
+      localFiles.delete(target);
+      await fulfillJson({ status: "deleted" });
+      return;
+    }
+    if (url.pathname === `/api/browse/${LOCAL_DRIVE_ID}/remove-verified-file`) {
+      const body = request.postDataJSON() as { path?: string };
+      localFiles.delete(String(body.path ?? "").replace(/^\/+/, ""));
+      await route.fulfill({ status: 204, headers: setCorsHeaders({}, origin) });
+      return;
+    }
+    if (url.pathname === `/api/browse/${LOCAL_DRIVE_ID}/archive/v2/relay/creation`) {
+      smbFiles.set(CREATED_ZIP_NAME, { name: CREATED_ZIP_NAME, content: Buffer.from("PK\x05\x06"), modifiedAt: "2026-10-01T12:10:00Z" });
+      await fulfillJson({ id: "zip-op-1", status: "completed", archive_path: CREATED_ZIP_NAME });
+      return;
+    }
+    if (url.pathname === `/api/browse/${LOCAL_DRIVE_ID}/remove`) {
+      const body = request.postDataJSON() as { path?: string };
+      localFiles.delete(String(body.path ?? "").replace(/^\/+/, ""));
+      await fulfillJson({ status: "deleted" });
+      return;
+    }
+    await fulfillJson({ detail: `Unmocked companion route: ${url.pathname}` }, 404);
+  });
+
   return {
     smbFiles,
     localFiles,
@@ -436,8 +497,14 @@ async function setupScrollFixture(
     setHoldNextLocalList: (gate: DeferredGate | null) => {
       holdLocalList = gate;
     },
+    setOnBeforeSmbTransferResult: (hook: (() => Promise<void>) | null) => {
+      onBeforeSmbTransferResult = hook;
+    },
     getSmbListCount: () => smbListCount,
+    getSmbListCompletedCount: () => smbListCompletedCount,
+    isSmbSubscribed: () => smbSubscribed,
     getLocalListCount: () => localListCount,
+    getLocalListCompletedCount: () => localListCompletedCount,
   };
 }
 
@@ -453,6 +520,20 @@ async function getScrollTop(page: Page, paneId: "left" | "right"): Promise<numbe
   return getPane(page, paneId)
     .locator('[data-testid="virtual-list"]')
     .evaluate((el) => el.scrollTop);
+}
+
+async function getRowHeight(page: Page, paneId: "left" | "right"): Promise<number> {
+  return getPane(page, paneId)
+    .locator('[data-file-row="true"]')
+    .first()
+    .evaluate((el) => el.getBoundingClientRect().height);
+}
+
+async function expectActiveFile(page: Page, paneId: "left" | "right", fileName: string): Promise<void> {
+  const escaped = fileName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const activeRow = getPane(page, paneId).locator('[data-file-row="true"] button[data-selected="true"]');
+  await expect(activeRow).toHaveCount(1);
+  await expect(activeRow).toHaveAttribute("aria-label", new RegExp(`(?:File|Folder): ${escaped}$`));
 }
 
 test.describe("production CI correctness", () => {
@@ -471,6 +552,7 @@ test.describe("production CI correctness", () => {
     await rightPane.locator('[data-testid="file-list-container"]').focus();
     await page.keyboard.press("End");
     await expect(rightPane.getByText(LAST_NAME)).toBeVisible();
+    await expectActiveFile(page, "right", LAST_NAME);
     const initialOffset = await getScrollTop(page, "right");
     expect(initialOffset).toBeGreaterThan(200);
     const initialListEl = await getVirtualListHandle(page, "right");
@@ -479,10 +561,24 @@ test.describe("production CI correctness", () => {
     await page.keyboard.press("Tab");
     await page.keyboard.press("End");
     await expect(leftPane.getByText(COPIED_NAME)).toBeVisible();
+    await expectActiveFile(page, "left", COPIED_NAME);
 
-    // Hold the completion refresh so the SMB notification refresh completes FIRST
+    // Wait until SMB directory subscription is acknowledged so directory_changed notifications are active
+    await expect.poll(() => fixture.isSmbSubscribed()).toBe(true);
+
+    const smbListsBeforeCopy = fixture.getSmbListCompletedCount();
     const holdCompletion = createGate();
-    fixture.setHoldNextSmbList(holdCompletion);
+
+    // Push SMB notification BEFORE the transfer finishes so notification refresh completes FIRST,
+    // then hold the copy completion refresh so we verify the list stays mounted throughout both.
+    fixture.setOnBeforeSmbTransferResult(async () => {
+      fixture.pushSmbDirectoryChanged("");
+      await expect.poll(() => fixture.getSmbListCompletedCount()).toBe(smbListsBeforeCopy + 1);
+      await expect(rightPane.getByText(COPIED_NAME)).toBeVisible();
+      expect(await getScrollTop(page, "right")).toBe(initialOffset);
+      await expectActiveFile(page, "right", LAST_NAME);
+      fixture.setHoldNextSmbList(holdCompletion);
+    });
 
     await page.keyboard.press("F5");
     const dialog = page.getByRole("dialog");
@@ -490,19 +586,25 @@ test.describe("production CI correctness", () => {
     await dialog.getByRole("button", { name: /copy/i }).click();
     await expect(dialog).toBeHidden();
 
-    // Wait for SMB notification to be pushed after copy completes
-    fixture.pushSmbDirectoryChanged("");
+    // Wait until copy completion refresh is in flight and verify list stays mounted during the request
+    await expect.poll(() => fixture.getSmbListCount()).toBe(smbListsBeforeCopy + 2);
+    const duringListEl = await getVirtualListHandle(page, "right");
+    expect(await page.evaluate(([a, b]) => a === b, [initialListEl, duringListEl])).toBe(true);
+    expect(await getScrollTop(page, "right")).toBe(initialOffset);
+
     holdCompletion.release();
+    await expect.poll(() => fixture.getSmbListCompletedCount()).toBe(smbListsBeforeCopy + 2);
 
     await expect(rightPane.getByText(COPIED_NAME)).toBeVisible();
     expect(await getScrollTop(page, "right")).toBe(initialOffset);
+    await expectActiveFile(page, "right", LAST_NAME);
     const afterListEl = await getVirtualListHandle(page, "right");
     expect(await page.evaluate(([a, b]) => a === b, [initialListEl, afterListEl])).toBe(true);
     await expect(leftPane.locator('[data-testid="file-list-container"]')).toBeFocused();
   });
 
   test(CI_SCROLL_REFRESH_CASES[1]!, async ({ context, page }) => {
-    await setupScrollFixture(context, {
+    const fixture = await setupScrollFixture(context, {
       localFiles: makeFileEntries("local", INITIAL_ROW_COUNT, [COPIED_NAME]),
       smbFiles: makeFileEntries("smb", INITIAL_ROW_COUNT, [LAST_NAME]),
     });
@@ -516,6 +618,7 @@ test.describe("production CI correctness", () => {
     await rightPane.locator('[data-testid="file-list-container"]').focus();
     await page.keyboard.press("End");
     await expect(rightPane.getByText(LAST_NAME)).toBeVisible();
+    await expectActiveFile(page, "right", LAST_NAME);
     const initialOffset = await getScrollTop(page, "right");
     expect(initialOffset).toBeGreaterThan(200);
     const initialListEl = await getVirtualListHandle(page, "right");
@@ -523,22 +626,36 @@ test.describe("production CI correctness", () => {
     await page.keyboard.press("Tab");
     await page.keyboard.press("End");
     await expect(leftPane.getByText(COPIED_NAME)).toBeVisible();
+
+    const smbListsBeforeCopy = fixture.getSmbListCompletedCount();
+    const holdCompletion = createGate();
+    fixture.setHoldNextSmbList(holdCompletion);
+
     await page.keyboard.press("F5");
     const dialog = page.getByRole("dialog");
     await expect(dialog).toBeVisible();
     await dialog.getByRole("button", { name: /copy/i }).click();
     await expect(dialog).toBeHidden();
 
+    await expect.poll(() => fixture.getSmbListCount()).toBe(smbListsBeforeCopy + 1);
+    const duringListEl = await getVirtualListHandle(page, "right");
+    expect(await page.evaluate(([a, b]) => a === b, [initialListEl, duringListEl])).toBe(true);
+    holdCompletion.release();
+    await expect.poll(() => fixture.getSmbListCompletedCount()).toBe(smbListsBeforeCopy + 1);
+
     await expect(rightPane.getByText(COPIED_NAME)).toBeVisible();
     expect(await getScrollTop(page, "right")).toBe(initialOffset);
+    await expectActiveFile(page, "right", LAST_NAME);
     const afterListEl = await getVirtualListHandle(page, "right");
     expect(await page.evaluate(([a, b]) => a === b, [initialListEl, afterListEl])).toBe(true);
     await expect(leftPane.locator('[data-testid="file-list-container"]')).toBeFocused();
   });
 
   test(CI_SCROLL_REFRESH_CASES[2]!, async ({ context, page }) => {
-    await setupScrollFixture(context, {
-      smbFiles: makeFileEntries("smb", INITIAL_ROW_COUNT, [MOVED_NAME]),
+    const smbEntries = makeFileEntries("smb", INITIAL_ROW_COUNT, [MOVED_NAME]);
+    const precedingSourceName = smbEntries.at(-2)!.name;
+    const fixture = await setupScrollFixture(context, {
+      smbFiles: smbEntries,
       localFiles: makeFileEntries("local", INITIAL_ROW_COUNT, [LAST_NAME]),
     });
 
@@ -551,14 +668,26 @@ test.describe("production CI correctness", () => {
     await rightPane.locator('[data-testid="file-list-container"]').focus();
     await page.keyboard.press("End");
     await expect(rightPane.getByText(LAST_NAME)).toBeVisible();
+    await expectActiveFile(page, "right", LAST_NAME);
     const rightInitialOffset = await getScrollTop(page, "right");
+    expect(rightInitialOffset).toBeGreaterThan(200);
     const rightListEl = await getVirtualListHandle(page, "right");
 
     await page.keyboard.press("Tab");
     await page.keyboard.press("End");
     await expect(leftPane.getByText(MOVED_NAME)).toBeVisible();
+    await expectActiveFile(page, "left", MOVED_NAME);
     const leftInitialOffset = await getScrollTop(page, "left");
+    expect(leftInitialOffset).toBeGreaterThan(200);
+    const leftRowHeight = await getRowHeight(page, "left");
     const leftListEl = await getVirtualListHandle(page, "left");
+
+    const localListsBefore = fixture.getLocalListCompletedCount();
+    const smbListsBefore = fixture.getSmbListCompletedCount();
+    const holdDest = createGate();
+    const holdSrc = createGate();
+    fixture.setHoldNextLocalList(holdDest);
+    fixture.setHoldNextSmbList(holdSrc);
 
     await page.keyboard.press("F6");
     const dialog = page.getByRole("dialog");
@@ -566,9 +695,23 @@ test.describe("production CI correctness", () => {
     await dialog.getByRole("button", { name: /move/i }).click();
     await expect(dialog).toBeHidden();
 
+    await expect.poll(() => fixture.getLocalListCount()).toBe(localListsBefore + 1);
+    await expect.poll(() => fixture.getSmbListCount()).toBe(smbListsBefore + 1);
+    expect(await page.evaluate(([a, b]) => a === b, [rightListEl, await getVirtualListHandle(page, "right")])).toBe(true);
+    expect(await page.evaluate(([a, b]) => a === b, [leftListEl, await getVirtualListHandle(page, "left")])).toBe(true);
+    holdDest.release();
+    holdSrc.release();
+    await expect.poll(() => fixture.getLocalListCompletedCount()).toBe(localListsBefore + 1);
+    await expect.poll(() => fixture.getSmbListCompletedCount()).toBe(smbListsBefore + 1);
+
     await expect(rightPane.getByText(MOVED_NAME)).toBeVisible();
     expect(await getScrollTop(page, "right")).toBe(rightInitialOffset);
-    expect(await getScrollTop(page, "left")).toBeLessThanOrEqual(leftInitialOffset);
+    await expectActiveFile(page, "right", LAST_NAME);
+
+    const leftAfterOffset = await getScrollTop(page, "left");
+    expect(leftAfterOffset).toBeGreaterThan(200);
+    expect(Math.abs(leftInitialOffset - leftAfterOffset - leftRowHeight)).toBeLessThanOrEqual(2);
+    await expectActiveFile(page, "left", precedingSourceName);
     expect(await page.evaluate(([a, b]) => a === b, [rightListEl, await getVirtualListHandle(page, "right")])).toBe(true);
     expect(await page.evaluate(([a, b]) => a === b, [leftListEl, await getVirtualListHandle(page, "left")])).toBe(true);
     await expect(leftPane.locator('[data-testid="file-list-container"]')).toBeFocused();
@@ -576,7 +719,7 @@ test.describe("production CI correctness", () => {
 });
 
 test("preserves destination scroll offset and active file when creating a ZIP", async ({ context, page }) => {
-  await setupScrollFixture(context, {
+  const fixture = await setupScrollFixture(context, {
     localFiles: makeFileEntries("local", INITIAL_ROW_COUNT, ["source.txt"]),
     smbFiles: makeFileEntries("smb", INITIAL_ROW_COUNT, [LAST_NAME]),
   });
@@ -590,12 +733,19 @@ test("preserves destination scroll offset and active file when creating a ZIP", 
   await rightPane.locator('[data-testid="file-list-container"]').focus();
   await page.keyboard.press("End");
   await expect(rightPane.getByText(LAST_NAME)).toBeVisible();
+  await expectActiveFile(page, "right", LAST_NAME);
   const initialOffset = await getScrollTop(page, "right");
+  expect(initialOffset).toBeGreaterThan(200);
   const initialListEl = await getVirtualListHandle(page, "right");
 
   await page.keyboard.press("Tab");
   await page.keyboard.press("End");
   await expect(leftPane.getByText("source.txt")).toBeVisible();
+
+  const smbListsBefore = fixture.getSmbListCompletedCount();
+  const holdRefresh = createGate();
+  fixture.setHoldNextSmbList(holdRefresh);
+
   await page.keyboard.press("Alt+F5");
   const dialog = page.getByRole("dialog");
   await expect(dialog).toBeVisible();
@@ -603,8 +753,14 @@ test("preserves destination scroll offset and active file when creating a ZIP", 
   await dialog.getByRole("button", { name: /create archive/i }).click();
   await expect(dialog).toBeHidden();
 
+  await expect.poll(() => fixture.getSmbListCount()).toBe(smbListsBefore + 1);
+  expect(await page.evaluate(([a, b]) => a === b, [initialListEl, await getVirtualListHandle(page, "right")])).toBe(true);
+  holdRefresh.release();
+  await expect.poll(() => fixture.getSmbListCompletedCount()).toBe(smbListsBefore + 1);
+
   await expect(rightPane.getByText(CREATED_ZIP_NAME)).toBeVisible();
   expect(await getScrollTop(page, "right")).toBe(initialOffset);
+  await expectActiveFile(page, "right", LAST_NAME);
   expect(await page.evaluate(([a, b]) => a === b, [initialListEl, await getVirtualListHandle(page, "right")])).toBe(true);
   await expect(leftPane.locator('[data-testid="file-list-container"]')).toBeFocused();
 });
@@ -613,7 +769,7 @@ test("keeps list mounted and activates preceding file when deleting the last fil
   const entries = makeFileEntries("local", INITIAL_ROW_COUNT);
   const lastEntry = entries.at(-1)!;
   const prevEntry = entries.at(-2)!;
-  await setupScrollFixture(context, { localFiles: entries, smbFiles: [] });
+  const fixture = await setupScrollFixture(context, { localFiles: entries, smbFiles: [] });
 
   await page.goto("/browse/local/c");
   const leftPane = getPane(page, "left");
@@ -622,8 +778,15 @@ test("keeps list mounted and activates preceding file when deleting the last fil
   await leftPane.locator('[data-testid="file-list-container"]').focus();
   await page.keyboard.press("End");
   await expect(leftPane.getByText(lastEntry.name)).toBeVisible();
+  await expectActiveFile(page, "left", lastEntry.name);
   const initialOffset = await getScrollTop(page, "left");
+  expect(initialOffset).toBeGreaterThan(200);
+  const rowHeight = await getRowHeight(page, "left");
   const initialListEl = await getVirtualListHandle(page, "left");
+
+  const localListsBefore = fixture.getLocalListCompletedCount();
+  const holdRefresh = createGate();
+  fixture.setHoldNextLocalList(holdRefresh);
 
   await page.keyboard.press("Delete");
   const dialog = page.getByRole("dialog");
@@ -631,9 +794,17 @@ test("keeps list mounted and activates preceding file when deleting the last fil
   await dialog.getByRole("button", { name: /delete/i }).click();
   await expect(dialog).toBeHidden();
 
+  await expect.poll(() => fixture.getLocalListCount()).toBe(localListsBefore + 1);
+  expect(await page.evaluate(([a, b]) => a === b, [initialListEl, await getVirtualListHandle(page, "left")])).toBe(true);
+  holdRefresh.release();
+  await expect.poll(() => fixture.getLocalListCompletedCount()).toBe(localListsBefore + 1);
+
   await expect(leftPane.getByText(lastEntry.name)).toBeHidden();
   await expect(leftPane.getByText(prevEntry.name)).toBeVisible();
-  expect(await getScrollTop(page, "left")).toBeLessThanOrEqual(initialOffset);
+  const afterOffset = await getScrollTop(page, "left");
+  expect(afterOffset).toBeGreaterThan(200);
+  expect(Math.abs(initialOffset - afterOffset - rowHeight)).toBeLessThanOrEqual(2);
+  await expectActiveFile(page, "left", prevEntry.name);
   expect(await page.evaluate(([a, b]) => a === b, [initialListEl, await getVirtualListHandle(page, "left")])).toBe(true);
 });
 
@@ -649,12 +820,22 @@ test("preserves scroll offset and active file on Ctrl+R in a local-drive folder"
   await leftPane.locator('[data-testid="file-list-container"]').focus();
   await page.keyboard.press("End");
   await expect(leftPane.getByText(lastEntry.name)).toBeVisible();
+  await expectActiveFile(page, "left", lastEntry.name);
   const initialOffset = await getScrollTop(page, "left");
+  expect(initialOffset).toBeGreaterThan(200);
   const initialListEl = await getVirtualListHandle(page, "left");
-  const callsBefore = fixture.getLocalListCount();
+  const callsBefore = fixture.getLocalListCompletedCount();
+
+  const holdRefresh = createGate();
+  fixture.setHoldNextLocalList(holdRefresh);
 
   await page.keyboard.press("Control+r");
-  await expect.poll(() => fixture.getLocalListCount()).toBeGreaterThan(callsBefore);
+  await expect.poll(() => fixture.getLocalListCount()).toBe(callsBefore + 1);
+  expect(await page.evaluate(([a, b]) => a === b, [initialListEl, await getVirtualListHandle(page, "left")])).toBe(true);
+  holdRefresh.release();
+  await expect.poll(() => fixture.getLocalListCompletedCount()).toBe(callsBefore + 1);
+
   expect(await getScrollTop(page, "left")).toBe(initialOffset);
+  await expectActiveFile(page, "left", lastEntry.name);
   expect(await page.evaluate(([a, b]) => a === b, [initialListEl, await getVirtualListHandle(page, "left")])).toBe(true);
 });

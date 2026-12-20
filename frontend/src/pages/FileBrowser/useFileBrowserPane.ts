@@ -992,6 +992,7 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
   const pendingSelectedFilesRestoreRef = React.useRef<Set<string> | null>(null);
   const lastAppliedRouteSyncTokenRef = React.useRef<number>(0);
   const routeLocationResolutionIdRef = React.useRef<number>(0);
+  const pendingRouteResolutionRef = React.useRef<{ id: number; connectionId: string } | null>(null);
   const lastForceReloadRef = React.useRef<number>(0);
   const onResolveRouteLocationRef = React.useRef(onResolveRouteLocation);
 
@@ -1570,14 +1571,18 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
             { error, connectionId: targetConnectionId, archivePath: location.archivePath, virtualPath: location.virtualPath },
             "browser"
           );
-          if (!append) {
+          if (append) {
+            failedNavigationRetryRef.current = () => {
+              void loadArchiveFilesRef.current?.(location, true);
+            };
+          } else {
             hasArchiveListingRef.current = false;
+            archiveLoadFailedRef.current = true;
+            setArchiveLoadFailed(true);
+            failedNavigationRetryRef.current = () => {
+              void loadArchiveFilesRef.current?.(location, false);
+            };
           }
-          archiveLoadFailedRef.current = true;
-          setArchiveLoadFailed(true);
-          failedNavigationRetryRef.current = () => {
-            void loadArchiveFilesRef.current?.(location, false);
-          };
           setError(ARCHIVE_LOAD_ERROR);
         }
       } finally {
@@ -4363,6 +4368,35 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
     navigationAbortRef.current?.abort();
     navigationAbortRef.current = null;
     directoryLoadAbortRef.current?.abort();
+    const targetCatalogState = getCatalogStateRef.current?.(targetConnectionId);
+    if (targetCatalogState && targetCatalogState.status !== "ready") {
+      commit();
+      if (
+        activeTabIdRef.current !== originatingTabId ||
+        connectionIdRef.current !== targetConnectionId ||
+        currentPathRef.current !== targetPath ||
+        archiveLocationRef.current !== null
+      ) {
+        return;
+      }
+      setNavigationPending(false);
+      setItems([]);
+      hasPhysicalListingRef.current = false;
+      setMonitoredLocation(null);
+      if (targetCatalogState.status === "pending") {
+        loadingRef.current = true;
+        setLoading(true);
+        setError(null);
+      } else {
+        loadingRef.current = false;
+        setLoading(false);
+        identifyFailedTarget(targetConnectionId, targetPath);
+        failedNavigationRetryRef.current = targetCatalogState.onRetry;
+        setErrorSeverity("error");
+        setError(targetCatalogState.error);
+      }
+      return;
+    }
     const cached = directoryCache.current.get(`${targetConnectionId}:${targetPath}`);
     const cacheAge = cached ? Date.now() - cached.timestamp : Number.POSITIVE_INFINITY;
     if (cached && cacheAge < DIRECTORY_CACHE_STALE_MAX_AGE_MS && pendingRecentDirectoryRecordRef.current === null) {
@@ -4764,6 +4798,7 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
       latestLocalActivationRequestIdRef.current += 1;
       latestVirtualActivationIdRef.current += 1;
       routeLocationResolutionIdRef.current += 1;
+      pendingRouteResolutionRef.current = null;
       archiveLoadingMoreRef.current = false;
       setArchiveLoadingMore(false);
       setNavigationPending(false);
@@ -5213,6 +5248,13 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
 
       if (pendingNavigationTargetRef.current && matchesConnectionScope(pendingNavigationTargetRef.current.connectionId, scope)) {
         pendingNavigationTargetRef.current = null;
+        navigationAbortRef.current?.abort();
+        navigationAbortRef.current = null;
+        setNavigationPending(false);
+      }
+      if (pendingRouteResolutionRef.current && matchesConnectionScope(pendingRouteResolutionRef.current.connectionId, scope)) {
+        routeLocationResolutionIdRef.current += 1;
+        pendingRouteResolutionRef.current = null;
       }
       if (pendingLocationRef.current && matchesConnectionScope(pendingLocationRef.current.connectionId, scope)) {
         pendingLocationRef.current = null;
@@ -5263,6 +5305,7 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
         latestLocalActivationRequestIdRef.current += 1;
         latestVirtualActivationIdRef.current += 1;
         routeLocationResolutionIdRef.current += 1;
+        pendingRouteResolutionRef.current = null;
         setNavigationPending(false);
 
         hasPhysicalListingRef.current = false;
@@ -5428,18 +5471,38 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
         connectionIdRef.current === nextConnectionId &&
         joinRoutePath(archiveLocationRef.current.archivePath, archiveLocationRef.current.virtualPath) === normalizedPath;
       if (isSameResolvedArchive) {
+        navigationAbortRef.current?.abort();
+        navigationAbortRef.current = null;
+        if (pendingRouteResolutionRef.current) {
+          routeLocationResolutionIdRef.current += 1;
+          pendingRouteResolutionRef.current = null;
+        }
         return;
       }
 
       navigationAbortRef.current?.abort();
+      navigationAbortRef.current = null;
       const resolutionId = routeLocationResolutionIdRef.current + 1;
       routeLocationResolutionIdRef.current = resolutionId;
+      pendingRouteResolutionRef.current = null;
 
-      const hasArchiveCandidate = normalizedPath
-        .split("/")
-        .filter(Boolean)
-        .some((_, index, segments) => providerRegistry.getVirtualProviderIdForFilename(segments.slice(0, index + 1).join("/")) !== null);
-      if (!hasArchiveCandidate) {
+      const targetCatalogState = nextConnectionId ? getCatalogStateRef.current?.(nextConnectionId) : undefined;
+      const segments = normalizedPath.split("/").filter(Boolean);
+      let archiveCandidate: ArchiveLocation | null = null;
+      for (let index = 0; index < segments.length; index += 1) {
+        const candidatePath = segments.slice(0, index + 1).join("/");
+        const providerId = providerRegistry.getVirtualProviderIdForFilename(candidatePath);
+        if (providerId) {
+          archiveCandidate = {
+            providerId,
+            archivePath: candidatePath,
+            virtualPath: segments.slice(index + 1).join("/"),
+          };
+          break;
+        }
+      }
+
+      if (!archiveCandidate) {
         if (
           nextConnectionId &&
           hasPhysicalListingRef.current &&
@@ -5451,13 +5514,57 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
           return;
         }
         applyResolvedLocation(nextConnectionId, normalizedPath, null);
+        if (targetCatalogState && targetCatalogState.status !== "ready") {
+          setItems([]);
+          hasPhysicalListingRef.current = false;
+          setMonitoredLocation(null);
+          if (targetCatalogState.status === "pending") {
+            loadingRef.current = true;
+            setLoading(true);
+            setError(null);
+          } else {
+            loadingRef.current = false;
+            setLoading(false);
+            identifyFailedTarget(nextConnectionId, normalizedPath);
+            failedNavigationRetryRef.current = targetCatalogState.onRetry;
+            setErrorSeverity("error");
+            setError(targetCatalogState.error);
+          }
+        }
+        return;
+      }
+
+      if (targetCatalogState && targetCatalogState.status !== "ready") {
+        applyResolvedLocation(nextConnectionId, getBrowseParentPath(archiveCandidate.archivePath), archiveCandidate);
+        setItems([]);
+        hasArchiveListingRef.current = false;
+        setMonitoredLocation(null);
+        if (targetCatalogState.status === "pending") {
+          archiveLoadFailedRef.current = false;
+          setArchiveLoadFailed(false);
+          loadingRef.current = true;
+          setLoading(true);
+          setError(null);
+        } else {
+          archiveLoadFailedRef.current = true;
+          setArchiveLoadFailed(true);
+          loadingRef.current = false;
+          setLoading(false);
+          failedNavigationRetryRef.current = targetCatalogState.onRetry;
+          setErrorSeverity("error");
+          setError(targetCatalogState.error);
+        }
         return;
       }
 
       latestLocalActivationRequestIdRef.current += 1;
+      pendingRouteResolutionRef.current = { id: resolutionId, connectionId: nextConnectionId };
 
       void resolveRouteLocation(nextConnectionId, normalizedPath)
         .then((resolvedLocation) => {
+          if (pendingRouteResolutionRef.current?.id === resolutionId) {
+            pendingRouteResolutionRef.current = null;
+          }
           if (resolutionId !== routeLocationResolutionIdRef.current || activeTabIdRef.current !== originatingTabId) {
             return;
           }
@@ -5468,6 +5575,9 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
           }
         })
         .catch((error: unknown) => {
+          if (pendingRouteResolutionRef.current?.id === resolutionId) {
+            pendingRouteResolutionRef.current = null;
+          }
           if (
             resolutionId !== routeLocationResolutionIdRef.current ||
             activeTabIdRef.current !== originatingTabId ||
@@ -5484,6 +5594,7 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
       applyActivatedTabSession,
       applyResolvedLocation,
       captureActiveTabSessionIntoCollection,
+      identifyFailedTarget,
       maxInactiveRetainedTabListings,
       providerRegistry,
       resolveRouteLocation,

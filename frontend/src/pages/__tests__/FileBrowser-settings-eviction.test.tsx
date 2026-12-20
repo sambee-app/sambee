@@ -302,23 +302,23 @@ describe("FileBrowser — Settings Change Eviction, Scoped Refresh, and Recovery
     expect(conn2CallsAfter).toBe(conn2CallsBefore);
   });
 
-  it("evicts inactive tabs and Undo Close Tab records and clears selection on settings change", async () => {
+  it("evicts inactive tabs and clears selection and anchor on settings change", async () => {
     let conn1Fetch = 0;
     vi.mocked(api.listDirectory).mockImplementation(async (connId, path = "") => {
       if (connId === "conn-1") {
         conn1Fetch += 1;
-        return makeListing(path, ["shared.txt"]);
+        return makeListing(path, ["alpha.txt", "beta.txt", "gamma.txt"]);
       }
       return makeListing(path, ["other.txt"]);
     });
 
     const { router } = await renderBrowserAndFlush("/browse/smb/test-server-1");
-    await screen.findAllByText("shared.txt");
+    await screen.findAllByText("alpha.txt");
 
-    // Select shared.txt, open a second tab on conn-2, then close nothing yet
-    const row = screen.getByTestId("file-list-container").querySelector<HTMLButtonElement>('button[aria-label*="shared.txt"]');
-    expect(row).not.toBeNull();
-    fireEvent.click(row!);
+    // Select alpha.txt via the row selection checkbox and verify selection is active
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select: alpha.txt" }));
+    expect(screen.getAllByText("1 item selected").length).toBeGreaterThan(0);
+
     fireEvent.click(screen.getByTestId("pane-tab-add-left"));
     await waitFor(() => expect(screen.getAllByTestId(/^pane-tab-item-left-/)).toHaveLength(2));
     await act(async () => {
@@ -333,21 +333,37 @@ describe("FileBrowser — Settings Change Eviction, Scoped Refresh, and Recovery
       await Promise.resolve();
     });
 
-    // Reactivate tab 1 (conn-1) — must fetch fresh listing and must NOT restore old selection
+    // Reactivate tab 1 (conn-1) — must fetch fresh listing and must NOT restore old selection or anchor
     fireEvent.click(within(screen.getByTestId("pane-tab-item-left-0")).getAllByRole("button")[0]!);
     await waitFor(() => expect(conn1Fetch).toBeGreaterThan(conn1CallsBefore));
-    await screen.findAllByText("shared.txt");
-    expect(screen.queryByText(/1 selected/i)).not.toBeInTheDocument();
+    await screen.findAllByText("alpha.txt");
+    expect(screen.queryByText(/item.*selected/i)).not.toBeInTheDocument();
+
+    // Shift-clicking gamma.txt must select only gamma.txt (old anchor alpha.txt was cleared)
+    await act(async () => {
+      fireEvent.click(screen.getByRole("checkbox", { name: "Select: gamma.txt" }), { shiftKey: true });
+      await Promise.resolve();
+    });
+    expect(screen.getAllByText("1 item selected").length).toBeGreaterThan(0);
   });
 
-  it("closes affected Live Search tabs and keeps unrelated searches open", async () => {
-    let abortConn1!: AbortSignal;
+  it("closes active and inactive affected Live Search tabs, reloads replacement folder, and keeps unrelated searches open", async () => {
+    const conn1Aborts: AbortSignal[] = [];
     let publishConn1!: (record: FilesystemSearchRecord) => void;
-    let abortConn2!: AbortSignal;
+    let abortConn2: AbortSignal | undefined;
+    let conn1Fetches = 0;
+
+    vi.mocked(api.listDirectory).mockImplementation(async (connId, path = "") => {
+      if (connId === "conn-1") {
+        conn1Fetches += 1;
+        return makeListing(path, [`conn1-v${conn1Fetches}.txt`]);
+      }
+      return makeListing(path, ["conn2-file.txt"]);
+    });
 
     vi.mocked(api.startFilesystemSearch).mockImplementation((request, signal, onRecord) => {
       if (request.source.id === "conn-1") {
-        abortConn1 = signal;
+        conn1Aborts.push(signal);
         publishConn1 = onRecord;
       } else {
         abortConn2 = signal;
@@ -356,22 +372,47 @@ describe("FileBrowser — Settings Change Eviction, Scoped Refresh, and Recovery
     });
 
     await renderBrowserAndFlush("/browse/smb/test-server-1?p2=smb%2Ftest-server-2&active=1");
-    await screen.findAllByText("Documents");
+    await screen.findAllByText("conn1-v1.txt");
+    await screen.findAllByText("conn2-file.txt");
 
-    // Start live search on left pane (conn-1)
     const user = userEvent.setup();
-    act(() => screen.getAllByTestId("file-list-container")[0]!.focus());
-    await user.keyboard("/");
-    const searchInput = await screen.findByPlaceholderText("Search files and folders");
-    await user.type(searchInput, "report{Enter}");
-    await waitFor(() => expect(abortConn1).toBeDefined());
+    const lists = screen.getAllByTestId("file-list-container");
 
-    // Change conn-1 — matching search tab closes and stream aborts
+    // Start first Live Search on left pane (conn-1) -> becomes inactive once we start a second search
+    act(() => lists[0]!.focus());
+    await user.keyboard("/");
+    const searchInput1 = await screen.findByPlaceholderText("Search files and folders");
+    await user.type(searchInput1, "first{Enter}");
+    await waitFor(() => expect(conn1Aborts).toHaveLength(1));
+
+    // Start second Live Search on left pane (conn-1) -> active matching search (first search is now inactive)
+    await user.keyboard("/");
+    const searchInput2 = await screen.findByPlaceholderText("Search files and folders");
+    await user.clear(searchInput2);
+    await user.type(searchInput2, "second{Enter}");
+    await waitFor(() => expect(conn1Aborts).toHaveLength(2));
+
+    // Start unrelated Live Search on right pane (conn-2)
+    act(() => screen.getAllByTestId("file-list-container")[1]!.focus());
+    await user.keyboard("/");
+    const rightSearchInput = await screen.findByPlaceholderText("Search files and folders");
+    await user.clear(rightSearchInput);
+    await user.type(rightSearchInput, "unrelated{Enter}");
+    await waitFor(() => expect(abortConn2).toBeDefined());
+
+    const conn1FetchesBefore = conn1Fetches;
+
+    // Edit conn-1 — both active and inactive conn-1 searches close, replacement folder tab reloads, conn-2 search stays open
     await act(async () => {
       emitSettingsChange?.({ kind: "smb", connectionId: "conn-1" });
       await Promise.resolve();
     });
-    expect(abortConn1.aborted).toBe(true);
+
+    expect(conn1Aborts[0]!.aborted).toBe(true);
+    expect(conn1Aborts[1]!.aborted).toBe(true);
+    expect(abortConn2!.aborted).toBe(false);
+    await waitFor(() => expect(conn1Fetches).toBeGreaterThan(conn1FetchesBefore));
+    await screen.findAllByText(`conn1-v${conn1Fetches}.txt`);
 
     // Late batch from aborted search must not restore rows
     await act(async () => {
@@ -387,7 +428,6 @@ describe("FileBrowser — Settings Change Eviction, Scoped Refresh, and Recovery
       await Promise.resolve();
     });
     expect(screen.queryByText("late-search-hit.txt")).not.toBeInTheDocument();
-    expect(abortConn2).toBeUndefined();
   });
 
   it("does not trigger Companion probes or re-resolve an unrelated empty local ZIP during an SMB edit", async () => {
@@ -510,7 +550,7 @@ describe("FileBrowser — Settings Change Eviction, Scoped Refresh, and Recovery
     expect(vi.mocked(api.listDirectory).mock.calls.filter(([id]) => id === "conn-2").length).toBe(conn2CallsBefore);
   });
 
-  it("evicts all local drives on unpair without reloading SMB panes or offering removed drives as fallback", async () => {
+  it("evicts all local drives and applies removal fallback on confirmed unpair even when status probe fails", async () => {
     const drives = [
       { id: "c", name: "Drive C", drive_type: "fixed" as const },
       { id: "d", name: "Drive D", drive_type: "fixed" as const },
@@ -519,7 +559,7 @@ describe("FileBrowser — Settings Change Eviction, Scoped Refresh, and Recovery
     vi.mocked(companion.refreshFresh).mockResolvedValueOnce({ ok: false, status: "unavailable" });
     vi.mocked(api.listDirectory).mockImplementation(async (connId, path = "") => makeListing(path, [`${connId}-row.txt`]));
 
-    await renderBrowserAndFlush("/browse/smb/test-server-1?p2=local%2Fc&active=1");
+    const { router } = await renderBrowserAndFlush("/browse/smb/test-server-1?p2=local%2Fc&active=1");
     await screen.findAllByText("conn-1-row.txt");
     await screen.findAllByText("local-drive:c-row.txt");
 
@@ -530,10 +570,12 @@ describe("FileBrowser — Settings Change Eviction, Scoped Refresh, and Recovery
     });
 
     expect(companion.refreshFresh).toHaveBeenCalledWith({ clearDrives: true });
+    // Confirmed unpairing applies fallback (closes removed right local pane) instead of leaving a failed catalog alert
+    await waitFor(() => expect(new URLSearchParams(router.state.location.search).get("p2")).toBeNull());
     expect(screen.getAllByText("conn-1-row.txt").length).toBeGreaterThan(0);
     expect(screen.queryByText("local-drive:c-row.txt")).not.toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(vi.mocked(api.listDirectory).mock.calls.filter(([id]) => id === "conn-1").length).toBe(smbCallsBefore);
-    expect(await screen.findByRole("alert")).toBeInTheDocument();
   });
 
   it("invalidates a recent inactive duplicate folder tab on Delete with notifications disabled", async () => {
@@ -610,17 +652,16 @@ describe("FileBrowser — Settings Change Eviction, Scoped Refresh, and Recovery
 
   it("clears selection and anchor on a matching Undo Close Tab record when settings change", async () => {
     vi.mocked(api.listDirectory).mockImplementation(async (connId, path = "") =>
-      connId === "conn-1" ? makeListing(path, ["alpha.txt", "beta.txt"]) : makeListing(path, ["other.txt"])
+      connId === "conn-1" ? makeListing(path, ["alpha.txt", "beta.txt", "gamma.txt"]) : makeListing(path, ["other.txt"])
     );
 
     const user = userEvent.setup();
     const { router } = await renderBrowserAndFlush("/browse/smb/test-server-1");
     await screen.findAllByText("alpha.txt");
 
-    // Select alpha.txt
-    const alphaRow = screen.getByTestId("file-list-container").querySelector<HTMLButtonElement>('button[aria-label*="alpha.txt"]');
-    expect(alphaRow).not.toBeNull();
-    fireEvent.click(alphaRow!);
+    // Select alpha.txt via checkbox and confirm selection before closing tab
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select: alpha.txt" }));
+    expect(screen.getAllByText("1 item selected").length).toBeGreaterThan(0);
 
     // Open a second tab on conn-2, then close tab 1 (conn-1) so it goes to Undo Close Tab
     fireEvent.click(screen.getByTestId("pane-tab-add-left"));
@@ -643,7 +684,14 @@ describe("FileBrowser — Settings Change Eviction, Scoped Refresh, and Recovery
     // Undo close tab — same-named files reload with NO stale selection or anchor
     await user.click(undoBtn);
     await screen.findAllByText("alpha.txt");
-    expect(screen.queryByText(/1 selected/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/item.*selected/i)).not.toBeInTheDocument();
+
+    // Shift-clicking gamma.txt selects only gamma.txt (old anchor alpha.txt was cleared)
+    await act(async () => {
+      fireEvent.click(screen.getByRole("checkbox", { name: "Select: gamma.txt" }), { shiftKey: true });
+      await Promise.resolve();
+    });
+    expect(screen.getAllByText("1 item selected").length).toBeGreaterThan(0);
   });
 
   it("does not apply catalog failure to an unrelated tab activated while catalog refresh is pending", async () => {
@@ -683,5 +731,350 @@ describe("FileBrowser — Settings Change Eviction, Scoped Refresh, and Recovery
     expect(screen.getAllByText("two.txt").length).toBeGreaterThan(0);
     // And top-level notification with Retry is surfaced because no active pane shows conn-1
     expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+  });
+
+  it("does not re-resolve an unrelated LOADING local ZIP during an SMB edit", async () => {
+    const companion = mockCompanionState();
+    const pendingLocalZip = deferred<ReturnType<typeof makeArchiveListing>>();
+    let localZipCalls = 0;
+
+    vi.mocked(api.getFileInfo).mockResolvedValue({
+      name: "slow.zip",
+      path: "slow.zip",
+      type: FileType.FILE,
+      size: 100,
+      is_readable: true,
+      is_hidden: false,
+    } as FileEntry);
+    vi.mocked(api.listArchiveDirectory).mockImplementation((connId) => {
+      if (connId === "local-drive:c") {
+        localZipCalls += 1;
+        // First call is route resolution; second call is pane archive load (held pending)
+        if (localZipCalls === 1) return Promise.resolve(makeArchiveListing("slow.zip", ["local-item.txt"]));
+        return pendingLocalZip.promise;
+      }
+      return Promise.resolve(makeArchiveListing("slow.zip", ["smb-item.txt"]));
+    });
+
+    await renderBrowserAndFlush("/browse/smb/test-server-1/slow.zip?p2=local%2Fc%2Fslow.zip&active=1");
+    await screen.findAllByText("smb-item.txt");
+    await waitFor(() => expect(localZipCalls).toBe(2));
+
+    const getInfoBefore = vi.mocked(api.getFileInfo).mock.calls.length;
+    const smbZipBefore = vi.mocked(api.listArchiveDirectory).mock.calls.filter(([id]) => id === "conn-1").length;
+    vi.mocked(companion.refreshFresh).mockClear();
+
+    act(() => {
+      emitSettingsChange?.({ kind: "smb", connectionId: "conn-1" });
+    });
+
+    await waitFor(() =>
+      expect(vi.mocked(api.listArchiveDirectory).mock.calls.filter(([id]) => id === "conn-1").length).toBe(smbZipBefore + 1)
+    );
+    expect(localZipCalls).toBe(2);
+    expect(vi.mocked(api.getFileInfo).mock.calls.length).toBe(getInfoBefore);
+    expect(vi.mocked(companion.refreshFresh)).not.toHaveBeenCalled();
+
+    // Resolving the original in-flight local ZIP load completes cleanly
+    await act(async () => {
+      pendingLocalZip.resolve(makeArchiveListing("slow.zip", ["local-item.txt"]));
+      await Promise.resolve();
+    });
+    await screen.findAllByText("local-item.txt");
+  });
+
+  it("evicts an inactive retained ZIP tab and clears its selection and anchor on settings change", async () => {
+    let zipFetches = 0;
+    vi.mocked(api.getFileInfo).mockResolvedValue({
+      name: "bundle.zip",
+      path: "bundle.zip",
+      type: FileType.FILE,
+      size: 100,
+      is_readable: true,
+      is_hidden: false,
+    } as FileEntry);
+    vi.mocked(api.listArchiveDirectory).mockImplementation(async () => {
+      zipFetches += 1;
+      return makeArchiveListing("bundle.zip", ["alpha.txt", "beta.txt", "gamma.txt"]);
+    });
+    vi.mocked(api.listDirectory).mockImplementation(async (_connId, path = "") => makeListing(path, ["other.txt"]));
+
+    const { router } = await renderBrowserAndFlush("/browse/smb/test-server-1/bundle.zip");
+    await screen.findAllByText("alpha.txt");
+
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select: alpha.txt" }));
+    expect(screen.getAllByText("1 item selected").length).toBeGreaterThan(0);
+
+    fireEvent.click(screen.getByTestId("pane-tab-add-left"));
+    await waitFor(() => expect(screen.getAllByTestId(/^pane-tab-item-left-/)).toHaveLength(2));
+    await act(async () => {
+      await router.navigate("/browse/smb/test-server-2");
+    });
+    await screen.findAllByText("other.txt");
+
+    const fetchesBefore = zipFetches;
+    await act(async () => {
+      emitSettingsChange?.({ kind: "smb", connectionId: "conn-1" });
+      await Promise.resolve();
+    });
+
+    fireEvent.click(within(screen.getByTestId("pane-tab-item-left-0")).getAllByRole("button")[0]!);
+    await waitFor(() => expect(zipFetches).toBeGreaterThan(fetchesBefore));
+    await screen.findAllByText("alpha.txt");
+    expect(screen.queryByText(/item.*selected/i)).not.toBeInTheDocument();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("checkbox", { name: "Select: gamma.txt" }), { shiftKey: true });
+      await Promise.resolve();
+    });
+    expect(screen.getAllByText("1 item selected").length).toBeGreaterThan(0);
+  });
+
+  it("clears recovery snapshot on local pairing change and on failed listing refresh across remounts", async () => {
+    const companion = mockCompanionState();
+    saveBrowserRecoverySnapshot({
+      savedAt: Date.now(),
+      routeUrl: "/browse/local/c",
+      activePaneId: "left",
+      paneMode: "single",
+      connections: mockConnections,
+      left: {
+        connectionId: "local-drive:c",
+        path: "",
+        items: [{ name: "stale-local.txt", path: "stale-local.txt", type: FileType.FILE, size: 5, is_readable: true, is_hidden: false }],
+        sortBy: "name",
+        sortDirection: "asc",
+        focusedIndex: 0,
+        focusedFileName: "stale-local.txt",
+        selectedFileNames: ["stale-local.txt"],
+        viewInfo: null,
+        scrollOffset: 0,
+      },
+      right: null,
+    });
+
+    vi.mocked(api.listDirectory).mockImplementation(async (_connId, path = "") => makeListing(path, ["fresh-local.txt"]));
+    const localMount = await renderBrowserAndFlush("/browse/local/c");
+    await screen.findAllByText("stale-local.txt");
+
+    const pendingProbe = deferred<CompanionProbeOutcome>();
+    vi.mocked(companion.refreshFresh).mockReturnValueOnce(pendingProbe.promise);
+    act(() => {
+      emitSettingsChange?.({ kind: "local-drives", action: "paired" });
+    });
+
+    localMount.unmount();
+    cleanup();
+    await renderBrowserAndFlush("/browse/local/c");
+    expect(screen.queryByText("stale-local.txt")).not.toBeInTheDocument();
+    await screen.findAllByText("fresh-local.txt");
+    cleanup();
+
+    // Failed listing refresh after SMB catalog succeeds must also leave snapshot cleared across remount
+    saveBrowserRecoverySnapshot({
+      savedAt: Date.now(),
+      routeUrl: "/browse/smb/test-server-1",
+      activePaneId: "left",
+      paneMode: "single",
+      connections: mockConnections,
+      left: {
+        connectionId: "conn-1",
+        path: "",
+        items: [{ name: "stale-smb.txt", path: "stale-smb.txt", type: FileType.FILE, size: 5, is_readable: true, is_hidden: false }],
+        sortBy: "name",
+        sortDirection: "asc",
+        focusedIndex: 0,
+        focusedFileName: "stale-smb.txt",
+        selectedFileNames: ["stale-smb.txt"],
+        viewInfo: null,
+        scrollOffset: 0,
+      },
+      right: null,
+    });
+
+    let failNext = true;
+    vi.mocked(api.listDirectory).mockImplementation(async (_connId, path = "") => {
+      if (failNext) {
+        failNext = false;
+        throw { response: { status: 500, data: { detail: "Share unavailable" } } };
+      }
+      return makeListing(path, ["recovered-smb.txt"]);
+    });
+
+    const smbMount = await renderBrowserAndFlush("/browse/smb/test-server-1");
+    await screen.findAllByText("stale-smb.txt");
+
+    await act(async () => {
+      emitSettingsChange?.({ kind: "smb", connectionId: "conn-1" });
+      await Promise.resolve();
+    });
+    await screen.findByRole("alert");
+    expect(loadBrowserRecoverySnapshot("/browse/smb/test-server-1")).toBeNull();
+
+    smbMount.unmount();
+    cleanup();
+    await renderBrowserAndFlush("/browse/smb/test-server-1");
+    expect(screen.queryByText("stale-smb.txt")).not.toBeInTheDocument();
+    await screen.findAllByText("recovered-smb.txt");
+  });
+
+  it("reloads a retained hidden right pane after an SMB edit instead of leaving a spinner when reopened", async () => {
+    let conn2Version = 0;
+    vi.mocked(api.listDirectory).mockImplementation(async (connId, path = "") => {
+      if (connId === "conn-2") {
+        conn2Version += 1;
+        return makeListing(path, [`conn2-v${conn2Version}.txt`]);
+      }
+      return makeListing(path, ["conn1-file.txt"]);
+    });
+
+    const user = userEvent.setup();
+    await renderBrowserAndFlush("/browse/smb/test-server-1?p2=smb%2Ftest-server-2&active=1");
+    await screen.findAllByText("conn1-file.txt");
+    await screen.findAllByText("conn2-v1.txt");
+
+    // Hide the right pane (single-pane mode)
+    await user.click(screen.getByRole("button", { name: "Toggle dual-pane view" }));
+    await waitFor(() => expect(screen.queryByText("conn2-v1.txt")).not.toBeInTheDocument());
+
+    // Edit conn-2 while right pane is hidden
+    await act(async () => {
+      emitSettingsChange?.({ kind: "smb", connectionId: "conn-2" });
+      await Promise.resolve();
+    });
+
+    // Reopen dual-pane mode — right pane must show fresh listing, not an infinite spinner
+    await user.click(screen.getByRole("button", { name: "Toggle dual-pane view" }));
+    await screen.findAllByText("conn2-v2.txt");
+    expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+  });
+
+  it("tracks SMB and local-drives catalog failure notices independently", async () => {
+    const companion = mockCompanionState();
+    vi.mocked(api.listDirectory).mockImplementation(async (_connId, path = "") => makeListing(path, ["conn1-only.txt"]));
+
+    await renderBrowserAndFlush("/browse/smb/test-server-1");
+    await screen.findAllByText("conn1-only.txt");
+
+    // Fail SMB catalog for unrelated conn-2 and fail local-drives catalog while only conn-1 is visible
+    vi.mocked(api.getConnections).mockRejectedValueOnce({ response: { data: { detail: "SMB catalog error" } } });
+    vi.mocked(companion.refreshFresh).mockResolvedValueOnce({ ok: false, status: "unavailable" });
+
+    await act(async () => {
+      emitSettingsChange?.({ kind: "smb", connectionId: "conn-2" });
+      emitSettingsChange?.({ kind: "local-drives", action: "paired" });
+      await Promise.resolve();
+    });
+
+    // SMB notice is at head of notification queue
+    await screen.findByText("SMB catalog error");
+
+    // Succeed SMB refresh — SMB notice clears while local-drives failure notice surfaces and stays Retryable
+    vi.mocked(api.getConnections).mockResolvedValueOnce(mockConnections);
+    await act(async () => {
+      emitSettingsChange?.({ kind: "smb", connectionId: "conn-2" });
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(screen.queryByText("SMB catalog error")).not.toBeInTheDocument());
+    const localRetry = await screen.findByRole("button", { name: "Retry" });
+
+    // Clicking the remaining Retry invokes Companion refresh, not SMB getConnections
+    const smbCallsBefore = vi.mocked(api.getConnections).mock.calls.length;
+    vi.mocked(companion.refreshFresh).mockResolvedValueOnce({
+      ok: true,
+      drives: [{ id: "c", name: "Drive C", drive_type: "fixed" }],
+      status: "paired",
+    });
+    await act(async () => {
+      fireEvent.click(localRetry);
+      await Promise.resolve();
+    });
+    expect(vi.mocked(companion.refreshFresh)).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(api.getConnections).mock.calls.length).toBe(smbCallsBefore);
+  });
+
+  it("shows loading state when retrying a failed local-drives catalog from a newly activated inactive tab", async () => {
+    const companion = mockCompanionState();
+    vi.mocked(api.listDirectory).mockImplementation(async (connId, path = "") => makeListing(path, [`${connId}-item.txt`]));
+
+    const { router } = await renderBrowserAndFlush("/browse/local/c");
+    await screen.findAllByText("local-drive:c-item.txt");
+
+    // Open tab 2 on SMB conn-1
+    fireEvent.click(screen.getByTestId("pane-tab-add-left"));
+    await waitFor(() => expect(screen.getAllByTestId(/^pane-tab-item-left-/)).toHaveLength(2));
+    await act(async () => {
+      await router.navigate("/browse/smb/test-server-1");
+    });
+    await screen.findAllByText("conn-1-item.txt");
+
+    // Fail local-drives catalog while SMB tab is active
+    vi.mocked(companion.refreshFresh).mockResolvedValueOnce({ ok: false, status: "unavailable" });
+    await act(async () => {
+      emitSettingsChange?.({ kind: "local-drives", action: "paired" });
+      await Promise.resolve();
+    });
+
+    // Switch back to inactive local-drive tab -> inline failure alert with Retry from getCatalogState
+    fireEvent.click(within(screen.getByTestId("pane-tab-item-left-0")).getAllByRole("button")[0]!);
+    const inlineAlert = await within(screen.getByTestId("file-list-container")).findByRole("alert");
+    const retryBtn = within(inlineAlert).getByRole("button", { name: "Retry" });
+
+    // Hold the retry probe -> pane MUST immediately transition to loading indicator
+    const retryProbe = deferred<CompanionProbeOutcome>();
+    vi.mocked(companion.refreshFresh).mockReturnValueOnce(retryProbe.promise);
+    fireEvent.click(retryBtn);
+    expect(screen.getByRole("progressbar")).toBeInTheDocument();
+
+    await act(async () => {
+      retryProbe.resolve({ ok: true, drives: [{ id: "c", name: "Drive C", drive_type: "fixed" }], status: "paired" });
+      await Promise.resolve();
+    });
+    await screen.findAllByText("local-drive:c-item.txt");
+  });
+
+  it("ignores a late background loadConnections response after a newer SMB settings refresh", async () => {
+    saveBrowserRecoverySnapshot({
+      savedAt: Date.now(),
+      routeUrl: "/browse/smb/test-server-1",
+      activePaneId: "left",
+      paneMode: "single",
+      connections: mockConnections,
+      left: {
+        connectionId: "conn-1",
+        path: "",
+        items: [{ name: "snap.txt", path: "snap.txt", type: FileType.FILE, size: 5, is_readable: true, is_hidden: false }],
+        sortBy: "name",
+        sortDirection: "asc",
+        focusedIndex: 0,
+        focusedFileName: "snap.txt",
+        selectedFileNames: [],
+        viewInfo: null,
+        scrollOffset: 0,
+      },
+      right: null,
+    });
+
+    const staleBackgroundCatalog = deferred<Connection[]>();
+    const updatedConnections: Connection[] = [{ ...mockConnections[0]!, name: "Renamed Server 1" }, mockConnections[1]!];
+
+    vi.mocked(api.getConnections).mockReturnValueOnce(staleBackgroundCatalog.promise).mockResolvedValueOnce(updatedConnections);
+
+    await renderBrowserAndFlush("/browse/smb/test-server-1");
+    await screen.findAllByText("snap.txt");
+
+    // Newer SMB settings refresh completes before the earlier background-revalidate call
+    await act(async () => {
+      emitSettingsChange?.({ kind: "smb", connectionId: "conn-1" });
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(screen.getAllByText("Renamed Server 1").length).toBeGreaterThan(0));
+
+    // Late background catalog resolves with old name — must NOT overwrite newer catalog
+    await act(async () => {
+      staleBackgroundCatalog.resolve(mockConnections);
+      await Promise.resolve();
+    });
+    expect(screen.getAllByText("Renamed Server 1").length).toBeGreaterThan(0);
   });
 });

@@ -224,12 +224,21 @@ export function useCompanion(): UseCompanionResult {
 
   /**
    * Always starts a new probe attempt, invalidating any earlier in-flight probe.
+   * Shares the new probe via detectionRef so background detect() cannot preempt it.
    * When clearDrives is true (confirmed unpairing), clears drives immediately before probing.
    */
   const refreshFresh = useCallback(
     (options?: { clearDrives?: boolean }): Promise<CompanionProbeOutcome> => {
-      detectionRef.current = null;
-      return runProbe(options);
+      const outcomePromise = runProbe(options);
+      const sharedAttempt: Promise<void> = outcomePromise
+        .then(() => undefined)
+        .finally(() => {
+          if (detectionRef.current === sharedAttempt) {
+            detectionRef.current = null;
+          }
+        });
+      detectionRef.current = sharedAttempt;
+      return outcomePromise;
     },
     [runProbe]
   );
