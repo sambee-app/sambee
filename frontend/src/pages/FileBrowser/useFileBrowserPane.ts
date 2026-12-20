@@ -993,14 +993,9 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
   const pendingSelectedFilesRestoreRef = React.useRef<Set<string> | null>(null);
   const lastAppliedRouteSyncTokenRef = React.useRef<number>(0);
   const routeLocationResolutionIdRef = React.useRef<number>(0);
-  const pendingRouteResolutionRef = React.useRef<{ id: number; tabId: string; connectionId: string; normalizedPath: string } | null>(null);
-  const deferredRouteResolutionsRef = React.useRef<Map<string, { connectionId: string; normalizedPath: string }>>(new Map());
-  const isRouteResolutionPendingForLocation = useCallback((tabId: string, targetConnectionId: string, targetPath: string): boolean => {
-    const pending = pendingRouteResolutionRef.current;
-    return (
-      pending !== null && pending.tabId === tabId && pending.connectionId === targetConnectionId && pending.normalizedPath === targetPath
-    );
-  }, []);
+  const routeResolutionsRef = React.useRef<
+    Map<string, { connectionId: string; normalizedPath: string; activeResolutionId: number | null }>
+  >(new Map());
   const startRouteResolutionRef = React.useRef<
     ((nextConnectionId: string, normalizedPath: string, originatingTabId: string) => void) | undefined
   >(undefined);
@@ -1100,7 +1095,7 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
       hasArchiveListingRef.current = false;
       archiveLoadFailedRef.current = false;
       setArchiveLoadFailed(false);
-      deferredRouteResolutionsRef.current.delete(activeTabIdRef.current);
+      routeResolutionsRef.current.delete(activeTabIdRef.current);
       listingTimestampRef.current = null;
       lastKnownScrollOffsetRef.current = 0;
       navigationAbortRef.current?.abort();
@@ -1283,7 +1278,8 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
       if (!targetConnectionId || archiveLocationRef.current !== null) return;
       const catalogState = getCatalogStateRef.current?.(targetConnectionId);
       if (catalogState && catalogState.status !== "ready") return;
-      if (isRouteResolutionPendingForLocation(targetTabId, targetConnectionId, path)) return;
+      const tabResolution = routeResolutionsRef.current.get(targetTabId);
+      if (tabResolution && tabResolution.connectionId === targetConnectionId && tabResolution.activeResolutionId !== null) return;
 
       directoryLoadAbortRef.current?.abort();
       linkTargetLoadAbortRef.current?.abort();
@@ -1486,7 +1482,6 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
       clearPendingRecentDirectoryVisit,
       connections,
       identifyFailedTarget,
-      isRouteResolutionPendingForLocation,
       loadLocalLinkTargets,
       physicalRequestOwnsLocation,
       providerRegistry,
@@ -1630,21 +1625,15 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
         lastForceReloadRef.current = Date.now();
       }
 
-      if (
-        archiveLocationRef.current === null &&
-        isRouteResolutionPendingForLocation(activeTabId, connectionIdRef.current, currentPathRef.current)
-      ) {
-        return;
-      }
-
-      const deferredRoute = deferredRouteResolutionsRef.current.get(activeTabId);
-      if (deferredRoute && deferredRoute.connectionId === connectionIdRef.current) {
-        const catalogState = getCatalogStateRef.current?.(deferredRoute.connectionId);
+      const tabResolution = routeResolutionsRef.current.get(activeTabId);
+      if (tabResolution && tabResolution.connectionId === connectionIdRef.current) {
+        if (tabResolution.activeResolutionId !== null) return;
+        const catalogState = getCatalogStateRef.current?.(tabResolution.connectionId);
         if (catalogState && catalogState.status !== "ready") return;
         loadingRef.current = true;
         setLoading(true);
         setError(null);
-        startRouteResolutionRef.current?.(deferredRoute.connectionId, deferredRoute.normalizedPath, activeTabId);
+        startRouteResolutionRef.current?.(tabResolution.connectionId, tabResolution.normalizedPath, activeTabId);
         return;
       }
 
@@ -1660,7 +1649,7 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
         options.preserveVisibleContent ?? false
       );
     },
-    [isRouteResolutionPendingForLocation, setError]
+    [setError]
   );
 
   const reloadCurrentLocation = useCallback(
@@ -4852,7 +4841,10 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
       latestLocalActivationRequestIdRef.current += 1;
       latestVirtualActivationIdRef.current += 1;
       routeLocationResolutionIdRef.current += 1;
-      pendingRouteResolutionRef.current = null;
+      const outgoingResolution = routeResolutionsRef.current.get(activeTabIdRef.current);
+      if (outgoingResolution && outgoingResolution.activeResolutionId !== null) {
+        routeResolutionsRef.current.set(activeTabIdRef.current, { ...outgoingResolution, activeResolutionId: null });
+      }
       archiveLoadingMoreRef.current = false;
       setArchiveLoadingMore(false);
       setNavigationPending(false);
@@ -5249,7 +5241,7 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
         return { closed: false };
       }
       if (result.closedSession.searchSessionId) searchSessionsRef.current?.close(result.closedSession.searchSessionId);
-      deferredRouteResolutionsRef.current.delete(tabId);
+      routeResolutionsRef.current.delete(tabId);
 
       tabCollectionRef.current = evictOverflowTabListings(result.collection, maxInactiveRetainedTabListings);
       if (result.selectionChanged) {
@@ -5307,9 +5299,13 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
         navigationAbortRef.current = null;
         setNavigationPending(false);
       }
-      if (pendingRouteResolutionRef.current && matchesConnectionScope(pendingRouteResolutionRef.current.connectionId, scope)) {
-        routeLocationResolutionIdRef.current += 1;
-        pendingRouteResolutionRef.current = null;
+      for (const [tabId, resolution] of routeResolutionsRef.current.entries()) {
+        if (matchesConnectionScope(resolution.connectionId, scope)) {
+          if (resolution.activeResolutionId !== null) {
+            routeLocationResolutionIdRef.current += 1;
+          }
+          routeResolutionsRef.current.set(tabId, { ...resolution, activeResolutionId: null });
+        }
       }
       if (pendingLocationRef.current && matchesConnectionScope(pendingLocationRef.current.connectionId, scope)) {
         pendingLocationRef.current = null;
@@ -5360,7 +5356,6 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
         latestLocalActivationRequestIdRef.current += 1;
         latestVirtualActivationIdRef.current += 1;
         routeLocationResolutionIdRef.current += 1;
-        pendingRouteResolutionRef.current = null;
         setNavigationPending(false);
 
         hasPhysicalListingRef.current = false;
@@ -5495,18 +5490,23 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
       const resolutionId = routeLocationResolutionIdRef.current + 1;
       routeLocationResolutionIdRef.current = resolutionId;
       latestLocalActivationRequestIdRef.current += 1;
-      pendingRouteResolutionRef.current = { id: resolutionId, tabId: originatingTabId, connectionId: nextConnectionId, normalizedPath };
+      routeResolutionsRef.current.set(originatingTabId, {
+        connectionId: nextConnectionId,
+        normalizedPath,
+        activeResolutionId: resolutionId,
+      });
 
       void resolveRouteLocation(nextConnectionId, normalizedPath)
         .then((resolvedLocation) => {
-          if (pendingRouteResolutionRef.current?.id === resolutionId) {
-            pendingRouteResolutionRef.current = null;
-          }
+          const currentEntry = routeResolutionsRef.current.get(originatingTabId);
           if (resolutionId !== routeLocationResolutionIdRef.current || activeTabIdRef.current !== originatingTabId) {
+            if (currentEntry?.activeResolutionId === resolutionId) {
+              routeResolutionsRef.current.set(originatingTabId, { ...currentEntry, activeResolutionId: null });
+            }
             return;
           }
 
-          deferredRouteResolutionsRef.current.delete(originatingTabId);
+          routeResolutionsRef.current.delete(originatingTabId);
           const alreadyAtPhysicalTarget =
             resolvedLocation.archiveLocation === null &&
             archiveLocationRef.current === null &&
@@ -5521,8 +5521,9 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
           }
         })
         .catch((error: unknown) => {
-          if (pendingRouteResolutionRef.current?.id === resolutionId) {
-            pendingRouteResolutionRef.current = null;
+          const currentEntry = routeResolutionsRef.current.get(originatingTabId);
+          if (currentEntry?.activeResolutionId === resolutionId) {
+            routeResolutionsRef.current.set(originatingTabId, { ...currentEntry, activeResolutionId: null });
           }
           if (
             resolutionId !== routeLocationResolutionIdRef.current ||
@@ -5533,7 +5534,11 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
           }
 
           logger.error("Error resolving browser route", { error, connectionId: nextConnectionId, path: normalizedPath }, "browser");
-          deferredRouteResolutionsRef.current.set(originatingTabId, { connectionId: nextConnectionId, normalizedPath });
+          routeResolutionsRef.current.set(originatingTabId, {
+            connectionId: nextConnectionId,
+            normalizedPath,
+            activeResolutionId: null,
+          });
           loadingRef.current = false;
           setLoading(false);
           identifyFailedTarget(nextConnectionId, normalizedPath);
@@ -5583,21 +5588,27 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
       if (isSameResolvedArchive) {
         navigationAbortRef.current?.abort();
         navigationAbortRef.current = null;
-        if (pendingRouteResolutionRef.current) {
+        if (routeResolutionsRef.current.has(originatingTabId)) {
           routeLocationResolutionIdRef.current += 1;
-          pendingRouteResolutionRef.current = null;
+          routeResolutionsRef.current.delete(originatingTabId);
         }
         return;
       }
 
-      if (isRouteResolutionPendingForLocation(originatingTabId, nextConnectionId, normalizedPath)) {
+      const existingResolution = routeResolutionsRef.current.get(originatingTabId);
+      if (
+        existingResolution &&
+        existingResolution.connectionId === nextConnectionId &&
+        existingResolution.normalizedPath === normalizedPath &&
+        existingResolution.activeResolutionId !== null
+      ) {
         return;
       }
 
       navigationAbortRef.current?.abort();
       navigationAbortRef.current = null;
       routeLocationResolutionIdRef.current += 1;
-      pendingRouteResolutionRef.current = null;
+      routeResolutionsRef.current.delete(originatingTabId);
 
       const targetCatalogState = nextConnectionId ? getCatalogStateRef.current?.(nextConnectionId) : undefined;
       const hasArchiveCandidate = normalizedPath
@@ -5609,15 +5620,16 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
         applyResolvedLocation(nextConnectionId, normalizedPath, null);
         if (hasArchiveCandidate) {
           // Defer archive vs directory resolution until the catalog is ready instead of assuming a .zip segment is an archive.
-          deferredRouteResolutionsRef.current.set(originatingTabId, { connectionId: nextConnectionId, normalizedPath });
-        } else {
-          deferredRouteResolutionsRef.current.delete(originatingTabId);
+          routeResolutionsRef.current.set(originatingTabId, {
+            connectionId: nextConnectionId,
+            normalizedPath,
+            activeResolutionId: null,
+          });
         }
         applyCatalogWaitOrFailure(nextConnectionId, normalizedPath, targetCatalogState);
         return;
       }
 
-      deferredRouteResolutionsRef.current.delete(originatingTabId);
       if (!hasArchiveCandidate) {
         if (
           nextConnectionId &&
@@ -5640,7 +5652,6 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
       applyCatalogWaitOrFailure,
       applyResolvedLocation,
       captureActiveTabSessionIntoCollection,
-      isRouteResolutionPendingForLocation,
       maxInactiveRetainedTabListings,
       providerRegistry,
       startRouteResolution,

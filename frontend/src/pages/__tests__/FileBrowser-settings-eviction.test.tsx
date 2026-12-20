@@ -1238,6 +1238,72 @@ describe("FileBrowser — Settings Change Eviction, Scoped Refresh, and Recovery
     expect(api.listDirectory).not.toHaveBeenCalled();
   });
 
+  it("resumes an interrupted ZIP navigation after a settings save instead of reloading a removed previous folder", async () => {
+    const staleInfo = deferred<FileEntry>();
+    let settingsSaved = false;
+
+    vi.mocked(api.getFileInfo)
+      .mockReturnValueOnce(staleInfo.promise)
+      .mockResolvedValueOnce({
+        name: "docs.zip",
+        path: "docs.zip",
+        type: FileType.FILE,
+        size: 100,
+        is_readable: true,
+        is_hidden: false,
+      } as FileEntry);
+    vi.mocked(api.listArchiveDirectory).mockResolvedValue(makeArchiveListing("docs.zip", ["zip-target.txt"]));
+    vi.mocked(api.listDirectory).mockImplementation(async (_connId, path = "") => {
+      if (path === "OldFolder" && settingsSaved) {
+        throw { response: { status: 404, data: { detail: { code: "directory_not_found" } } } };
+      }
+      return makeListing(path, path === "OldFolder" ? ["old-folder-file.txt"] : ["root-file.txt"]);
+    });
+
+    const { router } = await renderBrowserAndFlush("/browse/smb/test-server-1/OldFolder");
+    await screen.findAllByText("old-folder-file.txt");
+
+    // Open a valid ZIP link while its item lookup is held pending
+    await act(async () => {
+      await router.navigate("/browse/smb/test-server-1/docs.zip");
+    });
+    await waitFor(() => expect(api.getFileInfo).toHaveBeenCalledTimes(1));
+
+    // Save a settings change on conn-1 that makes OldFolder unavailable (404)
+    settingsSaved = true;
+    vi.mocked(api.listDirectory).mockClear();
+    const pendingCatalog = deferred<Connection[]>();
+    vi.mocked(api.getConnections).mockReturnValueOnce(pendingCatalog.promise);
+
+    act(() => {
+      emitSettingsChange?.({ kind: "smb", connectionId: "conn-1" });
+    });
+
+    // Stale pre-change lookup resolves late -> must be ignored
+    await act(async () => {
+      staleInfo.resolve({
+        name: "docs.zip",
+        path: "docs.zip",
+        type: FileType.FILE,
+        size: 100,
+        is_readable: true,
+        is_hidden: false,
+      } as FileEntry);
+      await Promise.resolve();
+    });
+
+    // Catalog completes -> must resume docs.zip via fresh getFileInfo instead of reloading OldFolder (no 404 redirect to root)
+    await act(async () => {
+      pendingCatalog.resolve(mockConnections);
+      await Promise.resolve();
+    });
+
+    await screen.findAllByText("zip-target.txt");
+    expect(router.state.location.pathname).toBe("/browse/smb/test-server-1/docs.zip");
+    expect(api.getFileInfo).toHaveBeenCalledTimes(2);
+    expect(api.listDirectory).not.toHaveBeenCalled();
+  });
+
   it("surfaces the catalog Retry notification when leaving a tab that failed inline, and hides it again on return", async () => {
     vi.mocked(api.listDirectory).mockImplementation(async (connId, path = "") => makeListing(path, [`${connId}-file.txt`]));
 
