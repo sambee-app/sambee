@@ -15,7 +15,7 @@ Closing the dialog returns keyboard focus to the file list on desktop or to the 
 
 The dialog groups readings under **Server**, **Container**, and **Connection storage**. Connection storage warnings and errors appear first. Missing or old readings are marked separately; they do not mean that a resource is healthy.
 
-Sambee updates the readings automatically while the tab is visible. When you switch tabs, current readings stay visible for resources that still apply. **Checking** means Sambee is waiting for a first reading, for example for an SMB connection you just opened. The desktop toolbar shows **Checking** without an alert color. Warnings and errors stay visible during that check.
+Sambee updates the readings automatically while the tab is visible. When you switch tabs, current readings stay visible for resources that still apply. **Checking** means Sambee is waiting for a first reading, for example after you open an SMB connection or connect a local drive. The desktop toolbar shows **Checking** without an alert color. Warnings and errors stay visible during that check.
 
 If a check fails, Sambee keeps its last reading until it gets too old or access is lost. After your PC wakes, **Refreshing health checks** means Sambee is getting new readings. The previous status can stay visible briefly, even in an unfocused window. If Sambee must confirm access again, it shows **Checking** instead of the previous status while it waits for new readings. Sambee does not show old values as current.
 

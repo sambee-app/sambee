@@ -260,6 +260,7 @@ interface WakeRecovery {
 }
 
 const emptySmbChecks = (scope: SmbScope): SmbChecks => ({ scope, rows: [], pending: scope.ids, invalidated: [], retry: [] });
+const COMPLETE_ADDED_DRIVE_CHECKS = { checking: false, missing: false };
 
 function belongsTo(row: StorageMetric, ids: readonly string[]) {
   return row.connection_id != null && ids.includes(row.connection_id);
@@ -408,6 +409,7 @@ export function useSystemHealthMonitoring({
   const [companionRetry, setCompanionRetry] = useState(false);
   const [policyRetry, setPolicyRetry] = useState(false);
   const [rawLocalDrives, setRawLocalDrives] = useState<CompanionDriveCapacityItem[]>([]);
+  const [addedDriveCoverage, setAddedDriveCoverage] = useState(COMPLETE_ADDED_DRIVE_CHECKS);
   const [companionUpdateRequired, setCompanionUpdateRequired] = useState(false);
   const [companionRejected, setCompanionRejected] = useState(false);
   const [companionReady, setCompanionReady] = useState(false);
@@ -458,6 +460,7 @@ export function useSystemHealthMonitoring({
   // biome-ignore lint/correctness/useExhaustiveDependencies: Pairing and access changes invalidate cached readings even if the UI status is unchanged.
   useLayoutEffect(() => {
     setRawLocalDrives([]);
+    setAddedDriveCoverage(COMPLETE_ADDED_DRIVE_CHECKS);
     setCompanionRejected(false);
     setCompanionReady(false);
     setCompanionRetry(false);
@@ -466,10 +469,26 @@ export function useSystemHealthMonitoring({
   }, [companionStatus, noLocalAccess, pairingRevision]);
 
   useEffect(() => {
+    const uncheckedLocalDrives = new Map<string, "checking" | "missing">();
+    let reportedLocalDriveIds = new Set<string>();
+    const publishAddedDriveCoverage = () => {
+      const statuses = [...uncheckedLocalDrives.values()];
+      setAddedDriveCoverage({ checking: statuses.includes("checking"), missing: statuses.includes("missing") });
+    };
+    const finishAddedDriveChecks = (reported?: ReadonlySet<string>) => {
+      if (uncheckedLocalDrives.size === 0) return false;
+      for (const id of uncheckedLocalDrives.keys()) {
+        if (reported?.has(id)) uncheckedLocalDrives.delete(id);
+        else uncheckedLocalDrives.set(id, "missing");
+      }
+      publishAddedDriveCoverage();
+      return uncheckedLocalDrives.size > 0;
+    };
     const clearMetrics = (preserveWakeBadge = false) => {
       setBackendReadings(null);
       setSmb(emptySmbChecks(smbScope.current));
       setRawLocalDrives([]);
+      reportedLocalDriveIds.clear();
       setCompanionReady(false);
       setCompanionRejected(false);
       setBackendRetry(false);
@@ -683,7 +702,7 @@ export function useSystemHealthMonitoring({
     const localPoll = createHealthPoll(async (signal) => {
       observeClock();
       const generation = currentGeneration.current;
-      recheckUnsupported = false;
+      const hadRecheckPermission = recheckUnsupported;
       try {
         const getCapacity = () => healthRequest(signal, () => companionService.getDrivesCapacity({ signal }));
         const listing = await getCapacity().catch((error: unknown) => {
@@ -696,7 +715,10 @@ export function useSystemHealthMonitoring({
         signal.throwIfAborted();
         const at = observeClock().elapsed;
         if (!samePairing() || !permitted() || generation !== currentGeneration.current) return null;
+        recheckUnsupported = false;
         companionUnsupported = false;
+        reportedLocalDriveIds = new Set(listing.items.map(({ id }) => id));
+        const addedDriveMissing = finishAddedDriveChecks(reportedLocalDriveIds);
         setRawLocalDrives((previous) =>
           listing.items.map((metric) =>
             retain(
@@ -712,11 +734,12 @@ export function useSystemHealthMonitoring({
         setCompanionUpdateRequired(false);
         setCompanionReady(true);
         const failed = listing.items.filter(shouldRetry);
-        setCompanionRetry(failed.length > 0);
-        if (!failed.length) finishWakeRefresh("companion");
+        const result = retryResult(failed);
+        setCompanionRetry(result !== "ok" || addedDriveMissing);
+        if (result === "ok" && !addedDriveMissing) finishWakeRefresh("companion");
         finishInitial("companion");
         setNow(at);
-        return retryResult(failed);
+        return result === "ok" && addedDriveMissing ? "retry" : result;
       } catch (error) {
         if (disposed || sessionCleared || (signal.aborted && signal.reason?.name !== "TimeoutError")) return null;
         const at = observeClock().elapsed;
@@ -724,11 +747,17 @@ export function useSystemHealthMonitoring({
         const denied = isCompanionPairingRejected(error) || (isAccessDenied(error) && !isCompanionTimestampRejected(error));
         const unsupported = isCompanionCapacityUnsupported(error);
         const currentWake = generation === currentGeneration.current;
+        if (currentWake) {
+          // A canceled or superseded request does not use up the dialog's recheck.
+          if (hadRecheckPermission) recheckUnsupported = false;
+          finishAddedDriveChecks();
+        }
         if (denied || (unsupported && currentWake)) {
           companionUnsupported ||= unsupported;
           setCompanionRejected(denied);
           if (unsupported) setCompanionUpdateRequired(true);
           setRawLocalDrives([]);
+          reportedLocalDriveIds.clear();
           setCompanionReady(false);
           driveTrackersRef.current.clear();
           setCompanionRetry(false);
@@ -753,12 +782,21 @@ export function useSystemHealthMonitoring({
       const { status, drives } = companionSession.getSnapshot();
       if (status !== "paired" || drives === lastDrives || !samePairing()) return;
       const driveIds = new Set(drives.map(({ driveId }) => driveId));
-      const removedIds = new Set(lastDrives.map(({ driveId }) => driveId).filter((id) => !driveIds.has(id)));
+      const previousIds = new Set(lastDrives.map(({ driveId }) => driveId));
+      const removedIds = new Set([...previousIds].filter((id) => !driveIds.has(id)));
       lastDrives = drives;
       if (removedIds.size > 0) {
         setRawLocalDrives((readings) => readings.filter(({ id }) => !removedIds.has(id)));
-        for (const id of removedIds) driveTrackersRef.current.delete(id);
+        for (const id of removedIds) {
+          driveTrackersRef.current.delete(id);
+          reportedLocalDriveIds.delete(id);
+          uncheckedLocalDrives.delete(id);
+        }
       }
+      for (const id of driveIds) {
+        if (!previousIds.has(id) && !reportedLocalDriveIds.has(id)) uncheckedLocalDrives.set(id, "checking");
+      }
+      publishAddedDriveCoverage();
       // A pending capacity response may still contain a drive removed from the list.
       localPoll.cancel();
       localPoll.tick(performance.now(), canReadLocal);
@@ -841,6 +879,8 @@ export function useSystemHealthMonitoring({
     };
     const resetSession = () => {
       sessionCleared = true;
+      uncheckedLocalDrives.clear();
+      publishAddedDriveCoverage();
       policyPoll.cancel();
       deny();
     };
@@ -863,7 +903,7 @@ export function useSystemHealthMonitoring({
         tick();
       },
       dialogChanged: (open) => {
-        if (open) recheckUnsupported = true;
+        recheckUnsupported = open;
         refresh(open);
       },
     };
@@ -1141,11 +1181,15 @@ export function useSystemHealthMonitoring({
     const localUnknowns = evaluatedLocalDrives.filter((d) => d.severity === "unknown");
     const localOptional = evaluatedLocalDrives.filter((d) => d.severity === "informational");
 
-    const localMissing = localUnknowns.some((item) => !item.is_placeholder || item.availability !== "collecting");
+    const localMissing =
+      addedDriveCoverage.missing || localUnknowns.some((item) => !item.is_placeholder || item.availability !== "collecting");
     if (companionUpdateRequired) {
       notes.push(t("systemHealth.metrics.updateCompanion"));
-    } else if (localUnknowns.length > 0) {
+    } else if (localUnknowns.length > 0 || addedDriveCoverage.missing) {
       notes.push(t("systemHealth.summary.localDriveUnknownHeadline"));
+    }
+    if (addedDriveCoverage.checking && !companionUpdateRequired && !companionRejected) {
+      notes.push(`${t("systemHealth.overview.localDrives")}: ${t("systemHealth.overview.checking")}`);
     }
     if (localOptional.length > 0) {
       notes.push(`${localOptional.map((d) => d.label).join(", ")}: ${t("systemHealth.statuses.notAvailable")}`);
@@ -1160,17 +1204,25 @@ export function useSystemHealthMonitoring({
 
     const liveSeverity = aggregateSeverity(
       [...(snapshot ? [snapshot.summary] : []), ...evaluatedLocalDrives.filter((item) => item.severity !== "unknown")],
-      missing || requiredSourceNotReady
+      missing || requiredSourceNotReady || addedDriveCoverage.checking
     );
     let severity = liveSeverity;
     const knownUnavailable =
       smbCheckFailed ||
+      addedDriveCoverage.missing ||
       companionRejected ||
       noLocalAccess ||
       companionUpdateRequired ||
       (snapshot && backendMetrics(snapshot).some((item) => item.availability === "permission_denied")) ||
       evaluatedLocalDrives.some((item) => item.availability === "permission_denied");
-    if (refreshingInScope && recovery && !recovery.afterPolicyExpiry && !requiredSourceNotReady && !knownUnavailable) {
+    if (
+      refreshingInScope &&
+      recovery &&
+      !recovery.afterPolicyExpiry &&
+      !requiredSourceNotReady &&
+      !knownUnavailable &&
+      !addedDriveCoverage.checking
+    ) {
       if (
         severity === "unknown" ||
         (severity !== "error" && recovery.badge.severity === "error") ||
@@ -1179,11 +1231,14 @@ export function useSystemHealthMonitoring({
         severity = recovery.badge.severity;
     }
 
-    const checkingAfterRenewal = refreshingInScope && recovery?.afterPolicyExpiry && liveSeverity === "unknown";
+    const checkingDuringRecovery =
+      refreshingInScope && (recovery?.afterPolicyExpiry || addedDriveCoverage.checking) && liveSeverity === "unknown";
     const checking =
       !knownUnavailable &&
-      (checkingAfterRenewal ||
-        (!missing && (backendChecking || companionChecking || smbChecking) && (severity === "ok" || severity === "unknown")));
+      (checkingDuringRecovery ||
+        (!missing &&
+          (backendChecking || companionChecking || smbChecking || addedDriveCoverage.checking) &&
+          (severity === "ok" || severity === "unknown")));
     let headline = snapshot?.summary.headline ?? t("systemHealth.summary.neverUpdated");
     if (backendUnavailable && severity === "unknown") {
       headline = t("systemHealth.summary.backendUnavailableHeadline");
@@ -1205,7 +1260,7 @@ export function useSystemHealthMonitoring({
               : t("systemHealth.summary.localDriveWarningsHeadline", { count });
         }
       }
-    } else if (severity === "unknown" && backendSeverity === "ok" && localUnknowns.length > 0) {
+    } else if (severity === "unknown" && backendSeverity === "ok" && (localUnknowns.length > 0 || addedDriveCoverage.missing)) {
       headline = companionUpdateRequired ? t("systemHealth.metrics.updateCompanion") : t("systemHealth.summary.localDriveUnknownHeadline");
       if (companionRejected || noLocalAccess) headline = t("systemHealth.metrics.pairingLost");
     }
@@ -1224,6 +1279,7 @@ export function useSystemHealthMonitoring({
       checking,
     };
   }, [
+    addedDriveCoverage,
     authenticated,
     backendChecking,
     backendUnavailable,

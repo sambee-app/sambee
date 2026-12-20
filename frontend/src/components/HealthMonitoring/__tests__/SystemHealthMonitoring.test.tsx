@@ -1481,6 +1481,38 @@ describe("System Health Monitoring UI and Hook", () => {
       expect(result.current.localDrives[0]?.label).toBe("System");
     });
 
+    it.each(["drive-list change", "wake"] as const)("continues a dialog's unsupported-capacity recheck after %s", async (reason) => {
+      const drive = { driveId: "c", name: "System", path: "" };
+      companionSession.setState("paired", [drive]);
+      vi.mocked(api.getHealthMonitoringSnapshot).mockImplementation(async () => freshSnapshot());
+      const firstRecheck = deferred<Awaited<ReturnType<typeof companionService.getDrivesCapacity>>>();
+      const replacement = deferred<Awaited<ReturnType<typeof companionService.getDrivesCapacity>>>();
+      const capacity = vi
+        .mocked(companionService.getDrivesCapacity)
+        .mockRejectedValueOnce({ response: { status: 404, data: { detail: "Not Found" } } })
+        .mockReturnValueOnce(firstRecheck.promise)
+        .mockReturnValueOnce(replacement.promise);
+      const { result, rerender } = renderHook(useSystemHealthMonitoring, { initialProps: options });
+      await act(async () => {});
+      expect(result.current.companionUpdateRequired).toBe(true);
+
+      await act(async () => rerender({ ...options, dialogOpen: true }));
+      const firstSignal = requireTestValue(capacity.mock.calls[1]?.[0]?.signal);
+      if (reason === "drive-list change") {
+        await act(async () => companionSession.setState("paired", [{ ...drive, name: "Renamed" }]));
+        expect(firstSignal.aborted).toBe(true);
+      } else {
+        vi.setSystemTime(Date.now() + 60_000);
+        await act(async () => window.dispatchEvent(new Event("focus")));
+        await act(async () => firstRecheck.resolve(healthyCapacity()));
+      }
+      expect(capacity).toHaveBeenCalledTimes(3);
+      expect(result.current.companionUpdateRequired).toBe(true);
+
+      await act(async () => replacement.resolve(healthyCapacity()));
+      expect(result.current).toMatchObject({ companionUpdateRequired: false, severity: "ok" });
+    });
+
     it("keeps server and Companion readings while SMB and local tabs switch with 500 ms snapshot delays", async () => {
       vi.mocked(api.getHealthMonitoringSnapshot).mockImplementationOnce(async (ids) => freshSnapshot(ids));
       vi.mocked(api.getHealthMonitoringSnapshot).mockImplementation(
@@ -2192,6 +2224,66 @@ describe("System Health Monitoring UI and Hook", () => {
       await act(async () => nextLocal.resolve(healthyCapacity()));
       expect(result.current).toMatchObject({ severity: "ok", refreshing: false });
     });
+
+    it.each([
+      { outcome: "failure", backendSeverity: "ok" },
+      { outcome: "timeout", backendSeverity: "ok" },
+      { outcome: "omission", backendSeverity: "ok" },
+      { outcome: "failure", backendSeverity: "warning" },
+    ] as const)(
+      "reports incomplete local coverage after $outcome while backend is $backendSeverity",
+      async ({ outcome, backendSeverity }) => {
+        const system = { driveId: "c", name: "System", path: "" };
+        const usb = { driveId: "usb", name: "USB", path: "" };
+        companionSession.setState("paired", [system]);
+        vi.mocked(api.getHealthMonitoringSnapshot).mockImplementation(async () => {
+          const snapshot = freshSnapshot();
+          snapshot.host_memory.severity = backendSeverity;
+          snapshot.cpu_temperature = {
+            ...snapshot.cpu_temperature,
+            availability: "available",
+            severity: "ok",
+            incomplete_coverage: false,
+          };
+          return snapshot;
+        });
+        const firstCheck = deferred<Awaited<ReturnType<typeof companionService.getDrivesCapacity>>>();
+        vi.mocked(companionService.getDrivesCapacity)
+          .mockResolvedValueOnce(healthyCapacity())
+          .mockReturnValueOnce(firstCheck.promise)
+          .mockImplementation(async () => {
+            const listing = healthyCapacity();
+            listing.items.push({ ...requireTestValue(listing.items[0]), id: usb.driveId, name: usb.name });
+            return listing;
+          });
+        const { result } = renderHook(useSystemHealthMonitoring, { initialProps: options });
+        await act(async () => {});
+        expect(result.current).toMatchObject({ severity: backendSeverity, incompleteCoverage: false });
+
+        const waitingSeverity = backendSeverity === "ok" ? "unknown" : backendSeverity;
+        await act(async () => companionSession.setState("paired", [system, usb]));
+        expect(result.current).toMatchObject({
+          severity: waitingSeverity,
+          checking: backendSeverity === "ok",
+          incompleteCoverage: true,
+          localDrives: [{ label: "System", severity: "ok" }],
+        });
+
+        if (outcome === "timeout") await advance(HEALTH_REQUEST_TIMEOUT_MS);
+        else if (outcome === "failure") await act(async () => firstCheck.reject(new Error("Companion unavailable")));
+        else await act(async () => firstCheck.resolve(healthyCapacity()));
+        expect(result.current).toMatchObject({
+          severity: waitingSeverity,
+          checking: false,
+          incompleteCoverage: true,
+          localDrives: [{ label: "System", severity: "ok" }],
+        });
+
+        await advance(2_000);
+        expect(result.current).toMatchObject({ severity: backendSeverity, checking: false, incompleteCoverage: false });
+        expect(result.current.localDrives.map((row) => row.label)).toEqual(["System", "USB"]);
+      }
+    );
 
     it("uses only the remaining badge time after another sleep and blur during recovery", async () => {
       vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
