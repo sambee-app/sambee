@@ -125,6 +125,7 @@ describe("FileBrowser — Pane Tabs Integration", () => {
       initiatePairing: vi.fn(),
       confirmPairing: vi.fn(),
       refresh: vi.fn(),
+      refreshFresh: vi.fn().mockResolvedValue({ ok: false, status: "unavailable" }),
       loading: false,
     });
     setupSuccessfulApiMocks(api as unknown as ApiMock);
@@ -817,6 +818,7 @@ describe("FileBrowser — Pane Tabs Integration", () => {
       initiatePairing: vi.fn(),
       confirmPairing: vi.fn(),
       refresh: vi.fn(),
+      refreshFresh: vi.fn().mockResolvedValue({ ok: true, drives: [{ id: "c", name: "Drive C", drive_type: "fixed" }], status: "paired" }),
       loading: false,
     });
     await renderBrowserAndFlush("/browse");
@@ -1572,6 +1574,7 @@ describe("FileBrowser — Pane Tabs Integration", () => {
       initiatePairing: vi.fn(),
       confirmPairing: vi.fn(),
       refresh: vi.fn(),
+      refreshFresh: vi.fn().mockResolvedValue({ ok: true, drives: [{ id: "c", name: "Drive C", drive_type: "fixed" }], status: "paired" }),
       loading: false,
     });
 

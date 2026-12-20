@@ -76,7 +76,12 @@ import { subscribeBackendRecoveryConfirmed, subscribeBackendRecoveryReconnect } 
 import { getBackendAuthCheck, getBackendProbeSequence, hasSuccessfulBackendProbe, probeBackend } from "../services/backendRecoveryProbe";
 import { isLocalDrive, mergeConnections } from "../services/backendRouter";
 import { createBrowserContentServices } from "../services/browserContentServices";
-import { loadBrowserRecoverySnapshot, saveBrowserRecoverySnapshot } from "../services/browserRecoverySnapshot";
+import {
+  clearBrowserRecoverySnapshot,
+  loadBrowserRecoverySnapshot,
+  saveBrowserRecoverySnapshot,
+} from "../services/browserRecoverySnapshot";
+import type { DriveInfo } from "../services/companion";
 import { companionSession } from "../services/companionSession";
 import {
   hasForegroundArchiveWork,
@@ -101,6 +106,7 @@ import { FILE_BROWSER_ROW_HEIGHT } from "../theme/constants";
 import { getMobileViewportShellSx, mobileSafeAreaAppBarSx, mobileSafeAreaToolbarSx, SAFE_AREA_INSET } from "../theme/mobileShell";
 import type { ConflictInfo, Connection, FileEntry } from "../types";
 import { FileType, isApiError } from "../types";
+import { type ConnectionScope, type ConnectionSettingsChange, matchesConnectionScope } from "../types/connectionSettingsChange";
 import { getApiErrorMessage, getStorageErrorCode } from "../utils/apiErrors";
 import { openExternalUrl } from "../utils/externalLinks";
 import { getFileRowIdentity } from "../utils/fileEntries";
@@ -175,9 +181,15 @@ import {
   VIEWER_QUERY_KEYS,
   WORKSPACE_COPY_QUERY_KEY,
 } from "./FileBrowser/routing";
-import { type ClosedPaneTabRecord, DEFAULT_TAB_VIEW_MODE, getLastFolderTabId } from "./FileBrowser/tabSessions";
+import {
+  type ClosedPaneTabRecord,
+  DEFAULT_TAB_VIEW_MODE,
+  evictTabSessionForSettingsChange,
+  getLastFolderTabId,
+} from "./FileBrowser/tabSessions";
 import type {
   ArchiveLocation,
+  CatalogConnectionStatus,
   CompanionNativeOpenFeedback,
   DirectoryChange,
   PaneId,
@@ -584,6 +596,63 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
   // ──────────────────────────────────────────────────────────────────────────
 
   const [connections, setConnections] = useState<Connection[]>(() => initialRecoverySnapshotRef.current?.connections ?? []);
+  const confirmedConnectionsRef = React.useRef<Connection[]>(connections);
+  const confirmedDrivesRef = React.useRef<DriveInfo[]>([]);
+  const smbCatalogSeqRef = React.useRef(0);
+  const pendingSmbIdsRef = React.useRef<Set<string>>(new Set());
+  const failedSmbErrorsRef = React.useRef<Map<string, string>>(new Map());
+  const companionCatalogSeqRef = React.useRef(0);
+  const localDrivesCatalogStateRef = React.useRef<"ready" | "pending" | "failed">("ready");
+  const localDrivesCatalogErrorRef = React.useRef<string | null>(null);
+  const [catalogSnapshotBlocked, setCatalogSnapshotBlocked] = useState(false);
+  const [catalogFailureNotice, setCatalogFailureNotice] = useState<{
+    message: string;
+    occurrence: number;
+    onRetry: () => void;
+  } | null>(null);
+  const catalogFailureOccurrenceRef = React.useRef(0);
+  const refreshSmbCatalogRef = React.useRef<() => Promise<void>>(async () => undefined);
+  const refreshLocalDrivesCatalogRef = React.useRef<(options: { clearDrives: boolean }) => Promise<void>>(async () => undefined);
+  const syncCatalogSnapshotBlocked = useCallback(() => {
+    setCatalogSnapshotBlocked(
+      pendingSmbIdsRef.current.size > 0 || failedSmbErrorsRef.current.size > 0 || localDrivesCatalogStateRef.current !== "ready"
+    );
+  }, []);
+  useEffect(() => {
+    if (pendingSmbIdsRef.current.size === 0) {
+      confirmedConnectionsRef.current = connections;
+    }
+  }, [connections]);
+  const getCatalogState = useCallback(
+    (connectionId: string): CatalogConnectionStatus => {
+      if (isLocalDrive(connectionId)) {
+        if (localDrivesCatalogStateRef.current === "pending") return { status: "pending" };
+        if (localDrivesCatalogStateRef.current === "failed") {
+          return {
+            status: "failed",
+            error: localDrivesCatalogErrorRef.current ?? t("settings.connectionManagement.notifications.loadFailed"),
+            onRetry: () => {
+              void refreshLocalDrivesCatalogRef.current({ clearDrives: false });
+            },
+          };
+        }
+        return { status: "ready" };
+      }
+      if (pendingSmbIdsRef.current.has(connectionId)) return { status: "pending" };
+      const smbError = failedSmbErrorsRef.current.get(connectionId);
+      if (smbError !== undefined) {
+        return {
+          status: "failed",
+          error: smbError,
+          onRetry: () => {
+            void refreshSmbCatalogRef.current();
+          },
+        };
+      }
+      return { status: "ready" };
+    },
+    [t]
+  );
   const [loadingConnections, setLoadingConnections] = useState(() => initialRecoverySnapshotRef.current === null);
   const [bootstrapConnectionError, setBootstrapConnectionError] = useState<string | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -626,6 +695,11 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
 
   // ── Companion detection & drive management ──────────────────────────────
   const companion = useCompanion();
+  useEffect(() => {
+    if (localDrivesCatalogStateRef.current !== "pending") {
+      confirmedDrivesRef.current = companion.drives;
+    }
+  }, [companion.drives]);
   const companionNativeEdit = useCompanionNativeEditStatus(companion, isCompanionDesktopPlatform());
   const companionStatusAvailable = useCompanionStatusAvailability();
   const nativeSmbEditAvailability =
@@ -863,6 +937,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
   const tabHistoryByLocationKeyRef = React.useRef<Map<string, PaneTabHistoryMetadata>>(new Map());
   const routeSyncTokenRef = React.useRef(0);
   const openViewerRef = React.useRef<(paneId: PaneId, info: ViewInfo) => void>(() => undefined);
+  const refreshCapturedContentLocationRef = React.useRef<(location: ContentLocation | null) => void>(() => undefined);
   const workspaceRef = React.useRef<WorkspaceViewerHandle | null>(null);
 
   // WebSocket for real-time directory updates (server)
@@ -912,6 +987,8 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
           rightPaneRef.current.monitoredLocation?.connectionId === connectionId &&
           rightPaneRef.current.monitoredLocation.path === path
       ),
+    onDirectoryContentsChanged: (location) => refreshCapturedContentLocationRef.current(location),
+    getCatalogState,
     onTabSessionChange: (event) => leftTabSessionChangeRef.current(event),
   });
 
@@ -940,6 +1017,8 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
     onOpenViewer: (info) => openViewerRef.current("right", info),
     isLocationMonitoredElsewhere: (connectionId, path) =>
       Boolean(leftPaneRef.current.monitoredLocation?.connectionId === connectionId && leftPaneRef.current.monitoredLocation.path === path),
+    onDirectoryContentsChanged: (location) => refreshCapturedContentLocationRef.current(location),
+    getCatalogState,
     onTabSessionChange: (event) => rightTabSessionChangeRef.current(event),
   });
   const leftPaneRef = React.useRef(leftPane);
@@ -1566,8 +1645,11 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
   }, [restoreInitialRecoverySnapshot]);
 
   useEffect(() => {
+    if (catalogSnapshotBlocked) {
+      return;
+    }
     const leftSnapshot = leftPane.captureRecoverySnapshot();
-    if (!leftSnapshot || leftPane.loading || leftPane.error) {
+    if (!leftSnapshot || leftPane.loading || leftPane.error || leftPane.listingFailed) {
       return;
     }
 
@@ -1581,7 +1663,10 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
       return;
     }
 
-    const rightSnapshot = paneMode === "dual" && !rightPane.loading && !rightPane.error ? rightPane.captureRecoverySnapshot() : null;
+    const rightSnapshot =
+      paneMode === "dual" && !rightPane.loading && !rightPane.error && !rightPane.listingFailed
+        ? rightPane.captureRecoverySnapshot()
+        : null;
     const rightTarget =
       rightSnapshot === null
         ? null
@@ -1610,13 +1695,16 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
   }, [
     activePaneId,
     allConnections,
+    catalogSnapshotBlocked,
     connections,
     currentRoute,
     getLocation,
     leftPane.error,
+    leftPane.listingFailed,
     leftPane.loading,
     paneMode,
     rightPane.error,
+    rightPane.listingFailed,
     rightPane.loading,
     leftPane,
     rightPane,
@@ -2128,6 +2216,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
 
         const data = await browserContentServices.connections.getConnections();
         if (!workspaceMountedRef.current) return;
+        confirmedConnectionsRef.current = data;
         setConnections(data);
 
         if (preserveVisibleUi) {
@@ -3279,22 +3368,26 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
           ? { connectionId: location.connectionId, path: location.path }
           : { connectionId: location.connectionId, path: getBrowseParentPath(location.source.path) };
 
-      for (const candidatePane of [leftPane, rightPane]) {
+      const panes = [leftPane, rightPane];
+      for (const candidatePane of panes) {
+        candidatePane.handleDirectoryChanged(physicalDir, { invalidateOnly: true });
+      }
+      for (const candidatePane of panes) {
         const activeMatches =
+          !candidatePane.isSearchTab &&
           candidatePane.connectionIdRef.current === physicalDir.connectionId &&
           candidatePane.currentPathRef.current === physicalDir.path &&
           (location.kind === "physical"
             ? candidatePane.archiveLocationRef.current === null
             : candidatePane.archiveLocationRef.current?.archivePath === location.source.path);
         if (activeMatches) {
-          void candidatePane.reloadCurrentLocation({ forceRefresh: true });
-        } else {
-          candidatePane.handleDirectoryChanged(physicalDir, { invalidateOnly: true });
+          void candidatePane.reloadCurrentLocation({ forceRefresh: true, preserveVisibleContent: true });
         }
       }
     },
     [leftPane, rightPane]
   );
+  refreshCapturedContentLocationRef.current = refreshCapturedContentLocation;
 
   // ──────────────────────────────────────────────────────────────────────────
   // Copy / Move Handlers
@@ -5057,47 +5150,24 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
     navigate("/login");
   };
 
-  /**
-   * handleConnectionsChanged
-   *
-   * Called when connections are added, updated, or deleted in settings.
-   * Re-fetches connections and applies selection logic:
-   * - If current connection still exists: keep it selected
-   * - If current connection was removed: select first alphabetically
-   * - If no connections remain: show welcome screen
-   */
-  const handleConnectionsChanged = useCallback(async () => {
-    try {
-      const data = await browserContentServices.connections.getConnections();
-      setConnections(data);
+  const paneModeRef = React.useRef(paneMode);
+  paneModeRef.current = paneMode;
 
-      await companion.refresh();
-
-      let companionDrives: Awaited<ReturnType<typeof browserContentServices.connections.getStoredCompanionDrives>> = [];
-      try {
-        companionDrives = await browserContentServices.connections.getStoredCompanionDrives();
-      } catch (error) {
-        logger.warn("Failed to refresh companion drives after settings change", { error }, "companion");
-      }
-
-      const availableConnections = mergeConnections(data, companionDrives);
+  const applyCatalogResolution = useCallback(
+    (availableConnections: Connection[], isHandledConnection: (connectionId: string) => boolean) => {
       const hasConnection = (connectionId: string) => availableConnections.some((connection) => connection.id === connectionId);
+      const isDual = paneModeRef.current === "dual";
+      const leftConnId = leftPane.connectionIdRef.current;
+      const rightConnId = isDual ? rightPane.connectionIdRef.current : "";
 
-      // Invalidate caches in both panes since connection properties may have changed
-      const leftConnId = leftPane.connectionId;
-      if (leftConnId && hasConnection(leftConnId)) {
-        leftPane.invalidateConnectionCache(leftConnId);
-        void leftPane.reloadCurrentLocation({ forceRefresh: true });
+      if (leftConnId && !leftPane.isSearchTab && isHandledConnection(leftConnId) && hasConnection(leftConnId)) {
+        void leftPane.reloadCurrentLocation({ forceRefresh: true, preserveVisibleContent: false });
       }
-      const rightConnId = rightPane.connectionId;
-      if (rightConnId && hasConnection(rightConnId)) {
-        rightPane.invalidateConnectionCache(rightConnId);
-        void rightPane.reloadCurrentLocation({ forceRefresh: true });
+      if (rightConnId && !rightPane.isSearchTab && isHandledConnection(rightConnId) && hasConnection(rightConnId)) {
+        void rightPane.reloadCurrentLocation({ forceRefresh: true, preserveVisibleContent: false });
       }
 
-      // Check if left pane's connection still exists
       if (leftConnId && hasConnection(leftConnId)) {
-        // Left pane's connection is fine — check right pane too
         if (rightConnId && !hasConnection(rightConnId)) {
           navigateToBrowseState(
             {
@@ -5116,41 +5186,208 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
         return;
       }
 
-      // Left pane's connection removed or no selection - select first alphabetically
       if (availableConnections.length > 0) {
         const sortedByName = [...availableConnections].sort((a, b) => compareLocalizedStrings(a.name, b.name));
         const firstConnection = sortedByName[0];
         if (firstConnection) {
           const target = buildBrowseRouteTarget(firstConnection.id, "", availableConnections);
+          const survivingRightTarget =
+            isDual && rightConnId && hasConnection(rightConnId)
+              ? buildBrowseRouteTarget(
+                  rightConnId,
+                  rightPane.currentPathRef.current,
+                  availableConnections,
+                  toVirtualRouteLocation(rightPane.archiveLocationRef.current)
+                )
+              : null;
           navigateToBrowseState(
             {
               left: target,
-              right: !leftConnId && !useCompactLayout && readFileBrowserPaneModePreference() === "dual" ? target : null,
+              right:
+                survivingRightTarget ??
+                (!leftConnId && !useCompactLayout && readFileBrowserPaneModePreference() === "dual" ? target : null),
               activePaneId: "left",
             },
-            { replace: true }
+            {
+              replace: true,
+              tabMetadata: {
+                leftTabId: leftPane.selectedTabIdRef.current,
+                rightTabId: survivingRightTarget ? rightPane.selectedTabIdRef.current : null,
+              },
+            }
           );
         }
       } else {
-        // No connections remaining - show welcome screen
         leftPane.applyLocation("", "");
         rightPane.applyLocation("", "");
         localStorage.removeItem("selectedConnectionId");
         navigate("/browse", { replace: true });
       }
+    },
+    [leftPane, navigate, navigateToBrowseState, rightPane, useCompactLayout]
+  );
+
+  const showCatalogFailureNotice = useCallback((message: string, onRetry: () => void) => {
+    catalogFailureOccurrenceRef.current += 1;
+    setCatalogFailureNotice({ message, occurrence: catalogFailureOccurrenceRef.current, onRetry });
+  }, []);
+
+  const refreshSmbCatalog = useCallback(async () => {
+    for (const failedId of failedSmbErrorsRef.current.keys()) {
+      pendingSmbIdsRef.current.add(failedId);
+      const scope: ConnectionScope = { kind: "smb", connectionId: failedId };
+      leftPane.evictConnectionListings(scope);
+      rightPane.evictConnectionListings(scope);
+    }
+    failedSmbErrorsRef.current.clear();
+    setCatalogFailureNotice(null);
+    syncCatalogSnapshotBlocked();
+
+    const seq = smbCatalogSeqRef.current + 1;
+    smbCatalogSeqRef.current = seq;
+    try {
+      const data = await browserContentServices.connections.getConnections();
+      if (!workspaceMountedRef.current || smbCatalogSeqRef.current !== seq) {
+        return;
+      }
+      const handledIds = new Set(pendingSmbIdsRef.current);
+      pendingSmbIdsRef.current.clear();
+      confirmedConnectionsRef.current = data;
+      setConnections(data);
+      syncCatalogSnapshotBlocked();
+
+      const availableConnections = mergeConnections(data, confirmedDrivesRef.current);
+      applyCatalogResolution(availableConnections, (connectionId) => handledIds.has(connectionId));
     } catch (err) {
+      if (!workspaceMountedRef.current || smbCatalogSeqRef.current !== seq) {
+        return;
+      }
       logger.error("Error refreshing connections", { error: err }, "browser");
+      const handledIds = new Set(pendingSmbIdsRef.current);
+      pendingSmbIdsRef.current.clear();
+      const message = getApiErrorMessage(err, t("settings.connectionManagement.notifications.loadFailed"));
+      const retry = () => {
+        void refreshSmbCatalogRef.current();
+      };
+      let displayedInline = false;
+      for (const connectionId of handledIds) {
+        failedSmbErrorsRef.current.set(connectionId, message);
+        const scope: ConnectionScope = { kind: "smb", connectionId };
+        const leftHandled = leftPane.applyCatalogFailure(scope, message, retry);
+        const rightHandled = paneModeRef.current === "dual" && rightPane.applyCatalogFailure(scope, message, retry);
+        if (leftHandled || rightHandled) {
+          displayedInline = true;
+        }
+      }
+      syncCatalogSnapshotBlocked();
+      if (!displayedInline) {
+        showCatalogFailureNotice(message, retry);
+      }
     }
   }, [
+    applyCatalogResolution,
     browserContentServices.connections.getConnections,
-    browserContentServices.connections.getStoredCompanionDrives,
-    companion,
     leftPane,
-    navigate,
-    navigateToBrowseState,
     rightPane,
-    useCompactLayout,
+    showCatalogFailureNotice,
+    syncCatalogSnapshotBlocked,
+    t,
   ]);
+  refreshSmbCatalogRef.current = refreshSmbCatalog;
+
+  const refreshLocalDrivesCatalog = useCallback(
+    async ({ clearDrives }: { clearDrives: boolean }) => {
+      if (clearDrives) {
+        confirmedDrivesRef.current = [];
+      }
+      localDrivesCatalogStateRef.current = "pending";
+      localDrivesCatalogErrorRef.current = null;
+      setCatalogFailureNotice(null);
+      syncCatalogSnapshotBlocked();
+
+      const seq = companionCatalogSeqRef.current + 1;
+      companionCatalogSeqRef.current = seq;
+      const outcome = await companion.refreshFresh({ clearDrives });
+      if (!workspaceMountedRef.current || companionCatalogSeqRef.current !== seq) {
+        return;
+      }
+      if (outcome.ok) {
+        confirmedDrivesRef.current = outcome.drives;
+        localDrivesCatalogStateRef.current = "ready";
+        localDrivesCatalogErrorRef.current = null;
+        syncCatalogSnapshotBlocked();
+
+        const availableConnections = mergeConnections(confirmedConnectionsRef.current, outcome.drives);
+        applyCatalogResolution(availableConnections, (connectionId) => isLocalDrive(connectionId));
+        return;
+      }
+
+      logger.warn("Failed to refresh companion drives after settings change", { status: outcome.status }, "companion");
+      const message = t("settings.connectionManagement.notifications.loadFailed");
+      localDrivesCatalogStateRef.current = "failed";
+      localDrivesCatalogErrorRef.current = message;
+      syncCatalogSnapshotBlocked();
+
+      const retry = () => {
+        const scope: ConnectionScope = { kind: "local-drives" };
+        leftPane.evictConnectionListings(scope);
+        rightPane.evictConnectionListings(scope);
+        void refreshLocalDrivesCatalogRef.current({ clearDrives: false });
+      };
+      const scope: ConnectionScope = { kind: "local-drives" };
+      const leftHandled = leftPane.applyCatalogFailure(scope, message, retry);
+      const rightHandled = paneModeRef.current === "dual" && rightPane.applyCatalogFailure(scope, message, retry);
+      if (!leftHandled && !rightHandled) {
+        showCatalogFailureNotice(message, retry);
+      }
+    },
+    [applyCatalogResolution, companion, leftPane, rightPane, showCatalogFailureNotice, syncCatalogSnapshotBlocked, t]
+  );
+  refreshLocalDrivesCatalogRef.current = refreshLocalDrivesCatalog;
+
+  /**
+   * handleConnectionsChanged
+   *
+   * Called when an SMB connection or local-drive pairing changes in settings.
+   * Evicts affected caches, tabs, selections, searches, and recovery snapshot
+   * immediately before starting the scoped catalog refresh.
+   */
+  const handleConnectionsChanged = useCallback(
+    async (change: ConnectionSettingsChange) => {
+      const scope: ConnectionScope =
+        change.kind === "local-drives" ? { kind: "local-drives" } : { kind: "smb", connectionId: change.connectionId };
+
+      if (change.kind === "smb") {
+        pendingSmbIdsRef.current.add(change.connectionId);
+        failedSmbErrorsRef.current.delete(change.connectionId);
+      } else {
+        localDrivesCatalogStateRef.current = "pending";
+        localDrivesCatalogErrorRef.current = null;
+        if (change.action === "unpaired") {
+          confirmedDrivesRef.current = [];
+        }
+      }
+      syncCatalogSnapshotBlocked();
+      clearBrowserRecoverySnapshot();
+
+      setClosedTabRecord((previous) => {
+        if (!previous || !matchesConnectionScope(previous.session.connectionId, scope)) {
+          return previous;
+        }
+        return { ...previous, session: evictTabSessionForSettingsChange(previous.session) };
+      });
+
+      leftPane.evictConnectionListings(scope);
+      rightPane.evictConnectionListings(scope);
+
+      if (change.kind === "smb") {
+        await refreshSmbCatalog();
+      } else {
+        await refreshLocalDrivesCatalog({ clearDrives: change.action === "unpaired" });
+      }
+    },
+    [leftPane, refreshLocalDrivesCatalog, refreshSmbCatalog, rightPane, syncCatalogSnapshotBlocked]
+  );
 
   // ── Computed values for the active pane (used in toolbar / mobile) ────────
   const activeCurrentPath = activePane.currentPath;
@@ -5814,6 +6051,23 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
               : []
           }
           onDismiss={() => setWorkspaceCopyNotice(null)}
+        />
+        <OperationNotifications
+          notices={
+            catalogFailureNotice
+              ? [
+                  {
+                    id: "catalog-refresh-failed",
+                    message: catalogFailureNotice.message,
+                    severity: "error",
+                    occurrence: catalogFailureNotice.occurrence,
+                    persistent: true,
+                    onRetry: catalogFailureNotice.onRetry,
+                  },
+                ]
+              : []
+          }
+          onDismiss={() => setCatalogFailureNotice(null)}
         />
         {/* Copy / Move Dialog (dual-pane F5/F6) */}
         <CopyMoveDialog

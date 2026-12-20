@@ -36,6 +36,7 @@ import { canSignCompanionRequests } from "../services/companionSession";
 import { logger } from "../services/logger";
 import type { CompanionDownloadPlatform } from "../types";
 import type { NativeSmbEditCapability } from "../types/companionNativeEdit";
+import type { ConnectionSettingsChange } from "../types/connectionSettingsChange";
 
 const COMPANION_PLATFORM_LABELS: Record<CompanionDownloadPlatform, string> = {
   "windows-x64": "Windows (x64)",
@@ -95,7 +96,7 @@ function isUnsupportedMobileCompanionPlatform(): boolean {
 
 interface LocalDrivesSettingsProps {
   isAdmin?: boolean;
-  onConnectionsChanged?: () => void;
+  onConnectionsChanged?: (change: ConnectionSettingsChange) => void;
   nativeSmbEditAvailability?: NativeSmbEditCapability["state"];
   sectionTitle?: string;
   sectionDescription?: ReactNode;
@@ -217,8 +218,8 @@ export function LocalDrivesSettings({
   const handleConfirmPairing = useCallback(
     async (pairingId: string) => {
       await companionService.confirmPairing(pairingId);
+      onConnectionsChanged?.({ kind: "local-drives", action: "paired" });
       await refresh();
-      onConnectionsChanged?.();
       showNotification(LOCAL_DRIVES_PAGE_COPY.pairingCreated, "success");
     },
     [onConnectionsChanged, refresh, showNotification]
@@ -242,8 +243,8 @@ export function LocalDrivesSettings({
     try {
       await companionService.unpairCurrentOrigin();
       clearStoredSecret();
+      onConnectionsChanged?.({ kind: "local-drives", action: "unpaired" });
       await refresh();
-      onConnectionsChanged?.();
       showNotification(LOCAL_DRIVES_PAGE_COPY.pairingRemoved, "success");
     } catch (error) {
       logger.error("Failed to remove current browser companion pairing", { error, origin: currentOrigin }, "companion");

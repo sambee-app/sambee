@@ -38,6 +38,7 @@ import { useSambeeTheme } from "../../theme";
 import { FILE_BROWSER_ROW_HEIGHT, SEARCH_RESULTS_STACK_BELOW_PX } from "../../theme/constants";
 import type { FileEntry, RecentFileValidationError } from "../../types";
 import { FileType, isApiError } from "../../types";
+import { type ConnectionScope, matchesConnectionScope, matchesDirectoryCacheKey } from "../../types/connectionSettingsChange";
 import { classifyFileFailure, type FileFailureKind, getApiErrorMessage, getStorageErrorCode } from "../../utils/apiErrors";
 import { getAllViewerIds, getCompatibleViewerIds, getFileTypeByExtension, isImageFile, type ViewerId } from "../../utils/FileTypeRegistry";
 import { getArchiveMemberUnavailableMessageKey, getFileRowIdentity, isShortcutFile } from "../../utils/fileEntries";
@@ -74,6 +75,7 @@ import {
   createTabAfterSelected,
   DEFAULT_TAB_VIEW_MODE,
   evictOverflowTabListings,
+  evictTabSessionForSettingsChange,
   getAdjacentTabId,
   getLastFolderTabId,
   type PaneTabCollection,
@@ -372,9 +374,13 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
     onResolveRouteLocation,
     onOpenViewer,
     isLocationMonitoredElsewhere,
+    onDirectoryContentsChanged,
+    getCatalogState,
     onTabSessionChange,
     maxInactiveRetainedTabListings = DIRECTORY_CACHE_MAX_ENTRIES,
   } = config;
+  const getCatalogStateRef = React.useRef(getCatalogState);
+  getCatalogStateRef.current = getCatalogState;
   const providerRegistry = contentProviders;
 
   const { currentTheme } = useSambeeTheme();
@@ -458,6 +464,10 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
   const [archiveLocation, setArchiveLocation] = useState<ArchiveLocation | null>(null);
   const [archiveHasMore, setArchiveHasMore] = useState(false);
   const [archiveLoadingMore, setArchiveLoadingMore] = useState(false);
+  const [archiveLoadFailed, setArchiveLoadFailed] = useState(false);
+  const archiveLoadFailedRef = React.useRef(false);
+  archiveLoadFailedRef.current = archiveLoadFailed;
+  const hasArchiveListingRef = React.useRef(false);
   const [items, setItems] = useState<BrowserItem[]>([]);
   const [physicalLoadCommit, setPhysicalLoadCommit] = useState<PhysicalLoadCommit | null>(null);
   const [loading, setLoading] = useState(false);
@@ -496,7 +506,7 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
     }
   }, [connectionId, currentPath, archiveLocation, monitoredLocation, setDirectoryMonitorError]);
   useEffect(() => {
-    if (error)
+    if (error && !archiveLoadFailed)
       setNotification({
         id: "browser-operation",
         message: failedNoticeTarget.current?.summary ?? error,
@@ -509,7 +519,7 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
         targetLabel: failedNoticeTarget.current?.label,
       });
     else setNotification((previous) => (previous?.id === "browser-operation" ? null : previous));
-  }, [error, errorOccurrence, errorSeverity]);
+  }, [archiveLoadFailed, error, errorOccurrence, errorSeverity]);
   const [companionPairingError, setCompanionPairingError] = useState<{ kind: CompanionPairingErrorKind; message: string } | null>(null);
   const files = useMemo(() => items.map((item) => item.entry), [items]);
 
@@ -1075,6 +1085,9 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
       }
       lastRealtimeRefreshRef.current = null;
       hasPhysicalListingRef.current = false;
+      hasArchiveListingRef.current = false;
+      archiveLoadFailedRef.current = false;
+      setArchiveLoadFailed(false);
       listingTimestampRef.current = null;
       lastKnownScrollOffsetRef.current = 0;
       navigationAbortRef.current?.abort();
@@ -1255,6 +1268,8 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
       const targetTabId = activeTabIdRef.current;
       const targetConnectionId = connectionIdRef.current;
       if (!targetConnectionId || archiveLocationRef.current !== null) return;
+      const catalogState = getCatalogStateRef.current?.(targetConnectionId);
+      if (catalogState && catalogState.status !== "ready") return;
 
       directoryLoadAbortRef.current?.abort();
       linkTargetLoadAbortRef.current?.abort();
@@ -1437,6 +1452,9 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
         }
 
         identifyFailedTarget(targetConnectionId, targetPath, getDirectoryToastSummary(err));
+        failedNavigationRetryRef.current = () => {
+          void loadPhysicalDirectoryRef.current?.(targetPath, true, true);
+        };
         setError(errorMessage);
       } finally {
         if (directoryLoadAbortRef.current === abortController) {
@@ -1473,6 +1491,10 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
       if (!targetConnectionId) {
         return;
       }
+      const catalogState = getCatalogStateRef.current?.(targetConnectionId);
+      if (catalogState && catalogState.status !== "ready") {
+        return;
+      }
 
       const cursor = append ? archiveNextCursorRef.current : null;
       if (append && (!cursor || archiveLoadingMoreRef.current)) {
@@ -1492,6 +1514,9 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
         setArchiveLoadingMore(false);
         archiveNextCursorRef.current = null;
         setArchiveHasMore(false);
+        hasArchiveListingRef.current = false;
+        archiveLoadFailedRef.current = false;
+        setArchiveLoadFailed(false);
         setLoading(true);
       }
       setError(null);
@@ -1514,10 +1539,14 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
 
         archiveNextCursorRef.current = listing.nextCursor;
         setArchiveHasMore(archiveNextCursorRef.current !== null);
+        hasArchiveListingRef.current = true;
+        archiveLoadFailedRef.current = false;
+        setArchiveLoadFailed(false);
         const activeSession = tabCollectionRef.current.sessions.get(targetTabId);
         if (activeSession) {
           activeSession.invalidated = false;
           activeSession.evicted = false;
+          activeSession.archiveLoadFailed = false;
         }
         setItems((currentItems) => (append ? [...currentItems, ...listing.items] : listing.items));
         if (!append) {
@@ -1541,6 +1570,14 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
             { error, connectionId: targetConnectionId, archivePath: location.archivePath, virtualPath: location.virtualPath },
             "browser"
           );
+          if (!append) {
+            hasArchiveListingRef.current = false;
+          }
+          archiveLoadFailedRef.current = true;
+          setArchiveLoadFailed(true);
+          failedNavigationRetryRef.current = () => {
+            void loadArchiveFilesRef.current?.(location, false);
+          };
           setError(ARCHIVE_LOAD_ERROR);
         }
       } finally {
@@ -1595,6 +1632,10 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
 
   const invalidateDirectoryListings = useCallback(({ connectionId, path }: DirectoryChange) => {
     directoryCache.current.delete(`${connectionId}:${path}`);
+    const pendingNavigation = pendingNavigationTargetRef.current;
+    if (pendingNavigation?.connectionId === connectionId && pendingNavigation.path === path) {
+      pendingNavigation.invalidated = true;
+    }
 
     for (const session of tabCollectionRef.current.sessions.values()) {
       if (session.searchSessionId || session.id === activeTabIdRef.current || session.connectionId !== connectionId) {
@@ -1609,6 +1650,10 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
 
   const scheduleRealtimeRefresh = useCallback(() => {
     if (!realtimeRefreshPendingRef.current || directoryLoadAbortRef.current !== null || realtimeRefreshTimerRef.current !== null) {
+      return;
+    }
+    const catalogState = getCatalogStateRef.current?.(connectionIdRef.current);
+    if (catalogState && catalogState.status !== "ready") {
       return;
     }
 
@@ -1699,6 +1744,11 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
       return;
     }
     if (!connectionId) {
+      pendingTabActivationLoadRef.current = null;
+      return;
+    }
+    const catalogState = getCatalogStateRef.current?.(connectionId);
+    if (catalogState && catalogState.status !== "ready") {
       pendingTabActivationLoadRef.current = null;
       return;
     }
@@ -3341,8 +3391,16 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
   }, []);
 
   const handleRefresh = useCallback(() => {
-    void reloadCurrentLocation({ forceRefresh: true });
+    void reloadCurrentLocation({ forceRefresh: true, preserveVisibleContent: true });
   }, [reloadCurrentLocation]);
+
+  const handleRetry = useCallback(() => {
+    if (failedNavigationRetryRef.current) {
+      failedNavigationRetryRef.current();
+      return;
+    }
+    handleRefresh();
+  }, [handleRefresh]);
 
   // ──────────────────────────────────────────────────────────────────────────
   // Selection (multi-select)
@@ -3654,35 +3712,68 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
     if (deleteTargets.length === 0 || !connectionId) return;
     if (!contentCapabilities.mutate || connectionIsReadOnly) return;
 
+    const capturedTargets = [...deleteTargets];
+    const affectedLocations = new Map<string, ContentLocation>();
+    for (const target of capturedTargets) {
+      if (target.handle.kind !== "physical") continue;
+      const location = target.handle.location;
+      affectedLocations.set(`${location.connectionId}:${location.path}`, location);
+    }
+
     setIsDeleting(true);
     let deletedCount = 0;
     try {
       await deleteContentItems(
-        deleteTargets.map((target) => target.handle),
+        capturedTargets.map((target) => target.handle),
         contentOperationEnvironment
       );
-      deletedCount = deleteTargets.length;
+      deletedCount = capturedTargets.length;
 
       setDeleteDialogOpen(false);
       setDeleteTargets([]);
       setSelectedFiles((previous) => {
         const next = new Set(previous);
-        deleteTargets.forEach((target) => {
+        capturedTargets.forEach((target) => {
           next.delete(target.entry.path);
         });
         return next;
       });
-      pendingListingFocusRef.current = null;
+      const activeSession = tabCollectionRef.current.sessions.get(activeTabIdRef.current);
+      const activeKey = `${connectionIdRef.current}:${currentPathRef.current}`;
+      const activeLocationMatches =
+        !activeSession?.searchSessionId && archiveLocationRef.current === null && affectedLocations.has(activeKey);
+      if (activeLocationMatches) {
+        pendingListingFocusRef.current = null;
+      }
 
-      void reloadCurrentLocation({ forceRefresh: true });
-      listContainerEl?.focus();
+      if (onDirectoryContentsChanged) {
+        for (const location of affectedLocations.values()) {
+          onDirectoryContentsChanged(location);
+        }
+      } else {
+        for (const location of affectedLocations.values()) {
+          if (location.kind === "physical") {
+            invalidateDirectoryListings({ connectionId: location.connectionId, path: location.path });
+          }
+        }
+        if (activeLocationMatches) {
+          void reloadCurrentLocation({ forceRefresh: true, preserveVisibleContent: true });
+        }
+      }
+      if (activeLocationMatches) {
+        listContainerEl?.focus();
+      }
 
-      logger.info(`Deleted ${deleteTargets.length} item(s).`, { paths: deleteTargets.map((target) => target.handle.path) }, "file-browser");
+      logger.info(
+        `Deleted ${capturedTargets.length} item(s).`,
+        { paths: capturedTargets.map((target) => target.handle.path) },
+        "file-browser"
+      );
     } catch (err: unknown) {
       const detail = getApiErrorMessage(err, "Failed to delete item.");
       setError(detail);
       setDeleteTargets((currentTargets) => currentTargets.slice(deletedCount));
-      logger.error("Delete failed.", { error: err, paths: deleteTargets.map((target) => target.handle.path) }, "file-browser");
+      logger.error("Delete failed.", { error: err, paths: capturedTargets.map((target) => target.handle.path) }, "file-browser");
     } finally {
       setIsDeleting(false);
     }
@@ -3692,7 +3783,9 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
     contentOperationEnvironment,
     deleteTargets,
     connectionId,
+    invalidateDirectoryListings,
     listContainerEl,
+    onDirectoryContentsChanged,
     reloadCurrentLocation,
     setError,
   ]);
@@ -3708,10 +3801,6 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
   const refreshAfterMutation = useCallback(
     (directory: DirectoryChange, focusGeneration: number, name: string, renamedEntry?: FileEntry) => {
       invalidateDirectoryListings(directory);
-      const pendingNavigation = pendingNavigationTargetRef.current;
-      if (pendingNavigation?.connectionId === directory.connectionId && pendingNavigation.path === directory.path) {
-        pendingNavigation.invalidated = true;
-      }
 
       const activeSession = tabCollectionRef.current.sessions.get(activeTabIdRef.current);
       if (
@@ -4035,7 +4124,14 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
   }, []);
 
   const captureRecoverySnapshot = useCallback((): FileBrowserPaneRecoverySnapshot | null => {
-    if (!connectionIdRef.current || tabCollectionRef.current.sessions.get(activeTabIdRef.current)?.searchSessionId) {
+    if (
+      !connectionIdRef.current ||
+      tabCollectionRef.current.sessions.get(activeTabIdRef.current)?.searchSessionId ||
+      loadingRef.current ||
+      errorRef.current ||
+      archiveLoadFailedRef.current ||
+      (archiveLocationRef.current ? !hasArchiveListingRef.current : !hasPhysicalListingRef.current)
+    ) {
       return null;
     }
 
@@ -4165,6 +4261,9 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
       setArchiveHasMore(false);
       setArchiveLoadingMore(false);
       hasPhysicalListingRef.current = restoredArchiveLocation === null;
+      hasArchiveListingRef.current = restoredArchiveLocation !== null;
+      archiveLoadFailedRef.current = false;
+      setArchiveLoadFailed(false);
       listingTimestampRef.current = restoredArchiveLocation === null ? restoredAt : null;
       lastKnownScrollOffsetRef.current = Math.max(snapshot.scrollOffset, 0);
       setItems(restoredBrowserItems);
@@ -4436,7 +4535,7 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
     }
     if (!controller.signal.aborted && activeTabIdRef.current === originatingTabId) {
       failedNavigationRetryRef.current = () => {
-        void reloadCurrentLocation({ forceRefresh: true });
+        void reloadCurrentLocation({ forceRefresh: true, preserveVisibleContent: true });
       };
       setLoading(false);
     }
@@ -4599,7 +4698,8 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
         archiveLocation: outgoingArchive,
         items: [...rawItemsRef.current],
         hasPhysicalListing: hasPhysicalListingRef.current,
-        hasArchiveListing: outgoingArchive !== null && rawItemsRef.current.length > 0 && !loadingRef.current,
+        hasArchiveListing: outgoingArchive !== null && hasArchiveListingRef.current,
+        archiveLoadFailed: outgoingArchive !== null && archiveLoadFailedRef.current,
         listingTimestamp: listingTimestampRef.current,
         invalidated: currentSession.invalidated,
         unmonitoredWhileHidden,
@@ -4676,23 +4776,43 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
       const now = Date.now();
       let nextItems: BrowserItem[] = [];
       let nextHasPhysical = false;
+      let nextHasArchive = false;
+      let nextArchiveLoadFailed = false;
       let nextListingTimestamp: number | null = null;
       let nextArchiveCursor: string | null = null;
       let nextArchiveHasMore = false;
       let nextLoading = false;
       let loadMode: "skip" | "revalidate" | "load" = "skip";
       let forceRefresh = false;
+      let catalogOverrideError: string | null = null;
+      let catalogOverrideRetry: (() => void) | undefined;
+
+      const catalogState =
+        !session.searchSessionId && session.connectionId ? (getCatalogStateRef.current?.(session.connectionId) ?? null) : null;
 
       if (session.searchSessionId) {
         nextItems = [...session.items];
         loadMode = "skip";
       } else if (!session.connectionId) {
         loadMode = "skip";
+      } else if (catalogState?.status === "pending") {
+        nextLoading = true;
+        loadMode = "skip";
+      } else if (catalogState?.status === "failed") {
+        nextLoading = false;
+        loadMode = "skip";
+        catalogOverrideError = catalogState.error;
+        catalogOverrideRetry = catalogState.onRetry;
+        nextArchiveLoadFailed = nextArchive !== null;
       } else if (nextArchive !== null) {
         if (session.hasArchiveListing && !session.invalidated && !session.evicted) {
           nextItems = [...session.items];
+          nextHasArchive = true;
           nextArchiveCursor = session.archiveNextCursor;
           nextArchiveHasMore = session.archiveHasMore;
+          loadMode = "skip";
+        } else if (session.archiveLoadFailed && session.error && !session.invalidated && !session.evicted) {
+          nextArchiveLoadFailed = true;
           loadMode = "skip";
         } else {
           nextLoading = true;
@@ -4743,6 +4863,8 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
       currentPathRef.current = session.currentPath;
       archiveLocationRef.current = nextArchive;
       hasPhysicalListingRef.current = nextHasPhysical;
+      hasArchiveListingRef.current = nextHasArchive;
+      archiveLoadFailedRef.current = nextArchiveLoadFailed;
       listingTimestampRef.current = nextListingTimestamp;
       archiveNextCursorRef.current = nextArchiveCursor;
       lastKnownScrollOffsetRef.current = session.scrollOffset;
@@ -4771,9 +4893,30 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
 
       failedNoticeTarget.current = session.failedTarget ? { ...session.failedTarget } : null;
       pendingNoticeTarget.current = session.failedTarget ? { ...session.failedTarget } : null;
-      setErrorSeverity(session.errorSeverity);
-      setOperationError(loadMode === "load" ? null : session.error);
-      setCompanionPairingError(loadMode === "load" ? null : session.companionPairingError ? { ...session.companionPairingError } : null);
+      setErrorSeverity(catalogOverrideError !== null ? "error" : session.errorSeverity);
+      failedNavigationRetryRef.current =
+        catalogOverrideError !== null
+          ? catalogOverrideRetry
+          : nextArchiveLoadFailed && nextArchive
+            ? () => {
+                void loadArchiveFilesRef.current?.(nextArchive, false);
+              }
+            : undefined;
+      setOperationError(
+        catalogOverrideError !== null
+          ? catalogOverrideError
+          : loadMode === "load" || catalogState?.status === "pending"
+            ? null
+            : session.error
+      );
+      setArchiveLoadFailed(nextArchiveLoadFailed);
+      setCompanionPairingError(
+        catalogOverrideError !== null || loadMode === "load" || catalogState?.status === "pending"
+          ? null
+          : session.companionPairingError
+            ? { ...session.companionPairingError }
+            : null
+      );
       directoryMonitorErrorSummary.current = session.directoryMonitorErrorSummary;
       setDirectoryMonitorError(nextArchive === null ? session.directoryMonitorError : null);
       setMonitoredLocation(
@@ -4845,7 +4988,7 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
       const canSeedArchive =
         !activeSession?.searchSessionId &&
         outgoingArchive !== null &&
-        rawItemsRef.current.length > 0 &&
+        hasArchiveListingRef.current &&
         !loadingRef.current &&
         !activeSession?.invalidated;
 
@@ -5060,6 +5203,164 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
     };
   }, [closeTab]);
 
+  const evictConnectionListings = useCallback(
+    (scope: ConnectionScope) => {
+      for (const key of directoryCache.current.keys()) {
+        if (matchesDirectoryCacheKey(key, scope)) {
+          directoryCache.current.delete(key);
+        }
+      }
+
+      if (pendingNavigationTargetRef.current && matchesConnectionScope(pendingNavigationTargetRef.current.connectionId, scope)) {
+        pendingNavigationTargetRef.current = null;
+      }
+      if (pendingLocationRef.current && matchesConnectionScope(pendingLocationRef.current.connectionId, scope)) {
+        pendingLocationRef.current = null;
+      }
+      if (pendingLocationReloadRef.current && matchesConnectionScope(pendingLocationReloadRef.current.connectionId, scope)) {
+        pendingLocationReloadRef.current = null;
+      }
+
+      const activeId = activeTabIdRef.current;
+      const sessions = tabCollectionRef.current.sessions;
+      const matchingInactiveSearchIds: string[] = [];
+      let matchingActiveSearchId: string | null = null;
+
+      for (const session of sessions.values()) {
+        if (session.searchSessionId) {
+          const search = searchSessionsRef.current?.get(session.searchSessionId);
+          if (search && matchesConnectionScope(search.request.source.id, scope)) {
+            if (session.id === activeId) {
+              matchingActiveSearchId = session.id;
+            } else {
+              matchingInactiveSearchIds.push(session.id);
+            }
+          }
+          continue;
+        }
+        if (session.id !== activeId && matchesConnectionScope(session.connectionId, scope)) {
+          sessions.set(session.id, evictTabSessionForSettingsChange(session));
+        }
+      }
+
+      const activeSession = sessions.get(activeId);
+      if (activeSession && !activeSession.searchSessionId && matchesConnectionScope(connectionIdRef.current, scope)) {
+        sessions.set(activeId, evictTabSessionForSettingsChange(activeSession));
+        realtimeRefreshPendingRef.current = false;
+        if (realtimeRefreshTimerRef.current !== null) {
+          clearTimeout(realtimeRefreshTimerRef.current);
+          realtimeRefreshTimerRef.current = null;
+        }
+        lastRealtimeRefreshRef.current = null;
+        navigationAbortRef.current?.abort();
+        navigationAbortRef.current = null;
+        directoryLoadAbortRef.current?.abort();
+        directoryLoadAbortRef.current = null;
+        linkTargetLoadAbortRef.current?.abort();
+        linkTargetLoadAbortRef.current = null;
+        latestLoadRequestIdRef.current += 1;
+        latestLinkTargetLoadRequestIdRef.current += 1;
+        latestLocalActivationRequestIdRef.current += 1;
+        latestVirtualActivationIdRef.current += 1;
+        routeLocationResolutionIdRef.current += 1;
+        setNavigationPending(false);
+
+        hasPhysicalListingRef.current = false;
+        hasArchiveListingRef.current = false;
+        listingTimestampRef.current = null;
+        archiveNextCursorRef.current = null;
+        archiveHasMoreRef.current = false;
+        archiveLoadingMoreRef.current = false;
+        archiveLoadFailedRef.current = false;
+        setArchiveHasMore(false);
+        setArchiveLoadingMore(false);
+        setArchiveLoadFailed(false);
+
+        rawItemsRef.current = [];
+        setItems([]);
+        setMonitoredLocation(null);
+        directoryMonitorErrorSummary.current = undefined;
+        setDirectoryMonitorError(null);
+
+        selectedFilesRef.current = new Set();
+        setSelectedFiles(new Set());
+        selectionAnchorRef.current = null;
+        pendingSelectedFilesRestoreRef.current = null;
+        pendingTabViewportRestoreRef.current = null;
+        pendingTabActivationLoadRef.current = null;
+        pendingArchiveRestoreRef.current = null;
+        pendingRecentDirectoryVisitRef.current = null;
+        pendingRecentDirectoryRecordRef.current = null;
+        setPhysicalLoadCommit(null);
+        resetListingFocus();
+
+        setCompanionPairingError(null);
+        setError(null);
+        loadingRef.current = true;
+        setLoading(true);
+      }
+
+      for (const searchTabId of matchingInactiveSearchIds) {
+        closeTab(searchTabId, { focusList: false });
+      }
+      if (matchingActiveSearchId) {
+        closeTab(matchingActiveSearchId, { focusList: false });
+      }
+    },
+    [closeTab, resetListingFocus, setDirectoryMonitorError, setError]
+  );
+
+  const applyCatalogFailure = useCallback(
+    (scope: ConnectionScope, message: string, onRetry: () => void): boolean => {
+      const activeSession = tabCollectionRef.current.sessions.get(activeTabIdRef.current);
+      if (!activeSession || activeSession.searchSessionId || !matchesConnectionScope(connectionIdRef.current, scope)) {
+        return false;
+      }
+
+      directoryLoadAbortRef.current?.abort();
+      directoryLoadAbortRef.current = null;
+      navigationAbortRef.current?.abort();
+      navigationAbortRef.current = null;
+      linkTargetLoadAbortRef.current?.abort();
+      linkTargetLoadAbortRef.current = null;
+      latestLoadRequestIdRef.current += 1;
+      latestLinkTargetLoadRequestIdRef.current += 1;
+      setNavigationPending(false);
+
+      hasPhysicalListingRef.current = false;
+      hasArchiveListingRef.current = false;
+      listingTimestampRef.current = null;
+      archiveNextCursorRef.current = null;
+      archiveHasMoreRef.current = false;
+      archiveLoadingMoreRef.current = false;
+      setArchiveHasMore(false);
+      setArchiveLoadingMore(false);
+
+      rawItemsRef.current = [];
+      setItems([]);
+      selectedFilesRef.current = new Set();
+      setSelectedFiles(new Set());
+      selectionAnchorRef.current = null;
+
+      const isArchive = archiveLocationRef.current !== null;
+      archiveLoadFailedRef.current = isArchive;
+      setArchiveLoadFailed(isArchive);
+      tabCollectionRef.current.sessions.set(activeTabIdRef.current, {
+        ...evictTabSessionForSettingsChange(activeSession),
+        archiveLoadFailed: isArchive,
+      });
+
+      loadingRef.current = false;
+      setLoading(false);
+      identifyFailedTarget(connectionIdRef.current, currentPathRef.current);
+      failedNavigationRetryRef.current = onRetry;
+      setErrorSeverity("error");
+      setError(message);
+      return true;
+    },
+    [identifyFailedTarget, setError]
+  );
+
   const restoreClosedTab = useCallback(
     (session: TabSessionState, insertionIndex: number, options?: { focusList?: boolean; notifyRoute?: boolean }): string => {
       captureActiveTabSessionIntoCollection(session);
@@ -5121,11 +5422,19 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
       }
 
       const originatingTabId = activeTabIdRef.current;
+      const normalizedPath = normalizeLocalDrivePath(nextConnectionId, nextPath);
+      const isSameResolvedArchive =
+        archiveLocationRef.current !== null &&
+        connectionIdRef.current === nextConnectionId &&
+        joinRoutePath(archiveLocationRef.current.archivePath, archiveLocationRef.current.virtualPath) === normalizedPath;
+      if (isSameResolvedArchive) {
+        return;
+      }
+
       navigationAbortRef.current?.abort();
       const resolutionId = routeLocationResolutionIdRef.current + 1;
       routeLocationResolutionIdRef.current = resolutionId;
 
-      const normalizedPath = normalizeLocalDrivePath(nextConnectionId, nextPath);
       const hasArchiveCandidate = normalizedPath
         .split("/")
         .filter(Boolean)
@@ -5142,16 +5451,6 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
           return;
         }
         applyResolvedLocation(nextConnectionId, normalizedPath, null);
-        return;
-      }
-
-      if (
-        archiveLocationRef.current !== null &&
-        connectionIdRef.current === nextConnectionId &&
-        joinRoutePath(archiveLocationRef.current.archivePath, archiveLocationRef.current.virtualPath) === normalizedPath &&
-        rawItemsRef.current.length > 0 &&
-        !loadingRef.current
-      ) {
         return;
       }
 
@@ -5333,6 +5632,7 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
     },
     monitoredLocation,
     directoryUnavailable: !hasPhysicalListingRef.current && archiveLocation === null,
+    listingFailed: archiveLocation !== null && archiveLoadFailed,
     setError,
     companionPairingError: error !== null && error === companionPairingError?.message ? companionPairingError.kind : null,
 
@@ -5419,6 +5719,7 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
     handleClose,
     handleFocusSearch,
     handleRefresh,
+    handleRetry,
     reloadCurrentLocation,
 
     // Viewer
@@ -5459,7 +5760,7 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
     handleDirectorySubscriptionError: (change, code) => {
       if (change.connectionId !== connectionIdRef.current || change.path !== currentPathRef.current || archiveLocationRef.current) return;
       failedNavigationRetryRef.current = () => {
-        void reloadCurrentLocation({ forceRefresh: true });
+        void reloadCurrentLocation({ forceRefresh: true, preserveVisibleContent: true });
       };
       const failure = { response: { data: { code } } };
       const pairingKind =
@@ -5488,6 +5789,8 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
     // Cache
     clearCaches,
     invalidateConnectionCache,
+    evictConnectionListings,
+    applyCatalogFailure,
     seedDirectorySnapshot,
     applyLocation,
     captureRecoverySnapshot,

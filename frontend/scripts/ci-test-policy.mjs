@@ -7,6 +7,11 @@ export const CI_PRODUCTION_SCENARIOS = ["real workers", "native contracts", "edi
 export const CI_MARKDOWN_PRINT_MODES = ["light", "dark"];
 export const CI_SOURCE_EDITORS = ["Text", "Markdown"];
 export const CI_WORKSPACE_COPY_CASE = "copies the originating workspace after signing in to a new browser tab";
+export const CI_SCROLL_REFRESH_CASES = [
+  "preserves destination scroll offset and active file on copy with notification completing first",
+  "preserves destination scroll offset and active file on copy without notification",
+  "preserves destination scroll offset and active file on move without notification",
+];
 export const CI_DEVELOPMENT_SCENARIO = "normalizes and renders entity text without DOM globals in the worker";
 const CI_DEVELOPMENT_SCENARIOS = ["renders small notes without starting a normalization worker", CI_DEVELOPMENT_SCENARIO];
 
@@ -35,6 +40,7 @@ export function expectedBrowserCases(mode) {
           ...CI_PRODUCTION_SCENARIOS.flatMap((scenario) => CI_BROWSER_WIDTHS.map((width) => `CI ${scenario} at ${width}px`)),
           ...CI_SOURCE_EDITORS.flatMap((editor) => CI_BROWSER_WIDTHS.map((width) => sourceEditorScrollCaseTitle(editor, width))),
           CI_WORKSPACE_COPY_CASE,
+          ...CI_SCROLL_REFRESH_CASES,
         ]
       : CI_DEVELOPMENT_SCENARIOS;
   return CI_BROWSER_ENGINES.flatMap((engine) => titles.map((title) => `${engine}: ${title}`));

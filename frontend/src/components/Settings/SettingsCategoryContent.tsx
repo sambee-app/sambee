@@ -2,6 +2,7 @@ import { Box, CircularProgress } from "@mui/material";
 import { lazy, Suspense, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import type { NativeSmbEditCapability } from "../../types/companionNativeEdit";
+import type { ConnectionSettingsChange } from "../../types/connectionSettingsChange";
 import ErrorBoundary from "../ErrorBoundary";
 import { SettingsCategoryDescription } from "./SettingsCategoryDescription";
 import { getSettingsNavItemLabel, getVisibleSettingsNavItems, type SettingsNavItem } from "./settingsNavigation";
@@ -31,7 +32,7 @@ const UserManagementSettings = lazy(SETTINGS_PAGE_LOADERS["admin-users"]);
 interface SettingsCategoryContentProps {
   item: SettingsNavItem;
   isAdmin: boolean;
-  onConnectionsChanged?: () => void;
+  onConnectionsChanged?: (change: ConnectionSettingsChange) => void;
   nativeSmbEditAvailability?: NativeSmbEditCapability["state"];
   dialogSafeHeader?: boolean;
   forceDesktopLayout?: boolean;

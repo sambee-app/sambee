@@ -312,6 +312,8 @@ function createMockPane(overrides: Partial<UseFileBrowserPaneReturn> = {}): UseF
     handleDirectoryChanged: vi.fn(),
     clearCaches: vi.fn(),
     invalidateConnectionCache: vi.fn(),
+    evictConnectionListings: vi.fn(),
+    applyCatalogFailure: vi.fn().mockReturnValue(false),
 
     getTabSummaries: () => [],
     ...overrides,

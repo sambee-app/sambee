@@ -119,6 +119,7 @@ const buildDefaultCompanionResult = (): UseCompanionResult => ({
   initiatePairing: vi.fn(),
   confirmPairing: vi.fn(),
   refresh: vi.fn(),
+  refreshFresh: vi.fn().mockResolvedValue({ ok: false, status: "unavailable" }),
   loading: false,
 });
 

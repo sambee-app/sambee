@@ -41,6 +41,8 @@ export type CompanionStatus =
   /** Currently performing initial detection. */
   | "detecting";
 
+export type CompanionProbeOutcome = { ok: true; drives: DriveInfo[]; status: CompanionStatus } | { ok: false; status: CompanionStatus };
+
 export interface UseCompanionResult {
   /** Current companion availability/pairing status. */
   status: CompanionStatus;
@@ -52,6 +54,8 @@ export interface UseCompanionResult {
   confirmPairing: (pairingId: string) => Promise<void>;
   /** Re-probe the companion (e.g., after pairing completes). */
   refresh: () => Promise<void>;
+  /** Start a fresh probe that bypasses any in-flight shared probe and reports an explicit outcome. */
+  refreshFresh: (options?: { clearDrives?: boolean }) => Promise<CompanionProbeOutcome>;
   /** Whether a detection/refresh is in progress. */
   loading: boolean;
 }
@@ -78,51 +82,72 @@ export function useCompanion(): UseCompanionResult {
   const mountedRef = useRef(true);
   const initialDetectionStartedRef = useRef(false);
   const detectionRef = useRef<Promise<void> | null>(null);
+  const probeSeqRef = useRef(0);
+  const statusRef = useRef<CompanionStatus>("detecting");
+  statusRef.current = status;
   const [retryCount, setRetryCount] = useState(0);
   const setDrivesIfChanged = useCallback((nextDrives: DriveInfo[]) => {
     setDrives((currentDrives) => (haveSameDrives(currentDrives, nextDrives) ? currentDrives : nextDrives));
   }, []);
 
   /**
-   * Probe the companion and, if paired, load drives.
+   * Run a probe attempt. Only the latest probe sequence may publish state or clear loading.
    */
-  const detect = useCallback(() => {
-    if (detectionRef.current) return detectionRef.current;
-    const transientFailure = () => {
-      if (!mountedRef.current) return;
-      const hasPairing = hasStoredSecret();
-      setStatus((current) => (current === "paired" && hasPairing ? current : hasPairing ? "reconnecting" : "unavailable"));
-      if (hasPairing) setRetryCount((count) => count + 1);
-    };
-    const probe = async () => {
-      setLoading(true);
+  const runProbe = useCallback(
+    async (options?: { clearDrives?: boolean }): Promise<CompanionProbeOutcome> => {
+      const seq = probeSeqRef.current + 1;
+      probeSeqRef.current = seq;
+      const isCurrent = () => mountedRef.current && probeSeqRef.current === seq;
+
+      if (options?.clearDrives) {
+        setDrivesIfChanged([]);
+        setRetryCount(0);
+      }
+
+      const transientFailure = (): CompanionProbeOutcome => {
+        const hasPairing = hasStoredSecret();
+        const nextStatus: CompanionStatus =
+          statusRef.current === "paired" && hasPairing ? "paired" : hasPairing ? "reconnecting" : "unavailable";
+        if (isCurrent()) {
+          setStatus(nextStatus);
+          if (hasPairing) setRetryCount((count) => count + 1);
+        }
+        return { ok: false, status: nextStatus };
+      };
+
+      if (isCurrent()) {
+        setLoading(true);
+      }
       try {
         const health = await companionService.checkHealth();
 
-        if (!mountedRef.current) return;
+        if (!isCurrent()) {
+          return { ok: false, status: statusRef.current };
+        }
 
         if (!health) {
-          transientFailure();
-          return;
+          return transientFailure();
         }
 
         if (getCompanionAuthProtocolStatus(health) !== "compatible") {
           setStatus("update_required");
           setDrivesIfChanged([]);
           setRetryCount(0);
-          return;
+          return { ok: true, drives: [], status: "update_required" };
         }
 
         const storedSecret = hasStoredSecret();
         const pairStatus = await companionService.getPairStatus();
-        if (!mountedRef.current) return;
+        if (!isCurrent()) {
+          return { ok: false, status: statusRef.current };
+        }
         const currentOriginPaired = pairStatus.status === "paired";
 
         if (pairStatus.status === "pending_local_approval") {
           setStatus("pending_local_approval");
           setDrivesIfChanged([]);
           setRetryCount(0);
-          return;
+          return { ok: true, drives: [], status: "pending_local_approval" };
         }
 
         // Companion is reachable and the browser already has a shared secret.
@@ -134,24 +159,26 @@ export function useCompanion(): UseCompanionResult {
               if (!isCompanionPairingRejected(error)) throw error;
               return companionService.getDrives();
             });
-            if (mountedRef.current) {
-              setStatus("paired");
-              setDrivesIfChanged(driveList);
-              setRetryCount(0);
+            if (!isCurrent()) {
+              return { ok: false, status: statusRef.current };
             }
-            return;
+            setStatus("paired");
+            setDrivesIfChanged(driveList);
+            setRetryCount(0);
+            return { ok: true, drives: driveList, status: "paired" };
           } catch (err) {
-            if (!mountedRef.current) return;
+            if (!isCurrent()) {
+              return { ok: false, status: statusRef.current };
+            }
             if (isCompanionPairingRejected(err)) {
               logger.warn("Companion rejected pairing verification", { error: err }, "companion");
               setStatus("needs_repair");
               setDrivesIfChanged([]);
               setRetryCount(0);
-            } else {
-              logger.warn("Could not verify the Companion drive list; will retry", { error: err }, "companion");
-              transientFailure();
+              return { ok: true, drives: [], status: "needs_repair" };
             }
-            return;
+            logger.warn("Could not verify the Companion drive list; will retry", { error: err }, "companion");
+            return transientFailure();
           }
         }
 
@@ -160,27 +187,52 @@ export function useCompanion(): UseCompanionResult {
           setStatus("needs_repair");
           setDrivesIfChanged([]);
           setRetryCount(0);
-          return;
+          return { ok: true, drives: [], status: "needs_repair" };
         }
 
         setStatus("unpaired");
         setDrivesIfChanged([]);
         setRetryCount(0);
+        return { ok: true, drives: [], status: "unpaired" };
       } catch (error) {
         logger.warn("Could not verify Companion availability", { error }, "companion");
-        transientFailure();
+        return transientFailure();
       } finally {
-        if (mountedRef.current) {
+        if (isCurrent()) {
           setLoading(false);
         }
       }
-    };
-    const attempt = probe().finally(() => {
-      detectionRef.current = null;
-    });
+    },
+    [setDrivesIfChanged]
+  );
+
+  /**
+   * Probe the companion and, if paired, load drives. Shares an in-flight probe for polling.
+   */
+  const detect = useCallback(() => {
+    if (detectionRef.current) return detectionRef.current;
+    const attempt: Promise<void> = runProbe()
+      .then(() => undefined)
+      .finally(() => {
+        if (detectionRef.current === attempt) {
+          detectionRef.current = null;
+        }
+      });
     detectionRef.current = attempt;
     return attempt;
-  }, [setDrivesIfChanged]);
+  }, [runProbe]);
+
+  /**
+   * Always starts a new probe attempt, invalidating any earlier in-flight probe.
+   * When clearDrives is true (confirmed unpairing), clears drives immediately before probing.
+   */
+  const refreshFresh = useCallback(
+    (options?: { clearDrives?: boolean }): Promise<CompanionProbeOutcome> => {
+      detectionRef.current = null;
+      return runProbe(options);
+    },
+    [runProbe]
+  );
 
   // Detect on mount
   useEffect(() => {
@@ -252,6 +304,7 @@ export function useCompanion(): UseCompanionResult {
     initiatePairing,
     confirmPairing,
     refresh: detect,
+    refreshFresh,
     loading,
   };
 }

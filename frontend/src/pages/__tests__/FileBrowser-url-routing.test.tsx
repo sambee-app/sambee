@@ -88,7 +88,7 @@ vi.mock("../../components/Settings/SettingsDialog", () => ({
     category: string;
     onNavigate: (value: string) => void;
     onClose: () => void;
-    onConnectionsChanged: () => void;
+    onConnectionsChanged: (change: { kind: "smb"; connectionId: string } | { kind: "local-drives"; action: "paired" | "unpaired" }) => void;
   }) =>
     open ? (
       <div data-testid="settings-dialog" data-category={category}>
@@ -101,7 +101,7 @@ vi.mock("../../components/Settings/SettingsDialog", () => ({
         <button type="button" onClick={onClose}>
           Close Settings
         </button>
-        <button type="button" onClick={onConnectionsChanged}>
+        <button type="button" onClick={() => onConnectionsChanged({ kind: "smb", connectionId: "conn-1" })}>
           Refresh Connections
         </button>
       </div>
@@ -154,6 +154,9 @@ describe("FileBrowser — URL Routing (Phase 3)", () => {
         initiatePairing: vi.fn(),
         confirmPairing: vi.fn(),
         refresh: vi.fn(),
+        refreshFresh: vi
+          .fn()
+          .mockResolvedValue({ ok: true, drives: [{ id: "c", name: "Test drive", drive_type: "fixed" }], status: "paired" }),
       });
       const settings = createMockCurrentUserSettings();
       vi.mocked(api.getCurrentUserSettings).mockResolvedValue({
@@ -176,6 +179,9 @@ describe("FileBrowser — URL Routing (Phase 3)", () => {
         initiatePairing: vi.fn(),
         confirmPairing: vi.fn(),
         refresh: vi.fn(),
+        refreshFresh: vi
+          .fn()
+          .mockResolvedValue({ ok: true, drives: [{ id: "c", name: "Test drive", drive_type: "fixed" }], status: "paired" }),
       });
 
       const { router } = await renderBrowserAndFlush("/browse");
@@ -520,6 +526,9 @@ describe("FileBrowser — URL Routing (Phase 3)", () => {
         initiatePairing: vi.fn(),
         confirmPairing: vi.fn(),
         refresh: vi.fn(),
+        refreshFresh: vi
+          .fn()
+          .mockResolvedValue({ ok: true, drives: [{ id: "c", name: "Test drive", drive_type: "fixed" }], status: "paired" }),
       });
       vi.mocked(api.removeFile).mockRejectedValueOnce({ response: { status, data: {} } });
       await renderBrowserAndFlush("/browse/local/c/Users?file=local%2Fc%2FUsers%2Freadme.md&viewer=markdown");

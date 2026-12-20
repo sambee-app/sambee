@@ -1,10 +1,11 @@
 import { type ReactNode, useState } from "react";
 import { SettingsPage } from "../components/Settings/SettingsPage";
+import type { ConnectionSettingsChange } from "../types/connectionSettingsChange";
 import { ConnectionSettings } from "./ConnectionSettings";
 
 interface ConnectionsSettingsProps {
   isAdmin?: boolean;
-  onConnectionsChanged?: () => void;
+  onConnectionsChanged?: (change: ConnectionSettingsChange) => void;
   dialogSafeHeader?: boolean;
   forceDesktopLayout?: boolean;
 }
