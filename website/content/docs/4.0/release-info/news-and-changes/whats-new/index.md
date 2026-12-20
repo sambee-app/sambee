@@ -35,6 +35,7 @@ What improved:
 - Switching tabs no longer clears current System Health readings for resources that still apply.
 - The System Health and Companion toolbar icons no longer flash false alerts when you return to Sambee after sleep or inactivity. While System Health waits for new readings, it shows **Checking** without an alert color. Real warnings, errors, and ongoing outages still appear.
 - In the "Create ZIP Archive" and "Extract from ZIP Archive" dialogs, background updates no longer move focus or reselect text while you type.
+- Sambee Companion is now available natively for Windows 11 on ARM64, so it runs on Windows ARM devices without x64 emulation.
 
 ## Security
 
