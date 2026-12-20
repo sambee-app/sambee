@@ -384,15 +384,8 @@ function isAccessDenied(error: unknown) {
   return isApiError(error) && (error.response?.status === 401 || error.response?.status === 403);
 }
 
-const subscribeCompanion = (listener: () => void) => {
-  const unsubscribe = companionSession.subscribe(listener);
-  window.addEventListener("storage", listener);
-  return () => {
-    unsubscribe();
-    window.removeEventListener("storage", listener);
-  };
-};
-const getCompanionRevision = () => companionSession.getSnapshot().revision;
+const subscribeCompanion = (listener: () => void) => companionSession.subscribe(listener);
+const getCompanionPairingRevision = () => companionSession.getPairingRevision();
 
 export function useSystemHealthMonitoring({
   authenticated,
@@ -425,8 +418,7 @@ export function useSystemHealthMonitoring({
   const currentGeneration = useRef(0);
   const timings = useRef(new WeakMap<TimedMetric, { expiresAt: number; generation: number }>()).current;
   const driveTrackersRef = useRef<Map<string, LocalDriveEvaluationTracker>>(new Map());
-  const companionRevision = useSyncExternalStore(subscribeCompanion, getCompanionRevision);
-  const pairingRevision = companionSession.getPairingRevision();
+  const pairingRevision = useSyncExternalStore(subscribeCompanion, getCompanionPairingRevision);
   const lastSeverity = useRef<AggregateHealthSeverity>("unknown");
   const hiddenWakeBadge = useRef<WakeBadge | null>(null);
   const pollControl = useRef<{ dialogChanged: (open: boolean) => void; observeClock: () => void; refreshScope: () => void } | null>(null);
@@ -471,7 +463,7 @@ export function useSystemHealthMonitoring({
     setCompanionRetry(false);
     setCompanionUpdateRequired(companionStatus === "update_required");
     driveTrackersRef.current.clear();
-  }, [companionRevision, companionStatus, noLocalAccess]);
+  }, [companionStatus, noLocalAccess, pairingRevision]);
 
   useEffect(() => {
     const clearMetrics = (preserveWakeBadge = false) => {
@@ -685,7 +677,7 @@ export function useSystemHealthMonitoring({
       },
       () => Math.min(interval(), hostRefreshIn)
     );
-    const samePairing = () => companionRevision === getCompanionRevision() && hasStoredSecret();
+    const samePairing = () => pairingRevision === getCompanionPairingRevision() && hasStoredSecret();
     const canReadLocal = () =>
       canRead() && requiresCompanion && !noLocalAccess && (!companionUnsupported || recheckUnsupported) && samePairing();
     const localPoll = createHealthPoll(async (signal) => {
@@ -755,6 +747,22 @@ export function useSystemHealthMonitoring({
         return "retry";
       }
     }, interval);
+
+    let lastDrives = companionSession.getSnapshot().drives;
+    const updateLocalDrives = () => {
+      const { status, drives } = companionSession.getSnapshot();
+      if (status !== "paired" || drives === lastDrives || !samePairing()) return;
+      const driveIds = new Set(drives.map(({ driveId }) => driveId));
+      const removedIds = new Set(lastDrives.map(({ driveId }) => driveId).filter((id) => !driveIds.has(id)));
+      lastDrives = drives;
+      if (removedIds.size > 0) {
+        setRawLocalDrives((readings) => readings.filter(({ id }) => !removedIds.has(id)));
+        for (const id of removedIds) driveTrackersRef.current.delete(id);
+      }
+      // A pending capacity response may still contain a drive removed from the list.
+      localPoll.cancel();
+      localPoll.tick(performance.now(), canReadLocal);
+    };
 
     const adjustRecovery = (
       elapsed: number,
@@ -847,6 +855,7 @@ export function useSystemHealthMonitoring({
     });
     const unsubBootstrap = authSession.subscribeToBootstrap(bootstrap);
     const unsubSettings = subscribeHealthMonitoringSettingsChanged(() => refresh(true));
+    const unsubDrives = requiresCompanion && !noLocalAccess ? companionSession.subscribe(updateLocalDrives) : undefined;
     pollControl.current = {
       observeClock,
       refreshScope: () => {
@@ -876,13 +885,14 @@ export function useSystemHealthMonitoring({
       unsubIdentity();
       unsubBootstrap();
       unsubSettings();
+      unsubDrives?.();
       document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("focus", onReturn);
       window.removeEventListener("blur", onBlur);
       window.removeEventListener("online", onReturn);
       window.removeEventListener("pageshow", onReturn);
     };
-  }, [authenticated, companionRevision, discardWakeBadge, noLocalAccess, requiresCompanion, timings]);
+  }, [authenticated, discardWakeBadge, noLocalAccess, pairingRevision, requiresCompanion, timings]);
 
   useLayoutEffect(() => {
     const previous = smbScope.current;
@@ -1237,9 +1247,9 @@ export function useSystemHealthMonitoring({
     t,
   ]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     lastSeverity.current = joined.severity;
-  }, [joined.severity]);
+  });
 
   return {
     visible: joined.visible,

@@ -46,4 +46,28 @@ describe("CompanionSession", () => {
       session.clearPairing();
     }
   });
+
+  it("notifies subscribers of a cross-tab secret change without changing drive metadata", () => {
+    const session = new CompanionSession();
+    const listener = vi.fn();
+    const dispatchStorageChange = (key: string) => {
+      const event = new StorageEvent("storage", { key, oldValue: "previous-test-value", newValue: "new-test-value" });
+      Object.defineProperty(event, "storageArea", { value: window.localStorage });
+      window.dispatchEvent(event);
+    };
+    const unsubscribe = session.subscribe(listener);
+    try {
+      const snapshot = session.getSnapshot();
+      const revision = session.getPairingRevision();
+      dispatchStorageChange("unrelated-preference");
+      expect(listener).not.toHaveBeenCalled();
+
+      dispatchStorageChange("companion_secret");
+      expect(session.getPairingRevision()).toBe(revision + 1);
+      expect(session.getSnapshot()).toBe(snapshot);
+      expect(listener).toHaveBeenCalledOnce();
+    } finally {
+      unsubscribe();
+    }
+  });
 });
