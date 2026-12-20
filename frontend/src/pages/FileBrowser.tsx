@@ -2996,7 +2996,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
 
   const getRetainedRightPaneTarget = useCallback(() => {
     const retainedConnId = rightPane.connectionIdRef.current;
-    if (!retainedConnId) {
+    if (!retainedConnId || !allConnections.some((connection) => connection.id === retainedConnId)) {
       return null;
     }
     return buildBrowseRouteTarget(
@@ -5166,8 +5166,12 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
       if (leftConnId && isHandledConnection(leftConnId) && hasConnection(leftConnId)) {
         void leftPane.reloadCurrentLocation({ forceRefresh: true, preserveVisibleContent: false });
       }
-      if (retainedRightConnId && isHandledConnection(retainedRightConnId) && hasConnection(retainedRightConnId)) {
-        void rightPane.reloadCurrentLocation({ forceRefresh: true, preserveVisibleContent: false });
+      if (retainedRightConnId && isHandledConnection(retainedRightConnId)) {
+        if (hasConnection(retainedRightConnId)) {
+          void rightPane.reloadCurrentLocation({ forceRefresh: true, preserveVisibleContent: false });
+        } else if (!isDual) {
+          rightPane.applyLocation("", "");
+        }
       }
 
       if (leftConnId && hasConnection(leftConnId)) {
@@ -6085,6 +6089,18 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
           notices={(["smb", "local-drives"] as const).flatMap((scopeKey) => {
             const notice = catalogFailureNotices[scopeKey];
             if (!notice) return [];
+            const visiblePanes = isDualMode ? [leftPane, rightPane] : [leftPane];
+            const displayedInline = visiblePanes.some((pane) => {
+              if (pane.isSearchTab || pane.loading || !pane.error || (!pane.directoryUnavailable && !pane.listingFailed)) {
+                return false;
+              }
+              if (!pane.connectionId) return false;
+              if (scopeKey === "local-drives") {
+                return isLocalDrive(pane.connectionId) && getCatalogState(pane.connectionId).status === "failed";
+              }
+              return !isLocalDrive(pane.connectionId) && getCatalogState(pane.connectionId).status === "failed";
+            });
+            if (displayedInline) return [];
             return [
               {
                 id: `catalog-refresh-failed:${scopeKey}`,

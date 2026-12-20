@@ -993,7 +993,7 @@ describe("FileBrowser — Settings Change Eviction, Scoped Refresh, and Recovery
     expect(vi.mocked(api.getConnections).mock.calls.length).toBe(smbCallsBefore);
   });
 
-  it("shows loading state when retrying a failed local-drives catalog from a newly activated inactive tab", async () => {
+  it("shows a single inline alert on an affected tab and shows loading state when retrying a failed local-drives catalog", async () => {
     const companion = mockCompanionState();
     vi.mocked(api.listDirectory).mockImplementation(async (connId, path = "") => makeListing(path, [`${connId}-item.txt`]));
 
@@ -1008,19 +1008,33 @@ describe("FileBrowser — Settings Change Eviction, Scoped Refresh, and Recovery
     });
     await screen.findAllByText("conn-1-item.txt");
 
-    // Fail local-drives catalog while SMB tab is active
+    // Fail local-drives catalog while SMB tab is active -> persistent notification appears (1 alert, 1 Retry)
     vi.mocked(companion.refreshFresh).mockResolvedValueOnce({ ok: false, status: "unavailable" });
     await act(async () => {
       emitSettingsChange?.({ kind: "local-drives", action: "paired" });
       await Promise.resolve();
     });
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "Retry" })).toHaveLength(1));
 
-    // Switch back to inactive local-drive tab -> inline failure alert with Retry from getCatalogState
+    // Switch back to inactive local-drive tab -> inline alert shows and persistent notification hides (still 1 alert, 1 Retry)
     fireEvent.click(within(screen.getByTestId("pane-tab-item-left-0")).getAllByRole("button")[0]!);
     const inlineAlert = await within(screen.getByTestId("file-list-container")).findByRole("alert");
-    const retryBtn = within(inlineAlert).getByRole("button", { name: "Retry" });
+    await waitFor(() => {
+      expect(screen.getAllByRole("alert")).toHaveLength(1);
+      expect(screen.getAllByRole("button", { name: "Retry" })).toHaveLength(1);
+    });
 
-    // Hold the retry probe -> pane MUST immediately transition to loading indicator
+    // Switching back to the unrelated SMB tab restores the persistent notification
+    fireEvent.click(within(screen.getByTestId("pane-tab-item-left-1")).getAllByRole("button")[0]!);
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "Retry" })).toHaveLength(1));
+
+    // Return to local-drive tab and click Retry -> pane transitions immediately to loading indicator
+    fireEvent.click(within(screen.getByTestId("pane-tab-item-left-0")).getAllByRole("button")[0]!);
+    const retryBtn = within(await within(screen.getByTestId("file-list-container")).findByRole("alert")).getByRole("button", {
+      name: "Retry",
+    });
+    expect(inlineAlert).toBeDefined();
+
     const retryProbe = deferred<CompanionProbeOutcome>();
     vi.mocked(companion.refreshFresh).mockReturnValueOnce(retryProbe.promise);
     fireEvent.click(retryBtn);
@@ -1031,6 +1045,81 @@ describe("FileBrowser — Settings Change Eviction, Scoped Refresh, and Recovery
       await Promise.resolve();
     });
     await screen.findAllByText("local-drive:c-item.txt");
+  });
+
+  it("clears a removed hidden right pane local drive on unpair so reopening dual-pane does not stay stuck loading", async () => {
+    const companion = mockCompanionState();
+    vi.mocked(companion.refreshFresh).mockResolvedValueOnce({ ok: true, drives: [], status: "unpaired" });
+    vi.mocked(api.listDirectory).mockImplementation(async (connId, path = "") => makeListing(path, [`${connId}-entry.txt`]));
+
+    const user = userEvent.setup();
+    const { router } = await renderBrowserAndFlush("/browse/smb/test-server-1?p2=local%2Fc&active=1");
+    await screen.findAllByText("conn-1-entry.txt");
+    await screen.findAllByText("local-drive:c-entry.txt");
+
+    // Hide the right pane (retaining local-drive:c while in single-pane mode)
+    await user.click(screen.getByRole("button", { name: "Toggle dual-pane view" }));
+    await waitFor(() => expect(screen.queryByText("local-drive:c-entry.txt")).not.toBeInTheDocument());
+
+    // Unpair local drives while right pane is hidden
+    await act(async () => {
+      emitSettingsChange?.({ kind: "local-drives", action: "unpaired" });
+      await Promise.resolve();
+    });
+
+    // Reopen dual-pane mode -> right pane must replace the removed drive instead of spinning forever on local/c
+    await user.click(screen.getByRole("button", { name: "Toggle dual-pane view" }));
+    await waitFor(() => expect(new URLSearchParams(router.state.location.search).get("p2")).toBe("smb/test-server-1"));
+    await waitFor(() => {
+      const lists = screen.getAllByTestId("file-list-container");
+      expect(lists).toHaveLength(2);
+      expect(within(lists[0]!).getByText("conn-1-entry.txt")).toBeInTheDocument();
+      expect(within(lists[1]!).getByText("conn-1-entry.txt")).toBeInTheDocument();
+    });
+    expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+  });
+
+  it("defers route resolution during a pending catalog refresh so a folder named reports.zip opens as a folder, not a ZIP", async () => {
+    vi.mocked(api.getFileInfo).mockResolvedValue({
+      name: "reports.zip",
+      path: "reports.zip",
+      type: FileType.DIRECTORY,
+      size: 0,
+      is_readable: true,
+      is_hidden: false,
+    } as FileEntry);
+    vi.mocked(api.listDirectory).mockImplementation(async (_connId, path = "") =>
+      path === "reports.zip" ? makeListing(path, ["inside-folder.txt"]) : makeListing(path, ["root-file.txt"])
+    );
+
+    const { router } = await renderBrowserAndFlush("/browse/smb/test-server-1");
+    await screen.findAllByText("root-file.txt");
+
+    // Hold SMB catalog refresh in pending state
+    const pendingCatalog = deferred<Connection[]>();
+    vi.mocked(api.getConnections).mockReturnValueOnce(pendingCatalog.promise);
+    vi.mocked(api.getFileInfo).mockClear();
+    vi.mocked(api.listArchiveDirectory).mockClear();
+
+    act(() => {
+      emitSettingsChange?.({ kind: "smb", connectionId: "conn-1" });
+    });
+
+    // Navigate to a regular folder named reports.zip while the catalog refresh is still pending
+    await act(async () => {
+      await router.navigate("/browse/smb/test-server-1/reports.zip");
+    });
+    expect(api.getFileInfo).not.toHaveBeenCalled();
+    expect(api.listArchiveDirectory).not.toHaveBeenCalled();
+
+    // Complete the catalog refresh -> route resolution checks item type and loads reports.zip as a physical directory
+    await act(async () => {
+      pendingCatalog.resolve(mockConnections);
+      await Promise.resolve();
+    });
+    await screen.findAllByText("inside-folder.txt");
+    expect(api.getFileInfo).toHaveBeenCalledWith("conn-1", "reports.zip", undefined);
+    expect(api.listArchiveDirectory).not.toHaveBeenCalled();
   });
 
   it("ignores a late background loadConnections response after a newer SMB settings refresh", async () => {
