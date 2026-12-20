@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import email.utils
 import json
 import os
 import re
@@ -11,6 +12,7 @@ import time
 import urllib.error
 import urllib.request
 from collections.abc import Iterable
+from datetime import datetime, timezone
 from http import HTTPStatus
 from typing import Any
 
@@ -19,8 +21,10 @@ RUST_KEY = re.compile(r"^(v\d+-rust-(?:lint-companion|companion|companion-window
 MAIN_REF = "refs/heads/main"
 API_URL = "https://api.github.com"
 API_TIMEOUT_SECONDS = 15
-API_READ_RETRY_DELAYS = (1, 2)
+API_READ_RETRY_DELAYS = (2, 4, 8, 16)
+MAX_RETRY_AFTER_SECONDS = 60
 RETRYABLE_HTTP_STATUSES = {
+    HTTPStatus.TOO_MANY_REQUESTS,
     HTTPStatus.INTERNAL_SERVER_ERROR,
     HTTPStatus.BAD_GATEWAY,
     HTTPStatus.SERVICE_UNAVAILABLE,
@@ -85,6 +89,38 @@ def classify_caches(
     return decisions
 
 
+def _retry_after_seconds(headers: Any) -> float | None:
+    """Parse a Retry-After header (delta-seconds or HTTP-date), bounded to MAX_RETRY_AFTER_SECONDS."""
+    if headers is None:
+        return None
+    raw = headers.get("Retry-After")
+    if not raw:
+        return None
+    text = str(raw).strip()
+    try:
+        seconds = float(text)
+    except ValueError:
+        try:
+            target = email.utils.parsedate_to_datetime(text)
+        except (TypeError, ValueError, IndexError):
+            return None
+        if target.tzinfo is None:
+            target = target.replace(tzinfo=timezone.utc)
+        seconds = (target - datetime.now(timezone.utc)).total_seconds()
+    return min(max(seconds, 0.0), float(MAX_RETRY_AFTER_SECONDS))
+
+
+def _classify_api_error(error: BaseException) -> tuple[bool, str, float | None]:
+    """Return (is_retryable, failure_label, retry_after_seconds) for a urllib error."""
+    if isinstance(error, urllib.error.HTTPError):
+        retryable = error.code in RETRYABLE_HTTP_STATUSES
+        retry_after = _retry_after_seconds(error.headers) if retryable else None
+        return retryable, f"HTTP {error.code}", retry_after
+    reason = error.reason if isinstance(error, urllib.error.URLError) else error
+    retryable = isinstance(reason, (TimeoutError, ConnectionError))
+    return retryable, type(reason).__name__, None
+
+
 def api_request(path: str, token: str, method: str = "GET") -> Any:
     """Retry temporary read failures without repeating a cache deletion."""
     request = urllib.request.Request(f"{API_URL}{path}", method=method)
@@ -103,30 +139,35 @@ def api_request(path: str, token: str, method: str = "GET") -> Any:
         except (urllib.error.URLError, TimeoutError, ConnectionError) as error:
             if isinstance(error, urllib.error.HTTPError):
                 error.close()
-                retryable = error.code in RETRYABLE_HTTP_STATUSES
-                failure = f"HTTP {error.code}"
-            else:
-                reason = error.reason if isinstance(error, urllib.error.URLError) else error
-                retryable = isinstance(reason, (TimeoutError, ConnectionError))
-                failure = type(reason).__name__
-            delay = next(retry_delays, None) if retryable else None
-            if delay is None:
+            retryable, failure, retry_after = _classify_api_error(error)
+            default_delay = next(retry_delays, None) if retryable else None
+            if default_delay is None:
                 error.add_note(f"GitHub API {method} {path} failed ({failure}).")
                 raise
+            delay = (
+                retry_after
+                if retry_after is not None and retry_after > 0
+                else default_delay
+            )
             print(
-                f"GitHub API {method} {path} failed ({failure}). Retrying in {delay} s.",
+                f"GitHub API {method} {path} failed ({failure}). Retrying in {delay:g} s.",
                 file=sys.stderr,
             )
             time.sleep(delay)
 
 
-def list_pages(path: str, field: str, token: str) -> list[dict[str, Any]]:
+def list_pages(path: str, field: str | None, token: str) -> list[dict[str, Any]]:
     items: list[dict[str, Any]] = []
     page = 1
     while True:
         separator = "&" if "?" in path else "?"
         result = api_request(f"{path}{separator}per_page=100&page={page}", token)
-        batch = result[field]
+        if field is None:
+            batch = result
+        elif isinstance(result, dict):
+            batch = result.get(field)
+        else:
+            batch = None
         if not isinstance(batch, list) or any(
             not isinstance(item, dict) for item in batch
         ):
@@ -163,14 +204,54 @@ def active_build_refs(
 def open_pull_requests(
     repository: str, caches: list[dict[str, Any]], token: str
 ) -> set[int]:
-    numbers = {
-        int(match.group(1))
-        for entry in caches
-        if (match := PR_REF.fullmatch(entry["ref"]))
-    }
+    numbers = sorted(
+        {
+            int(match.group(1))
+            for entry in caches
+            if (match := PR_REF.fullmatch(entry["ref"]))
+        }
+    )
+    if not numbers:
+        return set()
+    needed = set(numbers)
+    try:
+        open_items = list_pages(f"/repos/{repository}/pulls?state=open", None, token)
+    except (urllib.error.URLError, TimeoutError, ConnectionError) as error:
+        retryable, failure, _ = _classify_api_error(error)
+        if not retryable:
+            raise
+        if isinstance(error, urllib.error.HTTPError):
+            error.close()
+        print(
+            f"Batched open pull request lookup failed ({failure}); falling back to per-PR lookups.",
+            file=sys.stderr,
+        )
+    else:
+        open_prs = set()
+        for item in open_items:
+            number = item.get("number")
+            if not isinstance(number, int) or isinstance(number, bool):
+                raise RuntimeError("Unexpected GitHub API response for open pull requests")
+            if number in needed:
+                open_prs.add(number)
+        return open_prs
+
     open_prs = set()
     for number in numbers:
-        pull = api_request(f"/repos/{repository}/pulls/{number}", token)
+        try:
+            pull = api_request(f"/repos/{repository}/pulls/{number}", token)
+        except (urllib.error.URLError, TimeoutError, ConnectionError) as error:
+            retryable, failure, _ = _classify_api_error(error)
+            if not retryable:
+                raise
+            if isinstance(error, urllib.error.HTTPError):
+                error.close()
+            print(
+                f"Cannot verify pull request #{number} ({failure}); protecting its caches for this run.",
+                file=sys.stderr,
+            )
+            open_prs.add(number)
+            continue
         if not isinstance(pull, dict) or pull.get("state") not in {"open", "closed"}:
             raise RuntimeError(f"Cannot determine state of pull request #{number}")
         if pull["state"] == "open":

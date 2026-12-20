@@ -115,6 +115,79 @@ def test_unrecognized_api_response_fails_closed(monkeypatch: pytest.MonkeyPatch)
 
 def test_unknown_pull_request_state_fails_closed(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(cleanup, "api_request", lambda *_args: {"state": "unknown"})
+    with pytest.raises(RuntimeError, match="Unexpected GitHub API response"):
+        cleanup.open_pull_requests("example/project", [cache(1, "refs/pull/43/merge", RUST_OLD)], "token")
+
+
+def test_batched_open_pull_requests_paginates_and_skips_when_unused(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[str] = []
+
+    def request(path: str, _token: str) -> object:
+        calls.append(path)
+        if path.endswith("page=1"):
+            return [{"number": i} for i in range(100)]
+        return [{"number": 420}]
+
+    monkeypatch.setattr(cleanup, "api_request", request)
+    assert cleanup.open_pull_requests("example/project", [cache(1, cleanup.MAIN_REF, RUST_NEW)], "token") == set()
+    assert calls == []
+
+    open_prs = cleanup.open_pull_requests(
+        "example/project",
+        [cache(1, "refs/pull/42/merge", RUST_NEW), cache(2, "refs/pull/420/merge", RUST_NEW), cache(3, "refs/pull/999/merge", RUST_NEW)],
+        "token",
+    )
+    assert open_prs == {42, 420}
+    assert calls == [
+        "/repos/example/project/pulls?state=open&per_page=100&page=1",
+        "/repos/example/project/pulls?state=open&per_page=100&page=2",
+    ]
+
+
+def test_open_pull_requests_fails_closed_per_pr_on_transient_error(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def request(path: str, _token: str) -> object:
+        if "state=open" in path:
+            raise HTTPError(path, 503, "Service Unavailable", None, BytesIO())
+        if path.endswith("/pulls/42"):
+            raise HTTPError(path, 503, "Service Unavailable", None, BytesIO())
+        if path.endswith("/pulls/43"):
+            return {"state": "closed"}
+        if path.endswith("/pulls/44"):
+            return {"state": "open"}
+        raise AssertionError(f"Unexpected path: {path}")
+
+    monkeypatch.setattr(cleanup, "api_request", request)
+    caches = [
+        cache(1, "refs/pull/42/merge", RUST_NEW),
+        cache(2, "refs/pull/43/merge", RUST_NEW),
+        cache(3, "refs/pull/44/merge", RUST_NEW),
+    ]
+    assert cleanup.open_pull_requests("example/project", caches, "token") == {42, 44}
+    log = capsys.readouterr().err
+    assert "falling back to per-PR lookups" in log
+    assert "Cannot verify pull request #42 (HTTP 503); protecting its caches for this run." in log
+
+
+def test_open_pull_requests_does_not_fallback_on_permanent_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    error = HTTPError("https://api.github.com/repos/example/project/pulls?state=open", 403, "Forbidden", None, BytesIO())
+    monkeypatch.setattr(cleanup, "api_request", Mock(side_effect=error))
+    try:
+        with pytest.raises(HTTPError) as raised:
+            cleanup.open_pull_requests("example/project", [cache(1, "refs/pull/43/merge", RUST_NEW)], "token")
+        assert raised.value is error
+    finally:
+        error.close()
+
+
+def test_open_pull_requests_fallback_unknown_state_fails_closed(monkeypatch: pytest.MonkeyPatch) -> None:
+    def request(path: str, _token: str) -> object:
+        if "state=open" in path:
+            raise HTTPError(path, 503, "Service Unavailable", None, BytesIO())
+        return {"state": "unknown"}
+
+    monkeypatch.setattr(cleanup, "api_request", request)
     with pytest.raises(RuntimeError, match="Cannot determine state"):
         cleanup.open_pull_requests("example/project", [cache(1, "refs/pull/43/merge", RUST_OLD)], "token")
 
@@ -152,7 +225,7 @@ def test_dry_run_and_apply_delete_only_eligible_ids(
         return None
 
     monkeypatch.setattr(cleanup, "api_request", request)
-    monkeypatch.setattr(cleanup, "list_pages", lambda *_args: entries)
+    monkeypatch.setattr(cleanup, "list_pages", lambda path, *_args: entries if "/actions/caches" in path else [])
     monkeypatch.setattr(cleanup, "active_build_refs", lambda *_args: (set(), False))
     monkeypatch.setenv("GITHUB_TOKEN", "test-token")
     monkeypatch.setenv("GITHUB_REPOSITORY", "example/project")
@@ -224,7 +297,7 @@ def test_api_does_not_retry_permanent_reads_or_deletions(
         error.close()
 
 
-@pytest.mark.parametrize("failures", [1, 3])
+@pytest.mark.parametrize("failures", [1, 5])
 def test_apply_retries_active_run_lookup_before_deleting(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], failures: int
 ) -> None:
@@ -262,19 +335,43 @@ def test_apply_retries_active_run_lookup_before_deleting(
     if failures == 1:
         assert cleanup.main() == 0
         assert deletes == [f"https://api.github.com{base}/caches/1"]
-        assert delays == [1]
+        assert delays == [2]
         assert len(attempts) == 2
     else:
         with pytest.raises(HTTPError, match="HTTP Error 500"):
             cleanup.main()
         assert not deletes
-        assert delays == [1, 2]
-        assert len(attempts) == 3
+        assert delays == [2, 4, 8, 16]
+        assert len(attempts) == 5
     assert all(timeout and timeout > 0 for timeout in attempts)
     log = capsys.readouterr().err
     assert "status=in_progress" in log
     assert "HTTP 500" in log
     assert "test-token" not in log
+
+
+def test_api_read_respects_bounded_retry_after_header(monkeypatch: pytest.MonkeyPatch) -> None:
+    from email.message import Message
+
+    headers_short = Message()
+    headers_short["Retry-After"] = "7"
+    headers_huge = Message()
+    headers_huge["Retry-After"] = "999"
+    headers_bad = Message()
+    headers_bad["Retry-After"] = "not-a-date"
+
+    errors = [
+        HTTPError("https://api.github.com/repos/example/project/pulls?state=open", 503, "Service Unavailable", headers_short, BytesIO()),
+        HTTPError("https://api.github.com/repos/example/project/pulls?state=open", 429, "Too Many Requests", headers_huge, BytesIO()),
+        HTTPError("https://api.github.com/repos/example/project/pulls?state=open", 503, "Service Unavailable", headers_bad, BytesIO()),
+    ]
+    urlopen = Mock(side_effect=[*errors, ApiResponse([])])
+    delays: list[float] = []
+    monkeypatch.setattr(cleanup.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr("time.sleep", delays.append)
+
+    assert cleanup.api_request("/repos/example/project/pulls?state=open", "test-token") == []
+    assert delays == [7.0, float(cleanup.MAX_RETRY_AFTER_SECONDS), 8]
 
 
 def test_api_read_retries_network_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
