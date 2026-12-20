@@ -174,6 +174,18 @@ export const resolveBrowseRouteState = (
   };
 };
 
+const BROWSE_LOCATION_PATH_RE = /^\/browse\/([^/]+)\/([^/]+)(?:\/(.*))?$/;
+
+export const parseBrowseLocation = (location: { pathname: string; search: string }): BrowseRouteState => {
+  const match = BROWSE_LOCATION_PATH_RE.exec(location.pathname);
+  return parseBrowseRoute({
+    targetType: match?.[1],
+    targetId: match?.[2],
+    path: match?.[3],
+    searchParams: new URLSearchParams(location.search),
+  });
+};
+
 export const parseBrowseRoute = ({ targetType, targetId, path, searchParams }: ParseBrowseRouteInput): BrowseRouteState => {
   const left = parseRouteTarget(targetType, targetId, path);
 

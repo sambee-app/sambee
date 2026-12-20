@@ -174,6 +174,7 @@ import {
   type BrowseRouteTarget,
   buildBrowseRouteTarget,
   getBrowseParentPath,
+  parseBrowseLocation,
   parseBrowseRoute,
   resolveBrowseRouteState,
   resolveBrowseRouteTarget,
@@ -5171,38 +5172,39 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
     navigate("/login");
   };
 
-  const paneModeRef = React.useRef(paneMode);
-  paneModeRef.current = paneMode;
-
   const applyCatalogResolution = useCallback(
     (availableConnections: Connection[], isHandledConnection: (connectionId: string) => boolean) => {
       const hasConnection = (connectionId: string) => availableConnections.some((connection) => connection.id === connectionId);
-      const isDual = paneModeRef.current === "dual";
+      const liveRoute = parseBrowseLocation(getLocation());
+      const resolvedLiveRoute = resolveBrowseRouteState(liveRoute, availableConnections);
+      const resolvedLeftConnId =
+        resolvedLiveRoute.left && hasConnection(resolvedLiveRoute.left.connectionId) ? resolvedLiveRoute.left.connectionId : null;
+      const resolvedRightConnId =
+        resolvedLiveRoute.right && hasConnection(resolvedLiveRoute.right.connectionId) ? resolvedLiveRoute.right.connectionId : null;
+      const hasRightRoute = liveRoute.right !== null;
       const leftConnId = leftPane.connectionIdRef.current;
       const retainedRightConnId = rightPane.connectionIdRef.current;
-      const rightConnId = isDual ? retainedRightConnId : "";
 
-      if (leftConnId && isHandledConnection(leftConnId) && hasConnection(leftConnId)) {
+      if (leftConnId && resolvedLeftConnId === leftConnId && isHandledConnection(leftConnId)) {
         void leftPane.reloadCurrentLocation({ forceRefresh: true, preserveVisibleContent: false });
       }
       if (retainedRightConnId && isHandledConnection(retainedRightConnId)) {
-        if (hasConnection(retainedRightConnId)) {
+        if (hasRightRoute) {
+          if (resolvedRightConnId === retainedRightConnId) {
+            void rightPane.reloadCurrentLocation({ forceRefresh: true, preserveVisibleContent: false });
+          }
+        } else if (hasConnection(retainedRightConnId)) {
           void rightPane.reloadCurrentLocation({ forceRefresh: true, preserveVisibleContent: false });
-        } else if (!isDual) {
+        } else {
           rightPane.applyLocation("", "");
         }
       }
 
-      if (leftConnId && hasConnection(leftConnId)) {
-        if (rightConnId && !hasConnection(rightConnId)) {
+      if (resolvedLeftConnId) {
+        if (hasRightRoute && !resolvedRightConnId) {
           navigateToBrowseState(
             {
-              left: buildBrowseRouteTarget(
-                leftConnId,
-                leftPane.currentPathRef.current,
-                availableConnections,
-                toVirtualRouteLocation(leftPane.archiveLocationRef.current)
-              ),
+              left: liveRoute.left,
               right: null,
               activePaneId: "left",
             },
@@ -5217,21 +5219,13 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
         const firstConnection = sortedByName[0];
         if (firstConnection) {
           const target = buildBrowseRouteTarget(firstConnection.id, "", availableConnections);
-          const survivingRightTarget =
-            isDual && rightConnId && hasConnection(rightConnId)
-              ? buildBrowseRouteTarget(
-                  rightConnId,
-                  rightPane.currentPathRef.current,
-                  availableConnections,
-                  toVirtualRouteLocation(rightPane.archiveLocationRef.current)
-                )
-              : null;
+          const survivingRightTarget = resolvedRightConnId ? liveRoute.right : null;
           navigateToBrowseState(
             {
               left: target,
               right:
                 survivingRightTarget ??
-                (!leftConnId && !useCompactLayout && readFileBrowserPaneModePreference() === "dual" ? target : null),
+                (!liveRoute.left && !useCompactLayout && readFileBrowserPaneModePreference() === "dual" ? target : null),
               activePaneId: "left",
             },
             {
@@ -5250,7 +5244,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
         navigate("/browse", { replace: true });
       }
     },
-    [leftPane, navigate, navigateToBrowseState, rightPane, useCompactLayout]
+    [getLocation, leftPane, navigate, navigateToBrowseState, rightPane, useCompactLayout]
   );
 
   const refreshSmbCatalog = useCallback(async () => {
