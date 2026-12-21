@@ -2,7 +2,7 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { useEffect } from "react";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
 import type { MockedObject } from "vitest";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { useCachedImageGallery } from "../../hooks/useCachedImageGallery";
 import apiService from "../../services/api";
 import { authSession } from "../../services/authSession";
@@ -45,70 +45,79 @@ vi.mock("../FileBrowser/FileBrowserPane", async () => {
 // Mock the view components
 vi.mock("../../utils/FileTypeRegistry", async () => {
   const actual = await vi.importActual<typeof import("../../utils/FileTypeRegistry")>("../../utils/FileTypeRegistry");
+  function ImageView({
+    path,
+    images = [path],
+    currentIndex: initialIndex = 0,
+    onCurrentIndexChange,
+    onClose,
+    onDeleteRequest,
+    connectionId,
+    navigation,
+    isTransitioning,
+  }: ViewerComponentProps) {
+    const { currentIndex, setCurrentIndex, filename, errorStates, retryCurrentImage, getCachedImageSrc } = useCachedImageGallery({
+      connectionId,
+      images,
+      initialIndex,
+      selectionKey: navigation?.selectionKey,
+      onIndexChange: onCurrentIndexChange,
+      loadImageBlob,
+    });
+    useEffect(() => recordFilename(filename), [filename]);
+    useEffect(() => recordPending(isTransitioning), [isTransitioning]);
+    const error = errorStates.get(currentIndex);
+    return (
+      <div
+        data-testid="image-view"
+        data-path={path}
+        data-filename={filename}
+        data-cached-images={images.map((_, index) => (getCachedImageSrc(index) ? "1" : "0")).join("")}
+      >
+        Image View
+        {error ? (
+          <div role="alert">
+            {error}
+            <button type="button" onClick={retryCurrentImage}>
+              Retry
+            </button>
+          </div>
+        ) : null}
+        <button type="button" onClick={() => setCurrentIndex((index) => index + 1)}>
+          Next image
+        </button>
+        <button type="button" onClick={() => setCurrentIndex((index) => index - 1)}>
+          Previous image
+        </button>
+        <button type="button" onClick={onClose}>
+          Close image
+        </button>
+        {onDeleteRequest && (
+          <button type="button" onClick={onDeleteRequest}>
+            Delete viewed image
+          </button>
+        )}
+      </div>
+    );
+  }
+
+  function MarkdownView() {
+    return <div data-testid="markdown-view">Markdown View</div>;
+  }
+
   return {
     ...actual,
     getViewerComponentLoadResult: vi.fn((mimeType: string) => {
       if (mimeType?.startsWith("image/")) {
         return Promise.resolve({
           status: "loaded",
-          component: function ImageView({
-            path,
-            images = [path],
-            currentIndex: initialIndex = 0,
-            onCurrentIndexChange,
-            onClose,
-            onDeleteRequest,
-            connectionId,
-            navigation,
-            isTransitioning,
-          }: ViewerComponentProps) {
-            const { currentIndex, setCurrentIndex, filename, errorStates, retryCurrentImage } = useCachedImageGallery({
-              connectionId,
-              images,
-              initialIndex,
-              selectionKey: navigation?.selectionKey,
-              onIndexChange: onCurrentIndexChange,
-              loadImageBlob,
-            });
-            useEffect(() => recordFilename(filename), [filename]);
-            useEffect(() => recordPending(isTransitioning), [isTransitioning]);
-            const error = errorStates.get(currentIndex);
-            return (
-              <div data-testid="image-view" data-path={path} data-filename={filename}>
-                Image View
-                {error ? (
-                  <div role="alert">
-                    {error}
-                    <button type="button" onClick={retryCurrentImage}>
-                      Retry
-                    </button>
-                  </div>
-                ) : null}
-                <button type="button" onClick={() => setCurrentIndex((index) => index + 1)}>
-                  Next image
-                </button>
-                <button type="button" onClick={() => setCurrentIndex((index) => index - 1)}>
-                  Previous image
-                </button>
-                <button type="button" onClick={onClose}>
-                  Close image
-                </button>
-                {onDeleteRequest && (
-                  <button type="button" onClick={onDeleteRequest}>
-                    Delete viewed image
-                  </button>
-                )}
-              </div>
-            );
-          },
+          component: ImageView,
         });
       }
       if (mimeType === "text/markdown") {
         return Promise.resolve({
           status: "loaded",
-          component: function MarkdownView() {
-            return <div data-testid="markdown-view">Markdown View</div>;
-          },
+          component: MarkdownView,
         });
       }
       return Promise.resolve({ status: "unsupported" });
@@ -156,6 +165,17 @@ describe("Browser - Image View Integration", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     loadImageBlob.mockResolvedValue(new Blob(["image"], { type: "image/jpeg" }));
+    let nextBlobUrl = 0;
+    vi.stubGlobal(
+      "URL",
+      class extends URL {
+        static createObjectURL = vi.fn(() => `blob:gallery-image-${nextBlobUrl++}`);
+        static revokeObjectURL = vi.fn();
+      }
+    );
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+    });
 
     // Set up authentication
     authSession.setAuthenticated(createMockAuthToken({ access_token: "fake-token", token_type: "bearer" }), false);
@@ -194,12 +214,16 @@ describe("Browser - Image View Integration", () => {
     mockedApi.getFileInfo.mockResolvedValue({ type: FileType.FILE, mime_type: "image/jpeg", size: 10 } as never);
     const { router } = await renderBrowser();
     fireEvent.click(await screen.findByRole("button", { name: /: one\.jpg$/ }, { timeout: FILE_LIST_READY_TIMEOUT_MS }));
-    expect(await screen.findByTestId("image-view")).toHaveAttribute("data-path", "one.jpg");
+    const imageView = await screen.findByTestId("image-view");
+    expect(imageView).toHaveAttribute("data-path", "one.jpg");
     await waitFor(() => expect(loadImageBlob).toHaveBeenCalledTimes(2));
     await waitFor(() => {
+      expect(imageView).toHaveAttribute("data-cached-images", "11");
       expect(recordFilename).toHaveBeenLastCalledWith("one.jpg");
       expect(recordPending).toHaveBeenLastCalledWith(false);
     });
+    expect(loadImageBlob.mock.calls.map(([path]) => path)).toEqual(["one.jpg", "two.jpg"]);
+    expect(URL.createObjectURL).toHaveBeenCalledTimes(2);
     recordFilename.mockClear();
     recordPending.mockClear();
     recordPaneRender.mockClear();
@@ -207,6 +231,8 @@ describe("Browser - Image View Integration", () => {
     await waitFor(() => expect(new URLSearchParams(router.state.location.search).get("file")).toBe("smb/test-server-1/two.jpg"));
     await waitFor(() => expect(screen.getByTestId("image-view")).toHaveAttribute("data-path", "two.jpg"));
     await waitFor(() => expect(recordFilename).toHaveBeenLastCalledWith("two.jpg"));
+    expect(screen.getByTestId("image-view")).toBe(imageView);
+    expect(imageView).toHaveAttribute("data-cached-images", "11");
     expect(
       recordFilename.mock.calls
         .map(([filename]) => filename)
@@ -215,15 +241,19 @@ describe("Browser - Image View Integration", () => {
     expect(loadImageBlob).toHaveBeenCalledTimes(2);
     await act(() => router.navigate(-1));
     await waitFor(() => expect(screen.getByTestId("image-view")).toHaveAttribute("data-path", "one.jpg"));
+    expect(screen.getByTestId("image-view")).toBe(imageView);
     expect(screen.getByTestId("image-view")).toHaveAttribute("data-filename", "one.jpg");
     await act(() => router.navigate(1));
     await waitFor(() => expect(screen.getByTestId("image-view")).toHaveAttribute("data-path", "two.jpg"));
+    expect(screen.getByTestId("image-view")).toBe(imageView);
     expect(screen.getByTestId("image-view")).toHaveAttribute("data-filename", "two.jpg");
     expect(loadImageBlob).toHaveBeenCalledTimes(2);
     expect(recordPending.mock.calls.flat()).not.toContain(true);
     expect(recordPaneRender).not.toHaveBeenCalled();
+    expect(URL.revokeObjectURL).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Close image" }));
     await waitFor(() => expect(screen.queryByTestId("image-view")).not.toBeInTheDocument());
+    expect(URL.revokeObjectURL).toHaveBeenCalledTimes(2);
     await act(() => router.navigate(-1));
     await waitFor(() => expect(screen.getByTestId("image-view")).toHaveAttribute("data-path", "two.jpg"));
     await act(() => router.navigate(-1));

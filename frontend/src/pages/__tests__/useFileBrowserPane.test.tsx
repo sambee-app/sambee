@@ -58,6 +58,38 @@ function deferred<T>() {
   return { promise, resolve: (value: T) => resolve(value) };
 }
 
+function createScrollList(height: number, clientHeight: number, initialScrollHeight: number) {
+  const list = document.createElement("div");
+  list.tabIndex = 0;
+  list.style.height = `${height}px`;
+  document.body.appendChild(list);
+  let offset = 0;
+  let scrollHeight = initialScrollHeight;
+  const write = vi.fn((value: number) => {
+    offset = Math.max(0, Math.min(value, scrollHeight - height));
+  });
+  Object.defineProperties(list, {
+    clientHeight: { value: clientHeight },
+    offsetHeight: { value: clientHeight },
+    offsetWidth: { value: 600 },
+    scrollHeight: { get: () => scrollHeight },
+    scrollTop: { get: () => offset, set: write },
+    scrollTo: {
+      value: ({ top }: ScrollToOptions) => {
+        if (top !== undefined) write(top);
+      },
+    },
+  });
+  return {
+    list,
+    write,
+    setScrollHeight: (value: number) => {
+      scrollHeight = value;
+      offset = Math.max(0, Math.min(offset, scrollHeight - height));
+    },
+  };
+}
+
 function createLocalStorageRegistry() {
   const backend = {
     async resolveActivation(item: { target: { driveId: string }; path: string }) {
@@ -1470,9 +1502,7 @@ describe("useFileBrowserPane", () => {
       const { result } = renderHook(() => useFileBrowserPane({ rowHeight: 40, connections: mockConnections }), { wrapper });
       act(() => result.current.applyLocation("conn-1", ""));
       await waitFor(() => expect(result.current.files).toHaveLength(3));
-      const list = document.createElement("div");
-      list.tabIndex = 0;
-      document.body.appendChild(list);
+      const { list } = createScrollList(80, 80, 120);
       vi.useFakeTimers();
       try {
         act(() => {
@@ -1487,7 +1517,7 @@ describe("useFileBrowserPane", () => {
         act(() => result.current.handleToggleSelection());
         const selected = new Set(result.current.selectedFiles);
         expect(selected).toEqual(new Set([requireTestValue(result.current.sortedFiles[focusedIndex]).path]));
-        list.scrollTop = 120;
+        list.scrollTop = 40;
 
         const refresh = deferred<typeof mockDirectoryListing>();
         vi.mocked(api.listDirectory).mockReturnValueOnce(refresh.promise);
@@ -1503,7 +1533,7 @@ describe("useFileBrowserPane", () => {
 
         expect(result.current.selectedFiles).toEqual(selected);
         expect(result.current.focusedIndex).toBe(focusedIndex);
-        expect(list.scrollTop).toBe(120);
+        expect(list.scrollTop).toBe(40);
       } finally {
         list.remove();
         cleanup();
@@ -1513,18 +1543,14 @@ describe("useFileBrowserPane", () => {
     }
   );
 
-  it("keeps the scroll offset and active row when a background refresh moves the row", async () => {
+  it("keeps the clipped top row in place when a refresh inserts a row above it", async () => {
     const rowHeight = 40;
     const { result } = renderHook(() => useFileBrowserPane({ rowHeight, connections: mockConnections }), { wrapper });
     act(() => result.current.applyLocation("conn-1", ""));
     await waitFor(() => expect(result.current.files).toEqual(mockDirectoryListing.items));
 
-    const list = document.createElement("div");
-    list.tabIndex = 0;
-    document.body.appendChild(list);
-    const scrollToIndex = vi.spyOn(result.current.rowVirtualizer, "scrollToIndex").mockImplementation((index) => {
-      list.scrollTop = index * rowHeight;
-    });
+    const { list, setScrollHeight } = createScrollList(80, 80, 120);
+    const scrollToIndex = vi.spyOn(result.current.rowVirtualizer, "scrollToIndex");
     try {
       act(() => {
         result.current.listContainerRef(list);
@@ -1545,9 +1571,10 @@ describe("useFileBrowserPane", () => {
         total: mockDirectoryListing.total + 1,
       });
       act(() => result.current.handleDirectoryChanged({ connectionId: "conn-1", path: "" }));
+      setScrollHeight(160);
       await waitFor(() => expect(result.current.focusedIndex).toBe(originalIndex + 1));
       expect(result.current.sortedFiles[result.current.focusedIndex]?.path).toBe(activeItem.path);
-      expect(list.scrollTop).toBe(scrollOffset);
+      expect(list.scrollTop).toBe(scrollOffset + rowHeight);
       expect(scrollToIndex).not.toHaveBeenCalled();
 
       act(() => result.current.handleArrowUp());
@@ -1557,6 +1584,453 @@ describe("useFileBrowserPane", () => {
       scrollToIndex.mockRestore();
       list.remove();
     }
+  });
+
+  describe("focus and viewport during a physical refresh", () => {
+    const rowHeight = 32;
+    const entries = Array.from({ length: 40 }, (_, index) => {
+      const name = `file-${String(index).padStart(2, "0")}.txt`;
+      return { ...requireTestValue(mockDirectoryListing.items[2]), name, path: name };
+    });
+    const leading = { ...requireTestValue(entries[0]), name: "earlier.txt", path: "earlier.txt" };
+    const listing = (items: typeof entries) => ({ ...mockDirectoryListing, items, total: items.length });
+
+    async function openList(height = 160, clientHeight = height) {
+      vi.mocked(api.listDirectory).mockResolvedValueOnce(listing(entries));
+      const { result, rerender, unmount } = renderHook(
+        ({ size }) => useFileBrowserPane({ rowHeight: size, connections: mockConnections }),
+        { wrapper, initialProps: { size: rowHeight } }
+      );
+      act(() => result.current.applyLocation("conn-1", ""));
+      await waitFor(() => expect(result.current.files).toEqual(entries));
+      const geometry = createScrollList(height, clientHeight, entries.length * rowHeight);
+      act(() => {
+        result.current.parentRef.current = geometry.list;
+        result.current.listContainerRef(geometry.list);
+      });
+      geometry.list.focus();
+      const { rowVirtualizer } = result.current;
+      const scrollToIndex = vi.spyOn(rowVirtualizer, "scrollToIndex");
+      const cancelScroll = vi.spyOn(rowVirtualizer, "cancelScroll");
+      const refresh = (next: typeof entries) => {
+        vi.mocked(api.listDirectory).mockResolvedValueOnce(listing(next));
+        return result.current.reloadCurrentLocation({ forceRefresh: true, preserveVisibleContent: true });
+      };
+      const close = () => {
+        unmount();
+        geometry.list.remove();
+        vi.useRealTimers();
+      };
+      return {
+        ...geometry,
+        result,
+        close,
+        rowVirtualizer,
+        scrollToIndex,
+        cancelScroll,
+        refresh,
+        setRowHeight: (size: number) => rerender({ size }),
+      };
+    }
+
+    it.each([160, 20])("reveals queued End with a %d px viewport", async (height) => {
+      const { result, list, close, refresh, setScrollHeight, scrollToIndex } = await openList(height);
+      vi.useFakeTimers();
+      try {
+        act(() => result.current.handleEnd());
+        expect(result.current.focusedIndex).toBe(0);
+        const next = [leading, ...entries];
+        await act(async () => {
+          const done = refresh(next);
+          setScrollHeight(next.length * rowHeight);
+          await done;
+        });
+        const offset = next.length * rowHeight - Math.max(rowHeight, height);
+        expect(list.scrollTop).toBe(offset);
+        expect(result.current.sortedFiles[result.current.focusedIndex]).toEqual(entries.at(-1));
+        act(() => vi.advanceTimersToNextFrame());
+        expect(list.scrollTop).toBe(offset);
+        expect(scrollToIndex).not.toHaveBeenCalled();
+      } finally {
+        close();
+      }
+    });
+
+    it.each(["none", "queued", "dispatched"] as const)("does not reveal off-screen Home after %s End", async (stage) => {
+      const { result, list, close, refresh, scrollToIndex } = await openList();
+      vi.useFakeTimers();
+      try {
+        list.scrollTop = 300;
+        act(() => {
+          if (stage !== "none") result.current.handleEnd();
+          if (stage === "dispatched") vi.advanceTimersToNextFrame();
+          expect(result.current.focusedIndex).toBe(0);
+          result.current.handleHome();
+        });
+        await act(async () => refresh(entries));
+        act(() => vi.advanceTimersToNextFrame());
+        expect(result.current.focusedIndex).toBe(0);
+        expect(list.scrollTop).toBe(300);
+        expect(scrollToIndex).not.toHaveBeenCalled();
+      } finally {
+        close();
+      }
+    });
+
+    it("does not reveal off-screen Home when refresh captures the cancellation before it commits", async () => {
+      const { result, list, close, refresh, scrollToIndex, write } = await openList();
+      vi.useFakeTimers();
+      try {
+        const offset = 300;
+        list.scrollTop = offset;
+        write.mockClear();
+        const before = result.current.sortedFiles;
+        await act(async () => {
+          result.current.handleEnd();
+          vi.advanceTimersToNextFrame();
+          result.current.handleHome();
+          await refresh(entries);
+          expect(result.current.sortedFiles).toBe(before);
+          expect(result.current.focusedIndex).toBe(0);
+        });
+        act(() => vi.advanceTimersToNextFrame());
+        expect(result.current.focusedIndex).toBe(0);
+        expect(list.scrollTop).toBe(offset);
+        expect(write).not.toHaveBeenCalled();
+        expect(scrollToIndex).not.toHaveBeenCalled();
+      } finally {
+        close();
+      }
+    });
+
+    it.each(["tab switch", "immediate row selection"] as const)("discards a queued End on %s", async (change) => {
+      const { result, close, scrollToIndex } = await openList();
+      vi.useFakeTimers();
+      try {
+        const first = requireTestValue(entries[0]);
+        const sourceTab = result.current.selectedTabId;
+        await act(async () => {
+          result.current.handleEnd();
+          if (change === "tab switch") result.current.createTab({ focusList: false });
+          else result.current.selectItem(first, 0);
+        });
+        act(() => vi.advanceTimersToNextFrame());
+        expect(result.current.focusedIndex).toBe(0);
+        if (change === "tab switch") {
+          await act(async () => {
+            result.current.selectTab(sourceTab, { focusList: false });
+          });
+          expect(result.current.focusedIndex).toBe(0);
+        }
+        expect(scrollToIndex).not.toHaveBeenCalledWith(entries.length - 1, expect.anything());
+      } finally {
+        close();
+      }
+    });
+
+    it.each(
+      [false, true].flatMap((dispatched) => [false, true].flatMap((select) => [false, true].map((up) => ({ dispatched, select, up }))))
+    )("uses the logical source row for an arrow move ($dispatched sent, $select select, $up up)", async ({ dispatched, select, up }) => {
+      const { result, close, scrollToIndex } = await openList();
+      vi.useFakeTimers();
+      try {
+        if (!up) {
+          act(() => result.current.handleEnd());
+          act(() => vi.advanceTimersToNextFrame());
+          expect(result.current.focusedIndex).toBe(entries.length - 1);
+        }
+        scrollToIndex.mockClear();
+        act(() => {
+          if (up) result.current.handleEnd();
+          else result.current.handleHome();
+          if (dispatched) vi.advanceTimersToNextFrame();
+          expect(result.current.focusedIndex).toBe(up ? 0 : entries.length - 1);
+          if (select) {
+            if (up) result.current.handleSelectUp();
+            else result.current.handleSelectDown();
+          } else if (up) result.current.handleArrowUp();
+          else result.current.handleNavigateDown();
+        });
+        act(() => vi.advanceTimersToNextFrame());
+        const index = up ? entries.length - 2 : 1;
+        expect(result.current.focusedIndex).toBe(index);
+        expect(scrollToIndex).toHaveBeenCalledExactlyOnceWith(index, expect.anything());
+        const source = requireTestValue(up ? entries.at(-1) : entries[0]);
+        expect(result.current.selectedFiles).toEqual(new Set(select ? [source.path] : []));
+      } finally {
+        close();
+      }
+    });
+
+    it.each(["scroll", "PageDown", "PageDown unchanged", "PageDown then scroll", "queued End", "dispatched End"] as const)(
+      "gives newer %s priority after the response but before React commits",
+      async (input) => {
+        const { result, list, close, refresh, setScrollHeight, scrollToIndex, cancelScroll, write, rowVirtualizer } = await openList();
+        vi.useFakeTimers();
+        try {
+          list.scrollTop = 64;
+          act(() => {
+            list.dispatchEvent(new Event("scroll"));
+          });
+          const next =
+            input === "PageDown unchanged" ? [...entries, { ...leading, name: "zz.txt", path: "zz.txt" }] : [leading, ...entries];
+          await act(async () => {
+            await refresh(next);
+            expect(result.current.sortedFiles).toEqual(entries);
+            if (input.startsWith("PageDown")) result.current.handlePageDown();
+            if (input === "scroll" || input === "PageDown then scroll") list.scrollTop = 272;
+            if (input.endsWith("End")) result.current.handleEnd();
+            if (input === "dispatched End") vi.advanceTimersToNextFrame();
+            setScrollHeight(next.length * rowHeight);
+            write.mockClear();
+          });
+          expect(cancelScroll).not.toHaveBeenCalled();
+          if (input === "scroll" || input === "PageDown then scroll") {
+            expect(list.scrollTop).toBe(272);
+            expect(write).not.toHaveBeenCalled();
+            expect(rowVirtualizer.scrollOffset).not.toBe(272);
+            expect(result.current.sortedFiles[result.current.focusedIndex]).toEqual(entries[input === "scroll" ? 0 : 10]);
+            expect(scrollToIndex.mock.calls.map(([index]) => index)).toEqual(input === "scroll" ? [] : [10]);
+          } else if (input === "PageDown" || input === "PageDown unchanged") {
+            expect(result.current.sortedFiles[result.current.focusedIndex]).toEqual(entries[10]);
+            const commands =
+              input === "PageDown"
+                ? [
+                    [10, { align: "end" }],
+                    [11, { align: "end" }],
+                  ]
+                : [[10, { align: "end" }]];
+            expect(scrollToIndex.mock.calls).toEqual(commands);
+          } else {
+            act(() => vi.advanceTimersToNextFrame());
+            expect(result.current.sortedFiles[result.current.focusedIndex]).toEqual(entries.at(-1));
+            expect(scrollToIndex).toHaveBeenCalledExactlyOnceWith(entries.length, { align: "end" });
+          }
+        } finally {
+          close();
+        }
+      }
+    );
+
+    it.each(["queued", "dispatched"] as const)("reveals a %s arrow target that remaps to the committed index", async (stage) => {
+      const { result, list, close, refresh, setScrollHeight, scrollToIndex } = await openList();
+      vi.useFakeTimers();
+      try {
+        const index = 10;
+        const previousFile = requireTestValue(entries[index]);
+        const targetFile = requireTestValue(entries[index + 1]);
+        act(() => result.current.selectItem(previousFile, index));
+        act(() => {
+          list.scrollTop = (index + 8) * rowHeight;
+          list.dispatchEvent(new Event("scroll"));
+        });
+        scrollToIndex.mockClear();
+        const next = entries.slice(1);
+        await act(async () => {
+          await refresh(next);
+          expect(result.current.sortedFiles[index]).toEqual(previousFile);
+          result.current.handleNavigateDown();
+          if (stage === "dispatched") vi.advanceTimersToNextFrame();
+          expect(result.current.focusedIndex).toBe(index);
+          setScrollHeight(next.length * rowHeight);
+        });
+        act(() => vi.advanceTimersToNextFrame());
+        expect(result.current.focusedIndex).toBe(index);
+        expect(result.current.sortedFiles[index]).toEqual(targetFile);
+        expect(scrollToIndex).toHaveBeenCalledExactlyOnceWith(index, { align: "auto" });
+        expect(list.scrollTop).toBe(index * rowHeight);
+      } finally {
+        close();
+      }
+    });
+
+    it.each(["before the frame", "after the frame", "before another refresh"] as const)(
+      "keeps newer manual scroll %s of a remapped move",
+      async (timing) => {
+        const { result, list, close, refresh, setScrollHeight, scrollToIndex, write } = await openList();
+        vi.useFakeTimers();
+        try {
+          const index = 10;
+          const target = entries[index + 2];
+          act(() => result.current.selectItem(requireTestValue(entries[index]), index));
+          const next = entries.slice(1);
+          await act(async () => {
+            await refresh(next);
+            result.current.handleNavigateDown();
+            result.current.handleNavigateDown();
+            setScrollHeight(next.length * rowHeight);
+          });
+          expect(result.current.focusedIndex).toBe(index);
+          scrollToIndex.mockClear();
+
+          const manualOffset = 24 * rowHeight;
+          if (timing === "before another refresh") {
+            list.scrollTop = manualOffset;
+            write.mockClear();
+            await act(async () => refresh(next));
+          } else {
+            act(() => {
+              if (timing === "after the frame") vi.advanceTimersToNextFrame();
+              list.scrollTop = manualOffset;
+              if (timing === "before the frame") list.dispatchEvent(new Event("scroll"));
+              write.mockClear();
+              expect(result.current.focusedIndex).toBe(index);
+            });
+          }
+          act(() => vi.advanceTimersToNextFrame());
+          expect(result.current.sortedFiles[result.current.focusedIndex]).toEqual(target);
+          expect(list.scrollTop).toBe(manualOffset);
+          expect(scrollToIndex).not.toHaveBeenCalled();
+          expect(write).not.toHaveBeenCalled();
+        } finally {
+          close();
+        }
+      }
+    );
+
+    it.each([
+      { dispatched: false, lastInput: "End" },
+      { dispatched: true, lastInput: "End" },
+      { dispatched: true, lastInput: "scroll" },
+    ] as const)("gives the last input priority when End repeats ($dispatched sent, $lastInput last)", async ({ dispatched, lastInput }) => {
+      const { result, list, close, refresh, setScrollHeight, scrollToIndex } = await openList();
+      vi.useFakeTimers();
+      try {
+        const next = entries.slice(1);
+        await act(async () => {
+          await refresh(next);
+          result.current.handleEnd();
+          setScrollHeight(next.length * rowHeight);
+        });
+        const manualOffset = 24 * rowHeight;
+        act(() => {
+          if (dispatched) vi.advanceTimersToNextFrame();
+          list.scrollTop = manualOffset / 2;
+          if (dispatched) list.dispatchEvent(new Event("scroll"));
+          result.current.handleEnd();
+          if (lastInput === "scroll") list.scrollTop = manualOffset;
+          expect(result.current.focusedIndex).toBe(0);
+        });
+        act(() => vi.advanceTimersToNextFrame());
+
+        expect(result.current.sortedFiles[result.current.focusedIndex]).toEqual(entries.at(-1));
+        if (lastInput === "End") {
+          expect(scrollToIndex).toHaveBeenCalledExactlyOnceWith(next.length - 1, { align: "end" });
+          expect(list.scrollTop).toBe(list.scrollHeight - list.clientHeight);
+        } else {
+          expect(scrollToIndex).not.toHaveBeenCalled();
+          expect(list.scrollTop).toBe(manualOffset);
+        }
+      } finally {
+        close();
+      }
+    });
+
+    it.each([true, false])("only reveals a replacement at the committed index when the file changed (%s)", async (fileChanged) => {
+      const { result, list, close, refresh, setScrollHeight, scrollToIndex } = await openList();
+      vi.useFakeTimers();
+      try {
+        const index = 10;
+        const previousFile = requireTestValue(entries[index]);
+        act(() => result.current.selectItem(previousFile, index));
+        const offset = 24 * rowHeight;
+        act(() => {
+          list.scrollTop = offset;
+          list.dispatchEvent(new Event("scroll"));
+        });
+        const removed = fileChanged ? 0 : index + 1;
+        const next = entries.filter((_, i) => i !== removed);
+        await act(async () => {
+          await refresh(next);
+          result.current.handleNavigateDown();
+          result.current.handleNavigateDown();
+          setScrollHeight(next.length * rowHeight);
+        });
+        expect(result.current.focusedIndex).toBe(index);
+        expect(result.current.sortedFiles[index]).toEqual(fileChanged ? entries[index + 1] : previousFile);
+        scrollToIndex.mockClear();
+        act(() => result.current.handleArrowUp());
+        act(() => vi.advanceTimersToNextFrame());
+
+        expect(result.current.focusedIndex).toBe(index);
+        if (fileChanged) expect(scrollToIndex).toHaveBeenCalledExactlyOnceWith(index, { align: "auto" });
+        else expect(scrollToIndex).not.toHaveBeenCalled();
+        expect(list.scrollTop).toBe(fileChanged ? index * rowHeight : offset);
+      } finally {
+        close();
+      }
+    });
+
+    it("keeps the same fraction of the top row clipped when the row height changes with the listing", async () => {
+      const height = 320;
+      const { list, close, refresh, setRowHeight, setScrollHeight, scrollToIndex } = await openList(height);
+      try {
+        vi.spyOn(list, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 600, height));
+        const anchor = 16;
+        list.scrollTop = (anchor + 0.25) * rowHeight;
+        const next = [leading, ...entries];
+        const newRowHeight = 40;
+        await act(async () => {
+          await refresh(next);
+          setScrollHeight(next.length * newRowHeight);
+          setRowHeight(newRowHeight);
+        });
+        expect(list.scrollTop).toBe((anchor + 1.25) * newRowHeight);
+        expect(scrollToIndex).not.toHaveBeenCalled();
+      } finally {
+        close();
+      }
+    });
+
+    it("uses fractional viewport height to reveal a row that was fully visible", async () => {
+      const { result, list, close, refresh, setScrollHeight } = await openList(520.4, 520);
+      try {
+        act(() => result.current.selectItem(requireTestValue(entries[16]), 16));
+        list.scrollTop = 23.6;
+        const next = entries.slice(16);
+        await act(async () => {
+          const done = refresh(next);
+          setScrollHeight(next.length * rowHeight);
+          await done;
+        });
+        expect(list.scrollTop).toBe(0);
+        expect(result.current.focusedIndex).toBe(0);
+      } finally {
+        close();
+      }
+    });
+
+    it.each([160, 161])(
+      "keeps the fractional limit with a rounded %d px clientHeight and reports a browser clamp without a write",
+      async (clientHeight) => {
+        const { list, close, refresh, setScrollHeight, write, rowVirtualizer, cancelScroll } = await openList(160.4, clientHeight);
+        try {
+          list.scrollTop = list.scrollHeight;
+          const maximum = list.scrollTop;
+          expect(Number.isInteger(maximum)).toBe(false);
+          act(() => {
+            list.dispatchEvent(new Event("scroll"));
+          });
+          write.mockClear();
+          for (let i = 0; i < 2; i++) {
+            await act(async () => refresh(entries));
+            expect(list.scrollTop).toBe(maximum);
+          }
+          const next = entries.slice(0, 20);
+          await act(async () => {
+            await refresh(next);
+            setScrollHeight(next.length * rowHeight);
+            expect(rowVirtualizer.scrollOffset).toBe(maximum);
+          });
+          expect(list.scrollTop).toBeCloseTo(479.6);
+          expect(rowVirtualizer.scrollOffset).toBe(list.scrollTop);
+          expect(write).not.toHaveBeenCalled();
+          expect(cancelScroll).toHaveBeenCalledTimes(3);
+        } finally {
+          close();
+        }
+      }
+    );
   });
 
   it("reloads an open archive when its physical parent directory changes", async () => {
@@ -3473,67 +3947,54 @@ describe("useFileBrowserPane", () => {
   });
 
   it("opens a child directory fresh instead of restoring stale per-directory history from a previous visit", async () => {
-    const documentsDirectory = mockDirectoryListing.items.find((item) => item.type === "directory" && item.name === "Documents");
+    const documentsDirectory = requireTestValue(mockDirectoryListing.items.find((item) => item.name === "Documents"));
+    const workDirectory = requireTestValue(mockNestedDirectory.items.find((item) => item.name === "Work"));
+    const { result, unmount } = renderHook(() => useFileBrowserPane({ rowHeight: 40, connections: mockConnections }), { wrapper });
+    act(() => result.current.applyLocation("conn-1", ""));
+    await waitFor(() => expect(result.current.files).toEqual(mockDirectoryListing.items));
 
-    expect(documentsDirectory).toBeDefined();
-
-    const { result } = renderHook(
-      () =>
-        useFileBrowserPane({
-          rowHeight: 40,
-          connections: mockConnections,
-        }),
-      { wrapper }
-    );
-
-    const scrollContainer = document.createElement("div");
-    Object.defineProperty(scrollContainer, "scrollTop", {
-      value: 0,
-      writable: true,
-      configurable: true,
-    });
-
-    act(() => {
-      (result.current.parentRef as { current: HTMLDivElement | null }).current = scrollContainer as HTMLDivElement;
-      result.current.restoreRecoverySnapshot({
-        connectionId: "conn-1",
-        path: "Documents",
-        items: mockNestedDirectory.items,
-        sortBy: "name",
-        sortDirection: "asc",
-        focusedIndex: 2,
-        focusedFileName: "report.pdf",
-        selectedFileNames: [],
-        viewInfo: null,
-        scrollOffset: 120,
+    const { list } = createScrollList(40, 40, 120);
+    vi.useFakeTimers();
+    try {
+      act(() => {
+        result.current.parentRef.current = list;
+        result.current.listContainerRef(list);
       });
-    });
-
-    await waitFor(() => {
+      await act(async () => result.current.handleFileClick(documentsDirectory));
       expect(result.current.currentPath).toBe("Documents");
-      expect(result.current.focusedIndex).toBe(2);
-      expect(scrollContainer.scrollTop).toBe(120);
-    });
+      act(() => result.current.applyLocation("conn-1", "Documents"));
+      act(() => vi.advanceTimersToNextFrame());
 
-    act(() => {
-      result.current.applyLocation("conn-1", "");
-    });
+      // Entering Work saves a non-default viewport for Documents.
+      list.scrollTop = 40;
+      await act(async () => result.current.handleFileClick(workDirectory));
+      expect(result.current.currentPath).toBe("Documents/Work");
+      act(() => result.current.applyLocation("conn-1", "Documents/Work"));
+      await act(async () => result.current.applyLocation("conn-1", "Documents"));
+      expect(result.current.currentPath).toBe("Documents");
+      act(() => vi.advanceTimersToNextFrame());
+      expect(result.current.focusedIndex).toBe(1);
+      expect(list.scrollTop).toBe(40);
 
-    await waitFor(() => {
+      await act(async () => result.current.handleFileClick(workDirectory));
+      expect(result.current.currentPath).toBe("Documents/Work");
+      act(() => result.current.applyLocation("conn-1", "Documents/Work"));
+      await act(async () => result.current.applyLocation("conn-1", ""));
       expect(result.current.currentPath).toBe("");
-      expect(result.current.files.length).toBeGreaterThan(0);
-    });
+      act(() => vi.advanceTimersToNextFrame());
 
-    act(() => {
-      scrollContainer.scrollTop = 55;
-      result.current.handleFileClick(documentsDirectory!);
-    });
-
-    await waitFor(() => {
+      list.scrollTop = 40;
+      await act(async () => result.current.handleFileClick(documentsDirectory));
       expect(result.current.currentPath).toBe("Documents");
+      act(() => vi.advanceTimersToNextFrame());
       expect(result.current.focusedIndex).toBe(0);
-      expect(scrollContainer.scrollTop).toBe(0);
-    });
+      expect(list.scrollTop).toBe(0);
+    } finally {
+      unmount();
+      list.remove();
+      await act(() => vi.runOnlyPendingTimersAsync());
+      vi.useRealTimers();
+    }
   });
 
   it("falls back to the first parent item when navigating up and the previous child row no longer exists", async () => {

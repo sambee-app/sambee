@@ -11,8 +11,9 @@ import {
   isPropertyAccessExpression,
   isStringLiteral,
   type Node,
-} from "typescript/unstable/ast";
-import { API } from "typescript/unstable/sync";
+} from "typescript/ast";
+import { createFileSystemLayer } from "typescript/fs";
+import { API } from "typescript/sync";
 import { describe, expect, it } from "vitest";
 
 const RESTRICTED_MEMBER = "randomUUID";
@@ -67,14 +68,12 @@ describe("browser UUID source policy", () => {
     expect(files.length).toBeGreaterThan(0);
     const fixture = resolve(root, "frontend/src/__tests__/scripts/uuid-policy-fixture.ts");
     const fixtureText = FORBIDDEN_EXAMPLES.map((example) => `{ ${example}; }`).join("\n");
-    const compiler = new API({
-      fs: {
-        fileExists: (file) => (file === fixture ? true : undefined),
-        readFile: (file) => (file === fixture ? fixtureText : undefined),
-      },
-    });
+    const compiler = new API();
     try {
-      using snapshot = compiler.updateSnapshot({ openFiles: [...files, fixture] });
+      using snapshot = compiler.createSnapshot({
+        openFiles: [...files, fixture] as const,
+        fileSystem: createFileSystemLayer([[fixture, fixtureText]]),
+      });
       const fixtureSource = snapshot.getDefaultProjectForFile(fixture)?.program.getSourceFile(fixture);
       expect(fixtureSource, "The policy examples must be parsed").toBeDefined();
       expect(fixtureSource?.statements).toHaveLength(FORBIDDEN_EXAMPLES.length);

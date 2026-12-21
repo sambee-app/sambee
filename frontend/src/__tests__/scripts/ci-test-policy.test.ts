@@ -2,7 +2,7 @@
 
 import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { API } from "typescript/unstable/sync";
+import { API } from "typescript/sync";
 import { describe, expect, it } from "vitest";
 import { ciWorkerCount, expectedBrowserCases, validateBrowserCases } from "../../../scripts/ci-test-policy.mjs";
 
@@ -51,7 +51,7 @@ describe("CI resource and browser policy", () => {
         return { engine, title, status: "passed", attempts: 1 };
       });
     it(`requires the complete ${mode} browser matrix`, () => {
-      expect(passing()).toHaveLength(mode === "production" ? 36 : 4);
+      expect(passing()).toHaveLength(mode === "production" ? 42 : 4);
       expect(validateBrowserCases(mode, passing())).toEqual([]);
       expect(validateBrowserCases(mode, passing().slice(1))).not.toEqual([]);
       expect(validateBrowserCases(mode, [...passing(), passing()[0]!])).not.toEqual([]);
@@ -118,7 +118,13 @@ describe("required frontend type correctness", () => {
   it("preserves strict options and covers application, unit test, browser test, and config files", () => {
     const compiler = new API();
     try {
-      const strictOptions = ["strict", "noUnusedLocals", "noUnusedParameters", "noUncheckedIndexedAccess", "noFallthroughCasesInSwitch"];
+      const strictOptions = [
+        "strict",
+        "noUnusedLocals",
+        "noUnusedParameters",
+        "noUncheckedIndexedAccess",
+        "noFallthroughCasesInSwitch",
+      ] as const;
       const checkedFiles = new Set<string>();
       for (const [name, types] of Object.entries(requiredProjectTypes)) {
         const project = compiler.parseConfigFile(resolve(root, name));

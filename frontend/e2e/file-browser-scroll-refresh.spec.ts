@@ -62,16 +62,17 @@ function createGate(): DeferredGate {
   return { promise, release };
 }
 
+function makeFileEntry(name: string): MockEntry {
+  return { name, content: Buffer.from(`content-${name}`), modifiedAt: "2026-10-01T12:00:00Z" };
+}
+
 function makeFileEntries(prefix: string, count: number, extraNames: string[] = []): MockEntry[] {
   const entries: MockEntry[] = [];
   for (let i = 0; i < count; i += 1) {
     const name = `${prefix}-${String(i).padStart(3, "0")}.txt`;
-    entries.push({ name, content: Buffer.from(`content-${name}`), modifiedAt: "2026-10-01T12:00:00Z" });
+    entries.push(makeFileEntry(name));
   }
-  for (const name of extraNames) {
-    entries.push({ name, content: Buffer.from(`content-${name}`), modifiedAt: "2026-10-01T12:00:00Z" });
-  }
-  return entries;
+  return [...entries, ...extraNames.map(makeFileEntry)];
 }
 
 function toApiEntry(entry: MockEntry, folderPath = "") {
@@ -106,6 +107,8 @@ async function setupScrollFixture(
     holdNextSmbList?: DeferredGate | null;
     holdNextLocalList?: DeferredGate | null;
     onBeforeSmbTransferResult?: () => Promise<void>;
+    compactSelection?: boolean;
+    readOnly?: boolean;
   }
 ) {
   if (process.env.SAMBEE_E2E_PRODUCTION === "1") {
@@ -258,7 +261,7 @@ async function setupScrollFixture(
             browser: {
               quick_nav_include_dot_directories: false,
               quick_bar_shortcut_hint_visibility: "auto",
-              touch_friendly_file_selection: "auto",
+              touch_friendly_file_selection: options.compactSelection ? "always" : "auto",
               file_browser_view_mode: "list",
               pane_mode: "dual",
               selected_connection_id: null,
@@ -288,7 +291,7 @@ async function setupScrollFixture(
               share_name: "demo",
               username: "demo",
               scope: "shared",
-              access_mode: "read_write",
+              access_mode: options.readOnly ? "read_only" : "read_write",
               can_manage: true,
               created_at: "2026-01-01T00:00:00Z",
               updated_at: "2026-01-01T00:00:00Z",
@@ -513,13 +516,15 @@ function getPane(page: Page, paneId: "left" | "right") {
 }
 
 function getVirtualListHandle(page: Page, paneId: "left" | "right") {
-  return getPane(page, paneId).locator('[data-testid="virtual-list"]').elementHandle();
+  return getList(page, paneId).elementHandle();
+}
+
+function getList(page: Page, paneId: "left" | "right" = "left") {
+  return getPane(page, paneId).getByTestId("virtual-list");
 }
 
 async function getScrollTop(page: Page, paneId: "left" | "right"): Promise<number> {
-  return getPane(page, paneId)
-    .locator('[data-testid="virtual-list"]')
-    .evaluate((el) => el.scrollTop);
+  return getList(page, paneId).evaluate((el) => el.scrollTop);
 }
 
 async function getRowHeight(page: Page, paneId: "left" | "right"): Promise<number> {
@@ -533,7 +538,99 @@ async function expectActiveFile(page: Page, paneId: "left" | "right", fileName: 
   const escaped = fileName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const activeRow = getPane(page, paneId).locator('[data-file-row="true"] button[data-selected="true"]');
   await expect(activeRow).toHaveCount(1);
-  await expect(activeRow).toHaveAttribute("aria-label", new RegExp(`(?:File|Folder): ${escaped}$`));
+  await expect(activeRow).toHaveAttribute("aria-label", new RegExp(`(?:File|Folder): ${escaped}(?: \\(selected\\))?$`));
+}
+
+function rowBounds(page: Page, fileName: string, paneId: "left" | "right" = "left") {
+  return getPane(page, paneId)
+    .getByText(fileName, { exact: true })
+    .evaluate((label) => {
+      const rect = label.closest('[data-file-row="true"]')!.getBoundingClientRect();
+      const list = label.closest('[data-testid="virtual-list"]')!;
+      const viewport = list.getBoundingClientRect();
+      const dock = list.parentElement?.querySelector('[data-testid="compact-selection-dock"]');
+      const bottom = Math.min(viewport.bottom, dock?.getBoundingClientRect().top ?? Infinity);
+      return { top: rect.top - viewport.top, bottom: bottom - rect.bottom };
+    });
+}
+
+async function expectRowInViewport(page: Page, paneId: "left" | "right", fileName: string): Promise<void> {
+  await expect
+    .poll(async () => {
+      const { top, bottom } = await rowBounds(page, fileName, paneId);
+      return Math.min(top, bottom);
+    })
+    .toBeGreaterThanOrEqual(-0.5);
+}
+
+async function focusSmbList(page: Page) {
+  await page.goto("/browse/smb/demo-smb");
+  await expect(getList(page)).toBeVisible();
+  await getPane(page, "left").getByTestId("file-list-container").focus();
+}
+
+async function waitForFrames(page: Page) {
+  await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+}
+
+function nextSmbListing(page: Page) {
+  return page.waitForResponse((response) => new URL(response.url()).pathname === `/api/browse/${SMB_CONNECTION_ID}/list`);
+}
+
+async function refreshSmbList(page: Page) {
+  const response = nextSmbListing(page);
+  await page.keyboard.press("Control+r");
+  await (await response).finished();
+  await waitForFrames(page);
+}
+
+async function openCompactDock(context: BrowserContext, page: Page) {
+  await page.setViewportSize({ width: 390, height: 730 });
+  const fixture = await setupScrollFixture(context, {
+    smbFiles: makeFileEntries("smb", INITIAL_ROW_COUNT, [LAST_NAME]),
+    localFiles: [],
+    compactSelection: true,
+  });
+  await focusSmbList(page);
+  await page.keyboard.press("Space");
+  await expect(getPane(page, "left").getByTestId("compact-selection-dock")).toBeVisible();
+  return fixture;
+}
+
+async function holdEndReconciliation(page: Page) {
+  await getList(page).evaluate((list) => {
+    const scrollTo = list.scrollTo.bind(list);
+    const requestFrame = window.requestAnimationFrame;
+    const cancelFrame = window.cancelAnimationFrame;
+    let held: FrameRequestCallback | undefined;
+    let heldId: number | undefined;
+    list.scrollTo = (options?: ScrollToOptions | number, y?: number) => {
+      list.scrollTo = scrollTo;
+      if (typeof options === "number") scrollTo(options, y ?? 0);
+      else scrollTo(options);
+      // End writes through scrollTo and then schedules its reconciliation frame.
+      window.requestAnimationFrame = (callback) => {
+        window.requestAnimationFrame = requestFrame;
+        held = callback;
+        heldId = requestFrame(() => {
+          list.dataset.reconciliationHeld = "true";
+        });
+        return heldId;
+      };
+    };
+    window.cancelAnimationFrame = (id) => {
+      if (id === heldId) held = undefined;
+      cancelFrame.call(window, id);
+    };
+    list.addEventListener(
+      "release-test-frame",
+      () => {
+        window.cancelAnimationFrame = cancelFrame;
+        if (held) requestFrame(held);
+      },
+      { once: true }
+    );
+  });
 }
 
 test.describe("production CI correctness", () => {
@@ -554,6 +651,7 @@ test.describe("production CI correctness", () => {
     await expect(rightPane.getByText(LAST_NAME)).toBeVisible();
     await expectActiveFile(page, "right", LAST_NAME);
     const initialOffset = await getScrollTop(page, "right");
+    const rowHeight = await getRowHeight(page, "right");
     expect(initialOffset).toBeGreaterThan(200);
     const initialListEl = await getVirtualListHandle(page, "right");
 
@@ -575,8 +673,9 @@ test.describe("production CI correctness", () => {
       fixture.pushSmbDirectoryChanged("");
       await expect.poll(() => fixture.getSmbListCompletedCount()).toBe(smbListsBeforeCopy + 1);
       await expect(rightPane.getByText(COPIED_NAME)).toBeVisible();
-      expect(await getScrollTop(page, "right")).toBe(initialOffset);
       await expectActiveFile(page, "right", LAST_NAME);
+      await expectRowInViewport(page, "right", LAST_NAME);
+      await expectRowInViewport(page, "right", COPIED_NAME);
       fixture.setHoldNextSmbList(holdCompletion);
     });
 
@@ -590,14 +689,18 @@ test.describe("production CI correctness", () => {
     await expect.poll(() => fixture.getSmbListCount()).toBe(smbListsBeforeCopy + 2);
     const duringListEl = await getVirtualListHandle(page, "right");
     expect(await page.evaluate(([a, b]) => a === b, [initialListEl, duringListEl])).toBe(true);
-    expect(await getScrollTop(page, "right")).toBe(initialOffset);
+    expect(await getScrollTop(page, "right")).toBe(initialOffset + rowHeight);
 
+    const completionResponse = nextSmbListing(page);
     holdCompletion.release();
+    await (await completionResponse).finished();
     await expect.poll(() => fixture.getSmbListCompletedCount()).toBe(smbListsBeforeCopy + 2);
+    await waitForFrames(page);
 
     await expect(rightPane.getByText(COPIED_NAME)).toBeVisible();
-    expect(await getScrollTop(page, "right")).toBe(initialOffset);
+    expect(await getScrollTop(page, "right")).toBe(initialOffset + rowHeight);
     await expectActiveFile(page, "right", LAST_NAME);
+    await expectRowInViewport(page, "right", LAST_NAME);
     const afterListEl = await getVirtualListHandle(page, "right");
     expect(await page.evaluate(([a, b]) => a === b, [initialListEl, afterListEl])).toBe(true);
     await expect(leftPane.locator('[data-testid="file-list-container"]')).toBeFocused();
@@ -620,6 +723,7 @@ test.describe("production CI correctness", () => {
     await expect(rightPane.getByText(LAST_NAME)).toBeVisible();
     await expectActiveFile(page, "right", LAST_NAME);
     const initialOffset = await getScrollTop(page, "right");
+    const rowHeight = await getRowHeight(page, "right");
     expect(initialOffset).toBeGreaterThan(200);
     const initialListEl = await getVirtualListHandle(page, "right");
 
@@ -644,8 +748,10 @@ test.describe("production CI correctness", () => {
     await expect.poll(() => fixture.getSmbListCompletedCount()).toBe(smbListsBeforeCopy + 1);
 
     await expect(rightPane.getByText(COPIED_NAME)).toBeVisible();
-    expect(await getScrollTop(page, "right")).toBe(initialOffset);
     await expectActiveFile(page, "right", LAST_NAME);
+    await expectRowInViewport(page, "right", LAST_NAME);
+    await expectRowInViewport(page, "right", COPIED_NAME);
+    expect(await getScrollTop(page, "right")).toBe(initialOffset + rowHeight);
     const afterListEl = await getVirtualListHandle(page, "right");
     expect(await page.evaluate(([a, b]) => a === b, [initialListEl, afterListEl])).toBe(true);
     await expect(leftPane.locator('[data-testid="file-list-container"]')).toBeFocused();
@@ -670,6 +776,7 @@ test.describe("production CI correctness", () => {
     await expect(rightPane.getByText(LAST_NAME)).toBeVisible();
     await expectActiveFile(page, "right", LAST_NAME);
     const rightInitialOffset = await getScrollTop(page, "right");
+    const rightRowHeight = await getRowHeight(page, "right");
     expect(rightInitialOffset).toBeGreaterThan(200);
     const rightListEl = await getVirtualListHandle(page, "right");
 
@@ -705,20 +812,445 @@ test.describe("production CI correctness", () => {
     await expect.poll(() => fixture.getSmbListCompletedCount()).toBe(smbListsBefore + 1);
 
     await expect(rightPane.getByText(MOVED_NAME)).toBeVisible();
-    expect(await getScrollTop(page, "right")).toBe(rightInitialOffset);
     await expectActiveFile(page, "right", LAST_NAME);
+    await expectRowInViewport(page, "right", LAST_NAME);
+    await expectRowInViewport(page, "right", MOVED_NAME);
+    expect(await getScrollTop(page, "right")).toBe(rightInitialOffset + rightRowHeight);
 
     const leftAfterOffset = await getScrollTop(page, "left");
     expect(leftAfterOffset).toBeGreaterThan(200);
     expect(Math.abs(leftInitialOffset - leftAfterOffset - leftRowHeight)).toBeLessThanOrEqual(2);
+    expect(leftAfterOffset).toBe(await getList(page).evaluate((list) => list.scrollHeight - list.clientHeight));
     await expectActiveFile(page, "left", precedingSourceName);
+    await expectRowInViewport(page, "left", precedingSourceName);
     expect(await page.evaluate(([a, b]) => a === b, [rightListEl, await getVirtualListHandle(page, "right")])).toBe(true);
     expect(await page.evaluate(([a, b]) => a === b, [leftListEl, await getVirtualListHandle(page, "left")])).toBe(true);
     await expect(leftPane.locator('[data-testid="file-list-container"]')).toBeFocused();
   });
+
+  test(CI_SCROLL_REFRESH_CASES[3]!, async ({ context, page }) => {
+    const entries = makeFileEntries("smb", INITIAL_ROW_COUNT);
+    const fixture = await setupScrollFixture(context, { smbFiles: entries, localFiles: [] });
+    await focusSmbList(page);
+    const anchorIndex = 37;
+    const anchor = entries[anchorIndex]!.name;
+    const rowHeight = await getRowHeight(page, "left");
+    const offset = anchorIndex * rowHeight + 7;
+    await getList(page).evaluate((list, top) => {
+      list.scrollTop = top;
+    }, offset);
+    await expect.poll(async () => (await rowBounds(page, anchor)).top).toBe(-7);
+    const list = await getVirtualListHandle(page, "left");
+    const earlier = makeFileEntries("earlier", 3);
+
+    for (const entry of earlier) fixture.smbFiles.set(entry.name, entry);
+    await refreshSmbList(page);
+    await expect.poll(() => getScrollTop(page, "left")).toBe(offset + earlier.length * rowHeight);
+    expect((await rowBounds(page, anchor)).top).toBe(-7);
+
+    for (const entry of earlier) fixture.smbFiles.delete(entry.name);
+    await refreshSmbList(page);
+    await expect.poll(() => getScrollTop(page, "left")).toBe(offset);
+    expect((await rowBounds(page, anchor)).top).toBe(-7);
+    expect(await page.evaluate(([a, b]) => a === b, [list, await getVirtualListHandle(page, "left")])).toBe(true);
+  });
+
+  test(CI_SCROLL_REFRESH_CASES[4]!, async ({ context, page }) => {
+    const fixture = await openCompactDock(context, page);
+    await page.keyboard.press("End");
+    await expectActiveFile(page, "left", LAST_NAME);
+    await expectRowInViewport(page, "left", LAST_NAME);
+    const rowHeight = await getRowHeight(page, "left");
+    const list = getList(page);
+    const before = await getScrollTop(page, "left");
+    expect(before).toBe(await list.evaluate((el) => el.scrollHeight - el.clientHeight));
+    const inserted = makeFileEntry(COPIED_NAME);
+    fixture.smbFiles.set(inserted.name, inserted);
+
+    await refreshSmbList(page);
+    await expectActiveFile(page, "left", LAST_NAME);
+    await expectRowInViewport(page, "left", LAST_NAME);
+    await expectRowInViewport(page, "left", inserted.name);
+    expect(await getScrollTop(page, "left")).toBe(before + rowHeight);
+    expect(await getScrollTop(page, "left")).toBe(await list.evaluate((el) => el.scrollHeight - el.clientHeight));
+    await expect(getPane(page, "left").getByTestId("compact-selection-dock")).toContainText("1 item selected");
+  });
+
+  test(CI_SCROLL_REFRESH_CASES[5]!, async ({ context, page }) => {
+    const fixture = await openCompactDock(context, page);
+    await waitForFrames(page);
+    await holdEndReconciliation(page);
+    await page.keyboard.press("End");
+    const list = getList(page);
+    await expect(list).toHaveAttribute("data-reconciliation-held", "true");
+    await expectActiveFile(page, "left", LAST_NAME);
+    await expectRowInViewport(page, "left", LAST_NAME);
+    const before = await getScrollTop(page, "left");
+    const appended = makeFileEntry("zzzz-appended.txt");
+    fixture.smbFiles.set(appended.name, appended);
+    const previousHeight = await list.evaluate((el) => el.scrollHeight);
+    await refreshSmbList(page);
+    await expect.poll(() => list.evaluate((el) => el.scrollHeight)).toBeGreaterThan(previousHeight);
+    expect(await getScrollTop(page, "left")).toBe(before);
+
+    await list.dispatchEvent("release-test-frame");
+    await waitForFrames(page);
+    expect(await getScrollTop(page, "left")).toBe(before);
+    await expectRowInViewport(page, "left", LAST_NAME);
+  });
 });
 
-test("preserves destination scroll offset and active file when creating a ZIP", async ({ context, page }) => {
+test("keeps an already visible active row at the anchored offset, then reveals it if the anchor is deleted", async ({ context, page }) => {
+  const entries = makeFileEntries("smb", INITIAL_ROW_COUNT);
+  const fixture = await setupScrollFixture(context, { smbFiles: entries, localFiles: [] });
+  await focusSmbList(page);
+  await page.keyboard.press("PageDown");
+  await page.keyboard.press("PageDown");
+  const activeRow = getList(page)
+    .locator('[data-file-row="true"]')
+    .filter({ has: page.locator('button[data-selected="true"]') });
+  const activeIndex = Number(await activeRow.getAttribute("data-index"));
+  expect(activeIndex).toBeGreaterThan(10);
+  const active = entries[activeIndex]!.name;
+  const height = await getRowHeight(page, "left");
+  const offset = (activeIndex - 5) * height;
+  await getList(page).evaluate((list, top) => {
+    list.scrollTop = top;
+  }, offset);
+  await expectRowInViewport(page, "left", active);
+  const earlier = makeFileEntries("earlier", 2);
+  for (const entry of earlier) fixture.smbFiles.set(entry.name, entry);
+  await refreshSmbList(page);
+  expect(await getScrollTop(page, "left")).toBe(offset + earlier.length * height);
+  await expectRowInViewport(page, "left", active);
+
+  for (const entry of [...earlier, ...entries.slice(0, 10), entries[activeIndex - 5]!]) fixture.smbFiles.delete(entry.name);
+  await refreshSmbList(page);
+  const expected = (activeIndex - 11) * height;
+  expect(await getScrollTop(page, "left")).toBe(expected);
+  expect(await getList(page).evaluate((list) => list.scrollHeight - list.clientHeight)).toBeGreaterThan(offset);
+  await expectActiveFile(page, "left", active);
+  await expectRowInViewport(page, "left", active);
+});
+
+test("reveals a partly visible active row only when it would leave the viewport", async ({ context, page }) => {
+  const fixture = await setupScrollFixture(context, { smbFiles: makeFileEntries("smb", INITIAL_ROW_COUNT, [LAST_NAME]), localFiles: [] });
+  await focusSmbList(page);
+  await page.keyboard.press("End");
+  await expectRowInViewport(page, "left", LAST_NAME);
+  const clipped = 8;
+  const offset = (await getScrollTop(page, "left")) - clipped;
+  await getList(page).evaluate((list, top) => {
+    list.scrollTop = top;
+  }, offset);
+  expect((await rowBounds(page, LAST_NAME)).bottom).toBe(-clipped);
+  const height = await getRowHeight(page, "left");
+  const earlier = makeFileEntries("earlier", 1)[0]!;
+  fixture.smbFiles.set(earlier.name, earlier);
+  await refreshSmbList(page);
+  expect(await getScrollTop(page, "left")).toBe(offset + height);
+  expect((await rowBounds(page, LAST_NAME)).bottom).toBe(-clipped);
+
+  const inserted = makeFileEntry(COPIED_NAME);
+  fixture.smbFiles.set(inserted.name, inserted);
+  await refreshSmbList(page);
+  expect(await getScrollTop(page, "left")).toBe(offset + 2 * height + clipped);
+  await expectRowInViewport(page, "left", LAST_NAME);
+});
+
+for (const input of ["scroll", "queued End"] as const) {
+  test(`captures the latest ${input} when a held listing arrives`, async ({ context, page }) => {
+    const entries = makeFileEntries("smb", INITIAL_ROW_COUNT, [LAST_NAME]);
+    const fixture = await setupScrollFixture(context, { smbFiles: entries, localFiles: [] });
+    await focusSmbList(page);
+    const list = getList(page);
+    const height = await getRowHeight(page, "left");
+    const gate = createGate();
+    fixture.setHoldNextSmbList(gate);
+    const requested = fixture.getSmbListCount();
+    const response = nextSmbListing(page);
+    await page.keyboard.press("Control+r");
+    await expect.poll(() => fixture.getSmbListCount()).toBe(requested + 1);
+
+    const earlier = makeFileEntries("earlier", 1)[0]!;
+    fixture.smbFiles.set(earlier.name, earlier);
+    const index = 30;
+    const offset = index * height + 5;
+    if (input === "scroll") {
+      await list.evaluate((el, top) => {
+        el.scrollTop = top;
+      }, offset);
+      await expect.poll(async () => (await rowBounds(page, entries[index]!.name)).top).toBe(-5);
+    } else {
+      await list.evaluate((el) => {
+        const requestFrame = window.requestAnimationFrame;
+        const cancelFrame = window.cancelAnimationFrame;
+        const held = new Map<number, FrameRequestCallback>();
+        window.cancelAnimationFrame = (frameId) => {
+          held.delete(frameId);
+          cancelFrame.call(window, frameId);
+        };
+        window.requestAnimationFrame = (callback) => {
+          const id = requestFrame(() => {});
+          cancelFrame(id);
+          held.set(id, callback);
+          return id;
+        };
+        try {
+          document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true, cancelable: true }));
+        } finally {
+          window.requestAnimationFrame = requestFrame;
+        }
+        el.setAttribute("data-keyboard-frames-held", String(held.size));
+        el.addEventListener(
+          "release-test-frame",
+          () => {
+            window.cancelAnimationFrame = cancelFrame;
+            for (const callback of held.values()) requestFrame(callback);
+          },
+          { once: true }
+        );
+      });
+      await expect(list).toHaveAttribute("data-keyboard-frames-held", /^[1-9]/);
+      await expectActiveFile(page, "left", entries[0]!.name);
+    }
+
+    gate.release();
+    await (await response).finished();
+    if (input === "scroll") {
+      await expect.poll(() => getScrollTop(page, "left")).toBe(offset + height);
+      expect((await rowBounds(page, entries[index]!.name)).top).toBe(-5);
+      expect(await list.locator('button[data-selected="true"]').count()).toBe(0);
+    } else {
+      await expectActiveFile(page, "left", LAST_NAME);
+      await expectRowInViewport(page, "left", LAST_NAME);
+      const before = await getScrollTop(page, "left");
+      await list.dispatchEvent("release-test-frame");
+      await waitForFrames(page);
+      expect(await getScrollTop(page, "left")).toBe(before);
+    }
+  });
+}
+
+test("uses the bottom band in a read-only compact pane without a selection", async ({ context, page }) => {
+  await page.setViewportSize({ width: 390, height: 730 });
+  const fixture = await setupScrollFixture(context, {
+    smbFiles: makeFileEntries("smb", INITIAL_ROW_COUNT, [LAST_NAME]),
+    localFiles: [],
+    readOnly: true,
+  });
+  await focusSmbList(page);
+  const list = getList(page);
+  await expect(page.getByRole("button", { name: /create new item/i })).toHaveCount(0);
+  expect(await list.evaluate((el) => getComputedStyle(el).paddingBottom)).toBe("0px");
+  await page.keyboard.press("End");
+  await expectRowInViewport(page, "left", LAST_NAME);
+  const before = await getScrollTop(page, "left");
+  const height = await getRowHeight(page, "left");
+  expect(Math.abs((await rowBounds(page, LAST_NAME)).bottom)).toBeLessThanOrEqual(0.5);
+
+  const inserted = makeFileEntry(COPIED_NAME);
+  fixture.smbFiles.set(inserted.name, inserted);
+  await refreshSmbList(page);
+  expect(await getScrollTop(page, "left")).toBe(before + height);
+  await expectActiveFile(page, "left", LAST_NAME);
+  await expectRowInViewport(page, "left", LAST_NAME);
+});
+
+for (const change of ["bulk insert", "browser clamp"] as const) {
+  test(`renders the correct window on the first frame after ${change}`, async ({ context, page }) => {
+    // Buffer the list observer, not the browser scroll. Other scroll listeners stay attached.
+    await context.addInitScript(() => {
+      const add = Element.prototype.addEventListener;
+      const remove = Element.prototype.removeEventListener;
+      const wrappers = new WeakMap<EventListener, EventListener>();
+      Element.prototype.addEventListener = function (
+        type: string,
+        listener: EventListenerOrEventListenerObject | null,
+        options?: boolean | AddEventListenerOptions
+      ) {
+        if (listener === null) return;
+        if (
+          type !== "scroll" ||
+          !(this instanceof HTMLElement) ||
+          this.dataset.testid !== "virtual-list" ||
+          typeof listener !== "function"
+        ) {
+          add.call(this, type, listener, options);
+          return;
+        }
+        let buffered: Event | undefined;
+        const flush = () => {
+          if (buffered) listener.call(this, buffered);
+        };
+        const wrapped = (event: Event) => {
+          if (this.dataset.holdScrollObserver === "true") buffered = event;
+          else listener.call(this, event);
+        };
+        wrappers.set(listener, wrapped);
+        add.call(this, "release-test-observer", flush, { once: true });
+        add.call(this, type, wrapped, options);
+      };
+      Element.prototype.removeEventListener = function (
+        type: string,
+        listener: EventListenerOrEventListenerObject | null,
+        options?: boolean | EventListenerOptions
+      ) {
+        if (listener === null) return;
+        remove.call(this, type, (typeof listener === "function" && wrappers.get(listener)) || listener, options);
+      };
+    });
+    const entries = makeFileEntries("smb", INITIAL_ROW_COUNT, [LAST_NAME]);
+    const fixture = await setupScrollFixture(context, { smbFiles: entries, localFiles: [] });
+    await focusSmbList(page);
+    await page.keyboard.press("End");
+    await expectRowInViewport(page, "left", LAST_NAME);
+    await waitForFrames(page);
+    const list = getList(page);
+    const before = await getScrollTop(page, "left");
+    const rowHeight = await getRowHeight(page, "left");
+    const extra = makeFileEntries("zzz-added", 30);
+    const removed = entries.slice(-30);
+    const index = change === "bulk insert" ? entries.length + extra.length - 1 : entries.length - removed.length - 1;
+    await list.evaluate((el, targetIndex) => {
+      const list = el as HTMLElement;
+      const sizer = list.firstElementChild as HTMLElement;
+      const previousHeight = sizer.style.height;
+      const scrollTop = Object.getOwnPropertyDescriptor(Element.prototype, "scrollTop")!;
+      const scrollTo = list.scrollTo.bind(list);
+      let writes = 0;
+      Object.defineProperty(list, "scrollTop", {
+        get: () => scrollTop.get!.call(list),
+        set: (value: number) => {
+          writes++;
+          scrollTop.set!.call(list, value);
+        },
+      });
+      list.scrollTo = (options?: ScrollToOptions | number, y?: number) => {
+        writes++;
+        if (typeof options === "number") scrollTo(options, y ?? 0);
+        else scrollTo(options);
+      };
+      list.dataset.holdScrollObserver = "true";
+      const observer = new MutationObserver(() => {
+        if (sizer.style.height === previousHeight) return;
+        observer.disconnect();
+        requestAnimationFrame(() => {
+          const row = list.querySelector(`[data-file-row="true"][data-index="${targetIndex}"]`);
+          const rect = row?.getBoundingClientRect();
+          const viewport = list.getBoundingClientRect();
+          list.dataset.firstFrame = JSON.stringify({
+            visible: rect !== undefined && rect.top >= viewport.top - 0.5 && rect.bottom <= viewport.bottom + 0.5,
+            offset: list.scrollTop,
+            writes,
+          });
+        });
+      });
+      observer.observe(sizer, { attributes: true, attributeFilter: ["style"] });
+    }, index);
+    if (change === "bulk insert") {
+      for (const entry of extra) fixture.smbFiles.set(entry.name, entry);
+    } else {
+      for (const entry of removed) fixture.smbFiles.delete(entry.name);
+    }
+    await refreshSmbList(page);
+    await expect(list).toHaveAttribute("data-first-frame", /.+/);
+    expect(JSON.parse((await list.getAttribute("data-first-frame"))!)).toEqual({
+      visible: true,
+      offset: before + (change === "bulk insert" ? extra.length : -removed.length) * rowHeight,
+      writes: change === "bulk insert" ? 1 : 0,
+    });
+    await list.evaluate((el) => {
+      (el as HTMLElement).dataset.holdScrollObserver = "false";
+      el.dispatchEvent(new Event("release-test-observer"));
+    });
+    const active = change === "bulk insert" ? LAST_NAME : entries[index]!.name;
+    await expectActiveFile(page, "left", active);
+    await expectRowInViewport(page, "left", active);
+  });
+}
+
+test("leaves a fractional browser scroll maximum unchanged on repeated refresh", async ({ context, page }) => {
+  const entries = makeFileEntries("smb", INITIAL_ROW_COUNT);
+  await setupScrollFixture(context, { smbFiles: entries, localFiles: [] });
+  await focusSmbList(page);
+  const range = await getList(page).evaluate((el) => {
+    const list = el as HTMLElement;
+    list.style.flex = "0 0 auto";
+    for (const zoom of [1.25, 1.2, 1.1]) {
+      list.style.zoom = String(zoom);
+      for (let step = 0; step < 10; step++) {
+        list.style.height = `${520 + step / 5}px`;
+        list.scrollTop = list.scrollHeight;
+        const limit = list.scrollHeight - list.clientHeight;
+        const offset = list.scrollTop;
+        if (offset > limit && offset < limit + 1 && !Number.isInteger(offset)) return { offset, limit };
+      }
+    }
+    return { offset: list.scrollTop, limit: list.scrollHeight - list.clientHeight };
+  });
+  expect(range.offset).toBeGreaterThan(range.limit);
+  expect(Number.isInteger(range.offset)).toBe(false);
+  await waitForFrames(page);
+  for (let refresh = 0; refresh < 3; refresh++) {
+    await refreshSmbList(page);
+    expect(await getScrollTop(page, "left")).toBe(range.offset);
+  }
+});
+
+test("fully reveals a row after a fractional-height viewport loses its anchor", async ({ context, page }) => {
+  const entries = makeFileEntries("smb", INITIAL_ROW_COUNT);
+  const fixture = await setupScrollFixture(context, { smbFiles: entries, localFiles: [] });
+  await focusSmbList(page);
+  const list = getList(page);
+  const rowHeight = await getRowHeight(page, "left");
+  const geometry = await list.evaluate((el, height) => {
+    const list = el as HTMLElement;
+    list.style.flex = "0 0 auto";
+    for (const zoom of [1.25, 1.2, 1.1]) {
+      list.style.zoom = String(zoom);
+      for (let step = 0; step < 10; step++) {
+        list.style.height = `${520 + step / 5}px`;
+        const index = Math.floor(list.clientHeight / height);
+        const row = list.querySelector(`[data-file-row="true"][data-index="${index}"]`)!;
+        list.scrollTop = (index + 1) * height - Number.parseFloat(getComputedStyle(list).height);
+        const offset = list.scrollTop;
+        if (
+          offset + list.clientHeight < (index + 1) * height &&
+          row.getBoundingClientRect().bottom <= list.getBoundingClientRect().bottom + 0.02
+        ) {
+          return { index, offset };
+        }
+      }
+    }
+    return null;
+  }, rowHeight);
+  expect(geometry).not.toBeNull();
+  const { index, offset } = geometry!;
+  const active = entries[index]!.name;
+  await getPane(page, "left")
+    .getByRole("checkbox", { name: `Select: ${active}` })
+    .click();
+  await list.evaluate((el, top) => {
+    el.scrollTop = top;
+  }, offset);
+  await expectActiveFile(page, "left", active);
+  expect((await rowBounds(page, active)).bottom).toBeGreaterThanOrEqual(-0.02);
+  expect(offset + (await list.evaluate((el) => el.clientHeight))).toBeLessThan((index + 1) * rowHeight);
+  expect(offset).toBeGreaterThan(0);
+  expect(offset).toBeLessThan(rowHeight);
+  for (const entry of entries.slice(0, index)) fixture.smbFiles.delete(entry.name);
+
+  await expect.poll(fixture.isSmbSubscribed).toBe(true);
+  const response = nextSmbListing(page);
+  fixture.pushSmbDirectoryChanged();
+  await (await response).finished();
+  expect(await list.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeGreaterThan(offset);
+  await expect.poll(() => getScrollTop(page, "left")).toBe(0);
+  await expectRowInViewport(page, "left", active);
+});
+
+test("keeps the active destination row in view when creating a ZIP", async ({ context, page }) => {
   const fixture = await setupScrollFixture(context, {
     localFiles: makeFileEntries("local", INITIAL_ROW_COUNT, ["source.txt"]),
     smbFiles: makeFileEntries("smb", INITIAL_ROW_COUNT, [LAST_NAME]),
@@ -735,6 +1267,7 @@ test("preserves destination scroll offset and active file when creating a ZIP", 
   await expect(rightPane.getByText(LAST_NAME)).toBeVisible();
   await expectActiveFile(page, "right", LAST_NAME);
   const initialOffset = await getScrollTop(page, "right");
+  const rowHeight = await getRowHeight(page, "right");
   expect(initialOffset).toBeGreaterThan(200);
   const initialListEl = await getVirtualListHandle(page, "right");
 
@@ -759,8 +1292,10 @@ test("preserves destination scroll offset and active file when creating a ZIP", 
   await expect.poll(() => fixture.getSmbListCompletedCount()).toBe(smbListsBefore + 1);
 
   await expect(rightPane.getByText(CREATED_ZIP_NAME)).toBeVisible();
-  expect(await getScrollTop(page, "right")).toBe(initialOffset);
   await expectActiveFile(page, "right", LAST_NAME);
+  await expectRowInViewport(page, "right", LAST_NAME);
+  await expectRowInViewport(page, "right", CREATED_ZIP_NAME);
+  expect(await getScrollTop(page, "right")).toBe(initialOffset + rowHeight);
   expect(await page.evaluate(([a, b]) => a === b, [initialListEl, await getVirtualListHandle(page, "right")])).toBe(true);
   await expect(leftPane.locator('[data-testid="file-list-container"]')).toBeFocused();
 });
@@ -805,6 +1340,7 @@ test("keeps list mounted and activates preceding file when deleting the last fil
   expect(afterOffset).toBeGreaterThan(200);
   expect(Math.abs(initialOffset - afterOffset - rowHeight)).toBeLessThanOrEqual(2);
   await expectActiveFile(page, "left", prevEntry.name);
+  await expectRowInViewport(page, "left", prevEntry.name);
   expect(await page.evaluate(([a, b]) => a === b, [initialListEl, await getVirtualListHandle(page, "left")])).toBe(true);
 });
 
