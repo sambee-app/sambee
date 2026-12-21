@@ -8,11 +8,15 @@ interface CompactCreateMenuProps {
   actions: readonly FileOperationAction[];
 }
 
+export function canShowCompactCreateMenu(actions: readonly FileOperationAction[]): boolean {
+  return actions.some((action) => action.enabled);
+}
+
 export function CompactCreateMenu({ actions }: CompactCreateMenuProps) {
   const { t } = useTranslation();
   const [anchorElement, setAnchorElement] = useState<HTMLElement | null>(null);
 
-  if (actions.length === 0 || !actions.some((action) => action.enabled)) return null;
+  if (!canShowCompactCreateMenu(actions)) return null;
 
   return (
     <>

@@ -63,8 +63,21 @@ vi.mock("../../components/FileBrowser/BreadcrumbsNavigation", () => ({
 }));
 
 vi.mock("../../components/FileBrowser/FileList", () => ({
-  FileList: ({ files, listContainerRef }: { files: FileEntry[]; listContainerRef?: (node: HTMLDivElement | null) => void }) => (
-    <button ref={(node) => listContainerRef?.(node as unknown as HTMLDivElement | null)} data-testid="file-list" type="button">
+  FileList: ({
+    files,
+    listContainerRef,
+    compactOverlay,
+  }: {
+    files: FileEntry[];
+    listContainerRef?: (node: HTMLDivElement | null) => void;
+    compactOverlay?: React.ReactNode;
+  }) => (
+    <button
+      ref={(node) => listContainerRef?.(node as unknown as HTMLDivElement | null)}
+      data-testid="file-list"
+      data-reserves-overlay-space={Boolean(compactOverlay)}
+      type="button"
+    >
       {files.map((f) => (
         <div key={f.name}>{f.name}</div>
       ))}
@@ -527,6 +540,33 @@ describe("FileBrowserPane", () => {
       render(<FileBrowserPane {...defaultProps({ pane, connections, useCompactLayout: true })} />);
 
       expect(screen.getByText("Read only")).toBeInTheDocument();
+    });
+
+    it("reserves no overlay space for disabled create actions, but still reserves space for the selection dock", () => {
+      const pane = createMockPane();
+      const props = defaultProps({
+        pane,
+        useCompactLayout: true,
+        useTouchSelectionControls: true,
+        getCompactCreateActions: () => [
+          {
+            id: "new-directory",
+            surface: "compact-create-menu",
+            scope: "pane",
+            priority: 1,
+            label: "New folder",
+            shortcut: "F7",
+            tooltip: "This location is read-only.",
+            enabled: false,
+            onClick: vi.fn(),
+          },
+        ],
+      });
+      const { rerender } = render(<FileBrowserPane {...props} />);
+      expect(screen.getByTestId("file-list")).toHaveAttribute("data-reserves-overlay-space", "false");
+
+      rerender(<FileBrowserPane {...props} pane={{ ...pane, selectedFiles: new Set(["Documents"]) }} />);
+      expect(screen.getByTestId("file-list")).toHaveAttribute("data-reserves-overlay-space", "true");
     });
   });
 
