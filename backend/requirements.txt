@@ -1,10 +1,10 @@
-fastapi==0.167.0
-opentelemetry-api==1.46.1
-uvicorn[standard]==0.56.0
-python-multipart==0.0.34
-sqlmodel==0.0.50
+fastapi==0.168.3
+opentelemetry-api==1.46.2
+uvicorn[standard]==0.58.0
+python-multipart==0.0.36
+sqlmodel==0.0.51
 SQLAlchemy==2.0.59
-Authlib==1.9.11
+Authlib==1.9.12
 joserfc==1.8.0
 cryptography==51.0.1
 httpx==0.29.0
@@ -16,4 +16,4 @@ pydantic-settings==2.16.2
 python-magic==0.4.27
 aiofiles==25.1.0
 pyvips==3.2.0
-pypdf==7.3.1
+pypdf==7.4.1

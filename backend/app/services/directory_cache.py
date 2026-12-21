@@ -1080,7 +1080,7 @@ class ConnectionDirectoryCache(ABC):
 
     async def _wait_for_watcher_startup(self) -> bool | None:
         """Wait without a blocking worker; timeout permits fallback verification."""
-        waiter = asyncio.get_running_loop().create_future()
+        waiter: asyncio.Future[bool] = asyncio.get_running_loop().create_future()
         with self._watcher_startup_lock:
             if self._watcher_startup_result is not None:
                 return self._watcher_startup_result

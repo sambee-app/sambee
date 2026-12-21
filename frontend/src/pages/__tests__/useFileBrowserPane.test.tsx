@@ -3947,67 +3947,54 @@ describe("useFileBrowserPane", () => {
   });
 
   it("opens a child directory fresh instead of restoring stale per-directory history from a previous visit", async () => {
-    const documentsDirectory = mockDirectoryListing.items.find((item) => item.type === "directory" && item.name === "Documents");
+    const documentsDirectory = requireTestValue(mockDirectoryListing.items.find((item) => item.name === "Documents"));
+    const workDirectory = requireTestValue(mockNestedDirectory.items.find((item) => item.name === "Work"));
+    const { result, unmount } = renderHook(() => useFileBrowserPane({ rowHeight: 40, connections: mockConnections }), { wrapper });
+    act(() => result.current.applyLocation("conn-1", ""));
+    await waitFor(() => expect(result.current.files).toEqual(mockDirectoryListing.items));
 
-    expect(documentsDirectory).toBeDefined();
-
-    const { result } = renderHook(
-      () =>
-        useFileBrowserPane({
-          rowHeight: 40,
-          connections: mockConnections,
-        }),
-      { wrapper }
-    );
-
-    const scrollContainer = document.createElement("div");
-    Object.defineProperty(scrollContainer, "scrollTop", {
-      value: 0,
-      writable: true,
-      configurable: true,
-    });
-
-    act(() => {
-      (result.current.parentRef as { current: HTMLDivElement | null }).current = scrollContainer as HTMLDivElement;
-      result.current.restoreRecoverySnapshot({
-        connectionId: "conn-1",
-        path: "Documents",
-        items: mockNestedDirectory.items,
-        sortBy: "name",
-        sortDirection: "asc",
-        focusedIndex: 2,
-        focusedFileName: "report.pdf",
-        selectedFileNames: [],
-        viewInfo: null,
-        scrollOffset: 120,
+    const { list } = createScrollList(40, 40, 120);
+    vi.useFakeTimers();
+    try {
+      act(() => {
+        result.current.parentRef.current = list;
+        result.current.listContainerRef(list);
       });
-    });
-
-    await waitFor(() => {
+      await act(async () => result.current.handleFileClick(documentsDirectory));
       expect(result.current.currentPath).toBe("Documents");
-      expect(result.current.focusedIndex).toBe(2);
-      expect(scrollContainer.scrollTop).toBe(120);
-    });
+      act(() => result.current.applyLocation("conn-1", "Documents"));
+      act(() => vi.advanceTimersToNextFrame());
 
-    act(() => {
-      result.current.applyLocation("conn-1", "");
-    });
+      // Entering Work saves a non-default viewport for Documents.
+      list.scrollTop = 40;
+      await act(async () => result.current.handleFileClick(workDirectory));
+      expect(result.current.currentPath).toBe("Documents/Work");
+      act(() => result.current.applyLocation("conn-1", "Documents/Work"));
+      await act(async () => result.current.applyLocation("conn-1", "Documents"));
+      expect(result.current.currentPath).toBe("Documents");
+      act(() => vi.advanceTimersToNextFrame());
+      expect(result.current.focusedIndex).toBe(1);
+      expect(list.scrollTop).toBe(40);
 
-    await waitFor(() => {
+      await act(async () => result.current.handleFileClick(workDirectory));
+      expect(result.current.currentPath).toBe("Documents/Work");
+      act(() => result.current.applyLocation("conn-1", "Documents/Work"));
+      await act(async () => result.current.applyLocation("conn-1", ""));
       expect(result.current.currentPath).toBe("");
-      expect(result.current.files.length).toBeGreaterThan(0);
-    });
+      act(() => vi.advanceTimersToNextFrame());
 
-    act(() => {
-      scrollContainer.scrollTop = 55;
-      result.current.handleFileClick(documentsDirectory!);
-    });
-
-    await waitFor(() => {
+      list.scrollTop = 40;
+      await act(async () => result.current.handleFileClick(documentsDirectory));
       expect(result.current.currentPath).toBe("Documents");
+      act(() => vi.advanceTimersToNextFrame());
       expect(result.current.focusedIndex).toBe(0);
-      expect(scrollContainer.scrollTop).toBe(0);
-    });
+      expect(list.scrollTop).toBe(0);
+    } finally {
+      unmount();
+      list.remove();
+      await act(() => vi.runOnlyPendingTimersAsync());
+      vi.useRealTimers();
+    }
   });
 
   it("falls back to the first parent item when navigating up and the previous child row no longer exists", async () => {
