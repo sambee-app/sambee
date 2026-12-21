@@ -1888,6 +1888,44 @@ describe("useFileBrowserPane", () => {
       }
     );
 
+    it.each([
+      { dispatched: false, lastInput: "End" },
+      { dispatched: true, lastInput: "End" },
+      { dispatched: true, lastInput: "scroll" },
+    ] as const)("gives the last input priority when End repeats ($dispatched sent, $lastInput last)", async ({ dispatched, lastInput }) => {
+      const { result, list, close, refresh, setScrollHeight, scrollToIndex } = await openList();
+      vi.useFakeTimers();
+      try {
+        const next = entries.slice(1);
+        await act(async () => {
+          await refresh(next);
+          result.current.handleEnd();
+          setScrollHeight(next.length * rowHeight);
+        });
+        const manualOffset = 24 * rowHeight;
+        act(() => {
+          if (dispatched) vi.advanceTimersToNextFrame();
+          list.scrollTop = manualOffset / 2;
+          if (dispatched) list.dispatchEvent(new Event("scroll"));
+          result.current.handleEnd();
+          if (lastInput === "scroll") list.scrollTop = manualOffset;
+          expect(result.current.focusedIndex).toBe(0);
+        });
+        act(() => vi.advanceTimersToNextFrame());
+
+        expect(result.current.sortedFiles[result.current.focusedIndex]).toEqual(entries.at(-1));
+        if (lastInput === "End") {
+          expect(scrollToIndex).toHaveBeenCalledExactlyOnceWith(next.length - 1, { align: "end" });
+          expect(list.scrollTop).toBe(list.scrollHeight - list.clientHeight);
+        } else {
+          expect(scrollToIndex).not.toHaveBeenCalled();
+          expect(list.scrollTop).toBe(manualOffset);
+        }
+      } finally {
+        close();
+      }
+    });
+
     it.each([true, false])("only reveals a replacement at the committed index when the file changed (%s)", async (fileChanged) => {
       const { result, list, close, refresh, setScrollHeight, scrollToIndex } = await openList();
       vi.useFakeTimers();
