@@ -1287,11 +1287,20 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
       const pageScroll = options?.pageAlign ? { index, align: options.pageAlign } : null;
       const committedIndex = focusedIndexRef.current;
       const sameIndex = index === committedIndex;
-      if (!options?.immediate && pending?.index === index) return;
       if (sameIndex && !pending && !pageScroll) return;
 
-      const element = parentRef.current;
-      if (!options?.immediate && element) recordListScroll(element, element.scrollTop);
+      if (!options?.immediate) {
+        const element = parentRef.current;
+        if (element) recordListScroll(element, element.scrollTop);
+        if (pending?.index === index) {
+          if (pending.revision === viewportInputRef.current.revision) return;
+          if (pending.keyboard) {
+            // Renew the reveal after intervening scroll input without sending the same focus update twice.
+            pendingFocusRef.current = { ...pending, revision: noteViewportInput() };
+            return;
+          }
+        }
+      }
       const revision = noteViewportInput(pageScroll);
       if (options?.immediate) {
         replaceFocus(index, pageScroll ? "skip" : "normal", revision);
