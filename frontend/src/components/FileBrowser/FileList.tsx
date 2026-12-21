@@ -147,6 +147,7 @@ export const FileList = React.memo(
             ref={parentRef}
             data-testid="virtual-list"
             style={{
+              boxSizing: "content-box",
               flex: 1,
               overflow: "auto",
               paddingBottom: compactOverlay

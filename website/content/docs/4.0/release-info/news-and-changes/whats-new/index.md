@@ -30,7 +30,7 @@ What improved:
 
 ### Other Changes
 
-- In regular folders, the file list no longer jumps to the top after a copy, move, ZIP creation, deletion, refresh, or retry. It keeps your scroll position and active file when possible, or selects the nearest remaining file if the active file was deleted.
+- In regular folders, the file list no longer jumps to the top after a copy, move, ZIP creation, deletion, refresh, or retry. The visible rows stay in place when possible, even if rows above them change. If the active file was visible before a refresh, Sambee scrolls only as far as necessary to keep it in view. If the active file was deleted, Sambee selects the nearest remaining file.
 - When opening a new browser tab (<kbd>Ctrl+Alt+T</kbd>), you'll get the same Sambee tabs as in your current Sambee session. If the current Sambee tabs cannot be restored in the new browser tab, it starts with a fresh workspace instead of reopening older tabs.
 - Folder updates recover more reliably after sleep, network outages, and sign-in renewal. Healthy notification connections stay open when you return to a tab. Sambee closes stalled connections and checks access before it tries again.
 - Switching tabs no longer clears current System Health readings for resources that still apply.
