@@ -243,7 +243,7 @@ type ListingFocusIntent =
   | { kind: "return-to-item"; name: string }
   | { kind: "mutation"; name: string; afterRequestId: number };
 
-type FocusUpdate = { index: number; id: number; skipScroll: boolean };
+type FocusUpdate = { index: number; id: number; scroll: "normal" | "skip" | "reveal" };
 type PendingFocus = FocusUpdate & { revision: number; keyboard: boolean };
 type PageScroll = { index: number; align: "start" | "end" };
 type ListVirtualizerOptions = VirtualizerOptions<HTMLDivElement, Element>;
@@ -618,7 +618,7 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
 
   const [sortBy, setSortBy] = useState<SortField>("name");
   const [sortDirection, setSortDirection] = useState<"asc" | "desc">("asc");
-  const [focus, setFocus] = useState<FocusUpdate>({ index: 0, id: 0, skipScroll: false });
+  const [focus, setFocus] = useState<FocusUpdate>({ index: 0, id: 0, scroll: "normal" });
   const focusedIndex = focus.index;
   const [includeDotDirectoriesInQuickNav] = useQuickNavIncludeDotDirectoriesPreference();
 
@@ -1093,11 +1093,11 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
   }, []);
 
   const replaceFocus = useCallback(
-    (index: number, skipScroll: boolean, revision = viewportInputRef.current.revision) => {
+    (index: number, scroll: "normal" | "skip", revision = viewportInputRef.current.revision) => {
       const dispatched = pendingFocusRef.current !== null && focusCommitRafRef.current === null;
       clearPendingFocus();
       if (index === focusedIndexRef.current && !dispatched) return;
-      const update = { index, id: ++focusRequestIdRef.current, revision, skipScroll, keyboard: false };
+      const update: PendingFocus = { index, id: ++focusRequestIdRef.current, revision, scroll, keyboard: false };
       pendingFocusRef.current = update;
       setFocus(update);
     },
@@ -1109,7 +1109,7 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
     pendingListingFocusRef.current = null;
     provisionalPhysicalListingRef.current = false;
     noteViewportInput();
-    replaceFocus(focusedIndexRef.current, true);
+    replaceFocus(focusedIndexRef.current, "skip");
   }, [noteViewportInput, replaceFocus]);
 
   const currentViewIndexRef = React.useRef<number | null>(null);
@@ -1290,24 +1290,25 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
 
       const revision = noteViewportInput(pageScroll);
       if (options?.immediate) {
-        replaceFocus(index, pageScroll !== null, revision);
+        replaceFocus(index, pageScroll ? "skip" : "normal", revision);
         return;
       }
-      if (index === focusedIndexRef.current && !dispatched) {
-        clearPendingFocus();
+      if (index === focusedIndexRef.current) {
+        // Replace a sent update without turning the cancellation into a reveal.
+        if (dispatched) replaceFocus(index, "skip", revision);
+        else clearPendingFocus();
         return;
       }
 
-      const update = { index, id: ++focusRequestIdRef.current, revision, skipScroll: false, keyboard: true };
+      const update: PendingFocus = { index, id: ++focusRequestIdRef.current, revision, scroll: "normal", keyboard: true };
       pendingFocusRef.current = update;
-      // A sent update can still commit. Send its replacement now, even for the committed index.
       if (dispatched) {
         setFocus(update);
       } else if (focusCommitRafRef.current === null) {
         focusCommitRafRef.current = requestAnimationFrame(() => {
           focusCommitRafRef.current = null;
           const target = pendingFocusRef.current;
-          if (target && target.index !== focusedIndexRef.current) setFocus(target);
+          if (target && (target.index !== focusedIndexRef.current || target.scroll === "reveal")) setFocus(target);
           else pendingFocusRef.current = null;
         });
       }
@@ -2395,18 +2396,23 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
       const identity = previousFocused ? getFileRowIdentity(previousFocused) : null;
       const index = findRefreshRow(sortedFiles, identity, previousIndex);
       if (previousMove && previousMove.revision > snapshot.revision && previousMove.revision === input.revision) {
-        if (focusCommitRafRef.current !== null) {
-          previousMove.index = index;
-        } else if (index !== previousMove.index) {
-          const remapped = { ...previousMove, index, id: ++focusRequestIdRef.current };
+        const queued = focusCommitRafRef.current !== null;
+        if (index !== previousMove.index) {
+          const remapped: PendingFocus = {
+            ...previousMove,
+            index,
+            id: queued ? previousMove.id : ++focusRequestIdRef.current,
+            // A different file can move into the committed index and still need a reveal.
+            scroll: previousMove.keyboard ? "reveal" : previousMove.scroll,
+          };
           pendingFocusRef.current = remapped;
-          setFocus(remapped);
-        } else {
+          if (!queued) setFocus(remapped);
+        } else if (!queued) {
           // This newer move can commit with the listing. Its normal scroll still owns the viewport.
           skipRefreshScrollRef.current = false;
         }
       } else {
-        replaceFocus(index, true);
+        replaceFocus(index, "skip");
       }
       const page = input.pageScroll;
       if (page && input.revision > snapshot.revision && page.index !== index && sortedFiles.length > 0) {
@@ -2417,7 +2423,7 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
     }
 
     const index = findRefreshRow(sortedFiles, snapshot.active.identity, snapshot.active.index);
-    replaceFocus(index, true);
+    replaceFocus(index, "skip");
     if (!element) return;
     const offset = getRefreshOffset(element, snapshot, sortedFiles, index, rowHeight);
     rowVirtualizer.cancelScroll();
@@ -2458,10 +2464,12 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
 
       const prev = prevFocusedIndexRef.current;
       const diff = focusedIndex - prev;
+      const focusChanged = last?.focus !== focus;
+      const sameIndex = last?.focus.index === focusedIndex || diff === 0;
 
       if (
         skipRefresh ||
-        (last?.focus !== focus && (focus.skipScroll || last?.focus.index === focusedIndex || diff === 0)) ||
+        (focusChanged && (focus.scroll === "skip" || (focus.scroll === "normal" && sameIndex))) ||
         skipNextLayoutScrollRef.current ||
         lastRestoredPathRef.current === currentPathRef.current
       ) {
@@ -2472,14 +2480,14 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
       }
 
       let align: "auto" | "center" | "end" | "start" = "auto";
-      if (diff >= visibleRows) {
-        align = "end";
-      } else if (diff <= -visibleRows) {
-        align = "start";
-      } else if (Math.abs(diff) === 1) {
-        align = "auto";
-      } else {
-        align = diff > 0 ? "end" : "start";
+      if (!focusChanged || !sameIndex) {
+        if (diff >= visibleRows) {
+          align = "end";
+        } else if (diff <= -visibleRows) {
+          align = "start";
+        } else if (Math.abs(diff) !== 1) {
+          align = diff > 0 ? "end" : "start";
+        }
       }
 
       rowVirtualizer.scrollToIndex(focusedIndex, { align });
@@ -5185,7 +5193,7 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
       setSortBy(session.sortBy);
       setSortDirection(session.sortDirection);
       setSelectedFiles(new Set(session.selectedFiles));
-      replaceFocus(session.focusedIndex, true);
+      replaceFocus(session.focusedIndex, "skip");
       setItems(nextItems);
       setLoading(nextLoading);
       setTabs(toPaneTabSummaries(tabCollectionRef.current));

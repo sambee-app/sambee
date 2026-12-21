@@ -1677,6 +1677,32 @@ describe("useFileBrowserPane", () => {
       }
     });
 
+    it("does not reveal off-screen Home when refresh captures the cancellation before it commits", async () => {
+      const { result, list, close, refresh, scrollToIndex, write } = await openList();
+      vi.useFakeTimers();
+      try {
+        const offset = 300;
+        list.scrollTop = offset;
+        write.mockClear();
+        const before = result.current.sortedFiles;
+        await act(async () => {
+          result.current.handleEnd();
+          vi.advanceTimersToNextFrame();
+          result.current.handleHome();
+          await refresh(entries);
+          expect(result.current.sortedFiles).toBe(before);
+          expect(result.current.focusedIndex).toBe(0);
+        });
+        act(() => vi.advanceTimersToNextFrame());
+        expect(result.current.focusedIndex).toBe(0);
+        expect(list.scrollTop).toBe(offset);
+        expect(write).not.toHaveBeenCalled();
+        expect(scrollToIndex).not.toHaveBeenCalled();
+      } finally {
+        close();
+      }
+    });
+
     it.each(["tab switch", "immediate row selection"] as const)("discards a queued End on %s", async (change) => {
       const { result, close, scrollToIndex } = await openList();
       vi.useFakeTimers();
@@ -1785,6 +1811,38 @@ describe("useFileBrowserPane", () => {
         }
       }
     );
+
+    it.each(["queued", "dispatched"] as const)("reveals a %s arrow target that remaps to the committed index", async (stage) => {
+      const { result, list, close, refresh, setScrollHeight, scrollToIndex } = await openList();
+      vi.useFakeTimers();
+      try {
+        const index = 10;
+        const previousFile = requireTestValue(entries[index]);
+        const targetFile = requireTestValue(entries[index + 1]);
+        act(() => result.current.selectItem(previousFile, index));
+        act(() => {
+          list.scrollTop = (index + 8) * rowHeight;
+          list.dispatchEvent(new Event("scroll"));
+        });
+        scrollToIndex.mockClear();
+        const next = entries.slice(1);
+        await act(async () => {
+          await refresh(next);
+          expect(result.current.sortedFiles[index]).toEqual(previousFile);
+          result.current.handleNavigateDown();
+          if (stage === "dispatched") vi.advanceTimersToNextFrame();
+          expect(result.current.focusedIndex).toBe(index);
+          setScrollHeight(next.length * rowHeight);
+        });
+        act(() => vi.advanceTimersToNextFrame());
+        expect(result.current.focusedIndex).toBe(index);
+        expect(result.current.sortedFiles[index]).toEqual(targetFile);
+        expect(scrollToIndex).toHaveBeenCalledExactlyOnceWith(index, { align: "auto" });
+        expect(list.scrollTop).toBe(index * rowHeight);
+      } finally {
+        close();
+      }
+    });
 
     it("keeps the same fraction of the top row clipped when the row height changes with the listing", async () => {
       const height = 320;
