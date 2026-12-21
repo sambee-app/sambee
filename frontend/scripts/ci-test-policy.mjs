@@ -8,9 +8,12 @@ export const CI_MARKDOWN_PRINT_MODES = ["light", "dark"];
 export const CI_SOURCE_EDITORS = ["Text", "Markdown"];
 export const CI_WORKSPACE_COPY_CASE = "copies the originating workspace after signing in to a new browser tab";
 export const CI_SCROLL_REFRESH_CASES = [
-  "preserves destination scroll offset and active file on copy with notification completing first",
-  "preserves destination scroll offset and active file on copy without notification",
-  "preserves destination scroll offset and active file on move without notification",
+  "keeps the active destination row in view on copy with notification completing first",
+  "keeps the active destination row in view on copy without notification",
+  "keeps the active destination row in view on move without notification",
+  "keeps a clipped top row in place when rows above it are inserted and deleted",
+  "keeps the active row above the compact selection dock",
+  "retires the in-flight End scroll even when refresh needs no write",
 ];
 export const CI_DEVELOPMENT_SCENARIO = "normalizes and renders entity text without DOM globals in the worker";
 const CI_DEVELOPMENT_SCENARIOS = ["renders small notes without starting a normalization worker", CI_DEVELOPMENT_SCENARIO];

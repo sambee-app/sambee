@@ -3,7 +3,32 @@
  * Vitest automatically uses this when vi.mock('@tanstack/react-virtual') is called
  */
 
+import { useLayoutEffect, useRef, useState } from "react";
 import { vi } from "vitest";
+
+type MockScrollInstance = { scrollElement: HTMLElement | null };
+type ObserveOffset = (offset: number, isScrolling: boolean) => void;
+
+export function observeElementOffset({ scrollElement }: MockScrollInstance, report: ObserveOffset) {
+  if (!scrollElement) return;
+  const onScroll = () => report(scrollElement.scrollTop, true);
+  scrollElement.addEventListener("scroll", onScroll);
+  return () => scrollElement.removeEventListener("scroll", onScroll);
+}
+
+export function elementScroll(offset: number, { adjustments = 0 }: { adjustments?: number }, { scrollElement }: MockScrollInstance) {
+  if (scrollElement) scrollElement.scrollTop = offset + adjustments;
+}
+
+type MockVirtualizerOptions = {
+  count: number;
+  estimateSize: () => number;
+  getScrollElement: () => HTMLElement | null;
+  overscan?: number;
+  enabled?: boolean;
+  observeElementOffset?: typeof observeElementOffset;
+  scrollToFn?: typeof elementScroll;
+};
 
 /**
  * Mock for useVirtualizer hook - simulates virtualization without actual DOM measurements
@@ -12,54 +37,53 @@ import { vi } from "vitest";
  * In production, TanStack Virtual only renders visible items plus overscan.
  * For tests, we render all items to simplify assertions.
  */
-export const useVirtualizer = ({
-  count,
-  estimateSize,
-  getScrollElement,
-  overscan = 5,
-}: {
-  count: number;
-  estimateSize: () => number;
-  getScrollElement: () => HTMLElement | null;
-  overscan?: number;
-  scrollMargin?: number;
-  measureElement?: (element: Element) => number;
-}) => {
-  const itemSize = estimateSize();
-
-  const scrollToIndexMock = vi.fn((index: number) => {
-    // Simulate scrolling by setting scrollTop
-    const scrollElement = getScrollElement();
-    if (scrollElement) {
-      scrollElement.scrollTop = index * itemSize;
-    }
+export const useVirtualizer = (options: MockVirtualizerOptions) => {
+  const [instance] = useState(() => {
+    const scrollToOffset = (offset: number) => {
+      (mock.options.scrollToFn ?? elementScroll)(offset, {}, mock);
+    };
+    const mock = {
+      options,
+      scrollElement: null as HTMLElement | null,
+      scrollOffset: null as number | null,
+      cancelScroll: vi.fn(),
+      getVirtualItems: () => {
+        const size = mock.options.estimateSize();
+        return Array.from({ length: mock.options.count }, (_, index) => ({
+          index,
+          key: index,
+          start: index * size,
+          size,
+          end: (index + 1) * size,
+          lane: 0,
+        }));
+      },
+      getTotalSize: () => mock.options.count * mock.options.estimateSize(),
+      scrollToIndex: vi.fn((index: number) => scrollToOffset(index * mock.options.estimateSize())),
+      scrollToOffset: vi.fn(scrollToOffset),
+      measureElement: vi.fn(),
+      measure: vi.fn(),
+    };
+    return mock;
   });
-
-  return {
-    // Render ALL items for testing (production only renders visible + overscan)
-    getVirtualItems: () =>
-      Array.from({ length: count }, (_, i) => ({
-        index: i,
-        key: i,
-        start: i * itemSize,
-        size: itemSize,
-        end: (i + 1) * itemSize,
-        lane: 0,
-      })),
-    getTotalSize: () => count * itemSize,
-    scrollToIndex: scrollToIndexMock,
-    measureElement: vi.fn(),
-    scrollToOffset: vi.fn((offset: number) => {
-      const scrollElement = getScrollElement();
-      if (scrollElement) {
-        scrollElement.scrollTop = offset;
-      }
-    }),
-    measure: vi.fn(),
-    options: {
-      count,
-      estimateSize,
-      overscan,
+  instance.options = options;
+  const cleanupRef = useRef<(() => void) | undefined>(undefined);
+  useLayoutEffect(() => {
+    const element = options.enabled === false ? null : options.getScrollElement();
+    if (instance.scrollElement === element) return;
+    cleanupRef.current?.();
+    instance.scrollElement = element;
+    instance.scrollOffset = element?.scrollTop ?? null;
+    cleanupRef.current = (options.observeElementOffset ?? observeElementOffset)(instance, (offset) => {
+      instance.scrollOffset = offset;
+    });
+  });
+  useLayoutEffect(
+    () => () => {
+      cleanupRef.current?.();
+      instance.scrollElement = null;
     },
-  };
+    [instance]
+  );
+  return instance;
 };

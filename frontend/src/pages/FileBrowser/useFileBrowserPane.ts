@@ -16,7 +16,7 @@
  * Multiple instances of this hook can coexist for a dual-pane layout.
  */
 
-import { useVirtualizer } from "@tanstack/react-virtual";
+import { elementScroll, observeElementOffset, useVirtualizer, type VirtualizerOptions } from "@tanstack/react-virtual";
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { getLiveSearchMessage } from "../../components/FileBrowser/LiveSearchStatus";
 import { useDirectorySearchProvider } from "../../components/FileBrowser/search";
@@ -243,7 +243,100 @@ type ListingFocusIntent =
   | { kind: "return-to-item"; name: string }
   | { kind: "mutation"; name: string; afterRequestId: number };
 
-type PhysicalLoadCommit = { generation: number; requestId: number; preservedScrollOffset: number | null };
+type FocusUpdate = { index: number; id: number; skipScroll: boolean };
+type PendingFocus = FocusUpdate & { revision: number; keyboard: boolean };
+type PageScroll = { index: number; align: "start" | "end" };
+type ListVirtualizerOptions = VirtualizerOptions<HTMLDivElement, Element>;
+type ScrollObserver = { element: HTMLDivElement; report: (offset: number, isScrolling: boolean) => void };
+type RefreshViewport = {
+  element: HTMLDivElement | null;
+  revision: number;
+  offset: number;
+  rowHeight: number;
+  anchor: { identity: string; top: number } | null;
+  active: { identity: string | null; index: number; visibility: "full" | "partial" | "none"; reveal: boolean };
+};
+type PhysicalLoadCommit = { generation: number; requestId: number; viewport: RefreshViewport | null };
+
+const LAYOUT_ROUNDING_PX = 1 / 60;
+const DOM_SCROLL_RANGE_ROUNDING_PX = 1;
+
+function clampOffset(offset: number, min: number, max: number): number {
+  return Math.min(Math.max(offset, min), max);
+}
+
+function readListViewport(element: HTMLDivElement) {
+  const style = getComputedStyle(element);
+  const top = Number.parseFloat(style.paddingTop) || 0;
+  const bottom = Number.parseFloat(style.paddingBottom) || 0;
+  const contentHeight = Number.parseFloat(style.height);
+  const viewportHeight = contentHeight + top + bottom;
+  // The list's bottom padding reserves the full overlay band, including the safe area.
+  return { top, height: Number.isFinite(viewportHeight) ? Math.max(0, viewportHeight - bottom) : 0 };
+}
+
+function readListScrollLimit(element: HTMLDivElement, beforeClamp = 0): number {
+  const limit = Math.max(0, element.scrollHeight - element.clientHeight);
+  const current = element.scrollTop;
+  // Integer DOM dimensions can round the real limit in either direction.
+  const atRoundedLimit = current >= 0 && Math.abs(current - limit) < DOM_SCROLL_RANGE_ROUNDING_PX;
+  return atRoundedLimit && (current > limit || beforeClamp > limit) ? current : limit;
+}
+
+function isNewListScroll(element: HTMLDivElement, previous: number, actual: number): boolean {
+  if (actual === previous) return false;
+  const expected = clampOffset(previous, 0, readListScrollLimit(element));
+  const tolerance = expected === previous ? LAYOUT_ROUNDING_PX : DOM_SCROLL_RANGE_ROUNDING_PX;
+  // A manual scroll to the exact shrink limit before its event is indistinguishable from a clamp.
+  return Math.abs(actual - expected) > tolerance;
+}
+
+function rowVisibility(top: number, rowHeight: number, offset: number, viewportHeight: number): RefreshViewport["active"]["visibility"] {
+  const bottom = top + rowHeight;
+  const viewportBottom = offset + viewportHeight;
+  if (viewportHeight <= 0 || bottom <= offset + LAYOUT_ROUNDING_PX || top >= viewportBottom - LAYOUT_ROUNDING_PX) return "none";
+  return top >= offset - LAYOUT_ROUNDING_PX && bottom <= viewportBottom + LAYOUT_ROUNDING_PX ? "full" : "partial";
+}
+
+function findRefreshRow(files: FileEntry[], identity: string | null, index: number): number {
+  const match = identity === null ? -1 : files.findIndex((file) => getFileRowIdentity(file) === identity);
+  return match >= 0 ? match : clampOffset(index, 0, Math.max(files.length - 1, 0));
+}
+
+function getRefreshOffset(
+  element: HTMLDivElement,
+  snapshot: RefreshViewport,
+  files: FileEntry[],
+  activeIndex: number,
+  rowHeight: number
+): number {
+  const { anchor, active } = snapshot;
+  const viewport = readListViewport(element);
+  const limit = readListScrollLimit(element, snapshot.offset);
+  let offset = snapshot.offset;
+  if (files.length === 0 || viewport.height === 0) return clampOffset(offset, 0, limit);
+
+  if (anchor) {
+    const anchorIndex = files.findIndex((file) => getFileRowIdentity(file) === anchor.identity);
+    if (anchorIndex >= 0) {
+      offset += viewport.top + anchorIndex * rowHeight - anchor.top;
+      offset += Math.max(0, snapshot.offset - anchor.top) * (rowHeight / snapshot.rowHeight - 1);
+    }
+  }
+  offset = clampOffset(offset, 0, limit);
+
+  const top = viewport.top + activeIndex * rowHeight;
+  const visibility = rowVisibility(top, rowHeight, offset, viewport.height);
+  if (
+    active.reveal ||
+    (active.visibility === "full" && visibility !== "full") ||
+    (active.visibility === "partial" && visibility === "none")
+  ) {
+    const bottomAligned = top + rowHeight - viewport.height;
+    offset = clampOffset(offset, Math.min(top, bottomAligned), Math.max(top, bottomAligned));
+  }
+  return clampOffset(offset, 0, limit);
+}
 
 type ReloadCurrentLocationOptions = {
   forceRefresh?: boolean;
@@ -450,11 +543,6 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
   const listingFocusGenerationRef = React.useRef(0);
   const provisionalPhysicalListingRef = React.useRef(false);
   const lastHandledPhysicalLoadRef = React.useRef(0);
-  const resetListingFocus = useCallback(() => {
-    listingFocusGenerationRef.current += 1;
-    pendingListingFocusRef.current = null;
-    provisionalPhysicalListingRef.current = false;
-  }, []);
 
   // ──────────────────────────────────────────────────────────────────────────
   // Core State
@@ -530,7 +618,8 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
 
   const [sortBy, setSortBy] = useState<SortField>("name");
   const [sortDirection, setSortDirection] = useState<"asc" | "desc">("asc");
-  const [focusedIndex, setFocusedIndex] = useState<number>(0);
+  const [focus, setFocus] = useState<FocusUpdate>({ index: 0, id: 0, skipScroll: false });
+  const focusedIndex = focus.index;
   const [includeDotDirectoriesInQuickNav] = useQuickNavIncludeDotDirectoriesPreference();
 
   // ──────────────────────────────────────────────────────────────────────────
@@ -827,7 +916,9 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
   const selectedFilesRef = React.useRef<Set<string>>(selectedFiles);
   selectedFilesRef.current = selectedFiles;
   const focusedIndexRef = React.useRef<number>(focusedIndex);
-  focusedIndexRef.current = focusedIndex;
+  useLayoutEffect(() => {
+    focusedIndexRef.current = focusedIndex;
+  }, [focusedIndex]);
   const sortByRef = React.useRef<SortField>(sortBy);
   sortByRef.current = sortBy;
   const sortDirectionRef = React.useRef<"asc" | "desc">(sortDirection);
@@ -847,6 +938,26 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
   const disabledRef = React.useRef<boolean>(disabled);
   disabledRef.current = disabled;
   const lastKnownScrollOffsetRef = React.useRef<number>(0);
+  const scrollObserverRef = React.useRef<ScrollObserver | null>(null);
+  const viewportInputRef = React.useRef<{ revision: number; pageScroll: PageScroll | null }>({ revision: 0, pageScroll: null });
+  const noteViewportInput = useCallback((pageScroll: PageScroll | null = null) => {
+    const input = viewportInputRef.current;
+    input.pageScroll = pageScroll;
+    return ++input.revision;
+  }, []);
+  const recordListScroll = useCallback(
+    (element: HTMLDivElement, offset: number) => {
+      if (isNewListScroll(element, lastKnownScrollOffsetRef.current, offset)) noteViewportInput();
+      lastKnownScrollOffsetRef.current = offset;
+    },
+    [noteViewportInput]
+  );
+  const writeListScroll = useCallback((offset: number) => {
+    const element = parentRef.current;
+    if (!element) return;
+    element.scrollTop = offset;
+    lastKnownScrollOffsetRef.current = element.scrollTop;
+  }, []);
   const connectionIdRef = React.useRef<string>("");
   const currentPathRef = React.useRef<string>("");
   const archiveLocationRef = React.useRef<ArchiveLocation | null>(null);
@@ -968,8 +1079,38 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
     };
   }, []);
 
-  const pendingFocusedIndexRef = React.useRef<number | null>(null);
+  const pendingFocusRef = React.useRef<PendingFocus | null>(null);
   const focusCommitRafRef = React.useRef<number | null>(null);
+  const focusRequestIdRef = React.useRef(0);
+  const committedRowHeightRef = React.useRef(rowHeight);
+
+  const clearPendingFocus = useCallback(() => {
+    if (focusCommitRafRef.current !== null) {
+      cancelAnimationFrame(focusCommitRafRef.current);
+      focusCommitRafRef.current = null;
+    }
+    pendingFocusRef.current = null;
+  }, []);
+
+  const replaceFocus = useCallback(
+    (index: number, skipScroll: boolean, revision = viewportInputRef.current.revision) => {
+      const dispatched = pendingFocusRef.current !== null && focusCommitRafRef.current === null;
+      clearPendingFocus();
+      if (index === focusedIndexRef.current && !dispatched) return;
+      const update = { index, id: ++focusRequestIdRef.current, revision, skipScroll, keyboard: false };
+      pendingFocusRef.current = update;
+      setFocus(update);
+    },
+    [clearPendingFocus]
+  );
+
+  const resetListingFocus = useCallback(() => {
+    listingFocusGenerationRef.current += 1;
+    pendingListingFocusRef.current = null;
+    provisionalPhysicalListingRef.current = false;
+    noteViewportInput();
+    replaceFocus(focusedIndexRef.current, true);
+  }, [noteViewportInput, replaceFocus]);
 
   const currentViewIndexRef = React.useRef<number | null>(null);
   const currentViewImagesRef = React.useRef<string[] | undefined>(undefined);
@@ -1137,41 +1278,45 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
   // Focus Management
   // ──────────────────────────────────────────────────────────────────────────
 
-  /**
-   * updateFocus — sets the focused file index, with optional RAF batching
-   * to avoid layout thrashing during rapid keyboard navigation (key repeat).
-   */
-  const updateFocus = React.useCallback((next: number, options?: { immediate?: boolean }) => {
-    const immediate = options?.immediate ?? false;
+  const getFocusTarget = useCallback(() => pendingFocusRef.current?.index ?? focusedIndexRef.current, []);
 
-    const commit = () => {
-      setFocusedIndex((prev: number) => (prev === next ? prev : next));
-    };
+  const updateFocus = useCallback(
+    (index: number, options?: { immediate?: boolean; pageAlign?: PageScroll["align"] }) => {
+      const pending = pendingFocusRef.current;
+      const dispatched = pending !== null && focusCommitRafRef.current === null;
+      const pageScroll = options?.pageAlign ? { index, align: options.pageAlign } : null;
+      if (!options?.immediate && pending?.index === index) return;
+      if (index === focusedIndexRef.current && !pending && !pageScroll) return;
 
-    if (immediate) {
-      if (focusCommitRafRef.current !== null) {
-        cancelAnimationFrame(focusCommitRafRef.current);
-        focusCommitRafRef.current = null;
+      const revision = noteViewportInput(pageScroll);
+      if (options?.immediate) {
+        replaceFocus(index, pageScroll !== null, revision);
+        return;
       }
-      pendingFocusedIndexRef.current = null;
-      commit();
-      return;
-    }
+      if (index === focusedIndexRef.current && !dispatched) {
+        clearPendingFocus();
+        return;
+      }
 
-    pendingFocusedIndexRef.current = next;
-    if (focusCommitRafRef.current !== null) return;
-
-    focusCommitRafRef.current = requestAnimationFrame(() => {
-      focusCommitRafRef.current = null;
-      const target = pendingFocusedIndexRef.current;
-      pendingFocusedIndexRef.current = null;
-      if (target === null) return;
-      setFocusedIndex((prev: number) => (prev === target ? prev : target));
-    });
-  }, []);
+      const update = { index, id: ++focusRequestIdRef.current, revision, skipScroll: false, keyboard: true };
+      pendingFocusRef.current = update;
+      // A sent update can still commit. Send its replacement now, even for the committed index.
+      if (dispatched) {
+        setFocus(update);
+      } else if (focusCommitRafRef.current === null) {
+        focusCommitRafRef.current = requestAnimationFrame(() => {
+          focusCommitRafRef.current = null;
+          const target = pendingFocusRef.current;
+          if (target && target.index !== focusedIndexRef.current) setFocus(target);
+          else pendingFocusRef.current = null;
+        });
+      }
+    },
+    [clearPendingFocus, noteViewportInput, replaceFocus]
+  );
 
   const focusUserRow = useCallback(
-    (index: number, options?: { immediate?: boolean }) => {
+    (index: number, options?: { immediate?: boolean; pageAlign?: PageScroll["align"] }) => {
       const intent = pendingListingFocusRef.current;
       if (
         filesRef.current[index] &&
@@ -1186,13 +1331,37 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
     [updateFocus]
   );
 
-  useEffect(() => {
-    return () => {
-      if (focusCommitRafRef.current !== null) {
-        cancelAnimationFrame(focusCommitRafRef.current);
-      }
+  useLayoutEffect(() => clearPendingFocus, [clearPendingFocus]);
+
+  const captureRefreshViewport = useCallback((): RefreshViewport => {
+    const element = parentRef.current;
+    const offset = element?.scrollTop ?? lastKnownScrollOffsetRef.current;
+    if (element) recordListScroll(element, offset);
+    const viewport = element ? readListViewport(element) : { top: 0, height: 0 };
+    const files = filesRef.current;
+    const height = committedRowHeightRef.current;
+    const firstIndex = Math.max(0, Math.floor((offset - viewport.top + LAYOUT_ROUNDING_PX) / height));
+    const first = files[firstIndex];
+    const firstTop = viewport.top + firstIndex * height;
+    const index = getFocusTarget();
+    const active = files[index];
+    return {
+      element,
+      offset,
+      rowHeight: height,
+      revision: viewportInputRef.current.revision,
+      anchor:
+        first && rowVisibility(firstTop, height, offset, viewport.height) !== "none"
+          ? { identity: getFileRowIdentity(first), top: firstTop }
+          : null,
+      active: {
+        identity: active ? getFileRowIdentity(active) : null,
+        index,
+        visibility: active ? rowVisibility(viewport.top + index * height, height, offset, viewport.height) : "none",
+        reveal: pendingFocusRef.current?.keyboard === true,
+      },
     };
-  }, []);
+  }, [getFocusTarget, recordListScroll]);
 
   // ──────────────────────────────────────────────────────────────────────────
   // Data Loading
@@ -1379,7 +1548,7 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
         setPhysicalLoadCommit({
           generation: listingFocusGenerationRef.current,
           requestId,
-          preservedScrollOffset: shouldKeepVisibleContent ? (parentRef.current?.scrollTop ?? lastKnownScrollOffsetRef.current) : null,
+          viewport: shouldKeepVisibleContent ? captureRefreshViewport() : null,
         });
         setItems(listing.items);
         loadLocalLinkTargets(targetConnectionId, targetPath, items, requestId, targetTabId);
@@ -1479,6 +1648,7 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
       }
     },
     [
+      captureRefreshViewport,
       clearPendingRecentDirectoryVisit,
       connections,
       identifyFailedTarget,
@@ -1925,16 +2095,40 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
   // Virtualizer
   // ──────────────────────────────────────────────────────────────────────────
 
+  const observeListOffset = useCallback<ListVirtualizerOptions["observeElementOffset"]>(
+    (instance, report) => {
+      const element = instance.scrollElement;
+      if (!element) return;
+      const observer = { element, report };
+      scrollObserverRef.current = observer;
+      lastKnownScrollOffsetRef.current = element.scrollTop;
+      const cleanup = observeElementOffset(instance, (offset, isScrolling) => {
+        if (scrollObserverRef.current === observer && parentRef.current === element) recordListScroll(element, offset);
+        report(offset, isScrolling);
+      });
+      return () => {
+        cleanup?.();
+        if (scrollObserverRef.current === observer) scrollObserverRef.current = null;
+      };
+    },
+    [recordListScroll]
+  );
+
+  const scrollListElement = useCallback<ListVirtualizerOptions["scrollToFn"]>((offset, options, instance) => {
+    elementScroll(offset, options, instance);
+    const element = instance.scrollElement;
+    if (element && parentRef.current === element) lastKnownScrollOffsetRef.current = element.scrollTop;
+  }, []);
+
   const rowVirtualizer = useVirtualizer({
     count: sortedFiles.length,
     getScrollElement: () => parentRef.current,
     estimateSize: () => rowHeight,
     overscan: 10,
     getItemKey: getVirtualizerItemKey,
+    observeElementOffset: observeListOffset,
+    scrollToFn: scrollListElement,
     onChange: (virtualizer) => {
-      if (parentRef.current) {
-        lastKnownScrollOffsetRef.current = parentRef.current.scrollTop;
-      }
       if (archiveLocationRef.current === null) {
         return;
       }
@@ -1965,6 +2159,7 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
   useLayoutEffect(() => {
     const previous = lastMeasuredLayoutRef.current;
     lastMeasuredLayoutRef.current = { rowHeight, tabId: selectedTabId };
+    committedRowHeightRef.current = rowHeight;
     if (previous?.rowHeight === rowHeight) return;
 
     const element = parentRef.current;
@@ -1996,26 +2191,47 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
     setSearchResizeScroll(null);
   }, [rowHeight, rowVirtualizer, searchResizeScroll, selectedTabId]);
 
+  // Measure before restoring the viewport so the follow-up PageUp/PageDown state cannot scroll it again.
+  useLayoutEffect(() => {
+    const element = listContainerEl;
+    if (!element) return;
+
+    const updateVisibleRows = () => {
+      const { width, height } = element.getBoundingClientRect();
+      if (width > 0) setIsNarrowPane(width < SEARCH_RESULTS_STACK_BELOW_PX);
+      const visibleRows = Math.floor(height / rowHeight);
+      const newCount = visibleRows >= 5 ? visibleRows : 10;
+      if (newCount !== visibleRowCountRef.current) {
+        setVisibleRowCount(newCount);
+        visibleRowCountRef.current = newCount;
+      }
+    };
+
+    updateVisibleRows();
+    const observer = new ResizeObserver(updateVisibleRows);
+    observer.observe(element);
+
+    return () => {
+      observer.disconnect();
+    };
+  }, [listContainerEl, rowHeight]);
+
   // ──────────────────────────────────────────────────────────────────────────
   // Focus-Restore / Scroll Effects
   // ──────────────────────────────────────────────────────────────────────────
 
-  const resetListScrollToTop = React.useCallback(() => {
-    if (parentRef.current) {
-      parentRef.current.scrollTop = 0;
-    }
-  }, []);
-
   const prevFocusedIndexRef = React.useRef<number>(0);
   const skipNextLayoutScrollRef = React.useRef<boolean>(false);
-  const preservedFocusScrollRef = React.useRef<{ generation: number; fromIndex: number; toIndex: number } | null>(null);
+  const skipRefreshScrollRef = React.useRef(false);
+  const lastKeyboardLayoutRef = React.useRef<{ focus: FocusUpdate; count: number; visibleRowCount: number } | null>(null);
   const lastRestoredPathRef = React.useRef<string | null>(null);
 
   // Keep filesRef updated and restore or reset focused index when files change.
   // This must run before paint so a newly entered directory cannot briefly render
   // with the previous directory's focused index or virtualizer window.
   useLayoutEffect(() => {
-    const previousIndex = pendingFocusedIndexRef.current ?? focusedIndexRef.current;
+    const previousMove = pendingFocusRef.current;
+    const previousIndex = previousMove?.index ?? focusedIndexRef.current;
     const previousFocused = filesRef.current[previousIndex];
     filesRef.current = sortedFiles;
     itemsRef.current = sortedItems;
@@ -2032,7 +2248,6 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
         : null;
     if (physicalLoad) {
       lastHandledPhysicalLoadRef.current = physicalLoad.requestId;
-      preservedFocusScrollRef.current = null;
     }
 
     const pendingTabRestore = pendingTabViewportRestoreRef.current;
@@ -2066,10 +2281,7 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
       skipNextLayoutScrollRef.current = true;
       prevFocusedIndexRef.current = restoredFocusIndex;
       updateFocus(restoredFocusIndex, { immediate: true });
-      lastKnownScrollOffsetRef.current = pendingTabRestore.scrollOffset;
-      if (parentRef.current) {
-        parentRef.current.scrollTop = pendingTabRestore.scrollOffset;
-      }
+      writeListScroll(pendingTabRestore.scrollOffset);
       rowVirtualizer.scrollToOffset(pendingTabRestore.scrollOffset);
       return;
     }
@@ -2084,7 +2296,7 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
 
     const applyFreshDirectoryEntry = () => {
       updateFocus(0, { immediate: true });
-      resetListScrollToTop();
+      writeListScroll(0);
       if (sortedFiles.length > 0) {
         rowVirtualizer.scrollToIndex(0, { align: "start" });
       }
@@ -2109,7 +2321,7 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
             archiveLocationRef.current &&
             getArchiveNavigationKey(archiveLocationRef.current) === restoreArchiveKey
           ) {
-            parentRef.current.scrollTop = pendingArchiveRestore.state.scrollOffset;
+            writeListScroll(pendingArchiveRestore.state.scrollOffset);
           }
         });
         return;
@@ -2131,7 +2343,7 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
           const restorePath = currentPath;
           requestAnimationFrame(() => {
             if (parentRef.current && currentPathRef.current === restorePath) {
-              parentRef.current.scrollTop = savedState.scrollOffset;
+              writeListScroll(savedState.scrollOffset);
             }
           });
           navigationHistory.current.delete(currentPath);
@@ -2171,35 +2383,72 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
       return;
     }
 
-    if (physicalLoad && physicalLoad.preservedScrollOffset !== null) {
+    const snapshot = physicalLoad?.viewport;
+    if (!snapshot) return;
+    const element = parentRef.current;
+    if (element && element === snapshot.element) recordListScroll(element, element.scrollTop);
+    const input = viewportInputRef.current;
+    const ownsViewport = element === snapshot.element && input.revision === snapshot.revision;
+    skipRefreshScrollRef.current = true;
+
+    if (!ownsViewport) {
       const identity = previousFocused ? getFileRowIdentity(previousFocused) : null;
-      const index = identity === null ? -1 : sortedFiles.findIndex((file) => getFileRowIdentity(file) === identity);
-      const nextIndex = index >= 0 ? index : Math.min(previousIndex, Math.max(sortedFiles.length - 1, 0));
-      preservedFocusScrollRef.current = {
-        generation: physicalLoad.generation,
-        fromIndex: focusedIndexRef.current,
-        toIndex: nextIndex,
-      };
-      updateFocus(nextIndex, { immediate: true });
-      if (parentRef.current) parentRef.current.scrollTop = physicalLoad.preservedScrollOffset;
+      const index = findRefreshRow(sortedFiles, identity, previousIndex);
+      if (previousMove && previousMove.revision > snapshot.revision && previousMove.revision === input.revision) {
+        if (focusCommitRafRef.current !== null) {
+          previousMove.index = index;
+        } else if (index !== previousMove.index) {
+          const remapped = { ...previousMove, index, id: ++focusRequestIdRef.current };
+          pendingFocusRef.current = remapped;
+          setFocus(remapped);
+        } else {
+          // This newer move can commit with the listing. Its normal scroll still owns the viewport.
+          skipRefreshScrollRef.current = false;
+        }
+      } else {
+        replaceFocus(index, true);
+      }
+      const page = input.pageScroll;
+      if (page && input.revision > snapshot.revision && page.index !== index && sortedFiles.length > 0) {
+        page.index = index;
+        rowVirtualizer.scrollToIndex(index, { align: page.align });
+      }
+      return;
     }
-  }, [sortedFiles, sortedItems, currentPath, loading, physicalLoadCommit, updateFocus, rowVirtualizer, resetListScrollToTop]);
+
+    const index = findRefreshRow(sortedFiles, snapshot.active.identity, snapshot.active.index);
+    replaceFocus(index, true);
+    if (!element) return;
+    const offset = getRefreshOffset(element, snapshot, sortedFiles, index, rowHeight);
+    rowVirtualizer.cancelScroll();
+    if (Math.abs(element.scrollTop - offset) > LAYOUT_ROUNDING_PX) writeListScroll(offset);
+    const actualOffset = element.scrollTop;
+    const observer = scrollObserverRef.current;
+    if (observer?.element === element && actualOffset !== rowVirtualizer.scrollOffset) observer.report(actualOffset, false);
+  }, [
+    sortedFiles,
+    sortedItems,
+    currentPath,
+    loading,
+    physicalLoadCommit,
+    rowHeight,
+    recordListScroll,
+    replaceFocus,
+    updateFocus,
+    rowVirtualizer,
+    writeListScroll,
+  ]);
 
   // Scroll focused item into view
   useLayoutEffect(() => {
-    const preservedFocusScroll = preservedFocusScrollRef.current;
-    if (preservedFocusScroll) {
-      const { generation, fromIndex, toIndex } = preservedFocusScroll;
-      if (generation === listingFocusGenerationRef.current && (focusedIndex === fromIndex || focusedIndex === toIndex)) {
-        // A changed row count can run this effect before the remapped index commits.
-        if (focusedIndex === toIndex) preservedFocusScrollRef.current = null;
-        skipNextLayoutScrollRef.current = false;
-        lastRestoredPathRef.current = null;
-        prevFocusedIndexRef.current = toIndex;
-        return;
-      }
-      preservedFocusScrollRef.current = null;
-    }
+    const skipRefresh = skipRefreshScrollRef.current;
+    skipRefreshScrollRef.current = false;
+    const visibleRows = visibleRowCountRef.current;
+    const last = lastKeyboardLayoutRef.current;
+    lastKeyboardLayoutRef.current = { focus, count: sortedFiles.length, visibleRowCount: visibleRows };
+    if (!skipRefresh && last?.focus === focus && last.count === sortedFiles.length && last.visibleRowCount === visibleRows) return;
+    const pending = pendingFocusRef.current;
+    if (pending && focusCommitRafRef.current === null && pending.id !== focus.id) return;
 
     if (focusedIndex >= 0) {
       if (focusedIndex >= sortedFiles.length) {
@@ -2210,7 +2459,12 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
       const prev = prevFocusedIndexRef.current;
       const diff = focusedIndex - prev;
 
-      if (skipNextLayoutScrollRef.current || lastRestoredPathRef.current === currentPathRef.current) {
+      if (
+        skipRefresh ||
+        (last?.focus !== focus && (focus.skipScroll || last?.focus.index === focusedIndex || diff === 0)) ||
+        skipNextLayoutScrollRef.current ||
+        lastRestoredPathRef.current === currentPathRef.current
+      ) {
         skipNextLayoutScrollRef.current = false;
         lastRestoredPathRef.current = null;
         prevFocusedIndexRef.current = focusedIndex;
@@ -2218,9 +2472,9 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
       }
 
       let align: "auto" | "center" | "end" | "start" = "auto";
-      if (diff >= visibleRowCount) {
+      if (diff >= visibleRows) {
         align = "end";
-      } else if (diff <= -visibleRowCount) {
+      } else if (diff <= -visibleRows) {
         align = "start";
       } else if (Math.abs(diff) === 1) {
         align = "auto";
@@ -2231,32 +2485,11 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
       rowVirtualizer.scrollToIndex(focusedIndex, { align });
       prevFocusedIndexRef.current = focusedIndex;
     }
-  }, [focusedIndex, sortedFiles.length, visibleRowCount, rowVirtualizer]);
+  });
 
-  // Use the pane's list width for layout and its height for PageUp/PageDown.
   useLayoutEffect(() => {
-    const element = listContainerEl;
-    if (!element) return;
-
-    const updateVisibleRows = () => {
-      const { width, height } = element.getBoundingClientRect();
-      if (width > 0) setIsNarrowPane(width < SEARCH_RESULTS_STACK_BELOW_PX);
-      const visibleRows = Math.floor(height / rowHeight);
-      const newCount = visibleRows >= 5 ? visibleRows : 10;
-      if (newCount !== visibleRowCountRef.current) {
-        setVisibleRowCount(newCount);
-        visibleRowCountRef.current = newCount;
-      }
-    };
-
-    updateVisibleRows();
-    const observer = new ResizeObserver(updateVisibleRows);
-    observer.observe(element);
-
-    return () => {
-      observer.disconnect();
-    };
-  }, [listContainerEl, rowHeight]);
+    if (pendingFocusRef.current?.id === focus.id) pendingFocusRef.current = null;
+  }, [focus.id]);
 
   const currentLocationKey = `${connectionId}:${currentPath}`;
 
@@ -2448,48 +2681,27 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
   // Keyboard Navigation Handlers
   // ──────────────────────────────────────────────────────────────────────────
 
-  const handleNavigateDown = useCallback(
-    (e?: KeyboardEvent) => {
-      if (!listContainerEl) return;
-      const activeElement = document.activeElement;
-      if (activeElement !== listContainerEl && !listContainerEl.contains(activeElement)) return;
-      if (focusedIndex < 0) return;
+  const handleNavigateDown = useCallback(() => {
+    if (!listContainerEl) return;
+    const activeElement = document.activeElement;
+    if (activeElement !== listContainerEl && !listContainerEl.contains(activeElement)) return;
+    const index = getFocusTarget();
+    if (filesRef.current[index]) focusUserRow(Math.min(index + 1, filesRef.current.length - 1));
+  }, [getFocusTarget, focusUserRow, listContainerEl]);
 
-      const fileCount = filesRef.current.length;
-      const next = Math.min(focusedIndex + 1, fileCount - 1);
-      if (next === focusedIndex) return;
-      if (e?.repeat) {
-        focusUserRow(next, { immediate: false });
-      } else {
-        focusUserRow(next);
-      }
-    },
-    [focusedIndex, focusUserRow, listContainerEl]
-  );
-
-  const handleArrowUp = useCallback(
-    (e?: KeyboardEvent) => {
-      if (!listContainerEl) return;
-      const activeElement = document.activeElement;
-      if (activeElement !== listContainerEl && !listContainerEl.contains(activeElement)) return;
-      if (focusedIndex < 0) return;
-
-      const next = Math.max(focusedIndex - 1, 0);
-      if (next === focusedIndex) return;
-      if (e?.repeat) {
-        focusUserRow(next, { immediate: false });
-      } else {
-        focusUserRow(next);
-      }
-    },
-    [focusedIndex, focusUserRow, listContainerEl]
-  );
+  const handleArrowUp = useCallback(() => {
+    if (!listContainerEl) return;
+    const activeElement = document.activeElement;
+    if (activeElement !== listContainerEl && !listContainerEl.contains(activeElement)) return;
+    const index = getFocusTarget();
+    if (filesRef.current[index]) focusUserRow(Math.max(index - 1, 0));
+  }, [getFocusTarget, focusUserRow, listContainerEl]);
 
   const handleHome = useCallback(() => {
     if (!listContainerEl) return;
     const activeElement = document.activeElement;
     if (activeElement !== listContainerEl && !listContainerEl.contains(activeElement)) return;
-    focusUserRow(0);
+    if (filesRef.current.length > 0) focusUserRow(0);
   }, [focusUserRow, listContainerEl]);
 
   const handleEnd = useCallback(() => {
@@ -2497,7 +2709,7 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
     const activeElement = document.activeElement;
     if (activeElement !== listContainerEl && !listContainerEl.contains(activeElement)) return;
     const fileCount = filesRef.current.length;
-    focusUserRow(fileCount - 1);
+    if (fileCount > 0) focusUserRow(fileCount - 1);
   }, [focusUserRow, listContainerEl]);
 
   const handlePageDown = useCallback(
@@ -2506,19 +2718,18 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
       const activeElement = document.activeElement;
       if (activeElement !== listContainerEl && !listContainerEl.contains(activeElement)) return;
 
-      const fileCount = filesRef.current.length;
-      const pageSize = visibleRowCount;
-      const newIndex = Math.min(focusedIndex + pageSize, fileCount - 1);
+      const index = getFocusTarget();
+      if (!filesRef.current[index]) return;
+      const newIndex = Math.min(index + visibleRowCount, filesRef.current.length - 1);
 
       if (e?.repeat) {
-        focusUserRow(newIndex, { immediate: false });
+        focusUserRow(newIndex);
       } else {
+        focusUserRow(newIndex, { immediate: true, pageAlign: "end" });
         rowVirtualizer.scrollToIndex(newIndex, { align: "end" });
-        skipNextLayoutScrollRef.current = true;
-        focusUserRow(newIndex, { immediate: true });
       }
     },
-    [focusedIndex, visibleRowCount, focusUserRow, rowVirtualizer, listContainerEl]
+    [getFocusTarget, visibleRowCount, focusUserRow, rowVirtualizer, listContainerEl]
   );
 
   const handlePageUp = useCallback(
@@ -2527,18 +2738,18 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
       const activeElement = document.activeElement;
       if (activeElement !== listContainerEl && !listContainerEl.contains(activeElement)) return;
 
-      const pageSize = visibleRowCount;
-      const newIndex = Math.max(focusedIndex - pageSize, 0);
+      const index = getFocusTarget();
+      if (!filesRef.current[index]) return;
+      const newIndex = Math.max(index - visibleRowCount, 0);
 
       if (e?.repeat) {
-        focusUserRow(newIndex, { immediate: false });
+        focusUserRow(newIndex);
       } else {
+        focusUserRow(newIndex, { immediate: true, pageAlign: "start" });
         rowVirtualizer.scrollToIndex(newIndex, { align: "start" });
-        skipNextLayoutScrollRef.current = true;
-        focusUserRow(newIndex, { immediate: true });
       }
     },
-    [focusedIndex, visibleRowCount, focusUserRow, rowVirtualizer, listContainerEl]
+    [getFocusTarget, visibleRowCount, focusUserRow, rowVirtualizer, listContainerEl]
   );
 
   const getFocusedFileForAction = useCallback(
@@ -3461,69 +3672,26 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
     [focusedIndex, listContainerEl]
   );
 
-  /**
-   * Select the focused file and move focus down (Alt+ArrowDown).
-   * Always adds to the selection set (never deselects), like Shift+Down in most file managers.
-   */
-  const handleSelectDown = useCallback(
-    (_e?: KeyboardEvent) => {
+  const selectAndMoveFocus = useCallback(
+    (direction: -1 | 1) => {
       if (!listContainerEl) return;
       const activeElement = document.activeElement;
       if (activeElement !== listContainerEl && !listContainerEl.contains(activeElement)) return;
 
       const files = filesRef.current;
-      if (files.length === 0) return;
-
-      const currentFile = files[focusedIndex];
+      const index = getFocusTarget();
+      const currentFile = files[index];
       if (!currentFile) return;
 
-      selectionAnchorRef.current = getFileRowIdentity(currentFile);
-      // Select the current file
-      setSelectedFiles((prev) => {
-        const next = new Set(prev);
-        next.add(getFileRowIdentity(currentFile));
-        return next;
-      });
-
-      // Move focus down
-      if (focusedIndex < files.length - 1) {
-        focusUserRow(focusedIndex + 1);
-      }
+      const identity = getFileRowIdentity(currentFile);
+      selectionAnchorRef.current = identity;
+      setSelectedFiles((previous) => new Set([...previous, identity]));
+      focusUserRow(clampOffset(index + direction, 0, files.length - 1));
     },
-    [focusedIndex, focusUserRow, listContainerEl]
+    [getFocusTarget, focusUserRow, listContainerEl]
   );
-
-  /**
-   * Select the focused file and move focus up (Alt+ArrowUp).
-   * Always adds to the selection set (never deselects), like Shift+Up in most file managers.
-   */
-  const handleSelectUp = useCallback(
-    (_e?: KeyboardEvent) => {
-      if (!listContainerEl) return;
-      const activeElement = document.activeElement;
-      if (activeElement !== listContainerEl && !listContainerEl.contains(activeElement)) return;
-
-      const files = filesRef.current;
-      if (files.length === 0) return;
-
-      const currentFile = files[focusedIndex];
-      if (!currentFile) return;
-
-      selectionAnchorRef.current = getFileRowIdentity(currentFile);
-      // Select the current file
-      setSelectedFiles((prev) => {
-        const next = new Set(prev);
-        next.add(getFileRowIdentity(currentFile));
-        return next;
-      });
-
-      // Move focus up
-      if (focusedIndex > 0) {
-        focusUserRow(focusedIndex - 1);
-      }
-    },
-    [focusedIndex, focusUserRow, listContainerEl]
-  );
+  const handleSelectDown = useCallback(() => selectAndMoveFocus(1), [selectAndMoveFocus]);
+  const handleSelectUp = useCallback(() => selectAndMoveFocus(-1), [selectAndMoveFocus]);
 
   const handleSelectToBoundary = useCallback(
     (boundary: "first" | "last") => {
@@ -3532,7 +3700,7 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
       if (activeElement !== listContainerEl && !listContainerEl.contains(activeElement)) return;
 
       const displayed = filesRef.current;
-      const startIndex = pendingFocusedIndexRef.current ?? focusedIndex;
+      const startIndex = getFocusTarget();
       const currentFile = displayed[startIndex];
       if (!currentFile) return;
 
@@ -3542,7 +3710,7 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
       setSelectedFiles((previous) => new Set([...previous, ...range.map(getFileRowIdentity)]));
       focusUserRow(targetIndex);
     },
-    [focusedIndex, focusUserRow, listContainerEl]
+    [getFocusTarget, focusUserRow, listContainerEl]
   );
 
   /** Select all files in the current directory (Ctrl+A). */
@@ -4271,7 +4439,7 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
 
       setSortBy(snapshot.sortBy);
       setSortDirection(snapshot.sortDirection);
-      setFocusedIndex(nextFocusedIndex);
+      updateFocus(nextFocusedIndex, { immediate: true });
       setSelectedFiles(nextSelectedFiles);
       setViewInfo(
         restoredViewInfo
@@ -4297,7 +4465,7 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
       setLoading(false);
       setError(null);
     },
-    [clearIncrementalSearch, resetListingFocus, transitionListingLocation, setError]
+    [clearIncrementalSearch, resetListingFocus, transitionListingLocation, setError, updateFocus]
   );
 
   const applyResolvedLocation = useCallback(
@@ -4764,7 +4932,7 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
           ? currentSession.unmonitoredWhileHidden || (!staysVisibleInSamePane && !monitoredElsewhere)
           : false;
 
-      const currentFocusedIndex = pendingFocusedIndexRef.current ?? focusedIndexRef.current;
+      const currentFocusedIndex = focusedIndexRef.current;
       const currentFocusedFile = filesRef.current[currentFocusedIndex];
       const currentScrollOffset = parentRef.current ? parentRef.current.scrollTop : lastKnownScrollOffsetRef.current;
 
@@ -4822,11 +4990,6 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
       pendingSelectedFilesRestoreRef.current = null;
       pendingRecentDirectoryVisitRef.current = null;
       pendingRecentDirectoryRecordRef.current = null;
-      if (focusCommitRafRef.current !== null) {
-        cancelAnimationFrame(focusCommitRafRef.current);
-        focusCommitRafRef.current = null;
-      }
-      pendingFocusedIndexRef.current = null;
       browserViewerPickerConfirmationTokenRef.current += 1;
       setBrowserViewerPickerState(null);
 
@@ -5010,7 +5173,6 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
       loadingRef.current = nextLoading;
       archiveHasMoreRef.current = nextArchiveHasMore;
       selectedFilesRef.current = new Set(session.selectedFiles);
-      focusedIndexRef.current = session.focusedIndex;
       sortByRef.current = session.sortBy;
       sortDirectionRef.current = session.sortDirection;
 
@@ -5023,7 +5185,7 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
       setSortBy(session.sortBy);
       setSortDirection(session.sortDirection);
       setSelectedFiles(new Set(session.selectedFiles));
-      setFocusedIndex(session.focusedIndex);
+      replaceFocus(session.focusedIndex, true);
       setItems(nextItems);
       setLoading(nextLoading);
       setTabs(toPaneTabSummaries(tabCollectionRef.current));
@@ -5042,7 +5204,7 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
         });
       }
     },
-    [clearIncrementalSearch, resetListingFocus, setDirectoryMonitorError, setOperationError]
+    [clearIncrementalSearch, replaceFocus, resetListingFocus, setDirectoryMonitorError, setOperationError]
   );
 
   const createTab = useCallback(

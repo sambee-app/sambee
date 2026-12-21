@@ -24,7 +24,7 @@ import { CompactBadge as Chip } from "../../components/CompactBadge";
 import { AbbreviatedPathLabel } from "../../components/FileBrowser/AbbreviatedPathLabel";
 import { BreadcrumbsNavigation } from "../../components/FileBrowser/BreadcrumbsNavigation";
 import { BrowserViewerPicker } from "../../components/FileBrowser/BrowserViewerPicker";
-import { CompactCreateMenu } from "../../components/FileBrowser/CompactCreateMenu";
+import { CompactCreateMenu, canShowCompactCreateMenu } from "../../components/FileBrowser/CompactCreateMenu";
 import type { CompactItemAction } from "../../components/FileBrowser/CompactItemActionsMenu";
 import { CompactSelectionActions } from "../../components/FileBrowser/CompactSelectionActions";
 import ConfirmDeleteDialog from "../../components/FileBrowser/ConfirmDeleteDialog";
@@ -336,6 +336,7 @@ export const FileBrowserPane: React.FC<FileBrowserPaneProps> = ({
     const items = getItemsByPaths([...selectedFiles]);
     return getCompactSelectionActions?.(getCompactActionsContext(items, items[0])) ?? [];
   }, [getCompactActionsContext, getCompactSelectionActions, getItemsByPaths, selectedFiles]);
+  const showSelectionDock = selectedFiles.size > 0 && useTouchSelectionControls;
   const compactOverlay =
     !compactActionsDisabled &&
     !viewInfo &&
@@ -343,18 +344,18 @@ export const FileBrowserPane: React.FC<FileBrowserPaneProps> = ({
     !deleteDialogOpen &&
     !renameDialogOpen &&
     !createDialogOpen ? (
-      selectedFiles.size > 0 && useTouchSelectionControls ? (
+      showSelectionDock ? (
         <CompactSelectionActions
           actions={getCompactSelectionActionsForMenu()}
           getActions={getCompactSelectionActionsForMenu}
           selectedCount={selectedFiles.size}
           onClearSelection={handleCompactClearSelection}
         />
-      ) : useCompactLayout ? (
+      ) : useCompactLayout && canShowCompactCreateMenu(compactCreateActions) ? (
         <CompactCreateMenu actions={compactCreateActions} />
       ) : undefined
     ) : undefined;
-  const compactOverlayLayout = selectedFiles.size > 0 ? "dock" : "floating";
+  const compactOverlayLayout = showSelectionDock ? "dock" : "floating";
 
   // ──────────────────────────────────────────────────────────────────────────
   // File Row Styles — depend on isUsingKeyboard (global) and theme
