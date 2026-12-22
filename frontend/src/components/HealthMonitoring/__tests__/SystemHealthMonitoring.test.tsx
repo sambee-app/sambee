@@ -1572,7 +1572,7 @@ describe("System Health Monitoring UI and Hook", () => {
         const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
         const capacity = deferred<ReturnType<typeof healthyCapacity>>();
         vi.mocked(api.getHealthMonitoringSnapshot).mockImplementation(async () => freshSnapshot());
-        vi.mocked(companionService.getDrivesCapacity).mockReturnValue(capacity.promise);
+        const requestCapacity = vi.mocked(companionService.getDrivesCapacity).mockReturnValue(capacity.promise);
         const { result, rerender } = renderHook(useSystemHealthMonitoring, {
           initialProps: { ...options, companionStatus: "detecting" },
         });
@@ -1588,18 +1588,36 @@ describe("System Health Monitoring UI and Hook", () => {
           if (hidden === "before") rerender(options);
         });
         await advance(20_000);
-        expect(companionService.getDrivesCapacity).not.toHaveBeenCalled();
+        expect(requestCapacity).not.toHaveBeenCalled();
+        const returnPolicy = hidden === "before" ? deferred<HealthMonitoringClientPolicy>() : null;
+        if (returnPolicy) vi.mocked(api.getHealthMonitoringClientPolicy).mockReturnValueOnce(returnPolicy.promise);
         await act(async () => {
           visibility.mockReturnValue("visible");
           document.dispatchEvent(new Event("visibilitychange"));
         });
-        expect(companionService.getDrivesCapacity).toHaveBeenCalledTimes(1);
+        if (returnPolicy) {
+          await advance(7_500);
+          expect(requestCapacity).not.toHaveBeenCalled();
+          await act(async () => returnPolicy.resolve(permittedPolicy));
+        }
+        expect(requestCapacity).toHaveBeenCalledTimes(1);
         const checking = hidden === "before";
         expect(result.current).toMatchObject({
           severity: "unknown",
           checking,
           localDrives: [{ availability: checking ? "collecting" : "unavailable" }],
         });
+        if (checking) {
+          await advance(7_499);
+          expect(result.current).toMatchObject({ checking: true, localDrives: [{ availability: "collecting" }] });
+          await advance(1);
+          expect(result.current).toMatchObject({
+            severity: "unknown",
+            checking: false,
+            localDrives: [{ availability: "unavailable" }],
+          });
+          expect(requestCapacity.mock.calls[0]?.[0]?.signal?.aborted).toBe(false);
+        }
         await act(async () => capacity.resolve(healthyCapacity()));
         expect(result.current).toMatchObject({ severity: "ok", checking: false });
       }
