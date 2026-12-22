@@ -207,6 +207,7 @@
       "rotateRight": "Girar para a direita",
       "shareUnavailable": "O compartilhamento não está disponível neste dispositivo ou navegador",
       "searchUnavailable": "Pesquisa indisponível: o PDF não tem camada de texto (pode ser uma imagem digitalizada)",
+      "preparingPdfSearch": "A preparar a pesquisa no PDF",
       "pdfSearchPlaceholder": "Pesquisar no PDF…"
     }
   },

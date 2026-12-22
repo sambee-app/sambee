@@ -12,7 +12,8 @@ import {
   ZoomIn,
   ZoomOut,
 } from "@mui/icons-material";
-import { Box, Button, IconButton, TextField, Typography, useMediaQuery, useTheme } from "@mui/material";
+import { Box, Button, CircularProgress, IconButton, TextField, Typography, useMediaQuery, useTheme } from "@mui/material";
+import { visuallyHidden } from "@mui/utils";
 import React, { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { COMMON_SHORTCUTS, VIEWER_SHORTCUTS } from "../../config/keyboardShortcuts";
@@ -25,6 +26,7 @@ import { PhonePdfPageJump } from "./PhonePdfPageJump";
 import { PHONE_VIEWER_TOUCH_TARGET_PX, PhoneViewerToolbar, phoneViewerPositionSx, ViewerFindScope } from "./PhoneViewerToolbar";
 
 export const VIEWER_SEARCH_INPUT_ATTRIBUTE = "data-viewer-search-input";
+const FIND_PROGRESS_SPINNER_SIZE = 16;
 
 /**
  * Configuration for which controls to display
@@ -103,7 +105,7 @@ export interface SearchState {
   clearSearchOnClose?: boolean;
   isSearchable?: boolean;
   searchUnavailableTitle?: string;
-  status?: { message: string; pending?: boolean };
+  status?: { pending: true; message?: string } | { pending?: false; message: string };
 }
 
 export interface ViewerControlsProps {
@@ -273,7 +275,9 @@ export const ViewerControls: React.FC<ViewerControlsProps> = ({
   const searchMatches = search?.searchMatches ?? 0;
   const currentMatch = search?.currentMatch ?? 0;
   const currentPage = pageNavigation?.currentPage;
-  const canNavigateSearch = searchMatches > 0;
+  const canNavigateSearch = !search?.status && searchMatches > 0;
+  const searchUnavailable = search?.status && !search.status.pending;
+  const pendingSearchMessage = search?.status?.pending ? search.status.message : undefined;
   const searchSurfaceOpen = !controlsPending && (search?.searchPanelOpen ?? showSearch);
   const previousShowSearchRef = useRef(showSearch);
   const closeSearch = (reason: "escape" | "toggle") => {
@@ -875,7 +879,7 @@ export const ViewerControls: React.FC<ViewerControlsProps> = ({
                 sx={{
                   display: "flex",
                   alignItems: "center",
-                  flexWrap: search.status ? "wrap" : undefined,
+                  flexWrap: searchUnavailable ? "wrap" : undefined,
                   gap: 1.5,
                   flexShrink: 0,
                   minWidth: 0,
@@ -915,7 +919,7 @@ export const ViewerControls: React.FC<ViewerControlsProps> = ({
                   slotProps={{
                     htmlInput: {
                       [VIEWER_SEARCH_INPUT_ATTRIBUTE]: "true",
-                      readOnly: search.status && !search.status.pending,
+                      readOnly: searchUnavailable,
                       ...(isMobile && { "aria-label": t("viewer.edit.find") }),
                     },
                   }}
@@ -947,20 +951,36 @@ export const ViewerControls: React.FC<ViewerControlsProps> = ({
                     flexShrink: 0,
                   }}
                 >
-                  <Typography
-                    variant="caption"
-                    sx={{
-                      whiteSpace: "nowrap",
-                      flexShrink: 0,
-                      minWidth: "4ch",
-                      textAlign: "left",
-                      fontVariantNumeric: "tabular-nums",
-                      color: canNavigateSearch ? toolbarText : toolbarForegrounds.disabled,
-                      visibility: search.status ? "hidden" : undefined,
-                    }}
-                  >
-                    {currentMatch} / {searchMatches}
-                  </Typography>
+                  <Box sx={{ position: "relative" }}>
+                    <Typography
+                      variant="caption"
+                      sx={{
+                        display: "block",
+                        whiteSpace: "nowrap",
+                        minWidth: "4ch",
+                        textAlign: "left",
+                        fontVariantNumeric: "tabular-nums",
+                        color: canNavigateSearch ? toolbarText : toolbarForegrounds.disabled,
+                        visibility: search.status ? "hidden" : undefined,
+                      }}
+                    >
+                      {currentMatch} / {searchMatches}
+                    </Typography>
+                    {pendingSearchMessage && (
+                      <CircularProgress
+                        aria-hidden="true"
+                        size={FIND_PROGRESS_SPINNER_SIZE}
+                        sx={{
+                          color: toolbarText,
+                          position: "absolute",
+                          insetBlock: 0,
+                          insetInlineStart: 0,
+                          marginBlock: "auto",
+                          "@media (prefers-reduced-motion: reduce)": { "&, & .MuiCircularProgress-circle": { animation: "none" } },
+                        }}
+                      />
+                    )}
+                  </Box>
 
                   <IconButton
                     color="inherit"
@@ -1010,11 +1030,14 @@ export const ViewerControls: React.FC<ViewerControlsProps> = ({
                     <Close fontSize="small" />
                   </IconButton>
                 </Box>
-                {search.status && (
-                  <Typography role="status" variant="caption" sx={{ flexBasis: "100%" }}>
-                    {search.status.message}
-                  </Typography>
-                )}
+                <Typography
+                  role="status"
+                  aria-live="polite"
+                  variant="caption"
+                  sx={searchUnavailable ? { flexBasis: "100%" } : visuallyHidden}
+                >
+                  {search.status?.message}
+                </Typography>
               </Box>
             </ViewerFindScope>
           ) : (

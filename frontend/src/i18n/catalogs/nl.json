@@ -207,6 +207,7 @@
       "rotateRight": "Rechtsom draaien",
       "shareUnavailable": "Delen is niet beschikbaar op dit apparaat of in deze browser",
       "searchUnavailable": "Zoeken niet beschikbaar: de pdf heeft geen tekstlaag (mogelijk een scan)",
+      "preparingPdfSearch": "Zoeken in pdf wordt voorbereid",
       "pdfSearchPlaceholder": "Zoeken in pdf…"
     }
   },

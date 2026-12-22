@@ -62,6 +62,7 @@
       "rotateRight": "Girar a la derecha",
       "shareUnavailable": "No se puede compartir desde este dispositivo o navegador",
       "searchUnavailable": "Búsqueda no disponible: el PDF no tiene capa de texto (puede ser una imagen escaneada)",
+      "preparingPdfSearch": "Preparando la búsqueda en el PDF",
       "pdfSearchPlaceholder": "Buscar en el PDF…"
     },
     "edit": {

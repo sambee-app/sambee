@@ -80,6 +80,7 @@
       "rotateRight": "Nach rechts drehen",
       "shareUnavailable": "Teilen ist auf diesem Gerät oder in diesem Browser nicht verfügbar",
       "searchUnavailable": "Suche nicht verfügbar: Das PDF hat keine Textebene und wurde möglicherweise eingescannt.",
+      "preparingPdfSearch": "Die PDF-Suche wird vorbereitet",
       "pdfSearchPlaceholder": "Im PDF suchen…"
     },
     "edit": {

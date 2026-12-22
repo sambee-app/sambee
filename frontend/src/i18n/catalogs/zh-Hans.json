@@ -80,6 +80,7 @@
       "rotateRight": "向右旋转",
       "shareUnavailable": "此设备或浏览器不支持分享",
       "searchUnavailable": "无法搜索：PDF 不含文本层，可能是扫描图像",
+      "preparingPdfSearch": "正在准备在 PDF 中搜索",
       "pdfSearchPlaceholder": "在 PDF 中搜索…"
     },
     "share": {

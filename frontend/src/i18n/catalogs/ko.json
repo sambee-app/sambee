@@ -62,6 +62,7 @@
       "rotateRight": "오른쪽으로 회전",
       "shareUnavailable": "이 기기 또는 브라우저에서는 공유할 수 없습니다.",
       "searchUnavailable": "검색할 수 없습니다. PDF에 텍스트 레이어가 없습니다(스캔 이미지일 수 있음).",
+      "preparingPdfSearch": "PDF 검색을 준비하는 중",
       "pdfSearchPlaceholder": "PDF에서 검색…"
     },
     "edit": {

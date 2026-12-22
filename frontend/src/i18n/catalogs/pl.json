@@ -62,6 +62,7 @@
       "rotateRight": "Obróć w prawo",
       "shareUnavailable": "Udostępnianie nie jest dostępne na tym urządzeniu lub w tej przeglądarce",
       "searchUnavailable": "Wyszukiwanie jest niedostępne — plik PDF nie zawiera warstwy tekstowej (może być skanem)",
+      "preparingPdfSearch": "Przygotowywanie wyszukiwania w pliku PDF",
       "pdfSearchPlaceholder": "Szukaj w PDF…"
     },
     "edit": {

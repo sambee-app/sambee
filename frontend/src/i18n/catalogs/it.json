@@ -62,6 +62,7 @@
       "rotateRight": "Ruota a destra",
       "shareUnavailable": "La condivisione non è disponibile su questo dispositivo o browser",
       "searchUnavailable": "Ricerca non disponibile: il PDF non ha un livello di testo (potrebbe essere una scansione)",
+      "preparingPdfSearch": "Preparazione della ricerca nel PDF",
       "pdfSearchPlaceholder": "Cerca nel PDF…"
     },
     "edit": {

@@ -62,6 +62,7 @@
       "rotateRight": "右に回転",
       "shareUnavailable": "このデバイスまたはブラウザーでは共有できません",
       "searchUnavailable": "検索できません。PDF にテキストレイヤーがありません（スキャン画像の可能性があります）",
+      "preparingPdfSearch": "PDF 内の検索を準備中",
       "pdfSearchPlaceholder": "PDF 内を検索…"
     },
     "edit": {

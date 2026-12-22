@@ -2158,6 +2158,7 @@ export const EN_TRANSLATIONS = {
       rotateRight: "Rotate right",
       shareUnavailable: "Sharing is not available on this device or browser",
       searchUnavailable: "Search unavailable - PDF contains no text layer (may be a scanned image)",
+      preparingPdfSearch: "Preparing PDF search",
       pdfSearchPlaceholder: "Search in PDF...",
     },
     edit: {
