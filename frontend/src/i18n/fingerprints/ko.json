@@ -1570,6 +1570,7 @@
   "viewer.controls.rotateRight": "2d5a1ad0ea107646932bfbf3ce4dc911fed3e25783651703727fa630145d2918",
   "viewer.controls.shareUnavailable": "f5a159d3c787d55636d8bf855e4b2895d0636740f2f53618adc5488d2118604a",
   "viewer.controls.searchUnavailable": "ba45deccf152c0677ec22a687f7c27fa9ae17200b0c14055508a01edf117451d",
+  "viewer.controls.preparingPdfSearch": "b0b7d80c501a55dd70468961b743ba2a28d889eb7ccaeeda91147757cfea116a",
   "viewer.controls.pdfSearchPlaceholder": "88864342ece4ed29d640d515a7f67ff6dc9b3eebfd90a67be5c2e2d4759fecb3",
   "viewer.edit.lockFailed": "88f77a7690739785ae7003fd83a24c6d50143048961fe258aed23bd2d018a819",
   "viewer.edit.lockFailedReason": "b2bac6009ff3c9d242e361f9f49565bb3c7b8bc78fd9aa8d2f613ccb2e844be8",

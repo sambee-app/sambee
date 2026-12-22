@@ -46,7 +46,7 @@ import { KeyboardShortcutsHelp } from "../KeyboardShortcutsHelp";
 import { settingsUtilityButtonSx } from "../Settings/settingsButtonStyles";
 import { getMobilePdfPixelRatio, type PdfZoomMode, usePdfPinchZoom } from "./usePdfPinchZoom";
 import { useViewerDeleteAction } from "./useViewerDeleteAction";
-import { ViewerControls, ViewerFilenameBadge } from "./ViewerControls";
+import { type SearchState, ViewerControls, ViewerFilenameBadge } from "./ViewerControls";
 import { ViewerProgressOverlay } from "./ViewerProgressOverlay";
 import { downloadViewerBlob } from "./viewerContent";
 import { viewerFullscreenContainer } from "./viewerSurfaces";
@@ -85,6 +85,7 @@ const PDF_LOADING_PHASE_DELAY_MS = 2000;
 const PDF_LOADING_SLOW_DELAY_MS = 5000;
 const PDF_PARSING_TIMEOUT_MS = 30_000;
 const PDF_REVEAL_DURATION_MS = 160;
+const PDF_SEARCH_PROGRESS_DELAY_MS = 250;
 const PDF_LOAD_CANCELED_MESSAGE = "PDF loading was canceled. You can still download the original file.";
 const PDF_PASSWORD_CANCELED_MESSAGE = "PDF unlocking was canceled. Retry to enter the password, or download the original file.";
 
@@ -244,6 +245,7 @@ const PDFViewer: React.FC<ViewerComponentProps> = ({
   const [matchLocations, setMatchLocations] = useState<MatchLocation[]>([]);
   const [searchPhase, setSearchPhase] = useState<PdfSearchPhase>("preparing");
   const [searchPanelOpen, setSearchPanelOpen] = useState(false);
+  const [searchProgressDelayElapsed, setSearchProgressDelayElapsed] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
   const [renderedTextLayerPage, setRenderedTextLayerPage] = useState<number | null>(null);
   const [isSwipeTransitioning, setIsSwipeTransitioning] = useState(false);
@@ -276,6 +278,17 @@ const PDFViewer: React.FC<ViewerComponentProps> = ({
 
   const isPdfLoading = pdfLoadPhase !== "ready" && pdfLoadPhase !== "error";
   const pageControlsReady = pdfLoadPhase === "ready";
+  const waitingForText = pageControlsReady && searchPanelOpen && searchPhase === "preparing" && searchText.trim() !== "";
+
+  useEffect(() => {
+    if (!waitingForText) {
+      setSearchProgressDelayElapsed(false);
+      return;
+    }
+
+    const timer = window.setTimeout(() => setSearchProgressDelayElapsed(true), PDF_SEARCH_PROGRESS_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [waitingForText]);
 
   useEffect(() => {
     if (pendingPdfUrlReleaseTimeoutRef.current !== null) {
@@ -1148,7 +1161,8 @@ const PDFViewer: React.FC<ViewerComponentProps> = ({
     [handlePageChange]
   );
 
-  useEffect(() => {
+  // Run a queued search before the ready count is painted.
+  useLayoutEffect(() => {
     if (pageTexts.size === 0 || searchedPageTextsRef.current === pageTexts) {
       return;
     }
@@ -1515,9 +1529,11 @@ const PDFViewer: React.FC<ViewerComponentProps> = ({
     [onClose, releasePdfUrl]
   );
 
-  const searchStatus =
+  const searchStatus: SearchState["status"] =
     searchPhase === "preparing"
-      ? { message: t("app.loading"), pending: true }
+      ? pageControlsReady
+        ? { pending: true, ...(waitingForText && searchProgressDelayElapsed && { message: t("viewer.controls.preparingPdfSearch") }) }
+        : undefined
       : searchPhase === "no-text"
         ? { message: t("viewer.controls.searchUnavailable") }
         : searchPhase === "error"

@@ -62,6 +62,7 @@
       "rotateRight": "Rotera åt höger",
       "shareUnavailable": "Delning är inte tillgänglig på den här enheten eller i den här webbläsaren",
       "searchUnavailable": "Sökning är inte tillgänglig. PDF-filen saknar textlager och kan vara en skannad bild.",
+      "preparingPdfSearch": "Förbereder sökning i PDF",
       "pdfSearchPlaceholder": "Sök i PDF…"
     },
     "edit": {

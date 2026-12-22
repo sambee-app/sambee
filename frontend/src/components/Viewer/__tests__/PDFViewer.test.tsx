@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-libra
 import userEvent from "@testing-library/user-event";
 import { type ComponentProps, type ReactElement, type ReactNode, type Ref, useCallback, useEffect, useRef } from "react";
 import type { Mock } from "vitest";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ContentProviderRegistryContext } from "../../../pages/FileBrowser/contentProviders";
 import apiService from "../../../services/api";
 import * as logger from "../../../services/logger";
@@ -124,10 +124,8 @@ vi.mock("react-pdf", () => ({
               rotate: mockIntrinsicPageRotations.get(pageNum) ?? 0,
               getViewport: () => ({ width: 612, height: 792 }),
               getTextContent: async () => {
-                if (mockTextExtractionDelayMs > 0) {
-                  await new Promise<void>((resolve) => {
-                    window.setTimeout(resolve, mockTextExtractionDelayMs);
-                  });
+                if (mockTextExtractionGate) {
+                  await mockTextExtractionGate;
                 }
                 return { items: mockTextlessPdf ? [] : getPageItems(pageNum) };
               },
@@ -310,7 +308,7 @@ let mockDocumentStalls = false;
 let mockPasswordRequest = false;
 let capturedDocumentPasswordHandler: ((callback: (password: string | null) => void) => void) | undefined;
 let submittedPdfPassword: string | null = null;
-let mockTextExtractionDelayMs = 0;
+let mockTextExtractionGate: Promise<void> | undefined;
 let mockTextlessPdf = false;
 let mockPageRenderDelayMs = 0;
 const mockPageLoadErrors = new Map<number, Error>();
@@ -431,7 +429,7 @@ describe("PDFViewer", () => {
     mockPasswordRequest = false;
     capturedDocumentPasswordHandler = undefined;
     submittedPdfPassword = null;
-    mockTextExtractionDelayMs = 0;
+    mockTextExtractionGate = undefined;
     mockTextlessPdf = false;
     mockPageRenderDelayMs = 0;
     mockPageLoadErrors.clear();
@@ -1752,6 +1750,182 @@ describe("PDFViewer", () => {
     });
   });
 
+  describe("Find text preparation", () => {
+    const progressMessage = "Preparing PDF search";
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+    });
+
+    afterEach(() => {
+      cleanup();
+      vi.useRealTimers();
+    });
+
+    const advanceTime = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+    const deferred = <T,>() => {
+      let resolve!: (value: T) => void;
+      let reject!: (error: Error) => void;
+      const promise = new Promise<T>((resolvePromise, rejectPromise) => {
+        resolve = resolvePromise;
+        reject = rejectPromise;
+      });
+      return { promise, resolve, reject };
+    };
+    const renderWithPendingText = async () => {
+      const extraction = deferred<void>();
+      mockTextExtractionGate = extraction.promise;
+      const viewer = renderPDFViewer();
+      await advanceTime(0);
+      return { extraction, ...viewer };
+    };
+    const openFind = () => {
+      fireEvent.keyDown(document, { key: "f", ctrlKey: true });
+      return screen.getByPlaceholderText("Search");
+    };
+    const setTerm = (input: HTMLElement, value: string) => fireEvent.change(input, { target: { value } });
+
+    it("focuses Find immediately and keeps the count slot blank until text is ready for a blank term", async () => {
+      const { extraction } = await renderWithPendingText();
+      const input = openFind();
+      expect(input).toHaveFocus();
+      expect(screen.getByRole("button", { name: "Previous match" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Next match" })).toBeDisabled();
+      const liveRegion = screen.getByRole("status");
+      expect(liveRegion).toHaveAttribute("aria-live", "polite");
+      expect(liveRegion).toBeEmptyDOMElement();
+      expect(screen.getByText("0 / 0")).not.toBeVisible();
+
+      await advanceTime(250);
+      expect(liveRegion).toBeEmptyDOMElement();
+      setTerm(input, "   ");
+      await advanceTime(250);
+      expect(liveRegion).toBeEmptyDOMElement();
+      expect(screen.getByText("0 / 0")).not.toBeVisible();
+
+      await act(async () => extraction.resolve());
+      expect(liveRegion).toBeEmptyDOMElement();
+      expect(screen.getByText("0 / 0")).toBeVisible();
+    });
+
+    it("shows the queued results immediately when extraction finishes before 250 ms", async () => {
+      const { extraction } = await renderWithPendingText();
+      setTerm(openFind(), "dimm");
+
+      await advanceTime(249);
+      expect(screen.getByRole("status")).toBeEmptyDOMElement();
+      expect(screen.getByText("0 / 0")).not.toBeVisible();
+      await act(async () => extraction.resolve());
+      expect(screen.getByText("1 / 2")).toBeVisible();
+      expect(screen.queryByText("0 / 0")).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Next match" })).toBeEnabled();
+
+      await advanceTime(1);
+      expect(screen.queryByText(progressMessage)).not.toBeInTheDocument();
+    });
+
+    it("shows progress in the count slot after 250 ms without restarting the timer when the term changes", async () => {
+      const { extraction } = await renderWithPendingText();
+      const input = openFind();
+      const liveRegion = screen.getByRole("status");
+      setTerm(input, "page");
+      await advanceTime(150);
+      setTerm(input, "dimm");
+
+      await advanceTime(99);
+      expect(liveRegion).toBeEmptyDOMElement();
+      await advanceTime(1);
+      expect(liveRegion).toHaveTextContent(progressMessage);
+      expect(input).toHaveFocus();
+      expect(input).not.toHaveAttribute("readonly");
+      expect(screen.getByRole("button", { name: "Next match" })).toBeDisabled();
+      const count = screen.getByText("0 / 0");
+      expect(count).not.toBeVisible();
+      expect(count.parentElement).not.toContainElement(liveRegion);
+      const spinner = within(count.parentElement ?? count).getByRole("progressbar", { hidden: true });
+      expect(spinner).toBeVisible();
+      expect(spinner).toHaveAttribute("aria-hidden", "true");
+
+      await act(async () => extraction.resolve());
+      expect(spinner).not.toBeInTheDocument();
+      expect(liveRegion).toBeEmptyDOMElement();
+      expect(screen.getByText("1 / 2")).toBeVisible();
+    });
+
+    it.each(["clears the term", "closes Find"])("cancels the wait when the user %s", async (action) => {
+      await renderWithPendingText();
+      let input = openFind();
+      setTerm(input, "page");
+      await advanceTime(200);
+      if (action === "clears the term") {
+        setTerm(input, "");
+      } else {
+        fireEvent.keyDown(input, { key: "Escape" });
+        expect(input).not.toBeInTheDocument();
+      }
+
+      await advanceTime(100);
+      expect(screen.queryByText(progressMessage)).not.toBeInTheDocument();
+      if (action === "closes Find") {
+        input = openFind();
+      }
+      expect(input).toHaveValue("");
+      setTerm(input, "dimm");
+      await advanceTime(249);
+      expect(screen.queryByText(progressMessage)).not.toBeInTheDocument();
+      await advanceTime(1);
+      expect(screen.getByRole("status")).toHaveTextContent(progressMessage);
+    });
+
+    it.each([
+      { noText: true, message: /PDF contains no text layer/ },
+      { noText: false, message: /Search could not be completed/ },
+    ])("shows $message immediately when text is unavailable", async ({ noText, message }) => {
+      mockTextlessPdf = noText;
+      const { extraction } = await renderWithPendingText();
+      const input = openFind();
+      setTerm(input, "dimm");
+      await advanceTime(100);
+
+      await act(async () => {
+        if (noText) {
+          extraction.resolve();
+        } else {
+          extraction.reject(new Error("PDF text extraction failed"));
+        }
+      });
+      expect(screen.getByText(message)).toBeVisible();
+      expect(input).toHaveAttribute("readonly");
+      await advanceTime(250);
+      expect(screen.queryByText(progressMessage)).not.toBeInTheDocument();
+    });
+
+    it("does not show Find progress during or after a replacement PDF fails to load", async () => {
+      const { rerender } = await renderWithPendingText();
+      setTerm(openFind(), "dimm");
+      await advanceTime(250);
+      expect(screen.getByRole("status")).toHaveTextContent(progressMessage);
+      const dialog = screen.getByRole("dialog");
+
+      const replacement = deferred<Blob>();
+      vi.mocked(apiService.getPdfBlob).mockReturnValueOnce(replacement.promise);
+      rerender(
+        <SambeeThemeProvider>
+          <PDFViewer {...defaultProps} path="/test/unavailable.pdf" />
+        </SambeeThemeProvider>
+      );
+      expect(screen.getByRole("dialog")).toBe(dialog);
+      expect(screen.queryByText(progressMessage)).not.toBeInTheDocument();
+
+      await act(async () => {
+        replacement.reject(Object.assign(new Error("Access denied"), { response: { status: 403, data: { detail: "Access denied" } } }));
+      });
+      await advanceTime(300);
+      expect(screen.getByRole("alert")).toHaveTextContent("Access to this file was denied");
+      expect(screen.queryByText(progressMessage)).not.toBeInTheDocument();
+    });
+  });
+
   describe("Keyboard Shortcuts", () => {
     it("highlights split text-layer matches on the current page", async () => {
       renderPDFViewer();
@@ -1792,26 +1966,6 @@ describe("PDFViewer", () => {
         expect(findPageCounterText("2 / 2")).toBeInTheDocument();
         expect(screen.getByTestId("pdf-page")).toHaveAttribute("data-page", "1");
       });
-    });
-
-    it("runs a search entered before PDF text extraction completes", async () => {
-      mockTextExtractionDelayMs = 100;
-      renderPDFViewer();
-
-      await waitFor(() => {
-        expect(screen.getByTestId("pdf-page")).toHaveAttribute("data-page", "1");
-      });
-
-      await viewerSearch.openSearch("dimm");
-      expect(screen.getByText("Loading...")).toBeVisible();
-
-      await waitFor(
-        () => {
-          expect(findPageCounterText("1 / 2")).toBeInTheDocument();
-          expect(screen.queryByText("Loading...")).not.toBeInTheDocument();
-        },
-        { timeout: 2000 }
-      );
     });
 
     it("keeps Search enabled for a PDF with no extractable text", async () => {
