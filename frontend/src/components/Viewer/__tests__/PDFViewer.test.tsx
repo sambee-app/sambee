@@ -1824,6 +1824,20 @@ describe("PDFViewer", () => {
       expect(screen.queryByText(progressMessage)).not.toBeInTheDocument();
     });
 
+    it("keeps the selected match when text becomes ready during the typing delay", async () => {
+      const { extraction } = await renderWithPendingText();
+      const input = openFind();
+      setTerm(input, "dimm");
+      await advanceTime(100);
+      await act(async () => extraction.resolve());
+      expect(screen.getByText("1 / 2")).toBeVisible();
+
+      fireEvent.keyDown(input, { key: "Enter" });
+      expect(screen.getByText("2 / 2")).toBeVisible();
+      await advanceTime(300);
+      expect(screen.getByText("2 / 2")).toBeVisible();
+    });
+
     it("shows progress in the count slot after 250 ms without restarting the timer when the term changes", async () => {
       const { extraction } = await renderWithPendingText();
       const input = openFind();

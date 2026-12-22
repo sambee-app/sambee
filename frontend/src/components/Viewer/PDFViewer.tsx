@@ -232,6 +232,7 @@ const PDFViewer: React.FC<ViewerComponentProps> = ({
   const pageTextsRef = useRef<Map<number, string>>(new Map());
   const searchedPageTextsRef = useRef<Map<number, string> | null>(null);
   const searchTextRef = useRef("");
+  const searchTimeoutRef = useRef<number | null>(null);
   const pdfLoadPhaseRef = useRef<PdfLoadPhase>(pdfLoadPhase);
   const pdfLoadSessionRef = useRef(pdfLoadSession);
   const activePdfAbortControllerRef = useRef<AbortController | null>(null);
@@ -1113,6 +1114,12 @@ const PDFViewer: React.FC<ViewerComponentProps> = ({
    */
   const performSearch = useCallback(
     (query: string) => {
+      // This search replaces any search that still waits for the typing delay.
+      if (searchTimeoutRef.current !== null) {
+        window.clearTimeout(searchTimeoutRef.current);
+        searchTimeoutRef.current = null;
+      }
+
       const extractedPageTexts = pageTextsRef.current;
       if (!query.trim() || extractedPageTexts.size === 0) {
         matchLocationsRef.current = [];
@@ -1175,8 +1182,6 @@ const PDFViewer: React.FC<ViewerComponentProps> = ({
   }, [pageTexts, performSearch]);
 
   // Debounced search handler
-  const searchTimeoutRef = useRef<number | null>(null);
-
   const handleSearchChange = useCallback(
     (text: string) => {
       searchTextRef.current = text;
