@@ -36,7 +36,13 @@ What improved:
 - Switching tabs no longer clears current System Health readings for resources that still apply.
 - The System Health and Companion toolbar icons no longer flash false alerts when you return to Sambee after sleep or inactivity. While System Health waits for new readings, it shows **Checking** without an alert color. Real warnings, errors, and ongoing outages still appear.
 - In the "Create ZIP Archive" and "Extract from ZIP Archive" dialogs, background updates no longer move focus or reselect text while you type.
-- PDF Find opens as soon as the first page is ready. If a search waits for text, progress appears next to the field without moving the controls.
+
+## PDF Viewer
+
+- PDF Find no longer shows a temporary "Loading..." row. If a search waits for text, progress appears next to the field and the bar keeps its size.
+
+## Companion
+
 - Sambee Companion is now available natively for Windows 11 on ARM64, so it runs on Windows ARM devices without x64 emulation.
 
 ## Security
