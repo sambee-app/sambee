@@ -414,7 +414,8 @@ export function useSystemHealthMonitoring({
   const [companionRejected, setCompanionRejected] = useState(false);
   const [companionReady, setCompanionReady] = useState(false);
   const [now, setNow] = useState(() => performance.now());
-  const [startup, setStartup] = useState<({ until: number; scopeMarker: number } & PendingSources) | null>(null);
+  const [startup, setStartup] = useState<{ until: number; scopeMarker: number } | null>(null);
+  const [localCheckUntil, setLocalCheckUntil] = useState<number | null>(null);
   const [recovery, setRecovery] = useState<WakeRecovery | null>(null);
   const [wakeGeneration, setWakeGeneration] = useState(0);
   const currentGeneration = useRef(0);
@@ -437,10 +438,29 @@ export function useSystemHealthMonitoring({
     companionLifecycleStatus === "renewal_required" ||
     companionLifecycleStatus === "auth_failed";
 
+  const permitted = useCallback(
+    (at = performance.now()) => Boolean(policyRef.current?.enabled && policyRef.current.permitted && at < policyValidUntil.current),
+    []
+  );
+  const samePairing = useCallback(() => pairingRevision === getCompanionPairingRevision() && hasStoredSecret(), [pairingRevision]);
+  const newLocalCheckDeadline = useCallback(
+    (at: number) =>
+      requiresCompanion && !noLocalAccess && document.visibilityState !== "hidden" && permitted(at) && samePairing()
+        ? at + INITIAL_CHECK_MS
+        : null,
+    [noLocalAccess, permitted, requiresCompanion, samePairing]
+  );
+  const startVisibleLocalCheck = useEffectEvent((at: number) => {
+    if (localCheckUntil !== null) return;
+    const until = newLocalCheckDeadline(at);
+    if (until !== null) setLocalCheckUntil((current) => current ?? until);
+  });
   const nextExpiry = useEffectEvent((at: number) => {
     const metrics = [...(backendReadings ? backendMetrics(backendReadings) : []), ...smb.rows, ...rawLocalDrives];
     if (
-      [startup?.until, ...metrics.map((metric) => timings.get(metric)?.expiresAt)].some((time) => time != null && time > now && time <= at)
+      [startup?.until, localCheckUntil, ...metrics.map((metric) => timings.get(metric)?.expiresAt)].some(
+        (time) => time != null && time > now && time <= at
+      )
     ) {
       setNow(at);
     }
@@ -457,8 +477,8 @@ export function useSystemHealthMonitoring({
     discardWakeBadge();
   }, [discardWakeBadge, noLocalAccess, pairingRevision, requiresCompanion]);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: Pairing and access changes invalidate cached readings even if the UI status is unchanged.
   useLayoutEffect(() => {
+    setLocalCheckUntil(newLocalCheckDeadline(performance.now()));
     setRawLocalDrives([]);
     setAddedDriveCoverage(COMPLETE_ADDED_DRIVE_CHECKS);
     setCompanionRejected(false);
@@ -466,7 +486,7 @@ export function useSystemHealthMonitoring({
     setCompanionRetry(false);
     setCompanionUpdateRequired(companionStatus === "update_required");
     driveTrackersRef.current.clear();
-  }, [companionStatus, noLocalAccess, pairingRevision]);
+  }, [companionStatus, newLocalCheckDeadline]);
 
   useEffect(() => {
     const uncheckedLocalDrives = new Map<string, "checking" | "missing">();
@@ -495,6 +515,7 @@ export function useSystemHealthMonitoring({
       setCompanionRetry(false);
       setPolicyRetry(false);
       setStartup(null);
+      setLocalCheckUntil(null);
       driveTrackersRef.current.clear();
       if (preserveWakeBadge) {
         for (const id of uncheckedLocalDrives.keys()) uncheckedLocalDrives.set(id, "checking");
@@ -525,8 +546,6 @@ export function useSystemHealthMonitoring({
     let recheckUnsupportedToken: number | null = null;
     let hostRefreshIn = Infinity;
     const visible = () => !disposed && !sessionCleared && document.visibilityState !== "hidden";
-    const permitted = () =>
-      Boolean(policyRef.current?.enabled && policyRef.current.permitted && performance.now() < policyValidUntil.current);
     const canRead = () => visible() && !policyPoll.running && permitted();
     const interval = () => {
       const currentPolicy = policyRef.current;
@@ -569,13 +588,6 @@ export function useSystemHealthMonitoring({
       backendPoll.tick(elapsed, canRead);
       localPoll.tick(elapsed, canReadLocal);
     };
-    const finishInitial = (source: keyof PendingSources) => {
-      setStartup((pending) => {
-        if (!pending?.[source]) return pending;
-        const next = { ...pending, [source]: false };
-        return next.backend || next.companion ? next : null;
-      });
-    };
     const finishWakeRefresh = (source: keyof PendingSources) => {
       setRecovery((active) => {
         if (!active?.pending[source]) return active;
@@ -594,15 +606,12 @@ export function useSystemHealthMonitoring({
           const wasPermitted = Boolean(policyRef.current?.enabled && policyRef.current.permitted);
           if (!next.enabled || !next.permitted) deny();
           updatePolicy(next);
-          policyValidUntil.current = performance.now() + POLICY_MAX_AGE_MS;
+          const at = performance.now();
+          policyValidUntil.current = at + POLICY_MAX_AGE_MS;
           setPolicyRetry(false);
           if (!wasPermitted && next.enabled && next.permitted) {
-            setStartup({
-              until: performance.now() + INITIAL_CHECK_MS,
-              scopeMarker: smbScope.current.marker,
-              backend: true,
-              companion: requiresCompanion && !noLocalAccess && !companionUnsupported && samePairing(),
-            });
+            setStartup({ until: at + INITIAL_CHECK_MS, scopeMarker: smbScope.current.marker });
+            setLocalCheckUntil(newLocalCheckDeadline(at));
             backendPoll.refresh();
             localPoll.refresh();
           }
@@ -683,7 +692,7 @@ export function useSystemHealthMonitoring({
           const failed = backendMetrics(next).filter((metric) => metric.severity === "unknown" && shouldRetry(metric));
           setBackendRetry(failed.length > 0);
           if (!failed.length) finishWakeRefresh("backend");
-          finishInitial("backend");
+          setStartup(null);
           setNow(at);
           return { primary: retryResult(failed), secondary: currentScope ? retryResult(smbFailures) : null };
         } catch (error) {
@@ -697,14 +706,13 @@ export function useSystemHealthMonitoring({
           if (!permitted() || generation !== currentGeneration.current) return null;
           if (scope.marker === smbScope.current.marker) setSmb((previous) => ({ ...previous, pending: [] }));
           setBackendRetry(true);
-          finishInitial("backend");
+          setStartup(null);
           setNow(at);
           return "retry";
         }
       },
       () => Math.min(interval(), hostRefreshIn)
     );
-    const samePairing = () => pairingRevision === getCompanionPairingRevision() && hasStoredSecret();
     const canReadLocal = () =>
       canRead() && requiresCompanion && !noLocalAccess && (!companionUnsupported || recheckUnsupportedToken !== null) && samePairing();
     const finishUnsupportedRecheck = (token: number | null) => {
@@ -749,7 +757,6 @@ export function useSystemHealthMonitoring({
         const result = retryResult(failed);
         setCompanionRetry(result !== "ok" || addedDriveMissing);
         if (result === "ok" && !addedDriveMissing) finishWakeRefresh("companion");
-        finishInitial("companion");
         setNow(at);
         return result === "ok" && addedDriveMissing ? "retry" : result;
       } catch (error) {
@@ -773,11 +780,9 @@ export function useSystemHealthMonitoring({
           driveTrackersRef.current.clear();
           setCompanionRetry(false);
           discardWakeBadge();
-          if (currentWake) finishInitial("companion");
           return currentWake ? "ok" : null;
         }
         if (!currentWake) return null;
-        finishInitial("companion");
         if (companionUnsupported) {
           logger.warn("Could not recheck Companion drive capacity", { error }, "browser");
           return null;
@@ -864,6 +869,7 @@ export function useSystemHealthMonitoring({
         invalidatePolicy(true);
         setVisibilityCheck("renewal");
       }
+      startVisibleLocalCheck(current.elapsed);
       nextExpiry(current.elapsed);
       policyPoll.tick(current.elapsed, visible);
       tickSources();
@@ -941,7 +947,7 @@ export function useSystemHealthMonitoring({
       window.removeEventListener("online", onReturn);
       window.removeEventListener("pageshow", onReturn);
     };
-  }, [authenticated, discardWakeBadge, noLocalAccess, pairingRevision, requiresCompanion, timings]);
+  }, [authenticated, discardWakeBadge, newLocalCheckDeadline, noLocalAccess, permitted, requiresCompanion, samePairing, timings]);
 
   useLayoutEffect(() => {
     const previous = smbScope.current;
@@ -967,9 +973,17 @@ export function useSystemHealthMonitoring({
 
   const refreshing = recovery !== null;
   const refreshingInScope = refreshing && recovery.badge.scopeMarker === smb.scope.marker && smb.scope.key === smbIdsKey;
-  const startupChecking = startup !== null && now < startup.until;
-  const backendChecking = startupChecking && startup.backend;
-  const companionChecking = startupChecking && startup.companion;
+  const monitoringVisible = Boolean(authenticated && policy?.enabled && policy?.permitted);
+  const backendChecking = startup !== null && now < startup.until;
+  const companionChecking =
+    monitoringVisible &&
+    requiresCompanion &&
+    !noLocalAccess &&
+    !companionReady &&
+    !companionRetry &&
+    !companionRejected &&
+    !companionUpdateRequired &&
+    (localCheckUntil === null || now < localCheckUntil);
   const expired = useCallback(
     <T extends TimedMetric>(metric: T): T => {
       const timing = timings.get(metric);
@@ -987,7 +1001,7 @@ export function useSystemHealthMonitoring({
     smb.invalidated.length > 0 ||
     smbRows.some(({ availability }) => availability !== "available" && availability !== "collecting" && availability !== "stale");
   const uncheckedSmbIds = smbConnectionIds.filter((id) => !smbRows.some((row) => row.connection_id === id && isReading(row)));
-  const startupSmbExpired = startup?.scopeMarker === smb.scope.marker && !startupChecking;
+  const startupSmbExpired = startup?.scopeMarker === smb.scope.marker && !backendChecking;
   const isPendingSmb = (id: string) => !smb.scope.ids.includes(id) || (!startupSmbExpired && smb.pending.includes(id));
   const smbChecking = uncheckedSmbIds.some(isPendingSmb);
   const smbMissing = uncheckedSmbIds.some((id) => !isPendingSmb(id));
@@ -1171,8 +1185,7 @@ export function useSystemHealthMonitoring({
   ]);
 
   const joined = useMemo(() => {
-    const visible = Boolean(authenticated && policy?.enabled && policy?.permitted);
-    if (!visible) {
+    if (!monitoringVisible) {
       return {
         visible: false,
         severity: "unknown" as AggregateHealthSeverity,
@@ -1289,7 +1302,6 @@ export function useSystemHealthMonitoring({
     };
   }, [
     addedDriveCoverage,
-    authenticated,
     backendChecking,
     backendUnavailable,
     companionChecking,
@@ -1297,8 +1309,8 @@ export function useSystemHealthMonitoring({
     companionRejected,
     companionUpdateRequired,
     evaluatedLocalDrives,
+    monitoringVisible,
     noLocalAccess,
-    policy,
     recovery,
     refreshing,
     refreshingInScope,
