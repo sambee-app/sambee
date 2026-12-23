@@ -2,48 +2,64 @@
 title = "What's New"
 +++
 
-## Background Sync for Files Changed in Native Desktop Apps
+Sambee 4.0 makes editing SMB files in desktop apps automatic, makes large file transfers between SMB shares and local drives far more reliable, and adds native Windows on ARM64 support for Sambee Companion. It also introduces centralized native-editing policies for administrators and removes daily friction across the file browser and System Health monitor.
 
-No more "Done Editing" dialog to tell Sambee Companion when you've finished working in a native desktop app and it's safe to upload your changes back to the original SMB share. Now, Sambee detects your edits all on its own and synchronizes changed files automatically in the background.
+## Upgrade Notes for Administrators
 
-Use **Background Sync** to see which desktop edits have synced to SMB and which need attention. See [Edit Files in Desktop Apps](../../../user-guide/use-local-drives-and-desktop-apps/edit-files-in-desktop-apps/) for details.
+Most deployments can upgrade to 4.0 without extra steps. Keep these two notes in mind:
 
-## File Browser
+- **Sambee Companion updates automatically:** Automatic Background Sync and streaming local-to-SMB transfers require Companion 4.0, which Companion installs through its built-in auto-updater. Automatic SMB desktop editing requires Windows and doesn't fall back to the old manual upload dialog while a device is still on an older Companion version.
+- **Reverse-proxy WebSockets work out of the box on standard setups:** Local-to-SMB streaming transfers use a WebSocket connection on `/api/browse/*/transfer-ws/v1` (in addition to `/api/ws`). Standard reverse proxies such as Caddy handle this automatically without changes. If your proxy applies custom path rules or restricts WebSockets, see [Put Sambee behind a Reverse Proxy](../../../admin-guide/network-and-reverse-proxy/put-sambee-behind-a-reverse-proxy/).
 
-### Reliable Streaming Copies and Moves Between SMB Shares and Local Drives
+## Automatic Background Sync for Desktop Apps
 
-Copying and moving files between SMB shares and local drives now streams data over a dedicated single-file WebSocket with per-block acknowledgments instead of relying on HTTP/1.1 streaming uploads. This fixes `The transfer outcome is unknown. Both locations were refreshed.` errors.
+Open an SMB file in a native desktop app, save your work normally, and move on. Sambee Companion detects saved changes and syncs them back to the SMB share in the background—you no longer need to confirm a "Done Editing" dialog before uploading.
+
+- **Track sync status anywhere:** Check which desktop edits have synced and which need attention from **Background Sync** in the file-browser toolbar. The toolbar badge shows how many files have unsynced changes, and you can also check status from the Companion system tray when the browser is closed.
+- **Protect work on conflicts or disconnects:** If the SMB file changes while you're working or the network drops, Companion keeps your local edits safe instead of overwriting the share. Clear recovery actions let you save a conflict copy, download your edited version, or discard local edits.
+- **Manage storage and cleanup centrally (Administrators):** Configure automatic cleanup of clean local working copies, inactivity retention hours (default: 8 hours), and the local storage budget (default: 32 GiB) under **Settings** > **Administration** > **Native Editing**. Sambee pushes these policies automatically to paired Companions.
+
+See [Edit Files in Desktop Apps](../../../user-guide/use-local-drives-and-desktop-apps/edit-files-in-desktop-apps/) for user instructions and [Companion Support Reference](../../../admin-guide/reference/companion-support-reference/) for administrator policy and share-permission details.
+
+## Reliable Streaming Transfers Between SMB Shares and Local Drives
+
+Copying and moving files between SMB shares and local drives now streams data over a dedicated WebSocket connection instead of HTTP/1.1 streaming uploads. This fixes uncertain-transfer failures over HTTP/1.1 in both Chromium and Firefox, whether writing to Sambee Companion on `localhost` or to an SMB share behind an HTTP/1.1 reverse proxy.
 
 What improved:
 
-- Works consistently across Chromium and Firefox over HTTP/1.1, fixing transfer failures when writing to Sambee Companion on localhost or to an SMB backend behind an HTTP/1.1 reverse proxy.
-- Streams files larger than 4 GiB with flat memory usage in the browser, backend, and Companion instead of buffering whole files in memory.
-- Protects cross-backend moves with handle-verified file deletion so a source file that changed after it was read is kept instead of silently deleted.
-- Distinguishes outdated Companion versions, blocked reverse-proxy WebSocket upgrades, connection failures, and retained source files with clear, actionable messages.
-- Bounds cross-backend transfer steps and OIDC token refreshes with clear timeouts and responsive pre-commit cancellation on both SMB shares and local drives, so stalled connections fail faster with clearer errors and separate temporary authentication outages from expired sign-ins.
-- Copies and moves between SMB shares and local drives start without waiting for a background sign-in refresh when authentication is already valid. Local Companion steps do not need that refresh.
+- **Large files over 4 GiB with low memory use:** Sambee streams files in chunks instead of buffering whole files in memory in the browser, backend, or Companion.
+- **Safer cross-backend moves:** Before deleting a source file after a move, Sambee verifies that the file hasn't changed since it was read. Modified source files are kept instead of silently deleted.
+- **Faster start times:** Transfers start immediately when your sign-in is already valid, without waiting for a background session refresh.
+- **Clearer errors and faster cancellation:** Stalled transfers fail faster with clear timeouts, cancel cleanly before committing, and tell you whether the problem is an outdated Companion, a blocked reverse-proxy WebSocket upgrade, a dropped connection, or a kept source file.
+- **Better OIDC outage handling (Administrators):** Temporary identity-provider outages during transfers are now separated from expired sign-ins, reducing unnecessary re-login prompts.
+
+## File Browser Improvements
 
 ### Icons
 
-- In item selection mode, the icons are no longer replaced with selection checkboxes. Instead, those are now overlaid, to better allow visual identification of the items to be selected.
-- LibreOffice OpenDocument file types are now recognized so they don't get a generic icon anymore.
+- **Keep file icons visible during multi-selection:** Selection checkboxes now overlay file and folder icons instead of replacing them, so you can still identify file types while selecting.
+- **Dedicated LibreOffice icons:** LibreOffice OpenDocument files now show dedicated file-type icons instead of a generic icon.
 
-### Other Changes
+### Everyday Usability
 
-- In regular folders, the file list no longer jumps to the top after a copy, move, ZIP creation, deletion, refresh, or retry. The visible rows stay in place when possible, even if rows above them change. If the active file was visible before a refresh, Sambee scrolls only as far as necessary to keep it in view. If the active file was deleted, Sambee selects the nearest remaining file.
-- When opening a new browser tab (<kbd>Ctrl+Alt+T</kbd>), you'll get the same Sambee tabs as in your current Sambee session. If the current Sambee tabs cannot be restored in the new browser tab, it starts with a fresh workspace instead of reopening older tabs.
-- Folder updates recover more reliably after sleep, network outages, and sign-in renewal. Healthy notification connections stay open when you return to a tab. Sambee closes stalled connections and checks access before it tries again.
-- Switching tabs no longer clears current System Health readings for resources that still apply.
-- The System Health and Companion toolbar icons no longer flash false alerts when you return to Sambee after sleep or inactivity. While System Health waits for new readings, it shows **Checking** without an alert color. Real warnings, errors, and ongoing outages still appear.
-- In the "Create ZIP Archive" and "Extract from ZIP Archive" dialogs, background updates no longer move focus or reselect text while you type.
+- **Keep your place in long folders:** After a copy, move, ZIP creation, delete, refresh, or retry, the file list stays in place instead of jumping back to the top. Sambee keeps the active file in view when possible, or selects the nearest remaining item if it was deleted.
+- **Duplicate your workspace in a new browser tab:** Pressing <kbd>Ctrl+Alt+T</kbd> opens a new browser tab with the same Sambee folder tabs and pane layout as your current session. If the current tabs can't be restored, it opens a fresh workspace instead of reopening old tabs.
+- **Uninterrupted typing in ZIP dialogs:** In **Create ZIP Archive** and **Extract from ZIP Archive**, background updates no longer move keyboard focus or reselect text while you type.
+
+## Reliability and System Health
+
+- **Faster recovery after sleep and network drops:** Live folder updates recover more reliably after device sleep, network outages, and sign-in renewal. Healthy connections stay open when you return to a tab, while stalled connections close and verify access before reconnecting.
+- **No false toolbar alerts on wake:** The System Health and Companion toolbar icons no longer flash false warnings or errors when you return after sleep, inactivity, or a reload. While waiting for fresh data, System Health shows **Checking** without an alert color; real warnings and outages still appear immediately.
+- **Preserved readings across tab switches:** Switching tabs no longer clears current System Health readings for resources that still apply.
 
 ## PDF Viewer
 
-- PDF Find no longer shows a temporary "Loading..." row. If a search waits for text, progress appears next to the field and the bar keeps its size.
+- **No layout shift during search:** PDF Find no longer inserts a temporary "Loading..." row. When a search waits for text, progress appears inline next to the search field so the find bar keeps a fixed height.
 
 ## Companion
 
-- Sambee Companion is now available natively for Windows 11 on ARM64, so it runs on Windows ARM devices without x64 emulation.
+- **Native Windows 11 on ARM64 support:** Sambee Companion now runs natively on Windows ARM64 devices without x64 emulation, giving ARM laptop users and IT teams native performance and lower resource use.
+- **Updated status and preferences dialogs:** View Background Sync status from the Companion system tray when the browser is closed, and inspect local working-copy disk usage, storage budgets, and managed cleanup settings in Companion Preferences.
 
 ## Security
 
