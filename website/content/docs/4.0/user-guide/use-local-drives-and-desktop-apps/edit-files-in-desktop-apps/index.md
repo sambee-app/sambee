@@ -21,7 +21,12 @@ Need Companion first? Start with [Install and Pair the Companion App](../install
 
 ## Open a File
 
-In Sambee, right-click the file and select **Open in Native App**, or press <kbd>Ctrl</kbd> + <kbd>Enter</kbd>.
+In the file list, open a file in a desktop app in any of these ways:
+
+- Focus the file and press <kbd>Ctrl</kbd> + <kbd>Enter</kbd> to open it in its associated desktop app, or press <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Enter</kbd> to choose an app.
+- Focus the file, press <kbd>Ctrl</kbd> + <kbd>P</kbd> to open command search, and select **Open Focused File In Native App** or **Choose Native App For Focused File**.
+- For file types without a built-in Sambee viewer, open the file normally and select **Open in native app** in **Choose Viewer**.
+- When touch selection is enabled, open the row's **More actions** menu and select **Open in native app** or **Choose native app**.
 
 Sambee sends the request to Companion. The browser message confirms only that Sambee sent the request. Select **Open background sync status** to check the edit and see any recovery action.
 
