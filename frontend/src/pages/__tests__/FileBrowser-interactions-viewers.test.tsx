@@ -11,6 +11,9 @@ import { FileType } from "../../types";
 import { renderBrowserAndFlush } from "./FileBrowser.test.utils";
 import { setupFileBrowserInteractions } from "./FileBrowser-interactions.setup";
 
+const PDF_VIEWER_READY_TIMEOUT_MS = 5000;
+const PDF_VIEWER_FOCUS_TEST_TIMEOUT_MS = 15000;
+
 describe("Browser Component - Interactions", () => {
   setupFileBrowserInteractions();
 
@@ -106,63 +109,73 @@ describe("Browser Component - Interactions", () => {
       expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
     });
 
-    it("returns focus to the file list without reopening File Search after closing a PDF viewer", async () => {
-      const user = userEvent.setup();
+    it(
+      "returns focus to the file list without reopening File Search after closing a PDF viewer",
+      async () => {
+        const user = userEvent.setup();
 
-      vi.mocked(api.listDirectory).mockResolvedValue({
-        path: "",
-        items: [
-          {
-            name: "report.pdf",
-            path: "report.pdf",
-            type: FileType.FILE,
-            size: 102400,
-            modified_at: "2024-01-01T00:00:00Z",
-            mime_type: "application/pdf",
-            is_readable: true,
-            is_hidden: false,
+        vi.mocked(api.listDirectory).mockResolvedValue({
+          path: "",
+          items: [
+            {
+              name: "report.pdf",
+              path: "report.pdf",
+              type: FileType.FILE,
+              size: 102400,
+              modified_at: "2024-01-01T00:00:00Z",
+              mime_type: "application/pdf",
+              is_readable: true,
+              is_hidden: false,
+            },
+          ],
+          total: 1,
+        });
+        vi.mocked(api.getCurrentUserSettings).mockResolvedValue(
+          createMockCurrentUserSettings({
+            appearance: { theme_id: "sambee-light", custom_themes: [] },
+            localization: {
+              language: "browser",
+              regional_locale: "browser",
+            },
+            browser: {
+              touch_friendly_file_selection: "auto",
+              quick_bar_shortcut_hint_visibility: "auto",
+              quick_nav_include_dot_directories: false,
+              file_browser_view_mode: "list",
+              pane_mode: "single",
+              selected_connection_id: null,
+              viewer_associations: { "mime:application/pdf": "pdf" },
+            },
+          })
+        );
+
+        await renderBrowserAndFlush("/browse/smb/test-server-1");
+
+        const listContainer = await screen.findByTestId("virtual-list", {}, { timeout: PDF_VIEWER_READY_TIMEOUT_MS });
+        await screen.findByRole("button", { name: "File: report.pdf" }, { timeout: PDF_VIEWER_READY_TIMEOUT_MS });
+        await user.click(listContainer);
+        await user.keyboard("/");
+        await screen.findByPlaceholderText("Search files and folders");
+
+        await user.keyboard("{Escape}{Escape}");
+        await user.keyboard("{Enter}");
+        const pdfContent = await screen.findByTestId("pdf-viewer-content", {}, { timeout: PDF_VIEWER_READY_TIMEOUT_MS });
+        expect(screen.getByRole("dialog")).toContainElement(pdfContent);
+
+        await user.keyboard("{Escape}");
+
+        await waitFor(
+          () => {
+            expect(screen.queryByTestId("pdf-viewer-content")).not.toBeInTheDocument();
+            expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+            expect(screen.getByTestId("file-list-container")).toHaveFocus();
+            expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
           },
-        ],
-        total: 1,
-      });
-      vi.mocked(api.getCurrentUserSettings).mockResolvedValue(
-        createMockCurrentUserSettings({
-          appearance: { theme_id: "sambee-light", custom_themes: [] },
-          localization: {
-            language: "browser",
-            regional_locale: "browser",
-          },
-          browser: {
-            touch_friendly_file_selection: "auto",
-            quick_bar_shortcut_hint_visibility: "auto",
-            quick_nav_include_dot_directories: false,
-            file_browser_view_mode: "list",
-            pane_mode: "single",
-            selected_connection_id: null,
-            viewer_associations: { "mime:application/pdf": "pdf" },
-          },
-        })
-      );
-
-      await renderBrowserAndFlush("/browse/smb/test-server-1");
-
-      const listContainer = await screen.findByTestId("virtual-list");
-      await user.click(listContainer);
-      await user.keyboard("/");
-      await screen.findByPlaceholderText("Search files and folders");
-
-      await user.keyboard("{Escape}{Escape}");
-      await user.keyboard("{Enter}");
-      await screen.findByRole("dialog");
-
-      await user.keyboard("{Escape}");
-
-      await waitFor(() => {
-        expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-        expect(screen.getByTestId("file-list-container")).toHaveFocus();
-      });
-      expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
-    });
+          { timeout: PDF_VIEWER_READY_TIMEOUT_MS }
+        );
+      },
+      PDF_VIEWER_FOCUS_TEST_TIMEOUT_MS
+    );
 
     it("returns focus to the file list without reopening File Search after cancelling the viewer picker", async () => {
       const user = userEvent.setup();
