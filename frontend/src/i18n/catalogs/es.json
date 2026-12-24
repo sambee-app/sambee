@@ -1260,6 +1260,8 @@
         "loadingConnections": "Cargando conexiones…",
         "companionLaunchHint": "Solicitud de edición nativa enviada a Sambee Companion.",
         "nativeEditFailed": "No se pudo iniciar la edición nativa: {{reason}}.",
+        "nativeOpenReadOnly": "Esta conexión es de solo lectura. Abra el archivo en un visor de Sambee o descargue una copia.",
+        "nativeOpenSyncUnavailable": "La sincronización en segundo plano no está disponible. Abra el estado de sincronización en segundo plano para comprobar el estado de Companion.",
         "nativeSmbEditingUnsupported": "La edición nativa de SMB solo está disponible en Windows con un Sambee Companion compatible. Abra el archivo en un visor de Sambee o use un sistema compatible.",
         "openCompanionStatus": "Abrir estado de sincronización en segundo plano",
         "companionLifecycle": {

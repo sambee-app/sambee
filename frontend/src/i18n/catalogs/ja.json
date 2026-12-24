@@ -1225,6 +1225,8 @@
         "loadingConnections": "接続を読み込み中…",
         "companionLaunchHint": "ネイティブ編集リクエストを Sambee Companion に送信しました。",
         "nativeEditFailed": "ネイティブ編集を開始できませんでした: {{reason}}。",
+        "nativeOpenReadOnly": "この接続は読み取り専用です。ファイルを Sambee のビューアーで開くか、コピーをダウンロードしてください。",
+        "nativeOpenSyncUnavailable": "バックグラウンド同期は利用できません。バックグラウンド同期の状態を開いて、Companion の状態を確認してください。",
         "nativeSmbEditingUnsupported": "SMB のネイティブ編集は、互換性のある Sambee Companion を使用する Windows でのみ利用できます。Sambee ビューアーでファイルを開くか、対応システムを使用してください。",
         "openCompanionStatus": "バックグラウンド同期の状態を開く",
         "companionLifecycle": {

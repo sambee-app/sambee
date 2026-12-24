@@ -38,14 +38,17 @@ import { useSambeeTheme } from "../../theme";
 import { FILE_BROWSER_ROW_HEIGHT, SEARCH_RESULTS_STACK_BELOW_PX } from "../../theme/constants";
 import type { FileEntry, RecentFileValidationError } from "../../types";
 import { FileType, isApiError } from "../../types";
+import type { NativeSmbEditCapability } from "../../types/companionNativeEdit";
 import { type ConnectionScope, matchesConnectionScope, matchesDirectoryCacheKey } from "../../types/connectionSettingsChange";
 import { classifyFileFailure, type FileFailureKind, getApiErrorMessage, getStorageErrorCode } from "../../utils/apiErrors";
+import { getNativeSmbCapabilityReasonKey } from "../../utils/companionNativeEdit";
 import { getAllViewerIds, getCompatibleViewerIds, getFileTypeByExtension, isImageFile, type ViewerId } from "../../utils/FileTypeRegistry";
 import { getArchiveMemberUnavailableMessageKey, getFileRowIdentity, isShortcutFile } from "../../utils/fileEntries";
 import { compareLocalizedStrings } from "../../utils/localeFormatting";
 import { getConnectionById, isConnectionReadOnly } from "./access";
 import { dispatchCompanionUri } from "./companionUriDispatch";
 import {
+  type ContentOperationReason,
   createContentItem,
   deleteContentItems,
   getCreateContentItemAvailability,
@@ -180,8 +183,24 @@ function getResponseStatus(error: unknown): number | undefined {
   return isApiError(error) ? error.response?.status : undefined;
 }
 
+function getNativeOpenUnavailableMessage(reason: ContentOperationReason, syncCapability?: NativeSmbEditCapability): string {
+  switch (reason) {
+    case "unsupported-platform":
+      return translate("fileBrowser.chrome.alerts.nativeSmbEditingUnsupported");
+    case "companion-unavailable":
+      return translate("fileBrowser.companionStatus.pairingHelp");
+    case "read-only":
+      return translate("fileBrowser.chrome.alerts.nativeOpenReadOnly");
+    case "automatic-sync-unavailable": {
+      const key = syncCapability?.state === "unavailable" ? getNativeSmbCapabilityReasonKey(syncCapability.code) : undefined;
+      return translate(key ?? "fileBrowser.chrome.alerts.nativeOpenSyncUnavailable");
+    }
+    default:
+      return translate("fileBrowser.chrome.alerts.fileFailure.unavailable");
+  }
+}
+
 function getNativeLaunchFailureReason(error: unknown): string {
-  if (error instanceof NativeOpenUnavailableError) return error.message;
   if (isApiError(error)) {
     const detail = error.response?.data?.detail;
     if (typeof detail === "string" && detail.trim()) return detail;
@@ -2963,15 +2982,19 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
         if (failure.kind === "missing" && targetItem.kind === "physical") {
           publishMissingPhysicalFile({ connectionId: targetItem.location.connectionId, path: targetItem.path });
         }
+        const unavailableMessage =
+          err instanceof NativeOpenUnavailableError
+            ? getNativeOpenUnavailableMessage(err.reason, contentOperationEnvironment.nativeSmbEditCapability)
+            : undefined;
         const isSmbTarget = targetItem.kind === "physical" && !isLocalDrive(targetItem.location.connectionId);
         if (isSmbTarget && onCompanionNativeOpenFeedback) {
-          onCompanionNativeOpenFeedback({
-            kind: "error",
-            reason: getNativeLaunchFailureReason(err),
-            unsupportedPlatformOrContract: err instanceof NativeOpenUnavailableError && err.reason === "unsupported-platform",
-          });
+          onCompanionNativeOpenFeedback(
+            unavailableMessage !== undefined
+              ? { kind: "unavailable", message: unavailableMessage }
+              : { kind: "error", reason: getNativeLaunchFailureReason(err) }
+          );
         } else {
-          if (!(err instanceof NativeOpenUnavailableError)) {
+          if (unavailableMessage === undefined) {
             failedNavigationRetryRef.current = () => {
               void openNativeFile(file, options, {
                 item: targetItem,
@@ -2982,7 +3005,7 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
           }
           if (targetItem.kind === "physical")
             identifyFailedTarget(targetItem.location.connectionId, targetItem.path, getFileToastSummary(failure.kind));
-          setError(err instanceof NativeOpenUnavailableError ? err.message : failure.message);
+          setError(unavailableMessage ?? failure.message);
         }
         logger.error(`Open in app failed: ${file.name}`, { error: err }, "companion");
       } finally {

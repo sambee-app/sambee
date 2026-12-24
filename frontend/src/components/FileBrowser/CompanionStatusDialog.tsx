@@ -30,7 +30,7 @@ import type {
   CompanionNativeEditStorageActionOutcome,
 } from "../../types/companionNativeEdit";
 import { isCompanionTimeoutError } from "../../utils/companionErrors";
-import { getActiveCompanionEditsById } from "../../utils/companionNativeEdit";
+import { getActiveCompanionEditsById, getNativeSmbCapabilityReasonKey } from "../../utils/companionNativeEdit";
 import { formatLocalizedNumber } from "../../utils/localeFormatting";
 import { ResponsiveDialogShell } from "../Dialog/ResponsiveDialogShell";
 import { FormSurface, formOutlinedControlSx } from "../Form/FormLayout";
@@ -106,18 +106,6 @@ const SUMMARY_REASON_KEYS = {
   waiting: "fileBrowser.companionStatus.summaryReasons.waiting",
   watching: "fileBrowser.companionStatus.summaryReasons.watching",
   ready: "fileBrowser.companionStatus.summaryReasons.ready",
-} as const;
-
-const CAPABILITY_REASON_KEYS = {
-  companion_server_update_required: "fileBrowser.companionStatus.capabilityReasons.companion_server_update_required",
-  server_contract_unsupported: "fileBrowser.companionStatus.capabilityReasons.server_contract_unsupported",
-  server_contract_invalid: "fileBrowser.companionStatus.capabilityReasons.server_contract_invalid",
-  server_contract_unavailable: "fileBrowser.companionStatus.capabilityReasons.server_contract_unavailable",
-  server_contract_redirected: "fileBrowser.companionStatus.capabilityReasons.server_contract_redirected",
-  companion_update_required: "fileBrowser.companionStatus.capabilityReasons.companion_update_required",
-  new_publications_disabled: "fileBrowser.companionStatus.capabilityReasons.new_publications_disabled",
-  receipt_lookup_unavailable: "fileBrowser.companionStatus.capabilityReasons.receipt_lookup_unavailable",
-  runtime_unavailable: "fileBrowser.companionStatus.capabilityReasons.runtime_unavailable",
 } as const;
 
 const STORAGE_REASON_KEYS = {
@@ -261,10 +249,7 @@ export function CompanionStatusDialog({
   };
 
   const localizeCapabilityReason = (reasonCode: string, fallback: string): string => {
-    if (reasonCode === "unsupported_platform") {
-      return t("fileBrowser.chrome.alerts.nativeSmbEditingUnsupported");
-    }
-    const key = lookupTranslationKey(CAPABILITY_REASON_KEYS, reasonCode);
+    const key = getNativeSmbCapabilityReasonKey(reasonCode);
     return key ? t(key) : fallback;
   };
 

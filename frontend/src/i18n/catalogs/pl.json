@@ -1237,6 +1237,8 @@
         "loadingConnections": "Wczytywanie połączeń…",
         "companionLaunchHint": "Wysłano żądanie edycji natywnej do Sambee Companion.",
         "nativeEditFailed": "Nie można rozpocząć edycji natywnej: {{reason}}.",
+        "nativeOpenReadOnly": "To połączenie jest tylko do odczytu. Otwórz plik w przeglądarce Sambee lub pobierz kopię.",
+        "nativeOpenSyncUnavailable": "Synchronizacja w tle jest niedostępna. Otwórz Synchronizację w tle, aby sprawdzić stan Companion.",
         "nativeSmbEditingUnsupported": "Natywna edycja SMB jest dostępna tylko w systemie Windows z zgodnym Sambee Companion. Otwórz plik w przeglądarce Sambee lub użyj obsługiwanego systemu.",
         "openCompanionStatus": "Otwórz stan synchronizacji w tle",
         "companionLifecycle": {

@@ -40,7 +40,10 @@ export type PaneId = "left" | "right";
 
 /** Whether the file browser shows one or two panes. */
 export type PaneMode = "single" | "dual";
-export type CompanionNativeOpenFeedback = { kind: "success" } | { kind: "error"; reason: string; unsupportedPlatformOrContract?: boolean };
+export type CompanionNativeOpenFeedback =
+  | { kind: "success" }
+  | { kind: "unavailable"; message: string }
+  | { kind: "error"; reason: string };
 
 export interface ViewInfo {
   connectionId?: string;
