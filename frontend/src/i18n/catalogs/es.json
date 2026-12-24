@@ -1258,7 +1258,7 @@
         "backendUnavailable": "Se perdió la conexión con el servidor. Puedes seguir usando la interfaz, pero es posible que no se puedan actualizar las vistas ni recibir cambios en tiempo real hasta que se restablezca la conexión.",
         "backendReconnecting": "Reconectando con el servidor. Las actualizaciones en tiempo real pueden tardar un momento.",
         "loadingConnections": "Cargando conexiones…",
-        "companionLaunchHint": "Solicitud de edición nativa enviada a Sambee Companion.",
+        "companionLaunchHint": "Solicitud enviada a Sambee Companion.",
         "nativeEditFailed": "No se pudo iniciar la edición nativa: {{reason}}.",
         "nativeOpenReadOnly": "Esta conexión es de solo lectura. Abra el archivo en un visor de Sambee o descargue una copia.",
         "nativeOpenSyncUnavailable": "La sincronización en segundo plano no está disponible. Abra el estado de sincronización en segundo plano para comprobar el estado de Companion.",

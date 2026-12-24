@@ -1242,7 +1242,7 @@
         "backendUnavailable": "De verbinding met de backend is verbroken. De huidige interface blijft beschikbaar, maar vernieuwen en live-updates kunnen mislukken totdat de verbinding is hersteld.",
         "backendReconnecting": "Opnieuw verbinden met de backend. Live-updates kunnen even vertraging oplopen.",
         "loadingConnections": "Verbindingen laden…",
-        "companionLaunchHint": "Verzoek voor native bewerking verzonden naar Sambee Companion.",
+        "companionLaunchHint": "Verzoek verzonden naar Sambee Companion.",
         "nativeEditFailed": "Native bewerking kan niet worden gestart: {{reason}}.",
         "nativeOpenReadOnly": "Deze verbinding is alleen-lezen. Open het bestand in een Sambee-viewer of download een kopie.",
         "nativeOpenSyncUnavailable": "Achtergrondsynchronisatie is niet beschikbaar. Open Achtergrondsynchronisatie om de status van Companion te controleren.",

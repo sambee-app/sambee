@@ -302,14 +302,16 @@ describe("Browser Component - Rendering", () => {
   });
 
   it.each([
-    ["success", undefined, "Native-edit request sent to Sambee Companion."],
+    ["success", undefined, "Request sent to Sambee Companion."],
     [
       "error",
       new Error("The Sambee server requires an automatic-sync update."),
       "Native edit could not start: The Sambee server requires an automatic-sync update.",
     ],
-  ] as const)("shows exact, actionable native-edit %s feedback with Companion status access", async (_kind, failure, expected) => {
+  ] as const)("shows the correct native-edit %s feedback", async (_kind, failure, expected) => {
     setCompanionDesktopPlatformForTesting("windows");
+    mockWindowsArchitecture("x86");
+    vi.mocked(api.getCompanionDownloads).mockResolvedValueOnce(windowsDownloads);
     const companionSpy = vi.spyOn(companionHook, "useCompanion").mockReturnValue({
       status: "paired",
       drives: [],
@@ -335,30 +337,53 @@ describe("Browser Component - Rendering", () => {
     const dispatch = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
     if (failure) vi.mocked(api.getCompanionUri).mockRejectedValue(failure);
     else vi.mocked(api.getCompanionUri).mockResolvedValue("sambee://open?token=opaque&nativeEditContract=1&mode=automatic-sync");
+    let unmount: (() => void) | undefined;
     try {
-      await renderBrowserAndFlush("/browse/smb/test-server-1");
-      const user = userEvent.setup();
-      await screen.findByText("readme.txt");
-      const list = screen.getByTestId("file-list-container");
-      list.focus();
-      fireEvent.keyDown(list, { key: "ArrowDown" });
-      await waitFor(() => expect(screen.getByRole("button", { name: "Folder: Pictures" })).toHaveAttribute("data-selected", "true"));
-      fireEvent.keyDown(list, { key: "ArrowDown" });
+      ({ unmount } = await renderBrowserAndFlush("/browse/smb/test-server-1"));
+      await screen.findByRole("button", { name: /^Background sync:/ });
+      fireEvent.click(await screen.findByRole("button", { name: "File: readme.txt" }));
       await waitFor(() => expect(screen.getByRole("button", { name: "File: readme.txt" })).toHaveAttribute("data-selected", "true"));
       const focused = document.activeElement;
-      fireEvent.keyDown(document, { key: "Enter", ctrlKey: true });
+      vi.useFakeTimers();
+      await act(async () => {
+        fireEvent.keyDown(document, { key: "Enter", ctrlKey: true });
+      });
 
-      expect(await screen.findByText(expected)).toBeInTheDocument();
+      expect(screen.getByText(expected)).toBeInTheDocument();
       expect(document.activeElement).toBe(focused);
       expect(screen.queryByText(/Opening in Sambee Companion/)).not.toBeInTheDocument();
-      const openStatus = screen.getByRole("button", { name: "Open background sync status" });
-      await user.click(openStatus);
-      expect(await screen.findByRole("dialog", { name: "Background Sync" })).toBeInTheDocument();
-      if (failure) expect(dispatch).not.toHaveBeenCalled();
-      else expect(dispatch).toHaveBeenCalledOnce();
+      if (failure) {
+        expect(dispatch).not.toHaveBeenCalled();
+        await act(async () => vi.advanceTimersByTime(3_000));
+        expect(screen.getByText(expected)).toBeInTheDocument();
+        await act(async () => {
+          fireEvent.click(screen.getByRole("button", { name: "Open background sync status" }));
+        });
+        expect(screen.getByRole("dialog", { name: "Background Sync" })).toBeInTheDocument();
+      } else {
+        expect(dispatch).toHaveBeenCalledOnce();
+        expect(screen.queryByRole("button", { name: "Open background sync status" })).not.toBeInTheDocument();
+        expect(screen.getByRole("button", { name: /^Background sync:/ })).toBeInTheDocument();
+
+        await act(async () => {
+          fireEvent(window, new Event("blur"));
+        });
+        await act(async () => vi.advanceTimersByTime(2_999));
+        expect(screen.getByText(expected)).toBeInTheDocument();
+        await act(async () => vi.advanceTimersByTime(1));
+        expect(screen.queryByText(expected)).not.toBeInTheDocument();
+        await act(async () => {
+          fireEvent(window, new Event("focus"));
+        });
+        expect(screen.queryByText(expected)).not.toBeInTheDocument();
+      }
     } finally {
+      unmount?.();
+      vi.useRealTimers();
+      dispatch.mockRestore();
       companionSpy.mockRestore();
       statusSpy.mockRestore();
+      vi.unstubAllGlobals();
       setCompanionDesktopPlatformForTesting(undefined);
     }
   });

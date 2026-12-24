@@ -1185,7 +1185,7 @@
   "fileBrowser.chrome.alerts.backendUnavailable": "a5bddba439c101a23b273fd2c4cdf3c4aff6f66a9de1bc22437e3ef424ed83cc",
   "fileBrowser.chrome.alerts.backendReconnecting": "ce660d179b43c3a2b4225272b2bd09bc72fedeb28d975d52dc205e034b362ea2",
   "fileBrowser.chrome.alerts.loadingConnections": "70156a6254533ed439bb22b7fe70b099b7d29fe61cb7aa4787fff45dda7ec27a",
-  "fileBrowser.chrome.alerts.companionLaunchHint": "0922110974d6fe6c046d9fdf8e4c207b24aff013cccd10f24d82003109e6d2c7",
+  "fileBrowser.chrome.alerts.companionLaunchHint": "255c43aa2de2c9cd17b9e38d28c5ba20ccfcac14dd3b42f9cea84133dc216fbd",
   "fileBrowser.chrome.alerts.nativeEditFailed": "3b27f048482b581331a669cecc68977e7ea9e5fc6d01c2d399f5f6f62d3ab62e",
   "fileBrowser.chrome.alerts.nativeOpenReadOnly": "76a1f29d9290b80040307a42397e567c45a30066efa8042a6bf568f681ae5629",
   "fileBrowser.chrome.alerts.nativeOpenSyncUnavailable": "54cae8988e3cb357bf777caf381705ce98d3d4cfb2e07ead0f8959ab08924128",

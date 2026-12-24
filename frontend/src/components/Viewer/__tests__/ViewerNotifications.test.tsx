@@ -307,6 +307,31 @@ describe("ViewerNotifications", () => {
     }
   });
 
+  it.each(["timer", "focus"])("drops an expired queued acknowledgment on %s without hiding a failure", async (trigger) => {
+    vi.useFakeTimers();
+    try {
+      const expiresAt = Date.now() + 3_000;
+      const onExpire = vi.fn();
+      const acknowledgment = { id: "launch", message: "Request sent", severity: "info" as const, expiresAt, onExpire };
+      renderWithStyles(<OperationNotificationProvider>{host([failure, acknowledgment])}</OperationNotificationProvider>);
+      expect(screen.getByRole("button", { name: "Next notification (1)" })).toBeInTheDocument();
+      expect(screen.queryByText(acknowledgment.message)).not.toBeInTheDocument();
+
+      if (trigger === "timer") await act(async () => vi.advanceTimersByTime(3_000));
+      else {
+        vi.setSystemTime(expiresAt);
+        fireEvent(window, new Event("focus"));
+      }
+      expect(onExpire).toHaveBeenCalledOnce();
+      expect(screen.getByRole("alert")).toHaveTextContent(failure.message);
+      expect(screen.queryByRole("button", { name: "Next notification (1)" })).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Close" }));
+      expect(screen.queryByText(acknowledgment.message)).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it.each(["hover", "focus"])("pauses expiry during %s interaction", async (interaction) => {
     vi.useFakeTimers();
     try {

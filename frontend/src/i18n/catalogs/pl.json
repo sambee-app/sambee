@@ -1235,7 +1235,7 @@
         "backendUnavailable": "Utracono połączenie z serwerem. Bieżący widok pozostaje dostępny, ale odświeżanie i aktualizacje na żywo mogą nie działać do czasu przywrócenia połączenia.",
         "backendReconnecting": "Ponowne łączenie z serwerem. Aktualizacje na żywo mogą być chwilowo opóźnione.",
         "loadingConnections": "Wczytywanie połączeń…",
-        "companionLaunchHint": "Wysłano żądanie edycji natywnej do Sambee Companion.",
+        "companionLaunchHint": "Wysłano żądanie do Sambee Companion.",
         "nativeEditFailed": "Nie można rozpocząć edycji natywnej: {{reason}}.",
         "nativeOpenReadOnly": "To połączenie jest tylko do odczytu. Otwórz plik w przeglądarce Sambee lub pobierz kopię.",
         "nativeOpenSyncUnavailable": "Synchronizacja w tle jest niedostępna. Otwórz Synchronizację w tle, aby sprawdzić stan Companion.",

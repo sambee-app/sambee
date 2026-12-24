@@ -1227,7 +1227,7 @@
         "backendUnavailable": "Anslutningen till servern bröts. Gränssnittet är fortfarande tillgängligt, men manuella och automatiska uppdateringar kan misslyckas tills anslutningen återställts.",
         "backendReconnecting": "Återansluter till servern. Automatiska uppdateringar kan fördröjas en stund.",
         "loadingConnections": "Läser in anslutningar…",
-        "companionLaunchHint": "Begäran om inbyggd redigering skickades till Sambee Companion.",
+        "companionLaunchHint": "Begäran skickades till Sambee Companion.",
         "nativeEditFailed": "Det gick inte att starta inbyggd redigering: {{reason}}.",
         "nativeOpenReadOnly": "Den här anslutningen är skrivskyddad. Öppna filen i en Sambee-visare eller hämta en kopia.",
         "nativeOpenSyncUnavailable": "Bakgrundssynkronisering är inte tillgänglig. Öppna status för bakgrundssynkronisering för att kontrollera Companion.",

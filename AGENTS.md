@@ -38,7 +38,8 @@
 
 - All end-user, admin, developer, and website docs live in `website/content/docs/`.
 - For all docs changes, follow the `docs-update` skill.
-- When updating "what's new" documents, focus on the benefit for the user/admin/customer. But don't bullshit. Be clear and point out what improved.
+- When updating "what's new" documents, focus on the benefit for the user/admin/customer.
+   - Be clear and point out what improved. In many cases, it will be helpful to know what the old behavior was, in order to understand the improvement.
 
 ## Dependencies
 

@@ -1223,7 +1223,7 @@
         "backendUnavailable": "백엔드 연결이 끊겼습니다. 현재 화면은 계속 사용할 수 있지만 연결이 복구될 때까지 새로 고침과 실시간 업데이트에 실패할 수 있습니다.",
         "backendReconnecting": "백엔드에 다시 연결하는 중입니다. 실시간 업데이트가 잠시 지연될 수 있습니다.",
         "loadingConnections": "연결을 불러오는 중…",
-        "companionLaunchHint": "Sambee Companion에 네이티브 편집 요청을 보냈습니다.",
+        "companionLaunchHint": "Sambee Companion에 요청을 보냈습니다.",
         "nativeEditFailed": "네이티브 편집을 시작할 수 없습니다: {{reason}}.",
         "nativeOpenReadOnly": "이 연결은 읽기 전용입니다. Sambee 뷰어에서 파일을 열거나 복사본을 다운로드하세요.",
         "nativeOpenSyncUnavailable": "백그라운드 동기화를 사용할 수 없습니다. 백그라운드 동기화 상태를 열어 Companion 상태를 확인하세요.",

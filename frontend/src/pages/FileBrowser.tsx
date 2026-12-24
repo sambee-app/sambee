@@ -229,6 +229,7 @@ const COMPANION_WEBSOCKET_RECONNECT_DELAY_MS = 5_000;
 const COMPANION_WEBSOCKET_CONNECT_TIMEOUT_MS = 15_000;
 const DIRECTORY_SUBSCRIPTION_ACK_TIMEOUT_MS = 30_000;
 const TRANSFER_NOTICE_AUTOHIDE_MS = NOTICE_DURATION_MS.information;
+const NATIVE_EDIT_ACKNOWLEDGMENT_MS = 3_000;
 
 const COMPANION_STATUS_QUERY_PARAM = "companion_status";
 const IGNORED_REALTIME_MESSAGE_TYPES = new Set(["subscribed", "unsubscribed"]);
@@ -692,6 +693,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
   const [nativeEditNotice, setNativeEditNotice] = useState<{
     feedback: CompanionNativeOpenFeedback;
     occurrence: number;
+    expiresAt?: number;
   } | null>(null);
   const [unavailableShortcutNotice, setUnavailableShortcutNotice] = useState<UnavailableShortcutNotice | null>(null);
   const [transferNotice, setTransferNotice] = useState("");
@@ -727,8 +729,13 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
   const nativeEditNoticeOccurrenceRef = React.useRef(0);
   const showCompanionNativeOpenFeedback = useCallback((feedback: CompanionNativeOpenFeedback) => {
     nativeEditNoticeOccurrenceRef.current += 1;
-    setNativeEditNotice({ feedback, occurrence: nativeEditNoticeOccurrenceRef.current });
+    setNativeEditNotice({
+      feedback,
+      occurrence: nativeEditNoticeOccurrenceRef.current,
+      expiresAt: feedback.kind === "success" ? Date.now() + NATIVE_EDIT_ACKNOWLEDGMENT_MS : undefined,
+    });
   }, []);
+  const dismissNativeEditNotice = () => setNativeEditNotice((current) => (current === nativeEditNotice ? null : current));
   const openCompanionStatus = useCallback((restoreFocusEl: HTMLElement | null) => {
     setCompanionStatusRestoreFocusEl(restoreFocusEl);
     setCompanionStatusDialogOpen(true);
@@ -5993,22 +6000,24 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
                             }),
                     severity: nativeEditNotice.feedback.kind === "success" ? "info" : "error",
                     duration: TRANSFER_NOTICE_AUTOHIDE_MS,
-                    action: (
-                      <Button
-                        color="inherit"
-                        size="small"
-                        onMouseDown={(event) => event.preventDefault()}
-                        onClick={(event) => openCompanionStatus(event.currentTarget)}
-                      >
-                        {t("fileBrowser.chrome.alerts.openCompanionStatus")}
-                      </Button>
-                    ),
-                    onExpire: () => setNativeEditNotice(null),
+                    expiresAt: nativeEditNotice.expiresAt,
+                    action:
+                      nativeEditNotice.feedback.kind === "success" ? undefined : (
+                        <Button
+                          color="inherit"
+                          size="small"
+                          onMouseDown={(event) => event.preventDefault()}
+                          onClick={(event) => openCompanionStatus(event.currentTarget)}
+                        >
+                          {t("fileBrowser.chrome.alerts.openCompanionStatus")}
+                        </Button>
+                      ),
+                    onExpire: dismissNativeEditNotice,
                   },
                 ]
               : []
           }
-          onDismiss={() => setNativeEditNotice(null)}
+          onDismiss={dismissNativeEditNotice}
         />
         <OperationNotifications
           notices={

@@ -8,6 +8,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useEffectEvent,
   useId,
   useRef,
   useState,
@@ -33,6 +34,8 @@ export interface OperationNotice {
   severity: keyof typeof NOTICE_PRIORITY;
   occurrence?: number;
   duration?: number;
+  /** Absolute deadline in epoch milliseconds, including time spent in the notification queue. */
+  expiresAt?: number;
   persistent?: boolean;
   content?: ReactNode;
   action?: ReactNode;
@@ -114,6 +117,10 @@ function noticeKey(notice: OperationNotice): string {
   return JSON.stringify([notice.failureKey ?? notice.id, notice.message, notice.occurrence ?? 0]);
 }
 
+function hasExpired(notice: OperationNotice, now: number): boolean {
+  return notice.expiresAt !== undefined && notice.expiresAt <= now;
+}
+
 export function OperationNotifications({
   notices,
   toolbarBackground,
@@ -177,37 +184,70 @@ function NotificationPresentation({
       return next.size === previous.size ? previous : next;
     });
   }, [activeKeys]);
-  const pending = notices
-    .filter((candidate) => !dismissed.has(noticeKey(candidate)))
+  const undismissed = notices.filter((candidate) => !dismissed.has(noticeKey(candidate)));
+  const now = Date.now();
+  const pending = undismissed
+    .filter((candidate) => !hasExpired(candidate, now))
     .sort(
       (left, right) =>
         Number(deferred.has(noticeKey(left))) - Number(deferred.has(noticeKey(right))) ||
         NOTICE_PRIORITY[left.severity] - NOTICE_PRIORITY[right.severity]
     );
   const notice = pending[0];
+  const restoreNoticeFocus = () => {
+    if (!document.activeElement?.closest(".MuiSnackbar-root")) return;
+    window.requestAnimationFrame(() => {
+      const scope = container ?? document.body;
+      const nextAction = scope.querySelector<HTMLElement>(".MuiSnackbar-root button");
+      const previous = returnFocus.current;
+      if (nextAction) nextAction.focus();
+      else if (
+        previous?.isConnected &&
+        !previous.closest('[aria-hidden="true"], [inert]') &&
+        (scope === document.body || scope.contains(previous))
+      )
+        previous.focus();
+      else if (scope !== document.body) scope.querySelector<HTMLElement>('button, [href], input, [tabindex="0"]')?.focus();
+    });
+  };
+  const expireDueNotices = useEffectEvent(() => {
+    const now = Date.now();
+    const expired = undismissed.filter((candidate) => hasExpired(candidate, now));
+    if (expired.length === 0) return;
+    if (!suppressed && notice && expired.includes(notice)) restoreNoticeFocus();
+    setDismissed((previous) => new Set([...previous, ...expired.map(noticeKey)]));
+    for (const candidate of expired) candidate.onExpire?.();
+  });
+  const nextDeadline = undismissed.reduce((earliest, candidate) => Math.min(earliest, candidate.expiresAt ?? Infinity), Infinity);
+  useEffect(() => {
+    if (nextDeadline === Infinity) return;
+    let timer: number | undefined;
+    const checkDeadline = () => {
+      window.clearTimeout(timer);
+      const remaining = nextDeadline - Date.now();
+      if (remaining <= 0) expireDueNotices();
+      else timer = window.setTimeout(checkDeadline, remaining);
+    };
+    checkDeadline();
+    // Check the deadline again when a browser resumes after delaying background timers.
+    window.addEventListener("focus", checkDeadline);
+    document.addEventListener("visibilitychange", checkDeadline);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("focus", checkDeadline);
+      document.removeEventListener("visibilitychange", checkDeadline);
+    };
+  }, [nextDeadline]);
+
   if (!notice || suppressed) return null;
   const key = noticeKey(notice);
   const hide = (notifyOwner: boolean) => {
-    const focusedNotice = document.activeElement?.closest(".MuiSnackbar-root");
+    restoreNoticeFocus();
     setDismissed((previous) => new Set([...previous, key]));
     if (notifyOwner) {
       notice.onDismiss?.();
       onDismiss?.(notice);
     } else notice.onExpire?.();
-    if (focusedNotice)
-      window.requestAnimationFrame(() => {
-        const scope = container ?? document.body;
-        const nextAction = scope.querySelector<HTMLElement>(".MuiSnackbar-root button");
-        const previous = returnFocus.current;
-        if (nextAction) nextAction.focus();
-        else if (
-          previous?.isConnected &&
-          !previous.closest('[aria-hidden="true"], [inert]') &&
-          (scope === document.body || scope.contains(previous))
-        )
-          previous.focus();
-        else if (scope !== document.body) scope.querySelector<HTMLElement>('button, [href], input, [tabindex="0"]')?.focus();
-      });
   };
   const dismiss = () => hide(true);
   const presentation = (
@@ -215,7 +255,7 @@ function NotificationPresentation({
       key={JSON.stringify([notice.id, notice.occurrence ?? 0])}
       open
       autoHideDuration={
-        notice.persistent
+        notice.persistent || notice.expiresAt !== undefined
           ? null
           : (notice.duration ?? (notice.severity === "info" ? NOTICE_DURATION_MS.information : NOTICE_DURATION_MS.failure))
       }
