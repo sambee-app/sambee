@@ -1643,7 +1643,7 @@ export const EN_TRANSLATIONS = {
           "Backend connection lost. The current UI remains available, but refreshes and live updates may fail until the connection returns.",
         backendReconnecting: "Reconnecting to backend. Live updates may be delayed for a moment.",
         loadingConnections: "Loading connections...",
-        companionLaunchHint: "Native-edit request sent to Sambee Companion.",
+        companionLaunchHint: "Request sent to Sambee Companion.",
         nativeEditFailed: "Native edit could not start: {{reason}}.",
         nativeOpenReadOnly: "This connection is read-only. Open the file in a Sambee viewer or download a copy.",
         nativeOpenSyncUnavailable: "Background sync is unavailable. Open Background Sync to check Companion status.",

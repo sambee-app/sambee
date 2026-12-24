@@ -1231,7 +1231,7 @@
         "backendUnavailable": "Connessione al backend persa. L’interfaccia attuale resta disponibile, ma i ricaricamenti e gli aggiornamenti in tempo reale potrebbero non funzionare finché la connessione non torna.",
         "backendReconnecting": "Riconnessione al backend. Gli aggiornamenti in tempo reale potrebbero subire un breve ritardo.",
         "loadingConnections": "Caricamento delle connessioni…",
-        "companionLaunchHint": "Richiesta di modifica nativa inviata a Sambee Companion.",
+        "companionLaunchHint": "Richiesta inviata a Sambee Companion.",
         "nativeEditFailed": "Impossibile avviare la modifica nativa: {{reason}}.",
         "nativeOpenReadOnly": "Questa connessione è di sola lettura. Apri il file in un visualizzatore di Sambee o scarica una copia.",
         "nativeOpenSyncUnavailable": "La sincronizzazione in background non è disponibile. Apri lo stato della sincronizzazione in background per verificare lo stato di Companion.",

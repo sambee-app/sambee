@@ -36,7 +36,7 @@ In the file list, open a file in a desktop app in any of these ways:
 - For file types without a built-in Sambee viewer, open the file normally and select **Open in native app** in **Choose Viewer**.
 - When touch selection is enabled, open the row's **More actions** menu and select **Open in native app** or **Choose native app**.
 
-Sambee sends the request to Companion. The browser message confirms only that Sambee sent the request. Select **Open background sync status** to check the edit and see any recovery action.
+For SMB files, a brief browser message confirms that Sambee sent the request to Companion. It does not confirm that the file opened. To check sync progress or find a recovery action, see [Check Sync Status](#check-sync-status).
 
 {{< admonition type="tip" >}}
 Allow the browser to open the `sambee://` link if it asks.
@@ -56,7 +56,7 @@ Only the selected working file syncs. Backups, temporary files, and **Save As** 
 
 ## Check Sync Status
 
-Open **Background Sync** from the file-browser toolbar or select **Open background sync status** in a Companion message.
+Open **Background Sync** from the file-browser toolbar or select **Open background sync status** in command search. Use command search in the compact layout, which has no toolbar button. The same action is also available in Companion error messages.
 
 If the browser is closed, open **Background Sync** from the Companion tray menu. You can also select **Open Background Sync** under **Native editing** in Companion Preferences.
 

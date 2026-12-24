@@ -2277,7 +2277,7 @@
         "backendUnavailable": "Connexion au serveur perdue. L’interface actuelle reste disponible, mais l’actualisation et les mises à jour en direct peuvent échouer jusqu’au rétablissement de la connexion.",
         "backendReconnecting": "Reconnexion au serveur. Les mises à jour en direct peuvent prendre un peu de retard.",
         "loadingConnections": "Chargement des connexions…",
-        "companionLaunchHint": "Demande d’édition native envoyée à Sambee Companion.",
+        "companionLaunchHint": "Demande envoyée à Sambee Companion.",
         "nativeEditFailed": "Impossible de démarrer l’édition native : {{reason}}.",
         "nativeOpenReadOnly": "Cette connexion est en lecture seule. Ouvrez le fichier dans une visionneuse Sambee ou téléchargez une copie.",
         "nativeOpenSyncUnavailable": "La synchronisation en arrière-plan est indisponible. Ouvrez Synchronisation en arrière-plan pour vérifier l’état de Companion.",

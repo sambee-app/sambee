@@ -49,7 +49,7 @@ describe("frontend i18n", () => {
     expect(translate("fileBrowser.commands.items.openInViewerPicker.title")).toBe("Choose Sambee Viewer For Focused File");
     expect(translate("fileBrowser.row.openInCompanionApp")).toBe("Open in native app");
     expect(translate("fileBrowser.row.openInBrowserViewer")).toBe("Open in Sambee");
-    expect(translate("fileBrowser.chrome.alerts.companionLaunchHint")).toBe("Native-edit request sent to Sambee Companion.");
+    expect(translate("fileBrowser.chrome.alerts.companionLaunchHint")).toBe("Request sent to Sambee Companion.");
     expect(translate("fileBrowser.chrome.alerts.nativeSmbEditingUnsupported")).toBe(
       "Native SMB editing is available only on Windows with a compatible Sambee Companion. Open the file in a Sambee viewer or use a supported system."
     );

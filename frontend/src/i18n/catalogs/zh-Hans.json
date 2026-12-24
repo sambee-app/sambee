@@ -1483,7 +1483,7 @@
         "backendUnavailable": "与后端的连接已断开。当前界面仍可使用，但在连接恢复前，刷新和实时更新可能失败。",
         "backendReconnecting": "正在重新连接后端。实时更新可能会暂时延迟。",
         "loadingConnections": "正在加载连接…",
-        "companionLaunchHint": "已将原生编辑请求发送到 Sambee Companion。",
+        "companionLaunchHint": "已将请求发送到 Sambee Companion。",
         "nativeEditFailed": "无法启动原生编辑：{{reason}}。",
         "nativeOpenReadOnly": "此连接为只读连接。请在 Sambee 查看器中打开文件，或下载一份副本。",
         "nativeOpenSyncUnavailable": "后台同步不可用。请打开后台同步状态以检查 Companion 的状态。",

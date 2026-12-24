@@ -1223,7 +1223,7 @@
         "backendUnavailable": "バックエンドへの接続が切断されました。現在の画面は引き続き利用できますが、接続が復旧するまで手動更新や自動更新に失敗する場合があります。",
         "backendReconnecting": "バックエンドに再接続しています。自動更新が一時的に遅れる場合があります。",
         "loadingConnections": "接続を読み込み中…",
-        "companionLaunchHint": "ネイティブ編集リクエストを Sambee Companion に送信しました。",
+        "companionLaunchHint": "リクエストを Sambee Companion に送信しました。",
         "nativeEditFailed": "ネイティブ編集を開始できませんでした: {{reason}}。",
         "nativeOpenReadOnly": "この接続は読み取り専用です。ファイルを Sambee のビューアーで開くか、コピーをダウンロードしてください。",
         "nativeOpenSyncUnavailable": "バックグラウンド同期は利用できません。バックグラウンド同期の状態を開いて、Companion の状態を確認してください。",
