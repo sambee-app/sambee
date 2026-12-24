@@ -301,6 +301,42 @@ describe("Browser Component - Rendering", () => {
     }
   });
 
+  it("shows Background Sync for a paired Companion when the installer lookup fails", async () => {
+    setCompanionDesktopPlatformForTesting("windows");
+    mockWindowsArchitecture("x86");
+    const error = new Error("Installer metadata unavailable");
+    vi.mocked(api.getCompanionDownloads).mockRejectedValueOnce(error);
+    const warnSpy = vi.spyOn(logger, "warn");
+    const companionSpy = vi.spyOn(companionHook, "useCompanion").mockReturnValue({
+      status: "paired",
+      drives: [],
+      loading: false,
+      initiatePairing: vi.fn(),
+      confirmPairing: vi.fn(),
+      refresh: vi.fn().mockResolvedValue(undefined),
+      refreshFresh: vi.fn().mockResolvedValue({ ok: true, drives: [], status: "paired" }),
+    });
+    let unmount: (() => void) | undefined;
+    try {
+      ({ unmount } = await renderBrowserAndFlush("/browse/smb/test-server-1"));
+      await waitFor(() =>
+        expect(warnSpy).toHaveBeenCalledWith("Could not determine Companion installer availability", { error }, "companion")
+      );
+      expect(screen.getByRole("button", { name: /^Background sync:/ })).toBeInTheDocument();
+
+      const user = userEvent.setup();
+      await user.keyboard("{Control>}p{/Control}");
+      await user.type(await screen.findByPlaceholderText("Run a command"), "companion status");
+      expect(await screen.findByText("Open background sync status", { exact: true })).toBeInTheDocument();
+    } finally {
+      unmount?.();
+      companionSpy.mockRestore();
+      warnSpy.mockRestore();
+      vi.unstubAllGlobals();
+      setCompanionDesktopPlatformForTesting(undefined);
+    }
+  });
+
   it.each([
     ["success", undefined, "Request sent to Sambee Companion."],
     [

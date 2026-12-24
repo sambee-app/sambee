@@ -195,8 +195,10 @@ function NotificationPresentation({
     );
   const notice = pending[0];
   const restoreNoticeFocus = () => {
-    if (!document.activeElement?.closest(".MuiSnackbar-root")) return;
+    const focused = document.activeElement;
+    if (!focused?.closest(".MuiSnackbar-root")) return;
     window.requestAnimationFrame(() => {
+      if (focused.isConnected) return;
       const scope = container ?? document.body;
       const nextAction = scope.querySelector<HTMLElement>(".MuiSnackbar-root button");
       const previous = returnFocus.current;
@@ -214,7 +216,7 @@ function NotificationPresentation({
     const now = Date.now();
     const expired = undismissed.filter((candidate) => hasExpired(candidate, now));
     if (expired.length === 0) return;
-    if (!suppressed && notice && expired.includes(notice)) restoreNoticeFocus();
+    restoreNoticeFocus();
     setDismissed((previous) => new Set([...previous, ...expired.map(noticeKey)]));
     for (const candidate of expired) candidate.onExpire?.();
   });

@@ -332,6 +332,56 @@ describe("ViewerNotifications", () => {
     }
   });
 
+  it.each([
+    ["Next notification (1)", "Retry"],
+    ["Close", "Close"],
+  ])("keeps focus in the error when a queued notice expires with focus on %s", async (initialButton, expectedButton) => {
+    vi.useFakeTimers();
+    try {
+      const acknowledgment: ViewerNotice = { id: "launch", message: "Request sent", severity: "info", expiresAt: Date.now() + 3_000 };
+      renderWithStyles(
+        <OperationNotificationProvider>{host([{ ...failure, onRetry: vi.fn() }, acknowledgment])}</OperationNotificationProvider>
+      );
+      const alert = within(screen.getByRole("alert"));
+      const expectedFocus = alert.getByRole("button", { name: expectedButton });
+      act(() => alert.getByRole("button", { name: initialButton }).focus());
+
+      await act(async () => vi.advanceTimersByTime(3_000));
+      await act(async () => vi.advanceTimersByTime(100));
+
+      expect(alert.queryByRole("button", { name: "Next notification (1)" })).not.toBeInTheDocument();
+      expect(expectedFocus).toHaveFocus();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("returns focus to the previous control when the focused acknowledgment expires", async () => {
+    vi.useFakeTimers();
+    try {
+      const acknowledgment: ViewerNotice = { id: "launch", message: "Request sent", severity: "info", expiresAt: Date.now() + 3_000 };
+      renderWithStyles(
+        <OperationNotificationProvider>
+          <input aria-label="Editor" />
+          {host([acknowledgment])}
+        </OperationNotificationProvider>
+      );
+      const editor = screen.getByRole("textbox", { name: "Editor" });
+      act(() => {
+        editor.focus();
+        within(screen.getByRole("status")).getByRole("button", { name: "Close" }).focus();
+      });
+
+      await act(async () => vi.advanceTimersByTime(3_000));
+      await act(async () => vi.advanceTimersByTime(100));
+
+      expect(screen.queryByRole("status")).not.toBeInTheDocument();
+      expect(editor).toHaveFocus();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it.each(["hover", "focus"])("pauses expiry during %s interaction", async (interaction) => {
     vi.useFakeTimers();
     try {

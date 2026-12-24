@@ -720,7 +720,9 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
     }
   }, [companion.drives]);
   const companionNativeEdit = useCompanionNativeEditStatus(companion, isCompanionDesktopPlatform());
-  const companionStatusAvailable = useCompanionStatusAvailability();
+  const companionInstallerAvailable = useCompanionStatusAvailability();
+  const companionDetected = companion.status !== "unavailable" && companion.status !== "detecting";
+  const companionStatusAvailable = companionInstallerAvailable || companionDetected;
   const nativeSmbEditAvailability =
     companionNativeEdit.nativeSmbEditCapability.state === "checking" &&
     (!companionNativeEdit.scope || companionNativeEdit.status.status !== "checking")
