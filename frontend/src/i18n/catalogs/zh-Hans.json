@@ -1800,6 +1800,8 @@
       "chooseBrowserViewer": "选择 Sambee 查看器",
       "openInNativeApp": "在本机应用中打开",
       "chooseNativeApp": "选择本机应用",
+      "nativeOpenArchiveMember": "要在桌面应用中打开此文件，请先从归档中解压该文件。",
+      "nativeOpenSearchResult": "要在桌面应用中打开此文件，请先打开其所在文件夹，然后重试。",
       "itemTypes": {
         "folder": "文件夹",
         "file": "文件"

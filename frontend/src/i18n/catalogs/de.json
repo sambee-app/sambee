@@ -1551,6 +1551,8 @@
       "chooseBrowserViewer": "Sambee-Dateiansicht auswählen",
       "openInNativeApp": "In Desktop-Anwendung öffnen",
       "chooseNativeApp": "Desktop-Anwendung auswählen",
+      "nativeOpenArchiveMember": "Entpacken Sie diese Datei zuerst, um sie in einer Desktop-Anwendung zu öffnen.",
+      "nativeOpenSearchResult": "Öffnen Sie den Ordner, in dem diese Datei liegt, und versuchen Sie erneut, sie in einer Desktop-Anwendung zu öffnen.",
       "itemTypes": {
         "folder": "Ordner",
         "file": "Datei"

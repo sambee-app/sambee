@@ -369,7 +369,7 @@ export interface UseFileBrowserPaneReturn {
   rowVirtualizer: Virtualizer<HTMLDivElement, Element>;
 
   // ── Navigation Handlers ────────────────────────────────────────────────
-  handleFileClick: (file: FileEntry, index?: number) => void;
+  handleFileClick: (file: FileEntry, index?: number, mode?: BrowserOpenMode) => void;
   handleConnectionChange: (connectionId: string) => void;
   handleNavigateDown: (e?: KeyboardEvent) => void;
   handleArrowUp: (e?: KeyboardEvent) => void;

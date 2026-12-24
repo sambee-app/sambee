@@ -1971,6 +1971,8 @@
       "openInBrowserViewer": "Openen in Sambee",
       "chooseBrowserViewer": "Sambee-viewer kiezen",
       "chooseNativeApp": "Lokale app kiezen",
+      "nativeOpenArchiveMember": "Pak dit bestand eerst uit het archief uit om het in een lokale app te openen.",
+      "nativeOpenSearchResult": "Open de map waarin dit bestand staat en probeer het opnieuw in een lokale app te openen.",
       "shortcutSuffix": " (snelkoppeling)",
       "shortcutTargetSuffix": " (doel van snelkoppeling: {{target}})",
       "unsavedLocalDraft": "Niet-opgeslagen lokaal concept beschikbaar",

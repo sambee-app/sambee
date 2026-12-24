@@ -2698,7 +2698,10 @@ describe("useFileBrowserPane", () => {
     });
   });
 
-  it("opens a resolved local link target with the native app", async () => {
+  it.each([
+    ["associated-native-app", false],
+    ["force-native-picker", true],
+  ] as const)("opens a clicked local link target with %s", async (mode, forcePicker) => {
     const localConnection = { ...requireTestValue(mockConnections[0]), id: "local-drive:c", slug: "c", type: "local" };
     const link = {
       name: "Report.lnk",
@@ -2737,11 +2740,57 @@ describe("useFileBrowserPane", () => {
     await waitFor(() => {
       expect(result.current.connectionId).toBe("local-drive:c");
     });
-    await act(async () => {
-      await result.current.handleOpenInAppForFile(link, 0);
-    });
+    act(() => result.current.handleFileClick(link, 0, mode));
 
-    expect(api.openLocalFile).toHaveBeenCalledWith("local-drive:d", "Reports/quarterly.docx", { forcePicker: false });
+    await waitFor(() =>
+      expect(api.openLocalFile).toHaveBeenCalledExactlyOnceWith("local-drive:d", "Reports/quarterly.docx", { forcePicker })
+    );
+    expect(result.current.viewInfo).toBeNull();
+  });
+
+  it.each([
+    ["associated-native-app", false],
+    ["force-native-picker", true],
+  ] as const)("opens a clicked SMB archive file with %s but does not launch its member", async (mode, forcePicker) => {
+    setCompanionDesktopPlatformForTesting("windows");
+    const archive = { name: "backup.zip", path: "Archives/backup.zip", type: FileType.FILE, is_readable: true, is_hidden: false };
+    vi.mocked(api.listDirectory).mockResolvedValue({ path: "Archives", total: 1, items: [archive] });
+    vi.mocked(api.listArchiveDirectory).mockResolvedValue({
+      archive: { path: archive.path, size: 1 },
+      path: "",
+      items: [{ name: "notes.txt", path: "notes.txt", type: FileType.FILE, state: "readable", is_hidden: false }],
+      page_size: 100,
+    });
+    vi.mocked(api.getCompanionUri).mockResolvedValue("sambee://open?token=opaque&nativeEditContract=1&mode=automatic-sync");
+    const dispatch = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
+    const { result } = renderHook(
+      () =>
+        useFileBrowserPane({
+          rowHeight: 40,
+          connections: mockConnections,
+          storageRegistry: createSmbStorageRegistry(),
+          isCompanionPaired: true,
+          nativeSmbEditCapability: { state: "supported", contractVersion: 1, reason: "Supported" },
+        }),
+      { wrapper }
+    );
+    act(() => result.current.applyLocation("conn-1", "Archives"));
+    await waitFor(() => expect(result.current.sortedFiles[0]?.name).toBe("backup.zip"));
+    const row = requireTestValue(result.current.sortedFiles[0]);
+    act(() => result.current.handleFileClick(row, 0, mode));
+
+    await waitFor(() => expect(dispatch).toHaveBeenCalledOnce());
+    expect(api.getCompanionUri).toHaveBeenCalledExactlyOnceWith("conn-1", archive.path, expect.any(String), { forcePicker });
+    expect(result.current.archiveLocation).toBeNull();
+    expect(api.listArchiveDirectory).not.toHaveBeenCalled();
+
+    act(() => result.current.handleFileClick(row, 0, "force-viewer-picker"));
+    await waitFor(() => expect(result.current.sortedFiles[0]?.name).toBe("notes.txt"));
+    expect(result.current.browserViewerPickerState).toBeNull();
+    act(() => result.current.handleFileClick(requireTestValue(result.current.sortedFiles[0]), 0, mode));
+    expect(result.current.notification?.message).toMatch(/extract it from the archive first/i);
+    expect(api.getCompanionUri).toHaveBeenCalledTimes(1);
+    expect(result.current.viewInfo).toBeNull();
   });
 
   it("reports SMB success only after dispatching the obtained Companion URI", async () => {
@@ -2822,14 +2871,18 @@ describe("useFileBrowserPane", () => {
     await waitFor(() => expect(result.current.sortedFiles).toHaveLength(3));
     const file = requireTestValue(result.current.sortedFiles.find((candidate) => candidate.type === FileType.FILE));
 
-    await act(async () => result.current.handleOpenInAppForFile(file, 2));
+    act(() => result.current.handleFileClick(file, 2, "associated-native-app"));
 
-    expect(feedback).toHaveBeenCalledWith({
-      kind: "error",
-      reason: NATIVE_SMB_UNSUPPORTED_PLATFORM_MESSAGE,
-      unsupportedPlatformOrContract: true,
-    });
+    await waitFor(() =>
+      expect(feedback).toHaveBeenCalledWith({
+        kind: "error",
+        reason: NATIVE_SMB_UNSUPPORTED_PLATFORM_MESSAGE,
+        unsupportedPlatformOrContract: true,
+      })
+    );
     expect(api.getCompanionUri).not.toHaveBeenCalled();
+    expect(result.current.viewInfo).toBeNull();
+    expect(result.current.browserViewerPickerState).toBeNull();
   });
 
   it("shows a link-resolution error without opening the source file", async () => {

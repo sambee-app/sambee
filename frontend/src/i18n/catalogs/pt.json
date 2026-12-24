@@ -1993,6 +1993,8 @@
       "openInBrowserViewer": "Abrir no Sambee",
       "chooseBrowserViewer": "Escolher visualizador do Sambee",
       "chooseNativeApp": "Escolher aplicação nativa",
+      "nativeOpenArchiveMember": "Para abrir este arquivo numa aplicação de ambiente de trabalho, extraia-o primeiro do arquivo compactado.",
+      "nativeOpenSearchResult": "Para abrir este arquivo numa aplicação de ambiente de trabalho, abra a pasta que o contém e tente novamente.",
       "shortcutSuffix": " (atalho)",
       "shortcutTargetSuffix": " (destino do atalho: {{target}})",
       "unsavedLocalDraft": "Rascunho local não salvo disponível",

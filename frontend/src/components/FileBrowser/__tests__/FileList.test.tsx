@@ -59,15 +59,15 @@ describe("FileList", () => {
     );
     const { rerender } = render(renderList(new Set([file.path])));
     const row = screen.getByRole("button", { name: /readme.txt/i });
-    fireEvent.click(row, { detail: 1 });
+    fireEvent.click(row, { detail: 1, shiftKey: true });
     expect(onClearSelection).toHaveBeenCalledTimes(1);
     expect(onFileClick).not.toHaveBeenCalled();
 
     rerender(renderList(new Set()));
     fireEvent.click(row, { detail: 2 });
     expect(onFileClick).not.toHaveBeenCalled();
-    fireEvent.click(row, { detail: 1 });
-    expect(onFileClick).toHaveBeenCalledWith(file, 0);
+    fireEvent.click(row, { detail: 1, shiftKey: true });
+    expect(onFileClick).toHaveBeenCalledExactlyOnceWith(file, 0, "force-viewer-picker");
 
     rerender(renderList(new Set([file.path])));
     fireEvent.click(screen.getByTestId("virtual-list"));
@@ -243,7 +243,7 @@ describe("FileList", () => {
     );
 
     const row = screen.getByRole("button", { name: /file: readme\.txt/i });
-    fireEvent.click(row);
+    fireEvent.click(row, { detail: 1, shiftKey: true });
 
     expect(row).toHaveAttribute("aria-pressed", "true");
     expect(row.closest("[data-index='0']")).toHaveStyle({ height: "48px" });

@@ -1,10 +1,11 @@
 // Load the shared Vitest mocks before modules that use them.
 import "./FileBrowser-interactions.setup";
 
-import { screen, waitFor } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import api from "../../services/api";
+import { requireTestValue } from "../../test/helpers/assertions";
 import { createMockCurrentUserSettings } from "../../test/helpers/mockFactories";
 import { FileType } from "../../types";
 import { renderBrowserAndFlush } from "./FileBrowser.test.utils";
@@ -199,6 +200,46 @@ describe("Browser Component - Interactions", () => {
         expect(screen.queryByRole("dialog", { name: "Choose Viewer" })).not.toBeInTheDocument();
         expect(screen.getByTestId("file-list-container")).toHaveFocus();
         expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+      });
+    });
+
+    it("chooses a viewer for the Shift-clicked file in the other pane and restores focus to that list", async () => {
+      const user = userEvent.setup();
+      vi.mocked(api.listDirectory).mockImplementation(async (_connection, path = "") => ({
+        path,
+        items: ["guide.pdf", "report.pdf"].map((name) => ({
+          name,
+          path: path ? `${path}/${name}` : name,
+          type: FileType.FILE,
+          mime_type: "application/pdf",
+          is_readable: true,
+          is_hidden: false,
+        })),
+        total: 2,
+      }));
+      vi.mocked(api.getCurrentUserSettings).mockResolvedValue(
+        createMockCurrentUserSettings({
+          browser: { ...createMockCurrentUserSettings().browser, viewer_associations: { "mime:application/pdf": "pdf" } },
+        })
+      );
+      const { container } = await renderBrowserAndFlush("/browse/smb/test-server-1?p2=smb/test-server-2/Documents");
+      const leftList = requireTestValue(container.querySelector<HTMLElement>('[data-pane-id="left"] [data-testid="file-list-container"]'));
+      const rightList = requireTestValue(
+        container.querySelector<HTMLElement>('[data-pane-id="right"] [data-testid="file-list-container"]')
+      );
+      await user.click(leftList);
+      expect(leftList).toHaveFocus();
+
+      await user.keyboard("{Shift>}");
+      await user.click(await within(rightList).findByRole("button", { name: "File: report.pdf" }));
+      await user.keyboard("{/Shift}");
+
+      const picker = await screen.findByRole("dialog", { name: "Choose Viewer" });
+      expect(within(picker).getByRole("textbox", { name: "File to open" })).toHaveValue("report.pdf");
+      await user.keyboard("{Escape}");
+      await waitFor(() => {
+        expect(screen.queryByRole("dialog", { name: "Choose Viewer" })).not.toBeInTheDocument();
+        expect(rightList).toHaveFocus();
       });
     });
 

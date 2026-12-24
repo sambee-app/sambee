@@ -1073,6 +1073,8 @@
   "fileBrowser.row.chooseBrowserViewer": "d516934f927ab7d1178614500f408bd6d6d5477212bf8998c4b61ed5f037555d",
   "fileBrowser.row.openInNativeApp": "5ede52b1354f575d8cc03003a75e361af87beb27f5fb2f0c1b757a1452018450",
   "fileBrowser.row.chooseNativeApp": "6491d9fe1c5fe16fe0b6e0ea438f3b82037c2337e4dc04ebef737a72edda3691",
+  "fileBrowser.row.nativeOpenArchiveMember": "3c525b0c3b70c1da14535ce0625cffd2edec59a190501e25bfcb0c6f518c19d4",
+  "fileBrowser.row.nativeOpenSearchResult": "24dbad686046a669d688d07fcd96d1fa71d3098a71745fbc22f67a9eb60de719",
   "fileBrowser.row.itemTypes.folder": "87fd7384c9876e84bc38e9a0c53abf6eedc2ac0107b317026225381a097e89ba",
   "fileBrowser.row.itemTypes.file": "d5846f526d9e0cc1d0740021a655f89c9cff5cd85b2a5f08e3d242425d196628",
   "fileBrowser.row.shortcutSuffix": "d2d211b49afd727abbfacbbf3144a2a475bc437864b792b247717a3115278af8",

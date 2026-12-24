@@ -1668,6 +1668,8 @@
       "chooseBrowserViewer": "Elegir visor de Sambee",
       "openInNativeApp": "Abrir en aplicación nativa",
       "chooseNativeApp": "Elegir aplicación nativa",
+      "nativeOpenArchiveMember": "Para abrir este archivo en una aplicación de escritorio, extráelo primero del archivo comprimido.",
+      "nativeOpenSearchResult": "Para abrir este archivo en una aplicación de escritorio, abre la carpeta que lo contiene y vuelve a intentarlo.",
       "itemTypes": {
         "folder": "Carpeta",
         "file": "Archivo"

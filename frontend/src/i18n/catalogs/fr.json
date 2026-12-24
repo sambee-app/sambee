@@ -1798,6 +1798,8 @@
       "chooseBrowserViewer": "Choisir un outil de visualisation Sambee",
       "openInNativeApp": "Ouvrir dans une application native",
       "chooseNativeApp": "Choisir une application native",
+      "nativeOpenArchiveMember": "Pour ouvrir ce fichier dans une application de bureau, extrayez-le d’abord de l’archive.",
+      "nativeOpenSearchResult": "Pour ouvrir ce fichier dans une application de bureau, ouvrez le dossier qui le contient et réessayez.",
       "itemTypes": {
         "folder": "Dossier",
         "file": "Fichier"

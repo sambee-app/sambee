@@ -1641,6 +1641,8 @@
       "chooseBrowserViewer": "Scegli il visualizzatore Sambee",
       "openInNativeApp": "Apri nell’app nativa",
       "chooseNativeApp": "Scegli l’app nativa",
+      "nativeOpenArchiveMember": "Per aprire questo file in un’app desktop, estrailo prima dall’archivio.",
+      "nativeOpenSearchResult": "Per aprire questo file in un’app desktop, apri la cartella che lo contiene e riprova.",
       "itemTypes": {
         "folder": "Cartella",
         "file": "File"

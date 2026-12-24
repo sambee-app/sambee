@@ -1597,6 +1597,8 @@
       "chooseBrowserViewer": "Sambee 뷰어 선택",
       "openInNativeApp": "데스크톱 앱에서 열기",
       "chooseNativeApp": "데스크톱 앱 선택",
+      "nativeOpenArchiveMember": "이 파일을 데스크톱 앱에서 열려면 먼저 압축 파일에서 추출하세요.",
+      "nativeOpenSearchResult": "이 파일을 데스크톱 앱에서 열려면 파일이 있는 폴더를 열고 다시 시도하세요.",
       "itemTypes": {
         "folder": "폴더",
         "file": "파일"

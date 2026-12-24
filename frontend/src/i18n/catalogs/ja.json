@@ -1597,6 +1597,8 @@
       "chooseBrowserViewer": "Sambee ビューアーを選択",
       "openInNativeApp": "ネイティブアプリで開く",
       "chooseNativeApp": "ネイティブアプリを選択",
+      "nativeOpenArchiveMember": "このファイルをデスクトップアプリで開くには、まずアーカイブから展開してください。",
+      "nativeOpenSearchResult": "このファイルをデスクトップアプリで開くには、ファイルがあるフォルダーを開いてから、もう一度お試しください。",
       "itemTypes": {
         "folder": "フォルダー",
         "file": "ファイル"

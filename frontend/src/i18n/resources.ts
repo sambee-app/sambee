@@ -1447,6 +1447,8 @@ export const EN_TRANSLATIONS = {
       chooseBrowserViewer: "Choose Sambee viewer",
       openInNativeApp: "Open in native app",
       chooseNativeApp: "Choose native app",
+      nativeOpenArchiveMember: "To open this file in a desktop app, extract it from the archive first.",
+      nativeOpenSearchResult: "To open this file in a desktop app, open its containing folder and try again.",
       itemTypes: {
         folder: "Folder",
         file: "File",

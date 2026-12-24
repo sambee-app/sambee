@@ -1,4 +1,4 @@
-import { FileType } from "../../types";
+import { type FileEntry, FileType } from "../../types";
 import { getCompatibleViewerIds } from "../../utils/FileTypeRegistry";
 import { type ContentOperationEnvironment, getNativeOpenAvailability } from "./contentOperations";
 import type { BrowserItem } from "./contentProviders";
@@ -17,13 +17,17 @@ interface ItemActionAvailabilityInput {
   environment: ContentOperationEnvironment;
 }
 
+export function isFileActionTarget(entry: FileEntry): boolean {
+  return entry.type === FileType.FILE && entry.link_target?.target?.type !== FileType.DIRECTORY;
+}
+
 export function getItemActionAvailability({
   item,
   nativeAppCapability,
   isCompanionPaired,
   environment,
 }: ItemActionAvailabilityInput): ItemActionAvailability {
-  if (!item || item.entry.type !== FileType.FILE || item.entry.link_target?.target?.type === FileType.DIRECTORY) {
+  if (!item || !isFileActionTarget(item.entry)) {
     return {
       canOpenInBrowserViewer: false,
       canChooseBrowserViewer: false,

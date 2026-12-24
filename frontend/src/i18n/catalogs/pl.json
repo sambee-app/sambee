@@ -1663,6 +1663,8 @@
       "chooseBrowserViewer": "Wybierz podgląd Sambee",
       "openInNativeApp": "Otwórz w aplikacji systemowej",
       "chooseNativeApp": "Wybierz aplikację systemową",
+      "nativeOpenArchiveMember": "Aby otworzyć ten plik w aplikacji systemowej, najpierw wypakuj go z archiwum.",
+      "nativeOpenSearchResult": "Aby otworzyć ten plik w aplikacji systemowej, otwórz folder, który go zawiera, i spróbuj ponownie.",
       "itemTypes": {
         "folder": "Folder",
         "file": "Plik"
