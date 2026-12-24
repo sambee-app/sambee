@@ -1,0 +1,87 @@
+{{/* Purpose: Render a self-hosted demo video from website/assets/videos/ with fingerprinted MP4/WebM and optional WebP poster. */}}
+{{- $src := .Src | default "" -}}
+{{- $poster := .Poster | default "" -}}
+{{- $caption := .Caption | default "" -}}
+{{- $ariaLabel := .AriaLabel | default (.Title | default "") -}}
+{{- $class := .Class | default "" -}}
+{{- $autoplay := .Autoplay | default false -}}
+{{- $fallbackText := .FallbackText | default "Your browser does not support HTML5 video." -}}
+
+{{- $videoPath := strings.TrimPrefix "/" $src -}}
+{{- if not $videoPath -}}
+  {{- errorf "components/demo-video.html requires a non-empty Src path." -}}
+{{- end -}}
+
+{{- $video := resources.Get $videoPath -}}
+{{- if not $video -}}
+  {{- errorf "Missing video asset %q referenced by components/demo-video.html." $videoPath -}}
+{{- end -}}
+
+{{- $videoExt := path.Ext $video.Name | lower -}}
+{{- $mimeTypes := dict ".mp4" "video/mp4" ".webm" "video/webm" -}}
+{{- $mimeType := index $mimeTypes $videoExt -}}
+{{- if not $mimeType -}}
+  {{- errorf "Unsupported video extension %q for %q in components/demo-video.html. Use .mp4 or .webm." $videoExt $videoPath -}}
+{{- end -}}
+
+{{- $fingerprintedVideo := $video | fingerprint -}}
+
+{{- $posterUrl := "" -}}
+{{- $posterWidth := 0 -}}
+{{- $posterHeight := 0 -}}
+{{- $posterPath := strings.TrimPrefix "/" $poster -}}
+{{- if $posterPath -}}
+  {{- $posterImage := resources.Get $posterPath -}}
+  {{- if not $posterImage -}}
+    {{- errorf "Missing poster image %q referenced by components/demo-video.html." $posterPath -}}
+  {{- end -}}
+  {{- $posterWidth = $posterImage.Width -}}
+  {{- $posterHeight = $posterImage.Height -}}
+  {{- $posterExt := path.Ext $posterImage.Name | lower -}}
+  {{- if eq $posterExt ".svg" -}}
+    {{- $posterUrl = ($posterImage | fingerprint).RelPermalink -}}
+  {{- else -}}
+    {{- $posterStem := path.Base $posterImage.Name | replaceRE `\.[^.]+$` "" -}}
+    {{- $posterDir := path.Dir $posterPath -}}
+    {{- $preferredWidths := slice 1280 1000 1704 852 744 500 372 $posterWidth -}}
+    {{- range $targetWidth := $preferredWidths -}}
+      {{- if and (not $posterUrl) (gt $targetWidth 0) -}}
+        {{- $webpPath := printf "%s/generated/%s_%dw.webp" $posterDir $posterStem $targetWidth -}}
+        {{- with resources.Get $webpPath -}}
+          {{- $posterUrl = (. | fingerprint).RelPermalink -}}
+        {{- end -}}
+      {{- end -}}
+    {{- end -}}
+    {{- if not $posterUrl -}}
+      {{- errorf "Missing generated WebP derivatives for video poster %q. Run website/scripts/generate-webp.py before building." $posterPath -}}
+    {{- end -}}
+  {{- end -}}
+{{- end -}}
+
+<figure class="demo-video{{ with $class }} {{ . }}{{ end }}">
+  <div class="demo-video__frame">
+    <video
+      class="demo-video__player"
+      controls
+      playsinline
+      {{- if $autoplay }}
+      autoplay
+      muted
+      loop
+      preload="auto"
+      {{- else }}
+      preload="metadata"
+      {{- end }}
+      {{- with $posterUrl }} poster="{{ . }}"{{ end }}
+      {{- if gt $posterWidth 0 }} width="{{ $posterWidth }}"{{ end }}
+      {{- if gt $posterHeight 0 }} height="{{ $posterHeight }}"{{ end }}
+      {{- with $ariaLabel }} aria-label="{{ . }}"{{ end }}
+    >
+      <source src="{{ $fingerprintedVideo.RelPermalink }}" type="{{ $mimeType }}">
+      {{ $fallbackText }}
+    </video>
+  </div>
+  {{- with $caption }}
+  <figcaption class="demo-video__caption">{{ . }}</figcaption>
+  {{- end }}
+</figure>

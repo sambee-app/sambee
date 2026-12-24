@@ -434,6 +434,10 @@ Companion
   @apply gap-0 bg-clr-surface-page dark:bg-clr-darkmode-surface-page lg:grid lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)];
 }
 
+.home-companion--video {
+  @apply lg:grid-cols-1;
+}
+
 .home-companion-copy {
   @apply py-8 md:py-10 lg:py-12;
 }
@@ -476,6 +480,14 @@ Companion
 
 .home-companion-preview-image {
   @apply block h-[23rem] w-full max-w-full object-contain md:h-[31rem];
+}
+
+.home-companion-video-panel {
+  @apply border-t border-clr-rule-soft bg-clr-surface-low py-8 dark:border-clr-darkmode-rule-soft dark:bg-clr-darkmode-surface-low md:py-10;
+}
+
+.home-companion-video {
+  @apply mx-auto w-full;
 }
 
 /*

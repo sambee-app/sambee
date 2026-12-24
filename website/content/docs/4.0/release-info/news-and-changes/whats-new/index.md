@@ -15,6 +15,13 @@ Most deployments can upgrade to 4.0 without extra steps. Keep these two notes in
 
 Open an SMB file in a native desktop app, save your work normally, and move on. Sambee Companion detects saved changes and syncs them back to the SMB share in the background—you no longer need to confirm a "Done Editing" dialog before uploading.
 
+{{< video
+  src="videos/native-editing-background-sync.mp4"
+  poster="images/videos/native-editing-background-sync-poster.png"
+  title="Real-time demo of Sambee native desktop editing with Background Sync"
+  caption="Real-time demo: preview a PSD in Sambee, edit and save in Affinity, and watch Background Sync update the share automatically."
+>}}
+
 - **Track sync status anywhere:** Check which desktop edits have synced and which need attention from **Background Sync** in the file-browser toolbar. The toolbar badge shows how many files have unsynced changes, and you can also check status from the Companion system tray when the browser is closed.
 - **Protect work on conflicts or disconnects:** If the SMB file changes while you're working or the network drops, Companion keeps your local edits safe instead of overwriting the share. Clear recovery actions let you save a conflict copy, download your edited version, or discard local edits.
 - **Manage storage and cleanup centrally (Administrators):** Configure automatic cleanup of clean local working copies, inactivity retention hours (default: 8 hours), and the local storage budget (default: 32 GiB) under **Settings** > **Administration** > **Native Editing**. Sambee pushes these policies automatically to paired Companions.

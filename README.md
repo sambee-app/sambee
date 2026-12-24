@@ -114,10 +114,12 @@ Browser-only SMB access requires no client software. Install **Sambee Companion*
 - Open any file in its **installed desktop app** (`Ctrl+Enter` for Word, Excel, Photoshop, LibreOffice, CAD tools, and more) with **automatic Background Sync** back to the original SMB share, file locking, and conflict handling.
 
 <p align="center">
-  <img src="https://media.githubusercontent.com/media/sambee-app/sambee/main/website/assets/images/home/companion-screenshot.png" alt="Sambee Companion application picker showing Excel, LibreOffice Calc, and Visual Studio Code for an .xlsx file" width="420">
+  <em>Real-time 20-second demo: preview a PSD in Sambee, edit and save in Affinity, and watch Background Sync update the share automatically.</em>
 </p>
 
-> **Platform note:** Sambee Companion is optional and currently supports **Windows 11 (x64)**. Pairing requires HTTPS (or `http://localhost` for local testing). See [Install and Pair the Companion App](https://sambee.net/docs/user-guide/use-local-drives-and-desktop-apps/install-and-pair-the-companion-app/).
+https://github.com/user-attachments/assets/39611116-b4b7-46ef-acb2-875cdfacaa7f
+
+> **Platform note:** Sambee Companion is optional and currently supports **Windows 11 (x64 and ARM64)**. Pairing requires HTTPS (or `http://localhost` for local testing). See [Install and Pair the Companion App](https://sambee.net/docs/user-guide/use-local-drives-and-desktop-apps/install-and-pair-the-companion-app/).
 
 ## Security, Identity & Governance
 

@@ -4,6 +4,13 @@ title = "Edit Files in Desktop Apps"
 
 Sambee can open files in installed desktop apps through Sambee Companion. For local-drive files, the app opens the original local file. For SMB files, Companion keeps a protected local working copy and syncs safely captured saves back to the share.
 
+{{< video
+  src="videos/native-editing-background-sync.mp4"
+  poster="images/videos/native-editing-background-sync-poster.png"
+  title="Real-time demo of Sambee native desktop editing with Background Sync"
+  caption="Real-time demo: preview a PSD in Sambee, edit and save in Affinity, and watch Background Sync update the share automatically."
+>}}
+
 ## Requirements
 
 Automatic SMB desktop editing requires:
