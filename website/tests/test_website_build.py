@@ -48,6 +48,12 @@ class WebsiteBuildTests(unittest.TestCase):
             self.assertNotIn("--gc", hugo)
             self.assertTrue(
                 any(
+                    "scripts/validate-video-assets.py" in command
+                    for command in commands
+                )
+            )
+            self.assertTrue(
+                any(
                     "scripts/validate-docs-content.py" in command
                     for command in commands
                 )

@@ -638,5 +638,78 @@ class MarketingCTAValidatorUnitTests(unittest.TestCase):
             )
 
 
+class VideoMarkupInspector(HTMLParser):
+    """Collect rendered <video> and <source> attributes from built HTML."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.videos: list[dict[str, str | None]] = []
+        self.sources: list[dict[str, str | None]] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag == "video":
+            self.videos.append(dict(attrs))
+        elif tag == "source":
+            self.sources.append(dict(attrs))
+
+
+class DemoVideoBuildTests(unittest.TestCase):
+    """Verify the demo video renders with fingerprinted MP4 and WebP poster assets."""
+
+    build_dir: Path
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.build_dir = get_shared_production_build()
+
+    def assert_page_embeds_demo_video(self, relative_html_path: str) -> None:
+        page_path = self.build_dir / relative_html_path
+        self.assertTrue(page_path.is_file(), f"Missing built page: {page_path}")
+        inspector = VideoMarkupInspector()
+        inspector.feed(page_path.read_text(encoding="utf-8"))
+
+        self.assertGreaterEqual(len(inspector.videos), 1, f"No <video> in {relative_html_path}")
+        video = inspector.videos[0]
+        self.assertIn("controls", video)
+        self.assertIn("playsinline", video)
+        self.assertEqual(video.get("preload"), "metadata")
+        self.assertNotIn("autoplay", video)
+
+        poster = video.get("poster") or ""
+        self.assertTrue(
+            poster.startswith("/images/videos/generated/") and poster.endswith(".webp"),
+            f"Unexpected poster URL in {relative_html_path}: {poster!r}",
+        )
+        self.assertTrue(
+            (self.build_dir / poster.lstrip("/")).is_file(),
+            f"Poster file missing from build output: {poster}",
+        )
+
+        mp4_sources = [
+            source for source in inspector.sources if source.get("type") == "video/mp4"
+        ]
+        self.assertGreaterEqual(len(mp4_sources), 1, f"No MP4 <source> in {relative_html_path}")
+        video_src = mp4_sources[0].get("src") or ""
+        self.assertRegex(
+            video_src,
+            r"^/videos/native-editing-background-sync\.[0-9a-f]+\.mp4$",
+        )
+        self.assertTrue(
+            (self.build_dir / video_src.lstrip("/")).is_file(),
+            f"Video file missing from build output: {video_src}",
+        )
+
+    def test_homepage_and_v4_docs_embed_fingerprinted_demo_video(self) -> None:
+        for relative_path in (
+            "index.html",
+            "docs/release-info/news-and-changes/whats-new/index.html",
+            "docs/user-guide/use-local-drives-and-desktop-apps/edit-files-in-desktop-apps/index.html",
+            "docs/4.0/release-info/news-and-changes/whats-new/index.html",
+            "docs/4.0/user-guide/use-local-drives-and-desktop-apps/edit-files-in-desktop-apps/index.html",
+        ):
+            with self.subTest(page=relative_path):
+                self.assert_page_embeds_demo_video(relative_path)
+
+
 if __name__ == "__main__":
     unittest.main()

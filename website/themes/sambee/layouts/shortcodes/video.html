@@ -1,0 +1,16 @@
+{{/* Purpose: Embed a self-hosted demo video from website/assets/videos/ with optional poster and caption. */}}
+{{- $autoplay := false -}}
+{{- with .Get "autoplay" -}}
+  {{- if or (eq . true) (eq (lower (printf "%v" .)) "true") -}}
+    {{- $autoplay = true -}}
+  {{- end -}}
+{{- end -}}
+{{- partial "components/demo-video.html" (dict
+  "Src" (.Get "src" | default "")
+  "Poster" (.Get "poster" | default "")
+  "Caption" (.Get "caption" | default "")
+  "Title" (.Get "title" | default "")
+  "AriaLabel" (.Get "aria_label" | default (.Get "title" | default ""))
+  "Autoplay" $autoplay
+  "Class" (.Get "class" | default "demo-video--docs")
+) -}}

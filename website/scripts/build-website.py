@@ -42,6 +42,7 @@ def main() -> int:
     )
     commands = [
         ["node", "scripts/themeGenerator.js"],
+        ["python3", "scripts/validate-video-assets.py"],
         ["python3", "scripts/validate-docs-content.py"],
         ["python3", "scripts/materialize-inherited-docs.py"],
         [

@@ -14,6 +14,7 @@
     "images:generate": "python3 scripts/generate-webp.py",
     "images:generate:force": "python3 scripts/generate-webp.py --force",
     "images:validate": "python3 scripts/validate-webp-assets.py",
+    "videos:validate": "python3 scripts/validate-video-assets.py",
     "build:search-index": "node scripts/build-search.js --site public --quiet",
     "build:search-index:dev": "node scripts/build-search.js --development --site public-dev --quiet",
     "dev": "npm run dev:prepare && npm run dev:watch",

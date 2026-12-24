@@ -590,3 +590,36 @@ Device & Theme-Aware Previews
   display: block;
 }
 
+/*
+==============================
+Demo Video Figures
+==============================
+*/
+
+.demo-video {
+  @apply m-0 flex flex-col gap-3;
+}
+
+.demo-video--docs {
+  margin: var(--content-block-margin) 0;
+}
+
+.demo-video__frame {
+  @apply overflow-hidden border border-clr-rule-soft bg-clr-surface-base dark:border-clr-darkmode-rule-soft dark:bg-clr-darkmode-surface-base;
+}
+
+.demo-video__player {
+  @apply block aspect-video h-auto w-full bg-black;
+}
+
+.content .demo-video__caption,
+.demo-video__caption {
+  @apply m-0 text-clr-text-light dark:text-clr-darkmode-text-light;
+  font-family: var(--font-primary);
+  font-size: var(--font-size-copy-sm);
+  font-weight: 400;
+  letter-spacing: normal;
+  line-height: 1.5;
+  text-transform: none;
+}
+

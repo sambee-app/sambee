@@ -35,6 +35,7 @@ The source of truth for website media is the checked-in asset tree:
 
 - `website/assets/images/` for source images and generated WebPs
 - `website/assets/images/` for source images and committed generated derivatives, including WebPs and the social preview PNG
+- `website/assets/videos/` for short self-hosted demo videos (`.mp4` or `.webm`), tracked in Git LFS and fingerprinted by Hugo into `website/public/videos/`
 - `website/static/files/` for downloadable files
 
 Hugo's cached outputs under `website/resources/_gen/images/` are build artifacts, not source content and not committed media.
@@ -81,6 +82,18 @@ npm run social:generate
 
 Do not rely on CI to create missing derivatives. Missing generated media is a defect.
 
+## Demo Videos
+
+Short feature demo videos live under `website/assets/videos/` and are tracked in Git LFS via `.gitattributes`. Hugo resolves and fingerprints each video into `website/public/videos/`, so Cloudflare Pages serves playback from `sambee.net` with immutable caching (`/videos/*` in `website/static/_headers`) and zero GitHub LFS visitor bandwidth usage.
+
+When you add or replace a demo video:
+
+1. Encode as web-optimized H.264 MP4 (`yuv420p`, `ffmpeg -movflags +faststart`, omit audio if silent) or WebM, staying well below Cloudflare Pages' 25 MiB per-file limit (aim for 1–5 MiB for 15–30 second clips).
+2. Save the video under `website/assets/videos/<slug>.mp4`.
+3. Optionally save a 16:9 poster image under `website/assets/images/videos/<slug>-poster.png` and run `npm run images:generate` so its WebP derivatives exist before building.
+4. Run `npm run videos:validate` (or `npm run build`) to confirm the file is a real video binary (not an unpulled Git LFS pointer) and fits within the 25 MiB limit.
+5. Embed it in docs with the `video` shortcode ([Docs Shortcodes](../../authoring-and-tooling/docs-shortcodes/#video-shortcode)) or in templates with `partials/components/demo-video.html`.
+
 ## Build and Publish Expectations
 
 The website build and deployment flow is set up around this behavior:
@@ -97,6 +110,7 @@ The project scripts that matter most here are:
 
 - `npm run images:generate`
 - `npm run images:validate`
+- `npm run videos:validate`
 - `npm run social:generate`
 - `npm run build`
 
@@ -104,7 +118,7 @@ The workflow lives in `.github/workflows/website-deploy.yml`. The important step
 
 - restore `.git/lfs` cache and run `git lfs pull`
 - restore `website/resources/_gen` cache for faster rebuilds
-- validate generated WebP coverage
+- validate generated WebP coverage and demo video assets
 - build the Hugo site and Pagefind index inside `website/`
 - upload `website/public` as a short-lived artifact
 - deploy the built site from `website/public`

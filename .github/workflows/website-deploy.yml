@@ -85,6 +85,9 @@ jobs:
     - name: Validate generated WebP coverage
       run: cd website && npm run images:validate
 
+    - name: Validate demo video assets
+      run: cd website && npm run videos:validate
+
     - name: Build website
       run: |
         cd website

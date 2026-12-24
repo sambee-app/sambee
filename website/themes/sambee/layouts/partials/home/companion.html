@@ -1,14 +1,16 @@
-{{/* Purpose: Presents the companion app section and its interface preview mockup. */}}
+{{/* Purpose: Presents the companion app section and its interface preview video or mockup. */}}
 {{ $section := .section }}
 {{ if $section.enabled }}
 {{ $cta := $section.cta }}
 {{ $ctaClass := partial "components/button-kind-class.html" (dict "kind" $cta.kind) }}
 {{ $ctaHref := partial "home/link-href.html" (dict "link" $cta) }}
+{{ $previewVideo := $section.preview_video | default (dict) }}
+{{ $previewVideoSrc := index $previewVideo "src" | default "" }}
 {{ $previewImage := $section.preview_image | default (dict) }}
 {{ $previewSrc := index $previewImage "src" | default "" }}
 {{ $previewAlt := index $previewImage "alt" | default "Sambee Companion screenshot" }}
-<section class="shell-section ledger-shell ledger-section home-companion">
-  {{/* Left column: narrative, CTA, bullets, and note text from structured content. */}}
+<section class="shell-section ledger-shell ledger-section home-companion{{ if $previewVideoSrc }} home-companion--video{{ end }}">
+  {{/* Copy block: narrative, CTA, and bullets from structured content. */}}
   <div class="site-gutter home-companion-copy">
     <div class="home-companion-intro">
       <span class="type-label-eyebrow type-color-accent eyebrow-stack">{{ $section.eyebrow }}</span>
@@ -34,8 +36,20 @@
       {{ end }}
     </div>
   </div>
-  {{ if $previewSrc }}
-  {{/* Right column: render the companion preview panel only when an image is configured. */}}
+  {{ if $previewVideoSrc }}
+  {{/* Full-width 16:9 demo video panel inside the ledger shell. */}}
+  <div class="site-gutter home-companion-video-panel" aria-label="Companion demo video">
+    {{ partial "components/demo-video.html" (dict
+      "Src" $previewVideoSrc
+      "Poster" (index $previewVideo "poster" | default "")
+      "Title" (index $previewVideo "title" | default "")
+      "Caption" (index $previewVideo "caption" | default "")
+      "Autoplay" (index $previewVideo "autoplay" | default false)
+      "Class" "home-companion-video"
+    ) }}
+  </div>
+  {{ else if $previewSrc }}
+  {{/* Right column fallback: render the static companion preview panel when no video is configured. */}}
   <aside class="home-companion-preview" aria-label="Companion interface preview">
     {{ partial "components/responsive-image.html" (dict
       "Src" $previewSrc

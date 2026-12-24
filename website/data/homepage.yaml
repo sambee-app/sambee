@@ -328,7 +328,14 @@ companion:
   bullets:
     - access local drives
     - open files in installed desktop applications
-    - return edited files to the source location
+    - sync saved changes back automatically
+  preview_video:
+    src: videos/native-editing-background-sync.mp4
+    poster: images/videos/native-editing-background-sync-poster.png
+    title: Real-time demo of Sambee native desktop editing with Background Sync
+    caption: >-
+      Real-time demo: preview a PSD in Sambee, edit and save in Affinity, and
+      watch Background Sync update the share automatically.
   preview_image:
     src: images/home/companion-screenshot.png
     alt: Screenshot of the Sambee Companion application
