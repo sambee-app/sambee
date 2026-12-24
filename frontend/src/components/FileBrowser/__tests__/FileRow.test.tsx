@@ -5,6 +5,7 @@ import { formatDate, formatFileSize } from "../../../pages/FileBrowser/formatter
 import { renderWithStyles } from "../../../test/utils/renderWithStyles";
 import { FILE_BROWSER_ROW_HEIGHT } from "../../../theme/constants";
 import { type FileInfo, FileType } from "../../../types";
+import { setApplePlatformForTesting } from "../../../utils/platform";
 import { FileRow, shortenTargetPath } from "../FileRow";
 
 function createDefaultFileRowProps() {
@@ -47,6 +48,7 @@ describe("FileRow", () => {
   afterEach(async () => {
     cleanup();
     vi.useRealTimers();
+    setApplePlatformForTesting(null);
     await setLocale("en");
   });
 
@@ -94,7 +96,65 @@ describe("FileRow", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /report\.pdf/i }));
 
-    expect(props.onClick).toHaveBeenCalledWith(props.file, props.index);
+    expect(props.onClick).toHaveBeenCalledWith(props.file, props.index, "associated-viewer");
+  });
+
+  it.each([
+    [false, {}, "associated-viewer"],
+    [false, { shiftKey: true }, "force-viewer-picker"],
+    [false, { ctrlKey: true }, "associated-native-app"],
+    [false, { ctrlKey: true, altKey: true }, "force-native-picker"],
+    [true, { metaKey: true }, "associated-native-app"],
+    [true, { metaKey: true, altKey: true }, "force-native-picker"],
+  ] as const)("opens a compact row with Apple platform %s and modifiers %j", (apple, modifiers, mode) => {
+    setApplePlatformForTesting(apple);
+    const props = createDefaultFileRowProps();
+    render(<FileRow {...props} useCompactLayout viewMode="details" />);
+
+    fireEvent.click(screen.getByRole("button", { name: /report\.pdf/i }), { detail: 1, ...modifiers });
+
+    expect(props.onClick).toHaveBeenCalledExactlyOnceWith(props.file, props.index, mode);
+  });
+
+  it.each([
+    [false, { ctrlKey: true, shiftKey: true }],
+    [false, { ctrlKey: true, altKey: true, modifierAltGraph: true }],
+    [true, { ctrlKey: true }],
+  ] as const)("does not open a row with Apple platform %s and unsupported modifiers %j", (apple, modifiers) => {
+    setApplePlatformForTesting(apple);
+    const props = createDefaultFileRowProps();
+    render(<FileRow {...props} />);
+
+    fireEvent.click(screen.getByRole("button", { name: /report\.pdf/i }), { detail: 1, ...modifiers });
+
+    expect(props.onClick).not.toHaveBeenCalled();
+  });
+
+  it("does not open again on the second click of a modified gesture", () => {
+    const props = createDefaultFileRowProps();
+    render(<FileRow {...props} useCompactLayout />);
+    const row = screen.getByRole("button", { name: /report\.pdf/i });
+
+    fireEvent.click(row, { detail: 1, shiftKey: true });
+    fireEvent.click(row, { detail: 2 });
+
+    expect(props.onClick).toHaveBeenCalledExactlyOnceWith(props.file, props.index, "force-viewer-picker");
+  });
+
+  it("uses ordinary activation for touch and button clicks without a mouse", () => {
+    const props = createDefaultFileRowProps();
+    render(<FileRow {...props} useCompactLayout />);
+    const row = screen.getByRole("button", { name: /report\.pdf/i });
+
+    fireEvent.pointerDown(row, { pointerId: 1, pointerType: "touch" });
+    fireEvent.pointerUp(row, { pointerId: 1, pointerType: "touch" });
+    fireEvent.click(row, { detail: 1, shiftKey: true });
+    fireEvent.click(row, { detail: 0, shiftKey: true });
+
+    expect(props.onClick.mock.calls).toEqual([
+      [props.file, props.index, "associated-viewer"],
+      [props.file, props.index, "associated-viewer"],
+    ]);
   });
 
   it("shows an accessible marker for an unsaved local draft", async () => {
@@ -172,7 +232,7 @@ describe("FileRow", () => {
     const rowButton = screen.getByRole("button", { name: /nested/i });
     expect(rowButton).not.toBeDisabled();
     fireEvent.click(rowButton);
-    expect(props.onClick).toHaveBeenCalledWith(props.file, props.index);
+    expect(props.onClick).toHaveBeenCalledWith(props.file, props.index, "associated-viewer");
   });
 
   it("updates archive entry actions when a refresh marks the entry unavailable", () => {
@@ -252,7 +312,7 @@ describe("FileRow", () => {
     fireEvent.click(rowButton);
 
     expect(onLongPressSelect).not.toHaveBeenCalled();
-    expect(props.onClick).toHaveBeenCalledWith(props.file, props.index);
+    expect(props.onClick).toHaveBeenCalledWith(props.file, props.index, "associated-viewer");
   });
 
   it("does not apply long-press selection when selection mode is already active", () => {

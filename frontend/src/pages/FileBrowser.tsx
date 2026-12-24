@@ -5986,8 +5986,8 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
                     message:
                       nativeEditNotice.feedback.kind === "success"
                         ? t("fileBrowser.chrome.alerts.companionLaunchHint")
-                        : nativeEditNotice.feedback.unsupportedPlatformOrContract
-                          ? t("fileBrowser.chrome.alerts.nativeSmbEditingUnsupported")
+                        : nativeEditNotice.feedback.kind === "unavailable"
+                          ? nativeEditNotice.feedback.message
                           : t("fileBrowser.chrome.alerts.nativeEditFailed", {
                               reason: nativeEditNotice.feedback.reason.trim().replace(/[.]+$/, ""),
                             }),

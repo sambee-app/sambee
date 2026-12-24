@@ -1229,6 +1229,8 @@
         "loadingConnections": "Läser in anslutningar…",
         "companionLaunchHint": "Begäran om inbyggd redigering skickades till Sambee Companion.",
         "nativeEditFailed": "Det gick inte att starta inbyggd redigering: {{reason}}.",
+        "nativeOpenReadOnly": "Den här anslutningen är skrivskyddad. Öppna filen i en Sambee-visare eller hämta en kopia.",
+        "nativeOpenSyncUnavailable": "Bakgrundssynkronisering är inte tillgänglig. Öppna status för bakgrundssynkronisering för att kontrollera Companion.",
         "nativeSmbEditingUnsupported": "Inbyggd SMB-redigering är endast tillgänglig i Windows med en kompatibel Sambee Companion. Öppna filen i en Sambee-visare eller använd ett system som stöds.",
         "openCompanionStatus": "Öppna status för bakgrundssynkronisering",
         "companionLifecycle": {
@@ -1619,6 +1621,8 @@
       "chooseBrowserViewer": "Välj Sambee-visare",
       "openInNativeApp": "Öppna i lokalt program",
       "chooseNativeApp": "Välj lokalt program",
+      "nativeOpenArchiveMember": "Extrahera först filen från arkivet för att öppna den i ett lokalt program.",
+      "nativeOpenSearchResult": "Öppna mappen där filen finns och försök sedan att öppna filen i ett lokalt program igen.",
       "itemTypes": {
         "folder": "Mapp",
         "file": "Fil"

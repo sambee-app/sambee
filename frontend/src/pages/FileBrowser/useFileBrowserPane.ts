@@ -38,17 +38,21 @@ import { useSambeeTheme } from "../../theme";
 import { FILE_BROWSER_ROW_HEIGHT, SEARCH_RESULTS_STACK_BELOW_PX } from "../../theme/constants";
 import type { FileEntry, RecentFileValidationError } from "../../types";
 import { FileType, isApiError } from "../../types";
+import type { NativeSmbEditCapability } from "../../types/companionNativeEdit";
 import { type ConnectionScope, matchesConnectionScope, matchesDirectoryCacheKey } from "../../types/connectionSettingsChange";
 import { classifyFileFailure, type FileFailureKind, getApiErrorMessage, getStorageErrorCode } from "../../utils/apiErrors";
+import { getNativeSmbCapabilityReasonKey } from "../../utils/companionNativeEdit";
 import { getAllViewerIds, getCompatibleViewerIds, getFileTypeByExtension, isImageFile, type ViewerId } from "../../utils/FileTypeRegistry";
 import { getArchiveMemberUnavailableMessageKey, getFileRowIdentity, isShortcutFile } from "../../utils/fileEntries";
 import { compareLocalizedStrings } from "../../utils/localeFormatting";
 import { getConnectionById, isConnectionReadOnly } from "./access";
 import { dispatchCompanionUri } from "./companionUriDispatch";
 import {
+  type ContentOperationReason,
   createContentItem,
   deleteContentItems,
   getCreateContentItemAvailability,
+  getNativeOpenAvailability,
   NativeOpenUnavailableError,
   openContentInNativeApp,
   renameContentItem,
@@ -67,6 +71,7 @@ import {
   virtualLocation,
 } from "./contentProviders";
 import { FilesystemSearchSessions, isSearchResultFromSource } from "./filesystemSearchSessions";
+import { isFileActionTarget } from "./itemActionAvailability";
 import { useQuickNavIncludeDotDirectoriesPreference, writeSelectedConnectionIdPreference } from "./preferences";
 import { getBrowseParentPath } from "./routing";
 import {
@@ -178,8 +183,24 @@ function getResponseStatus(error: unknown): number | undefined {
   return isApiError(error) ? error.response?.status : undefined;
 }
 
+function getNativeOpenUnavailableMessage(reason: ContentOperationReason, syncCapability?: NativeSmbEditCapability): string {
+  switch (reason) {
+    case "unsupported-platform":
+      return translate("fileBrowser.chrome.alerts.nativeSmbEditingUnsupported");
+    case "companion-unavailable":
+      return translate("fileBrowser.companionStatus.pairingHelp");
+    case "read-only":
+      return translate("fileBrowser.chrome.alerts.nativeOpenReadOnly");
+    case "automatic-sync-unavailable": {
+      const key = syncCapability?.state === "unavailable" ? getNativeSmbCapabilityReasonKey(syncCapability.code) : undefined;
+      return translate(key ?? "fileBrowser.chrome.alerts.nativeOpenSyncUnavailable");
+    }
+    default:
+      return translate("fileBrowser.chrome.alerts.fileFailure.unavailable");
+  }
+}
+
 function getNativeLaunchFailureReason(error: unknown): string {
-  if (error instanceof NativeOpenUnavailableError) return error.message;
   if (isApiError(error)) {
     const detail = error.response?.data?.detail;
     if (typeof detail === "string" && detail.trim()) return detail;
@@ -2961,24 +2982,30 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
         if (failure.kind === "missing" && targetItem.kind === "physical") {
           publishMissingPhysicalFile({ connectionId: targetItem.location.connectionId, path: targetItem.path });
         }
+        const unavailableMessage =
+          err instanceof NativeOpenUnavailableError
+            ? getNativeOpenUnavailableMessage(err.reason, contentOperationEnvironment.nativeSmbEditCapability)
+            : undefined;
         const isSmbTarget = targetItem.kind === "physical" && !isLocalDrive(targetItem.location.connectionId);
         if (isSmbTarget && onCompanionNativeOpenFeedback) {
-          onCompanionNativeOpenFeedback({
-            kind: "error",
-            reason: getNativeLaunchFailureReason(err),
-            unsupportedPlatformOrContract: err instanceof NativeOpenUnavailableError && err.reason === "unsupported-platform",
-          });
+          onCompanionNativeOpenFeedback(
+            unavailableMessage !== undefined
+              ? { kind: "unavailable", message: unavailableMessage }
+              : { kind: "error", reason: getNativeLaunchFailureReason(err) }
+          );
         } else {
-          failedNavigationRetryRef.current = () => {
-            void openNativeFile(file, options, {
-              item: targetItem,
-              recentRecordId: target?.recentRecordId,
-              onResolvedDirectory: target?.onResolvedDirectory,
-            });
-          };
+          if (unavailableMessage === undefined) {
+            failedNavigationRetryRef.current = () => {
+              void openNativeFile(file, options, {
+                item: targetItem,
+                recentRecordId: target?.recentRecordId,
+                onResolvedDirectory: target?.onResolvedDirectory,
+              });
+            };
+          }
           if (targetItem.kind === "physical")
             identifyFailedTarget(targetItem.location.connectionId, targetItem.path, getFileToastSummary(failure.kind));
-          setError(failure.message);
+          setError(unavailableMessage ?? failure.message);
         }
         logger.error(`Open in app failed: ${file.name}`, { error: err }, "companion");
       } finally {
@@ -3382,69 +3409,8 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
     [getItemForEntry, openBrowserViewerPicker, openFileWithAssociatedViewer, providerRegistry, setError]
   );
 
-  const handleFileClick = useCallback(
-    (file: FileEntry, index?: number) => {
-      if (index !== undefined) {
-        focusUserRow(index, { immediate: true });
-      }
-
-      if (openSearchResult(file, "associated-viewer")) return;
-      if (archiveLocationRef.current) {
-        if (file.type === "directory") {
-          navigateArchiveToPath(file.path);
-        } else {
-          openArchiveMember(file);
-        }
-        return;
-      }
-
-      const filePath = currentPathRef.current ? `${currentPathRef.current}/${file.name}` : file.name;
-      if (file.type === "file" && providerRegistry.getVirtualProviderIdForFilename(file.name)) {
-        openArchive(filePath);
-        return;
-      }
-      if (isLocalDrive(connectionIdRef.current)) {
-        void resolveAndActivateLocalEntry(file, filePath, "associated-viewer");
-        return;
-      }
-
-      if (file.type === "directory") {
-        const currentScrollOffset = parentRef.current?.scrollTop || 0;
-        const currentFocusedIndex = focusedIndex;
-        navigationHistory.current.set(currentPath, {
-          focusedIndex: currentFocusedIndex,
-          scrollOffset: currentScrollOffset,
-          selectedFileName: file.name,
-        });
-
-        const newPath = currentPath ? `${currentPath}/${file.name}` : file.name;
-        logger.info("Navigating to directory", { from: currentPath, to: newPath, directory: file.name }, "browser");
-
-        navigateToPath(newPath, { kind: "fresh" });
-        return;
-      }
-
-      const mimeType = file.mime_type || "application/octet-stream";
-
-      openFileWithAssociatedViewer(file, filePath, mimeType);
-    },
-    [
-      currentPath,
-      focusUserRow,
-      focusedIndex,
-      navigateToPath,
-      navigateArchiveToPath,
-      openArchive,
-      openArchiveMember,
-      openFileWithAssociatedViewer,
-      providerRegistry,
-      resolveAndActivateLocalEntry,
-      openSearchResult,
-    ]
-  );
-
   const handleOpenFileForFile = useCallback(
-    (file: FileEntry, index: number, mode: BrowserOpenMode = "associated-viewer") => {
+    (file: FileEntry, index: number | undefined, mode: BrowserOpenMode = "associated-viewer") => {
       if (openSearchResult(file, mode)) return;
       if (archiveLocationRef.current) {
         if (file.type === "directory") {
@@ -3466,7 +3432,16 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
       }
 
       if (file.type === "directory") {
-        handleFileClick(file, index);
+        const currentFocusedIndex = focusedIndexRef.current;
+        if (index !== undefined) focusUserRow(index, { immediate: true });
+        navigationHistory.current.set(currentPath, {
+          focusedIndex: currentFocusedIndex,
+          scrollOffset: parentRef.current?.scrollTop || 0,
+          selectedFileName: file.name,
+        });
+        const newPath = currentPath ? `${currentPath}/${file.name}` : file.name;
+        logger.info("Navigating to directory", { from: currentPath, to: newPath, directory: file.name }, "browser");
+        navigateToPath(newPath, { kind: "fresh" });
         return;
       }
 
@@ -3490,8 +3465,10 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
       openFileWithAssociatedViewer(file, filePath, mimeType);
     },
     [
-      handleFileClick,
+      currentPath,
+      focusUserRow,
       navigateArchiveToPath,
+      navigateToPath,
       openArchive,
       openArchiveMember,
       openNativeFile,
@@ -3501,6 +3478,60 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
       resolveAndActivateLocalEntry,
       openSearchResult,
     ]
+  );
+
+  const handleOpenInAppForFile = useCallback(
+    async (file: FileEntry, _index: number | undefined, options?: { forcePicker?: boolean; reportUnavailable?: boolean }) => {
+      if (!contentCapabilities.openInNativeApp && !options?.reportUnavailable) return;
+
+      const item = getItemForEntry(file);
+      let unavailableMessage: string;
+      if (!isFileActionTarget(item?.entry ?? file)) {
+        unavailableMessage = translate("fileBrowser.chrome.alerts.fileFailure.not_file");
+      } else if (tabCollectionRef.current.sessions.get(activeTabIdRef.current)?.searchSessionId) {
+        unavailableMessage = translate("fileBrowser.row.nativeOpenSearchResult");
+      } else if (item && isVirtualItem(item)) {
+        unavailableMessage = translate("fileBrowser.row.nativeOpenArchiveMember");
+      } else if (
+        !connectionId ||
+        !item ||
+        (!contentCapabilities.openInNativeApp && getNativeOpenAvailability(item.handle, contentOperationEnvironment).available)
+      ) {
+        unavailableMessage = translate("fileBrowser.chrome.alerts.fileFailure.unavailable");
+      } else {
+        await openNativeFile(item.entry, options, {
+          item: item.handle,
+          onResolvedDirectory: (location) => navigateToResolvedDirectory(file, location.connectionId, location.path),
+        });
+        return;
+      }
+
+      if (options?.reportUnavailable) {
+        failedNavigationRetryRef.current = undefined;
+        setError(unavailableMessage);
+      }
+    },
+    [
+      connectionId,
+      contentCapabilities.openInNativeApp,
+      contentOperationEnvironment,
+      getItemForEntry,
+      navigateToResolvedDirectory,
+      openNativeFile,
+      setError,
+    ]
+  );
+
+  const handleFileClick = useCallback(
+    (file: FileEntry, index?: number, mode: BrowserOpenMode = "associated-viewer") => {
+      if (index !== undefined) focusUserRow(index, { immediate: true });
+      if (mode === "associated-native-app" || mode === "force-native-picker") {
+        void handleOpenInAppForFile(file, index, { forcePicker: mode === "force-native-picker", reportUnavailable: true });
+        return;
+      }
+      handleOpenFileForFile(file, undefined, mode);
+    },
+    [focusUserRow, handleOpenFileForFile, handleOpenInAppForFile]
   );
 
   const handleOpenFileAtPath = useCallback(
@@ -4206,19 +4237,6 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
       });
     },
     [connectionId, contentCapabilities.openInNativeApp, focusedIndex, getItemForEntry, navigateToResolvedDirectory, openNativeFile]
-  );
-
-  const handleOpenInAppForFile = useCallback(
-    async (file: FileEntry, _index: number, options?: { forcePicker?: boolean }) => {
-      if (!contentCapabilities.openInNativeApp || !connectionId || file.type === "directory") return;
-      const item = getItemForEntry(file);
-      if (!item) return;
-      await openNativeFile(file, options, {
-        item: item.handle,
-        onResolvedDirectory: (location) => navigateToResolvedDirectory(file, location.connectionId, location.path),
-      });
-    },
-    [connectionId, contentCapabilities.openInNativeApp, getItemForEntry, navigateToResolvedDirectory, openNativeFile]
   );
 
   const closeBrowserViewerPicker = useCallback(() => {

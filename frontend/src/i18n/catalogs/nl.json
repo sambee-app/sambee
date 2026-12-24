@@ -1244,6 +1244,8 @@
         "loadingConnections": "Verbindingen laden…",
         "companionLaunchHint": "Verzoek voor native bewerking verzonden naar Sambee Companion.",
         "nativeEditFailed": "Native bewerking kan niet worden gestart: {{reason}}.",
+        "nativeOpenReadOnly": "Deze verbinding is alleen-lezen. Open het bestand in een Sambee-viewer of download een kopie.",
+        "nativeOpenSyncUnavailable": "Achtergrondsynchronisatie is niet beschikbaar. Open Achtergrondsynchronisatie om de status van Companion te controleren.",
         "nativeSmbEditingUnsupported": "Native SMB-bewerking is alleen beschikbaar in Windows met een compatibele Sambee Companion. Open het bestand in een Sambee-viewer of gebruik een ondersteund systeem.",
         "openCompanionStatus": "Status van achtergrondsynchronisatie openen",
         "companionLifecycle": {
@@ -1971,6 +1973,8 @@
       "openInBrowserViewer": "Openen in Sambee",
       "chooseBrowserViewer": "Sambee-viewer kiezen",
       "chooseNativeApp": "Lokale app kiezen",
+      "nativeOpenArchiveMember": "Pak dit bestand eerst uit het archief uit om het in een lokale app te openen.",
+      "nativeOpenSearchResult": "Open de map waarin dit bestand staat en probeer het opnieuw in een lokale app te openen.",
       "shortcutSuffix": " (snelkoppeling)",
       "shortcutTargetSuffix": " (doel van snelkoppeling: {{target}})",
       "unsavedLocalDraft": "Niet-opgeslagen lokaal concept beschikbaar",

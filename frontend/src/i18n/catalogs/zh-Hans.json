@@ -1485,6 +1485,8 @@
         "loadingConnections": "正在加载连接…",
         "companionLaunchHint": "已将原生编辑请求发送到 Sambee Companion。",
         "nativeEditFailed": "无法启动原生编辑：{{reason}}。",
+        "nativeOpenReadOnly": "此连接为只读连接。请在 Sambee 查看器中打开文件，或下载一份副本。",
+        "nativeOpenSyncUnavailable": "后台同步不可用。请打开后台同步状态以检查 Companion 的状态。",
         "nativeSmbEditingUnsupported": "原生 SMB 编辑仅在 Windows 和兼容的 Sambee Companion 上可用。请在 Sambee 查看器中打开文件，或使用受支持的系统。",
         "openCompanionStatus": "打开后台同步状态",
         "companionLifecycle": {
@@ -1800,6 +1802,8 @@
       "chooseBrowserViewer": "选择 Sambee 查看器",
       "openInNativeApp": "在本机应用中打开",
       "chooseNativeApp": "选择本机应用",
+      "nativeOpenArchiveMember": "要在桌面应用中打开此文件，请先从归档中解压该文件。",
+      "nativeOpenSearchResult": "要在桌面应用中打开此文件，请先打开其所在文件夹，然后重试。",
       "itemTypes": {
         "folder": "文件夹",
         "file": "文件"

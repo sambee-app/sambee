@@ -1447,6 +1447,8 @@ export const EN_TRANSLATIONS = {
       chooseBrowserViewer: "Choose Sambee viewer",
       openInNativeApp: "Open in native app",
       chooseNativeApp: "Choose native app",
+      nativeOpenArchiveMember: "To open this file in a desktop app, extract it from the archive first.",
+      nativeOpenSearchResult: "To open this file in a desktop app, open its containing folder and try again.",
       itemTypes: {
         folder: "Folder",
         file: "File",
@@ -1643,6 +1645,8 @@ export const EN_TRANSLATIONS = {
         loadingConnections: "Loading connections...",
         companionLaunchHint: "Native-edit request sent to Sambee Companion.",
         nativeEditFailed: "Native edit could not start: {{reason}}.",
+        nativeOpenReadOnly: "This connection is read-only. Open the file in a Sambee viewer or download a copy.",
+        nativeOpenSyncUnavailable: "Background sync is unavailable. Open Background Sync to check Companion status.",
         nativeSmbEditingUnsupported:
           "Native SMB editing is available only on Windows with a compatible Sambee Companion. Open the file in a Sambee viewer or use a supported system.",
         openCompanionStatus: "Open background sync status",

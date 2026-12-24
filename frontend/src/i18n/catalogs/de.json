@@ -1496,6 +1496,8 @@
         "loadingConnections": "Verbindungen werden geladen…",
         "companionLaunchHint": "Native-Bearbeitungsanforderung an Sambee Companion gesendet.",
         "nativeEditFailed": "Native Bearbeitung konnte nicht gestartet werden: {{reason}}.",
+        "nativeOpenReadOnly": "Diese Verbindung ist schreibgeschützt. Öffnen Sie die Datei in einem Sambee-Viewer oder laden Sie eine Kopie herunter.",
+        "nativeOpenSyncUnavailable": "Die Hintergrundsynchronisierung ist nicht verfügbar. Öffnen Sie die Hintergrundsynchronisierung, um den Status von Companion zu prüfen.",
         "nativeSmbEditingUnsupported": "Die native SMB-Bearbeitung ist nur unter Windows mit einem kompatiblen Sambee Companion verfügbar. Öffnen Sie die Datei in einer Sambee-Dateiansicht oder verwenden Sie ein unterstütztes System.",
         "openCompanionStatus": "Status der Hintergrundsynchronisierung öffnen",
         "companionLifecycle": {
@@ -1551,6 +1553,8 @@
       "chooseBrowserViewer": "Sambee-Dateiansicht auswählen",
       "openInNativeApp": "In Desktop-Anwendung öffnen",
       "chooseNativeApp": "Desktop-Anwendung auswählen",
+      "nativeOpenArchiveMember": "Entpacken Sie diese Datei zuerst, um sie in einer Desktop-Anwendung zu öffnen.",
+      "nativeOpenSearchResult": "Öffnen Sie den Ordner, in dem diese Datei liegt, und versuchen Sie erneut, sie in einer Desktop-Anwendung zu öffnen.",
       "itemTypes": {
         "folder": "Ordner",
         "file": "Datei"

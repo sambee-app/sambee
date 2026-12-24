@@ -1,6 +1,7 @@
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { setLocale } from "../../i18n";
 import api from "../../services/api";
 import { authSession } from "../../services/authSession";
 import { CompanionLocalBackend, SambeeSmbBackend } from "../../services/storageBackends";
@@ -15,7 +16,7 @@ import {
 } from "../../test/helpers";
 import { requireTestValue } from "../../test/helpers/assertions";
 import { SambeeThemeProvider } from "../../theme/ThemeContext";
-import { FileType, type LocalLinkTargetListing } from "../../types";
+import { type Connection, FileType, type LocalLinkTargetListing } from "../../types";
 import { NATIVE_SMB_UNSUPPORTED_PLATFORM_MESSAGE } from "../../types/companionNativeEdit";
 import { setCompanionDesktopPlatformForTesting } from "../../utils/platform";
 import type { ContentProviderRegistry } from "../FileBrowser/contentProviders";
@@ -38,9 +39,9 @@ vi.mock("../FileBrowser/viewerPreferences", () => ({
 
 const paneContentProviders = createStorageBackedTestContentProviderRegistry(mockConnections);
 
-function createSmbStorageRegistry() {
+function createSmbStorageRegistry(connections: readonly Connection[] = mockConnections) {
   return new BrowserStorageBackendRegistry(
-    { capabilityRevision: 1, connections: mockConnections, companion: { status: "unavailable", revision: 1, drives: [], error: null } },
+    { capabilityRevision: 1, connections, companion: { status: "unavailable", revision: 1, drives: [], error: null } },
     { smb: new SambeeSmbBackend(), local: new CompanionLocalBackend() }
   );
 }
@@ -2698,7 +2699,10 @@ describe("useFileBrowserPane", () => {
     });
   });
 
-  it("opens a resolved local link target with the native app", async () => {
+  it.each([
+    ["associated-native-app", false],
+    ["force-native-picker", true],
+  ] as const)("opens a clicked local link target with %s", async (mode, forcePicker) => {
     const localConnection = { ...requireTestValue(mockConnections[0]), id: "local-drive:c", slug: "c", type: "local" };
     const link = {
       name: "Report.lnk",
@@ -2737,11 +2741,57 @@ describe("useFileBrowserPane", () => {
     await waitFor(() => {
       expect(result.current.connectionId).toBe("local-drive:c");
     });
-    await act(async () => {
-      await result.current.handleOpenInAppForFile(link, 0);
-    });
+    act(() => result.current.handleFileClick(link, 0, mode));
 
-    expect(api.openLocalFile).toHaveBeenCalledWith("local-drive:d", "Reports/quarterly.docx", { forcePicker: false });
+    await waitFor(() =>
+      expect(api.openLocalFile).toHaveBeenCalledExactlyOnceWith("local-drive:d", "Reports/quarterly.docx", { forcePicker })
+    );
+    expect(result.current.viewInfo).toBeNull();
+  });
+
+  it.each([
+    ["associated-native-app", false],
+    ["force-native-picker", true],
+  ] as const)("opens a clicked SMB archive file with %s but does not launch its member", async (mode, forcePicker) => {
+    setCompanionDesktopPlatformForTesting("windows");
+    const archive = { name: "backup.zip", path: "Archives/backup.zip", type: FileType.FILE, is_readable: true, is_hidden: false };
+    vi.mocked(api.listDirectory).mockResolvedValue({ path: "Archives", total: 1, items: [archive] });
+    vi.mocked(api.listArchiveDirectory).mockResolvedValue({
+      archive: { path: archive.path, size: 1 },
+      path: "",
+      items: [{ name: "notes.txt", path: "notes.txt", type: FileType.FILE, state: "readable", is_hidden: false }],
+      page_size: 100,
+    });
+    vi.mocked(api.getCompanionUri).mockResolvedValue("sambee://open?token=opaque&nativeEditContract=1&mode=automatic-sync");
+    const dispatch = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
+    const { result } = renderHook(
+      () =>
+        useFileBrowserPane({
+          rowHeight: 40,
+          connections: mockConnections,
+          storageRegistry: createSmbStorageRegistry(),
+          isCompanionPaired: true,
+          nativeSmbEditCapability: { state: "supported", contractVersion: 1, reason: "Supported" },
+        }),
+      { wrapper }
+    );
+    act(() => result.current.applyLocation("conn-1", "Archives"));
+    await waitFor(() => expect(result.current.sortedFiles[0]?.name).toBe("backup.zip"));
+    const row = requireTestValue(result.current.sortedFiles[0]);
+    act(() => result.current.handleFileClick(row, 0, mode));
+
+    await waitFor(() => expect(dispatch).toHaveBeenCalledOnce());
+    expect(api.getCompanionUri).toHaveBeenCalledExactlyOnceWith("conn-1", archive.path, expect.any(String), { forcePicker });
+    expect(result.current.archiveLocation).toBeNull();
+    expect(api.listArchiveDirectory).not.toHaveBeenCalled();
+
+    act(() => result.current.handleFileClick(row, 0, "force-viewer-picker"));
+    await waitFor(() => expect(result.current.sortedFiles[0]?.name).toBe("notes.txt"));
+    expect(result.current.browserViewerPickerState).toBeNull();
+    act(() => result.current.handleFileClick(requireTestValue(result.current.sortedFiles[0]), 0, mode));
+    expect(result.current.notification?.message).toMatch(/extract it from the archive first/i);
+    expect(api.getCompanionUri).toHaveBeenCalledTimes(1);
+    expect(result.current.viewInfo).toBeNull();
   });
 
   it("reports SMB success only after dispatching the obtained Companion URI", async () => {
@@ -2798,7 +2848,6 @@ describe("useFileBrowserPane", () => {
     expect(feedback).toHaveBeenCalledWith({
       kind: "error",
       reason: "The Sambee server requires a native-edit contract update.",
-      unsupportedPlatformOrContract: false,
     });
     expect(result.current.notification).toBeNull();
   });
@@ -2822,14 +2871,123 @@ describe("useFileBrowserPane", () => {
     await waitFor(() => expect(result.current.sortedFiles).toHaveLength(3));
     const file = requireTestValue(result.current.sortedFiles.find((candidate) => candidate.type === FileType.FILE));
 
-    await act(async () => result.current.handleOpenInAppForFile(file, 2));
+    act(() => result.current.handleFileClick(file, 2, "associated-native-app"));
 
-    expect(feedback).toHaveBeenCalledWith({
-      kind: "error",
-      reason: NATIVE_SMB_UNSUPPORTED_PLATFORM_MESSAGE,
-      unsupportedPlatformOrContract: true,
-    });
+    await waitFor(() =>
+      expect(feedback).toHaveBeenCalledWith({
+        kind: "unavailable",
+        message: NATIVE_SMB_UNSUPPORTED_PLATFORM_MESSAGE,
+      })
+    );
     expect(api.getCompanionUri).not.toHaveBeenCalled();
+    expect(result.current.viewInfo).toBeNull();
+    expect(result.current.browserViewerPickerState).toBeNull();
+  });
+
+  it("offers a viewer or download when a native open click targets a read-only SMB connection", async () => {
+    setCompanionDesktopPlatformForTesting("windows");
+    const connections = [{ ...requireTestValue(mockConnections[0]), access_mode: "read_only" as const }];
+    const storageRegistry = createSmbStorageRegistry(connections);
+    const feedback = vi.fn();
+    const { result } = renderHook(
+      () =>
+        useFileBrowserPane({
+          rowHeight: 40,
+          connections,
+          contentProviders: createStorageBackedTestContentProviderRegistry(connections),
+          storageRegistry,
+          isCompanionPaired: true,
+          nativeSmbEditCapability: { state: "supported", contractVersion: 1, reason: "Supported" },
+          onCompanionNativeOpenFeedback: feedback,
+        }),
+      { wrapper }
+    );
+    act(() => result.current.applyLocation("conn-1", ""));
+    await waitFor(() => expect(result.current.sortedFiles).toHaveLength(3));
+    const fileIndex = result.current.sortedFiles.findIndex((file) => file.type === FileType.FILE);
+
+    act(() => result.current.handleFileClick(requireTestValue(result.current.sortedFiles[fileIndex]), fileIndex, "associated-native-app"));
+    await waitFor(() =>
+      expect(feedback).toHaveBeenCalledExactlyOnceWith({
+        kind: "unavailable",
+        message: "This connection is read-only. Open the file in a Sambee viewer or download a copy.",
+      })
+    );
+    expect(api.getCompanionUri).not.toHaveBeenCalled();
+    expect(result.current.viewInfo).toBeNull();
+    expect(result.current.browserViewerPickerState).toBeNull();
+  });
+
+  it.each([
+    {
+      source: "SMB",
+      connectionId: "conn-1",
+      capability: undefined,
+      paired: false,
+      message: /„Lokale Laufwerke“.*mit Companion zu koppeln/,
+    },
+    {
+      source: "local drive",
+      connectionId: "local-drive:c",
+      capability: undefined,
+      paired: false,
+      message: /„Lokale Laufwerke“.*mit Companion zu koppeln/,
+    },
+    {
+      source: "SMB with a known sync error",
+      connectionId: "conn-1",
+      capability: { state: "unavailable", code: "runtime_unavailable", reason: "Restart Companion and try again." } as const,
+      paired: true,
+      message: /Starten Sie Companion neu/,
+    },
+    {
+      source: "SMB with an unknown sync error",
+      connectionId: "conn-1",
+      capability: { state: "unavailable", code: "new_server_error", reason: "Unlocalized server detail." } as const,
+      paired: true,
+      message: /Öffnen Sie die Hintergrundsynchronisierung/,
+    },
+  ])("shows localized native open recovery instructions for $source", async ({ connectionId, capability, paired, message }) => {
+    await act(() => setLocale("de"));
+    try {
+      setCompanionDesktopPlatformForTesting("windows");
+      const local = connectionId === "local-drive:c";
+      const connections = local
+        ? [{ ...requireTestValue(mockConnections[0]), id: connectionId, slug: "c", type: "local" }]
+        : mockConnections;
+      const feedback = vi.fn();
+      const { result } = renderHook(
+        () =>
+          useFileBrowserPane({
+            rowHeight: 40,
+            connections,
+            storageRegistry: createSmbStorageRegistry(connections),
+            isCompanionPaired: paired,
+            nativeSmbEditCapability: capability,
+            onCompanionNativeOpenFeedback: feedback,
+          }),
+        { wrapper }
+      );
+      act(() => result.current.applyLocation(connectionId, ""));
+      await waitFor(() => expect(result.current.sortedFiles).toHaveLength(3));
+      const fileIndex = result.current.sortedFiles.findIndex((file) => file.type === FileType.FILE);
+
+      act(() => result.current.handleFileClick(requireTestValue(result.current.sortedFiles[fileIndex]), fileIndex, "force-native-picker"));
+      if (local) {
+        await waitFor(() => expect(result.current.notification?.message).toMatch(message));
+        expect(feedback).not.toHaveBeenCalled();
+      } else {
+        await waitFor(() =>
+          expect(feedback).toHaveBeenCalledExactlyOnceWith({ kind: "unavailable", message: expect.stringMatching(message) })
+        );
+      }
+      expect(api.getCompanionUri).not.toHaveBeenCalled();
+      expect(api.openLocalFile).not.toHaveBeenCalled();
+      expect(result.current.viewInfo).toBeNull();
+      expect(result.current.browserViewerPickerState).toBeNull();
+    } finally {
+      await act(() => setLocale("en"));
+    }
   });
 
   it("shows a link-resolution error without opening the source file", async () => {

@@ -7,7 +7,7 @@ import type { FileEntry } from "../../types";
 import { getFileRowIdentity } from "../../utils/fileEntries";
 import { type CompactItemAction, CompactItemActionsMenu } from "./CompactItemActionsMenu";
 import { COMPACT_SELECTION_DOCK_HEIGHT_PX } from "./CompactSelectionActions";
-import { FileRow } from "./FileRow";
+import { FileRow, type FileRowActivation } from "./FileRow";
 
 type CompactOverlayLayout = "dock" | "floating";
 
@@ -21,7 +21,7 @@ interface FileListProps {
   compactOverlayLayout?: CompactOverlayLayout;
   focusedIndex: number;
   selectedFiles: Set<string>;
-  onFileClick: (file: FileEntry, index?: number) => void;
+  onFileClick: FileRowActivation;
   onToggleItemSelection?: (file: FileEntry, index: number) => void;
   onSelectItem?: (file: FileEntry, index: number) => void;
   onIconClick?: (file: FileEntry, index: number, extend: boolean, additive: boolean) => void;
@@ -184,9 +184,8 @@ export const FileList = React.memo(
                     hasUnsavedLocalDraft={unsavedDraftPaths.has(file.path.startsWith("/") ? file.path : `/${file.path}`)}
                     virtualStart={virtualItem.start}
                     virtualSize={virtualItem.size}
-                    onClick={
-                      useTouchSelectionControls && selectedFiles.size > 0 && onToggleItemSelection ? onToggleItemSelection : onFileClick
-                    }
+                    onClick={onFileClick}
+                    onToggleItemSelection={onToggleItemSelection}
                     fileRowStyles={fileRowStyles}
                     viewMode={viewMode}
                     showCompactActions={useTouchSelectionControls}

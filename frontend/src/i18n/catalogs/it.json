@@ -1233,6 +1233,8 @@
         "loadingConnections": "Caricamento delle connessioni…",
         "companionLaunchHint": "Richiesta di modifica nativa inviata a Sambee Companion.",
         "nativeEditFailed": "Impossibile avviare la modifica nativa: {{reason}}.",
+        "nativeOpenReadOnly": "Questa connessione è di sola lettura. Apri il file in un visualizzatore di Sambee o scarica una copia.",
+        "nativeOpenSyncUnavailable": "La sincronizzazione in background non è disponibile. Apri lo stato della sincronizzazione in background per verificare lo stato di Companion.",
         "nativeSmbEditingUnsupported": "La modifica SMB nativa è disponibile solo su Windows con un Sambee Companion compatibile. Apri il file in un visualizzatore Sambee o usa un sistema supportato.",
         "openCompanionStatus": "Apri lo stato della sincronizzazione in background",
         "companionLifecycle": {
@@ -1641,6 +1643,8 @@
       "chooseBrowserViewer": "Scegli il visualizzatore Sambee",
       "openInNativeApp": "Apri nell’app nativa",
       "chooseNativeApp": "Scegli l’app nativa",
+      "nativeOpenArchiveMember": "Per aprire questo file in un’app desktop, estrailo prima dall’archivio.",
+      "nativeOpenSearchResult": "Per aprire questo file in un’app desktop, apri la cartella che lo contiene e riprova.",
       "itemTypes": {
         "folder": "Cartella",
         "file": "File"

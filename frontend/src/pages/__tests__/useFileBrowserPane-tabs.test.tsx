@@ -208,6 +208,33 @@ describe("useFileBrowserPane — Multi-Tab Sessions", () => {
     expect(result.current.sortedFiles).toHaveLength(3);
   });
 
+  it("tells the user to open the containing folder before opening a search result in a desktop app", async () => {
+    const file = { name: "report.txt", path: "Documents/report.txt", type: FileType.FILE, is_readable: true, is_hidden: false };
+    vi.mocked(api.startFilesystemSearch).mockImplementation(async (_request, _signal, onRecord) => {
+      await onRecord({ type: "batch", results: [{ entry: file, target: { kind: "physical", path: file.path } }] });
+      return { type: "terminal", reason: "complete", counts: { matches: 1, scanned_directories: 1, skipped: 0 }, skips: [] };
+    });
+    const { result } = renderHook(() => useFileBrowserPane({ rowHeight: 40, connections: mockConnections }), { wrapper });
+    act(() => result.current.applyLocation("conn-1", ""));
+    await waitFor(() => expect(result.current.sortedFiles).toHaveLength(3));
+    act(() =>
+      result.current.startFilesystemSearch?.("report", {
+        case_sensitive: false,
+        folder_depth: "recursive",
+        item_type: "all",
+        search_archives: false,
+      })
+    );
+    await waitFor(() => expect(result.current.sortedFiles[0]?.name).toBe("report.txt"));
+
+    act(() => result.current.handleFileClick(requireTestValue(result.current.sortedFiles[0]), 0, "force-native-picker"));
+
+    expect(result.current.notification?.message).toMatch(/open its containing folder/i);
+    expect(api.getCompanionUri).not.toHaveBeenCalled();
+    expect(result.current.viewInfo).toBeNull();
+    expect(result.current.browserViewerPickerState).toBeNull();
+  });
+
   it("uses the current ZIP as the root of a search", async () => {
     vi.mocked(api.startFilesystemSearch).mockImplementation(() => new Promise(() => {}));
     const { result } = renderHook(() => useFileBrowserPane({ rowHeight: 40, connections: mockConnections }), { wrapper });

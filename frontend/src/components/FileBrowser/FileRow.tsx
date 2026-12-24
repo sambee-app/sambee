@@ -8,11 +8,12 @@ import { Box, IconButton, Tooltip, Typography } from "@mui/material";
 import React, { useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { formatDate, formatFileSize } from "../../pages/FileBrowser/formatters";
-import type { ViewMode } from "../../pages/FileBrowser/types";
+import type { BrowserOpenMode, ViewMode } from "../../pages/FileBrowser/types";
 import { COMPACT_LAYOUT_SIZE, FILE_BROWSER_ROW_HEIGHT } from "../../theme/constants";
 import type { FileEntry } from "../../types";
 import { getArchiveMemberUnavailableMessageKey, isShortcutFile } from "../../utils/fileEntries";
 import { abbreviatePath } from "../../utils/pathDisplay";
+import { isApplePlatform } from "../../utils/platform";
 import { AbbreviatedPathLabel } from "./AbbreviatedPathLabel";
 import { FileRowButton } from "./FileRowButton";
 import {
@@ -27,6 +28,8 @@ const LONG_PRESS_DURATION_MS = 450;
 const LONG_PRESS_MOVE_TOLERANCE_PX = 10;
 const LONG_PRESS_SUPPRESSION_DURATION_MS = 1000;
 
+export type FileRowActivation = (file: FileEntry, index: number, mode: BrowserOpenMode) => void;
+
 interface FileRowProps {
   file: FileEntry;
   useCompactLayout?: boolean;
@@ -37,7 +40,8 @@ interface FileRowProps {
   isMultiSelected: boolean;
   virtualStart: number;
   virtualSize: number;
-  onClick: (file: FileEntry, index: number) => void;
+  onClick: FileRowActivation;
+  onToggleItemSelection?: (file: FileEntry, index: number) => void;
   onDesktopBodyClick?: (file: FileEntry, index: number, event: React.MouseEvent<HTMLButtonElement>) => void;
   onIconClick?: (file: FileEntry, index: number, extend: boolean, additive: boolean) => void;
   fileRowStyles: {
@@ -57,6 +61,18 @@ interface FileRowProps {
 }
 
 export const shortenTargetPath = abbreviatePath;
+
+function getMouseOpenMode(event: React.MouseEvent<HTMLButtonElement>): BrowserOpenMode | null {
+  const { ctrlKey, metaKey, altKey, shiftKey } = event;
+  const apple = isApplePlatform();
+  if ((apple ? ctrlKey : metaKey) || event.getModifierState("AltGraph")) return null;
+
+  const primary = apple ? metaKey : ctrlKey;
+  if (shiftKey && (primary || altKey)) return null;
+  if (primary) return altKey ? "force-native-picker" : "associated-native-app";
+  if (altKey) return null;
+  return shiftKey ? "force-viewer-picker" : "associated-viewer";
+}
 
 function getCompactFileMetadata(file: FileEntry): string | null {
   if (file.type === "directory" || file.link_target?.target?.type === "directory") {
@@ -96,6 +112,7 @@ export const FileRow = React.memo(
         virtualStart,
         virtualSize,
         onClick,
+        onToggleItemSelection,
         onDesktopBodyClick,
         onIconClick,
         fileRowStyles,
@@ -115,6 +132,7 @@ export const FileRow = React.memo(
       const suppressNextClickRef = useRef(false);
       const suppressContextMenuRef = useRef(false);
       const suppressGestureRef = useRef(false);
+      const pointerTypeRef = useRef("");
       const isListMode = viewMode === "list";
       const isSearchResult = file.search_location !== undefined;
       const isDesktopDensity = virtualSize === FILE_BROWSER_ROW_HEIGHT.DESKTOP_PX;
@@ -199,6 +217,7 @@ export const FileRow = React.memo(
       );
 
       const handlePointerDown = (event: React.PointerEvent<HTMLButtonElement>) => {
+        pointerTypeRef.current = event.pointerType;
         if (!useTouchSelectionControls || selectionMode || event.pointerType !== "touch" || !onLongPressSelect) return;
 
         const pointerId = event.pointerId;
@@ -258,6 +277,9 @@ export const FileRow = React.memo(
           <FileRowButton
             tabIndex={-1}
             onClick={(event) => {
+              // Some browsers expose the pointer type only on pointerdown.
+              const pointerType = ("pointerType" in event.nativeEvent && event.nativeEvent.pointerType) || pointerTypeRef.current;
+              pointerTypeRef.current = "";
               if (suppressNextClickRef.current) {
                 suppressNextClickRef.current = false;
                 suppressContextMenuRef.current = false;
@@ -266,7 +288,7 @@ export const FileRow = React.memo(
                 event.stopPropagation();
                 return;
               }
-              if (desktopSelection && (event.button !== 0 || (suppressGestureRef.current && event.detail > 1))) return;
+              if (event.button !== 0 || (suppressGestureRef.current && event.detail > 1)) return;
               if (desktopSelection && selectionMode) {
                 if (event.detail === 0) return;
                 suppressGestureRef.current = true;
@@ -274,12 +296,25 @@ export const FileRow = React.memo(
                 return;
               }
               suppressGestureRef.current = false;
-              onClick(file, index);
+              if (useTouchSelectionControls && selectionMode && onToggleItemSelection) {
+                onToggleItemSelection(file, index);
+                return;
+              }
+              const mouseClick = event.detail > 0 && (!pointerType || pointerType === "mouse");
+              const mode = mouseClick ? getMouseOpenMode(event) : "associated-viewer";
+              if (mode !== "associated-viewer") {
+                suppressGestureRef.current = true;
+                if (mode === null || event.detail > 1) return;
+              }
+              onClick(file, index, mode);
             }}
             onPointerDown={handlePointerDown}
             onPointerMove={handlePointerMove}
             onPointerUp={(event) => cancelLongPress(event.pointerId)}
-            onPointerCancel={(event) => cancelLongPress(event.pointerId)}
+            onPointerCancel={(event) => {
+              pointerTypeRef.current = "";
+              cancelLongPress(event.pointerId);
+            }}
             onContextMenu={(event) => {
               if (!suppressContextMenuRef.current) return;
               suppressContextMenuRef.current = false;
@@ -505,6 +540,9 @@ export const FileRow = React.memo(
     prev.isSelected === next.isSelected &&
     prev.isMultiSelected === next.isMultiSelected &&
     prev.file.name === next.file.name &&
+    prev.file.path === next.file.path &&
+    prev.file.type === next.file.type &&
+    prev.file.mime_type === next.file.mime_type &&
     prev.file.search_location === next.file.search_location &&
     prev.file.modified_at === next.file.modified_at &&
     prev.file.size === next.file.size &&
@@ -519,6 +557,8 @@ export const FileRow = React.memo(
     prev.showCompactActions === next.showCompactActions &&
     prev.hasUnsavedLocalDraft === next.hasUnsavedLocalDraft &&
     prev.selectionMode === next.selectionMode &&
+    prev.onClick === next.onClick &&
+    prev.onToggleItemSelection === next.onToggleItemSelection &&
     prev.onIconClick === next.onIconClick &&
     prev.onDesktopBodyClick === next.onDesktopBodyClick &&
     prev.onLongPressSelect === next.onLongPressSelect &&
