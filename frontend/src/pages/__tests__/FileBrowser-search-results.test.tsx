@@ -142,6 +142,17 @@ describe("Search results", () => {
     return viewer;
   }
 
+  async function openRecentImage(user: User, path: string) {
+    const recent = { id: "recent", connection_id: "conn-1", path, file_name: "photo.png", last_opened_at: "2026-01-01T00:00:00Z" };
+    vi.mocked(api.searchRecentFiles).mockResolvedValue({ results: [recent] });
+    vi.mocked(api.validateRecentFileTarget).mockResolvedValue(entry(path));
+    await user.keyboard("{Control>}k{/Control}");
+    await user.type(screen.getByPlaceholderText("Quick navigation"), "photo");
+    await user.click(await screen.findByRole("option", { name: /photo\.png/ }));
+    await act(() => vi.dynamicImportSettled());
+    await waitForViewer();
+  }
+
   async function closeViewer(user: User) {
     await user.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "" })).not.toBeInTheDocument());
@@ -303,7 +314,9 @@ describe("Search results", () => {
       if (change === "row removed") {
         await run(user, "{Delete}");
         await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Delete" }));
-        await waitFor(() => expect(queryRow("File: photo.png, in a")).not.toBeInTheDocument());
+        // The dialog returns focus to the list when it has closed.
+        await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+        expect(queryRow("File: photo.png, in a")).not.toBeInTheDocument();
       } else {
         fireEvent.keyDown(list(), { key: "-", altKey: true });
       }
@@ -358,20 +371,10 @@ describe("Search results", () => {
     });
 
     it("keeps a Quick Navigation image alone and does not move focus to an equal result", async () => {
-      vi.mocked(api.searchRecentFiles).mockResolvedValue({
-        results: [
-          { id: "recent", connection_id: "conn-1", path: "b/photo.png", file_name: "photo.png", last_opened_at: "2026-01-01T00:00:00Z" },
-        ],
-      });
-      vi.mocked(api.validateRecentFileTarget).mockResolvedValue(entry("b/photo.png"));
       const user = userEvent.setup();
       const { router } = await renderBrowserAndFlush(ROOT);
       await startSearch(user, [physical("a/photo.png"), physical("b/photo.png")]);
-      await run(user, "{Control>}k{/Control}");
-      await user.type(screen.getByPlaceholderText("Quick navigation"), "photo");
-      await user.click(await screen.findByRole("option", { name: /photo\.png/ }));
-      await act(() => vi.dynamicImportSettled());
-      await waitForViewer();
+      await openRecentImage(user, "b/photo.png");
       await closeViewer(user);
       expect(focusedRow()).toBe("File: photo.png, in a");
 
@@ -381,6 +384,65 @@ describe("Search results", () => {
       expect(selectedTab()).toContain("Search results 1");
       await closeViewer(user);
       expect(focusedRow()).toBe("File: photo.png, in a");
+    });
+
+    it.each([
+      ["a Quick Navigation image over a search", "Search results 1"],
+      ["a result of a closed search", "Test Server 1"],
+    ])("does not share a folder gallery with %s on a direct jump", async (origin, expectedTab) => {
+      const user = userEvent.setup();
+      const { router } = await renderBrowserAndFlush(ROOT);
+      await waitFor(() => expect(row("File: photo.png")).toBeInTheDocument());
+      await user.click(row("File: photo.png"));
+      await act(() => vi.dynamicImportSettled());
+      await waitForViewer();
+      await closeViewer(user);
+      await startSearch(user, [physical("photo.png"), physical("a/zebra.png")]);
+      if (expectedTab === "Search results 1") await openRecentImage(user, "photo.png");
+      else await openFocusedResult(user);
+      await closeViewer(user);
+      if (expectedTab !== "Search results 1") fireEvent.keyDown(list(), { key: "-", altKey: true });
+      const image = () => new URLSearchParams(router.state.location.search).get("file");
+
+      // Both viewer entries show the same file. Only their origins are different.
+      await act(() => router.navigate(-1));
+      await waitForViewer();
+      await act(() => router.navigate(-2));
+      await waitForViewer();
+      expect(selectedTab()).toContain("Test Server 1");
+      await act(() => router.navigate(2));
+      const viewer = await waitForViewer();
+      expect(selectedTab(), origin).toContain(expectedTab);
+      fireEvent.keyDown(viewer, { key: "ArrowLeft" });
+      expect(image()).toBe("smb/test-server-1/photo.png");
+      await act(() => router.navigate(-2));
+      fireEvent.keyDown(await waitForViewer(), { key: "ArrowLeft" });
+      await waitFor(() => expect(image()).toBe("smb/test-server-1/cover.png"));
+    });
+
+    it("does not attach the gallery of a ZIP folder to a result of a closed search", async () => {
+      vi.mocked(api.listArchiveDirectory).mockResolvedValue({
+        archive: { path: "one.zip", size: 100 },
+        path: "",
+        items: ["x.png", "y.png"].map((name) => ({ name, path: name, type: FileType.FILE, state: "readable" as const, is_hidden: false })),
+        page_size: 100,
+      });
+      const user = userEvent.setup();
+      const { router } = await renderBrowserAndFlush(`${ROOT}/one.zip`);
+      await waitFor(() => expect(row("File: x.png")).toBeInTheDocument());
+      await startSearch(user, [member("one.zip", "x.png"), member("one.zip", "y.png")]);
+      await openFocusedResult(user);
+      await closeViewer(user);
+      fireEvent.keyDown(list(), { key: "-", altKey: true });
+      await waitFor(() => expect(row("File: y.png")).toBeInTheDocument());
+
+      await act(() => router.navigate(-1));
+      expect(within(await waitForViewer()).queryByRole("button", { name: /next/i })).not.toBeInTheDocument();
+      await closeViewer(user);
+      expect(row("File: y.png")).toBeInTheDocument();
+      // An image that was opened from the same ZIP folder keeps the gallery of the folder.
+      await user.click(row("File: x.png"));
+      await waitFor(async () => expect(within(await waitForViewer()).getByRole("button", { name: /next/i })).toBeEnabled());
     });
 
     it("restores the results after a folder was opened from them", async () => {
@@ -485,6 +547,36 @@ describe("Search results", () => {
       expect(row("File: photo.png")).toBeInTheDocument();
       expect(router.state.location.pathname).toBe(`${ROOT}/Team`);
       expect(api.startFilesystemSearch).toHaveBeenCalledOnce();
+    });
+
+    it.each([true, false])("closes the searches of a drive that disappears in the background (search selected: %s)", async (selected) => {
+      mockPairedCompanion();
+      const user = userEvent.setup();
+      await renderBrowserAndFlush(`${ROOT}/Team?p2=local/c`);
+      await waitFor(() => expect(row("Folder: Team", 1)).toBeInTheDocument());
+      await startSearch(user, [physical("a/smb.txt")]);
+      await startSearch(user, [physical("a/drive.txt")], 1);
+      if (!selected) await user.click(within(screen.getByTestId("pane-tab-item-right-0")).getAllByRole("button")[0]!);
+      mockPairedCompanion([]);
+      await run(user, "{Control>}{F2}{/Control}");
+      await waitFor(() => expect(screen.queryByText("drive.txt")).not.toBeInTheDocument());
+      expect(screen.getAllByRole("button", { name: /^Search results \d$/ })).toHaveLength(1);
+      expect(selectedTab()).toContain("Search results 1");
+      expect(row(/smb\.txt/)).toBeInTheDocument();
+    });
+
+    it("shows the folder view if the drive of the selected search and of the folder disappears", async () => {
+      mockPairedCompanion();
+      const user = userEvent.setup();
+      await renderBrowserAndFlush("/browse/local/c");
+      await waitFor(() => expect(row("Folder: Team")).toBeInTheDocument());
+      await startSearch(user, [physical("a/drive.txt")]);
+      const signal = vi.mocked(api.startFilesystemSearch).mock.calls[0]![1];
+      mockPairedCompanion([]);
+      await run(user, "{Control>}{F2}{/Control}");
+      await waitFor(() => expect(screen.queryByRole("button", { name: /^Search results/ })).not.toBeInTheDocument());
+      expect(signal.aborted).toBe(true);
+      expect(screen.queryByText("drive.txt")).not.toBeInTheDocument();
     });
 
     it("opens a local result from the inactive pane on its own connection", async () => {
@@ -657,6 +749,49 @@ describe("Search results", () => {
       await waitFor(() => expect(api.removeFile).toHaveBeenCalledExactlyOnceWith("conn-1", "a/zebra.txt"));
     });
 
+    it("renames the focused item if a ZIP member is checked", async () => {
+      const user = userEvent.setup();
+      await renderBrowserAndFlush(ROOT);
+      await startSearch(user, [member("one.zip", "a.txt"), physical("docs/b.txt")]);
+      await run(user, "{Insert}{ArrowDown}");
+      await waitFor(() => expect(focusedRow()).toContain("b.txt"));
+      expect(within(screen.getByTestId("file-operations-toolbar")).getByRole("button", { name: "Rename" })).toBeEnabled();
+      await run(user, "{F2}");
+      const dialog = await screen.findByRole("dialog", { name: "Rename file" });
+      expect(within(dialog).getByRole("textbox", { name: "New name" })).toHaveValue("b.txt");
+      expect(dialog).toHaveTextContent("Test Server 1:/docs");
+    });
+
+    it.each([
+      ["file", "tools/app.exe", FileType.FILE],
+      ["folder", "Team", FileType.DIRECTORY],
+    ] as const)("resolves a local shortcut to its target %s for the native option of the viewer picker", async (_case, target, type) => {
+      mockPairedCompanion();
+      vi.mocked(api.resolveLocalActivation).mockResolvedValue({
+        requested_path: "a/app.lnk",
+        source_path: "a/app.lnk",
+        drive_id: "c",
+        path: target,
+        item: entry(target, type),
+      } as Awaited<ReturnType<typeof api.resolveLocalActivation>>);
+      vi.mocked(api.openLocalFile).mockResolvedValue(undefined);
+      const user = userEvent.setup();
+      const { router } = await renderBrowserAndFlush("/browse/local/c");
+      await waitFor(() => expect(row("Folder: Team")).toBeInTheDocument());
+      await startSearch(user, [physical("a/app.lnk")]);
+      await run(user, "{Enter}");
+      const picker = await screen.findByRole("dialog", { name: "Choose Viewer" });
+      await user.click(within(picker).getByRole("option", { name: /Open in native app/ }));
+      await user.click(within(picker).getByRole("button", { name: "Open" }));
+      await waitFor(() => expect(api.resolveLocalActivation).toHaveBeenCalledExactlyOnceWith("local-drive:c", "a/app.lnk"));
+      if (type === FileType.FILE) {
+        await waitFor(() => expect(api.openLocalFile).toHaveBeenCalledExactlyOnceWith("local-drive:c", target, expect.anything()));
+      } else {
+        await waitFor(() => expect(router.state.location.pathname).toBe("/browse/local/c/Team"));
+        expect(api.openLocalFile).not.toHaveBeenCalled();
+      }
+    });
+
     it("copies items from different folders and keeps their rows", async () => {
       vi.mocked(api.copyItem).mockResolvedValue(completedTransferResult);
       const user = userEvent.setup();
@@ -720,6 +855,7 @@ describe("Search results", () => {
       await renderBrowserAndFlush(ROOT);
       await startSearch(user, [physical("deep/folder/bundle.zip")]);
       await run(user, "{Alt>}{F9}{/Alt}");
+      expect(await screen.findByRole("dialog")).toHaveTextContent("Test Server 1:/deep/folder/bundle.zip");
       await confirm(user, "Extract");
       await waitFor(() =>
         expect(api.prepareArchiveOperation).toHaveBeenCalledWith(
@@ -731,6 +867,7 @@ describe("Search results", () => {
     it.each([
       ["different folders", ["x/a.txt", "y/a.txt"], undefined],
       ["the same folder", ["x/a.txt", "x/b.txt"], "x"],
+      ["one folder", ["x/a.txt"], "x"],
     ])("copies ZIP members from %s with the extraction flow", async (_case, paths, basePath) => {
       vi.mocked(api.prepareArchiveOperation).mockRejectedValue(failure(500));
       const user = userEvent.setup();
@@ -738,14 +875,16 @@ describe("Search results", () => {
       await waitFor(() => expect(row("File: note.txt", 1)).toBeInTheDocument());
       await startSearch(
         user,
-        paths.map((path) => member("one.zip", path))
+        paths.map((path) => member("deep/one.zip", path))
       );
       await selectAll(user);
       await run(user, "{F5}");
+      const dialog = await screen.findByRole("dialog");
+      for (const text of ["Test Server 1:/deep/one.zip", ...paths]) expect(dialog).toHaveTextContent(text);
       await confirm(user, "Extract");
       await waitFor(() => expect(api.prepareArchiveOperation).toHaveBeenCalledOnce());
       const request = vi.mocked(api.prepareArchiveOperation).mock.calls[0]?.[0];
-      expect(request).toMatchObject({ source_path: "one.zip", destination_path: "Documents", selected_member_paths: paths });
+      expect(request).toMatchObject({ source_path: "deep/one.zip", destination_path: "Documents", selected_member_paths: paths });
       expect(request?.member_base_path).toBe(basePath);
       expect(api.copyItem).not.toHaveBeenCalled();
     });

@@ -21,15 +21,14 @@ import {
 import type { PaneId, UseFileBrowserPaneReturn, ViewerDeletionTarget, ViewerOrigin, ViewerOrigins, ViewInfo } from "./types";
 import { type PaneTabHistoryMetadata, readPaneTabHistoryState, withPaneTabHistoryState } from "./workspaceTabStorage";
 
-/** Two searches can contain the same file. An open viewer continues only for an entry of the same search. */
-function isFromSameSource(
-  origin: ViewerOrigin | undefined,
-  info: ViewInfo | null | undefined,
-  pane: Pick<UseFileBrowserPaneReturn, "hasOpenSearchTab">
-): boolean {
-  if (!origin || origin.searchSessionId === info?.searchSessionId) return true;
-  // A viewer that was rebuilt after its search closed has no search.
-  return info?.searchSessionId === undefined && !pane.hasOpenSearchTab(origin.tabId);
+/** Folders and searches can contain the same file. An open viewer continues only for an entry with an equal origin. */
+function isSameViewerOrigin(first: ViewerOrigin | undefined, second: ViewerOrigin | undefined): boolean {
+  return (
+    first?.paneId === second?.paneId &&
+    first?.tabId === second?.tabId &&
+    first?.isSearch === second?.isSearch &&
+    first?.searchSessionId === second?.searchSessionId
+  );
 }
 
 const getViewerIdentity = ({ file, viewerId, paneId }: ViewerRoute): string => JSON.stringify([file, viewerId, paneId]);
@@ -129,7 +128,7 @@ export function useWorkspaceNavigation({
   const isSameGallery =
     ready &&
     galleryPane !== undefined &&
-    isFromSameSource(viewerOrigin, galleryInfo, galleryPane) &&
+    isSameViewerOrigin(viewerOrigin, galleryInfo?.origin) &&
     retry === resolvedRetry.current &&
     viewer?.viewerId === "image" &&
     galleryInfo?.viewerId === "image" &&
@@ -245,13 +244,13 @@ export function useWorkspaceNavigation({
       resolveViewerSelection(viewerIdentity);
       return;
     }
+    const origin = viewerOrigins.get(location.key);
     if (cached?.identity === viewerIdentity) {
-      applyViewer(paneId, cached.info);
+      applyViewer(paneId, { ...cached.info, origin });
       setViewerLoading(false);
       resolveViewerSelection(viewerIdentity);
       return;
     }
-    const origin = viewerOrigins.get(location.key);
     // Select the tab behind the viewer before a slow or failed metadata request can show a different tab.
     if (origin) restoreEntryTabs();
     const existing = panes.current[paneId].viewInfo;
@@ -267,7 +266,7 @@ export function useWorkspaceNavigation({
     if (
       existing &&
       sameVirtual &&
-      isFromSameSource(origin, existing, panes.current[paneId]) &&
+      isSameViewerOrigin(origin, existing.origin) &&
       existing.connectionId === target?.connectionId &&
       existing.path === path &&
       existing.viewerId === viewer.viewerId &&
@@ -322,6 +321,7 @@ export function useWorkspaceNavigation({
           { connectionId: target.connectionId, path, viewerId: viewer.viewerId, virtualSource },
           origin
         ),
+        origin,
         sessionId: randomUuid(),
       });
       resolveViewerSelection(viewerIdentity);

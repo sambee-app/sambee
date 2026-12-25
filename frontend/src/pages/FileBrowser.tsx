@@ -866,6 +866,8 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
     destination: PhysicalLocation | null;
     destinationLabel: string;
     archiveName: string;
+    /** Full path of the archive. Set only for search results, which can contain archives with the same name. */
+    archiveLocation: string | undefined;
     initialDestinationName: string;
   } | null>(null);
   const [archiveExtractionError, setArchiveExtractionError] = useState<string | null>(null);
@@ -1347,7 +1349,9 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
       }
 
       // Search rows have different parents, so their actions use the real location of each item.
-      const sourceLocation = (isSearch && (context.items[0] ?? context.focusedItem)?.handle.location) || sourcePane.currentLocation;
+      // Rename applies to the focused item, even if other items are checked.
+      const sourceItem = action === "rename" ? context.focusedItem : (context.items[0] ?? context.focusedItem);
+      const sourceLocation = (isSearch && sourceItem?.handle.location) || sourcePane.currentLocation;
       const sourceIsArchive = sourceLocation.kind === "virtual";
       const sourcePaneReadOnly =
         !browserContentServices.providers.getCapabilities(sourceLocation).mutate ||
@@ -2447,6 +2451,14 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
     if (!loadingConnections && recoveryPhase === "ready") syncRoute(resolvedRoute, leftApplyLocation, rightApplyLocation);
   };
   const syncResolvedRoute = React.useEffectEvent(syncRoute);
+
+  // A background refresh can remove a connection without a settings change. The results of its searches are then unusable.
+  // This effect must run before route synchronization, which keeps a selected search or restores the folder.
+  useEffect(() => {
+    if (loadingConnections || recoveryPhase !== "ready") return;
+    const isUnavailable = (connectionId: string) => !allConnections.some((connection) => connection.id === connectionId);
+    for (const pane of [leftPaneRef.current, rightPaneRef.current]) pane.closeSearchTabs(isUnavailable, { notifyRoute: false });
+  }, [allConnections, loadingConnections, recoveryPhase]);
 
   useEffect(() => {
     if (!workspaceClaim || loadingConnections || recoveryPhase !== "ready") {
@@ -3913,7 +3925,13 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
   }, [t]);
 
   const handleArchiveExtractionRequest = useCallback(
-    (extractionScope: ArchiveExtractionScope, location: VirtualLocation, capturedDestination: CapturedDestination, memberBasePath = "") => {
+    (
+      sourcePaneId: PaneId,
+      extractionScope: ArchiveExtractionScope,
+      location: VirtualLocation,
+      capturedDestination: CapturedDestination,
+      memberBasePath = ""
+    ) => {
       if (extractionScope.kind === "members" && extractionScope.memberPaths.length === 0) {
         return;
       }
@@ -3923,6 +3941,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
         return;
       }
       const archiveName = fileName(location.source.path);
+      const getConnectionName = (connectionId: string) => getConnectionById(allConnections, connectionId)?.name ?? connectionId;
       setArchiveExtractionError(null);
       setArchiveExtractionContext({
         location,
@@ -3935,15 +3954,15 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
         destinationPaneId,
         usesSiblingDirectory,
         destination: null,
-        destinationLabel: getLocationDisplayName(
-          destination,
-          (connectionId) => getConnectionById(allConnections, connectionId)?.name ?? connectionId
-        ),
+        destinationLabel: getLocationDisplayName(destination, getConnectionName),
         archiveName,
+        archiveLocation: getPaneForId(sourcePaneId).isSearchSelected()
+          ? getLocationDisplayName(location.source, getConnectionName)
+          : undefined,
         initialDestinationName: archiveName.replace(/\.zip$/i, "") || archiveName,
       });
     },
-    [allConnections, getArchiveExtractionShortcutAvailability]
+    [allConnections, getArchiveExtractionShortcutAvailability, getPaneForId]
   );
 
   const handleArchiveExtractionForContext = useCallback(
@@ -3954,7 +3973,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
         ? (invocation.destination ?? getCapturedDestination(invocation.paneId))
         : { paneId: invocation.paneId, location: physicalLocation(source.source.connectionId, getBrowseParentPath(source.source.path)) };
       activateOperationPane(invocation.paneId);
-      handleArchiveExtractionRequest(FULL_ARCHIVE_EXTRACTION_SCOPE, source, destination);
+      handleArchiveExtractionRequest(invocation.paneId, FULL_ARCHIVE_EXTRACTION_SCOPE, source, destination);
     },
     [
       activateOperationPane,
@@ -4134,6 +4153,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
       }
       if (!isDualModeRef.current || context.items.some((item) => !item.entry.is_readable)) return;
       handleArchiveExtractionRequest(
+        context.paneId,
         { kind: "members", memberPaths: removeNestedItems(context.items).map((item) => item.handle.path) },
         location,
         invocation?.destination ?? getCapturedDestination(context.paneId),
@@ -5942,6 +5962,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
         />
         <ArchiveExtractDialog
           archiveName={archiveExtractionContext?.archiveName ?? ""}
+          archiveLocation={archiveExtractionContext?.archiveLocation}
           extractionScope={archiveExtractionContext?.extractionScope ?? FULL_ARCHIVE_EXTRACTION_SCOPE}
           initialDestinationName={archiveExtractionContext?.initialDestinationName ?? ""}
           destinationLabel={archiveExtractionContext?.destinationLabel}

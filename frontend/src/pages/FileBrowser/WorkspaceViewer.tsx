@@ -103,11 +103,12 @@ export function WorkspaceViewer({
   useImperativeHandle(ref, () => workspace, [workspace]);
   const pane = left.viewInfo ? left : right;
   const info = workspace.viewerSelection ?? pane.viewInfo;
-  // Use the pane listing only if the pane shows the folder of this member. A search or another folder has different files.
+  // Use the pane listing only for a member that was opened from a folder, and only if the pane shows that folder.
   const virtualSource = info?.virtualSource;
   const isArchiveListing =
     virtualSource !== undefined &&
     !pane.isSearchTab &&
+    !info?.origin?.isSearch &&
     pane.archiveLocation?.archivePath === virtualSource.location.source.path &&
     pane.archiveLocation.virtualPath === getBrowseParentPath(info?.path ?? "");
   const viewerInfo =

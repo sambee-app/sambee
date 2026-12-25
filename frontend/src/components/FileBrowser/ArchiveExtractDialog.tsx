@@ -13,6 +13,7 @@ import { FormGroup, FormRow, FormSurface, formOutlinedControlSx } from "../Form/
 import { settingsUtilityButtonSx } from "../Settings/settingsButtonStyles";
 import { ArchiveMemberErrorResolver } from "./ArchiveMemberErrorResolver";
 import { ArchiveOperationProgress } from "./ArchiveOperationProgress";
+import { DialogItemList } from "./DialogItemList";
 import { DialogOperationContext } from "./DialogOperationContext";
 import { type ConflictDecision, type ConflictResolution, OverwriteResolutionDialog } from "./OverwriteConflictDialog";
 
@@ -20,6 +21,8 @@ export type ArchiveExtractionScope = { kind: "archive" } | { kind: "members"; me
 
 interface ArchiveExtractDialogProps {
   archiveName: string;
+  /** Full path of the archive, if the list can contain archives from different folders. */
+  archiveLocation?: string;
   extractionScope: ArchiveExtractionScope;
   initialDestinationName: string;
   destinationLabel?: string;
@@ -128,6 +131,7 @@ function toArchiveDecision(
 
 export function ArchiveExtractDialog({
   archiveName,
+  archiveLocation,
   extractionScope,
   initialDestinationName,
   destinationLabel,
@@ -334,13 +338,22 @@ export function ArchiveExtractDialog({
         {!memberError && !awaitingConflictDecision ? (
           <DialogOperationContext
             entries={[
-              ...(extractionScope.kind === "archive"
-                ? [{ label: t("fileBrowser.operationContext.archive"), value: archiveName, kind: "fileName" as const }]
-                : isSingleMemberExtraction
-                  ? [{ label: t("fileBrowser.operationContext.archiveMember"), value: selectedMemberPaths[0]!, kind: "path" as const }]
+              ...(archiveLocation
+                ? [{ label: t("fileBrowser.operationContext.archive"), value: archiveLocation, kind: "path" as const }]
+                : extractionScope.kind === "archive"
+                  ? [{ label: t("fileBrowser.operationContext.archive"), value: archiveName, kind: "fileName" as const }]
                   : []),
+              ...(isSingleMemberExtraction
+                ? [{ label: t("fileBrowser.operationContext.archiveMember"), value: selectedMemberPaths[0]!, kind: "path" as const }]
+                : []),
               { label: t("fileBrowser.operationContext.destinationDirectory"), value: destinationLabel ?? "", kind: "path" as const },
             ]}
+          />
+        ) : null}
+        {archiveLocation && selectedMemberPaths.length > 1 && !memberError ? (
+          <DialogItemList
+            label={t("fileBrowser.operationContext.selectedItems")}
+            items={selectedMemberPaths.map((path) => ({ name: getItemName(path), location: getParentPath(path) || undefined }))}
           />
         ) : null}
         {isExtracting && !awaitingConflictDecision && !memberError ? (

@@ -62,7 +62,7 @@ Results appear as the scan progresses. A yellow bar above the list shows activit
 
 Press <kbd>Enter</kbd> to open the focused result without waiting for the scan to finish. In the image viewer, use Left Arrow and Right Arrow to browse matching images on the same connection or within the same ZIP. The viewer uses the results available when it opens. To include newer matches, close the viewer and open an image again.
 
-Folders and ZIP files open in a normal tab. Quick navigation from a results tab also opens the target folder in a new tab, so the results stay available. When you close a viewer, you return to the same results, and the last file you viewed has focus if it's still listed. Results tabs close when you reload or close the page. Close the results tab to stop its scan.
+Folders and ZIP files open in a normal tab. Quick navigation from a results tab also opens the target folder in a new tab, so the results stay available. When you close a viewer, you return to the same results, and the last file you viewed has focus if it's still listed. Results tabs close when you reload or close the page, or when their connection or drive is removed. Close the results tab to stop its scan.
 
 The default time limit is 60 seconds. A scan can stop at an administrator-defined time or result limit, or report folders and ZIPs it could not read. A notice reports these conditions, and the status area keeps the scan status and result count. Existing results remain available, but they might not be complete. Narrow the scope or query and search again.
 

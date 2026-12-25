@@ -2171,6 +2171,7 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
       if (
         !previous?.virtualSource ||
         previous.viewerId !== "image" ||
+        previous.origin?.isSearch ||
         isSearchSelected() ||
         previous.virtualSource.location.source.path !== archiveLocationRef.current?.archivePath
       ) {
@@ -4428,7 +4429,17 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
           return;
         }
         setBrowserViewerPickerState(null);
-        await openNativeFile(file, undefined, { connectionId: targetConnectionId, path: pickerState.filePath });
+        // Search results are not resolved before the picker opens, so a local shortcut must be resolved here.
+        await openNativeFile(
+          file,
+          undefined,
+          pickerState.itemIdentity
+            ? {
+                item: physicalItemHandle(targetConnectionId, pickerState.filePath),
+                onResolvedDirectory: (location) => navigateToResolvedDirectory(file, location.connectionId, location.path),
+              }
+            : { connectionId: targetConnectionId, path: pickerState.filePath }
+        );
         return;
       }
 
@@ -4456,7 +4467,7 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
       setBrowserViewerPickerState(null);
       openFileInViewer(file, pickerState.filePath, pickerState.mimeType, selection.viewerId, targetConnectionId, pickerState.virtualSource);
     },
-    [browserViewerPickerState, isSearchSelected, openFileInViewer, openNativeFile, setError]
+    [browserViewerPickerState, isSearchSelected, navigateToResolvedDirectory, openFileInViewer, openNativeFile, setError]
   );
 
   // ──────────────────────────────────────────────────────────────────────────
@@ -5658,16 +5669,27 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
     [applyActivatedTabSession, captureActiveTabSessionIntoCollection, maxInactiveRetainedTabListings]
   );
 
+  const closeSearchTabs = useCallback<UseFileBrowserPaneReturn["closeSearchTabs"]>(
+    (matches, options) => {
+      const activeId = activeTabIdRef.current;
+      const searchTabIds = [...tabCollectionRef.current.sessions.values()]
+        .filter((tab) => {
+          if (!tab.searchSessionId) return false;
+          return matches(searchSessionsRef.current?.get(tab.searchSessionId)?.request.source.id ?? tab.connectionId);
+        })
+        .map((tab) => tab.id);
+      // Close the selected search last, so that its replacement is not another tab that closes.
+      searchTabIds.sort((first, second) => Number(first === activeId) - Number(second === activeId));
+      for (const tabId of searchTabIds) closeTab(tabId, { focusList: false, notifyRoute: options?.notifyRoute });
+    },
+    [closeTab]
+  );
+
   useEffect(() => {
     const clearSearches = () => {
       setSearchNotifications([]);
       setSearchAnnouncement("");
-      const activeId = activeTabIdRef.current;
-      const sessions = tabCollectionRef.current.sessions;
-      for (const tab of sessions.values()) {
-        if (tab.searchSessionId && tab.id !== activeId) closeTab(tab.id, { focusList: false });
-      }
-      if (sessions.get(activeId)?.searchSessionId) closeTab(activeId, { focusList: false });
+      closeSearchTabs(() => true);
     };
     const unsubscribeIdentity = authSession.subscribeToIdentity(clearSearches);
     const unsubscribeClear = authSession.subscribeToClear(clearSearches);
@@ -5675,7 +5697,7 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
       unsubscribeIdentity();
       unsubscribeClear();
     };
-  }, [closeTab]);
+  }, [closeSearchTabs]);
 
   const evictConnectionListings = useCallback(
     (scope: ConnectionScope) => {
@@ -5708,22 +5730,9 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
 
       const activeId = activeTabIdRef.current;
       const sessions = tabCollectionRef.current.sessions;
-      const matchingInactiveSearchIds: string[] = [];
-      let matchingActiveSearchId: string | null = null;
 
       for (const session of sessions.values()) {
-        if (session.searchSessionId) {
-          const search = searchSessionsRef.current?.get(session.searchSessionId);
-          if (search && matchesConnectionScope(search.request.source.id, scope)) {
-            if (session.id === activeId) {
-              matchingActiveSearchId = session.id;
-            } else {
-              matchingInactiveSearchIds.push(session.id);
-            }
-          }
-          continue;
-        }
-        if (session.id !== activeId && matchesConnectionScope(session.connectionId, scope)) {
+        if (!session.searchSessionId && session.id !== activeId && matchesConnectionScope(session.connectionId, scope)) {
           sessions.set(session.id, evictTabSessionForSettingsChange(session));
         }
       }
@@ -5786,14 +5795,9 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
         setLoading(true);
       }
 
-      for (const searchTabId of matchingInactiveSearchIds) {
-        closeTab(searchTabId, { focusList: false });
-      }
-      if (matchingActiveSearchId) {
-        closeTab(matchingActiveSearchId, { focusList: false });
-      }
+      closeSearchTabs((connectionId) => matchesConnectionScope(connectionId, scope));
     },
-    [closeTab, resetListingFocus, setDirectoryMonitorError, setError]
+    [closeSearchTabs, resetListingFocus, setDirectoryMonitorError, setError]
   );
 
   const applyCatalogFailure = useCallback(
@@ -6379,6 +6383,7 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
     clearCaches,
     invalidateConnectionCache,
     evictConnectionListings,
+    closeSearchTabs,
     applyCatalogFailure,
     seedDirectorySnapshot,
     applyLocation,

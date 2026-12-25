@@ -58,6 +58,8 @@ export interface ViewInfo {
   sessionId: string;
   originTabId?: string;
   searchSessionId?: string;
+  /** The origin of the history entry that the viewer was opened or rebuilt for. It stays the same after the search closes. */
+  origin?: ViewerOrigin;
 }
 
 /** What a viewer history entry was opened over. It exists only in memory. */
@@ -478,6 +480,8 @@ export interface UseFileBrowserPaneReturn {
   invalidateConnectionCache: (targetConnectionId: string) => void;
   /** Strictly evict cached listings, tabs, selections, and matching searches after a settings change. */
   evictConnectionListings: (scope: ConnectionScope) => void;
+  /** Closes the search tabs of each connection that matches. */
+  closeSearchTabs: (matches: (connectionId: string) => boolean, options?: { notifyRoute?: boolean }) => void;
   /** Display a catalog refresh failure on this pane when its active tab matches the affected scope. */
   applyCatalogFailure: (scope: ConnectionScope, message: string, onRetry: () => void) => boolean;
   /** Seed directory contents and cache from already-known data for a matching connection/path. */
