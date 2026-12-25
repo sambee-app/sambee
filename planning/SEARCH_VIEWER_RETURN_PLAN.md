@@ -6,6 +6,8 @@ Work with files directly in a search tab. Open and edit supported files, rename 
 
 Keep the same live results selected under the viewer and Settings. When the viewer closes, focus the last viewed result if it is still in the list. If the row is gone, focus the list. If the search tab is gone, show the folder view. The same rules apply to Close, Escape, and browser Back. Do not restart a scan on return.
 
+In Details, show size and date in narrow panes too. Dual-pane mode needs this, because both panes are often narrow.
+
 | Action | Physical results | ZIP member results |
 | --- | --- | --- |
 | Open, choose a viewer, or show the containing folder | Use the real target. Open folders and ZIPs in a normal tab. | Use the member and its archive. Open the containing ZIP folder in a normal tab. |
@@ -19,10 +21,10 @@ Search is never a destination. Do not offer Upload (including drop), New File, N
 
 ### Not in scope
 
-- **Changes to List and Details.** Search tabs already support both in wide panes. Do not add a view switch to compact layouts or more metadata to narrow rows.
+- **A new view system.** Keep the existing List and Details selector and shortcuts. Do not add a view switch to compact layouts.
 - **Extract for selected ZIP members.** Folder tabs do not have this action. Copy does the same in dual-pane mode.
 - **A command that runs the search again in the same tab.** The user can press <kbd>/</kbd> in a results tab to start a new search from the same root.
-- **Automatic updates of results.** Do not add new outputs, update metadata after a save, or filter late records from a running scan. A result is a snapshot and can be stale. An action on a stale result shows the normal error.
+- **Automatic updates of results.** Do not add new outputs, update metadata after a save, watch the file system, or scan again automatically. A result is a snapshot and can be stale. An action on a stale result shows the normal error.
 - **A destination picker, a new transfer mode, or a new packager for mixed selections.**
 
 ## Design
@@ -52,16 +54,21 @@ Make the write and read changes together. The write change alone or the read cha
 
 ### 2. Return to the last viewed result
 
-The rule in step 1 keeps the search selected. Do not add a history tracker, a pending-open state, or a stored return selection. Only these changes remain:
+The rule in step 1 keeps the search selected when a viewer or Settings opens and closes. It does not know which search opened an old viewer entry. For that, remember only the origin of each viewer entry. Do not add a pending-open state, a stored return selection for Settings or folder entries, or a second history tracker.
 
 - **Viewer readiness.** In the `ready` check in [FileBrowser.tsx](../frontend/src/pages/FileBrowser.tsx), do not compare the pane connection with the folder route while the pane shows a search. The two can differ. Keep the loading and recovery checks, and the normal comparison for folder tabs. Resolve the file at its own URL target.
-- **Viewer rebuild.** When Back or Forward opens a viewer from its URL, [useWorkspaceNavigation.ts](../frontend/src/pages/FileBrowser/useWorkspaceNavigation.ts) uses `imageFiles`. This list gives incorrect paths for results in subfolders. If the pane shows a search and the file is one of its results, use the search gallery and set the search session and origin tab, so that the existing close handler can focus the row. Match the full target: connection, archive, and path. Otherwise open the file without a gallery or row focus. Share the existing search gallery logic in [useFileBrowserPane.ts](../frontend/src/pages/FileBrowser/useFileBrowserPane.ts).
+- **Viewer origin.** [useWorkspaceNavigation.ts](../frontend/src/pages/FileBrowser/useWorkspaceNavigation.ts) already tracks the history entry keys. Next to it, keep a map in memory from the entry key to the search session ID and the origin tab ID of the viewer. Set it when the viewer opens, when the image changes, and when the editor mode changes. Remove an item when the tracker drops its entry. Do not write it to the URL, browser history state, or workspace storage.
+- **Viewer rebuild.** When Back or Forward opens a viewer from its URL, use the recorded origin of that entry:
+
+  | Recorded origin | Result |
+  | --- | --- |
+  | A search that is still open and contains the file | Select that search tab without a route change. Use its gallery, and set the search session and origin tab, so that the existing close handler can focus the row. |
+  | A search that is closed or does not contain the file | Open the file without a gallery. |
+  | No search origin, and the pane shows a search (for example, a file from Quick Navigation) | Open the file without a gallery. Do not use `imageFiles`: it gives incorrect paths for results in subfolders. |
+  | No search origin, and the pane shows a folder | Keep the current behavior, including the folder gallery. |
+
+  Match the full target: connection, archive, and path. Share the existing search gallery logic in [useFileBrowserPane.ts](../frontend/src/pages/FileBrowser/useFileBrowserPane.ts).
 - **Stable gallery.** Keep the current behavior: do not add later scan batches to an open gallery.
-
-Two limits are accepted, because the alternative is a tracker for each history entry:
-
-- After navigation to a different folder, Back to an old viewer entry shows the viewer over the folder tab. The search tab stays open with its rows.
-- If a file was opened from Quick Navigation over a search that also contains it, Back or Forward opens it as a search result.
 
 ### 3. Resolve actions from the selected items
 
@@ -70,7 +77,9 @@ Two limits are accepted, because the alternative is a tracker for each history e
 - **Open and edit.** Reuse the existing open, viewer-picker, edit, and native-app behavior with the real handle. Open the containing folder from the parent in the handle, in a normal tab.
 - **Download and share.** Use [the existing download dispatch](../frontend/src/pages/FileBrowser/contentOperations.ts) for one readable result and for selections that it already supports: the same physical folder or the same ZIP folder. Use the existing native share where the files and platform support it.
 - **Rename.** Rename the focused physical item with the existing dispatch.
-- **Delete.** Delete the checked items, or the focused item if none are checked. For file results, use the file-only delete operation, as the [viewer](../frontend/src/pages/FileBrowser/WorkspaceViewer.tsx) does. The server then rejects a path that is now a folder, so no type check is necessary before the request. Never fall back to the recursive delete. If an older Companion does not support the file-only operation, tell the user to update Companion. Reuse the detection in the viewer, but not its text, which refers to the viewer.
+- **Delete.** Delete the checked items, or the focused item if none are checked. A stale result must not delete an item of a different type:
+  - **File results:** use the file-only delete operation, as the [viewer](../frontend/src/pages/FileBrowser/WorkspaceViewer.tsx) does. The server then rejects a path that is now a folder. Never fall back to the recursive delete. If an older Companion does not support the file-only operation, tell the user to update Companion. Reuse the detection in the viewer, but not its text, which refers to the viewer. Do not change how folder tabs delete files, so that they still work with an older Companion.
+  - **Folders:** the recursive delete also deletes a file. Before it, get the current type with the existing `getInfo` operation. If the target is not a folder, do not delete it, and tell the user that the item changed. Folder copy and move in [contentOperations.ts](../frontend/src/pages/FileBrowser/contentOperations.ts) already do this check. Put it in the shared delete function, so that it also protects folder tabs. It works for SMB and local drives and needs no new route. A change between the check and the delete is not caught. Do not add a lock protocol for this.
 - **Selected descendants.** For Delete and Move, do not process an item separately if a selected parent folder already includes it.
 
 ### 4. Report the result of each deleted item
@@ -89,35 +98,48 @@ Report each confirmed deletion as it occurs. After an error, keep only the items
 ### 6. Keep results and folders consistent
 
 - **Delete and Move.** After each confirmed item, remove its row, and all rows below that folder or inside that ZIP. Add one method for this to [FilesystemSearchSessions](../frontend/src/pages/FileBrowser/filesystemSearchSessions.ts). Match by connection and full path, with path boundaries. Apply it to all search tabs in both panes. Use the same method for a delete in the viewer. For Move, remove a source only if the result confirms that it is gone. Keep the row if the source was skipped, retained, or is uncertain, or if a folder moved only in part.
-- **Rename.** After a confirmed Rename, keep the row with its new name and path, even if the new name no longer matches the search. The new path is the same parent folder plus the new name. Keep focus and checked state on that row in all affected search tabs. If a row already has the new path, keep only one. For a renamed folder or ZIP, remove the rows below it or inside it, because their old paths are no longer valid.
+- **Running scans.** A scan can report a path after the app removed or renamed it, and a second search can still report an item that was deleted from the first. When the method above removes a path, or a rename makes a path obsolete, store the path in each running search on that connection, even if the search has no row for it. Skip later results at or below a stored path, including members of a removed ZIP. Use the same path match for row removal and for this check. If a rename makes a stored path valid again, remove that path and the paths below it from the list. Clear the list when the scan ends. If something else creates an item at a stored path during the same scan, it appears only in the next search.
+- **Rename.** After a confirmed Rename, keep the row with its new name and path, even if the new name no longer matches the search. The new path is the same parent folder plus the new name. Keep focus and checked state on that row in all affected search tabs. Give the row the identity of its new path, so that the existing duplicate check prevents a second row from a running scan. If a row already has the new path, keep only one. For a renamed folder or ZIP, remove the rows below it or inside it, because their old paths are no longer valid.
 - **Copy and extraction.** Keep the source rows. Do not add the new outputs to the results.
 - **List update.** The search subscription in [useFileBrowserPane.ts](../frontend/src/pages/FileBrowser/useFileBrowserPane.ts) updates a tab only if the number of rows changed. A rename does not change the number. Compare the row list by reference instead. Keep unaffected selections and the scroll position. If the focused row is removed, focus the nearest remaining row, or the list if it is empty.
 - **Folders.** Refresh the real parent folders of the affected items and the destination with [the existing captured-location refresh](../frontend/src/pages/FileBrowser.tsx). Do not use the search root. Also refresh them if the outcome of an operation is unknown.
+
+### 7. Show metadata in narrow Details rows
+
+Search rows stack below a pane width of 640 CSS pixels. [FileRow.tsx](../frontend/src/components/FileBrowser/FileRow.tsx) then hides size and date, so List and Details look the same.
+
+In Details, show size and date at the end of the location line. Reuse the existing compact metadata function. Give the metadata its own width and let the location become shorter. If a result has no location, show only the metadata on that line. Do not add a third line: it does not fit in the 44 CSS pixel row. The row height, virtualization, and keyboard page navigation then do not change. List and the compact layout do not change.
 
 ## Delivery and verification
 
 Ship all of this in one pull request. Use this order for the commits, so that each step can be tested alone:
 
 1. Folder routes, search selection, and viewer return (steps 1 and 2).
-2. The delete result for each item, and the row update methods (steps 4 and 6).
-3. The actions (steps 3 and 5). Do not enable an action that changes files before its row updates work.
+2. Metadata in narrow Details rows (step 7).
+3. The delete result for each item, the folder check before delete, and the row update methods (steps 3, 4, and 6).
+4. The remaining actions (steps 3 and 5). Do not enable an action that changes files before its row updates work.
 
 The main risks are writing to the wrong destination, removing a row before a move is confirmed, and changing folder history while a search is selected. Step 1 has the largest regression risk, because both panes use this code for all folder navigation.
 
-Extend the [pane-tab](../frontend/src/pages/__tests__/FileBrowser-pane-tabs.test.tsx), [URL routing](../frontend/src/pages/__tests__/FileBrowser-url-routing.test.tsx), [search session](../frontend/src/pages/FileBrowser/__tests__/filesystemSearchSessions.test.ts), [delete](../frontend/src/pages/__tests__/FileBrowser-interactions-delete.test.tsx), [rename](../frontend/src/pages/__tests__/FileBrowser-interactions-rename.test.tsx), [copy and move](../frontend/src/pages/__tests__/FileBrowser-interactions-copy-move.test.tsx), and [archive](../frontend/src/pages/__tests__/FileBrowser-interactions-archives.test.tsx) tests. Reuse the current fixtures.
+Extend the [pane-tab](../frontend/src/pages/__tests__/FileBrowser-pane-tabs.test.tsx), [URL routing](../frontend/src/pages/__tests__/FileBrowser-url-routing.test.tsx), [search session](../frontend/src/pages/FileBrowser/__tests__/filesystemSearchSessions.test.ts), [delete](../frontend/src/pages/__tests__/FileBrowser-interactions-delete.test.tsx), [rename](../frontend/src/pages/__tests__/FileBrowser-interactions-rename.test.tsx), [copy and move](../frontend/src/pages/__tests__/FileBrowser-interactions-copy-move.test.tsx), [archive](../frontend/src/pages/__tests__/FileBrowser-interactions-archives.test.tsx), [content operation](../frontend/src/pages/FileBrowser/contentOperations.test.ts), and [row](../frontend/src/components/FileBrowser/__tests__/FileRow.test.tsx) tests. Reuse the current fixtures.
 
 | Check | Expected result |
 | --- | --- |
 | Open a result and close it by Close, Escape, and Back. Reopen it with Forward. Repeat after selecting a folder tab and then the search tab again. Open and close Settings. | The search stays selected, the last viewed row gets focus, and the scan starts only once. |
 | Select a search tab in the inactive pane and open a result. Repeat with a search on a different connection from the folder (SMB and local drive). | The correct pane stays active. The file opens on its own connection. |
 | Move to another image in a search gallery, close the viewer, and use Back. Include an image in a subfolder and two ZIPs with same-named members. | The gallery uses the correct paths and stays in its connection or archive. Focus returns to the last viewed image. |
-| Remove the viewed result. Close the search tab, then go Back to its viewer entry. | A missing row moves focus to the list. A missing tab shows the folder view. |
+| Open an image from search A, move to the next image, and close it. Select search B, which contains the same image, at the same folder location. Press Back. | The viewer opens over search A and uses its gallery. When it closes, focus goes to the viewed row in A. |
+| Open a file from a result and close it. Open a folder from the results, then press Back and close the viewer. | The original results are selected and the viewed row has focus. |
+| Use Back to reopen an image that was opened from a folder. Repeat with an image that was opened from Quick Navigation over a search that also contains it. | The folder gallery works as before. The Quick Navigation image stays alone, and focus does not move to a result row. |
+| Remove the viewed result. Close the search tab, then go Back to its viewer entry. | A missing row moves focus to the list. A missing tab shows the file without a gallery, over the folder view. |
 | Browse to `Team` and select a search by pointer and by keyboard. Switch panes and navigate in the other pane. | `Team` is not overwritten, history contains only folder tab IDs, and the search stays selected. |
 | With a search selected, use Back to go to a different folder, and to a folder whose tab is closed. | The folder is shown in a folder tab. The search tab and unrelated tabs do not change. |
 | Update the connection or drive list while a search is selected. Then remove the connection of the search. | The search stays selected after the update. After the removal, the folder view is shown. |
 | Rename a file to a name that does not match the search, with affected search tabs in both panes. Rename a folder and a ZIP that have results below or inside them. | The row stays with its new name, focus, and checked state. A later action uses the new path. Rows below the folder or inside the ZIP are removed. |
 | Delete same-named items from different parents, a folder together with an item in it, and a batch that fails after a success. Repeat the failed batch in a folder tab. | Only confirmed items are removed from all search tabs. The failed items and the error stay visible. A retry does not delete an item again. |
-| Delete a file result whose path is now a folder. Delete a local file with an older Companion. | The folder is not deleted. The message tells the user what to do. |
+| Delete a file result whose path is now a folder, and a folder result whose path is now a file, on SMB and on a local drive. Repeat the folder case in a folder tab. Delete a local file with an older Companion. | The replacement item is not deleted. The message tells the user what to do. |
+| Delete, move, and rename a folder and a ZIP while two scans run. Then deliver results for the old paths, for a similar name (`Team` and `Team2`), and for the new name. Rename an item back to its first name. | Results at or below the old paths do not appear in either search. Similar names are not affected. The renamed item has one row. Results for a path that is valid again appear. |
+| Switch between List and Details in a wide pane, a narrow pane, and the compact layout. Include a result without a location and a long location. | Narrow Details rows show size and date. The row height does not change, and focus, checked items, and scroll position are kept. The compact layout does not change. |
 | Copy and move items from different parents, from SMB to local and from local to SMB. Include a read-only source, a same-folder target, a name conflict, and a cancelled folder move. | The existing checks and notices apply. Copy keeps the rows. Move removes only confirmed sources. The real parents and the destination refresh. |
 | Extract a ZIP result in single-pane and dual-pane mode. Copy members from different folders of one ZIP, and try a mixed selection. | The output is in the correct folder and paths are kept. The mixed selection does not start an operation and shows a reason. |
 | Try to copy, move, extract, paste, upload, drop, or create content into a results tab. | No action writes to the search root or to a hidden folder tab. |
@@ -126,6 +148,6 @@ Also run the existing viewer, image viewer, settings-eviction, pane interaction,
 
 ## Documentation and release note
 
-For version 5.0, update the File Search section of [Smart Navigation and the Quick Bar](../website/content/docs/3.0/user-guide/find-and-browse-files/smart-navigation-and-the-quick-bar/index.md). Replace the text that says other changes are disabled. Describe the supported actions, how to choose a destination, and that a renamed file stays in the results. Update the [file browser and navigation model](../website/content/docs/3.0/developer-guide/frontend-architecture/file-browser-and-navigation-model/index.md) with the folder binding rule and the use of item handles. Copy inherited pages to 5.0 before editing and follow the `docs-update` skill.
+For version 5.0, update the File Search section of [Smart Navigation and the Quick Bar](../website/content/docs/3.0/user-guide/find-and-browse-files/smart-navigation-and-the-quick-bar/index.md). Replace the text that says other changes are disabled. Describe the supported actions, how to choose a destination, and that a renamed file stays in the results. Update the [file browser and navigation model](../website/content/docs/3.0/developer-guide/frontend-architecture/file-browser-and-navigation-model/index.md) with the folder binding rule, the viewer origin in memory, and the use of item handles. Also update its text about rows in narrow search panes. Copy inherited pages to 5.0 before editing and follow the `docs-update` skill.
 
-Draft for [What's New for 5.0](../website/content/docs/5.0/release-info/news-and-changes/whats-new/index.md): "Work on files directly from File Search. Rename, delete, copy, or move results, and extract ZIP files, without leaving the results tab. When you close a viewer, Sambee returns to the same results and focuses the last file you viewed if it is still listed."
+Draft for [What's New for 5.0](../website/content/docs/5.0/release-info/news-and-changes/whats-new/index.md): "Work on files directly from File Search. Rename, delete, copy, or move results, and extract ZIP files, without leaving the results tab. In narrow panes, Details now shows the size and date of each result. When you close a viewer, Sambee returns to the same results and focuses the last file you viewed if it is still listed."
