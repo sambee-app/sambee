@@ -49,6 +49,7 @@ import type { Connection, FileEntry } from "../../types";
 import { FileType } from "../../types";
 import { getFileRowIdentity } from "../../utils/fileEntries";
 import { isConnectionReadOnly } from "./access";
+import { getLocationDisplayName, isSearchResultItem } from "./contentOperations";
 import type { BrowserItem } from "./contentProviders";
 import type { FileOperationAction, FileOperationPolicyContext } from "./fileOperationActions";
 import { getPaneTabLabel } from "./tabSessions";
@@ -648,6 +649,12 @@ export const FileBrowserPane: React.FC<FileBrowserPaneProps> = ({
 
   if (!connectionId) return null;
 
+  // Results with the same name can have different parents, so the confirmations must show the location.
+  const getSearchItemLocation = (item: BrowserItem) =>
+    isSearchResultItem(item)
+      ? getLocationDisplayName(item.handle.location, (id) => connections.find((connection) => connection.id === id)?.name ?? id)
+      : undefined;
+
   return (
     <Box
       data-pane-id={paneId}
@@ -1029,8 +1036,10 @@ export const FileBrowserPane: React.FC<FileBrowserPaneProps> = ({
       {/* Delete Confirmation Dialog */}
       <ConfirmDeleteDialog
         open={deleteDialogOpen}
-        items={deleteTargets.map((item) => item.entry)}
+        items={deleteTargets.map((item) => ({ ...item.entry, location: getSearchItemLocation(item) }))}
         isDeleting={isDeleting}
+        error={pane.deleteError?.message}
+        disableConfirm={pane.deleteError?.blocksRetry}
         onClose={closeDeleteDialog}
         onConfirm={handleDeleteConfirm}
         disableRestoreFocus={!useCompactLayout}
@@ -1041,6 +1050,7 @@ export const FileBrowserPane: React.FC<FileBrowserPaneProps> = ({
       <RenameDialog
         open={renameDialogOpen}
         itemName={renameTarget?.entry.name ?? ""}
+        itemLocation={renameTarget ? getSearchItemLocation(renameTarget) : undefined}
         itemType={renameTarget?.entry.type ?? FileType.FILE}
         isRenaming={isRenaming}
         apiError={renameError}

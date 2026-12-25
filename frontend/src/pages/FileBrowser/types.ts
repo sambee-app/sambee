@@ -60,6 +60,17 @@ export interface ViewInfo {
   searchSessionId?: string;
 }
 
+/** What a viewer history entry was opened over. It exists only in memory. */
+export interface ViewerOrigin {
+  paneId: PaneId;
+  tabId: string;
+  isSearch: boolean;
+  /** Set only if the file was opened from a result of this search. */
+  searchSessionId?: string;
+}
+
+export type ViewerOrigins = Map<string, ViewerOrigin>;
+
 export interface ViewerDeletionTarget {
   connectionId: string;
   path: string;
@@ -74,6 +85,8 @@ export interface BrowserViewerPickerState {
   mimeType: string;
   virtualSource?: VirtualItemHandle;
   virtualActivationId?: number;
+  /** Row identity of a search result. Not set for a file that was opened in another way. */
+  itemIdentity?: string;
   viewerIds: ViewerId[];
   compatibleViewerIds: ViewerId[];
   defaultViewerId: ViewerId | null;
@@ -224,6 +237,12 @@ export interface UseFileBrowserPaneConfig {
   /** Called when an operation changed the contents of a physical directory or archive parent. */
   onDirectoryContentsChanged?: (location: ContentLocation) => void;
 
+  /** Called after a confirmed delete, so that all searches in all panes can remove its rows. */
+  onItemRemoved?: (connectionId: string, path: string) => void;
+
+  /** Called after a confirmed rename, so that all searches in all panes can update its rows. */
+  onItemRenamed?: (connectionId: string, path: string, newName: string) => void;
+
   /** Reports whether a connection's catalog refresh is pending or failed. */
   getCatalogState?: (connectionId: string) => CatalogConnectionStatus;
 
@@ -259,6 +278,15 @@ export interface UseFileBrowserPaneReturn {
   hydrateTabs: (collection: PaneTabCollection, options?: { focusList?: boolean }) => void;
   requestListFocus: () => void;
   isSearchTab?: boolean;
+  /** Reads the selected tab synchronously, also before React renders a tab change. */
+  isSearchSelected: () => boolean;
+  hasOpenSearchTab: (tabId: string) => boolean;
+  /** Removes the rows of a missing item from all searches of this pane. */
+  removeSearchResults: (connectionId: string, path: string) => void;
+  /** Updates the row of a renamed item in all searches of this pane. */
+  renameSearchResult: (connectionId: string, path: string, newName: string) => void;
+  /** Opens the real parent folder of a search result in a folder tab. */
+  openContainingFolder: (file: FileEntry) => void;
   stackSearchResults?: boolean;
   searchSession?: FilesystemSearchSession | null;
   startFilesystemSearch?: (
@@ -344,6 +372,7 @@ export interface UseFileBrowserPaneReturn {
   deleteDialogOpen: boolean;
   deleteTargets: BrowserItem[];
   isDeleting: boolean;
+  deleteError: { message: string; blocksRetry: boolean } | null;
   renameDialogOpen: boolean;
   renameTarget: BrowserItem | null;
   isRenaming: boolean;
@@ -397,6 +426,13 @@ export interface UseFileBrowserPaneReturn {
   reloadCurrentLocation: (options?: { forceRefresh?: boolean; preserveVisibleContent?: boolean }) => Promise<void>;
 
   // ── Viewer Handlers ────────────────────────────────────────────────────
+  /** Shows a viewer that a route opened. */
+  presentViewer: (info: ViewInfo) => void;
+  /** Resolves the tab, search, and gallery behind a viewer that is rebuilt from its URL. */
+  resolveViewerSource: (
+    target: { connectionId: string; path: string; viewerId: ViewerId; virtualSource?: VirtualItemHandle },
+    origin?: ViewerOrigin
+  ) => Pick<ViewInfo, "originTabId" | "searchSessionId" | "images" | "currentIndex">;
   handleViewIndexChange: (index: number, options?: { updatePresentation?: boolean }) => void;
   pruneViewerImages: (target: ViewerDeletionTarget, retainedPath?: string) => ViewInfo | null;
   handleViewClose: (deletedPath?: string) => void;
@@ -447,7 +483,12 @@ export interface UseFileBrowserPaneReturn {
   /** Seed directory contents and cache from already-known data for a matching connection/path. */
   seedDirectorySnapshot: (connectionId: string, path: string, items: FileEntry[]) => void;
   /** Apply route-driven state from the browser location without triggering navigation again. */
-  applyLocation: (connectionId: string, path: string, routeSyncToken?: number, options?: { targetTabId?: string | null }) => void;
+  applyLocation: (
+    connectionId: string,
+    path: string,
+    routeSyncToken?: number,
+    options?: { targetTabId?: string | null; preserveViewer?: boolean }
+  ) => void;
   /** Capture the current pane UI state for suspend/resume recovery. */
   captureRecoverySnapshot: () => FileBrowserPaneRecoverySnapshot | null;
   /** Restore a previously captured pane UI state without re-running bootstrap logic. */

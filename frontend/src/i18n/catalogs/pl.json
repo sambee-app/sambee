@@ -1561,6 +1561,9 @@
         },
         "showHelp": {
           "title": "Pokaż skróty klawiaturowe"
+        },
+        "openContainingFolder": {
+          "title": "Otwórz folder nadrzędny"
         }
       }
     },
@@ -1666,7 +1669,6 @@
       "openInNativeApp": "Otwórz w aplikacji systemowej",
       "chooseNativeApp": "Wybierz aplikację systemową",
       "nativeOpenArchiveMember": "Aby otworzyć ten plik w aplikacji systemowej, najpierw wypakuj go z archiwum.",
-      "nativeOpenSearchResult": "Aby otworzyć ten plik w aplikacji systemowej, otwórz folder, który go zawiera, i spróbuj ponownie.",
       "itemTypes": {
         "folder": "Folder",
         "file": "Plik"
@@ -1675,7 +1677,8 @@
       "shortcutTargetSuffix": " (cel skrótu: {{target}})",
       "unsavedLocalDraft": "Dostępna niezapisana lokalna wersja robocza",
       "unsavedLocalDraftSuffix": ": dostępna niezapisana lokalna wersja robocza",
-      "selectedSuffix": " (zaznaczono)"
+      "selectedSuffix": " (zaznaczono)",
+      "openContainingFolder": "Otwórz folder nadrzędny"
     },
     "viewerPicker": {
       "title": "Wybierz podgląd",
@@ -1754,7 +1757,13 @@
       "selectItemsToMove": "Zaznacz co najmniej jeden element do przeniesienia.",
       "sourceUnavailable": "Nie można wykonać tej operacji na zaznaczonym elemencie.",
       "locationUnavailable": "Poczekaj na wczytanie lokalizacji w panelu. Jeśli się nie wczyta, wybierz Odśwież lub wybierz inną lokalizację.",
-      "lastTabProtected": "Pozostaw co najmniej jedną otwartą kartę w każdym panelu"
+      "lastTabProtected": "Pozostaw co najmniej jedną otwartą kartę w każdym panelu",
+      "searchResultsLocation": "Ta czynność nie jest dostępna w wynikach wyszukiwania. Otwórz kartę folderu i spróbuj ponownie.",
+      "searchRefresh": "Wyniki wyszukiwania nie są odświeżane. Naciśnij /, aby rozpocząć nowe wyszukiwanie.",
+      "searchDestination": "Nie można zapisać plików w wynikach wyszukiwania. Wybierz folder w drugim panelu.",
+      "searchMixedSources": "Zaznacz tylko elementy spoza plików ZIP albo tylko elementy z jednego pliku ZIP.",
+      "searchArchiveMembers": "Nie można zmieniać elementów w pliku ZIP. Zaznacz tylko elementy spoza plików ZIP.",
+      "searchDownloadSources": "Zaznacz jeden plik albo tylko elementy z tego samego folderu."
     },
     "tabs": {
       "groupAriaLabel": "Karty folderów",
@@ -1983,7 +1992,17 @@
       "moreItems_few": "i jeszcze {{count}} elementy",
       "moreItems_many": "i jeszcze {{count}} elementów",
       "moreItems_other": "i jeszcze {{count}} elementu",
-      "buttonDeleting": "Usuwanie…"
+      "buttonDeleting": "Usuwanie…",
+      "errors": {
+        "missing": "Element „{{name}}” już nie istnieje. Odśwież folder lub rozpocznij nowe wyszukiwanie.",
+        "notFile": "Element „{{name}}” jest teraz folderem. Sambee go nie usunął. Odśwież folder lub rozpocznij nowe wyszukiwanie.",
+        "notFolder": "Element „{{name}}” nie jest już folderem. Sambee go nie usunął. Odśwież folder lub rozpocznij nowe wyszukiwanie.",
+        "accessDenied": "Nie masz uprawnień do usunięcia elementu „{{name}}”. Poproś właściciela udziału o uprawnienia do zapisu.",
+        "uncertain": "Sambee nie mógł potwierdzić usunięcia elementu „{{name}}”. Sprawdź folder, zanim spróbujesz ponownie.",
+        "recoveryBusy": "Trwa przywracanie połączenia SMB. Poczekaj chwilę i spróbuj ponownie.",
+        "companionUpdate": "Sambee nie usunął elementu „{{name}}”. Zaktualizuj Sambee Companion, aby usuwać pliki z wyników wyszukiwania.",
+        "failed": "Sambee nie mógł usunąć elementu „{{name}}”. Sprawdź połączenie i spróbuj ponownie."
+      }
     },
     "operationContext": {
       "file": "Plik",
@@ -1991,7 +2010,9 @@
       "destinationDirectory": "Folder docelowy",
       "archive": "Archiwum",
       "archiveMember": "Element archiwum",
-      "selectedItems": "Zaznaczone elementy"
+      "selectedItems": "Zaznaczone elementy",
+      "sourceDirectory": "Folder źródłowy",
+      "location": "Lokalizacja"
     },
     "rename": {
       "titleFile": "Zmień nazwę pliku",
@@ -2155,7 +2176,8 @@
       "warningSourceRetained": "Kopia została utworzona w miejscu docelowym, a oryginalny plik został zachowany.",
       "warningPartialMoveSessionChanged": "Przenoszenie zostało przerwane, ponieważ zmieniła się sesja logowania. Sprawdź obie lokalizacje przed ponowną próbą.",
       "errorOutcomeUnknownPublication": "Wynik transferu jest nieznany. Odświeżono obie lokalizacje. Sprawdź miejsce docelowe przed ponowną próbą.",
-      "errorOutcomeUnknownSourceDelete": "Wynik transferu jest nieznany: kopiowanie zakończyło się powodzeniem, ale nie można potwierdzić usunięcia oryginalnego pliku. Odświeżono obie lokalizacje. Sprawdź, czy oryginalny plik został usunięty."
+      "errorOutcomeUnknownSourceDelete": "Wynik transferu jest nieznany: kopiowanie zakończyło się powodzeniem, ale nie można potwierdzić usunięcia oryginalnego pliku. Odświeżono obie lokalizacje. Sprawdź, czy oryginalny plik został usunięty.",
+      "errorSomeInSameDirectory": "Niektóre zaznaczone elementy są już w folderze docelowym. Usuń ich zaznaczenie lub wybierz inny folder."
     },
     "overwriteConflict": {
       "title": "Element docelowy już istnieje",

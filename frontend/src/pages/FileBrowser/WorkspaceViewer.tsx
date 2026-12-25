@@ -5,16 +5,14 @@ import ConfirmDeleteDialog from "../../components/FileBrowser/ConfirmDeleteDialo
 import { DynamicViewer, ViewerFallbackDialog } from "../../components/FileBrowser/DynamicViewer";
 import { ViewerDeleteConfirmationContext, viewerFullscreenContainer } from "../../components/Viewer/viewerSurfaces";
 import type { ViewerLeaveGuard } from "../../hooks/useRoutedViewerEditing";
-import { isLocalDrive } from "../../services/backendRouter";
 import type { BrowserContentServices } from "../../services/browserContentServices";
 import { logger } from "../../services/logger";
-import { type Connection, FileType, isApiError } from "../../types";
-import { classifyFileFailure, getStorageErrorCode } from "../../utils/apiErrors";
+import { type Connection, FileType } from "../../types";
 import { isConnectionReadOnly, isConnectionWritable } from "./access";
-import { type ContentOperationEnvironment, deleteContentFile } from "./contentOperations";
+import { type ContentOperationEnvironment, classifyDeleteFailure, type DeleteFailureReason, deleteContentFile } from "./contentOperations";
 import { physicalItemHandle } from "./contentProviders";
-import { parseBrowseRoute, resolveBrowseRouteTarget } from "./routing";
-import type { UseFileBrowserPaneReturn, ViewerDeletionTarget } from "./types";
+import { getBrowseParentPath, parseBrowseRoute, resolveBrowseRouteTarget } from "./routing";
+import type { UseFileBrowserPaneReturn, ViewerDeletionTarget, ViewerOrigins } from "./types";
 import { useWorkspaceNavigation } from "./useWorkspaceNavigation";
 
 export type WorkspaceViewerHandle = Pick<
@@ -30,6 +28,10 @@ interface WorkspaceViewerProps {
   left: UseFileBrowserPaneReturn;
   right: UseFileBrowserPaneReturn;
   ready: boolean;
+  viewerOrigins: ViewerOrigins;
+  getPaneTabMetadata: Parameters<typeof useWorkspaceNavigation>[0]["getPaneTabMetadata"];
+  onRestoreEntryTabs: () => void;
+  onItemRemoved: (connectionId: string, path: string) => void;
   onGuardChange: (guard: ViewerLeaveGuard | null) => void;
 }
 
@@ -47,27 +49,15 @@ function matchesDeleteTarget(target: DeleteTarget, selection: DeleteTarget | nul
   );
 }
 
-function deleteFailure(error: unknown, target: DeleteTarget) {
-  const code = getStorageErrorCode(error);
-  if (code === "smb_mutation_uncertain") return "uncertain";
-  if (code === "smb_recovery_busy") return "recoveryBusy";
-  const status = isApiError(error) ? error.response?.status : undefined;
-  if (isLocalDrive(target.connectionId) && !code && (status === 404 || status === 405)) return "companionUpdate";
-  switch (classifyFileFailure(error, target.path).kind) {
-    case "timeout":
-      return "uncertain";
-    case "missing":
-      return "missing";
-    case "not_file":
-      return "notFile";
-    case "access_denied":
-      return "accessDenied";
-    default:
-      return "failed";
-  }
+type DeleteFailure = Exclude<DeleteFailureReason, "notFolder">;
+
+function deleteFailure(error: unknown, target: DeleteTarget): DeleteFailure {
+  const reason = classifyDeleteFailure(error, target.connectionId, target.path, { fileOnly: true });
+  // The viewer deletes only files, so it never checks for a folder.
+  return reason === "notFolder" ? "failed" : reason;
 }
 
-type DeleteResult = { target: DeleteTarget; failure?: ReturnType<typeof deleteFailure> };
+type DeleteResult = { target: DeleteTarget; failure?: DeleteFailure };
 
 export function WorkspaceViewer({
   ref,
@@ -77,6 +67,10 @@ export function WorkspaceViewer({
   left,
   right,
   ready,
+  viewerOrigins,
+  getPaneTabMetadata,
+  onRestoreEntryTabs,
+  onItemRemoved,
   onGuardChange,
 }: WorkspaceViewerProps) {
   const { t } = useTranslation();
@@ -94,18 +88,35 @@ export function WorkspaceViewer({
       }),
     [params.targetType, params.targetId, params["*"], location.search]
   );
-  const workspace = useWorkspaceNavigation({ route, connections, services, left, right, ready });
+  const workspace = useWorkspaceNavigation({
+    router,
+    route,
+    connections,
+    services,
+    left,
+    right,
+    ready,
+    viewerOrigins,
+    getPaneTabMetadata,
+    onRestoreEntryTabs,
+  });
   useImperativeHandle(ref, () => workspace, [workspace]);
   const pane = left.viewInfo ? left : right;
   const info = workspace.viewerSelection ?? pane.viewInfo;
-  const isArchiveListing = Boolean(info?.virtualSource && !info.searchSessionId);
+  // Use the pane listing only if the pane shows the folder of this member. A search or another folder has different files.
+  const virtualSource = info?.virtualSource;
+  const isArchiveListing =
+    virtualSource !== undefined &&
+    !pane.isSearchTab &&
+    pane.archiveLocation?.archivePath === virtualSource.location.source.path &&
+    pane.archiveLocation.virtualPath === getBrowseParentPath(info?.path ?? "");
   const viewerInfo =
     info && isArchiveListing && info.viewerId === "image"
       ? { ...info, images: pane.imageFiles, currentIndex: Math.max(pane.imageFiles.indexOf(info.path), 0) }
       : info;
   const connectionId = info?.connectionId ?? pane.connectionId;
   const connection = connections.find((candidate) => candidate.id === connectionId);
-  const [confirmation, setConfirmation] = useState<{ target: DeleteTarget; error?: ReturnType<typeof deleteFailure> } | null>(null);
+  const [confirmation, setConfirmation] = useState<{ target: DeleteTarget; error?: DeleteFailure } | null>(null);
   const [pendingTarget, setPendingTarget] = useState<DeleteTarget | null>(null);
   const [deleteResult, setDeleteResult] = useState<DeleteResult | null>(null);
   const inFlight = useRef(false);
@@ -204,6 +215,7 @@ export function WorkspaceViewer({
       setDeleteResult({ target, failure });
       return;
     }
+    onItemRemoved(target.connectionId, target.path);
     invalidate();
     setDeleteResult({ target });
   };
@@ -215,7 +227,7 @@ export function WorkspaceViewer({
           mode="failed"
           path={route.viewer.file.path}
           error={workspace.viewerError}
-          onClose={workspace.closeViewer}
+          onClose={workspace.closeFailedViewer}
           onRetry={workspace.retryViewer}
         />
       ) : null}

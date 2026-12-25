@@ -1270,6 +1270,9 @@ export const EN_TRANSLATIONS = {
         open: {
           title: "Open Focused Item",
         },
+        openContainingFolder: {
+          title: "Open Containing Folder",
+        },
         navigateUp: {
           title: "Go Up One Directory",
         },
@@ -1448,7 +1451,7 @@ export const EN_TRANSLATIONS = {
       openInNativeApp: "Open in native app",
       chooseNativeApp: "Choose native app",
       nativeOpenArchiveMember: "To open this file in a desktop app, extract it from the archive first.",
-      nativeOpenSearchResult: "To open this file in a desktop app, open its containing folder and try again.",
+      openContainingFolder: "Open containing folder",
       itemTypes: {
         folder: "Folder",
         file: "File",
@@ -1537,6 +1540,12 @@ export const EN_TRANSLATIONS = {
       sourceUnavailable: "This action can't be used with the selected item.",
       locationUnavailable: "Wait for the pane location to load. If loading fails, use Refresh or select another location.",
       lastTabProtected: "Keep at least one tab open in each pane",
+      searchResultsLocation: "This action is not available in search results. Open a folder tab and try again.",
+      searchRefresh: "Search results do not refresh. Press / to start a new search.",
+      searchDestination: "Search results cannot receive files. Select a folder in the other pane.",
+      searchMixedSources: "Select only items outside ZIP files, or only items from one ZIP file.",
+      searchArchiveMembers: "Items inside a ZIP file cannot be changed. Select only items outside ZIP files.",
+      searchDownloadSources: "Select one file, or select only items from the same folder.",
     },
     tabs: {
       groupAriaLabel: "Folder tabs",
@@ -1904,10 +1913,22 @@ export const EN_TRANSLATIONS = {
       moreItems_one: "and 1 more item",
       moreItems_other: "and {{count}} more items",
       buttonDeleting: "Deleting…",
+      errors: {
+        missing: "“{{name}}” no longer exists. Refresh the folder or start a new search.",
+        notFile: "“{{name}}” is now a folder. Sambee did not delete it. Refresh the folder or start a new search.",
+        notFolder: "“{{name}}” is no longer a folder. Sambee did not delete it. Refresh the folder or start a new search.",
+        accessDenied: "You do not have permission to delete “{{name}}”. Ask the share owner for write access.",
+        uncertain: "Sambee could not confirm the deletion of “{{name}}”. Open the folder to check it before you try again.",
+        recoveryBusy: "The SMB connection is recovering. Wait a moment, then try again.",
+        companionUpdate: "Sambee did not delete “{{name}}”. Update Sambee Companion to delete files from search results.",
+        failed: "Sambee could not delete “{{name}}”. Check the connection, then try again.",
+      },
     },
     operationContext: {
       file: "File",
       sourceItem: "Source item",
+      sourceDirectory: "Source directory",
+      location: "Location",
       destinationDirectory: "Destination directory",
       archive: "Archive",
       archiveMember: "Archive member",
@@ -2045,6 +2066,8 @@ export const EN_TRANSLATIONS = {
       labelFilename: "New name",
       errorSameFilename: "There is already an item in the destination folder with this name.",
       errorSameDirectory: "The destination directory is the same as the source directory.",
+      errorSomeInSameDirectory:
+        "Some selected items are already in the destination directory. Clear them, or select a different directory.",
       warnEmptyFilename: "Name is required.",
       buttonCopying: "Copying…",
       buttonMoving: "Moving…",

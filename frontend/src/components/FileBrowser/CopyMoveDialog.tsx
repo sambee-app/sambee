@@ -29,6 +29,7 @@ import { FormGroup, FormRow, FormSurface, formOutlinedControlSx } from "../Form/
 import { settingsUtilityButtonSx } from "../Settings/settingsButtonStyles";
 import { COPY_MOVE_STRINGS as S } from "./copyMoveDialogStrings";
 import { DialogIdentifierDisplay } from "./DialogIdentifierDisplay";
+import { DialogItemList } from "./DialogItemList";
 import { DialogOperationContext } from "./DialogOperationContext";
 import { FILENAME_FIELD_PROPS, FILENAME_INPUT_PROPS, FILENAME_INPUT_SX } from "./filenameFieldProps";
 import { validateItemName } from "./nameDialogStrings";
@@ -47,6 +48,10 @@ export interface CopyMoveDialogProps {
   mode: CopyMoveMode;
   /** Files to copy/move. */
   files: FileEntry[];
+  /** Parent location of each file, if the files can come from different folders. */
+  itemLocations?: readonly string[];
+  /** Some, but not all, items are already in the destination. */
+  hasItemsInDestination?: boolean;
   /** Provider-generated display label for the destination. */
   destinationLabel: string;
   /** Whether the source and destination locations are the same. */
@@ -103,8 +108,10 @@ const CopyMoveDialog: React.FC<CopyMoveDialogProps> = ({
   open,
   mode,
   files,
+  itemLocations,
   destinationLabel,
   isSameDirectory,
+  hasItemsInDestination = false,
   onConfirm,
   onCancel,
   isProcessing,
@@ -169,7 +176,7 @@ const CopyMoveDialog: React.FC<CopyMoveDialogProps> = ({
   // A multi-item operation is a no-op in the same directory. A single item
   // is a no-op only when both its directory and file name are unchanged.
   const sameFile = isSameDirectory && isSingleItem && destFileName === originalFileName;
-  const isNoOpDestination = isSingleItem ? sameFile : isSameDirectory;
+  const isNoOpDestination = isSingleItem ? sameFile : isSameDirectory || hasItemsInDestination;
 
   const nameValidationError = isSingleItem ? validateItemName(destFileName) : null;
   const fileNameError = nameValidationError ?? (sameFile ? S.ERROR_SAME_FILENAME : undefined);
@@ -194,9 +201,18 @@ const CopyMoveDialog: React.FC<CopyMoveDialogProps> = ({
           ...(isSingleItem
             ? [{ label: t("fileBrowser.operationContext.sourceItem"), value: originalFileName, kind: "fileName" as const }]
             : []),
+          ...(isSingleItem && itemLocations?.[0]
+            ? [{ label: t("fileBrowser.operationContext.sourceDirectory"), value: itemLocations[0], kind: "path" as const }]
+            : []),
           { label: t("fileBrowser.operationContext.destinationDirectory"), value: destinationLabel, kind: "path" },
         ]}
       />
+      {!isSingleItem && itemLocations ? (
+        <DialogItemList
+          label={t("fileBrowser.operationContext.selectedItems")}
+          items={files.map((file, index) => ({ name: file.name, location: itemLocations[index] }))}
+        />
+      ) : null}
       {isSingleItem ? (
         <FormSurface>
           <FormGroup edge="both">
@@ -285,7 +301,18 @@ const CopyMoveDialog: React.FC<CopyMoveDialogProps> = ({
         <DialogNoticeRegion
           testId="copy-move-notice-region"
           notices={
-            isSingleItem ? [] : [{ message: isNoOpDestination ? S.ERROR_SAME_DIRECTORY : null, testId: "copy-move-destination-error" }]
+            isSingleItem
+              ? []
+              : [
+                  {
+                    message: isSameDirectory
+                      ? S.ERROR_SAME_DIRECTORY
+                      : hasItemsInDestination
+                        ? t("fileBrowser.copyMove.errorSomeInSameDirectory")
+                        : null,
+                    testId: "copy-move-destination-error",
+                  },
+                ]
           }
         />
       }

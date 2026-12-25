@@ -9,7 +9,7 @@
  * Modal dialog to confirm deletion of files or directories.
  */
 
-import { Alert, Box, Button, CircularProgress, Typography } from "@mui/material";
+import { Alert, Button, CircularProgress } from "@mui/material";
 import type React from "react";
 import { useEffect, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
@@ -18,7 +18,7 @@ import { dialogEnterKeyHandler } from "../../utils/keyboardUtils";
 import { ResponsiveDialogShell } from "../Dialog/ResponsiveDialogShell";
 import { settingsUtilityButtonSx } from "../Settings/settingsButtonStyles";
 import { CONFIRM_DELETE_STRINGS } from "./confirmDeleteDialogStrings";
-import { DialogIdentifierDisplay } from "./DialogIdentifierDisplay";
+import { DialogItemList } from "./DialogItemList";
 import { DialogOperationContext } from "./DialogOperationContext";
 
 // ============================================================================
@@ -29,7 +29,9 @@ interface ConfirmDeleteDialogProps {
   /** Whether the dialog is open */
   open: boolean;
   /** Files and directories to delete */
-  items: readonly Pick<FileEntry, "name" | "path" | "type">[];
+  items: readonly (Pick<FileEntry, "name" | "path" | "type"> & {
+    /** Parent location, if the items can have different parents. */ location?: string;
+  })[];
   /** Whether a delete operation is in progress */
   isDeleting: boolean;
   error?: string | null;
@@ -49,8 +51,6 @@ interface ConfirmDeleteDialogProps {
 // ============================================================================
 // Component
 // ============================================================================
-
-const DELETE_LIST_MAX_VISIBLE_ROWS = 6;
 
 //
 // ConfirmDeleteDialog
@@ -92,8 +92,6 @@ const ConfirmDeleteDialog: React.FC<ConfirmDeleteDialogProps> = ({
       ? CONFIRM_DELETE_STRINGS.CONFIRM_DIRECTORY
       : CONFIRM_DELETE_STRINGS.CONFIRM_FILE
     : CONFIRM_DELETE_STRINGS.CONFIRM_MULTI(items.length);
-  const visibleItems = items.slice(0, DELETE_LIST_MAX_VISIBLE_ROWS);
-  const remainingItemCount = items.length - visibleItems.length;
 
   const handleKeyDown = useMemo(() => dialogEnterKeyHandler(), []);
 
@@ -129,23 +127,14 @@ const ConfirmDeleteDialog: React.FC<ConfirmDeleteDialogProps> = ({
       }
     >
       {isSingleItem && item ? (
-        <DialogOperationContext entries={[{ label: CONFIRM_DELETE_STRINGS.ARIA_LABEL_ITEM, value: item.name, kind: "fileName" }]} />
+        <DialogOperationContext
+          entries={[
+            { label: CONFIRM_DELETE_STRINGS.ARIA_LABEL_ITEM, value: item.name, kind: "fileName" },
+            ...(item.location ? [{ label: t("fileBrowser.operationContext.location"), value: item.location, kind: "path" as const }] : []),
+          ]}
+        />
       ) : (
-        <Box
-          component="section"
-          aria-label={CONFIRM_DELETE_STRINGS.ARIA_LABEL_ITEMS}
-          sx={{ display: "flex", flexDirection: "column", gap: 0.75, minWidth: 0 }}
-        >
-          <Typography variant="body2" sx={{ color: (theme) => theme.palette.text.secondary }}>
-            {CONFIRM_DELETE_STRINGS.ARIA_LABEL_ITEMS}
-          </Typography>
-          {visibleItems.map((visibleItem) => (
-            <DialogIdentifierDisplay key={visibleItem.path} value={visibleItem.name} kind="fileName" />
-          ))}
-          {remainingItemCount > 0 ? (
-            <Typography variant="body2">{t("fileBrowser.confirmDelete.moreItems", { count: remainingItemCount })}</Typography>
-          ) : null}
-        </Box>
+        <DialogItemList label={CONFIRM_DELETE_STRINGS.ARIA_LABEL_ITEMS} items={items} />
       )}
       {error ? (
         <Alert sx={{ mt: 2 }} severity="error">

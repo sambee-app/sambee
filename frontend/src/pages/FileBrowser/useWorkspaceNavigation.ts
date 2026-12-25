@@ -1,6 +1,6 @@
-import { startTransition, useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
+import { startTransition, useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { useLocation, useNavigate, useNavigationType } from "react-router-dom";
+import { type createBrowserRouter, type Location, NavigationType, useLocation, useNavigate, useNavigationType } from "react-router-dom";
 import type { MobileSettingsView } from "../../components/Settings/settingsNavigation";
 import type { BrowserContentServices } from "../../services/browserContentServices";
 import { publishMissingPhysicalFile } from "../../services/fileRecoveryEvents";
@@ -10,47 +10,60 @@ import { normalizePhysicalFileFailure } from "../../utils/apiErrors";
 import { getFileTypeByExtension } from "../../utils/FileTypeRegistry";
 import { randomUuid } from "../../utils/randomUuid";
 import { type BrowserItem, physicalLocation, virtualItemHandle, virtualLocation } from "./contentProviders";
-import { type BrowseRouteState, buildBrowseRouteTarget, resolveBrowseRouteTarget, serializeBrowseRoute } from "./routing";
-import type { PaneId, UseFileBrowserPaneReturn, ViewerDeletionTarget, ViewInfo } from "./types";
+import {
+  type BrowseRouteState,
+  buildBrowseRouteTarget,
+  parseBrowseLocation,
+  resolveBrowseRouteTarget,
+  serializeBrowseRoute,
+  type ViewerRoute,
+} from "./routing";
+import type { PaneId, UseFileBrowserPaneReturn, ViewerDeletionTarget, ViewerOrigin, ViewerOrigins, ViewInfo } from "./types";
+import { type PaneTabHistoryMetadata, readPaneTabHistoryState, withPaneTabHistoryState } from "./workspaceTabStorage";
+
+/** Two searches can contain the same file. An open viewer continues only for an entry of the same search. */
+function isFromSameSource(
+  origin: ViewerOrigin | undefined,
+  info: ViewInfo | null | undefined,
+  pane: Pick<UseFileBrowserPaneReturn, "hasOpenSearchTab">
+): boolean {
+  if (!origin || origin.searchSessionId === info?.searchSessionId) return true;
+  // A viewer that was rebuilt after its search closed has no search.
+  return info?.searchSessionId === undefined && !pane.hasOpenSearchTab(origin.tabId);
+}
+
+const getViewerIdentity = ({ file, viewerId, paneId }: ViewerRoute): string => JSON.stringify([file, viewerId, paneId]);
 
 export function useWorkspaceNavigation({
+  router,
   route,
   connections,
   services,
   left,
   right,
   ready,
+  viewerOrigins,
+  getPaneTabMetadata,
+  onRestoreEntryTabs,
 }: {
+  router: ReturnType<typeof createBrowserRouter> | undefined;
   route: BrowseRouteState;
   connections: Connection[];
   services: BrowserContentServices;
   left: UseFileBrowserPaneReturn;
   right: UseFileBrowserPaneReturn;
   ready: boolean;
+  /** What each viewer entry was opened over, by history entry key. */
+  viewerOrigins: ViewerOrigins;
+  getPaneTabMetadata: (hasRightPane: boolean) => PaneTabHistoryMetadata;
+  /** Restores the tabs of the current history entry. Route synchronization makes the decision. */
+  onRestoreEntryTabs: () => void;
 }) {
   const location = useLocation();
   const navigate = useNavigate();
   const action = useNavigationType();
   const entries = useRef({ keys: [location.key], index: 0, current: location.key });
-  if (entries.current.current !== location.key) {
-    const history = entries.current;
-    if (action === "PUSH") {
-      history.keys = history.keys.slice(0, history.index + 1);
-      history.keys.push(location.key);
-      history.index += 1;
-    } else if (action === "REPLACE") {
-      history.keys[history.index] = location.key;
-    } else {
-      const index = history.keys.indexOf(location.key);
-      if (index < 0) {
-        history.keys = [location.key];
-        history.index = 0;
-      } else history.index = index;
-    }
-    history.current = location.key;
-  }
-  const state = location.state && typeof location.state === "object" ? location.state : {};
-  const pendingViewer = useRef<{ identity: string; info: ViewInfo } | null>(null);
+  const pendingViewer = useRef<{ identity: string; info: ViewInfo; origin: ViewerOrigin } | null>(null);
   const panes = useRef({ left, right });
   panes.current = { left, right };
   const [viewerError, setViewerError] = useState<unknown>(null);
@@ -61,7 +74,52 @@ export function useWorkspaceNavigation({
   const [retry, setRetry] = useState(0);
   const resolvedRetry = useRef(0);
   const viewer = route.viewer;
-  const viewerIdentity = viewer ? JSON.stringify([viewer.file, viewer.viewerId, viewer.paneId]) : "";
+  const viewerIdentity = viewer ? getViewerIdentity(viewer) : "";
+  const trackEntry = useEffectEvent((entry: Location, entryAction: NavigationType) => {
+    const history = entries.current;
+    const previousKey = history.current;
+    if (previousKey === entry.key) return;
+    let droppedKeys: string[] = [];
+    if (entryAction === NavigationType.Push) {
+      droppedKeys = history.keys.splice(history.index + 1);
+      history.keys.push(entry.key);
+      history.index += 1;
+    } else if (entryAction === NavigationType.Replace) {
+      history.keys[history.index] = entry.key;
+      droppedKeys = [previousKey];
+    } else {
+      const index = history.keys.indexOf(entry.key);
+      if (index < 0) {
+        // The entry is from before a reload. Its position is unknown, but the other entries still exist.
+        history.keys = [entry.key];
+        history.index = 0;
+      } else history.index = index;
+    }
+    history.current = entry.key;
+
+    const entryViewer = parseBrowseLocation(entry).viewer;
+    if (entryViewer && entryAction !== NavigationType.Pop) {
+      const pending = pendingViewer.current;
+      const opened = pending?.identity === getViewerIdentity(entryViewer) ? pending.origin : undefined;
+      // Image changes, mode changes, settings, and replacements (for example after a deletion) continue the same viewer.
+      const origin = opened ?? viewerOrigins.get(previousKey);
+      if (origin?.paneId === entryViewer.paneId) viewerOrigins.set(entry.key, origin);
+    }
+    for (const key of droppedKeys) viewerOrigins.delete(key);
+  });
+  // React can skip an entry if the next navigation starts before it renders. The router reports each entry.
+  useLayoutEffect(() => router?.subscribe((state) => trackEntry(state.location, state.historyAction)), [router]);
+  // A synchronous navigation can commit before the subscription runs. An older commit must not become the current entry.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Each history entry is tracked once, by its key.
+  useLayoutEffect(() => {
+    if (!router || router.state.location.key === location.key) trackEntry(location, action);
+  }, [location.key]);
+  const viewerOrigin = viewer ? viewerOrigins.get(location.key) : undefined;
+  const entryTabsKey = JSON.stringify(readPaneTabHistoryState(location.state));
+  const restoreEntryTabs = useEffectEvent(onRestoreEntryTabs);
+  // Two entries can have the same folder URL but different folder tabs.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: The recorded tabs are the trigger, not an input.
+  useEffect(() => restoreEntryTabs(), [entryTabsKey]);
   const galleryPane = viewer ? panes.current[viewer.paneId] : undefined;
   const galleryInfo = galleryPane?.viewInfo;
   const galleryTarget = viewer ? resolveBrowseRouteTarget(viewer.file, connections) : null;
@@ -70,6 +128,8 @@ export function useWorkspaceNavigation({
   const galleryIndex = galleryInfo?.images?.indexOf(galleryPath) ?? -1;
   const isSameGallery =
     ready &&
+    galleryPane !== undefined &&
+    isFromSameSource(viewerOrigin, galleryInfo, galleryPane) &&
     retry === resolvedRetry.current &&
     viewer?.viewerId === "image" &&
     galleryInfo?.viewerId === "image" &&
@@ -92,7 +152,7 @@ export function useWorkspaceNavigation({
   const applyViewer = useEffectEvent((paneId: PaneId, info: ViewInfo | null) => {
     const pane = panes.current[paneId];
     if (info) {
-      pane.setViewInfo(info);
+      pane.presentViewer(info);
       if (info.currentIndex !== undefined) pane.handleViewIndexChange(info.currentIndex);
       const other = panes.current[paneId === "left" ? "right" : "left"];
       if (other.viewInfo) other.handleViewClose();
@@ -110,10 +170,14 @@ export function useWorkspaceNavigation({
       if (!options?.force && url === location.pathname + location.search) return;
       void navigate(
         { pathname: url.split("?")[0], search: url.includes("?") ? url.slice(url.indexOf("?")) : "", hash: location.hash },
-        { replace: options?.replace, flushSync: options?.flushSync, state }
+        {
+          replace: options?.replace,
+          flushSync: options?.flushSync,
+          state: withPaneTabHistoryState(location.state, getPaneTabMetadata(next.right !== null)),
+        }
       );
     },
-    [location, navigate, state]
+    [getPaneTabMetadata, location, navigate]
   );
 
   useEffect(() => {
@@ -141,7 +205,17 @@ export function useWorkspaceNavigation({
     );
     if (!target || !info.viewerId) return;
     const nextViewer = { file: target, paneId, viewerId: info.viewerId, mode: "view" as const };
-    pendingViewer.current = { identity: JSON.stringify([target, info.viewerId, paneId]), info };
+    const tabId = info.originTabId ?? panes.current[paneId].selectedTabIdRef.current;
+    pendingViewer.current = {
+      identity: getViewerIdentity(nextViewer),
+      info,
+      origin: {
+        paneId,
+        tabId,
+        isSearch: panes.current[paneId].hasOpenSearchTab(tabId),
+        ...(info.searchSessionId ? { searchSessionId: info.searchSessionId } : {}),
+      },
+    };
     startTransition(() => {
       setViewerRequestRevision((revision) => revision + 1);
       navigateRoute({ ...route, viewer: nextViewer, settings: undefined });
@@ -177,6 +251,9 @@ export function useWorkspaceNavigation({
       resolveViewerSelection(viewerIdentity);
       return;
     }
+    const origin = viewerOrigins.get(location.key);
+    // Select the tab behind the viewer before a slow or failed metadata request can show a different tab.
+    if (origin) restoreEntryTabs();
     const existing = panes.current[paneId].viewInfo;
     const target = resolveBrowseRouteTarget(viewer.file, connections);
     const virtual = viewer.file.virtualLocation;
@@ -190,6 +267,7 @@ export function useWorkspaceNavigation({
     if (
       existing &&
       sameVirtual &&
+      isFromSameSource(origin, existing, panes.current[paneId]) &&
       existing.connectionId === target?.connectionId &&
       existing.path === path &&
       existing.viewerId === viewer.viewerId &&
@@ -232,10 +310,6 @@ export function useWorkspaceNavigation({
       if (metadata.type && metadata.type !== FileType.FILE)
         throw new Error("This location is not a file. Close the viewer to browse its directory.");
       if (controller.signal.aborted) return;
-      const pane = panes.current[paneId];
-      const images =
-        viewer.viewerId === "image" && !virtualSource && pane.connectionId === target.connectionId ? pane.imageFiles : undefined;
-      const gallery = images?.includes(path) ? images : undefined;
       applyViewer(paneId, {
         connectionId: target.connectionId,
         path,
@@ -244,8 +318,10 @@ export function useWorkspaceNavigation({
         fileSize: metadata.size,
         fileModifiedAt: metadata.modified_at,
         virtualSource,
-        images: gallery,
-        currentIndex: gallery?.indexOf(path),
+        ...panes.current[paneId].resolveViewerSource(
+          { connectionId: target.connectionId, path, viewerId: viewer.viewerId, virtualSource },
+          origin
+        ),
         sessionId: randomUuid(),
       });
       resolveViewerSelection(viewerIdentity);
@@ -270,10 +346,23 @@ export function useWorkspaceNavigation({
   const closeViewer = (options?: { replace?: boolean }) =>
     navigateRoute({ ...route, viewer: undefined }, { replace: options?.replace, flushSync: true });
 
+  const focusListAfterClose = (paneId: PaneId) => {
+    const closedKey = entries.current.current;
+    // The list cannot take focus while the closing modals still own it.
+    requestAnimationFrame(() => {
+      const pane = panes.current[paneId];
+      if (entries.current.current === closedKey && !pane.viewInfo) pane.requestListFocus();
+    });
+  };
+
   return {
     navigateRoute,
     openViewer,
     closeViewer,
+    closeFailedViewer: () => {
+      closeViewer();
+      if (viewer) focusListAfterClose(viewer.paneId);
+    },
     applyViewerDeletion: (deletion: ViewerDeletionTarget, matchesSelection: boolean) => {
       const { paneId, connectionId, path } = deletion;
       const pane = panes.current[paneId];
@@ -299,14 +388,7 @@ export function useWorkspaceNavigation({
           closed = true;
         }
       });
-      if (closed) {
-        const closedLocation = entries.current.current;
-        // The list cannot take focus while the closing modals still own it.
-        requestAnimationFrame(() => {
-          const currentPane = panes.current[paneId];
-          if (entries.current.current === closedLocation && !currentPane.viewInfo) currentPane.requestListFocus();
-        });
-      }
+      if (closed) focusListAfterClose(paneId);
     },
     changeImage: (paneId: PaneId, index: number) => {
       const info = panes.current[paneId].viewInfo;

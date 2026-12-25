@@ -449,6 +449,48 @@ describe("FileRow", () => {
     expect(screen.getByRole("button", { name: "More actions for report.pdf" })).toHaveStyle({ height: "44px", width: "44px" });
   });
 
+  describe("stacked search results", () => {
+    const renderResult = (overrides: Partial<Parameters<typeof FileRow>[0]> = {}, searchLocation = "docs/archive") => {
+      const props = createDefaultFileRowProps();
+      props.file = { ...props.file, search_location: searchLocation } as typeof props.file;
+      const { container } = renderWithStyles(
+        <FileRow
+          {...props}
+          virtualSize={FILE_BROWSER_ROW_HEIGHT.DESKTOP_STACKED_SEARCH_PX}
+          stackSearchResults
+          viewMode="details"
+          {...overrides}
+        />
+      );
+      return { container, metadata: container.querySelector("[data-search-metadata]"), file: props.file };
+    };
+
+    it("shows size and date after the location in Details without a third line or a different height", () => {
+      const { container, metadata, file } = renderResult();
+      const location = container.querySelector("[data-search-location]");
+      expect(metadata).toHaveTextContent(`${formatFileSize(file.size)} · ${formatDate(file.modified_at)}`);
+      expect(metadata?.parentElement).toBe(location?.parentElement);
+      expect(metadata).toHaveStyle({ flexShrink: "0" });
+      expect(location).toHaveStyle({ flexGrow: "1", minWidth: "0" });
+      expect(container.querySelector("[data-file-row]")).toHaveStyle({
+        height: `${FILE_BROWSER_ROW_HEIGHT.DESKTOP_STACKED_SEARCH_PX}px`,
+      });
+    });
+
+    it("shows only the metadata if the result has no location", () => {
+      const { container, metadata } = renderResult({}, "");
+      expect(metadata).toBeInTheDocument();
+      expect(container.querySelector("[data-search-location]")).not.toBeInTheDocument();
+    });
+
+    it.each([
+      ["List", { viewMode: "list" }],
+      ["the compact layout", { useCompactLayout: true }],
+    ] as const)("does not show metadata in %s", (_case, overrides) => {
+      expect(renderResult(overrides).metadata).not.toBeInTheDocument();
+    });
+  });
+
   it("renders only available compact file metadata values without a dangling separator", () => {
     const props = createDefaultFileRowProps();
     const { rerender } = render(<FileRow {...props} useCompactLayout file={{ ...props.file, modified_at: undefined }} />);

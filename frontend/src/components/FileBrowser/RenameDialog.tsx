@@ -18,6 +18,7 @@ import type React from "react";
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { FileType } from "../../types";
+import { DialogOperationContext } from "./DialogOperationContext";
 import { canonicalizeItemName } from "./itemNameNormalization";
 import NameInputDialog from "./NameInputDialog";
 import { RENAME_DIALOG_STRINGS } from "./renameDialogStrings";
@@ -31,6 +32,8 @@ interface RenameDialogProps {
   open: boolean;
   /** Current name of the file or directory */
   itemName: string;
+  /** Parent location, if the list can contain items with different parents */
+  itemLocation?: string;
   /** Type of the item (file or directory) */
   itemType: FileType;
   /** Whether a rename operation is in progress */
@@ -70,6 +73,7 @@ function getNameSelectionRange(name: string, isDirectory: boolean): [number, num
 const RenameDialog: React.FC<RenameDialogProps> = ({
   open,
   itemName,
+  itemLocation,
   itemType,
   isRenaming,
   onClose,
@@ -103,6 +107,11 @@ const RenameDialog: React.FC<RenameDialogProps> = ({
       open={open}
       title={title}
       description={description}
+      operationContext={
+        itemLocation ? (
+          <DialogOperationContext entries={[{ label: t("fileBrowser.operationContext.location"), value: itemLocation, kind: "path" }]} />
+        ) : undefined
+      }
       inputLabel={RENAME_DIALOG_STRINGS.INPUT_LABEL}
       initialValue={canonicalItemName}
       submitLabel={RENAME_DIALOG_STRINGS.BUTTON_RENAME}

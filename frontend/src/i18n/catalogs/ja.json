@@ -1525,6 +1525,9 @@
         },
         "showHelp": {
           "title": "キーボードショートカットを表示"
+        },
+        "openContainingFolder": {
+          "title": "項目があるフォルダーを開く"
         }
       }
     },
@@ -1600,7 +1603,6 @@
       "openInNativeApp": "ネイティブアプリで開く",
       "chooseNativeApp": "ネイティブアプリを選択",
       "nativeOpenArchiveMember": "このファイルをデスクトップアプリで開くには、まずアーカイブから展開してください。",
-      "nativeOpenSearchResult": "このファイルをデスクトップアプリで開くには、ファイルがあるフォルダーを開いてから、もう一度お試しください。",
       "itemTypes": {
         "folder": "フォルダー",
         "file": "ファイル"
@@ -1609,7 +1611,8 @@
       "shortcutTargetSuffix": "（ショートカットのリンク先：{{target}}）",
       "unsavedLocalDraft": "未保存のローカル下書きがあります",
       "unsavedLocalDraftSuffix": "：未保存のローカル下書きがあります",
-      "selectedSuffix": "（選択済み）"
+      "selectedSuffix": "（選択済み）",
+      "openContainingFolder": "項目があるフォルダーを開く"
     },
     "viewerPicker": {
       "title": "ビューアーを選択",
@@ -1688,7 +1691,13 @@
       "selectItemsToMove": "移動する項目を 1 つ以上選択してください。",
       "sourceUnavailable": "選択した項目にはこの操作を実行できません。",
       "locationUnavailable": "ペインの場所が読み込まれるまでお待ちください。読み込めない場合は「更新」を選択するか、別の場所を選択してください。",
-      "lastTabProtected": "各ペインでタブを 1 つ以上開いたままにしてください"
+      "lastTabProtected": "各ペインでタブを 1 つ以上開いたままにしてください",
+      "searchResultsLocation": "この操作は検索結果では使用できません。フォルダータブを開いてから、もう一度お試しください。",
+      "searchRefresh": "検索結果は更新されません。/ キーを押して新しい検索を開始してください。",
+      "searchDestination": "検索結果にはファイルを追加できません。もう一方のペインでフォルダーを選択してください。",
+      "searchMixedSources": "ZIP ファイルの外にある項目のみ、または 1 つの ZIP ファイル内の項目のみを選択してください。",
+      "searchArchiveMembers": "ZIP ファイル内の項目は変更できません。ZIP ファイルの外にある項目のみを選択してください。",
+      "searchDownloadSources": "ファイルを 1 つ選択するか、同じフォルダーの項目のみを選択してください。"
     },
     "tabs": {
       "groupAriaLabel": "フォルダータブ",
@@ -1911,7 +1920,17 @@
       "ariaLabelItem": "削除する項目",
       "ariaLabelItems": "削除する項目の一覧",
       "moreItems_other": "ほか {{count}} 件",
-      "buttonDeleting": "削除中…"
+      "buttonDeleting": "削除中…",
+      "errors": {
+        "missing": "「{{name}}」はもう存在しません。フォルダーを更新するか、新しい検索を開始してください。",
+        "notFile": "「{{name}}」は現在フォルダーです。Sambee は削除しませんでした。フォルダーを更新するか、新しい検索を開始してください。",
+        "notFolder": "「{{name}}」はフォルダーではなくなりました。Sambee は削除しませんでした。フォルダーを更新するか、新しい検索を開始してください。",
+        "accessDenied": "「{{name}}」を削除する権限がありません。共有の所有者に書き込み権限をリクエストしてください。",
+        "uncertain": "Sambee は「{{name}}」の削除を確認できませんでした。もう一度試す前に、フォルダーを確認してください。",
+        "recoveryBusy": "SMB 接続を復旧しています。少し待ってから、もう一度お試しください。",
+        "companionUpdate": "Sambee は「{{name}}」を削除しませんでした。検索結果からファイルを削除するには、Sambee Companion を更新してください。",
+        "failed": "Sambee は「{{name}}」を削除できませんでした。接続を確認してから、もう一度お試しください。"
+      }
     },
     "operationContext": {
       "file": "ファイル",
@@ -1919,7 +1938,9 @@
       "destinationDirectory": "操作先フォルダー",
       "archive": "アーカイブ",
       "archiveMember": "アーカイブ内の項目",
-      "selectedItems": "選択した項目"
+      "selectedItems": "選択した項目",
+      "sourceDirectory": "操作元フォルダー",
+      "location": "場所"
     },
     "rename": {
       "titleFile": "ファイルの名前を変更",
@@ -2062,7 +2083,8 @@
       "warningSourceRetained": "コピーは転送先に作成され、元のファイルは保持されました。",
       "warningPartialMoveSessionChanged": "サインインセッションが変わったため、移動を中止しました。再試行する前に、移動元と移動先の両方を確認してください。",
       "errorOutcomeUnknownPublication": "転送結果が不明です。両方の場所を更新しました。再試行する前に転送先を確認してください。",
-      "errorOutcomeUnknownSourceDelete": "転送結果が不明です。コピーは完了しましたが、元のファイルの削除を確認できませんでした。両方の場所を更新しました。元のファイルが削除されたか確認してください。"
+      "errorOutcomeUnknownSourceDelete": "転送結果が不明です。コピーは完了しましたが、元のファイルの削除を確認できませんでした。両方の場所を更新しました。元のファイルが削除されたか確認してください。",
+      "errorSomeInSameDirectory": "選択した項目の一部は、すでに操作先フォルダーにあります。それらの選択を解除するか、別のフォルダーを選択してください。"
     },
     "overwriteConflict": {
       "title": "同名の項目がすでにあります",

@@ -21,6 +21,7 @@ import {
 import { type ConflictInfo, type DirectoryListing, type FileInfo, FileType, isApiError } from "../../types";
 import type { NativeSmbEditCapability } from "../../types/companionNativeEdit";
 import { NATIVE_SMB_UNSUPPORTED_PLATFORM_MESSAGE } from "../../types/companionNativeEdit";
+import { classifyFileFailure, getStorageErrorCode } from "../../utils/apiErrors";
 import { isWindowsPlatform } from "../../utils/platform";
 import { randomUuid } from "../../utils/randomUuid";
 import { startZipArchiveExtraction } from "./archiveExtractionExecution";
@@ -962,17 +963,136 @@ export async function recoverInterruptedPhysicalTransfer(): Promise<boolean> {
   return false;
 }
 
-export async function deleteContentItems(items: readonly ContentItemHandle[], environment: ContentOperationEnvironment): Promise<void> {
-  if (items.length === 0 || !items.every(isPhysicalItem)) {
+/** The target of a delete is no longer a folder. A recursive delete would remove the item that replaced it. */
+export class FolderReplacedError extends Error {
+  constructor(readonly path: string) {
+    super(`The folder changed before deletion: ${path}`);
+    this.name = "FolderReplacedError";
+  }
+}
+
+export type DeleteFailureReason =
+  | "uncertain"
+  | "recoveryBusy"
+  | "companionUpdate"
+  | "missing"
+  | "notFile"
+  | "notFolder"
+  | "accessDenied"
+  | "failed";
+
+/** Classifies a failed delete, so that each surface can show its own recovery text. */
+export function classifyDeleteFailure(
+  error: unknown,
+  connectionId: string,
+  path: string,
+  { fileOnly }: { fileOnly: boolean }
+): DeleteFailureReason {
+  if (error instanceof FolderReplacedError) return "notFolder";
+  const code = getStorageErrorCode(error);
+  if (code === "smb_mutation_uncertain") return "uncertain";
+  if (code === "smb_recovery_busy") return "recoveryBusy";
+  const status = isApiError(error) ? error.response?.status : undefined;
+  // An older Companion does not have the file-only operation, so it answers without an error code.
+  if (fileOnly && isLocalDrive(connectionId) && !code && (status === 404 || status === 405)) return "companionUpdate";
+  switch (classifyFileFailure(error, path).kind) {
+    case "timeout":
+      return "uncertain";
+    case "missing":
+      return "missing";
+    case "not_file":
+      return "notFile";
+    case "access_denied":
+      return "accessDenied";
+    default:
+      return "failed";
+  }
+}
+
+/**
+ * Finds the one ZIP folder that supplies all items. Members with different parents use the ZIP root, so their paths stay unique.
+ * Returns null for physical items, a mixed selection, or members of different ZIP files.
+ */
+export function getCommonArchiveLocation(items: readonly BrowserItem[]): VirtualLocation | null {
+  const first = items[0]?.handle;
+  if (first?.kind !== "virtual") return null;
+  const { providerId, connectionId, source, path } = first.location;
+  let hasCommonParent = true;
+  for (const { handle } of items) {
+    if (
+      handle.kind !== "virtual" ||
+      handle.location.providerId !== providerId ||
+      handle.location.connectionId !== connectionId ||
+      handle.location.source.path !== source.path
+    )
+      return null;
+    hasCommonParent &&= handle.location.path === path;
+  }
+  return hasCommonParent ? first.location : { ...first.location, path: "" };
+}
+
+/** Leaves out items that a selected parent folder already includes. */
+export function removeNestedItems(items: readonly BrowserItem[]): BrowserItem[] {
+  const getKey = ({ location }: ContentItemHandle, path: string) =>
+    JSON.stringify([location.connectionId, location.kind === "virtual" ? location.source.path : null, path]);
+  const folders = new Set(items.filter(({ entry }) => entry.type === FileType.DIRECTORY).map(({ handle }) => getKey(handle, handle.path)));
+  return items.filter(({ handle }) => {
+    for (let end = handle.path.lastIndexOf("/"); end > 0; end = handle.path.lastIndexOf("/", end - 1)) {
+      if (folders.has(getKey(handle, handle.path.slice(0, end)))) return false;
+    }
+    return true;
+  });
+}
+
+/** Search rows have their own identity, because results from different ZIP files can have the same path. */
+export function isSearchResultItem(item: BrowserItem): boolean {
+  return item.entry.browser_identity !== undefined;
+}
+
+/** A search row can be stale, so its file delete must not fall back to the recursive operation. */
+export function usesFileOnlyDelete(item: BrowserItem): boolean {
+  return isSearchResultItem(item) && item.entry.type !== FileType.DIRECTORY;
+}
+
+async function assertStillDirectory(item: BrowserItem, path: string, readInfo: () => Promise<FileInfo>): Promise<void> {
+  let info: FileInfo;
+  try {
+    info = await readInfo();
+  } catch (error) {
+    // The target of a link can be missing or outside the drive. The delete then removes only the link.
+    if (item.entry.link_kind !== undefined) return;
+    throw error;
+  }
+  if (info.type !== FileType.DIRECTORY) throw new FolderReplacedError(path);
+}
+
+/**
+ * Deletes the items in order and reports each confirmed deletion. It stops at the first error.
+ * The recursive delete also removes a file, so a folder is checked immediately before it. A change after the check is not detected.
+ */
+export async function deleteContentItems(
+  items: readonly BrowserItem[],
+  environment: ContentOperationEnvironment,
+  { onDeleted }: { onDeleted: (item: BrowserItem) => void }
+): Promise<void> {
+  if (items.length === 0 || !items.every((item) => isPhysicalItem(item.handle))) {
     throw new Error("Content deletion is unavailable for virtual items");
   }
   for (const item of items) {
-    if (!canWriteItem(item, environment).available) {
+    const { handle } = item;
+    if (!isPhysicalItem(handle) || !canWriteItem(handle, environment).available) {
       throw new Error("Content deletion is unavailable for read-only locations");
     }
-    const resolved = environment.storageRegistry.resolveItem({ connectionId: item.location.connectionId, path: item.path });
-    const result = await environment.storageRegistry.getBackend(resolved.target).remove(resolved);
-    if (result.status !== "completed") throw new Error(`Content deletion failed: ${result.status}`);
+    if (usesFileOnlyDelete(item)) {
+      await deleteContentFile(handle, environment);
+    } else {
+      const resolved = environment.storageRegistry.resolveItem({ connectionId: handle.location.connectionId, path: handle.path });
+      const backend = environment.storageRegistry.getBackend(resolved.target);
+      if (item.entry.type === FileType.DIRECTORY) await assertStillDirectory(item, handle.path, () => backend.getInfo(resolved));
+      const result = await backend.remove(resolved);
+      if (result.status !== "completed") throw new Error(`Content deletion failed: ${result.status}`);
+    }
+    onDeleted(item);
   }
 }
 

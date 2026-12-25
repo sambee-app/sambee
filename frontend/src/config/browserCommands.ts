@@ -14,6 +14,11 @@ export interface BrowserCommandContext {
   hasFocusedFile: boolean;
   connectionSelected: boolean;
   connectionWritable: boolean;
+  /** These checks replace the connection check if the pane shows items from different locations. */
+  canRenameItem?: boolean;
+  canDeleteItems?: boolean;
+  canCreateItems?: boolean;
+  canOpenContainingFolder?: boolean;
   canRefresh?: boolean;
   canNavigateUp?: boolean;
   canCreateArchive: boolean;
@@ -48,6 +53,7 @@ export interface BrowserCommandContext {
   refresh: () => void;
   navigateUp: () => void;
   openFocusedItem: () => void;
+  openContainingFolder?: () => void;
   renameFocusedItem: () => void;
   deleteFocusedItem: () => void;
   newDirectory: () => void;
@@ -143,6 +149,14 @@ const BROWSER_COMMANDS = [
     run: (context) => context.openFocusedItem(),
   }),
   createCommand({
+    id: "browser.openContainingFolder",
+    titleKey: "fileBrowser.commands.items.openContainingFolder.title",
+    categoryKey: "fileBrowser.commands.categories.files",
+    keywords: ["parent", "location", "search", "result", "folder", "directory"],
+    isEnabled: (context) => context.canOpenContainingFolder === true,
+    run: (context) => context.openContainingFolder?.(),
+  }),
+  createCommand({
     id: "browser.navigateUp",
     titleKey: "fileBrowser.commands.items.navigateUp.title",
     categoryKey: "fileBrowser.commands.categories.navigation",
@@ -199,7 +213,7 @@ const BROWSER_COMMANDS = [
     keywords: ["rename", "f2"],
     defaultShortcutIds: ["rename-item"],
     shortcutLabel: "F2",
-    isEnabled: (context) => context.hasFocusedFile && context.connectionWritable,
+    isEnabled: (context) => context.canRenameItem ?? (context.hasFocusedFile && context.connectionWritable),
     run: (context) => context.renameFocusedItem(),
   }),
   createCommand({
@@ -209,7 +223,7 @@ const BROWSER_COMMANDS = [
     keywords: ["delete", "remove", "del"],
     defaultShortcutIds: ["delete-item"],
     shortcutLabel: "Del",
-    isEnabled: (context) => context.hasFocusedFile && context.connectionWritable,
+    isEnabled: (context) => context.canDeleteItems ?? (context.hasFocusedFile && context.connectionWritable),
     run: (context) => context.deleteFocusedItem(),
   }),
   createCommand({
@@ -219,7 +233,7 @@ const BROWSER_COMMANDS = [
     keywords: ["mkdir", "folder", "directory"],
     defaultShortcutIds: ["new-directory"],
     shortcutLabel: "F7",
-    isEnabled: (context) => context.connectionSelected && context.connectionWritable,
+    isEnabled: (context) => context.canCreateItems ?? (context.connectionSelected && context.connectionWritable),
     run: (context) => context.newDirectory(),
   }),
   createCommand({
@@ -229,7 +243,7 @@ const BROWSER_COMMANDS = [
     keywords: ["file", "create"],
     defaultShortcutIds: ["new-file"],
     shortcutLabel: "Shift+F7",
-    isEnabled: (context) => context.connectionSelected && context.connectionWritable,
+    isEnabled: (context) => context.canCreateItems ?? (context.connectionSelected && context.connectionWritable),
     run: (context) => context.newFile(),
   }),
   createCommand({

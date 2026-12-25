@@ -1609,7 +1609,17 @@
       "moreItems_one": "e mais 1 item",
       "moreItems_many": "e mais {{count}} itens",
       "moreItems_other": "e mais {{count}} itens",
-      "buttonDeleting": "A excluir…"
+      "buttonDeleting": "A excluir…",
+      "errors": {
+        "missing": "“{{name}}” não existe mais. Atualize a pasta ou inicie uma nova pesquisa.",
+        "notFile": "“{{name}}” agora é uma pasta. O Sambee não a excluiu. Atualize a pasta ou inicie uma nova pesquisa.",
+        "notFolder": "“{{name}}” não é mais uma pasta. O Sambee não excluiu o item. Atualize a pasta ou inicie uma nova pesquisa.",
+        "accessDenied": "Você não tem permissão para excluir “{{name}}”. Solicite acesso de escrita ao responsável pelo compartilhamento.",
+        "uncertain": "O Sambee não conseguiu confirmar a exclusão de “{{name}}”. Verifique a pasta antes de tentar novamente.",
+        "recoveryBusy": "A conexão SMB está sendo restabelecida. Aguarde um momento e tente novamente.",
+        "companionUpdate": "O Sambee não excluiu “{{name}}”. Atualize o Sambee Companion para excluir arquivos pelos resultados da pesquisa.",
+        "failed": "O Sambee não conseguiu excluir “{{name}}”. Verifique a conexão e tente novamente."
+      }
     },
     "commands": {
       "categories": {
@@ -1722,6 +1732,9 @@
         },
         "showHelp": {
           "title": "Mostrar atalhos de teclado"
+        },
+        "openContainingFolder": {
+          "title": "Abrir a pasta que contém o item"
         }
       }
     },
@@ -1983,7 +1996,8 @@
       "warningSourceRetained": "A cópia foi criada no destino e o arquivo original foi mantido.",
       "warningPartialMoveSessionChanged": "A movimentação foi interrompida porque a sessão de login mudou. Verifique os dois locais antes de tentar novamente.",
       "errorOutcomeUnknownPublication": "O resultado da transferência é desconhecido. Ambos os locais foram atualizados. Verifique o destino antes de tentar novamente.",
-      "errorOutcomeUnknownSourceDelete": "O resultado da transferência é desconhecido: a cópia foi concluída, mas não foi possível confirmar a remoção do arquivo original. Ambos os locais foram atualizados. Verifique se o arquivo original foi removido."
+      "errorOutcomeUnknownSourceDelete": "O resultado da transferência é desconhecido: a cópia foi concluída, mas não foi possível confirmar a remoção do arquivo original. Ambos os locais foram atualizados. Verifique se o arquivo original foi removido.",
+      "errorSomeInSameDirectory": "Alguns itens selecionados já estão na pasta de destino. Desmarque-os ou escolha outra pasta."
     },
     "row": {
       "itemTypes": {
@@ -1996,12 +2010,12 @@
       "chooseBrowserViewer": "Escolher visualizador do Sambee",
       "chooseNativeApp": "Escolher aplicação nativa",
       "nativeOpenArchiveMember": "Para abrir este arquivo numa aplicação de ambiente de trabalho, extraia-o primeiro do arquivo compactado.",
-      "nativeOpenSearchResult": "Para abrir este arquivo numa aplicação de ambiente de trabalho, abra a pasta que o contém e tente novamente.",
       "shortcutSuffix": " (atalho)",
       "shortcutTargetSuffix": " (destino do atalho: {{target}})",
       "unsavedLocalDraft": "Rascunho local não salvo disponível",
       "unsavedLocalDraftSuffix": ": rascunho local não salvo disponível",
-      "selectedSuffix": " (selecionado)"
+      "selectedSuffix": " (selecionado)",
+      "openContainingFolder": "Abrir a pasta que contém o item"
     },
     "operationContext": {
       "file": "Arquivo",
@@ -2009,7 +2023,9 @@
       "destinationDirectory": "Pasta de destino",
       "archive": "Arquivo compactado",
       "archiveMember": "Item no arquivo compactado",
-      "selectedItems": "Itens selecionados"
+      "selectedItems": "Itens selecionados",
+      "sourceDirectory": "Pasta de origem",
+      "location": "Local"
     },
     "toolbar": {
       "uploadChoiceFiles": "Arquivos",
@@ -2121,7 +2137,13 @@
       "selectItemsToMove": "Selecione um ou mais itens para mover.",
       "sourceUnavailable": "Esta ação não está disponível para o item selecionado.",
       "locationUnavailable": "Aguarde o carregamento do local do painel. Se falhar, selecione Atualizar ou escolha outro local.",
-      "lastTabProtected": "Mantenha pelo menos uma aba aberta em cada painel"
+      "lastTabProtected": "Mantenha pelo menos uma aba aberta em cada painel",
+      "searchResultsLocation": "Esta ação não está disponível nos resultados da pesquisa. Abra uma aba de pasta e tente novamente.",
+      "searchRefresh": "Os resultados da pesquisa não são atualizados. Pressione / para iniciar uma nova pesquisa.",
+      "searchDestination": "Os resultados da pesquisa não podem receber arquivos. Selecione uma pasta no outro painel.",
+      "searchMixedSources": "Selecione apenas itens fora de arquivos ZIP ou apenas itens de um único arquivo ZIP.",
+      "searchArchiveMembers": "Não é possível modificar itens dentro de um arquivo ZIP. Selecione apenas itens fora de arquivos ZIP.",
+      "searchDownloadSources": "Selecione um único arquivo ou apenas itens da mesma pasta."
     },
     "tabs": {
       "groupAriaLabel": "Abas de pastas",

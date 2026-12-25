@@ -349,6 +349,9 @@ export const FileRow = React.memo(
 
               if (isSearchResult) {
                 const showDetails = !stackSearchResults && !isListMode;
+                // A third line does not fit in a stacked row, so its metadata shares the location line.
+                const stackedMetadata = stackSearchResults && !useCompactLayout && !isListMode ? getCompactFileMetadata(file) : null;
+                const stackedLineSx = { fontSize: `${COMPACT_LAYOUT_SIZE.FILE_ROW_METADATA_PX}px`, lineHeight: 1.2 };
                 return (
                   <Box
                     sx={{
@@ -359,7 +362,7 @@ export const FileRow = React.memo(
                       ...(stackSearchResults
                         ? {
                             gridTemplateColumns: `${fileIconSize}px minmax(0, 1fr)`,
-                            gridTemplateAreas: file.search_location ? '"icon name" "icon location"' : '"icon name"',
+                            gridTemplateAreas: file.search_location || stackedMetadata ? '"icon name" "icon location"' : '"icon name"',
                           }
                         : {
                             gridTemplateColumns: `${fileIconSize}px minmax(0, 3fr) minmax(0, 2fr)${showDetails ? " 5rem 11rem" : ""}`,
@@ -371,20 +374,36 @@ export const FileRow = React.memo(
                     <Box data-search-name sx={{ gridArea: "name", minWidth: 0 }}>
                       {fileName}
                     </Box>
-                    {file.search_location && (
-                      <Typography
-                        variant="body2"
-                        component="span"
-                        data-search-location
-                        sx={{
-                          gridArea: "location",
-                          color: "text.secondary",
-                          minWidth: 0,
-                          ...(stackSearchResults && { fontSize: `${COMPACT_LAYOUT_SIZE.FILE_ROW_METADATA_PX}px`, lineHeight: 1.2 }),
-                        }}
-                      >
-                        <AbbreviatedPathLabel path={file.search_location} />
-                      </Typography>
+                    {(file.search_location || stackedMetadata) && (
+                      <Box sx={{ gridArea: "location", display: "flex", columnGap: 1.5, minWidth: 0 }}>
+                        {file.search_location && (
+                          <Typography
+                            variant="body2"
+                            component="span"
+                            data-search-location
+                            sx={{ flex: "1 1 0", color: "text.secondary", minWidth: 0, ...(stackSearchResults && stackedLineSx) }}
+                          >
+                            <AbbreviatedPathLabel path={file.search_location} />
+                          </Typography>
+                        )}
+                        {stackedMetadata && (
+                          <Typography
+                            variant="body2"
+                            component="span"
+                            noWrap
+                            data-search-metadata
+                            sx={{
+                              flex: "0 0 auto",
+                              marginInlineStart: "auto",
+                              color: "text.secondary",
+                              fontVariantNumeric: "tabular-nums",
+                              ...stackedLineSx,
+                            }}
+                          >
+                            {stackedMetadata}
+                          </Typography>
+                        )}
+                      </Box>
                     )}
                     {showDetails && (
                       <>

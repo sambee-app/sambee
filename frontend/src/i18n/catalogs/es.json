@@ -1576,6 +1576,9 @@
         },
         "showHelp": {
           "title": "Mostrar atajos de teclado"
+        },
+        "openContainingFolder": {
+          "title": "Abrir la carpeta contenedora"
         }
       }
     },
@@ -1671,7 +1674,6 @@
       "openInNativeApp": "Abrir en aplicación nativa",
       "chooseNativeApp": "Elegir aplicación nativa",
       "nativeOpenArchiveMember": "Para abrir este archivo en una aplicación de escritorio, extráelo primero del archivo comprimido.",
-      "nativeOpenSearchResult": "Para abrir este archivo en una aplicación de escritorio, abre la carpeta que lo contiene y vuelve a intentarlo.",
       "itemTypes": {
         "folder": "Carpeta",
         "file": "Archivo"
@@ -1680,7 +1682,8 @@
       "shortcutTargetSuffix": " (destino del acceso directo: {{target}})",
       "unsavedLocalDraft": "Hay un borrador local sin guardar",
       "unsavedLocalDraftSuffix": ": hay un borrador local sin guardar",
-      "selectedSuffix": " (seleccionado)"
+      "selectedSuffix": " (seleccionado)",
+      "openContainingFolder": "Abrir la carpeta contenedora"
     },
     "viewerPicker": {
       "title": "Elegir visor",
@@ -1759,7 +1762,13 @@
       "selectItemsToMove": "Selecciona uno o más elementos para moverlos.",
       "sourceUnavailable": "No puedes realizar esta acción con el elemento seleccionado.",
       "locationUnavailable": "Espera a que se cargue la ubicación del panel. Si no se carga, selecciona «Actualizar» o elige otra ubicación.",
-      "lastTabProtected": "Mantén al menos una pestaña abierta en cada panel"
+      "lastTabProtected": "Mantén al menos una pestaña abierta en cada panel",
+      "searchResultsLocation": "Esta acción no está disponible en los resultados de búsqueda. Abre una pestaña de carpeta y vuelve a intentarlo.",
+      "searchRefresh": "Los resultados de búsqueda no se actualizan. Pulsa / para iniciar una nueva búsqueda.",
+      "searchDestination": "Los resultados de búsqueda no admiten archivos. Selecciona una carpeta en el otro panel.",
+      "searchMixedSources": "Selecciona solo elementos que no estén en archivos ZIP o solo elementos de un mismo archivo ZIP.",
+      "searchArchiveMembers": "Los elementos de un archivo ZIP no se pueden modificar. Selecciona solo elementos que no estén en archivos ZIP.",
+      "searchDownloadSources": "Selecciona un solo archivo o solo elementos de la misma carpeta."
     },
     "tabs": {
       "groupAriaLabel": "Pestañas de carpetas",
@@ -1986,7 +1995,17 @@
       "moreItems_one": "y 1 elemento más",
       "moreItems_many": "y {{count}} de elementos más",
       "moreItems_other": "y {{count}} elementos más",
-      "buttonDeleting": "Eliminando…"
+      "buttonDeleting": "Eliminando…",
+      "errors": {
+        "missing": "«{{name}}» ya no existe. Actualiza la carpeta o inicia una nueva búsqueda.",
+        "notFile": "«{{name}}» ahora es una carpeta. Sambee no la eliminó. Actualiza la carpeta o inicia una nueva búsqueda.",
+        "notFolder": "«{{name}}» ya no es una carpeta. Sambee no eliminó el elemento. Actualiza la carpeta o inicia una nueva búsqueda.",
+        "accessDenied": "No tienes permiso para eliminar «{{name}}». Pide permiso de escritura al propietario del recurso compartido.",
+        "uncertain": "Sambee no pudo confirmar la eliminación de «{{name}}». Comprueba la carpeta antes de volver a intentarlo.",
+        "recoveryBusy": "La conexión SMB se está restableciendo. Espera un momento y vuelve a intentarlo.",
+        "companionUpdate": "Sambee no eliminó «{{name}}». Actualiza Sambee Companion para eliminar archivos desde los resultados de búsqueda.",
+        "failed": "Sambee no pudo eliminar «{{name}}». Comprueba la conexión y vuelve a intentarlo."
+      }
     },
     "operationContext": {
       "file": "Archivo",
@@ -1994,7 +2013,9 @@
       "destinationDirectory": "Carpeta de destino",
       "archive": "Archivo comprimido",
       "archiveMember": "Elemento del archivo comprimido",
-      "selectedItems": "Elementos seleccionados"
+      "selectedItems": "Elementos seleccionados",
+      "sourceDirectory": "Carpeta de origen",
+      "location": "Ubicación"
     },
     "rename": {
       "titleFile": "Renombrar archivo",
@@ -2151,7 +2172,8 @@
       "warningSourceRetained": "La copia se creó en el destino y el archivo original se conservó.",
       "warningPartialMoveSessionChanged": "El traslado se detuvo porque cambió la sesión. Comprueba ambas ubicaciones antes de volver a intentarlo.",
       "errorOutcomeUnknownPublication": "Se desconoce el resultado de la transferencia. Se actualizaron ambas ubicaciones. Compruebe el destino antes de volver a intentarlo.",
-      "errorOutcomeUnknownSourceDelete": "Se desconoce el resultado de la transferencia: la copia se completó, pero no se pudo confirmar la eliminación del archivo original. Se actualizaron ambas ubicaciones. Compruebe si se eliminó el archivo original."
+      "errorOutcomeUnknownSourceDelete": "Se desconoce el resultado de la transferencia: la copia se completó, pero no se pudo confirmar la eliminación del archivo original. Se actualizaron ambas ubicaciones. Compruebe si se eliminó el archivo original.",
+      "errorSomeInSameDirectory": "Algunos elementos seleccionados ya están en la carpeta de destino. Quítalos de la selección o elige otra carpeta."
     },
     "overwriteConflict": {
       "title": "El destino ya existe",

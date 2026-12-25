@@ -1704,6 +1704,9 @@
         },
         "showHelp": {
           "title": "Afficher les raccourcis clavier"
+        },
+        "openContainingFolder": {
+          "title": "Ouvrir le dossier parent"
         }
       }
     },
@@ -1799,7 +1802,6 @@
       "openInNativeApp": "Ouvrir dans une application native",
       "chooseNativeApp": "Choisir une application native",
       "nativeOpenArchiveMember": "Pour ouvrir ce fichier dans une application de bureau, extrayez-le d’abord de l’archive.",
-      "nativeOpenSearchResult": "Pour ouvrir ce fichier dans une application de bureau, ouvrez le dossier qui le contient et réessayez.",
       "itemTypes": {
         "folder": "Dossier",
         "file": "Fichier"
@@ -1808,7 +1810,8 @@
       "shortcutTargetSuffix": " (cible du raccourci : {{target}})",
       "unsavedLocalDraft": "Brouillon local non enregistré disponible",
       "unsavedLocalDraftSuffix": " : brouillon local non enregistré disponible",
-      "selectedSuffix": " (sélectionné)"
+      "selectedSuffix": " (sélectionné)",
+      "openContainingFolder": "Ouvrir le dossier parent"
     },
     "viewerPicker": {
       "title": "Choisir un outil de visualisation",
@@ -2051,7 +2054,17 @@
       "moreItems_one": "et 1 autre élément",
       "moreItems_many": "et {{count}} autres éléments",
       "moreItems_other": "et {{count}} autres éléments",
-      "buttonDeleting": "Suppression en cours…"
+      "buttonDeleting": "Suppression en cours…",
+      "errors": {
+        "missing": "« {{name}} » n’existe plus. Actualisez le dossier ou lancez une nouvelle recherche.",
+        "notFile": "« {{name}} » est maintenant un dossier. Sambee ne l’a pas supprimé. Actualisez le dossier ou lancez une nouvelle recherche.",
+        "notFolder": "« {{name}} » n’est plus un dossier. Sambee n’a pas supprimé l’élément. Actualisez le dossier ou lancez une nouvelle recherche.",
+        "accessDenied": "Vous n’avez pas l’autorisation de supprimer « {{name}} ». Demandez un accès en écriture au propriétaire du partage.",
+        "uncertain": "Sambee n’a pas pu confirmer la suppression de « {{name}} ». Vérifiez le dossier avant de réessayer.",
+        "recoveryBusy": "La connexion SMB est en cours de rétablissement. Patientez un instant, puis réessayez.",
+        "companionUpdate": "Sambee n’a pas supprimé « {{name}} ». Mettez à jour Sambee Companion pour supprimer des fichiers depuis les résultats de recherche.",
+        "failed": "Sambee n’a pas pu supprimer « {{name}} ». Vérifiez la connexion, puis réessayez."
+      }
     },
     "operationContext": {
       "file": "Fichier",
@@ -2059,7 +2072,9 @@
       "destinationDirectory": "Dossier de destination",
       "archive": "Archive",
       "archiveMember": "Élément de l’archive",
-      "selectedItems": "Éléments sélectionnés"
+      "selectedItems": "Éléments sélectionnés",
+      "sourceDirectory": "Dossier source",
+      "location": "Emplacement"
     },
     "rename": {
       "titleFile": "Renommer le fichier",
@@ -2112,7 +2127,8 @@
       "warningSourceRetained": "La copie a été créée à la destination et le fichier d'origine a été conservé.",
       "warningPartialMoveSessionChanged": "Le déplacement s'est arrêté parce que la session de connexion a changé. Vérifiez les deux emplacements avant de réessayer.",
       "errorOutcomeUnknownPublication": "Le résultat du transfert est inconnu. Les deux emplacements ont été actualisés. Vérifiez la destination avant de réessayer.",
-      "errorOutcomeUnknownSourceDelete": "Le résultat du transfert est inconnu : la copie a réussi, mais la suppression du fichier d'origine n'a pas pu être confirmée. Les deux emplacements ont été actualisés. Vérifiez si le fichier d'origine a été supprimé."
+      "errorOutcomeUnknownSourceDelete": "Le résultat du transfert est inconnu : la copie a réussi, mais la suppression du fichier d'origine n'a pas pu être confirmée. Les deux emplacements ont été actualisés. Vérifiez si le fichier d'origine a été supprimé.",
+      "errorSomeInSameDirectory": "Certains éléments sélectionnés se trouvent déjà dans le dossier de destination. Désélectionnez-les ou choisissez un autre dossier."
     },
     "overwriteConflict": {
       "title": "La cible existe déjà",
@@ -2206,7 +2222,13 @@
       "selectItemsToMove": "Sélectionnez un ou plusieurs éléments à déplacer.",
       "sourceUnavailable": "Cette action n’est pas disponible pour l’élément sélectionné.",
       "locationUnavailable": "Attendez que l’emplacement du volet se charge. Si le chargement échoue, utilisez Actualiser ou sélectionnez un autre emplacement.",
-      "lastTabProtected": "Gardez au moins un onglet ouvert dans chaque volet"
+      "lastTabProtected": "Gardez au moins un onglet ouvert dans chaque volet",
+      "searchResultsLocation": "Cette action n’est pas disponible dans les résultats de recherche. Ouvrez un onglet de dossier et réessayez.",
+      "searchRefresh": "Les résultats de recherche ne s’actualisent pas. Appuyez sur / pour lancer une nouvelle recherche.",
+      "searchDestination": "Vous ne pouvez pas ajouter de fichiers aux résultats de recherche. Sélectionnez un dossier dans l’autre volet.",
+      "searchMixedSources": "Sélectionnez uniquement des éléments situés hors des fichiers ZIP, ou uniquement des éléments d’un même fichier ZIP.",
+      "searchArchiveMembers": "Les éléments d’un fichier ZIP ne peuvent pas être modifiés. Sélectionnez uniquement des éléments situés hors des fichiers ZIP.",
+      "searchDownloadSources": "Sélectionnez un seul fichier, ou uniquement des éléments du même dossier."
     },
     "chrome": {
       "breadcrumb": {
