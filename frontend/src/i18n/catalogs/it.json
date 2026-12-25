@@ -1549,6 +1549,9 @@
         },
         "showHelp": {
           "title": "Mostra scorciatoie da tastiera"
+        },
+        "openContainingFolder": {
+          "title": "Apri la cartella che lo contiene"
         }
       }
     },
@@ -1644,7 +1647,6 @@
       "openInNativeApp": "Apri nell’app nativa",
       "chooseNativeApp": "Scegli l’app nativa",
       "nativeOpenArchiveMember": "Per aprire questo file in un’app desktop, estrailo prima dall’archivio.",
-      "nativeOpenSearchResult": "Per aprire questo file in un’app desktop, apri la cartella che lo contiene e riprova.",
       "itemTypes": {
         "folder": "Cartella",
         "file": "File"
@@ -1653,7 +1655,8 @@
       "shortcutTargetSuffix": " (destinazione del collegamento: {{target}})",
       "unsavedLocalDraft": "Bozza locale non salvata disponibile",
       "unsavedLocalDraftSuffix": ": bozza locale non salvata disponibile",
-      "selectedSuffix": " (selezionato)"
+      "selectedSuffix": " (selezionato)",
+      "openContainingFolder": "Apri la cartella che lo contiene"
     },
     "viewerPicker": {
       "title": "Scegli visualizzatore",
@@ -1732,7 +1735,13 @@
       "selectItemsToMove": "Seleziona uno o più elementi da spostare.",
       "sourceUnavailable": "Questa azione non è disponibile per l’elemento selezionato.",
       "locationUnavailable": "Attendi che si carichi la posizione del riquadro. Se il caricamento non riesce, usa Aggiorna o seleziona un’altra posizione.",
-      "lastTabProtected": "Tieni aperta almeno una scheda in ogni riquadro"
+      "lastTabProtected": "Tieni aperta almeno una scheda in ogni riquadro",
+      "searchResultsLocation": "Questa azione non è disponibile nei risultati della ricerca. Apri una scheda di cartella e riprova.",
+      "searchRefresh": "I risultati della ricerca non si aggiornano. Premi / per avviare una nuova ricerca.",
+      "searchDestination": "Non puoi trasferire file nei risultati della ricerca. Seleziona una cartella nell’altro riquadro.",
+      "searchMixedSources": "Seleziona solo elementi esterni ai file ZIP oppure solo elementi di un unico file ZIP.",
+      "searchArchiveMembers": "Gli elementi in un file ZIP non possono essere modificati. Seleziona solo elementi esterni ai file ZIP.",
+      "searchDownloadSources": "Seleziona un solo file oppure solo elementi della stessa cartella."
     },
     "tabs": {
       "groupAriaLabel": "Schede delle cartelle",
@@ -1959,7 +1968,17 @@
       "moreItems_one": "e 1 altro elemento",
       "moreItems_many": "e altri {{count}} elementi",
       "moreItems_other": "e altri {{count}} elementi",
-      "buttonDeleting": "Eliminazione in corso…"
+      "buttonDeleting": "Eliminazione in corso…",
+      "errors": {
+        "missing": "“{{name}}” non esiste più. Aggiorna la cartella o avvia una nuova ricerca.",
+        "notFile": "“{{name}}” ora è una cartella. Sambee non l’ha eliminata. Aggiorna la cartella o avvia una nuova ricerca.",
+        "notFolder": "“{{name}}” non è più una cartella. Sambee non ha eliminato l’elemento. Aggiorna la cartella o avvia una nuova ricerca.",
+        "accessDenied": "Non hai il permesso di eliminare “{{name}}”. Chiedi al proprietario della condivisione l’accesso in scrittura.",
+        "uncertain": "Sambee non ha potuto confermare l’eliminazione di “{{name}}”. Controlla la cartella prima di riprovare.",
+        "recoveryBusy": "La connessione SMB è in fase di ripristino. Attendi un momento, poi riprova.",
+        "companionUpdate": "Sambee non ha eliminato “{{name}}”. Aggiorna Sambee Companion per eliminare i file dai risultati della ricerca.",
+        "failed": "Sambee non ha potuto eliminare “{{name}}”. Controlla la connessione, poi riprova."
+      }
     },
     "operationContext": {
       "file": "File",
@@ -1967,7 +1986,9 @@
       "destinationDirectory": "Cartella di destinazione",
       "archive": "Archivio",
       "archiveMember": "Elemento dell’archivio",
-      "selectedItems": "Elementi selezionati"
+      "selectedItems": "Elementi selezionati",
+      "sourceDirectory": "Cartella di origine",
+      "location": "Posizione"
     },
     "rename": {
       "titleFile": "Rinomina file",
@@ -2124,7 +2145,8 @@
       "warningSourceRetained": "La copia è stata creata nella destinazione e il file originale è stato mantenuto.",
       "warningPartialMoveSessionChanged": "Lo spostamento si è interrotto perché la sessione di accesso è cambiata. Controlla entrambe le posizioni prima di riprovare.",
       "errorOutcomeUnknownPublication": "L'esito del trasferimento è sconosciuto. Entrambe le posizioni sono state aggiornate. Controlla la destinazione prima di riprovare.",
-      "errorOutcomeUnknownSourceDelete": "L'esito del trasferimento è sconosciuto: la copia è riuscita, ma non è stato possibile confermare la rimozione del file originale. Entrambe le posizioni sono state aggiornate. Verifica se il file originale è stato rimosso."
+      "errorOutcomeUnknownSourceDelete": "L'esito del trasferimento è sconosciuto: la copia è riuscita, ma non è stato possibile confermare la rimozione del file originale. Entrambe le posizioni sono state aggiornate. Verifica se il file originale è stato rimosso.",
+      "errorSomeInSameDirectory": "Alcuni elementi selezionati si trovano già nella cartella di destinazione. Deselezionali o scegli un’altra cartella."
     },
     "overwriteConflict": {
       "title": "La destinazione esiste già",

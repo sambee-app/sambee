@@ -10,6 +10,7 @@ import { type ApiMock, createStorageBackedTestContentProviderRegistry, setupSucc
 import { requireTestValue } from "../../test/helpers/assertions";
 import { SambeeThemeProvider } from "../../theme/ThemeContext";
 import { FileType } from "../../types";
+import * as contentOperations from "../FileBrowser/contentOperations";
 import type { ContentProviderRegistry } from "../FileBrowser/contentProviders";
 import type { UseFileBrowserPaneConfig } from "../FileBrowser/types";
 import { DIRECTORY_CACHE_TTL_MS, useFileBrowserPane as useFileBrowserPaneImplementation } from "../FileBrowser/useFileBrowserPane";
@@ -208,12 +209,27 @@ describe("useFileBrowserPane — Multi-Tab Sessions", () => {
     expect(result.current.sortedFiles).toHaveLength(3);
   });
 
-  it("tells the user to open the containing folder before opening a search result in a desktop app", async () => {
+  it("opens the real file of a search result in a desktop app, but not a ZIP member", async () => {
     const file = { name: "report.txt", path: "Documents/report.txt", type: FileType.FILE, is_readable: true, is_hidden: false };
     vi.mocked(api.startFilesystemSearch).mockImplementation(async (_request, _signal, onRecord) => {
-      await onRecord({ type: "batch", results: [{ entry: file, target: { kind: "physical", path: file.path } }] });
-      return { type: "terminal", reason: "complete", counts: { matches: 1, scanned_directories: 1, skipped: 0 }, skips: [] };
+      await onRecord({
+        type: "batch",
+        results: [
+          { entry: file, target: { kind: "physical", path: file.path } },
+          {
+            entry: { ...file, name: "z.txt", path: "z.txt" },
+            target: { kind: "archive", archive_path: "a.zip", member_path: "z.txt" },
+            archive_state: "readable",
+          },
+        ],
+      });
+      return { type: "terminal", reason: "complete", counts: { matches: 2, scanned_directories: 1, skipped: 0 }, skips: [] };
     });
+    const openInNativeApp = vi.spyOn(contentOperations, "openContentInNativeApp").mockResolvedValue({
+      companionUri: null,
+      resolvedDirectory: null,
+    });
+    vi.spyOn(contentOperations, "getNativeOpenAvailability").mockReturnValue({ available: true });
     const { result } = renderHook(() => useFileBrowserPane({ rowHeight: 40, connections: mockConnections }), { wrapper });
     act(() => result.current.applyLocation("conn-1", ""));
     await waitFor(() => expect(result.current.sortedFiles).toHaveLength(3));
@@ -222,17 +238,19 @@ describe("useFileBrowserPane — Multi-Tab Sessions", () => {
         case_sensitive: false,
         folder_depth: "recursive",
         item_type: "all",
-        search_archives: false,
+        search_archives: true,
       })
     );
-    await waitFor(() => expect(result.current.sortedFiles[0]?.name).toBe("report.txt"));
+    await waitFor(() => expect(result.current.sortedFiles).toHaveLength(2));
 
-    act(() => result.current.handleFileClick(requireTestValue(result.current.sortedFiles[0]), 0, "force-native-picker"));
-
-    expect(result.current.notification?.message).toMatch(/open its containing folder/i);
-    expect(api.getCompanionUri).not.toHaveBeenCalled();
-    expect(result.current.viewInfo).toBeNull();
-    expect(result.current.browserViewerPickerState).toBeNull();
+    await act(async () => result.current.handleFileClick(requireTestValue(result.current.sortedFiles[0]), 0, "force-native-picker"));
+    expect(openInNativeApp).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ item: expect.objectContaining({ kind: "physical", path: "Documents/report.txt" }), forcePicker: true }),
+      expect.anything()
+    );
+    await act(async () => result.current.handleFileClick(requireTestValue(result.current.sortedFiles[1]), 1, "associated-native-app"));
+    expect(result.current.notification?.message).toMatch(/extract it from the archive/i);
+    expect(openInNativeApp).toHaveBeenCalledOnce();
   });
 
   it("uses the current ZIP as the root of a search", async () => {

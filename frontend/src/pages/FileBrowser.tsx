@@ -123,14 +123,17 @@ import {
   executeTransfer,
   executeTransferTree,
   getArchiveExtractionAvailability,
+  getCommonArchiveLocation,
   getCreateContainerAvailability,
   getCreateContentItemAvailability,
   getLocationDisplayName,
   getTransferAvailability,
   hasForegroundArchiveOperationWork,
   isPartialContainerOutputError,
+  isSearchResultItem,
   recoverInterruptedArchiveOperation,
   recoverInterruptedPhysicalTransfer,
+  removeNestedItems,
   startArchiveExtraction,
   startCreateContainer,
 } from "./FileBrowser/contentOperations";
@@ -185,6 +188,7 @@ import {
   type ClosedPaneTabRecord,
   DEFAULT_TAB_VIEW_MODE,
   evictTabSessionForSettingsChange,
+  getAdjacentTabId,
   getLastFolderTabId,
 } from "./FileBrowser/tabSessions";
 import type {
@@ -194,6 +198,7 @@ import type {
   DirectoryChange,
   PaneId,
   PaneMode,
+  ViewerOrigins,
   ViewInfo,
   ViewMode,
   VirtualRouteLocation,
@@ -251,13 +256,32 @@ type FileListShortcutUnavailableReason =
   | "companion-unavailable"
   | "share-files-only"
   | "share-unsupported"
-  | "interaction-blocked";
+  | "interaction-blocked"
+  | "search-results-location"
+  | "search-refresh"
+  | "search-destination"
+  | "search-mixed-sources"
+  | "search-archive-members"
+  | "search-download-sources";
 type FileListShortcutAvailability = { available: true } | { available: false; reason: FileListShortcutUnavailableReason };
 type UnavailableShortcutNotice = { id: number; message: string };
 type FileShareState = { status: "preparing"; count: number } | { status: "ready" | "sharing"; files: File[] };
 type RecoveryPhase = "pending" | "awaiting-route" | "ready";
 
 const AVAILABLE_FILE_LIST_SHORTCUT: FileListShortcutAvailability = { available: true };
+
+const SEARCH_UNAVAILABLE_MESSAGE_KEYS = {
+  "search-results-location": "fileBrowser.unavailableShortcuts.searchResultsLocation",
+  "search-refresh": "fileBrowser.unavailableShortcuts.searchRefresh",
+  "search-destination": "fileBrowser.unavailableShortcuts.searchDestination",
+  "search-mixed-sources": "fileBrowser.unavailableShortcuts.searchMixedSources",
+  "search-archive-members": "fileBrowser.unavailableShortcuts.searchArchiveMembers",
+  "search-download-sources": "fileBrowser.unavailableShortcuts.searchDownloadSources",
+} as const;
+
+function isSearchUnavailableReason(reason: FileListShortcutUnavailableReason): reason is keyof typeof SEARCH_UNAVAILABLE_MESSAGE_KEYS {
+  return reason in SEARCH_UNAVAILABLE_MESSAGE_KEYS;
+}
 
 function unavailableFileListShortcut(reason: FileListShortcutUnavailableReason): FileListShortcutAvailability {
   return { available: false, reason };
@@ -511,6 +535,23 @@ function collectDirectorySubscriptions({
   return subscriptions;
 }
 
+/** What a pane shows when no search covers it: a folder and the tab that shows it. */
+interface PaneFolderBinding {
+  target: BrowseRouteTarget;
+  tabId: string | null;
+}
+
+function isSameFolderTarget(left: BrowseRouteTarget, right: BrowseRouteTarget): boolean {
+  const serialize = (target: BrowseRouteTarget) => serializeBrowseRoute({ left: target, right: null, activePaneId: "left" });
+  return serialize(left) === serialize(right);
+}
+
+/** Compares folder bindings, not router keys. An entry without a recorded tab matches each tab at its folder. */
+function isSameFolderBinding(previous: PaneFolderBinding | null, next: PaneFolderBinding | null): boolean {
+  if (!previous || !next) return previous === next;
+  return isSameFolderTarget(previous.target, next.target) && (next.tabId === null || next.tabId === previous.tabId);
+}
+
 interface BrowserWorkspaceProps {
   params: { targetType?: string; targetId?: string; "*"?: string };
   location: Pick<Location, "pathname" | "search" | "hash">;
@@ -702,6 +743,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
   const fileShareRequestRef = React.useRef<{
     controller: AbortController;
     paneId: PaneId;
+    tabId: string;
     location: ContentLocation;
     selectedPaths: string[] | null;
   } | null>(null);
@@ -789,10 +831,9 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
   const [copyMoveItems, setCopyMoveItems] = useState<BrowserItem[]>([]);
   const [copyMoveSourcePaneId, setCopyMoveSourcePaneId] = useState<PaneId>("left");
   const [copyMoveSourceTabId, setCopyMoveSourceTabId] = useState<string>("");
-  const [copyMoveSourceLocation, setCopyMoveSourceLocation] = useState<ContentLocation | null>(null);
   const [copyMoveDestination, setCopyMoveDestination] = useState<ContentLocation | null>(null);
   const [copyMoveDestinationLabel, setCopyMoveDestinationLabel] = useState("");
-  const [copyMoveSameDirectory, setCopyMoveSameDirectory] = useState(false);
+  const [copyMoveSameDirectory, setCopyMoveSameDirectory] = useState<"all" | "some" | null>(null);
   const [copyMoveProcessing, setCopyMoveProcessing] = useState(false);
   const [copyMoveProgress, setCopyMoveProgress] = useState<{ current: number; total: number } | undefined>();
   const [copyMoveTransferProgress, setCopyMoveTransferProgress] = useState<{
@@ -825,6 +866,8 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
     destination: PhysicalLocation | null;
     destinationLabel: string;
     archiveName: string;
+    /** Full path of the archive. Set only for search results, which can contain archives with the same name. */
+    archiveLocation: string | undefined;
     initialDestinationName: string;
   } | null>(null);
   const [archiveExtractionError, setArchiveExtractionError] = useState<string | null>(null);
@@ -962,8 +1005,25 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
   const pendingPaneFocusRef = React.useRef<PaneId | null>(null);
   const tabHistoryByLocationKeyRef = React.useRef<Map<string, PaneTabHistoryMetadata>>(new Map());
   const routeSyncTokenRef = React.useRef(0);
+  /**
+   * The folder binding of each pane in the current history entry, updated when the app writes a route and when it restores an
+   * entry. A search tab does not change it. A hidden right pane keeps its last binding.
+   */
+  const folderBindingsRef = React.useRef<Record<PaneId, PaneFolderBinding | null>>({ left: null, right: null });
+  const lastRouteSyncRef = React.useRef<readonly unknown[]>([]);
+  const [viewerOrigins] = useState<ViewerOrigins>(() => new Map());
+  const requestPaneRestorationRef = React.useRef<() => void>(() => undefined);
+  const requestPaneRestoration = useCallback(() => requestPaneRestorationRef.current(), []);
   const openViewerRef = React.useRef<(paneId: PaneId, info: ViewInfo) => void>(() => undefined);
   const refreshCapturedContentLocationRef = React.useRef<(location: ContentLocation | null) => void>(() => undefined);
+  const removeSearchResults = useCallback((connectionId: string, path: string) => {
+    leftPaneRef.current.removeSearchResults(connectionId, path);
+    rightPaneRef.current.removeSearchResults(connectionId, path);
+  }, []);
+  const renameSearchResults = useCallback((connectionId: string, path: string, newName: string) => {
+    leftPaneRef.current.renameSearchResult(connectionId, path, newName);
+    rightPaneRef.current.renameSearchResult(connectionId, path, newName);
+  }, []);
   const workspaceRef = React.useRef<WorkspaceViewerHandle | null>(null);
 
   // WebSocket for real-time directory updates (server)
@@ -1014,6 +1074,8 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
           rightPaneRef.current.monitoredLocation.path === path
       ),
     onDirectoryContentsChanged: (location) => refreshCapturedContentLocationRef.current(location),
+    onItemRemoved: removeSearchResults,
+    onItemRenamed: renameSearchResults,
     getCatalogState,
     onTabSessionChange: (event) => leftTabSessionChangeRef.current(event),
   });
@@ -1044,6 +1106,8 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
     isLocationMonitoredElsewhere: (connectionId, path) =>
       Boolean(leftPaneRef.current.monitoredLocation?.connectionId === connectionId && leftPaneRef.current.monitoredLocation.path === path),
     onDirectoryContentsChanged: (location) => refreshCapturedContentLocationRef.current(location),
+    onItemRemoved: removeSearchResults,
+    onItemRenamed: renameSearchResults,
     getCatalogState,
     onTabSessionChange: (event) => rightTabSessionChangeRef.current(event),
   });
@@ -1076,6 +1140,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
     if (!request || fileShareState?.status === "sharing") return;
     const pane = request.paneId === "left" ? leftPane : rightPane;
     if (
+      pane.selectedTabId !== request.tabId ||
       !areSameContentLocations(pane.currentLocation, request.location) ||
       (request.selectedPaths &&
         (pane.selectedFiles.size !== request.selectedPaths.length || request.selectedPaths.some((path) => !pane.selectedFiles.has(path))))
@@ -1137,7 +1202,8 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
   const getCapturedDestination = useCallback(
     (paneId: PaneId): CapturedDestination => {
       const destinationPaneId: PaneId = isDualModeRef.current ? (paneId === "left" ? "right" : "left") : paneId;
-      return { paneId: destinationPaneId, location: getPaneForId(destinationPaneId).currentLocation };
+      const destinationPane = getPaneForId(destinationPaneId);
+      return { paneId: destinationPaneId, location: destinationPane.isSearchSelected() ? null : destinationPane.currentLocation };
     },
     [getPaneForId]
   );
@@ -1151,7 +1217,6 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
     }
   }, [activePane.listContainerEl, useCompactLayout]);
   const quickBarPane = quickBarPaneId === "right" && isDualMode ? rightPane : leftPane;
-  const quickBarOtherPane = quickBarPaneId === "right" && isDualMode ? leftPane : rightPane;
   const quickBarInputRef = quickBarPane.searchInputRef;
   const activeHealthConnections = useMemo(
     () => (isDualMode ? [leftPane.connectionId, rightPane.connectionId] : [leftPane.connectionId]),
@@ -1216,32 +1281,9 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
     [browserOverlayOpen, handleBrowserEscape]
   );
   const isBrowserBrowsing = !settingsOpen && !mobileSettingsOpen && !activePane.viewInfo;
-  const quickBarPaneConnection = getConnectionById(allConnections, quickBarPane.connectionId);
   const activePaneFocusedFile = activePane.focusedIndex >= 0 ? activePane.sortedFiles[activePane.focusedIndex] : undefined;
   const quickBarFocusedFile = quickBarPane.focusedIndex >= 0 ? quickBarPane.sortedFiles[quickBarPane.focusedIndex] : undefined;
-  const activePaneIsArchive = activePane.archiveLocation !== null;
-  const activePaneIsVirtualArchive = activePane.currentLocation.kind === "virtual";
-  const archiveExtractionSource = useMemo((): VirtualLocation | null => {
-    const location = activePane.currentLocation;
-    if (location.kind === "virtual") {
-      return activePane.contentCapabilities.extract ? location : null;
-    }
-    if (activePaneFocusedFile?.type !== "file") {
-      return null;
-    }
-    const providerId = browserContentServices.providers.getVirtualProviderIdForFilename(activePaneFocusedFile.name);
-    if (!providerId) {
-      return null;
-    }
-    const source = virtualLocation(
-      providerId,
-      location.connectionId,
-      physicalLocation(location.connectionId, activePaneFocusedFile.path),
-      ""
-    );
-    return browserContentServices.providers.getCapabilities(source).extract ? source : null;
-  }, [activePane.contentCapabilities.extract, activePane.currentLocation, activePaneFocusedFile, browserContentServices.providers]);
-  const quickBarPaneWritable = quickBarPane.contentCapabilities.mutate && isConnectionWritable(quickBarPaneConnection);
+  const activePaneIsArchive = !activePane.isSearchTab && activePane.archiveLocation !== null;
   const activePaneFocusedItem = activePaneFocusedFile
     ? activePane.getItemsByPaths([getFileRowIdentity(activePaneFocusedFile)])[0]
     : undefined;
@@ -1258,42 +1300,9 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
     isCompanionPaired: companion.status === "paired",
     environment: contentOperationEnvironment,
   }).canOpenInNativeApp;
-  const quickBarSelection = quickBarPane.getEffectiveSelection();
-  const quickBarCanCopyToOtherPane =
-    isDualMode &&
-    !quickBarPane.isSearchTab &&
-    !quickBarOtherPane.isSearchTab &&
-    quickBarSelection.length > 0 &&
-    quickBarSelection.every(
-      (item) =>
-        getTransferAvailability(
-          { kind: "copy", source: item.handle, destination: quickBarOtherPane.currentLocation },
-          contentOperationEnvironment
-        ).available
-    );
-  const quickBarCanMoveToOtherPane =
-    isDualMode &&
-    !quickBarPane.isSearchTab &&
-    !quickBarOtherPane.isSearchTab &&
-    quickBarSelection.length > 0 &&
-    quickBarSelection.every(
-      (item) =>
-        getTransferAvailability(
-          { kind: "move", source: item.handle, destination: quickBarOtherPane.currentLocation },
-          contentOperationEnvironment
-        ).available
-    );
-  const createContainerDestination = isDualMode
-    ? (effectiveActivePaneId === "left" ? rightPane : leftPane).currentLocation
-    : activePane.currentLocation;
-  const activePaneCanCreateArchive =
-    !activePane.isSearchTab &&
-    getCreateContainerAvailability(
-      { sources: activePane.getEffectiveSelection().map((item) => item.handle), destination: createContainerDestination },
-      contentOperationEnvironment
-    ).available;
   const getArchiveExtractionShortcutAvailability = useCallback(
-    (source: VirtualLocation, destination: ContentLocation): FileListShortcutAvailability => {
+    (source: VirtualLocation, destination: ContentLocation | null): FileListShortcutAvailability => {
+      if (!destination) return unavailableFileListShortcut("search-destination");
       if (destination.kind !== "physical") {
         return unavailableFileListShortcut("unsupported-destination");
       }
@@ -1327,41 +1336,35 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
   const getFileListShortcutAvailability = useCallback(
     (action: FileListShortcutAction, context: FileOperationPolicyContext = getOperationPolicyContext()): FileListShortcutAvailability => {
       const sourcePane = getPaneForId(context.paneId);
-      if (sourcePane.isSearchTab) {
-        if (action !== "download") return unavailableFileListShortcut("interaction-blocked");
-        const selected = context.items.length ? context.items : context.focusedItem ? [context.focusedItem] : [];
-        return selected.length === 1 &&
-          selected[0]?.entry.type === FileType.FILE &&
-          selected[0].entry.is_readable &&
-          !isDownloading &&
-          (!isLocalDrive(selected[0].handle.location.connectionId) || contentOperationEnvironment.isCompanionPaired) &&
-          browserContentServices.providers.getCapabilities(selected[0].handle.location).download
-          ? AVAILABLE_FILE_LIST_SHORTCUT
-          : unavailableFileListShortcut("unsupported-source");
-      }
-      if (
-        (action === "copy" || action === "move" || action === "create-archive") &&
-        getPaneForId(context.paneId === "left" ? "right" : "left").isSearchTab &&
-        isDualMode
-      ) {
-        return unavailableFileListShortcut("unsupported-destination");
+      const isSearch = sourcePane.isSearchSelected();
+      if (isSearch && (action === "new-directory" || action === "new-file" || action === "upload" || action === "create-archive")) {
+        return unavailableFileListShortcut("search-results-location");
       }
       if ((action === "copy" || action === "move") && uploadSessionActive) {
         return unavailableFileListShortcut("interaction-blocked");
       }
       if (action === "refresh") {
+        if (isSearch) return unavailableFileListShortcut("search-refresh");
         return isBrowserBrowsing ? AVAILABLE_FILE_LIST_SHORTCUT : unavailableFileListShortcut("interaction-blocked");
       }
 
-      const sourceLocation = sourcePane.currentLocation;
+      // Search rows have different parents, so their actions use the real location of each item.
+      // Rename applies to the focused item, even if other items are checked.
+      const sourceItem = action === "rename" ? context.focusedItem : (context.items[0] ?? context.focusedItem);
+      const sourceLocation = (isSearch && sourceItem?.handle.location) || sourcePane.currentLocation;
       const sourceIsArchive = sourceLocation.kind === "virtual";
       const sourcePaneReadOnly =
-        !sourcePane.contentCapabilities.mutate || isConnectionReadOnly(getConnectionById(allConnections, sourceLocation.connectionId));
+        !browserContentServices.providers.getCapabilities(sourceLocation).mutate ||
+        isConnectionReadOnly(getConnectionById(allConnections, sourceLocation.connectionId));
       const destination = getCapturedDestination(context.paneId).location;
       const archiveExtractionSource = getArchiveExtractionSourceForContext(context);
 
       if (action === "delete" || action === "rename") {
-        if (sourceIsArchive) return unavailableFileListShortcut("archive-content-immutable");
+        if (isSearch) {
+          const targets = action === "delete" || !context.focusedItem ? context.items : [context.focusedItem];
+          if (targets.length === 0) return unavailableFileListShortcut("no-focused-item");
+          if (targets.some((item) => item.handle.kind === "virtual")) return unavailableFileListShortcut("search-archive-members");
+        } else if (sourceIsArchive) return unavailableFileListShortcut("archive-content-immutable");
         if (sourcePaneReadOnly) return unavailableFileListShortcut("read-only-location");
         return context.focusedItem ? AVAILABLE_FILE_LIST_SHORTCUT : unavailableFileListShortcut("no-focused-item");
       }
@@ -1395,7 +1398,9 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
         if (selected.some((item) => !item.entry.is_readable)) return unavailableFileListShortcut("unsupported-source");
         if (isLocalDrive(sourceLocation.connectionId) && !contentOperationEnvironment.isCompanionPaired)
           return unavailableFileListShortcut("companion-unavailable");
-        return sourcePane.contentCapabilities.read ? AVAILABLE_FILE_LIST_SHORTCUT : unavailableFileListShortcut("unsupported-source");
+        return browserContentServices.providers.getCapabilities(sourceLocation).read
+          ? AVAILABLE_FILE_LIST_SHORTCUT
+          : unavailableFileListShortcut("unsupported-source");
       }
 
       if (action === "download") {
@@ -1410,7 +1415,8 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
             ? AVAILABLE_FILE_LIST_SHORTCUT
             : unavailableFileListShortcut("unsupported-source");
         }
-        if (selected.some((item) => item.handle.kind !== sourceLocation.kind)) return unavailableFileListShortcut("unsupported-source");
+        const sourcesReason = isSearch ? "search-download-sources" : "unsupported-source";
+        if (selected.some((item) => item.handle.kind !== sourceLocation.kind)) return unavailableFileListShortcut(sourcesReason);
         if (sourceLocation.kind === "virtual") {
           if (
             sourceLocation.providerId !== "zip" ||
@@ -1422,7 +1428,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
                 getBrowseParentPath(item.handle.path) !== sourceLocation.path
             )
           )
-            return unavailableFileListShortcut("unsupported-source");
+            return unavailableFileListShortcut(sourcesReason);
           return AVAILABLE_FILE_LIST_SHORTCUT;
         }
         if (
@@ -1432,25 +1438,26 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
               getBrowseParentPath(item.handle.path) !== sourceLocation.path
           )
         )
-          return unavailableFileListShortcut("unsupported-source");
+          return unavailableFileListShortcut(sourcesReason);
         return AVAILABLE_FILE_LIST_SHORTCUT;
-      }
-
-      if (action === "copy" && sourceLocation.kind === "virtual" && sourceLocation.providerId === "zip") {
-        if (!isDualMode) return unavailableFileListShortcut("dual-pane-required");
-        const unavailableMember = context.items.find((item) => !item.entry.is_readable);
-        if (unavailableMember)
-          return unavailableFileListShortcut(
-            unavailableMember.entry.archive_entry_state === "blocked" ? "encrypted-archive-member" : "unsupported-archive-compression"
-          );
-        if (context.items.length === 0) return unavailableFileListShortcut("no-selection");
-        return getArchiveExtractionShortcutAvailability(sourceLocation, destination);
       }
 
       if (action === "copy" || action === "move") {
         if (!isDualMode) return unavailableFileListShortcut("dual-pane-required");
         if (context.items.length === 0) return unavailableFileListShortcut("no-selection");
-        if (action === "move" && sourceIsArchive) return unavailableFileListShortcut("archive-content-immutable");
+        if (!destination) return unavailableFileListShortcut("search-destination");
+        const memberCount = context.items.filter((item) => item.handle.kind === "virtual").length;
+        if (memberCount > 0) {
+          if (action === "move") return unavailableFileListShortcut(isSearch ? "search-archive-members" : "archive-content-immutable");
+          const archiveLocation = getCommonArchiveLocation(context.items);
+          if (!archiveLocation) return unavailableFileListShortcut("search-mixed-sources");
+          const unavailableMember = context.items.find((item) => !item.entry.is_readable);
+          if (unavailableMember)
+            return unavailableFileListShortcut(
+              unavailableMember.entry.archive_entry_state === "blocked" ? "encrypted-archive-member" : "unsupported-archive-compression"
+            );
+          return getArchiveExtractionShortcutAvailability(archiveLocation, destination);
+        }
         const unavailable = context.items
           .map((item) => getTransferAvailability({ kind: action, source: item.handle, destination }, contentOperationEnvironment))
           .find((availability) => !availability.available);
@@ -1458,6 +1465,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
       }
 
       if (action === "create-archive") {
+        if (!destination) return unavailableFileListShortcut("search-destination");
         const availability = getCreateContainerAvailability(
           { sources: context.items.map((item) => item.handle), destination },
           contentOperationEnvironment
@@ -1468,7 +1476,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
       }
 
       if (!context.focusedItem) return unavailableFileListShortcut("no-selection");
-      if (sourceIsArchive || archiveExtractionSource === null) return unavailableFileListShortcut("unsupported-source");
+      if (archiveExtractionSource === null) return unavailableFileListShortcut("unsupported-source");
       const extractionDestination = isDualMode
         ? destination
         : physicalLocation(archiveExtractionSource.source.connectionId, getBrowseParentPath(archiveExtractionSource.source.path));
@@ -1495,6 +1503,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
   );
   const getUnavailableShortcutMessage = useCallback(
     (action: FileListShortcutAction, reason: FileListShortcutUnavailableReason): string => {
+      if (isSearchUnavailableReason(reason)) return t(SEARCH_UNAVAILABLE_MESSAGE_KEYS[reason]);
       if (reason === "dual-pane-required") return t("fileBrowser.unavailableShortcuts.dualPaneRequired");
       if (reason === "archive-content-immutable") return t("fileBrowser.unavailableShortcuts.archiveContentImmutable");
       if (reason === "encrypted-archive-member") return t("fileBrowser.archiveMembers.encrypted");
@@ -1515,11 +1524,10 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
       }
       if (action === "extract-archive" && reason === "unsupported-source")
         return t("fileBrowser.unavailableShortcuts.selectArchiveToExtract");
-      if (action === "copy" && (activePaneIsArchive || activePaneIsVirtualArchive))
-        return t("fileBrowser.unavailableShortcuts.archiveExtractionUnavailable");
+      if (action === "copy" && activePaneIsArchive) return t("fileBrowser.unavailableShortcuts.archiveExtractionUnavailable");
       return t(`fileBrowser.unavailableShortcuts.${reason === "unsupported-destination" ? "destinationUnavailable" : "sourceUnavailable"}`);
     },
-    [activePaneIsArchive, activePaneIsVirtualArchive, t]
+    [activePaneIsArchive, t]
   );
   const isActiveFileListKeyboardTarget = useCallback((): boolean => {
     if (
@@ -1740,6 +1748,33 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
   // API & Data Loading (Global)
   // ──────────────────────────────────────────────────────────────────────────
 
+  /** The tabs of a history entry. The lookup is newer than the state: it has the tab that the last visit really used. */
+  const readEntryTabs = useCallback(
+    ({ key, state }: Location) => tabHistoryByLocationKeyRef.current.get(key) ?? readPaneTabHistoryState(state),
+    []
+  );
+
+  const getFolderTabId = useCallback(
+    (paneId: PaneId): string => {
+      const pane = getPaneForId(paneId);
+      if (!pane.isSearchSelected()) return pane.selectedTabIdRef.current;
+      return (
+        folderBindingsRef.current[paneId]?.tabId ??
+        pane.getTabSummaries().find((tab) => tab.searchTitle === undefined)?.id ??
+        pane.selectedTabIdRef.current
+      );
+    },
+    [getPaneForId]
+  );
+
+  const getPaneTabMetadata = useCallback(
+    (hasRightPane: boolean): PaneTabHistoryMetadata => ({
+      leftTabId: getFolderTabId("left"),
+      rightTabId: hasRightPane ? getFolderTabId("right") : null,
+    }),
+    [getFolderTabId]
+  );
+
   const navigateToBrowseState = useCallback(
     (nextRoute: BrowseRouteState, options?: { replace?: boolean; tabMetadata?: PaneTabHistoryMetadata }) => {
       const actualLocation = getLocation();
@@ -1751,13 +1786,21 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
           ? { viewer: nextRoute.viewer ?? actualRoute.viewer, settings: nextRoute.settings ?? currentRoute.settings }
           : {}),
       });
-      const nextMeta = options?.tabMetadata ?? {
-        leftTabId: leftPane.selectedTabIdRef.current,
-        rightTabId: nextRoute.right ? rightPane.selectedTabIdRef.current : null,
+      const nextMeta = options?.tabMetadata ?? getPaneTabMetadata(nextRoute.right !== null);
+      const recordFolderBindings = () => {
+        // A pane that shows a folder is already at its new binding. The user can select a search before the route commits.
+        for (const [paneId, tabId] of [
+          ["left", nextMeta.leftTabId],
+          ["right", nextMeta.rightTabId],
+        ] as const) {
+          const target = nextRoute[paneId];
+          if (target && !getPaneForId(paneId).isSearchSelected()) folderBindingsRef.current[paneId] = { target, tabId };
+        }
       };
       const currentUrl = actualLocation.pathname + actualLocation.search;
       if (currentUrl === nextUrl) {
         if (options?.replace) {
+          recordFolderBindings();
           const existingMeta = readPaneTabHistoryState(actualLocation.state);
           const metaMatches =
             existingMeta !== null && existingMeta.leftTabId === nextMeta.leftTabId && existingMeta.rightTabId === nextMeta.rightTabId;
@@ -1772,45 +1815,45 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
         return;
       }
 
+      recordFolderBindings();
       navigate(nextUrl + actualLocation.hash, {
         replace: options?.replace ?? false,
         state: withPaneTabHistoryState(actualLocation.state, nextMeta),
       });
     },
-    [currentRoute, getLocation, leftPane.selectedTabIdRef, navigate, params, rightPane.selectedTabIdRef]
+    [currentRoute, getLocation, getPaneForId, getPaneTabMetadata, navigate, params]
   );
 
-  const getCurrentLeftTarget = useCallback(() => {
-    return buildBrowseRouteTarget(
-      leftPane.connectionIdRef.current,
-      leftPane.currentPathRef.current,
-      allConnections,
-      toVirtualRouteLocation(leftPane.archiveLocationRef.current)
-    );
-  }, [allConnections, leftPane.archiveLocationRef, leftPane.connectionIdRef, leftPane.currentPathRef]);
+  /** The folder target that a route records for a pane. A search root is not a folder location. */
+  const getPaneFolderTarget = useCallback(
+    (paneId: PaneId): BrowseRouteTarget | null => {
+      const pane = getPaneForId(paneId);
+      if (pane.isSearchSelected()) return folderBindingsRef.current[paneId]?.target ?? null;
+      return buildBrowseRouteTarget(
+        pane.connectionIdRef.current,
+        pane.currentPathRef.current,
+        allConnections,
+        toVirtualRouteLocation(pane.archiveLocationRef.current)
+      );
+    },
+    [allConnections, getPaneForId]
+  );
 
-  const getCurrentRightTarget = useCallback(() => {
-    if (paneMode !== "dual") {
-      return null;
-    }
+  const getCurrentLeftTarget = useCallback(() => getPaneFolderTarget("left"), [getPaneFolderTarget]);
 
-    return buildBrowseRouteTarget(
-      rightPane.connectionIdRef.current,
-      rightPane.currentPathRef.current,
-      allConnections,
-      toVirtualRouteLocation(rightPane.archiveLocationRef.current)
-    );
-  }, [allConnections, paneMode, rightPane.archiveLocationRef, rightPane.connectionIdRef, rightPane.currentPathRef]);
+  const getCurrentRightTarget = useCallback(
+    () => (paneMode === "dual" ? getPaneFolderTarget("right") : null),
+    [getPaneFolderTarget, paneMode]
+  );
 
+  /** The folder that a pane shows. It is null while a search covers the folder. */
   const getSettledPaneTarget = useCallback(
     (paneId: PaneId) => {
       const pane = paneId === "left" ? leftPane : rightPane;
-      if (pane.loading || pane.error) return null;
+      if (pane.isSearchTab || pane.loading || pane.error) return null;
       const target = paneId === "left" ? getCurrentLeftTarget() : getCurrentRightTarget();
       const routeTarget = paneId === "left" ? currentRoute.left : currentRoute.right;
-      if (!target || !routeTarget) return null;
-      const serializeTarget = (left: typeof target) => serializeBrowseRoute({ left, right: null, activePaneId: "left" });
-      return serializeTarget(target) === serializeTarget(routeTarget) ? target : null;
+      return target && routeTarget && isSameFolderTarget(target, routeTarget) ? target : null;
     },
     [currentRoute.left, currentRoute.right, getCurrentLeftTarget, getCurrentRightTarget, leftPane, rightPane]
   );
@@ -2035,11 +2078,8 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
   leftRouteLocationResolveRef.current = resolveLeftRouteLocation;
   rightRouteLocationResolveRef.current = resolveRightRouteLocation;
 
-  leftTabSessionChangeRef.current = ({ selectedTabId, connectionId, currentPath, archiveLocation }) => {
-    const leftTarget =
-      buildBrowseRouteTarget(connectionId, currentPath, allConnections, toVirtualRouteLocation(archiveLocation)) ??
-      unresolvedTabTargetsRef.current.get(selectedTabId) ??
-      getCurrentLeftTarget();
+  leftTabSessionChangeRef.current = ({ selectedTabId }) => {
+    const leftTarget = getCurrentLeftTarget() ?? unresolvedTabTargetsRef.current.get(selectedTabId);
     if (!leftTarget) {
       return;
     }
@@ -2050,42 +2090,20 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
         right: rightTarget,
         activePaneId: rightTarget ? activePaneId : "left",
       },
-      {
-        replace: true,
-        tabMetadata: {
-          leftTabId: selectedTabId,
-          rightTabId: rightTarget ? rightPane.selectedTabIdRef.current : null,
-        },
-      }
+      { replace: true }
     );
   };
 
-  rightTabSessionChangeRef.current = ({ selectedTabId, connectionId, currentPath, archiveLocation }) => {
+  rightTabSessionChangeRef.current = ({ selectedTabId }) => {
     if (paneMode !== "dual") {
       return;
     }
     const leftTarget = getCurrentLeftTarget();
-    const rightTarget =
-      buildBrowseRouteTarget(connectionId, currentPath, allConnections, toVirtualRouteLocation(archiveLocation)) ??
-      unresolvedTabTargetsRef.current.get(selectedTabId) ??
-      getCurrentRightTarget();
+    const rightTarget = getCurrentRightTarget() ?? unresolvedTabTargetsRef.current.get(selectedTabId);
     if (!leftTarget || !rightTarget) {
       return;
     }
-    navigateToBrowseState(
-      {
-        left: leftTarget,
-        right: rightTarget,
-        activePaneId,
-      },
-      {
-        replace: true,
-        tabMetadata: {
-          leftTabId: leftPane.selectedTabIdRef.current,
-          rightTabId: selectedTabId,
-        },
-      }
-    );
+    navigateToBrowseState({ left: leftTarget, right: rightTarget, activePaneId }, { replace: true });
   };
 
   const leftApplyLocation = leftPane.applyLocation;
@@ -2097,12 +2115,20 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
     const leftConnectionId = leftPane.connectionIdRef.current;
     const leftPath = leftPane.currentPathRef.current;
 
-    if (!leftConnectionId || leftPane.loading || leftPane.error) {
+    if (!leftConnectionId || leftPane.isSearchSelected() || leftPane.loading || leftPane.error) {
       return;
     }
 
     rightPane.seedDirectorySnapshot(leftConnectionId, leftPath, leftPane.files);
-  }, [leftPane.connectionIdRef, leftPane.currentPathRef, leftPane.error, leftPane.files, leftPane.loading, rightPane]);
+  }, [
+    leftPane.connectionIdRef,
+    leftPane.currentPathRef,
+    leftPane.error,
+    leftPane.files,
+    leftPane.isSearchSelected,
+    leftPane.loading,
+    rightPane,
+  ]);
 
   const reconcileBootstrapRoute = useCallback(
     (loadedConnections: Connection[], persistedSelectedConnectionId: string | null) => {
@@ -2305,70 +2331,134 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
     void loadConnections(initialLoadMode);
   }, []);
 
-  const syncResolvedRoute = React.useEffectEvent(
-    (nextResolvedRoute: typeof resolvedRoute, applyLeft: typeof leftApplyLocation, applyRight: typeof rightApplyLocation) => {
-      if (!workspaceClaim) return;
-      const initialHydration = !hasHydratedPaneTabsRef.current;
-      if (!hasHydratedPaneTabsRef.current && nextResolvedRoute.left) {
-        hasHydratedPaneTabsRef.current = true;
-        const savedTabsRecord = workspaceClaim.record;
-        if (savedTabsRecord) {
-          const restoredTabs = resolveRestoredWorkspaceTabs(savedTabsRecord, currentRoute, allConnections, workspaceClaim.fromClosed);
-          unresolvedTabTargetsRef.current = restoredTabs.unresolvedTargets;
-          leftPaneRef.current.hydrateTabs(restoredTabs.left, { focusList: false });
-          if (restoredTabs.right) {
-            rightPaneRef.current.hydrateTabs(restoredTabs.right, { focusList: false });
-          }
+  /**
+   * Makes the one restoration decision for each pane: select the search that a viewer entry was opened from, keep the
+   * selected search if the folder binding did not change, or restore the folder. A repeated call for the same entry
+   * does nothing, so the viewer can request the decision before the effect of the same navigation runs.
+   */
+  const syncRoute = (
+    nextResolvedRoute: typeof resolvedRoute,
+    applyLeft: typeof leftApplyLocation,
+    applyRight: typeof rightApplyLocation
+  ) => {
+    if (!workspaceClaim) return;
+    const latestLocation = getLocation();
+    const entryRoute = parseBrowseLocation(latestLocation);
+    const entryTabs = hasHydratedPaneTabsRef.current ? readEntryTabs(latestLocation) : null;
+    const getNextBinding = (paneId: PaneId): PaneFolderBinding | null => {
+      const target = entryRoute[paneId];
+      return target ? { target, tabId: (paneId === "left" ? entryTabs?.leftTabId : entryTabs?.rightTabId) ?? null } : null;
+    };
+    const nextBindings = { left: getNextBinding("left"), right: getNextBinding("right") };
+
+    const origin = viewerOrigins.get(latestLocation.key);
+    const originPane = origin && getPaneForId(origin.paneId);
+    const isOriginSelected =
+      !origin ||
+      !originPane ||
+      (origin.isSearch && originPane.hasOpenSearchTab(origin.tabId)
+        ? originPane.selectedTabIdRef.current === origin.tabId
+        : !originPane.isSearchSelected());
+    const syncInputs = [nextResolvedRoute, applyLeft, applyRight, workspaceClaim];
+    const isApplied =
+      isOriginSelected &&
+      syncInputs.every((input, index) => input === lastRouteSyncRef.current[index]) &&
+      isSameFolderBinding(folderBindingsRef.current.left, nextBindings.left) &&
+      (nextBindings.right === null || isSameFolderBinding(folderBindingsRef.current.right, nextBindings.right));
+    if (isApplied) return;
+    lastRouteSyncRef.current = syncInputs;
+
+    if (!hasHydratedPaneTabsRef.current && nextResolvedRoute.left) {
+      hasHydratedPaneTabsRef.current = true;
+      const savedTabsRecord = workspaceClaim.record;
+      if (savedTabsRecord) {
+        const restoredTabs = resolveRestoredWorkspaceTabs(savedTabsRecord, currentRoute, allConnections, workspaceClaim.fromClosed);
+        unresolvedTabTargetsRef.current = restoredTabs.unresolvedTargets;
+        leftPaneRef.current.hydrateTabs(restoredTabs.left, { focusList: false });
+        if (restoredTabs.right) {
+          rightPaneRef.current.hydrateTabs(restoredTabs.right, { focusList: false });
         }
-        workspaceClaim.markHydrated();
-        setPaneTabsHydrated(true);
       }
-
-      const routeSyncToken = routeSyncTokenRef.current + 1;
-      routeSyncTokenRef.current = routeSyncToken;
-      const latestLocation = getLocation();
-      const historyTabMeta = initialHydration
-        ? null
-        : (readPaneTabHistoryState(latestLocation.state) ?? tabHistoryByLocationKeyRef.current.get(latestLocation.key) ?? null);
-
-      if (nextResolvedRoute.left || !leftPaneRef.current.connectionIdRef.current.startsWith("missing-smb:")) {
-        applyLeft(nextResolvedRoute.left?.connectionId ?? "", nextResolvedRoute.left?.path ?? "", routeSyncToken, {
-          targetTabId: historyTabMeta?.leftTabId,
-        });
-      }
-      if (nextResolvedRoute.right) {
-        applyRight(nextResolvedRoute.right.connectionId, nextResolvedRoute.right.path, routeSyncToken, {
-          targetTabId: historyTabMeta?.rightTabId,
-        });
-      }
-
-      const nextPaneMode: PaneMode = nextResolvedRoute.right ? "dual" : "single";
-      const nextActivePaneId: PaneId = nextResolvedRoute.right ? nextResolvedRoute.activePaneId : "left";
-
-      setPaneMode((currentPaneMode) => (currentPaneMode === nextPaneMode ? currentPaneMode : nextPaneMode));
-      setActivePaneId((currentActivePaneId) => (currentActivePaneId === nextActivePaneId ? currentActivePaneId : nextActivePaneId));
-
-      if (nextResolvedRoute.left && !useCompactLayout) {
-        setFileBrowserPaneModePreference(nextPaneMode);
-      }
-      try {
-        localStorage.setItem(ACTIVE_PANE_STORAGE_KEY, nextActivePaneId);
-      } catch (error) {
-        logger.debug("Cannot store the active pane preference", { error }, "browser");
-      }
-
-      if (nextResolvedRoute.left) {
-        tabHistoryByLocationKeyRef.current.set(latestLocation.key, {
-          leftTabId: leftPaneRef.current.selectedTabIdRef.current,
-          rightTabId: nextResolvedRoute.right ? rightPaneRef.current.selectedTabIdRef.current : null,
-        });
-      }
-
-      if (pendingPaneFocusRef.current !== nextActivePaneId) {
-        pendingPaneFocusRef.current = null;
-      }
+      workspaceClaim.markHydrated();
+      setPaneTabsHydrated(true);
     }
-  );
+
+    const routeSyncToken = routeSyncTokenRef.current + 1;
+    routeSyncTokenRef.current = routeSyncToken;
+
+    const restorePane = (paneId: PaneId, restoreFolder: (options: { targetTabId?: string | null; preserveViewer: boolean }) => void) => {
+      const pane = getPaneForId(paneId);
+      const nextBinding = nextBindings[paneId];
+      if (origin?.paneId === paneId) {
+        if (origin.isSearch && pane.hasOpenSearchTab(origin.tabId)) {
+          if (pane.selectedTabIdRef.current !== origin.tabId) pane.selectTab(origin.tabId, { focusList: false, notifyRoute: false });
+          return;
+        }
+      } else if (pane.isSearchSelected() && isSameFolderBinding(folderBindingsRef.current[paneId], nextBinding)) {
+        return;
+      }
+      restoreFolder({ targetTabId: nextBinding?.tabId, preserveViewer: entryRoute.viewer?.paneId === paneId });
+    };
+
+    if (nextResolvedRoute.left || !leftPaneRef.current.connectionIdRef.current.startsWith("missing-smb:")) {
+      restorePane("left", (restoreOptions) =>
+        applyLeft(nextResolvedRoute.left?.connectionId ?? "", nextResolvedRoute.left?.path ?? "", routeSyncToken, restoreOptions)
+      );
+    }
+    const resolvedRight = nextResolvedRoute.right;
+    if (resolvedRight) {
+      restorePane("right", (restoreOptions) => applyRight(resolvedRight.connectionId, resolvedRight.path, routeSyncToken, restoreOptions));
+    }
+
+    const nextPaneMode: PaneMode = nextResolvedRoute.right ? "dual" : "single";
+    const nextActivePaneId: PaneId = nextResolvedRoute.right ? nextResolvedRoute.activePaneId : "left";
+
+    setPaneMode((currentPaneMode) => (currentPaneMode === nextPaneMode ? currentPaneMode : nextPaneMode));
+    setActivePaneId((currentActivePaneId) => (currentActivePaneId === nextActivePaneId ? currentActivePaneId : nextActivePaneId));
+
+    if (nextResolvedRoute.left && !useCompactLayout) {
+      setFileBrowserPaneModePreference(nextPaneMode);
+    }
+    try {
+      localStorage.setItem(ACTIVE_PANE_STORAGE_KEY, nextActivePaneId);
+    } catch (error) {
+      logger.debug("Cannot store the active pane preference", { error }, "browser");
+    }
+
+    // Record the tab that shows the folder now. The tab in the entry can be closed.
+    for (const paneId of ["left", "right"] as const) {
+      const binding = nextBindings[paneId];
+      if (!binding) continue;
+      const pane = getPaneForId(paneId);
+      const tabId = pane.isSearchSelected()
+        ? (binding.tabId ?? folderBindingsRef.current[paneId]?.tabId ?? null)
+        : pane.selectedTabIdRef.current;
+      folderBindingsRef.current[paneId] = { target: binding.target, tabId };
+    }
+    const { left, right } = folderBindingsRef.current;
+    if (nextResolvedRoute.left && left?.tabId) {
+      tabHistoryByLocationKeyRef.current.set(latestLocation.key, {
+        leftTabId: left.tabId,
+        rightTabId: nextResolvedRoute.right ? (right?.tabId ?? null) : null,
+      });
+    }
+
+    if (pendingPaneFocusRef.current !== nextActivePaneId) {
+      pendingPaneFocusRef.current = null;
+    }
+  };
+  requestPaneRestorationRef.current = () => {
+    if (!loadingConnections && recoveryPhase === "ready") syncRoute(resolvedRoute, leftApplyLocation, rightApplyLocation);
+  };
+  const syncResolvedRoute = React.useEffectEvent(syncRoute);
+
+  // A background refresh can remove a connection without a settings change. The results of its searches are then unusable.
+  // This effect must run before route synchronization, which keeps a selected search or restores the folder.
+  useEffect(() => {
+    if (loadingConnections || recoveryPhase !== "ready") return;
+    const isUnavailable = (connectionId: string) => !allConnections.some((connection) => connection.id === connectionId);
+    for (const pane of [leftPaneRef.current, rightPaneRef.current]) pane.closeSearchTabs(isUnavailable, { notifyRoute: false });
+  }, [allConnections, loadingConnections, recoveryPhase]);
 
   useEffect(() => {
     if (!workspaceClaim || loadingConnections || recoveryPhase !== "ready") {
@@ -3023,17 +3113,10 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
   // ──────────────────────────────────────────────────────────────────────────
 
   const getRetainedRightPaneTarget = useCallback(() => {
-    const retainedConnId = rightPane.connectionIdRef.current;
-    if (!retainedConnId || !allConnections.some((connection) => connection.id === retainedConnId)) {
-      return null;
-    }
-    return buildBrowseRouteTarget(
-      retainedConnId,
-      rightPane.currentPathRef.current,
-      allConnections,
-      toVirtualRouteLocation(rightPane.archiveLocationRef.current)
-    );
-  }, [allConnections, rightPane.archiveLocationRef, rightPane.connectionIdRef, rightPane.currentPathRef]);
+    const target = rightPane.connectionIdRef.current ? getPaneFolderTarget("right") : null;
+    const connectionId = resolveBrowseRouteTarget(target, allConnections)?.connectionId;
+    return allConnections.some((connection) => connection.id === connectionId) ? target : null;
+  }, [allConnections, getPaneFolderTarget, rightPane.connectionIdRef]);
 
   /** Toggle between single and dual-pane mode while preserving retained right-pane tabs. */
   const handleToggleDualPane = useCallback(() => {
@@ -3048,53 +3131,12 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
         seedRightPaneFromLeftIfSameDirectory();
       }
       pendingPaneFocusRef.current = "right";
-      const rightTarget =
-        retainedRightTarget ??
-        buildBrowseRouteTarget(
-          leftPane.connectionIdRef.current,
-          leftPane.currentPathRef.current,
-          allConnections,
-          toVirtualRouteLocation(leftPane.archiveLocationRef.current)
-        );
-      navigateToBrowseState(
-        {
-          left: leftTarget,
-          right: rightTarget,
-          activePaneId: "right",
-        },
-        {
-          tabMetadata: {
-            leftTabId: leftPane.selectedTabIdRef.current,
-            rightTabId: rightPane.selectedTabIdRef.current,
-          },
-        }
-      );
+      navigateToBrowseState({ left: leftTarget, right: retainedRightTarget ?? leftTarget, activePaneId: "right" });
     } else {
       pendingPaneFocusRef.current = "left";
-      navigateToBrowseState(
-        {
-          left: leftTarget,
-          right: null,
-          activePaneId: "left",
-        },
-        {
-          tabMetadata: {
-            leftTabId: leftPane.selectedTabIdRef.current,
-            rightTabId: null,
-          },
-        }
-      );
+      navigateToBrowseState({ left: leftTarget, right: null, activePaneId: "left" });
     }
-  }, [
-    allConnections,
-    getCurrentLeftTarget,
-    getRetainedRightPaneTarget,
-    leftPane,
-    navigateToBrowseState,
-    resolvedRoute.right,
-    rightPane.selectedTabIdRef,
-    seedRightPaneFromLeftIfSameDirectory,
-  ]);
+  }, [getCurrentLeftTarget, getRetainedRightPaneTarget, navigateToBrowseState, resolvedRoute.right, seedRightPaneFromLeftIfSameDirectory]);
 
   /** Switch focus to the other pane (Tab in dual mode). */
   const handleSwitchPane = useCallback(() => {
@@ -3126,36 +3168,14 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
       if (!retainedRightTarget) {
         seedRightPaneFromLeftIfSameDirectory();
       }
-      const rightTarget =
-        retainedRightTarget ??
-        buildBrowseRouteTarget(
-          leftPane.connectionIdRef.current,
-          leftPane.currentPathRef.current,
-          allConnections,
-          toVirtualRouteLocation(leftPane.archiveLocationRef.current)
-        );
-      navigateToBrowseState(
-        {
-          left: leftTarget,
-          right: rightTarget,
-          activePaneId: "right",
-        },
-        {
-          tabMetadata: {
-            leftTabId: leftPane.selectedTabIdRef.current,
-            rightTabId: rightPane.selectedTabIdRef.current,
-          },
-        }
-      );
+      navigateToBrowseState({ left: leftTarget, right: retainedRightTarget ?? leftTarget, activePaneId: "right" });
     } else {
       replaceActivePaneInRoute("right");
     }
     setTimeout(() => rightPane.listContainerEl?.focus(), 0);
   }, [
-    allConnections,
     getCurrentLeftTarget,
     getRetainedRightPaneTarget,
-    leftPane,
     navigateToBrowseState,
     paneMode,
     replaceActivePaneInRoute,
@@ -3181,7 +3201,6 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
         setActivePaneId(paneId);
       }
       targetPane.selectTab(tabId, { focusList: true, notifyRoute: false });
-      if (targetPane.tabs.find((tab) => tab.id === tabId)?.searchTitle) return;
 
       const leftTarget = getCurrentLeftTarget();
       const rightTarget = paneMode === "dual" ? getCurrentRightTarget() : null;
@@ -3192,13 +3211,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
             right: rightTarget,
             activePaneId: rightTarget ? (isDualModeRef.current ? paneId : activePaneId) : "left",
           },
-          {
-            replace: true,
-            tabMetadata: {
-              leftTabId: leftPane.selectedTabIdRef.current,
-              rightTabId: rightTarget ? rightPane.selectedTabIdRef.current : null,
-            },
-          }
+          { replace: true }
         );
       }
     },
@@ -3225,13 +3238,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
             right: rightTarget,
             activePaneId: rightTarget ? (isDualModeRef.current ? paneId : activePaneId) : "left",
           },
-          {
-            replace: true,
-            tabMetadata: {
-              leftTabId: leftPane.selectedTabIdRef.current,
-              rightTabId: rightTarget ? rightPane.selectedTabIdRef.current : null,
-            },
-          }
+          { replace: true }
         );
       }
     },
@@ -3294,13 +3301,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
             right: rightTarget,
             activePaneId: rightTarget ? (isDualModeRef.current ? paneId : activePaneId) : "left",
           },
-          {
-            replace: true,
-            tabMetadata: {
-              leftTabId: leftPane.selectedTabIdRef.current,
-              rightTabId: rightTarget ? rightPane.selectedTabIdRef.current : null,
-            },
-          }
+          { replace: true }
         );
       }
     },
@@ -3321,10 +3322,12 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
   const handleSelectAdjacentPaneTab = useCallback(
     (paneId: PaneId, direction: "previous" | "next") => {
       if (browserOverlayOpen) return;
-      const targetPane = paneId === "right" ? rightPane : leftPane;
-      targetPane.selectAdjacentTab(direction, { focusList: true });
+      const targetPane = getPaneForId(paneId);
+      const { current: selectedTabId } = targetPane.selectedTabIdRef;
+      const tabIds = targetPane.getTabSummaries().map((tab) => tab.id);
+      handleSelectPaneTab(paneId, getAdjacentTabId(tabIds, selectedTabId, direction));
     },
-    [browserOverlayOpen, leftPane, rightPane]
+    [browserOverlayOpen, getPaneForId, handleSelectPaneTab]
   );
 
   const handleUndoCloseTab = useCallback(() => {
@@ -3343,12 +3346,8 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
       getCurrentLeftTarget() ?? (record.paneId === "left" ? (unresolvedTabTargetsRef.current.get(restoredTabId) ?? null) : null);
     const rightTarget =
       revealHiddenRightPane || paneMode === "dual"
-        ? (buildBrowseRouteTarget(
-            rightPane.connectionIdRef.current,
-            rightPane.currentPathRef.current,
-            allConnections,
-            toVirtualRouteLocation(rightPane.archiveLocationRef.current)
-          ) ?? (record.paneId === "right" ? (unresolvedTabTargetsRef.current.get(restoredTabId) ?? null) : null))
+        ? (getPaneFolderTarget("right") ??
+          (record.paneId === "right" ? (unresolvedTabTargetsRef.current.get(restoredTabId) ?? null) : null))
         : null;
 
     if (revealHiddenRightPane) {
@@ -3367,20 +3366,14 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
           right: rightTarget,
           activePaneId: rightTarget ? record.paneId : "left",
         },
-        {
-          replace: true,
-          tabMetadata: {
-            leftTabId: leftPane.selectedTabIdRef.current,
-            rightTabId: rightTarget ? rightPane.selectedTabIdRef.current : null,
-          },
-        }
+        { replace: true }
       );
     }
   }, [
-    allConnections,
     browserOverlayOpen,
     closedTabRecord,
     getCurrentLeftTarget,
+    getPaneFolderTarget,
     leftPane,
     navigateToBrowseState,
     paneMode,
@@ -3434,9 +3427,12 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
       const sourcePaneId = invocation?.paneId ?? effectiveActivePaneIdRef.current;
       const sourcePane = getPaneForId(sourcePaneId);
       const capturedDestination = invocation?.destination ?? getCapturedDestination(sourcePaneId);
-      const items = invocation?.items ?? sourcePane.getEffectiveSelection();
+      const selection = invocation?.items ?? sourcePane.getEffectiveSelection();
+      // A moved folder includes its contents, so a selected descendant would already be gone.
+      const items = mode === "move" ? removeNestedItems(selection) : selection;
       const destination = capturedDestination.location;
       if (
+        !destination ||
         items.length === 0 ||
         !items.every(
           (item) => getTransferAvailability({ kind: mode, source: item.handle, destination }, contentOperationEnvironment).available
@@ -3449,12 +3445,12 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
       setCopyMoveItems([...items]);
       setCopyMoveSourcePaneId(sourcePaneId);
       setCopyMoveSourceTabId(sourcePane.selectedTabIdRef.current);
-      setCopyMoveSourceLocation(sourcePane.currentLocation);
       setCopyMoveDestination(destination);
       setCopyMoveDestinationLabel(
         getLocationDisplayName(destination, (connectionId) => getConnectionById(allConnections, connectionId)?.name ?? connectionId)
       );
-      setCopyMoveSameDirectory(areSameContentLocations(sourcePane.currentLocation, destination));
+      const itemsInDestination = items.filter((item) => areSameContentLocations(item.handle.location, destination));
+      setCopyMoveSameDirectory(itemsInDestination.length === 0 ? null : itemsInDestination.length === items.length ? "all" : "some");
       setCopyMoveError(null);
       setCopyMoveWarning(null);
       setCopyMoveProgress(undefined);
@@ -3579,6 +3575,9 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
               else moveRetainedFile = true;
             }
           }
+          if (result.status === "completed" && copyMoveMode === "move" && result.effects.source !== "unknown") {
+            removeSearchResults(item.handle.location.connectionId, item.handle.path);
+          }
           if (result.status === "completed" || result.status === "skipped") return;
           if (result.status === "completed_with_source_retained") {
             const warningText = result.error.detail
@@ -3696,7 +3695,10 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
       const sessionChanged = !isCurrentSession();
       if (!sessionChanged) {
         refreshCapturedContentLocation(copyMoveDestination);
-        refreshCapturedContentLocation(copyMoveSourceLocation);
+        const sourceLocations = new Map(
+          copyMoveItems.map(({ handle }) => [`${handle.location.connectionId}:${handle.location.path}`, handle.location])
+        );
+        for (const location of sourceLocations.values()) refreshCapturedContentLocation(location);
       } else if (!outcomeUnknown) {
         operationCancelled = true;
       }
@@ -3724,7 +3726,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
         setCopyMoveDialogOpen(false);
         if (copyMoveMode === "move") {
           sourcePane.removeSelectedPaths(
-            copyMoveItems.map((item) => item.entry.path),
+            copyMoveItems.map((item) => getFileRowIdentity(item.entry)),
             copyMoveSourceTabId || undefined
           );
         }
@@ -3735,11 +3737,11 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
       copyMoveDestination,
       copyMoveItems,
       copyMoveMode,
-      copyMoveSourceLocation,
       copyMoveSourcePaneId,
       copyMoveSourceTabId,
       leftPane,
       refreshCapturedContentLocation,
+      removeSearchResults,
       rightPane,
       t,
     ]
@@ -3838,7 +3840,11 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
       const capturedDestination = invocation?.destination ?? getCapturedDestination(context.paneId);
       const destinationPaneId = capturedDestination.paneId;
       const destination = capturedDestination.location;
-      if (!getCreateContainerAvailability({ sources, destination }, contentOperationEnvironment).available) {
+      if (
+        !destination ||
+        getPaneForId(context.paneId).isSearchSelected() ||
+        !getCreateContainerAvailability({ sources, destination }, contentOperationEnvironment).available
+      ) {
         return;
       }
       setArchiveCreateError(null);
@@ -3852,7 +3858,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
         destinationPaneId,
       });
     },
-    [allConnections, contentOperationEnvironment, getCapturedDestination, getOperationPolicyContext]
+    [allConnections, contentOperationEnvironment, getCapturedDestination, getOperationPolicyContext, getPaneForId]
   );
 
   const handleCreateArchiveConfirm = useCallback(
@@ -3920,33 +3926,22 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
 
   const handleArchiveExtractionRequest = useCallback(
     (
-      extractionScope: ArchiveExtractionScope = FULL_ARCHIVE_EXTRACTION_SCOPE,
-      sourceOverride?: VirtualLocation,
-      destinationOverride?: CapturedDestination,
+      sourcePaneId: PaneId,
+      extractionScope: ArchiveExtractionScope,
+      location: VirtualLocation,
+      capturedDestination: CapturedDestination,
       memberBasePath = ""
     ) => {
-      const location = sourceOverride ?? archiveExtractionSource;
-      if (
-        !location ||
-        (extractionScope.kind === "archive" && activePaneIsVirtualArchive) ||
-        (extractionScope.kind === "members" && extractionScope.memberPaths.length === 0)
-      ) {
+      if (extractionScope.kind === "members" && extractionScope.memberPaths.length === 0) {
         return;
       }
-      const destinationPaneId: PaneId =
-        destinationOverride?.paneId ??
-        (isDualModeRef.current ? (effectiveActivePaneIdRef.current === "left" ? "right" : "left") : effectiveActivePaneIdRef.current);
-      const destinationPane = getPaneForId(destinationPaneId);
+      const { paneId: destinationPaneId, location: destination } = capturedDestination;
       const usesSiblingDirectory = !isDualModeRef.current;
-      const destination =
-        destinationOverride?.location ??
-        (usesSiblingDirectory
-          ? physicalLocation(location.source.connectionId, getBrowseParentPath(location.source.path))
-          : destinationPane.currentLocation);
-      if (!getArchiveExtractionShortcutAvailability(location, destination).available || destination.kind !== "physical") {
+      if (!getArchiveExtractionShortcutAvailability(location, destination).available || destination?.kind !== "physical") {
         return;
       }
       const archiveName = fileName(location.source.path);
+      const getConnectionName = (connectionId: string) => getConnectionById(allConnections, connectionId)?.name ?? connectionId;
       setArchiveExtractionError(null);
       setArchiveExtractionContext({
         location,
@@ -3959,28 +3954,34 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
         destinationPaneId,
         usesSiblingDirectory,
         destination: null,
-        destinationLabel: getLocationDisplayName(
-          destination,
-          (connectionId) => getConnectionById(allConnections, connectionId)?.name ?? connectionId
-        ),
+        destinationLabel: getLocationDisplayName(destination, getConnectionName),
         archiveName,
+        archiveLocation: getPaneForId(sourcePaneId).isSearchSelected()
+          ? getLocationDisplayName(location.source, getConnectionName)
+          : undefined,
         initialDestinationName: archiveName.replace(/\.zip$/i, "") || archiveName,
       });
     },
-    [activePaneIsVirtualArchive, allConnections, archiveExtractionSource, getPaneForId, getArchiveExtractionShortcutAvailability]
+    [allConnections, getArchiveExtractionShortcutAvailability, getPaneForId]
   );
 
   const handleArchiveExtractionForContext = useCallback(
-    (invocation: FileOperationInvocationContext) => {
+    (invocation: FileOperationInvocationContext = getOperationPolicyContext()) => {
       const source = getArchiveExtractionSourceForContext(invocation);
       if (!source) return;
       const destination = isDualModeRef.current
         ? (invocation.destination ?? getCapturedDestination(invocation.paneId))
         : { paneId: invocation.paneId, location: physicalLocation(source.source.connectionId, getBrowseParentPath(source.source.path)) };
       activateOperationPane(invocation.paneId);
-      handleArchiveExtractionRequest(FULL_ARCHIVE_EXTRACTION_SCOPE, source, destination);
+      handleArchiveExtractionRequest(invocation.paneId, FULL_ARCHIVE_EXTRACTION_SCOPE, source, destination);
     },
-    [activateOperationPane, getArchiveExtractionSourceForContext, getCapturedDestination, handleArchiveExtractionRequest]
+    [
+      activateOperationPane,
+      getArchiveExtractionSourceForContext,
+      getCapturedDestination,
+      getOperationPolicyContext,
+      handleArchiveExtractionRequest,
+    ]
   );
 
   const completeArchiveExtraction = useCallback(
@@ -4141,38 +4142,25 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
     [archiveExtractionContext, archiveExtractionMemberError, completeArchiveExtraction, t]
   );
 
-  /** Route F5 in a ZIP pane to selected-member extraction. */
+  /** Copy ZIP members with the extraction flow, and physical items with the transfer flow. */
   const handleCopyToOtherPane = useCallback(
     (invocation?: FileOperationInvocationContext) => {
       const context = invocation ?? getOperationPolicyContext();
-      const sourcePane = getPaneForId(context.paneId);
-      const location = sourcePane.currentLocation;
-      if (location.kind === "virtual" && location.providerId === "zip" && isDualModeRef.current) {
-        const selectedMemberPaths = context.items.flatMap((item) =>
-          item.handle.kind === "virtual" &&
-          item.handle.location.providerId === "zip" &&
-          item.handle.location.connectionId === location.connectionId &&
-          item.handle.location.source.path === location.source.path &&
-          item.entry.is_readable
-            ? [item.handle.path]
-            : []
-        );
-        if (selectedMemberPaths.length > 0) {
-          handleArchiveExtractionRequest(
-            {
-              kind: "members",
-              memberPaths: selectedMemberPaths,
-            },
-            location,
-            invocation?.destination ?? getCapturedDestination(context.paneId),
-            location.path
-          );
-        }
+      const location = getCommonArchiveLocation(context.items);
+      if (!location) {
+        handleOpenCopyMoveDialog("copy", context);
         return;
       }
-      handleOpenCopyMoveDialog("copy", context);
+      if (!isDualModeRef.current || context.items.some((item) => !item.entry.is_readable)) return;
+      handleArchiveExtractionRequest(
+        context.paneId,
+        { kind: "members", memberPaths: removeNestedItems(context.items).map((item) => item.handle.path) },
+        location,
+        invocation?.destination ?? getCapturedDestination(context.paneId),
+        location.path
+      );
     },
-    [getCapturedDestination, getOperationPolicyContext, getPaneForId, handleArchiveExtractionRequest, handleOpenCopyMoveDialog]
+    [getCapturedDestination, getOperationPolicyContext, handleArchiveExtractionRequest, handleOpenCopyMoveDialog]
   );
 
   const handleDownloadRequest = useCallback(
@@ -4193,8 +4181,9 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
       const request = {
         controller,
         paneId: context.paneId,
+        tabId: getPaneForId(context.paneId).selectedTabIdRef.current,
         location: getPaneForId(context.paneId).currentLocation,
-        selectedPaths: selectionAction ? items.map((item) => item.entry.path) : null,
+        selectedPaths: selectionAction ? items.map((item) => getFileRowIdentity(item.entry)) : null,
       };
       fileShareRequestRef.current = request;
       setFileShareState({ status: "preparing", count: items.length });
@@ -4530,6 +4519,14 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
         });
       }
 
+      if (sourcePane.isSearchSelected()) {
+        actions.push({
+          id: "open-containing-folder",
+          label: t("fileBrowser.row.openContainingFolder"),
+          onClick: () => sourcePane.openContainingFolder(item.entry),
+        });
+      }
+
       return [
         ...actions,
         ...buildFileOperationActions("compact-item-menu", context).filter(
@@ -4549,6 +4546,16 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
     [buildFileOperationActions, useCompactLayout]
   );
   const fileOperationActions = buildFileOperationActions("desktop-toolbar");
+  const quickBarActionPaneId: PaneId = quickBarPaneId === "right" && isDualMode ? "right" : "left";
+  const canRunQuickBarAction = (action: FileListShortcutAction) =>
+    getFileListShortcutAvailability(action, getOperationPolicyContext(quickBarActionPaneId)).available;
+  const quickBarCanRename = canRunQuickBarAction("rename");
+  const quickBarCanDelete = canRunQuickBarAction("delete");
+  const quickBarCanCreateItems = canRunQuickBarAction("new-file");
+  const quickBarCanCreateArchive = canRunQuickBarAction("create-archive");
+  const quickBarCanExtractArchive = canRunQuickBarAction("extract-archive");
+  const quickBarCanCopyToOtherPane = canRunQuickBarAction("copy");
+  const quickBarCanMoveToOtherPane = canRunQuickBarAction("move");
 
   const browserCommandContext = useMemo(
     () => ({
@@ -4561,17 +4568,20 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
       hasFiles: quickBarPane.filesRef.current.length > 0,
       hasFocusedFile: quickBarPane.focusedIndex >= 0 && quickBarPane.filesRef.current[quickBarPane.focusedIndex] !== undefined,
       connectionSelected: quickBarPane.connectionId !== "",
-      connectionWritable: quickBarPaneWritable,
+      connectionWritable: quickBarCanCreateItems,
+      canRenameItem: quickBarCanRename,
+      canDeleteItems: quickBarCanDelete,
+      canCreateItems: quickBarCanCreateItems,
+      canOpenContainingFolder: Boolean(quickBarPane.isSearchTab && quickBarFocusedFile),
       canRefresh: !quickBarPane.isSearchTab,
       canNavigateUp: !quickBarPane.isSearchTab,
-      canCreateArchive: activePaneCanCreateArchive,
-      canExtractArchive:
-        !quickBarPane.isSearchTab && !activePaneIsVirtualArchive && archiveExtractionSource !== null && archiveExtractionContext === null,
+      canCreateArchive: quickBarCanCreateArchive,
+      canExtractArchive: quickBarCanExtractArchive && archiveExtractionContext === null,
       canOpenFocusedFileInApp: quickBarCanOpenInApp,
       canCopyToOtherPane: quickBarCanCopyToOtherPane,
       canMoveToOtherPane: quickBarCanMoveToOtherPane,
       canOpenLocationInNewTab: canOpenQuickBarLocationInNewTab,
-      canMatchPaneLocations: !leftPane.isSearchTab && !rightPane.isSearchTab && canMatchPaneLocations,
+      canMatchPaneLocations,
       canOpenSystemHealth: systemHealth.visible && !browserOverlayOpen,
       canOpenCompanionStatus: companionStatusAvailable && !browserOverlayOpen,
       canCreateTab: !browserOverlayOpen && quickBarPane.connectionId !== "",
@@ -4599,12 +4609,15 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
       refresh: quickBarPane.handleRefresh,
       navigateUp: quickBarPane.handleNavigateUpDirectory,
       openFocusedItem: () => quickBarPane.handleOpenFile({ requireListFocus: false }),
+      openContainingFolder: () => {
+        if (quickBarFocusedFile) quickBarPane.openContainingFolder(quickBarFocusedFile);
+      },
       renameFocusedItem: () => quickBarPane.handleRenameRequest({ requireListFocus: false }),
       deleteFocusedItem: () => quickBarPane.handleDeleteRequest({ requireListFocus: false }),
       newDirectory: quickBarPane.handleNewDirectoryRequest,
       newFile: quickBarPane.handleNewFileRequest,
-      createArchive: handleCreateArchiveRequest,
-      extractArchive: handleArchiveExtractionRequest,
+      createArchive: () => handleCreateArchiveRequest(getOperationPolicyContext(quickBarActionPaneId)),
+      extractArchive: () => handleArchiveExtractionForContext(getOperationPolicyContext(quickBarActionPaneId)),
       openInApp: () => {
         void quickBarPane.handleOpenInApp();
       },
@@ -4616,8 +4629,8 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
       focusLeftPane: handleFocusLeftPane,
       focusRightPane: handleFocusRightPane,
       switchPane: handleSwitchPane,
-      copyToOtherPane: handleCopyToOtherPane,
-      moveToOtherPane: handleMoveToOtherPane,
+      copyToOtherPane: () => handleCopyToOtherPane(getOperationPolicyContext(quickBarActionPaneId)),
+      moveToOtherPane: () => handleMoveToOtherPane(getOperationPolicyContext(quickBarActionPaneId)),
     }),
     [
       canOpenQuickBarLocationInNewTab,
@@ -4633,9 +4646,15 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
       quickBarPaneId,
       handleCopyToOtherPane,
       handleCreateArchiveRequest,
-      handleArchiveExtractionRequest,
-      activePaneIsVirtualArchive,
-      archiveExtractionSource,
+      handleArchiveExtractionForContext,
+      getOperationPolicyContext,
+      quickBarActionPaneId,
+      quickBarCanCreateArchive,
+      quickBarCanCreateItems,
+      quickBarCanDelete,
+      quickBarCanExtractArchive,
+      quickBarCanRename,
+      quickBarFocusedFile,
       handleFocusLeftPane,
       handleFocusRightPane,
       handleMoveToOtherPane,
@@ -4650,15 +4669,11 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
       openQuickBarMode,
       quickBarCanCopyToOtherPane,
       systemHealth.visible,
-      activePaneCanCreateArchive,
       archiveExtractionContext,
-      leftPane.isSearchTab,
       quickBarCanMoveToOtherPane,
       quickBarCanOpenInApp,
       quickBarMode,
       quickBarPane,
-      quickBarPaneWritable,
-      rightPane.isSearchTab,
       settingsOpen,
       showHelp,
       companionStatusAvailable,
@@ -4998,7 +5013,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
       },
       {
         ...BROWSER_SHORTCUTS.EXTRACT_ARCHIVE,
-        handler: () => handleArchiveExtractionRequest(),
+        handler: () => handleArchiveExtractionForContext(),
         enabled: browsing && noDialogOpen && archiveExtractionContext === null && extractArchiveAvailability.available,
         onUnavailable: (event) => handleUnavailableShortcut("extract-archive", event),
       },
@@ -5106,7 +5121,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
     handleCopyToOtherPane,
     handleMoveToOtherPane,
     handleCreateArchiveRequest,
-    handleArchiveExtractionRequest,
+    handleArchiveExtractionForContext,
     handleBrowserEscape,
     archiveExtractionContext,
     t,
@@ -5200,7 +5215,8 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
           toVirtualRouteLocation(pane.archiveLocationRef.current)
         )?.path ?? null;
 
-      if (leftConnId && resolvedLeftConnId === leftConnId && isHandledConnection(leftConnId)) {
+      // A selected search is not at the route location. Route synchronization decides if it stays.
+      if (!leftPane.isSearchSelected() && leftConnId && resolvedLeftConnId === leftConnId && isHandledConnection(leftConnId)) {
         const targetLeftPath = resolvedLiveRoute.left?.path ?? "";
         if (targetLeftPath === getPaneRoutePath(leftPane)) {
           void leftPane.reloadCurrentLocation({ forceRefresh: true, preserveVisibleContent: false });
@@ -5208,7 +5224,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
           leftPane.applyLocation(resolvedLeftConnId, targetLeftPath);
         }
       }
-      if (retainedRightConnId && isHandledConnection(retainedRightConnId)) {
+      if (!rightPane.isSearchSelected() && retainedRightConnId && isHandledConnection(retainedRightConnId)) {
         if (hasRightRoute) {
           if (resolvedRightConnId === retainedRightConnId) {
             const targetRightPath = resolvedLiveRoute.right?.path ?? "";
@@ -5255,10 +5271,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
             },
             {
               replace: true,
-              tabMetadata: {
-                leftTabId: leftPane.selectedTabIdRef.current,
-                rightTabId: survivingRightTarget ? rightPane.selectedTabIdRef.current : null,
-              },
+              tabMetadata: getPaneTabMetadata(survivingRightTarget !== null),
             }
           );
         }
@@ -5269,7 +5282,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
         navigate("/browse", { replace: true });
       }
     },
-    [getLocation, leftPane, navigate, navigateToBrowseState, rightPane, useCompactLayout]
+    [getLocation, getPaneTabMetadata, leftPane, navigate, navigateToBrowseState, rightPane, useCompactLayout]
   );
 
   const refreshSmbCatalog = useCallback(async () => {
@@ -5503,7 +5516,10 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
           selectedConnectionId={activePane.connectionId}
           onConnectionChange={activePane.handleConnectionChange}
           onNavigateToRoot={() => {
-            if (effectiveActivePaneId === "right" && paneMode === "dual") {
+            if (activePane.isSearchSelected()) {
+              // Open the root in a folder tab, also when the folder behind the search is already at the root.
+              activePane.navigateToPath("");
+            } else if (effectiveActivePaneId === "right" && paneMode === "dual") {
               rightPathNavigateRef.current("");
             } else {
               leftPathNavigateRef.current("");
@@ -5865,9 +5881,13 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
           ready={
             !loadingConnections &&
             recoveryPhase === "ready" &&
-            (!resolvedRoute.left || leftPane.connectionId === resolvedRoute.left.connectionId) &&
-            (!resolvedRoute.right || rightPane.connectionId === resolvedRoute.right.connectionId)
+            (!resolvedRoute.left || leftPane.isSearchTab || leftPane.connectionId === resolvedRoute.left.connectionId) &&
+            (!resolvedRoute.right || rightPane.isSearchTab || rightPane.connectionId === resolvedRoute.right.connectionId)
           }
+          viewerOrigins={viewerOrigins}
+          getPaneTabMetadata={getPaneTabMetadata}
+          onRestoreEntryTabs={requestPaneRestoration}
+          onItemRemoved={removeSearchResults}
           onGuardChange={setViewerLeaveGuard}
         />
         {/* Keyboard Shortcuts Help */}
@@ -5942,6 +5962,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
         />
         <ArchiveExtractDialog
           archiveName={archiveExtractionContext?.archiveName ?? ""}
+          archiveLocation={archiveExtractionContext?.archiveLocation}
           extractionScope={archiveExtractionContext?.extractionScope ?? FULL_ARCHIVE_EXTRACTION_SCOPE}
           initialDestinationName={archiveExtractionContext?.initialDestinationName ?? ""}
           destinationLabel={archiveExtractionContext?.destinationLabel}
@@ -6158,8 +6179,19 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
           open={copyMoveDialogOpen}
           mode={copyMoveMode}
           files={copyMoveItems.map((item) => item.entry)}
+          itemLocations={
+            copyMoveItems.some(isSearchResultItem)
+              ? copyMoveItems.map((item) =>
+                  getLocationDisplayName(
+                    item.handle.location,
+                    (connectionId) => getConnectionById(allConnections, connectionId)?.name ?? connectionId
+                  )
+                )
+              : undefined
+          }
           destinationLabel={copyMoveDestinationLabel}
-          isSameDirectory={copyMoveSameDirectory}
+          isSameDirectory={copyMoveSameDirectory === "all"}
+          hasItemsInDestination={copyMoveSameDirectory === "some"}
           onConfirm={handleCopyMoveConfirm}
           onCancel={handleCopyMoveCancel}
           isProcessing={copyMoveProcessing}

@@ -44,18 +44,20 @@ import { classifyFileFailure, type FileFailureKind, getApiErrorMessage, getStora
 import { getNativeSmbCapabilityReasonKey } from "../../utils/companionNativeEdit";
 import { getAllViewerIds, getCompatibleViewerIds, getFileTypeByExtension, isImageFile, type ViewerId } from "../../utils/FileTypeRegistry";
 import { getArchiveMemberUnavailableMessageKey, getFileRowIdentity, isShortcutFile } from "../../utils/fileEntries";
-import { compareLocalizedStrings } from "../../utils/localeFormatting";
 import { getConnectionById, isConnectionReadOnly } from "./access";
 import { dispatchCompanionUri } from "./companionUriDispatch";
 import {
   type ContentOperationReason,
+  classifyDeleteFailure,
   createContentItem,
   deleteContentItems,
   getCreateContentItemAvailability,
   getNativeOpenAvailability,
   NativeOpenUnavailableError,
   openContentInNativeApp,
+  removeNestedItems,
   renameContentItem,
+  usesFileOnlyDelete,
 } from "./contentOperations";
 import {
   type BrowserItem,
@@ -65,13 +67,20 @@ import {
   isVirtualItem,
   physicalItem,
   physicalItemHandle,
+  physicalItemKey,
   physicalLocation,
   type VirtualItemHandle,
   virtualItem,
   virtualLocation,
 } from "./contentProviders";
-import { FilesystemSearchSessions, isSearchResultFromSource } from "./filesystemSearchSessions";
+import {
+  type FilesystemSearchRow,
+  FilesystemSearchSessions,
+  getSearchGalleryImages,
+  isSearchResultFromSource,
+} from "./filesystemSearchSessions";
 import { isFileActionTarget } from "./itemActionAvailability";
+import { sortBrowserItems } from "./itemOrdering";
 import { useQuickNavIncludeDotDirectoriesPreference, writeSelectedConnectionIdPreference } from "./preferences";
 import { getBrowseParentPath } from "./routing";
 import {
@@ -83,6 +92,7 @@ import {
   evictTabSessionForSettingsChange,
   getAdjacentTabId,
   getLastFolderTabId,
+  getPaneTabDisplayPath,
   type PaneTabCollection,
   type PaneTabSummary,
   restoreClosedTabInCollection,
@@ -99,6 +109,7 @@ import type {
   SortField,
   UseFileBrowserPaneConfig,
   UseFileBrowserPaneReturn,
+  ViewInfo,
   ViewMode,
 } from "./types";
 import { getPreferredViewerId, setPreferredViewerId } from "./viewerPreferences";
@@ -379,6 +390,37 @@ function toPhysicalItems(connectionId: string, path: string, entries: FileEntry[
   return entries.map((entry) => physicalItem(location, entry));
 }
 
+/** Gallery paths of a folder or ZIP listing. Do not use it for search rows: their files can be in subfolders. */
+function getListingImages(items: readonly BrowserItem[], currentPath: string): string[] {
+  return items
+    .filter((item) => item.entry.type === "file" && isImageFile(item.entry.name))
+    .map((item) => (isVirtualItem(item) ? item.handle.path : currentPath ? `${currentPath}/${item.entry.name}` : item.entry.name));
+}
+
+/** Follows a renamed row, or selects the nearest row that remains after a removal. */
+function findSurvivingIdentity(
+  previousFiles: readonly FileEntry[],
+  focusedIndex: number,
+  nextIdentities: ReadonlySet<string>,
+  renamed: ReadonlyMap<string, string>
+): string | null {
+  const identities = previousFiles.map((file) => {
+    const identity = getFileRowIdentity(file);
+    return renamed.get(identity) ?? identity;
+  });
+  const survives = (identity: string) => nextIdentities.has(identity);
+  return (
+    identities.slice(Math.max(focusedIndex, 0)).find(survives) ?? identities.slice(0, Math.max(focusedIndex, 0)).findLast(survives) ?? null
+  );
+}
+
+function getDeleteFailure(error: unknown, item: BrowserItem): { message: string; blocksRetry: boolean } {
+  const { handle, entry } = item;
+  const reason = classifyDeleteFailure(error, handle.location.connectionId, handle.path, { fileOnly: usesFileOnlyDelete(item) });
+  const message = translate(`fileBrowser.confirmDelete.errors.${reason}`, { name: entry.name });
+  return { message: reason === "failed" ? getApiErrorMessage(error, message) : message, blocksRetry: reason === "uncertain" };
+}
+
 function archiveLocationsMatch(left: ArchiveLocation | null, right: ArchiveLocation | null): boolean {
   return left?.providerId === right?.providerId && left?.archivePath === right?.archivePath && left?.virtualPath === right?.virtualPath;
 }
@@ -490,6 +532,8 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
     onOpenViewer,
     isLocationMonitoredElsewhere,
     onDirectoryContentsChanged,
+    onItemRemoved,
+    onItemRenamed,
     getCatalogState,
     onTabSessionChange,
     maxInactiveRetainedTabListings = DIRECTORY_CACHE_MAX_ENTRIES,
@@ -536,8 +580,30 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
   const searchSessionsRef = React.useRef<FilesystemSearchSessions | null>(null);
   const [, setSearchRevision] = useState(0);
   const searchTabCounterRef = React.useRef(0);
+  /** Old to new row identities, set only while a rename updates the search sessions. */
+  const renamedSearchIdentitiesRef = React.useRef<ReadonlyMap<string, string>>(new Map());
   const activeSearchId = tabCollectionRef.current.sessions.get(selectedTabId)?.searchSessionId;
   const activeSearch = activeSearchId ? (searchSessionsRef.current?.get(activeSearchId) ?? null) : null;
+  /** Reads the committed tab collection, so callers can use it in the same tick as a tab change. */
+  const isSearchSelected = useCallback(
+    () => tabCollectionRef.current.sessions.get(activeTabIdRef.current)?.searchSessionId !== undefined,
+    []
+  );
+  const hasOpenSearchTab = useCallback((tabId: string) => tabCollectionRef.current.sessions.get(tabId)?.searchSessionId !== undefined, []);
+  const removeSearchResults = useCallback((targetConnectionId: string, path: string) => {
+    searchSessionsRef.current?.removeItem(targetConnectionId, path);
+  }, []);
+  const renameSearchResult = useCallback((targetConnectionId: string, path: string, newName: string) => {
+    const parent = getBrowseParentPath(path);
+    renamedSearchIdentitiesRef.current = new Map([
+      [physicalItemKey(targetConnectionId, path), physicalItemKey(targetConnectionId, parent ? `${parent}/${newName}` : newName)],
+    ]);
+    try {
+      searchSessionsRef.current?.renameItem(targetConnectionId, path, newName);
+    } finally {
+      renamedSearchIdentitiesRef.current = new Map();
+    }
+  }, []);
   const tabActivationGenerationRef = React.useRef<number>(0);
   const listingTimestampRef = React.useRef<number | null>(null);
   const isLocationMonitoredElsewhereRef = React.useRef(isLocationMonitoredElsewhere);
@@ -552,6 +618,8 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
     focusedItemIdentity: string | null;
     selectedFiles: Set<string>;
     selectionAnchor: string | null;
+    /** Scroll to the focused row, not to the saved offset. */
+    revealFocus?: boolean;
   } | null>(null);
   const pendingListFocusRequestRef = React.useRef<{ tabId: string; generation: number } | null>(null);
   const pendingTabActivationLoadRef = React.useRef<{
@@ -672,6 +740,7 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [deleteTargets, setDeleteTargets] = useState<BrowserItem[]>([]);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<UseFileBrowserPaneReturn["deleteError"]>(null);
 
   const [renameDialogOpen, setRenameDialogOpen] = useState(false);
   const [renameTarget, setRenameTarget] = useState<BrowserItem | null>(null);
@@ -689,8 +758,6 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
 
   const [openInAppLoading, setOpenInAppLoading] = useState(false);
 
-  const selectedConnection = useMemo(() => getConnectionById(connections, connectionId), [connections, connectionId]);
-  const connectionIsReadOnly = isConnectionReadOnly(selectedConnection);
   const currentContentLocation = useMemo<ContentLocation>(() => {
     if (archiveLocation) {
       return virtualLocation(
@@ -703,8 +770,14 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
     return physicalLocation(connectionId, currentPath);
   }, [archiveLocation, connectionId, currentPath]);
   const providerCapabilities = providerRegistry.getCapabilities(currentContentLocation);
+  // A search is not a location that can receive files. Its rows are physical items or ZIP members, so each action checks the item.
   const contentCapabilities: ContentCapabilities = activeSearchId
-    ? { ...providerCapabilities, mutate: false, extract: false, openInNativeApp: false }
+    ? {
+        ...providerCapabilities,
+        mutate: false,
+        extract: false,
+        openInNativeApp: providerRegistry.getCapabilities(physicalLocation(connectionId, "")).openInNativeApp,
+      }
     : providerCapabilities;
   const contentOperationEnvironment = useMemo(
     () => ({
@@ -1036,6 +1109,7 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
     const searches = new FilesystemSearchSessions();
     const announced = new Map<string, string>();
     const notified = new Set<string>();
+    const appliedRows = new Map<string, readonly FilesystemSearchRow[]>();
     searchSessionsRef.current = searches;
     const unsubscribe = searches.subscribe(() => {
       for (const tab of tabCollectionRef.current.sessions.values()) {
@@ -1073,23 +1147,52 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
             ]);
           }
         }
-        if (tab.items.length !== search.rows.length) {
-          tab.items = search.rows.map((row) => row.item);
-          if (tab.id === activeTabIdRef.current) {
-            const focused = filesRef.current[focusedIndexRef.current];
-            pendingTabViewportRestoreRef.current = {
-              tabId: tab.id,
-              generation: tabActivationGenerationRef.current,
-              scrollOffset: parentRef.current?.scrollTop ?? 0,
-              focusedIndex: focusedIndexRef.current,
-              focusedItemIdentity: focused ? getFileRowIdentity(focused) : null,
-              selectedFiles: new Set(selectedFilesRef.current),
-              selectionAnchor: selectionAnchorRef.current,
-            };
-            rawItemsRef.current = tab.items;
-            setItems(tab.items);
-          }
+        const previousRows = appliedRows.get(search.id);
+        if (previousRows === search.rows || (!previousRows && search.rows.length === 0)) continue;
+        appliedRows.set(search.id, search.rows);
+        const previousItems = tab.items;
+        tab.items = search.rows.map((row) => row.item);
+
+        const identities = new Set(tab.items.map((item) => item.key));
+        const renamed = renamedSearchIdentitiesRef.current;
+        const follow = (identity: string) => renamed.get(identity) ?? identity;
+        if (tab.id !== activeTabIdRef.current) {
+          const displayed = sortBrowserItems(previousItems, tab.sortBy, tab.sortDirection).map((item) => item.entry);
+          const focusedIndex = displayed.findIndex((file) => getFileRowIdentity(file) === tab.focusedItemIdentity);
+          tab.focusedItemIdentity = findSurvivingIdentity(
+            displayed,
+            focusedIndex >= 0 ? focusedIndex : tab.focusedIndex,
+            identities,
+            renamed
+          );
+          tab.selectedFiles = new Set([...tab.selectedFiles].map(follow).filter((identity) => identities.has(identity)));
+          tab.selectionAnchor = tab.selectionAnchor && follow(tab.selectionAnchor);
+          continue;
         }
+
+        // A second update can arrive before React commits the first one. Continue from the pending state.
+        const pending = pendingTabViewportRestoreRef.current;
+        const uncommitted = pending?.tabId === tab.id && pending.generation === tabActivationGenerationRef.current ? pending : null;
+        const displayed = uncommitted
+          ? sortBrowserItems(previousItems, sortByRef.current, sortDirectionRef.current).map((item) => item.entry)
+          : filesRef.current;
+        const pendingIndex = uncommitted
+          ? displayed.findIndex((file) => getFileRowIdentity(file) === uncommitted.focusedItemIdentity)
+          : focusedIndexRef.current;
+        const focusedIndex = uncommitted && pendingIndex < 0 ? uncommitted.focusedIndex : pendingIndex;
+        const selected = uncommitted?.selectedFiles ?? selectedFilesRef.current;
+        const anchor = uncommitted ? uncommitted.selectionAnchor : selectionAnchorRef.current;
+        pendingTabViewportRestoreRef.current = {
+          tabId: tab.id,
+          generation: tabActivationGenerationRef.current,
+          scrollOffset: uncommitted?.scrollOffset ?? parentRef.current?.scrollTop ?? 0,
+          focusedIndex,
+          focusedItemIdentity: findSurvivingIdentity(displayed, focusedIndex, identities, renamed),
+          selectedFiles: new Set([...selected].map(follow)),
+          selectionAnchor: anchor && follow(anchor),
+        };
+        rawItemsRef.current = tab.items;
+        setItems(tab.items);
       }
       setSearchRevision((revision) => revision + 1);
     });
@@ -2051,68 +2154,27 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
   // Sort (computed)
   // ──────────────────────────────────────────────────────────────────────────
 
-  const sortedItems = useMemo(() => {
-    const directories: BrowserItem[] = [];
-    const regularFiles: BrowserItem[] = [];
-
-    for (const item of items) {
-      if (item.entry.type === "directory") {
-        directories.push(item);
-      } else {
-        regularFiles.push(item);
-      }
-    }
-
-    const sortFunction = (a: BrowserItem, b: BrowserItem) => {
-      const left = a.entry;
-      const right = b.entry;
-      let comparison = 0;
-      switch (sortBy) {
-        case "name":
-          comparison = compareLocalizedStrings(left.name, right.name);
-          break;
-        case "size":
-          comparison = (left.size || 0) - (right.size || 0);
-          break;
-        case "modified": {
-          const dateA = left.modified_at ? new Date(left.modified_at).getTime() : 0;
-          const dateB = right.modified_at ? new Date(right.modified_at).getTime() : 0;
-          comparison = dateA - dateB;
-          break;
-        }
-        case "type": {
-          const extA = left.name.includes(".") ? left.name.split(".").pop()?.toLowerCase() || "" : "";
-          const extB = right.name.includes(".") ? right.name.split(".").pop()?.toLowerCase() || "" : "";
-          comparison = compareLocalizedStrings(extA, extB);
-          if (comparison === 0) {
-            comparison = compareLocalizedStrings(left.name, right.name);
-          }
-          break;
-        }
-        default:
-          comparison = 0;
-      }
-      return sortDirection === "asc" ? comparison : -comparison;
-    };
-
-    directories.sort(sortFunction);
-    regularFiles.sort(sortFunction);
-
-    return [...directories, ...regularFiles];
-  }, [items, sortBy, sortDirection]);
+  const sortedItems = useMemo(() => sortBrowserItems(items, sortBy, sortDirection), [items, sortBy, sortDirection]);
 
   const sortedFiles = useMemo(() => sortedItems.map((item) => item.entry), [sortedItems]);
+  // The other list refs keep the previous list until the layout effect. Action availability needs the rendered list.
+  const renderedItemsRef = React.useRef(sortedItems);
+  renderedItemsRef.current = sortedItems;
 
   /** Image files in display order — used for gallery mode. */
   const imageFiles = useMemo(() => {
-    return sortedItems
-      .filter((item) => item.entry.type === "file" && isImageFile(item.entry.name))
-      .map((item) => (isVirtualItem(item) ? item.handle.path : currentPath ? `${currentPath}/${item.entry.name}` : item.entry.name));
+    return getListingImages(sortedItems, currentPath);
   }, [sortedItems, currentPath]);
 
   useEffect(() => {
     setViewInfo((previous) => {
-      if (!previous?.virtualSource || previous.viewerId !== "image" || previous.searchSessionId) {
+      if (
+        !previous?.virtualSource ||
+        previous.viewerId !== "image" ||
+        previous.origin?.isSearch ||
+        isSearchSelected() ||
+        previous.virtualSource.location.source.path !== archiveLocationRef.current?.archivePath
+      ) {
         return previous;
       }
 
@@ -2128,7 +2190,7 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
       currentViewIndexRef.current = currentIndex;
       return { ...previous, images: nextImages, currentIndex };
     });
-  }, [imageFiles]);
+  }, [imageFiles, isSearchSelected]);
 
   const getVirtualizerItemKey = useCallback(
     (index: number) => {
@@ -2328,6 +2390,10 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
       skipNextLayoutScrollRef.current = true;
       prevFocusedIndexRef.current = restoredFocusIndex;
       updateFocus(restoredFocusIndex, { immediate: true });
+      if (pendingTabRestore.revealFocus && sortedFiles.length > 0) {
+        rowVirtualizer.scrollToIndex(restoredFocusIndex, { align: "auto" });
+        return;
+      }
       writeListScroll(pendingTabRestore.scrollOffset);
       rowVirtualizer.scrollToOffset(pendingTabRestore.scrollOffset);
       return;
@@ -2588,6 +2654,10 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
   const handleConnectionChange = useCallback(
     (newConnectionId: string) => {
       if (newConnectionId === connectionId) return;
+      if (isSearchSelected()) {
+        openFolderTabRef.current(newConnectionId, "");
+        return;
+      }
       requestPhysicalNavigationRef.current(newConnectionId, "", () => {
         clearIncrementalSearch();
         const currentArchive = archiveLocationRef.current;
@@ -2616,7 +2686,7 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
         onNavigateConnection?.(newConnectionId);
       });
     },
-    [clearIncrementalSearch, connectionId, onNavigateConnection, prepareDirectoryTransition, transitionListingLocation]
+    [clearIncrementalSearch, connectionId, isSearchSelected, onNavigateConnection, prepareDirectoryTransition, transitionListingLocation]
   );
 
   // ──────────────────────────────────────────────────────────────────────────
@@ -2717,6 +2787,9 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
         return;
       }
 
+      // The viewer was opened over a search, but not from a result. Do not move focus to a row with a similar path.
+      if (originTabId ? hasOpenSearchTab(originTabId) : isSearchSelected()) return;
+
       if (originTabId && originTabId !== activeTabIdRef.current) {
         const originSession = tabCollectionRef.current.sessions.get(originTabId);
         if (originSession) {
@@ -2735,7 +2808,50 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
         updateFocus(targetIndex, { immediate: true });
       }
     },
-    [currentPath, viewInfo, sortedFiles, updateFocus]
+    [currentPath, hasOpenSearchTab, isSearchSelected, viewInfo, sortedFiles, updateFocus]
+  );
+
+  const presentViewer = useCallback((info: ViewInfo) => {
+    currentViewIndexRef.current = info.currentIndex ?? null;
+    currentViewImagesRef.current = info.images;
+    setViewInfo(info);
+  }, []);
+
+  /**
+   * Rebuilds what a viewer entry showed when it was opened. It reads refs and the recorded search session only,
+   * because the restored tab may not have rendered when the file metadata arrives.
+   */
+  const resolveViewerSource = useCallback<UseFileBrowserPaneReturn["resolveViewerSource"]>(
+    (target, origin) => {
+      const isImage = target.viewerId === "image";
+      const withGallery = (images: string[]) => {
+        const currentIndex = isImage ? images.indexOf(target.path) : -1;
+        return currentIndex >= 0 ? { images, currentIndex } : {};
+      };
+      const originTab = origin?.isSearch ? tabCollectionRef.current.sessions.get(origin.tabId) : undefined;
+      if (origin?.isSearch) {
+        if (!originTab?.searchSessionId) return {};
+        if (!origin.searchSessionId) return { originTabId: originTab.id };
+        const rows = searchSessionsRef.current?.get(origin.searchSessionId)?.rows ?? [];
+        const isActiveTab = originTab.id === activeTabIdRef.current;
+        const items = sortBrowserItems(
+          rows.map((row) => row.item),
+          isActiveTab ? sortByRef.current : originTab.sortBy,
+          isActiveTab ? sortDirectionRef.current : originTab.sortDirection
+        );
+        return {
+          originTabId: originTab.id,
+          searchSessionId: origin.searchSessionId,
+          ...withGallery(getSearchGalleryImages(items, target.connectionId, target.virtualSource)),
+        };
+      }
+      if (isSearchSelected()) return { originTabId: activeTabIdRef.current };
+      if (target.virtualSource || connectionIdRef.current !== target.connectionId || archiveLocationRef.current) return {};
+      return withGallery(
+        getListingImages(sortBrowserItems(rawItemsRef.current, sortByRef.current, sortDirectionRef.current), currentPathRef.current)
+      );
+    },
+    [isSearchSelected]
   );
 
   // ──────────────────────────────────────────────────────────────────────────
@@ -2843,15 +2959,7 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
       const activeSearchId = tabCollectionRef.current.sessions.get(activeTabIdRef.current)?.searchSessionId;
       const searchSessionId = file.browser_identity ? activeSearchId : undefined;
       const galleryImages = searchSessionId
-        ? itemsRef.current
-            .filter(
-              ({ entry, handle }) =>
-                entry.type === FileType.FILE &&
-                entry.is_readable &&
-                isImageFile(entry.name) &&
-                isSearchResultFromSource(handle, targetConnectionId, virtualSource)
-            )
-            .map(({ handle }) => handle.path)
+        ? getSearchGalleryImages(itemsRef.current, targetConnectionId, virtualSource)
         : virtualSource
           ? sortedItems
               .filter(isVirtualItem)
@@ -3050,14 +3158,12 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
         mimeType,
         virtualSource: options?.virtualSource,
         virtualActivationId: options?.virtualActivationId,
+        itemIdentity: file.browser_identity,
         viewerIds,
         compatibleViewerIds,
         defaultViewerId,
         preferredViewerId,
-        showNativeOption:
-          !tabCollectionRef.current.sessions.get(activeTabIdRef.current)?.searchSessionId &&
-          options?.virtualSource === undefined &&
-          compatibleViewerIds.length === 0,
+        showNativeOption: options?.virtualSource === undefined && compatibleViewerIds.length === 0,
       });
     },
     [listContainerEl]
@@ -3112,6 +3218,10 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
 
   const navigateToResolvedDirectory = useCallback(
     (sourceFile: FileEntry, targetConnectionId: string, targetPath: string) => {
+      if (isSearchSelected()) {
+        openFolderTabRef.current(targetConnectionId, targetPath);
+        return;
+      }
       if (targetConnectionId !== connectionIdRef.current) {
         onNavigateDirectory?.(targetConnectionId, targetPath);
         return;
@@ -3130,7 +3240,7 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
       );
       navigateToPath(targetPath, { kind: "fresh" });
     },
-    [focusedIndex, navigateToPath, onNavigateDirectory]
+    [focusedIndex, isSearchSelected, navigateToPath, onNavigateDirectory]
   );
 
   const activateResolvedLocalTarget = useCallback(
@@ -3366,6 +3476,7 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
   );
 
   const openSearchFolderRef = React.useRef<(item: BrowserItem) => void>(() => {});
+  const openItemParentRef = React.useRef<(item: BrowserItem) => void>(() => {});
   const openSearchResult = useCallback(
     (file: FileEntry, mode: BrowserOpenMode): boolean => {
       if (!tabCollectionRef.current.sessions.get(activeTabIdRef.current)?.searchSessionId) return false;
@@ -3384,7 +3495,26 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
         openSearchFolderRef.current(item);
         return true;
       }
-      if (mode === "associated-native-app" || mode === "force-native-picker") return true;
+      if (mode === "associated-native-app" || mode === "force-native-picker") {
+        if (item.handle.kind === "virtual") {
+          setError(translate("fileBrowser.row.nativeOpenArchiveMember"));
+          return true;
+        }
+        void openNativeFile(
+          file,
+          { forcePicker: mode === "force-native-picker" },
+          {
+            item: item.handle,
+            onResolvedDirectory: (location) => navigateToResolvedDirectory(file, location.connectionId, location.path),
+          }
+        );
+        return true;
+      }
+      if (item.handle.kind === "physical" && isLocalDrive(item.handle.location.connectionId) && isShortcutFile(file)) {
+        // Resolve shortcuts only. Other results must keep their row identity for the gallery and for the return to the search.
+        void resolveAndActivateLocalEntry(file, item.handle.path, mode);
+        return true;
+      }
       if (item.handle.kind === "virtual" && providerRegistry.getVirtualProviderIdForFilename(file.name)) {
         setError(translate("fileBrowser.search.live.nestedArchive"));
         return true;
@@ -3406,7 +3536,25 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
       }
       return true;
     },
-    [getItemForEntry, openBrowserViewerPicker, openFileWithAssociatedViewer, providerRegistry, setError]
+    [
+      getItemForEntry,
+      navigateToResolvedDirectory,
+      openBrowserViewerPicker,
+      openFileWithAssociatedViewer,
+      openNativeFile,
+      providerRegistry,
+      resolveAndActivateLocalEntry,
+      setError,
+    ]
+  );
+
+  /** Opens the real parent of a result in a folder tab and focuses the item there. */
+  const openContainingFolder = useCallback(
+    (file: FileEntry) => {
+      const item = getItemForEntry(file);
+      if (item && isSearchSelected()) openItemParentRef.current(item);
+    },
+    [getItemForEntry, isSearchSelected]
   );
 
   const handleOpenFileForFile = useCallback(
@@ -3488,8 +3636,6 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
       let unavailableMessage: string;
       if (!isFileActionTarget(item?.entry ?? file)) {
         unavailableMessage = translate("fileBrowser.chrome.alerts.fileFailure.not_file");
-      } else if (tabCollectionRef.current.sessions.get(activeTabIdRef.current)?.searchSessionId) {
-        unavailableMessage = translate("fileBrowser.row.nativeOpenSearchResult");
       } else if (item && isVirtualItem(item)) {
         unavailableMessage = translate("fileBrowser.row.nativeOpenArchiveMember");
       } else if (
@@ -3881,15 +4027,15 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
    */
   const getEffectiveSelection = useCallback(() => {
     if (selectedFiles.size > 0) {
-      return itemsRef.current.filter((item) => selectedFiles.has(getFileRowIdentity(item.entry)));
+      return renderedItemsRef.current.filter((item) => selectedFiles.has(getFileRowIdentity(item.entry)));
     }
-    const focused = itemsRef.current[focusedIndex];
+    const focused = renderedItemsRef.current[focusedIndex];
     return focused ? [focused] : [];
   }, [selectedFiles, focusedIndex]);
 
   const getItemsByPaths = useCallback((paths: readonly string[]) => {
     const pathSet = new Set(paths);
-    return itemsRef.current.filter((item) => pathSet.has(getFileRowIdentity(item.entry)));
+    return renderedItemsRef.current.filter((item) => pathSet.has(getFileRowIdentity(item.entry)));
   }, []);
 
   const prevSelectionScopeRef = React.useRef<{ tabId: string; locationKey: string }>({
@@ -3936,129 +4082,117 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
   // Delete
   // ──────────────────────────────────────────────────────────────────────────
 
-  const handleDeleteRequest = useCallback(
-    (options?: { requireListFocus?: boolean }) => {
-      if (!contentCapabilities.mutate || connectionIsReadOnly) return;
-
-      const focusedFile = getFocusedFileForAction(options);
-      if (!focusedFile) return;
-
-      const targets = getEffectiveSelection();
-      if (targets.length === 0) return;
-
-      setDeleteTargets(targets);
-      setDeleteDialogOpen(true);
-    },
-    [connectionIsReadOnly, contentCapabilities.mutate, getEffectiveSelection, getFocusedFileForAction]
+  const canMutateItem = useCallback(
+    ({ handle }: BrowserItem) =>
+      handle.kind === "physical" &&
+      providerRegistry.getCapabilities(handle.location).mutate &&
+      !isConnectionReadOnly(getConnectionById(connections, handle.location.connectionId)),
+    [connections, providerRegistry]
   );
 
-  const handleDeleteItems = useCallback(
+  const openDeleteDialog = useCallback(
     (items: readonly BrowserItem[]) => {
-      if (!contentCapabilities.mutate || connectionIsReadOnly || items.length === 0) return;
-
-      setDeleteTargets([...items]);
+      if (items.length === 0 || !items.every(canMutateItem)) return;
+      setDeleteError(null);
+      setDeleteTargets(removeNestedItems(items));
       setDeleteDialogOpen(true);
     },
-    [connectionIsReadOnly, contentCapabilities.mutate]
+    [canMutateItem]
+  );
+
+  const handleDeleteRequest = useCallback(
+    (options?: { requireListFocus?: boolean }) => {
+      if (getFocusedFileForAction(options)) openDeleteDialog(getEffectiveSelection());
+    },
+    [getEffectiveSelection, getFocusedFileForAction, openDeleteDialog]
   );
 
   const handleDeleteForFile = useCallback(
     (file: FileEntry, index: number) => {
-      if (!contentCapabilities.mutate || connectionIsReadOnly) return;
       const item = getItemForEntry(file);
-      if (!item) return;
+      if (!item || !canMutateItem(item)) return;
       focusUserRow(index, { immediate: true });
-      setDeleteTargets([item]);
-      setDeleteDialogOpen(true);
+      openDeleteDialog([item]);
     },
-    [connectionIsReadOnly, contentCapabilities.mutate, getItemForEntry, focusUserRow]
+    [canMutateItem, getItemForEntry, focusUserRow, openDeleteDialog]
   );
 
   const handleDeleteConfirm = useCallback(async () => {
-    if (deleteTargets.length === 0 || !connectionId) return;
-    if (!contentCapabilities.mutate || connectionIsReadOnly) return;
-
     const capturedTargets = [...deleteTargets];
+    if (capturedTargets.length === 0 || !capturedTargets.every(canMutateItem)) return;
+
+    const deleted: BrowserItem[] = [];
+    let failure: { error: unknown; target: BrowserItem } | null = null;
+    setIsDeleting(true);
+    setDeleteError(null);
+    try {
+      await deleteContentItems(capturedTargets, contentOperationEnvironment, {
+        onDeleted: (target) => {
+          deleted.push(target);
+          (onItemRemoved ?? removeSearchResults)(target.handle.location.connectionId, target.handle.path);
+        },
+      });
+    } catch (error: unknown) {
+      // Deletion stops at the first error, so the failed item follows the last deleted item.
+      failure = { error, target: capturedTargets[deleted.length]! };
+    }
+
+    setSelectedFiles((previous) => {
+      const next = new Set(previous);
+      for (const target of deleted) next.delete(getFileRowIdentity(target.entry));
+      return next.size === previous.size ? previous : next;
+    });
+
+    // A failed recursive delete can remove a part of the folder, and a stale target shows that the list is out of date.
     const affectedLocations = new Map<string, ContentLocation>();
-    for (const target of capturedTargets) {
-      if (target.handle.kind !== "physical") continue;
-      const location = target.handle.location;
+    for (const target of failure ? [...deleted, failure.target] : deleted) {
+      const { location } = target.handle;
       affectedLocations.set(`${location.connectionId}:${location.path}`, location);
     }
-
-    setIsDeleting(true);
-    let deletedCount = 0;
-    try {
-      await deleteContentItems(
-        capturedTargets.map((target) => target.handle),
-        contentOperationEnvironment
-      );
-      deletedCount = capturedTargets.length;
-
-      setDeleteDialogOpen(false);
-      setDeleteTargets([]);
-      setSelectedFiles((previous) => {
-        const next = new Set(previous);
-        capturedTargets.forEach((target) => {
-          next.delete(target.entry.path);
-        });
-        return next;
-      });
-      const activeSession = tabCollectionRef.current.sessions.get(activeTabIdRef.current);
-      const activeKey = `${connectionIdRef.current}:${currentPathRef.current}`;
-      const activeLocationMatches =
-        !activeSession?.searchSessionId && archiveLocationRef.current === null && affectedLocations.has(activeKey);
-      if (activeLocationMatches) {
-        pendingListingFocusRef.current = null;
-      }
-
-      if (onDirectoryContentsChanged) {
-        for (const location of affectedLocations.values()) {
-          onDirectoryContentsChanged(location);
-        }
-      } else {
-        for (const location of affectedLocations.values()) {
-          if (location.kind === "physical") {
-            invalidateDirectoryListings({ connectionId: location.connectionId, path: location.path });
-          }
-        }
-        if (activeLocationMatches) {
-          void reloadCurrentLocation({ forceRefresh: true, preserveVisibleContent: true });
-        }
-      }
-      if (activeLocationMatches) {
-        listContainerEl?.focus();
-      }
-
-      logger.info(
-        `Deleted ${capturedTargets.length} item(s).`,
-        { paths: capturedTargets.map((target) => target.handle.path) },
-        "file-browser"
-      );
-    } catch (err: unknown) {
-      const detail = getApiErrorMessage(err, "Failed to delete item.");
-      setError(detail);
-      setDeleteTargets((currentTargets) => currentTargets.slice(deletedCount));
-      logger.error("Delete failed.", { error: err, paths: capturedTargets.map((target) => target.handle.path) }, "file-browser");
-    } finally {
-      setIsDeleting(false);
+    const activeLocationMatches =
+      !isSearchSelected() &&
+      archiveLocationRef.current === null &&
+      affectedLocations.has(`${connectionIdRef.current}:${currentPathRef.current}`);
+    if (activeLocationMatches) pendingListingFocusRef.current = null;
+    for (const location of affectedLocations.values()) {
+      if (onDirectoryContentsChanged) onDirectoryContentsChanged(location);
+      else invalidateDirectoryListings({ connectionId: location.connectionId, path: location.path });
     }
+    if (!onDirectoryContentsChanged && activeLocationMatches) {
+      void reloadCurrentLocation({ forceRefresh: true, preserveVisibleContent: true });
+    }
+
+    setIsDeleting(false);
+    if (deleted.length > 0) {
+      logger.info(`Deleted ${deleted.length} item(s).`, { paths: deleted.map((target) => target.handle.path) }, "file-browser");
+    }
+    if (failure) {
+      const { error, target } = failure;
+      setDeleteTargets(capturedTargets.slice(deleted.length));
+      setDeleteError(getDeleteFailure(error, target));
+      logger.error("Delete failed.", { error, path: target.handle.path, deleted: deleted.length }, "file-browser");
+      return;
+    }
+    setDeleteDialogOpen(false);
+    setDeleteTargets([]);
+    if (activeLocationMatches) listContainerEl?.focus();
   }, [
-    connectionIsReadOnly,
-    contentCapabilities.mutate,
+    canMutateItem,
     contentOperationEnvironment,
     deleteTargets,
-    connectionId,
     invalidateDirectoryListings,
+    isSearchSelected,
     listContainerEl,
     onDirectoryContentsChanged,
+    onItemRemoved,
     reloadCurrentLocation,
-    setError,
+    removeSearchResults,
   ]);
 
   const closeDeleteDialog = useCallback(() => {
     setDeleteDialogOpen(false);
     setDeleteTargets([]);
+    setDeleteError(null);
   }, []);
 
   // Rename
@@ -4102,27 +4236,31 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
     [invalidateDirectoryListings, listContainerEl, reloadCurrentLocation]
   );
 
-  const handleRenameRequest = useCallback(
-    (options?: { requireListFocus?: boolean }) => {
-      const file = getFocusedFileForAction(options);
-      if (!file) return;
-      if (!contentCapabilities.mutate || connectionIsReadOnly) return;
-
-      const item = getItemForEntry(file);
-      if (!item) return;
-
+  const openRenameDialog = useCallback(
+    (item: BrowserItem) => {
+      if (!canMutateItem(item)) return;
       setRenameError(null);
       setRenameTarget(item);
       setRenameDialogOpen(true);
     },
-    [connectionIsReadOnly, contentCapabilities.mutate, getFocusedFileForAction, getItemForEntry]
+    [canMutateItem]
+  );
+
+  const handleRenameRequest = useCallback(
+    (options?: { requireListFocus?: boolean }) => {
+      const file = getFocusedFileForAction(options);
+      const item = file && getItemForEntry(file);
+      if (item) openRenameDialog(item);
+    },
+    [getFocusedFileForAction, getItemForEntry, openRenameDialog]
   );
 
   const handleRenameConfirm = useCallback(
     async (newName: string) => {
-      if (renameTarget?.handle.kind !== "physical" || !connectionId) return;
-      if (!contentCapabilities.mutate || connectionIsReadOnly) return;
+      if (renameTarget?.handle.kind !== "physical" || !canMutateItem(renameTarget)) return;
 
+      const { location, path } = renameTarget.handle;
+      const fromSearch = isSearchSelected();
       setIsRenaming(true);
       setRenameError(null);
       const focusGeneration = listingFocusGenerationRef.current;
@@ -4131,30 +4269,40 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
 
         setRenameDialogOpen(false);
         setRenameTarget(null);
-        logger.info(`Renamed: ${renameTarget.handle.path} -> ${newName}`, undefined, "file-browser");
-        refreshAfterMutation(renameTarget.handle.location, focusGeneration, newName, renameTarget.entry);
+        logger.info(`Renamed: ${path} -> ${newName}`, undefined, "file-browser");
+        (onItemRenamed ?? renameSearchResult)(location.connectionId, path, newName);
+        if (fromSearch) onDirectoryContentsChanged?.(location);
+        else refreshAfterMutation(location, focusGeneration, newName, renameTarget.entry);
       } catch (err: unknown) {
         const detail = getApiErrorMessage(err, "Failed to rename item.");
         setRenameError(detail);
-        logger.error(`Rename failed: ${renameTarget.handle.path}`, { error: err }, "file-browser");
+        if (classifyDeleteFailure(err, location.connectionId, path, { fileOnly: false }) === "uncertain")
+          onDirectoryContentsChanged?.(location);
+        logger.error(`Rename failed: ${path}`, { error: err }, "file-browser");
       } finally {
         setIsRenaming(false);
       }
     },
-    [connectionIsReadOnly, contentCapabilities.mutate, contentOperationEnvironment, renameTarget, connectionId, refreshAfterMutation]
+    [
+      canMutateItem,
+      contentOperationEnvironment,
+      isSearchSelected,
+      onDirectoryContentsChanged,
+      onItemRenamed,
+      refreshAfterMutation,
+      renameSearchResult,
+      renameTarget,
+    ]
   );
 
   const handleRenameForFile = useCallback(
     (file: FileEntry, index: number) => {
-      if (!contentCapabilities.mutate || connectionIsReadOnly) return;
       const item = getItemForEntry(file);
-      if (!item) return;
+      if (!item || !canMutateItem(item)) return;
       focusUserRow(index, { immediate: true });
-      setRenameError(null);
-      setRenameTarget(item);
-      setRenameDialogOpen(true);
+      openRenameDialog(item);
     },
-    [connectionIsReadOnly, contentCapabilities.mutate, getItemForEntry, focusUserRow]
+    [canMutateItem, getItemForEntry, focusUserRow, openRenameDialog]
   );
 
   const closeRenameDialog = useCallback(() => {
@@ -4168,18 +4316,20 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
   // ──────────────────────────────────────────────────────────────────────────
 
   const handleNewDirectoryRequest = useCallback(() => {
+    if (isSearchSelected()) return;
     if (!getCreateContentItemAvailability(currentContentLocation, contentOperationEnvironment).available) return;
     setCreateError(null);
     setCreateItemType(FileType.DIRECTORY);
     setCreateDialogOpen(true);
-  }, [contentOperationEnvironment, currentContentLocation]);
+  }, [contentOperationEnvironment, currentContentLocation, isSearchSelected]);
 
   const handleNewFileRequest = useCallback(() => {
+    if (isSearchSelected()) return;
     if (!getCreateContentItemAvailability(currentContentLocation, contentOperationEnvironment).available) return;
     setCreateError(null);
     setCreateItemType(FileType.FILE);
     setCreateDialogOpen(true);
-  }, [contentOperationEnvironment, currentContentLocation]);
+  }, [contentOperationEnvironment, currentContentLocation, isSearchSelected]);
 
   const handleCreateConfirm = useCallback(
     async (name: string) => {
@@ -4256,15 +4406,18 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
         return;
       }
 
-      const activeDirectoryFile = pickerState.virtualSource
-        ? itemsRef.current.find(
-            (item) =>
-              item.handle.kind === "virtual" &&
-              item.handle.path === pickerState.filePath &&
-              item.handle.location.source.path === pickerState.virtualSource?.location.source.path &&
-              item.handle.location.connectionId === pickerState.virtualSource?.location.connectionId
-          )?.entry
-        : itemsRef.current.find((item) => item.handle.kind === "physical" && item.handle.path === pickerState.filePath)?.entry;
+      // A file that was not opened from a result can have the same path as a result. It must not become one.
+      const activeDirectoryFile = isSearchSelected()
+        ? itemsRef.current.find((item) => item.key === pickerState.itemIdentity)?.entry
+        : pickerState.virtualSource
+          ? itemsRef.current.find(
+              (item) =>
+                item.handle.kind === "virtual" &&
+                item.handle.path === pickerState.filePath &&
+                item.handle.location.source.path === pickerState.virtualSource?.location.source.path &&
+                item.handle.location.connectionId === pickerState.virtualSource?.location.connectionId
+            )?.entry
+          : itemsRef.current.find((item) => item.handle.kind === "physical" && item.handle.path === pickerState.filePath)?.entry;
       if (pickerState.virtualSource && !activeDirectoryFile?.is_readable) {
         const messageKey = activeDirectoryFile ? getArchiveMemberUnavailableMessageKey(activeDirectoryFile) : null;
         setError(messageKey ? translate(messageKey) : ARCHIVE_MEMBER_OPEN_ERROR);
@@ -4310,7 +4463,7 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
       setBrowserViewerPickerState(null);
       openFileInViewer(file, pickerState.filePath, pickerState.mimeType, selection.viewerId, targetConnectionId, pickerState.virtualSource);
     },
-    [browserViewerPickerState, openFileInViewer, openNativeFile, setError]
+    [browserViewerPickerState, isSearchSelected, openFileInViewer, openNativeFile, setError]
   );
 
   // ──────────────────────────────────────────────────────────────────────────
@@ -5353,18 +5506,28 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
     [applyActivatedTabSession, captureActiveTabSessionIntoCollection, maxInactiveRetainedTabListings]
   );
 
-  const openLocationTab = (targetConnectionId: string, targetPath: string, targetArchive: ArchiveLocation | null) => {
-    captureActiveTabSessionIntoCollection();
-    const { collection, createdTab } = createTabAfterSelected(tabCollectionRef.current, {
-      maxInactiveRetained: maxInactiveRetainedTabListings,
-    });
-    createdTab.connectionId = targetConnectionId;
-    createdTab.currentPath = targetPath;
-    createdTab.archiveLocation = targetArchive;
-    collection.sessions.set(createdTab.id, createdTab);
-    tabCollectionRef.current = collection;
-    applyActivatedTabSession(createdTab, { focusList: true, notifyRoute: true });
-  };
+  const openLocationTab = useCallback(
+    (
+      targetConnectionId: string,
+      targetPath: string,
+      targetArchive: ArchiveLocation | null,
+      options?: { focusedItemPath?: string; fromRoute?: boolean }
+    ) => {
+      captureActiveTabSessionIntoCollection();
+      const { collection, createdTab } = createTabAfterSelected(tabCollectionRef.current, {
+        maxInactiveRetained: maxInactiveRetainedTabListings,
+      });
+      createdTab.connectionId = targetConnectionId;
+      createdTab.currentPath = targetPath;
+      createdTab.archiveLocation = targetArchive;
+      createdTab.focusedItemIdentity = options?.focusedItemPath ?? null;
+      collection.sessions.set(createdTab.id, createdTab);
+      tabCollectionRef.current = collection;
+      applyActivatedTabSession(createdTab, { focusList: !options?.fromRoute, notifyRoute: !options?.fromRoute });
+      if (options?.focusedItemPath && pendingTabViewportRestoreRef.current) pendingTabViewportRestoreRef.current.revealFocus = true;
+    },
+    [applyActivatedTabSession, captureActiveTabSessionIntoCollection, maxInactiveRetainedTabListings]
+  );
 
   openSearchFolderRef.current = (item) => {
     const handle = item.handle;
@@ -5384,6 +5547,22 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
         virtualPath: "",
       });
     }
+  };
+
+  openItemParentRef.current = ({ handle }) => {
+    const { connectionId: targetConnectionId } = handle.location;
+    const parent = getBrowseParentPath(handle.path);
+    if (handle.kind === "physical") {
+      openLocationTab(targetConnectionId, parent, null, { focusedItemPath: handle.path });
+      return;
+    }
+    const { providerId, source } = handle.location;
+    openLocationTab(
+      targetConnectionId,
+      getBrowseParentPath(source.path),
+      { providerId, archivePath: source.path, virtualPath: parent },
+      { focusedItemPath: handle.path }
+    );
   };
 
   openFolderTabRef.current = (targetConnectionId, targetPath) => {
@@ -5486,16 +5665,27 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
     [applyActivatedTabSession, captureActiveTabSessionIntoCollection, maxInactiveRetainedTabListings]
   );
 
+  const closeSearchTabs = useCallback<UseFileBrowserPaneReturn["closeSearchTabs"]>(
+    (matches, options) => {
+      const activeId = activeTabIdRef.current;
+      const searchTabIds = [...tabCollectionRef.current.sessions.values()]
+        .filter((tab) => {
+          if (!tab.searchSessionId) return false;
+          return matches(searchSessionsRef.current?.get(tab.searchSessionId)?.request.source.id ?? tab.connectionId);
+        })
+        .map((tab) => tab.id);
+      // Close the selected search last, so that its replacement is not another tab that closes.
+      searchTabIds.sort((first, second) => Number(first === activeId) - Number(second === activeId));
+      for (const tabId of searchTabIds) closeTab(tabId, { focusList: false, notifyRoute: options?.notifyRoute });
+    },
+    [closeTab]
+  );
+
   useEffect(() => {
     const clearSearches = () => {
       setSearchNotifications([]);
       setSearchAnnouncement("");
-      const activeId = activeTabIdRef.current;
-      const sessions = tabCollectionRef.current.sessions;
-      for (const tab of sessions.values()) {
-        if (tab.searchSessionId && tab.id !== activeId) closeTab(tab.id, { focusList: false });
-      }
-      if (sessions.get(activeId)?.searchSessionId) closeTab(activeId, { focusList: false });
+      closeSearchTabs(() => true);
     };
     const unsubscribeIdentity = authSession.subscribeToIdentity(clearSearches);
     const unsubscribeClear = authSession.subscribeToClear(clearSearches);
@@ -5503,7 +5693,7 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
       unsubscribeIdentity();
       unsubscribeClear();
     };
-  }, [closeTab]);
+  }, [closeSearchTabs]);
 
   const evictConnectionListings = useCallback(
     (scope: ConnectionScope) => {
@@ -5536,22 +5726,9 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
 
       const activeId = activeTabIdRef.current;
       const sessions = tabCollectionRef.current.sessions;
-      const matchingInactiveSearchIds: string[] = [];
-      let matchingActiveSearchId: string | null = null;
 
       for (const session of sessions.values()) {
-        if (session.searchSessionId) {
-          const search = searchSessionsRef.current?.get(session.searchSessionId);
-          if (search && matchesConnectionScope(search.request.source.id, scope)) {
-            if (session.id === activeId) {
-              matchingActiveSearchId = session.id;
-            } else {
-              matchingInactiveSearchIds.push(session.id);
-            }
-          }
-          continue;
-        }
-        if (session.id !== activeId && matchesConnectionScope(session.connectionId, scope)) {
+        if (!session.searchSessionId && session.id !== activeId && matchesConnectionScope(session.connectionId, scope)) {
           sessions.set(session.id, evictTabSessionForSettingsChange(session));
         }
       }
@@ -5614,14 +5791,9 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
         setLoading(true);
       }
 
-      for (const searchTabId of matchingInactiveSearchIds) {
-        closeTab(searchTabId, { focusList: false });
-      }
-      if (matchingActiveSearchId) {
-        closeTab(matchingActiveSearchId, { focusList: false });
-      }
+      closeSearchTabs((connectionId) => matchesConnectionScope(connectionId, scope));
     },
-    [closeTab, resetListingFocus, setDirectoryMonitorError, setError]
+    [closeSearchTabs, resetListingFocus, setDirectoryMonitorError, setError]
   );
 
   const applyCatalogFailure = useCallback(
@@ -5707,7 +5879,7 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
   );
 
   const startRouteResolution = useCallback(
-    (nextConnectionId: string, normalizedPath: string, originatingTabId: string) => {
+    (nextConnectionId: string, normalizedPath: string, originatingTabId: string, preserveViewer = false) => {
       const resolutionId = routeLocationResolutionIdRef.current + 1;
       routeLocationResolutionIdRef.current = resolutionId;
       latestLocalActivationRequestIdRef.current += 1;
@@ -5733,7 +5905,7 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
             archiveLocationRef.current === null &&
             connectionIdRef.current === nextConnectionId &&
             currentPathRef.current === resolvedLocation.physicalPath;
-          applyResolvedLocation(nextConnectionId, resolvedLocation.physicalPath, resolvedLocation.archiveLocation);
+          applyResolvedLocation(nextConnectionId, resolvedLocation.physicalPath, resolvedLocation.archiveLocation, preserveViewer);
           if (alreadyAtPhysicalTarget && !hasPhysicalListingRef.current) {
             void loadPhysicalDirectoryRef.current?.(resolvedLocation.physicalPath, true, false);
           }
@@ -5778,7 +5950,12 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
   startRouteResolutionRef.current = startRouteResolution;
 
   const applyLocation = useCallback(
-    (nextConnectionId: string, nextPath: string, routeSyncToken?: number, options?: { targetTabId?: string | null }) => {
+    (
+      nextConnectionId: string,
+      nextPath: string,
+      routeSyncToken?: number,
+      options?: { targetTabId?: string | null; preserveViewer?: boolean }
+    ) => {
       if (routeSyncToken !== undefined) {
         if (routeSyncToken < lastAppliedRouteSyncTokenRef.current) {
           return;
@@ -5787,10 +5964,24 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
         lastAppliedRouteSyncTokenRef.current = routeSyncToken;
       }
 
-      const targetTabId = options?.targetTabId;
-      if (targetTabId && targetTabId !== activeTabIdRef.current && tabCollectionRef.current.sessions.has(targetTabId)) {
-        const targetSession = tabCollectionRef.current.sessions.get(targetTabId)!;
-        captureActiveTabSessionIntoCollection(targetSession);
+      const preserveViewer = options?.preserveViewer ?? false;
+      const normalizedPath = normalizeLocalDrivePath(nextConnectionId, nextPath);
+      const { sessions, mruIds } = tabCollectionRef.current;
+      const recordedTabId = options?.targetTabId;
+      let targetTabId = recordedTabId && sessions.has(recordedTabId) && !hasOpenSearchTab(recordedTabId) ? recordedTabId : undefined;
+      if (!targetTabId && isSearchSelected()) {
+        // A folder route never applies to a search tab, and it must not move an unrelated folder tab.
+        const folderTabIds = mruIds.filter((id) => !hasOpenSearchTab(id)).reverse();
+        targetTabId = nextConnectionId
+          ? folderTabIds.find((id) => {
+              const tab = sessions.get(id);
+              return tab?.connectionId === nextConnectionId && getPaneTabDisplayPath(tab) === normalizedPath;
+            })
+          : folderTabIds[0];
+        if (!targetTabId) openLocationTab(nextConnectionId, normalizedPath, null, { fromRoute: true });
+      }
+      if (targetTabId && targetTabId !== activeTabIdRef.current) {
+        captureActiveTabSessionIntoCollection(sessions.get(targetTabId));
         const { collection } = selectTabInCollection(tabCollectionRef.current, targetTabId, maxInactiveRetainedTabListings);
         tabCollectionRef.current = collection;
         applyActivatedTabSession(collection.sessions.get(targetTabId)!, {
@@ -5801,7 +5992,6 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
       }
 
       const originatingTabId = activeTabIdRef.current;
-      const normalizedPath = normalizeLocalDrivePath(nextConnectionId, nextPath);
       const isSameResolvedArchive =
         archiveLocationRef.current !== null &&
         connectionIdRef.current === nextConnectionId &&
@@ -5838,7 +6028,7 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
         .some((_, index, segments) => providerRegistry.getVirtualProviderIdForFilename(segments.slice(0, index + 1).join("/")) !== null);
 
       if (targetCatalogState && targetCatalogState.status !== "ready") {
-        applyResolvedLocation(nextConnectionId, normalizedPath, null);
+        applyResolvedLocation(nextConnectionId, normalizedPath, null, preserveViewer);
         if (hasArchiveCandidate) {
           // Defer archive vs directory resolution until the catalog is ready instead of assuming a .zip segment is an archive.
           routeResolutionsRef.current.set(originatingTabId, {
@@ -5858,22 +6048,25 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
           (connectionIdRef.current !== nextConnectionId || currentPathRef.current !== normalizedPath)
         ) {
           requestPhysicalNavigationRef.current(nextConnectionId, normalizedPath, () => {
-            applyResolvedLocation(nextConnectionId, normalizedPath, null);
+            applyResolvedLocation(nextConnectionId, normalizedPath, null, preserveViewer);
           });
           return;
         }
-        applyResolvedLocation(nextConnectionId, normalizedPath, null);
+        applyResolvedLocation(nextConnectionId, normalizedPath, null, preserveViewer);
         return;
       }
 
-      startRouteResolution(nextConnectionId, normalizedPath, originatingTabId);
+      startRouteResolution(nextConnectionId, normalizedPath, originatingTabId, preserveViewer);
     },
     [
       applyActivatedTabSession,
       applyCatalogWaitOrFailure,
       applyResolvedLocation,
       captureActiveTabSessionIntoCollection,
+      hasOpenSearchTab,
+      isSearchSelected,
       maxInactiveRetainedTabListings,
+      openLocationTab,
       providerRegistry,
       startRouteResolution,
     ]
@@ -5983,6 +6176,11 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
       ),
     selectedTabId,
     isSearchTab: Boolean(activeSearchId),
+    isSearchSelected,
+    hasOpenSearchTab,
+    removeSearchResults,
+    renameSearchResult,
+    openContainingFolder,
     stackSearchResults,
     searchSession: activeSearch,
     startFilesystemSearch,
@@ -6062,6 +6260,7 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
     deleteDialogOpen,
     deleteTargets,
     isDeleting,
+    deleteError,
     renameDialogOpen,
     renameTarget,
     isRenaming,
@@ -6111,6 +6310,8 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
     reloadCurrentLocation,
 
     // Viewer
+    presentViewer,
+    resolveViewerSource,
     handleViewIndexChange,
     pruneViewerImages,
     handleViewClose,
@@ -6119,7 +6320,7 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
 
     // CRUD dialogs
     handleDeleteRequest,
-    handleDeleteItems,
+    handleDeleteItems: openDeleteDialog,
     handleDeleteConfirm,
     closeDeleteDialog,
     handleDeleteForFile,
@@ -6178,6 +6379,7 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
     clearCaches,
     invalidateConnectionCache,
     evictConnectionListings,
+    closeSearchTabs,
     applyCatalogFailure,
     seedDirectorySnapshot,
     applyLocation,

@@ -213,10 +213,14 @@ export function virtualLocation(
   return { kind: "virtual", providerId, connectionId, source, path };
 }
 
+export function physicalItemKey(connectionId: string, path: string): string {
+  return `physical\u0001${connectionId}\u0001${path}`;
+}
+
 export function physicalItem(location: PhysicalLocation, entry: FileEntry): BrowserItem {
   const path = entry.path;
   return {
-    key: `physical\u0001${location.connectionId}\u0001${path}`,
+    key: physicalItemKey(location.connectionId, path),
     entry,
     handle: { kind: "physical", location, path },
   };

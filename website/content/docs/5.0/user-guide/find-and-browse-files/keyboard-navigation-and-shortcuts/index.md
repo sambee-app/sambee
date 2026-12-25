@@ -72,7 +72,7 @@ Click the file name or row body, not the selection icon. If items are selected, 
 | <kbd>Ctrl</kbd> + click | <kbd>Command</kbd> + click | Open in the associated desktop app |
 | <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + click | <kbd>Command</kbd> + <kbd>Option</kbd> + click | Choose a desktop app |
 
-Desktop app actions require [Sambee Companion](../../use-local-drives-and-desktop-apps/edit-files-in-desktop-apps/#open-a-file). To open a search result in a desktop app, open its containing folder first. For a file inside an archive, extract the file first.
+Desktop app actions require [Sambee Companion](../../use-local-drives-and-desktop-apps/edit-files-in-desktop-apps/#open-a-file). For a file inside an archive, extract the file first.
 
 If your operating system reserves a mouse shortcut, use the keyboard or command search instead.
 

@@ -1525,6 +1525,9 @@
         },
         "showHelp": {
           "title": "키보드 단축키 표시"
+        },
+        "openContainingFolder": {
+          "title": "항목이 있는 폴더 열기"
         }
       }
     },
@@ -1600,7 +1603,6 @@
       "openInNativeApp": "데스크톱 앱에서 열기",
       "chooseNativeApp": "데스크톱 앱 선택",
       "nativeOpenArchiveMember": "이 파일을 데스크톱 앱에서 열려면 먼저 압축 파일에서 추출하세요.",
-      "nativeOpenSearchResult": "이 파일을 데스크톱 앱에서 열려면 파일이 있는 폴더를 열고 다시 시도하세요.",
       "itemTypes": {
         "folder": "폴더",
         "file": "파일"
@@ -1609,7 +1611,8 @@
       "shortcutTargetSuffix": " (바로 가기 대상: {{target}})",
       "unsavedLocalDraft": "저장하지 않은 로컬 초안 있음",
       "unsavedLocalDraftSuffix": ": 저장하지 않은 로컬 초안 있음",
-      "selectedSuffix": " (선택됨)"
+      "selectedSuffix": " (선택됨)",
+      "openContainingFolder": "항목이 있는 폴더 열기"
     },
     "viewerPicker": {
       "title": "뷰어 선택",
@@ -1688,7 +1691,13 @@
       "selectItemsToMove": "이동할 항목을 하나 이상 선택하세요.",
       "sourceUnavailable": "선택한 항목에는 이 작업을 할 수 없습니다.",
       "locationUnavailable": "창의 위치를 불러올 때까지 기다리세요. 불러오지 못하면 ‘새로 고침’을 사용하거나 다른 위치를 선택하세요.",
-      "lastTabProtected": "각 창에 탭을 하나 이상 열어 두세요."
+      "lastTabProtected": "각 창에 탭을 하나 이상 열어 두세요.",
+      "searchResultsLocation": "검색 결과에서는 이 작업을 사용할 수 없습니다. 폴더 탭을 연 다음 다시 시도하세요.",
+      "searchRefresh": "검색 결과는 새로 고쳐지지 않습니다. / 키를 눌러 새 검색을 시작하세요.",
+      "searchDestination": "검색 결과로 파일을 전송할 수 없습니다. 다른 창에서 폴더를 선택하세요.",
+      "searchMixedSources": "ZIP 파일 밖의 항목만 선택하거나 하나의 ZIP 파일에 있는 항목만 선택하세요.",
+      "searchArchiveMembers": "ZIP 파일 안의 항목은 수정할 수 없습니다. ZIP 파일 밖의 항목만 선택하세요.",
+      "searchDownloadSources": "파일 하나를 선택하거나 같은 폴더의 항목만 선택하세요."
     },
     "tabs": {
       "groupAriaLabel": "폴더 탭",
@@ -1911,7 +1920,17 @@
       "ariaLabelItem": "삭제할 항목",
       "ariaLabelItems": "삭제할 항목 목록",
       "moreItems_other": "외 {{count}}개",
-      "buttonDeleting": "삭제 중…"
+      "buttonDeleting": "삭제 중…",
+      "errors": {
+        "missing": "‘{{name}}’ 항목이 더 이상 존재하지 않습니다. 폴더를 새로 고치거나 새 검색을 시작하세요.",
+        "notFile": "‘{{name}}’ 항목은 이제 폴더입니다. Sambee는 이 폴더를 삭제하지 않았습니다. 폴더를 새로 고치거나 새 검색을 시작하세요.",
+        "notFolder": "‘{{name}}’ 항목은 더 이상 폴더가 아닙니다. Sambee는 이 항목을 삭제하지 않았습니다. 폴더를 새로 고치거나 새 검색을 시작하세요.",
+        "accessDenied": "‘{{name}}’ 항목을 삭제할 권한이 없습니다. 공유 리소스의 소유자에게 쓰기 권한을 요청하세요.",
+        "uncertain": "Sambee에서 ‘{{name}}’ 항목의 삭제 여부를 확인할 수 없습니다. 다시 시도하기 전에 폴더를 확인하세요.",
+        "recoveryBusy": "SMB 연결을 복구하는 중입니다. 잠시 기다렸다가 다시 시도하세요.",
+        "companionUpdate": "Sambee에서 ‘{{name}}’ 항목을 삭제하지 않았습니다. 검색 결과에서 파일을 삭제하려면 Sambee Companion을 업데이트하세요.",
+        "failed": "Sambee에서 ‘{{name}}’ 항목을 삭제할 수 없습니다. 연결을 확인한 후 다시 시도하세요."
+      }
     },
     "operationContext": {
       "file": "파일",
@@ -1919,7 +1938,9 @@
       "destinationDirectory": "대상 폴더",
       "archive": "압축 파일",
       "archiveMember": "압축 파일 내 항목",
-      "selectedItems": "선택한 항목"
+      "selectedItems": "선택한 항목",
+      "sourceDirectory": "원본 폴더",
+      "location": "위치"
     },
     "rename": {
       "titleFile": "파일 이름 변경",
@@ -2062,7 +2083,8 @@
       "warningSourceRetained": "대상에 복사본이 생성되었으며 원본 파일은 유지되었습니다.",
       "warningPartialMoveSessionChanged": "로그인 세션이 변경되어 이동이 중단되었습니다. 다시 시도하기 전에 두 위치를 모두 확인하세요.",
       "errorOutcomeUnknownPublication": "전송 결과를 알 수 없습니다. 두 위치를 모두 새로 고쳤습니다. 다시 시도하기 전에 대상을 확인하세요.",
-      "errorOutcomeUnknownSourceDelete": "전송 결과를 알 수 없습니다. 복사는 완료되었지만 원본 파일 삭제를 확인할 수 없었습니다. 두 위치를 모두 새로 고쳤습니다. 원본 파일이 삭제되었는지 확인하세요."
+      "errorOutcomeUnknownSourceDelete": "전송 결과를 알 수 없습니다. 복사는 완료되었지만 원본 파일 삭제를 확인할 수 없었습니다. 두 위치를 모두 새로 고쳤습니다. 원본 파일이 삭제되었는지 확인하세요.",
+      "errorSomeInSameDirectory": "선택한 항목 중 일부가 이미 대상 폴더에 있습니다. 해당 항목의 선택을 해제하거나 다른 폴더를 선택하세요."
     },
     "overwriteConflict": {
       "title": "대상 항목이 이미 있음",

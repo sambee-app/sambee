@@ -32,7 +32,8 @@ export interface FileOperationPolicyContext {
 
 export interface CapturedDestination {
   paneId: PaneId;
-  location: ContentLocation;
+  /** Null if the pane shows search results. A search root or a hidden folder tab is never a destination. */
+  location: ContentLocation | null;
 }
 
 export interface FileOperationInvocationContext extends FileOperationPolicyContext {

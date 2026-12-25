@@ -1737,7 +1737,17 @@
       "ariaLabelItem": "要删除的项目",
       "ariaLabelItems": "要删除的项目",
       "moreItems_other": "另有 {{count}} 项",
-      "buttonDeleting": "正在删除…"
+      "buttonDeleting": "正在删除…",
+      "errors": {
+        "missing": "“{{name}}”已不存在。请刷新文件夹或开始新的搜索。",
+        "notFile": "“{{name}}”现在是文件夹。Sambee 未删除该文件夹。请刷新文件夹或开始新的搜索。",
+        "notFolder": "“{{name}}”不再是文件夹。Sambee 未删除该项目。请刷新文件夹或开始新的搜索。",
+        "accessDenied": "你没有权限删除“{{name}}”。请向共享资源的所有者申请写入权限。",
+        "uncertain": "Sambee 无法确认“{{name}}”的删除结果。请先检查文件夹，然后再重试。",
+        "recoveryBusy": "SMB 连接正在恢复。请稍候再试。",
+        "companionUpdate": "Sambee 未删除“{{name}}”。请更新 Sambee Companion，以便从搜索结果中删除文件。",
+        "failed": "Sambee 无法删除“{{name}}”。请检查连接后重试。"
+      }
     },
     "copyMove": {
       "descriptionCopySingle": "将此项目复制到目标文件夹。",
@@ -1764,7 +1774,8 @@
       "warningSourceRetained": "已在目标位置创建副本，原文件已保留。",
       "warningPartialMoveSessionChanged": "登录会话已更改，移动操作已停止。请先检查源位置和目标位置，再重试。",
       "errorOutcomeUnknownPublication": "传输结果未知。两个位置均已刷新。请先检查目标位置再重试。",
-      "errorOutcomeUnknownSourceDelete": "传输结果未知：副本已完成，但无法确认原文件是否已删除。两个位置均已刷新。请检查原文件是否已被移除。"
+      "errorOutcomeUnknownSourceDelete": "传输结果未知：副本已完成，但无法确认原文件是否已删除。两个位置均已刷新。请检查原文件是否已被移除。",
+      "errorSomeInSameDirectory": "部分所选项目已在目标文件夹中。请取消选择这些项目，或选择其他文件夹。"
     },
     "createItem": {
       "titleFile": "新建文件",
@@ -1786,7 +1797,9 @@
       "destinationDirectory": "目标文件夹",
       "archive": "归档文件",
       "archiveMember": "归档条目",
-      "selectedItems": "所选项目"
+      "selectedItems": "所选项目",
+      "sourceDirectory": "源文件夹",
+      "location": "位置"
     },
     "rename": {
       "titleFile": "重命名文件",
@@ -1803,7 +1816,6 @@
       "openInNativeApp": "在本机应用中打开",
       "chooseNativeApp": "选择本机应用",
       "nativeOpenArchiveMember": "要在桌面应用中打开此文件，请先从归档中解压该文件。",
-      "nativeOpenSearchResult": "要在桌面应用中打开此文件，请先打开其所在文件夹，然后重试。",
       "itemTypes": {
         "folder": "文件夹",
         "file": "文件"
@@ -1812,7 +1824,8 @@
       "shortcutTargetSuffix": "（快捷方式目标：{{target}}）",
       "unsavedLocalDraft": "有未保存的本地草稿",
       "unsavedLocalDraftSuffix": "：有未保存的本地草稿",
-      "selectedSuffix": "（已选择）"
+      "selectedSuffix": "（已选择）",
+      "openContainingFolder": "打开所在文件夹"
     },
     "share": {
       "filesOnly": "只能分享文件。请取消选择文件夹。",
@@ -1956,6 +1969,9 @@
         },
         "showHelp": {
           "title": "显示键盘快捷键"
+        },
+        "openContainingFolder": {
+          "title": "打开所在文件夹"
         }
       }
     },
@@ -2199,7 +2215,13 @@
       "selectItemsToMove": "请选择一个或多个要移动的项目。",
       "sourceUnavailable": "无法对所选项目执行此操作。",
       "locationUnavailable": "请等待窗格中的位置加载完成。如果加载失败，请刷新或选择其他位置。",
-      "lastTabProtected": "每个窗格应至少保留一个打开的标签页"
+      "lastTabProtected": "每个窗格应至少保留一个打开的标签页",
+      "searchResultsLocation": "此操作在搜索结果中不可用。请打开文件夹标签页后重试。",
+      "searchRefresh": "搜索结果不会刷新。请按 / 开始新的搜索。",
+      "searchDestination": "无法将文件传输到搜索结果。请在另一窗格中选择文件夹。",
+      "searchMixedSources": "请仅选择 ZIP 文件之外的项目，或仅选择同一个 ZIP 文件中的项目。",
+      "searchArchiveMembers": "无法修改 ZIP 文件中的项目。请仅选择 ZIP 文件之外的项目。",
+      "searchDownloadSources": "请选择一个文件，或仅选择同一文件夹中的项目。"
     },
     "overwriteConflict": {
       "title": "目标已存在",

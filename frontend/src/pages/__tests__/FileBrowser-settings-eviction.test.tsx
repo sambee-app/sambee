@@ -430,6 +430,33 @@ describe("FileBrowser — Settings Change Eviction, Scoped Refresh, and Recovery
     expect(screen.queryByText("late-search-hit.txt")).not.toBeInTheDocument();
   });
 
+  it("shows a folder of a remaining connection after the connection of the selected search is removed", async () => {
+    let signal: AbortSignal | undefined;
+    vi.mocked(api.listDirectory).mockImplementation(async (connId, path = "") => makeListing(path, [`${connId}.txt`]));
+    vi.mocked(api.startFilesystemSearch).mockImplementation((_request, searchSignal) => {
+      signal = searchSignal;
+      return new Promise(() => {});
+    });
+    const { router } = await renderBrowserAndFlush("/browse/smb/test-server-1");
+    await screen.findAllByText("conn-1.txt");
+    const user = userEvent.setup();
+    act(() => screen.getByTestId("file-list-container").focus());
+    await user.keyboard("/");
+    await user.type(await screen.findByPlaceholderText("Search files and folders"), "report{Enter}");
+    await waitFor(() => expect(signal).toBeDefined());
+
+    vi.mocked(api.getConnections).mockResolvedValue(mockConnections.filter((connection) => connection.id !== "conn-1"));
+    await act(async () => {
+      emitSettingsChange?.({ kind: "smb", connectionId: "conn-1" });
+      await Promise.resolve();
+    });
+
+    await screen.findAllByText("conn-2.txt");
+    expect(router.state.location.pathname).toBe("/browse/smb/test-server-2");
+    expect(signal?.aborted).toBe(true);
+    expect(screen.queryByRole("button", { name: /^Search results/ })).not.toBeInTheDocument();
+  });
+
   it("does not trigger Companion probes or re-resolve an unrelated empty local ZIP during an SMB edit", async () => {
     const companion = mockCompanionState();
     vi.mocked(api.getFileInfo).mockResolvedValue({

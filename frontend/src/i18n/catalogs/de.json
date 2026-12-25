@@ -1554,7 +1554,6 @@
       "openInNativeApp": "In Desktop-Anwendung öffnen",
       "chooseNativeApp": "Desktop-Anwendung auswählen",
       "nativeOpenArchiveMember": "Entpacken Sie diese Datei zuerst, um sie in einer Desktop-Anwendung zu öffnen.",
-      "nativeOpenSearchResult": "Öffnen Sie den Ordner, in dem diese Datei liegt, und versuchen Sie erneut, sie in einer Desktop-Anwendung zu öffnen.",
       "itemTypes": {
         "folder": "Ordner",
         "file": "Datei"
@@ -1563,7 +1562,8 @@
       "shortcutTargetSuffix": " (Verknüpfungsziel: {{target}})",
       "unsavedLocalDraft": "Nicht gespeicherter lokaler Entwurf verfügbar",
       "unsavedLocalDraftSuffix": ": nicht gespeicherter lokaler Entwurf verfügbar",
-      "selectedSuffix": " (ausgewählt)"
+      "selectedSuffix": " (ausgewählt)",
+      "openContainingFolder": "Übergeordneten Ordner öffnen"
     },
     "viewerPicker": {
       "title": "Dateiansicht auswählen",
@@ -1608,7 +1608,8 @@
       "warningSourceRetained": "Die Kopie wurde am Ziel erstellt und die Originaldatei wurde behalten.",
       "warningPartialMoveSessionChanged": "Der Verschiebevorgang wurde gestoppt, weil sich die Anmeldesitzung geändert hat. Prüfen Sie beide Speicherorte, bevor Sie es erneut versuchen.",
       "errorOutcomeUnknownPublication": "Das Übertragungsergebnis ist unbekannt. Beide Speicherorte wurden aktualisiert. Prüfen Sie das Ziel, bevor Sie es erneut versuchen.",
-      "errorOutcomeUnknownSourceDelete": "Das Übertragungsergebnis ist unbekannt: Die Kopie wurde erstellt, aber das Entfernen der Originaldatei konnte nicht bestätigt werden. Beide Speicherorte wurden aktualisiert. Prüfen Sie, ob die Originaldatei entfernt wurde."
+      "errorOutcomeUnknownSourceDelete": "Das Übertragungsergebnis ist unbekannt: Die Kopie wurde erstellt, aber das Entfernen der Originaldatei konnte nicht bestätigt werden. Beide Speicherorte wurden aktualisiert. Prüfen Sie, ob die Originaldatei entfernt wurde.",
+      "errorSomeInSameDirectory": "Einige ausgewählte Elemente befinden sich bereits im Zielordner. Heben Sie deren Auswahl auf oder wählen Sie einen anderen Ordner aus."
     },
     "tabs": {
       "groupAriaLabel": "Ordner-Tabs",
@@ -1902,6 +1903,9 @@
         },
         "showHelp": {
           "title": "Tastenkürzel anzeigen"
+        },
+        "openContainingFolder": {
+          "title": "Übergeordneten Ordner öffnen"
         }
       }
     },
@@ -1999,7 +2003,13 @@
       "selectItemsToMove": "Wählen Sie mindestens ein Element zum Verschieben aus.",
       "sourceUnavailable": "Diese Aktion ist für das ausgewählte Element nicht verfügbar.",
       "locationUnavailable": "Warten Sie, bis der Speicherort in diesem Bereich geladen ist. Falls das Laden fehlschlägt, wählen Sie „Aktualisieren“ oder einen anderen Speicherort.",
-      "lastTabProtected": "Lassen Sie in jedem Bereich mindestens einen Tab geöffnet"
+      "lastTabProtected": "Lassen Sie in jedem Bereich mindestens einen Tab geöffnet",
+      "searchResultsLocation": "Diese Aktion ist in Suchergebnissen nicht verfügbar. Öffnen Sie einen Ordner-Tab und versuchen Sie es erneut.",
+      "searchRefresh": "Suchergebnisse werden nicht aktualisiert. Drücken Sie /, um eine neue Suche zu starten.",
+      "searchDestination": "In Suchergebnissen können keine Dateien abgelegt werden. Wählen Sie im anderen Bereich einen Ordner aus.",
+      "searchMixedSources": "Wählen Sie nur Elemente außerhalb von ZIP-Dateien oder nur Elemente aus einer einzigen ZIP-Datei aus.",
+      "searchArchiveMembers": "Elemente in einer ZIP-Datei können nicht geändert werden. Wählen Sie nur Elemente außerhalb von ZIP-Dateien aus.",
+      "searchDownloadSources": "Wählen Sie eine einzelne Datei oder nur Elemente aus demselben Ordner aus."
     },
     "overwriteConflict": {
       "title": "Ziel ist bereits vorhanden",
@@ -2234,7 +2244,17 @@
       "ariaLabelItems": "Zu löschende Elemente",
       "moreItems_one": "und 1 weiteres Element",
       "moreItems_other": "und {{count}} weitere Elemente",
-      "buttonDeleting": "Wird gelöscht…"
+      "buttonDeleting": "Wird gelöscht…",
+      "errors": {
+        "missing": "„{{name}}“ ist nicht mehr vorhanden. Aktualisieren Sie den Ordner oder starten Sie eine neue Suche.",
+        "notFile": "„{{name}}“ ist jetzt ein Ordner. Sambee hat den Ordner nicht gelöscht. Aktualisieren Sie den Ordner oder starten Sie eine neue Suche.",
+        "notFolder": "„{{name}}“ ist kein Ordner mehr. Sambee hat das Element nicht gelöscht. Aktualisieren Sie den Ordner oder starten Sie eine neue Suche.",
+        "accessDenied": "Sie haben keine Berechtigung, „{{name}}“ zu löschen. Bitten Sie den Besitzer der Freigabe um Schreibzugriff.",
+        "uncertain": "Sambee konnte das Löschen von „{{name}}“ nicht bestätigen. Prüfen Sie den Ordner, bevor Sie es erneut versuchen.",
+        "recoveryBusy": "Die SMB-Verbindung wird wiederhergestellt. Warten Sie kurz und versuchen Sie es dann erneut.",
+        "companionUpdate": "Sambee hat „{{name}}“ nicht gelöscht. Aktualisieren Sie Sambee Companion, um Dateien aus Suchergebnissen zu löschen.",
+        "failed": "Sambee konnte „{{name}}“ nicht löschen. Prüfen Sie die Verbindung und versuchen Sie es dann erneut."
+      }
     },
     "operationContext": {
       "file": "Datei",
@@ -2242,7 +2262,9 @@
       "destinationDirectory": "Zielordner",
       "archive": "Archiv",
       "archiveMember": "Archiveintrag",
-      "selectedItems": "Ausgewählte Elemente"
+      "selectedItems": "Ausgewählte Elemente",
+      "sourceDirectory": "Quellordner",
+      "location": "Speicherort"
     },
     "rename": {
       "titleFile": "Datei umbenennen",

@@ -131,6 +131,80 @@ describe("file-system search sessions", () => {
     sessions.dispose();
   });
 
+  describe("changed items", () => {
+    const file = (path: string, type = FileType.FILE): FilesystemSearchItem => ({
+      entry: { name: path.split("/").at(-1)!, path, type, is_readable: true, is_hidden: false },
+      target: { kind: "physical", path },
+    });
+    const paths = (sessions: FilesystemSearchSessions, id: string) =>
+      sessions
+        .get(id)
+        ?.rows.map(({ item }) => (item.handle.kind === "virtual" ? `${item.handle.location.source.path}!` : "") + item.handle.path);
+
+    async function startRunning(count: number) {
+      const publishers: ((record: FilesystemSearchRecord) => void | Promise<void>)[] = [];
+      const sessions = new FilesystemSearchSessions((_request, _signal, publish) => {
+        publishers.push(publish);
+        return new Promise(() => {});
+      });
+      const ids = Array.from({ length: count }, () => sessions.start(request));
+      await flush();
+      return { sessions, ids, publish: (index: number, results: FilesystemSearchItem[]) => publishers[index]!({ type: "batch", results }) };
+    }
+
+    it("removes an item with everything below or inside it, and skips late results in every running search", async () => {
+      const { sessions, ids, publish } = await startRunning(2);
+      publish(0, [file("Team", FileType.DIRECTORY), file("Team/a.txt"), file("Team2/a.txt"), file("docs/a.zip"), member("docs/a.zip")]);
+      sessions.removeItem("other", "Team");
+      expect(paths(sessions, ids[0]!)).toHaveLength(5);
+      sessions.removeItem("demo", "Team");
+      sessions.removeItem("demo", "docs/a.zip");
+      expect(paths(sessions, ids[0]!)).toEqual(["Team2/a.txt"]);
+
+      const late = [file("Team/late.txt"), member("docs/a.zip"), file("Team2/late.txt")];
+      publish(0, late);
+      publish(1, late);
+      expect(paths(sessions, ids[0]!)).toEqual(["Team2/a.txt", "Team2/late.txt"]);
+      expect(paths(sessions, ids[1]!)).toEqual(["Team2/late.txt"]);
+      sessions.dispose();
+    });
+
+    it("keeps one row for a renamed item, also after a late result and a rename back", async () => {
+      const { sessions, ids, publish } = await startRunning(1);
+      const id = ids[0]!;
+      publish(0, [file("docs/report.txt"), file("docs/other.txt")]);
+      sessions.renameItem("demo", "docs/report.txt", "summary.md");
+      expect(paths(sessions, id)).toEqual(["docs/summary.md", "docs/other.txt"]);
+      const renamed = sessions.get(id)!.rows[0]!.item;
+      expect(renamed.entry).toMatchObject({
+        name: "summary.md",
+        path: "docs/summary.md",
+        browser_identity: renamed.key,
+        search_location: "",
+      });
+      publish(0, [file("docs/summary.md"), file("docs/report.txt")]);
+      sessions.renameItem("demo", "docs/summary.md", "report.txt");
+      publish(0, [file("docs/report.txt")]);
+      expect(paths(sessions, id)).toEqual(["docs/report.txt", "docs/other.txt"]);
+      sessions.renameItem("demo", "docs/other.txt", "report.txt");
+      expect(paths(sessions, id)).toEqual(["docs/report.txt"]);
+      sessions.dispose();
+    });
+
+    it("removes rows with old paths after a folder or ZIP rename and does not restore a deleted folder of the same name", async () => {
+      const { sessions, ids, publish } = await startRunning(1);
+      const id = ids[0]!;
+      publish(0, [file("A", FileType.DIRECTORY), file("B", FileType.DIRECTORY), file("B/x.txt"), file("docs/a.zip"), member("docs/a.zip")]);
+      sessions.removeItem("demo", "A");
+      sessions.renameItem("demo", "B", "A");
+      sessions.renameItem("demo", "docs/a.zip", "b.zip");
+      expect(paths(sessions, id)).toEqual(["A", "docs/b.zip"]);
+      publish(0, [file("A/deleted.txt")]);
+      expect(paths(sessions, id)).toEqual(["A", "docs/b.zip"]);
+      sessions.dispose();
+    });
+  });
+
   it("does not start a request after its tab closes", async () => {
     const run = vi.fn(async () => terminal);
     const sessions = new FilesystemSearchSessions(run);

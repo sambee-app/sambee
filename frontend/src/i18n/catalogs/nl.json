@@ -1468,7 +1468,17 @@
       "ariaLabelItems": "Te verwijderen items",
       "moreItems_one": "en nog 1 item",
       "moreItems_other": "en nog {{count}} items",
-      "buttonDeleting": "Verwijderen…"
+      "buttonDeleting": "Verwijderen…",
+      "errors": {
+        "missing": "“{{name}}” bestaat niet meer. Vernieuw de map of start een nieuwe zoekopdracht.",
+        "notFile": "“{{name}}” is nu een map. Sambee heeft de map niet verwijderd. Vernieuw de map of start een nieuwe zoekopdracht.",
+        "notFolder": "“{{name}}” is geen map meer. Sambee heeft het item niet verwijderd. Vernieuw de map of start een nieuwe zoekopdracht.",
+        "accessDenied": "Je hebt geen toestemming om “{{name}}” te verwijderen. Vraag de eigenaar van de share om schrijftoegang.",
+        "uncertain": "Sambee kon de verwijdering van “{{name}}” niet bevestigen. Controleer de map voordat je het opnieuw probeert.",
+        "recoveryBusy": "De SMB-verbinding wordt hersteld. Wacht even en probeer het opnieuw.",
+        "companionUpdate": "Sambee heeft “{{name}}” niet verwijderd. Werk Sambee Companion bij om bestanden vanuit zoekresultaten te verwijderen.",
+        "failed": "Sambee kon “{{name}}” niet verwijderen. Controleer de verbinding en probeer het opnieuw."
+      }
     },
     "commands": {
       "categories": {
@@ -1581,6 +1591,9 @@
         },
         "showHelp": {
           "title": "Sneltoetsen tonen"
+        },
+        "openContainingFolder": {
+          "title": "Bovenliggende map openen"
         }
       }
     },
@@ -1961,7 +1974,8 @@
       "warningSourceRetained": "De kopie is op de bestemming gemaakt en het oorspronkelijke bestand is behouden.",
       "warningPartialMoveSessionChanged": "Het verplaatsen is gestopt omdat de aanmeldsessie is gewijzigd. Controleer beide locaties voordat je het opnieuw probeert.",
       "errorOutcomeUnknownPublication": "Het resultaat van de overdracht is onbekend. Beide locaties zijn vernieuwd. Controleer de bestemming voordat u het opnieuw probeert.",
-      "errorOutcomeUnknownSourceDelete": "Het resultaat van de overdracht is onbekend: het kopiëren is gelukt, maar het verwijderen van het oorspronkelijke bestand kon niet worden bevestigd. Beide locaties zijn vernieuwd. Controleer of het oorspronkelijke bestand is verwijderd."
+      "errorOutcomeUnknownSourceDelete": "Het resultaat van de overdracht is onbekend: het kopiëren is gelukt, maar het verwijderen van het oorspronkelijke bestand kon niet worden bevestigd. Beide locaties zijn vernieuwd. Controleer of het oorspronkelijke bestand is verwijderd.",
+      "errorSomeInSameDirectory": "Sommige geselecteerde items staan al in de doelmap. Hef de selectie daarvan op of kies een andere map."
     },
     "row": {
       "itemTypes": {
@@ -1974,12 +1988,12 @@
       "chooseBrowserViewer": "Sambee-viewer kiezen",
       "chooseNativeApp": "Lokale app kiezen",
       "nativeOpenArchiveMember": "Pak dit bestand eerst uit het archief uit om het in een lokale app te openen.",
-      "nativeOpenSearchResult": "Open de map waarin dit bestand staat en probeer het opnieuw in een lokale app te openen.",
       "shortcutSuffix": " (snelkoppeling)",
       "shortcutTargetSuffix": " (doel van snelkoppeling: {{target}})",
       "unsavedLocalDraft": "Niet-opgeslagen lokaal concept beschikbaar",
       "unsavedLocalDraftSuffix": ": niet-opgeslagen lokaal concept beschikbaar",
-      "selectedSuffix": " (geselecteerd)"
+      "selectedSuffix": " (geselecteerd)",
+      "openContainingFolder": "Bovenliggende map openen"
     },
     "operationContext": {
       "file": "Bestand",
@@ -1987,7 +2001,9 @@
       "destinationDirectory": "Doelmap",
       "archive": "Archief",
       "archiveMember": "Archiefitem",
-      "selectedItems": "Geselecteerde items"
+      "selectedItems": "Geselecteerde items",
+      "sourceDirectory": "Bronmap",
+      "location": "Locatie"
     },
     "toolbar": {
       "uploadChoiceFiles": "Bestanden",
@@ -2089,7 +2105,13 @@
       "selectItemsToMove": "Selecteer een of meer items om te verplaatsen.",
       "sourceUnavailable": "Deze actie is niet mogelijk voor het geselecteerde item.",
       "locationUnavailable": "Wacht totdat de paneellocatie is geladen. Als het laden mislukt, kies je Vernieuwen of selecteer je een andere locatie.",
-      "lastTabProtected": "Houd in elk paneel minstens één tabblad open"
+      "lastTabProtected": "Houd in elk paneel minstens één tabblad open",
+      "searchResultsLocation": "Deze actie is niet beschikbaar in zoekresultaten. Open een maptabblad en probeer het opnieuw.",
+      "searchRefresh": "Zoekresultaten worden niet vernieuwd. Druk op / om een nieuwe zoekopdracht te starten.",
+      "searchDestination": "Zoekresultaten kunnen geen bestanden ontvangen. Selecteer een map in het andere paneel.",
+      "searchMixedSources": "Selecteer alleen items buiten ZIP-bestanden, of alleen items uit één ZIP-bestand.",
+      "searchArchiveMembers": "Items in een ZIP-bestand kunnen niet worden gewijzigd. Selecteer alleen items buiten ZIP-bestanden.",
+      "searchDownloadSources": "Selecteer één bestand, of alleen items uit dezelfde map."
     },
     "tabs": {
       "groupAriaLabel": "Maptabbladen",

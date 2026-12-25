@@ -1537,6 +1537,9 @@
         },
         "showHelp": {
           "title": "Visa tangentbordsgenvägar"
+        },
+        "openContainingFolder": {
+          "title": "Öppna mappen där objektet finns"
         }
       }
     },
@@ -1622,7 +1625,6 @@
       "openInNativeApp": "Öppna i lokalt program",
       "chooseNativeApp": "Välj lokalt program",
       "nativeOpenArchiveMember": "Extrahera först filen från arkivet för att öppna den i ett lokalt program.",
-      "nativeOpenSearchResult": "Öppna mappen där filen finns och försök sedan att öppna filen i ett lokalt program igen.",
       "itemTypes": {
         "folder": "Mapp",
         "file": "Fil"
@@ -1631,7 +1633,8 @@
       "shortcutTargetSuffix": " (genvägens mål: {{target}})",
       "unsavedLocalDraft": "Osparat lokalt utkast finns",
       "unsavedLocalDraftSuffix": ": osparat lokalt utkast finns",
-      "selectedSuffix": " (markerat)"
+      "selectedSuffix": " (markerat)",
+      "openContainingFolder": "Öppna mappen där objektet finns"
     },
     "viewerPicker": {
       "title": "Välj visare",
@@ -1710,7 +1713,13 @@
       "selectItemsToMove": "Markera ett eller flera objekt att flytta.",
       "sourceUnavailable": "Åtgärden kan inte användas med det markerade objektet.",
       "locationUnavailable": "Vänta tills panelens plats lästs in. Om inläsningen misslyckas, välj Uppdatera eller välj en annan plats.",
-      "lastTabProtected": "Behåll minst en öppen flik i varje panel"
+      "lastTabProtected": "Behåll minst en öppen flik i varje panel",
+      "searchResultsLocation": "Åtgärden är inte tillgänglig i sökresultat. Öppna en mappflik och försök igen.",
+      "searchRefresh": "Sökresultat uppdateras inte. Tryck på / för att starta en ny sökning.",
+      "searchDestination": "Sökresultat kan inte ta emot filer. Välj en mapp i den andra panelen.",
+      "searchMixedSources": "Markera bara objekt utanför ZIP-filer, eller bara objekt från en och samma ZIP-fil.",
+      "searchArchiveMembers": "Objekt i en ZIP-fil kan inte ändras. Markera bara objekt utanför ZIP-filer.",
+      "searchDownloadSources": "Markera en enda fil, eller bara objekt från samma mapp."
     },
     "tabs": {
       "groupAriaLabel": "Mappflikar",
@@ -1935,7 +1944,17 @@
       "ariaLabelItems": "Objekt att ta bort",
       "moreItems_one": " och 1 objekt till",
       "moreItems_other": " och {{count}} objekt till",
-      "buttonDeleting": "Tar bort…"
+      "buttonDeleting": "Tar bort…",
+      "errors": {
+        "missing": "”{{name}}” finns inte längre. Uppdatera mappen eller starta en ny sökning.",
+        "notFile": "”{{name}}” är nu en mapp. Sambee tog inte bort den. Uppdatera mappen eller starta en ny sökning.",
+        "notFolder": "”{{name}}” är inte längre en mapp. Sambee tog inte bort objektet. Uppdatera mappen eller starta en ny sökning.",
+        "accessDenied": "Du har inte behörighet att ta bort ”{{name}}”. Be nätverksresursens ägare om skrivbehörighet.",
+        "uncertain": "Sambee kunde inte bekräfta att ”{{name}}” togs bort. Kontrollera mappen innan du försöker igen.",
+        "recoveryBusy": "SMB-anslutningen håller på att återställas. Vänta en stund och försök sedan igen.",
+        "companionUpdate": "Sambee tog inte bort ”{{name}}”. Uppdatera Sambee Companion för att ta bort filer från sökresultat.",
+        "failed": "Sambee kunde inte ta bort ”{{name}}”. Kontrollera anslutningen och försök sedan igen."
+      }
     },
     "operationContext": {
       "file": "Fil",
@@ -1943,7 +1962,9 @@
       "destinationDirectory": "Målmapp",
       "archive": "Arkiv",
       "archiveMember": "Objekt i arkivet",
-      "selectedItems": "Markerade objekt"
+      "selectedItems": "Markerade objekt",
+      "sourceDirectory": "Källmapp",
+      "location": "Plats"
     },
     "rename": {
       "titleFile": "Byt namn på fil",
@@ -2093,7 +2114,8 @@
       "warningSourceRetained": "Kopian skapades på målet och originalfilen behölls.",
       "warningPartialMoveSessionChanged": "Flytten avbröts eftersom inloggningssessionen ändrades. Kontrollera båda platserna innan du försöker igen.",
       "errorOutcomeUnknownPublication": "Överföringens resultat är okänt. Båda platserna har uppdaterats. Kontrollera målet innan du försöker igen.",
-      "errorOutcomeUnknownSourceDelete": "Överföringens resultat är okänt: kopieringen lyckades, men borttagningen av originalfilen kunde inte bekräftas. Båda platserna har uppdaterats. Kontrollera om originalfilen togs bort."
+      "errorOutcomeUnknownSourceDelete": "Överföringens resultat är okänt: kopieringen lyckades, men borttagningen av originalfilen kunde inte bekräftas. Båda platserna har uppdaterats. Kontrollera om originalfilen togs bort.",
+      "errorSomeInSameDirectory": "Vissa markerade objekt finns redan i målmappen. Avmarkera dem eller välj en annan mapp."
     },
     "overwriteConflict": {
       "title": "Målet finns redan",
