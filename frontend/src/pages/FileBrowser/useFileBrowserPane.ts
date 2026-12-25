@@ -3510,6 +3510,11 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
         );
         return true;
       }
+      if (item.handle.kind === "physical" && isLocalDrive(item.handle.location.connectionId) && isShortcutFile(file)) {
+        // Resolve shortcuts only. Other results must keep their row identity for the gallery and for the return to the search.
+        void resolveAndActivateLocalEntry(file, item.handle.path, mode);
+        return true;
+      }
       if (item.handle.kind === "virtual" && providerRegistry.getVirtualProviderIdForFilename(file.name)) {
         setError(translate("fileBrowser.search.live.nestedArchive"));
         return true;
@@ -3538,6 +3543,7 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
       openFileWithAssociatedViewer,
       openNativeFile,
       providerRegistry,
+      resolveAndActivateLocalEntry,
       setError,
     ]
   );
@@ -4429,17 +4435,7 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
           return;
         }
         setBrowserViewerPickerState(null);
-        // Search results are not resolved before the picker opens, so a local shortcut must be resolved here.
-        await openNativeFile(
-          file,
-          undefined,
-          pickerState.itemIdentity
-            ? {
-                item: physicalItemHandle(targetConnectionId, pickerState.filePath),
-                onResolvedDirectory: (location) => navigateToResolvedDirectory(file, location.connectionId, location.path),
-              }
-            : { connectionId: targetConnectionId, path: pickerState.filePath }
-        );
+        await openNativeFile(file, undefined, { connectionId: targetConnectionId, path: pickerState.filePath });
         return;
       }
 
@@ -4467,7 +4463,7 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
       setBrowserViewerPickerState(null);
       openFileInViewer(file, pickerState.filePath, pickerState.mimeType, selection.viewerId, targetConnectionId, pickerState.virtualSource);
     },
-    [browserViewerPickerState, isSearchSelected, navigateToResolvedDirectory, openFileInViewer, openNativeFile, setError]
+    [browserViewerPickerState, isSearchSelected, openFileInViewer, openNativeFile, setError]
   );
 
   // ──────────────────────────────────────────────────────────────────────────

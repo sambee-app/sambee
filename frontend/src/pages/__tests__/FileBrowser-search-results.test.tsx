@@ -762,34 +762,61 @@ describe("Search results", () => {
       expect(dialog).toHaveTextContent("Test Server 1:/docs");
     });
 
-    it.each([
-      ["file", "tools/app.exe", FileType.FILE],
-      ["folder", "Team", FileType.DIRECTORY],
-    ] as const)("resolves a local shortcut to its target %s for the native option of the viewer picker", async (_case, target, type) => {
-      mockPairedCompanion();
-      vi.mocked(api.resolveLocalActivation).mockResolvedValue({
-        requested_path: "a/app.lnk",
-        source_path: "a/app.lnk",
-        drive_id: "c",
-        path: target,
-        item: entry(target, type),
-      } as Awaited<ReturnType<typeof api.resolveLocalActivation>>);
-      vi.mocked(api.openLocalFile).mockResolvedValue(undefined);
-      const user = userEvent.setup();
-      const { router } = await renderBrowserAndFlush("/browse/local/c");
-      await waitFor(() => expect(row("Folder: Team")).toBeInTheDocument());
-      await startSearch(user, [physical("a/app.lnk")]);
-      await run(user, "{Enter}");
-      const picker = await screen.findByRole("dialog", { name: "Choose Viewer" });
-      await user.click(within(picker).getByRole("option", { name: /Open in native app/ }));
-      await user.click(within(picker).getByRole("button", { name: "Open" }));
-      await waitFor(() => expect(api.resolveLocalActivation).toHaveBeenCalledExactlyOnceWith("local-drive:c", "a/app.lnk"));
-      if (type === FileType.FILE) {
-        await waitFor(() => expect(api.openLocalFile).toHaveBeenCalledExactlyOnceWith("local-drive:c", target, expect.anything()));
-      } else {
-        await waitFor(() => expect(router.state.location.pathname).toBe("/browse/local/c/Team"));
-        expect(api.openLocalFile).not.toHaveBeenCalled();
+    describe("local shortcuts", () => {
+      async function searchForShortcut(user: User, target: string, type: FileType = FileType.FILE) {
+        mockPairedCompanion();
+        vi.mocked(api.resolveLocalActivation).mockResolvedValue({ drive_id: "c", path: target, item: entry(target, type) });
+        const { router } = await renderBrowserAndFlush("/browse/local/c");
+        await waitFor(() => expect(row("Folder: Team")).toBeInTheDocument());
+        await startSearch(user, [physical("a/app.lnk"), physical("a/photo.png")]);
+        return router;
       }
+
+      it("opens the target file in its viewer and returns to the shortcut", async () => {
+        const user = userEvent.setup();
+        const router = await searchForShortcut(user, "pictures/target.png");
+        await openFocusedResult(user);
+        expect(new URLSearchParams(router.state.location.search).get("file")).toBe("local/c/pictures/target.png");
+        expect(api.resolveLocalActivation).toHaveBeenCalledExactlyOnceWith("local-drive:c", "a/app.lnk");
+        await closeViewer(user);
+        expect(selectedTab()).toContain("Search results 1");
+        expect(focusedRow()).toContain("app.lnk");
+      });
+
+      it.each(["{Enter}", "{Shift>}{Enter}{/Shift}"])("opens the target folder in a folder tab with %s", async (key) => {
+        const user = userEvent.setup();
+        const router = await searchForShortcut(user, "Team", FileType.DIRECTORY);
+        await run(user, key);
+        await waitFor(() => expect(router.state.location.pathname).toBe("/browse/local/c/Team"));
+        await waitFor(() => expect(row("File: plan.txt")).toBeInTheDocument());
+        expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+        expect(screen.getByRole("button", { name: /^Search results 1$/ })).toBeInTheDocument();
+      });
+
+      it("uses the target file in the viewer picker", async () => {
+        vi.mocked(api.openLocalFile).mockResolvedValue(undefined);
+        const user = userEvent.setup();
+        await searchForShortcut(user, "tools/app.exe");
+        await run(user, "{Shift>}{Enter}{/Shift}");
+        const picker = await screen.findByRole("dialog", { name: "Choose Viewer" });
+        expect(within(picker).getByDisplayValue("app.exe")).toBeInTheDocument();
+        await user.click(within(picker).getByRole("option", { name: /Open in native app/ }));
+        await user.click(within(picker).getByRole("button", { name: "Open" }));
+        await waitFor(() => expect(api.openLocalFile).toHaveBeenCalledExactlyOnceWith("local-drive:c", "tools/app.exe", expect.anything()));
+        expect(api.resolveLocalActivation).toHaveBeenCalledOnce();
+      });
+
+      it("ignores a target that arrives after another tab was selected", async () => {
+        const user = userEvent.setup();
+        const router = await searchForShortcut(user, "pictures/target.png");
+        const resolution = deferred<Awaited<ReturnType<typeof api.resolveLocalActivation>>>();
+        vi.mocked(api.resolveLocalActivation).mockReturnValueOnce(resolution.promise);
+        await run(user, "{Enter}");
+        await user.click(within(screen.getByTestId("pane-tab-item-left-0")).getAllByRole("button")[0]!);
+        await act(async () => resolution.resolve({ drive_id: "c", path: "pictures/target.png", item: entry("pictures/target.png") }));
+        expect(router.state.location.search).not.toContain("file=");
+        expect(selectedTab()).not.toContain("Search results");
+      });
     });
 
     it("copies items from different folders and keeps their rows", async () => {
