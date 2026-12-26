@@ -34,6 +34,7 @@ export interface BrowserCommandContext {
   canCloseTab?: boolean;
   canUndoCloseTab?: boolean;
   canSwitchTab?: boolean;
+  canOpenAllTabs?: boolean;
   openLocationInNewTab: () => void;
   matchLeftPaneLocation: () => void;
   matchRightPaneLocation: () => void;
@@ -42,6 +43,7 @@ export interface BrowserCommandContext {
   undoCloseTab?: () => void;
   previousTab?: () => void;
   nextTab?: () => void;
+  openAllTabs?: () => void;
   openQuickNav: () => void;
   openFileSearch: () => void;
   openCommandMode: () => void;
@@ -380,6 +382,18 @@ const BROWSER_COMMANDS = [
     shortcutLabel: PANE_SHORTCUTS.NEXT_TAB.label,
     isEnabled: (context) => Boolean(context.canSwitchTab) && !context.settingsOpen && !context.mobileSettingsOpen,
     run: (context) => context.nextTab?.(),
+  }),
+  createCommand({
+    id: "browser.allTabs",
+    titleKey: "fileBrowser.commands.items.allTabs.title",
+    categoryKey: "fileBrowser.commands.categories.panes",
+    keywords: ["all", "show", "list", "hidden", "overflow", "folder", "tab", "pane"],
+    defaultShortcutIds: ["all-pane-tabs"],
+    shortcutLabel: () => formatShortcut(PANE_SHORTCUTS.ALL_TABS),
+    // The All Tabs menu takes focus. Returning focus to the file list would compete with it.
+    selectionFocusTarget: "none",
+    isEnabled: (context) => Boolean(context.canOpenAllTabs) && !context.settingsOpen && !context.mobileSettingsOpen,
+    run: (context) => context.openAllTabs?.(),
   }),
   createCommand({
     id: "browser.copyToOtherPane",

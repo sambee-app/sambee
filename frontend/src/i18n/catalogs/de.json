@@ -1618,6 +1618,16 @@
       "newTab": "Neuer Tab",
       "allTabsAriaLabel": "Alle Tabs ({{total}})",
       "allTabsOverflowAriaLabel": "Alle Tabs ({{total}}, davon {{hidden}} ausgeblendet)",
+      "stepEarlierAriaLabel": "Vorherige Tabs anzeigen ({{count}} ausgeblendet)",
+      "stepEarlierAtStartAriaLabel": "Keine vorherigen Tabs ausgeblendet",
+      "stepLaterAriaLabel": "Weitere Tabs anzeigen ({{count}} ausgeblendet)",
+      "stepLaterAtEndAriaLabel": "Keine weiteren Tabs ausgeblendet",
+      "menuHeaderCount_one": "{{count}} Tab",
+      "menuHeaderCount_other": "{{count}} Tabs",
+      "menuHeaderOverflow": "{{total}} Tabs · {{hidden}} ausgeblendet",
+      "menuSectionHiddenBefore": "Davor ausgeblendet",
+      "menuSectionVisible": "Sichtbar",
+      "menuSectionHiddenAfter": "Danach ausgeblendet",
       "selectTabAriaLabel": "{{name}} – {{location}}",
       "closeTabAriaLabel": "Tab {{name}} schließen ({{location}})",
       "closeTab": "Tab schließen",
@@ -1886,6 +1896,9 @@
         "nextTab": {
           "title": "Nächster Ordner-Tab"
         },
+        "allTabs": {
+          "title": "Alle Tabs anzeigen"
+        },
         "copyToOtherPane": {
           "title": "In den anderen Bereich kopieren"
         },
@@ -1946,6 +1959,7 @@
       "nextTab": "Nächsten Ordner-Tab auswählen",
       "newTab": "Neuer Ordner-Tab",
       "closeTab": "Ausgewählten Ordner-Tab schließen",
+      "allTabs": "Alle Tabs im aktiven Bereich anzeigen",
       "openLocationInNewTab": "Arbeitsbereich in einem neuen Browser-Tab öffnen",
       "matchLeftPaneLocation": "Speicherort des rechten Bereichs links öffnen",
       "matchRightPaneLocation": "Speicherort des linken Bereichs rechts öffnen",

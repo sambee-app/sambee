@@ -1687,6 +1687,9 @@
         "nextTab": {
           "title": "Onglet de dossier suivant"
         },
+        "allTabs": {
+          "title": "Afficher tous les onglets"
+        },
         "copyToOtherPane": {
           "title": "Copier dans l’autre volet"
         },
@@ -1836,6 +1839,17 @@
       "newTab": "Nouvel onglet",
       "allTabsAriaLabel": "Tous les onglets ({{total}})",
       "allTabsOverflowAriaLabel": "Tous les onglets ({{total}}, dont {{hidden}} masqués)",
+      "stepEarlierAriaLabel": "Afficher les onglets précédents (masqués : {{count}})",
+      "stepEarlierAtStartAriaLabel": "Aucun onglet précédent masqué",
+      "stepLaterAriaLabel": "Afficher les onglets suivants (masqués : {{count}})",
+      "stepLaterAtEndAriaLabel": "Aucun onglet suivant masqué",
+      "menuHeaderCount_one": "{{count}} onglet",
+      "menuHeaderCount_many": "{{count}} d’onglets",
+      "menuHeaderCount_other": "{{count}} onglets",
+      "menuHeaderOverflow": "{{total}} onglets · masqués : {{hidden}}",
+      "menuSectionHiddenBefore": "Précédents masqués",
+      "menuSectionVisible": "Visibles",
+      "menuSectionHiddenAfter": "Suivants masqués",
       "selectTabAriaLabel": "{{name}} — {{location}}",
       "closeTabAriaLabel": "Fermer l’onglet {{name}} ({{location}})",
       "closeTab": "Fermer l’onglet",
@@ -2198,6 +2212,7 @@
       "nextTab": "Sélectionner l’onglet de dossier suivant",
       "newTab": "Nouvel onglet de dossier",
       "closeTab": "Fermer l’onglet de dossier sélectionné",
+      "allTabs": "Afficher tous les onglets du volet actif",
       "openLocationInNewTab": "Ouvrir l’espace de travail dans un nouvel onglet du navigateur",
       "matchLeftPaneLocation": "Ouvrir l’emplacement du volet droit dans le volet gauche",
       "matchRightPaneLocation": "Ouvrir l’emplacement du volet gauche dans le volet droit",

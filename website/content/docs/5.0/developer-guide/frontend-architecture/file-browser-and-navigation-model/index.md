@@ -15,7 +15,8 @@ The implementation is deliberately split between shared page logic and per-pane 
 | `pages/FileBrowser/useFileBrowserPane.ts` | owns one active pane runtime and keyed tab-session transitions: directory and archive loading, bounded listing retention, selection, sorting, dialogs, viewer origin, incremental search, and refresh handling |
 | `pages/FileBrowser/tabSessions.ts` | defines stable tab IDs, per-tab session state, neighbor-selection close rules, Undo records, and LRU eviction of inactive tab listings |
 | `pages/FileBrowser/workspaceTabStorage.ts` | owns, validates, and restores per-page, user-scoped `localStorage` tab records and handles `sambeePaneTabs` router history metadata |
-| `components/FileBrowser/PaneTabBar.tsx` | renders proportionally shrinking folder tabs without horizontal scrolling, overlaid and middle-click close controls, the All Tabs overflow popover, and non-focusable bar controls |
+| `components/FileBrowser/PaneTabBar.tsx` | renders proportionally shrinking whole folder tabs, overflow controls, overlaid and middle-click close controls, the All Tabs popover, and non-focusable bar controls |
+| `components/FileBrowser/usePaneTabPanGestures.ts` | converts mouse wheel movement and horizontal touch swipes into tab-bar pan steps |
 | `pages/FileBrowser/routing.ts` | parses and serializes typed directory, viewer, editor, and settings locations |
 | `pages/FileBrowser/useWorkspaceNavigation.ts` | resolves viewer targets and owns workspace navigation and safe overlay return entries |
 | `hooks/useRoutedViewerEditing.tsx` | connects the active editor's existing confirmation dialog to React Router navigation blocking |
@@ -214,6 +215,16 @@ Keyboard behavior is part of the product contract, not just convenience.
 Changes here can easily affect power-user workflows, accessibility, and focus management all at once.
 
 Use [Keyboard Shortcuts and Command Model](../keyboard-shortcuts-and-command-model/) for the central registry, command-palette rules, and quick-bar interaction details. This page focuses on how those rules shape the file-browser architecture.
+
+## Pane Tab Bar Overflow
+
+`PaneTabBar.tsx` renders only whole tabs, in a window of consecutive tabs. It has no scroll container. `resolveTabBarLayout` calculates the window and the control widths.
+
+- **Stable layout:** The function first decides if the tabs overflow, from the width without overflow controls. Then it subtracts the fixed widths of the `+N` button and both step buttons. Never derive a control width from the hidden count: some widths would then have two valid layouts. The visible count label stops at `99+` for this reason. The tooltip, accessible name, and menu header keep the exact numbers.
+- **No layout shift:** Both step buttons keep their slots during overflow, and the button at the reached end is disabled. If no whole tab fits beside them, which occurs on very narrow touch screens, both are omitted. Swiping and the All Tabs menu still work.
+- **Automatic reveal and manual pan:** By default, the window follows the selected tab, also after a resize. The step buttons, the wheel, and swipes start manual pan, which moves the window without selecting a tab. A selection change, a new `tabRevealToken`, or the end of overflow stops manual pan.
+- **Touch capture:** A pan can unmount the tab under the finger. After the swipe locks horizontally, the strip container captures the pointer so that the gesture continues. Ignore `lostpointercapture` events that bubble from a tab, because the transfer to the strip causes them.
+- **Menu focus:** Return focus to the file list only after the All Tabs menu closes. While the menu is open, its focus trap takes focus back.
 
 ## Pane Tab Sessions, History, and Restoration
 

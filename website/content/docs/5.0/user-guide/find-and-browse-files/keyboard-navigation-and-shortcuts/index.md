@@ -18,6 +18,7 @@ Use these shortcuts when the main file list or browser shell has focus.
 | <kbd>Left</kbd> / <kbd>Right</kbd> | Select the previous or next folder tab in the active pane when the file list itself has focus |
 | <kbd>Alt</kbd> + <kbd>Plus</kbd> (Windows/Linux), <kbd>Control</kbd> + <kbd>Plus</kbd> (macOS) | Open a new folder tab at the current location when the file list itself has focus |
 | <kbd>Alt</kbd> + <kbd>Minus</kbd> (Windows/Linux), <kbd>Control</kbd> + <kbd>Minus</kbd> (macOS) | Close the selected tab when the file list itself has focus (each pane keeps at least one folder tab) |
+| <kbd>Alt</kbd> + <kbd>Down</kbd> (Windows/Linux), <kbd>Option</kbd> + <kbd>Down</kbd> (macOS) | Show all tabs in the active pane, including hidden tabs, when the file list itself has focus |
 | <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>T</kbd> (Windows/Linux), <kbd>Control</kbd> + <kbd>Option</kbd> + <kbd>T</kbd> (macOS) | Open a copy of the workspace in a new browser tab |
 | <kbd>Ctrl</kbd> + <kbd>Down</kbd> | Open the connection selector |
 | <kbd>Ctrl</kbd> + <kbd>K</kbd> | Open smart navigation |
@@ -40,7 +41,7 @@ If your operating system or browser uses the List or Details shortcut, use the v
 
 When the focused item is a local shortcut or filesystem link, Sambee resolves its target before activating it. A directory target opens in its drive and directory, including a different local drive. A file target follows the same behavior as opening that file directly: <kbd>Enter</kbd> uses the selected viewer, while <kbd>Ctrl</kbd> + <kbd>Enter</kbd> opens it in the companion app. If the target is missing or inaccessible, Sambee shows an error instead of opening the link itself.
 
-Folder tab headers and breadcrumbs stay out of sequential <kbd>Tab</kbd> focus navigation so focus remains in the file list and <kbd>Tab</kbd> continues to switch panes in dual-pane mode. Plain <kbd>Left</kbd> and <kbd>Right</kbd> switch folder tabs only when the file list container itself owns focus, including in empty, loading, or failed folders; they don't intercept text inputs, menus, row controls, dialogs, or viewers. You can also run **New Folder Tab**, **Close Folder Tab**, **Undo Close Folder Tab**, **Previous Folder Tab**, and **Next Folder Tab** from command search (<kbd>Ctrl</kbd> + <kbd>P</kbd>).
+Folder tab headers and breadcrumbs stay out of sequential <kbd>Tab</kbd> focus navigation so focus remains in the file list and <kbd>Tab</kbd> continues to switch panes in dual-pane mode. Plain <kbd>Left</kbd> and <kbd>Right</kbd> switch folder tabs only when the file list container itself owns focus, including in empty, loading, or failed folders; they don't intercept text inputs, menus, row controls, dialogs, or viewers. You can also run **New Folder Tab**, **Close Folder Tab**, **Undo Close Folder Tab**, **Previous Folder Tab**, **Next Folder Tab**, and **Show All Tabs** from command search (<kbd>Ctrl</kbd> + <kbd>P</kbd>).
 
 ## Selection and Dual-Pane Workflows
 

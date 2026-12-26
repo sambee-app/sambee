@@ -1508,6 +1508,9 @@
         "nextTab": {
           "title": "다음 폴더 탭"
         },
+        "allTabs": {
+          "title": "모든 탭 표시"
+        },
         "copyToOtherPane": {
           "title": "다른 창으로 복사"
         },
@@ -1667,6 +1670,7 @@
       "nextTab": "다음 폴더 탭 선택",
       "newTab": "새 폴더 탭",
       "closeTab": "선택한 폴더 탭 닫기",
+      "allTabs": "활성 창의 모든 탭 표시",
       "openLocationInNewTab": "작업 공간을 새 브라우저 탭에서 열기",
       "matchLeftPaneLocation": "왼쪽 창에 오른쪽 창의 위치 열기",
       "matchRightPaneLocation": "오른쪽 창에 왼쪽 창의 위치 열기",
@@ -1706,6 +1710,15 @@
       "newTab": "새 탭",
       "allTabsAriaLabel": "모든 탭({{total}}개)",
       "allTabsOverflowAriaLabel": "모든 탭({{total}}개, 숨김 {{hidden}}개)",
+      "stepEarlierAriaLabel": "이전 탭 표시(숨김 {{count}}개)",
+      "stepEarlierAtStartAriaLabel": "숨겨진 이전 탭 없음",
+      "stepLaterAriaLabel": "다음 탭 표시(숨김 {{count}}개)",
+      "stepLaterAtEndAriaLabel": "숨겨진 다음 탭 없음",
+      "menuHeaderCount_other": "탭 {{count}}개",
+      "menuHeaderOverflow": "탭 {{total}}개 · 숨김 {{hidden}}개",
+      "menuSectionHiddenBefore": "숨겨진 이전 탭",
+      "menuSectionVisible": "표시됨",
+      "menuSectionHiddenAfter": "숨겨진 다음 탭",
       "selectTabAriaLabel": "{{name}} — {{location}}",
       "closeTabAriaLabel": "{{name}} 탭 닫기({{location}})",
       "closeTab": "탭 닫기",

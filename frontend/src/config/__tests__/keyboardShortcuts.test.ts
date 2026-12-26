@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { formatShortcut } from "../../hooks/useKeyboardShortcuts";
+import { formatShortcut, matchesKeyboardShortcut } from "../../hooks/useKeyboardShortcuts";
+import { setApplePlatformForTesting } from "../../utils/platform";
 import {
   BROWSER_SHORTCUTS,
   CODEMIRROR_EDITOR_SHORTCUTS,
@@ -129,6 +130,22 @@ describe("Keyboard Shortcuts Configuration", () => {
       const ids = Object.values(PANE_SHORTCUTS).map((s) => s.id);
       const uniqueIds = new Set(ids);
       expect(uniqueIds.size).toBe(ids.length);
+    });
+
+    it("uses Option on macOS for All Tabs because the system reserves Control+Down", () => {
+      expect(matchesKeyboardShortcut(new KeyboardEvent("keydown", { key: "ArrowDown", altKey: true }), PANE_SHORTCUTS.ALL_TABS)).toBe(true);
+      setApplePlatformForTesting(true);
+      try {
+        expect(formatShortcut(PANE_SHORTCUTS.ALL_TABS)).toBe("Option+Down");
+        expect(matchesKeyboardShortcut(new KeyboardEvent("keydown", { key: "ArrowDown", altKey: true }), PANE_SHORTCUTS.ALL_TABS)).toBe(
+          true
+        );
+        expect(matchesKeyboardShortcut(new KeyboardEvent("keydown", { key: "ArrowDown", ctrlKey: true }), PANE_SHORTCUTS.ALL_TABS)).toBe(
+          false
+        );
+      } finally {
+        setApplePlatformForTesting(null);
+      }
     });
 
     it("should require ctrl modifier for the dual-pane toggle", () => {

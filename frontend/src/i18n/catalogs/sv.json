@@ -1520,6 +1520,9 @@
         "nextTab": {
           "title": "Nästa mappflik"
         },
+        "allTabs": {
+          "title": "Visa alla flikar"
+        },
         "copyToOtherPane": {
           "title": "Kopiera till andra panelen"
         },
@@ -1689,6 +1692,7 @@
       "nextTab": "Välj nästa mappflik",
       "newTab": "Ny mappflik",
       "closeTab": "Stäng vald mappflik",
+      "allTabs": "Visa alla flikar i den aktiva panelen",
       "openLocationInNewTab": "Öppna arbetsytan i en ny webbläsarflik",
       "matchLeftPaneLocation": "Visa högra panelens plats till vänster",
       "matchRightPaneLocation": "Visa vänstra panelens plats till höger",
@@ -1728,6 +1732,16 @@
       "newTab": "Ny flik",
       "allTabsAriaLabel": "Alla flikar ({{total}})",
       "allTabsOverflowAriaLabel": "Alla flikar ({{total}}, {{hidden}} dolda)",
+      "stepEarlierAriaLabel": "Visa tidigare flikar ({{count}} dolda)",
+      "stepEarlierAtStartAriaLabel": "Inga tidigare flikar är dolda",
+      "stepLaterAriaLabel": "Visa senare flikar ({{count}} dolda)",
+      "stepLaterAtEndAriaLabel": "Inga senare flikar är dolda",
+      "menuHeaderCount_one": "{{count}} flik",
+      "menuHeaderCount_other": "{{count}} flikar",
+      "menuHeaderOverflow": "{{total}} flikar · {{hidden}} dolda",
+      "menuSectionHiddenBefore": "Tidigare dolda",
+      "menuSectionVisible": "Synliga",
+      "menuSectionHiddenAfter": "Senare dolda",
       "selectTabAriaLabel": "{{name}} – {{location}}",
       "closeTabAriaLabel": "Stäng fliken {{name}} ({{location}})",
       "closeTab": "Stäng flik",

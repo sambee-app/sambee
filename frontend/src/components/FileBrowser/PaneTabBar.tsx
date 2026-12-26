@@ -1,4 +1,6 @@
 import AddIcon from "@mui/icons-material/Add";
+import ChevronLeftIcon from "@mui/icons-material/ChevronLeft";
+import ChevronRightIcon from "@mui/icons-material/ChevronRight";
 import CloseIcon from "@mui/icons-material/Close";
 import KeyboardArrowDownIcon from "@mui/icons-material/KeyboardArrowDown";
 import { alpha, Box, darken, lighten, Popover, Tooltip, useTheme } from "@mui/material";
@@ -14,10 +16,11 @@ import {
 import { getConnectionById } from "../../pages/FileBrowser/access";
 import { getLastFolderTabId, getPaneTabFullLocation, getPaneTabLabel, type PaneTabSummary } from "../../pages/FileBrowser/tabSessions";
 import type { PaneId, PaneMode } from "../../pages/FileBrowser/types";
-import { secondaryToolbarMenuPaperSx } from "../../theme/commonStyles";
+import { getControlAccentColor, secondaryToolbarMenuPaperSx } from "../../theme/commonStyles";
 import { PANE_TAB_BAR } from "../../theme/constants";
 import type { Connection } from "../../types";
 import { truncateTextByGrapheme } from "../../utils/pathDisplay";
+import { usePaneTabPanGestures } from "./usePaneTabPanGestures";
 
 const FINE_POINTER_HOVER_MEDIA = "@media (hover: hover) and (pointer: fine)";
 const CLOSE_MENU_TAB_KEY = "Delete";
@@ -28,7 +31,10 @@ export interface PaneTabBarProps {
   isActivePane: boolean;
   tabs: readonly PaneTabSummary[];
   selectedTabId: string;
+  /** A change reveals the selected tab, also if the user panned the tab bar. */
   tabRevealToken?: number;
+  /** A change opens the All Tabs menu. */
+  openAllTabsToken?: number;
   connections: readonly Connection[];
   useTouchControls: boolean;
   disabled?: boolean;
@@ -43,14 +49,24 @@ export interface TabBarLayoutInput {
   selectedIndex: number;
   previousWindowStart: number;
   barWidth: number;
+  /** All Tabs slot width while all tabs fit. */
   leadingControlsWidthPx: number;
+  /** All Tabs slot width while tabs overflow. It must be constant for an input mode and never depend on a hidden count. */
+  overflowLeadingControlsWidthPx: number;
   trailingControlsWidthPx: number;
+  stepButtonWidthPx: number;
   minTabWidthPx: number;
+  /** False while the user pans the tabs, so that the selected tab can leave the visible window. */
+  keepSelectedVisible: boolean;
 }
 
 export interface TabBarLayout {
   visibleCount: number;
   hiddenCount: number;
+  hiddenBefore: number;
+  hiddenAfter: number;
+  isOverflowing: boolean;
+  showStepButtons: boolean;
   windowStart: number;
   availableStripWidthPx: number;
   fixedChromeWidthPx: number;
@@ -64,8 +80,11 @@ export interface TabBarLayout {
  * - Leading (`⌄` All Tabs) and trailing (`+` New Tab) controls occupy fixed outer slots.
  * - When all tabs fit at or above `minTabWidthPx`, every tab renders in the strip (`hiddenCount === 0`)
  *   and wide labels shrink proportionally before truncating.
- * - When tabs exceed capacity, only whole unclipped tabs render inside `[windowStart, windowStart + visibleCount)`
- *   with the selected tab guaranteed inside the visible window.
+ * - When tabs exceed capacity, only whole unclipped tabs render inside `[windowStart, windowStart + visibleCount)`.
+ *   The selected tab stays inside that window unless `keepSelectedVisible` is false.
+ * - Overflow is decided once, from the width without overflow controls. The overflow controls only reduce capacity,
+ *   so the result cannot oscillate between the two states.
+ * - Both step buttons keep their slots during overflow. They are omitted only if no whole tab fits beside them.
  */
 export function resolveTabBarLayout({
   tabCount,
@@ -73,10 +92,23 @@ export function resolveTabBarLayout({
   previousWindowStart,
   barWidth,
   leadingControlsWidthPx,
+  overflowLeadingControlsWidthPx,
   trailingControlsWidthPx,
+  stepButtonWidthPx,
   minTabWidthPx,
+  keepSelectedVisible,
 }: TabBarLayoutInput): TabBarLayout {
   const fixedChromeWidthPx = leadingControlsWidthPx + trailingControlsWidthPx;
+  const nonOverflowLayout = {
+    visibleCount: tabCount,
+    hiddenCount: 0,
+    hiddenBefore: 0,
+    hiddenAfter: 0,
+    isOverflowing: false,
+    showStepButtons: false,
+    windowStart: 0,
+    fixedChromeWidthPx,
+  };
 
   if (tabCount <= 1) {
     const availableStripWidthPx = barWidth > 0 ? Math.max(0, barWidth - fixedChromeWidthPx) : 0;
@@ -85,11 +117,8 @@ export function resolveTabBarLayout({
       availableStripWidthPx > 0 ? Math.max(effectiveMinTabWidthPx, availableStripWidthPx) : PANE_TAB_BAR.OVERFLOW_MAX_TAB_WIDTH_PX;
 
     return {
-      visibleCount: tabCount,
-      hiddenCount: 0,
-      windowStart: 0,
+      ...nonOverflowLayout,
       availableStripWidthPx,
-      fixedChromeWidthPx,
       effectiveMinTabWidthPx,
       effectiveMaxTabWidthPx,
     };
@@ -97,11 +126,8 @@ export function resolveTabBarLayout({
 
   if (barWidth <= 0) {
     return {
-      visibleCount: tabCount,
-      hiddenCount: 0,
-      windowStart: 0,
+      ...nonOverflowLayout,
       availableStripWidthPx: 0,
-      fixedChromeWidthPx,
       effectiveMinTabWidthPx: minTabWidthPx,
       effectiveMaxTabWidthPx: PANE_TAB_BAR.OVERFLOW_MAX_TAB_WIDTH_PX,
     };
@@ -121,42 +147,141 @@ export function resolveTabBarLayout({
     );
 
     return {
-      visibleCount: tabCount,
-      hiddenCount: 0,
-      windowStart: 0,
+      ...nonOverflowLayout,
       availableStripWidthPx,
-      fixedChromeWidthPx,
       effectiveMinTabWidthPx,
       effectiveMaxTabWidthPx,
     };
   }
 
-  const visibleCount = Math.min(tabCount - 1, capacity);
+  const overflowControlsWidthPx = overflowLeadingControlsWidthPx + trailingControlsWidthPx;
+  const stepButtonsWidthPx = 2 * stepButtonWidthPx;
+  const showStepButtons = barWidth - overflowControlsWidthPx - stepButtonsWidthPx >= minTabWidthPx;
+  const overflowChromeWidthPx = overflowControlsWidthPx + (showStepButtons ? stepButtonsWidthPx : 0);
+  const overflowStripWidthPx = Math.max(0, barWidth - overflowChromeWidthPx);
+  const visibleCount = Math.min(tabCount - 1, Math.max(1, Math.floor(overflowStripWidthPx / minTabWidthPx)));
   const hiddenCount = tabCount - visibleCount;
-  const maxWindowStart = tabCount - visibleCount;
-  const clampedStart = Math.max(0, Math.min(previousWindowStart, maxWindowStart));
+  const clampedStart = Math.max(0, Math.min(previousWindowStart, hiddenCount));
   const safeSelectedIndex = Math.max(0, Math.min(selectedIndex, tabCount - 1));
 
   let windowStart = clampedStart;
-  if (safeSelectedIndex < clampedStart) {
-    windowStart = safeSelectedIndex;
-  } else if (safeSelectedIndex >= clampedStart + visibleCount) {
-    windowStart = safeSelectedIndex - visibleCount + 1;
+  if (keepSelectedVisible) {
+    if (safeSelectedIndex < clampedStart) {
+      windowStart = safeSelectedIndex;
+    } else if (safeSelectedIndex >= clampedStart + visibleCount) {
+      windowStart = safeSelectedIndex - visibleCount + 1;
+    }
   }
 
-  const effectiveMinTabWidthPx = availableStripWidthPx > 0 ? Math.min(minTabWidthPx, availableStripWidthPx) : minTabWidthPx;
-  const effectiveMaxTabWidthPx = Math.max(effectiveMinTabWidthPx, availableStripWidthPx);
+  const effectiveMinTabWidthPx = overflowStripWidthPx > 0 ? Math.min(minTabWidthPx, overflowStripWidthPx) : minTabWidthPx;
+  const effectiveMaxTabWidthPx = Math.max(effectiveMinTabWidthPx, overflowStripWidthPx);
 
   return {
     visibleCount,
     hiddenCount,
+    hiddenBefore: windowStart,
+    hiddenAfter: hiddenCount - windowStart,
+    isOverflowing: true,
+    showStepButtons,
     windowStart,
-    availableStripWidthPx,
-    fixedChromeWidthPx,
+    availableStripWidthPx: overflowStripWidthPx,
+    fixedChromeWidthPx: overflowChromeWidthPx,
     effectiveMinTabWidthPx,
     effectiveMaxTabWidthPx,
   };
 }
+
+interface TabStepButtonProps {
+  testId: string;
+  label: string;
+  /** Points to the physical left side. The caller resolves the text direction. */
+  pointsLeft: boolean;
+  /** True when no more tabs are hidden on this side. */
+  atEnd: boolean;
+  disabled: boolean;
+  /** Highlights the button when the selected tab is hidden on its side. */
+  leadsToSelectedTab: boolean;
+  useTouchControls: boolean;
+  widthPx: number;
+  heightPx: number;
+  hoverBg: string;
+  onMouseDown: (event: React.MouseEvent<HTMLElement>) => void;
+  onStep: () => void;
+}
+
+const TabStepButton: React.FC<TabStepButtonProps> = ({
+  testId,
+  label,
+  pointsLeft,
+  atEnd,
+  disabled,
+  leadsToSelectedTab,
+  useTouchControls,
+  widthPx,
+  heightPx,
+  hoverBg,
+  onMouseDown,
+  onStep,
+}) => {
+  const theme = useTheme();
+  const isDisabled = disabled || atEnd;
+  const StepIcon = pointsLeft ? ChevronLeftIcon : ChevronRightIcon;
+  const restingColor = leadsToSelectedTab ? getControlAccentColor(theme) : "text.secondary";
+  const activeSx = { bgcolor: hoverBg, color: leadsToSelectedTab ? restingColor : "text.primary" };
+
+  return (
+    <Tooltip title={disabled ? "" : label} describeChild disableFocusListener disableTouchListener enterDelay={400}>
+      {/* The wrapper handles the pointer for a disabled button: it shows the tooltip and keeps focus in the file list. */}
+      <Box
+        onMouseDown={onMouseDown}
+        sx={{
+          display: "flex",
+          alignItems: "center",
+          flex: `0 0 ${widthPx}px`,
+          width: `${widthPx}px`,
+          height: "100%",
+          zIndex: 1,
+        }}
+      >
+        <Box
+          component="button"
+          type="button"
+          data-testid={testId}
+          data-leads-to-selected={leadsToSelectedTab ? "true" : "false"}
+          tabIndex={-1}
+          aria-label={label}
+          disabled={isDisabled}
+          onClick={onStep}
+          sx={{
+            appearance: "none",
+            border: 0,
+            borderRadius: 1,
+            margin: 0,
+            padding: 0,
+            width: `${widthPx}px`,
+            minWidth: `${widthPx}px`,
+            height: `${heightPx}px`,
+            display: "inline-flex",
+            alignItems: "center",
+            justifyContent: "center",
+            bgcolor: "transparent",
+            color: restingColor,
+            cursor: isDisabled ? "default" : "pointer",
+            opacity: isDisabled ? PANE_TAB_BAR.STEP_DISABLED_OPACITY : 1,
+            pointerEvents: isDisabled ? "none" : "auto",
+            ...(!useTouchControls && !isDisabled ? { [FINE_POINTER_HOVER_MEDIA]: { "&:hover": activeSx } } : {}),
+            ...(!isDisabled ? { "&:active": activeSx } : {}),
+            "&:focus": {
+              outline: "none",
+            },
+          }}
+        >
+          <StepIcon aria-hidden="true" sx={{ fontSize: `${PANE_TAB_BAR.STEP_ICON_FONT_SIZE_PX}px` }} />
+        </Box>
+      </Box>
+    </Tooltip>
+  );
+};
 
 /**
  * Per-pane folder tab bar.
@@ -166,7 +291,11 @@ export function resolveTabBarLayout({
  *   and a plus (`+`) New Tab button sits to the right of the tabs.
  * - Zero horizontal scrolling: tabs shrink proportionally down to a readable floor, and any additional
  *   tabs beyond bar capacity are accessed via the leading All Tabs vertical popover while keeping only
- *   whole, unclipped tabs (including the active tab) in the bar.
+ *   whole, unclipped tabs in the bar.
+ * - Overflow stays visible at rest: the All Tabs button shows the hidden count, and step buttons with edge fades show
+ *   the direction. Both step buttons keep their slots, so panning never moves the tabs or controls.
+ * - The bar reveals the active tab by default. The step buttons, the mouse wheel, and touch swipes pan the visible tabs
+ *   without a tab change. The next selection or reveal request, or the end of overflow, restores the default.
  * - Middle-clicking (`auxclick` button 1) closes any closable tab directly in both the bar and the menu.
  * - Close button overlays the trailing title end without participating in tab width.
  * - Bar controls stay out of sequential keyboard navigation (`tabIndex={-1}`) and never retain DOM focus.
@@ -178,6 +307,8 @@ export const PaneTabBar: React.FC<PaneTabBarProps> = React.memo(
     isActivePane,
     tabs,
     selectedTabId,
+    tabRevealToken = 0,
+    openAllTabsToken = 0,
     connections,
     useTouchControls,
     disabled = false,
@@ -192,7 +323,11 @@ export const PaneTabBar: React.FC<PaneTabBarProps> = React.memo(
     const menuPopoverId = useId();
 
     const barRef = useRef<HTMLDivElement | null>(null);
+    const allTabsButtonRef = useRef<HTMLButtonElement | null>(null);
+    const restoreFocusAfterMenuRef = useRef<boolean>(false);
+    const handledOpenAllTabsTokenRef = useRef<number>(openAllTabsToken);
     const windowStartRef = useRef<number>(0);
+    const maxWindowStartRef = useRef<number>(0);
     const menuListRef = useRef<HTMLDivElement | null>(null);
     const menuSelectRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
     const selectedTabIdRef = useRef<string>(selectedTabId);
@@ -201,6 +336,10 @@ export const PaneTabBar: React.FC<PaneTabBarProps> = React.memo(
     const [barWidth, setBarWidth] = useState<number>(0);
     const [menuAnchorEl, setMenuAnchorEl] = useState<HTMLButtonElement | null>(null);
     const [focusedMenuIndex, setFocusedMenuIndex] = useState<number>(0);
+    /** First visible tab while the user pans the tab bar. `null` means that the bar keeps the selected tab visible. */
+    const [manualWindowStart, setManualWindowStart] = useState<number | null>(null);
+    const revealKey = `${selectedTabId}:${tabRevealToken}`;
+    const [handledRevealKey, setHandledRevealKey] = useState<string>(revealKey);
 
     const isClosable = tabs.length > 1;
     const lastFolderTabId = getLastFolderTabId(tabs);
@@ -222,7 +361,12 @@ export const PaneTabBar: React.FC<PaneTabBarProps> = React.memo(
       ? PANE_TAB_BAR.MENU_BUTTON_MARGIN_START_TOUCH_PX
       : PANE_TAB_BAR.MENU_BUTTON_MARGIN_START_MOUSE_PX;
     const menuMarginEndPx = useTouchControls ? PANE_TAB_BAR.MENU_BUTTON_MARGIN_END_TOUCH_PX : PANE_TAB_BAR.MENU_BUTTON_MARGIN_END_MOUSE_PX;
-    const menuSlotWidthPx = showMenuButton ? menuMarginStartPx + menuButtonSizePx + menuMarginEndPx : fallbackStartPaddingPx;
+    const fittingMenuSlotWidthPx = showMenuButton ? menuMarginStartPx + menuButtonSizePx + menuMarginEndPx : fallbackStartPaddingPx;
+    const overflowMenuButtonWidthPx = useTouchControls
+      ? PANE_TAB_BAR.MENU_OVERFLOW_WIDTH_TOUCH_PX
+      : PANE_TAB_BAR.MENU_OVERFLOW_WIDTH_MOUSE_PX;
+    const overflowMenuSlotWidthPx = menuMarginStartPx + overflowMenuButtonWidthPx + menuMarginEndPx;
+    const stepButtonWidthPx = useTouchControls ? PANE_TAB_BAR.STEP_BUTTON_WIDTH_TOUCH_PX : PANE_TAB_BAR.STEP_BUTTON_WIDTH_MOUSE_PX;
 
     const addButtonSizePx = useTouchControls ? PANE_TAB_BAR.ADD_BUTTON_SIZE_TOUCH_PX : PANE_TAB_BAR.ADD_BUTTON_SIZE_MOUSE_PX;
     const addMarginEndPx = useTouchControls ? PANE_TAB_BAR.ADD_BUTTON_MARGIN_END_TOUCH_PX : PANE_TAB_BAR.ADD_BUTTON_MARGIN_END_MOUSE_PX;
@@ -241,16 +385,51 @@ export const PaneTabBar: React.FC<PaneTabBarProps> = React.memo(
       return Math.max(idx, 0);
     }, [selectedTabId, tabs]);
 
+    const isRevealRequested = handledRevealKey !== revealKey;
+    const activeManualWindowStart = isRevealRequested ? null : manualWindowStart;
     const layout = resolveTabBarLayout({
       tabCount: tabs.length,
       selectedIndex,
-      previousWindowStart: windowStartRef.current,
+      previousWindowStart: activeManualWindowStart ?? windowStartRef.current,
       barWidth,
-      leadingControlsWidthPx: menuSlotWidthPx,
+      leadingControlsWidthPx: fittingMenuSlotWidthPx,
+      overflowLeadingControlsWidthPx: overflowMenuSlotWidthPx,
       trailingControlsWidthPx: addSlotWidthPx,
+      stepButtonWidthPx,
       minTabWidthPx,
+      keepSelectedVisible: activeManualWindowStart === null,
     });
     windowStartRef.current = layout.windowStart;
+    // The last valid window start equals the hidden count. Both are 0 when all tabs fit.
+    maxWindowStartRef.current = layout.hiddenCount;
+
+    // Leave manual pan mode during render, so that the outdated tab window never paints.
+    if (isRevealRequested) {
+      setHandledRevealKey(revealKey);
+    }
+    if (manualWindowStart !== null && (isRevealRequested || !layout.isOverflowing)) {
+      setManualWindowStart(null);
+    }
+
+    const menuSlotWidthPx = layout.isOverflowing ? overflowMenuSlotWidthPx : fittingMenuSlotWidthPx;
+    const menuButtonWidthPx = layout.isOverflowing ? overflowMenuButtonWidthPx : menuButtonSizePx;
+
+    const panTabs = useCallback((tabDelta: number) => {
+      setManualWindowStart((current) => {
+        const maxWindowStart = maxWindowStartRef.current;
+        const start = Math.min(current ?? windowStartRef.current, maxWindowStart);
+        const nextStart = Math.max(0, Math.min(start + tabDelta, maxWindowStart));
+        return nextStart === start ? current : nextStart;
+      });
+    }, []);
+
+    const stripPanHandlers = usePaneTabPanGestures({
+      barRef,
+      enabled: layout.isOverflowing && !disabled,
+      isRtl,
+      visibleCount: layout.visibleCount,
+      onPan: panTabs,
+    });
 
     const visibleTabs = useMemo(
       () => (layout.hiddenCount === 0 ? tabs : tabs.slice(layout.windowStart, layout.windowStart + layout.visibleCount)),
@@ -295,6 +474,8 @@ export const PaneTabBar: React.FC<PaneTabBarProps> = React.memo(
       const showActiveTopAccent = paneMode === "dual" && isActivePane;
       const closePillHoverBg = alpha(theme.palette.text.primary, isDark ? 0.14 : 0.08);
       const addHoverBg = alpha(theme.palette.text.primary, isDark ? 0.1 : 0.06);
+      const overflowPillBg = alpha(theme.palette.text.primary, isDark ? 0.09 : 0.06);
+      const overflowPillHoverBg = alpha(theme.palette.text.primary, isDark ? 0.18 : 0.12);
 
       return {
         trackBg,
@@ -304,6 +485,8 @@ export const PaneTabBar: React.FC<PaneTabBarProps> = React.memo(
         showActiveTopAccent,
         closePillHoverBg,
         addHoverBg,
+        overflowPillBg,
+        overflowPillHoverBg,
       };
     }, [isActivePane, paneMode, theme.palette.background.default, theme.palette.mode, theme.palette.text.primary]);
 
@@ -338,15 +521,18 @@ export const PaneTabBar: React.FC<PaneTabBarProps> = React.memo(
       };
     }, [measureBar]);
 
-    const closeMenu = useCallback(
-      (restoreFocus: boolean) => {
-        setMenuAnchorEl(null);
-        if (restoreFocus) {
-          onRestoreFocus?.();
-        }
-      },
-      [onRestoreFocus]
-    );
+    const closeMenu = useCallback((restoreFocus: boolean) => {
+      restoreFocusAfterMenuRef.current = restoreFocus;
+      setMenuAnchorEl(null);
+    }, []);
+
+    // Restore focus only after the menu closes. While it is open, its focus trap takes focus back.
+    useEffect(() => {
+      if (!menuAnchorEl && restoreFocusAfterMenuRef.current) {
+        restoreFocusAfterMenuRef.current = false;
+        onRestoreFocus?.();
+      }
+    }, [menuAnchorEl, onRestoreFocus]);
 
     // Dismiss the popover cleanly if controls become disabled or the user closes down from multiple tabs to a single remaining tab.
     useEffect(() => {
@@ -358,12 +544,25 @@ export const PaneTabBar: React.FC<PaneTabBarProps> = React.memo(
       }
     }, [closeMenu, disabled, menuAnchorEl, showMenuButton, tabs.length]);
 
+    useEffect(() => {
+      if (handledOpenAllTabsTokenRef.current === openAllTabsToken) {
+        return;
+      }
+      handledOpenAllTabsTokenRef.current = openAllTabsToken;
+      if (!disabled && allTabsButtonRef.current) {
+        setFocusedMenuIndex(selectedIndex);
+        setMenuAnchorEl(allTabsButtonRef.current);
+      }
+    }, [disabled, openAllTabsToken, selectedIndex]);
+
     const revealMenuButton = useCallback((button: HTMLButtonElement) => {
       const listEl = menuListRef.current;
       const rowEl = button.parentElement;
       if (listEl && rowEl && listEl.clientHeight > 0) {
-        const rowTop = rowEl.offsetTop;
-        const rowBottom = rowTop + rowEl.offsetHeight;
+        const previousEl = rowEl.previousElementSibling;
+        const sectionLabelEl = previousEl instanceof HTMLElement && previousEl.getAttribute("role") === "presentation" ? previousEl : null;
+        const rowTop = (sectionLabelEl ?? rowEl).offsetTop;
+        const rowBottom = rowEl.offsetTop + rowEl.offsetHeight;
         if (rowBottom > listEl.scrollTop + listEl.clientHeight) {
           listEl.scrollTop = rowBottom - listEl.clientHeight;
         } else if (rowTop < listEl.scrollTop) {
@@ -531,9 +730,67 @@ export const PaneTabBar: React.FC<PaneTabBarProps> = React.memo(
       layout.hiddenCount > 0
         ? t("fileBrowser.tabs.allTabsOverflowAriaLabel", { total: tabs.length, hidden: layout.hiddenCount })
         : t("fileBrowser.tabs.allTabsAriaLabel", { total: tabs.length });
+    const allTabsTooltip = withShortcut({ ...PANE_SHORTCUTS.ALL_TABS, description: allTabsLabel });
+    const allTabsActiveBg = layout.isOverflowing ? colors.overflowPillHoverBg : colors.addHoverBg;
+    const hiddenCountLabel =
+      layout.hiddenCount > PANE_TAB_BAR.MENU_OVERFLOW_COUNT_CAP ? `${PANE_TAB_BAR.MENU_OVERFLOW_COUNT_CAP}+` : `+${layout.hiddenCount}`;
+    const stepEarlierLabel =
+      layout.hiddenBefore > 0
+        ? t("fileBrowser.tabs.stepEarlierAriaLabel", { count: layout.hiddenBefore })
+        : t("fileBrowser.tabs.stepEarlierAtStartAriaLabel");
+    const stepLaterLabel =
+      layout.hiddenAfter > 0
+        ? t("fileBrowser.tabs.stepLaterAriaLabel", { count: layout.hiddenAfter })
+        : t("fileBrowser.tabs.stepLaterAtEndAriaLabel");
+    const menuHeaderLabel = layout.isOverflowing
+      ? t("fileBrowser.tabs.menuHeaderOverflow", { total: tabs.length, hidden: layout.hiddenCount })
+      : t("fileBrowser.tabs.menuHeaderCount", { count: tabs.length });
 
-    const controlHeightPx = useTouchControls ? barHeightPx - PANE_TAB_BAR.BAR_TOP_INSET_PX : addButtonSizePx;
+    const getMenuSectionLabel = (index: number): string | null => {
+      if (!layout.isOverflowing) {
+        return null;
+      }
+      if (index === layout.windowStart) {
+        return t("fileBrowser.tabs.menuSectionVisible");
+      }
+      if (index === 0) {
+        return t("fileBrowser.tabs.menuSectionHiddenBefore");
+      }
+      return index === layout.windowStart + layout.visibleCount ? t("fileBrowser.tabs.menuSectionHiddenAfter") : null;
+    };
+
+    const barContentHeightPx = barHeightPx - PANE_TAB_BAR.BAR_TOP_INSET_PX;
+    const controlHeightPx = useTouchControls ? barContentHeightPx : addButtonSizePx;
     const menuRowMinHeightPx = useTouchControls ? PANE_TAB_BAR.MENU_ITEM_MIN_HEIGHT_TOUCH_PX : PANE_TAB_BAR.MENU_ITEM_MIN_HEIGHT_MOUSE_PX;
+
+    const stepButtonProps = {
+      disabled,
+      useTouchControls,
+      widthPx: stepButtonWidthPx,
+      heightPx: barContentHeightPx,
+      hoverBg: colors.addHoverBg,
+      onMouseDown: preventMouseFocus,
+    };
+
+    const renderEdgeFade = (side: "start" | "end") => (
+      <Box
+        aria-hidden="true"
+        data-testid={`pane-tab-fade-${side}-${paneId}`}
+        sx={{
+          position: "absolute",
+          top: 0,
+          // Keep the 1 px divider below the tabs visible.
+          bottom: "1px",
+          [side === "start" ? "insetInlineStart" : "insetInlineEnd"]: 0,
+          width: `${PANE_TAB_BAR.STRIP_OVERFLOW_FADE_WIDTH_PX}px`,
+          background: `linear-gradient(${isRtl ? "to left" : "to right"}, ${
+            side === "start" ? `${colors.trackBg}, transparent` : `transparent, ${colors.trackBg}`
+          })`,
+          pointerEvents: "none",
+          zIndex: 3,
+        }}
+      />
+    );
 
     return (
       <>
@@ -570,7 +827,7 @@ export const PaneTabBar: React.FC<PaneTabBarProps> = React.memo(
             },
           }}
         >
-          {/* Leading All Tabs menu button (`⌄`) to the left of the tabs, matching modern Chrome */}
+          {/* Leading All Tabs menu button (`⌄`, or `+N ⌄` when tabs are hidden) */}
           {showMenuButton && (
             <Box
               sx={{
@@ -586,10 +843,11 @@ export const PaneTabBar: React.FC<PaneTabBarProps> = React.memo(
                 zIndex: 1,
               }}
             >
-              <Tooltip title={disabled || isMenuOpen ? "" : allTabsLabel} disableFocusListener disableTouchListener enterDelay={400}>
+              <Tooltip title={disabled || isMenuOpen ? "" : allTabsTooltip} disableFocusListener disableTouchListener enterDelay={400}>
                 <Box
                   component="button"
                   type="button"
+                  ref={allTabsButtonRef}
                   data-testid={`pane-tab-all-tabs-${paneId}`}
                   data-hidden-count={layout.hiddenCount}
                   tabIndex={-1}
@@ -610,20 +868,22 @@ export const PaneTabBar: React.FC<PaneTabBarProps> = React.memo(
                     borderRadius: 1.5,
                     margin: 0,
                     padding: 0,
-                    width: `${menuButtonSizePx}px`,
-                    minWidth: `${menuButtonSizePx}px`,
+                    width: `${menuButtonWidthPx}px`,
+                    minWidth: `${menuButtonWidthPx}px`,
                     height: `${controlHeightPx}px`,
                     display: "inline-flex",
                     alignItems: "center",
                     justifyContent: "center",
-                    bgcolor: isMenuOpen ? colors.addHoverBg : "transparent",
+                    gap: `${PANE_TAB_BAR.MENU_OVERFLOW_GAP_PX}px`,
+                    bgcolor: isMenuOpen ? allTabsActiveBg : layout.isOverflowing ? colors.overflowPillBg : "transparent",
                     color: isMenuOpen ? "text.primary" : "text.secondary",
+                    fontFamily: theme.typography.fontFamily,
                     cursor: disabled ? "default" : "pointer",
                     ...(!useTouchControls && !disabled
                       ? {
                           [FINE_POINTER_HOVER_MEDIA]: {
                             "&:hover": {
-                              bgcolor: colors.addHoverBg,
+                              bgcolor: allTabsActiveBg,
                               color: "text.primary",
                             },
                           },
@@ -632,7 +892,7 @@ export const PaneTabBar: React.FC<PaneTabBarProps> = React.memo(
                     ...(!disabled
                       ? {
                           "&:active": {
-                            bgcolor: colors.addHoverBg,
+                            bgcolor: allTabsActiveBg,
                             color: "text.primary",
                           },
                         }
@@ -642,6 +902,22 @@ export const PaneTabBar: React.FC<PaneTabBarProps> = React.memo(
                     },
                   }}
                 >
+                  {layout.isOverflowing && (
+                    <Box
+                      component="span"
+                      // In right-to-left text, the plus sign would move behind the number.
+                      dir="ltr"
+                      data-testid={`pane-tab-hidden-count-${paneId}`}
+                      sx={{
+                        fontSize: PANE_TAB_BAR.MENU_OVERFLOW_COUNT_FONT_SIZE_REM,
+                        fontWeight: 600,
+                        fontVariantNumeric: "tabular-nums",
+                        lineHeight: 1,
+                      }}
+                    >
+                      {hiddenCountLabel}
+                    </Box>
+                  )}
                   <KeyboardArrowDownIcon
                     aria-hidden="true"
                     sx={{
@@ -655,278 +931,317 @@ export const PaneTabBar: React.FC<PaneTabBarProps> = React.memo(
             </Box>
           )}
 
+          {layout.showStepButtons && (
+            <TabStepButton
+              {...stepButtonProps}
+              testId={`pane-tab-step-start-${paneId}`}
+              label={stepEarlierLabel}
+              pointsLeft={!isRtl}
+              atEnd={layout.hiddenBefore === 0}
+              leadsToSelectedTab={selectedIndex < layout.windowStart}
+              onStep={() => panTabs(-1)}
+            />
+          )}
+
           {/* Clamped, non-scrolling tab strip — shrinks tabs proportionally and renders only whole tabs */}
           <Box
-            data-testid={`pane-tab-strip-${paneId}`}
-            tabIndex={-1}
+            data-testid={`pane-tab-strip-wrapper-${paneId}`}
             sx={{
+              position: "relative",
               display: "flex",
-              alignItems: "stretch",
-              flex: layout.hiddenCount > 0 ? "1 1 auto" : "0 1 auto",
+              flex: layout.isOverflowing ? "1 1 auto" : "0 1 auto",
               minWidth: 0,
               maxWidth:
                 layout.availableStripWidthPx > 0 ? `${layout.availableStripWidthPx}px` : `calc(100% - ${layout.fixedChromeWidthPx}px)`,
               height: "100%",
-              gap: `${PANE_TAB_BAR.TAB_GAP_PX}px`,
-              overflow: "hidden",
               zIndex: 1,
-              "&:focus": {
-                outline: "none",
-              },
             }}
           >
-            {visibleTabs.map((tab, visibleIndex) => {
-              const tabIndex = layout.windowStart + visibleIndex;
-              const meta = resolvedTabMeta[tabIndex];
-              if (!meta) {
-                return null;
-              }
+            <Box
+              data-testid={`pane-tab-strip-${paneId}`}
+              tabIndex={-1}
+              {...stripPanHandlers}
+              sx={{
+                display: "flex",
+                alignItems: "stretch",
+                flex: layout.isOverflowing ? "1 1 auto" : "0 1 auto",
+                minWidth: 0,
+                height: "100%",
+                gap: `${PANE_TAB_BAR.TAB_GAP_PX}px`,
+                overflow: "hidden",
+                touchAction: layout.isOverflowing ? "pan-y pinch-zoom" : undefined,
+                "&:focus": {
+                  outline: "none",
+                },
+              }}
+            >
+              {visibleTabs.map((tab, visibleIndex) => {
+                const tabIndex = layout.windowStart + visibleIndex;
+                const meta = resolvedTabMeta[tabIndex];
+                if (!meta) {
+                  return null;
+                }
 
-              const { displayLabel, fullLocation, selectAriaLabel, closeAriaLabel } = meta;
-              const isSelected = tab.id === selectedTabId;
-              const isHovered = !useTouchControls && hoveredTabId === tab.id;
-              const nextTab = visibleTabs[visibleIndex + 1];
-              const isNextSelected = nextTab?.id === selectedTabId;
-              const isNextHovered = !useTouchControls && nextTab !== undefined && hoveredTabId === nextTab.id;
-              const showTrailingSeparator =
-                !isSelected && !isNextSelected && !isHovered && !isNextHovered && visibleIndex < visibleTabs.length - 1;
-              const tabCurrentBg = isSelected ? colors.selectedBg : isHovered ? colors.unselectedHoverBg : colors.unselectedBg;
-              const canClose = isClosable && tab.id !== lastFolderTabId;
-              const showCloseOverlay = canClose && !disabled && (useTouchControls || isHovered);
+                const { displayLabel, fullLocation, selectAriaLabel, closeAriaLabel } = meta;
+                const isSelected = tab.id === selectedTabId;
+                const isHovered = !useTouchControls && hoveredTabId === tab.id;
+                const nextTab = visibleTabs[visibleIndex + 1];
+                const isNextSelected = nextTab?.id === selectedTabId;
+                const isNextHovered = !useTouchControls && nextTab !== undefined && hoveredTabId === nextTab.id;
+                const showTrailingSeparator =
+                  !isSelected && !isNextSelected && !isHovered && !isNextHovered && visibleIndex < visibleTabs.length - 1;
+                const tabCurrentBg = isSelected ? colors.selectedBg : isHovered ? colors.unselectedHoverBg : colors.unselectedBg;
+                const canClose = isClosable && tab.id !== lastFolderTabId;
+                const showCloseOverlay = canClose && !disabled && (useTouchControls || isHovered);
 
-              return (
-                <Box
-                  key={tab.id}
-                  data-testid={`pane-tab-item-${paneId}-${tabIndex}`}
-                  data-tab-id={tab.id}
-                  data-selected={isSelected ? "true" : "false"}
-                  onMouseDown={preventMouseFocus}
-                  onAuxClick={(event) => handleMiddleClickClose(event, tab.id)}
-                  onPointerEnter={(event) => {
-                    if (event.pointerType === "mouse" && !useTouchControls) {
-                      setHoveredTabId(tab.id);
-                    }
-                  }}
-                  onPointerLeave={(event) => {
-                    if (event.pointerType === "mouse") {
-                      setHoveredTabId((current) => (current === tab.id ? null : current));
-                    }
-                  }}
-                  sx={{
-                    position: "relative",
-                    display: "inline-flex",
-                    alignItems: "stretch",
-                    flex: layout.hiddenCount > 0 ? "1 1 0" : "0 1 auto",
-                    minWidth: `${layout.effectiveMinTabWidthPx}px`,
-                    maxWidth: `${layout.effectiveMaxTabWidthPx}px`,
-                    height: "100%",
-                    boxSizing: "border-box",
-                    overflow: "hidden",
-                    borderTopLeftRadius: `${PANE_TAB_BAR.TAB_TOP_RADIUS_PX}px`,
-                    borderTopRightRadius: `${PANE_TAB_BAR.TAB_TOP_RADIUS_PX}px`,
-                    bgcolor: tabCurrentBg,
-                    zIndex: isSelected ? 2 : 1,
-                    "&::before": {
-                      content: '""',
-                      position: "absolute",
-                      inset: 0,
+                return (
+                  <Box
+                    key={tab.id}
+                    data-testid={`pane-tab-item-${paneId}-${tabIndex}`}
+                    data-tab-id={tab.id}
+                    data-selected={isSelected ? "true" : "false"}
+                    onMouseDown={preventMouseFocus}
+                    onAuxClick={(event) => handleMiddleClickClose(event, tab.id)}
+                    onPointerEnter={(event) => {
+                      if (event.pointerType === "mouse" && !useTouchControls) {
+                        setHoveredTabId(tab.id);
+                      }
+                    }}
+                    onPointerLeave={(event) => {
+                      if (event.pointerType === "mouse") {
+                        setHoveredTabId((current) => (current === tab.id ? null : current));
+                      }
+                    }}
+                    sx={{
+                      position: "relative",
+                      display: "inline-flex",
+                      alignItems: "stretch",
+                      flex: layout.hiddenCount > 0 ? "1 1 0" : "0 1 auto",
+                      minWidth: `${layout.effectiveMinTabWidthPx}px`,
+                      maxWidth: `${layout.effectiveMaxTabWidthPx}px`,
+                      height: "100%",
                       boxSizing: "border-box",
+                      overflow: "hidden",
                       borderTopLeftRadius: `${PANE_TAB_BAR.TAB_TOP_RADIUS_PX}px`,
                       borderTopRightRadius: `${PANE_TAB_BAR.TAB_TOP_RADIUS_PX}px`,
-                      borderInline: isSelected ? `1px solid ${theme.palette.divider}` : "none",
-                      borderTop: isSelected
-                        ? colors.showActiveTopAccent
-                          ? `2px solid ${theme.palette.primary.main}`
-                          : `1px solid ${theme.palette.divider}`
-                        : "none",
-                      borderBottom: isSelected ? `1px solid ${colors.selectedBg}` : `1px solid ${theme.palette.divider}`,
-                      pointerEvents: "none",
-                      zIndex: 2,
-                    },
-                    ...(showTrailingSeparator
-                      ? {
-                          "&::after": {
-                            content: '""',
-                            position: "absolute",
-                            insetInlineEnd: 0,
-                            top: "50%",
-                            transform: "translateY(-50%)",
-                            width: "1px",
-                            height: `${PANE_TAB_BAR.UNSELECTED_DIVIDER_HEIGHT_PX}px`,
-                            bgcolor: "divider",
-                            pointerEvents: "none",
-                            zIndex: 2,
-                          },
-                        }
-                      : {}),
-                  }}
-                >
-                  <Tooltip title={disabled ? "" : fullLocation} disableFocusListener disableTouchListener enterDelay={400}>
-                    <Box
-                      component="button"
-                      type="button"
-                      tabIndex={-1}
-                      aria-pressed={isSelected}
-                      aria-label={selectAriaLabel}
-                      disabled={disabled}
-                      onMouseDown={preventMouseFocus}
-                      onClick={() => {
-                        onSelectTab(tab.id);
-                      }}
-                      sx={{
-                        position: "relative",
-                        zIndex: 0,
-                        appearance: "none",
-                        border: 0,
-                        margin: 0,
-                        paddingBlock: 0,
-                        paddingInline: `${titleInlinePaddingPx}px`,
-                        width: "100%",
-                        minWidth: 0,
-                        height: "100%",
-                        display: "flex",
-                        alignItems: "center",
-                        justifyContent: "flex-start",
-                        bgcolor: "transparent",
-                        color: isSelected || isHovered ? "text.primary" : "text.secondary",
-                        fontFamily: theme.typography.fontFamily,
-                        fontSize: PANE_TAB_BAR.TAB_FONT_SIZE_REM,
-                        fontWeight: isSelected ? 600 : 400,
-                        lineHeight: 1.25,
-                        cursor: disabled ? "default" : "pointer",
-                        textAlign: "start",
-                        "&:focus": {
-                          outline: "none",
-                        },
-                      }}
-                    >
-                      <bdi
-                        dir="auto"
-                        style={{
-                          display: "block",
-                          minWidth: 0,
-                          maxWidth: "100%",
-                          overflow: "hidden",
-                          textOverflow: "ellipsis",
-                          whiteSpace: "nowrap",
-                        }}
-                      >
-                        {displayLabel}
-                      </bdi>
-                    </Box>
-                  </Tooltip>
-
-                  {canClose && (
-                    <Box
-                      data-testid={`pane-tab-close-overlay-${paneId}-${tabIndex}`}
-                      data-visible={showCloseOverlay ? "true" : "false"}
-                      sx={{
+                      bgcolor: tabCurrentBg,
+                      zIndex: isSelected ? 2 : 1,
+                      "&::before": {
+                        content: '""',
                         position: "absolute",
-                        insetInlineEnd: 0,
-                        top: 0,
-                        bottom: 0,
-                        zIndex: 1,
-                        display: "flex",
-                        alignItems: "stretch",
+                        inset: 0,
+                        boxSizing: "border-box",
+                        borderTopLeftRadius: `${PANE_TAB_BAR.TAB_TOP_RADIUS_PX}px`,
+                        borderTopRightRadius: `${PANE_TAB_BAR.TAB_TOP_RADIUS_PX}px`,
+                        borderInline: isSelected ? `1px solid ${theme.palette.divider}` : "none",
+                        borderTop: isSelected
+                          ? colors.showActiveTopAccent
+                            ? `2px solid ${theme.palette.primary.main}`
+                            : `1px solid ${theme.palette.divider}`
+                          : "none",
+                        borderBottom: isSelected ? `1px solid ${colors.selectedBg}` : `1px solid ${theme.palette.divider}`,
                         pointerEvents: "none",
-                        opacity: showCloseOverlay ? 1 : 0,
-                      }}
-                    >
-                      <Box
-                        aria-hidden="true"
-                        sx={{
-                          width: `${PANE_TAB_BAR.CLOSE_OVERLAY_FADE_WIDTH_PX}px`,
-                          height: "100%",
-                          background: `linear-gradient(${isRtl ? "to left" : "to right"}, transparent, ${tabCurrentBg})`,
-                          pointerEvents: "none",
-                        }}
-                      />
-                      <Tooltip
-                        title={showCloseOverlay ? (isSelected ? closeTabTooltip : closeBackgroundTabTooltip) : ""}
-                        describeChild
-                        disableFocusListener
-                        disableTouchListener
-                        disableInteractive
-                        enterDelay={400}
-                      >
-                        <Box
-                          component="button"
-                          type="button"
-                          tabIndex={-1}
-                          aria-label={closeAriaLabel}
-                          disabled={disabled}
-                          onMouseDown={preventMouseFocus}
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            if (event.detail > 0 && !showCloseOverlay) {
-                              return;
-                            }
-                            onCloseTab(tab.id);
-                          }}
-                          sx={{
-                            appearance: "none",
-                            border: 0,
-                            margin: 0,
-                            padding: 0,
-                            width: `${closeTargetPx}px`,
-                            minWidth: `${closeTargetPx}px`,
-                            height: "100%",
-                            display: "inline-flex",
-                            alignItems: "center",
-                            justifyContent: "center",
-                            bgcolor: tabCurrentBg,
-                            color: isSelected ? "text.primary" : "text.secondary",
-                            cursor: disabled ? "default" : "pointer",
-                            pointerEvents: showCloseOverlay ? "auto" : "none",
-                            ...(!useTouchControls && !disabled
-                              ? {
-                                  [FINE_POINTER_HOVER_MEDIA]: {
-                                    "&:hover": {
-                                      color: "text.primary",
-                                    },
-                                    "&:hover .pane-tab-close-pill": {
-                                      bgcolor: colors.closePillHoverBg,
-                                    },
-                                  },
-                                }
-                              : {}),
-                            ...(!disabled
-                              ? {
-                                  "&:active": {
-                                    color: "text.primary",
-                                  },
-                                  "&:active .pane-tab-close-pill": {
-                                    bgcolor: colors.closePillHoverBg,
-                                  },
-                                }
-                              : {}),
-                            "&:focus": {
-                              outline: "none",
+                        zIndex: 2,
+                      },
+                      ...(showTrailingSeparator
+                        ? {
+                            "&::after": {
+                              content: '""',
+                              position: "absolute",
+                              insetInlineEnd: 0,
+                              top: "50%",
+                              transform: "translateY(-50%)",
+                              width: "1px",
+                              height: `${PANE_TAB_BAR.UNSELECTED_DIVIDER_HEIGHT_PX}px`,
+                              bgcolor: "divider",
+                              pointerEvents: "none",
+                              zIndex: 2,
                             },
+                          }
+                        : {}),
+                    }}
+                  >
+                    <Tooltip title={disabled ? "" : fullLocation} disableFocusListener disableTouchListener enterDelay={400}>
+                      <Box
+                        component="button"
+                        type="button"
+                        tabIndex={-1}
+                        aria-pressed={isSelected}
+                        aria-label={selectAriaLabel}
+                        disabled={disabled}
+                        onMouseDown={preventMouseFocus}
+                        onClick={() => {
+                          onSelectTab(tab.id);
+                        }}
+                        sx={{
+                          position: "relative",
+                          zIndex: 0,
+                          appearance: "none",
+                          border: 0,
+                          margin: 0,
+                          paddingBlock: 0,
+                          paddingInline: `${titleInlinePaddingPx}px`,
+                          width: "100%",
+                          minWidth: 0,
+                          height: "100%",
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "flex-start",
+                          bgcolor: "transparent",
+                          color: isSelected || isHovered ? "text.primary" : "text.secondary",
+                          fontFamily: theme.typography.fontFamily,
+                          fontSize: PANE_TAB_BAR.TAB_FONT_SIZE_REM,
+                          fontWeight: isSelected ? 600 : 400,
+                          lineHeight: 1.25,
+                          cursor: disabled ? "default" : "pointer",
+                          textAlign: "start",
+                          "&:focus": {
+                            outline: "none",
+                          },
+                        }}
+                      >
+                        <bdi
+                          dir="auto"
+                          style={{
+                            display: "block",
+                            minWidth: 0,
+                            maxWidth: "100%",
+                            overflow: "hidden",
+                            textOverflow: "ellipsis",
+                            whiteSpace: "nowrap",
                           }}
                         >
+                          {displayLabel}
+                        </bdi>
+                      </Box>
+                    </Tooltip>
+
+                    {canClose && (
+                      <Box
+                        data-testid={`pane-tab-close-overlay-${paneId}-${tabIndex}`}
+                        data-visible={showCloseOverlay ? "true" : "false"}
+                        sx={{
+                          position: "absolute",
+                          insetInlineEnd: 0,
+                          top: 0,
+                          bottom: 0,
+                          zIndex: 1,
+                          display: "flex",
+                          alignItems: "stretch",
+                          pointerEvents: "none",
+                          opacity: showCloseOverlay ? 1 : 0,
+                        }}
+                      >
+                        <Box
+                          aria-hidden="true"
+                          sx={{
+                            width: `${PANE_TAB_BAR.CLOSE_OVERLAY_FADE_WIDTH_PX}px`,
+                            height: "100%",
+                            background: `linear-gradient(${isRtl ? "to left" : "to right"}, transparent, ${tabCurrentBg})`,
+                            pointerEvents: "none",
+                          }}
+                        />
+                        <Tooltip
+                          title={showCloseOverlay ? (isSelected ? closeTabTooltip : closeBackgroundTabTooltip) : ""}
+                          describeChild
+                          disableFocusListener
+                          disableTouchListener
+                          disableInteractive
+                          enterDelay={400}
+                        >
                           <Box
-                            component="span"
-                            className="pane-tab-close-pill"
+                            component="button"
+                            type="button"
+                            tabIndex={-1}
+                            aria-label={closeAriaLabel}
+                            disabled={disabled}
+                            onMouseDown={preventMouseFocus}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              if (event.detail > 0 && !showCloseOverlay) {
+                                return;
+                              }
+                              onCloseTab(tab.id);
+                            }}
                             sx={{
-                              width: `${closePillSizePx}px`,
-                              height: `${closePillSizePx}px`,
-                              borderRadius: "4px",
+                              appearance: "none",
+                              border: 0,
+                              margin: 0,
+                              padding: 0,
+                              width: `${closeTargetPx}px`,
+                              minWidth: `${closeTargetPx}px`,
+                              height: "100%",
                               display: "inline-flex",
                               alignItems: "center",
                               justifyContent: "center",
+                              bgcolor: tabCurrentBg,
+                              color: isSelected ? "text.primary" : "text.secondary",
+                              cursor: disabled ? "default" : "pointer",
+                              pointerEvents: showCloseOverlay ? "auto" : "none",
+                              ...(!useTouchControls && !disabled
+                                ? {
+                                    [FINE_POINTER_HOVER_MEDIA]: {
+                                      "&:hover": {
+                                        color: "text.primary",
+                                      },
+                                      "&:hover .pane-tab-close-pill": {
+                                        bgcolor: colors.closePillHoverBg,
+                                      },
+                                    },
+                                  }
+                                : {}),
+                              ...(!disabled
+                                ? {
+                                    "&:active": {
+                                      color: "text.primary",
+                                    },
+                                    "&:active .pane-tab-close-pill": {
+                                      bgcolor: colors.closePillHoverBg,
+                                    },
+                                  }
+                                : {}),
+                              "&:focus": {
+                                outline: "none",
+                              },
                             }}
                           >
-                            <CloseIcon aria-hidden="true" sx={{ fontSize: `${PANE_TAB_BAR.CLOSE_ICON_FONT_SIZE_PX}px` }} />
+                            <Box
+                              component="span"
+                              className="pane-tab-close-pill"
+                              sx={{
+                                width: `${closePillSizePx}px`,
+                                height: `${closePillSizePx}px`,
+                                borderRadius: "4px",
+                                display: "inline-flex",
+                                alignItems: "center",
+                                justifyContent: "center",
+                              }}
+                            >
+                              <CloseIcon aria-hidden="true" sx={{ fontSize: `${PANE_TAB_BAR.CLOSE_ICON_FONT_SIZE_PX}px` }} />
+                            </Box>
                           </Box>
-                        </Box>
-                      </Tooltip>
-                    </Box>
-                  )}
-                </Box>
-              );
-            })}
+                        </Tooltip>
+                      </Box>
+                    )}
+                  </Box>
+                );
+              })}
+            </Box>
+            {layout.hiddenBefore > 0 && renderEdgeFade("start")}
+            {layout.hiddenAfter > 0 && renderEdgeFade("end")}
           </Box>
+
+          {layout.showStepButtons && (
+            <TabStepButton
+              {...stepButtonProps}
+              testId={`pane-tab-step-end-${paneId}`}
+              label={stepLaterLabel}
+              pointsLeft={isRtl}
+              atEnd={layout.hiddenAfter === 0}
+              leadsToSelectedTab={selectedIndex >= layout.windowStart + layout.visibleCount}
+              onStep={() => panTabs(1)}
+            />
+          )}
 
           {/* Persistent Add button immediately after the visible tabs */}
           <Box
@@ -1034,6 +1349,19 @@ export const PaneTabBar: React.FC<PaneTabBarProps> = React.memo(
           }}
         >
           <Box
+            data-testid={`pane-tab-menu-header-${paneId}`}
+            sx={{
+              px: 2,
+              py: 0.75,
+              borderBottom: 1,
+              borderColor: "divider",
+              color: "text.secondary",
+              typography: "caption",
+            }}
+          >
+            {menuHeaderLabel}
+          </Box>
+          <Box
             ref={handleMenuListRef}
             role="list"
             aria-label={groupAriaLabel}
@@ -1049,178 +1377,215 @@ export const PaneTabBar: React.FC<PaneTabBarProps> = React.memo(
             {resolvedTabMeta.map(({ tab, displayLabel, fullLocation, selectAriaLabel, closeAriaLabel }, index) => {
               const isSelected = tab.id === selectedTabId;
               const isFocusedRow = index === safeFocusedMenuIndex;
+              const sectionLabel = getMenuSectionLabel(index);
               return (
-                <Box
-                  key={tab.id}
-                  role="listitem"
-                  data-testid={`pane-tab-menu-item-${paneId}-${index}`}
-                  data-selected={isSelected ? "true" : "false"}
-                  data-focused={isFocusedRow ? "true" : "false"}
-                  onMouseEnter={() => {
-                    setFocusedMenuIndex(index);
-                    menuSelectRefs.current.get(tab.id)?.focus({ preventScroll: true });
-                  }}
-                  onAuxClick={(event) => handleMiddleClickClose(event, tab.id)}
-                  sx={{
-                    position: "relative",
-                    display: "flex",
-                    alignItems: "stretch",
-                    minHeight: `${menuRowMinHeightPx}px`,
-                    bgcolor: isFocusedRow ? "action.selected" : "transparent",
-                  }}
-                >
+                <React.Fragment key={tab.id}>
+                  {sectionLabel && (
+                    <Box
+                      role="presentation"
+                      data-testid={`pane-tab-menu-section-${paneId}-${index}`}
+                      sx={{
+                        px: 2,
+                        pt: 0.75,
+                        pb: 0.25,
+                        ...(index > 0 ? { mt: 0.5, borderTop: 1, borderColor: "divider" } : {}),
+                        color: "text.secondary",
+                        fontSize: PANE_TAB_BAR.MENU_SECTION_FONT_SIZE_REM,
+                        fontWeight: 600,
+                        lineHeight: 1.4,
+                      }}
+                    >
+                      {sectionLabel}
+                    </Box>
+                  )}
                   <Box
-                    component="button"
-                    type="button"
-                    ref={(node: HTMLButtonElement | null) => {
-                      if (node) {
-                        menuSelectRefs.current.set(tab.id, node);
-                      } else {
-                        menuSelectRefs.current.delete(tab.id);
-                      }
-                    }}
-                    aria-label={selectAriaLabel}
-                    aria-current={isSelected ? "true" : undefined}
-                    onFocus={() => {
+                    role="listitem"
+                    data-testid={`pane-tab-menu-item-${paneId}-${index}`}
+                    data-selected={isSelected ? "true" : "false"}
+                    data-focused={isFocusedRow ? "true" : "false"}
+                    onMouseEnter={() => {
                       setFocusedMenuIndex(index);
+                      menuSelectRefs.current.get(tab.id)?.focus({ preventScroll: true });
                     }}
-                    onClick={() => {
-                      onSelectTab(tab.id);
-                      closeMenu(true);
-                    }}
+                    onAuxClick={(event) => handleMiddleClickClose(event, tab.id)}
                     sx={{
-                      appearance: "none",
-                      border: 0,
-                      margin: 0,
-                      paddingBlock: 0.75,
-                      paddingInlineStart: 2,
-                      paddingInlineEnd: isClosable && tab.id !== lastFolderTabId ? 0.5 : 2,
-                      flex: "1 1 auto",
-                      minWidth: 0,
+                      position: "relative",
                       display: "flex",
-                      flexDirection: "column",
-                      alignItems: "flex-start",
-                      justifyContent: "center",
-                      gap: 0.125,
-                      bgcolor: "transparent",
-                      color: "text.primary",
-                      fontFamily: theme.typography.fontFamily,
-                      textAlign: "start",
-                      cursor: "pointer",
-                      outline: "none",
-                      "&:focus": {
-                        outline: "none",
-                      },
+                      alignItems: "stretch",
+                      minHeight: `${menuRowMinHeightPx}px`,
+                      bgcolor: isFocusedRow ? "action.selected" : "transparent",
                     }}
                   >
-                    <bdi
-                      dir="auto"
-                      style={{
-                        display: "block",
-                        width: "100%",
-                        overflow: "hidden",
-                        textOverflow: "ellipsis",
-                        whiteSpace: "nowrap",
-                        fontSize: PANE_TAB_BAR.TAB_FONT_SIZE_REM,
-                        fontWeight: isSelected ? 600 : 400,
-                        lineHeight: 1.3,
-                      }}
-                    >
-                      {displayLabel}
-                    </bdi>
-                    <Box
-                      component="span"
-                      title={fullLocation}
-                      sx={{
-                        display: "block",
-                        width: "100%",
-                        color: "text.secondary",
-                        fontSize: PANE_TAB_BAR.MENU_LOCATION_FONT_SIZE_REM,
-                        fontWeight: 400,
-                        lineHeight: 1.25,
-                        overflow: "hidden",
-                        textOverflow: "ellipsis",
-                        whiteSpace: "nowrap",
-                      }}
-                    >
-                      <bdi dir="auto">{fullLocation}</bdi>
-                    </Box>
-                  </Box>
-
-                  {isClosable && tab.id !== lastFolderTabId && (
-                    <Tooltip
-                      title={closeMenuTabTooltip}
-                      describeChild
-                      disableFocusListener
-                      disableTouchListener
-                      disableInteractive
-                      enterDelay={400}
-                    >
+                    {isSelected && (
                       <Box
-                        component="button"
-                        type="button"
-                        data-testid={`pane-tab-menu-close-${paneId}-${index}`}
-                        tabIndex={-1}
-                        aria-label={closeAriaLabel}
-                        onMouseDown={preventMouseFocus}
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          onCloseTab(tab.id);
-                        }}
+                        aria-hidden="true"
+                        data-testid={`pane-tab-menu-selected-accent-${paneId}`}
                         sx={{
-                          appearance: "none",
-                          border: 0,
-                          margin: 0,
-                          padding: 0,
-                          flex: `0 0 ${useTouchControls ? PANE_TAB_BAR.CONTROL_TARGET_TOUCH_PX : 34}px`,
-                          width: `${useTouchControls ? PANE_TAB_BAR.CONTROL_TARGET_TOUCH_PX : 34}px`,
-                          display: "inline-flex",
-                          alignItems: "center",
-                          justifyContent: "center",
-                          bgcolor: "transparent",
-                          color: "text.secondary",
-                          cursor: "pointer",
-                          ...(!useTouchControls
-                            ? {
-                                [FINE_POINTER_HOVER_MEDIA]: {
-                                  "&:hover": {
-                                    color: "text.primary",
-                                  },
-                                  "&:hover .pane-tab-menu-close-pill": {
-                                    bgcolor: colors.closePillHoverBg,
-                                  },
-                                },
-                              }
-                            : {}),
-                          "&:active": {
-                            color: "text.primary",
-                          },
-                          "&:active .pane-tab-menu-close-pill": {
-                            bgcolor: colors.closePillHoverBg,
-                          },
-                          "&:focus": {
-                            outline: "none",
-                          },
+                          position: "absolute",
+                          insetInlineStart: 0,
+                          top: 0,
+                          bottom: 0,
+                          width: `${PANE_TAB_BAR.MENU_SELECTED_ACCENT_WIDTH_PX}px`,
+                          bgcolor: "primary.main",
+                          pointerEvents: "none",
+                        }}
+                      />
+                    )}
+                    <Box
+                      component="button"
+                      type="button"
+                      ref={(node: HTMLButtonElement | null) => {
+                        if (node) {
+                          menuSelectRefs.current.set(tab.id, node);
+                        } else {
+                          menuSelectRefs.current.delete(tab.id);
+                        }
+                      }}
+                      aria-label={selectAriaLabel}
+                      aria-current={isSelected ? "true" : undefined}
+                      onFocus={() => {
+                        setFocusedMenuIndex(index);
+                      }}
+                      onClick={() => {
+                        // Selecting the tab that is already active must also reveal it.
+                        setManualWindowStart(null);
+                        onSelectTab(tab.id);
+                        closeMenu(true);
+                      }}
+                      sx={{
+                        appearance: "none",
+                        border: 0,
+                        margin: 0,
+                        paddingBlock: 0.75,
+                        paddingInlineStart: 2,
+                        paddingInlineEnd: isClosable && tab.id !== lastFolderTabId ? 0.5 : 2,
+                        flex: "1 1 auto",
+                        minWidth: 0,
+                        display: "flex",
+                        flexDirection: "column",
+                        alignItems: "flex-start",
+                        justifyContent: "center",
+                        gap: 0.125,
+                        bgcolor: "transparent",
+                        color: "text.primary",
+                        fontFamily: theme.typography.fontFamily,
+                        textAlign: "start",
+                        cursor: "pointer",
+                        outline: "none",
+                        "&:focus": {
+                          outline: "none",
+                        },
+                      }}
+                    >
+                      <bdi
+                        dir="auto"
+                        style={{
+                          display: "block",
+                          width: "100%",
+                          overflow: "hidden",
+                          textOverflow: "ellipsis",
+                          whiteSpace: "nowrap",
+                          fontSize: PANE_TAB_BAR.TAB_FONT_SIZE_REM,
+                          fontWeight: isSelected ? 600 : 400,
+                          lineHeight: 1.3,
                         }}
                       >
+                        {displayLabel}
+                      </bdi>
+                      <Box
+                        component="span"
+                        title={fullLocation}
+                        sx={{
+                          display: "block",
+                          width: "100%",
+                          color: "text.secondary",
+                          fontSize: PANE_TAB_BAR.MENU_LOCATION_FONT_SIZE_REM,
+                          fontWeight: 400,
+                          lineHeight: 1.25,
+                          overflow: "hidden",
+                          textOverflow: "ellipsis",
+                          whiteSpace: "nowrap",
+                        }}
+                      >
+                        <bdi dir="auto">{fullLocation}</bdi>
+                      </Box>
+                    </Box>
+
+                    {isClosable && tab.id !== lastFolderTabId && (
+                      <Tooltip
+                        title={closeMenuTabTooltip}
+                        describeChild
+                        disableFocusListener
+                        disableTouchListener
+                        disableInteractive
+                        enterDelay={400}
+                      >
                         <Box
-                          component="span"
-                          className="pane-tab-menu-close-pill"
+                          component="button"
+                          type="button"
+                          data-testid={`pane-tab-menu-close-${paneId}-${index}`}
+                          tabIndex={-1}
+                          aria-label={closeAriaLabel}
+                          onMouseDown={preventMouseFocus}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            onCloseTab(tab.id);
+                          }}
                           sx={{
-                            width: `${closePillSizePx}px`,
-                            height: `${closePillSizePx}px`,
-                            borderRadius: "4px",
+                            appearance: "none",
+                            border: 0,
+                            margin: 0,
+                            padding: 0,
+                            flex: `0 0 ${useTouchControls ? PANE_TAB_BAR.CONTROL_TARGET_TOUCH_PX : 34}px`,
+                            width: `${useTouchControls ? PANE_TAB_BAR.CONTROL_TARGET_TOUCH_PX : 34}px`,
                             display: "inline-flex",
                             alignItems: "center",
                             justifyContent: "center",
+                            bgcolor: "transparent",
+                            color: "text.secondary",
+                            cursor: "pointer",
+                            ...(!useTouchControls
+                              ? {
+                                  [FINE_POINTER_HOVER_MEDIA]: {
+                                    "&:hover": {
+                                      color: "text.primary",
+                                    },
+                                    "&:hover .pane-tab-menu-close-pill": {
+                                      bgcolor: colors.closePillHoverBg,
+                                    },
+                                  },
+                                }
+                              : {}),
+                            "&:active": {
+                              color: "text.primary",
+                            },
+                            "&:active .pane-tab-menu-close-pill": {
+                              bgcolor: colors.closePillHoverBg,
+                            },
+                            "&:focus": {
+                              outline: "none",
+                            },
                           }}
                         >
-                          <CloseIcon aria-hidden="true" sx={{ fontSize: `${PANE_TAB_BAR.CLOSE_ICON_FONT_SIZE_PX}px` }} />
+                          <Box
+                            component="span"
+                            className="pane-tab-menu-close-pill"
+                            sx={{
+                              width: `${closePillSizePx}px`,
+                              height: `${closePillSizePx}px`,
+                              borderRadius: "4px",
+                              display: "inline-flex",
+                              alignItems: "center",
+                              justifyContent: "center",
+                            }}
+                          >
+                            <CloseIcon aria-hidden="true" sx={{ fontSize: `${PANE_TAB_BAR.CLOSE_ICON_FONT_SIZE_PX}px` }} />
+                          </Box>
                         </Box>
-                      </Box>
-                    </Tooltip>
-                  )}
-                </Box>
+                      </Tooltip>
+                    )}
+                  </Box>
+                </React.Fragment>
               );
             })}
           </Box>

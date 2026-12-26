@@ -1845,6 +1845,15 @@
       "newTab": "新建标签页",
       "allTabsAriaLabel": "所有标签页（{{total}} 个）",
       "allTabsOverflowAriaLabel": "所有标签页（{{total}} 个，其中 {{hidden}} 个已隐藏）",
+      "stepEarlierAriaLabel": "显示前面的标签页（{{count}} 个已隐藏）",
+      "stepEarlierAtStartAriaLabel": "前面没有隐藏的标签页",
+      "stepLaterAriaLabel": "显示后面的标签页（{{count}} 个已隐藏）",
+      "stepLaterAtEndAriaLabel": "后面没有隐藏的标签页",
+      "menuHeaderCount_other": "{{count}} 个标签页",
+      "menuHeaderOverflow": "{{total}} 个标签页 · {{hidden}} 个已隐藏",
+      "menuSectionHiddenBefore": "前面已隐藏",
+      "menuSectionVisible": "可见",
+      "menuSectionHiddenAfter": "后面已隐藏",
       "selectTabAriaLabel": "{{name}} — {{location}}",
       "closeTabAriaLabel": "关闭 {{name}} 标签页（{{location}}）",
       "closeTab": "关闭标签页",
@@ -1952,6 +1961,9 @@
         "nextTab": {
           "title": "下一个文件夹标签页"
         },
+        "allTabs": {
+          "title": "显示所有标签页"
+        },
         "copyToOtherPane": {
           "title": "复制到另一个窗格"
         },
@@ -2012,6 +2024,7 @@
       "nextTab": "选择下一个文件夹标签页",
       "newTab": "新建文件夹标签页",
       "closeTab": "关闭所选文件夹标签页",
+      "allTabs": "显示活动窗格中的所有标签页",
       "openLocationInNewTab": "在新的浏览器标签页中打开工作区",
       "matchLeftPaneLocation": "在左侧窗格打开右侧窗格的位置",
       "matchRightPaneLocation": "在右侧窗格打开左侧窗格的位置",

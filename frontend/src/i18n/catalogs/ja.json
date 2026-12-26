@@ -1508,6 +1508,9 @@
         "nextTab": {
           "title": "次のフォルダータブ"
         },
+        "allTabs": {
+          "title": "すべてのタブを表示"
+        },
         "copyToOtherPane": {
           "title": "もう一方のペインにコピー"
         },
@@ -1667,6 +1670,7 @@
       "nextTab": "次のフォルダータブを選択",
       "newTab": "新しいフォルダータブ",
       "closeTab": "選択中のフォルダータブを閉じる",
+      "allTabs": "アクティブなペインのすべてのタブを表示",
       "openLocationInNewTab": "ワークスペースを新しいブラウザータブで開く",
       "matchLeftPaneLocation": "左ペインの場所を右ペインに合わせる",
       "matchRightPaneLocation": "右ペインの場所を左ペインに合わせる",
@@ -1706,6 +1710,15 @@
       "newTab": "新しいタブ",
       "allTabsAriaLabel": "すべてのタブ（{{total}} 個）",
       "allTabsOverflowAriaLabel": "すべてのタブ（{{total}} 個、非表示 {{hidden}} 個）",
+      "stepEarlierAriaLabel": "前のタブを表示（非表示 {{count}} 個）",
+      "stepEarlierAtStartAriaLabel": "前に非表示のタブはありません",
+      "stepLaterAriaLabel": "後のタブを表示（非表示 {{count}} 個）",
+      "stepLaterAtEndAriaLabel": "後に非表示のタブはありません",
+      "menuHeaderCount_other": "{{count}} 個のタブ",
+      "menuHeaderOverflow": "{{total}} 個のタブ · 非表示 {{hidden}} 個",
+      "menuSectionHiddenBefore": "前の非表示タブ",
+      "menuSectionVisible": "表示中",
+      "menuSectionHiddenAfter": "後の非表示タブ",
       "selectTabAriaLabel": "{{name}} — {{location}}",
       "closeTabAriaLabel": "タブ「{{name}}」を閉じる（{{location}}）",
       "closeTab": "タブを閉じる",

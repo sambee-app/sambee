@@ -10,6 +10,10 @@ To rename, delete, copy, or move a file you found, you first had to open its fol
 
 You can now choose how to open a file when clicking it with the mouse: modifier keys let you choose a Sambee viewer, open the file in its usual desktop app, or choose a different desktop app. See [which keys to hold](../../../user-guide/find-and-browse-files/keyboard-navigation-and-shortcuts/#choose-how-to-open-a-file-with-the-mouse).
 
+## See and Reach Hidden Folder Tabs
+
+When you had more folder tabs than fit in a pane, nothing showed that some were hidden. The tab bar now shows how many tabs are hidden and on which side. Look through them with the arrows, the mouse wheel, or a swipe, without leaving the current folder. To see all tabs in one list, press <kbd>Alt</kbd> + <kbd>Down</kbd> (<kbd>Option</kbd> + <kbd>Down</kbd> on macOS). See [how to work with folder tabs](../../../user-guide/find-and-browse-files/connect-to-an-smb-share/#keep-multiple-folders-open-with-tabs).
+
 ## Desktop App Launch Messages Clear Sooner
 
 After you edited an SMB file in a desktop app, the request message could still be on screen when you returned to Sambee. It now disappears after 3 seconds, even while you're in the desktop app. You can still check sync progress in [Background Sync](../../../user-guide/use-local-drives-and-desktop-apps/edit-files-in-desktop-apps/#check-sync-status).

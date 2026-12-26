@@ -102,6 +102,10 @@ export interface FileBrowserPaneProps {
   onCloseSelectedTabFromKeyboard?: () => void;
   /** Keyboard callback to switch to the preceding or following tab in this pane. */
   onSelectAdjacentTab?: (direction: "previous" | "next") => void;
+  /** Keyboard callback to open the All Tabs menu of this pane. */
+  onOpenAllTabs?: () => void;
+  /** Increment to open the All Tabs menu of this pane. */
+  openAllTabsToken?: number;
   /** Restores focus to the workspace's active file list if focus strayed onto a non-focusable control. */
   onRestoreActiveListFocus?: () => void;
 
@@ -142,6 +146,8 @@ export const FileBrowserPane: React.FC<FileBrowserPaneProps> = ({
   onCreateTab,
   onCloseSelectedTabFromKeyboard,
   onSelectAdjacentTab,
+  onOpenAllTabs,
+  openAllTabsToken,
   onRestoreActiveListFocus,
   disableTabFocus: _disableTabFocus,
   getCompactCreateActions,
@@ -625,9 +631,27 @@ export const FileBrowserPane: React.FC<FileBrowserPaneProps> = ({
             pane.closeTab(pane.selectedTabId, { focusList: true });
           }
         }
+        return;
+      }
+
+      if (matchesKeyboardShortcut(nativeEvent, PANE_SHORTCUTS.ALL_TABS)) {
+        event.preventDefault();
+        if (!nativeEvent.repeat) {
+          onOpenAllTabs?.();
+        }
       }
     },
-    [handleCreateTabClick, isActive, listContainerEl, onCloseSelectedTabFromKeyboard, onSelectAdjacentTab, pane, shortcutScope, tabsBlocked]
+    [
+      handleCreateTabClick,
+      isActive,
+      listContainerEl,
+      onCloseSelectedTabFromKeyboard,
+      onOpenAllTabs,
+      onSelectAdjacentTab,
+      pane,
+      shortcutScope,
+      tabsBlocked,
+    ]
   );
 
   const breadcrumbPath = archiveLocation
@@ -744,6 +768,7 @@ export const FileBrowserPane: React.FC<FileBrowserPaneProps> = ({
         tabs={pane.tabs}
         selectedTabId={pane.selectedTabId}
         tabRevealToken={pane.tabRevealToken}
+        openAllTabsToken={openAllTabsToken}
         connections={connections}
         useTouchControls={useTouchTabControls}
         disabled={tabsBlocked}

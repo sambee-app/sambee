@@ -1274,6 +1274,41 @@ describe("FileBrowser — Pane Tabs Integration", () => {
     await waitFor(() => expect(container.querySelectorAll('[data-testid^="pane-tab-item-left-"]')).toHaveLength(2));
   });
 
+  it("opens the active pane's All Tabs menu from Alt+Down and command search, and lists the shortcut in help", async () => {
+    const user = userEvent.setup();
+    const { container } = await renderBrowserAndFlush("/browse/smb/test-server-1?p2=smb/test-server-2");
+    const listFor = (paneId: string) =>
+      waitFor(() =>
+        requireTestValue(container.querySelector<HTMLElement>(`[data-pane-id="${paneId}"] [data-testid="file-list-container"]`))
+      );
+    const leftList = await listFor("left");
+    const rightList = await listFor("right");
+    await waitFor(() => expect(leftList).toHaveFocus());
+
+    await user.keyboard("{Alt>}{ArrowDown}{/Alt}");
+    const leftMenu = await screen.findByTestId("pane-tab-menu-left");
+    expect(leftMenu).toContainElement(document.activeElement as HTMLElement);
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByTestId("pane-tab-menu-left")).not.toBeInTheDocument());
+    expect(leftList).toHaveFocus();
+
+    await user.keyboard("{Tab}");
+    await waitFor(() => expect(rightList).toHaveFocus());
+    await user.keyboard("{Control>}p{/Control}");
+    await user.type(await screen.findByPlaceholderText("Run a command"), "Show All Tabs");
+    await user.keyboard("{Enter}");
+    const rightMenu = await screen.findByTestId("pane-tab-menu-right");
+    await waitFor(() => expect(rightMenu).toContainElement(document.activeElement as HTMLElement));
+    expect(screen.queryByTestId("pane-tab-menu-left")).not.toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(rightList).toHaveFocus());
+
+    await user.keyboard("{F1}");
+    const help = await screen.findByRole("dialog");
+    expect(within(help).getByText("Show all tabs in active pane")).toBeInTheDocument();
+    expect(within(help).getByText("Alt+Down")).toBeInTheDocument();
+  });
+
   it("closing a background tab in an inactive pane preserves the active pane and its focus", async () => {
     const { container } = await renderBrowserAndFlush("/browse/smb/test-server-1?p2=smb/test-server-2");
     const leftList = await waitFor(() =>

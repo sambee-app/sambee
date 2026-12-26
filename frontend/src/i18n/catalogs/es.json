@@ -1559,6 +1559,9 @@
         "nextTab": {
           "title": "Pestaña de carpeta siguiente"
         },
+        "allTabs": {
+          "title": "Mostrar todas las pestañas"
+        },
         "copyToOtherPane": {
           "title": "Copiar al otro panel"
         },
@@ -1738,6 +1741,7 @@
       "nextTab": "Seleccionar la pestaña de carpeta siguiente",
       "newTab": "Nueva pestaña de carpeta",
       "closeTab": "Cerrar la pestaña de carpeta seleccionada",
+      "allTabs": "Mostrar todas las pestañas del panel activo",
       "openLocationInNewTab": "Abrir el espacio de trabajo en otra pestaña del navegador",
       "matchLeftPaneLocation": "Mostrar en el panel izquierdo la ubicación del derecho",
       "matchRightPaneLocation": "Mostrar en el panel derecho la ubicación del izquierdo",
@@ -1777,6 +1781,17 @@
       "newTab": "Nueva pestaña",
       "allTabsAriaLabel": "Todas las pestañas ({{total}})",
       "allTabsOverflowAriaLabel": "Todas las pestañas ({{total}}, {{hidden}} ocultas)",
+      "stepEarlierAriaLabel": "Mostrar pestañas anteriores (ocultas: {{count}})",
+      "stepEarlierAtStartAriaLabel": "No hay pestañas anteriores ocultas",
+      "stepLaterAriaLabel": "Mostrar pestañas posteriores (ocultas: {{count}})",
+      "stepLaterAtEndAriaLabel": "No hay pestañas posteriores ocultas",
+      "menuHeaderCount_one": "{{count}} pestaña",
+      "menuHeaderCount_many": "{{count}} de pestañas",
+      "menuHeaderCount_other": "{{count}} pestañas",
+      "menuHeaderOverflow": "{{total}} pestañas · ocultas: {{hidden}}",
+      "menuSectionHiddenBefore": "Anteriores ocultas",
+      "menuSectionVisible": "Visibles",
+      "menuSectionHiddenAfter": "Posteriores ocultas",
       "selectTabAriaLabel": "{{name}} — {{location}}",
       "closeTabAriaLabel": "Cerrar la pestaña {{name}} ({{location}})",
       "closeTab": "Cerrar pestaña",

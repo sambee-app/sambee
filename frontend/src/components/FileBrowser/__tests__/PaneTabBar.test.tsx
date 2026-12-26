@@ -1,5 +1,7 @@
+import { ThemeProvider, useTheme } from "@mui/material/styles";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { shouldUseTouchTabControls } from "../../../pages/FileBrowser/preferences";
 import type { PaneTabSummary } from "../../../pages/FileBrowser/tabSessions";
@@ -8,7 +10,7 @@ import { renderWithStyles as render } from "../../../test/utils/renderWithStyles
 import { PANE_TAB_BAR } from "../../../theme/constants";
 import { SambeeThemeProvider } from "../../../theme/ThemeContext";
 import { setApplePlatformForTesting } from "../../../utils/platform";
-import { PaneTabBar, type PaneTabBarProps } from "../PaneTabBar";
+import { PaneTabBar, type PaneTabBarProps, resolveTabBarLayout } from "../PaneTabBar";
 
 const connections = [
   createMockConnection({ id: "conn-1", name: "Demo", slug: "demo" }),
@@ -203,7 +205,7 @@ describe("PaneTabBar", () => {
     expect(props.onCloseTab).not.toHaveBeenCalled();
   });
 
-  it("shrinks tabs proportionally when all fit and clamps to whole unclipped tabs with an icon-only leading menu button when overflowing", () => {
+  it("shrinks tabs proportionally when all fit and clamps to whole unclipped tabs with a hidden-count menu button when overflowing", () => {
     const singleTab: PaneTabSummary[] = [twoTabs[0]!];
     const { rerender, props } = renderBar({ tabs: singleTab, selectedTabId: "t1", useTouchControls: false });
     const bar = screen.getByTestId("pane-tab-bar-left");
@@ -243,9 +245,17 @@ describe("PaneTabBar", () => {
       minWidth: `${PANE_TAB_BAR.MIN_CLOSABLE_TAB_WIDTH_MOUSE_PX}px`,
     });
     expect(screen.getByTestId("pane-tab-all-tabs-left")).toHaveAttribute("data-hidden-count", "0");
+    expect(screen.getByTestId("pane-tab-all-tabs-left")).toHaveTextContent("");
+    expect(window.getComputedStyle(screen.getByTestId("pane-tab-all-tabs-left")).backgroundColor).toBe(
+      window.getComputedStyle(screen.getByTestId("pane-tab-add-left")).backgroundColor
+    );
+    expect(screen.queryByTestId("pane-tab-step-start-left")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("pane-tab-step-end-left")).not.toBeInTheDocument();
+    expect(screen.getByTestId("pane-tab-strip-wrapper-left")).toHaveStyle({ flex: "0 1 auto" });
 
     // Ten tabs in 452 px bar:
-    // Fixed chrome = 36 px leading menu + 36 px trailing add = 72 px -> 380 px strip -> floor(380 / 96) = 3 whole visible tabs, 7 hidden!
+    // Fixed chrome = 64 px leading menu + 2 * 24 px step buttons + 36 px trailing add = 148 px
+    // -> 304 px strip -> floor(304 / 96) = 3 whole visible tabs, 7 hidden!
     const tenTabs: PaneTabSummary[] = Array.from({ length: 10 }, (_, idx) => ({
       id: `tab-${idx + 1}`,
       connectionId: "conn-1",
@@ -268,12 +278,11 @@ describe("PaneTabBar", () => {
     expect(screen.queryByTestId("pane-tab-item-left-3")).not.toBeInTheDocument();
 
     const overflowButton = screen.getByTestId("pane-tab-all-tabs-left");
-    const addButton = screen.getByTestId("pane-tab-add-left");
     expect(overflowButton).toHaveAttribute("data-hidden-count", "7");
-    expect(overflowButton).toHaveTextContent("");
+    expect(overflowButton).toHaveTextContent(/^\+7$/);
     expect(overflowButton).toHaveAttribute("aria-label", "All tabs (10, 7 hidden)");
-    // Resting background of the All Tabs button matches the New Tab button even when tabs overflow
-    expect(window.getComputedStyle(overflowButton).backgroundColor).toBe(window.getComputedStyle(addButton).backgroundColor);
+    expect(overflowButton).toHaveStyle({ width: `${PANE_TAB_BAR.MENU_OVERFLOW_WIDTH_MOUSE_PX}px` });
+    expect(screen.getByTestId("pane-tab-strip-wrapper-left")).toHaveStyle({ flex: "1 1 auto", maxWidth: "304px" });
 
     // Selecting tab-2 (already visible in [0..2]) keeps window anchored at [0..2] without shifting tabs under the pointer
     rerender(
@@ -307,11 +316,12 @@ describe("PaneTabBar", () => {
     const { rerender, props } = renderBar({ tabs: fourTabs, selectedTabId: "t4", useTouchControls: false });
     const bar = screen.getByTestId("pane-tab-bar-left");
 
-    // Constrain bar so only 2 tabs fit visibly (t3, t4) and 2 are hidden (t1, t2)
+    // Constrain bar so only the selected tab fits (t4) and 3 are hidden (t1, t2, t3)
     Object.defineProperty(bar, "clientWidth", { value: 320, configurable: true });
     fireEvent(window, new Event("resize"));
-    expect(screen.getByTestId("pane-tab-all-tabs-left")).toHaveAttribute("data-hidden-count", "2");
-    expect(screen.getByTestId("pane-tab-all-tabs-left")).toHaveTextContent("");
+    expect(screen.getByTestId("pane-tab-all-tabs-left")).toHaveAttribute("data-hidden-count", "3");
+    expect(screen.getByTestId("pane-tab-all-tabs-left")).toHaveTextContent(/^\+3$/);
+    expect(screen.getByTestId("pane-tab-item-left-3")).toHaveAttribute("data-selected", "true");
 
     // Open the All Tabs menu
     await user.click(screen.getByTestId("pane-tab-all-tabs-left"));
@@ -419,5 +429,350 @@ describe("PaneTabBar", () => {
     } finally {
       setApplePlatformForTesting(null);
     }
+  });
+});
+
+function RightToLeft({ children }: { children: ReactNode }) {
+  const theme = useTheme();
+  return <ThemeProvider theme={{ ...theme, direction: "rtl" }}>{children}</ThemeProvider>;
+}
+
+describe("PaneTabBar overflow", () => {
+  const makeTabs = (count: number): PaneTabSummary[] =>
+    Array.from({ length: count }, (_, index) => ({
+      id: `tab-${index + 1}`,
+      connectionId: "conn-1",
+      currentPath: `Folder-${index + 1}`,
+      archiveLocation: null,
+      sortBy: "name",
+      sortDirection: "asc",
+    }));
+
+  /** Renders a measured bar. 786 px is a typical desktop pane: 6 of 9 mouse-size tabs fit. */
+  function renderMeasuredBar(overrides: Partial<PaneTabBarProps> = {}, width = 786, rtl = false) {
+    const wrap = (props: PaneTabBarProps) => (
+      <SambeeThemeProvider>
+        {rtl ? (
+          <RightToLeft>
+            <PaneTabBar {...props} />
+          </RightToLeft>
+        ) : (
+          <PaneTabBar {...props} />
+        )}
+      </SambeeThemeProvider>
+    );
+    const props: PaneTabBarProps = {
+      paneId: "left",
+      paneMode: "dual",
+      isActivePane: true,
+      tabs: makeTabs(9),
+      selectedTabId: "tab-1",
+      tabRevealToken: 0,
+      connections,
+      useTouchControls: false,
+      onSelectTab: vi.fn(),
+      onCloseTab: vi.fn(),
+      onCreateTab: vi.fn(),
+      onRestoreFocus: vi.fn(),
+      ...overrides,
+    };
+    const { rerender } = render(wrap(props));
+    const bar = screen.getByTestId("pane-tab-bar-left");
+    const resize = (nextWidth: number) => {
+      Object.defineProperty(bar, "clientWidth", { value: nextWidth, configurable: true });
+      fireEvent(window, new Event("resize"));
+    };
+    resize(width);
+    return { props, bar, resize, update: (next: Partial<PaneTabBarProps>) => rerender(wrap({ ...props, ...next })) };
+  }
+
+  const visibleIndexes = () =>
+    screen.queryAllByTestId(/^pane-tab-item-left-/).map((item) => Number(item.dataset["testid"]?.split("-").at(-1)));
+  const strip = () => screen.getByTestId("pane-tab-strip-left");
+  const stepStart = () => screen.getByTestId("pane-tab-step-start-left");
+  const stepEnd = () => screen.getByTestId("pane-tab-step-end-left");
+  const touch = (pointerId: number, clientX: number, clientY = 0, isPrimary = true) => ({
+    pointerId,
+    pointerType: "touch",
+    isPrimary,
+    clientX,
+    clientY,
+  });
+
+  it("resolves overflow in one pass at the capacity boundary and for counts above the label cap", () => {
+    const input = {
+      selectedIndex: 0,
+      previousWindowStart: 0,
+      barWidth: 786,
+      leadingControlsWidthPx: 36,
+      overflowLeadingControlsWidthPx: 64,
+      trailingControlsWidthPx: 36,
+      stepButtonWidthPx: 24,
+      minTabWidthPx: 96,
+      keepSelectedVisible: true,
+    };
+    expect(resolveTabBarLayout({ ...input, tabCount: 7 })).toMatchObject({ isOverflowing: false, visibleCount: 7, hiddenCount: 0 });
+    expect(resolveTabBarLayout({ ...input, tabCount: 8 })).toMatchObject({
+      isOverflowing: true,
+      visibleCount: 6,
+      hiddenBefore: 0,
+      hiddenAfter: 2,
+      availableStripWidthPx: 638,
+    });
+    expect(resolveTabBarLayout({ ...input, tabCount: 105, barWidth: 720 })).toMatchObject({ visibleCount: 5, hiddenCount: 100 });
+    expect(resolveTabBarLayout({ ...input, tabCount: 9, previousWindowStart: 8, keepSelectedVisible: false })).toMatchObject({
+      windowStart: 3,
+      hiddenAfter: 0,
+    });
+  });
+
+  it("caps the visible hidden count but keeps exact counts in the name, tooltip, and menu", async () => {
+    renderMeasuredBar({ tabs: makeTabs(105) }, 720);
+    const allTabs = screen.getByTestId("pane-tab-all-tabs-left");
+    expect(allTabs).toHaveTextContent(/^99\+$/);
+    expect(allTabs).toHaveAttribute("data-hidden-count", "100");
+    expect(allTabs).toHaveAccessibleName("All tabs (105, 100 hidden)");
+    fireEvent.mouseOver(allTabs);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent("All tabs (105, 100 hidden) (Alt+Down)");
+    fireEvent.click(allTabs);
+    expect(screen.getByTestId("pane-tab-menu-header-left")).toHaveTextContent("105 tabs · 100 hidden");
+  });
+
+  it("pans with fixed-width step buttons without selecting a tab and points to a hidden selected tab", () => {
+    const { props } = renderMeasuredBar();
+    const stripWidth = window.getComputedStyle(screen.getByTestId("pane-tab-strip-wrapper-left")).maxWidth;
+    expect(stepStart()).toBeDisabled();
+    expect(stepStart()).toHaveAccessibleName("No earlier tabs hidden");
+    expect(stepEnd()).toHaveAccessibleName("Show later tabs (3 hidden)");
+    expect(screen.queryByTestId("pane-tab-fade-start-left")).not.toBeInTheDocument();
+    expect(screen.getByTestId("pane-tab-fade-end-left")).toHaveStyle({ pointerEvents: "none" });
+
+    fireEvent.click(stepEnd());
+    expect(visibleIndexes()).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(stepStart()).toBeEnabled();
+    expect(stepStart()).toHaveAttribute("data-leads-to-selected", "true");
+    expect(stepEnd()).toHaveAttribute("data-leads-to-selected", "false");
+    expect(screen.getByTestId("pane-tab-fade-start-left")).toBeInTheDocument();
+
+    fireEvent.click(stepEnd());
+    fireEvent.click(stepEnd());
+    expect(visibleIndexes()).toEqual([3, 4, 5, 6, 7, 8]);
+    expect(stepEnd()).toBeDisabled();
+    expect(stepEnd()).toHaveAccessibleName("No later tabs hidden");
+    // Pressing the reached end must not take focus from the file list.
+    expect(fireEvent.mouseDown(stepEnd().parentElement!)).toBe(false);
+    expect(window.getComputedStyle(screen.getByTestId("pane-tab-strip-wrapper-left")).maxWidth).toBe(stripWidth);
+
+    fireEvent.click(stepStart());
+    expect(visibleIndexes()).toEqual([2, 3, 4, 5, 6, 7]);
+    expect(props.onSelectTab).not.toHaveBeenCalled();
+  });
+
+  it("reveals the selected tab by default and again after a selection, a reveal request, or the end of overflow", () => {
+    const { resize, update } = renderMeasuredBar({ selectedTabId: "tab-6" });
+    expect(visibleIndexes()).toEqual([0, 1, 2, 3, 4, 5]);
+    resize(452);
+    expect(visibleIndexes()).toEqual([3, 4, 5]);
+
+    const panAway = () => {
+      for (let step = 0; step < 3; step++) fireEvent.click(stepStart());
+      expect(visibleIndexes()).toEqual([0, 1, 2]);
+    };
+    panAway();
+    update({ selectedTabId: "tab-6", tabRevealToken: 1 });
+    expect(visibleIndexes()).toEqual([3, 4, 5]);
+
+    panAway();
+    update({ selectedTabId: "tab-5", tabRevealToken: 1 });
+    expect(visibleIndexes()).toEqual([2, 3, 4]);
+    // Going back to the earlier selection must not restore its old pan position.
+    update({ selectedTabId: "tab-6", tabRevealToken: 1 });
+    expect(visibleIndexes()).toEqual([3, 4, 5]);
+
+    panAway();
+    resize(2000);
+    expect(visibleIndexes()).toHaveLength(9);
+    resize(452);
+    expect(visibleIndexes()).toContain(5);
+  });
+
+  it("reveals the selected tab when it is chosen again in the menu", () => {
+    renderMeasuredBar();
+    fireEvent.click(stepEnd());
+    fireEvent.click(screen.getByTestId("pane-tab-all-tabs-left"));
+    fireEvent.click(within(screen.getByTestId("pane-tab-menu-left")).getByRole("button", { name: "Folder-1 — Demo:/Folder-1" }));
+    expect(visibleIndexes()).toEqual([0, 1, 2, 3, 4, 5]);
+  });
+
+  it("pans with the wheel, keeps fractions, and leaves zoom and non-overflowing bars alone", () => {
+    const { bar, resize, props } = renderMeasuredBar();
+    expect(fireEvent.wheel(bar, { deltaY: 30 })).toBe(false);
+    expect(visibleIndexes()[0]).toBe(0);
+    fireEvent.wheel(bar, { deltaY: 30 });
+    expect(visibleIndexes()[0]).toBe(1);
+    fireEvent.wheel(bar, { deltaX: 40, deltaY: 5 });
+    expect(visibleIndexes()[0]).toBe(2);
+    fireEvent.wheel(bar, { deltaY: -2, deltaMode: WheelEvent.DOM_DELTA_LINE });
+    expect(visibleIndexes()[0]).toBe(1);
+    fireEvent.wheel(bar, { deltaY: 1, deltaMode: WheelEvent.DOM_DELTA_PAGE });
+    expect(visibleIndexes()[0]).toBe(3);
+
+    expect(fireEvent.wheel(bar, { deltaY: -200, ctrlKey: true })).toBe(true);
+    expect(visibleIndexes()[0]).toBe(3);
+    expect(props.onSelectTab).not.toHaveBeenCalled();
+
+    resize(2000);
+    expect(fireEvent.wheel(bar, { deltaY: 200 })).toBe(true);
+  });
+
+  it("discards a partial wheel step after a pause", () => {
+    const now = vi.spyOn(performance, "now").mockReturnValue(1_000);
+    try {
+      const { bar } = renderMeasuredBar();
+      fireEvent.wheel(bar, { deltaY: 40 });
+      now.mockReturnValue(1_000 + PANE_TAB_BAR.WHEEL_IDLE_RESET_MS + 1);
+      fireEvent.wheel(bar, { deltaY: 40 });
+      expect(visibleIndexes()[0]).toBe(0);
+    } finally {
+      now.mockRestore();
+    }
+  });
+
+  it("mirrors step icons, wheel, and swipe direction in right-to-left layouts", () => {
+    const { bar } = renderMeasuredBar({}, 786, true);
+    expect(within(stepStart()).getByTestId("ChevronRightIcon")).toBeInTheDocument();
+    expect(within(stepEnd()).getByTestId("ChevronLeftIcon")).toBeInTheDocument();
+    fireEvent.wheel(bar, { deltaX: -PANE_TAB_BAR.WHEEL_STEP_THRESHOLD_PX });
+    expect(visibleIndexes()[0]).toBe(1);
+    fireEvent.pointerDown(strip(), touch(1, 0));
+    fireEvent.pointerMove(strip(), touch(1, PANE_TAB_BAR.TOUCH_SWIPE_STEP_PX));
+    expect(visibleIndexes()[0]).toBe(2);
+  });
+
+  it("continues a swipe after its first tab unmounts and never swallows the next tap", () => {
+    vi.useFakeTimers();
+    try {
+      const { props } = renderMeasuredBar({ useTouchControls: true });
+      const setPointerCapture = vi.fn();
+      strip().setPointerCapture = setPointerCapture;
+      expect(strip()).toHaveStyle({ touchAction: "pan-y pinch-zoom" });
+
+      const firstTab = screen.getByTestId("pane-tab-item-left-0");
+      const start = visibleIndexes().length;
+      fireEvent.pointerDown(firstTab, touch(1, 300));
+      fireEvent.pointerMove(firstTab, touch(1, 295));
+      expect(setPointerCapture).not.toHaveBeenCalled();
+      fireEvent.pointerMove(firstTab, touch(1, 250));
+      expect(setPointerCapture).toHaveBeenCalledWith(1);
+      expect(firstTab).not.toBeInTheDocument();
+
+      // The transfer of capture reports a loss on the old target. The swipe continues on the strip.
+      fireEvent.lostPointerCapture(screen.getByTestId("pane-tab-item-left-1"), touch(1, 250));
+      fireEvent.pointerMove(strip(), touch(1, 200, 400));
+      expect(visibleIndexes()[0]).toBe(2);
+      expect(visibleIndexes()).toHaveLength(start);
+
+      // The click of the swipe itself is suppressed once.
+      fireEvent.pointerUp(strip(), touch(1, 200, 400));
+      const selectThird = within(screen.getByTestId("pane-tab-item-left-2")).getByRole("button", { name: /^Folder-3/ });
+      fireEvent.click(selectThird);
+      expect(props.onSelectTab).not.toHaveBeenCalled();
+      fireEvent.click(selectThird);
+      expect(props.onSelectTab).toHaveBeenCalledExactlyOnceWith("tab-3");
+
+      // Without a click after the swipe, the next tap works.
+      fireEvent.pointerDown(strip(), touch(2, 100));
+      fireEvent.pointerMove(strip(), touch(2, 150));
+      fireEvent.pointerUp(strip(), touch(2, 150));
+      vi.advanceTimersByTime(0);
+      fireEvent.click(within(screen.getByTestId("pane-tab-item-left-1")).getByRole("button", { name: /^Folder-2/ }));
+      expect(props.onSelectTab).toHaveBeenLastCalledWith("tab-2");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("ignores vertical, multi-touch, cancelled, and mouse drags", () => {
+    const { props } = renderMeasuredBar({ useTouchControls: true });
+    fireEvent.pointerDown(strip(), touch(1, 300));
+    fireEvent.pointerMove(strip(), touch(1, 240, 80));
+    fireEvent.pointerUp(strip(), touch(1, 240, 80));
+
+    fireEvent.pointerDown(strip(), touch(2, 300));
+    fireEvent.pointerDown(strip(), touch(3, 100, 0, false));
+    fireEvent.pointerMove(strip(), touch(2, 200));
+
+    fireEvent.pointerDown(strip(), touch(4, 300));
+    fireEvent.pointerCancel(strip(), touch(4, 300));
+    fireEvent.pointerMove(strip(), touch(4, 200));
+
+    fireEvent.pointerDown(strip(), { ...touch(5, 300), pointerType: "mouse" });
+    fireEvent.pointerMove(strip(), { ...touch(5, 200), pointerType: "mouse" });
+    expect(visibleIndexes()[0]).toBe(0);
+
+    fireEvent.click(within(screen.getByTestId("pane-tab-item-left-1")).getByRole("button", { name: /^Folder-2/ }));
+    expect(props.onSelectTab).toHaveBeenCalledWith("tab-2");
+  });
+
+  it("omits touch step buttons if no whole tab fits beside them, and still pans by swipe", () => {
+    renderMeasuredBar({ useTouchControls: true, tabs: makeTabs(4) }, 300);
+    expect(screen.queryByTestId("pane-tab-step-start-left")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("pane-tab-step-end-left")).not.toBeInTheDocument();
+    expect(visibleIndexes()).toEqual([0]);
+    fireEvent.pointerDown(strip(), touch(1, 200));
+    fireEvent.pointerMove(strip(), touch(1, 150));
+    expect(visibleIndexes()).toEqual([1]);
+  });
+
+  it("disables panning while the bar is disabled", () => {
+    const { bar } = renderMeasuredBar({ disabled: true });
+    expect(stepEnd()).toBeDisabled();
+    expect(fireEvent.wheel(bar, { deltaY: 200 })).toBe(true);
+    fireEvent.pointerDown(strip(), touch(1, 300));
+    fireEvent.pointerMove(strip(), touch(1, 200));
+    expect(visibleIndexes()[0]).toBe(0);
+  });
+
+  it("labels hidden and visible tabs in the menu and skips the labels in keyboard navigation", () => {
+    const { props } = renderMeasuredBar({ selectedTabId: "tab-2" });
+    fireEvent.click(stepEnd());
+    fireEvent.click(stepEnd());
+    fireEvent.click(screen.getByTestId("pane-tab-all-tabs-left"));
+    const menu = screen.getByTestId("pane-tab-menu-left");
+    expect(screen.getByTestId("pane-tab-menu-header-left")).toHaveTextContent("9 tabs · 3 hidden");
+    expect(within(menu).getByTestId("pane-tab-menu-section-left-0")).toHaveTextContent("Hidden earlier");
+    expect(within(menu).getByTestId("pane-tab-menu-section-left-2")).toHaveTextContent("Visible");
+    expect(within(menu).getByTestId("pane-tab-menu-section-left-8")).toHaveTextContent("Hidden later");
+    expect(within(menu).getAllByTestId(/^pane-tab-menu-section-/)).toHaveLength(3);
+    expect(
+      within(within(menu).getByTestId("pane-tab-menu-item-left-1")).getByTestId("pane-tab-menu-selected-accent-left")
+    ).toBeInTheDocument();
+    expect(within(menu).getAllByTestId("pane-tab-menu-selected-accent-left")).toHaveLength(1);
+
+    const row = (index: number) => within(menu).getByRole("button", { name: `Folder-${index} — Demo:/Folder-${index}` });
+    const press = (key: string) => fireEvent.keyDown(document.activeElement!, { key });
+    expect(row(2)).toHaveFocus();
+    press("ArrowDown");
+    expect(row(3)).toHaveFocus();
+    press("End");
+    expect(row(9)).toHaveFocus();
+    press("ArrowUp");
+    expect(row(8)).toHaveFocus();
+    press("Delete");
+    expect(props.onCloseTab).toHaveBeenCalledWith("tab-8");
+    press("Home");
+    expect(row(1)).toHaveFocus();
+    press("Escape");
+    expect(props.onRestoreFocus).toHaveBeenCalled();
+  });
+
+  it("shows only the total in the menu when all tabs fit, and opens on request", () => {
+    const { update } = renderMeasuredBar({ tabs: makeTabs(1), openAllTabsToken: 3 });
+    expect(screen.queryByTestId("pane-tab-menu-left")).not.toBeInTheDocument();
+    update({ tabs: makeTabs(1), openAllTabsToken: 4 });
+    expect(screen.getByTestId("pane-tab-menu-header-left")).toHaveTextContent(/^1 tab$/);
+    update({ tabs: makeTabs(2), openAllTabsToken: 4 });
+    expect(screen.getByTestId("pane-tab-menu-header-left")).toHaveTextContent(/^2 tabs$/);
+    expect(screen.queryByTestId(/^pane-tab-menu-section-/)).not.toBeInTheDocument();
   });
 });

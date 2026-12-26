@@ -1544,6 +1544,9 @@
         "nextTab": {
           "title": "Następna karta folderu"
         },
+        "allTabs": {
+          "title": "Pokaż wszystkie karty"
+        },
         "copyToOtherPane": {
           "title": "Kopiuj do drugiego panelu"
         },
@@ -1733,6 +1736,7 @@
       "nextTab": "Wybierz następną kartę folderu",
       "newTab": "Nowa karta folderu",
       "closeTab": "Zamknij wybraną kartę folderu",
+      "allTabs": "Pokaż wszystkie karty w aktywnym panelu",
       "openLocationInNewTab": "Otwórz obszar roboczy w nowej karcie przeglądarki",
       "matchLeftPaneLocation": "Otwórz lokalizację prawego panelu w lewym panelu",
       "matchRightPaneLocation": "Otwórz lokalizację lewego panelu w prawym panelu",
@@ -1772,6 +1776,18 @@
       "newTab": "Nowa karta",
       "allTabsAriaLabel": "Wszystkie karty ({{total}})",
       "allTabsOverflowAriaLabel": "Wszystkie karty ({{total}}, ukryte: {{hidden}})",
+      "stepEarlierAriaLabel": "Pokaż wcześniejsze karty (ukryte: {{count}})",
+      "stepEarlierAtStartAriaLabel": "Brak ukrytych wcześniejszych kart",
+      "stepLaterAriaLabel": "Pokaż późniejsze karty (ukryte: {{count}})",
+      "stepLaterAtEndAriaLabel": "Brak ukrytych późniejszych kart",
+      "menuHeaderCount_one": "{{count}} karta",
+      "menuHeaderCount_few": "{{count}} karty",
+      "menuHeaderCount_many": "{{count}} kart",
+      "menuHeaderCount_other": "{{count}} karty",
+      "menuHeaderOverflow": "Karty: {{total}} · ukryte: {{hidden}}",
+      "menuSectionHiddenBefore": "Wcześniejsze ukryte",
+      "menuSectionVisible": "Widoczne",
+      "menuSectionHiddenAfter": "Późniejsze ukryte",
       "selectTabAriaLabel": "{{name}} — {{location}}",
       "closeTabAriaLabel": "Zamknij kartę „{{name}}” ({{location}})",
       "closeTab": "Zamknij kartę",

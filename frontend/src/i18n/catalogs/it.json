@@ -1532,6 +1532,9 @@
         "nextTab": {
           "title": "Scheda cartella successiva"
         },
+        "allTabs": {
+          "title": "Mostra tutte le schede"
+        },
         "copyToOtherPane": {
           "title": "Copia nell’altro riquadro"
         },
@@ -1711,6 +1714,7 @@
       "nextTab": "Seleziona la scheda cartella successiva",
       "newTab": "Nuova scheda cartella",
       "closeTab": "Chiudi la scheda cartella selezionata",
+      "allTabs": "Mostra tutte le schede del riquadro attivo",
       "openLocationInNewTab": "Apri area di lavoro in una nuova scheda del browser",
       "matchLeftPaneLocation": "Apri nel riquadro sinistro la posizione del destro",
       "matchRightPaneLocation": "Apri nel riquadro destro la posizione del sinistro",
@@ -1750,6 +1754,17 @@
       "newTab": "Nuova scheda",
       "allTabsAriaLabel": "Tutte le schede ({{total}})",
       "allTabsOverflowAriaLabel": "Tutte le schede ({{total}}, di cui {{hidden}} nascoste)",
+      "stepEarlierAriaLabel": "Mostra le schede precedenti (nascoste: {{count}})",
+      "stepEarlierAtStartAriaLabel": "Nessuna scheda precedente nascosta",
+      "stepLaterAriaLabel": "Mostra le schede successive (nascoste: {{count}})",
+      "stepLaterAtEndAriaLabel": "Nessuna scheda successiva nascosta",
+      "menuHeaderCount_one": "{{count}} scheda",
+      "menuHeaderCount_many": "{{count}} di schede",
+      "menuHeaderCount_other": "{{count}} schede",
+      "menuHeaderOverflow": "{{total}} schede · nascoste: {{hidden}}",
+      "menuSectionHiddenBefore": "Precedenti nascoste",
+      "menuSectionVisible": "Visibili",
+      "menuSectionHiddenAfter": "Successive nascoste",
       "selectTabAriaLabel": "{{name}} — {{location}}",
       "closeTabAriaLabel": "Chiudi la scheda {{name}} ({{location}})",
       "closeTab": "Chiudi scheda",

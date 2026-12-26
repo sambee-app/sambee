@@ -3330,6 +3330,15 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
     [browserOverlayOpen, getPaneForId, handleSelectPaneTab]
   );
 
+  const [openAllTabsTokens, setOpenAllTabsTokens] = useState<Record<PaneId, number>>({ left: 0, right: 0 });
+  const handleOpenAllTabs = useCallback(
+    (paneId: PaneId) => {
+      if (browserOverlayOpen) return;
+      setOpenAllTabsTokens((current) => ({ ...current, [paneId]: current[paneId] + 1 }));
+    },
+    [browserOverlayOpen]
+  );
+
   const handleUndoCloseTab = useCallback(() => {
     if (!closedTabRecord || browserOverlayOpen) {
       return;
@@ -4589,6 +4598,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
         !browserOverlayOpen && quickBarPane.tabs.length > 1 && getLastFolderTabId(quickBarPane.tabs) !== quickBarPane.selectedTabId,
       canUndoCloseTab: !browserOverlayOpen && closedTabRecord !== null,
       canSwitchTab: !browserOverlayOpen && quickBarPane.tabs.length > 1,
+      canOpenAllTabs: !browserOverlayOpen && quickBarPane.connectionId !== "" && quickBarPane.tabs.length > 0,
       openLocationInNewTab: handleOpenLocationInNewTab,
       matchLeftPaneLocation: () => handleMatchPaneLocation("left"),
       matchRightPaneLocation: () => handleMatchPaneLocation("right"),
@@ -4598,6 +4608,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
       undoCloseTab: handleUndoCloseTab,
       previousTab: () => handleSelectAdjacentPaneTab(quickBarPaneId === "right" && isDualMode ? "right" : "left", "previous"),
       nextTab: () => handleSelectAdjacentPaneTab(quickBarPaneId === "right" && isDualMode ? "right" : "left", "next"),
+      openAllTabs: () => handleOpenAllTabs(quickBarActionPaneId),
       openQuickNav: () => openQuickBarMode("navigate"),
       openFileSearch: () => openQuickBarMode("file-search"),
       openCommandMode: () => openQuickBarMode("commands"),
@@ -4643,6 +4654,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
       handleClosePaneTab,
       handleUndoCloseTab,
       handleSelectAdjacentPaneTab,
+      handleOpenAllTabs,
       quickBarPaneId,
       handleCopyToOtherPane,
       handleCreateArchiveRequest,
@@ -5134,6 +5146,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
       { ...PANE_SHORTCUTS.NEXT_TAB, handler: () => undefined },
       { ...PANE_SHORTCUTS.NEW_TAB, handler: () => undefined },
       { ...PANE_SHORTCUTS.CLOSE_TAB, handler: () => undefined },
+      { ...PANE_SHORTCUTS.ALL_TABS, handler: () => undefined },
     ],
     [browserShortcuts]
   );
@@ -5738,6 +5751,8 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
                     handleClosePaneTab("left", leftPane.selectedTabIdRef.current, { fromKeyboard: true })
                   }
                   onSelectAdjacentTab={(direction) => handleSelectAdjacentPaneTab("left", direction)}
+                  onOpenAllTabs={() => handleOpenAllTabs("left")}
+                  openAllTabsToken={openAllTabsTokens.left}
                   onRestoreActiveListFocus={restoreActiveListFocus}
                   disableTabFocus={isDualMode}
                   getCompactCreateActions={buildCompactCreateActions}
@@ -5788,6 +5803,8 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
                         handleClosePaneTab("right", rightPane.selectedTabIdRef.current, { fromKeyboard: true })
                       }
                       onSelectAdjacentTab={(direction) => handleSelectAdjacentPaneTab("right", direction)}
+                      onOpenAllTabs={() => handleOpenAllTabs("right")}
+                      openAllTabsToken={openAllTabsTokens.right}
                       onRestoreActiveListFocus={restoreActiveListFocus}
                       disableTabFocus={isDualMode}
                       getCompactCreateActions={buildCompactCreateActions}

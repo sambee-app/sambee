@@ -1715,6 +1715,9 @@
         "nextTab": {
           "title": "Próxima aba de pasta"
         },
+        "allTabs": {
+          "title": "Mostrar todas as abas"
+        },
         "copyToOtherPane": {
           "title": "Copiar para o outro painel"
         },
@@ -1960,6 +1963,7 @@
       "nextTab": "Selecionar próxima aba de pasta",
       "newTab": "Nova aba de pasta",
       "closeTab": "Fechar aba de pasta selecionada",
+      "allTabs": "Mostrar todas as abas do painel ativo",
       "openLocationInNewTab": "Abrir espaço de trabalho em uma nova aba do navegador",
       "matchLeftPaneLocation": "Usar o local do painel direito no esquerdo",
       "matchRightPaneLocation": "Usar o local do painel esquerdo no direito",
@@ -2152,6 +2156,17 @@
       "newTab": "Nova aba",
       "allTabsAriaLabel": "Todas as abas ({{total}})",
       "allTabsOverflowAriaLabel": "Todas as abas ({{total}}, {{hidden}} ocultas)",
+      "stepEarlierAriaLabel": "Mostrar abas anteriores (ocultas: {{count}})",
+      "stepEarlierAtStartAriaLabel": "Nenhuma aba anterior oculta",
+      "stepLaterAriaLabel": "Mostrar abas posteriores (ocultas: {{count}})",
+      "stepLaterAtEndAriaLabel": "Nenhuma aba posterior oculta",
+      "menuHeaderCount_one": "{{count}} aba",
+      "menuHeaderCount_many": "{{count}} de abas",
+      "menuHeaderCount_other": "{{count}} abas",
+      "menuHeaderOverflow": "{{total}} abas · ocultas: {{hidden}}",
+      "menuSectionHiddenBefore": "Anteriores ocultas",
+      "menuSectionVisible": "Visíveis",
+      "menuSectionHiddenAfter": "Posteriores ocultas",
       "selectTabAriaLabel": "{{name}} — {{location}}",
       "closeTabAriaLabel": "Fechar aba {{name}} ({{location}})",
       "closeTab": "Fechar aba",

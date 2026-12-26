@@ -1574,6 +1574,9 @@
         "nextTab": {
           "title": "Volgend maptabblad"
         },
+        "allTabs": {
+          "title": "Alle tabbladen tonen"
+        },
         "copyToOtherPane": {
           "title": "Naar ander paneel kopiëren"
         },
@@ -1940,6 +1943,7 @@
       "nextTab": "Volgend maptabblad selecteren",
       "newTab": "Nieuw maptabblad",
       "closeTab": "Geselecteerd maptabblad sluiten",
+      "allTabs": "Alle tabbladen in het actieve paneel tonen",
       "openLocationInNewTab": "Werkruimte in een nieuw browsertabblad openen",
       "matchLeftPaneLocation": "Locatie van rechterpaneel openen in linkerpaneel",
       "matchRightPaneLocation": "Locatie van linkerpaneel openen in rechterpaneel",
@@ -2120,6 +2124,16 @@
       "newTab": "Nieuw tabblad",
       "allTabsAriaLabel": "Alle tabbladen ({{total}})",
       "allTabsOverflowAriaLabel": "Alle tabbladen ({{total}}, {{hidden}} verborgen)",
+      "stepEarlierAriaLabel": "Eerdere tabbladen tonen ({{count}} verborgen)",
+      "stepEarlierAtStartAriaLabel": "Geen eerdere tabbladen verborgen",
+      "stepLaterAriaLabel": "Latere tabbladen tonen ({{count}} verborgen)",
+      "stepLaterAtEndAriaLabel": "Geen latere tabbladen verborgen",
+      "menuHeaderCount_one": "{{count}} tabblad",
+      "menuHeaderCount_other": "{{count}} tabbladen",
+      "menuHeaderOverflow": "{{total}} tabbladen · {{hidden}} verborgen",
+      "menuSectionHiddenBefore": "Eerder verborgen",
+      "menuSectionVisible": "Zichtbaar",
+      "menuSectionHiddenAfter": "Later verborgen",
       "selectTabAriaLabel": "{{name}} — {{location}}",
       "closeTabAriaLabel": "Tabblad {{name}} sluiten ({{location}})",
       "closeTab": "Tabblad sluiten",
