@@ -44,20 +44,21 @@ Improve tab overflow visibility and navigation while preserving Sambee's whole-t
 
 1. **Leading All tabs button with hidden-count pill (`+2 ⌄`):**
    - Keep the button icon-only (`⌄`) when all tabs fit (`hiddenCount === 0`).
-   - Show `+{hiddenCount}` (for example, `+2`) beside `⌄` inside a subtle tinted pill when tabs overflow (`hiddenCount > 0`).
+   - Show `+{hiddenCount}` for `1–99` hidden tabs (for example, `+2`) and `99+` for `100+` hidden tabs beside `⌄` inside a subtle tinted pill of fixed width when tabs overflow (`hiddenCount > 0`). Keep the exact hidden and total counts in the tooltip, `aria-label`, `data-hidden-count`, and popover header.
 2. **Directional overflow buttons (`‹` and `›`) with zero layout shift:**
    - Reserve `0 px` when all tabs fit (`hiddenCount === 0`).
    - When tabs overflow (`hiddenCount > 0`), render inline-start (`‹`) and inline-end (`›`) step buttons framing the tab strip.
    - Keep both directional slots reserved during overflow and disable the reached end so stepping through tabs never shifts tabs horizontally.
    - Add a subtle primary-color accent on the corresponding arrow when the selected tab is panned off-screen, plus subtle non-interactive edge fades on sides that have hidden tabs.
 3. **Window panning via buttons, mouse wheel, and touch swipe:**
-   - Clicking `<` / `>`, scrolling the mouse wheel or trackpad over an overflowing tab bar, or swiping horizontally on the tab strip on touch devices pans the visible tab window (`windowStart`) without changing the active tab.
-   - Selecting any tab (by click, keyboard arrow, menu, create, or close) snaps the window minimally to reveal the selected tab.
+   - Keep automatic reveal of the selected tab as the default mode (including on initial measurement and pane resize).
+   - Enter manual pan mode only when the user clicks `<` / `>`, scrolls the mouse wheel or trackpad over an overflowing tab bar, or swipes horizontally on the tab strip on touch devices—panning `windowStart` without changing the active tab.
+   - Exit manual pan mode and reveal the selected tab on any tab selection change, explicit reveal (`tabRevealToken`), or exit from overflow (`hiddenCount === 0`).
 4. **Upgraded All tabs popover:**
    - Add a compact non-scrolling header showing total and hidden counts (for example, `"9 tabs · 2 hidden"`).
    - Keep tabs in natural strip order (`0..N-1`) and add subtle section labels/dividers separating hidden-before, visible, and hidden-after tabs when overflowing, plus a clear left accent bar on the selected tab row.
-5. **Keyboard shortcut and command palette entry:**
-   - Add `Alt+Down` (`PANE_SHORTCUTS.ALL_TABS`) and a **Show All Tabs** command (`browser.allTabs`) to open the active pane's **All tabs** popover from the keyboard.
+5. **Keyboard shortcut, command palette entry, and shortcut help:**
+   - Add `Alt+Down` (`PANE_SHORTCUTS.ALL_TABS`), a **Show All Tabs** command (`browser.allTabs`), and an explicit entry in `helpShortcuts` so `Alt+Down` appears in the in-app keyboard shortcuts help dialog.
 
 ### Not in scope
 
@@ -174,9 +175,10 @@ This section records the alternatives considered during design review and why ea
 
 Extend `PANE_TAB_BAR` with centralized constants (no magic numbers):
 
-- **Overflow All tabs pill:**
-  - `MENU_OVERFLOW_MIN_WIDTH_MOUSE_PX: 52` (approx. `+24 px` over the `28 px` icon-only button; fits `+1` through `+99`, with a small width step for `3+` digits)
-  - `MENU_OVERFLOW_MIN_WIDTH_TOUCH_PX: 64`
+- **Overflow All tabs pill (single fixed width, independent of layout output):**
+  - `MENU_OVERFLOW_WIDTH_MOUSE_PX: 56` (`64 px` slot including `4 px` start/end margins; fits `+1` through `+99` and `99+` with zero width change)
+  - `MENU_OVERFLOW_WIDTH_TOUCH_PX: 68` (`72 px` slot including `2 px` start/end margins)
+  - `MENU_OVERFLOW_COUNT_CAP: 99` (display `+{hiddenCount}` up to `99`, and `99+` for `>= 100`)
   - `MENU_OVERFLOW_COUNT_FONT_SIZE_REM: "0.75rem"`
   - `MENU_OVERFLOW_GAP_PX: 2`
 - **Directional step buttons (`‹` and `›`):**
@@ -196,34 +198,33 @@ Extend `PANE_TAB_BAR` with centralized constants (no magic numbers):
 
 Update `TabBarLayoutInput` and `TabBarLayout` in `resolveTabBarLayout`:
 
-- **Inputs:** Add `overflowLeadingControlsWidthPx`, `stepButtonWidthPx`, and `minStripWidthForStepButtonsPx` (equal to `minTabWidthPx`).
+- **Inputs:** Add `overflowLeadingControlsWidthPx` (constant per input mode, never derived from a previous `hiddenCount`), `stepButtonWidthPx`, and `keepSelectedVisible: boolean`.
 - **Outputs:** Add:
   - `isOverflowing: boolean`
   - `showStepButtons: boolean`
   - `hiddenBefore: number` (`windowStart`)
   - `hiddenAfter: number` (`tabCount - (windowStart + visibleCount)`)
-- **Two-phase resolution (guarantees zero oscillation):**
+- **Two-phase single-pass resolution (guarantees determinism and zero oscillation):**
   1. Compute `baseAvailable = Math.max(0, barWidth - leadingControlsWidthPx - trailingControlsWidthPx)` and `baseCapacity = Math.max(1, Math.floor(baseAvailable / minTabWidthPx))`.
   2. If `tabCount <= baseCapacity` (or `tabCount <= 1` or `barWidth <= 0`): return non-overflow layout (`isOverflowing: false`, `showStepButtons: false`, `hiddenCount: 0`, `hiddenBefore: 0`, `hiddenAfter: 0`, `windowStart: 0`).
-  3. Otherwise (`tabCount > baseCapacity`): enter overflow mode.
+  3. Otherwise (`tabCount > baseCapacity`): enter overflow mode using the fixed `overflowLeadingControlsWidthPx` constant.
      - Check whether reserving both step buttons (`2 * stepButtonWidthPx`) alongside `overflowLeadingControlsWidthPx` and `trailingControlsWidthPx` still leaves at least `minTabWidthPx` for one whole tab.
      - If yes: `showStepButtons = true`, `availableStripWidthPx = barWidth - overflowLeadingControlsWidthPx - trailingControlsWidthPx - 2 * stepButtonWidthPx`.
-     - If no (very narrow touch screens below ~`310 px`): `showStepButtons = false`, `availableStripWidthPx = Math.max(0, barWidth - overflowLeadingControlsWidthPx - trailingControlsWidthPx)` (users still have `+N ⌄` and horizontal touch swipe).
+     - If no (very narrow touch screens below ~`316 px`): `showStepButtons = false`, `availableStripWidthPx = Math.max(0, barWidth - overflowLeadingControlsWidthPx - trailingControlsWidthPx)` (users still have the `+N ⌄` pill and horizontal touch swipe).
      - Compute `capacity = Math.max(1, Math.floor(availableStripWidthPx / minTabWidthPx))` and `visibleCount = Math.min(tabCount - 1, capacity)`.
-     - Because `overflowCapacity <= baseCapacity < tabCount`, `hiddenCount >= 1` always holds in the overflow branch. Adding overflow chrome can never cause an oscillation loop.
-  4. **Window clamping and active-tab reveal policy:**
-     - Separate automatic reveal from manual panning:
-       - Pass `keepSelectedVisible: boolean` (or track `lastSelectedTabIdRef` + `lastTabRevealTokenRef` + `lastTabCountRef` in `PaneTabBar`).
-       - When `selectedTabId`, `tabRevealToken`, or `tabs.length` changes, snap `windowStart` minimally so `selectedIndex` sits inside `[windowStart, windowStart + visibleCount)`.
-       - When the user explicitly pans via `<` / `>`, wheel, or touch swipe, clamp `windowStart` within `[0, tabCount - visibleCount]` without forcing `selectedIndex` back into view.
-       - On bar resize, keep `windowStart` clamped cleanly within `[0, tabCount - visibleCount]`.
+     - Because `overflowLeadingControlsWidthPx` is fixed (enabled by capping the pill label at `99+`) and `overflowCapacity <= baseCapacity < tabCount`, the result is uniquely determined in one pass—eliminating both oscillation and multi-solution fixed points (for example, `720 px` with `105` tabs deterministically computes `572 px` strip -> `5` visible tabs -> `100` hidden tabs -> badge `99+`, exact counts in tooltip/aria/popover).
+  4. **Window reveal vs. manual pan state machine:**
+     - Maintain `isManuallyPanned` (boolean, default `false`) in `PaneTabBar`.
+     - **Automatic reveal mode (`isManuallyPanned === false`, default):** Pass `keepSelectedVisible: true` to `resolveTabBarLayout`. Initial measurement (`barWidth: 0 -> N`), pane resizing, layout switches, and tab count changes all clamp `windowStart` and snap minimally so `selectedIndex` stays inside `[windowStart, windowStart + visibleCount)`. This preserves existing resize test expectations (for example, mounting with `selectedTabId: "t4"` and then measuring `320 px` keeps `t4` visible).
+     - **Enter manual pan mode (`isManuallyPanned = true`):** Only when the user explicitly pans via `<` / `>`, mouse wheel, or horizontal touch swipe. While `isManuallyPanned === true`, pass `keepSelectedVisible: false` so `resolveTabBarLayout` clamps `windowStart` into `[0, maxWindowStart]` without snapping back to `selectedIndex`.
+     - **Leave manual pan mode (`isManuallyPanned = false`):** Immediately whenever `selectedTabId` changes, `tabRevealToken` changes, or overflow ends (`hiddenCount === 0`).
 
 **Concrete `786 px` mouse example with this math:**
 
-- `1–7` tabs: `baseAvailable = 714 px`, `baseCapacity = 7`. `0 px` overflow chrome; all `1–7` tabs render unchanged.
-- `8` tabs: enters overflow (`8 > 7`). Chrome = `60 px` (`+2 ⌄` slot) + `48 px` (`‹` + `›`) + `36 px` (`+`) = `144 px`. Remaining strip = `642 px` -> `floor(642 / 96) = 6` whole visible tabs, `hiddenCount = 2` (`+2 ⌄`).
-- Stepping `<` / `>` moves `windowStart` between `0`, `1`, and `2` while keeping `6` tabs, `642 px` strip width, `+2 ⌄`, `<`, and `>` in exact fixed positions (`0 px` layout shift).
-- Closing 1 tab (back to `7`): `7 <= baseCapacity (7)` -> cleanly exits overflow mode in one step.
+- `1–7` tabs: `baseAvailable = 714 px`, `baseCapacity = 7`. `0 px` overflow chrome; all `1–7` tabs render unchanged and `+` stays right next to the last tab.
+- `8` tabs: enters overflow (`8 > 7`). Chrome = `64 px` (`+2 ⌄` slot) + `48 px` (`‹` + `›`) + `36 px` (`+`) = `148 px`. Remaining strip = `638 px` -> `floor(638 / 96) = 6` whole visible tabs, `hiddenCount = 2` (`+2 ⌄`).
+- Stepping `<` / `>` moves `windowStart` between `0`, `1`, and `2` while keeping `6` tabs, `638 px` strip width, `+2 ⌄`, `<`, and `>` in exact fixed positions (`0 px` layout shift).
+- Closing 1 tab (back to `7`): `7 <= baseCapacity (7)` -> cleanly exits overflow mode in one step and resets `isManuallyPanned` to `false`.
 
 ### 3. Visual structure of bar controls ([PaneTabBar.tsx](../frontend/src/components/FileBrowser/PaneTabBar.tsx))
 
@@ -231,20 +232,21 @@ Render in DOM / flex order:
 
 1. **Leading All tabs button (`data-testid="pane-tab-all-tabs-${paneId}"`):**
    - Always rendered when `tabs.length > 0`.
-   - When `layout.hiddenCount > 0`: renders `<Box component="span" data-testid="pane-tab-hidden-count-${paneId}">+{layout.hiddenCount}</Box>` next to `KeyboardArrowDownIcon`, with a subtle tinted pill background (`alpha(theme.palette.text.primary, isDark ? 0.09 : 0.06)`), `fontVariantNumeric: "tabular-nums"`, and `fontWeight: 600`.
-   - Tooltip combines `allTabsLabel` with the `PANE_SHORTCUTS.ALL_TABS` shortcut via `withShortcut`.
+   - When `layout.hiddenCount > 0`: renders `<Box component="span" data-testid="pane-tab-hidden-count-${paneId}">{layout.hiddenCount > PANE_TAB_BAR.MENU_OVERFLOW_COUNT_CAP ? "99+" : `+${layout.hiddenCount}`}</Box>` next to `KeyboardArrowDownIcon`, with a fixed pill width (`MENU_OVERFLOW_WIDTH_MOUSE_PX` / `MENU_OVERFLOW_WIDTH_TOUCH_PX`), a subtle tinted background (`alpha(theme.palette.text.primary, isDark ? 0.09 : 0.06)`), `fontVariantNumeric: "tabular-nums"`, and `fontWeight: 600`.
+   - Tooltip, `aria-label`, and `data-hidden-count` always carry the exact uncapped numbers (`"All tabs (105, 100 hidden)"`) plus the `PANE_SHORTCUTS.ALL_TABS` shortcut via `withShortcut`.
 2. **Inline-start step button (`data-testid="pane-tab-step-start-${paneId}"`):**
    - Rendered when `layout.showStepButtons` is true.
    - Displays `ChevronLeftIcon` in LTR and `ChevronRightIcon` in RTL.
    - Disabled when `disabled || layout.hiddenBefore === 0`; visually muted (`opacity: 0.3`) when at boundary.
    - Shows a subtle primary-color icon/indicator when `selectedIndex < layout.windowStart` (selected tab is hidden on the start side).
    - Tooltip and `aria-label`: localized string including `layout.hiddenBefore` (or boundary label when `0`).
-   - Clicking shifts `windowStart` by `-1` (`Math.max(0, windowStart - 1)`), keeping `tabIndex={-1}` and calling `preventMouseFocus`.
-3. **Tab strip wrapper (`position: relative`, `flex: "1 1 auto"`):**
-   - Contains `pane-tab-strip-${paneId}` with the visible whole tabs.
+   - Clicking sets `isManuallyPanned = true` and shifts `windowStart` by `-1` (`Math.max(0, windowStart - 1)`), keeping `tabIndex={-1}` and calling `preventMouseFocus`.
+3. **Tab strip wrapper (`position: relative`, `flex: layout.hiddenCount > 0 ? "1 1 auto" : "0 1 auto"`, `minWidth: 0`):**
+   - Grows to fill the space between `<` and `>` **only when `layout.hiddenCount > 0`**. When all tabs fit (`layout.hiddenCount === 0`), the wrapper stays `flex: "0 1 auto"` so the trailing `+` button remains immediately adjacent to the last tab (matching current behavior).
+   - Contains `pane-tab-strip-${paneId}` (also `flex: layout.hiddenCount > 0 ? "1 1 auto" : "0 1 auto"` inside the wrapper) with the visible whole tabs.
    - Renders two optional `pointer-events: none` edge gradient overlays (`width: 12 px`, `zIndex: 3`) pinned to `insetInlineStart: 0` (only when `layout.hiddenBefore > 0`) and `insetInlineEnd: 0` (only when `layout.hiddenAfter > 0`), fading from `colors.trackBg` to `transparent`.
 4. **Inline-end step button (`data-testid="pane-tab-step-end-${paneId}"`):**
-   - Mirrors the start button (`ChevronRightIcon` in LTR, `ChevronLeftIcon` in RTL), disabled when `disabled || layout.hiddenAfter === 0`, primary accent when `selectedIndex >= layout.windowStart + layout.visibleCount`, clicking shifts `windowStart` by `+1`.
+   - Mirrors the start button (`ChevronRightIcon` in LTR, `ChevronLeftIcon` in RTL), disabled when `disabled || layout.hiddenAfter === 0`, primary accent when `selectedIndex >= layout.windowStart + layout.visibleCount`, clicking sets `isManuallyPanned = true` and shifts `windowStart` by `+1`.
 5. **Trailing New tab button (`data-testid="pane-tab-add-${paneId}"`):**
    - Unchanged.
 
@@ -254,15 +256,16 @@ Render in DOM / flex order:
   - Active only when `layout.hiddenCount > 0 && !disabled`.
   - Registers `{ passive: false }` `wheel` listener.
   - Ignores `event.ctrlKey` (browser zoom).
-  - Selects dominant delta axis (`|deltaX| > |deltaY| ? deltaX : deltaY`), applies RTL sign inversion (`isRtl ? -raw : raw`), normalizes `DOM_DELTA_LINE` (`* 48`) and `DOM_DELTA_PAGE` (`* 48 * visibleCount`), accumulates in `wheelDeltaRef`, clears accumulator after `WHEEL_IDLE_RESET_MS`, and steps `windowStart` by `Math.trunc(accum / WHEEL_STEP_THRESHOLD_PX)` while retaining the remainder.
+  - Selects dominant delta axis (`|deltaX| > |deltaY| ? deltaX : deltaY`), applies RTL sign inversion (`isRtl ? -raw : raw`), normalizes `DOM_DELTA_LINE` (`* 48`) and `DOM_DELTA_PAGE` (`* 48 * visibleCount`), accumulates in `wheelDeltaRef`, clears accumulator after `WHEEL_IDLE_RESET_MS`, and—when `Math.trunc(accum / WHEEL_STEP_THRESHOLD_PX) !== 0`—sets `isManuallyPanned = true` and steps `windowStart` while retaining the remainder.
   - Calls `event.preventDefault()` so scrolling over an overflowing tab bar does not scroll the file list or trigger browser back/forward navigation.
-- **Horizontal touch swipe (`onPointerDown` / `onPointerMove` / `onPointerUp` / `onPointerCancel` on the strip container):**
-  - Applies `touchAction: layout.hiddenCount > 0 ? "pan-y" : undefined` to the tab strip.
-  - Tracks only `event.pointerType === "touch"` when `layout.hiddenCount > 0 && !disabled`.
-  - Locks horizontally for a swipe started anywhere on the tab strip once `|dx| > TOUCH_SWIPE_LOCK_PX` and `|dx| > |dy| * TOUCH_SWIPE_AXIS_RATIO`.
-  - Dragging left (`dx < 0` in LTR) increases `windowStart` (reveals later tabs); dragging right (`dx > 0` in LTR) decreases `windowStart` (reveals earlier tabs). Mirrors sign in RTL.
+- **Horizontal touch swipe (`onPointerDown` / `onPointerMove` / `onPointerUp` / `onPointerCancel` / `onLostPointerCapture` on the persistent strip container):**
+  - Applies `touchAction: layout.hiddenCount > 0 ? "pan-y pinch-zoom" : undefined` to the tab strip so vertical scrolling and pinch-zoom remain available.
+  - Tracks one active touch `pointerId` (`event.pointerType === "touch"`) when `layout.hiddenCount > 0 && !disabled`. If a second touch pointer starts during tracking, cancels swipe tracking cleanly so multi-touch pinch gestures pass through undisturbed.
+  - Locks horizontally once `|dx| > TOUCH_SWIPE_LOCK_PX` and `|dx| > |dy| * TOUCH_SWIPE_AXIS_RATIO`. Immediately upon horizontal lock, calls `stripEl.setPointerCapture?.(event.pointerId)` on the **strip container itself** (which stays mounted even when `windowStart` advances and unmounts the starting tab or close button). This ensures pointer moves and gesture end events still reach the strip even if the finger leaves the strip bounds after the starting tab disappears.
+  - Dragging left (`dx < 0` in LTR) sets `isManuallyPanned = true` and increases `windowStart` (reveals later tabs); dragging right (`dx > 0` in LTR) sets `isManuallyPanned = true` and decreases `windowStart` (reveals earlier tabs). Mirrors sign in RTL.
   - Steps `windowStart` by `1` per `TOUCH_SWIPE_STEP_PX` crossed, updating the anchor X smoothly so one continuous swipe can step multiple tabs cleanly.
-  - Sets a short-lived `suppressNextClickRef` flag (cleared on the next capture-phase `click` or microtask/timeout) whenever a swipe engaged, preventing accidental tab selection or tab close on finger lift.
+  - Releases pointer capture on `pointerup`, `pointercancel`, and `lostpointercapture`, and resets gesture tracking completely.
+  - **Single-gesture click suppression:** Only if horizontal lock engaged and the gesture ended with `pointerup`, set a short-lived suppression flag for that gesture's synthetic trailing `click` in the capture phase, and clear it automatically on the first matching capture `click`, on the next `pointerdown`, on `pointercancel` / `lostpointercapture`, or on a `0 ms` timer (`setTimeout(..., 0)`). This ensures that when a swipe unmounts its starting tab (so no trailing `click` fires), the very next genuine tap is never swallowed.
 
 ### 5. Upgraded All tabs popover ([PaneTabBar.tsx](../frontend/src/components/FileBrowser/PaneTabBar.tsx))
 
@@ -295,6 +298,7 @@ Render in DOM / flex order:
   - Pass an incrementing `openAllTabsToken` prop (or ref callback) into `PaneTabBar` so `PaneTabBar` opens its popover anchored to its leading `All tabs` button ref (`allTabsButtonRef`), focusing the selected tab row cleanly.
   - Handle `matchesKeyboardShortcut(nativeEvent, PANE_SHORTCUTS.ALL_TABS)` in `FileBrowserPane`'s list `onKeyDown` handler (matching `NEW_TAB` / `CLOSE_TAB` / `PREVIOUS_TAB` / `NEXT_TAB`).
   - Wire `openAllTabs` in `FileBrowser.tsx` for the active pane (`left` or `right`) so both `Alt+Down` and `Ctrl+P` -> **Show All Tabs** open the active pane's popover.
+  - Explicitly append `{ ...PANE_SHORTCUTS.ALL_TABS, handler: () => undefined }` to `helpShortcuts` in `FileBrowser.tsx` (alongside `PREVIOUS_TAB`, `NEXT_TAB`, `NEW_TAB`, and `CLOSE_TAB`). Setting `helpGroup: "panes"` alone does not add a pane-scoped shortcut to [KeyboardShortcutsHelp.tsx](../frontend/src/components/KeyboardShortcutsHelp.tsx), because `KeyboardShortcutsHelp` renders only the `shortcuts` array passed to it.
 
 ### 7. Localization ([resources.ts](../frontend/src/i18n/resources.ts) and catalogs)
 
@@ -323,15 +327,17 @@ node scripts/validate-localization.mjs --release
 ## Risks, complexity, and edge cases
 
 1. **Visible tab capacity drops by 1 when overflow begins on `786 px` panes:**
-   - `1–7` tabs continue to fit with `0 px` extra chrome.
-   - At `8+` tabs, the `+N ⌄` pill (`~+24 px`) and both `24 px` directional buttons (`48 px`) leave `642 px`, fitting `6` whole tabs instead of `7`. This is an expected, deliberate trade-off for clear overflow feedback and zero layout shift.
-2. **Touch swipe vs. OS edge gestures and click suppression:**
+   - `1–7` tabs continue to fit with `0 px` extra chrome and `+` stays right next to the last tab.
+   - At `8+` tabs, the fixed `+N ⌄` pill slot (`64 px`, `+28 px` over the `36 px` icon slot) and both `24 px` directional buttons (`48 px`) leave `638 px`, fitting `6` whole tabs instead of `7`. This is an expected, deliberate trade-off for clear overflow feedback and zero layout shift.
+2. **Touch swipe mid-gesture unmount, pinch-zoom, and OS edge gestures:**
    - Swipes starting from the physical screen edge remain reserved by mobile browsers/OSes for browser Back navigation.
-   - Click suppression after a swipe must be scoped strictly to gestures that actually crossed `TOUCH_SWIPE_LOCK_PX` and reset cleanly on `pointercancel` so normal taps never drop.
-3. **Off-screen active tab orientation:**
-   - Because panning does not change the active tab, the active tab can move temporarily off-screen. Highlighting the arrow pointing toward the active tab and snapping back on any tab selection or keyboard tab switch keeps orientation clear.
-4. **Multi-digit `+N` width transitions (`+9` -> `+10` -> `+100`):**
-   - Budget the overflow pill width cleanly for 1–2 digits (most common: `1–99` hidden tabs) and expand deterministically for 3+ digits so stepping never shifts width.
+   - Because advancing `windowStart` unmounts the tab under the finger, capturing the pointer on the persistent tab strip container at horizontal lock (`setPointerCapture`) is required so gesture moves and end events are never lost.
+   - Using `touch-action: pan-y pinch-zoom` and cancelling swipe tracking on secondary touch pointers preserves pinch zoom. Clearing click suppression on `pointerdown`, `pointercancel`, `lostpointercapture`, matching `click`, or a `0 ms` timer guarantees a swipe without a trailing `click` never swallows the next tap.
+3. **Off-screen active tab orientation and automatic reveal on resize:**
+   - Keeping automatic reveal as the default until the user actively pans ensures initial measurement and pane narrowing never hide the selected tab unexpectedly.
+   - When the user manually pans the active tab off-screen, highlighting the arrow pointing toward it and leaving manual pan mode on selection or `tabRevealToken` changes keeps orientation clear.
+4. **Capped `99+` bar badge prevents circular layout sizing:**
+   - Deriving pill width from `hiddenCount` creates two self-consistent layouts at boundary widths (such as `720 px` with `105` tabs: `+99` with `6` tabs vs. `+100` with `5` tabs). Using one constant pill width with a `99+` cap guarantees single-pass determinism while keeping exact counts in the tooltip, `aria-label`, `data-hidden-count`, and popover header.
 5. **Existing test expectation update:**
    - [PaneTabBar.test.tsx](../frontend/src/components/FileBrowser/__tests__/PaneTabBar.test.tsx) currently asserts that the overflowing **All tabs** button has empty text content and matches the resting background of the `+` button. Update those assertions to validate the new `+N` pill and non-overflowing parity.
 6. **Release localization CI gate:**
@@ -344,16 +350,18 @@ node scripts/validate-localization.mjs --release
 ### Automated tests
 
 1. **[PaneTabBar.test.tsx](../frontend/src/components/FileBrowser/__tests__/PaneTabBar.test.tsx):**
-   - Non-overflowing bar renders no `+N` label and no `<` / `>` buttons.
-   - Overflowing bar renders `+N` on **All tabs** and both `<` / `>` buttons.
-   - Clicking `<` / `>` pans `windowStart` without calling `onSelectTab`, disables the reached end button, keeps strip width constant (zero layout shift), and highlights the arrow pointing toward an off-screen selected tab.
-   - Selecting a tab or incrementing `tabRevealToken` snaps `windowStart` back to keep the selected tab visible.
+   - Non-overflowing bar renders no `+N` label, no `<` / `>` buttons, and keeps the strip wrapper at `flex: "0 1 auto"` so `+` stays next to the last tab.
+   - Overflowing bar renders `+N` (`+1`..`+99`) or `99+` (`>= 100`, verified with `105` tabs at `720 px`, exact count retained in tooltip, `aria-label`, `data-hidden-count`, and popover header) on **All tabs**, plus both `<` / `>` buttons.
+   - Initial measurement (`barWidth: 0 -> N`) and pane narrowing keep the selected tab visible by default (before any user pan).
+   - Clicking `<` / `>` enters manual pan mode and shifts `windowStart` without calling `onSelectTab`, disables the reached end button, keeps strip width constant (zero layout shift), and highlights the arrow pointing toward an off-screen selected tab.
+   - Selecting a tab, incrementing `tabRevealToken`, or exiting overflow leaves manual pan mode and restores automatic reveal of the selected tab.
    - Mouse wheel (`deltaY` and `deltaX`, fractional accumulation, RTL mirroring, `ctrlKey` zoom pass-through, no-op when not overflowing).
-   - Touch swipe (`pointerType: "touch"` horizontal lock, vertical pass-through, click suppression after swipe, RTL mirroring, narrow-screen fallback when touch arrows do not fit alongside one tab).
+   - Touch swipe (`pointerType: "touch"` horizontal lock, `touch-action: pan-y pinch-zoom`, pointer capture on the strip container, swipe that unmounts its starting tab mid-gesture followed by pointer leaving the strip and verifying the very next tap succeeds, vertical pass-through, multi-touch cancellation, RTL mirroring, and narrow-screen fallback when touch arrows do not fit alongside one tab).
    - Upgraded popover: header counts (overflowing and non-overflowing), visible vs. hidden section labels, selected-row indicator, and full keyboard navigation (`ArrowDown`, `ArrowUp`, `Home`, `End`, `Delete`, `Escape`).
 2. **[FileBrowser-pane-tabs.test.tsx](../frontend/src/pages/__tests__/FileBrowser-pane-tabs.test.tsx) and [keyboardShortcuts.test.ts](../frontend/src/config/__tests__/keyboardShortcuts.test.ts):**
    - `Alt+Down` opens the active pane's **All tabs** popover and restores file-list focus on `Escape`.
    - `browser.allTabs` runs from command search (`Ctrl+P`) and opens the active pane's popover.
+   - `Alt+Down` appears under **Panes** in the in-app keyboard shortcuts help dialog ([KeyboardShortcutsHelp.tsx](../frontend/src/components/KeyboardShortcutsHelp.tsx)).
 3. **Localization and lint/typecheck checks:**
    - `node scripts/validate-localization.mjs --release`
    - Frontend Vitest suite for affected files and TypeScript/Biome checks.
