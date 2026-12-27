@@ -277,6 +277,28 @@ describe("useFileBrowserPane — Multi-Tab Sessions", () => {
     );
   });
 
+  it("adds the search term and root to tab summaries, also for a search from a search, without a change to the browse location", async () => {
+    vi.mocked(api.startFilesystemSearch).mockImplementation(() => new Promise(() => {}));
+    const { result } = renderHook(() => useFileBrowserPane({ rowHeight: 40, connections: mockConnections }), { wrapper });
+    act(() => result.current.applyLocation("conn-1", ""));
+    await waitFor(() => expect(result.current.sortedFiles).toHaveLength(3));
+    act(() => result.current.openArchive("bundle.zip"));
+    await waitFor(() => expect(result.current.archiveLocation?.archivePath).toBe("bundle.zip"));
+    const options = { case_sensitive: false, folder_depth: "recursive", item_type: "all", search_archives: false } as const;
+    act(() => result.current.startFilesystemSearch?.("first", options));
+    act(() => result.current.startFilesystemSearch?.("second", options));
+
+    const root = { kind: "archive", path: "bundle.zip", member_path: "" };
+    const source = { kind: "smb", id: "conn-1" };
+    const [folderTab, firstSearch, secondSearch] = result.current.tabs;
+    expect(folderTab).not.toHaveProperty("searchRequest");
+    expect(firstSearch?.searchRequest).toEqual({ query: "first", source, root });
+    expect(secondSearch?.searchRequest).toEqual({ query: "second", source, root });
+    expect(secondSearch?.archiveLocation).toEqual(folderTab?.archiveLocation);
+    expect(result.current.getBulkCloseTabIds("duplicates")).toEqual([]);
+    expect(result.current.getBulkCloseTabIds("others")).toEqual([firstSearch?.id]);
+  });
+
   it("preserves independent selection, focus, scroll, sort, and history across duplicate locations without refetching fresh data", async () => {
     const { result } = renderHook(() => useFileBrowserPane({ rowHeight: 40, connections: mockConnections }), { wrapper });
     const scrollEl = document.createElement("div");

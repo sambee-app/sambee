@@ -1849,17 +1849,20 @@
       "stepEarlierAtStartAriaLabel": "前面没有隐藏的标签页",
       "stepLaterAriaLabel": "显示后面的标签页（{{count}} 个已隐藏）",
       "stepLaterAtEndAriaLabel": "后面没有隐藏的标签页",
-      "menuHeaderCount_other": "{{count}} 个标签页",
-      "menuHeaderOverflow": "{{total}} 个标签页 · {{hidden}} 个已隐藏",
-      "menuSectionHiddenBefore": "前面已隐藏",
-      "menuSectionVisible": "可见",
-      "menuSectionHiddenAfter": "后面已隐藏",
+      "menuFilterPlaceholder": "筛选标签页…",
+      "menuFilterAriaLabel": "筛选打开的标签页",
+      "menuFilterClearAriaLabel": "清除标签页筛选",
+      "menuNoMatches": "没有匹配的标签页",
+      "searchTabSubtitle": "“{{query}}” · {{location}}",
+      "closeDuplicateTabs": "关闭重复的标签页（{{count}} 个）",
+      "closeOtherTabs": "关闭其他标签页（{{count}} 个）",
       "selectTabAriaLabel": "{{name}} — {{location}}",
       "closeTabAriaLabel": "关闭 {{name}} 标签页（{{location}}）",
       "closeTab": "关闭标签页",
       "closeBackgroundTabTooltip": "关闭标签页（{{shortcut}} 关闭所选标签页）",
       "closeMenuTabTooltip": "关闭标签页（{{shortcut}} 关闭当前获得焦点的标签页）",
-      "closedNotice": "标签页已关闭",
+      "closedNotice_other": "已关闭 {{count}} 个标签页",
+      "closedNoticeWithSearches_other": "已关闭 {{count}} 个标签页。搜索标签页无法恢复。",
       "undo": "撤销",
       "selectedAnnouncement": "{{name}}，第 {{index}} 个标签页，共 {{total}} 个",
       "listInstructions": "使用左右方向键切换文件夹标签页，按 {{newTabShortcut}} 新建标签页，按 {{closeTabShortcut}} 关闭所选标签页。",
@@ -1954,6 +1957,12 @@
         },
         "undoCloseTab": {
           "title": "撤销关闭文件夹标签页"
+        },
+        "closeDuplicateTabs": {
+          "title": "关闭重复的标签页"
+        },
+        "closeOtherTabs": {
+          "title": "关闭其他标签页"
         },
         "previousTab": {
           "title": "上一个文件夹标签页"

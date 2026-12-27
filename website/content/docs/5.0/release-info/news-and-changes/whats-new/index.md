@@ -14,6 +14,10 @@ You can now choose how to open a file when clicking it with the mouse: modifier 
 
 When you had more folder tabs than fit in a pane, nothing showed that some were hidden. The tab bar now shows how many tabs are hidden and on which side. Look through them with the arrows, the mouse wheel, or a swipe, without leaving the current folder. To see all tabs in one list, press <kbd>Alt</kbd> + <kbd>Down</kbd> (<kbd>Option</kbd> + <kbd>Down</kbd> on macOS). See [how to work with folder tabs](../../../user-guide/find-and-browse-files/connect-to-an-smb-share/#keep-multiple-folders-open-with-tabs).
 
+## Find and Clean Up Folder Tabs Faster
+
+With many open folders, the **All tabs** list was hard to scan, and you had to close tabs one by one. You can now type to find a tab, and icons show which tabs are folders, ZIP files, searches, or drives. Search tabs show what you searched for and where, and long paths keep the folder name in view. Close all duplicate tabs, or all tabs except the current one, in one step. If you close too many, **Undo** brings all the folder tabs back. See [how to work with folder tabs](../../../user-guide/find-and-browse-files/connect-to-an-smb-share/#keep-multiple-folders-open-with-tabs).
+
 ## Desktop App Launch Messages Clear Sooner
 
 After you edited an SMB file in a desktop app, the request message could still be on screen when you returned to Sambee. It now disappears after 3 seconds, even while you're in the desktop app. You can still check sync progress in [Background Sync](../../../user-guide/use-local-drives-and-desktop-apps/edit-files-in-desktop-apps/#check-sync-status).

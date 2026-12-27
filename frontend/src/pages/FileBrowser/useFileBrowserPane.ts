@@ -84,18 +84,21 @@ import { sortBrowserItems } from "./itemOrdering";
 import { useQuickNavIncludeDotDirectoriesPreference, writeSelectedConnectionIdPreference } from "./preferences";
 import { getBrowseParentPath } from "./routing";
 import {
-  closeTabInCollection,
+  closeTabsInCollection,
   createInitialTabCollection,
   createTabAfterSelected,
   DEFAULT_TAB_VIEW_MODE,
   evictOverflowTabListings,
   evictTabSessionForSettingsChange,
   getAdjacentTabId,
-  getLastFolderTabId,
+  getDuplicateTabIdsToClose,
+  getOtherTabIdsToClose,
   getPaneTabDisplayPath,
+  getSelectedTabIdAfterClose,
   type PaneTabCollection,
   type PaneTabSummary,
-  restoreClosedTabInCollection,
+  resolveClosingTabIds,
+  restoreClosedTabsInCollection,
   selectTabInCollection,
   type TabSessionState,
   toPaneTabSummaries,
@@ -555,15 +558,22 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
   const tabCollectionRef = React.useRef<PaneTabCollection>(initialTabCollectionRef.current);
   const activeTabIdRef = React.useRef<string>(tabCollectionRef.current.selectedTabId);
   const [selectedTabId, setSelectedTabId] = useState<string>(tabCollectionRef.current.selectedTabId);
-  const [tabs, setTabs] = useState<PaneTabSummary[]>(() => toPaneTabSummaries(tabCollectionRef.current));
+  const searchSessionsRef = React.useRef<FilesystemSearchSessions | null>(null);
+  const summarizeTabs = useCallback(
+    () => toPaneTabSummaries(tabCollectionRef.current, (searchSessionId) => searchSessionsRef.current?.get(searchSessionId)?.request),
+    []
+  );
+  const [tabs, setTabs] = useState<PaneTabSummary[]>(summarizeTabs);
   const viewMode = tabs.find((tab) => tab.id === selectedTabId)?.viewMode ?? DEFAULT_TAB_VIEW_MODE;
-  const setViewMode = useCallback((mode: ViewMode) => {
-    const collection = tabCollectionRef.current;
-    const session = collection.sessions.get(activeTabIdRef.current);
-    if (!session || session.viewMode === mode) return;
-    session.viewMode = mode;
-    setTabs(toPaneTabSummaries(collection));
-  }, []);
+  const setViewMode = useCallback(
+    (mode: ViewMode) => {
+      const session = tabCollectionRef.current.sessions.get(activeTabIdRef.current);
+      if (!session || session.viewMode === mode) return;
+      session.viewMode = mode;
+      setTabs(summarizeTabs());
+    },
+    [summarizeTabs]
+  );
 
   useEffect(() => {
     if (initialTabViewMode === undefined || !tabs.some((tab) => tab.viewMode === undefined)) return;
@@ -574,12 +584,11 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
       session.viewMode = initialTabViewMode;
       initialized = true;
     }
-    if (initialized) setTabs(toPaneTabSummaries(collection));
-  }, [initialTabViewMode, tabs]);
+    if (initialized) setTabs(summarizeTabs());
+  }, [initialTabViewMode, summarizeTabs, tabs]);
   const [tabRevealToken, setTabRevealToken] = useState<number>(0);
   /** Restores list focus after a background tab closes, without a request to reveal the selected tab in the tab bar. */
   const [listFocusToken, setListFocusToken] = useState<number>(0);
-  const searchSessionsRef = React.useRef<FilesystemSearchSessions | null>(null);
   const [, setSearchRevision] = useState(0);
   const searchTabCounterRef = React.useRef(0);
   /** Old to new row identities, set only while a rename updates the search sessions. */
@@ -2066,7 +2075,7 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
     activeSession.sortBy = sortBy;
     activeSession.sortDirection = sortDirection;
     setTabs((previous) => {
-      const next = toPaneTabSummaries(tabCollectionRef.current);
+      const next = summarizeTabs();
       if (
         previous.length === next.length &&
         previous.every(
@@ -2084,7 +2093,7 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
       }
       return next;
     });
-  }, [archiveLocation, connectionId, currentPath, selectedTabId, sortBy, sortDirection]);
+  }, [archiveLocation, connectionId, currentPath, selectedTabId, sortBy, sortDirection, summarizeTabs]);
 
   // Load or revalidate files when the selected tab, connection, path, or archive location changes
   useEffect(() => {
@@ -5401,7 +5410,7 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
       replaceFocus(session.focusedIndex, "skip");
       setItems(nextItems);
       setLoading(nextLoading);
-      setTabs(toPaneTabSummaries(tabCollectionRef.current));
+      setTabs(summarizeTabs());
 
       if (session.connectionId && session.connectionId !== previousConnectionId) {
         writeSelectedConnectionIdPreference(session.connectionId);
@@ -5417,7 +5426,7 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
         });
       }
     },
-    [clearIncrementalSearch, replaceFocus, resetListingFocus, setDirectoryMonitorError, setOperationError]
+    [clearIncrementalSearch, replaceFocus, resetListingFocus, setDirectoryMonitorError, setOperationError, summarizeTabs]
   );
 
   const createTab = useCallback(
@@ -5620,29 +5629,20 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
     [selectTab]
   );
 
-  const closeTab = useCallback(
-    (
-      tabId: string,
-      options?: { focusList?: boolean; notifyRoute?: boolean }
-    ): { closed: boolean; closedSession?: TabSessionState; closedIndex?: number; selectionChanged?: boolean } => {
+  const closeTabs = useCallback<UseFileBrowserPaneReturn["closeTabs"]>(
+    (tabIds, options) => {
       const current = tabCollectionRef.current;
-      if (current.orderedIds.length <= 1 || getLastFolderTabId(current.sessions.values()) === tabId) {
-        return { closed: false };
+      const closingIds = resolveClosingTabIds(current, tabIds);
+      if (closingIds.has(activeTabIdRef.current)) {
+        captureActiveTabSessionIntoCollection(current.sessions.get(getSelectedTabIdAfterClose(current, closingIds)));
       }
 
-      if (tabId === activeTabIdRef.current) {
-        const closedIdx = tabCollectionRef.current.orderedIds.indexOf(tabId);
-        const replacementId = closedIdx > 0 ? tabCollectionRef.current.orderedIds[closedIdx - 1] : tabCollectionRef.current.orderedIds[1];
-        const replacementSession = replacementId ? tabCollectionRef.current.sessions.get(replacementId) : undefined;
-        captureActiveTabSessionIntoCollection(replacementSession);
-      }
-
-      const result = closeTabInCollection(tabCollectionRef.current, tabId);
+      const result = closeTabsInCollection(tabCollectionRef.current, closingIds);
       if (!result.closed) {
         return { closed: false };
       }
-      if (result.closedSession.searchSessionId) searchSessionsRef.current?.close(result.closedSession.searchSessionId);
-      routeResolutionsRef.current.delete(tabId);
+      for (const searchSessionId of result.closedSearchSessionIds) searchSessionsRef.current?.close(searchSessionId);
+      for (const tabId of result.closedTabIds) routeResolutionsRef.current.delete(tabId);
 
       tabCollectionRef.current = evictOverflowTabListings(result.collection, maxInactiveRetainedTabListings);
       if (result.selectionChanged) {
@@ -5653,34 +5653,29 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
           selectionChanged: true,
         });
       } else {
-        setTabs(toPaneTabSummaries(tabCollectionRef.current));
+        setTabs(summarizeTabs());
         setListFocusToken((token) => token + 1);
       }
 
-      return {
-        closed: true,
-        closedSession: result.closedSession,
-        closedIndex: result.closedIndex,
-        selectionChanged: result.selectionChanged,
-      };
+      const { entries, totalClosedCount, closedSearchCount, selectionChanged } = result;
+      return { closed: true, entries, totalClosedCount, closedSearchCount, selectionChanged };
     },
-    [applyActivatedTabSession, captureActiveTabSessionIntoCollection, maxInactiveRetainedTabListings]
+    [applyActivatedTabSession, captureActiveTabSessionIntoCollection, maxInactiveRetainedTabListings, summarizeTabs]
   );
+
+  const closeTab = useCallback<UseFileBrowserPaneReturn["closeTab"]>((tabId, options) => closeTabs([tabId], options), [closeTabs]);
 
   const closeSearchTabs = useCallback<UseFileBrowserPaneReturn["closeSearchTabs"]>(
     (matches, options) => {
-      const activeId = activeTabIdRef.current;
       const searchTabIds = [...tabCollectionRef.current.sessions.values()]
         .filter((tab) => {
           if (!tab.searchSessionId) return false;
           return matches(searchSessionsRef.current?.get(tab.searchSessionId)?.request.source.id ?? tab.connectionId);
         })
         .map((tab) => tab.id);
-      // Close the selected search last, so that its replacement is not another tab that closes.
-      searchTabIds.sort((first, second) => Number(first === activeId) - Number(second === activeId));
-      for (const tabId of searchTabIds) closeTab(tabId, { focusList: false, notifyRoute: options?.notifyRoute });
+      closeTabs(searchTabIds, { focusList: false, notifyRoute: options?.notifyRoute });
     },
-    [closeTab]
+    [closeTabs]
   );
 
   useEffect(() => {
@@ -5843,24 +5838,24 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
     [applyCatalogWaitOrFailure]
   );
 
-  const restoreClosedTab = useCallback(
-    (session: TabSessionState, insertionIndex: number, options?: { focusList?: boolean; notifyRoute?: boolean }): string => {
-      captureActiveTabSessionIntoCollection(session);
-      const { collection, restoredTab } = restoreClosedTabInCollection(
-        tabCollectionRef.current,
-        session,
-        insertionIndex,
-        maxInactiveRetainedTabListings
-      );
-      tabCollectionRef.current = collection;
-      applyActivatedTabSession(restoredTab, {
-        focusList: options?.focusList ?? true,
-        notifyRoute: options?.notifyRoute ?? true,
-        selectionChanged: true,
+  const restoreClosedTabs = useCallback<UseFileBrowserPaneReturn["restoreClosedTabs"]>(
+    (entries, { selectRestored, focusList = true, notifyRoute = true }) => {
+      if (selectRestored) captureActiveTabSessionIntoCollection(entries[0]?.session);
+      const { collection, restoredTabs } = restoreClosedTabsInCollection(tabCollectionRef.current, entries, {
+        selectRestored,
+        maxInactiveRetained: maxInactiveRetainedTabListings,
       });
-      return restoredTab.id;
+      tabCollectionRef.current = collection;
+      const selectedTab = selectRestored ? restoredTabs[0] : undefined;
+      if (selectedTab) {
+        applyActivatedTabSession(selectedTab, { focusList, notifyRoute, selectionChanged: true });
+      } else {
+        setTabs(summarizeTabs());
+        if (focusList) requestListFocus();
+      }
+      return restoredTabs.map((tab) => tab.id);
     },
-    [applyActivatedTabSession, captureActiveTabSessionIntoCollection, maxInactiveRetainedTabListings]
+    [applyActivatedTabSession, captureActiveTabSessionIntoCollection, maxInactiveRetainedTabListings, requestListFocus, summarizeTabs]
   );
 
   const hydrateTabs = useCallback(
@@ -6156,6 +6151,21 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
     };
   }, [clearIncrementalSearch, listContainerEl]);
 
+  /** Reads the live location and sorting of the active tab, also before React renders a change. */
+  const getTabSummaries = () =>
+    summarizeTabs().map((tab) =>
+      tab.id === activeTabIdRef.current
+        ? {
+            ...tab,
+            connectionId: connectionIdRef.current,
+            currentPath: currentPathRef.current,
+            archiveLocation: archiveLocationRef.current,
+            sortBy: sortByRef.current,
+            sortDirection: sortDirectionRef.current,
+          }
+        : tab
+    );
+
   // ──────────────────────────────────────────────────────────────────────────
   // Return
   // ──────────────────────────────────────────────────────────────────────────
@@ -6163,19 +6173,11 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
   return {
     // Pane tabs
     tabs,
-    getTabSummaries: () =>
-      toPaneTabSummaries(tabCollectionRef.current).map((tab) =>
-        tab.id === activeTabIdRef.current
-          ? {
-              ...tab,
-              connectionId: connectionIdRef.current,
-              currentPath: currentPathRef.current,
-              archiveLocation: archiveLocationRef.current,
-              sortBy: sortByRef.current,
-              sortDirection: sortDirectionRef.current,
-            }
-          : tab
-      ),
+    getTabSummaries,
+    getBulkCloseTabIds: (scope) =>
+      scope === "duplicates"
+        ? getDuplicateTabIdsToClose(getTabSummaries(), activeTabIdRef.current)
+        : getOtherTabIdsToClose(tabCollectionRef.current, activeTabIdRef.current),
     selectedTabId,
     isSearchTab: Boolean(activeSearchId),
     isSearchSelected,
@@ -6192,7 +6194,8 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
     selectTab,
     selectAdjacentTab,
     closeTab,
-    restoreClosedTab,
+    closeTabs,
+    restoreClosedTabs,
     hydrateTabs,
     requestListFocus,
 

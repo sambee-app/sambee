@@ -58,6 +58,9 @@ export const FILE_BROWSER_ROW_HEIGHT = {
 
 export const SEARCH_RESULTS_STACK_BELOW_PX = 640;
 
+/** Limits hover styles to devices with a precise pointer, because a tap leaves a hover state on touch devices. */
+export const FINE_POINTER_HOVER_MEDIA = "@media (hover: hover) and (pointer: fine)";
+
 /** Geometry, spacing, and interaction targets for per-pane folder tab bars. */
 export const PANE_TAB_BAR = {
   HEIGHT_MOUSE_PX: 38,
@@ -114,11 +117,25 @@ export const PANE_TAB_BAR = {
   TOUCH_SWIPE_STEP_PX: 48,
   MENU_POPOVER_WIDTH_PX: 340,
   MENU_POPOVER_MAX_HEIGHT_PX: 420,
+  /** Gap between the tab bar button and the menu. */
+  MENU_POPOVER_OFFSET_PX: 4,
   MENU_ITEM_MIN_HEIGHT_MOUSE_PX: 44,
   MENU_ITEM_MIN_HEIGHT_TOUCH_PX: 52,
   MENU_LOCATION_FONT_SIZE_REM: "0.75rem",
-  MENU_SECTION_FONT_SIZE_REM: "0.6875rem",
   MENU_SELECTED_ACCENT_WIDTH_PX: 3,
+  MENU_ROW_ICON_SIZE_PX: 18,
+  /** Fixed slot for the leading icon, so that all titles start at the same position. */
+  MENU_ROW_ICON_COLUMN_WIDTH_PX: 24,
+  /** Check mark of the active tab while its close button is hidden. */
+  MENU_ACTIVE_INDICATOR_SIZE_PX: 16,
+  MENU_CLOSE_TARGET_MOUSE_PX: 34,
+  MENU_FILTER_INPUT_HEIGHT_MOUSE_PX: 38,
+  MENU_FILTER_INPUT_HEIGHT_TOUCH_PX: 44,
+  MENU_FILTER_FONT_SIZE_MOUSE_REM: "0.8125rem",
+  /** iOS Safari zooms the page when an input with a font smaller than 16 px gets focus. */
+  MENU_FILTER_FONT_SIZE_TOUCH_PX: 16,
+  MENU_FOOTER_ACTION_MIN_HEIGHT_MOUSE_PX: 36,
+  MENU_FOOTER_ACTION_MIN_HEIGHT_TOUCH_PX: 44,
   CLOSE_OVERLAY_FADE_WIDTH_PX: 14,
   MAX_LABEL_GRAPHEMES: 120,
 } as const;

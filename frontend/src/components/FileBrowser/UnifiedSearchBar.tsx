@@ -54,6 +54,8 @@ import { Trans, useTranslation } from "react-i18next";
 import { usePillButtonMenu } from "../../hooks/usePillButtonMenu";
 import { FILESYSTEM_SEARCH_QUERY_MAX_BYTES, validateFilesystemSearchQuery } from "../../services/filesystemSearchContract";
 import { getPillButtonFocusVisibleBoxShadow, getSecondaryToolbarMenuPaperStyle } from "../../theme/commonStyles";
+import { FINE_POINTER_HOVER_MEDIA } from "../../theme/constants";
+import { isImeKeyEvent } from "../../utils/keyboardUtils";
 import { focusLiveSearchOption, type LiveSearchOptions, LiveSearchOptionsPanel } from "./LiveSearchOptions";
 import { PillButtonTooltip } from "./PillButtonTooltip";
 import {
@@ -80,9 +82,6 @@ const DROPDOWN_WIDTH_PX = 700;
 
 /** Number of items to jump with Page Up/Down */
 const PAGE_JUMP_SIZE = 10;
-
-/** Legacy key code that browsers report for keys an IME processes (Safari reports it for the Enter that ends composition) */
-const IME_PROCESS_KEY_CODE = 229;
 
 const QUICK_BAR_COMPACT_CHROME = {
   "--quick-bar-inset": "10px",
@@ -139,7 +138,7 @@ const QUICK_BAR_MODE_BUTTON_SX = {
   borderStartEndRadius: 0,
   borderEndEndRadius: 0,
   color: "text.secondary",
-  "@media (hover: hover) and (pointer: fine)": {
+  [FINE_POINTER_HOVER_MEDIA]: {
     "&:hover": {
       backgroundColor: "action.selected",
     },
@@ -913,7 +912,7 @@ export function UnifiedSearchBar({
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
       // Keys that confirm or edit IME text belong to the IME, not to quick navigation, live search, or parent shortcuts.
-      if (e.nativeEvent.isComposing || e.keyCode === IME_PROCESS_KEY_CODE) {
+      if (isImeKeyEvent(e)) {
         e.stopPropagation();
         return;
       }

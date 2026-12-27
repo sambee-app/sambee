@@ -1502,6 +1502,12 @@
         "undoCloseTab": {
           "title": "閉じたフォルダータブを復元"
         },
+        "closeDuplicateTabs": {
+          "title": "重複するタブを閉じる"
+        },
+        "closeOtherTabs": {
+          "title": "他のタブを閉じる"
+        },
         "previousTab": {
           "title": "前のフォルダータブ"
         },
@@ -1714,17 +1720,20 @@
       "stepEarlierAtStartAriaLabel": "前に非表示のタブはありません",
       "stepLaterAriaLabel": "後のタブを表示（非表示 {{count}} 個）",
       "stepLaterAtEndAriaLabel": "後に非表示のタブはありません",
-      "menuHeaderCount_other": "{{count}} 個のタブ",
-      "menuHeaderOverflow": "{{total}} 個のタブ · 非表示 {{hidden}} 個",
-      "menuSectionHiddenBefore": "前の非表示タブ",
-      "menuSectionVisible": "表示中",
-      "menuSectionHiddenAfter": "後の非表示タブ",
+      "menuFilterPlaceholder": "タブを絞り込む…",
+      "menuFilterAriaLabel": "開いているタブを絞り込む",
+      "menuFilterClearAriaLabel": "タブの絞り込みをクリア",
+      "menuNoMatches": "一致するタブはありません",
+      "searchTabSubtitle": "「{{query}}」 · {{location}}",
+      "closeDuplicateTabs": "重複するタブを閉じる（{{count}} 個）",
+      "closeOtherTabs": "他のタブを閉じる（{{count}} 個）",
       "selectTabAriaLabel": "{{name}} — {{location}}",
       "closeTabAriaLabel": "タブ「{{name}}」を閉じる（{{location}}）",
       "closeTab": "タブを閉じる",
       "closeBackgroundTabTooltip": "タブを閉じる（{{shortcut}} で選択中のタブを閉じる）",
       "closeMenuTabTooltip": "タブを閉じる（{{shortcut}} でフォーカス中のタブを閉じる）",
-      "closedNotice": "タブを閉じました",
+      "closedNotice_other": "{{count}} 個のタブを閉じました",
+      "closedNoticeWithSearches_other": "{{count}} 個のタブを閉じました。検索タブは復元できません。",
       "undo": "元に戻す",
       "selectedAnnouncement": "{{name}}、{{total}} 個中 {{index}} 番目のタブ",
       "listInstructions": "左右の矢印キーでフォルダータブを切り替え、{{newTabShortcut}} で新しいタブを開き、{{closeTabShortcut}} で選択中のタブを閉じます。",

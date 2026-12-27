@@ -33,6 +33,8 @@ export interface BrowserCommandContext {
   canCreateTab?: boolean;
   canCloseTab?: boolean;
   canUndoCloseTab?: boolean;
+  canCloseDuplicateTabs?: boolean;
+  canCloseOtherTabs?: boolean;
   canSwitchTab?: boolean;
   canOpenAllTabs?: boolean;
   openLocationInNewTab: () => void;
@@ -41,6 +43,8 @@ export interface BrowserCommandContext {
   createTab?: () => void;
   closeTab?: () => void;
   undoCloseTab?: () => void;
+  closeDuplicateTabs?: () => void;
+  closeOtherTabs?: () => void;
   previousTab?: () => void;
   nextTab?: () => void;
   openAllTabs?: () => void;
@@ -362,6 +366,22 @@ const BROWSER_COMMANDS = [
     keywords: ["undo", "reopen", "restore", "closed", "folder", "tab", "pane"],
     isEnabled: (context) => Boolean(context.canUndoCloseTab) && !context.settingsOpen && !context.mobileSettingsOpen,
     run: (context) => context.undoCloseTab?.(),
+  }),
+  createCommand({
+    id: "browser.closeDuplicateTabs",
+    titleKey: "fileBrowser.commands.items.closeDuplicateTabs.title",
+    categoryKey: "fileBrowser.commands.categories.panes",
+    keywords: ["close", "duplicate", "same", "location", "clean", "folder", "tab", "pane"],
+    isEnabled: (context) => Boolean(context.canCloseDuplicateTabs) && !context.settingsOpen && !context.mobileSettingsOpen,
+    run: (context) => context.closeDuplicateTabs?.(),
+  }),
+  createCommand({
+    id: "browser.closeOtherTabs",
+    titleKey: "fileBrowser.commands.items.closeOtherTabs.title",
+    categoryKey: "fileBrowser.commands.categories.panes",
+    keywords: ["close", "other", "all", "clean", "folder", "tab", "pane"],
+    isEnabled: (context) => Boolean(context.canCloseOtherTabs) && !context.settingsOpen && !context.mobileSettingsOpen,
+    run: (context) => context.closeOtherTabs?.(),
   }),
   createCommand({
     id: "browser.previousTab",

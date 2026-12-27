@@ -1,7 +1,7 @@
 import { ThemeProvider, useTheme } from "@mui/material/styles";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { shouldUseTouchTabControls } from "../../../pages/FileBrowser/preferences";
 import type { PaneTabSummary } from "../../../pages/FileBrowser/tabSessions";
@@ -328,58 +328,42 @@ describe("PaneTabBar", () => {
     const menu = screen.getByTestId("pane-tab-menu-left");
     expect(menu).toBeInTheDocument();
 
-    // All 4 tabs appear vertically with disambiguating full locations, sibling close buttons, and initial focus on the active tab
-    const activeRowItem = within(menu).getByTestId("pane-tab-menu-item-left-3");
-    const activeRowButton = within(menu).getByRole("button", { name: "Exports — Backup:/Delta/Exports" });
+    // All 4 tabs appear vertically with disambiguating full locations, and the filter has the initial focus
+    const filter = within(menu).getByRole("textbox", { name: "Filter open tabs" });
+    const rowItem = (index: number) => within(menu).getByTestId(`pane-tab-menu-item-left-${index}`);
+    const closeButton = (index: number) => within(menu).getByTestId(`pane-tab-menu-close-left-${index}`);
     expect(within(menu).getByText("Demo:/Alpha/Test")).toBeInTheDocument();
     expect(within(menu).getByText("Backup:/Beta/Test")).toBeInTheDocument();
     expect(within(menu).getByText("Demo:/Gamma/Reports")).toBeInTheDocument();
     expect(within(menu).getByText("Backup:/Delta/Exports")).toBeInTheDocument();
-    expect(activeRowButton).toHaveAttribute("aria-current", "true");
-    expect(activeRowButton).toHaveFocus();
-    expect(window.getComputedStyle(activeRowButton).outlineStyle).toBe("none");
-    expect(activeRowItem).toHaveAttribute("data-focused", "true");
-    const unselectedRowItem = within(menu).getByTestId("pane-tab-menu-item-left-0");
-    expect(unselectedRowItem).toHaveAttribute("data-focused", "false");
-    expect(window.getComputedStyle(activeRowItem).backgroundColor).not.toBe(window.getComputedStyle(unselectedRowItem).backgroundColor);
+    expect(within(menu).getByRole("button", { name: "Exports — Backup:/Delta/Exports" })).toHaveAttribute("aria-current", "true");
+    expect(filter).toHaveFocus();
 
-    // Hovering another row moves the unified action.selected highlight to that row (matching Ctrl+K)
-    fireEvent.mouseEnter(within(menu).getByTestId("pane-tab-menu-item-left-2"));
-    expect(within(menu).getByTestId("pane-tab-menu-item-left-2")).toHaveAttribute("data-focused", "true");
-    expect(activeRowItem).toHaveAttribute("data-focused", "false");
+    // Hover reveals the close button and a fill, but does not move focus or remove the mark of the active tab
+    expect(closeButton(1)).toHaveAttribute("data-visible", "false");
+    fireEvent.click(closeButton(1), { detail: 1 });
+    expect(props.onCloseTab).not.toHaveBeenCalled();
+    await user.hover(rowItem(1));
+    expect(rowItem(1)).toHaveAttribute("data-hovered", "true");
+    expect(window.getComputedStyle(rowItem(1)).backgroundColor).not.toBe(window.getComputedStyle(rowItem(0)).backgroundColor);
+    expect(filter).toHaveFocus();
+    expect(within(rowItem(3)).getByTestId("pane-tab-menu-active-check-left")).toBeInTheDocument();
 
     // Closing a background tab via its row close button keeps the menu open for rapid cleanup
-    await user.click(within(menu).getByTestId("pane-tab-menu-close-left-1"));
+    fireEvent.click(closeButton(1), { detail: 1 });
     expect(props.onCloseTab).toHaveBeenCalledWith("t2");
     expect(props.onSelectTab).not.toHaveBeenCalled();
     expect(screen.getByTestId("pane-tab-menu-left")).toBeInTheDocument();
+    expect(filter).toHaveFocus();
 
     // Middle-clicking a row in the menu also closes it while keeping the menu open
-    fireEvent(
-      within(menu).getByTestId("pane-tab-menu-item-left-2"),
-      new MouseEvent("auxclick", { bubbles: true, cancelable: true, button: 1 })
-    );
+    fireEvent(rowItem(2), new MouseEvent("auxclick", { bubbles: true, cancelable: true, button: 1 }));
     expect(props.onCloseTab).toHaveBeenCalledWith("t3");
     expect(screen.getByTestId("pane-tab-menu-left")).toBeInTheDocument();
 
-    // Keyboard ArrowDown / ArrowUp / Delete inside the menu moves the row highlight without an outline ring and closes focused tab
-    const firstRowButton = within(menu).getByRole("button", { name: "Test — Demo:/Alpha/Test" });
-    act(() => {
-      firstRowButton.focus();
-    });
-    expect(within(menu).getByTestId("pane-tab-menu-item-left-0")).toHaveAttribute("data-focused", "true");
-    fireEvent.keyDown(firstRowButton, { key: "ArrowDown" });
-    const secondRowButton = within(menu).getByRole("button", { name: "Test — Backup:/Beta/Test" });
-    expect(secondRowButton).toHaveFocus();
-    expect(window.getComputedStyle(secondRowButton).outlineStyle).toBe("none");
-    expect(within(menu).getByTestId("pane-tab-menu-item-left-1")).toHaveAttribute("data-focused", "true");
-    expect(within(menu).getByTestId("pane-tab-menu-item-left-0")).toHaveAttribute("data-focused", "false");
-    fireEvent.keyDown(secondRowButton, { key: "Delete" });
-    expect(props.onCloseTab).toHaveBeenCalledWith("t2");
-
     // Pressing Escape inside the menu closes it and restores list focus
     vi.mocked(props.onRestoreFocus!).mockClear();
-    fireEvent.keyDown(secondRowButton, { key: "Escape" });
+    await user.keyboard("{Escape}");
     await waitFor(() => {
       expect(screen.queryByTestId("pane-tab-menu-left")).not.toBeInTheDocument();
       expect(props.onRestoreFocus).toHaveBeenCalled();
@@ -526,7 +510,7 @@ describe("PaneTabBar overflow", () => {
     });
   });
 
-  it("caps the visible hidden count but keeps exact counts in the name, tooltip, and menu", async () => {
+  it("caps the visible hidden count but keeps exact counts in the name and tooltip", async () => {
     renderMeasuredBar({ tabs: makeTabs(105) }, 720);
     const allTabs = screen.getByTestId("pane-tab-all-tabs-left");
     expect(allTabs).toHaveTextContent(/^99\+$/);
@@ -535,7 +519,15 @@ describe("PaneTabBar overflow", () => {
     fireEvent.mouseOver(allTabs);
     expect(await screen.findByRole("tooltip")).toHaveTextContent("All tabs (105, 100 hidden) (Alt+Down)");
     fireEvent.click(allTabs);
-    expect(screen.getByTestId("pane-tab-menu-header-left")).toHaveTextContent("105 tabs · 100 hidden");
+    // The menu is one flat list without a count or groups for hidden tabs.
+    const menu = screen.getByTestId("pane-tab-menu-left");
+    expect(
+      within(menu)
+        .getAllByRole("listitem")
+        .map((row) => row.dataset["tabId"])
+    ).toEqual(makeTabs(105).map((tab) => tab.id));
+    expect(within(menu).queryByText(/hidden/i)).not.toBeInTheDocument();
+    expect(within(menu).queryByText("Visible")).not.toBeInTheDocument();
   });
 
   it("pans with fixed-width step buttons without selecting a tab and points to a hidden selected tab", () => {
@@ -779,53 +771,371 @@ describe("PaneTabBar overflow", () => {
     fireEvent.pointerMove(strip(), touch(1, 200));
     expect(visibleIndexes()[0]).toBe(0);
   });
+});
 
-  it("labels hidden and visible tabs in the menu and skips the labels in keyboard navigation", () => {
-    const { props } = renderMeasuredBar({ selectedTabId: "tab-2" });
-    fireEvent.click(stepEnd());
-    fireEvent.click(stepEnd());
-    fireEvent.click(screen.getByTestId("pane-tab-all-tabs-left"));
-    const menu = screen.getByTestId("pane-tab-menu-left");
-    expect(screen.getByTestId("pane-tab-menu-header-left")).toHaveTextContent("9 tabs · 3 hidden");
-    expect(within(menu).getByTestId("pane-tab-menu-section-left-0")).toHaveTextContent("Hidden earlier");
-    expect(within(menu).getByTestId("pane-tab-menu-section-left-2")).toHaveTextContent("Visible");
-    expect(within(menu).getByTestId("pane-tab-menu-section-left-8")).toHaveTextContent("Hidden later");
-    expect(within(menu).getAllByTestId(/^pane-tab-menu-section-/)).toHaveLength(3);
-    expect(
-      within(within(menu).getByTestId("pane-tab-menu-item-left-1")).getByTestId("pane-tab-menu-selected-accent-left")
-    ).toBeInTheDocument();
-    expect(within(menu).getAllByTestId("pane-tab-menu-selected-accent-left")).toHaveLength(1);
+describe("PaneTabBar All Tabs menu", () => {
+  const makeTab = (id: string, currentPath: string, overrides: Partial<PaneTabSummary> = {}): PaneTabSummary => ({
+    id,
+    connectionId: "conn-1",
+    currentPath,
+    archiveLocation: null,
+    sortBy: "name",
+    sortDirection: "asc",
+    ...overrides,
+  });
+  const threeTabs = [makeTab("a", "Alpha"), makeTab("b", "Beta"), makeTab("c", "Gamma")];
+  const searchTab = makeTab("s", "Ignored/Browse/Folder", {
+    searchTitle: "Search results 1",
+    searchRequest: { query: "invoice", source: { kind: "smb", id: "conn-1" }, root: { kind: "directory", path: "Team/Marketing" } },
+  });
 
-    const row = (index: number) => within(menu).getByRole("button", { name: `Folder-${index} — Demo:/Folder-${index}` });
-    const press = (key: string) => fireEvent.keyDown(document.activeElement!, { key });
-    expect(row(2)).toHaveFocus();
-    // The repeats of a held Alt+Down must not leave the selected tab.
-    fireEvent.keyDown(document.activeElement!, { key: "ArrowDown", altKey: true, repeat: true });
-    expect(row(2)).toHaveFocus();
-    fireEvent.keyDown(document.activeElement!, { key: "ArrowDown", repeat: true });
-    expect(row(3)).toHaveFocus();
-    press("ArrowUp");
-    press("ArrowDown");
-    expect(row(3)).toHaveFocus();
-    press("End");
-    expect(row(9)).toHaveFocus();
-    press("ArrowUp");
-    expect(row(8)).toHaveFocus();
-    press("Delete");
-    expect(props.onCloseTab).toHaveBeenCalledWith("tab-8");
-    press("Home");
-    expect(row(1)).toHaveFocus();
-    press("Escape");
+  /** Applies closes like the workspace, which also moves focus to the file list after each close. */
+  function Workspace({ tabs: initialTabs, ...props }: PaneTabBarProps) {
+    const [tabs, setTabs] = useState(initialTabs);
+    return (
+      <SambeeThemeProvider>
+        <div data-testid="file-list" tabIndex={-1} />
+        <PaneTabBar
+          {...props}
+          tabs={tabs}
+          onCloseTab={(id) => {
+            props.onCloseTab(id);
+            setTabs((current) => current.filter((tab) => tab.id !== id));
+            screen.getByTestId("file-list").focus();
+          }}
+        />
+      </SambeeThemeProvider>
+    );
+  }
+
+  const baseProps = (): PaneTabBarProps => ({
+    paneId: "left",
+    paneMode: "single",
+    isActivePane: true,
+    tabs: threeTabs,
+    selectedTabId: "a",
+    connections,
+    useTouchControls: false,
+    onSelectTab: vi.fn(),
+    onCloseTab: vi.fn(),
+    onCreateTab: vi.fn(),
+    onRestoreFocus: vi.fn(),
+  });
+
+  function openMenu(overrides: Partial<PaneTabBarProps> = {}, open: () => void = () => fireEvent.click(trigger(), { detail: 1 })) {
+    const props: PaneTabBarProps = { ...baseProps(), ...overrides };
+    const { rerender } = render(<Workspace {...props} />);
+    open();
+    return { props, update: (next: Partial<PaneTabBarProps>) => rerender(<Workspace {...props} {...next} />) };
+  }
+  const trigger = () => screen.getByTestId("pane-tab-all-tabs-left");
+  const menu = () => screen.getByTestId("pane-tab-menu-left");
+  const filter = () => screen.getByRole<HTMLInputElement>("textbox", { name: "Filter open tabs" });
+  const row = (index: number) => screen.getByTestId(`pane-tab-menu-item-left-${index}`);
+  const rowButton = (index: number) => within(row(index)).getAllByRole("button")[0]!;
+  const rowIds = () => screen.queryAllByTestId(/^pane-tab-menu-item-left-/).map((item) => item.dataset["tabId"]);
+  const tap = () => {
+    fireEvent.pointerDown(trigger(), { pointerType: "touch" });
+    fireEvent.click(trigger(), { detail: 1 });
+  };
+
+  it.each([
+    ["a mouse click", false],
+    ["a click on a touch-enabled device", true],
+  ])("focuses the filter after %s, also with one tab", (_, useTouchControls) => {
+    openMenu({ tabs: [threeTabs[0]!], useTouchControls }, () => {
+      fireEvent.pointerDown(trigger(), { pointerType: "mouse" });
+      fireEvent.click(trigger(), { detail: 1 });
+    });
+    expect(filter()).toHaveFocus();
+  });
+
+  it("does not open the software keyboard after a tap, but focuses the filter for a keyboard or command request", () => {
+    const { update } = openMenu({ useTouchControls: true, selectedTabId: "b", openAllTabsToken: 1 }, tap);
+    expect(rowButton(1)).toHaveFocus();
+    fireEvent.keyDown(rowButton(1), { key: "Escape" });
+    expect(screen.queryByTestId("pane-tab-menu-left")).not.toBeInTheDocument();
+
+    update({ openAllTabsToken: 2 });
+    expect(filter()).toHaveFocus();
+    fireEvent.keyDown(filter(), { key: "Escape" });
+
+    // A keyboard click has no pointer. It must not use the pointer type of an earlier tap.
+    fireEvent.click(trigger(), { detail: 0 });
+    expect(filter()).toHaveFocus();
+  });
+
+  it("moves in a loop between the filter and the rows, and keeps text keys in the filter", async () => {
+    const user = userEvent.setup();
+    const { props } = openMenu();
+    // The repeats of a held Alt+Down must not leave the filter.
+    fireEvent.keyDown(filter(), { key: "ArrowDown", altKey: true, repeat: true });
+    expect(filter()).toHaveFocus();
+    await user.keyboard("{ArrowDown}");
+    expect(rowButton(0)).toHaveFocus();
+    expect(row(0)).toHaveAttribute("data-focused", "true");
+    await user.keyboard("{ArrowUp}");
+    expect(filter()).toHaveFocus();
+    await user.keyboard("{ArrowUp}");
+    expect(rowButton(2)).toHaveFocus();
+    await user.keyboard("{Home}");
+    expect(rowButton(0)).toHaveFocus();
+    await user.keyboard("{End}{ArrowDown}");
+    expect(filter()).toHaveFocus();
+
+    await user.keyboard("xa{Home}{Delete}");
+    expect(filter()).toHaveFocus();
+    expect(filter()).toHaveValue("a");
+    expect(props.onCloseTab).not.toHaveBeenCalled();
+  });
+
+  it("filters by all words in tab order, selects the first match with Enter, and shows an empty state", async () => {
+    const user = userEvent.setup();
+    const { props } = openMenu({
+      tabs: [makeTab("a", "Team/Alpha"), makeTab("b", "Other/Beta", { connectionId: "conn-2" }), makeTab("c", "Team/Beta"), searchTab],
+    });
+    await user.keyboard("{Enter}");
+    expect(props.onSelectTab).not.toHaveBeenCalled();
+
+    await user.keyboard("INVOICE team");
+    expect(rowIds()).toEqual(["s"]);
+    await user.clear(filter());
+    await user.keyboard("nothing");
+    expect(screen.getByTestId("pane-tab-menu-empty-left")).toHaveTextContent("No matching tabs");
+    await user.keyboard("{ArrowDown}{ArrowUp}{Enter}");
+    expect(filter()).toHaveFocus();
+    expect(props.onSelectTab).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("button", { name: "Clear tab filter" }));
+    expect(filter()).toHaveFocus();
+    expect(rowIds()).toHaveLength(4);
+
+    await user.keyboard("bet te");
+    expect(rowIds()).toEqual(["c"]);
+    fireEvent.keyDown(filter(), { key: "Enter", isComposing: true });
+    fireEvent.keyDown(filter(), { key: "Enter", keyCode: 229 });
+    fireEvent.keyDown(filter(), { key: "Escape", isComposing: true });
+    expect(filter()).toHaveValue("bet te");
+    expect(props.onSelectTab).not.toHaveBeenCalled();
+    await user.keyboard("{Enter}");
+    expect(props.onSelectTab).toHaveBeenCalledExactlyOnceWith("c");
+    expect(props.onRestoreFocus).toHaveBeenCalled();
+    expect(screen.queryByTestId("pane-tab-menu-left")).not.toBeInTheDocument();
+  });
+
+  it("clears the filter with the first Escape, closes with the second, and opens again without a filter", async () => {
+    const user = userEvent.setup();
+    const { props } = openMenu();
+    await user.keyboard("gam{ArrowDown}");
+    expect(rowButton(0)).toHaveFocus();
+    await user.keyboard("{Escape}");
+    expect(filter()).toHaveFocus();
+    expect(filter()).toHaveValue("");
+    expect(rowIds()).toEqual(["a", "b", "c"]);
+    await user.keyboard("bet");
+    fireEvent.click(rowButton(0));
+    expect(props.onSelectTab).toHaveBeenCalledWith("b");
+    fireEvent.click(trigger());
+    expect(filter()).toHaveValue("");
+    await user.keyboard("{Escape}");
+    expect(screen.queryByTestId("pane-tab-menu-left")).not.toBeInTheDocument();
     expect(props.onRestoreFocus).toHaveBeenCalled();
   });
 
-  it("shows only the total in the menu when all tabs fit, and opens on request", () => {
-    const { update } = renderMeasuredBar({ tabs: makeTabs(1), openAllTabsToken: 3 });
+  it("closes only the focused row in a filtered list and then moves focus to the row that takes its place", async () => {
+    const user = userEvent.setup();
+    const { props } = openMenu({ tabs: [...threeTabs, makeTab("d", "Gamma/Two"), makeTab("e", "Gamma/Three")] });
+    await user.keyboard("gamma{ArrowDown}{Delete}");
+    expect(props.onCloseTab).toHaveBeenCalledExactlyOnceWith("c");
+    expect(rowIds()).toEqual(["d", "e"]);
+    expect(rowButton(0)).toHaveFocus();
+    await user.keyboard("{End}{Delete}");
+    expect(props.onCloseTab).toHaveBeenLastCalledWith("e");
+    expect(rowButton(0)).toHaveFocus();
+    await user.keyboard("{Delete}");
+    expect(rowIds()).toEqual([]);
+    expect(filter()).toHaveFocus();
+  });
+
+  it("does not close the last folder tab from the menu", async () => {
+    const user = userEvent.setup();
+    const { props } = openMenu({ tabs: [threeTabs[0]!, searchTab] });
+    await user.keyboard("{ArrowDown}{Delete}");
+    expect(within(row(0)).getAllByRole("button")).toHaveLength(1);
+    expect(props.onCloseTab).not.toHaveBeenCalled();
+  });
+
+  it("closes several tabs in sequence without pointer movement and keeps the focus in place", () => {
+    const { props } = openMenu({ onCloseOtherTabs: vi.fn() });
+    const closeSecondRow = () => fireEvent.click(screen.getByTestId("pane-tab-menu-close-left-1"), { detail: 1 });
+    const footerAction = screen.getByRole("button", { name: "Close other tabs (2)" });
+    act(() => footerAction.focus());
+    fireEvent.pointerEnter(row(1), { pointerType: "mouse" });
+    expect(footerAction).toHaveFocus();
+    closeSecondRow();
+    expect(footerAction).toHaveFocus();
+    expect(row(1)).toHaveAttribute("data-tab-id", "c");
+    expect(row(1)).toHaveAttribute("data-hovered", "true");
+    closeSecondRow();
+    expect(vi.mocked(props.onCloseTab).mock.calls).toEqual([["b"], ["c"]]);
+  });
+
+  it("gives hover and keyboard focus different states on different rows", async () => {
+    const user = userEvent.setup();
+    openMenu({ selectedTabId: "b" });
+    await user.keyboard("{ArrowDown}");
+    await user.hover(row(2));
+    expect(rowButton(0)).toHaveFocus();
+    expect(row(0)).toHaveAttribute("data-hovered", "false");
+    expect(row(2)).toHaveAttribute("data-focused", "false");
+    const visible = (index: number) => screen.getByTestId(`pane-tab-menu-close-left-${index}`).dataset["visible"];
+    expect([visible(0), visible(1), visible(2)]).toEqual(["true", "false", "true"]);
+    // The check mark gives its place to the close button only on the active row.
+    expect(screen.getByTestId("pane-tab-menu-active-check-left")).toBeInTheDocument();
+    await user.hover(row(1));
+    expect(screen.queryByTestId("pane-tab-menu-active-check-left")).not.toBeInTheDocument();
+    expect(within(row(1)).getByTestId("pane-tab-menu-selected-accent-left")).toBeInTheDocument();
+  });
+
+  it("always shows large close buttons in touch mode", () => {
+    openMenu({ useTouchControls: true }, tap);
+    for (const button of screen.getAllByTestId(/^pane-tab-menu-close-left-/)) {
+      expect(button).toHaveAttribute("data-visible", "true");
+      expect(button).toHaveStyle({ width: `${PANE_TAB_BAR.CONTROL_TARGET_TOUCH_PX}px` });
+    }
+    expect(screen.queryByTestId("pane-tab-menu-active-check-left")).not.toBeInTheDocument();
+  });
+
+  it("shows bulk actions only when they apply, reaches them directly with Tab, and hides them during filtering", async () => {
+    const user = userEvent.setup();
+    const onCloseDuplicateTabs = vi.fn();
+    const onCloseOtherTabs = vi.fn();
+    const tabs = [makeTab("a", "Alpha"), makeTab("b", "Beta"), makeTab("c", "Alpha"), searchTab];
+    const { props } = openMenu({ tabs, onCloseDuplicateTabs, onCloseOtherTabs });
+    const duplicates = () => screen.getByRole("button", { name: "Close duplicate tabs (1)" });
+    const others = () => screen.getByRole("button", { name: "Close other tabs (3)" });
+
+    await user.tab();
+    expect(duplicates()).toHaveFocus();
+    await user.tab();
+    expect(others()).toHaveFocus();
+    act(() => rowButton(1).focus());
+    await user.tab();
+    expect(duplicates()).toHaveFocus();
+    act(() => rowButton(1).focus());
+    await user.tab({ shift: true });
+    expect(filter()).toHaveFocus();
+
+    await user.keyboard("a");
+    expect(screen.queryByTestId("pane-tab-menu-footer-left")).not.toBeInTheDocument();
+    await user.keyboard("{Backspace}{Tab}{Enter}");
+    expect(onCloseDuplicateTabs).toHaveBeenCalledOnce();
     expect(screen.queryByTestId("pane-tab-menu-left")).not.toBeInTheDocument();
-    update({ tabs: makeTabs(1), openAllTabsToken: 4 });
-    expect(screen.getByTestId("pane-tab-menu-header-left")).toHaveTextContent(/^1 tab$/);
-    update({ tabs: makeTabs(2), openAllTabsToken: 4 });
-    expect(screen.getByTestId("pane-tab-menu-header-left")).toHaveTextContent(/^2 tabs$/);
-    expect(screen.queryByTestId(/^pane-tab-menu-section-/)).not.toBeInTheDocument();
+    expect(props.onRestoreFocus).toHaveBeenCalled();
+
+    fireEvent.click(trigger());
+    fireEvent.click(others());
+    expect(onCloseOtherTabs).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ["no other tab", [threeTabs[0]!], "a"],
+    ["only the protected folder tab next to the selected search", [threeTabs[0]!, searchTab], "s"],
+  ])("hides the bulk actions with %s", (_, tabs, selectedTabId) => {
+    openMenu({ tabs, selectedTabId, onCloseDuplicateTabs: vi.fn(), onCloseOtherTabs: vi.fn() });
+    expect(screen.queryByTestId("pane-tab-menu-footer-left")).not.toBeInTheDocument();
+  });
+
+  it("shows an icon for each tab type and the search term with its start location", () => {
+    const archive = { providerId: "zip" as const, archivePath: "Team/data.zip", virtualPath: "docs" };
+    openMenu({
+      tabs: [
+        makeTab("smb", ""),
+        makeTab("drive", "", { connectionId: "local-drive:c" }),
+        makeTab("folder", "Team"),
+        makeTab("zip", "Team", { archiveLocation: archive }),
+        searchTab,
+        {
+          ...searchTab,
+          id: "s2",
+          searchTitle: "Search results 2",
+          searchRequest: {
+            query: "*.pdf",
+            source: { kind: "smb", id: "conn-2" },
+            root: { kind: "archive", path: "Team/data.zip", member_path: "docs" },
+          },
+        },
+      ],
+      selectedTabId: "smb",
+    });
+    const icons = ["LanIcon", "ComputerIcon", "FolderIcon", "ArchiveIcon", "SearchIcon", "SearchIcon"];
+    for (const [index, icon] of icons.entries()) expect(within(row(index)).getByTestId(icon)).toBeInTheDocument();
+    expect(row(4)).toHaveTextContent("Search results 1“invoice” · Demo:/Team/Marketing");
+    expect(row(5)).toHaveTextContent("Search results 2“*.pdf” · Backup:/Team/data.zip/docs");
+    expect(rowButton(4)).toHaveAccessibleName("Search results 1 — “invoice” · Demo:/Team/Marketing");
+  });
+
+  it("shortens the middle of long locations with one measurement and keeps the full text available", () => {
+    const width = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(40);
+    const getContext = vi
+      .spyOn(HTMLCanvasElement.prototype, "getContext")
+      .mockReturnValue({ measureText: (text: string) => ({ width: text.length }) } as unknown as CanvasRenderingContext2D);
+    try {
+      const path = "Projects/Customers/Europe/Reports/2026/Final";
+      const longSearch = { ...searchTab, searchRequest: { ...searchTab.searchRequest!, root: { kind: "directory" as const, path } } };
+      openMenu({ tabs: [makeTab("a", path), makeTab("b", path), longSearch] });
+      expect(row(0)).toHaveTextContent("Demo:/.../Europe/Reports/2026/Final");
+      expect(row(2)).toHaveTextContent("“invoice” · Demo:/.../Reports/2026/Final");
+      expect(within(row(0)).getByTitle(`Demo:/${path}`)).toBeInTheDocument();
+      expect(rowButton(0)).toHaveAccessibleName(`Final — Demo:/${path}`);
+      expect(getContext).toHaveBeenCalledOnce();
+    } finally {
+      width.mockRestore();
+      getContext.mockRestore();
+    }
+  });
+
+  it("scrolls the active tab to the center when the menu opens", () => {
+    const rowHeight = 50;
+    const spies = [
+      vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(200),
+      vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(1000),
+      vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(rowHeight),
+      vi.spyOn(HTMLElement.prototype, "offsetTop", "get").mockImplementation(function (this: HTMLElement) {
+        return Number(this.dataset["testid"]?.split("-").at(-1) ?? 0) * rowHeight;
+      }),
+    ];
+    try {
+      const tabs = Array.from({ length: 20 }, (_, index) => makeTab(`t${index}`, `Folder-${index}`));
+      openMenu({ tabs, selectedTabId: "t10" });
+      expect(within(menu()).getByRole("list").scrollTop).toBe(10 * rowHeight - (200 - rowHeight) / 2);
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+    }
+  });
+
+  it.each([
+    ["ltr", "left"],
+    ["rtl", "right"],
+  ] as const)("aligns titles and locations with the %s layout and isolates their text direction", (direction, textAlign) => {
+    const tabs = <PaneTabBar {...baseProps()} />;
+    render(<SambeeThemeProvider>{direction === "rtl" ? <RightToLeft>{tabs}</RightToLeft> : tabs}</SambeeThemeProvider>);
+    fireEvent.click(trigger());
+    for (const text of ["Alpha", "Demo:/Alpha"]) {
+      const element = within(row(0)).getByText(text);
+      expect(element).toHaveStyle({ textAlign });
+      expect(element).toHaveAttribute("dir", "auto");
+    }
+  });
+
+  it("limits the height of the whole menu, so that only the list scrolls", () => {
+    openMenu({ onCloseOtherTabs: vi.fn() });
+    expect(menu()).toHaveStyle({ display: "flex", flexDirection: "column", overflow: "hidden" });
+    expect(screen.getByTestId("pane-tab-menu-filter-left")).toHaveStyle({ flexShrink: "0" });
+    expect(screen.getByTestId("pane-tab-menu-footer-left")).toHaveStyle({ flexShrink: "0" });
+    const list = within(menu()).getByRole("list");
+    expect(list).toHaveStyle({ flex: "1 1 auto", minHeight: "0", overflowY: "auto" });
+    // Browsers add a scroll container to the Tab order unless it has an explicit tab index.
+    expect(list).toHaveAttribute("tabindex", "-1");
   });
 });

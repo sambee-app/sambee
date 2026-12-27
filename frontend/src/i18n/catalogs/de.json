@@ -1622,18 +1622,22 @@
       "stepEarlierAtStartAriaLabel": "Keine vorherigen Tabs ausgeblendet",
       "stepLaterAriaLabel": "Weitere Tabs anzeigen ({{count}} ausgeblendet)",
       "stepLaterAtEndAriaLabel": "Keine weiteren Tabs ausgeblendet",
-      "menuHeaderCount_one": "{{count}} Tab",
-      "menuHeaderCount_other": "{{count}} Tabs",
-      "menuHeaderOverflow": "{{total}} Tabs · {{hidden}} ausgeblendet",
-      "menuSectionHiddenBefore": "Davor ausgeblendet",
-      "menuSectionVisible": "Sichtbar",
-      "menuSectionHiddenAfter": "Danach ausgeblendet",
+      "menuFilterPlaceholder": "Tabs filtern…",
+      "menuFilterAriaLabel": "Geöffnete Tabs filtern",
+      "menuFilterClearAriaLabel": "Tab-Filter löschen",
+      "menuNoMatches": "Keine passenden Tabs",
+      "searchTabSubtitle": "„{{query}}“ · {{location}}",
+      "closeDuplicateTabs": "Doppelte Tabs schließen ({{count}})",
+      "closeOtherTabs": "Andere Tabs schließen ({{count}})",
       "selectTabAriaLabel": "{{name}} – {{location}}",
       "closeTabAriaLabel": "Tab {{name}} schließen ({{location}})",
       "closeTab": "Tab schließen",
       "closeBackgroundTabTooltip": "Tab schließen ({{shortcut}} schließt den ausgewählten Tab)",
       "closeMenuTabTooltip": "Tab schließen ({{shortcut}} schließt den Tab mit Fokus)",
-      "closedNotice": "Tab geschlossen",
+      "closedNotice_one": "Tab geschlossen",
+      "closedNotice_other": "{{count}} Tabs geschlossen",
+      "closedNoticeWithSearches_one": "{{count}} Tab geschlossen. Such-Tabs können nicht wiederhergestellt werden.",
+      "closedNoticeWithSearches_other": "{{count}} Tabs geschlossen. Such-Tabs können nicht wiederhergestellt werden.",
       "undo": "Rückgängig",
       "selectedAnnouncement": "{{name}}, Tab {{index}} von {{total}}",
       "listInstructions": "Wechseln Sie mit der linken und rechten Pfeiltaste zwischen den Ordner-Tabs. Mit {{newTabShortcut}} öffnen Sie einen neuen Tab und mit {{closeTabShortcut}} schließen Sie den ausgewählten Tab.",
@@ -1889,6 +1893,12 @@
         },
         "undoCloseTab": {
           "title": "Geschlossenen Ordner-Tab wieder öffnen"
+        },
+        "closeDuplicateTabs": {
+          "title": "Doppelte Tabs schließen"
+        },
+        "closeOtherTabs": {
+          "title": "Andere Tabs schließen"
         },
         "previousTab": {
           "title": "Vorheriger Ordner-Tab"

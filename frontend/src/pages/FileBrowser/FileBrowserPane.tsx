@@ -31,7 +31,6 @@ import ConfirmDeleteDialog from "../../components/FileBrowser/ConfirmDeleteDialo
 import CreateItemDialog from "../../components/FileBrowser/CreateItemDialog";
 import { FileBrowserAlerts } from "../../components/FileBrowser/FileBrowserAlerts";
 import { FileList } from "../../components/FileBrowser/FileList";
-import { formatConnectionPath } from "../../components/FileBrowser/formatConnectionPath";
 import { PANE_PASSIVE_CONTROL_ATTRIBUTE, PaneTabBar } from "../../components/FileBrowser/PaneTabBar";
 import RenameDialog from "../../components/FileBrowser/RenameDialog";
 import { STATUS_BAR_HEIGHT } from "../../components/FileBrowser/StatusBar";
@@ -52,6 +51,7 @@ import { isConnectionReadOnly } from "./access";
 import { getLocationDisplayName, isSearchResultItem } from "./contentOperations";
 import type { BrowserItem } from "./contentProviders";
 import type { FileOperationAction, FileOperationPolicyContext } from "./fileOperationActions";
+import { formatSearchRequestRoot } from "./filesystemSearchSessions";
 import { getPaneTabLabel } from "./tabSessions";
 import type { PaneId, PaneMode, UseFileBrowserPaneReturn } from "./types";
 
@@ -96,6 +96,10 @@ export interface FileBrowserPaneProps {
   onSelectTab?: (tabId: string) => void;
   /** Pointer callback to close a tab in this pane. */
   onCloseTab?: (tabId: string) => void;
+  /** Closes the extra tabs of this pane that show the same location. */
+  onCloseDuplicateTabs?: () => void;
+  /** Closes all tabs of this pane except the selected tab. */
+  onCloseOtherTabs?: () => void;
   /** Pointer/keyboard callback to create a new tab in this pane. */
   onCreateTab?: () => void;
   /** Keyboard callback to close the selected tab (with last-tab protection announcement). */
@@ -143,6 +147,8 @@ export const FileBrowserPane: React.FC<FileBrowserPaneProps> = ({
   onPaneFocus,
   onSelectTab,
   onCloseTab,
+  onCloseDuplicateTabs,
+  onCloseOtherTabs,
   onCreateTab,
   onCloseSelectedTabFromKeyboard,
   onSelectAdjacentTab,
@@ -663,12 +669,7 @@ export const FileBrowserPane: React.FC<FileBrowserPaneProps> = ({
     : currentPath;
   const searchRequest = pane.searchSession?.request;
   const searchStartPath = searchRequest
-    ? formatConnectionPath(
-        connections.find(({ id }) => id === searchRequest.source.id)?.name ?? searchRequest.source.id,
-        searchRequest.root.kind === "archive"
-          ? [searchRequest.root.path, searchRequest.root.member_path].filter(Boolean).join("/")
-          : searchRequest.root.path
-      )
+    ? formatSearchRequestRoot(searchRequest, (id) => connections.find((connection) => connection.id === id)?.name ?? id)
     : null;
 
   // ──────────────────────────────────────────────────────────────────────────
@@ -778,6 +779,8 @@ export const FileBrowserPane: React.FC<FileBrowserPaneProps> = ({
         disabled={tabsBlocked}
         onSelectTab={handleSelectTabClick}
         onCloseTab={handleCloseTabClick}
+        onCloseDuplicateTabs={onCloseDuplicateTabs}
+        onCloseOtherTabs={onCloseOtherTabs}
         onCreateTab={handleCreateTabClick}
         onRestoreFocus={restoreOwnOrActiveListFocus}
       />

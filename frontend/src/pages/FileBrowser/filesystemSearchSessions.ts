@@ -1,3 +1,4 @@
+import { formatConnectionPath } from "../../components/FileBrowser/formatConnectionPath";
 import {
   COMPANION_SEARCH_UPDATE_REQUIRED,
   type FilesystemSearchClientError,
@@ -59,6 +60,17 @@ export function searchResultItem(connectionId: string, result: FilesystemSearchI
     path: result.target.member_path,
     archive_entry_state: result.archive_state,
   });
+}
+
+/** Formats the folder or archive in which a search started, for display only. */
+export function formatSearchRequestRoot(
+  { source, root }: Pick<FilesystemSearchRequest, "source" | "root">,
+  getConnectionName: (connectionId: string) => string
+): string {
+  return formatConnectionPath(
+    getConnectionName(source.id),
+    root.kind === "archive" ? [root.path, root.member_path].filter(Boolean).join("/") : root.path
+  );
 }
 
 /** The parent location relative to the search root, for display only. */

@@ -1450,6 +1450,146 @@ describe("FileBrowser — Pane Tabs Integration", () => {
     expect(leftList).toHaveFocus();
   });
 
+  describe("bulk close", () => {
+    const list = (paneId: "left" | "right") =>
+      requireTestValue(document.querySelector<HTMLElement>(`[data-pane-id="${paneId}"] [data-testid="file-list-container"]`));
+    const tabItems = (paneId: "left" | "right") => screen.queryAllByTestId(new RegExp(`^pane-tab-item-${paneId}-`));
+    const tabNames = (paneId: "left" | "right") => tabItems(paneId).map((item) => item.querySelector("bdi")?.textContent);
+    const selectedIndex = (paneId: "left" | "right") => tabItems(paneId).findIndex((item) => item.dataset["selected"] === "true");
+    const selectTab = (paneId: "left" | "right", index: number) =>
+      fireEvent.click(within(requireTestValue(tabItems(paneId)[index])).getAllByRole("button")[0]!);
+    const runMenuAction = (paneId: "left" | "right", name: string) => {
+      fireEvent.click(screen.getByTestId(`pane-tab-all-tabs-${paneId}`));
+      fireEvent.click(within(screen.getByTestId(`pane-tab-menu-${paneId}`)).getByRole("button", { name }));
+      expect(screen.queryByTestId(`pane-tab-menu-${paneId}`)).not.toBeInTheDocument();
+    };
+    const openPalette = async (user: ReturnType<typeof userEvent.setup>, query: string) => {
+      await user.keyboard("{Control>}p{/Control}");
+      const input = await screen.findByPlaceholderText("Run a command");
+      await user.clear(input);
+      await user.type(input, query);
+    };
+    const startSearch = async (user: ReturnType<typeof userEvent.setup>, query: string) => {
+      act(() => screen.getByTestId("file-list-container").focus());
+      await user.keyboard("/");
+      await user.type(await screen.findByPlaceholderText("Search files and folders"), `${query}{Enter}`);
+    };
+
+    beforeEach(() => {
+      vi.mocked(api.startFilesystemSearch).mockImplementation(() => new Promise(() => {}));
+      vi.mocked(api.listDirectory).mockImplementation(async (_conn, path = "") =>
+        path === "Documents" ? mockNestedDirectory : mockDirectoryListing
+      );
+    });
+
+    it("closes duplicates in one pane, and Undo keeps the active tab, the active pane, and the layout", async () => {
+      const user = userEvent.setup();
+      await renderBrowserAndFlush("/browse/smb/test-server-1?p2=smb/test-server-2/Documents&active=2");
+      await waitFor(() => expect(list("right")).toBeInTheDocument());
+      fireEvent.click(screen.getByTestId("pane-tab-add-right"));
+      fireEvent.click(screen.getByTestId("pane-tab-add-right"));
+      selectTab("right", 1);
+      expect(tabNames("right")).toEqual(["Documents", "Documents", "Documents"]);
+
+      runMenuAction("right", "Close duplicate tabs (2)");
+      expect(tabNames("right")).toEqual(["Documents"]);
+      expect(await screen.findByText("2 tabs closed")).toBeInTheDocument();
+      expect(list("right")).toHaveFocus();
+
+      // Undo from the other pane
+      fireEvent.click(list("left"));
+      list("left").focus();
+      await waitFor(() => expect(localStorage.getItem("active-pane")).toBe("left"));
+      await user.click(screen.getByRole("button", { name: "Undo" }));
+      expect(tabNames("right")).toEqual(["Documents", "Documents", "Documents"]);
+      expect(selectedIndex("right")).toBe(1);
+      expect(localStorage.getItem("active-pane")).toBe("left");
+      expect(screen.getByTestId("router-location")).not.toHaveTextContent("active=2");
+      expect(screen.queryByText("2 tabs closed")).not.toBeInTheDocument();
+
+      // Undo must also not show a hidden right pane again
+      runMenuAction("right", "Close duplicate tabs (2)");
+      fireEvent.click(screen.getByRole("button", { name: "Toggle dual-pane view" }));
+      await waitFor(() => expect(document.querySelector('[data-pane-id="right"]')).toBeNull());
+      await user.click(screen.getByRole("button", { name: "Undo" }));
+      expect(document.querySelector('[data-pane-id="right"]')).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Toggle dual-pane view" }));
+      await waitFor(() => expect(tabNames("right")).toEqual(["Documents", "Documents", "Documents"]));
+      expect(selectedIndex("right")).toBe(1);
+    });
+
+    it("keeps the active tab when Undo restores only one folder tab of a mixed bulk close", async () => {
+      const user = userEvent.setup();
+      await renderBrowserAndFlush("/browse/smb/test-server-1");
+      await screen.findAllByText("Documents");
+      await startSearch(user, "report");
+      expect(tabNames("left")).toEqual(["Test Server 1", "Search results 1"]);
+      selectTab("left", 0);
+      fireEvent.click(screen.getByTestId("pane-tab-add-left"));
+      expect(tabNames("left")).toEqual(["Test Server 1", "Test Server 1", "Search results 1"]);
+
+      await openPalette(user, "Close Other Tabs");
+      await user.keyboard("{Enter}");
+      await waitFor(() => expect(tabNames("left")).toEqual(["Test Server 1"]));
+      const signal = vi.mocked(api.startFilesystemSearch).mock.calls[0]?.[1];
+      expect(signal?.aborted).toBe(true);
+      expect(await screen.findByText("2 tabs closed. Search tabs cannot be restored.")).toBeInTheDocument();
+
+      await openPalette(user, "Undo Close Folder Tab");
+      await user.keyboard("{Enter}");
+      await waitFor(() => expect(tabNames("left")).toEqual(["Test Server 1", "Test Server 1"]));
+      expect(selectedIndex("left")).toBe(1);
+      expect(api.startFilesystemSearch).toHaveBeenCalledOnce();
+    });
+
+    it("reports a bulk close of only searches without Undo, and offers bulk commands only when they apply", async () => {
+      const user = userEvent.setup();
+      await renderBrowserAndFlush("/browse/smb/test-server-1");
+      await screen.findAllByText("Documents");
+      await openPalette(user, "Close");
+      expect(screen.queryByRole("option", { name: /Close (Duplicate|Other) Tabs/ })).not.toBeInTheDocument();
+      await user.keyboard("{Escape}");
+
+      await startSearch(user, "report");
+      selectTab("left", 0);
+      // Two searches for the same location are not duplicates.
+      await startSearch(user, "report");
+      selectTab("left", 0);
+      fireEvent.click(screen.getByTestId("pane-tab-all-tabs-left"));
+      const menu = screen.getByTestId("pane-tab-menu-left");
+      expect(within(menu).getAllByText("“report” · Test Server 1:/")).toHaveLength(2);
+      expect(within(menu).queryByRole("button", { name: /Close duplicate tabs/ })).not.toBeInTheDocument();
+      fireEvent.click(within(menu).getByRole("button", { name: "Close other tabs (2)" }));
+
+      expect(await screen.findByText("2 tabs closed. Search tabs cannot be restored.")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Undo" })).not.toBeInTheDocument();
+      await openPalette(user, "Undo Close");
+      expect(screen.queryByRole("option", { name: /Undo Close Folder Tab/ })).not.toBeInTheDocument();
+    });
+
+    it("uses the surviving duplicate for Back after the recorded folder tab closed", async () => {
+      const user = userEvent.setup();
+      const { router } = await renderBrowserAndFlush("/browse/smb/test-server-1");
+      await screen.findAllByText("Documents");
+      await user.click(screen.getByRole("button", { name: /folder: documents/i }));
+      await waitFor(() => expect(screen.getByTestId("router-location")).toHaveTextContent("/browse/smb/test-server-1/Documents"));
+      fireEvent.click(screen.getByTestId("pane-tab-add-left"));
+      await startSearch(user, "report");
+      expect(tabNames("left")).toEqual(["Documents", "Documents", "Search results 1"]);
+
+      runMenuAction("left", "Close duplicate tabs (1)");
+      expect(tabNames("left")).toEqual(["Documents", "Search results 1"]);
+      expect(selectedIndex("left")).toBe(1);
+
+      await act(() => router.navigate("/browse/smb/test-server-2"));
+      await waitFor(() => expect(tabNames("left")).toContain("Test Server 2"));
+      const tabCount = tabItems("left").length;
+      await act(() => router.navigate(-1));
+      await waitFor(() => expect(tabNames("left")[selectedIndex("left")]).toBe("Documents"));
+      expect(tabItems("left")).toHaveLength(tabCount);
+    });
+  });
+
   it("preserves archive routes, breadcrumbs, selection, pagination, close, and Undo across physical and archive tabs in both panes", async () => {
     const user = userEvent.setup();
     const originalUseVirtualizer = reactVirtual.useVirtualizer;

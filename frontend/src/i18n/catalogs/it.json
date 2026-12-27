@@ -1526,6 +1526,12 @@
         "undoCloseTab": {
           "title": "Riapri scheda cartella chiusa"
         },
+        "closeDuplicateTabs": {
+          "title": "Chiudi schede duplicate"
+        },
+        "closeOtherTabs": {
+          "title": "Chiudi le altre schede"
+        },
         "previousTab": {
           "title": "Scheda cartella precedente"
         },
@@ -1758,19 +1764,24 @@
       "stepEarlierAtStartAriaLabel": "Nessuna scheda precedente nascosta",
       "stepLaterAriaLabel": "Mostra le schede successive (nascoste: {{count}})",
       "stepLaterAtEndAriaLabel": "Nessuna scheda successiva nascosta",
-      "menuHeaderCount_one": "{{count}} scheda",
-      "menuHeaderCount_many": "{{count}} di schede",
-      "menuHeaderCount_other": "{{count}} schede",
-      "menuHeaderOverflow": "{{total}} schede · nascoste: {{hidden}}",
-      "menuSectionHiddenBefore": "Precedenti nascoste",
-      "menuSectionVisible": "Visibili",
-      "menuSectionHiddenAfter": "Successive nascoste",
+      "menuFilterPlaceholder": "Filtra schede…",
+      "menuFilterAriaLabel": "Filtra le schede aperte",
+      "menuFilterClearAriaLabel": "Cancella il filtro delle schede",
+      "menuNoMatches": "Nessuna scheda corrispondente",
+      "searchTabSubtitle": "“{{query}}” · {{location}}",
+      "closeDuplicateTabs": "Chiudi schede duplicate ({{count}})",
+      "closeOtherTabs": "Chiudi le altre schede ({{count}})",
       "selectTabAriaLabel": "{{name}} — {{location}}",
       "closeTabAriaLabel": "Chiudi la scheda {{name}} ({{location}})",
       "closeTab": "Chiudi scheda",
       "closeBackgroundTabTooltip": "Chiudi scheda ({{shortcut}} chiude la scheda selezionata)",
       "closeMenuTabTooltip": "Chiudi scheda ({{shortcut}} chiude la scheda evidenziata)",
-      "closedNotice": "Scheda chiusa",
+      "closedNotice_one": "Scheda chiusa",
+      "closedNotice_many": "{{count}} di schede chiuse",
+      "closedNotice_other": "{{count}} schede chiuse",
+      "closedNoticeWithSearches_one": "{{count}} scheda chiusa. Le schede di ricerca non possono essere ripristinate.",
+      "closedNoticeWithSearches_many": "{{count}} di schede chiuse. Le schede di ricerca non possono essere ripristinate.",
+      "closedNoticeWithSearches_other": "{{count}} schede chiuse. Le schede di ricerca non possono essere ripristinate.",
       "undo": "Annulla",
       "selectedAnnouncement": "{{name}}, scheda {{index}} di {{total}}",
       "listInstructions": "Usa le frecce sinistra e destra per cambiare scheda cartella, {{newTabShortcut}} per aprire una nuova scheda e {{closeTabShortcut}} per chiudere quella selezionata.",

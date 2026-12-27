@@ -1,4 +1,5 @@
 import { formatConnectionPath } from "../../components/FileBrowser/formatConnectionPath";
+import type { FilesystemSearchRequest } from "../../services/filesystemSearchContract";
 import type { CompanionPairingErrorKind } from "../../services/localDrivePairing";
 import { randomUuid } from "../../utils/randomUuid";
 import type { BrowserItem } from "./contentProviders";
@@ -24,7 +25,11 @@ export interface PaneTabSummary extends TabDisplayOptions {
   currentPath: string;
   archiveLocation: ArchiveLocation | null;
   searchTitle?: string;
+  /** Request of a live search tab, for display only. The location fields above stay unchanged for browsing. */
+  searchRequest?: PaneTabSearchRequest;
 }
+
+export type PaneTabSearchRequest = Pick<FilesystemSearchRequest, "query" | "source" | "root">;
 
 /** Complete browsing state owned by an individual tab session. */
 export interface TabSessionState extends TabDisplayOptions {
@@ -74,11 +79,27 @@ export interface PaneTabCollection {
   mruIds: string[];
 }
 
-/** Workspace-level undo record for the most recently closed tab. */
-export interface ClosedPaneTabRecord {
-  paneId: PaneId;
+export interface ClosedPaneTabEntry {
+  /** Position in the tab strip, without closed search tabs because Undo does not restore them. */
   insertionIndex: number;
   session: TabSessionState;
+}
+
+/** Result of one close action for one or more tabs. */
+export interface ClosedPaneTabs {
+  /** Closed folder tabs in ascending `insertionIndex` order. Never contains search tabs. */
+  entries: readonly ClosedPaneTabEntry[];
+  /** All closed tabs, including search tabs. */
+  totalClosedCount: number;
+  /** Closed search tabs. Undo cannot restore them. */
+  closedSearchCount: number;
+}
+
+/** Workspace-level undo record for the most recent close action. */
+export interface ClosedPaneTabRecord extends ClosedPaneTabs {
+  paneId: PaneId;
+  /** True for a single-tab close: Undo selects the restored tab. False for a bulk close: Undo keeps the active tab, pane, and layout. */
+  selectRestored: boolean;
   occurrence: number;
 }
 
@@ -352,110 +373,197 @@ export function getAdjacentTabId(orderedIds: readonly string[], selectedTabId: s
   return orderedIds[nextIndex]!;
 }
 
-export type CloseTabResult =
+export type CloseTabsResult =
   | { closed: false; collection: PaneTabCollection }
-  | {
+  | ({
       closed: true;
       collection: PaneTabCollection;
-      closedSession: TabSessionState;
-      closedIndex: number;
+      closedTabIds: string[];
+      closedSearchSessionIds: string[];
       selectionChanged: boolean;
-    };
+    } & ClosedPaneTabs);
+
+type TabLocation = Pick<PaneTabSummary, "connectionId" | "currentPath" | "archiveLocation" | "searchTitle">;
+
+function isSearchTab(tab: Pick<PaneTabSummary, "searchTitle">): boolean {
+  return tab.searchTitle !== undefined;
+}
 
 export function getLastFolderTabId(tabs: Iterable<Pick<PaneTabSummary, "id" | "searchTitle">>): string | null {
   let folderTabId: string | null = null;
   for (const tab of tabs) {
-    if (tab.searchTitle !== undefined) continue;
+    if (isSearchTab(tab)) continue;
     if (folderTabId !== null) return null;
     folderTabId = tab.id;
   }
   return folderTabId;
 }
 
+/** The folder tab that stays open when an action would otherwise close all folder tabs. */
+function getMostRecentFolderTabId({ mruIds, orderedIds, sessions }: PaneTabCollection): string | null {
+  const isFolderTab = (id: string) => {
+    const session = sessions.get(id);
+    return session !== undefined && !isSearchTab(session);
+  };
+  return mruIds.findLast(isFolderTab) ?? orderedIds.find(isFolderTab) ?? null;
+}
+
 /**
- * Closes a tab while keeping the last folder tab and selecting the left neighbor
- * (or right neighbor when closing the first tab).
+ * Identifies the folder or archive location of a tab. Tabs with the same key are duplicates.
+ * Returns `null` for a live search tab and for a tab without a location, which are never duplicates.
  */
-export function closeTabInCollection(collection: PaneTabCollection, targetTabId: string): CloseTabResult {
-  if (collection.orderedIds.length <= 1 || getLastFolderTabId(collection.sessions.values()) === targetTabId) {
+export function getPaneTabLocationKey(tab: TabLocation): string | null {
+  if (isSearchTab(tab) || !tab.connectionId) return null;
+  const normalizePath = (path: string) => path.split("/").filter(Boolean).join("/");
+  const archive = tab.archiveLocation;
+  return JSON.stringify([
+    tab.connectionId,
+    normalizePath(tab.currentPath),
+    ...(archive ? [archive.providerId, normalizePath(archive.archivePath), normalizePath(archive.virtualPath)] : []),
+  ]);
+}
+
+/** Returns the duplicate tabs to close, in strip order. The selected tab, or else the first tab, of each location stays open. */
+export function getDuplicateTabIdsToClose(tabs: readonly (TabLocation & Pick<PaneTabSummary, "id">)[], selectedTabId: string): string[] {
+  const keptTabIds = new Map<string, string>();
+  const keys = new Map(tabs.map((tab) => [tab.id, getPaneTabLocationKey(tab)]));
+  for (const [id, key] of keys) {
+    if (key !== null && (id === selectedTabId || !keptTabIds.has(key))) keptTabIds.set(key, id);
+  }
+  return tabs.flatMap(({ id }) => {
+    const key = keys.get(id) ?? null;
+    return key !== null && keptTabIds.get(key) !== id ? [id] : [];
+  });
+}
+
+/** Counts the tabs that close when `selectedTabId` stays open. One folder tab stays open next to a selected search tab. */
+export function getOtherClosableTabCount(tabs: readonly Pick<PaneTabSummary, "id" | "searchTitle">[], selectedTabId: string): number {
+  const selectedTab = tabs.find((tab) => tab.id === selectedTabId);
+  const keptTabCount = selectedTab && isSearchTab(selectedTab) ? 2 : 1;
+  return Math.max(0, tabs.length - keptTabCount);
+}
+
+/** Returns all tabs to close, in strip order, while `keepTabId` and at least one folder tab stay open. */
+export function getOtherTabIdsToClose(collection: PaneTabCollection, keepTabId: string): string[] {
+  const keepTab = collection.sessions.get(keepTabId);
+  if (!keepTab) return [];
+  const protectedTabId = isSearchTab(keepTab) ? getMostRecentFolderTabId(collection) : null;
+  return collection.orderedIds.filter((id) => id !== keepTabId && id !== protectedTabId);
+}
+
+/** Limits a close request to existing tabs and keeps at least one folder tab open. */
+export function resolveClosingTabIds(collection: PaneTabCollection, targetTabIds: Iterable<string>): ReadonlySet<string> {
+  const closingIds = new Set<string>();
+  for (const id of targetTabIds) {
+    if (collection.sessions.has(id)) closingIds.add(id);
+  }
+  const keepsFolderTab = [...collection.sessions.values()].some((session) => !isSearchTab(session) && !closingIds.has(session.id));
+  if (!keepsFolderTab) {
+    const protectedTabId = getMostRecentFolderTabId(collection);
+    if (protectedTabId === null) return new Set();
+    closingIds.delete(protectedTabId);
+  }
+  return closingIds;
+}
+
+/** Returns the selected tab after a close: the nearest open tab on the left, or else the first open tab. */
+export function getSelectedTabIdAfterClose({ orderedIds, selectedTabId }: PaneTabCollection, closingIds: ReadonlySet<string>): string {
+  if (!closingIds.has(selectedTabId)) return selectedTabId;
+  const isOpen = (id: string) => !closingIds.has(id);
+  return orderedIds.slice(0, orderedIds.indexOf(selectedTabId)).findLast(isOpen) ?? orderedIds.find(isOpen) ?? selectedTabId;
+}
+
+/** Closes one or more tabs in one step and records the folder tabs for Undo. At least one folder tab stays open. */
+export function closeTabsInCollection(collection: PaneTabCollection, targetTabIds: Iterable<string>): CloseTabsResult {
+  const closingIds = resolveClosingTabIds(collection, targetTabIds);
+  if (closingIds.size === 0) {
     return { closed: false, collection };
   }
 
-  const closedIndex = collection.orderedIds.indexOf(targetTabId);
-  const targetSession = collection.sessions.get(targetTabId);
-  if (closedIndex < 0 || !targetSession) {
-    return { closed: false, collection };
-  }
-
-  const closedSession = cloneTabSessionState(targetSession);
-  const selectionChanged = targetTabId === collection.selectedTabId;
-  const nextSelectedTabId = selectionChanged
-    ? closedIndex > 0
-      ? collection.orderedIds[closedIndex - 1]!
-      : collection.orderedIds[1]!
-    : collection.selectedTabId;
-
-  const orderedIds = collection.orderedIds.filter((id) => id !== targetTabId);
+  const entries: ClosedPaneTabEntry[] = [];
+  const closedSearchSessionIds: string[] = [];
+  const orderedIds: string[] = [];
   const sessions = new Map(collection.sessions);
-  sessions.delete(targetTabId);
-  const validIds = new Set(orderedIds);
-  const mruIds = selectionChanged
-    ? touchMru(
-        collection.mruIds.filter((id) => id !== targetTabId),
-        validIds,
-        nextSelectedTabId
-      )
-    : collection.mruIds.filter((id) => validIds.has(id));
+  let closedSearchCount = 0;
+  let restorableIndex = 0;
+  for (const id of collection.orderedIds) {
+    const session = collection.sessions.get(id);
+    if (!closingIds.has(id) || !session) {
+      orderedIds.push(id);
+    } else {
+      sessions.delete(id);
+      if (isSearchTab(session)) {
+        closedSearchCount += 1;
+        if (session.searchSessionId) closedSearchSessionIds.push(session.searchSessionId);
+        // Undo does not restore this tab, so it must not shift the positions of the later tabs.
+        continue;
+      }
+      entries.push({ insertionIndex: restorableIndex, session: cloneTabSessionState(session) });
+    }
+    restorableIndex += 1;
+  }
+
+  const selectedTabId = getSelectedTabIdAfterClose(collection, closingIds);
+  const selectionChanged = selectedTabId !== collection.selectedTabId;
+  const mruIds = collection.mruIds.filter((id) => !closingIds.has(id));
 
   return {
     closed: true,
     collection: {
       orderedIds,
-      selectedTabId: nextSelectedTabId,
+      selectedTabId,
       sessions,
-      mruIds,
+      mruIds: selectionChanged ? touchMru(mruIds, new Set(orderedIds), selectedTabId) : mruIds,
     },
-    closedSession,
-    closedIndex,
+    closedTabIds: [...closingIds],
+    closedSearchSessionIds,
     selectionChanged,
+    entries,
+    totalClosedCount: closingIds.size,
+    closedSearchCount,
   };
 }
 
 /**
- * Restores a previously closed tab at its former position (clamped to current collection bounds),
- * selects it, and marks its content for revalidation rather than treating stale data as fresh.
+ * Restores closed folder tabs at their former positions (clamped to current collection bounds)
+ * and marks their content for revalidation rather than treating stale data as fresh.
+ * `entries` must be in ascending `insertionIndex` order.
  */
-export function restoreClosedTabInCollection(
+export function restoreClosedTabsInCollection(
   collection: PaneTabCollection,
-  closedSession: TabSessionState,
-  insertionIndex: number,
-  maxInactiveRetained?: number
-): { collection: PaneTabCollection; restoredTab: TabSessionState } {
-  const restoredId = collection.sessions.has(closedSession.id) ? randomUuid() : closedSession.id;
-  const cloned = cloneTabSessionState(closedSession);
-  const restoredTab: TabSessionState = {
-    ...cloned,
-    id: restoredId,
-    invalidated: true,
-    unmonitoredWhileHidden: true,
-  };
-
-  const clampedIndex = Math.max(0, Math.min(insertionIndex, collection.orderedIds.length));
-  const orderedIds = [...collection.orderedIds.slice(0, clampedIndex), restoredId, ...collection.orderedIds.slice(clampedIndex)];
+  entries: readonly ClosedPaneTabEntry[],
+  options: { selectRestored: boolean; maxInactiveRetained?: number }
+): { collection: PaneTabCollection; restoredTabs: TabSessionState[] } {
+  const orderedIds = [...collection.orderedIds];
   const sessions = new Map(collection.sessions);
-  sessions.set(restoredId, restoredTab);
-  const validIds = new Set(orderedIds);
+  const restoredTabs = entries.map(({ insertionIndex, session }) => {
+    const restoredTab: TabSessionState = {
+      ...cloneTabSessionState(session),
+      id: sessions.has(session.id) ? randomUuid() : session.id,
+      invalidated: true,
+      unmonitoredWhileHidden: true,
+    };
+    // `splice` clamps an index after the end, but counts a negative index from the end.
+    orderedIds.splice(Math.max(0, insertionIndex), 0, restoredTab.id);
+    sessions.set(restoredTab.id, restoredTab);
+    return restoredTab;
+  });
+  if (restoredTabs.length === 0) {
+    return { collection, restoredTabs };
+  }
+
+  const selectedTabId = options.selectRestored ? restoredTabs[0]!.id : collection.selectedTabId;
   const nextCollection = evictOverflowTabListings(
     {
       orderedIds,
-      selectedTabId: restoredId,
+      selectedTabId,
       sessions,
-      mruIds: touchMru(collection.mruIds, validIds, restoredId),
+      mruIds: touchMru(collection.mruIds, new Set(orderedIds), selectedTabId),
     },
-    maxInactiveRetained
+    options.maxInactiveRetained
   );
 
-  return { collection: nextCollection, restoredTab };
+  return { collection: nextCollection, restoredTabs };
 }
 
 /** Builds a validated collection from restored tab sessions, guaranteeing >= 1 tab and valid selection. */
@@ -493,10 +601,14 @@ export function hydrateTabCollection(
 }
 
 /** Maps a pane's ordered tab collection to lightweight UI/persistence summaries. */
-export function toPaneTabSummaries(collection: PaneTabCollection): PaneTabSummary[] {
+export function toPaneTabSummaries(
+  collection: PaneTabCollection,
+  getSearchRequest?: (searchSessionId: string) => PaneTabSearchRequest | undefined
+): PaneTabSummary[] {
   return collection.orderedIds.flatMap((id) => {
     const session = collection.sessions.get(id);
     if (!session) return [];
+    const searchRequest = session.searchSessionId ? getSearchRequest?.(session.searchSessionId) : undefined;
     return [
       {
         id: session.id,
@@ -505,6 +617,7 @@ export function toPaneTabSummaries(collection: PaneTabCollection): PaneTabSummar
         archiveLocation: session.archiveLocation ? { ...session.archiveLocation } : null,
         ...tabDisplayOptions(session),
         searchTitle: session.searchTitle,
+        ...(searchRequest ? { searchRequest: { query: searchRequest.query, source: searchRequest.source, root: searchRequest.root } } : {}),
       },
     ];
   });

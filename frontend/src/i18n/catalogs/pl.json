@@ -1538,6 +1538,12 @@
         "undoCloseTab": {
           "title": "Przywróć zamkniętą kartę folderu"
         },
+        "closeDuplicateTabs": {
+          "title": "Zamknij zduplikowane karty"
+        },
+        "closeOtherTabs": {
+          "title": "Zamknij pozostałe karty"
+        },
         "previousTab": {
           "title": "Poprzednia karta folderu"
         },
@@ -1780,20 +1786,26 @@
       "stepEarlierAtStartAriaLabel": "Brak ukrytych wcześniejszych kart",
       "stepLaterAriaLabel": "Pokaż późniejsze karty (ukryte: {{count}})",
       "stepLaterAtEndAriaLabel": "Brak ukrytych późniejszych kart",
-      "menuHeaderCount_one": "{{count}} karta",
-      "menuHeaderCount_few": "{{count}} karty",
-      "menuHeaderCount_many": "{{count}} kart",
-      "menuHeaderCount_other": "{{count}} karty",
-      "menuHeaderOverflow": "Karty: {{total}} · ukryte: {{hidden}}",
-      "menuSectionHiddenBefore": "Wcześniejsze ukryte",
-      "menuSectionVisible": "Widoczne",
-      "menuSectionHiddenAfter": "Późniejsze ukryte",
+      "menuFilterPlaceholder": "Filtruj karty…",
+      "menuFilterAriaLabel": "Filtruj otwarte karty",
+      "menuFilterClearAriaLabel": "Wyczyść filtr kart",
+      "menuNoMatches": "Brak pasujących kart",
+      "searchTabSubtitle": "„{{query}}” · {{location}}",
+      "closeDuplicateTabs": "Zamknij zduplikowane karty ({{count}})",
+      "closeOtherTabs": "Zamknij pozostałe karty ({{count}})",
       "selectTabAriaLabel": "{{name}} — {{location}}",
       "closeTabAriaLabel": "Zamknij kartę „{{name}}” ({{location}})",
       "closeTab": "Zamknij kartę",
       "closeBackgroundTabTooltip": "Zamknij kartę ({{shortcut}} zamyka wybraną kartę)",
       "closeMenuTabTooltip": "Zamknij kartę ({{shortcut}} zamyka kartę z fokusem)",
-      "closedNotice": "Zamknięto kartę",
+      "closedNotice_one": "Zamknięto kartę",
+      "closedNotice_few": "Zamknięto {{count}} karty",
+      "closedNotice_many": "Zamknięto {{count}} kart",
+      "closedNotice_other": "Zamknięto {{count}} karty",
+      "closedNoticeWithSearches_one": "Zamknięto {{count}} kartę. Kart wyszukiwania nie można przywrócić.",
+      "closedNoticeWithSearches_few": "Zamknięto {{count}} karty. Kart wyszukiwania nie można przywrócić.",
+      "closedNoticeWithSearches_many": "Zamknięto {{count}} kart. Kart wyszukiwania nie można przywrócić.",
+      "closedNoticeWithSearches_other": "Zamknięto {{count}} karty. Kart wyszukiwania nie można przywrócić.",
       "undo": "Cofnij",
       "selectedAnnouncement": "{{name}}, karta {{index}} z {{total}}",
       "listInstructions": "Użyj strzałek w lewo i w prawo, aby przełączać karty folderów, {{newTabShortcut}}, aby otworzyć nową kartę, oraz {{closeTabShortcut}}, aby zamknąć wybraną kartę.",

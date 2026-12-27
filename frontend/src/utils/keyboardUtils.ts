@@ -4,6 +4,14 @@
 
 import type React from "react";
 
+/** Legacy key code that browsers report for keys an IME processes (Safari reports it for the Enter that ends composition) */
+const IME_PROCESS_KEY_CODE = 229;
+
+/** Checks whether a key confirms or edits IME text, so that shortcuts must ignore it. */
+export function isImeKeyEvent({ nativeEvent }: React.KeyboardEvent): boolean {
+  return nativeEvent.isComposing || nativeEvent.keyCode === IME_PROCESS_KEY_CODE;
+}
+
 const DIALOG_BUTTON_ACTIVATION_KEYS = new Set(["Enter", " ", "Space", "Spacebar"]);
 
 function getDialogButtonTarget(target: EventTarget | null): HTMLButtonElement | null {

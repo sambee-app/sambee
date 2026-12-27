@@ -1553,6 +1553,12 @@
         "undoCloseTab": {
           "title": "Deshacer el cierre de la pestaña de carpeta"
         },
+        "closeDuplicateTabs": {
+          "title": "Cerrar pestañas duplicadas"
+        },
+        "closeOtherTabs": {
+          "title": "Cerrar las demás pestañas"
+        },
         "previousTab": {
           "title": "Pestaña de carpeta anterior"
         },
@@ -1785,19 +1791,24 @@
       "stepEarlierAtStartAriaLabel": "No hay pestañas anteriores ocultas",
       "stepLaterAriaLabel": "Mostrar pestañas posteriores (ocultas: {{count}})",
       "stepLaterAtEndAriaLabel": "No hay pestañas posteriores ocultas",
-      "menuHeaderCount_one": "{{count}} pestaña",
-      "menuHeaderCount_many": "{{count}} de pestañas",
-      "menuHeaderCount_other": "{{count}} pestañas",
-      "menuHeaderOverflow": "{{total}} pestañas · ocultas: {{hidden}}",
-      "menuSectionHiddenBefore": "Anteriores ocultas",
-      "menuSectionVisible": "Visibles",
-      "menuSectionHiddenAfter": "Posteriores ocultas",
+      "menuFilterPlaceholder": "Filtrar pestañas…",
+      "menuFilterAriaLabel": "Filtrar pestañas abiertas",
+      "menuFilterClearAriaLabel": "Borrar filtro de pestañas",
+      "menuNoMatches": "Ninguna pestaña coincide",
+      "searchTabSubtitle": "«{{query}}» · {{location}}",
+      "closeDuplicateTabs": "Cerrar pestañas duplicadas ({{count}})",
+      "closeOtherTabs": "Cerrar las demás pestañas ({{count}})",
       "selectTabAriaLabel": "{{name}} — {{location}}",
       "closeTabAriaLabel": "Cerrar la pestaña {{name}} ({{location}})",
       "closeTab": "Cerrar pestaña",
       "closeBackgroundTabTooltip": "Cerrar pestaña ({{shortcut}} cierra la pestaña seleccionada)",
       "closeMenuTabTooltip": "Cerrar pestaña ({{shortcut}} cierra la pestaña enfocada)",
-      "closedNotice": "Pestaña cerrada",
+      "closedNotice_one": "Pestaña cerrada",
+      "closedNotice_many": "{{count}} de pestañas cerradas",
+      "closedNotice_other": "{{count}} pestañas cerradas",
+      "closedNoticeWithSearches_one": "{{count}} pestaña cerrada. Las pestañas de búsqueda no se pueden restaurar.",
+      "closedNoticeWithSearches_many": "{{count}} de pestañas cerradas. Las pestañas de búsqueda no se pueden restaurar.",
+      "closedNoticeWithSearches_other": "{{count}} pestañas cerradas. Las pestañas de búsqueda no se pueden restaurar.",
       "undo": "Deshacer",
       "selectedAnnouncement": "{{name}}, pestaña {{index}} de {{total}}",
       "listInstructions": "Usa las flechas izquierda y derecha para cambiar de pestaña de carpeta, {{newTabShortcut}} para abrir una nueva y {{closeTabShortcut}} para cerrar la seleccionada.",

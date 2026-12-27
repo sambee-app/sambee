@@ -3,27 +3,21 @@ import ChevronLeftIcon from "@mui/icons-material/ChevronLeft";
 import ChevronRightIcon from "@mui/icons-material/ChevronRight";
 import CloseIcon from "@mui/icons-material/Close";
 import KeyboardArrowDownIcon from "@mui/icons-material/KeyboardArrowDown";
-import { alpha, Box, darken, lighten, Popover, Tooltip, useTheme } from "@mui/material";
+import { alpha, Box, darken, lighten, Tooltip, useTheme } from "@mui/material";
 import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { PANE_SHORTCUTS } from "../../config/keyboardShortcuts";
-import {
-  formatShortcut,
-  KEYBOARD_SHORTCUT_SCOPE_ATTRIBUTE,
-  useKeyboardShortcutScope,
-  withShortcut,
-} from "../../hooks/useKeyboardShortcuts";
+import { formatShortcut, withShortcut } from "../../hooks/useKeyboardShortcuts";
 import { getConnectionById } from "../../pages/FileBrowser/access";
 import { getLastFolderTabId, getPaneTabFullLocation, getPaneTabLabel, type PaneTabSummary } from "../../pages/FileBrowser/tabSessions";
 import type { PaneId, PaneMode } from "../../pages/FileBrowser/types";
-import { getControlAccentColor, secondaryToolbarMenuPaperSx } from "../../theme/commonStyles";
-import { PANE_TAB_BAR } from "../../theme/constants";
+import { getControlAccentColor } from "../../theme/commonStyles";
+import { FINE_POINTER_HOVER_MEDIA, PANE_TAB_BAR } from "../../theme/constants";
 import type { Connection } from "../../types";
 import { truncateTextByGrapheme } from "../../utils/pathDisplay";
+import { PaneTabMenu, type PaneTabMenuFocusTarget, type PaneTabMeta } from "./PaneTabMenu";
 import { usePaneTabPanGestures } from "./usePaneTabPanGestures";
 
-const FINE_POINTER_HOVER_MEDIA = "@media (hover: hover) and (pointer: fine)";
-const CLOSE_MENU_TAB_KEY = "Delete";
 /**
  * Marks controls that must not activate their pane when clicked. The pane checks this attribute because stopping
  * the click would also hide it from document-level listeners, such as the click-away listener of the quick bar.
@@ -45,6 +39,10 @@ export interface PaneTabBarProps {
   disabled?: boolean;
   onSelectTab: (tabId: string) => void;
   onCloseTab: (tabId: string) => void;
+  /** Closes the extra tabs for the same location. The All Tabs menu hides the action without this callback. */
+  onCloseDuplicateTabs?: () => void;
+  /** Closes all tabs except the selected tab. The All Tabs menu hides the action without this callback. */
+  onCloseOtherTabs?: () => void;
   onCreateTab: () => void;
   onRestoreFocus?: () => void;
 }
@@ -320,6 +318,8 @@ export const PaneTabBar: React.FC<PaneTabBarProps> = React.memo(
     disabled = false,
     onSelectTab,
     onCloseTab,
+    onCloseDuplicateTabs,
+    onCloseOtherTabs,
     onCreateTab,
     onRestoreFocus,
   }) => {
@@ -334,14 +334,10 @@ export const PaneTabBar: React.FC<PaneTabBarProps> = React.memo(
     const handledOpenAllTabsTokenRef = useRef<number>(openAllTabsToken);
     const windowStartRef = useRef<number>(0);
     const maxWindowStartRef = useRef<number>(0);
-    const menuListRef = useRef<HTMLDivElement | null>(null);
-    const menuSelectRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
-    const selectedTabIdRef = useRef<string>(selectedTabId);
-    selectedTabIdRef.current = selectedTabId;
+    const allTabsPointerTypeRef = useRef<string | null>(null);
     const [hoveredTabId, setHoveredTabId] = useState<string | null>(null);
     const [barWidth, setBarWidth] = useState<number>(0);
-    const [menuAnchorEl, setMenuAnchorEl] = useState<HTMLButtonElement | null>(null);
-    const [focusedMenuIndex, setFocusedMenuIndex] = useState<number>(0);
+    const [openMenu, setOpenMenu] = useState<{ anchorEl: HTMLButtonElement; initialFocus: PaneTabMenuFocusTarget } | null>(null);
     /**
      * First visible tab while the user pans the tab bar. `null` means that the bar keeps the selected tab visible.
      * An ID instead of an index keeps the visible tabs in place when a hidden earlier tab closes.
@@ -353,9 +349,8 @@ export const PaneTabBar: React.FC<PaneTabBarProps> = React.memo(
     const isClosable = tabs.length > 1;
     const lastFolderTabId = getLastFolderTabId(tabs);
     const showMenuButton = tabs.length > 0;
-    const isMenuOpen = Boolean(menuAnchorEl) && showMenuButton && !disabled;
+    const isMenuOpen = openMenu !== null && showMenuButton && !disabled;
     const previousTabCountRef = useRef<number>(tabs.length);
-    const menuShortcutScope = useKeyboardShortcutScope(isMenuOpen);
 
     const barHeightPx = useTouchControls ? PANE_TAB_BAR.HEIGHT_TOUCH_PX : PANE_TAB_BAR.HEIGHT_MOUSE_PX;
     const fallbackStartPaddingPx = useTouchControls
@@ -453,7 +448,7 @@ export const PaneTabBar: React.FC<PaneTabBarProps> = React.memo(
       [layout.hiddenCount, layout.visibleCount, layout.windowStart, tabs]
     );
 
-    const resolvedTabMeta = useMemo(
+    const resolvedTabMeta = useMemo<PaneTabMeta[]>(
       () =>
         tabs.map((tab) => {
           const connectionName = getConnectionById(connections, tab.connectionId)?.name ?? tab.connectionId;
@@ -540,26 +535,26 @@ export const PaneTabBar: React.FC<PaneTabBarProps> = React.memo(
 
     const closeMenu = useCallback((restoreFocus: boolean) => {
       restoreFocusAfterMenuRef.current = restoreFocus;
-      setMenuAnchorEl(null);
+      setOpenMenu(null);
     }, []);
 
     // Restore focus only after the menu closes. While it is open, its focus trap takes focus back.
     useEffect(() => {
-      if (!menuAnchorEl && restoreFocusAfterMenuRef.current) {
+      if (!openMenu && restoreFocusAfterMenuRef.current) {
         restoreFocusAfterMenuRef.current = false;
         onRestoreFocus?.();
       }
-    }, [menuAnchorEl, onRestoreFocus]);
+    }, [onRestoreFocus, openMenu]);
 
     // Dismiss the popover cleanly if controls become disabled or the user closes down from multiple tabs to a single remaining tab.
     useEffect(() => {
       const previousTabCount = previousTabCountRef.current;
       previousTabCountRef.current = tabs.length;
       const closedDownToSingleTab = previousTabCount > 1 && tabs.length <= 1;
-      if (menuAnchorEl && (!showMenuButton || disabled || closedDownToSingleTab)) {
+      if (openMenu && (!showMenuButton || disabled || closedDownToSingleTab)) {
         closeMenu(true);
       }
-    }, [closeMenu, disabled, menuAnchorEl, showMenuButton, tabs.length]);
+    }, [closeMenu, disabled, openMenu, showMenuButton, tabs.length]);
 
     useEffect(() => {
       if (handledOpenAllTabsTokenRef.current === openAllTabsToken) {
@@ -567,64 +562,9 @@ export const PaneTabBar: React.FC<PaneTabBarProps> = React.memo(
       }
       handledOpenAllTabsTokenRef.current = openAllTabsToken;
       if (!disabled && allTabsButtonRef.current) {
-        setFocusedMenuIndex(selectedIndex);
-        setMenuAnchorEl(allTabsButtonRef.current);
+        setOpenMenu({ anchorEl: allTabsButtonRef.current, initialFocus: "input" });
       }
-    }, [disabled, openAllTabsToken, selectedIndex]);
-
-    const revealMenuButton = useCallback((button: HTMLButtonElement) => {
-      const listEl = menuListRef.current;
-      const rowEl = button.parentElement;
-      if (listEl && rowEl && listEl.clientHeight > 0) {
-        const previousEl = rowEl.previousElementSibling;
-        const sectionLabelEl = previousEl instanceof HTMLElement && previousEl.getAttribute("role") === "presentation" ? previousEl : null;
-        const rowTop = (sectionLabelEl ?? rowEl).offsetTop;
-        const rowBottom = rowEl.offsetTop + rowEl.offsetHeight;
-        if (rowBottom > listEl.scrollTop + listEl.clientHeight) {
-          listEl.scrollTop = rowBottom - listEl.clientHeight;
-        } else if (rowTop < listEl.scrollTop) {
-          listEl.scrollTop = rowTop;
-        }
-      } else {
-        button.scrollIntoView?.({ block: "nearest" });
-      }
-    }, []);
-
-    const safeFocusedMenuIndex = tabs.length > 0 ? Math.max(0, Math.min(focusedMenuIndex, tabs.length - 1)) : 0;
-
-    const handleMenuListRef = useCallback(
-      (node: HTMLDivElement | null) => {
-        menuListRef.current = node;
-        if (!node) {
-          return;
-        }
-        const targetBtn = menuSelectRefs.current.get(selectedTabIdRef.current) ?? menuSelectRefs.current.values().next().value;
-        if (targetBtn) {
-          revealMenuButton(targetBtn);
-          targetBtn.focus({ preventScroll: true });
-        }
-      },
-      [revealMenuButton]
-    );
-
-    // Retain focus inside the popover if the currently focused row is removed by closing a tab.
-    useLayoutEffect(() => {
-      const listEl = menuListRef.current;
-      if (!isMenuOpen || !listEl) {
-        return;
-      }
-
-      const activeEl = document.activeElement;
-      if (activeEl instanceof HTMLElement && listEl.contains(activeEl) && activeEl.tagName === "BUTTON") {
-        return;
-      }
-      const fallbackTabId = tabs[safeFocusedMenuIndex]?.id ?? selectedTabId;
-      const targetBtn = menuSelectRefs.current.get(fallbackTabId) ?? menuSelectRefs.current.values().next().value;
-      if (targetBtn) {
-        revealMenuButton(targetBtn);
-        targetBtn.focus({ preventScroll: true });
-      }
-    }, [isMenuOpen, revealMenuButton, safeFocusedMenuIndex, selectedTabId, tabs]);
+    }, [disabled, openAllTabsToken]);
 
     const preventMouseFocus = useCallback((event: React.MouseEvent<HTMLElement>) => {
       event.preventDefault();
@@ -650,86 +590,13 @@ export const PaneTabBar: React.FC<PaneTabBarProps> = React.memo(
       [disabled, isClosable, lastFolderTabId, onCloseTab]
     );
 
-    const handleMenuKeyDown = useCallback(
-      (event: React.KeyboardEvent<HTMLDivElement>) => {
-        if (event.key === "Escape") {
-          event.preventDefault();
-          event.stopPropagation();
-          closeMenu(true);
-          return;
-        }
-        // A held Alt+Down opens the menu and then repeats inside it.
-        if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) {
-          return;
-        }
-
-        const orderedButtons = tabs
-          .map((tab) => menuSelectRefs.current.get(tab.id))
-          .filter((btn): btn is HTMLButtonElement => Boolean(btn));
-        if (orderedButtons.length === 0) {
-          return;
-        }
-
-        const activeIdx = orderedButtons.indexOf(document.activeElement as HTMLButtonElement);
-        const currentIdx = activeIdx >= 0 ? activeIdx : safeFocusedMenuIndex;
-
-        if (event.key === "ArrowDown") {
-          event.preventDefault();
-          const nextIdx = (currentIdx + 1) % orderedButtons.length;
-          setFocusedMenuIndex(nextIdx);
-          const nextBtn = orderedButtons[nextIdx];
-          if (nextBtn) {
-            revealMenuButton(nextBtn);
-            nextBtn.focus({ preventScroll: true });
-          }
-          return;
-        }
-
-        if (event.key === "ArrowUp") {
-          event.preventDefault();
-          const prevIdx = (currentIdx - 1 + orderedButtons.length) % orderedButtons.length;
-          setFocusedMenuIndex(prevIdx);
-          const prevBtn = orderedButtons[prevIdx];
-          if (prevBtn) {
-            revealMenuButton(prevBtn);
-            prevBtn.focus({ preventScroll: true });
-          }
-          return;
-        }
-
-        if (event.key === "Home") {
-          event.preventDefault();
-          setFocusedMenuIndex(0);
-          const firstBtn = orderedButtons[0];
-          if (firstBtn) {
-            revealMenuButton(firstBtn);
-            firstBtn.focus({ preventScroll: true });
-          }
-          return;
-        }
-
-        if (event.key === "End") {
-          event.preventDefault();
-          const lastIdx = orderedButtons.length - 1;
-          setFocusedMenuIndex(lastIdx);
-          const lastBtn = orderedButtons[lastIdx];
-          if (lastBtn) {
-            revealMenuButton(lastBtn);
-            lastBtn.focus({ preventScroll: true });
-          }
-          return;
-        }
-
-        if (event.key === CLOSE_MENU_TAB_KEY && isClosable && !disabled && currentIdx >= 0) {
-          const targetTab = tabs[currentIdx];
-          if (targetTab && targetTab.id !== lastFolderTabId) {
-            event.preventDefault();
-            onCloseTab(targetTab.id);
-          }
-        }
-      },
-      [closeMenu, disabled, isClosable, lastFolderTabId, onCloseTab, revealMenuButton, safeFocusedMenuIndex, tabs]
-    );
+    const handleAllTabsClick = (event: React.MouseEvent<HTMLButtonElement>) => {
+      const anchorEl = event.currentTarget;
+      // Keyboard activation reports no click count. Only a tap must not open the software keyboard.
+      const isTap = event.detail > 0 && allTabsPointerTypeRef.current === "touch";
+      allTabsPointerTypeRef.current = null;
+      setOpenMenu((current) => (current ? null : { anchorEl, initialFocus: isTap ? "list" : "input" }));
+    };
 
     const groupAriaLabel =
       paneMode === "dual"
@@ -745,7 +612,6 @@ export const PaneTabBar: React.FC<PaneTabBarProps> = React.memo(
     const closeBackgroundTabTooltip = t("fileBrowser.tabs.closeBackgroundTabTooltip", {
       shortcut: formatShortcut(PANE_SHORTCUTS.CLOSE_TAB),
     });
-    const closeMenuTabTooltip = t("fileBrowser.tabs.closeMenuTabTooltip", { shortcut: formatShortcut({ keys: CLOSE_MENU_TAB_KEY }) });
 
     const allTabsLabel =
       layout.hiddenCount > 0
@@ -763,26 +629,9 @@ export const PaneTabBar: React.FC<PaneTabBarProps> = React.memo(
       layout.hiddenAfter > 0
         ? t("fileBrowser.tabs.stepLaterAriaLabel", { count: layout.hiddenAfter })
         : t("fileBrowser.tabs.stepLaterAtEndAriaLabel");
-    const menuHeaderLabel = layout.isOverflowing
-      ? t("fileBrowser.tabs.menuHeaderOverflow", { total: tabs.length, hidden: layout.hiddenCount })
-      : t("fileBrowser.tabs.menuHeaderCount", { count: tabs.length });
-
-    const getMenuSectionLabel = (index: number): string | null => {
-      if (!layout.isOverflowing) {
-        return null;
-      }
-      if (index === layout.windowStart) {
-        return t("fileBrowser.tabs.menuSectionVisible");
-      }
-      if (index === 0) {
-        return t("fileBrowser.tabs.menuSectionHiddenBefore");
-      }
-      return index === layout.windowStart + layout.visibleCount ? t("fileBrowser.tabs.menuSectionHiddenAfter") : null;
-    };
 
     const barContentHeightPx = barHeightPx - PANE_TAB_BAR.BAR_TOP_INSET_PX;
     const controlHeightPx = useTouchControls ? barContentHeightPx : addButtonSizePx;
-    const menuRowMinHeightPx = useTouchControls ? PANE_TAB_BAR.MENU_ITEM_MIN_HEIGHT_TOUCH_PX : PANE_TAB_BAR.MENU_ITEM_MIN_HEIGHT_MOUSE_PX;
 
     const stepButtonProps = {
       disabled,
@@ -858,11 +707,10 @@ export const PaneTabBar: React.FC<PaneTabBarProps> = React.memo(
                   aria-controls={isMenuOpen ? menuPopoverId : undefined}
                   disabled={disabled}
                   onMouseDown={preventMouseFocus}
-                  onClick={(event) => {
-                    const target = event.currentTarget;
-                    setFocusedMenuIndex(selectedIndex);
-                    setMenuAnchorEl((current) => (current ? null : target));
+                  onPointerDown={(event) => {
+                    allTabsPointerTypeRef.current = event.pointerType;
                   }}
+                  onClick={handleAllTabsClick}
                   sx={{
                     appearance: "none",
                     border: 0,
@@ -1302,282 +1150,31 @@ export const PaneTabBar: React.FC<PaneTabBarProps> = React.memo(
           </Box>
         </Box>
 
-        <Popover
-          id={menuPopoverId}
-          open={isMenuOpen}
-          anchorEl={menuAnchorEl}
-          onClose={() => closeMenu(true)}
-          marginThreshold={menuMarginStartPx}
-          disableAutoFocus
-          disableRestoreFocus
-          transitionDuration={0}
-          anchorOrigin={{
-            vertical: "bottom",
-            horizontal: isRtl ? "right" : "left",
-          }}
-          transformOrigin={{
-            vertical: "top",
-            horizontal: isRtl ? "right" : "left",
-          }}
-          slotProps={{
-            paper: {
-              [KEYBOARD_SHORTCUT_SCOPE_ATTRIBUTE]: menuShortcutScope,
-              "data-testid": `pane-tab-menu-${paneId}`,
-              sx: [
-                secondaryToolbarMenuPaperSx,
-                {
-                  mt: 0.5,
-                  width: `${PANE_TAB_BAR.MENU_POPOVER_WIDTH_PX}px`,
-                  maxWidth: `calc(100vw - ${menuMarginStartPx * 2}px)`,
-                  overflow: "hidden",
-                  borderRadius: 1,
-                },
-              ],
-            } as Record<string, unknown>,
-          }}
-        >
-          <Box
-            data-testid={`pane-tab-menu-header-${paneId}`}
-            sx={{
-              px: 2,
-              py: 0.75,
-              borderBottom: 1,
-              borderColor: "divider",
-              color: "text.secondary",
-              typography: "caption",
+        {openMenu && isMenuOpen && (
+          <PaneTabMenu
+            id={menuPopoverId}
+            paneId={paneId}
+            anchorEl={openMenu.anchorEl}
+            initialFocus={openMenu.initialFocus}
+            listAriaLabel={groupAriaLabel}
+            tabMeta={resolvedTabMeta}
+            selectedTabId={selectedTabId}
+            connections={connections}
+            useTouchControls={useTouchControls}
+            viewportMarginPx={menuMarginStartPx}
+            closePillHoverBg={colors.closePillHoverBg}
+            onSelectTab={(tabId) => {
+              // Selecting the tab that is already active must also reveal it.
+              setPanAnchorTabId(null);
+              onSelectTab(tabId);
             }}
-          >
-            {menuHeaderLabel}
-          </Box>
-          <Box
-            ref={handleMenuListRef}
-            role="list"
-            aria-label={groupAriaLabel}
-            onKeyDown={handleMenuKeyDown}
-            sx={{
-              position: "relative",
-              py: 0.5,
-              maxHeight: `min(${PANE_TAB_BAR.MENU_POPOVER_MAX_HEIGHT_PX}px, 70vh)`,
-              overflowY: "auto",
-              overflowX: "hidden",
-            }}
-          >
-            {resolvedTabMeta.map(({ tab, displayLabel, fullLocation, selectAriaLabel, closeAriaLabel }, index) => {
-              const isSelected = tab.id === selectedTabId;
-              const isFocusedRow = index === safeFocusedMenuIndex;
-              const sectionLabel = getMenuSectionLabel(index);
-              return (
-                <React.Fragment key={tab.id}>
-                  {sectionLabel && (
-                    <Box
-                      role="presentation"
-                      data-testid={`pane-tab-menu-section-${paneId}-${index}`}
-                      sx={{
-                        px: 2,
-                        pt: 0.75,
-                        pb: 0.25,
-                        ...(index > 0 ? { mt: 0.5, borderTop: 1, borderColor: "divider" } : {}),
-                        color: "text.secondary",
-                        fontSize: PANE_TAB_BAR.MENU_SECTION_FONT_SIZE_REM,
-                        fontWeight: 600,
-                        lineHeight: 1.4,
-                      }}
-                    >
-                      {sectionLabel}
-                    </Box>
-                  )}
-                  <Box
-                    role="listitem"
-                    data-testid={`pane-tab-menu-item-${paneId}-${index}`}
-                    data-selected={isSelected ? "true" : "false"}
-                    data-focused={isFocusedRow ? "true" : "false"}
-                    onMouseEnter={() => {
-                      setFocusedMenuIndex(index);
-                      menuSelectRefs.current.get(tab.id)?.focus({ preventScroll: true });
-                    }}
-                    onAuxClick={(event) => handleMiddleClickClose(event, tab.id)}
-                    sx={{
-                      position: "relative",
-                      display: "flex",
-                      alignItems: "stretch",
-                      minHeight: `${menuRowMinHeightPx}px`,
-                      bgcolor: isFocusedRow ? "action.selected" : "transparent",
-                    }}
-                  >
-                    {isSelected && (
-                      <Box
-                        aria-hidden="true"
-                        data-testid={`pane-tab-menu-selected-accent-${paneId}`}
-                        sx={{
-                          position: "absolute",
-                          insetInlineStart: 0,
-                          top: 0,
-                          bottom: 0,
-                          width: `${PANE_TAB_BAR.MENU_SELECTED_ACCENT_WIDTH_PX}px`,
-                          bgcolor: "primary.main",
-                          pointerEvents: "none",
-                        }}
-                      />
-                    )}
-                    <Box
-                      component="button"
-                      type="button"
-                      ref={(node: HTMLButtonElement | null) => {
-                        if (node) {
-                          menuSelectRefs.current.set(tab.id, node);
-                        } else {
-                          menuSelectRefs.current.delete(tab.id);
-                        }
-                      }}
-                      aria-label={selectAriaLabel}
-                      aria-current={isSelected ? "true" : undefined}
-                      onFocus={() => {
-                        setFocusedMenuIndex(index);
-                      }}
-                      onClick={() => {
-                        // Selecting the tab that is already active must also reveal it.
-                        setPanAnchorTabId(null);
-                        onSelectTab(tab.id);
-                        closeMenu(true);
-                      }}
-                      sx={{
-                        appearance: "none",
-                        border: 0,
-                        margin: 0,
-                        paddingBlock: 0.75,
-                        paddingInlineStart: 2,
-                        paddingInlineEnd: isClosable && tab.id !== lastFolderTabId ? 0.5 : 2,
-                        flex: "1 1 auto",
-                        minWidth: 0,
-                        display: "flex",
-                        flexDirection: "column",
-                        alignItems: "flex-start",
-                        justifyContent: "center",
-                        gap: 0.125,
-                        bgcolor: "transparent",
-                        color: "text.primary",
-                        fontFamily: theme.typography.fontFamily,
-                        textAlign: "start",
-                        cursor: "pointer",
-                        outline: "none",
-                        "&:focus": {
-                          outline: "none",
-                        },
-                      }}
-                    >
-                      <bdi
-                        dir="auto"
-                        style={{
-                          display: "block",
-                          width: "100%",
-                          overflow: "hidden",
-                          textOverflow: "ellipsis",
-                          whiteSpace: "nowrap",
-                          fontSize: PANE_TAB_BAR.TAB_FONT_SIZE_REM,
-                          fontWeight: isSelected ? 600 : 400,
-                          lineHeight: 1.3,
-                        }}
-                      >
-                        {displayLabel}
-                      </bdi>
-                      <Box
-                        component="span"
-                        title={fullLocation}
-                        sx={{
-                          display: "block",
-                          width: "100%",
-                          color: "text.secondary",
-                          fontSize: PANE_TAB_BAR.MENU_LOCATION_FONT_SIZE_REM,
-                          fontWeight: 400,
-                          lineHeight: 1.25,
-                          overflow: "hidden",
-                          textOverflow: "ellipsis",
-                          whiteSpace: "nowrap",
-                        }}
-                      >
-                        <bdi dir="auto">{fullLocation}</bdi>
-                      </Box>
-                    </Box>
-
-                    {isClosable && tab.id !== lastFolderTabId && (
-                      <Tooltip
-                        title={closeMenuTabTooltip}
-                        describeChild
-                        disableFocusListener
-                        disableTouchListener
-                        disableInteractive
-                        enterDelay={400}
-                      >
-                        <Box
-                          component="button"
-                          type="button"
-                          data-testid={`pane-tab-menu-close-${paneId}-${index}`}
-                          tabIndex={-1}
-                          aria-label={closeAriaLabel}
-                          onMouseDown={preventMouseFocus}
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            onCloseTab(tab.id);
-                          }}
-                          sx={{
-                            appearance: "none",
-                            border: 0,
-                            margin: 0,
-                            padding: 0,
-                            flex: `0 0 ${useTouchControls ? PANE_TAB_BAR.CONTROL_TARGET_TOUCH_PX : 34}px`,
-                            width: `${useTouchControls ? PANE_TAB_BAR.CONTROL_TARGET_TOUCH_PX : 34}px`,
-                            display: "inline-flex",
-                            alignItems: "center",
-                            justifyContent: "center",
-                            bgcolor: "transparent",
-                            color: "text.secondary",
-                            cursor: "pointer",
-                            ...(!useTouchControls
-                              ? {
-                                  [FINE_POINTER_HOVER_MEDIA]: {
-                                    "&:hover": {
-                                      color: "text.primary",
-                                    },
-                                    "&:hover .pane-tab-menu-close-pill": {
-                                      bgcolor: colors.closePillHoverBg,
-                                    },
-                                  },
-                                }
-                              : {}),
-                            "&:active": {
-                              color: "text.primary",
-                            },
-                            "&:active .pane-tab-menu-close-pill": {
-                              bgcolor: colors.closePillHoverBg,
-                            },
-                            "&:focus": {
-                              outline: "none",
-                            },
-                          }}
-                        >
-                          <Box
-                            component="span"
-                            className="pane-tab-menu-close-pill"
-                            sx={{
-                              width: `${closePillSizePx}px`,
-                              height: `${closePillSizePx}px`,
-                              borderRadius: "4px",
-                              display: "inline-flex",
-                              alignItems: "center",
-                              justifyContent: "center",
-                            }}
-                          >
-                            <CloseIcon aria-hidden="true" sx={{ fontSize: `${PANE_TAB_BAR.CLOSE_ICON_FONT_SIZE_PX}px` }} />
-                          </Box>
-                        </Box>
-                      </Tooltip>
-                    )}
-                  </Box>
-                </React.Fragment>
-              );
-            })}
-          </Box>
-        </Popover>
+            onCloseTab={onCloseTab}
+            onCloseDuplicateTabs={onCloseDuplicateTabs}
+            onCloseOtherTabs={onCloseOtherTabs}
+            onAuxClickTab={handleMiddleClickClose}
+            onClose={() => closeMenu(true)}
+          />
+        )}
       </>
     );
   }
