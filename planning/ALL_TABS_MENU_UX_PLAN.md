@@ -49,7 +49,7 @@ This plan covers all three improvement areas (**A + B + C**):
   - Keep active tab, mouse hover, and keyboard focus visually distinct without adding new styling concepts: primary accent bar + bold title + tinted icon + trailing check for the active tab, `action.hover` for mouse hover, and `action.selected` on `:focus-visible` for keyboard focus (matching [LiveSearchOptions.tsx](../frontend/src/components/FileBrowser/LiveSearchOptions.tsx)).
   - Fix search-tab subtitles using display data from each tab's in-memory search request (without modifying browse state), and use grapheme-aware middle abbreviation for long paths without per-row `ResizeObserver` overhead.
 - **C. Heavy-tab tools (filter-first workflow + conditional bulk cleanup):**
-  - Show a sticky inline filter input at the top of the popover at every tab count, focused when opened via keyboard (`Alt+Down` / `Ctrl+P`, even with touch controls enabled) or mouse click, and tap-to-type when opened by a touch tap.
+  - Show a sticky inline filter input at the top of the popover at every tab count, focused when opened via `Alt+Down`, command palette **Show All Tabs** (transferring focus from the Quick Bar's search field), or mouse click, and tap-to-type on a direct touch tap of the tab-bar trigger.
   - Show a compact footer below a divider when bulk cleanup applies: **Close duplicate tabs (N)** (when duplicate folder/archive locations exist) and **Close other tabs (N)** (when other closable tabs exist), backed by atomic multi-tab Undo for closed folder tabs, and expose both commands in the command palette (`Ctrl+P`, without extra keyboard shortcuts).
 
 ### Out of scope
@@ -211,7 +211,7 @@ export interface ClosedPaneTabRecord {
 - Delete `getMenuSectionLabel` and `pane-tab-menu-section-${paneId}-${index}`.
 - Keep exact total and hidden counts in `allTabsLabel` (`aria-label`) and `allTabsTooltip` on the trigger button.
 - Make the `<Popover>` paper a bounded flex column so the filter and footer never clip on short screens (such as `320 px` landscape viewports):
-  - Paper: `display: "flex"`, `flexDirection: "column"`, `maxHeight: [\`min(${PANE_TAB_BAR.MENU_POPOVER_MAX_HEIGHT_PX}px, calc(100vh - ${menuMarginStartPx * 2}px))\`, \`min(${PANE_TAB_BAR.MENU_POPOVER_MAX_HEIGHT_PX}px, calc(100dvh - ${menuMarginStartPx * 2}px))\`]`, `overflow: "hidden"`.
+  - Paper: `display: "flex"`, `flexDirection: "column"`, `maxHeight: \`min(${PANE_TAB_BAR.MENU_POPOVER_MAX_HEIGHT_PX}px, calc(${MOBILE_VIEWPORT_HEIGHT} - ${menuMarginStartPx * 2}px))\`` (using `MOBILE_VIEWPORT_HEIGHT` from [mobileShell.ts](../frontend/src/theme/mobileShell.ts) as a single value—never an MUI responsive array), `overflow: "hidden"`.
   - Filter bar and footer: `flexShrink: 0`.
   - Scrollable tab list: `flex: "1 1 auto"`, `minHeight: 0`, `overflowY: "auto"`, `overflowX: "hidden"` (remove the inner list's separate `maxHeight: min(..., 70vh)`).
 
@@ -238,8 +238,8 @@ export interface ClosedPaneTabRecord {
 
 - **Initial focus based on how the menu opened:**
   - Record `menuOpenFocusTargetRef` (`"input" | "list"`) when opening:
-    - Opened via `openAllTabsToken` (`Alt+Down` / `Option+Down` or `Ctrl+P` -> **Show All Tabs**): always `"input"`, even when `useTouchControls === true` (supports touch-enabled laptops with hardware keyboards).
-    - Opened via the trigger button: capture `event.pointerType` in `onPointerDown` (reset after click). Use `"list"` only for a `"touch"` tap (keeping the software keyboard closed until the user taps the filter field); use `"input"` for mouse click or keyboard activation (`event.detail === 0`).
+    - Opened via `openAllTabsToken`: always `"input"`, even when `useTouchControls === true` (`Alt+Down` / `Option+Down` opens from the keyboard, and command palette **Show All Tabs** transfers focus from the Quick Bar's search field to the tab filter without adding input-source plumbing).
+    - Opened directly via the tab-bar trigger button: capture `event.pointerType` in `onPointerDown` (reset after click). Use `"list"` only for a `"touch"` tap (keeping the software keyboard closed until the user taps the filter field); use `"input"` for mouse click or keyboard activation (`event.detail === 0`).
 - **Center the active tab on open:**
   - In `handleMenuListRef`, scroll `selectedTabId`'s row toward the vertical center of `menuListRef`:
     ```ts
@@ -422,6 +422,7 @@ Review these key risk areas carefully during implementation:
      - Connection-settings change evicts only matching Undo entries without discarding unaffected entries in the same batch.
      - Mixed folder + search bulk close reports total closed count, notes search tabs cannot be restored, and keeps **Undo** enabled for the folder tabs.
      - Search-only bulk close reports the closed count, notes search tabs cannot be restored, omits **Undo**, and keeps `canUndoCloseTab` false.
+     - Regression test for route fallback: open two folder tabs at the same location, start a live search from the newer folder tab, run **Close duplicate tabs** (closing the recorded newer folder tab while keeping the earlier one), then navigate via history back to that folder and verify the existing fallback in `applyLocation` selects the surviving folder tab without creating another tab (no new router logic unless the test fails).
    - `browser.closeDuplicateTabs` and `browser.closeOtherTabs` appear in [browserCommands.ts](../frontend/src/config/browserCommands.ts) only when enabled.
    - Live search tabs display query + root location from `searchSessions` (including nested search-from-search and archive roots) without altering browse location state, and do not count as duplicates.
 4. **Quality gates:**
