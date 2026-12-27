@@ -48,8 +48,8 @@ This plan covers all three improvement areas (**A + B + C**):
   - Reveal row close (`×`) buttons on hover or row highlight in mouse mode; keep them always visible in touch mode.
   - Separate the active tab state from hover/keyboard highlight with a subtle resting tint, primary accent bar, tinted icon, and trailing active check when `×` is hidden.
   - Fix search-tab subtitles so they show the search query and scope instead of repeating the title, and use grapheme-aware middle abbreviation for long paths without per-row `ResizeObserver` overhead.
-- **C. Heavy-tab tools (conditional, zero clutter on small lists):**
-  - Show a sticky inline filter input at the top when the menu opens with `8` or more tabs (`MENU_FILTER_THRESHOLD = 8`).
+- **C. Heavy-tab tools (filter-first workflow + conditional bulk cleanup):**
+  - Show a sticky inline filter input at the top of the popover at every tab count, focused on open in mouse/keyboard mode (tap-to-type in touch mode).
   - Show a compact footer below a divider when bulk cleanup applies: **Close duplicate tabs (N)** (when duplicate folder/archive locations exist) and **Close other tabs (N)** (when other closable tabs exist), backed by atomic multi-tab Undo for closed folder tabs.
 
 ### Out of scope
@@ -58,6 +58,8 @@ This plan covers all three improvement areas (**A + B + C**):
 - Tab pinning or named tab groups.
 - Switching the menu order to MRU (keep tab-strip order so the menu matches the bar directly above it).
 - Persisting live search tabs or restoring closed search tabs through Undo.
+- Substring match highlighting inside filtered tab rows (deferred from v1 to limit complexity).
+- Command-palette entries (`browser.closeDuplicateTabs` / `browser.closeOtherTabs`) in v1.
 
 ---
 
@@ -69,7 +71,7 @@ This design follows verified patterns across desktop browsers, editors, terminal
 - **Chrome (`Tab Search`):** Filter input at top, no visible `X tabs · Y hidden` banner, row icons, and close (`×`) button shown only on hover or selection.
 - **VS Code (`Show Editors in Active Group`):** Filter input at top, flat list, file icon + path subtitle, and close (`×`) button shown only on hover or focus.
 - **Windows Terminal (`Tab Switcher`):** Flat vertical list in strip order (`inOrder`) with no static count header.
-- **Design systems (Primer, Fluent 2, Apple HIG, WAI-ARIA, NN/g):** Remove redundant passive metadata; keep icons consistent; use a dialog/combobox + listbox pattern (not `role="menu"`) when an inline text input is present; keep close actions outside nested interactive buttons.
+- **Design systems (Primer, Fluent 2, Apple HIG, WAI-ARIA, NN/g):** Remove redundant passive metadata; keep icons consistent; use a plain labeled text field with standard list row buttons inside a dialog popover (instead of `role="menu"` or nesting close buttons inside `role="option"` items).
 
 ---
 
@@ -81,7 +83,6 @@ Update `PANE_TAB_BAR` with centralized constants (no magic numbers):
 
 - **Remove** `MENU_SECTION_FONT_SIZE_REM` (no longer used after removing viewport sections).
 - **Add:**
-  - `MENU_FILTER_THRESHOLD: 8` — minimum tab count on menu open before showing the inline filter input.
   - `MENU_ROW_ICON_SIZE_PX: 18` — leading icon size per tab row (matches [QuickBarResultRow.tsx](../frontend/src/components/FileBrowser/QuickBarResultRow.tsx)).
   - `MENU_ROW_ICON_COLUMN_WIDTH_PX: 24` — fixed leading icon slot width for clean vertical alignment.
   - `MENU_ACTIVE_INDICATOR_SIZE_PX: 16` — size of the active-tab check icon shown when the close button is hidden.
@@ -134,49 +135,65 @@ Replace single-entry undo with a unified batch record so single-tab close and bu
 
 ```ts
 export interface ClosedPaneTabEntry {
+  /** Position in strip order without counting closed search tabs that will not be restored. */
   insertionIndex: number;
   session: TabSessionState;
 }
 
 export interface ClosedPaneTabRecord {
   paneId: PaneId;
-  /** Closed folder tabs ordered by original ascending insertionIndex. Never contains search tabs. */
+  /** Closed folder tabs ordered by ascending insertionIndex. Never contains search tabs. */
   entries: readonly ClosedPaneTabEntry[];
+  /** Total closed tabs in this action (folders + searches), used for accurate toast messaging. */
+  totalClosedCount: number;
+  /** Count of closed search tabs that cannot be restored. */
+  closedSearchCount: number;
+  /** True for single-tab close (select restored tab); false for bulk close (preserve active tab). */
+  selectRestored: boolean;
   occurrence: number;
 }
 ```
 
 - Add **`closeTabsInCollection(collection, targetTabIds)`**:
   - Filters `targetTabIds` to existing IDs while guaranteeing at least one folder tab remains in `collection`.
-  - Records every closed tab with its original `orderedIds` index in ascending order (`closedEntries`).
+  - Walks `collection.orderedIds` with one counter `restorableIndex = 0`:
+    - Skip incrementing `restorableIndex` **only** for closed search tabs (`isClosing && isSearchTab`), because those tabs will not be restored.
+    - Keep incrementing `restorableIndex` for surviving tabs (including surviving search tabs) and for closed folder tabs.
+    - Record `restorableIndex` as `insertionIndex` for each closed folder tab (producing `undoableEntries` in ascending order), and also return `closedSessions` (or `totalClosedCount` and `closedSearchCount`) so the caller can terminate closed search sessions and report exact counts.
+    - Example 1 (closed search before folder): `[Search 1 (closed), Folder A (closed), Folder B (kept), Folder C (closed)]` records `Folder A: 0` and `Folder C: 2`, so Undo on `[Folder B]` restores `[Folder A, Folder B, Folder C]`.
+    - Example 2 (surviving search): `[Folder B (closed), Search 1 (kept), Folder A (kept), Folder C (closed)]` records `Folder B: 0` and `Folder C: 3`, so Undo on `[Search 1, Folder A]` restores `[Folder B, Search 1, Folder A, Folder C]`.
   - If `collection.selectedTabId` is among the closed IDs, picks the nearest surviving left neighbor (or first surviving tab), matching `closeTabInCollection`.
-  - Removes all closed IDs in one pass, updates `mruIds` once, and returns `{ closed: true, collection, closedEntries, selectionChanged }`.
+  - Removes all closed IDs in one pass, updates `mruIds` once, and returns `{ closed: true, collection, closedEntries, closedSearchSessionIds, totalClosedCount, closedSearchCount, selectionChanged }`.
   - `closeTabInCollection` can delegate to or share logic with `closeTabsInCollection` to keep rules DRY.
-- Add **`restoreClosedTabsInCollection(collection, entries, maxInactiveRetained)`**:
+- Add **`restoreClosedTabsInCollection(collection, entries, options)`**:
   - Re-inserts every entry in ascending `insertionIndex` order (clamped to current bounds), assigning a fresh UUID only if an ID collides.
   - Marks every restored session `invalidated: true` and `unmonitoredWhileHidden: true` so it reloads fresh directory data on activation.
-  - Selects the first restored tab when `entries.length === 1` (exact current behavior). When `entries.length > 1`, keeps the user's current `selectedTabId` if it still exists—so undoing "Close duplicate tabs" or "Close other tabs" restores the closed tabs in place without ripping the user away from their active folder! (Focus still returns to the file list.)
+  - Uses explicit `selectRestored: boolean` (never `entries.length === 1`):
+    - When `selectRestored === true` (single-tab close): selects the restored tab (exact current behavior).
+    - When `selectRestored === false` (bulk close): keeps the user's current `selectedTabId` if it still exists, even when only `1` folder tab returns (for example, closing `1` duplicate folder tab or closing `1` folder tab + `1` search tab).
 
 ### 3. Pane hook and page wiring ([useFileBrowserPane.ts](../frontend/src/pages/FileBrowser/useFileBrowserPane.ts), [FileBrowserPane.tsx](../frontend/src/pages/FileBrowser/FileBrowserPane.tsx), [FileBrowser.tsx](../frontend/src/pages/FileBrowser.tsx))
 
 - Add `closeTabs(tabIds, options)` on `useFileBrowserPane`:
   - Captures active tab state if the active tab is among `tabIds`.
   - Calls `closeTabsInCollection`.
-  - Terminates any closed search sessions via `searchSessionsRef.current?.close(entry.session.searchSessionId)` and removes closed IDs from `routeResolutionsRef`.
+  - Terminates any closed search sessions via `searchSessionsRef.current?.close(searchSessionId)` and removes closed IDs from `routeResolutionsRef`.
   - Runs `evictOverflowTabListings` once and updates `tabs` (and activates the replacement tab only if `selectionChanged`).
-  - Returns `{ closed: true, closedEntries, selectionChanged }`.
-- Add `restoreClosedTabs(entries, options)` on `useFileBrowserPane` (replacing or generalizing `restoreClosedTab`).
+  - Returns `{ closed: true, closedEntries, totalClosedCount, closedSearchCount, selectionChanged }`.
+- Add `restoreClosedTabs(entries, options)` on `useFileBrowserPane` (replacing or generalizing `restoreClosedTab`, forwarding `selectRestored`).
 - Add `handleCloseDuplicatePaneTabs(paneId)` and `handleCloseOtherPaneTabs(paneId)` in [FileBrowser.tsx](../frontend/src/pages/FileBrowser.tsx):
   - Compute IDs via `getDuplicateTabIdsToClose` / `getOtherTabIdsToClose` (reading the live collection/summaries).
   - Call `targetPane.closeTabs(ids, { focusList: true, notifyRoute: false })`.
-  - Filter `closedEntries` to folder tabs only (`!entry.session.searchSessionId`).
-  - If `undoableEntries.length > 0`, store `ClosedPaneTabRecord` with `entries: undoableEntries`, showing the localized toast (`"Tab closed"` for 1, `"{{count}} tabs closed"` for 2+) with the **Undo** action.
-  - If only search tabs closed (`undoableEntries.length === 0`), do not set an undo record (matching current single-search-tab close behavior).
+  - Store `ClosedPaneTabRecord` with `entries: result.closedEntries` (folder tabs only), `totalClosedCount: result.totalClosedCount`, `closedSearchCount: result.closedSearchCount`, and `selectRestored: false` (single-tab folder close sets `selectRestored: true`).
+  - Gate both the toast **Undo** button and `canUndoCloseTab` on `closedTabRecord !== null && closedTabRecord.entries.length > 0`, so `Undo Close Folder Tab` in `Ctrl+P` is never enabled when only search tabs closed.
+  - Select the toast text from `totalClosedCount` and `closedSearchCount`:
+    - `totalClosedCount === 1 && closedSearchCount === 0`: `"Tab closed"` + **Undo**.
+    - `totalClosedCount > 1 && closedSearchCount === 0`: `"{{count}} tabs closed"` + **Undo**.
+    - `closedSearchCount > 0` with `entries.length > 0`: `"{{count}} tabs closed. Search tabs cannot be restored."` + **Undo**.
+    - Bulk close with `closedSearchCount > 0` and `entries.length === 0`: `"{{count}} tab closed. Search tabs cannot be restored."` / `"{{count}} tabs closed. Search tabs cannot be restored."` (informational only, no **Undo** button). Single-tab close of a search tab keeps existing behavior.
   - Sync router state (`replace: true`) when `selectionChanged` or to update `sambeePaneTabs`.
 - Pass `onCloseDuplicateTabs` and `onCloseOtherTabs` (optional callbacks) from `FileBrowser.tsx` -> `FileBrowserPane.tsx` -> `PaneTabBar.tsx`.
   - Keeping them optional preserves standalone `PaneTabBar` usage in unit tests and hides footer actions when not supplied.
-- Optional DRY bonus in [browserCommands.ts](../frontend/src/config/browserCommands.ts):
-  - Consider adding `browser.closeDuplicateTabs` and `browser.closeOtherTabs` commands in the `panes` category wired to the same handlers, or keep them menu-only in phase 1 (see complexity note below).
 
 ### 4. Upgraded **All tabs** popover in [PaneTabBar.tsx](../frontend/src/components/FileBrowser/PaneTabBar.tsx)
 
@@ -186,82 +203,82 @@ export interface ClosedPaneTabRecord {
 - Delete `getMenuSectionLabel` and `pane-tab-menu-section-${paneId}-${index}`.
 - Keep exact total and hidden counts in `allTabsLabel` (`aria-label`) and `allTabsTooltip` on the trigger button.
 
-#### 4.2 Conditional filter input (`tabs.length >= PANE_TAB_BAR.MENU_FILTER_THRESHOLD`)
+#### 4.2 Filter-first input (always shown)
 
-- Track two pieces of popover-session state:
-  - `showFilterInput: boolean` — latched when the menu opens (`tabs.length >= PANE_TAB_BAR.MENU_FILTER_THRESHOLD`) and reset when the menu closes. Latching prevents the input from vanishing mid-cleanup if the user closes tabs from `8` down to `7`.
-  - `filterQuery: string` — reset to `""` whenever the menu closes.
-- Render the sticky filter bar at the top of the `<Popover>` paper only when `showFilterInput` is `true`:
+- Use one filter-first menu at every tab count (no threshold state or dual keyboard modes).
+- Track `filterQuery: string` and reset it to `""` whenever the menu closes.
+- Render a sticky filter bar at the top of the `<Popover>` paper:
   - `SearchIcon` (`fontSize: 18`, `color: "text.secondary"`) at inline-start.
-  - Plain `<Box component="input">` (or compact unbordered input) with:
+  - Plain labeled `<Box component="input">` with:
     - `type="text"`
     - `value={filterQuery}`
-    - `placeholder={t("fileBrowser.tabs.menuFilterPlaceholder", { count: tabs.length })}` (for example, `Filter 9 tabs…`)
-    - `aria-label={t("fileBrowser.tabs.menuFilterAriaLabel")}`
-    - `role="combobox"`, `aria-expanded="true"`, `aria-autocomplete="list"`, `aria-controls={menuListId}`, `aria-activedescendant={activeOptionId}`
+    - `placeholder={t("fileBrowser.tabs.menuFilterPlaceholder")}` (`"Filter tabs…"`)
+    - `aria-label={t("fileBrowser.tabs.menuFilterAriaLabel")}` (`"Filter open tabs"`)
     - Font size `16px` when `useTouchControls` (prevents iOS Safari auto-zoom) and `0.8125rem` on desktop.
   - Trailing clear button (`ClearIcon` / `CloseIcon`) shown only when `filterQuery.length > 0`, with `tabIndex={-1}` and `onMouseDown={preventMouseFocus}` so clearing keeps focus in the input.
 - **Filtering rules (`filterPaneTabs` pure helper):**
   - Trim and split `filterQuery` on whitespace into lowercase tokens.
   - A tab matches when every token appears in the lowercase concatenation of `rawLabel`, `fullLocation`, and `searchQuery ?? ""`.
   - Preserve exact tab-strip order.
-  - Store highlight ranges for `rawLabel` and `subtitle` so matched substrings render in `primary.main` + `fontWeight: 700` (matching [QuickBarResultRow.tsx](../frontend/src/components/FileBrowser/QuickBarResultRow.tsx)).
 - **Empty state:** When `filteredMeta.length === 0`, show a non-interactive muted message (`No matching tabs`, `data-testid="pane-tab-menu-empty-${paneId}"`) inside the list region.
 
-#### 4.3 Focus, centering, and keyboard navigation
+#### 4.3 Focus, centering, and unified keyboard navigation
 
 - **Initial focus on open:**
-  - When `showFilterInput && !useTouchControls`: focus the filter `<input>` (do not auto-focus the input in touch mode so the software keyboard does not hide the tab list!).
-  - When `!showFilterInput || useTouchControls`: focus the selected tab row button (current behavior).
+  - Mouse/keyboard (`!useTouchControls`): focus the filter `<input>` (matching the Quick Bar entry flow).
+  - Touch (`useTouchControls`): do **not** focus the filter `<input>` on open so the software keyboard does not cover the list; focus the selected tab row button instead and let touch users tap the filter field when they want to type.
 - **Center the active tab on open:**
-  - In `handleMenuListRef`, calculate:
+  - In `handleMenuListRef`, scroll `selectedTabId`'s row toward the vertical center of `menuListRef`:
     ```ts
     const centeredScrollTop = rowEl.offsetTop - (listEl.clientHeight - rowEl.offsetHeight) / 2;
     listEl.scrollTop = Math.max(0, Math.min(centeredScrollTop, listEl.scrollHeight - listEl.clientHeight));
     ```
   - During subsequent arrow-key traversal, keep minimal nearest-edge scrolling (`revealMenuButton`) without the deleted section-header offset logic.
-- **Active highlighted row (`focusedMenuTabId` instead of raw index):**
-  - Track the highlighted row by `tab.id` (falling back to `filteredMeta[0]?.tab.id`) instead of a raw array index.
-  - When `filterQuery` changes: if the currently highlighted tab still matches, keep it highlighted; otherwise highlight `filteredMeta[0]` and scroll list to top.
-  - When a tab closes from inside the menu: highlight the next surviving tab at the same filtered index (or the previous one if closing the last row), so rapid mouse clicks and keyboard closes stay on the same visual slot.
-- **Keyboard contract:**
-  - Guard against IME composition (`event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229`) before handling `Enter` or `Escape`.
-  - **`Escape`:**
-    - If `showFilterInput && filterQuery.length > 0`: clear `filterQuery` and keep the popover open (and focus the filter input).
-    - Otherwise: close the popover and restore focus to the file list.
-  - **`ArrowDown` / `ArrowUp`:** Move highlight through `filteredMeta` (wrapping) and scroll the target row into view. In compact mode (no filter input), move DOM focus to the row button; in filter mode, keep DOM focus in the `<input>` and update `aria-activedescendant`.
-  - **`Home` / `End`:**
-    - In compact mode (or in filter mode when `filterQuery === ""`): jump to first / last row.
-    - In filter mode when `filterQuery !== ""`: let `<input>` move the text caret normally.
-  - **`Enter`:** In filter mode, select the highlighted tab (if any), close the menu, and restore file-list focus.
-  - **Closing the highlighted tab by keyboard:**
-    - In compact mode (row button focused): both `Delete` and `PANE_SHORTCUTS.CLOSE_TAB` (`Alt+Minus` / `Control+Minus` on macOS) close the focused closable tab.
-    - In filter mode (filter `<input>` focused): `Delete` and `Backspace` edit text normally and **never** close a tab. `PANE_SHORTCUTS.CLOSE_TAB` (`Alt+Minus` / `Control+Minus` on macOS) closes the highlighted closable tab without closing the menu.
-    - Update the close-button tooltip dynamically (`closeMenuTabTooltip`) so it always shows the real active shortcut (`Delete` in compact mode, `Alt+Minus` / `Control+Minus` in filter mode).
+- **Separate hover from DOM focus and widen focus recovery:**
+  - Track `hoveredMenuTabId: string | null` and `focusedMenuTabId: string | null` separately.
+  - **Never call `.focus()` inside `onMouseEnter`.** Hovering a row only sets `hoveredMenuTabId` (showing the row highlight and mouse `×` button) so moving the pointer across the list never steals focus from the filter `<input>` or footer buttons.
+  - Store a ref (`menuPaperRef`) on the popover paper and update the focus-recovery `useLayoutEffect` so it skips recovery whenever `menuPaperRef.current?.contains(document.activeElement)` is true.
+  - Only recover focus when `document.activeElement` fell outside the popover (for example, the focused row button unmounted after closing its tab). In that case, focus the next surviving row button at the same visual slot in `filteredMeta` (or the previous row if the last row closed, or the filter `<input>` if `filteredMeta` is empty).
+- **Unified keyboard contract (real DOM focus moves between input and row buttons):**
+  - Guard `Enter` and `Escape` against IME composition (`event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229`).
+  - **When focus is in the filter `<input>`:**
+    - `ArrowDown`: focus the first row button (`filteredMeta[0]`) and scroll it into view (no-op if `filteredMeta` is empty).
+    - `ArrowUp`: focus the last row button (`filteredMeta[filteredMeta.length - 1]`) and scroll it into view (no-op if `filteredMeta` is empty).
+    - `Enter`: if `filterQuery.trim() !== ""` and `filteredMeta.length > 0`, select `filteredMeta[0].tab.id`, close the popover, and restore file-list focus. If `filterQuery.trim() === ""`, do nothing.
+    - `Home`, `End`, `Delete`, `Backspace`: edit text and move the caret normally (never close a tab).
+  - **When focus is on a tab row `<button>`:**
+    - Always resolve the focused row from `filteredMeta` by **`tab.id`** (matching `menuSelectRefs.current.get(item.tab.id) === document.activeElement`). Never index into `tabs` with a filtered index!
+    - `ArrowDown`: move focus to the next row button in `filteredMeta`; from the last row, return focus to the filter `<input>`.
+    - `ArrowUp`: move focus to the previous row button in `filteredMeta`; from the first row, return focus to the filter `<input>`.
+    - `Home` / `End`: focus the first / last row button in `filteredMeta`.
+    - `Delete`: close **only** the focused row's tab by `tab.id` if `isClosable && tab.id !== lastFolderTabId`. Keep `closeMenuTabTooltip` simply `Close tab (Delete)`.
+  - **Anywhere in the popover:**
+    - **Two-stage `Escape`:** if `filterQuery.length > 0`, clear `filterQuery` and focus the filter `<input>`; otherwise close the popover and restore focus to the file list.
+    - **Direct `Tab` access to footer actions:** keep `tabIndex={-1}` on all tab row `<button>`s, row close `<button>`s, and the filter clear `<button>`, while leaving `tabIndex={0}` (default) on the filter `<input>` and visible footer bulk-action `<button>`s. Pressing `Tab` moves directly `Filter input -> Close duplicate tabs -> Close other tabs` (and from any arrow-focused row, `Tab` goes straight to the footer while `Shift+Tab` returns to the filter input) without stepping through every row.
 
 #### 4.4 Row layout, icons, active cue, close affordance, and path abbreviation
 
-Each row in the scrollable list (`role={showFilterInput ? "listbox" : "list"}`) renders:
+Each row in the scrollable list (`role="list"` / `role="listitem"`) renders:
 
 1. **Active left accent bar (`3 px`):**
    - Rendered when `isSelected` is `true`, colored with `getControlAccentColor(theme)` (high-contrast gold in light mode, primary gold in dark mode).
 2. **Row background states (clear 3-level hierarchy):**
+   - Let `isHighlighted = focusedMenuTabId === tab.id || hoveredMenuTabId === tab.id`.
    - Default inactive row: `transparent`.
    - Active tab at rest (`isSelected && !isHighlighted`): subtle primary tint (`alpha(theme.palette.primary.main, isDark ? 0.12 : 0.08)`).
-   - Highlighted row (hovered or keyboard-active, `isHighlighted`): `action.selected` (stronger focus highlight, matching Sambee's quick bar).
+   - Highlighted row (`isHighlighted`): `action.selected` (stronger focus/hover highlight, matching Sambee's quick bar).
 3. **Leading icon column (`24 px` wide, `18 px` glyph, `aria-hidden="true"`):**
    - Live search tab (`tab.searchTitle !== undefined`): `SearchIcon`.
    - ZIP archive tab (`tab.archiveLocation !== null`): `ArchiveIcon`.
    - Connection/drive root (`tab.currentPath === ""` and `archiveLocation === null`): `ComputerIcon` for local drives (`isLocalDrive(tab.connectionId)` or `connection?.type === CONNECTION_TYPE_LOCAL`), `LanIcon` for SMB shares.
    - Subfolder tab: `FolderIcon`.
    - Color: `getControlAccentColor(theme)` when `isSelected`, otherwise `text.secondary`.
-4. **Two-line text stack (`flex: 1 1 auto`, `minWidth: 0`):**
-   - **Line 1 (title):** `displayLabel` inside `<bdi dir="auto">`, `fontWeight: isSelected ? 600 : 400`, `color: "text.primary"`, single-line ellipsis, with filter match highlights when filtering.
+4. **Two-line text stack (`flex: 1 1 auto`, `minWidth: 0`, inside the `tabIndex={-1}` row `<button>`):**
+   - **Line 1 (title):** `displayLabel` inside `<bdi dir="auto">`, `fontWeight: isSelected ? 600 : 400`, `color: "text.primary"`, single-line ellipsis.
    - **Line 2 (subtitle):**
      - Omitted only if `subtitle === null`.
      - For search tabs: `"{{query}} · {{rootLocation}}"` (never repeats `searchTitle`).
      - For folder/archive tabs: `fullLocation` abbreviated in the **middle** via `abbreviatePath` ([pathDisplay.ts](../frontend/src/utils/pathDisplay.ts)) using **one shared canvas/DOM text measurer** and the popover's measured subtitle column width (O(1) measurement instead of N `ResizeObserver` instances!).
-     - **Filter highlight safeguard:** When `filterQuery` is non-empty and matches characters inside a path segment that middle abbreviation would hide, skip abbreviation on that row (or fall back to CSS ellipsis around the match) so the user always sees the highlighted match.
      - Keep the full untruncated string in `title` and accessible name (`aria-label`).
 5. **Trailing slot (fixed width `34 px` mouse / `44 px` touch — zero layout shift):**
    - **Mouse mode (`!useTouchControls`):**
@@ -279,10 +296,9 @@ Render a compact footer below the scrollable list (`borderTop: 1px solid divider
 - At least one action applies:
   - **Close duplicate tabs (`{{count}}`):** shown when `onCloseDuplicateTabs` is provided and `duplicateTabIds.length > 0`.
   - **Close other tabs (`{{count}}`):** shown when `onCloseOtherTabs` is provided and `otherClosableTabIds.length > 0`.
-- Style each footer item as a quiet, full-width button row (`px: 2`, `minHeight: 36 px` mouse / `44 px` touch, leading icon such as `FilterNoneIcon` / `TabUnselectedIcon` or `CloseIcon`, `fontSize: "0.8125rem"`, `color: "text.secondary"`, hover `action.hover` + `color: "text.primary"`).
-- Keep footer buttons out of arrow-key traversal of the tab list (`tabIndex={-1}`, `onMouseDown={preventMouseFocus}`), OR allow `Tab` inside the dialog to reach footer buttons cleanly for keyboard-only users!
-  - **Recommendation for full keyboard accessibility:** Give footer buttons `tabIndex={0}` inside the focus-trapped popover dialog so keyboard users can press `Tab` from the list/input to reach **Close duplicate tabs** / **Close other tabs** and activate them with `Enter` / `Space`, while keeping `ArrowUp` / `ArrowDown` fast and dedicated to tab rows!
-- Clicking either footer button invokes the callback, closes the popover, and restores focus to the file list (so the Undo toast is immediately visible and unobstructed).
+- Style each footer item as a quiet, full-width `<button>` (`tabIndex={0}`, `px: 2`, `minHeight: 36 px` mouse / `44 px` touch, leading icon, `fontSize: "0.8125rem"`, `color: "text.secondary"`, hover `action.hover` + `color: "text.primary"`, clear focus-visible style).
+- Because tab row buttons use `tabIndex={-1}`, keyboard users reach both footer buttons directly with `Tab` from the filter input (or from any arrow-focused row) and activate them with `Enter` / `Space`.
+- Clicking or activating either footer button invokes the callback, closes the popover, and restores focus to the file list (so the Undo toast is immediately visible and unobstructed).
 
 ---
 
@@ -299,15 +315,17 @@ Render a compact footer below the scrollable list (`borderTop: 1px solid divider
 
 ### Add new keys
 
-- `fileBrowser.tabs.menuFilterPlaceholder`: `"Filter {{count}} tabs…"`
+- `fileBrowser.tabs.menuFilterPlaceholder`: `"Filter tabs…"`
 - `fileBrowser.tabs.menuFilterAriaLabel`: `"Filter open tabs"`
 - `fileBrowser.tabs.menuFilterClearAriaLabel`: `"Clear tab filter"`
 - `fileBrowser.tabs.menuNoMatches`: `"No matching tabs"`
 - `fileBrowser.tabs.searchTabSubtitle`: `"“{{query}}” · {{location}}"`
 - `fileBrowser.tabs.closeDuplicateTabs`: `"Close duplicate tabs ({{count}})"`
 - `fileBrowser.tabs.closeOtherTabs`: `"Close other tabs ({{count}})"`
-- `fileBrowser.tabs.closedNotice_one`: `"Tab closed"` (replaces `closedNotice` or uses i18next plural key cleanly)
+- `fileBrowser.tabs.closedNotice_one`: `"Tab closed"` (replaces `closedNotice`)
 - `fileBrowser.tabs.closedNotice_other`: `"{{count}} tabs closed"`
+- `fileBrowser.tabs.closedNoticeWithSearches_one`: `"{{count}} tab closed. Search tabs cannot be restored."`
+- `fileBrowser.tabs.closedNoticeWithSearches_other`: `"{{count}} tabs closed. Search tabs cannot be restored."`
 
 Update all 11 locale catalogs in [catalogs/](../frontend/src/i18n/catalogs) (`de`, `es`, `fr`, `it`, `ja`, `ko`, `nl`, `pl`, `pt`, `sv`, `zh-Hans`) and their [fingerprints/](../frontend/src/i18n/fingerprints), then validate with:
 
@@ -319,37 +337,37 @@ node scripts/validate-localization.mjs --release
 
 ## Complexity, risks, and trade-offs
 
-Review these higher-complexity areas carefully during implementation:
+Review these key risk areas carefully during implementation:
 
-1. **Dual keyboard & ARIA modes (compact list vs. filterable combobox/listbox):**
-   - **Risk:** Breaking existing keyboard behavior (`ArrowDown`/`ArrowUp`/`Home`/`End`/`Delete`/`Escape`) or trapping `Tab` / leaking global shortcuts into the filter `<input>`.
-   - **Mitigation:** Keep compact (`< 8` tabs) and filterable (`>= 8` tabs) key handlers explicit and unit-tested. Never let `Delete` close a tab while the filter `<input>` has focus; use `PANE_SHORTCUTS.CLOSE_TAB` (`Alt+Minus` / `Control+Minus`) there instead. Guard `Enter`/`Escape` against IME composition (`isComposing` / `keyCode === 229`).
-2. **Multi-tab Undo and route/cache invariants:**
-   - **Risk:** Closing multiple tabs and then undoing could restore tabs in the wrong order, revive a closed search tab, break last-folder-tab protection, or leave stale directory listings.
-   - **Mitigation:** Keep all multi-tab close/restore logic pure in [tabSessions.ts](../frontend/src/pages/FileBrowser/tabSessions.ts) with dedicated unit tests in [tabSessions.test.ts](../frontend/src/pages/FileBrowser/__tests__/tabSessions.test.ts). Exclude search sessions from `ClosedPaneTabRecord.entries`. Always mark restored sessions `invalidated: true` and `unmonitoredWhileHidden: true`.
+1. **Focus ownership between filter input, tab rows, and footer:**
+   - **Risk:** Hovering a row or closing a tab can accidentally yank focus out of the filter `<input>` or footer buttons, and indexing `tabs[currentIdx]` on a filtered list can close the wrong tab.
+   - **Mitigation:** Separate `hoveredMenuTabId` from DOM focus (never call `.focus()` in `onMouseEnter`), gate focus recovery on `!menuPaperRef.current?.contains(document.activeElement)`, and always resolve rows and `Delete` targets by `tab.id` from `filteredMeta`. Guard `Enter` and `Escape` against IME composition (`isComposing` / `keyCode === 229`).
+2. **Multi-tab Undo positions, selection, and search-tab rules:**
+   - **Risk:** Counting closed search tabs in `insertionIndex` puts restored folders in the wrong order; inferring selection behavior from `entries.length === 1` breaks bulk Undo when only one folder tab returns; leaving `canUndoCloseTab` true for search-only bulk close breaks `Ctrl+P`.
+   - **Mitigation:** Compute `insertionIndex` with one counter that skips only closed search tabs (keeping surviving search tabs counted), store explicit `selectRestored: boolean`, gate Undo and `canUndoCloseTab` on `entries.length > 0`, and test every combination in [tabSessions.test.ts](../frontend/src/pages/FileBrowser/__tests__/tabSessions.test.ts).
 3. **Middle-path measurement performance at large tab counts (`100+` tabs):**
    - **Risk:** Using [AbbreviatedPathLabel.tsx](../frontend/src/components/FileBrowser/AbbreviatedPathLabel.tsx) directly would attach `100+` `ResizeObserver` instances and hidden measurement spans inside one popover.
    - **Mitigation:** Measure text with one shared canvas 2D context (falling back to a single hidden `<span>` when canvas is unavailable in jsdom) using the popover's single width calculation and the existing pure `abbreviatePath` function in [pathDisplay.ts](../frontend/src/utils/pathDisplay.ts).
 4. **Touch virtual keyboard intrusion:**
    - **Risk:** Auto-focusing the filter `<input>` on phones/tablets opens the on-screen keyboard immediately and hides the tab list.
    - **Mitigation:** Skip auto-focusing the filter `<input>` when `useTouchControls === true`; users tap the filter field only when they want to type.
-5. **Existing test and localization churn:**
-   - **Impact:** [PaneTabBar.test.tsx](../frontend/src/components/FileBrowser/__tests__/PaneTabBar.test.tsx) currently asserts `pane-tab-menu-header-*` and `pane-tab-menu-section-*` (`Hidden earlier`, `Visible`, `Hidden later`). All 11 locale catalogs and fingerprints must be updated together to pass CI (`validate-localization.mjs --release`).
-6. **Command-palette bulk commands (`browser.closeDuplicateTabs` / `browser.closeOtherTabs`):**
-   - **Trade-off:** Adding them to [browserCommands.ts](../frontend/src/config/browserCommands.ts) adds extra command strings across 11 locales and extra command-palette tests. Keep them optional or defer to a small follow-up if you want a tighter first PR.
+5. **Existing test and localization updates:**
+   - **Impact:** [PaneTabBar.test.tsx](../frontend/src/components/FileBrowser/__tests__/PaneTabBar.test.tsx) currently asserts `pane-tab-menu-header-*`, `pane-tab-menu-section-*`, initial focus on `activeRowButton`, and `mouseEnter` setting `data-focused="true"`. Update those assertions deliberately for the filter-first focus model, and update all 11 locale catalogs and fingerprints together to pass CI (`validate-localization.mjs --release`).
+6. **Deferred from v1 to limit complexity:**
+   - Substring match highlighting and command-palette bulk actions (`browser.closeDuplicateTabs` / `browser.closeOtherTabs`) are intentionally deferred from v1.
 
 ---
 
 ## Implementation sequence
 
 1. **Pure tab-session logic ([tabSessions.ts](../frontend/src/pages/FileBrowser/tabSessions.ts) + [tabSessions.test.ts](../frontend/src/pages/FileBrowser/__tests__/tabSessions.test.ts)):**
-   - Add `searchQuery` to `PaneTabSummary` / `TabSessionState`, `getPaneTabRootLocation`, `getPaneTabLocationKey`, `getDuplicateTabIdsToClose`, `getOtherTabIdsToClose`, `closeTabsInCollection`, and `restoreClosedTabsInCollection`.
+   - Add `searchQuery` to `PaneTabSummary` / `TabSessionState`, `getPaneTabRootLocation`, `getPaneTabLocationKey`, `getDuplicateTabIdsToClose`, `getOtherTabIdsToClose`, `closeTabsInCollection` (skipping only closed searches in `insertionIndex`), and `restoreClosedTabsInCollection` (with explicit `selectRestored`).
 2. **Pane runtime & workspace wiring ([useFileBrowserPane.ts](../frontend/src/pages/FileBrowser/useFileBrowserPane.ts), [FileBrowserPane.tsx](../frontend/src/pages/FileBrowser/FileBrowserPane.tsx), [FileBrowser.tsx](../frontend/src/pages/FileBrowser.tsx)):**
    - Record `searchQuery` and canonical search root in `startLiveSearch`.
-   - Wire `closeTabs`, `restoreClosedTabs`, `handleCloseDuplicatePaneTabs`, `handleCloseOtherPaneTabs`, and pluralized Undo notifications.
+   - Wire `closeTabs`, `restoreClosedTabs`, `handleCloseDuplicatePaneTabs`, `handleCloseOtherPaneTabs`, `canUndoCloseTab` gating (`entries.length > 0`), and close notifications (including search-tab non-restorable notices).
 3. **Constants & Popover UI ([constants.ts](../frontend/src/theme/constants.ts), [PaneTabBar.tsx](../frontend/src/components/FileBrowser/PaneTabBar.tsx)):**
    - Remove count header and viewport section headers.
-   - Add centering on open, leading tab-type icons, hover/highlight close reveal, 3-level active/hover styling + check indicator, search-tab subtitle fix, shared single-measurer middle path abbreviation, conditional filter input (`>= 8` tabs) with match highlighting and ARIA combobox/listbox support, and conditional footer actions.
+   - Add always-shown filter input with initial mouse/keyboard focus (tap-to-type in touch mode), centering on open, arrow-key focus loop (`input <-> rows`), `Enter` selecting first match on non-empty filter, `tab.id`-based `Delete` on focused rows, `tabIndex={-1}` on rows for direct `Tab` access to footer buttons, non-focus-stealing hover, widened `menuPaperRef` focus recovery, leading tab-type icons, hover/focus close reveal, 3-level active/highlight styling + check indicator, search-tab subtitle fix, shared single-measurer middle path abbreviation, and conditional footer actions.
 4. **Localization ([resources.ts](../frontend/src/i18n/resources.ts), [catalogs/](../frontend/src/i18n/catalogs), [fingerprints/](../frontend/src/i18n/fingerprints)):**
    - Remove obsolete keys, add new keys in all 11 locales, and run `node scripts/validate-localization.mjs --release`.
 5. **Tests, visual verification, and documentation:**
@@ -365,16 +383,26 @@ Review these higher-complexity areas carefully during implementation:
    - Duplicate detection across physical folders, archive paths, SMB vs. local connections, and non-duplication of live search tabs.
    - Keeping the selected tab when it belongs to a duplicate group; keeping the leftmost tab otherwise.
    - `getOtherTabIdsToClose` when a folder tab is selected vs. when a search tab is selected (preserving the MRU folder tab and returning `[]` when only one folder tab + one search tab exist).
-   - Atomic `closeTabsInCollection` and `restoreClosedTabsInCollection` preserving exact original positions and marking restored tabs invalidated.
+   - `closeTabsInCollection` + `restoreClosedTabsInCollection`:
+     - Closed search tab before closed folder tab (`[Search 1 (closed), Folder A (closed), Folder B (kept), Folder C (closed)]`) restores exact order `[Folder A, Folder B, Folder C]`.
+     - Surviving search tab (`[Folder B (closed), Search 1 (kept), Folder A (kept), Folder C (closed)]`) restores exact order `[Folder B, Search 1, Folder A, Folder C]`.
+     - `selectRestored: false` preserves the active tab even when only `1` folder tab returns; `selectRestored: true` selects the restored tab.
+     - Restored sessions are marked `invalidated: true` and `unmonitoredWhileHidden: true`.
 2. **[PaneTabBar.test.tsx](../frontend/src/components/FileBrowser/__tests__/PaneTabBar.test.tsx):**
    - No static count header and no `Hidden earlier` / `Visible` / `Hidden later` sections (both fitting and overflowing, including `105` tabs where the trigger button retains `99+` and exact counts in `aria-label`/tooltip).
-   - Leading icons for SMB root, local drive root, subfolder, ZIP archive, and live search tabs.
-   - Mouse hover/highlight close reveal vs. always-visible touch close button; active check icon visibility when hovering another row; rapid sequential mouse close without moving the pointer.
-   - Search-tab subtitle renders query + root location (never repeats `searchTitle`); deep paths abbreviate the middle while preserving connection prefix and basename.
-   - Filter input absent for `<= 7` tabs and present for `>= 8` tabs; latches open if closing down from 8 to 7; multi-token case-insensitive matching; highlight spans; empty state; two-stage `Escape`; `Delete` edits text in filter mode while `Alt+Minus` (`Control+Minus` on macOS) closes highlighted tab; IME composition guard; touch mode does not auto-focus the input.
+   - Filter input renders at every tab count (including `1` and `2` tabs), receives initial focus in mouse/keyboard mode, and does **not** auto-focus in touch mode.
+   - Arrow loop: from filter input, `ArrowDown` focuses first match and `ArrowUp` focuses last match; moving past either end returns focus to the filter input; `Home`/`End` edit caret in input and jump first/last on rows.
+   - `Enter` in non-empty filter selects the first match (guarded for IME composition); `Enter` in empty filter does nothing; two-stage `Escape` clears non-empty filter first, then closes popover.
+   - `Delete` edits text in the filter input and closes **only** the focused closable row by `tab.id` when focus is in the list (verify `[A, B, C]` filtered to `[C]` closes `C`, not `A`).
+   - Hovering a row highlights it and reveals mouse `×` without stealing DOM focus from the filter input or footer buttons; focus recovery does not yank focus from the filter input or footer buttons.
+   - `Tab` moves directly from the filter input (or an arrow-focused row) to **Close duplicate tabs** and **Close other tabs** without stepping through tab rows.
+   - Leading icons for SMB root, local drive root, subfolder, ZIP archive, and live search tabs; active check icon visibility when hovering another row; rapid sequential mouse close; search-tab subtitle renders query + root location; deep paths abbreviate the middle.
    - Footer hidden when filtering or when no bulk action applies; **Close duplicate tabs (N)** and **Close other tabs (N)** appear conditionally with exact counts and trigger their callbacks.
 3. **[FileBrowser-pane-tabs.test.tsx](../frontend/src/pages/__tests__/FileBrowser-pane-tabs.test.tsx) and [useFileBrowserPane-tabs.test.tsx](../frontend/src/pages/__tests__/useFileBrowserPane-tabs.test.tsx):**
-   - End-to-end **Close duplicate tabs** and **Close other tabs** in dual-pane mode, including multi-tab Undo restoring all closed folder tabs at their former positions while never restoring closed search tabs.
+   - End-to-end **Close duplicate tabs** and **Close other tabs** in dual-pane mode:
+     - Multi-tab Undo restores closed folder tabs in exact positions (with closed searches ignored and surviving searches respected) and preserves the active tab even when only `1` folder returns.
+     - Mixed folder + search bulk close reports total closed count, notes search tabs cannot be restored, and keeps **Undo** enabled for the folder tabs.
+     - Search-only bulk close reports the closed count, notes search tabs cannot be restored, omits **Undo**, and keeps `canUndoCloseTab` false.
    - Live search tabs display query + root location in the **All tabs** menu and do not count as duplicates.
 4. **Quality gates:**
    - `node scripts/validate-localization.mjs --release`
@@ -385,12 +413,12 @@ Review these higher-complexity areas carefully during implementation:
 Inspect the live **All tabs** menu across:
 
 - Light and dark themes (and RTL check)
-- Small tab count (`3` tabs: no filter input, compact flat list)
-- Overflowing tab count (`9+` tabs with duplicates, matching the reported scenario: filter input shown, centered active tab, distinct icons, hover close reveal, active check cue, **Close duplicate tabs** and **Close other tabs** footer)
+- Small tab count (`2–3` tabs: filter input focused on open, compact flat list, no overflow chrome)
+- Overflowing tab count (`9+` tabs with duplicates: filter input focused, active tab centered, distinct icons, hover close reveal without stealing input focus, active check cue, **Close duplicate tabs** and **Close other tabs** footer)
 - Mixed tab types: SMB root, local drive (if paired), deep subfolder, ZIP archive, and live search tab
-- Touch controls enabled (`useTouchControls = true`): no auto-focus keyboard popup, `44 px` always-visible close buttons
+- Touch controls enabled (`useTouchControls = true`): tap-to-type filter (no auto-focus keyboard popup), `44 px` always-visible close buttons
 
 ### Documentation updates (using `docs-update` skill)
 
-- User guide: [connect-to-an-smb-share/index.md](../website/content/docs/5.0/user-guide/find-and-browse-files/connect-to-an-smb-share/index.md) (document flat **All tabs** list, filtering for 8+ tabs, hover close controls, **Close duplicate tabs**, **Close other tabs**, and multi-tab Undo).
-- Developer guide: [file-browser-and-navigation-model/index.md](../website/content/docs/5.0/developer-guide/frontend-architecture/file-browser-and-navigation-model/index.md) (document `ClosedPaneTabRecord` batch undo, duplicate/other close invariants, and single-measurer path abbreviation).
+- User guide: [connect-to-an-smb-share/index.md](../website/content/docs/5.0/user-guide/find-and-browse-files/connect-to-an-smb-share/index.md) (document flat **All tabs** list, always-available filter input and arrow navigation, hover close controls, **Close duplicate tabs**, **Close other tabs**, and multi-tab Undo / search-tab rules).
+- Developer guide: [file-browser-and-navigation-model/index.md](../website/content/docs/5.0/developer-guide/frontend-architecture/file-browser-and-navigation-model/index.md) (document filter-first focus model, `ClosedPaneTabRecord` batch undo with search-tab index and selection rules, duplicate/other close invariants, and single-measurer path abbreviation).
