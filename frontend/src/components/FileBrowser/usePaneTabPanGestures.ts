@@ -34,11 +34,14 @@ export interface PaneTabPanGestureHandlers {
 }
 
 function getWheelDeltaPx(event: WheelEvent, visibleCount: number): number {
-  const delta = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
-  if (event.deltaMode === WheelEvent.DOM_DELTA_LINE) {
+  // Read deltaMode first. Firefox converts line deltas to pixels if a page reads the deltas before the mode.
+  const { deltaMode } = event;
+  const { deltaX, deltaY } = event;
+  const delta = Math.abs(deltaX) > Math.abs(deltaY) ? deltaX : deltaY;
+  if (deltaMode === WheelEvent.DOM_DELTA_LINE) {
     return delta * PANE_TAB_BAR.WHEEL_STEP_THRESHOLD_PX;
   }
-  if (event.deltaMode === WheelEvent.DOM_DELTA_PAGE) {
+  if (deltaMode === WheelEvent.DOM_DELTA_PAGE) {
     return delta * PANE_TAB_BAR.WHEEL_STEP_THRESHOLD_PX * visibleCount;
   }
   return delta;

@@ -190,6 +190,8 @@ interface UnifiedSearchBarProps {
   disableTabFocus?: boolean;
   /** Whether to use compact (mobile) layout styling */
   useCompactLayout?: boolean;
+  /** Called before the user starts a new quick bar session with a pointer. */
+  onPointerSessionStart?: () => void;
   /** Called when Escape is pressed with an empty query and closed dropdown */
   onBlurToFileList?: () => void;
   /** Controlled query value for modes that should persist outside the search bar. */
@@ -256,6 +258,7 @@ export function UnifiedSearchBar({
   refreshToken = 0,
   inputRef,
   useCompactLayout = false,
+  onPointerSessionStart,
   onBlurToFileList,
   queryValue,
   onQueryValueChange,
@@ -1155,6 +1158,19 @@ export function UnifiedSearchBar({
     dismissSearch();
   }, [dismissSearch, navigationMenu, statusDialog]);
 
+  const handlePointerDownCapture = (event: React.PointerEvent<HTMLElement>) => {
+    const quickBar = event.currentTarget;
+    // React also reports pointers in the portalled menus and dialogs of the current session.
+    if (!(event.target instanceof Node) || !quickBar.contains(event.target)) return;
+    // Focus can move to a pane without a dismissal. The session continues only while its results stay open.
+    const isSessionActive = activatedRef.current && (isDropdownOpen || quickBar.contains(document.activeElement));
+    // A navigation query that remains after a dismissal belongs to the location it was entered for.
+    const resumesNavigation = showNavigationControls && query.length > 0;
+    if (!isSessionActive && !resumesNavigation) {
+      onPointerSessionStart?.();
+    }
+  };
+
   // ── Re-open on typing after click-away ─────────────────────────────────
   //
   // handleInputFocus
@@ -1419,6 +1435,7 @@ export function UnifiedSearchBar({
     <ClickAwayListener onClickAway={handleClickAway}>
       <Box
         ref={anchorRef}
+        onPointerDownCapture={handlePointerDownCapture}
         onFocusCapture={showNavigationControls ? () => setNavigationControlFocused(true) : undefined}
         onBlur={(event) => {
           // A window blur has no in-page focus destination.

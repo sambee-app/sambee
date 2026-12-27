@@ -625,6 +625,30 @@ describe("PaneTabBar overflow", () => {
     expect(fireEvent.wheel(bar, { deltaY: 200 })).toBe(true);
   });
 
+  it("reads the wheel mode before the deltas so that Firefox reports lines", () => {
+    const { bar } = renderMeasuredBar();
+    // Firefox reports pixels for the whole event if a delta is read before deltaMode.
+    let modeWasRead = false;
+    let reportsPixels = false;
+    const event = new WheelEvent("wheel", { bubbles: true, cancelable: true });
+    const defineGetter = (name: string, get: () => number) => Object.defineProperty(event, name, { get });
+    defineGetter("deltaMode", () => {
+      modeWasRead = true;
+      return reportsPixels ? WheelEvent.DOM_DELTA_PIXEL : WheelEvent.DOM_DELTA_LINE;
+    });
+    for (const [name, lines] of [
+      ["deltaX", 0],
+      ["deltaY", 3],
+    ] as const) {
+      defineGetter(name, () => {
+        reportsPixels ||= !modeWasRead;
+        return reportsPixels ? lines * 16 : lines;
+      });
+    }
+    fireEvent(bar, event);
+    expect(visibleIndexes()[0]).toBe(3);
+  });
+
   it("discards a partial wheel step after a pause", () => {
     const now = vi.spyOn(performance, "now").mockReturnValue(1_000);
     try {
@@ -752,6 +776,12 @@ describe("PaneTabBar overflow", () => {
     const row = (index: number) => within(menu).getByRole("button", { name: `Folder-${index} — Demo:/Folder-${index}` });
     const press = (key: string) => fireEvent.keyDown(document.activeElement!, { key });
     expect(row(2)).toHaveFocus();
+    // The repeats of a held Alt+Down must not leave the selected tab.
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowDown", altKey: true, repeat: true });
+    expect(row(2)).toHaveFocus();
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowDown", repeat: true });
+    expect(row(3)).toHaveFocus();
+    press("ArrowUp");
     press("ArrowDown");
     expect(row(3)).toHaveFocus();
     press("End");

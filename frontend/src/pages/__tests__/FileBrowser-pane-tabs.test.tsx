@@ -1309,6 +1309,63 @@ describe("FileBrowser — Pane Tabs Integration", () => {
     expect(within(help).getByText("Alt+Down")).toBeInTheDocument();
   });
 
+  it("pans tabs in an inactive pane without activating it, and still closes an open quick bar", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(320);
+    const { container, router } = await renderBrowserAndFlush("/browse/smb/test-server-1?p2=smb/test-server-2");
+    const leftList = await waitFor(() =>
+      requireTestValue(container.querySelector<HTMLElement>('[data-pane-id="left"] [data-testid="file-list-container"]'))
+    );
+    for (let tab = 0; tab < 3; tab++) await user.click(await screen.findByTestId("pane-tab-add-right"));
+    await user.click(leftList);
+    await waitFor(() => expect(leftList).toHaveFocus());
+    const activeUrl = router.state.location.search;
+    const firstVisibleTab = () => container.querySelector('[data-testid^="pane-tab-item-right-"]')?.getAttribute("data-testid");
+    const before = firstVisibleTab();
+
+    await user.click(screen.getByTestId("pane-tab-step-start-right"));
+    expect(firstVisibleTab()).not.toBe(before);
+    // The wrapper receives the click when the button is disabled at the reached end.
+    await user.click(requireTestValue(screen.getByTestId("pane-tab-step-end-right").parentElement));
+    expect(leftList).toHaveFocus();
+    expect(localStorage.getItem("active-pane")).toBe("left");
+    expect(router.state.location.search).toBe(activeUrl);
+
+    await user.keyboard("{Control>}p{/Control}");
+    await user.type(await screen.findByPlaceholderText("Run a command"), "Show All");
+    expect(await screen.findByRole("listbox")).toBeInTheDocument();
+    await user.click(screen.getByTestId("pane-tab-step-start-right"));
+    await waitFor(() => expect(screen.queryByRole("listbox")).not.toBeInTheDocument());
+  });
+
+  it.each(["", "Show"])("targets the active pane when a pointer reopens command search with '%s' left in the field", async (leftover) => {
+    const user = userEvent.setup();
+    const { container } = await renderBrowserAndFlush("/browse/smb/test-server-1?p2=smb/test-server-2&active=2");
+    const listFor = (paneId: string) =>
+      waitFor(() =>
+        requireTestValue(container.querySelector<HTMLElement>(`[data-pane-id="${paneId}"] [data-testid="file-list-container"]`))
+      );
+    const leftList = await listFor("left");
+    const rightList = await listFor("right");
+    await waitFor(() => expect(rightList).toHaveFocus());
+
+    await user.keyboard("{Control>}p{/Control}");
+    await waitFor(() => expect(screen.getByPlaceholderText("Run a command")).toHaveFocus());
+    if (leftover) await user.keyboard(leftover);
+    await user.click(leftList);
+    await waitFor(() => expect(leftList).toHaveFocus());
+
+    await user.click(screen.getByPlaceholderText("Run a command"));
+    await user.keyboard("Show All Tabs".slice(leftover.length));
+    // Neither a pane change nor another click in the field may change the target of the current search.
+    fireEvent.focusIn(rightList);
+    await waitFor(() => expect(localStorage.getItem("active-pane")).toBe("right"));
+    await user.click(screen.getByPlaceholderText("Run a command"));
+    await user.keyboard("{Enter}");
+    expect(await screen.findByTestId("pane-tab-menu-left")).toBeInTheDocument();
+    expect(screen.queryByTestId("pane-tab-menu-right")).not.toBeInTheDocument();
+  });
+
   it("closing a background tab in an inactive pane preserves the active pane and its focus", async () => {
     const { container } = await renderBrowserAndFlush("/browse/smb/test-server-1?p2=smb/test-server-2");
     const leftList = await waitFor(() =>

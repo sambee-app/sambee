@@ -32,7 +32,7 @@ import CreateItemDialog from "../../components/FileBrowser/CreateItemDialog";
 import { FileBrowserAlerts } from "../../components/FileBrowser/FileBrowserAlerts";
 import { FileList } from "../../components/FileBrowser/FileList";
 import { formatConnectionPath } from "../../components/FileBrowser/formatConnectionPath";
-import { PaneTabBar } from "../../components/FileBrowser/PaneTabBar";
+import { PANE_PASSIVE_CONTROL_ATTRIBUTE, PaneTabBar } from "../../components/FileBrowser/PaneTabBar";
 import RenameDialog from "../../components/FileBrowser/RenameDialog";
 import { STATUS_BAR_HEIGHT } from "../../components/FileBrowser/StatusBar";
 import { formatNoticeTarget, OperationNotifications } from "../../components/OperationNotifications";
@@ -485,11 +485,15 @@ export const FileBrowserPane: React.FC<FileBrowserPaneProps> = ({
   // ──────────────────────────────────────────────────────────────────────────
 
   /** Handle click on the pane container — makes this pane active. */
-  const handlePaneClick = React.useCallback(() => {
-    if (!isActive) {
-      onPaneFocus();
-    }
-  }, [isActive, onPaneFocus]);
+  const handlePaneClick = React.useCallback(
+    (event: React.MouseEvent<HTMLElement>) => {
+      const isPassiveControl = event.target instanceof Element && event.target.closest(`[${PANE_PASSIVE_CONTROL_ATTRIBUTE}]`) !== null;
+      if (!isActive && !isPassiveControl) {
+        onPaneFocus();
+      }
+    },
+    [isActive, onPaneFocus]
+  );
 
   const handlePaneFocus = React.useCallback(() => {
     if (!isActive) {

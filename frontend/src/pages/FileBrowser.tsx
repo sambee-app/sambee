@@ -5560,6 +5560,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
                 searchRefreshToken: quickBarRefreshToken,
                 searchInputRef: quickBarPane.searchInputRef,
                 showSearch: activePane.connectionId !== "",
+                onSearchPointerSessionStart: () => setQuickBarPaneId(effectiveActivePaneIdRef.current),
                 onBlurToFileList: () => quickBarPane.listContainerEl?.focus(),
                 searchQueryValue: quickBarQueryValue,
                 disableSearchDropdown: false,

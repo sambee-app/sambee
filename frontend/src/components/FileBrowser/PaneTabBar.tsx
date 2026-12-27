@@ -24,6 +24,11 @@ import { usePaneTabPanGestures } from "./usePaneTabPanGestures";
 
 const FINE_POINTER_HOVER_MEDIA = "@media (hover: hover) and (pointer: fine)";
 const CLOSE_MENU_TAB_KEY = "Delete";
+/**
+ * Marks controls that must not activate their pane when clicked. The pane checks this attribute because stopping
+ * the click would also hide it from document-level listeners, such as the click-away listener of the quick bar.
+ */
+export const PANE_PASSIVE_CONTROL_ATTRIBUTE = "data-pane-passive-control";
 
 export interface PaneTabBarProps {
   paneId: PaneId;
@@ -233,6 +238,7 @@ const TabStepButton: React.FC<TabStepButtonProps> = ({
     <Tooltip title={disabled ? "" : label} describeChild disableFocusListener disableTouchListener enterDelay={400}>
       {/* The wrapper handles the pointer for a disabled button: it shows the tooltip and keeps focus in the file list. */}
       <Box
+        {...{ [PANE_PASSIVE_CONTROL_ATTRIBUTE]: "" }}
         onMouseDown={onMouseDown}
         sx={{
           display: "flex",
@@ -639,6 +645,10 @@ export const PaneTabBar: React.FC<PaneTabBarProps> = React.memo(
           event.preventDefault();
           event.stopPropagation();
           closeMenu(true);
+          return;
+        }
+        // A held Alt+Down opens the menu and then repeats inside it.
+        if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) {
           return;
         }
 
