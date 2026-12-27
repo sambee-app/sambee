@@ -50,7 +50,7 @@ This plan covers all three improvement areas (**A + B + C**):
   - Fix search-tab subtitles so they show the search query and scope instead of repeating the title, and use grapheme-aware middle abbreviation for long paths without per-row `ResizeObserver` overhead.
 - **C. Heavy-tab tools (filter-first workflow + conditional bulk cleanup):**
   - Show a sticky inline filter input at the top of the popover at every tab count, focused on open in mouse/keyboard mode (tap-to-type in touch mode).
-  - Show a compact footer below a divider when bulk cleanup applies: **Close duplicate tabs (N)** (when duplicate folder/archive locations exist) and **Close other tabs (N)** (when other closable tabs exist), backed by atomic multi-tab Undo for closed folder tabs.
+  - Show a compact footer below a divider when bulk cleanup applies: **Close duplicate tabs (N)** (when duplicate folder/archive locations exist) and **Close other tabs (N)** (when other closable tabs exist), backed by atomic multi-tab Undo for closed folder tabs, and expose both commands in the command palette (`Ctrl+P`, without extra keyboard shortcuts).
 
 ### Out of scope
 
@@ -59,7 +59,7 @@ This plan covers all three improvement areas (**A + B + C**):
 - Switching the menu order to MRU (keep tab-strip order so the menu matches the bar directly above it).
 - Persisting live search tabs or restoring closed search tabs through Undo.
 - Substring match highlighting inside filtered tab rows (deferred from v1 to limit complexity).
-- Command-palette entries (`browser.closeDuplicateTabs` / `browser.closeOtherTabs`) in v1.
+- Dedicated keyboard shortcuts for **Close duplicate tabs** and **Close other tabs**.
 
 ---
 
@@ -194,6 +194,11 @@ export interface ClosedPaneTabRecord {
   - Sync router state (`replace: true`) when `selectionChanged` or to update `sambeePaneTabs`.
 - Pass `onCloseDuplicateTabs` and `onCloseOtherTabs` (optional callbacks) from `FileBrowser.tsx` -> `FileBrowserPane.tsx` -> `PaneTabBar.tsx`.
   - Keeping them optional preserves standalone `PaneTabBar` usage in unit tests and hides footer actions when not supplied.
+  - Also export `getOtherClosableTabCount(tabs, selectedTabId)` in [tabSessions.ts](../frontend/src/pages/FileBrowser/tabSessions.ts) (`tabs.length - 1` when the selected tab is a folder tab, or `Math.max(0, tabs.length - 2)` when the selected tab is a search tab so one folder tab stays protected). Both `PaneTabBar` and `FileBrowser` can compute the exact count without passing `mruIds`.
+- Register two shortcut-free commands in [browserCommands.ts](../frontend/src/config/browserCommands.ts) (matching `browser.undoCloseTab`, no keyboard shortcuts):
+  - `browser.closeDuplicateTabs` (**Close Duplicate Tabs**, category `panes`, gated on `canCloseDuplicateTabs`).
+  - `browser.closeOtherTabs` (**Close Other Tabs**, category `panes`, gated on `canCloseOtherTabs`).
+  - Wire `canCloseDuplicateTabs`, `canCloseOtherTabs`, `closeDuplicateTabs`, and `closeOtherTabs` into `commandContext` in [FileBrowser.tsx](../frontend/src/pages/FileBrowser.tsx) using the same `handleCloseDuplicatePaneTabs` and `handleCloseOtherPaneTabs` handlers.
 
 ### 4. Upgraded **All tabs** popover in [PaneTabBar.tsx](../frontend/src/components/FileBrowser/PaneTabBar.tsx)
 
@@ -295,7 +300,7 @@ Render a compact footer below the scrollable list (`borderTop: 1px solid divider
 - `filterQuery.trim() === ""` (hide while filtering so action scope is never ambiguous), AND
 - At least one action applies:
   - **Close duplicate tabs (`{{count}}`):** shown when `onCloseDuplicateTabs` is provided and `duplicateTabIds.length > 0`.
-  - **Close other tabs (`{{count}}`):** shown when `onCloseOtherTabs` is provided and `otherClosableTabIds.length > 0`.
+  - **Close other tabs (`{{count}}`):** shown when `onCloseOtherTabs` is provided and `otherClosableTabCount > 0` (computed via `getOtherClosableTabCount(tabs, selectedTabId)`).
 - Style each footer item as a quiet, full-width `<button>` (`tabIndex={0}`, `px: 2`, `minHeight: 36 px` mouse / `44 px` touch, leading icon, `fontSize: "0.8125rem"`, `color: "text.secondary"`, hover `action.hover` + `color: "text.primary"`, clear focus-visible style).
 - Because tab row buttons use `tabIndex={-1}`, keyboard users reach both footer buttons directly with `Tab` from the filter input (or from any arrow-focused row) and activate them with `Enter` / `Space`.
 - Clicking or activating either footer button invokes the callback, closes the popover, and restores focus to the file list (so the Undo toast is immediately visible and unobstructed).
@@ -326,6 +331,8 @@ Render a compact footer below the scrollable list (`borderTop: 1px solid divider
 - `fileBrowser.tabs.closedNotice_other`: `"{{count}} tabs closed"`
 - `fileBrowser.tabs.closedNoticeWithSearches_one`: `"{{count}} tab closed. Search tabs cannot be restored."`
 - `fileBrowser.tabs.closedNoticeWithSearches_other`: `"{{count}} tabs closed. Search tabs cannot be restored."`
+- `fileBrowser.commands.items.closeDuplicateTabs.title`: `"Close Duplicate Tabs"`
+- `fileBrowser.commands.items.closeOtherTabs.title`: `"Close Other Tabs"`
 
 Update all 11 locale catalogs in [catalogs/](../frontend/src/i18n/catalogs) (`de`, `es`, `fr`, `it`, `ja`, `ko`, `nl`, `pl`, `pt`, `sv`, `zh-Hans`) and their [fingerprints/](../frontend/src/i18n/fingerprints), then validate with:
 
@@ -354,17 +361,17 @@ Review these key risk areas carefully during implementation:
 5. **Existing test and localization updates:**
    - **Impact:** [PaneTabBar.test.tsx](../frontend/src/components/FileBrowser/__tests__/PaneTabBar.test.tsx) currently asserts `pane-tab-menu-header-*`, `pane-tab-menu-section-*`, initial focus on `activeRowButton`, and `mouseEnter` setting `data-focused="true"`. Update those assertions deliberately for the filter-first focus model, and update all 11 locale catalogs and fingerprints together to pass CI (`validate-localization.mjs --release`).
 6. **Deferred from v1 to limit complexity:**
-   - Substring match highlighting and command-palette bulk actions (`browser.closeDuplicateTabs` / `browser.closeOtherTabs`) are intentionally deferred from v1.
+   - Substring match highlighting inside filtered tab rows is intentionally deferred from v1.
 
 ---
 
 ## Implementation sequence
 
 1. **Pure tab-session logic ([tabSessions.ts](../frontend/src/pages/FileBrowser/tabSessions.ts) + [tabSessions.test.ts](../frontend/src/pages/FileBrowser/__tests__/tabSessions.test.ts)):**
-   - Add `searchQuery` to `PaneTabSummary` / `TabSessionState`, `getPaneTabRootLocation`, `getPaneTabLocationKey`, `getDuplicateTabIdsToClose`, `getOtherTabIdsToClose`, `closeTabsInCollection` (skipping only closed searches in `insertionIndex`), and `restoreClosedTabsInCollection` (with explicit `selectRestored`).
-2. **Pane runtime & workspace wiring ([useFileBrowserPane.ts](../frontend/src/pages/FileBrowser/useFileBrowserPane.ts), [FileBrowserPane.tsx](../frontend/src/pages/FileBrowser/FileBrowserPane.tsx), [FileBrowser.tsx](../frontend/src/pages/FileBrowser.tsx)):**
+   - Add `searchQuery` to `PaneTabSummary` / `TabSessionState`, `getPaneTabRootLocation`, `getPaneTabLocationKey`, `getDuplicateTabIdsToClose`, `getOtherClosableTabCount`, `getOtherTabIdsToClose`, `closeTabsInCollection` (skipping only closed searches in `insertionIndex`), and `restoreClosedTabsInCollection` (with explicit `selectRestored`).
+2. **Pane runtime, workspace, & command palette wiring ([useFileBrowserPane.ts](../frontend/src/pages/FileBrowser/useFileBrowserPane.ts), [FileBrowserPane.tsx](../frontend/src/pages/FileBrowser/FileBrowserPane.tsx), [FileBrowser.tsx](../frontend/src/pages/FileBrowser.tsx), [browserCommands.ts](../frontend/src/config/browserCommands.ts)):**
    - Record `searchQuery` and canonical search root in `startLiveSearch`.
-   - Wire `closeTabs`, `restoreClosedTabs`, `handleCloseDuplicatePaneTabs`, `handleCloseOtherPaneTabs`, `canUndoCloseTab` gating (`entries.length > 0`), and close notifications (including search-tab non-restorable notices).
+   - Wire `closeTabs`, `restoreClosedTabs`, `handleCloseDuplicatePaneTabs`, `handleCloseOtherPaneTabs`, `canUndoCloseTab` gating (`entries.length > 0`), close notifications (including search-tab non-restorable notices), and `browser.closeDuplicateTabs` / `browser.closeOtherTabs` in [browserCommands.ts](../frontend/src/config/browserCommands.ts).
 3. **Constants & Popover UI ([constants.ts](../frontend/src/theme/constants.ts), [PaneTabBar.tsx](../frontend/src/components/FileBrowser/PaneTabBar.tsx)):**
    - Remove count header and viewport section headers.
    - Add always-shown filter input with initial mouse/keyboard focus (tap-to-type in touch mode), centering on open, arrow-key focus loop (`input <-> rows`), `Enter` selecting first match on non-empty filter, `tab.id`-based `Delete` on focused rows, `tabIndex={-1}` on rows for direct `Tab` access to footer buttons, non-focus-stealing hover, widened `menuPaperRef` focus recovery, leading tab-type icons, hover/focus close reveal, 3-level active/highlight styling + check indicator, search-tab subtitle fix, shared single-measurer middle path abbreviation, and conditional footer actions.
@@ -398,11 +405,12 @@ Review these key risk areas carefully during implementation:
    - `Tab` moves directly from the filter input (or an arrow-focused row) to **Close duplicate tabs** and **Close other tabs** without stepping through tab rows.
    - Leading icons for SMB root, local drive root, subfolder, ZIP archive, and live search tabs; active check icon visibility when hovering another row; rapid sequential mouse close; search-tab subtitle renders query + root location; deep paths abbreviate the middle.
    - Footer hidden when filtering or when no bulk action applies; **Close duplicate tabs (N)** and **Close other tabs (N)** appear conditionally with exact counts and trigger their callbacks.
-3. **[FileBrowser-pane-tabs.test.tsx](../frontend/src/pages/__tests__/FileBrowser-pane-tabs.test.tsx) and [useFileBrowserPane-tabs.test.tsx](../frontend/src/pages/__tests__/useFileBrowserPane-tabs.test.tsx):**
-   - End-to-end **Close duplicate tabs** and **Close other tabs** in dual-pane mode:
+3. **[FileBrowser-pane-tabs.test.tsx](../frontend/src/pages/__tests__/FileBrowser-pane-tabs.test.tsx), [useFileBrowserPane-tabs.test.tsx](../frontend/src/pages/__tests__/useFileBrowserPane-tabs.test.tsx), and [browserCommands.test.ts](../frontend/src/config/__tests__/browserCommands.test.ts):**
+   - End-to-end **Close duplicate tabs** and **Close other tabs** (via menu footer and command palette) in dual-pane mode:
      - Multi-tab Undo restores closed folder tabs in exact positions (with closed searches ignored and surviving searches respected) and preserves the active tab even when only `1` folder returns.
      - Mixed folder + search bulk close reports total closed count, notes search tabs cannot be restored, and keeps **Undo** enabled for the folder tabs.
      - Search-only bulk close reports the closed count, notes search tabs cannot be restored, omits **Undo**, and keeps `canUndoCloseTab` false.
+   - `browser.closeDuplicateTabs` and `browser.closeOtherTabs` appear in [browserCommands.ts](../frontend/src/config/browserCommands.ts) only when enabled.
    - Live search tabs display query + root location in the **All tabs** menu and do not count as duplicates.
 4. **Quality gates:**
    - `node scripts/validate-localization.mjs --release`
