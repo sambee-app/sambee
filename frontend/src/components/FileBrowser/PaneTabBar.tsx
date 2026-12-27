@@ -1153,6 +1153,7 @@ export const PaneTabBar: React.FC<PaneTabBarProps> = React.memo(
         {openMenu && isMenuOpen && (
           <PaneTabMenu
             id={menuPopoverId}
+            ariaLabel={allTabsLabel}
             paneId={paneId}
             anchorEl={openMenu.anchorEl}
             initialFocus={openMenu.initialFocus}

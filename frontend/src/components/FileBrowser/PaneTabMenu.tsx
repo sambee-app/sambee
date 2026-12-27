@@ -56,6 +56,7 @@ export type PaneTabMenuFocusTarget = "input" | "list";
 
 interface PaneTabMenuProps {
   id: string;
+  ariaLabel: string;
   paneId: PaneId;
   anchorEl: HTMLElement;
   initialFocus: PaneTabMenuFocusTarget;
@@ -123,6 +124,7 @@ interface RowSlot {
  */
 export function PaneTabMenu({
   id,
+  ariaLabel,
   paneId,
   anchorEl,
   initialFocus,
@@ -485,7 +487,6 @@ export function PaneTabMenu({
 
   return (
     <Popover
-      id={id}
       open
       anchorEl={anchorEl}
       onClose={onClose}
@@ -505,6 +506,10 @@ export function PaneTabMenu({
       slotProps={{
         paper: {
           ref: paperRef,
+          id,
+          role: "dialog",
+          "aria-modal": true,
+          "aria-label": ariaLabel,
           [KEYBOARD_SHORTCUT_SCOPE_ATTRIBUTE]: shortcutScope,
           "data-testid": `pane-tab-menu-${paneId}`,
           onFocusCapture: handlePaperFocusCapture,

@@ -1180,6 +1180,15 @@ describe("PaneTabBar All Tabs menu", () => {
     }
   });
 
+  it("is the named dialog that the trigger announces and controls", () => {
+    openMenu();
+    expect(trigger()).toHaveAttribute("aria-haspopup", "dialog");
+    const dialog = screen.getByRole("dialog", { name: "All tabs (3)" });
+    expect(dialog).toBe(menu());
+    expect(dialog).toHaveAttribute("aria-modal", "true");
+    expect(trigger().getAttribute("aria-controls")).toBe(dialog.id);
+  });
+
   it("limits the height of the whole menu, so that only the list scrolls", () => {
     openMenu({ onCloseOtherTabs: vi.fn() });
     expect(menu()).toHaveStyle({ display: "flex", flexDirection: "column", overflow: "hidden" });
