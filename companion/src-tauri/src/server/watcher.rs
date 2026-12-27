@@ -25,94 +25,6 @@ const TARGET_CHECK_INTERVAL: Duration = Duration::from_secs(1);
 /// Maximum number of pending events in the broadcast channel.
 const BROADCAST_CAPACITY: usize = 256;
 
-#[cfg(test)]
-mod tests {
-    use super::DirectoryWatcher;
-
-    const EVENT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
-
-    #[tokio::test]
-    async fn rejects_missing_and_wrong_type_targets_without_a_watcher() {
-        let root = tempfile::tempdir().expect("temporary drive root");
-        let watcher = DirectoryWatcher::new();
-        let missing = watcher.subscribe("test", "missing", root.path()).await.expect_err("missing target");
-        assert_eq!(missing.kind(), std::io::ErrorKind::NotFound);
-        std::fs::write(root.path().join("file"), b"content").expect("write test file");
-        let wrong_type = watcher
-            .subscribe("test", "file", root.path())
-            .await
-            .expect_err("non-directory target");
-        assert_eq!(wrong_type.kind(), std::io::ErrorKind::NotADirectory);
-        assert!(watcher.entries.lock().await.is_empty());
-    }
-
-    #[tokio::test]
-    async fn invalidates_and_retires_a_deleted_directory() {
-        assert_deleted_directory_is_retired(false, false).await;
-    }
-
-    #[tokio::test]
-    async fn invalidates_and_retires_a_deleted_directory_without_native_events() {
-        assert_deleted_directory_is_retired(true, false).await;
-    }
-
-    #[tokio::test]
-    async fn invalidates_and_retires_a_directory_replaced_by_a_file_without_native_events() {
-        assert_deleted_directory_is_retired(true, true).await;
-    }
-
-    async fn assert_deleted_directory_is_retired(disable_native_events: bool, replace_with_file: bool) {
-        use notify::Watcher;
-
-        let root = tempfile::tempdir().expect("temporary drive root");
-        let target = root.path().join("watched");
-        std::fs::create_dir(&target).expect("create watched directory");
-        let watcher = DirectoryWatcher::new();
-        let mut events = watcher.subscribe_events();
-        watcher.subscribe("test", "watched", root.path()).await.expect("subscribe");
-        if disable_native_events {
-            watcher
-                .entries
-                .lock()
-                .await
-                .get_mut("test:watched")
-                .expect("watch entry")
-                ._watcher
-                .unwatch(&target.canonicalize().expect("canonical target"))
-                .expect("disable native events");
-        }
-        std::fs::remove_dir(&target).expect("remove watched directory");
-        if replace_with_file {
-            std::fs::write(&target, b"replacement").expect("replace directory with file");
-        }
-        let event = tokio::time::timeout(EVENT_TIMEOUT, events.recv())
-            .await
-            .expect("deletion notification")
-            .expect("event");
-        assert_eq!(event.drive, "test");
-        assert_eq!(event.path, "watched");
-        assert!(watcher.entries.lock().await.is_empty());
-        assert!(matches!(events.try_recv(), Err(tokio::sync::broadcast::error::TryRecvError::Empty)));
-        watcher.unsubscribe("test", "watched").await;
-        if replace_with_file {
-            std::fs::remove_file(&target).expect("remove replacement file");
-        }
-        std::fs::create_dir(&target).expect("recreate watched directory");
-        watcher.subscribe("test", "watched", root.path()).await.expect("subscribe again");
-        assert_eq!(watcher.entries.lock().await.len(), 1);
-    }
-
-    #[tokio::test]
-    async fn dropping_manager_releases_watcher_state() {
-        let root = tempfile::tempdir().expect("temporary drive root");
-        let watcher = DirectoryWatcher::new();
-        watcher.subscribe("test", "", root.path()).await.expect("subscribe");
-        let entries = std::sync::Arc::downgrade(&watcher.entries);
-        drop(watcher);
-        assert!(entries.upgrade().is_none());
-    }
-}
-
 /// A directory change notification sent to WebSocket clients.
 #[derive(Clone, Debug)]
 pub struct DirectoryChangeEvent {
@@ -302,5 +214,93 @@ impl DirectoryWatcher {
                 info!("Watcher: removed subscriber for {key} (count: {})", entry.subscriber_count);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::DirectoryWatcher;
+
+    const EVENT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
+    #[tokio::test]
+    async fn rejects_missing_and_wrong_type_targets_without_a_watcher() {
+        let root = tempfile::tempdir().expect("temporary drive root");
+        let watcher = DirectoryWatcher::new();
+        let missing = watcher.subscribe("test", "missing", root.path()).await.expect_err("missing target");
+        assert_eq!(missing.kind(), std::io::ErrorKind::NotFound);
+        std::fs::write(root.path().join("file"), b"content").expect("write test file");
+        let wrong_type = watcher
+            .subscribe("test", "file", root.path())
+            .await
+            .expect_err("non-directory target");
+        assert_eq!(wrong_type.kind(), std::io::ErrorKind::NotADirectory);
+        assert!(watcher.entries.lock().await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn invalidates_and_retires_a_deleted_directory() {
+        assert_deleted_directory_is_retired(false, false).await;
+    }
+
+    #[tokio::test]
+    async fn invalidates_and_retires_a_deleted_directory_without_native_events() {
+        assert_deleted_directory_is_retired(true, false).await;
+    }
+
+    #[tokio::test]
+    async fn invalidates_and_retires_a_directory_replaced_by_a_file_without_native_events() {
+        assert_deleted_directory_is_retired(true, true).await;
+    }
+
+    async fn assert_deleted_directory_is_retired(disable_native_events: bool, replace_with_file: bool) {
+        use notify::Watcher;
+
+        let root = tempfile::tempdir().expect("temporary drive root");
+        let target = root.path().join("watched");
+        std::fs::create_dir(&target).expect("create watched directory");
+        let watcher = DirectoryWatcher::new();
+        let mut events = watcher.subscribe_events();
+        watcher.subscribe("test", "watched", root.path()).await.expect("subscribe");
+        if disable_native_events {
+            watcher
+                .entries
+                .lock()
+                .await
+                .get_mut("test:watched")
+                .expect("watch entry")
+                ._watcher
+                .unwatch(&target.canonicalize().expect("canonical target"))
+                .expect("disable native events");
+        }
+        std::fs::remove_dir(&target).expect("remove watched directory");
+        if replace_with_file {
+            std::fs::write(&target, b"replacement").expect("replace directory with file");
+        }
+        let event = tokio::time::timeout(EVENT_TIMEOUT, events.recv())
+            .await
+            .expect("deletion notification")
+            .expect("event");
+        assert_eq!(event.drive, "test");
+        assert_eq!(event.path, "watched");
+        assert!(watcher.entries.lock().await.is_empty());
+        assert!(matches!(events.try_recv(), Err(tokio::sync::broadcast::error::TryRecvError::Empty)));
+        watcher.unsubscribe("test", "watched").await;
+        if replace_with_file {
+            std::fs::remove_file(&target).expect("remove replacement file");
+        }
+        std::fs::create_dir(&target).expect("recreate watched directory");
+        watcher.subscribe("test", "watched", root.path()).await.expect("subscribe again");
+        assert_eq!(watcher.entries.lock().await.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn dropping_manager_releases_watcher_state() {
+        let root = tempfile::tempdir().expect("temporary drive root");
+        let watcher = DirectoryWatcher::new();
+        watcher.subscribe("test", "", root.path()).await.expect("subscribe");
+        let entries = std::sync::Arc::downgrade(&watcher.entries);
+        drop(watcher);
+        assert!(entries.upgrade().is_none());
     }
 }

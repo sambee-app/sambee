@@ -350,80 +350,6 @@ pub struct ArchiveExecutionProgress {
     pub total_bytes: Option<u64>,
 }
 
-#[cfg(test)]
-mod tests {
-    use super::{
-        ArchiveV2ExecutionCancellationRequest, ArchiveV2ExecutionDecisionRequest, ArchiveV2ExecutionStartRequest,
-        ArchiveV2RelayCreationRequest, ArchiveV2RelayExtractionRequest,
-    };
-
-    #[test]
-    fn accepts_only_strict_v2_direct_local_execution_requests() {
-        assert!(matches!(
-            serde_json::from_str::<ArchiveV2ExecutionStartRequest>(
-                r#"{"kind":"create","contract_version":"v2","source_paths":["source.txt"],"target_path":"archive.zip"}"#
-            ),
-            Ok(ArchiveV2ExecutionStartRequest::Create { .. })
-        ));
-        assert!(matches!(
-            serde_json::from_str::<ArchiveV2ExecutionStartRequest>(
-                r#"{"kind":"extract","contract_version":"v2","archive_path":"archive.zip","destination_path":"output","selected_member_paths":["docs"]}"#
-            ),
-            Ok(ArchiveV2ExecutionStartRequest::Extract {
-                selected_member_paths: Some(paths),
-                ..
-            }) if paths == ["docs"]
-        ));
-        assert!(serde_json::from_str::<ArchiveV2ExecutionStartRequest>(
-            r#"{"kind":"extract","contract_version":"v1","archive_path":"archive.zip","destination_path":"output"}"#
-        )
-        .is_err());
-        assert!(serde_json::from_str::<ArchiveV2ExecutionStartRequest>(
-            r#"{"kind":"create","contract_version":"v2","source_paths":["source.txt"],"target_path":"archive.zip","archive_path":"archive.zip"}"#
-        )
-        .is_err());
-    }
-
-    #[test]
-    fn accepts_strict_normalized_v2_relay_requests() {
-        assert!(matches!(
-            serde_json::from_str::<ArchiveV2RelayCreationRequest>(
-                r#"{"contract_version":"v2","source_paths":["source.txt"],"target_path":"archive.zip","server_url":"http://localhost:3000","operation_id":"a8ddf5e8-4d57-46ca-ae79-80bc85610d23","operation_token":"token"}"#
-            ),
-            Ok(ArchiveV2RelayCreationRequest::LocalSource(_))
-        ));
-        assert!(matches!(
-            serde_json::from_str::<ArchiveV2RelayExtractionRequest>(
-                r#"{"contract_version":"v2","destination_path":"output","operation_id":"a8ddf5e8-4d57-46ca-ae79-80bc85610d23"}"#
-            ),
-            Ok(ArchiveV2RelayExtractionRequest::LocalDestination(_))
-        ));
-        assert!(serde_json::from_str::<ArchiveV2RelayExtractionRequest>(
-            r#"{"contract_version":"v2","destination_path":"output","server_url":"http://localhost:3000","operation_id":"a8ddf5e8-4d57-46ca-ae79-80bc85610d23","operation_token":"token"}"#
-        )
-        .is_err());
-        assert!(serde_json::from_str::<ArchiveV2RelayExtractionRequest>(
-            r#"{"contract_version":"v2","archive_path":"archive.zip","destination_path":"output","server_url":"http://localhost:3000","operation_id":"a8ddf5e8-4d57-46ca-ae79-80bc85610d23","operation_token":"token"}"#
-        )
-        .is_err());
-        assert!(serde_json::from_str::<ArchiveV2RelayCreationRequest>(
-            r#"{"contract_version":"v1","target_path":"archive.zip","server_url":"http://localhost:3000","operation_id":"a8ddf5e8-4d57-46ca-ae79-80bc85610d23","operation_token":"token"}"#
-        )
-        .is_err());
-    }
-
-    #[test]
-    fn rejects_legacy_revision_aliases_in_v2_requests() {
-        assert!(
-            serde_json::from_str::<ArchiveV2ExecutionCancellationRequest>(r#"{"contract_version":"v2","expectedRevision":2}"#).is_err()
-        );
-        assert!(serde_json::from_str::<ArchiveV2ExecutionDecisionRequest>(
-            r#"{"contract_version":"v2","expectedRevision":2,"member_path":"source.txt","action":"skip"}"#
-        )
-        .is_err());
-    }
-}
-
 /// Stable identity for a locally hosted archive.
 #[derive(Debug, Serialize)]
 pub struct ArchiveIdentity {
@@ -737,4 +663,78 @@ pub struct DriveCapacityItem {
 pub struct DriveCapacityListing {
     pub generated_at: UtcTimestamp,
     pub items: Vec<DriveCapacityItem>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        ArchiveV2ExecutionCancellationRequest, ArchiveV2ExecutionDecisionRequest, ArchiveV2ExecutionStartRequest,
+        ArchiveV2RelayCreationRequest, ArchiveV2RelayExtractionRequest,
+    };
+
+    #[test]
+    fn accepts_only_strict_v2_direct_local_execution_requests() {
+        assert!(matches!(
+            serde_json::from_str::<ArchiveV2ExecutionStartRequest>(
+                r#"{"kind":"create","contract_version":"v2","source_paths":["source.txt"],"target_path":"archive.zip"}"#
+            ),
+            Ok(ArchiveV2ExecutionStartRequest::Create { .. })
+        ));
+        assert!(matches!(
+            serde_json::from_str::<ArchiveV2ExecutionStartRequest>(
+                r#"{"kind":"extract","contract_version":"v2","archive_path":"archive.zip","destination_path":"output","selected_member_paths":["docs"]}"#
+            ),
+            Ok(ArchiveV2ExecutionStartRequest::Extract {
+                selected_member_paths: Some(paths),
+                ..
+            }) if paths == ["docs"]
+        ));
+        assert!(serde_json::from_str::<ArchiveV2ExecutionStartRequest>(
+            r#"{"kind":"extract","contract_version":"v1","archive_path":"archive.zip","destination_path":"output"}"#
+        )
+        .is_err());
+        assert!(serde_json::from_str::<ArchiveV2ExecutionStartRequest>(
+            r#"{"kind":"create","contract_version":"v2","source_paths":["source.txt"],"target_path":"archive.zip","archive_path":"archive.zip"}"#
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn accepts_strict_normalized_v2_relay_requests() {
+        assert!(matches!(
+            serde_json::from_str::<ArchiveV2RelayCreationRequest>(
+                r#"{"contract_version":"v2","source_paths":["source.txt"],"target_path":"archive.zip","server_url":"http://localhost:3000","operation_id":"a8ddf5e8-4d57-46ca-ae79-80bc85610d23","operation_token":"token"}"#
+            ),
+            Ok(ArchiveV2RelayCreationRequest::LocalSource(_))
+        ));
+        assert!(matches!(
+            serde_json::from_str::<ArchiveV2RelayExtractionRequest>(
+                r#"{"contract_version":"v2","destination_path":"output","operation_id":"a8ddf5e8-4d57-46ca-ae79-80bc85610d23"}"#
+            ),
+            Ok(ArchiveV2RelayExtractionRequest::LocalDestination(_))
+        ));
+        assert!(serde_json::from_str::<ArchiveV2RelayExtractionRequest>(
+            r#"{"contract_version":"v2","destination_path":"output","server_url":"http://localhost:3000","operation_id":"a8ddf5e8-4d57-46ca-ae79-80bc85610d23","operation_token":"token"}"#
+        )
+        .is_err());
+        assert!(serde_json::from_str::<ArchiveV2RelayExtractionRequest>(
+            r#"{"contract_version":"v2","archive_path":"archive.zip","destination_path":"output","server_url":"http://localhost:3000","operation_id":"a8ddf5e8-4d57-46ca-ae79-80bc85610d23","operation_token":"token"}"#
+        )
+        .is_err());
+        assert!(serde_json::from_str::<ArchiveV2RelayCreationRequest>(
+            r#"{"contract_version":"v1","target_path":"archive.zip","server_url":"http://localhost:3000","operation_id":"a8ddf5e8-4d57-46ca-ae79-80bc85610d23","operation_token":"token"}"#
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn rejects_legacy_revision_aliases_in_v2_requests() {
+        assert!(
+            serde_json::from_str::<ArchiveV2ExecutionCancellationRequest>(r#"{"contract_version":"v2","expectedRevision":2}"#).is_err()
+        );
+        assert!(serde_json::from_str::<ArchiveV2ExecutionDecisionRequest>(
+            r#"{"contract_version":"v2","expectedRevision":2,"member_path":"source.txt","action":"skip"}"#
+        )
+        .is_err());
+    }
 }
