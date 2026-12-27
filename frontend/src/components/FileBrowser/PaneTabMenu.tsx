@@ -96,6 +96,12 @@ function getTabIcon(tab: PaneTabSummary, connection: Connection | undefined) {
   return isLocalDrive(tab.connectionId) || connection?.type === CONNECTION_TYPE_LOCAL ? ComputerIcon : LanIcon;
 }
 
+/** Checks for a key that types a visible character. AltGr reports Ctrl and Alt on Windows. Space activates buttons. */
+function isTextKey(event: React.KeyboardEvent): boolean {
+  const hasCommandModifier = event.ctrlKey || event.altKey || event.metaKey;
+  return event.key.length === 1 && event.key !== " " && (!hasCommandModifier || event.getModifierState("AltGraph"));
+}
+
 /** A row and its position. The position finds the replacement row after the tab closes. */
 interface RowSlot {
   tabId: string;
@@ -109,7 +115,9 @@ interface RowSlot {
  *
  * Focus invariants:
  * - Hover never moves focus. Hover and keyboard focus have different fills, so the target of Enter and Delete is clear.
- * - Only the filter field and the bulk actions are in the Tab order. Arrow keys move between the field and the rows.
+ * - Arrow keys move through the whole menu in visual order: filter field, rows, bulk actions. Only the field and the
+ *   bulk actions are in the Tab order, so Tab skips the rows.
+ * - Text that the user types outside the field continues in the field.
  * - A closed tab can move focus to the file list, and the focus trap then moves it to the paper. The menu returns focus
  *   to the last focused control, or to the row that took the place of a closed row.
  */
@@ -141,6 +149,7 @@ export function PaneTabMenu({
   const paperRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
+  const bulkActionsRef = useRef<HTMLDivElement | null>(null);
   const rowButtonRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
   const lastFocusRef = useRef<{ element: HTMLElement; row: RowSlot | null } | null>(null);
   /** The list ref callback needs the values from the opening of the menu only. */
@@ -320,18 +329,26 @@ export function PaneTabMenu({
       }
       return;
     }
+    const input = inputRef.current;
+    if (event.target !== input && isTextKey(event)) {
+      // The browser inserts the character into the element that has focus after this handler.
+      focusInput();
+      input?.setSelectionRange(input.value.length, input.value.length);
+      return;
+    }
     // A held Alt+Down opens the menu and then repeats inside it.
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) {
       return;
     }
 
     const lastIndex = visibleRows.length - 1;
-    if (event.target === inputRef.current) {
+    if (event.target === input) {
       const firstRow = visibleRows[0];
       if (event.key === "ArrowDown") {
         event.preventDefault();
         focusRow(0);
       } else if (event.key === "ArrowUp") {
+        // Skips the bulk actions, so that ArrowUp and Enter cannot close tabs by accident.
         event.preventDefault();
         focusRow(lastIndex);
       } else if (event.key === "Enter" && filterQuery.trim() && firstRow) {
@@ -342,18 +359,29 @@ export function PaneTabMenu({
     }
 
     const rowIndex = visibleRows.findIndex(({ tab }) => rowButtonRefs.current.get(tab.id) === event.target);
+    const actionButtons = [...(bulkActionsRef.current?.querySelectorAll("button") ?? [])];
+    const actionIndex = actionButtons.indexOf(event.target as HTMLButtonElement);
+    if (rowIndex < 0 && actionIndex < 0) {
+      return;
+    }
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      // The bulk actions follow the rows. The filter field is before the first row and after the last action.
+      const position = rowIndex >= 0 ? rowIndex : visibleRows.length + actionIndex;
+      const nextPosition = position + (event.key === "ArrowDown" ? 1 : -1);
+      if (visibleRows[nextPosition]) {
+        focusRow(nextPosition);
+      } else {
+        (actionButtons[nextPosition - visibleRows.length] ?? input)?.focus({ preventScroll: true });
+      }
+      return;
+    }
+
     const focusedRow = visibleRows[rowIndex];
     if (!focusedRow) {
       return;
     }
-    const focusRowOrInput = (index: number) => (index < 0 || index > lastIndex ? focusInput() : focusRow(index));
-    if (event.key === "ArrowDown") {
-      event.preventDefault();
-      focusRowOrInput(rowIndex + 1);
-    } else if (event.key === "ArrowUp") {
-      event.preventDefault();
-      focusRowOrInput(rowIndex - 1);
-    } else if (event.key === "Home") {
+    if (event.key === "Home") {
       event.preventDefault();
       focusRow(0);
     } else if (event.key === "End") {
@@ -745,7 +773,11 @@ export function PaneTabMenu({
       </Box>
 
       {showBulkActions && (
-        <Box data-testid={`pane-tab-menu-footer-${paneId}`} sx={{ flexShrink: 0, py: 0.5, borderTop: 1, borderColor: "divider" }}>
+        <Box
+          ref={bulkActionsRef}
+          data-testid={`pane-tab-menu-footer-${paneId}`}
+          sx={{ flexShrink: 0, py: 0.5, borderTop: 1, borderColor: "divider" }}
+        >
           {bulkActions.map(({ id: actionId, label, Icon, run }) => (
             <Box
               key={actionId}

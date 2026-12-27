@@ -1038,6 +1038,58 @@ describe("PaneTabBar All Tabs menu", () => {
     expect(onCloseOtherTabs).toHaveBeenCalledOnce();
   });
 
+  it("moves with the arrow keys through the tabs and the bulk actions, but not from the filter up to a bulk action", async () => {
+    const user = userEvent.setup();
+    const { props } = openMenu({
+      tabs: [makeTab("a", "Alpha"), makeTab("b", "Alpha")],
+      onCloseDuplicateTabs: vi.fn(),
+      onCloseOtherTabs: vi.fn(),
+    });
+    const duplicates = screen.getByRole("button", { name: "Close duplicate tabs (1)" });
+    const others = screen.getByRole("button", { name: "Close other tabs (1)" });
+
+    await user.keyboard("{ArrowUp}");
+    expect(rowButton(1)).toHaveFocus();
+    await user.keyboard("{ArrowDown}");
+    expect(duplicates).toHaveFocus();
+    await user.keyboard("{ArrowDown}");
+    expect(others).toHaveFocus();
+    await user.keyboard("{Delete}");
+    expect(props.onCloseTab).not.toHaveBeenCalled();
+    await user.keyboard("{ArrowUp}{ArrowUp}");
+    expect(rowButton(1)).toHaveFocus();
+    await user.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}");
+    expect(filter()).toHaveFocus();
+
+    // The actions are hidden during filtering, so the last match leads back to the filter.
+    await user.keyboard("alpha{ArrowUp}{ArrowDown}");
+    expect(filter()).toHaveFocus();
+  });
+
+  it("continues typed text in the filter from a row or a bulk action, but keeps Space and shortcuts", async () => {
+    const user = userEvent.setup();
+    const { props } = openMenu({ onCloseOtherTabs: vi.fn() });
+    await user.keyboard("{ArrowDown}G");
+    expect(filter()).toHaveFocus();
+    expect(filter()).toHaveValue("G");
+    await user.keyboard("{ArrowDown}am");
+    expect(filter()).toHaveValue("Gam");
+    expect(rowIds()).toEqual(["c"]);
+
+    await user.keyboard("{Escape}{Tab}");
+    expect(screen.getByRole("button", { name: "Close other tabs (2)" })).toHaveFocus();
+    await user.keyboard("b");
+    expect(filter()).toHaveFocus();
+    expect(filter()).toHaveValue("b");
+
+    await user.keyboard("{ArrowDown}{Control>}g{/Control}");
+    expect(rowButton(0)).toHaveFocus();
+    fireEvent.keyDown(rowButton(0), { key: "@", ctrlKey: true, altKey: true, modifierAltGraph: true });
+    expect(filter()).toHaveFocus();
+    await user.keyboard("{ArrowDown} ");
+    expect(props.onSelectTab).toHaveBeenCalledExactlyOnceWith("b");
+  });
+
   it.each([
     ["no other tab", [threeTabs[0]!], "a"],
     ["only the protected folder tab next to the selected search", [threeTabs[0]!, searchTab], "s"],
