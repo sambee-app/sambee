@@ -13,6 +13,8 @@ export interface ToolbarQuickBarProps {
   searchRefreshToken?: number;
   searchInputRef?: React.RefObject<HTMLInputElement | null>;
   showSearch: boolean;
+  /** Called before the user starts a new quick bar session with a pointer. */
+  onSearchPointerSessionStart?: () => void;
   /** Called when ESC is pressed on controls or when menus close, to focus file list */
   onBlurToFileList?: () => void;
   searchQueryValue?: string;
@@ -54,6 +56,7 @@ export function DesktopToolbar({
   onOpenSettings,
   companionStatus,
   systemHealth,
+  onSearchPointerSessionStart,
   onBlurToFileList,
   searchQueryValue,
   onSearchQueryValueChange,
@@ -84,6 +87,7 @@ export function DesktopToolbar({
             refreshToken={searchRefreshToken}
             inputRef={searchInputRef}
             useCompactLayout={false}
+            onPointerSessionStart={onSearchPointerSessionStart}
             onBlurToFileList={onBlurToFileList}
             queryValue={searchQueryValue}
             onQueryValueChange={onSearchQueryValueChange}

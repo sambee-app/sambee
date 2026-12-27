@@ -31,8 +31,7 @@ import ConfirmDeleteDialog from "../../components/FileBrowser/ConfirmDeleteDialo
 import CreateItemDialog from "../../components/FileBrowser/CreateItemDialog";
 import { FileBrowserAlerts } from "../../components/FileBrowser/FileBrowserAlerts";
 import { FileList } from "../../components/FileBrowser/FileList";
-import { formatConnectionPath } from "../../components/FileBrowser/formatConnectionPath";
-import { PaneTabBar } from "../../components/FileBrowser/PaneTabBar";
+import { PANE_PASSIVE_CONTROL_ATTRIBUTE, PaneTabBar } from "../../components/FileBrowser/PaneTabBar";
 import RenameDialog from "../../components/FileBrowser/RenameDialog";
 import { STATUS_BAR_HEIGHT } from "../../components/FileBrowser/StatusBar";
 import { formatNoticeTarget, OperationNotifications } from "../../components/OperationNotifications";
@@ -52,6 +51,7 @@ import { isConnectionReadOnly } from "./access";
 import { getLocationDisplayName, isSearchResultItem } from "./contentOperations";
 import type { BrowserItem } from "./contentProviders";
 import type { FileOperationAction, FileOperationPolicyContext } from "./fileOperationActions";
+import { formatSearchRequestRoot } from "./filesystemSearchSessions";
 import { getPaneTabLabel } from "./tabSessions";
 import type { PaneId, PaneMode, UseFileBrowserPaneReturn } from "./types";
 
@@ -96,12 +96,20 @@ export interface FileBrowserPaneProps {
   onSelectTab?: (tabId: string) => void;
   /** Pointer callback to close a tab in this pane. */
   onCloseTab?: (tabId: string) => void;
+  /** Closes the extra tabs of this pane that show the same location. */
+  onCloseDuplicateTabs?: () => void;
+  /** Closes all tabs of this pane except the selected tab. */
+  onCloseOtherTabs?: () => void;
   /** Pointer/keyboard callback to create a new tab in this pane. */
   onCreateTab?: () => void;
   /** Keyboard callback to close the selected tab (with last-tab protection announcement). */
   onCloseSelectedTabFromKeyboard?: () => void;
   /** Keyboard callback to switch to the preceding or following tab in this pane. */
   onSelectAdjacentTab?: (direction: "previous" | "next") => void;
+  /** Keyboard callback to open the All Tabs menu of this pane. */
+  onOpenAllTabs?: () => void;
+  /** Increment to open the All Tabs menu of this pane. */
+  openAllTabsToken?: number;
   /** Restores focus to the workspace's active file list if focus strayed onto a non-focusable control. */
   onRestoreActiveListFocus?: () => void;
 
@@ -139,9 +147,13 @@ export const FileBrowserPane: React.FC<FileBrowserPaneProps> = ({
   onPaneFocus,
   onSelectTab,
   onCloseTab,
+  onCloseDuplicateTabs,
+  onCloseOtherTabs,
   onCreateTab,
   onCloseSelectedTabFromKeyboard,
   onSelectAdjacentTab,
+  onOpenAllTabs,
+  openAllTabsToken,
   onRestoreActiveListFocus,
   disableTabFocus: _disableTabFocus,
   getCompactCreateActions,
@@ -479,11 +491,15 @@ export const FileBrowserPane: React.FC<FileBrowserPaneProps> = ({
   // ──────────────────────────────────────────────────────────────────────────
 
   /** Handle click on the pane container — makes this pane active. */
-  const handlePaneClick = React.useCallback(() => {
-    if (!isActive) {
-      onPaneFocus();
-    }
-  }, [isActive, onPaneFocus]);
+  const handlePaneClick = React.useCallback(
+    (event: React.MouseEvent<HTMLElement>) => {
+      const isPassiveControl = event.target instanceof Element && event.target.closest(`[${PANE_PASSIVE_CONTROL_ATTRIBUTE}]`) !== null;
+      if (!isActive && !isPassiveControl) {
+        onPaneFocus();
+      }
+    },
+    [isActive, onPaneFocus]
+  );
 
   const handlePaneFocus = React.useCallback(() => {
     if (!isActive) {
@@ -625,9 +641,27 @@ export const FileBrowserPane: React.FC<FileBrowserPaneProps> = ({
             pane.closeTab(pane.selectedTabId, { focusList: true });
           }
         }
+        return;
+      }
+
+      if (matchesKeyboardShortcut(nativeEvent, PANE_SHORTCUTS.ALL_TABS)) {
+        event.preventDefault();
+        if (!nativeEvent.repeat) {
+          onOpenAllTabs?.();
+        }
       }
     },
-    [handleCreateTabClick, isActive, listContainerEl, onCloseSelectedTabFromKeyboard, onSelectAdjacentTab, pane, shortcutScope, tabsBlocked]
+    [
+      handleCreateTabClick,
+      isActive,
+      listContainerEl,
+      onCloseSelectedTabFromKeyboard,
+      onOpenAllTabs,
+      onSelectAdjacentTab,
+      pane,
+      shortcutScope,
+      tabsBlocked,
+    ]
   );
 
   const breadcrumbPath = archiveLocation
@@ -635,12 +669,7 @@ export const FileBrowserPane: React.FC<FileBrowserPaneProps> = ({
     : currentPath;
   const searchRequest = pane.searchSession?.request;
   const searchStartPath = searchRequest
-    ? formatConnectionPath(
-        connections.find(({ id }) => id === searchRequest.source.id)?.name ?? searchRequest.source.id,
-        searchRequest.root.kind === "archive"
-          ? [searchRequest.root.path, searchRequest.root.member_path].filter(Boolean).join("/")
-          : searchRequest.root.path
-      )
+    ? formatSearchRequestRoot(searchRequest, (id) => connections.find((connection) => connection.id === id)?.name ?? id)
     : null;
 
   // ──────────────────────────────────────────────────────────────────────────
@@ -744,11 +773,14 @@ export const FileBrowserPane: React.FC<FileBrowserPaneProps> = ({
         tabs={pane.tabs}
         selectedTabId={pane.selectedTabId}
         tabRevealToken={pane.tabRevealToken}
+        openAllTabsToken={openAllTabsToken}
         connections={connections}
         useTouchControls={useTouchTabControls}
         disabled={tabsBlocked}
         onSelectTab={handleSelectTabClick}
         onCloseTab={handleCloseTabClick}
+        onCloseDuplicateTabs={onCloseDuplicateTabs}
+        onCloseOtherTabs={onCloseOtherTabs}
         onCreateTab={handleCreateTabClick}
         onRestoreFocus={restoreOwnOrActiveListFocus}
       />

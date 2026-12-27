@@ -1568,11 +1568,20 @@
         "undoCloseTab": {
           "title": "Gesloten maptabblad herstellen"
         },
+        "closeDuplicateTabs": {
+          "title": "Dubbele tabbladen sluiten"
+        },
+        "closeOtherTabs": {
+          "title": "Andere tabbladen sluiten"
+        },
         "previousTab": {
           "title": "Vorig maptabblad"
         },
         "nextTab": {
           "title": "Volgend maptabblad"
+        },
+        "allTabs": {
+          "title": "Alle tabbladen tonen"
         },
         "copyToOtherPane": {
           "title": "Naar ander paneel kopiëren"
@@ -1940,6 +1949,7 @@
       "nextTab": "Volgend maptabblad selecteren",
       "newTab": "Nieuw maptabblad",
       "closeTab": "Geselecteerd maptabblad sluiten",
+      "allTabs": "Alle tabbladen in het actieve paneel tonen",
       "openLocationInNewTab": "Werkruimte in een nieuw browsertabblad openen",
       "matchLeftPaneLocation": "Locatie van rechterpaneel openen in linkerpaneel",
       "matchRightPaneLocation": "Locatie van linkerpaneel openen in rechterpaneel",
@@ -2120,12 +2130,26 @@
       "newTab": "Nieuw tabblad",
       "allTabsAriaLabel": "Alle tabbladen ({{total}})",
       "allTabsOverflowAriaLabel": "Alle tabbladen ({{total}}, {{hidden}} verborgen)",
+      "stepEarlierAriaLabel": "Eerdere tabbladen tonen ({{count}} verborgen)",
+      "stepEarlierAtStartAriaLabel": "Geen eerdere tabbladen verborgen",
+      "stepLaterAriaLabel": "Latere tabbladen tonen ({{count}} verborgen)",
+      "stepLaterAtEndAriaLabel": "Geen latere tabbladen verborgen",
+      "menuFilterPlaceholder": "Tabbladen filteren…",
+      "menuFilterAriaLabel": "Geopende tabbladen filteren",
+      "menuFilterClearAriaLabel": "Tabbladfilter wissen",
+      "menuNoMatches": "Geen overeenkomende tabbladen",
+      "searchTabSubtitle": "“{{query}}” · {{location}}",
+      "closeDuplicateTabs": "Dubbele tabbladen sluiten ({{count}})",
+      "closeOtherTabs": "Andere tabbladen sluiten ({{count}})",
       "selectTabAriaLabel": "{{name}} — {{location}}",
       "closeTabAriaLabel": "Tabblad {{name}} sluiten ({{location}})",
       "closeTab": "Tabblad sluiten",
       "closeBackgroundTabTooltip": "Tabblad sluiten ({{shortcut}} sluit het geselecteerde tabblad)",
       "closeMenuTabTooltip": "Tabblad sluiten ({{shortcut}} sluit het tabblad met focus)",
-      "closedNotice": "Tabblad gesloten",
+      "closedNotice_one": "Tabblad gesloten",
+      "closedNotice_other": "{{count}} tabbladen gesloten",
+      "closedNoticeWithSearches_one": "{{count}} tabblad gesloten. Zoektabbladen kunnen niet worden hersteld.",
+      "closedNoticeWithSearches_other": "{{count}} tabbladen gesloten. Zoektabbladen kunnen niet worden hersteld.",
       "undo": "Ongedaan maken",
       "selectedAnnouncement": "{{name}}, tabblad {{index}} van {{total}}",
       "listInstructions": "Gebruik Pijl-links en Pijl-rechts om tussen maptabbladen te wisselen. Gebruik {{newTabShortcut}} om een nieuw tabblad te openen en {{closeTabShortcut}} om het geselecteerde tabblad te sluiten.",

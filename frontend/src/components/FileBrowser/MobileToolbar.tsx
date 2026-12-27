@@ -27,6 +27,7 @@ export function MobileToolbar({
   searchRefreshToken,
   searchInputRef,
   showSearch,
+  onSearchPointerSessionStart,
   onBlurToFileList,
   searchQueryValue,
   onSearchQueryValueChange,
@@ -66,6 +67,7 @@ export function MobileToolbar({
             refreshToken={searchRefreshToken}
             inputRef={searchInputRef}
             useCompactLayout={true}
+            onPointerSessionStart={onSearchPointerSessionStart}
             onBlurToFileList={onBlurToFileList}
             queryValue={searchQueryValue}
             onQueryValueChange={onSearchQueryValueChange}

@@ -24,7 +24,7 @@ import type {
   VirtualItemHandle,
 } from "./contentProviders";
 import type { FilesystemSearchSession } from "./filesystemSearchSessions";
-import type { PaneTabCollection, PaneTabSummary, TabSessionState } from "./tabSessions";
+import type { ClosedPaneTabEntry, ClosedPaneTabs, PaneTabCollection, PaneTabSummary } from "./tabSessions";
 
 export type SortField = "name" | "size" | "modified" | "type";
 
@@ -261,6 +261,11 @@ export interface UseFileBrowserPaneConfig {
   maxInactiveRetainedTabListings?: number;
 }
 
+export type ClosePaneTabsResult = { closed: false } | ({ closed: true; selectionChanged: boolean } & ClosedPaneTabs);
+
+/** `duplicates` closes extra tabs for the same location. `others` closes all tabs except the selected tab. */
+export type BulkTabCloseScope = "duplicates" | "others";
+
 /** Everything returned by useFileBrowserPane for use by the parent and pane component. */
 export interface UseFileBrowserPaneReturn {
   // ── Pane Tabs ───────────────────────────────────────────────────────────
@@ -272,11 +277,16 @@ export interface UseFileBrowserPaneReturn {
   createTab: (options?: { focusList?: boolean; notifyRoute?: boolean }) => string | null;
   selectTab: (tabId: string, options?: { focusList?: boolean; notifyRoute?: boolean }) => boolean;
   selectAdjacentTab: (direction: "previous" | "next", options?: { focusList?: boolean }) => string;
-  closeTab: (
-    tabId: string,
-    options?: { focusList?: boolean; notifyRoute?: boolean }
-  ) => { closed: boolean; closedSession?: TabSessionState; closedIndex?: number; selectionChanged?: boolean };
-  restoreClosedTab: (session: TabSessionState, insertionIndex: number, options?: { focusList?: boolean; notifyRoute?: boolean }) => string;
+  closeTab: (tabId: string, options?: { focusList?: boolean; notifyRoute?: boolean }) => ClosePaneTabsResult;
+  /** Closes several tabs in one step. At least one folder tab stays open. */
+  closeTabs: (tabIds: Iterable<string>, options?: { focusList?: boolean; notifyRoute?: boolean }) => ClosePaneTabsResult;
+  /** Reads the tabs that a bulk close action would close at this moment. */
+  getBulkCloseTabIds: (scope: BulkTabCloseScope) => string[];
+  /** Restores closed folder tabs and returns their IDs. */
+  restoreClosedTabs: (
+    entries: readonly ClosedPaneTabEntry[],
+    options: { selectRestored: boolean; focusList?: boolean; notifyRoute?: boolean }
+  ) => string[];
   hydrateTabs: (collection: PaneTabCollection, options?: { focusList?: boolean }) => void;
   requestListFocus: () => void;
   isSearchTab?: boolean;

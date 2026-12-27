@@ -1514,11 +1514,20 @@
         "undoCloseTab": {
           "title": "Ångra stängning av mappflik"
         },
+        "closeDuplicateTabs": {
+          "title": "Stäng dubblettflikar"
+        },
+        "closeOtherTabs": {
+          "title": "Stäng andra flikar"
+        },
         "previousTab": {
           "title": "Föregående mappflik"
         },
         "nextTab": {
           "title": "Nästa mappflik"
+        },
+        "allTabs": {
+          "title": "Visa alla flikar"
         },
         "copyToOtherPane": {
           "title": "Kopiera till andra panelen"
@@ -1689,6 +1698,7 @@
       "nextTab": "Välj nästa mappflik",
       "newTab": "Ny mappflik",
       "closeTab": "Stäng vald mappflik",
+      "allTabs": "Visa alla flikar i den aktiva panelen",
       "openLocationInNewTab": "Öppna arbetsytan i en ny webbläsarflik",
       "matchLeftPaneLocation": "Visa högra panelens plats till vänster",
       "matchRightPaneLocation": "Visa vänstra panelens plats till höger",
@@ -1728,12 +1738,26 @@
       "newTab": "Ny flik",
       "allTabsAriaLabel": "Alla flikar ({{total}})",
       "allTabsOverflowAriaLabel": "Alla flikar ({{total}}, {{hidden}} dolda)",
+      "stepEarlierAriaLabel": "Visa tidigare flikar ({{count}} dolda)",
+      "stepEarlierAtStartAriaLabel": "Inga tidigare flikar är dolda",
+      "stepLaterAriaLabel": "Visa senare flikar ({{count}} dolda)",
+      "stepLaterAtEndAriaLabel": "Inga senare flikar är dolda",
+      "menuFilterPlaceholder": "Filtrera flikar…",
+      "menuFilterAriaLabel": "Filtrera öppna flikar",
+      "menuFilterClearAriaLabel": "Rensa flikfiltret",
+      "menuNoMatches": "Inga matchande flikar",
+      "searchTabSubtitle": "”{{query}}” · {{location}}",
+      "closeDuplicateTabs": "Stäng dubblettflikar ({{count}})",
+      "closeOtherTabs": "Stäng andra flikar ({{count}})",
       "selectTabAriaLabel": "{{name}} – {{location}}",
       "closeTabAriaLabel": "Stäng fliken {{name}} ({{location}})",
       "closeTab": "Stäng flik",
       "closeBackgroundTabTooltip": "Stäng flik ({{shortcut}} stänger den valda fliken)",
       "closeMenuTabTooltip": "Stäng flik ({{shortcut}} stänger fliken i fokus)",
-      "closedNotice": "Fliken stängdes",
+      "closedNotice_one": "Fliken stängdes",
+      "closedNotice_other": "{{count}} flikar stängdes",
+      "closedNoticeWithSearches_one": "{{count}} flik stängdes. Sökflikar kan inte återställas.",
+      "closedNoticeWithSearches_other": "{{count}} flikar stängdes. Sökflikar kan inte återställas.",
       "undo": "Ångra",
       "selectedAnnouncement": "{{name}}, flik {{index}} av {{total}}",
       "listInstructions": "Använd vänster och höger piltangent för att byta mappflik, {{newTabShortcut}} för att öppna en ny flik och {{closeTabShortcut}} för att stänga den valda fliken.",

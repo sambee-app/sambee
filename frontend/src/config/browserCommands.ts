@@ -33,15 +33,21 @@ export interface BrowserCommandContext {
   canCreateTab?: boolean;
   canCloseTab?: boolean;
   canUndoCloseTab?: boolean;
+  canCloseDuplicateTabs?: boolean;
+  canCloseOtherTabs?: boolean;
   canSwitchTab?: boolean;
+  canOpenAllTabs?: boolean;
   openLocationInNewTab: () => void;
   matchLeftPaneLocation: () => void;
   matchRightPaneLocation: () => void;
   createTab?: () => void;
   closeTab?: () => void;
   undoCloseTab?: () => void;
+  closeDuplicateTabs?: () => void;
+  closeOtherTabs?: () => void;
   previousTab?: () => void;
   nextTab?: () => void;
+  openAllTabs?: () => void;
   openQuickNav: () => void;
   openFileSearch: () => void;
   openCommandMode: () => void;
@@ -362,6 +368,22 @@ const BROWSER_COMMANDS = [
     run: (context) => context.undoCloseTab?.(),
   }),
   createCommand({
+    id: "browser.closeDuplicateTabs",
+    titleKey: "fileBrowser.commands.items.closeDuplicateTabs.title",
+    categoryKey: "fileBrowser.commands.categories.panes",
+    keywords: ["close", "duplicate", "same", "location", "clean", "folder", "tab", "pane"],
+    isEnabled: (context) => Boolean(context.canCloseDuplicateTabs) && !context.settingsOpen && !context.mobileSettingsOpen,
+    run: (context) => context.closeDuplicateTabs?.(),
+  }),
+  createCommand({
+    id: "browser.closeOtherTabs",
+    titleKey: "fileBrowser.commands.items.closeOtherTabs.title",
+    categoryKey: "fileBrowser.commands.categories.panes",
+    keywords: ["close", "other", "all", "clean", "folder", "tab", "pane"],
+    isEnabled: (context) => Boolean(context.canCloseOtherTabs) && !context.settingsOpen && !context.mobileSettingsOpen,
+    run: (context) => context.closeOtherTabs?.(),
+  }),
+  createCommand({
     id: "browser.previousTab",
     titleKey: "fileBrowser.commands.items.previousTab.title",
     categoryKey: "fileBrowser.commands.categories.panes",
@@ -380,6 +402,18 @@ const BROWSER_COMMANDS = [
     shortcutLabel: PANE_SHORTCUTS.NEXT_TAB.label,
     isEnabled: (context) => Boolean(context.canSwitchTab) && !context.settingsOpen && !context.mobileSettingsOpen,
     run: (context) => context.nextTab?.(),
+  }),
+  createCommand({
+    id: "browser.allTabs",
+    titleKey: "fileBrowser.commands.items.allTabs.title",
+    categoryKey: "fileBrowser.commands.categories.panes",
+    keywords: ["all", "show", "list", "hidden", "overflow", "folder", "tab", "pane"],
+    defaultShortcutIds: ["all-pane-tabs"],
+    shortcutLabel: () => formatShortcut(PANE_SHORTCUTS.ALL_TABS),
+    // The All Tabs menu takes focus. Returning focus to the file list would compete with it.
+    selectionFocusTarget: "none",
+    isEnabled: (context) => Boolean(context.canOpenAllTabs) && !context.settingsOpen && !context.mobileSettingsOpen,
+    run: (context) => context.openAllTabs?.(),
   }),
   createCommand({
     id: "browser.copyToOtherPane",

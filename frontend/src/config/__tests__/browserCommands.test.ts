@@ -74,6 +74,25 @@ describe("browserCommands", () => {
     expect(openSystemHealth).toHaveBeenCalledOnce();
   });
 
+  it("lists the bulk tab commands without shortcuts and only when they apply", () => {
+    const context = { ...createContext(), closeDuplicateTabs: vi.fn(), closeOtherTabs: vi.fn() };
+    const findCommands = (overrides: Partial<BrowserCommandContext>) =>
+      getEnabledBrowserCommands({ ...context, ...overrides }).filter(({ id }) =>
+        ["browser.closeDuplicateTabs", "browser.closeOtherTabs"].includes(id)
+      );
+
+    expect(findCommands({})).toEqual([]);
+    expect(findCommands({ canCloseDuplicateTabs: true, canCloseOtherTabs: true, settingsOpen: true })).toEqual([]);
+    expect(findCommands({ canCloseOtherTabs: true }).map(({ title }) => title)).toEqual(["Close Other Tabs"]);
+    const [duplicates, others] = findCommands({ canCloseDuplicateTabs: true, canCloseOtherTabs: true });
+    expect(duplicates?.title).toBe("Close Duplicate Tabs");
+    expect(duplicates?.shortcutLabel).toBeUndefined();
+    duplicates?.run(context);
+    others?.run(context);
+    expect(context.closeDuplicateTabs).toHaveBeenCalledOnce();
+    expect(context.closeOtherTabs).toHaveBeenCalledOnce();
+  });
+
   it("omits Companion status when unavailable", () => {
     expect(getEnabledBrowserCommands(createContext()).map((command) => command.id)).not.toContain("browser.openCompanionStatus");
   });

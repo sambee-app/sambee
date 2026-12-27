@@ -1709,11 +1709,20 @@
         "undoCloseTab": {
           "title": "Reabrir aba de pasta fechada"
         },
+        "closeDuplicateTabs": {
+          "title": "Fechar abas duplicadas"
+        },
+        "closeOtherTabs": {
+          "title": "Fechar outras abas"
+        },
         "previousTab": {
           "title": "Aba de pasta anterior"
         },
         "nextTab": {
           "title": "Próxima aba de pasta"
+        },
+        "allTabs": {
+          "title": "Mostrar todas as abas"
         },
         "copyToOtherPane": {
           "title": "Copiar para o outro painel"
@@ -1960,6 +1969,7 @@
       "nextTab": "Selecionar próxima aba de pasta",
       "newTab": "Nova aba de pasta",
       "closeTab": "Fechar aba de pasta selecionada",
+      "allTabs": "Mostrar todas as abas do painel ativo",
       "openLocationInNewTab": "Abrir espaço de trabalho em uma nova aba do navegador",
       "matchLeftPaneLocation": "Usar o local do painel direito no esquerdo",
       "matchRightPaneLocation": "Usar o local do painel esquerdo no direito",
@@ -2152,12 +2162,28 @@
       "newTab": "Nova aba",
       "allTabsAriaLabel": "Todas as abas ({{total}})",
       "allTabsOverflowAriaLabel": "Todas as abas ({{total}}, {{hidden}} ocultas)",
+      "stepEarlierAriaLabel": "Mostrar abas anteriores (ocultas: {{count}})",
+      "stepEarlierAtStartAriaLabel": "Nenhuma aba anterior oculta",
+      "stepLaterAriaLabel": "Mostrar abas posteriores (ocultas: {{count}})",
+      "stepLaterAtEndAriaLabel": "Nenhuma aba posterior oculta",
+      "menuFilterPlaceholder": "Filtrar abas…",
+      "menuFilterAriaLabel": "Filtrar abas abertas",
+      "menuFilterClearAriaLabel": "Limpar filtro de abas",
+      "menuNoMatches": "Nenhuma aba correspondente",
+      "searchTabSubtitle": "“{{query}}” · {{location}}",
+      "closeDuplicateTabs": "Fechar abas duplicadas ({{count}})",
+      "closeOtherTabs": "Fechar outras abas ({{count}})",
       "selectTabAriaLabel": "{{name}} — {{location}}",
       "closeTabAriaLabel": "Fechar aba {{name}} ({{location}})",
       "closeTab": "Fechar aba",
       "closeBackgroundTabTooltip": "Fechar aba ({{shortcut}} fecha a aba selecionada)",
       "closeMenuTabTooltip": "Fechar aba ({{shortcut}} fecha a aba em foco)",
-      "closedNotice": "Aba fechada",
+      "closedNotice_one": "Aba fechada",
+      "closedNotice_many": "{{count}} de abas fechadas",
+      "closedNotice_other": "{{count}} abas fechadas",
+      "closedNoticeWithSearches_one": "{{count}} aba fechada. As abas de pesquisa não podem ser restauradas.",
+      "closedNoticeWithSearches_many": "{{count}} de abas fechadas. As abas de pesquisa não podem ser restauradas.",
+      "closedNoticeWithSearches_other": "{{count}} abas fechadas. As abas de pesquisa não podem ser restauradas.",
       "undo": "Desfazer",
       "selectedAnnouncement": "{{name}}, aba {{index}} de {{total}}",
       "listInstructions": "Use as setas esquerda e direita para trocar de aba de pasta, {{newTabShortcut}} para abrir uma nova aba e {{closeTabShortcut}} para fechar a aba selecionada.",

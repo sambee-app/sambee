@@ -1,4 +1,4 @@
-type TextMeasurer = (text: string) => number;
+export type TextMeasurer = (text: string) => number;
 
 const ELLIPSIS = "...";
 

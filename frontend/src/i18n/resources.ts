@@ -1336,11 +1336,20 @@ export const EN_TRANSLATIONS = {
         undoCloseTab: {
           title: "Undo Close Folder Tab",
         },
+        closeDuplicateTabs: {
+          title: "Close Duplicate Tabs",
+        },
+        closeOtherTabs: {
+          title: "Close Other Tabs",
+        },
         previousTab: {
           title: "Previous Folder Tab",
         },
         nextTab: {
           title: "Next Folder Tab",
+        },
+        allTabs: {
+          title: "Show All Tabs",
         },
         copyToOtherPane: {
           title: "Copy To Other Pane",
@@ -1515,6 +1524,7 @@ export const EN_TRANSLATIONS = {
       nextTab: "Select next folder tab",
       newTab: "New folder tab",
       closeTab: "Close selected folder tab",
+      allTabs: "Show all tabs in active pane",
       openLocationInNewTab: "Open workspace in a new browser tab",
       matchLeftPaneLocation: "Set left pane to right pane location",
       matchRightPaneLocation: "Set right pane to left pane location",
@@ -1554,12 +1564,26 @@ export const EN_TRANSLATIONS = {
       newTab: "New tab",
       allTabsAriaLabel: "All tabs ({{total}})",
       allTabsOverflowAriaLabel: "All tabs ({{total}}, {{hidden}} hidden)",
+      stepEarlierAriaLabel: "Show earlier tabs ({{count}} hidden)",
+      stepEarlierAtStartAriaLabel: "No earlier tabs hidden",
+      stepLaterAriaLabel: "Show later tabs ({{count}} hidden)",
+      stepLaterAtEndAriaLabel: "No later tabs hidden",
+      menuFilterPlaceholder: "Filter tabs…",
+      menuFilterAriaLabel: "Filter open tabs",
+      menuFilterClearAriaLabel: "Clear tab filter",
+      menuNoMatches: "No matching tabs",
+      searchTabSubtitle: "“{{query}}” · {{location}}",
+      closeDuplicateTabs: "Close duplicate tabs ({{count}})",
+      closeOtherTabs: "Close other tabs ({{count}})",
       selectTabAriaLabel: "{{name}} — {{location}}",
       closeTabAriaLabel: "Close {{name}} tab ({{location}})",
       closeTab: "Close tab",
       closeBackgroundTabTooltip: "Close tab ({{shortcut}} closes the selected tab)",
       closeMenuTabTooltip: "Close tab ({{shortcut}} closes the focused tab)",
-      closedNotice: "Tab closed",
+      closedNotice_one: "Tab closed",
+      closedNotice_other: "{{count}} tabs closed",
+      closedNoticeWithSearches_one: "{{count}} tab closed. Search tabs cannot be restored.",
+      closedNoticeWithSearches_other: "{{count}} tabs closed. Search tabs cannot be restored.",
       undo: "Undo",
       selectedAnnouncement: "{{name}}, tab {{index}} of {{total}}",
       listInstructions:

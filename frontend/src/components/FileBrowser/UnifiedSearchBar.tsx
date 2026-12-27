@@ -54,6 +54,8 @@ import { Trans, useTranslation } from "react-i18next";
 import { usePillButtonMenu } from "../../hooks/usePillButtonMenu";
 import { FILESYSTEM_SEARCH_QUERY_MAX_BYTES, validateFilesystemSearchQuery } from "../../services/filesystemSearchContract";
 import { getPillButtonFocusVisibleBoxShadow, getSecondaryToolbarMenuPaperStyle } from "../../theme/commonStyles";
+import { FINE_POINTER_HOVER_MEDIA } from "../../theme/constants";
+import { isImeKeyEvent } from "../../utils/keyboardUtils";
 import { focusLiveSearchOption, type LiveSearchOptions, LiveSearchOptionsPanel } from "./LiveSearchOptions";
 import { PillButtonTooltip } from "./PillButtonTooltip";
 import {
@@ -80,9 +82,6 @@ const DROPDOWN_WIDTH_PX = 700;
 
 /** Number of items to jump with Page Up/Down */
 const PAGE_JUMP_SIZE = 10;
-
-/** Legacy key code that browsers report for keys an IME processes (Safari reports it for the Enter that ends composition) */
-const IME_PROCESS_KEY_CODE = 229;
 
 const QUICK_BAR_COMPACT_CHROME = {
   "--quick-bar-inset": "10px",
@@ -139,7 +138,7 @@ const QUICK_BAR_MODE_BUTTON_SX = {
   borderStartEndRadius: 0,
   borderEndEndRadius: 0,
   color: "text.secondary",
-  "@media (hover: hover) and (pointer: fine)": {
+  [FINE_POINTER_HOVER_MEDIA]: {
     "&:hover": {
       backgroundColor: "action.selected",
     },
@@ -190,6 +189,8 @@ interface UnifiedSearchBarProps {
   disableTabFocus?: boolean;
   /** Whether to use compact (mobile) layout styling */
   useCompactLayout?: boolean;
+  /** Called before the user starts a new quick bar session with a pointer. */
+  onPointerSessionStart?: () => void;
   /** Called when Escape is pressed with an empty query and closed dropdown */
   onBlurToFileList?: () => void;
   /** Controlled query value for modes that should persist outside the search bar. */
@@ -226,7 +227,8 @@ export interface UnifiedSearchBarNavigationControls {
 export interface UnifiedSearchBarModeOption {
   id: string;
   label: string;
-  onSelect: () => void;
+  /** `startsSession` is true when the mode change starts a new session instead of continuing the current one. */
+  onSelect: (selection: { startsSession: boolean }) => void;
 }
 
 const MIN_BACKGROUND_REFRESH_MS = 500;
@@ -256,6 +258,7 @@ export function UnifiedSearchBar({
   refreshToken = 0,
   inputRef,
   useCompactLayout = false,
+  onPointerSessionStart,
   onBlurToFileList,
   queryValue,
   onQueryValueChange,
@@ -411,10 +414,11 @@ export function UnifiedSearchBar({
 
   const handleModeSelect = useCallback(
     (modeOption: UnifiedSearchBarModeOption) => {
-      modeOption.onSelect();
+      // Selecting the current mode again resumes a dismissed query, so only a different mode starts a session.
+      modeOption.onSelect({ startsSession: !activatedRef.current && modeOption.id !== provider.modeId });
       handleModeMenuClose();
     },
-    [handleModeMenuClose]
+    [handleModeMenuClose, provider.modeId]
   );
 
   const focusQuickBarInput = useCallback(() => {
@@ -908,7 +912,7 @@ export function UnifiedSearchBar({
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
       // Keys that confirm or edit IME text belong to the IME, not to quick navigation, live search, or parent shortcuts.
-      if (e.nativeEvent.isComposing || e.keyCode === IME_PROCESS_KEY_CODE) {
+      if (isImeKeyEvent(e)) {
         e.stopPropagation();
         return;
       }
@@ -1154,6 +1158,19 @@ export function UnifiedSearchBar({
     setNavigationControlFocused(false);
     dismissSearch();
   }, [dismissSearch, navigationMenu, statusDialog]);
+
+  const handlePointerDownCapture = (event: React.PointerEvent<HTMLElement>) => {
+    const quickBar = event.currentTarget;
+    // React also reports pointers in the portalled menus and dialogs of the current session.
+    if (!(event.target instanceof Node) || !quickBar.contains(event.target)) return;
+    // Focus can move to a pane without a dismissal. The session continues only while its results stay open.
+    const isSessionActive = activatedRef.current && (isDropdownOpen || quickBar.contains(document.activeElement));
+    // A navigation query that remains after a dismissal belongs to the location it was entered for.
+    const resumesNavigation = showNavigationControls && query.length > 0;
+    if (!isSessionActive && !resumesNavigation) {
+      onPointerSessionStart?.();
+    }
+  };
 
   // ── Re-open on typing after click-away ─────────────────────────────────
   //
@@ -1419,6 +1436,7 @@ export function UnifiedSearchBar({
     <ClickAwayListener onClickAway={handleClickAway}>
       <Box
         ref={anchorRef}
+        onPointerDownCapture={handlePointerDownCapture}
         onFocusCapture={showNavigationControls ? () => setNavigationControlFocused(true) : undefined}
         onBlur={(event) => {
           // A window blur has no in-page focus destination.

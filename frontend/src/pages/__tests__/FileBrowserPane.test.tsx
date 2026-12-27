@@ -176,7 +176,9 @@ function createMockPane(overrides: Partial<UseFileBrowserPaneReturn> = {}): UseF
     selectTab: vi.fn().mockReturnValue(true),
     selectAdjacentTab: vi.fn().mockReturnValue("tab-1"),
     closeTab: vi.fn().mockReturnValue({ closed: false }),
-    restoreClosedTab: vi.fn().mockReturnValue("tab-1"),
+    closeTabs: vi.fn().mockReturnValue({ closed: false }),
+    getBulkCloseTabIds: vi.fn().mockReturnValue([]),
+    restoreClosedTabs: vi.fn().mockReturnValue(["tab-1"]),
     hydrateTabs: vi.fn(),
     requestListFocus: vi.fn(),
 

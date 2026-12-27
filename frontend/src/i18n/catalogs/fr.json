@@ -1681,11 +1681,20 @@
         "undoCloseTab": {
           "title": "Rouvrir l’onglet de dossier fermé"
         },
+        "closeDuplicateTabs": {
+          "title": "Fermer les onglets en double"
+        },
+        "closeOtherTabs": {
+          "title": "Fermer les autres onglets"
+        },
         "previousTab": {
           "title": "Onglet de dossier précédent"
         },
         "nextTab": {
           "title": "Onglet de dossier suivant"
+        },
+        "allTabs": {
+          "title": "Afficher tous les onglets"
         },
         "copyToOtherPane": {
           "title": "Copier dans l’autre volet"
@@ -1836,12 +1845,28 @@
       "newTab": "Nouvel onglet",
       "allTabsAriaLabel": "Tous les onglets ({{total}})",
       "allTabsOverflowAriaLabel": "Tous les onglets ({{total}}, dont {{hidden}} masqués)",
+      "stepEarlierAriaLabel": "Afficher les onglets précédents (masqués : {{count}})",
+      "stepEarlierAtStartAriaLabel": "Aucun onglet précédent masqué",
+      "stepLaterAriaLabel": "Afficher les onglets suivants (masqués : {{count}})",
+      "stepLaterAtEndAriaLabel": "Aucun onglet suivant masqué",
+      "menuFilterPlaceholder": "Filtrer les onglets…",
+      "menuFilterAriaLabel": "Filtrer les onglets ouverts",
+      "menuFilterClearAriaLabel": "Effacer le filtre des onglets",
+      "menuNoMatches": "Aucun onglet correspondant",
+      "searchTabSubtitle": "« {{query}} » · {{location}}",
+      "closeDuplicateTabs": "Fermer les onglets en double ({{count}})",
+      "closeOtherTabs": "Fermer les autres onglets ({{count}})",
       "selectTabAriaLabel": "{{name}} — {{location}}",
       "closeTabAriaLabel": "Fermer l’onglet {{name}} ({{location}})",
       "closeTab": "Fermer l’onglet",
       "closeBackgroundTabTooltip": "Fermer l’onglet ({{shortcut}} ferme l’onglet sélectionné)",
       "closeMenuTabTooltip": "Fermer l’onglet ({{shortcut}} ferme l’onglet qui a le focus)",
-      "closedNotice": "Onglet fermé",
+      "closedNotice_one": "Onglet fermé",
+      "closedNotice_many": "{{count}} d’onglets fermés",
+      "closedNotice_other": "{{count}} onglets fermés",
+      "closedNoticeWithSearches_one": "{{count}} onglet fermé. Les onglets de recherche ne peuvent pas être restaurés.",
+      "closedNoticeWithSearches_many": "{{count}} d’onglets fermés. Les onglets de recherche ne peuvent pas être restaurés.",
+      "closedNoticeWithSearches_other": "{{count}} onglets fermés. Les onglets de recherche ne peuvent pas être restaurés.",
       "undo": "Annuler",
       "selectedAnnouncement": "{{name}}, onglet {{index}} sur {{total}}",
       "listInstructions": "Utilisez les flèches gauche et droite pour passer d’un onglet à l’autre, {{newTabShortcut}} pour ouvrir un nouvel onglet et {{closeTabShortcut}} pour fermer l’onglet sélectionné.",
@@ -2198,6 +2223,7 @@
       "nextTab": "Sélectionner l’onglet de dossier suivant",
       "newTab": "Nouvel onglet de dossier",
       "closeTab": "Fermer l’onglet de dossier sélectionné",
+      "allTabs": "Afficher tous les onglets du volet actif",
       "openLocationInNewTab": "Ouvrir l’espace de travail dans un nouvel onglet du navigateur",
       "matchLeftPaneLocation": "Ouvrir l’emplacement du volet droit dans le volet gauche",
       "matchRightPaneLocation": "Ouvrir l’emplacement du volet gauche dans le volet droit",

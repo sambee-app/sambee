@@ -721,6 +721,44 @@ describe("FileBrowser — Settings Change Eviction, Scoped Refresh, and Recovery
     expect(screen.getAllByText("1 item selected").length).toBeGreaterThan(0);
   });
 
+  it("evicts only the matching tabs of a bulk Undo record when settings change", async () => {
+    vi.mocked(api.listDirectory).mockImplementation(async (connId, path = "") =>
+      makeListing(path, connId === "conn-1" ? ["alpha.txt"] : ["other.txt"])
+    );
+    const { router } = await renderBrowserAndFlush("/browse/smb/test-server-1");
+    await screen.findAllByText("alpha.txt");
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select: alpha.txt" }));
+    const openTab = async (count: number) => {
+      fireEvent.click(screen.getByTestId("pane-tab-add-left"));
+      await waitFor(() => expect(screen.getAllByTestId(/^pane-tab-item-left-/)).toHaveLength(count));
+    };
+    await openTab(2);
+    await act(async () => {
+      await router.navigate("/browse/smb/test-server-2");
+    });
+    await screen.findAllByText("other.txt");
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select: other.txt" }));
+    await openTab(3);
+
+    fireEvent.click(screen.getByTestId("pane-tab-all-tabs-left"));
+    fireEvent.click(screen.getByRole("button", { name: "Close other tabs (2)" }));
+    expect(screen.getAllByTestId(/^pane-tab-item-left-/)).toHaveLength(1);
+    await act(async () => {
+      emitSettingsChange?.({ kind: "smb", connectionId: "conn-1" });
+      await Promise.resolve();
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
+    expect(screen.getAllByTestId(/^pane-tab-item-left-/)).toHaveLength(3);
+
+    const selectTab = (index: number) =>
+      fireEvent.click(within(screen.getByTestId(`pane-tab-item-left-${index}`)).getAllByRole("button")[0]!);
+    selectTab(1);
+    await waitFor(() => expect(screen.getAllByText("1 item selected").length).toBeGreaterThan(0));
+    selectTab(0);
+    await screen.findAllByText("alpha.txt");
+    expect(screen.queryByText(/item.*selected/i)).not.toBeInTheDocument();
+  });
+
   it("does not apply catalog failure to an unrelated tab activated while catalog refresh is pending", async () => {
     vi.mocked(api.listDirectory).mockImplementation(async (connId, path = "") =>
       connId === "conn-1" ? makeListing(path, ["one.txt"]) : makeListing(path, ["two.txt"])

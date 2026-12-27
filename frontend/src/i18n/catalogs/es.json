@@ -1553,11 +1553,20 @@
         "undoCloseTab": {
           "title": "Deshacer el cierre de la pestaña de carpeta"
         },
+        "closeDuplicateTabs": {
+          "title": "Cerrar pestañas duplicadas"
+        },
+        "closeOtherTabs": {
+          "title": "Cerrar las demás pestañas"
+        },
         "previousTab": {
           "title": "Pestaña de carpeta anterior"
         },
         "nextTab": {
           "title": "Pestaña de carpeta siguiente"
+        },
+        "allTabs": {
+          "title": "Mostrar todas las pestañas"
         },
         "copyToOtherPane": {
           "title": "Copiar al otro panel"
@@ -1738,6 +1747,7 @@
       "nextTab": "Seleccionar la pestaña de carpeta siguiente",
       "newTab": "Nueva pestaña de carpeta",
       "closeTab": "Cerrar la pestaña de carpeta seleccionada",
+      "allTabs": "Mostrar todas las pestañas del panel activo",
       "openLocationInNewTab": "Abrir el espacio de trabajo en otra pestaña del navegador",
       "matchLeftPaneLocation": "Mostrar en el panel izquierdo la ubicación del derecho",
       "matchRightPaneLocation": "Mostrar en el panel derecho la ubicación del izquierdo",
@@ -1777,12 +1787,28 @@
       "newTab": "Nueva pestaña",
       "allTabsAriaLabel": "Todas las pestañas ({{total}})",
       "allTabsOverflowAriaLabel": "Todas las pestañas ({{total}}, {{hidden}} ocultas)",
+      "stepEarlierAriaLabel": "Mostrar pestañas anteriores (ocultas: {{count}})",
+      "stepEarlierAtStartAriaLabel": "No hay pestañas anteriores ocultas",
+      "stepLaterAriaLabel": "Mostrar pestañas posteriores (ocultas: {{count}})",
+      "stepLaterAtEndAriaLabel": "No hay pestañas posteriores ocultas",
+      "menuFilterPlaceholder": "Filtrar pestañas…",
+      "menuFilterAriaLabel": "Filtrar pestañas abiertas",
+      "menuFilterClearAriaLabel": "Borrar filtro de pestañas",
+      "menuNoMatches": "Ninguna pestaña coincide",
+      "searchTabSubtitle": "«{{query}}» · {{location}}",
+      "closeDuplicateTabs": "Cerrar pestañas duplicadas ({{count}})",
+      "closeOtherTabs": "Cerrar las demás pestañas ({{count}})",
       "selectTabAriaLabel": "{{name}} — {{location}}",
       "closeTabAriaLabel": "Cerrar la pestaña {{name}} ({{location}})",
       "closeTab": "Cerrar pestaña",
       "closeBackgroundTabTooltip": "Cerrar pestaña ({{shortcut}} cierra la pestaña seleccionada)",
       "closeMenuTabTooltip": "Cerrar pestaña ({{shortcut}} cierra la pestaña enfocada)",
-      "closedNotice": "Pestaña cerrada",
+      "closedNotice_one": "Pestaña cerrada",
+      "closedNotice_many": "{{count}} de pestañas cerradas",
+      "closedNotice_other": "{{count}} pestañas cerradas",
+      "closedNoticeWithSearches_one": "{{count}} pestaña cerrada. Las pestañas de búsqueda no se pueden restaurar.",
+      "closedNoticeWithSearches_many": "{{count}} de pestañas cerradas. Las pestañas de búsqueda no se pueden restaurar.",
+      "closedNoticeWithSearches_other": "{{count}} pestañas cerradas. Las pestañas de búsqueda no se pueden restaurar.",
       "undo": "Deshacer",
       "selectedAnnouncement": "{{name}}, pestaña {{index}} de {{total}}",
       "listInstructions": "Usa las flechas izquierda y derecha para cambiar de pestaña de carpeta, {{newTabShortcut}} para abrir una nueva y {{closeTabShortcut}} para cerrar la seleccionada.",

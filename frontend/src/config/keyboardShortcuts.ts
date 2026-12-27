@@ -888,4 +888,14 @@ export const PANE_SHORTCUTS = {
     },
     helpGroup: "panes",
   },
+  // No macControlForAlt: macOS reserves Control+Down for Mission Control.
+  ALL_TABS: {
+    id: "all-pane-tabs",
+    keys: "ArrowDown",
+    alt: true,
+    get description() {
+      return translate("fileBrowser.shortcuts.allTabs");
+    },
+    helpGroup: "panes",
+  },
 } as const satisfies Record<string, ShortcutDefinition>;

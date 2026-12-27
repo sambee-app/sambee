@@ -1526,11 +1526,20 @@
         "undoCloseTab": {
           "title": "Riapri scheda cartella chiusa"
         },
+        "closeDuplicateTabs": {
+          "title": "Chiudi schede duplicate"
+        },
+        "closeOtherTabs": {
+          "title": "Chiudi le altre schede"
+        },
         "previousTab": {
           "title": "Scheda cartella precedente"
         },
         "nextTab": {
           "title": "Scheda cartella successiva"
+        },
+        "allTabs": {
+          "title": "Mostra tutte le schede"
         },
         "copyToOtherPane": {
           "title": "Copia nell’altro riquadro"
@@ -1711,6 +1720,7 @@
       "nextTab": "Seleziona la scheda cartella successiva",
       "newTab": "Nuova scheda cartella",
       "closeTab": "Chiudi la scheda cartella selezionata",
+      "allTabs": "Mostra tutte le schede del riquadro attivo",
       "openLocationInNewTab": "Apri area di lavoro in una nuova scheda del browser",
       "matchLeftPaneLocation": "Apri nel riquadro sinistro la posizione del destro",
       "matchRightPaneLocation": "Apri nel riquadro destro la posizione del sinistro",
@@ -1750,12 +1760,28 @@
       "newTab": "Nuova scheda",
       "allTabsAriaLabel": "Tutte le schede ({{total}})",
       "allTabsOverflowAriaLabel": "Tutte le schede ({{total}}, di cui {{hidden}} nascoste)",
+      "stepEarlierAriaLabel": "Mostra le schede precedenti (nascoste: {{count}})",
+      "stepEarlierAtStartAriaLabel": "Nessuna scheda precedente nascosta",
+      "stepLaterAriaLabel": "Mostra le schede successive (nascoste: {{count}})",
+      "stepLaterAtEndAriaLabel": "Nessuna scheda successiva nascosta",
+      "menuFilterPlaceholder": "Filtra schede…",
+      "menuFilterAriaLabel": "Filtra le schede aperte",
+      "menuFilterClearAriaLabel": "Cancella il filtro delle schede",
+      "menuNoMatches": "Nessuna scheda corrispondente",
+      "searchTabSubtitle": "“{{query}}” · {{location}}",
+      "closeDuplicateTabs": "Chiudi schede duplicate ({{count}})",
+      "closeOtherTabs": "Chiudi le altre schede ({{count}})",
       "selectTabAriaLabel": "{{name}} — {{location}}",
       "closeTabAriaLabel": "Chiudi la scheda {{name}} ({{location}})",
       "closeTab": "Chiudi scheda",
       "closeBackgroundTabTooltip": "Chiudi scheda ({{shortcut}} chiude la scheda selezionata)",
       "closeMenuTabTooltip": "Chiudi scheda ({{shortcut}} chiude la scheda evidenziata)",
-      "closedNotice": "Scheda chiusa",
+      "closedNotice_one": "Scheda chiusa",
+      "closedNotice_many": "{{count}} di schede chiuse",
+      "closedNotice_other": "{{count}} schede chiuse",
+      "closedNoticeWithSearches_one": "{{count}} scheda chiusa. Le schede di ricerca non possono essere ripristinate.",
+      "closedNoticeWithSearches_many": "{{count}} di schede chiuse. Le schede di ricerca non possono essere ripristinate.",
+      "closedNoticeWithSearches_other": "{{count}} schede chiuse. Le schede di ricerca non possono essere ripristinate.",
       "undo": "Annulla",
       "selectedAnnouncement": "{{name}}, scheda {{index}} di {{total}}",
       "listInstructions": "Usa le frecce sinistra e destra per cambiare scheda cartella, {{newTabShortcut}} per aprire una nuova scheda e {{closeTabShortcut}} per chiudere quella selezionata.",

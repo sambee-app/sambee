@@ -1502,11 +1502,20 @@
         "undoCloseTab": {
           "title": "닫은 폴더 탭 다시 열기"
         },
+        "closeDuplicateTabs": {
+          "title": "중복 탭 닫기"
+        },
+        "closeOtherTabs": {
+          "title": "다른 탭 닫기"
+        },
         "previousTab": {
           "title": "이전 폴더 탭"
         },
         "nextTab": {
           "title": "다음 폴더 탭"
+        },
+        "allTabs": {
+          "title": "모든 탭 표시"
         },
         "copyToOtherPane": {
           "title": "다른 창으로 복사"
@@ -1667,6 +1676,7 @@
       "nextTab": "다음 폴더 탭 선택",
       "newTab": "새 폴더 탭",
       "closeTab": "선택한 폴더 탭 닫기",
+      "allTabs": "활성 창의 모든 탭 표시",
       "openLocationInNewTab": "작업 공간을 새 브라우저 탭에서 열기",
       "matchLeftPaneLocation": "왼쪽 창에 오른쪽 창의 위치 열기",
       "matchRightPaneLocation": "오른쪽 창에 왼쪽 창의 위치 열기",
@@ -1706,12 +1716,24 @@
       "newTab": "새 탭",
       "allTabsAriaLabel": "모든 탭({{total}}개)",
       "allTabsOverflowAriaLabel": "모든 탭({{total}}개, 숨김 {{hidden}}개)",
+      "stepEarlierAriaLabel": "이전 탭 표시(숨김 {{count}}개)",
+      "stepEarlierAtStartAriaLabel": "숨겨진 이전 탭 없음",
+      "stepLaterAriaLabel": "다음 탭 표시(숨김 {{count}}개)",
+      "stepLaterAtEndAriaLabel": "숨겨진 다음 탭 없음",
+      "menuFilterPlaceholder": "탭 필터링…",
+      "menuFilterAriaLabel": "열린 탭 필터링",
+      "menuFilterClearAriaLabel": "탭 필터 지우기",
+      "menuNoMatches": "일치하는 탭이 없습니다.",
+      "searchTabSubtitle": "“{{query}}” · {{location}}",
+      "closeDuplicateTabs": "중복 탭 닫기({{count}}개)",
+      "closeOtherTabs": "다른 탭 닫기({{count}}개)",
       "selectTabAriaLabel": "{{name}} — {{location}}",
       "closeTabAriaLabel": "{{name}} 탭 닫기({{location}})",
       "closeTab": "탭 닫기",
       "closeBackgroundTabTooltip": "탭 닫기({{shortcut}} 단축키는 선택된 탭을 닫습니다.)",
       "closeMenuTabTooltip": "탭 닫기({{shortcut}} 단축키는 포커스된 탭을 닫습니다.)",
-      "closedNotice": "탭을 닫았습니다.",
+      "closedNotice_other": "탭 {{count}}개를 닫았습니다.",
+      "closedNoticeWithSearches_other": "탭 {{count}}개를 닫았습니다. 검색 탭은 복원할 수 없습니다.",
       "undo": "실행 취소",
       "selectedAnnouncement": "{{name}}, 탭 {{total}}개 중 {{index}}번째",
       "listInstructions": "왼쪽 및 오른쪽 화살표 키로 폴더 탭을 전환하고, {{newTabShortcut}} 단축키로 새 탭을 열고, {{closeTabShortcut}} 단축키로 선택한 탭을 닫습니다.",

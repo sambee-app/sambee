@@ -1,6 +1,7 @@
 import { Box, Tooltip } from "@mui/material";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { abbreviateFileName, abbreviatePath } from "../../utils/pathDisplay";
+import { createElementTextMeasurer } from "../../utils/textMeasure";
 
 export type DialogOperationIdentifierKind = "fileName" | "path";
 
@@ -9,15 +10,6 @@ interface DialogIdentifierDisplayProps {
   kind: DialogOperationIdentifierKind;
   testId?: string;
   appearance?: "code" | "text";
-}
-
-function measureText(element: HTMLElement, value: string): number {
-  const canvas = document.createElement("canvas");
-  const context = canvas.getContext("2d");
-  if (!context) return value.length;
-  const style = getComputedStyle(element);
-  context.font = `${style.fontStyle} ${style.fontVariant} ${style.fontWeight} ${style.fontSize}/${style.lineHeight} ${style.fontFamily}`;
-  return context.measureText(value).width;
 }
 
 export function DialogIdentifierDisplay({ value, kind, testId, appearance = "code" }: DialogIdentifierDisplayProps) {
@@ -45,9 +37,7 @@ export function DialogIdentifierDisplay({ value, kind, testId, appearance = "cod
   const displayValue =
     availableWidth === null || availableWidth <= 0
       ? value
-      : kind === "fileName"
-        ? abbreviateFileName(value, availableWidth, (text) => measureText(valueRef.current!, text))
-        : abbreviatePath(value, availableWidth, (text) => measureText(valueRef.current!, text));
+      : (kind === "fileName" ? abbreviateFileName : abbreviatePath)(value, availableWidth, createElementTextMeasurer(valueRef.current!));
   const isShortened = displayValue !== value;
   const identifier = (
     <Box component="bdi" data-testid={testId} dir="auto" aria-label={value} sx={{ display: "block", maxWidth: "100%", minWidth: 0 }}>
