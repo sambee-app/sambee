@@ -151,7 +151,7 @@ Use the shared toolbar focus accent for quick-bar buttons. Inset each button's f
 
 Use the same label typography, row padding, and active-row fill for Quick navigation results and Live search options. Show current option values as secondary text. In forced-colors mode, keep a visible outline on the focused option.
 
-The quick bar captures the active pane when a session starts, whether a shortcut, a command, or a pointer opens it. In dual-pane mode, the target pane stays fixed even if the other pane becomes active before selection. If a navigation query remains after a dismissal, clicking the field resumes it for its original pane.
+The quick bar captures the active pane when a session starts, whether a shortcut, a command, or a pointer opens it. In dual-pane mode, the target pane stays fixed even if the other pane becomes active before selection. If a navigation query remains after a dismissal, clicking the field resumes it for its original pane. Selecting a different mode at that point starts a new session for the active pane.
 
 ## Current Browser-Level and File-List Shortcuts
 

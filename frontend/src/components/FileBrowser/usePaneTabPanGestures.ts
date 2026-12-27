@@ -33,11 +33,14 @@ export interface PaneTabPanGestureHandlers {
   onClickCapture: (event: React.MouseEvent<HTMLElement>) => void;
 }
 
-function getWheelDeltaPx(event: WheelEvent, visibleCount: number): number {
+/** Returns the wheel distance toward later tabs. */
+function getWheelDeltaPx(event: WheelEvent, visibleCount: number, isRtl: boolean): number {
   // Read deltaMode first. Firefox converts line deltas to pixels if a page reads the deltas before the mode.
   const { deltaMode } = event;
   const { deltaX, deltaY } = event;
-  const delta = Math.abs(deltaX) > Math.abs(deltaY) ? deltaX : deltaY;
+  const isHorizontal = Math.abs(deltaX) > Math.abs(deltaY);
+  // Horizontal deltas are physical, so right-to-left layouts invert them. Scrolling down always means later tabs.
+  const delta = isHorizontal ? (isRtl ? -deltaX : deltaX) : deltaY;
   if (deltaMode === WheelEvent.DOM_DELTA_LINE) {
     return delta * PANE_TAB_BAR.WHEEL_STEP_THRESHOLD_PX;
   }
@@ -83,8 +86,7 @@ export function usePaneTabPanGestures({
       }
       wheel.lastEventAt = now;
 
-      const deltaPx = getWheelDeltaPx(event, visibleCount);
-      wheel.delta += isRtl ? -deltaPx : deltaPx;
+      wheel.delta += getWheelDeltaPx(event, visibleCount, isRtl);
       const steps = Math.trunc(wheel.delta / PANE_TAB_BAR.WHEEL_STEP_THRESHOLD_PX);
       if (steps !== 0) {
         wheel.delta -= steps * PANE_TAB_BAR.WHEEL_STEP_THRESHOLD_PX;

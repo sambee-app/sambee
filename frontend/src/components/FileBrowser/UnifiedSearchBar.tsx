@@ -228,7 +228,8 @@ export interface UnifiedSearchBarNavigationControls {
 export interface UnifiedSearchBarModeOption {
   id: string;
   label: string;
-  onSelect: () => void;
+  /** `startsSession` is true when the mode change starts a new session instead of continuing the current one. */
+  onSelect: (selection: { startsSession: boolean }) => void;
 }
 
 const MIN_BACKGROUND_REFRESH_MS = 500;
@@ -414,10 +415,11 @@ export function UnifiedSearchBar({
 
   const handleModeSelect = useCallback(
     (modeOption: UnifiedSearchBarModeOption) => {
-      modeOption.onSelect();
+      // Selecting the current mode again resumes a dismissed query, so only a different mode starts a session.
+      modeOption.onSelect({ startsSession: !activatedRef.current && modeOption.id !== provider.modeId });
       handleModeMenuClose();
     },
-    [handleModeMenuClose]
+    [handleModeMenuClose, provider.modeId]
   );
 
   const focusQuickBarInput = useCallback(() => {

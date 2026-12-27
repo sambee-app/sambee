@@ -577,6 +577,8 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
     if (initialized) setTabs(toPaneTabSummaries(collection));
   }, [initialTabViewMode, tabs]);
   const [tabRevealToken, setTabRevealToken] = useState<number>(0);
+  /** Restores list focus after a background tab closes, without a request to reveal the selected tab in the tab bar. */
+  const [listFocusToken, setListFocusToken] = useState<number>(0);
   const searchSessionsRef = React.useRef<FilesystemSearchSessions | null>(null);
   const [, setSearchRevision] = useState(0);
   const searchTabCounterRef = React.useRef(0);
@@ -2624,7 +2626,7 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
   // or when a committed tab/breadcrumb transition explicitly requested list focus.
   useLayoutEffect(() => {
     const focusRequest = pendingListFocusRequestRef.current;
-    if (focusRequest && tabRevealToken >= 0) {
+    if (focusRequest && tabRevealToken >= 0 && listFocusToken >= 0) {
       if (
         focusRequest.tabId === selectedTabId &&
         focusRequest.tabId === activeTabIdRef.current &&
@@ -2645,7 +2647,7 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
     if (currentLocationKey && isActive && listContainerEl?.isConnected && !viewInfo && !disabled) {
       listContainerEl.focus({ preventScroll: true });
     }
-  }, [currentLocationKey, disabled, isActive, listContainerEl, selectedTabId, tabRevealToken, viewInfo]);
+  }, [currentLocationKey, disabled, isActive, listContainerEl, listFocusToken, selectedTabId, tabRevealToken, viewInfo]);
 
   // ──────────────────────────────────────────────────────────────────────────
   // Connection Change
@@ -5652,7 +5654,7 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
         });
       } else {
         setTabs(toPaneTabSummaries(tabCollectionRef.current));
-        setTabRevealToken((token) => token + 1);
+        setListFocusToken((token) => token + 1);
       }
 
       return {

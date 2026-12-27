@@ -251,7 +251,7 @@ describe("PaneTabBar", () => {
     );
     expect(screen.queryByTestId("pane-tab-step-start-left")).not.toBeInTheDocument();
     expect(screen.queryByTestId("pane-tab-step-end-left")).not.toBeInTheDocument();
-    expect(screen.getByTestId("pane-tab-strip-wrapper-left")).toHaveStyle({ flex: "0 1 auto" });
+    expect(screen.getByTestId("pane-tab-strip-left")).toHaveStyle({ flex: "0 1 auto" });
 
     // Ten tabs in 452 px bar:
     // Fixed chrome = 64 px leading menu + 2 * 24 px step buttons + 36 px trailing add = 148 px
@@ -282,7 +282,7 @@ describe("PaneTabBar", () => {
     expect(overflowButton).toHaveTextContent(/^\+7$/);
     expect(overflowButton).toHaveAttribute("aria-label", "All tabs (10, 7 hidden)");
     expect(overflowButton).toHaveStyle({ width: `${PANE_TAB_BAR.MENU_OVERFLOW_WIDTH_MOUSE_PX}px` });
-    expect(screen.getByTestId("pane-tab-strip-wrapper-left")).toHaveStyle({ flex: "1 1 auto", maxWidth: "304px" });
+    expect(screen.getByTestId("pane-tab-strip-left")).toHaveStyle({ flex: "1 1 auto", maxWidth: "304px" });
 
     // Selecting tab-2 (already visible in [0..2]) keeps window anchored at [0..2] without shifting tabs under the pointer
     rerender(
@@ -540,19 +540,16 @@ describe("PaneTabBar overflow", () => {
 
   it("pans with fixed-width step buttons without selecting a tab and points to a hidden selected tab", () => {
     const { props } = renderMeasuredBar();
-    const stripWidth = window.getComputedStyle(screen.getByTestId("pane-tab-strip-wrapper-left")).maxWidth;
+    const stripWidth = window.getComputedStyle(screen.getByTestId("pane-tab-strip-left")).maxWidth;
     expect(stepStart()).toBeDisabled();
     expect(stepStart()).toHaveAccessibleName("No earlier tabs hidden");
     expect(stepEnd()).toHaveAccessibleName("Show later tabs (3 hidden)");
-    expect(screen.queryByTestId("pane-tab-fade-start-left")).not.toBeInTheDocument();
-    expect(screen.getByTestId("pane-tab-fade-end-left")).toHaveStyle({ pointerEvents: "none" });
 
     fireEvent.click(stepEnd());
     expect(visibleIndexes()).toEqual([1, 2, 3, 4, 5, 6]);
     expect(stepStart()).toBeEnabled();
     expect(stepStart()).toHaveAttribute("data-leads-to-selected", "true");
     expect(stepEnd()).toHaveAttribute("data-leads-to-selected", "false");
-    expect(screen.getByTestId("pane-tab-fade-start-left")).toBeInTheDocument();
 
     fireEvent.click(stepEnd());
     fireEvent.click(stepEnd());
@@ -561,7 +558,7 @@ describe("PaneTabBar overflow", () => {
     expect(stepEnd()).toHaveAccessibleName("No later tabs hidden");
     // Pressing the reached end must not take focus from the file list.
     expect(fireEvent.mouseDown(stepEnd().parentElement!)).toBe(false);
-    expect(window.getComputedStyle(screen.getByTestId("pane-tab-strip-wrapper-left")).maxWidth).toBe(stripWidth);
+    expect(window.getComputedStyle(screen.getByTestId("pane-tab-strip-left")).maxWidth).toBe(stripWidth);
 
     fireEvent.click(stepStart());
     expect(visibleIndexes()).toEqual([2, 3, 4, 5, 6, 7]);
@@ -594,6 +591,27 @@ describe("PaneTabBar overflow", () => {
     expect(visibleIndexes()).toHaveLength(9);
     resize(452);
     expect(visibleIndexes()).toContain(5);
+  });
+
+  it("keeps the panned tabs in place when background tabs close", () => {
+    const { props, update } = renderMeasuredBar({ tabs: makeTabs(12), selectedTabId: "tab-12" });
+    for (let step = 0; step < 4; step++) fireEvent.click(stepStart());
+    const visibleIds = () => screen.getAllByTestId(/^pane-tab-item-left-/).map((item) => item.dataset["tabId"]);
+    let tabs = [...props.tabs];
+    const close = (id: string) => {
+      tabs = tabs.filter((tab) => tab.id !== id);
+      update({ tabs });
+    };
+    expect(visibleIds()).toEqual(["tab-3", "tab-4", "tab-5", "tab-6", "tab-7", "tab-8"]);
+    close("tab-1");
+    expect(visibleIds()).toEqual(["tab-3", "tab-4", "tab-5", "tab-6", "tab-7", "tab-8"]);
+    // Closing the first visible tab hands its place, and the anchor, to the next tab.
+    close("tab-3");
+    expect(visibleIds()).toEqual(["tab-4", "tab-5", "tab-6", "tab-7", "tab-8", "tab-9"]);
+    close("tab-2");
+    expect(visibleIds()).toEqual(["tab-4", "tab-5", "tab-6", "tab-7", "tab-8", "tab-9"]);
+    fireEvent.click(stepEnd());
+    expect(visibleIds()[0]).toBe("tab-5");
   });
 
   it("reveals the selected tab when it is chosen again in the menu", () => {
@@ -667,6 +685,11 @@ describe("PaneTabBar overflow", () => {
     expect(within(stepStart()).getByTestId("ChevronRightIcon")).toBeInTheDocument();
     expect(within(stepEnd()).getByTestId("ChevronLeftIcon")).toBeInTheDocument();
     fireEvent.wheel(bar, { deltaX: -PANE_TAB_BAR.WHEEL_STEP_THRESHOLD_PX });
+    expect(visibleIndexes()[0]).toBe(1);
+    // Scrolling down moves toward later tabs in both text directions.
+    fireEvent.wheel(bar, { deltaY: PANE_TAB_BAR.WHEEL_STEP_THRESHOLD_PX });
+    expect(visibleIndexes()[0]).toBe(2);
+    fireEvent.wheel(bar, { deltaY: -PANE_TAB_BAR.WHEEL_STEP_THRESHOLD_PX });
     expect(visibleIndexes()[0]).toBe(1);
     fireEvent.pointerDown(strip(), touch(1, 0));
     fireEvent.pointerMove(strip(), touch(1, PANE_TAB_BAR.TOUCH_SWIPE_STEP_PX));

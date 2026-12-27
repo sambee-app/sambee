@@ -3832,8 +3832,8 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
   );
 
   const switchQuickBarMode = useCallback(
-    (mode: "navigate" | "commands" | "file-search") => {
-      const sourcePaneId = quickBarPaneId === "right" && isDualMode ? "right" : "left";
+    (mode: "navigate" | "commands" | "file-search", { startsSession }: { startsSession: boolean }) => {
+      const sourcePaneId = startsSession ? effectiveActivePaneIdRef.current : quickBarPaneId === "right" && isDualMode ? "right" : "left";
       setQuickBarPaneId(sourcePaneId);
       setQuickBarMode(mode);
       setQuickBarActivationToken((current) => current + 1);
@@ -4764,17 +4764,17 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
       {
         id: "navigate",
         label: t("fileBrowser.search.modes.navigate"),
-        onSelect: () => switchQuickBarMode("navigate"),
+        onSelect: (selection: { startsSession: boolean }) => switchQuickBarMode("navigate", selection),
       },
       {
         id: "file-search",
         label: t("fileBrowser.search.live.mode"),
-        onSelect: () => switchQuickBarMode("file-search"),
+        onSelect: (selection: { startsSession: boolean }) => switchQuickBarMode("file-search", selection),
       },
       {
         id: "commands",
         label: t("fileBrowser.search.modes.commands"),
-        onSelect: () => switchQuickBarMode("commands"),
+        onSelect: (selection: { startsSession: boolean }) => switchQuickBarMode("commands", selection),
       },
     ],
     [switchQuickBarMode, t]

@@ -1338,6 +1338,63 @@ describe("FileBrowser — Pane Tabs Integration", () => {
     await waitFor(() => expect(screen.queryByRole("listbox")).not.toBeInTheDocument());
   });
 
+  it.each(["left", "right"] as const)("keeps the panned tabs of the %s pane when a background tab closes", async (paneId) => {
+    const user = userEvent.setup();
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(320);
+    const { container } = await renderBrowserAndFlush("/browse/smb/test-server-1?p2=smb/test-server-2");
+    const leftList = await waitFor(() =>
+      requireTestValue(container.querySelector<HTMLElement>('[data-pane-id="left"] [data-testid="file-list-container"]'))
+    );
+    for (let tab = 0; tab < 4; tab++) await user.click(await screen.findByTestId(`pane-tab-add-${paneId}`));
+    await user.click(leftList);
+    await waitFor(() => expect(leftList).toHaveFocus());
+
+    // One tab fits. Pan from the selected last tab (4) to tab 2, then close it.
+    await user.click(screen.getByTestId(`pane-tab-step-start-${paneId}`));
+    const nextTabId = screen.getByTestId(`pane-tab-item-${paneId}-3`).dataset["tabId"];
+    await user.click(screen.getByTestId(`pane-tab-step-start-${paneId}`));
+    fireEvent(screen.getByTestId(`pane-tab-item-${paneId}-2`), new MouseEvent("auxclick", { bubbles: true, cancelable: true, button: 1 }));
+    const visibleTab = screen.getByTestId(`pane-tab-item-${paneId}-2`);
+    expect(visibleTab).toHaveAttribute("data-tab-id", nextTabId);
+    expect(visibleTab).toHaveAttribute("data-selected", "false");
+    expect(leftList).toHaveFocus();
+  });
+
+  it.each([
+    ["starts from a dismissed navigation query", true],
+    ["continues an active navigation session", false],
+  ])("targets the correct pane when a mode switch %s", async (_name, dismissed) => {
+    vi.mocked(api.searchDirectories).mockResolvedValue({
+      results: ["Documents"],
+      total_matches: 1,
+      cache_state: "ready",
+      directory_count: 1,
+    });
+    const user = userEvent.setup();
+    const { container } = await renderBrowserAndFlush("/browse/smb/test-server-1?p2=smb/test-server-2&active=2");
+    const listFor = (paneId: string) =>
+      waitFor(() =>
+        requireTestValue(container.querySelector<HTMLElement>(`[data-pane-id="${paneId}"] [data-testid="file-list-container"]`))
+      );
+    const leftList = await listFor("left");
+    const rightList = await listFor("right");
+    await waitFor(() => expect(rightList).toHaveFocus());
+
+    await user.keyboard("{Control>}k{/Control}");
+    await user.type(await screen.findByPlaceholderText("Quick navigation"), "Doc");
+    expect(await screen.findByRole("listbox")).toBeInTheDocument();
+    if (dismissed) await user.click(leftList);
+    else fireEvent.focusIn(leftList);
+    await waitFor(() => expect(localStorage.getItem("active-pane")).toBe("left"));
+
+    await user.click(screen.getByRole("button", { name: "Switch quick bar mode" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Commands" }));
+    const commandInput = await screen.findByPlaceholderText("Run a command");
+    await waitFor(() => expect(commandInput).toHaveFocus());
+    await user.keyboard("Show All Tabs{Enter}");
+    expect(await screen.findByTestId(`pane-tab-menu-${dismissed ? "left" : "right"}`)).toBeInTheDocument();
+  });
+
   it.each(["", "Show"])("targets the active pane when a pointer reopens command search with '%s' left in the field", async (leftover) => {
     const user = userEvent.setup();
     const { container } = await renderBrowserAndFlush("/browse/smb/test-server-1?p2=smb/test-server-2&active=2");
