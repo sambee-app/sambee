@@ -53,6 +53,8 @@ These facts come from the current code, from tests in the running app, and from 
 | The Markdown preview shows frontmatter as normal text. | Correct this before other property work. |
 | Sambee converts Markdown list markers and table line breaks to one common form when a document opens. This is intended, but it also changes text inside frontmatter ([markdownTableCellLineBreaks.ts](../frontend/src/components/Viewer/markdownTableCellLineBreaks.ts)). A test changed `* Important` to `- Important` and `3. third` to `1. third` in a YAML value. | Correct this first. See [Fix first](#fix-first-protect-yaml-data). |
 | SMB files need a sign-in header. A normal image address gives `401`. | Load images through the authenticated content service. |
+| The editor changes Windows line endings (CRLF) to LF in the complete file ([SourceTextEditor.tsx](../frontend/src/components/Editor/SourceTextEditor.tsx)). | Restore the line ending on save. See [Fix first](#fix-first-protect-yaml-data). |
+| Settings can open on top of a viewer through the browser history. **Sign out** then works, and the leave guard does not ask, because the file stays the same. | Ask before each action that ends the session. See [Actions that end the session](#actions-that-end-the-session). |
 | `resolveMarkdownLinkHref` in [MarkdownViewer.tsx](../frontend/src/components/Viewer/MarkdownViewer.tsx) resolves relative links against the browser URL. | Relative links open the wrong address today. |
 | Native editing creates a `.sambee` staging folder next to each edited SMB file ([smb.py](../backend/app/storage/smb.py)). | Look for a specific file in `.sambee`. The folder alone means nothing. |
 | Text and Markdown saves can overwrite a change that another program made ([contentProviders.ts](../frontend/src/pages/FileBrowser/contentProviders.ts)). | A base save must compare the file before it writes. |
@@ -127,6 +129,7 @@ Keep `dayjs` only for the `format()` function, which uses Moment.js format codes
 - **`this`:** for a base that is open in the viewer, `this` is the `.base` file. The engine passed tests with `this.file.folder`, `this.file.name`, and `file.hasLink(this)`. Keep these tests.
 - **Missing created time:** show an empty cell, sort it last, and do not match it in a comparison.
 - **Skip notes before reading:** evaluate the filters with file facts only. Each part is true, false, or unknown. Text from the note, formulas that use it, and errors are unknown. Skip a note only if the complete filter is false. This is also safe for `or` and `not`.
+- **Formulas that read other notes:** a formula can use a note that the filter skipped, for example `file("Config.md").properties.enabled` or `owner.asFile().properties.team`. While the query runs, record each skipped note whose content it asks for. Read these notes and run the query again, until nothing is missing. They do not become rows. If a limit is reached first, mark the result as partial.
 
 ### Collection root
 
@@ -170,7 +173,9 @@ Rules for `read`:
 - The paths come from the browser, so do not trust them. Both backends check each path again on every request: inside the root, no dot folder, `.md` only, and no links.
 - Share read, write, and delete access while a note is open. Do this only for note reads. Archive search keeps its current mode.
 - Read up to 1 MiB of each note. Remove an incomplete character at the end and mark the note as shortened.
-- Check the size and the modified time on the open file before and after reading. Send these values with the text. If they are different, read the note once more. If they are different again, report the note as "changed during reading".
+- Check the size and the modified time on the open file before and after reading. Send these values with the text. If the values before and after are different, read the note once more. If they are different again, report the note as "changed during reading".
+- For a note in the cache, the browser sends its known size and time. The server opens the note with read access. If the values are the same, it answers "unchanged" and sends no text. This confirms the access without a new download.
+- Report "access denied", "not found", and "connection failed" as different results.
 
 **Always read the full note, up to this limit.** Do not add a mode that reads only the frontmatter. It would need separate cache entries and rules for each query, and it probably saves little time, because most notes are small. Phase 0 must confirm this.
 
@@ -179,6 +184,8 @@ Rules for `read`:
 - The backend and Companion do the parallel reads. The browser sends one `read` request at a time for each base.
 - Start with 4 parallel reads. On SMB, one scan uses one shared connection lease.
 - Permit one scan for each user and connection. A second base waits and shows "Waiting for another base".
+- On one SMB connection, permit 3 scans at the same time for all users together. Other scans wait with the message "Waiting for other scans on this connection".
+- If a `read` request reaches its text limit, the server stops and reports the other notes as "not read yet". The browser requests them again.
 - A file list for wikilinks uses the same limit. Until it is ready, the document is fully readable and these links are in the state "unknown".
 - Use separate admission limits, so a base does not block file search or browsing.
 
@@ -186,16 +193,22 @@ Rules for `read`:
 
 Confirm these values in Phase 0.
 
-| Limit | Value |
-|---|---|
-| Files in the list | 100,000 |
-| Notes to read | 20,000 |
-| Notes in one `read` request | 200 |
-| Time for one request | 120 seconds |
-| Text from one note | 1 MiB |
-| Parsed data for one base | 64 MB |
-| Parsed data for all bases in the cache | 128 MB |
-| Notes in the cache | 50,000 |
+| Limit | Value | Checked by |
+|---|---|---|
+| Files in the list | 100,000 | Both backends |
+| Notes to read | 20,000 | Browser |
+| Notes in one `read` request | 200 | Both backends |
+| Text in one `read` request | 32 MB | Both backends |
+| Time for one request | 120 seconds | Both backends |
+| Scans at the same time on one SMB connection, all users | 3 | Backend |
+| Text for one complete scan | 500 MB | Browser |
+| Time for one complete scan | 10 minutes | Browser |
+| Text from one note | 1 MiB | Both backends |
+| Parsed data for one base | 64 MB | Browser |
+| Parsed data for all bases in the cache | 128 MB | Browser |
+| Notes in the cache | 50,000 | Browser |
+
+The backends do not count the total of a complete scan. They would have to track each scan, and a user can download the same files anyway. The limits for one request and for scans at the same time protect the server.
 
 The list limit is higher because a list is much cheaper than reading notes. A base with a folder filter can therefore work in a large vault, and links still start at the correct root.
 
@@ -223,8 +236,19 @@ The list limit is higher because a list is much cheaper than reading notes. A ba
 - Estimate the size of the parsed data from the text that Sambee keeps, plus a fixed value for each note, property, list item, and link. Start with 100 bytes for each property, list item, and link. Phase 0 adjusts these values.
 - If the cache reaches its note or size limit, remove the collection that was not used for the longest time first.
 - If one base reaches its size limit, stop reading and show partial results.
-- Clear the cache on sign-out, account change, and access change.
-- When a base opens again, show the cached rows immediately and refresh in the background.
+- Clear the cache on sign-out and account change.
+- When a base opens again:
+  1. Check the access to the connection and read the `.base` file again.
+  2. Show the cached rows.
+  3. Check all cached notes in the background with `read`, as described above. The same size and time in the file list are not sufficient, because access can change without a change to the file.
+- A return from a note does not start this check. The table state is still in `baseSessionStore`.
+
+| Result of the check | Action |
+|---|---|
+| Access to a note denied, or note not found | Remove it from the cache and the table immediately |
+| Access to the connection lost | Clear all data of this connection |
+| Connection failed for now | Keep the rows and show "The connection was lost. These results are from 14:32." |
+
 - A save in Sambee removes that note from the cache.
 - **Refresh** reads all notes again. This finds changes that kept the same size and time.
 
@@ -316,7 +340,7 @@ This is the most frequent action. It must feel immediate.
 | First scan | Show the toolbar and header immediately, then a quiet progress line: "Reading notes: 420 of 1,300" |
 | First results | Show rows early. Add new rows only while the user has not scrolled, focused, or pointed at a row. |
 | User started to work | Keep the rows fixed. Show "210 more results" with **Update**. |
-| Later openings | Show cached rows immediately. Show a small refresh indicator. |
+| Later openings | Check the connection and the base, then show the cached rows. Show a small refresh indicator. |
 | Scan stopped | Keep the results. Show "Partial results" with **Retry**. Retry lists the files again, but the cache skips all notes that did not change. No resume state is necessary. |
 
 ### Empty and error states
@@ -384,7 +408,7 @@ These are targets, not measurements.
 
 | Action | Target |
 |---|---|
-| Open a cached base of 5,000 notes | Rows visible within 200 ms |
+| Open a cached base of 5,000 notes | Rows visible within 200 ms after the access check |
 | Sort or search 5,000 notes | Result within 100 ms |
 | Scroll 20,000 rows and 20 columns | No visible gaps, close to 60 frames per second on a normal laptop |
 | Main thread during a scan | No task longer than 50 ms |
@@ -435,6 +459,7 @@ note: |
   - [markdownDocumentPreview.tsx](../frontend/src/utils/markdownDocumentPreview.tsx)
   - [markdownSyntax.ts](../frontend/src/utils/markdownSyntax.ts)
 - The conversion then skips frontmatter, as it already skips code blocks.
+- Keep the line endings: remember the line ending of the file when it opens, and restore it on save. Do this in the Markdown editor and in the text editor. The editor itself continues to use LF. If a file has both types, use the more frequent one.
 - The prepared tree already transports YAML blocks correctly, so its protocol does not change.
 
 **Change in the preview:** it no longer shows the properties as broken text. Until Phase 1 adds the properties list, the preview does not show them at all. They stay visible in the editor.
@@ -443,10 +468,11 @@ note: |
 
 - List markers, numbers, tables, `<br>`, comments, and aliases in YAML do not change.
 - Lists and tables in the document text are still converted.
+- Open, edit, and save files with CRLF, with LF, and with both. Only the edited text changes, and a file with one type keeps it.
 - A `---` line later in the document is still a horizontal line, not frontmatter.
 - The prepared tree and the normal parser give the same result for a file with frontmatter.
 
-**Exit:** opening, editing, and saving a file never changes its frontmatter, unless the user edits it.
+**Exit:** Sambee does not change any text in the frontmatter that the user did not edit. A file with one type of line ending keeps it. In a file with both types, the line endings can change, but the property values stay the same.
 
 ### Phase 0: Prototype and measurements
 
@@ -463,7 +489,9 @@ Goal: remove the two main risks, UX quality and scan speed, before the large wor
 - Test browsing, file search, and a second browser tab during a scan. They must not fail or become clearly slower.
 - Measure the list request and the memory use with 100,000 files.
 - Measure the real browser memory for 20,000 parsed notes and compare it with the estimate. Include notes with many short properties, list items, and links.
-- Measure the added time for the size and time check of each note.
+- Measure the added time for the size and time check of each note, and for the access check of 1,000 and 5,000 cached notes.
+- Test a scan with many large notes, up to the limits for one request and for a complete scan.
+- Test simultaneous scans from different accounts on the same SMB connection.
 - Confirm the limits and update this plan.
 
 **Exit:** the prototype is approved. If the first scan of 1,000 notes takes more than 10 seconds without added delay, decide if a persistent index must come first.
@@ -595,7 +623,18 @@ Use the same rule, dialog, and texts as the Markdown editor. A base has no edit 
 - If an open note also has unsaved edits, ask about the note first, then about the base. **Cancel** in one of them stops the navigation.
 - **Save** must work while the table is not visible. If the save fails or finds a conflict, stop the navigation, return to the base, and show the message there.
 
-**Sign-out:** the user must first leave the base to get to sign-out, so the question comes before it. If a session ends by itself, for example because an administrator ends it, Sambee cannot save. Document this limit.
+##### Actions that end the session
+
+The leave guard is not sufficient here. It runs after the session has ended, and it does not ask when only settings open over the same file.
+
+- Add one shared function that asks the open questions in the same order: first the note, then the base. It runs while the user is still signed in, so **Save** works. **Cancel** stops the action.
+- Call it before each action of the user that ends the current session, and before any request for it goes to the server:
+  - sign out, in the menu, in Account, and on the page for a required password change
+  - end the current session in Account
+  - change the password
+  - the changes in Authentication settings that require a new sign-in
+- The Markdown and text editors use the same function, because they have the same gap. This part can be released earlier.
+- If a session ends without an action of this user, for example because an administrator ends it, Sambee cannot save. Document this limit.
 
 #### Save steps
 
@@ -603,7 +642,7 @@ Use the same rule, dialog, and texts as the Markdown editor. A base has no edit 
 
 - the base opens and the store has no data for it. A return from a note keeps the existing comparison version, so changes from other people are still found.
 - a save is confirmed
-- the user makes a choice in the conflict dialog. The version from the dialog then becomes the comparison version.
+- the user makes a choice in the conflict dialog. The version from the dialog then becomes the comparison version, and the current setup changes as described under "If there is a conflict".
 
 **Unsaved changes** are always the difference between the current setup and the comparison version. Do not store a separate list of changes. After a save, only the comparison version changes. Edits that the user made during the save therefore stay unsaved automatically, and users can continue to work while Sambee saves.
 
@@ -629,10 +668,21 @@ If there is a conflict:
 
 1. Release the lock before the dialog opens. A lock must not wait for a user.
 2. Let the user choose **Use saved file** or **Keep my changes**.
-3. For **Keep my changes**, first find the user's changes with the old comparison version. Then use the version from the dialog as the new comparison version and start again at step 1. Apply only the settings that the user changed to the newly saved file. All other changes from the other person stay.
-4. Show the dialog again only if the file changed after the dialog opened.
-5. If the changed view does not exist in the saved file, add it again as a complete view.
+3. For **Keep my changes**, combine both versions:
+   1. Find the user's changes: the difference between the current setup and the old comparison version.
+   2. Create the new current setup: the newly saved file plus the user's changes. Example: the user changed the filter and another person changed the sort. The new setup has both.
+   3. Use the newly saved file as the new comparison version.
+   4. Show the new setup in the table and start again at step 1 of the save.
+4. If both changed the same setting, the user's value replaces the other value. The dialog must say this and list these settings.
+5. Show the dialog again only if the file changed after the dialog opened.
 6. If the saved file is damaged and is not valid YAML, **Keep my changes** writes the user's complete version. The dialog must say this.
+
+**Match views:** a `.base` file identifies a view only by its name.
+
+- Give each view an internal ID when the base opens. A rename by the user is then a rename, not "deleted and added". Do not write this ID to the file.
+- Match a view in the newly saved file by the exact name that it had in the old comparison version. A different order does not matter.
+- If the view does not exist or its name is not unique, do not guess. Ask: "The view *Tasks* was renamed or deleted. Save your changes as a new view?" The answers are **Save as new view**, **Drop my changes**, and **Cancel**.
+- If a new view of the user has the same name as a new view of the other person, add a number to the user's view.
 
 Known limits, to be documented:
 
@@ -659,7 +709,7 @@ A settings dialog is not necessary, because there are no settings.
 
 | Phase | Effort | Risk | Main reason |
 |---|---|---|---|
-| Fix first | Small | Low | All Markdown parsers must use the same plugins |
+| Fix first | Small | Low | All Markdown parsers must use the same plugins, and two editors must keep line endings |
 | 0 | Small to medium | Low | Prototype and more realistic measurements |
 | 1 | Small to medium | Low | The new viewer palette, and YAML inserts in the open draft |
 | 2 | Medium to large | Medium | Different link rules, authenticated images, and the file list on two backends |
@@ -684,16 +734,17 @@ A settings dialog is not necessary, because there are no settings.
 |---|---|
 | YAML protection | Open, edit, and save files with lists, numbers, tables, and comments in frontmatter |
 | Engine | Imported fixtures, date and region cases, comments kept after changes, slow expressions, `this`, chained formulas, missing created time |
-| Skipped notes | For each filter fixture, the result with and without the early skip is identical |
+| Skipped notes | For each filter fixture, the result with and without the early skip is identical. Include formulas that read a skipped note directly, through a link, and through another note. |
+| Access | Denied note with the same size and time, deleted note, lost connection access, and a temporary connection failure |
 | Note parser | Frontmatter, tags in code blocks, CRLF, byte order mark, invalid text, duplicate names |
 | Scan | The same fixtures for Python and Rust: links, access errors, limits, stop, lost authorization, files that change between `files` and `read` and during a read, also if the change affects a filter, denied parent folders, paths outside the root, dot folders, other file types, and characters at the 1 MiB limit. Also test that a save, rename, or delete works while a note is read. |
-| Load | Browsing and search during a scan, and two browser tabs |
+| Load | Browsing and search during a scan, two browser tabs, several accounts on one connection, and each limit for text and time |
 | Memory | Notes with very large properties and many links, removal of old collections, and one base above its limit |
 | Editor | Snippet, table, and link completion with and without frontmatter, and no Markdown completion in the YAML |
 | Images | Sign-in, cancel, release of object URLs, SVG, failed files, external images, and print with a slow image |
 | Frontend | Loading rules, sort and group state, read-only connections. Return from a note after editing, after links between notes, and after a reload. |
-| Unsaved changes | Each row of both tables, browser Back, Forward, and jumps in the history, and **Save** from an open note. Warning on tab close while a note is open. Unsaved base and unsaved note at the same time, with Cancel in each question. An address that opens settings and a base together, sign-out, ended session, and account change. |
-| Save | Lock held, lock lost, file changed once and twice, file changed while a note is open, edits during a save, edits after a failed save, two saves in a row, view deleted by another user, failed write, failed check after a correct write, and a damaged file, on SMB and local drives |
+| Unsaved changes | Each row of both tables, browser Back, Forward, and jumps in the history, and **Save** from an open note. Warning on tab close while a note is open. Unsaved base and unsaved note at the same time, with Cancel in each question. Settings on top of a base or note through the browser history. Each action that ends the session, with Save, Discard, and Cancel. Session ended by an administrator, and account change. |
+| Save | Lock held, lock lost, file changed once and twice, file changed while a note is open, edits during a save, edits after a failed save, two saves in a row, different settings and the same setting changed by two users, view renamed, moved, or deleted by another user, two views with the same name, failed write, failed check after a correct write, and a damaged file, on SMB and local drives |
 | Browser | Playwright: keyboard only, 20,000 rows, narrow widths, zoom, both themes, forced colors |
 | Compatibility | Open and save the same collection in Sambee and Obsidian. Check that Sambee changes nothing in `.obsidian`. |
 
@@ -710,7 +761,7 @@ Use the `docs-update` skill. Put the text in the version that first includes the
 
 | Phase | Documentation |
 |---|---|
-| Fix first | What's New: Sambee no longer changes property values. Developer guide: shared Markdown plugins. |
+| Fix first | What's New: Sambee no longer changes property values or line endings. Developer guide: shared Markdown plugins and line endings. |
 | 1 | User guide: properties and commands. Developer guide: viewer commands. |
 | 2 | User guide: links between documents, and the macOS limit |
 | 3 | New user guide page for bases, with limits, supported systems, and differences from Obsidian. Developer guide: engine, scan contract, worker, and return target. |
