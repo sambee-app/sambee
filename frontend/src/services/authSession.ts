@@ -3,12 +3,7 @@ import type { AuthToken } from "../types";
 import { setPasswordChangeRequired } from "./passwordChange";
 
 export type AuthSessionState =
-  | "idle"
-  | "active"
-  | "refreshing"
-  | "transiently-unavailable"
-  | "reauthentication-required"
-  | "refresh-uncertain";
+  "idle" | "active" | "refreshing" | "transiently-unavailable" | "reauthentication-required" | "refresh-uncertain";
 
 export interface AuthIdentity {
   epoch: number;

@@ -760,7 +760,7 @@ mod tests {
 
     #[tokio::test]
     async fn paired_http_search_streams_and_disconnect_releases_slot_after_cleanup() {
-        use hmac::{Hmac, Mac};
+        use hmac::{Hmac, KeyInit, Mac};
         use sha2::Sha256;
         use std::time::{SystemTime, UNIX_EPOCH};
 

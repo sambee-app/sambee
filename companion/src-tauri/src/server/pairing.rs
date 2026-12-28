@@ -80,7 +80,7 @@ pub struct PairingState {
     pairing_window_cooldown: Duration,
     max_pending_pairings: usize,
     #[cfg(test)]
-    test_secrets: Option<Mutex<HashMap<String, String>>>,
+    test_keychain: Option<Mutex<HashMap<String, String>>>,
 }
 
 /// A pairing attempt in progress.
@@ -108,17 +108,8 @@ impl PairingState {
 
     fn set_settings_authority(&self, origin: Option<&str>) -> Result<(), String> {
         let mut authority = self.settings_authority()?;
-        #[cfg(test)]
-        if self.test_secrets.is_some() {
-            authority.origin = origin.map(str::to_owned);
-            authority.generation = authority.generation.wrapping_add(1);
-            return Ok(());
-        }
-        let entry = keyring::Entry::new(KEYRING_SERVICE, KEYRING_SETTINGS_AUTHORITY_ACCOUNT)
-            .map_err(|error| format!("Settings authority storage is unavailable. Check the keychain: {error}"))?;
         let serialized = serde_json::to_string(&origin).map_err(|error| format!("Settings authority cannot be encoded: {error}"))?;
-        entry
-            .set_password(&serialized)
+        self.write_keychain(KEYRING_SETTINGS_AUTHORITY_ACCOUNT, &serialized)
             .map_err(|error| format!("Settings authority cannot be stored. Check the keychain: {error}"))?;
         authority.origin = origin.map(str::to_owned);
         authority.generation = authority.generation.wrapping_add(1);
@@ -130,9 +121,7 @@ impl PairingState {
             .origin_updates
             .lock()
             .map_err(|_| "Pairing state is unavailable. Restart the Companion.".to_owned())?;
-        let entry = keyring::Entry::new(KEYRING_SERVICE, KEYRING_SETTINGS_AUTHORITY_ACCOUNT)
-            .map_err(|error| format!("Settings authority storage is unavailable: {error}"))?;
-        match entry.get_password() {
+        match self.read_keychain(KEYRING_SETTINGS_AUTHORITY_ACCOUNT) {
             Ok(value) => {
                 let origin: Option<String> = serde_json::from_str(&value)
                     .map_err(|error| format!("Settings authority is invalid. Pair the intended server again: {error}"))?;
@@ -167,14 +156,14 @@ impl PairingState {
             pairing_window_cooldown: PAIRING_WINDOW_COOLDOWN,
             max_pending_pairings: MAX_PENDING_PAIRINGS,
             #[cfg(test)]
-            test_secrets: None,
+            test_keychain: None,
         }
     }
 
     #[cfg(test)]
     pub(crate) fn new_with_memory_keychain() -> Self {
         let mut state = Self::new();
-        state.test_secrets = Some(Mutex::new(HashMap::new()));
+        state.test_keychain = Some(Mutex::new(HashMap::new()));
         state
     }
 
@@ -193,14 +182,8 @@ impl PairingState {
 
     #[cfg(test)]
     pub(crate) fn set_test_secret(&self, origin: &str, secret: &str) {
-        let secrets = self
-            .test_secrets
-            .as_ref()
-            .expect("test pairing state should use the memory keychain");
-        secrets
-            .lock()
-            .expect("test pairing secrets should be available")
-            .insert(origin.to_string(), secret.to_string());
+        assert!(self.test_keychain.is_some(), "test pairing state should use the memory keychain");
+        self.store_secret(origin, secret).unwrap();
         let mut paired = self.paired_origins.lock().expect("paired origins should be available");
         if !paired.iter().any(|existing| existing == origin) {
             paired.push(origin.to_string());
@@ -210,16 +193,9 @@ impl PairingState {
     #[cfg(test)]
     fn new_with_limits(pairing_window_cooldown: Duration, max_pending_pairings: usize) -> Self {
         Self {
-            pending: Mutex::new(HashMap::new()),
-            last_initiated_at: Mutex::new(None),
-            origin_updates: Mutex::new(()),
-            paired_origins: Mutex::new(Vec::new()),
-            authority: Mutex::new(SettingsAuthority::default()),
-            download_intents: Mutex::new(HashMap::new()),
-            transfer_ws_tickets: Mutex::new(HashMap::new()),
             pairing_window_cooldown,
             max_pending_pairings,
-            test_secrets: None,
+            ..Self::new_with_memory_keychain()
         }
     }
 
@@ -448,62 +424,90 @@ impl PairingState {
     }
 
     /// Load paired origins from the keychain on startup.
-    pub fn load_from_keychain(&self) {
-        let stored_origins = match load_paired_origins_from_keychain() {
-            Ok(origins) => origins,
-            Err(e) => {
-                warn!("Failed to load paired origins from keychain: {e}");
-                Vec::new()
+    pub fn load_from_keychain(&self) -> Result<(), String> {
+        let stored_origins: Vec<String> = match self.read_keychain(KEYRING_PAIRED_ORIGINS_ACCOUNT) {
+            Ok(value) => serde_json::from_str(&value)
+                .map_err(|error| format!("The paired origins list cannot be decoded. Check the keychain: {error}"))?,
+            Err(keyring::Error::NoEntry) => Vec::new(),
+            Err(error) => {
+                return Err(format!(
+                    "The paired origins list cannot be read. Unlock the keychain and restart Companion: {error}"
+                ));
             }
         };
 
         let mut verified_origins = Vec::new();
-        for origin in stored_origins {
-            if get_secret_from_keychain(&origin).is_ok() {
-                verified_origins.push(origin);
-            } else {
-                warn!("Skipping paired origin without readable secret in keychain");
+        for origin in &stored_origins {
+            match self.read_keychain(origin) {
+                Ok(_) => verified_origins.push(origin.clone()),
+                Err(keyring::Error::NoEntry) => warn!("Skipping paired origin whose secret is missing from the keychain"),
+                Err(error) => {
+                    return Err(format!(
+                        "A pairing secret cannot be read. Unlock the keychain and restart Companion: {error}"
+                    ));
+                }
             }
         }
 
-        if let Ok(mut origins) = self.paired_origins.lock() {
-            *origins = verified_origins.clone();
-        }
-
-        if let Err(e) = store_paired_origins_in_keychain(&verified_origins) {
-            warn!("Failed to resync paired origins list in keychain: {e}");
+        if verified_origins.len() != stored_origins.len() {
+            self.store_origins(&verified_origins)?;
         }
 
         info!("Pairing state initialized with {} paired origin(s)", verified_origins.len());
+        *self
+            .paired_origins
+            .lock()
+            .map_err(|_| "Pairing state is unavailable. Restart Companion.")? = verified_origins;
+        Ok(())
     }
 
     /// Retrieve the stored secret for an origin from the keychain.
     pub fn get_secret_for_origin(&self, origin: &str) -> Option<String> {
-        #[cfg(test)]
-        if let Some(secrets) = &self.test_secrets {
-            return secrets.lock().ok()?.get(origin).cloned();
-        }
-        get_secret_from_keychain(origin).ok()
+        self.read_keychain(origin).ok()
     }
 
     fn store_secret(&self, origin: &str, secret: &str) -> Result<(), String> {
-        #[cfg(test)]
-        if let Some(secrets) = &self.test_secrets {
-            secrets
-                .lock()
-                .map_err(|_| "Test keychain is unavailable".to_owned())?
-                .insert(origin.to_owned(), secret.to_owned());
-            return Ok(());
-        }
-        store_secret_in_keychain(origin, secret)
+        self.write_keychain(origin, secret)
+            .map_err(|error| format!("The pairing secret cannot be stored. Check the keychain: {error}"))
     }
 
     fn store_origins(&self, origins: &[String]) -> Result<(), String> {
+        let serialized = serde_json::to_string(origins).map_err(|error| format!("Failed to serialize paired origins: {error}"))?;
+        self.write_keychain(KEYRING_PAIRED_ORIGINS_ACCOUNT, &serialized)
+            .map_err(|error| format!("The paired origins list cannot be stored. Check the keychain: {error}"))
+    }
+
+    fn read_keychain(&self, account: &str) -> keyring::Result<String> {
         #[cfg(test)]
-        if self.test_secrets.is_some() {
+        if let Some(values) = &self.test_keychain {
+            return values
+                .lock()
+                .expect("test keychain")
+                .get(account)
+                .cloned()
+                .ok_or(keyring::Error::NoEntry);
+        }
+        keychain_entry(KEYRING_SERVICE, account)?.get_password()
+    }
+
+    fn write_keychain(&self, account: &str, value: &str) -> keyring::Result<()> {
+        #[cfg(test)]
+        if let Some(values) = &self.test_keychain {
+            values.lock().expect("test keychain").insert(account.to_owned(), value.to_owned());
             return Ok(());
         }
-        store_paired_origins_in_keychain(origins)
+        keychain_entry(KEYRING_SERVICE, account)?.set_password(value)
+    }
+
+    fn delete_secret(&self, origin: &str) -> Result<(), String> {
+        #[cfg(test)]
+        if let Some(values) = &self.test_keychain {
+            values.lock().expect("test keychain").remove(origin);
+            return Ok(());
+        }
+        keychain_entry(KEYRING_SERVICE, origin)
+            .and_then(|entry| entry.delete_credential())
+            .map_err(|error| format!("The pairing secret cannot be removed. Check the keychain: {error}"))
     }
 
     /// Get a pending pairing by ID (for the companion UI to display the code).
@@ -538,7 +542,7 @@ impl PairingState {
 
     /// Remove pairing for a specific origin.
     pub fn unpair(&self, origin: &str) -> Result<(), String> {
-        self.unpair_with(origin, store_paired_origins_in_keychain, delete_secret_from_keychain)
+        self.unpair_with(origin, |origins| self.store_origins(origins), |origin| self.delete_secret(origin))
     }
 
     fn unpair_with(
@@ -600,50 +604,17 @@ fn compute_pairing_code(nonce_browser: &[u8], nonce_companion: &[u8]) -> String 
 
 // ─── Keychain operations ─────────────────────────────────────────────────────
 
-/// Store a pairing secret in the OS keychain.
-fn store_secret_in_keychain(origin: &str, secret: &str) -> Result<(), String> {
-    let entry = keyring::Entry::new(KEYRING_SERVICE, origin).map_err(|e| format!("Keyring entry creation failed: {e}"))?;
-    entry
-        .set_password(secret)
-        .map_err(|e| format!("Keyring set_password failed: {e}"))?;
-    Ok(())
-}
-
-/// Persist the list of paired origins in the OS keychain.
-fn store_paired_origins_in_keychain(origins: &[String]) -> Result<(), String> {
-    let entry =
-        keyring::Entry::new(KEYRING_SERVICE, KEYRING_PAIRED_ORIGINS_ACCOUNT).map_err(|e| format!("Keyring entry creation failed: {e}"))?;
-    let serialized = serde_json::to_string(origins).map_err(|e| format!("Failed to serialize paired origins: {e}"))?;
-    entry
-        .set_password(&serialized)
-        .map_err(|e| format!("Keyring set_password failed: {e}"))?;
-    Ok(())
-}
-
-/// Load the persisted list of paired origins from the OS keychain.
-fn load_paired_origins_from_keychain() -> Result<Vec<String>, String> {
-    let entry =
-        keyring::Entry::new(KEYRING_SERVICE, KEYRING_PAIRED_ORIGINS_ACCOUNT).map_err(|e| format!("Keyring entry creation failed: {e}"))?;
-    let serialized = match entry.get_password() {
-        Ok(value) => value,
-        Err(keyring::Error::NoEntry) => return Ok(Vec::new()),
-        Err(e) => return Err(format!("Keyring get_password failed: {e}")),
-    };
-
-    serde_json::from_str(&serialized).map_err(|e| format!("Failed to deserialize paired origins: {e}"))
-}
-
-/// Retrieve a pairing secret from the OS keychain.
-fn get_secret_from_keychain(origin: &str) -> Result<String, String> {
-    let entry = keyring::Entry::new(KEYRING_SERVICE, origin).map_err(|e| format!("Keyring entry creation failed: {e}"))?;
-    entry.get_password().map_err(|e| format!("Keyring get_password failed: {e}"))
-}
-
-/// Delete a pairing secret from the OS keychain.
-#[allow(dead_code)]
-fn delete_secret_from_keychain(origin: &str) -> Result<(), String> {
-    let entry = keyring::Entry::new(KEYRING_SERVICE, origin).map_err(|e| format!("Keyring entry creation failed: {e}"))?;
-    entry.delete_credential().map_err(|e| format!("Keyring delete failed: {e}"))
+fn keychain_entry(service: &str, account: &str) -> keyring::Result<keyring_core::Entry> {
+    #[cfg(target_os = "linux")]
+    {
+        // Match the target attribute that keyring v3 wrote to the default collection.
+        let store: std::sync::Arc<keyring_core::CredentialStore> = zbus_secret_service_keyring_store::Store::new()?;
+        keyring_core::Entry::new_in_store_with_modifiers(&store, service, account, &HashMap::from([("target", "default")]))
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        keyring::Entry::new(service, account).map(|entry| entry.inner)
+    }
 }
 
 /// Generate a single random byte using a simple entropy source.
@@ -773,7 +744,6 @@ mod tests {
 
     #[test]
     fn concurrent_pairing_and_unpairing_preserve_new_authority() {
-        keyring::set_default_credential_builder(keyring::mock::default_credential_builder());
         let pairing = Arc::new(PairingState::new_with_limits(Duration::ZERO, 1));
         let first = "https://first.example";
         let second = "https://second.example";
@@ -813,7 +783,6 @@ mod tests {
 
     #[test]
     fn migration_repairs_missing_authority_from_most_recent_pairing() {
-        keyring::set_default_credential_builder(keyring::mock::default_credential_builder());
         let pairing = PairingState::new_with_limits(Duration::ZERO, 1);
         pairing.record_verified_origin("https://first.example", VerifiedOriginRecordReason::PairingCompleted);
         pairing.record_verified_origin("https://second.example", VerifiedOriginRecordReason::PairingCompleted);
@@ -824,5 +793,67 @@ mod tests {
             pairing.settings_authority().unwrap().origin.as_deref(),
             Some("https://second.example")
         );
+    }
+
+    #[test]
+    fn startup_does_not_replace_an_unreadable_paired_origins_list() {
+        let pairing = PairingState::new_with_memory_keychain();
+        let invalid_list = "[\"https://first.example\"";
+        pairing.write_keychain(KEYRING_PAIRED_ORIGINS_ACCOUNT, invalid_list).unwrap();
+
+        assert!(pairing.load_from_keychain().unwrap_err().contains("cannot be decoded"));
+        assert_eq!(pairing.read_keychain(KEYRING_PAIRED_ORIGINS_ACCOUNT).unwrap(), invalid_list);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_keychain_reads_updates_and_removes_v3_pairing_records() {
+        use windows::core::{PCWSTR, PWSTR};
+        use windows::Win32::Foundation::ERROR_NOT_FOUND;
+        use windows::Win32::Security::Credentials::{CredDeleteW, CredWriteW, CREDENTIALW, CRED_PERSIST_ENTERPRISE, CRED_TYPE_GENERIC};
+
+        struct TestCredential(Vec<u16>);
+
+        impl Drop for TestCredential {
+            fn drop(&mut self) {
+                if let Err(error) = unsafe { CredDeleteW(PCWSTR(self.0.as_ptr()), CRED_TYPE_GENERIC, None) } {
+                    if error.code() != ERROR_NOT_FOUND.to_hresult() {
+                        warn!("Could not remove the Windows keychain test record: {error}");
+                    }
+                }
+            }
+        }
+
+        let service = format!("{KEYRING_SERVICE}-compat-test-{}", Uuid::new_v4());
+        let windows_password = |value: &str| -> Vec<u8> { value.encode_utf16().flat_map(u16::to_le_bytes).collect() };
+        for (account, value) in [
+            ("https://first.example", "fixture-pairing-secret"),
+            (KEYRING_PAIRED_ORIGINS_ACCOUNT, "[\"https://first.example\"]"),
+            (KEYRING_SETTINGS_AUTHORITY_ACCOUNT, "\"https://first.example\""),
+        ] {
+            // Seed the generic credential name and UTF-16LE blob written by keyring v3.
+            let mut target: Vec<_> = format!("{account}.{service}").encode_utf16().chain([0]).collect();
+            let mut username: Vec<_> = account.encode_utf16().chain([0]).collect();
+            let mut blob = windows_password(value);
+            let credential = CREDENTIALW {
+                Type: CRED_TYPE_GENERIC,
+                TargetName: PWSTR(target.as_mut_ptr()),
+                UserName: PWSTR(username.as_mut_ptr()),
+                CredentialBlobSize: blob.len().try_into().unwrap(),
+                CredentialBlob: blob.as_mut_ptr(),
+                Persist: CRED_PERSIST_ENTERPRISE,
+                ..Default::default()
+            };
+            unsafe { CredWriteW(&credential, 0) }.expect("seed v3 credential for the current Windows user");
+            let _cleanup = TestCredential(target);
+
+            let entry = keychain_entry(&service, account).unwrap();
+            assert_eq!(entry.get_password().unwrap(), value);
+            let updated = format!("{value}\n");
+            entry.set_password(&updated).unwrap();
+            assert_eq!(entry.get_secret().unwrap(), windows_password(&updated));
+            entry.delete_credential().unwrap();
+            assert!(matches!(entry.get_password(), Err(keyring::Error::NoEntry)));
+        }
     }
 }

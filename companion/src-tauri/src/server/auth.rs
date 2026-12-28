@@ -16,7 +16,7 @@ use axum::http::Request;
 use axum::http::Uri;
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use log::warn;
 use serde::Deserialize;
 use sha2::Sha256;
@@ -348,7 +348,7 @@ mod tests {
         is_allowed_browser_origin_for_cors, is_legacy_browser_signature, is_loopback_dev_origin, normalize_browser_origin,
         signature_payload,
     };
-    use hmac::{Hmac, Mac};
+    use hmac::{Hmac, KeyInit, Mac};
     use sha2::Sha256;
 
     #[test]

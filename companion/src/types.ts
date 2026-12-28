@@ -38,13 +38,7 @@ export interface PendingAppPickerRequest {
 
 export type NativeEditOverallStatus = "needs_attention" | "syncing" | "waiting" | "watching" | "ready";
 export type NativeEditSessionState =
-  | "watching"
-  | "sync_complete"
-  | "waiting_to_sync"
-  | "syncing"
-  | "needs_attention"
-  | "not_watching"
-  | "removed";
+  "watching" | "sync_complete" | "waiting_to_sync" | "syncing" | "needs_attention" | "not_watching" | "removed";
 export type NativeEditObservation = "watching" | "not_watching";
 export type NativeEditSyncPhase = "idle" | "capturing" | "publishing" | "needs_attention";
 export type NativeEditAttentionReason =

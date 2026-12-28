@@ -129,6 +129,38 @@ p {
   appearance: none;
 }
 
+.dialog-btn--ghost,
+.app-picker__btn:not(.app-picker__btn--primary),
+.preferences__action-btn--secondary,
+.preferences__confirm-btn--ghost,
+.pairing-request__secondary-btn {
+  background: var(--companion-btn-secondary-bg);
+  border-color: var(--companion-btn-secondary-border);
+  color: var(--text-primary, #1f262b);
+}
+
+.dialog-btn--primary,
+.app-picker__btn--primary,
+.preferences__action-btn--primary,
+.pairing-request__primary-btn,
+.btn-primary,
+.preferences__confirm-btn:not(:where(.preferences__confirm-btn--ghost, .preferences__confirm-btn--danger)) {
+  background: var(--accent-color, #f4c430);
+  border-color: var(--accent-color, #f4c430);
+  color: var(--primary-contrast, #1f262b);
+  --companion-btn-shadow-rest: var(--companion-btn-primary-shadow-rest);
+  --companion-btn-shadow-hover: var(--companion-btn-primary-shadow-hover);
+}
+
+.dialog-btn--danger,
+.preferences__confirm-btn--danger,
+.preferences__server-remove-btn,
+.btn-secondary {
+  background: var(--companion-btn-danger-bg);
+  border-color: var(--companion-btn-danger-border);
+  color: var(--danger-text, #991b1b);
+}
+
 .dialog-btn:disabled,
 .app-picker__btn:disabled,
 .preferences__action-btn:disabled,
@@ -157,6 +189,32 @@ p {
   box-shadow: var(--companion-btn-shadow-hover);
 }
 
+.dialog-btn--ghost:focus-visible,
+.app-picker__btn:not(.app-picker__btn--primary):focus-visible,
+.preferences__action-btn--secondary:focus-visible,
+.preferences__confirm-btn--ghost:focus-visible,
+.pairing-request__secondary-btn:focus-visible {
+  background: var(--companion-btn-secondary-bg-focus);
+  border-color: var(--companion-btn-secondary-border);
+}
+
+.dialog-btn--primary:focus-visible,
+.app-picker__btn--primary:focus-visible,
+.preferences__action-btn--primary:focus-visible,
+.pairing-request__primary-btn:focus-visible,
+.btn-primary:focus-visible,
+.preferences__confirm-btn:not(:where(.preferences__confirm-btn--ghost, .preferences__confirm-btn--danger)):focus-visible {
+  box-shadow: var(--companion-btn-shadow-hover);
+}
+
+.dialog-btn--danger:focus-visible,
+.preferences__confirm-btn--danger:focus-visible,
+.preferences__server-remove-btn:focus-visible,
+.btn-secondary:focus-visible {
+  background: var(--companion-btn-danger-bg-focus);
+  border-color: var(--companion-btn-danger-border);
+}
+
 .dialog-btn:focus:not(:focus-visible),
 .app-picker__btn:focus:not(:focus-visible),
 .preferences__action-btn:focus:not(:focus-visible),
@@ -169,16 +227,6 @@ p {
   outline: none;
 }
 
-.dialog-btn--ghost,
-.app-picker__btn:not(.app-picker__btn--primary),
-.preferences__action-btn--secondary,
-.preferences__confirm-btn--ghost,
-.pairing-request__secondary-btn {
-  background: var(--companion-btn-secondary-bg);
-  border-color: var(--companion-btn-secondary-border);
-  color: var(--text-primary, #1f262b);
-}
-
 .dialog-btn--ghost:hover:not(:disabled),
 .app-picker__btn:not(.app-picker__btn--primary):hover:not(:disabled),
 .preferences__action-btn--secondary:hover:not(:disabled),
@@ -188,55 +236,15 @@ p {
   border-color: var(--companion-btn-secondary-border);
 }
 
-.dialog-btn--ghost:focus-visible,
-.app-picker__btn:not(.app-picker__btn--primary):focus-visible,
-.preferences__action-btn--secondary:focus-visible,
-.preferences__confirm-btn--ghost:focus-visible,
-.pairing-request__secondary-btn:focus-visible {
-  background: var(--companion-btn-secondary-bg-focus);
-  border-color: var(--companion-btn-secondary-border);
-}
-
-.dialog-btn--primary,
-.app-picker__btn--primary,
-.preferences__action-btn--primary,
-.pairing-request__primary-btn,
-.btn-primary,
-.preferences__confirm-btn:not(.preferences__confirm-btn--ghost):not(.preferences__confirm-btn--danger) {
-  background: var(--accent-color, #f4c430);
-  border-color: var(--accent-color, #f4c430);
-  color: var(--primary-contrast, #1f262b);
-  --companion-btn-shadow-rest: var(--companion-btn-primary-shadow-rest);
-  --companion-btn-shadow-hover: var(--companion-btn-primary-shadow-hover);
-}
-
 .dialog-btn--primary:hover:not(:disabled),
 .app-picker__btn--primary:hover:not(:disabled),
 .preferences__action-btn--primary:hover:not(:disabled),
 .pairing-request__primary-btn:hover:not(:disabled),
 .btn-primary:hover:not(:disabled),
-.preferences__confirm-btn:not(.preferences__confirm-btn--ghost):not(.preferences__confirm-btn--danger):hover:not(:disabled) {
+.preferences__confirm-btn:not(:where(.preferences__confirm-btn--ghost, .preferences__confirm-btn--danger)):hover:not(:disabled) {
   background: var(--accent-dark, #d4a020);
   border-color: var(--accent-dark, #d4a020);
   box-shadow: var(--companion-btn-shadow-hover);
-}
-
-.dialog-btn--primary:focus-visible,
-.app-picker__btn--primary:focus-visible,
-.preferences__action-btn--primary:focus-visible,
-.pairing-request__primary-btn:focus-visible,
-.btn-primary:focus-visible,
-.preferences__confirm-btn:not(.preferences__confirm-btn--ghost):not(.preferences__confirm-btn--danger):focus-visible {
-  box-shadow: var(--companion-btn-shadow-hover);
-}
-
-.dialog-btn--danger,
-.preferences__confirm-btn--danger,
-.preferences__server-remove-btn,
-.btn-secondary {
-  background: var(--companion-btn-danger-bg);
-  border-color: var(--companion-btn-danger-border);
-  color: var(--danger-text, #991b1b);
 }
 
 .dialog-btn--danger:hover:not(:disabled),
@@ -244,14 +252,6 @@ p {
 .preferences__server-remove-btn:hover:not(:disabled),
 .btn-secondary:hover:not(:disabled) {
   background: var(--companion-btn-danger-bg-hover);
-  border-color: var(--companion-btn-danger-border);
-}
-
-.dialog-btn--danger:focus-visible,
-.preferences__confirm-btn--danger:focus-visible,
-.preferences__server-remove-btn:focus-visible,
-.btn-secondary:focus-visible {
-  background: var(--companion-btn-danger-bg-focus);
   border-color: var(--companion-btn-danger-border);
 }
 

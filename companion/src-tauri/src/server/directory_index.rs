@@ -558,7 +558,7 @@ fn sqlite_failure_fields(error: &rusqlite::Error) -> (&'static str, i32) {
                 rusqlite::ErrorCode::OperationInterrupted => "directory_query_cancelled",
                 _ => "directory_transaction_failed",
             },
-            code.extended_code,
+            code.extended_code.get(),
         ),
         _ => ("directory_transaction_failed", 0),
     }
@@ -4027,7 +4027,7 @@ mod tests {
         assert!(matches!(
             index.repair_fts_batch(),
             Err(IndexError::Sql(rusqlite::Error::SqliteFailure(code, _)))
-                if code.extended_code == rusqlite::ffi::SQLITE_IOERR_WRITE
+                if code.extended_code.get() == rusqlite::ffi::SQLITE_IOERR_WRITE
         ));
         let changes_after: i64 = index.writer.query_row("SELECT total_changes()", [], |row| row.get(0)).unwrap();
         assert!(

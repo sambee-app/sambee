@@ -41,9 +41,7 @@ export type PaneId = "left" | "right";
 /** Whether the file browser shows one or two panes. */
 export type PaneMode = "single" | "dual";
 export type CompanionNativeOpenFeedback =
-  | { kind: "success" }
-  | { kind: "unavailable"; message: string }
-  | { kind: "error"; reason: string };
+  { kind: "success" } | { kind: "unavailable"; message: string } | { kind: "error"; reason: string };
 
 export interface ViewInfo {
   connectionId?: string;
@@ -172,9 +170,7 @@ export interface VirtualRouteLocation {
 // ============================================================================
 
 export type CatalogConnectionStatus =
-  | { status: "ready" }
-  | { status: "pending" }
-  | { status: "failed"; error: string; onRetry: () => void };
+  { status: "ready" } | { status: "pending" } | { status: "failed"; error: string; onRetry: () => void };
 
 /** Configuration for the useFileBrowserPane hook. */
 export interface UseFileBrowserPaneConfig {

@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use notify::{
     event::{CreateKind, ModifyKind, RemoveKind, RenameMode},
-    Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher,
+    Config, Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher,
 };
 #[cfg(test)]
 use rusqlite::Connection;
@@ -1230,11 +1230,11 @@ impl LocalSource {
 
     fn with_volume(root_path: PathBuf, namespace: &Path, mut evidence: VolumeEvidence) -> Arc<Self> {
         let session = uuid::Uuid::new_v4().to_string();
-        let source_id = format!("{:x}", Sha256::digest(root_path.as_os_str().as_encoded_bytes()));
+        let source_id = hex::encode(Sha256::digest(root_path.as_os_str().as_encoded_bytes()));
         let verification_jitter = Sha256::digest(session.as_bytes())[0];
         let identity =
             json!({"kind": "local", "root": hex::encode(root_path.as_os_str().as_encoded_bytes()), "volume": evidence.index_volume()});
-        let filename = format!("{:x}.sqlite3", Sha256::digest(identity.to_string().as_bytes()));
+        let filename = format!("{}.sqlite3", hex::encode(Sha256::digest(identity.to_string().as_bytes())));
         let mut index_path = namespace.join(filename);
         if !index_path.exists() || cfg!(target_os = "linux") && !evidence.separate_mount {
             if let Some((path, previous)) = Self::retained_boundary(namespace, &root_path, &evidence) {
@@ -1620,15 +1620,50 @@ impl LocalSource {
         self.watcher_reconciling.store(true, Ordering::Release);
         let weak = Arc::downgrade(self);
         let register = |mode| -> Result<RecommendedWatcher, notify::Error> {
+            enum Registration {
+                Starting,
+                Incomplete(notify::Error),
+                Active,
+                Rejected,
+            }
+
             let weak = weak.clone();
-            let mut watcher = notify::recommended_watcher(move |event| {
-                if let Some(source) = weak.upgrade() {
+            let registration = Arc::new(Mutex::new(Registration::Starting));
+            let callback_registration = Arc::clone(&registration);
+            let mut watcher = RecommendedWatcher::new(
+                move |event| {
+                    let Some(source) = weak.upgrade() else { return };
+                    let Ok(mut state) = callback_registration.lock() else {
+                        let _ = source.lose_watcher();
+                        return;
+                    };
+                    match *state {
+                        // notify can report a child failure to the callback before watch() returns Ok.
+                        Registration::Starting => {
+                            if let Err(error) = event {
+                                *state = Registration::Incomplete(error);
+                            }
+                            return;
+                        }
+                        Registration::Incomplete(_) | Registration::Rejected => return,
+                        Registration::Active => {}
+                    }
+                    drop(state);
                     if source.observe(event).is_err() {
                         let _ = source.lose_watcher();
                     }
-                }
-            })?;
+                },
+                Config::default().with_follow_symlinks(false),
+            )?;
             watcher.watch(&self.root_path, mode)?;
+            let mut state = registration
+                .lock()
+                .map_err(|_| notify::Error::generic("Directory watcher registration state is unavailable."))?;
+            match std::mem::replace(&mut *state, Registration::Rejected) {
+                Registration::Starting => *state = Registration::Active,
+                Registration::Incomplete(error) => return Err(error),
+                _ => return Err(notify::Error::generic("Directory watcher registration is already complete.")),
+            }
             Ok(watcher)
         };
         match register(RecursiveMode::Recursive) {
@@ -6920,7 +6955,10 @@ mod tests {
         let manager = LocalDirectoryManager::new_without_maintenance(temporary.path().join("private")).unwrap();
         let source = LocalSource::new(root, manager.storage_directory());
         source.scan(&manager.budget).unwrap();
-        assert!(lock(&source.watcher).unwrap().is_some());
+        assert_eq!(
+            lock(&source.watcher).unwrap().as_ref().unwrap().watched_paths().unwrap(),
+            [notify::WatchedPath::new(source.root_path.clone(), RecursiveMode::NonRecursive)]
+        );
         assert!(!source.monitoring_healthy().unwrap());
         assert!(!lock(&source.observations).unwrap().recovery_required);
         assert_eq!(lock(&source.status).unwrap().index_status.as_ref().unwrap().coverage, "partial");

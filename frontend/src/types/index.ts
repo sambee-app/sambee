@@ -94,11 +94,7 @@ export type AdminUserDirectoryState = "active" | "disabled" | "expired" | "expir
 export type AdminUserDirectoryAuthentication = "password" | "oidc" | "password_and_oidc" | "unavailable";
 export type AdminUserDirectoryOidcState = "linked" | "pending" | "unlinked";
 export type AdminUserDirectoryRoleSource =
-  | "local_assignment"
-  | "individual_override"
-  | "oidc_default"
-  | "oidc_groups"
-  | "awaiting_oidc_sign_in";
+  "local_assignment" | "individual_override" | "oidc_default" | "oidc_groups" | "awaiting_oidc_sign_in";
 export type AdminUserDirectorySort =
   | "username"
   | "role"
@@ -274,8 +270,7 @@ export interface AdvancedSystemSettings {
 }
 
 export type AdvancedSystemSettingsUpdate =
-  | { field: string; value: number }
-  | { field: "image_viewer.conversion_preference"; value: ImageConversionPreference };
+  { field: string; value: number } | { field: "image_viewer.conversion_preference"; value: ImageConversionPreference };
 
 export type FileSearchExclusionCategory = "images" | "temporary_backup";
 
@@ -577,14 +572,7 @@ export interface ArchiveDirectoryListing {
 export type ArchiveOperationKind = "create" | "extract";
 export type ArchiveContractVersion = "v2";
 export type ArchiveOperationPhase =
-  | "prepared"
-  | "accepted"
-  | "streaming"
-  | "awaiting_user_decision"
-  | "verifying"
-  | "completed"
-  | "cancelled"
-  | "failed";
+  "prepared" | "accepted" | "streaming" | "awaiting_user_decision" | "verifying" | "completed" | "cancelled" | "failed";
 
 export interface ArchiveOperationPrepare {
   contract_version: ArchiveContractVersion;
@@ -633,15 +621,7 @@ export interface ArchiveCompanionSession {
 }
 
 export type ArchiveExtractionDecisionAction =
-  | "skip"
-  | "skip_all"
-  | "replace"
-  | "replace_all"
-  | "replace_older"
-  | "rename"
-  | "retry"
-  | "ignore"
-  | "cancel";
+  "skip" | "skip_all" | "replace" | "replace_all" | "replace_older" | "rename" | "retry" | "ignore" | "cancel";
 
 /** Canonical local-drive target returned before activating a local entry. */
 export interface LocalActivationResolution {

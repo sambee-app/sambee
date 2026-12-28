@@ -162,7 +162,7 @@ pub(crate) mod windows {
             set_attributes(&file, if writable == 0 { FILE_ATTRIBUTE_NORMAL.0 } else { writable })?;
         }
 
-        let removal = set_file_information(&file, FileDispositionInfo, &FILE_DISPOSITION_INFO { DeleteFile: true });
+        let removal = set_file_information(&file, FileDispositionInfo, &FILE_DISPOSITION_INFO { DeleteFile: 1 });
         if let Err(error) = removal {
             if read_only {
                 if let Err(restore) = set_attributes(&file, current) {

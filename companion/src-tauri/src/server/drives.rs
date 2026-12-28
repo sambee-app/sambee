@@ -276,8 +276,8 @@ pub(super) fn volume_evidence(root: &Path) -> std::io::Result<VolumeEvidence> {
                 (Ok(()), Ok(hotplug)) if returned as usize >= size_of::<STORAGE_DEVICE_DESCRIPTOR>() => {
                     let descriptor = unsafe { &*buffer.as_ptr().cast::<STORAGE_DEVICE_DESCRIPTOR>() };
                     evidence.class = if [BusTypeUsb, BusTypeSd, BusTypeMmc].contains(&descriptor.BusType)
-                        || hotplug.DeviceHotplug
-                        || hotplug.MediaRemovable
+                        || hotplug.DeviceHotplug != 0
+                        || hotplug.MediaRemovable != 0
                     {
                         DriveType::Removable
                     } else {
