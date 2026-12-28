@@ -824,8 +824,8 @@ pub fn run() {
 
             // Start the local companion HTTP server with shared pairing state
             let pairing_state = app.state::<Arc<PairingState>>().inner().clone();
-            pairing_state.load_from_keychain();
-            server::start_server(app.handle().clone(), pairing_state, localization_state);
+            let pairing_load = pairing_state.load_from_keychain();
+            server::start_server(app.handle().clone(), pairing_state, localization_state, pairing_load);
 
             // Process deep-link if app was cold-started via a URI
             if let Ok(Some(urls)) = app.deep_link().get_current() {

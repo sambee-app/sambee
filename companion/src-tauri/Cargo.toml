@@ -46,9 +46,10 @@ tower-http = { version = "0.7", features = ["cors"] }
 hmac = "0.13"
 sha2 = "0.11"
 hex = "0.4"
-keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service"] }
+keyring = "4.2.0"
+keyring-core = "1"
 tokio-util = { version = "0.7", features = ["io", "io-util"] }
-notify = "8"
+notify = "9.0.1"
 zip = { version = "9.10.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 bzip2 = "0.6"
 flate2 = { version = "1.2.0", default-features = false, features = ["zlib-rs"] }
@@ -83,11 +84,15 @@ windows = { version = "0.101", features = [
 ] }
 png = "0.18"
 
+[target.'cfg(windows)'.dev-dependencies]
+windows = { version = "0.101", features = ["Win32_Security_Credentials"] }
+
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 rust-ini = "=0.21.3"
+zbus-secret-service-keyring-store = { version = "1", features = ["crypto-rust"] }
 
 [profile.release]
 strip = true

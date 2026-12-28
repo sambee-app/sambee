@@ -106,9 +106,9 @@ pub struct AppState {
 /// `127.0.0.1:21549` (localhost only — no remote access).
 ///
 /// Designed to be called from the Tauri `setup()` hook.
-pub fn start_server(app: AppHandle, pairing: Arc<PairingState>, localization: Arc<LocalizationState>) {
+pub fn start_server(app: AppHandle, pairing: Arc<PairingState>, localization: Arc<LocalizationState>, pairing_load: Result<(), String>) {
     tauri::async_runtime::spawn(async {
-        if let Err(e) = run_server(app, pairing, localization).await {
+        if let Err(e) = run_server(app, pairing, localization, pairing_load).await {
             error!("Local API server failed: {e}");
         }
     });
@@ -118,6 +118,7 @@ async fn run_server(
     app: AppHandle,
     pairing: Arc<PairingState>,
     localization: Arc<LocalizationState>,
+    pairing_load: Result<(), String>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     archive::cleanup_stale_temporary_archive_downloads()?;
     let namespace = app.path().app_cache_dir()?.join("directory-index").join("sqlite");
@@ -134,9 +135,16 @@ async fn run_server(
     let directory_policy = directory_policy::DirectoryPolicyState::open(policy_namespace, &directory_indexes)
         .map_err(|_| std::io::Error::other("Approved directory policy storage is unavailable. Correct private configuration storage."))?;
     app.manage(Arc::clone(&directory_policy));
-    if let Err(error) = directory_policy.restore_managed(&app, &pairing, &localization).await {
+    let managed_restore = match pairing_load {
+        Ok(()) => directory_policy
+            .restore_managed(&app, &pairing, &localization)
+            .await
+            .map_err(|error| error.to_string()),
+        Err(error) => Err(error),
+    };
+    if let Err(error) = managed_restore {
         log::warn!("Managed settings could not be restored; local search remains available: {error}");
-        if let Err(record_error) = directory_policy.record_settings_error(error.to_string()) {
+        if let Err(record_error) = directory_policy.record_settings_error(error) {
             log::warn!("Settings recovery failure could not be recorded: {record_error}");
         }
     }
