@@ -27,6 +27,7 @@ Status: approved direction, not started. Decisions that still need a review are 
 | Collaboration | No simultaneous editing, presence, or comments. |
 | Commands | Add property, tag, and alias through `Ctrl+P`. There is no `Ctrl+;` shortcut. |
 | Saving view changes | Never automatic. The user selects **Save view**. |
+| Unsaved changes | Same question as in the Markdown editor: Save, Discard, or Cancel. Exceptions are in [Unsaved changes](#unsaved-changes). |
 | macOS | The first release does not open bases on macOS local drives. SMB shares work on a Mac. See [Platform support](#platform-support). |
 
 ### Not in scope
@@ -135,7 +136,9 @@ The root sets which files a base can see and where wikilinks start. The rule is 
 2. Stop at the first folder that contains an `.obsidian` folder or the file `.sambee/collection.json`.
 3. If there is none, use the folder of the file.
 4. Never go above the connection path or the drive root.
-5. If Sambee cannot check a parent folder because access is denied, continue upward and show a notice: "Sambee could not check the folder *Clients*. The scope can be incorrect." Do not handle denied access as "no marker".
+5. If Sambee cannot list a parent folder because access is denied, stop and do not open the base. The safe scan must list each folder from the share or drive root down, so it fails in this case. Show "No access to a parent folder" from the state table. Do not handle denied access as "no marker".
+
+For documents in such a folder, links with a path and images still work. Links by name are in the state "unknown". Support for folders without list access can come later, if users need it.
 
 Users can create the Sambee marker with a command from [Phase 5](#phase-5-mark-a-collection-root). The UI always shows the current scope.
 
@@ -167,6 +170,7 @@ Rules for `read`:
 - The paths come from the browser, so do not trust them. Both backends check each path again on every request: inside the root, no dot folder, `.md` only, and no links.
 - Share read, write, and delete access while a note is open. Do this only for note reads. Archive search keeps its current mode.
 - Read up to 1 MiB of each note. Remove an incomplete character at the end and mark the note as shortened.
+- Check the size and the modified time on the open file before and after reading. Send these values with the text. If they are different, read the note once more. If they are different again, report the note as "changed during reading".
 
 **Always read the full note, up to this limit.** Do not add a mode that reads only the frontmatter. It would need separate cache entries and rules for each query, and it probably saves little time, because most notes are small. Phase 0 must confirm this.
 
@@ -189,10 +193,13 @@ Confirm these values in Phase 0.
 | Notes in one `read` request | 200 |
 | Time for one request | 120 seconds |
 | Text from one note | 1 MiB |
+| Parsed data for one base | 64 MB |
+| Parsed data for all bases in the cache | 128 MB |
+| Notes in the cache | 50,000 |
 
 The list limit is higher because a list is much cheaper than reading notes. A base with a folder filter can therefore work in a large vault, and links still start at the correct root.
 
-**A partial result must never look complete.** This applies to a stopped scan, a reached limit, unreadable notes, and shortened notes. The UI and all summaries must show that data is missing.
+**A partial result must never look complete.** This applies to a stopped scan, a reached limit, and unreadable, changed, or shortened notes. The UI and all summaries must show that data is missing.
 
 ### Platform support
 
@@ -208,9 +215,12 @@ The list limit is higher because a list is much cheaper than reading notes. A ba
 
 ### Cache
 
-- Keep parsed notes in memory only. The key is the account, connection, path, size, and modified time.
+- Keep parsed notes in memory only. The key is the account, connection, path, size, and modified time. Use the size and time from `read`, not the older values from `files`.
+- Do not store a note that changed during reading.
 - Keep the parsed data, not the full note text.
-- Keep 50,000 notes at most. Remove the collection that was not used for the longest time first. Confirm this value in Phase 0.
+- Estimate the size of the parsed data from the text that Sambee keeps, plus a fixed value for each note.
+- If the cache reaches its note or size limit, remove the collection that was not used for the longest time first.
+- If one base reaches its size limit, stop reading and show partial results.
 - Clear the cache on sign-out, account change, and access change.
 - When a base opens again, show the cached rows immediately and refresh in the background.
 - A save in Sambee removes that note from the cache.
@@ -292,7 +302,8 @@ This is the most frequent action. It must feel immediate.
 
 - Extend the existing `ViewerOrigin` in [types.ts](../frontend/src/pages/FileBrowser/types.ts) with a return target for the base. It already stays the same when a user starts or stops editing. Links from one note to another must pass it on.
 - Close returns to the base from each of these notes, also after editing. Back uses the normal browser history.
-- Keep the active view, scroll position, focused row, search, collapsed groups, and unsaved changes in `baseSessionStore`. The viewer can then close without data loss.
+- Keep the active view, scroll position, focused row, search, collapsed groups, and unsaved changes in `baseSessionStore`. The base viewer can then close without data loss while a note is open.
+- Store this data for each account, connection, and path. Remove it when the user leaves the base. Clear all data on sign-out and account change, and the data of a connection when the user loses access to it.
 - After a reload, or from a shared link to a note, there is no return target. Close then goes to the file list.
 
 ### Loading without movement
@@ -320,7 +331,10 @@ Each state says what happened and what the user can do.
 | Slow expression | "The formula *score* takes too long." | Retry, open as text |
 | Too many notes | "Results are incomplete. Sambee read 20,000 of 31,000 notes." | Explain how to add a folder filter |
 | Too many files | "Results are incomplete. This folder has more than 100,000 files." | Explain how to use a smaller collection |
+| No access to a parent folder | "Sambee cannot open this base, because it has no access to the folder *Clients*." | Open as text |
 | Unreadable notes | "3 notes could not be read." | Show list |
+| Changed notes | "2 notes changed while Sambee read them." | Refresh |
+| Too much data | "Results are incomplete. The notes in this base contain too much data." | Explain how to add a folder filter |
 | Shortened notes | "2 notes are larger than 1 MiB. Tags and links at the end can be missing." | Show list |
 | Another scan is active | "Waiting for another base on this connection." | Cancel |
 | Connection lost | "The connection was lost. These results are from 14:32." | Retry |
@@ -410,6 +424,8 @@ Goal: remove the two main risks, UX quality and scan speed, before the large wor
 - Compare reads of 64 KiB and 1 MiB, to confirm that one read size is sufficient.
 - Test browsing, file search, and a second browser tab during a scan. They must not fail or become clearly slower.
 - Measure the list request and the memory use with 100,000 files.
+- Measure the real browser memory for 20,000 parsed notes and compare it with the estimate.
+- Measure the added time for the size and time check of each note.
 - Confirm the limits and update this plan.
 
 **Exit:** the prototype is approved. If the first scan of 1,000 notes takes more than 10 seconds without added delay, decide if a persistent index must come first.
@@ -421,6 +437,8 @@ Goal: remove the two main risks, UX quality and scan speed, before the large wor
 - [Fix first](#fix-first-protect-yaml-data) already stops the preview from showing frontmatter as text.
 - In the preview, show the properties as a compact, read-only list above the document. Hide it if there are no properties. Do not print it.
 - In the editor, show the YAML as normal source text with syntax highlighting. Users change and remove properties there. Use `yamlFrontmatter` in `createMarkdownSupport`, and test that code blocks are still found and highlighted.
+- This changes the language object of the editor. A test showed that the current registration of snippet and table completion then stops in the complete document. Register completion on `markdownLanguage.data` instead. It then works in the text and stays off in the YAML. Test this with and without frontmatter.
+- Add `@codemirror/lang-yaml` to `package.json`. Today it is only installed through another package.
 
 **Command palette in the viewer**
 
@@ -465,7 +483,9 @@ Goal: remove the two main risks, UX quality and scan speed, before the large wor
 - Show each image with an `<img>` element and an object URL. Never insert SVG code into the page.
 - Load an image only when it is near the visible area, with 4 at a time at most.
 - When the document closes or changes, cancel open requests and release the object URLs.
-- Before printing, load all images and wait for them.
+- The Sambee **Print** command loads all images first. It waits 10 seconds at most, shows the progress, and has a **Cancel** button. Then it prints placeholders for missing images.
+- Printing from the browser menu cannot wait. It prints only the images that are already loaded. Document this limit.
+- Images with an `http:` or `https:` address stay as today: the browser loads them directly. Never send Sambee sign-in data to them. Use `referrerPolicy="no-referrer"`, so the other server does not get the Sambee address. This is different in a base, where Sambee does not load external images.
 - If an image fails, show a placeholder with its name and the reason. Do not move the text around it.
 
 **Exit:** the same linked documents work in Sambee and Obsidian on SMB and local drives, with spaces and special characters in the names.
@@ -482,7 +502,7 @@ This is the largest phase. Suggested pull requests:
 6. Open a note and return, with the return target and `baseSessionStore`
 7. Loading, empty, and error states, phone layout, and accessibility checks
 
-In this phase, all view changes are temporary. Users can sort, search, resize, move, and hide columns, and collapse groups. These changes last for the browser session and do not change the file. **Reset view** restores the saved view. **Open as text** is always available.
+In this phase, all view changes are temporary. Users can sort, search, resize, move, and hide columns, and collapse groups. These changes do not change the file. They stay while the user opens notes from the table, and end without a question when the user leaves the base. **Reset view** restores the saved view. **Open as text** is always available.
 
 Register the viewer in the last pull request, so users never see an incomplete feature.
 
@@ -509,25 +529,56 @@ Register the viewer in the last pull request, so users never see an incomplete f
 **Save**
 
 - Changes stay local until the user selects **Save view**. A dot shows unsaved changes. **Reset view** discards them.
-- Opening a note from the base is not leaving. Unsaved changes stay in `baseSessionStore`, and the dot is still there after the return.
-- Leaving the base, or closing the browser tab, asks for confirmation only if filters, groups, or the list of views changed. Sort and width changes do not cause a question.
 - On a read-only connection, exploration works, but Save is not shown.
+
+#### Unsaved changes
+
+Use the same rule, dialog, and texts as the Markdown editor. A base has no edit mode, so there are a few exceptions.
+
+| Action before leaving | Question? |
+|---|---|
+| Changed filters, groups, visible columns, column names, column order, or the list of views | Yes: **Save**, **Discard**, or **Cancel** |
+| Only sorted, changed column widths, searched, or collapsed groups | No. These changes end when the user leaves the base. |
+| Opened a note from the table | No. The changes stay, and Close returns to the base. |
+| Any change on a read-only connection | No. The user cannot save. |
+
+- **Save view** saves all changes of the view, also the sort order and the column widths.
+- The base viewer registers the leave question only while it is visible. An open note uses its own question for its own edits. The two questions therefore never compete for the one slot that Sambee has.
+- One handler in [FileBrowser.tsx](../frontend/src/pages/FileBrowser.tsx) warns before the browser tab closes or reloads. It checks `baseSessionStore`, so it also works while a note is open.
+- If the user leaves from an open note directly to another place, for example with a jump in the browser history, keep the changes. Show them with the dot when the base opens again.
+
+#### Save steps
+
+**Comparison version:** this is the last file content that the user has accepted. It changes only when:
+
+- the base opens
+- a save is confirmed
+- the user makes a choice in the conflict dialog. The version from the dialog then becomes the comparison version.
 
 For each save, on SMB and local drives:
 
 1. Start the shared edit session, which gets the edit lock. If another user has the lock, keep the changes and show "Base is locked" with **Retry**.
-2. Read the file again and compare it with the version that was opened.
-3. If it did not change, apply the user's changes to the YAML. Keep comments, order, and unknown keys.
-4. Write the file, read it again to confirm the content, and release the lock.
-5. Only then remove the unsaved changes. If the check fails, keep them, explain the problem, and offer **Retry**.
+2. Read the file again and compare it with the comparison version.
+3. If they are the same, apply the user's changes to the YAML. Keep comments, order, and unknown keys. Remember the complete new content as the attempted save.
+4. Write the file and read it again. If the content is correct, make it the comparison version, remove the unsaved changes, and release the lock.
+5. If the write or the check fails, keep the unsaved changes and the attempted save, release the lock, explain the problem, and offer **Retry**.
 
-If the file changed in step 2:
+**Retry** starts at step 1 and compares the file again:
+
+| File content | Action |
+|---|---|
+| Same as the attempted save | The save worked. Finish as in step 4. |
+| Same as the comparison version | Write again |
+| Anything else | Show the conflict dialog |
+
+If there is a conflict:
 
 1. Release the lock before the dialog opens. A lock must not wait for a user.
 2. Let the user choose **Use saved file** or **Keep my changes**.
 3. For **Keep my changes**, start again at step 1. Apply only the settings that the user changed to the newly saved file. All other changes from the other person stay.
-4. If the file changed again since the dialog opened, show the dialog again.
+4. Show the dialog again only if the file changed after the dialog opened.
 5. If the changed view does not exist in the saved file, add it again as a complete view.
+6. If the saved file is damaged and is not valid YAML, **Keep my changes** writes the user's complete version. The dialog must say this.
 
 Known limits, to be documented:
 
@@ -581,11 +632,14 @@ A settings dialog is not necessary, because there are no settings.
 | Engine | Imported fixtures, date and region cases, comments kept after changes, slow expressions, `this`, chained formulas, missing created time |
 | Skipped notes | For each filter fixture, the result with and without the early skip is identical |
 | Note parser | Frontmatter, tags in code blocks, CRLF, byte order mark, invalid text, duplicate names |
-| Scan | The same fixtures for Python and Rust: links, access errors, limits, stop, lost authorization, files that change during the scan, paths outside the root, dot folders, other file types, and characters at the 1 MiB limit. Also test that a save, rename, or delete works while a note is read. |
+| Scan | The same fixtures for Python and Rust: links, access errors, limits, stop, lost authorization, files that change between `files` and `read` and during a read, denied parent folders, paths outside the root, dot folders, other file types, and characters at the 1 MiB limit. Also test that a save, rename, or delete works while a note is read. |
 | Load | Browsing and search during a scan, and two browser tabs |
-| Images | Sign-in, cancel, release of object URLs, SVG, print, and failed files |
+| Memory | Notes with very large properties and many links, removal of old collections, and one base above its limit |
+| Editor | Snippet, table, and link completion with and without frontmatter, and no Markdown completion in the YAML |
+| Images | Sign-in, cancel, release of object URLs, SVG, failed files, external images, and print with a slow image |
 | Frontend | Loading rules, sort and group state, read-only connections. Return from a note after editing, after links between notes, and after a reload. |
-| Save | Lock held, lock lost, file changed once and twice, view deleted by another user, failed write, on SMB and local drives |
+| Unsaved changes | Each row of the exception table, warning on tab close while a note is open, unsaved base and unsaved note at the same time, sign-out, and account change |
+| Save | Lock held, lock lost, file changed once and twice, two saves in a row, view deleted by another user, failed write, failed check after a correct write, and a damaged file, on SMB and local drives |
 | Browser | Playwright: keyboard only, 20,000 rows, narrow widths, zoom, both themes, forced colors |
 | Compatibility | Open and save the same collection in Sambee and Obsidian. Check that Sambee changes nothing in `.obsidian`. |
 
