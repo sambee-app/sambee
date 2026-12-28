@@ -1501,9 +1501,9 @@ ruff==0.17.8 \
     --hash=sha256:e38042321446dd24bd5204cab6aac498f01565ee4710d84c0ffaa1bc092a8a24 \
     --hash=sha256:fa99ad7d33d49ef792889959f9916ca37cf4ad87f5b796a36ab0dbd3c31c1e40
     # via -r requirements-dev.txt
-smbprotocol==1.17.0 \
-    --hash=sha256:bcc27edfff7d727a7eb30424138766e1ee216ae2ffc1af03dab0448f29c4731c \
-    --hash=sha256:bd1abff5417f5af83ca516a64ab8e5acece3dbdcf58d4e5e23e47f5165a77349
+smbprotocol==1.18.0 \
+    --hash=sha256:73ff70f72b9f5276538dc499b7ee6bd4c30ab5687bb4630e31dd28c8dde1596d \
+    --hash=sha256:e365ecc5d00bc241ecd34e5e4d0c87324f41939021d8d42bc281140d3d54c7ec
     # via -r requirements.txt
 sqlalchemy==2.0.59 \
     --hash=sha256:0346ce7f48fda5bfd1963e8a204eb8de9175d562205963ba08ddfdad70953864 \

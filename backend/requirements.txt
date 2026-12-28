@@ -10,7 +10,7 @@ cryptography==51.0.1
 httpx==0.29.0
 httpx2==2.18.2
 argon2-cffi==25.1.0
-smbprotocol==1.17.0
+smbprotocol==1.18.0
 pydantic==2.14.2
 pydantic-settings==2.16.2
 python-magic==0.4.27
