@@ -104,12 +104,6 @@
   flex-shrink: 0;
 }
 
-.preferences__checkbox-row input[type="checkbox"]:focus-visible,
-.preferences__select:focus-visible {
-  outline: 2px solid var(--control-outline, #4b5563);
-  outline-offset: 2px;
-}
-
 /* ── Select ────────────────────────────────────────────────────────────── */
 
 .preferences__select {
@@ -120,6 +114,12 @@
   background: var(--bg-color, #fbf9f4);
   color: var(--text-color, #1f262b);
   cursor: pointer;
+}
+
+.preferences__checkbox-row input[type="checkbox"]:focus-visible,
+.preferences__select:focus-visible {
+  outline: 2px solid var(--control-outline, #4b5563);
+  outline-offset: 2px;
 }
 
 .preferences__error {
