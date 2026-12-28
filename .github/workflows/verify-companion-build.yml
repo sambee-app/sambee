@@ -160,7 +160,8 @@ jobs:
           $mockSigner = (Resolve-Path 'companion/scripts/mock-nsis-sign.mjs').Path.Replace('\', '/')
           $env:TAURI_NSIS_SIGN_LOG = (Resolve-Path 'companion/recovery-report').Path + '\nsis-mock-sign.log'
           $config = Get-Content $env:TAURI_CI_CONFIG -Raw | ConvertFrom-Json
-          $config.bundle.windows.signCommand = "node `"$mockSigner`" %1"
+          # Tauri splits a string command at spaces and passes quotes on literally.
+          $config.bundle.windows.signCommand = @{ cmd = 'node'; args = @($mockSigner, '%1') }
           $config | ConvertTo-Json -Depth 20 | Set-Content $env:TAURI_CI_CONFIG
 
           cd companion
