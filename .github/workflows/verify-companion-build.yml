@@ -154,6 +154,26 @@ jobs:
             --source-sha '${{ github.sha }}' --run-id '${{ github.run_id }}'
           if ($LASTEXITCODE -ne 0) { throw 'Packaged recovery smoke test failed. Inspect recovery-report.' }
 
+      - name: Verify NSIS packaging with a mock signer
+        shell: pwsh
+        run: |
+          $mockSigner = (Resolve-Path 'companion/scripts/mock-nsis-sign.mjs').Path.Replace('\', '/')
+          $env:TAURI_NSIS_SIGN_LOG = (Resolve-Path 'companion/recovery-report').Path + '\nsis-mock-sign.log'
+          $config = Get-Content $env:TAURI_CI_CONFIG -Raw | ConvertFrom-Json
+          $config.bundle.windows.signCommand = "node `"$mockSigner`" %1"
+          $config | ConvertTo-Json -Depth 20 | Set-Content $env:TAURI_CI_CONFIG
+
+          cd companion
+          npm run tauri -- build --config $env:TAURI_CI_CONFIG --target x86_64-pc-windows-msvc --features recovery-verification --bundles nsis -v
+          if ($LASTEXITCODE -ne 0) { throw 'Mock-signed NSIS package build failed.' }
+
+          $signedFiles = Get-Content -LiteralPath $env:TAURI_NSIS_SIGN_LOG
+          foreach ($file in @('sambee-companion.exe', 'System.dll', 'nsis_tauri_utils.dll')) {
+            if (-not ($signedFiles | Where-Object { [IO.Path]::GetFileName($_) -ieq $file })) {
+              throw "Mock signer did not receive $file. Inspect recovery-report/nsis-mock-sign.log."
+            }
+          }
+
       - name: Assert updater artifacts are absent
         shell: pwsh
         run: |
