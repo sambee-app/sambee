@@ -92,7 +92,7 @@ libc = "0.2"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 rust-ini = "=0.21.3"
-zbus-secret-service-keyring-store = { version = "1", features = ["crypto-rust"] }
+zbus-secret-service-keyring-store = { version = "2", features = ["crypto-rust"] }
 
 [profile.release]
 strip = true
