@@ -7,13 +7,7 @@ export type CompanionNativeEditPlatform = "windows" | "macos" | "linux" | "unsup
 export type CompanionNativeEditConnectionState = "connected" | "unpaired" | "pairing_required" | "update_required" | "unavailable";
 
 export type CompanionNativeEditSessionState =
-  | "watching"
-  | "waiting_to_sync"
-  | "syncing"
-  | "sync_complete"
-  | "needs_attention"
-  | "not_watching"
-  | "removed";
+  "watching" | "waiting_to_sync" | "syncing" | "sync_complete" | "needs_attention" | "not_watching" | "removed";
 
 export type CompanionNativeEditObservationState = "watching" | "not_watching";
 

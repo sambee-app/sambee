@@ -43,11 +43,7 @@ export type FilesystemSearchItem = {
 };
 
 export type FilesystemSearchSkipReason =
-  | "unreadable_directory"
-  | "unsafe_name"
-  | "archive_too_large"
-  | "archive_unreadable"
-  | "queue_limit";
+  "unreadable_directory" | "unsafe_name" | "archive_too_large" | "archive_unreadable" | "queue_limit";
 
 export type FilesystemSearchRecord =
   | { type: "start"; version: 1; request_id: string; limits: { max_seconds: number; max_results: number } }

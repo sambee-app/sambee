@@ -53,12 +53,7 @@ export const TOKEN_COLOR_ROLES = {
 declare const languageId: unique symbol;
 export type LanguageId = string & { readonly [languageId]: true };
 export type PlainTextReason =
-  | "unknown-language"
-  | "plain-text"
-  | "block-too-large"
-  | "nesting-depth"
-  | "loading-failure"
-  | "parsing-failure";
+  "unknown-language" | "plain-text" | "block-too-large" | "nesting-depth" | "loading-failure" | "parsing-failure";
 export type LanguageResolution = { language: LanguageId } | { reason: "unknown-language" | "plain-text" };
 export interface SyntaxRange {
   from: number;

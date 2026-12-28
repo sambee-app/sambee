@@ -3135,7 +3135,7 @@ mod tests {
     }
 
     fn set_test_path_modified_time(path: &std::path::Path, modified_at: SystemTime) {
-        filetime::set_file_mtime(path, filetime::FileTime::from_system_time(modified_at)).expect("test path timestamp should be set");
+        std::fs::set_times(path, std::fs::FileTimes::new().set_modified(modified_at)).expect("test path timestamp should be set");
     }
 
     #[derive(Deserialize)]
@@ -3397,7 +3397,7 @@ mod tests {
         for fixture in corpus.fixtures {
             let fixture_path = conformance_corpus_root().join(&fixture.name);
             let fixture_bytes = fs::read(&fixture_path).unwrap();
-            assert_eq!(format!("{:x}", Sha256::digest(&fixture_bytes)), fixture.sha256);
+            assert_eq!(hex::encode(Sha256::digest(&fixture_bytes)), fixture.sha256);
             let mut reader = LocalArchiveReader::open_pinned(&fixture_path).unwrap();
             for expected in fixture.members {
                 let entry = reader.next_entry().unwrap().expect("fixture member should exist");
@@ -3412,7 +3412,7 @@ mod tests {
                 if expected.outcome == "accepted" {
                     result.unwrap();
                     assert_eq!(
-                        format!("{:x}", Sha256::digest(&output)),
+                        hex::encode(Sha256::digest(&output)),
                         expected.member_sha256.expect("accepted member hash should exist")
                     );
                 } else {

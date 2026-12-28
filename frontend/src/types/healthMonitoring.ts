@@ -232,15 +232,7 @@ export interface HealthMonitoringSnapshot {
 }
 
 export type CompanionDriveCapacityAvailability =
-  | "available"
-  | "collecting"
-  | "unsupported"
-  | "permission_denied"
-  | "offline"
-  | "timeout"
-  | "stale"
-  | "invalid"
-  | "unavailable";
+  "available" | "collecting" | "unsupported" | "permission_denied" | "offline" | "timeout" | "stale" | "invalid" | "unavailable";
 
 export interface CompanionDriveCapacityItem {
   id: string;

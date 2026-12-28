@@ -5,8 +5,7 @@ export const SYNTAX_RESULT_PAGE_RANGES = 512;
 export const SYNTAX_WORKER_PROGRESS_TIMEOUT_MS = 30_000;
 
 export type SyntaxWorkerRequest =
-  | { type: "source"; block: number; text: string; label: CodeBlockRequest["label"]; final: boolean }
-  | { type: "ack" };
+  { type: "source"; block: number; text: string; label: CodeBlockRequest["label"]; final: boolean } | { type: "ack" };
 
 export type SyntaxWorkerResponse =
   | { type: "source-ack" }

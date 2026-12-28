@@ -972,14 +972,7 @@ export class FolderReplacedError extends Error {
 }
 
 export type DeleteFailureReason =
-  | "uncertain"
-  | "recoveryBusy"
-  | "companionUpdate"
-  | "missing"
-  | "notFile"
-  | "notFolder"
-  | "accessDenied"
-  | "failed";
+  "uncertain" | "recoveryBusy" | "companionUpdate" | "missing" | "notFile" | "notFolder" | "accessDenied" | "failed";
 
 /** Classifies a failed delete, so that each surface can show its own recovery text. */
 export function classifyDeleteFailure(

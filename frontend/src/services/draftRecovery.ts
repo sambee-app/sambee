@@ -24,8 +24,7 @@ export interface UnsavedDraftMetadata {
 }
 
 export type DraftSaveResult =
-  | { saved: true }
-  | { saved: false; reason: "no-user" | "too-large" | "storage-unavailable" | "stale-checkpoint" };
+  { saved: true } | { saved: false; reason: "no-user" | "too-large" | "storage-unavailable" | "stale-checkpoint" };
 
 export interface DraftCheckpoint {
   readonly revision: number;

@@ -26,13 +26,7 @@ const LEGACY_DIRECTORY_POLICY_ERRORS = new Set([
 ]);
 const LEGACY_LOCALIZATION_ERROR = "Localization settings are invalid. Correct the server preferences and retry.";
 export type SettingsSyncPhase =
-  | "defaults_active"
-  | "synchronized"
-  | "synchronizing"
-  | "update_required"
-  | "authority_conflict"
-  | "pairing_required"
-  | "delivery_failed";
+  "defaults_active" | "synchronized" | "synchronizing" | "update_required" | "authority_conflict" | "pairing_required" | "delivery_failed";
 export interface SettingsSyncSnapshot {
   phase: SettingsSyncPhase;
   status: CompanionSettingsStatus | null;

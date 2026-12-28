@@ -30,10 +30,7 @@ interface AppPickerEventPayload {
 
 /** Possible view states for the companion webview. */
 type ViewState =
-  | { kind: "idle" }
-  | { kind: "app-picker"; extension: string; requestId: string }
-  | { kind: "preferences" }
-  | { kind: "status" };
+  { kind: "idle" } | { kind: "app-picker"; extension: string; requestId: string } | { kind: "preferences" } | { kind: "status" };
 
 //
 // App

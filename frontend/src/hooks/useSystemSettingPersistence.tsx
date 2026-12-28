@@ -14,10 +14,7 @@ type SystemSettingCommitOptions = {
 };
 
 type FieldPersistenceResult<Update extends FieldUpdate> =
-  | { status: "completed"; update: Update }
-  | { status: "unchanged" }
-  | { status: "duplicate" }
-  | { status: "failed"; error: unknown };
+  { status: "completed"; update: Update } | { status: "unchanged" } | { status: "duplicate" } | { status: "failed"; error: unknown };
 
 class SystemSettingPersistTimeoutError extends Error {
   constructor() {

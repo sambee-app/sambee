@@ -209,8 +209,7 @@ export interface StorageArchivePreparation {
 }
 
 export type StorageArchiveExecutionContext =
-  | { mode: "direct-local"; preparation: null }
-  | { mode: "durable"; preparation: StorageArchivePreparation };
+  { mode: "direct-local"; preparation: null } | { mode: "durable"; preparation: StorageArchivePreparation };
 
 export interface ArchiveCreationOperations {
   prepareCreate?(request: StorageArchiveCreateRequest): Promise<StorageArchivePreparation>;

@@ -8147,7 +8147,7 @@ async fn promote_staged_local_file(stage: &FsPath, destination: &FsPath, replace
     }
 
     use std::os::windows::ffi::OsStrExt;
-    use windows::core::{HRESULT, PCWSTR};
+    use windows::core::PCWSTR;
     use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND};
     use windows::Win32::Storage::FileSystem::{ReplaceFileW, REPLACEFILE_WRITE_THROUGH};
 
@@ -8171,7 +8171,7 @@ async fn promote_staged_local_file(stage: &FsPath, destination: &FsPath, replace
     .await
     .map_err(|_| LocalPromotionError::OutcomeUnknown)?
     .map_err(|code| {
-        if code == HRESULT::from_win32(ERROR_FILE_NOT_FOUND.0) || code == HRESULT::from_win32(ERROR_PATH_NOT_FOUND.0) {
+        if code == ERROR_FILE_NOT_FOUND.to_hresult() || code == ERROR_PATH_NOT_FOUND.to_hresult() {
             LocalPromotionError::TargetDisappeared
         } else {
             LocalPromotionError::Io(std::io::Error::other(format!("ReplaceFileW failed: {code}")))

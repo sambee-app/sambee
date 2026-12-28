@@ -566,7 +566,7 @@ pub fn remove_verified_regular_file(target: &Path, fingerprint: &str) -> Result<
         return Err(VerifiedDeleteError::SourceChanged);
     }
 
-    let disposition = FILE_DISPOSITION_INFO { DeleteFile: true };
+    let disposition = FILE_DISPOSITION_INFO { DeleteFile: 1 };
     unsafe {
         SetFileInformationByHandle(
             handle,

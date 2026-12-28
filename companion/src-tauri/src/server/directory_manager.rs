@@ -1230,11 +1230,11 @@ impl LocalSource {
 
     fn with_volume(root_path: PathBuf, namespace: &Path, mut evidence: VolumeEvidence) -> Arc<Self> {
         let session = uuid::Uuid::new_v4().to_string();
-        let source_id = format!("{:x}", Sha256::digest(root_path.as_os_str().as_encoded_bytes()));
+        let source_id = hex::encode(Sha256::digest(root_path.as_os_str().as_encoded_bytes()));
         let verification_jitter = Sha256::digest(session.as_bytes())[0];
         let identity =
             json!({"kind": "local", "root": hex::encode(root_path.as_os_str().as_encoded_bytes()), "volume": evidence.index_volume()});
-        let filename = format!("{:x}.sqlite3", Sha256::digest(identity.to_string().as_bytes()));
+        let filename = format!("{}.sqlite3", hex::encode(Sha256::digest(identity.to_string().as_bytes())));
         let mut index_path = namespace.join(filename);
         if !index_path.exists() || cfg!(target_os = "linux") && !evidence.separate_mount {
             if let Some((path, previous)) = Self::retained_boundary(namespace, &root_path, &evidence) {

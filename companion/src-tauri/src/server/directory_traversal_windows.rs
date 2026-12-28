@@ -395,7 +395,7 @@ fn remove_empty_directory(path: &Path) -> Result<(), IndexError> {
             "The folder is on a different volume. Select it from its own drive.",
         ));
     }
-    let disposition = FILE_DISPOSITION_INFO { DeleteFile: true };
+    let disposition = FILE_DISPOSITION_INFO { DeleteFile: 1 };
     unsafe {
         SetFileInformationByHandle(
             HANDLE(directory.as_raw_handle()),
@@ -443,7 +443,7 @@ fn visit(
         let result =
             unsafe { GetFileInformationByHandleEx(HANDLE(file.as_raw_handle()), class, buffer.as_mut_ptr().cast(), native_buffer_bytes) };
         if let Err(error) = result {
-            if error.code() == windows::core::HRESULT::from_win32(ERROR_NO_MORE_FILES.0) {
+            if error.code() == ERROR_NO_MORE_FILES.to_hresult() {
                 return Ok(());
             }
             return Err(super::source_error(IndexError::Io(io::Error::from_raw_os_error(

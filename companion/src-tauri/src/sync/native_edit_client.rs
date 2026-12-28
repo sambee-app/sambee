@@ -2254,7 +2254,7 @@ mod tests {
     }
 
     fn digest(value: &str) -> NativeEditSha256 {
-        NativeEditSha256::parse(&format!("{:x}", Sha256::digest(value.as_bytes()))).unwrap()
+        NativeEditSha256::parse(&hex::encode(Sha256::digest(value.as_bytes()))).unwrap()
     }
 
     fn test_client(server_url: &str) -> NativeEditClient {

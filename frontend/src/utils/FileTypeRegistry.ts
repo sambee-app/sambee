@@ -56,9 +56,7 @@ export interface ViewerDefinition {
 }
 
 export type ViewerComponentLoadResult =
-  | { status: "loaded"; component: ViewerComponent }
-  | { status: "unsupported" }
-  | { status: "failed"; error: unknown };
+  { status: "loaded"; component: ViewerComponent } | { status: "unsupported" } | { status: "failed"; error: unknown };
 
 interface ViewerLoadErrorDiagnostics {
   errorCode?: string;
