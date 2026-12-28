@@ -365,6 +365,14 @@ def test_companion_verification_packages_are_never_signed() -> None:
     assert any(step.get("name") == "Install trusted-signing-cli" for step in release_steps)
 
 
+def test_companion_mock_signer_path_is_a_separate_argument() -> None:
+    steps = load_workflow("verify-companion-build.yml")["jobs"]["windows-x64"]["steps"]
+    mock_signing = next(step for step in steps if step.get("name") == "Verify NSIS packaging with a mock signer")
+
+    # Tauri doesn't parse quotes in a string command, so a quoted signer path can't be found.
+    assert "$config.bundle.windows.signCommand = @{ cmd = 'node'; args = @($mockSigner, '%1') }" in mock_signing["run"]
+
+
 def test_companion_recovery_verification_builds_before_smoke_and_keeps_evidence() -> None:
     workflow = load_workflow("verify-companion-build.yml")
     assert set(workflow["jobs"]) == {"change-scope", "windows-x64"}
