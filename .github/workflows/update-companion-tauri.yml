@@ -21,7 +21,8 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: write
-      pull-requests: write
+      issues: write
+      pull-requests: read
     steps:
       - name: Checkout main
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -40,23 +41,17 @@ jobs:
 
       - name: Update Tauri packages and crates
         env:
-          BODY_FILE: ${{ runner.temp }}/companion-tauri-update.md
+          VERSION_LIST_FILE: ${{ runner.temp }}/companion-tauri-versions.md
         shell: bash
         run: |
-          {
-            echo "Updates the Companion's Tauri npm packages and Rust crates together."
-            echo
-            echo "Select **Approve workflows to run** to start CI. Commits that you add here stop automatic refreshes of this pull request."
-            echo
-          } > "$BODY_FILE"
-          python3 scripts/update_companion_tauri.py >> "$BODY_FILE"
-          cat "$BODY_FILE" >> "$GITHUB_STEP_SUMMARY"
+          python3 scripts/update_companion_tauri.py > "$VERSION_LIST_FILE"
+          cat "$VERSION_LIST_FILE" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Open or refresh the pull request
+      - name: Publish the branch and the pull request link
         env:
           GH_TOKEN: ${{ github.token }}
-          BODY_FILE: ${{ runner.temp }}/companion-tauri-update.md
+          VERSION_LIST_FILE: ${{ runner.temp }}/companion-tauri-versions.md
         shell: bash
         run: |
           gh auth setup-git
-          bash .github/scripts/publish_companion_tauri_update.sh "$BODY_FILE"
+          bash .github/scripts/publish_companion_tauri_update.sh "$VERSION_LIST_FILE"

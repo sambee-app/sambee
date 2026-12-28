@@ -1,11 +1,14 @@
 import importlib.util
 import json
 import os
+import re
 import subprocess
 from pathlib import Path
 from types import ModuleType
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
+import yaml
 
 WORKSPACE = Path(__file__).parents[2]
 PUBLISH_SCRIPT = WORKSPACE / ".github/scripts/publish_companion_tauri_update.sh"
@@ -18,10 +21,13 @@ UPDATED_FILES = (
     "companion/src-tauri/Cargo.toml",
     CARGO_LOCK_PATH,
 )
-FAKE_GH = """#!/usr/bin/env bash
+NEW_ISSUE = "7"
+FAKE_GH = f"""#!/usr/bin/env bash
 echo "$*" >> "$GH_LOG"
+if [[ "$*" == *"body=@-"* ]]; then cat >> "$GH_LOG"; fi
 if [[ "$1 $2" == "pr list" ]]; then echo "$OPEN_PR"; fi
-if [[ "$1 $2" == "pr create" ]]; then exit "$CREATE_STATUS"; fi
+if [[ "$*" == *"creator="* ]]; then echo "$OPEN_ISSUE"; fi
+if [[ "$*" == *"--method POST"* ]]; then echo "{NEW_ISSUE}"; fi
 """
 
 
@@ -115,11 +121,11 @@ class Repository:
         self.checkout = root / "checkout"
         self.origin = root / "origin.git"
         self.log = root / "gh.log"
-        self.body = root / "body.md"
+        self.versions = root / "versions.md"
         self.bin = root / "bin"
         self.bin.mkdir()
         self.log.touch()
-        self.body.write_text("Changes", encoding="utf-8")
+        self.versions.write_text("- `tauri`: 1 → 2\n", encoding="utf-8")
         gh = self.bin / "gh"
         gh.write_text(FAKE_GH, encoding="utf-8")
         gh.chmod(0o755)
@@ -157,16 +163,23 @@ class Repository:
         self.git("fetch", "--quiet", "origin", UPDATE_BRANCH)
         return self.git("show", f"FETCH_HEAD:{CARGO_LOCK_PATH}")
 
-    def publish(self, open_pr: str = "", create_status: int = 0) -> subprocess.CompletedProcess[str]:
+    def publish(self, open_pr: str = "", open_issue: str = "") -> str:
         environment = os.environ | {
             "PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}",
             "GH_LOG": str(self.log),
+            "GITHUB_REPOSITORY": "sambee-app/sambee",
+            "GITHUB_SERVER_URL": "https://github.com",
             "OPEN_PR": open_pr,
-            "CREATE_STATUS": str(create_status),
+            "OPEN_ISSUE": open_issue,
         }
-        return subprocess.run(
-            ["bash", str(PUBLISH_SCRIPT), str(self.body)], cwd=self.checkout, env=environment, capture_output=True, text=True
+        result = subprocess.run(
+            ["bash", str(PUBLISH_SCRIPT), str(self.versions)], cwd=self.checkout, env=environment, capture_output=True, text=True
         )
+        assert result.returncode == 0, result.stderr
+        return result.stdout
+
+    def gh_calls(self) -> str:
+        return self.log.read_text(encoding="utf-8")
 
 
 @pytest.fixture
@@ -174,58 +187,94 @@ def repository(tmp_path: Path) -> Repository:
     return Repository(tmp_path)
 
 
-def test_publish_does_nothing_without_version_changes(repository: Repository) -> None:
-    assert repository.publish().returncode == 0
-    assert repository.log.read_text(encoding="utf-8") == ""
+def test_publish_closes_an_obsolete_issue_without_version_changes(repository: Repository) -> None:
+    repository.publish(open_issue="7")
+
+    assert "--method PATCH repos/sambee-app/sambee/issues/7 --raw-field state=closed" in repository.gh_calls()
     assert repository.remote_branch() == ""
 
 
-def test_publish_replaces_a_leftover_branch_and_opens_a_pull_request(repository: Repository) -> None:
+def test_publish_replaces_a_leftover_branch_and_links_the_pull_request_form(repository: Repository) -> None:
     repository.push_update_branch("stale\n", "maintainer@example.com")
     repository.set_lockfile("new\n")
 
-    result = repository.publish()
+    repository.publish()
 
-    assert result.returncode == 0, result.stderr
     assert repository.remote_lockfile() == "new"
-    assert "pr create --base main" in repository.log.read_text(encoding="utf-8")
+    calls = repository.gh_calls()
+    assert "pr create" not in calls
+    assert calls.index("--method POST") < calls.index(f"--method PATCH repos/sambee-app/sambee/issues/{NEW_ISSUE}")
+    assert "- `tauri`: 1 → 2" in calls
+    link = re.findall(r"\[Open the pull request\]\((\S+)\)", calls)[-1]
+    url = urlsplit(link)
+    query = parse_qs(url.query, strict_parsing=True)
+    assert url.path == f"/sambee-app/sambee/compare/main...{UPDATE_BRANCH}"
+    assert query["quick_pull"] == ["1"]
+    assert query["title"] == ["deps(companion): update Tauri packages and crates"]
+    assert query["labels"] == ["dependencies,companion,rust"]
+    assert f"Closes #{NEW_ISSUE}" in query["body"][0]
 
 
-def test_publish_refreshes_its_own_open_pull_request(repository: Repository) -> None:
+@pytest.mark.parametrize("references", [{"open_pr": "42"}, {"open_issue": "7"}, {"open_pr": "42", "open_issue": "7"}])
+def test_publish_refreshes_its_own_pending_update(repository: Repository, references: dict[str, str]) -> None:
     repository.push_update_branch("previous\n", BOT_EMAIL)
     repository.set_lockfile("new\n")
 
-    result = repository.publish(open_pr="42")
+    repository.publish(**references)
 
-    assert result.returncode == 0, result.stderr
     assert repository.remote_lockfile() == "new"
-    log = repository.log.read_text(encoding="utf-8")
-    assert "pulls/42" in log
-    assert "pr create" not in log
+    assert "--method POST" not in repository.gh_calls()
+    assert ("--method PATCH" in repository.gh_calls()) == ("open_issue" in references)
 
 
-@pytest.mark.parametrize(
-    ("content", "email", "message"),
-    [
-        ("fixed\n", "maintainer@example.com", "::warning::Pull request #42 contains commits from a maintainer"),
-        ("new\n", BOT_EMAIL, "already contains these versions"),
-    ],
-)
-def test_publish_leaves_the_open_pull_request_unchanged(repository: Repository, content: str, email: str, message: str) -> None:
-    branch = repository.push_update_branch(content, email)
+@pytest.mark.parametrize("references", [{"open_pr": "42"}, {"open_issue": "7"}])
+def test_publish_keeps_maintainer_commits_even_if_they_conflict(repository: Repository, references: dict[str, str]) -> None:
+    branch = repository.push_update_branch("fixed\n", "maintainer@example.com")
+    repository.set_lockfile("intermediate\n")
+    repository.commit("maintainer@example.com")
     repository.set_lockfile("new\n")
 
-    result = repository.publish(open_pr="42")
+    output = repository.publish(**references)
 
-    assert result.returncode == 0, result.stderr
-    assert message in result.stdout
+    assert "contains commits from a maintainer" in output
     assert repository.remote_branch() == branch
 
 
-def test_publish_explains_how_to_allow_pull_request_creation(repository: Repository) -> None:
-    repository.set_lockfile("new\n")
+def lockfile(tauri: str, unrelated: str = "1") -> str:
+    """Return two entries that are far enough apart to merge independently."""
 
-    result = repository.publish(create_status=1)
+    return "\n".join([f"tauri {tauri}", *map(str, range(10)), f"unrelated {unrelated}", ""])
 
-    assert result.returncode == 1
-    assert "Allow GitHub Actions to create and approve pull requests" in result.stderr
+
+@pytest.mark.parametrize(
+    ("main", "resolved", "refreshed"),
+    [
+        pytest.param(lockfile("1"), lockfile("3"), False, id="unchanged-main"),
+        pytest.param(lockfile("1", "2"), lockfile("3", "2"), False, id="clean-merge-gives-resolved-files"),
+        pytest.param(lockfile("2"), lockfile("3"), True, id="same-versions-but-conflict"),
+    ],
+)
+def test_publish_keeps_the_branch_only_if_its_merge_gives_the_resolved_files(
+    repository: Repository, main: str, resolved: str, refreshed: bool
+) -> None:
+    repository.set_lockfile(lockfile("1"))
+    repository.commit("maintainer@example.com")
+    branch = repository.push_update_branch(lockfile("3"), BOT_EMAIL)
+    if main != lockfile("1"):
+        repository.set_lockfile(main)
+        repository.commit("maintainer@example.com")
+    repository.set_lockfile(resolved)
+
+    repository.publish(open_pr="42", open_issue="7")
+
+    assert (repository.remote_branch() != branch) == refreshed
+    repository.git("fetch", "--quiet", "origin", UPDATE_BRANCH)
+    merged_tree = repository.git("merge-tree", "--write-tree", "main", "FETCH_HEAD")
+    assert repository.git("show", f"{merged_tree}:{CARGO_LOCK_PATH}") == resolved.strip()
+    assert "--method PATCH repos/sambee-app/sambee/issues/7" in repository.gh_calls()
+
+
+def test_update_workflow_cannot_create_or_approve_pull_requests() -> None:
+    workflow = yaml.safe_load((WORKSPACE / ".github/workflows/update-companion-tauri.yml").read_text(encoding="utf-8"))
+
+    assert workflow["jobs"]["update"]["permissions"] == {"contents": "write", "issues": "write", "pull-requests": "read"}

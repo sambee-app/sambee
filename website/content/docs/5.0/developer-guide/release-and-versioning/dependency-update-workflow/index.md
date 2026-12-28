@@ -143,18 +143,24 @@ replacement for the CI pip resolution checks.
 
 ### Companion Tauri Updates
 
-`Maintenance: Update Companion Tauri` proposes new Tauri versions each Monday. To check for updates at another time, run the workflow manually.
+`Maintenance: Update Companion Tauri` checks for new Tauri versions each Monday. To check at another time, run the workflow manually. If it finds new versions, it opens the issue **Companion: Tauri update ready**.
 
-To review its pull request:
+To apply the update:
 
-1. Select **Approve workflows to run**. GitHub doesn't start CI by itself for pull requests that a workflow creates.
-1. Check the version list in the description and the Tauri release notes.
-1. If the new versions need code changes, add commits to the pull request. The workflow then stops refreshing it, so your commits are safe.
+1. Check the version list in the issue and the Tauri release notes.
+1. Select **Open the pull request** in the issue, then create the pull request. CI starts by itself, and the merge closes the issue.
+1. If the new versions need code changes, add commits to the `automation/companion-tauri` branch.
 1. Merge after CI passes, including `Verify Companion Build`.
 
-The workflow only resolves versions; it doesn't compile the Companion. If a local build changes files in `companion/src-tauri/gen/schemas/`, commit them to the same pull request.
+The workflow only resolves versions; it doesn't compile the Companion. If a local build changes files in `companion/src-tauri/gen/schemas/`, commit them to the same branch.
 
-If the pull request conflicts with `main` and has no commits from you, run the workflow again to rebuild it.
+#### How the Branch Is Refreshed
+
+Until you merge, each run updates the branch if newer versions are available or if the branch conflicts with `main`. To repair a conflict immediately, run the workflow manually. If the pull request is already open, select **Approve workflows to run** after a refresh, because GitHub doesn't start CI by itself for changes that a workflow pushes.
+
+The workflow never overwrites your commits. As soon as the branch contains one, the workflow stops refreshing it and shows a warning in its run. This includes the merge commit that GitHub's **Update branch** button creates, so use that button only when you're ready to merge. To get newer versions after that, merge the pull request or delete the branch, then run the workflow again.
+
+#### Update Tauri Locally
 
 To make the same update locally, run this from the repository root:
 
@@ -164,10 +170,7 @@ python3 scripts/update_companion_tauri.py
 
 The script updates the npm packages and crates, moves exact pins such as `tauri-plugin-dialog`, and checks version alignment. It stays within the current major version. Upgrade to a new Tauri major version manually.
 
-If the workflow fails:
-
-- Versions don't align: One side of a Tauri release is probably not published yet. Run the workflow again later.
-- The pull request can't be created: In the repository's **Settings** > **Actions** > **General**, turn on **Allow GitHub Actions to create and approve pull requests**. An organization policy can lock this setting.
+If the workflow or the script reports that versions don't align, one side of a Tauri release is probably not published yet. Try again later.
 
 ### Container Build Pip
 

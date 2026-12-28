@@ -61,7 +61,9 @@ That split keeps routine maintenance moving while preserving deliberate review f
 
 ### Companion Tauri Updates
 
-`Maintenance: Update Companion Tauri` runs weekly and on manual dispatch. It opens or refreshes one pull request on the `automation/companion-tauri` branch.
+`Maintenance: Update Companion Tauri` runs weekly and on manual dispatch. It pushes new versions to the `automation/companion-tauri` branch and maintains one issue with a link that opens the pull request.
+
+A maintainer opens the pull request, not the workflow. That way, the repository setting **Allow GitHub Actions to create and approve pull requests** can stay off, and no additional token is needed. The workflow token can only read pull requests.
 
 Dependabot isn't suitable for these updates, for two reasons:
 
