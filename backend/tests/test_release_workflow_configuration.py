@@ -91,6 +91,25 @@ def test_dependabot_requires_coordinated_biome_updates(directory: str) -> None:
     assert {"dependency-name": "@biomejs/biome"} in npm_update["ignore"]
 
 
+@pytest.mark.parametrize(
+    ("ecosystem", "directory", "tauri_patterns"),
+    [("npm", "/companion", ["@tauri-apps/*"]), ("cargo", "/companion/src-tauri", ["tauri", "tauri-*"])],
+)
+def test_dependabot_updates_the_companion_except_tauri_versions(ecosystem: str, directory: str, tauri_patterns: list[str]) -> None:
+    configuration = yaml.safe_load((WORKSPACE / ".github/dependabot.yml").read_text(encoding="utf-8"))
+    update = next(
+        update for update in configuration["updates"] if update["package-ecosystem"] == ecosystem and update["directory"] == directory
+    )
+
+    # Dependabot silently ignores groups in an entry that joins a multi-ecosystem group.
+    assert "multi-ecosystem-group" not in update
+    assert {level for group in update["groups"].values() for level in group["update-types"]} == {"major", "minor", "patch"}
+    for pattern in tauri_patterns:
+        rule = next(rule for rule in update["ignore"] if rule["dependency-name"] == pattern)
+        # A rule without update-types would also block Dependabot security updates.
+        assert set(rule["update-types"]) == {f"version-update:semver-{level}" for level in ("major", "minor", "patch")}
+
+
 @pytest.mark.parametrize("lockfile", ["requirements.lock.txt", "requirements-dev.lock.txt"])
 def test_backend_lockfile_workflow_checks_clean_hash_locked_resolution(lockfile: str) -> None:
     workflow = load_workflow("check-backend-lockfiles.yml")

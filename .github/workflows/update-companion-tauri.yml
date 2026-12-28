@@ -1,0 +1,57 @@
+name: "Maintenance: Update Companion Tauri"
+
+# Dependabot can't update npm and Cargo together or resolve the Tauri crates as
+# a group, so .github/dependabot.yml leaves Tauri version updates to this workflow.
+
+on:
+  schedule:
+    - cron: '30 5 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: update-companion-tauri
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: read
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+
+      - name: Set up Rust toolchain
+        uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+
+      - name: Update Tauri packages and crates
+        env:
+          VERSION_LIST_FILE: ${{ runner.temp }}/companion-tauri-versions.md
+        shell: bash
+        run: |
+          python3 scripts/update_companion_tauri.py > "$VERSION_LIST_FILE"
+          cat "$VERSION_LIST_FILE" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Publish the branch and the pull request link
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION_LIST_FILE: ${{ runner.temp }}/companion-tauri-versions.md
+        shell: bash
+        run: |
+          gh auth setup-git
+          bash .github/scripts/publish_companion_tauri_update.sh "$VERSION_LIST_FILE"

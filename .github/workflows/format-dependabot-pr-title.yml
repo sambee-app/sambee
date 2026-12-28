@@ -21,17 +21,16 @@ jobs:
             const groupPrefixes = [
               [/backend-python-dev-tools group\b/, "deps-dev(pip)"],
               [/ci-docker-tools group\b/, "deps(ci)"],
-              [/companion-tauri group\b/, "deps(companion)"],
             ];
             const prefixes = [
               [/^dependabot\/(?:github_actions|gomod)\//, "deps(ci)"],
               [/^dependabot\/pip\/backend\/backend-python-dev-tools-/, "deps-dev(pip)"],
               [/^dependabot\/pip\//, "deps(pip)"],
+              [/^dependabot\/(?:npm_and_yarn|cargo)\/companion\//, "deps(companion)"],
               [/^dependabot\/(?:npm|npm_and_yarn)\//, "deps(npm)"],
               [/^dependabot\/cargo\//, "deps(cargo)"],
               [/^dependabot\/docker\/\.github\/tools\/trivy\//, "deps(ci)"],
               [/^dependabot\/docker\//, "deps(docker)"],
-              [/^dependabot\/multi-ecosystem\/companion-tauri(?:-|\/)/, "deps(companion)"],
             ];
             const pullRequests = await github.paginate(github.rest.pulls.list, {
               owner: context.repo.owner,
