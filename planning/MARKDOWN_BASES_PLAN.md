@@ -397,18 +397,54 @@ Each phase can be released on its own, except Phase 0.
 
 ### Fix first: Protect YAML data
 
-This is a small bug fix for the current version. Do it before Phase 1.
+This is a small bug fix for the current version. Do it before Phase 1, as a separate pull request. It is useful even without bases.
 
-**Problem:** the conversion of list markers and table line breaks also changes text in frontmatter. When a user edits and saves the file, the property has a different value.
+**Problem:** Sambee converts list markers and table line breaks to one common form when it opens a Markdown file. It does not recognize the YAML block at the top, so it converts the text there too:
+
+```yaml
+---
+title: Website relaunch
+note: |
+  * Important
+  3. third step
+---
+
+* First item in the document
+```
+
+| Place | Before | After | Correct? |
+|---|---|---|---|
+| Document text | `* First item` | `- First item` | Yes, this conversion is intended |
+| Property `note` | `* Important` | `- Important` | No, the stored value changes |
+| Property `note` | `3. third step` | `1. third step` | No, the number is wrong |
+
+**Effect today:**
+
+- The file changes only when a user edits and saves it. Opening it is safe.
+- Only multi-line text that looks like a list or a table is affected. Normal properties and simple YAML lists do not change.
+- With bases, the effect is larger, because they read and show these values.
 
 **Fix:**
 
-- Keep the conversion for the document text. It is intended.
-- Create one shared list of Markdown plugins with `remark-frontmatter`. Use it in all places that parse Markdown today: `markdownTableCellLineBreaks.ts`, `markdownDocumentPreviewModel.ts`, `markdownDocumentPreview.tsx`, `markdownSyntax.ts`, and `MarkdownViewer.tsx`.
+- Keep the conversion for the document text.
+- Add the package `remark-frontmatter` to `package.json`.
+- Create one shared list of Markdown plugins that includes it. Use this list in all five places that parse Markdown today:
+  - [markdownTableCellLineBreaks.ts](../frontend/src/components/Viewer/markdownTableCellLineBreaks.ts)
+  - [MarkdownViewer.tsx](../frontend/src/components/Viewer/MarkdownViewer.tsx)
+  - [markdownDocumentPreviewModel.ts](../frontend/src/utils/markdownDocumentPreviewModel.ts)
+  - [markdownDocumentPreview.tsx](../frontend/src/utils/markdownDocumentPreview.tsx)
+  - [markdownSyntax.ts](../frontend/src/utils/markdownSyntax.ts)
 - The conversion then skips frontmatter, as it already skips code blocks.
-- The prepared tree already transports YAML blocks correctly, so its protocol does not change. Add a test for this.
+- The prepared tree already transports YAML blocks correctly, so its protocol does not change.
 
-**Tests:** list markers, numbers, tables, `<br>`, comments, and aliases in YAML do not change. Lists and tables in the document text are still converted.
+**Change in the preview:** it no longer shows the properties as broken text. Until Phase 1 adds the properties list, the preview does not show them at all. They stay visible in the editor.
+
+**Tests:**
+
+- List markers, numbers, tables, `<br>`, comments, and aliases in YAML do not change.
+- Lists and tables in the document text are still converted.
+- A `---` line later in the document is still a horizontal line, not frontmatter.
+- The prepared tree and the normal parser give the same result for a file with frontmatter.
 
 **Exit:** opening, editing, and saving a file never changes its frontmatter, unless the user edits it.
 
@@ -674,6 +710,7 @@ Use the `docs-update` skill. Put the text in the version that first includes the
 
 | Phase | Documentation |
 |---|---|
+| Fix first | What's New: Sambee no longer changes property values. Developer guide: shared Markdown plugins. |
 | 1 | User guide: properties and commands. Developer guide: viewer commands. |
 | 2 | User guide: links between documents, and the macOS limit |
 | 3 | New user guide page for bases, with limits, supported systems, and differences from Obsidian. Developer guide: engine, scan contract, worker, and return target. |
