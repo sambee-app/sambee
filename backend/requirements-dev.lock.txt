@@ -493,9 +493,9 @@ faker==40.83.0 \
     --hash=sha256:0e801b48607cb527c5b8758fb69f07fd5e627ac022e86882fbfb97e7db4273dc \
     --hash=sha256:f3eccb1df45a24323b374a7a4c9a3bf2ed3cac6d22b82651a6e0f312cf662c73
     # via -r requirements-dev.txt
-fastapi==0.168.4 \
-    --hash=sha256:20f79c987662b83fffef28c71b4893335f5019638e05ab99d9da7c836bed107a \
-    --hash=sha256:93a769d406576581ac037d6f4b6a16f065b6a010f4749175a11a20506cafaf66
+fastapi==0.168.5 \
+    --hash=sha256:2abdef5085a70245d5e87ba742ef791abf14417879a9cd4471192712b967df64 \
+    --hash=sha256:7d3b4f4377ac398b9e5ccb4bce7aa51f59151b871c6589cb09d5f6ec13e49706
     # via -r requirements.txt
 greenlet==3.5.6 \
     --hash=sha256:0616b8f878098c5681fd8f0dc92d887551717402342a70f0abcbfea5f5ad8a44 \
@@ -1567,9 +1567,9 @@ sqlalchemy==2.0.59 \
     # via
     #   -r requirements.txt
     #   sqlmodel
-sqlmodel==0.0.51 \
-    --hash=sha256:7e30062167be6147d00c6ed8001e5017933ffcc382f4e63d13fe40704521c051 \
-    --hash=sha256:b47f47170c3fc0e7f44a2a10931cc400c8c26adde8eebdc54601affd14cbcd4e
+sqlmodel==0.0.52 \
+    --hash=sha256:8830ca2d7c1b92f009abebb5188beb9b29dce5738779df0f73fdc2de080122c9 \
+    --hash=sha256:e8b6f579df14dd3dc4c9621b195c81c0e086503a76b4b766bcc045c3304cfcdc
     # via -r requirements.txt
 stack-data==0.6.3 \
     --hash=sha256:836a778de4fec4dcd1dcd89ed8abff8a221f58308462e1c4aa2a3cf30148f0b9 \

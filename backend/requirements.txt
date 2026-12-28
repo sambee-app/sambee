@@ -1,8 +1,8 @@
-fastapi==0.168.4
+fastapi==0.168.5
 opentelemetry-api==1.46.2
 uvicorn[standard]==0.58.0
 python-multipart==0.0.37
-sqlmodel==0.0.51
+sqlmodel==0.0.52
 SQLAlchemy==2.0.59
 Authlib==1.10.0
 joserfc==1.8.0
