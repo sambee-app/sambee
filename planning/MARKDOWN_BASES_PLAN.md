@@ -95,7 +95,7 @@ Browser
 | `frontend/src/bases/notes/` | Read frontmatter, tags, wikilinks, Markdown links, and embeds from note text. Resolve links. |
 | `frontend/src/bases/scan/` | Scan client, limits, memory cache, and refresh |
 | `frontend/src/bases/bases.worker.ts` | Worker entry point and message protocol |
-| `frontend/src/bases/baseSessionStore.ts` | Table state and unsaved changes, kept outside the viewer |
+| `frontend/src/bases/baseSessionStore.ts` | Table state, current setup, comparison version, attempted save, and save logic, kept outside the viewer |
 | `frontend/src/bases/ui/` | Table, toolbar, menus, and states |
 | `frontend/src/components/Viewer/BaseViewer.tsx` | Viewer shell: toolbar, routing, and close behavior |
 
@@ -216,9 +216,11 @@ The list limit is higher because a list is much cheaper than reading notes. A ba
 ### Cache
 
 - Keep parsed notes in memory only. The key is the account, connection, path, size, and modified time. Use the size and time from `read`, not the older values from `files`.
+- Replace the older values also in the table data, before the query runs. Filters, sorts, and columns then use the newer values. The query always checks all notes, so a second check is not necessary.
+- A note that was skipped because of its older values appears after the next refresh.
 - Do not store a note that changed during reading.
 - Keep the parsed data, not the full note text.
-- Estimate the size of the parsed data from the text that Sambee keeps, plus a fixed value for each note.
+- Estimate the size of the parsed data from the text that Sambee keeps, plus a fixed value for each note, property, list item, and link. Start with 100 bytes for each property, list item, and link. Phase 0 adjusts these values.
 - If the cache reaches its note or size limit, remove the collection that was not used for the longest time first.
 - If one base reaches its size limit, stop reading and show partial results.
 - Clear the cache on sign-out, account change, and access change.
@@ -302,8 +304,8 @@ This is the most frequent action. It must feel immediate.
 
 - Extend the existing `ViewerOrigin` in [types.ts](../frontend/src/pages/FileBrowser/types.ts) with a return target for the base. It already stays the same when a user starts or stops editing. Links from one note to another must pass it on.
 - Close returns to the base from each of these notes, also after editing. Back uses the normal browser history.
-- Keep the active view, scroll position, focused row, search, collapsed groups, and unsaved changes in `baseSessionStore`. The base viewer can then close without data loss while a note is open.
-- Store this data for each account, connection, and path. Remove it when the user leaves the base. Clear all data on sign-out and account change, and the data of a connection when the user loses access to it.
+- Keep the active view, scroll position, focused row, search, collapsed groups, current setup, and comparison version in `baseSessionStore`. The base viewer can then close without data loss while a note is open.
+- Store this data for each account, connection, and path. It exists only while the base, or a note opened from it, is open. Remove it when the user leaves both. Clear all data on sign-out and account change, and the data of a connection when the user loses access to it.
 - After a reload, or from a shared link to a note, there is no return target. Close then goes to the file list.
 
 ### Loading without movement
@@ -424,7 +426,7 @@ Goal: remove the two main risks, UX quality and scan speed, before the large wor
 - Compare reads of 64 KiB and 1 MiB, to confirm that one read size is sufficient.
 - Test browsing, file search, and a second browser tab during a scan. They must not fail or become clearly slower.
 - Measure the list request and the memory use with 100,000 files.
-- Measure the real browser memory for 20,000 parsed notes and compare it with the estimate.
+- Measure the real browser memory for 20,000 parsed notes and compare it with the estimate. Include notes with many short properties, list items, and links.
 - Measure the added time for the size and time check of each note.
 - Confirm the limits and update this plan.
 
@@ -543,39 +545,55 @@ Use the same rule, dialog, and texts as the Markdown editor. A base has no edit 
 | Any change on a read-only connection | No. The user cannot save. |
 
 - **Save view** saves all changes of the view, also the sort order and the column widths.
-- The base viewer registers the leave question only while it is visible. An open note uses its own question for its own edits. The two questions therefore never compete for the one slot that Sambee has.
+- Unsaved changes never exist without an open base, or an open note from it. There are no hidden drafts.
 - One handler in [FileBrowser.tsx](../frontend/src/pages/FileBrowser.tsx) warns before the browser tab closes or reloads. It checks `baseSessionStore`, so it also works while a note is open.
-- If the user leaves from an open note directly to another place, for example with a jump in the browser history, keep the changes. Show them with the dot when the base opens again.
+
+**When Sambee asks:** extend `WorkspaceNavigationGuard` in [useRoutedViewerEditing.tsx](../frontend/src/hooks/useRoutedViewerEditing.tsx). It must get the target of the navigation, which the router already provides. The guard for the base stays active while a note from this base is open.
+
+| Target | Question about the base? |
+|---|---|
+| The base itself | No |
+| A note with this base as its return target, also with browser Forward | No |
+| Anything else, also from an open note | Yes, if the table above says so |
+
+- If an open note also has unsaved edits, ask about the note first, then about the base. **Cancel** in one of them stops the navigation.
+- **Save** must work while the table is not visible. If the save fails or finds a conflict, stop the navigation, return to the base, and show the message there.
+
+**Sign-out:** the user must first leave the base to get to sign-out, so the question comes before it. If a session ends by itself, for example because an administrator ends it, Sambee cannot save. Document this limit.
 
 #### Save steps
 
-**Comparison version:** this is the last file content that the user has accepted. It changes only when:
+**Comparison version:** this is the last file content that the user has accepted. It is in `baseSessionStore` and changes only when:
 
-- the base opens
+- the base opens and the store has no data for it. A return from a note keeps the existing comparison version, so changes from other people are still found.
 - a save is confirmed
 - the user makes a choice in the conflict dialog. The version from the dialog then becomes the comparison version.
+
+**Unsaved changes** are always the difference between the current setup and the comparison version. Do not store a separate list of changes. After a save, only the comparison version changes. Edits that the user made during the save therefore stay unsaved automatically, and users can continue to work while Sambee saves.
 
 For each save, on SMB and local drives:
 
 1. Start the shared edit session, which gets the edit lock. If another user has the lock, keep the changes and show "Base is locked" with **Retry**.
 2. Read the file again and compare it with the comparison version.
-3. If they are the same, apply the user's changes to the YAML. Keep comments, order, and unknown keys. Remember the complete new content as the attempted save.
-4. Write the file and read it again. If the content is correct, make it the comparison version, remove the unsaved changes, and release the lock.
-5. If the write or the check fails, keep the unsaved changes and the attempted save, release the lock, explain the problem, and offer **Retry**.
+3. If they are the same, apply the unsaved changes to the YAML. Keep comments, order, and unknown keys. Remember the complete new content as the attempted save.
+4. Write the file and read it again. If the content is correct, make it the comparison version, remove the attempted save, and release the lock.
+5. If the write or the check fails, keep the comparison version and the attempted save, release the lock, explain the problem, and offer **Retry**.
 
-**Retry** starts at step 1 and compares the file again:
+Run only one save at a time. Do not remove the attempted save when the user makes a new edit. Sambee needs it to recognize its own write. Without it, the user would get a conflict with their own save.
+
+**Retry**, or a new **Save view** after a failed save, starts at step 1 and compares the file again:
 
 | File content | Action |
 |---|---|
-| Same as the attempted save | The save worked. Finish as in step 4. |
-| Same as the comparison version | Write again |
+| Same as the attempted save | The save worked. Finish as in step 4. If the user made newer edits, save them now. |
+| Same as the comparison version | Write the current setup |
 | Anything else | Show the conflict dialog |
 
 If there is a conflict:
 
 1. Release the lock before the dialog opens. A lock must not wait for a user.
 2. Let the user choose **Use saved file** or **Keep my changes**.
-3. For **Keep my changes**, start again at step 1. Apply only the settings that the user changed to the newly saved file. All other changes from the other person stay.
+3. For **Keep my changes**, first find the user's changes with the old comparison version. Then use the version from the dialog as the new comparison version and start again at step 1. Apply only the settings that the user changed to the newly saved file. All other changes from the other person stay.
 4. Show the dialog again only if the file changed after the dialog opened.
 5. If the changed view does not exist in the saved file, add it again as a complete view.
 6. If the saved file is damaged and is not valid YAML, **Keep my changes** writes the user's complete version. The dialog must say this.
@@ -632,14 +650,14 @@ A settings dialog is not necessary, because there are no settings.
 | Engine | Imported fixtures, date and region cases, comments kept after changes, slow expressions, `this`, chained formulas, missing created time |
 | Skipped notes | For each filter fixture, the result with and without the early skip is identical |
 | Note parser | Frontmatter, tags in code blocks, CRLF, byte order mark, invalid text, duplicate names |
-| Scan | The same fixtures for Python and Rust: links, access errors, limits, stop, lost authorization, files that change between `files` and `read` and during a read, denied parent folders, paths outside the root, dot folders, other file types, and characters at the 1 MiB limit. Also test that a save, rename, or delete works while a note is read. |
+| Scan | The same fixtures for Python and Rust: links, access errors, limits, stop, lost authorization, files that change between `files` and `read` and during a read, also if the change affects a filter, denied parent folders, paths outside the root, dot folders, other file types, and characters at the 1 MiB limit. Also test that a save, rename, or delete works while a note is read. |
 | Load | Browsing and search during a scan, and two browser tabs |
 | Memory | Notes with very large properties and many links, removal of old collections, and one base above its limit |
 | Editor | Snippet, table, and link completion with and without frontmatter, and no Markdown completion in the YAML |
 | Images | Sign-in, cancel, release of object URLs, SVG, failed files, external images, and print with a slow image |
 | Frontend | Loading rules, sort and group state, read-only connections. Return from a note after editing, after links between notes, and after a reload. |
-| Unsaved changes | Each row of the exception table, warning on tab close while a note is open, unsaved base and unsaved note at the same time, sign-out, and account change |
-| Save | Lock held, lock lost, file changed once and twice, two saves in a row, view deleted by another user, failed write, failed check after a correct write, and a damaged file, on SMB and local drives |
+| Unsaved changes | Each row of both tables, browser Back, Forward, and jumps in the history, and **Save** from an open note. Warning on tab close while a note is open. Unsaved base and unsaved note at the same time, with Cancel in each question. An address that opens settings and a base together, sign-out, ended session, and account change. |
+| Save | Lock held, lock lost, file changed once and twice, file changed while a note is open, edits during a save, edits after a failed save, two saves in a row, view deleted by another user, failed write, failed check after a correct write, and a damaged file, on SMB and local drives |
 | Browser | Playwright: keyboard only, 20,000 rows, narrow widths, zoom, both themes, forced colors |
 | Compatibility | Open and save the same collection in Sambee and Obsidian. Check that Sambee changes nothing in `.obsidian`. |
 
