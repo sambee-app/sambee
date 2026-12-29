@@ -2362,6 +2362,7 @@
     "notes_other": "노트 {{countText}}개",
     "reading": "노트 읽는 중: {{total}}개 중 {{read}}개",
     "updating": "업데이트 중",
+    "opening": "베이스 여는 중",
     "newResults": "새 결과",
     "update": "업데이트",
     "resetView": "보기 초기화",
@@ -2407,6 +2408,8 @@
       "checked": "선택됨:"
     },
     "states": {
+      "openFailed": "이 베이스를 열 수 없습니다.",
+      "updateFailed": "이 베이스를 업데이트할 수 없습니다. 결과가 최신이 아닐 수 있습니다.",
       "noMatches": "{{search}}에 대한 결과가 없습니다.",
       "filtered": "이 보기의 필터와 일치하는 노트가 없습니다."
     },

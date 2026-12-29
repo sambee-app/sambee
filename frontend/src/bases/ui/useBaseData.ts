@@ -22,6 +22,7 @@ interface BaseDataState {
   base: { scope: string; views: readonly { id: string; name: string }[] } | null;
   progress: { read: number; total: number } | null;
   loading: boolean;
+  failed: boolean;
   view: LoadedView | null;
   /** New data that waits, because the user works in the table. */
   waiting: BaseResult | "query" | null;
@@ -32,6 +33,7 @@ const INITIAL_STATE: BaseDataState = {
   base: null,
   progress: null,
   loading: true,
+  failed: false,
   view: null,
   waiting: null,
   savingCells: new Set(),
@@ -68,6 +70,8 @@ function reduceResponse(state: BaseDataState, { response, hold, savedCell }: Ext
   switch (response.type) {
     case "base":
       return { ...state, base: response };
+    case "failed":
+      return { ...state, progress: null, loading: false, failed: true };
     case "progress":
       return { ...state, progress: response };
     case "result":
@@ -96,7 +100,7 @@ function reduce(state: BaseDataState, action: Action): BaseDataState {
     case "response":
       return reduceResponse(state, action);
     case "loading":
-      return { ...state, loading: true };
+      return { ...state, loading: true, failed: false };
     case "apply-waiting":
       return state.waiting && state.waiting !== "query"
         ? { ...state, waiting: null, view: applyResult(state.view, state.waiting) }
@@ -150,6 +154,11 @@ export function useBaseData({ source, onCellSaved }: BaseDataOptions) {
     [source]
   );
 
+  const openBase = useCallback(() => {
+    dispatch({ type: "loading" });
+    source.post({ type: "open", locale: getCurrentRegionalLocale() });
+  }, [source]);
+
   useEffect(() => {
     const unsubscribe = source.subscribe((response) => {
       if (response.type === "result") {
@@ -169,9 +178,9 @@ export function useBaseData({ source, onCellSaved }: BaseDataOptions) {
       dispatch({ type: "response", response, hold: userWorksInTable.current, savedCell });
       if (response.type === "base" && response.views[0]) runQuery({ viewId: response.views[0].id, sort: null, search: "" });
     });
-    source.post({ type: "open", locale: getCurrentRegionalLocale() });
+    openBase();
     return unsubscribe;
-  }, [source, runQuery]);
+  }, [source, runQuery, openBase]);
 
   const sendEdit = (edit: Omit<CellEdit, "previous">, column: number, value: CellValue): CellEdit | null => {
     const row = state.view?.rows.find(({ id }) => id === edit.rowId);
@@ -196,6 +205,12 @@ export function useBaseData({ source, onCellSaved }: BaseDataOptions) {
       dispatch({ type: "apply-waiting" });
     },
     refresh: () => {
+      if (!state.view) {
+        // Nothing is open yet. The source can be stuck, so a new request to it can wait forever.
+        source.restart();
+        openBase();
+        return;
+      }
       dispatch({ type: "loading" });
       source.post({ type: "refresh" });
     },

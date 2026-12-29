@@ -2438,6 +2438,7 @@
     "notes_other": "{{countText}} note",
     "reading": "Lettura delle note: {{read}} di {{total}}",
     "updating": "Aggiornamento in corso",
+    "opening": "Apertura della base",
     "newResults": "Nuovi risultati",
     "update": "Aggiorna",
     "resetView": "Ripristina vista",
@@ -2483,6 +2484,8 @@
       "checked": "Selezionate:"
     },
     "states": {
+      "openFailed": "Sambee non è riuscito ad aprire questa base.",
+      "updateFailed": "Sambee non è riuscito ad aggiornare questa base. I risultati potrebbero non essere aggiornati.",
       "noMatches": "Nessun risultato per {{search}}.",
       "filtered": "Nessuna nota corrisponde ai filtri di questa vista."
     },

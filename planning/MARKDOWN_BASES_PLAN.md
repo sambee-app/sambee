@@ -115,6 +115,8 @@ Keep `dayjs` only for the `format()` function.
 
 **Slow expressions:** if a query does not answer in 2 seconds, stop the worker and name the expression. **Retry** loads the records from the cache and runs the query again. The source editor search already works this way.
 
+**Restart of the worker:** the table already has messages for errors, **Retry**, and a restart with **Refresh** if a base does not open. The real worker must use them. If the request for the worker script hangs, the browser lets a second request with the same address wait for it. Thus, a restart needs another address.
+
 ### Scan
 
 **Scope:** go up from the folder of the base to the first folder with an `.obsidian` folder. If there is none, use the folder of the base. Never go above the connection path or the drive root. The UI shows the scope.

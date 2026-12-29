@@ -2400,6 +2400,7 @@
     "notes_other": "{{countText}} notities",
     "reading": "Notities lezen: {{read}} van {{total}}",
     "updating": "Bijwerken",
+    "opening": "De base wordt geopend",
     "newResults": "Nieuwe resultaten",
     "update": "Bijwerken",
     "resetView": "Weergave herstellen",
@@ -2445,6 +2446,8 @@
       "checked": "Aangevinkt:"
     },
     "states": {
+      "openFailed": "Sambee kon deze base niet openen.",
+      "updateFailed": "Sambee kon deze base niet bijwerken. De resultaten zijn mogelijk verouderd.",
       "noMatches": "Geen resultaten voor {{search}}.",
       "filtered": "Geen notities voldoen aan de filters van deze weergave."
     },

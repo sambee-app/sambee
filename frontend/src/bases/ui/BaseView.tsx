@@ -276,7 +276,9 @@ export function BaseView({ filename, source, onClose, onOpenNote }: BaseViewProp
     ? t("bases.reading", { read: formatLocalizedNumber(data.progress.read), total: formatLocalizedNumber(data.progress.total) })
     : base && result
       ? t("bases.results", { count: resultCount, countText: formatLocalizedNumber(resultCount), scope: base.scope })
-      : "";
+      : data.loading
+        ? t("bases.opening")
+        : "";
   const emptyMessage =
     view && resultCount === 0 && !data.loading ? (search ? t("bases.states.noMatches", { search }) : t("bases.states.filtered")) : null;
   const sheetRow = rows.find(({ id }) => id === sheetRowId) ?? null;
@@ -334,19 +336,36 @@ export function BaseView({ filename, source, onClose, onOpenNote }: BaseViewProp
           flexShrink: 0,
         })}
       >
-        <Button
-          onClick={(event) => setViewMenuAnchor(event.currentTarget)}
-          aria-haspopup="menu"
-          aria-expanded={viewMenuAnchor !== null}
-          aria-label={t("bases.openView", { name: activeView?.name ?? "" })}
-          disabled={!activeView}
-          endIcon={<KeyboardArrowDown />}
-          sx={[secondaryStripButtonSx as object, { flexShrink: 1, minHeight: isTouch ? 44 : 28, "& .MuiButton-endIcon": { ms: 0.5 } }]}
-        >
-          <Box component="span" sx={{ overflow: "hidden", textOverflow: "ellipsis" }}>
-            {activeView?.name}
+        {activeView && (
+          <Button
+            onClick={(event) => setViewMenuAnchor(event.currentTarget)}
+            aria-haspopup="menu"
+            aria-expanded={viewMenuAnchor !== null}
+            aria-label={t("bases.openView", { name: activeView.name })}
+            endIcon={<KeyboardArrowDown />}
+            sx={[secondaryStripButtonSx as object, { flexShrink: 1, minHeight: isTouch ? 44 : 28, "& .MuiButton-endIcon": { ms: 0.5 } }]}
+          >
+            <Box component="span" sx={{ overflow: "hidden", textOverflow: "ellipsis" }}>
+              {activeView.name}
+            </Box>
+          </Button>
+        )}
+        {data.failed && view && (
+          <Box role="alert" sx={{ display: "flex", alignItems: "center", gap: 0.5, minWidth: 0 }}>
+            <Typography variant="body2" noWrap title={t("bases.states.updateFailed")}>
+              {t("bases.states.updateFailed")}
+            </Typography>
+            <Button
+              size="small"
+              color="inherit"
+              variant="outlined"
+              onClick={data.refresh}
+              sx={{ flexShrink: 0, minHeight: isTouch ? 44 : 28 }}
+            >
+              {t("common.actions.retry")}
+            </Button>
           </Box>
-        </Button>
+        )}
         {data.waiting && (
           <Box role="status" sx={{ display: "flex", alignItems: "center", gap: 0.5, flexShrink: 0 }}>
             <Typography variant="body2">{t("bases.newResults")}</Typography>
@@ -420,7 +439,7 @@ export function BaseView({ filename, source, onClose, onOpenNote }: BaseViewProp
             sx={{ flexShrink: 0, "@media (prefers-reduced-motion: reduce)": { "&, & .MuiCircularProgress-circle": { animation: "none" } } }}
           />
         )}
-        {(!data.progress || showLoading) && (
+        {(view || showLoading) && (
           <Typography variant="body2" noWrap title={status} sx={{ flexShrink: 1, minWidth: 0, fontVariantNumeric: "tabular-nums" }}>
             {status}
           </Typography>
@@ -468,6 +487,14 @@ export function BaseView({ filename, source, onClose, onOpenNote }: BaseViewProp
             onFitColumn={fitColumn}
             onMenu={setMenu}
           />
+        )}
+        {data.failed && !view && (
+          <Box role="alert" sx={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 1, p: 4, textAlign: "center" }}>
+            <Typography>{t("bases.states.openFailed")}</Typography>
+            <Button color="inherit" variant="outlined" onClick={data.refresh}>
+              {t("common.actions.retry")}
+            </Button>
+          </Box>
         )}
         {emptyMessage && (
           <Box

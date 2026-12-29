@@ -2362,6 +2362,7 @@
     "notes_other": "{{countText}} 条笔记",
     "reading": "正在读取笔记：{{read}}/{{total}}",
     "updating": "正在更新",
+    "opening": "正在打开数据库",
     "newResults": "有新结果",
     "update": "更新",
     "resetView": "重置视图",
@@ -2407,6 +2408,8 @@
       "checked": "已勾选："
     },
     "states": {
+      "openFailed": "Sambee 无法打开此数据库。",
+      "updateFailed": "Sambee 无法更新此数据库。结果可能已过时。",
       "noMatches": "没有与“{{search}}”匹配的结果。",
       "filtered": "没有笔记符合此视图的筛选条件。"
     },

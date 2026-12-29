@@ -6,6 +6,7 @@ import { logger } from "../../services/logger";
 import type { BaseDataSource, BaseResponse } from "../protocol";
 import { BaseView } from "../ui/BaseView";
 import type { PreviewRequest } from "./generatedBase";
+import workerUrl from "./generatedBase.worker.ts?worker&url";
 
 const ROW_COUNTS = [0, 50, 5_000, 20_000];
 const DEFAULT_ROW_COUNT = 50;
@@ -20,17 +21,39 @@ interface PreviewSource extends BaseDataSource {
 }
 
 function createPreviewSource(rows: number, readingSeconds: number): PreviewSource {
-  const worker = new Worker(new URL("./generatedBase.worker.ts", import.meta.url), { type: "module" });
+  const listeners = new Set<(response: BaseResponse) => void>();
+  const publish = (response: BaseResponse) => {
+    for (const listener of listeners) listener(response);
+  };
+  let starts = 0;
+  const start = () => {
+    // The browser lets a request wait for an earlier one with the same address. If the first script request hangs, a
+    // restart needs another address.
+    const url = new URL(workerUrl, window.location.href);
+    if (starts > 0) url.searchParams.set("restart", String(starts));
+    starts += 1;
+    const started = new Worker(url, { type: "module" });
+    started.onmessage = ({ data }: MessageEvent<BaseResponse>) => publish(data);
+    started.onerror = (event) => {
+      logger.error("Preview: worker failed", { message: event.message }, "bases-preview");
+      publish({ type: "failed" });
+    };
+    started.postMessage({ type: "preview-options", rows, readingSeconds } satisfies PreviewRequest);
+    return started;
+  };
+  let worker = start();
   const post = (request: PreviewRequest) => worker.postMessage(request);
-  post({ type: "preview-options", rows, readingSeconds });
   previewCount += 1;
   return {
     id: previewCount,
     post,
+    restart: () => {
+      worker.terminate();
+      worker = start();
+    },
     subscribe(listener) {
-      const receive = ({ data }: MessageEvent<BaseResponse>) => listener(data);
-      worker.addEventListener("message", receive);
-      return () => worker.removeEventListener("message", receive);
+      listeners.add(listener);
+      return () => listeners.delete(listener);
     },
     change: () => post({ type: "preview-change" }),
     dispose: () => worker.terminate(),
@@ -45,9 +68,17 @@ export default function BaseTablePreview() {
   const [opened, setOpened] = useState("");
   const [source, setSource] = useState<PreviewSource | null>(null);
   useEffect(() => {
-    const created = createPreviewSource(rows, slow ? SLOW_READING_SECONDS : 0);
-    setSource(created);
-    return () => created.dispose();
+    // Strict mode runs each effect twice. Without the timer, it starts a second worker, which then waits for the
+    // script request of the first one.
+    let created: PreviewSource | null = null;
+    const timer = setTimeout(() => {
+      created = createPreviewSource(rows, slow ? SLOW_READING_SECONDS : 0);
+      setSource(created);
+    });
+    return () => {
+      clearTimeout(timer);
+      created?.dispose();
+    };
   }, [rows, slow]);
 
   const open = (path: string) => {

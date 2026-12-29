@@ -2476,6 +2476,7 @@
     "notes_other": "{{countText}} notatki",
     "reading": "Odczytywanie notatek: {{read}} z {{total}}",
     "updating": "Aktualizowanie",
+    "opening": "Otwieranie bazy",
     "newResults": "Nowe wyniki",
     "update": "Aktualizuj",
     "resetView": "Resetuj widok",
@@ -2521,6 +2522,8 @@
       "checked": "Zaznaczone:"
     },
     "states": {
+      "openFailed": "Sambee nie może otworzyć tej bazy.",
+      "updateFailed": "Sambee nie może zaktualizować tej bazy. Wyniki mogą być nieaktualne.",
       "noMatches": "Brak wyników dla: {{search}}.",
       "filtered": "Żadna notatka nie spełnia filtrów tego widoku."
     },

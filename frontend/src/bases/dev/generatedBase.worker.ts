@@ -31,7 +31,8 @@ async function handle(request: PreviewRequest): Promise<void> {
     case "refresh":
     case "preview-change": {
       const result = base?.changeRows();
-      if (result) send({ type: "result", requestId: null, result });
+      if (!result) throw new Error("There is no open base to refresh.");
+      send({ type: "result", requestId: null, result });
       return;
     }
     case "edit-cell": {
@@ -43,5 +44,11 @@ async function handle(request: PreviewRequest): Promise<void> {
 }
 
 self.onmessage = ({ data }: MessageEvent<PreviewRequest>) => {
-  queue = queue.then(() => handle(data));
+  queue = queue
+    .then(() => handle(data))
+    .catch((error: unknown) => {
+      // A rejected queue would ignore all later requests.
+      console.error("Preview: request failed", data.type, error);
+      send({ type: "failed" });
+    });
 };

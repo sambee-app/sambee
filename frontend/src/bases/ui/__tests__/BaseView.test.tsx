@@ -45,6 +45,7 @@ const result = (overrides: Partial<BaseResult> = {}, rows: readonly BaseRow[] | 
 class TestSource implements BaseDataSource {
   requests: BaseRequest[] = [];
   private listeners = new Set<(response: BaseResponse) => void>();
+  restart = vi.fn();
   post = (request: BaseRequest) => {
     this.requests.push(request);
   };
@@ -128,6 +129,39 @@ describe("BaseView", () => {
     expect(source.last("query").revision).toBeNull();
     source.answer();
     expect(screen.getByRole("grid")).toBeInTheDocument();
+  });
+
+  it("restarts a source that did not open the base, and offers Retry after an error", async () => {
+    const source = new TestSource();
+    render(
+      <SambeeThemeProvider>
+        <BaseView filename="Projects.base" source={source} onClose={vi.fn()} onOpenNote={vi.fn()} />
+      </SambeeThemeProvider>
+    );
+    const user = userEvent.setup();
+    const opened = () => source.requests.filter(({ type }) => type === "open").length;
+    const before = opened();
+    await user.click(screen.getByRole("button", { name: "Refresh" }));
+    expect(source.restart).toHaveBeenCalledOnce();
+    expect(opened()).toBe(before + 1);
+    expect(source.requests.some(({ type }) => type === "refresh")).toBe(false);
+
+    source.send({ type: "failed" });
+    expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("Sambee could not open this base.");
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(source.restart).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps the rows and stops the progress indicator if a refresh fails", async () => {
+    const { user, source, names } = open();
+    await user.click(screen.getByRole("button", { name: "Refresh" }));
+    expect(await screen.findByRole("progressbar")).toBeInTheDocument();
+    source.send({ type: "failed" });
+    expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("Sambee could not update this base.");
+    expect(names()).toEqual(["Alpha", "Beta", "Gamma"]);
   });
 
   it("cycles the sort of a header, and Shift adds a second column", async () => {

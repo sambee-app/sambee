@@ -84,6 +84,8 @@ export type BaseRequest =
 export type BaseResponse =
   | { type: "base"; scope: string; views: readonly { id: string; name: string }[] }
   | { type: "progress"; read: number; total: number }
+  /** The source could not answer. The table keeps the results that it shows. */
+  | { type: "failed" }
   /** `requestId` is `null` if the data changed without a request from the table. */
   | { type: "result"; requestId: number | null; result: BaseResult }
   /** `orderChanged` is true if the order, the group, or the filter result is now different. */
@@ -98,6 +100,8 @@ export type BaseResponse =
 
 export interface BaseDataSource {
   post(request: BaseRequest): void;
+  /** Stops all work and starts again without data. The subscriptions stay. The next request must be `open`. */
+  restart(): void;
   /** Returns the function that ends the subscription. */
   subscribe(listener: (response: BaseResponse) => void): () => void;
 }

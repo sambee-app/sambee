@@ -2400,6 +2400,7 @@
     "notes_other": "{{countText}} anteckningar",
     "reading": "Läser anteckningar: {{read}} av {{total}}",
     "updating": "Uppdaterar",
+    "opening": "Öppnar basen",
     "newResults": "Nya resultat",
     "update": "Uppdatera",
     "resetView": "Återställ vyn",
@@ -2445,6 +2446,8 @@
       "checked": "Markerade:"
     },
     "states": {
+      "openFailed": "Sambee kunde inte öppna den här basen.",
+      "updateFailed": "Sambee kunde inte uppdatera den här basen. Resultaten kan vara inaktuella.",
       "noMatches": "Inga resultat för {{search}}.",
       "filtered": "Inga anteckningar matchar filtren i den här vyn."
     },

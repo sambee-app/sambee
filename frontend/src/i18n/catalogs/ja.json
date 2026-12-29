@@ -2362,6 +2362,7 @@
     "notes_other": "{{countText}} 件のノート",
     "reading": "ノートを読み込み中: {{read}} / {{total}}",
     "updating": "更新中",
+    "opening": "ベースを開いています",
     "newResults": "新しい結果があります",
     "update": "更新",
     "resetView": "ビューをリセット",
@@ -2407,6 +2408,8 @@
       "checked": "チェック済み:"
     },
     "states": {
+      "openFailed": "このベースを開けませんでした。",
+      "updateFailed": "このベースを更新できませんでした。結果が古い可能性があります。",
       "noMatches": "{{search}} に一致する結果はありません。",
       "filtered": "このビューのフィルターに一致するノートはありません。"
     },

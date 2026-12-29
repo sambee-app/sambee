@@ -2374,6 +2374,7 @@ export const EN_TRANSLATIONS = {
     notes_other: "{{countText}} notes",
     reading: "Reading notes: {{read}} of {{total}}",
     updating: "Updating",
+    opening: "Opening the base",
     newResults: "New results",
     update: "Update",
     resetView: "Reset view",
@@ -2419,6 +2420,8 @@ export const EN_TRANSLATIONS = {
       checked: "Checked:",
     },
     states: {
+      openFailed: "Sambee could not open this base.",
+      updateFailed: "Sambee could not update this base. These results can be out of date.",
       noMatches: "No results for {{search}}.",
       filtered: "No notes match the filters of this view.",
     },

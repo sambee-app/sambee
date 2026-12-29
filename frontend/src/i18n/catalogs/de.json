@@ -2400,6 +2400,7 @@
     "notes_other": "{{countText}} Notizen",
     "reading": "Notizen werden gelesen: {{read}} von {{total}}",
     "updating": "Wird aktualisiert",
+    "opening": "Die Base wird geöffnet",
     "newResults": "Neue Ergebnisse",
     "update": "Aktualisieren",
     "resetView": "Ansicht zurücksetzen",
@@ -2445,6 +2446,8 @@
       "checked": "Ausgewählt:"
     },
     "states": {
+      "openFailed": "Sambee konnte diese Base nicht öffnen.",
+      "updateFailed": "Sambee konnte diese Base nicht aktualisieren. Die Ergebnisse sind möglicherweise veraltet.",
       "noMatches": "Keine Ergebnisse für {{search}}.",
       "filtered": "Keine Notiz entspricht den Filtern dieser Ansicht."
     },
