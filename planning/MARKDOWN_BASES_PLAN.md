@@ -29,6 +29,7 @@ Status: the bug fix and stage A are implemented and wait for the review of the u
 | Notes in the table | Users edit single cells. File facts and formulas are read-only. |
 | Interaction | Cells, as in a spreadsheet. The focus starts in the name column. |
 | Changing a base | With **Edit view**, and with the same rules as the Markdown editor |
+| Filters and formulas | One text field with suggestions for both. It contains the expression as Obsidian stores it. |
 | Commands | Add property, tag, and alias through `Ctrl+P`. There is no `Ctrl+;` shortcut. |
 | macOS | Local drives on a Mac are not supported. SMB shares work on a Mac. |
 | File time | The modified time finds changed notes. The created time is only a value for bases that use `file.ctime`. |
@@ -40,6 +41,8 @@ Status: the bug fix and stage A are implemented and wait for the review of the u
 - A form for the properties of an open document
 - Renaming a tag in all notes, and a tag browser
 - Temporary filters
+- A filter editor with a separate field for property, operator, and value, or with chips
+- Changing the structure of nested filter groups, and custom summaries. Users change them with **Open as text**.
 - Bases embedded in notes, `file.backlinks`, and link updates after a rename
 - A note index on the server or in Companion
 - Encryption of the cache, and an administrator setting for it
@@ -94,6 +97,7 @@ Browser
 | `frontend/src/bases/bases.worker.ts` | Updates, queries, and message protocol |
 | `frontend/src/bases/noteCache.ts` | Records in IndexedDB, and the rules to delete them |
 | `frontend/src/bases/tagSuggestions.ts` | Collect, match, and sort tags. All places that suggest tags use it. |
+| `frontend/src/bases/expressionSuggestions.ts` | Find what fits at the cursor in a filter or a formula |
 | `frontend/src/bases/ui/` | Table, toolbar, menus, and states |
 | `frontend/src/components/Viewer/BaseViewer.tsx` | Viewer shell |
 
@@ -705,22 +709,73 @@ Other keys do not start editing, so an accidental key press cannot change a note
 
 ### Stage D: Create and change bases
 
-**Create:** add **New base** to the command palette and the create menus. Ask only for a name. The new base has one table with the notes of the current folder and opens in **Edit view**.
+**Create:** add **New base** to the command palette and the create menus. Ask only for a name. The new base has one table with the notes of the current folder and its subfolders. This filter is in **All views**, so that new views keep it. The base opens in **Edit view**.
 
 **Edit view:** it works like the Markdown editor and uses the same code for the edit lock, the leave question (**Save**, **Discard**, **Cancel**), and the read-only and locked messages.
 
-- **Columns:** show, hide, move, resize, and rename. List the most common properties first.
+- **Columns:** show, hide, move, resize, and rename. List the most common properties first. A new name changes only the display name.
 - **Sort and group:** add, remove, and reorder.
-- **Filter:** property, operator, and value, with "all", "any", and "none", and nested groups. Show expressions that the editor cannot display as text rows.
+- **Filter:** see [Filters](#filters).
+- **Formulas:** see [Formulas](#formulas).
 - **Views:** add, rename, duplicate, reorder, and delete.
-- **Formulas and custom summaries:** use the text editor.
-- The table shows each change immediately. Opening a note asks the leave question first, as in the Markdown editor.
+- The table shows each valid change immediately. Opening a note asks the leave question first, as in the Markdown editor.
 
-**Save:** read the file again before writing. If it is different from the version at the start of editing, the user chooses **Use saved file** or **Keep mine**. **Keep mine** writes the user's complete version. Sambee does not merge. Keep comments and unknown settings of the version that the user edited. Block changes while the save runs.
+#### Expression field
 
-**Settings and viewers:** if the address contains a viewer and settings, open only the viewer. This closes the gap for sign-out, also for the Markdown and text editors.
+Filters and formulas use the same language in Obsidian, so they use the same field. It is a CodeMirror editor with one line. It contains the real expression, for example `status == "Done"`. Thus, it supports every expression, and Sambee does not convert expressions to another form and back.
 
-**Exit of stage D:** a user creates a second base in the recipe vault without YAML, and Obsidian opens it correctly. Comments and plugin settings stay in the file.
+The list shows only what fits at the cursor. It shows plain words and inserts the syntax:
+
+| Step | The list shows | Inserted text |
+|---|---|---|
+| Property | Note properties, file facts, and formulas, with the most common first | `status`, or `note["due date"]` for a name with a space |
+| Operator | Only operators and functions for the type of the property: "is", "is not", "contains", "has tag", or "before" for a date | ` == ` |
+| Value | The values of this property, tags, or folders | `"In progress"`, with the quotes |
+| Next part | "and", "or" | ` && `, ` \|\| ` |
+
+- Take properties, types, and values from all notes of the scope, not only from the rows in the table. Otherwise, a value that the filter removes is not in the list.
+- For tags, use the [tag suggestions](#tag-suggestions). Show at most 100 entries, as in cells.
+- Show a short, translated description for each function.
+- The parser of the engine stops at incomplete text. The suggestions need their own small code that finds the part at the cursor. The parser stays the only source for errors.
+- Update the table after a short pause in typing.
+- **Syntax error:** mark the position, and show the cause below the field. The table keeps the last valid result. **Save** is not possible while a line that the user changed has an error, and Sambee says which line.
+- **Unknown property:** show a hint, but permit it. The property can be missing in all notes until now.
+- `Esc` closes the list first. Connect the field with its label and its error for screen readers.
+- On phones, turn off automatic correction and typographic quotes.
+
+#### Filters
+
+- Show two sections, as in Obsidian: **All views** and **This view**.
+- Each condition is one line with an expression field. Above the lines, the user chooses **All** or **Any**. Users can add and remove lines.
+- For more complex logic, users write it in one line, for example `status == "Done" && (price > 10 || file.hasTag("sale"))`.
+- Show existing nested groups, also "None", as indented lines below their title. Users can change the text of these lines, but not the structure. Do not convert a group to one line.
+- If the file has only one condition or a "None" group at the top, the first new line puts both into an **All** group.
+
+**From the table:** the cell menu contains **Only show *In progress***. On phones, it is in the sheet of the row. It adds a line to **This view**, so that beginners do not have to type. Outside **Edit view**, it first starts **Edit view**, so that nothing changes without **Save**.
+
+- The command must always reduce the results. If the section uses **Any**, put the existing group and the new line into an **All** group.
+- For lists and tags, show one command for each value. For an empty cell, show **Only show empty values**. Do not show the command for errors and nested values.
+
+#### Formulas
+
+- **Add formula** is in **Columns**. It asks for a name and an expression, and shows the new column.
+- The column menu of a formula contains **Edit formula** and **Delete formula**.
+- If a formula uses itself, also through other formulas, show an error that names the formulas.
+- Do not delete a formula that a filter, a sort, a group, or another formula uses. Name the places.
+
+#### Save a base
+
+Read the file again before writing. If it is different from the version at the start of editing, the user chooses **Use saved file** or **Keep mine**. **Keep mine** writes the user's complete version. Sambee does not merge. Keep comments and unknown settings of the version that the user edited. Do not change the text of expressions that the user did not edit. Block changes while the save runs.
+
+#### Settings and viewers
+
+If the address contains a viewer and settings, open only the viewer. This closes the gap for sign-out, also for the Markdown and text editors.
+
+**Exit of stage D**, in the recipe vault:
+
+- A user creates a second base with two filters and one formula, without YAML and only with the suggestions. Obsidian opens it and shows the same results.
+- A user adds a filter from the cell menu without typing.
+- Comments, plugin settings, and nested groups stay in the file.
 
 ### After stage D
 
@@ -734,7 +789,7 @@ The user tests local drives on Windows. The agent corrects the errors that the u
 | A | Medium | Low to medium | The quality of the table. A combined SMB read changes low-level code that other features use. |
 | B | **Large** | Medium | Note cache, two backends, different link rules, and authenticated images |
 | C | **Large** | Medium | The same results as Obsidian, and writes to user files |
-| D | Medium to large | Medium | Filter editor |
+| D | Medium | Medium | Suggestions at the cursor, and changes to a base without loss of comments or settings |
 
 | Risk | Response |
 |---|---|
@@ -748,6 +803,7 @@ The user tests local drives on Windows. The agent corrects the errors that the u
 | A faster read weakens the link and path checks | Keep the existing safety tests, and run them for the old and the new method |
 | A cell edit damages a note | Change only the affected lines. Stop if the value changed. Tests compare the complete file. |
 | Users confuse editing a cell with editing the base | The separate name **Edit view**, and no cell editing during it |
+| Filters look like code to beginners | Plain words in the list, and **Only show** in the cell menu. The user tests this in stage D. Add a filter editor with separate fields only if users ask for it. |
 | Users want a temporary filter | Collect feedback after stage D |
 | Obsidian changes the format | Record the supported version. Keep unknown settings. Its help now also describes `groupOrder`, which sets the order and the visibility of groups. Stage C must read it. |
 | We own about 2,500 lines of engine code | Keep it separate, with its tests |
@@ -764,6 +820,8 @@ The user tests local drives on Windows. The agent corrects the errors that the u
 | Tag suggestions | Order of matches, spelling, nested tags, new tags, tags already in the note. No list in headings, code, or addresses. No scan without a vault. Keyboard. |
 | Edit cells | Each type, empty and missing properties, CRLF, byte order mark, comments, quotes, and aliases. Only the expected lines change. Lock held, value changed, failed save, undo, and rows that no longer match. SMB and local drives. |
 | Edit view | Lock held, file changed by another program, failed save, leave question, settings in the address |
+| Expression field | Suggestions for each type, in the middle of a line, in incomplete text, and in nested parentheses. Names with spaces, and quotes in values. Position of errors. Keyboard, screen reader, and phone. |
+| Filters and formulas | Both sections, one condition without a group, nested groups, and "None". **Only show** with **All** and **Any**. A formula that uses itself, and deleting a formula in use. Text that the user did not edit stays the same. |
 | Browser | Playwright: keyboard only, 20,000 rows, narrow widths, zoom, both themes, forced colors |
 | Compatibility | The user opens and saves the recipe vault in Sambee and Obsidian. Nothing changes in `.obsidian`. |
 
@@ -779,7 +837,7 @@ Use the `docs-update` skill. Put the text in the version that first includes the
 | A | Developer guide: changes to shared file operations, if there are any |
 | B | User guide: properties and commands, links between documents, tag suggestions, where the tags come from, which data stays in the browser, and how to delete it. Developer guide: viewer commands, scan, and note cache. |
 | C | New user guide page for bases, with limits, supported systems, differences from Obsidian, and cell editing. Developer guide: engine, queries, and the steps to save a cell. |
-| D | User guide: create and change bases |
+| D | User guide: create and change bases, with examples for filters and formulas |
 | B, C, D | What's New, with a focus on the benefit for the user |
 
 ## Next Step
