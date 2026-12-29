@@ -1850,6 +1850,7 @@
   "bases.edit.notSaved": "6e695fe5c192043a67f36f0d4310d8873e4d16b230e87d661ad85e42c19e5846",
   "bases.edit.readOnlyFile": "adee47f33d62bdd021606550e091744569119ee048acef4b004212f63e861f22",
   "bases.edit.readOnlyFormula": "e3c3e6cffe9e4f96b7323c55917492419ddc1ae1c429d1cd79f305bae6677b2b",
+  "bases.edit.noNote": "97553e6715e0bbcf6d31c9df340df9fd294a4211877260b11a1889c452412512",
   "bases.group.empty": "1d8ab2dc41cf5e242c7b69a8e34107ac92cee0269bc42de0fae76f6a2888bbd5",
   "bases.summary.average": "e975c423459476421e36a39824182f39d60ccb415a9b4e9b23f9aa68ed790a61",
   "bases.summary.earliest": "581981b032a0c816504085a104bf66ec32db48f85dfa7e1c441402c9091d11a6",

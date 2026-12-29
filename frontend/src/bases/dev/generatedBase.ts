@@ -1,3 +1,4 @@
+import { isSameFileName, linkToFile } from "../links";
 import type {
   BaseColumn,
   BaseGroup,
@@ -48,6 +49,9 @@ const TAGS = [
   "long-term-planning",
 ];
 const PEOPLE = ["Anna Berg", "Björn Dahl", "Chiara Rossi", "Daichi Mori", "Elif Kaya", "Fatou Diop"];
+/** There is no note for this person. */
+const MISSING_PERSON = "Greta Holm";
+const personPath = (name: string) => `People/${name}.md`;
 const CITIES = ["Berlin", "Lisbon", "Osaka", "Toronto", "Zürich"];
 const TOPICS = [
   "Website relaunch",
@@ -155,7 +159,7 @@ function generateRow(index: number, random: () => number): CellValue[] {
     { type: "checkbox", value: random() < 0.3 },
     list("tags", some(TAGS, index % 11 === 0 ? 9 : 4)),
     optional({ type: "number", value: budget }),
-    optional({ type: "link", text: owner, target: random() < 0.1 ? null : `People/${owner}.md` }),
+    optional(random() < 0.1 ? { type: "link", text: MISSING_PERSON, target: null } : linkToFile(personPath(owner))),
     optional({ type: "text", value: LONG_TEXT.slice(0, 20 + Math.floor(random() * LONG_TEXT.length)) }),
     list("list", some(PEOPLE, 5)),
     { type: "number", value: spent },
@@ -267,7 +271,8 @@ export class GeneratedBase {
     const cells = this.rows[index];
     const column = COLUMNS.findIndex(({ id }) => id === columnId);
     if (!cells || column < 0 || !this.query) return null;
-    cells[column] = value;
+    const stored = this.resolveLink(value);
+    cells[column] = stored;
     const budget = this.numberAt(cells, "note.budget");
     const spent = this.numberAt(cells, "note.spent");
     cells[COLUMNS.findIndex(({ id }) => id === "formula.remaining")] = { type: "number", value: budget - spent };
@@ -281,6 +286,7 @@ export class GeneratedBase {
     // The rows stay in their groups until the user updates the results.
     const groups = view.groupBy && this.lastGroups ? this.summarizeGroups(order, this.lastGroups, view) : null;
     return {
+      value: stored,
       row: this.toRow(index, this.columnIndexes(view)),
       groups,
       summaries: this.summarize(order, view),
@@ -298,6 +304,12 @@ export class GeneratedBase {
     this.rows.push(generateRow(this.rows.length, this.random));
     this.revision += 1;
     return this.run(this.query, null);
+  }
+
+  private resolveLink(value: CellValue): CellValue {
+    if (value?.type !== "link" || value.target !== null) return value;
+    const files = [...PEOPLE.map(personPath), ...this.rows.map(this.rowId)];
+    return files.map(linkToFile).find(({ text }) => isSameFileName(text, value.text)) ?? value;
   }
 
   private lastGroups: readonly BaseGroup[] | null = null;

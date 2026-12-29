@@ -28,11 +28,12 @@ import { formatLocalizedNumber } from "../../utils/localeFormatting";
 import { type BaseColumn, type BaseGroup, type BaseRow, type BaseSummaries, cellKey, type SortKey } from "../protocol";
 import type { CellFormatter, CellValue } from "../values";
 import { BaseCellContent, CELL_ACTION_ATTRIBUTE, type CellAction } from "./BaseCell";
-import { type AfterEdit, BaseCellEditor, toggledCheckbox } from "./BaseCellEditor";
+import { type AfterEdit, BaseCellEditor, editedType, toggledCheckbox } from "./BaseCellEditor";
 import { BASE_TABLE } from "./tableConstants";
 import {
+  type CellSuggestions,
+  cellSuggestions,
   clampColumnWidth,
-  columnSuggestions,
   groupIndexOfItem,
   groupKey,
   groupPositionFor,
@@ -126,7 +127,7 @@ function useColumnSlots(widths: readonly number[], virtualColumns: readonly Virt
 }
 
 interface EditingState extends CellPosition {
-  suggestions: readonly string[];
+  suggestions: CellSuggestions;
 }
 
 interface BodyRowProps {
@@ -401,7 +402,7 @@ export const BaseTable = forwardRef<BaseTableHandle, BaseTableProps>(function Ba
     }
     props.onActiveChange(position);
     scrollToCell(position);
-    setEditing({ ...position, suggestions: columnSuggestions(rows, position.column) });
+    setEditing({ ...position, suggestions: cellSuggestions(rows, position.column, editedType(column, value)) });
   };
 
   const commitEdit = (value: CellValue, after: AfterEdit) => {

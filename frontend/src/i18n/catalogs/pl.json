@@ -2511,7 +2511,8 @@
       "saved": "Zapisano: {{column}}",
       "notSaved": "Nie zapisano: {{column}}",
       "readOnlyFile": "{{column}} pochodzi z pliku. Nie można tego tutaj zmienić.",
-      "readOnlyFormula": "{{column}} to formuła. Zmień właściwości, których używa."
+      "readOnlyFormula": "{{column}} to formuła. Zmień właściwości, których używa.",
+      "noNote": "Brak notatki o tej nazwie"
     },
     "group": {
       "empty": "Brak wartości"

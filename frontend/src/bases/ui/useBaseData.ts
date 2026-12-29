@@ -82,6 +82,17 @@ function setCellValue(view: LoadedView, rows: readonly BaseRow[], { rowId, colum
   return column < 0 ? rows : replaceRow(rows, rowId, (row) => ({ ...row, cells: row.cells.with(column, value) }));
 }
 
+/** The save writes the value of the source, so the table must show the same value after the save. */
+function withStoredValue(
+  unsaved: BaseDataState["unsaved"],
+  { requestId, value }: Extract<BaseResponse, { type: "cell-changed" }>
+): BaseDataState["unsaved"] {
+  for (const [key, edit] of unsaved) {
+    if (edit.requestId === requestId) return new Map(unsaved).set(key, { ...edit, value });
+  }
+  return unsaved;
+}
+
 function finishSave(state: BaseDataState, requestIds: readonly number[], failed: boolean): BaseDataState {
   const unsaved = new Map(state.unsaved);
   let { view } = state;
@@ -111,13 +122,15 @@ function reduceResponse(state: BaseDataState, { response, hold }: Extract<Action
       return { ...state, progress: null, loading: false, waiting: null, view: applyResult(state.view, response.result) };
     case "cell-changed": {
       const { view, waiting, loading } = state;
+      const unsaved = withStoredValue(state.unsaved, response);
       // The answer belongs to data that the table does not show yet.
-      if (!view || waiting === "new-data") return state;
+      if (!view || waiting === "new-data") return { ...state, unsaved };
       const changed = { ...view, rows: replaceRow(view.rows, response.row.id, () => response.row) };
       // The next result contains the groups. Until then, these groups can belong to another order.
-      if (loading) return { ...state, view: changed };
+      if (loading) return { ...state, unsaved, view: changed };
       return {
         ...state,
+        unsaved,
         // Undo can restore the order. Then there is nothing to update.
         waiting: response.orderChanged ? "edit" : null,
         view: { ...changed, result: { ...view.result, groups: response.groups, summaries: response.summaries } },

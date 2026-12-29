@@ -2397,7 +2397,8 @@
       "saved": "保存しました: {{column}}",
       "notSaved": "保存できませんでした: {{column}}",
       "readOnlyFile": "{{column}} はファイルの情報です。ここでは変更できません。",
-      "readOnlyFormula": "{{column}} は数式です。数式が使用するプロパティを変更してください。"
+      "readOnlyFormula": "{{column}} は数式です。数式が使用するプロパティを変更してください。",
+      "noNote": "この名前のノートはありません"
     },
     "group": {
       "empty": "値なし"

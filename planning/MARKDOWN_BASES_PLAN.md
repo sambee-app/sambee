@@ -635,13 +635,13 @@ The current cell shows no edit symbol, because `F2`, `Enter`, a double-click, an
 
 | Type | Editor |
 |---|---|
-| Text | Text field, with the values of this column as suggestions |
+| Text | Text field, with the values of this column as [suggestions](#suggestions-in-cells) |
 | Number | Number field |
 | Date, date and time | Date field with a calendar |
 | Checkbox | Change it directly |
 | List | Chips, with the values of this column as suggestions |
 | Tags | Chips, with [tag suggestions](#tag-suggestions) and the same rules as **Add tag** |
-| Link | Text field with the link text |
+| Link | Text field with the name of the note, and notes as [suggestions](#suggestions-in-cells) |
 
 The type comes from the current value. For an empty cell, use the most frequent type in the column. If the column has no values, the user chooses the type, as in **Add property**.
 
@@ -656,7 +656,22 @@ The type comes from the current value. For an empty cell, use the most frequent 
 
 Other keys do not start editing, so an accidental key press cannot change a note. An empty value keeps the property without a value. On phones, the user edits in the sheet of the row.
 
-**Save a cell:**
+##### Suggestions in cells
+
+- The list marks the current value with a check mark. It is also the active entry when the list opens, so that the arrow keys start there.
+- As soon as the user types, no entry is active. Then `Enter` saves the typed text, not an entry.
+- Show at most 100 entries, because a column can have thousands of values.
+
+**Links:**
+
+- If the user does not change the text, or selects the same file again, do not write. The cell shows only the display text, so a write would lose the path and the alias of `[[People/Anna Berg|Anna]]`.
+- Suggest the files that the column already uses first, then all other files. The table from stage A knows only the notes of the base and the files that the column uses. In stage C, the worker gives all files of the scope.
+- If several files have the same name, show their folders.
+- The name of a file, in upper or lower case, gives a working link. For another text, the list says "No note with this name". The user can still save it as a link to a missing note, as in Obsidian.
+- The worker has the last word on the target of a link. Its answer to the edit contains the value that it stores.
+- A new link has no alias. Users change an alias in the note.
+
+##### Save a cell
 
 1. Get the edit lock of the note.
 2. Read the note again. If this property is different from the value at the start of editing, do not write. The user chooses **Use saved value** or **Keep mine**.
@@ -670,7 +685,7 @@ Other keys do not start editing, so an accidental key press cannot change a note
 - **The save state never moves or fades the content of a cell.** After 1 second, the view bar shows "Saving". A failed save marks the cell only with a color and an outline, and the view bar shows "Not saved" with the column name.
 - Values, formulas, and summaries change immediately. **Rows do not move or disappear.** If the order, group, or filter result changed, show "New results" with **Update**, as for other new data.
 - If a save fails, keep the input in the cell and show the cause with **Retry** and **Discard**. Closing the base waits for a running save, and asks the leave question if a save failed.
-- `Ctrl+Z` uses the same steps, also removes a property that the edit added, and works until the base closes.
+- `Ctrl+Z` uses the same steps, also removes a property that the edit added, and works until the base closes. It restores the original text of the property, for example with the alias of a link.
 - Announce "saved" only to screen readers, because the table already shows the new value. Announce errors to screen readers, and mark read-only cells with `aria-readonly`.
 
 **Known limit:** the edit lock stops other Sambee users, but not Obsidian or other programs. If such a program saves between step 2 and step 4, its change is lost. This time is short, but not zero. Measure it in this stage.

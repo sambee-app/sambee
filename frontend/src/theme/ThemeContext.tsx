@@ -1,4 +1,4 @@
-import { alpha, createTheme, type Theme } from "@mui/material";
+import { alpha, autocompleteClasses, createTheme, type Theme } from "@mui/material";
 import { createContext, type ReactNode, useContext, useEffect, useMemo, useRef, useState } from "react";
 import api, { type StoredTheme } from "../services/api";
 import { authSession } from "../services/authSession";
@@ -29,6 +29,7 @@ const SCROLLBAR_THUMB_BORDER_RADIUS_PX = 8;
 const SCROLLBAR_THUMB_MIN_HEIGHT_PX = 24;
 const SCROLLBAR_THUMB_BORDER_PX = 3;
 const POPUP_OVERLAY_Z_INDEX_OFFSET = 2;
+const DATE_INPUT_SELECTOR = ["date", "datetime-local", "month", "time", "week"].map((type) => `input[type="${type}"]`).join(", ");
 
 interface ThemeContextValue {
   /** Current theme configuration */
@@ -209,6 +210,9 @@ export function SambeeThemeProvider({ children }: ThemeProviderProps) {
                 backgroundColor: scrollbarTrack,
               },
             },
+            "input:enabled::-webkit-calendar-picker-indicator": { cursor: "pointer" },
+            // Without this, the browser draws dark icons on dark backgrounds.
+            [DATE_INPUT_SELECTOR]: { colorScheme: currentTheme.mode },
           },
         },
         MuiAppBar: {
@@ -351,6 +355,22 @@ export function SambeeThemeProvider({ children }: ThemeProviderProps) {
                 },
               },
             }),
+          },
+        },
+        // MUI fills the active option with `action.focus`, which is an outline color in Sambee.
+        MuiAutocomplete: {
+          styleOverrides: {
+            option: {
+              // The additional class gives these rules priority over the rules of the MUI list.
+              [`&.${autocompleteClasses.option}`]: {
+                [`&.${autocompleteClasses.focused}, &.${autocompleteClasses.focusVisible}`]: { backgroundColor: action.selected },
+                '&[aria-selected="true"]': {
+                  fontWeight: 600,
+                  [`&:not(.${autocompleteClasses.focused})`]: { backgroundColor: "transparent" },
+                  [`&.${autocompleteClasses.focused}`]: { backgroundColor: action.selected },
+                },
+              },
+            },
           },
         },
         MuiListItemIcon: {

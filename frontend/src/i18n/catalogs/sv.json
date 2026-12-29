@@ -2435,7 +2435,8 @@
       "saved": "Sparat: {{column}}",
       "notSaved": "Inte sparat: {{column}}",
       "readOnlyFile": "{{column}} kommer från filen. Du kan inte ändra värdet här.",
-      "readOnlyFormula": "{{column}} är en formel. Ändra egenskaperna som den använder."
+      "readOnlyFormula": "{{column}} är en formel. Ändra egenskaperna som den använder.",
+      "noNote": "Ingen anteckning med det här namnet"
     },
     "group": {
       "empty": "Inget värde"

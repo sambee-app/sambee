@@ -90,11 +90,13 @@ export type BaseResponse =
   | { type: "result"; requestId: number | null; result: BaseResult }
   /**
    * Answers an edit immediately, before it is saved. `row` contains the new values of formulas. `orderChanged` is true
-   * if the order, a group, or the filter result that the table shows is now out of date.
+   * if the order, a group, or the filter result that the table shows is now out of date. `value` is the edited value as
+   * the source stored it, because only the source knows all files that a link can use.
    */
   | {
       type: "cell-changed";
       requestId: number;
+      value: CellValue;
       row: BaseRow;
       groups: readonly BaseGroup[] | null;
       summaries: BaseSummaries;

@@ -2410,6 +2410,7 @@ export const EN_TRANSLATIONS = {
       notSaved: "Not saved: {{column}}",
       readOnlyFile: "{{column}} comes from the file. You cannot change it here.",
       readOnlyFormula: "{{column}} is a formula. Change the properties that it uses.",
+      noNote: "No note with this name",
     },
     group: {
       empty: "No value",

@@ -2435,7 +2435,8 @@
       "saved": "Opgeslagen: {{column}}",
       "notSaved": "Niet opgeslagen: {{column}}",
       "readOnlyFile": "{{column}} komt uit het bestand. U kunt de waarde hier niet wijzigen.",
-      "readOnlyFormula": "{{column}} is een formule. Wijzig de eigenschappen die de formule gebruikt."
+      "readOnlyFormula": "{{column}} is een formule. Wijzig de eigenschappen die de formule gebruikt.",
+      "noNote": "Geen notitie met deze naam"
     },
     "group": {
       "empty": "Geen waarde"

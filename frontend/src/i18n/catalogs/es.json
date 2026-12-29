@@ -2473,7 +2473,8 @@
       "saved": "Guardado: {{column}}",
       "notSaved": "No guardado: {{column}}",
       "readOnlyFile": "{{column}} procede del archivo. No puede cambiarlo aquí.",
-      "readOnlyFormula": "{{column}} es una fórmula. Cambie las propiedades que utiliza."
+      "readOnlyFormula": "{{column}} es una fórmula. Cambie las propiedades que utiliza.",
+      "noNote": "No hay ninguna nota con este nombre"
     },
     "group": {
       "empty": "Sin valor"

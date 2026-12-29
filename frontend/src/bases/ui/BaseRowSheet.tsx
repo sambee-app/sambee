@@ -5,9 +5,9 @@ import { KEYBOARD_SHORTCUT_SCOPE_ATTRIBUTE, useKeyboardShortcutScope } from "../
 import { TOUCH_TARGET_MIN_SIZE_PX } from "../../theme/constants";
 import { type BaseColumn, type BaseRow, cellKey } from "../protocol";
 import type { CellFormatter, CellValue } from "../values";
-import { BaseCellEditor, toggledCheckbox } from "./BaseCellEditor";
+import { BaseCellEditor, editedType, toggledCheckbox } from "./BaseCellEditor";
 import { isEditableColumn } from "./BaseTable";
-import { columnSuggestions } from "./tableModel";
+import { cellSuggestions } from "./tableModel";
 
 interface BaseRowSheetProps {
   row: BaseRow | null;
@@ -91,7 +91,7 @@ export function BaseRowSheet({ row, rows, columns, failedCells, format, onClose,
                       <BaseCellEditor
                         column={column}
                         value={value}
-                        suggestions={columnSuggestions(rows, index)}
+                        suggestions={cellSuggestions(rows, index, editedType(column, value))}
                         onCancel={() => setEditing(null)}
                         onCommit={(next) => {
                           setEditing(null);

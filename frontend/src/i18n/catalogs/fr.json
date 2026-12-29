@@ -2473,7 +2473,8 @@
       "saved": "Enregistré : {{column}}",
       "notSaved": "Non enregistré : {{column}}",
       "readOnlyFile": "{{column}} provient du fichier. Vous ne pouvez pas modifier cette valeur ici.",
-      "readOnlyFormula": "{{column}} est une formule. Modifiez les propriétés qu’elle utilise."
+      "readOnlyFormula": "{{column}} est une formule. Modifiez les propriétés qu’elle utilise.",
+      "noNote": "Aucune note ne porte ce nom"
     },
     "group": {
       "empty": "Aucune valeur"

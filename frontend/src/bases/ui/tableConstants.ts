@@ -23,6 +23,10 @@ export const BASE_TABLE = {
   FIT_SAMPLE_ROWS: 2_000,
   ROW_OVERSCAN: 8,
   COLUMN_OVERSCAN: 2,
+  /** A column can have thousands of different values. More suggestions make the list slow, and the user types instead. */
+  MAX_SUGGESTIONS: 100,
+  /** The list can be wider than a narrow column, so that short values stay on one line. */
+  SUGGESTIONS_MIN_WIDTH_PX: 200,
 } as const;
 
 export const ROW_LINES: Readonly<Record<RowHeight, number>> = { short: 1, medium: 2, tall: 4, "extra-tall": 6 };

@@ -2397,7 +2397,8 @@
       "saved": "已保存：{{column}}",
       "notSaved": "未保存：{{column}}",
       "readOnlyFile": "{{column}}来自文件，无法在此处更改。",
-      "readOnlyFormula": "{{column}}是公式。请更改它使用的属性。"
+      "readOnlyFormula": "{{column}}是公式。请更改它使用的属性。",
+      "noNote": "没有使用此名称的笔记"
     },
     "group": {
       "empty": "无值"

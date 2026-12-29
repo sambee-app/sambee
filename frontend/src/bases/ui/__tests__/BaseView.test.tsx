@@ -240,10 +240,11 @@ describe("BaseView", () => {
   });
 
   describe("cell editing", () => {
-    const changed = (source: TestSource, changedRow: BaseRow, orderChanged = false) =>
+    const changed = (source: TestSource, changedRow: BaseRow, orderChanged = false, value = source.last("edit-cell").value) =>
       source.send({
         type: "cell-changed",
         requestId: source.last("edit-cell").requestId,
+        value,
         row: changedRow,
         groups: null,
         summaries: {},
@@ -335,6 +336,83 @@ describe("BaseView", () => {
       await user.keyboard("{F2}{Enter}");
       expect(source.requests.some(({ type }) => type === "edit-cell")).toBe(false);
       expect(grid).toHaveFocus();
+    });
+
+    it("marks the current value, starts the arrow keys there, and saves typed text instead of a suggestion", async () => {
+      const { user, source } = open();
+      const active = () => document.getElementById(screen.getByRole("combobox").getAttribute("aria-activedescendant") ?? "");
+      await user.keyboard("{ArrowRight}{F2}");
+      expect(screen.getByRole("option", { selected: true })).toHaveTextContent("Open");
+      expect(active()).toHaveTextContent("Open");
+      await user.keyboard("{ArrowDown}");
+      expect(active()).toHaveTextContent("Done");
+      await user.keyboard("{Enter}");
+      expect(source.last("edit-cell").value).toEqual(text("Done"));
+      await user.keyboard("{F2}{Control>}a{/Control}Ope");
+      expect(active()).toBeNull();
+      await user.keyboard("{Enter}");
+      expect(source.last("edit-cell").value).toEqual(text("Ope"));
+    });
+
+    it("closes the editor without a save if the user selects the current value", async () => {
+      const { user, source, grid } = open();
+      await user.keyboard("{ArrowRight}{F2}");
+      await user.click(screen.getByRole("option", { name: "Open" }));
+      expect(grid).toHaveFocus();
+      expect(source.requests.some(({ type }) => type === "edit-cell")).toBe(false);
+    });
+
+    describe("links", () => {
+      const link = (name: string, target: string | null): CellValue => ({ type: "link", text: name, target });
+      const linkRow = (name: string, owner: CellValue): BaseRow => ({ id: `${name}.md`, cells: [link(name, `${name}.md`), owner] });
+      const anna = link("Anna", "People/Anna Berg.md");
+      const openLinks = (...owners: CellValue[]) => {
+        const rows = owners.map((owner, index) => linkRow(`Note ${index + 1}`, owner));
+        const columns: BaseColumn[] = [COLUMNS[0] as BaseColumn, { id: "note.owner", label: "Owner", type: "link", source: "note" }];
+        return open({
+          data: { revision: 1, settings: { columns, rowHeight: "short", total: rows.length }, rows },
+          order: Uint32Array.from(rows.keys()),
+        });
+      };
+      const ownerLink = (current: () => HTMLElement | null) => current()?.querySelector(".base-link");
+
+      it("keeps a link if the text or the file is the same at the end", async () => {
+        const { user, source } = openLinks(anna);
+        await user.keyboard("{ArrowRight}{F2}{End}x{Backspace}{Enter}");
+        await user.keyboard("{F2}{Control>}a{/Control}anna berg{Enter}");
+        await user.keyboard("{F2}{ArrowDown}{ArrowUp}{Enter}");
+        expect(source.requests.some(({ type }) => type === "edit-cell")).toBe(false);
+      });
+
+      it("links to the file of a suggestion or of a typed name", async () => {
+        const { user, source } = openLinks(anna, link("Björn Dahl", "People/Björn Dahl.md"), null);
+        await user.keyboard("{ArrowRight}{F2}{Control>}a{/Control}dahl{ArrowDown}{Enter}");
+        expect(source.last("edit-cell").value).toEqual(link("Björn Dahl", "People/Björn Dahl.md"));
+        await user.keyboard("{F2}{Control>}a{/Control}note 2{Enter}");
+        expect(source.last("edit-cell").value).toEqual(link("Note 2", "Note 2.md"));
+      });
+
+      it("shows the folders of files with the same name", async () => {
+        const { user } = openLinks(link("Anna", "People/Anna.md"), link("Anna", "Archive/2025/Anna.md"));
+        await user.keyboard("{ArrowRight}{F2}");
+        const names = screen.getAllByRole("option").map((option) => option.textContent);
+        expect(names).toEqual(["AnnaPeople", "AnnaArchive/2025", "Note 1", "Note 2"]);
+      });
+
+      it("says that there is no note, and shows the file that the source finds, also after the save", async () => {
+        const { user, source, current } = openLinks(anna);
+        await user.keyboard("{ArrowRight}{F2}{Control>}a{/Control}Chiara");
+        expect(screen.getByRole("option")).toHaveTextContent("No note with this name");
+        await user.keyboard("{Enter}");
+        const typed = source.last("edit-cell").value;
+        expect(typed).toEqual(link("Chiara", null));
+        expect(ownerLink(current)).toHaveClass("base-link-missing");
+        const found = link("Chiara", "People/Chiara.md");
+        changed(source, linkRow("Note 1", found), false, found);
+        expect(ownerLink(current)).not.toHaveClass("base-link-missing");
+        finish(source, "cell-saved");
+        expect(ownerLink(current)).not.toHaveClass("base-link-missing");
+      });
     });
 
     it("adds tags with Enter, saves with an empty Enter, and Tab goes to the next cell", async () => {

@@ -1,10 +1,14 @@
-import { Autocomplete, createFilterOptions, InputBase, type InputBaseProps } from "@mui/material";
+import CheckIcon from "@mui/icons-material/Check";
+import { Autocomplete, Box, createFilterOptions, InputBase, type InputBaseProps, Typography } from "@mui/material";
 import { type KeyboardEvent, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { CompactBadge } from "../../components/CompactBadge";
 import { viewerFullscreenContainer } from "../../components/Viewer/viewerSurfaces";
+import { folderOfFile, isSameFileName, type LinkValue } from "../links";
 import type { BaseColumn } from "../protocol";
-import type { CellType, CellValue } from "../values";
+import { type CellType, type CellValue, cellValuesEqual } from "../values";
+import { BASE_TABLE } from "./tableConstants";
+import type { CellSuggestions } from "./tableModel";
 
 /** Where the current cell goes after saving. */
 export type AfterEdit = "stay" | "next";
@@ -12,7 +16,7 @@ export type AfterEdit = "stay" | "next";
 export interface BaseCellEditorProps {
   column: BaseColumn;
   value: CellValue;
-  suggestions: readonly string[];
+  suggestions: CellSuggestions;
   onCommit: (value: CellValue, after: AfterEdit) => void;
   onCancel: () => void;
 }
@@ -50,8 +54,6 @@ function fromInputText(type: CellType, text: string): CellValue {
     case "datetime":
     case "text":
       return { type, value: text };
-    case "link":
-      return { type, text, target: null };
     default:
       return null;
   }
@@ -60,7 +62,6 @@ function fromInputText(type: CellType, text: string): CellValue {
 interface EditorFieldProps {
   label: string;
   initial: CellValue;
-  suggestions: readonly string[];
   onKeyDown: (event: KeyboardEvent, commit: (after: AfterEdit) => void, canCommitWithEnter?: boolean) => void;
   onCommit: (value: CellValue, after: AfterEdit) => void;
 }
@@ -68,34 +69,91 @@ interface EditorFieldProps {
 /** MUI reads this property to skip its own handling of a key. */
 const skipMuiKeyHandling = (event: KeyboardEvent) => Object.assign(event, { defaultMuiPrevented: true });
 
-const hasActiveSuggestion = (event: KeyboardEvent) =>
-  event.target instanceof HTMLElement && Boolean(event.target.getAttribute("aria-activedescendant"));
+/** The active suggestion is the one that the arrow keys or the mouse chose. The current value does not count. */
+function hasChosenSuggestion({ target }: KeyboardEvent): boolean {
+  const activeId = target instanceof HTMLElement ? target.getAttribute("aria-activedescendant") : null;
+  return Boolean(activeId) && document.getElementById(activeId ?? "")?.getAttribute("aria-selected") !== "true";
+}
 
-const filterSuggestions = createFilterOptions<string>();
+const suggestionPopupProps = {
+  popper: {
+    container: viewerFullscreenContainer,
+    placement: "bottom-start",
+    style: { minWidth: BASE_TABLE.SUGGESTIONS_MIN_WIDTH_PX },
+  },
+} as const;
 
-const suggestionPopperProps = { popper: { container: viewerFullscreenContainer, placement: "bottom-start" } } as const;
+interface Suggestion {
+  key: string;
+  text: string;
+  detail?: string;
+  value: CellValue;
+}
 
-function TextField({ label, initial, suggestions, onKeyDown, onCommit }: EditorFieldProps) {
+const filterSuggestions = createFilterOptions<Suggestion>({ limit: BASE_TABLE.MAX_SUGGESTIONS });
+const filterItems = createFilterOptions<string>({ limit: BASE_TABLE.MAX_SUGGESTIONS });
+
+interface SuggestionFieldProps extends EditorFieldProps {
+  suggestions: readonly Suggestion[];
+  /** Must return the same value as the suggestion with this text, if there is one. */
+  parse: (text: string) => CellValue;
+  /** Explains a typed text that has no suggestion. */
+  describeUnknown?: (value: CellValue) => Suggestion | null;
+}
+
+/** A text field with a list. The list marks the current value. As soon as the user types, no suggestion is active. */
+function SuggestionField({ label, initial, suggestions, parse, describeUnknown, onKeyDown, onCommit }: SuggestionFieldProps) {
   const [initialText] = useState(() => toInputText(initial));
   const [text, setText] = useState(initialText);
-  const commit = (after: AfterEdit, input = text) => onCommit(fromInputText("text", input), after);
+  const unchanged = text === initialText;
+  const current = suggestions.find(({ value }) => cellValuesEqual(value, initial));
+  // The text does not contain everything, for example not the target of a link. Without a change, keep the exact value.
+  const commit = (after: AfterEdit) => onCommit(unchanged ? initial : parse(text), after);
   return (
     <Autocomplete
       freeSolo
       openOnFocus
       disableClearable
       options={suggestions}
-      // Before the user types, show all values of the column, not only the values that match the current text.
-      filterOptions={(options, state) => (text === initialText ? options : filterSuggestions(options, state))}
-      // The current text is not a selected option. Otherwise, MUI highlights it, and Enter does not save the typed text.
-      value=""
+      getOptionLabel={(option) => (typeof option === "string" ? option : option.text)}
+      getOptionKey={(option) => (typeof option === "string" ? option : option.key)}
+      isOptionEqualToValue={(option, value) => typeof value !== "string" && option.key === value.key}
+      filterOptions={(options, state) => {
+        if (!unchanged) {
+          const unknown = describeUnknown?.(parse(text));
+          const matches = filterSuggestions(options, state);
+          return unknown ? [...matches, unknown] : matches;
+        }
+        // Before the user types, show all values, not only the values that match the current text.
+        const first = options.slice(0, BASE_TABLE.MAX_SUGGESTIONS);
+        return !current || first.includes(current) ? first : [current, ...first];
+      }}
+      // After a change, the old value is not the current one. Otherwise, MUI highlights it while the user types.
+      value={(unchanged && current) || ""}
       inputValue={text}
       onInputChange={(_event, next, reason) => {
         if (reason === "input") setText(next);
       }}
-      onChange={(_event, next) => commit("stay", next)}
-      onKeyDown={(event) => onKeyDown(event, commit, !hasActiveSuggestion(event))}
-      slotProps={suggestionPopperProps}
+      onChange={(_event, next) => (typeof next === "string" ? commit("stay") : onCommit(next.value, "stay"))}
+      // MUI does not report a change if the user selects the current value again.
+      onClose={(_event, reason) => {
+        if (reason === "selectOption") commit("stay");
+      }}
+      onKeyDown={(event) => onKeyDown(event, commit, !hasChosenSuggestion(event))}
+      slotProps={suggestionPopupProps}
+      renderOption={({ key, ...optionProps }, option, { selected }) => (
+        <li key={key} {...optionProps}>
+          <Box component="span" sx={{ flex: 1, minWidth: 0, overflowWrap: "anywhere" }}>
+            {option.text}
+            {option.detail && (
+              <Typography component="span" variant="caption" sx={{ display: "block", color: "text.secondary" }}>
+                {option.detail}
+              </Typography>
+            )}
+          </Box>
+          {selected && <CheckIcon fontSize="small" sx={{ ml: 1, flexShrink: 0 }} />}
+        </li>
+      )}
       renderInput={({ slotProps }) => (
         <InputBase
           {...slotProps.input}
@@ -111,7 +169,48 @@ function TextField({ label, initial, suggestions, onKeyDown, onCommit }: EditorF
   );
 }
 
-function ListField({ type, label, initial, suggestions, onKeyDown, onCommit }: EditorFieldProps & { type: "list" | "tags" }) {
+function TextField({ texts, ...props }: EditorFieldProps & { texts: readonly string[] }) {
+  const [suggestions] = useState(() => texts.map((text): Suggestion => ({ key: text, text, value: { type: "text", value: text } })));
+  return <SuggestionField {...props} suggestions={suggestions} parse={(text) => fromInputText("text", text)} />;
+}
+
+function createLinkSuggestions(links: readonly LinkValue[], initial: CellValue): Suggestion[] {
+  const names = new Map<string, number>();
+  for (const { text } of links) names.set(text, (names.get(text) ?? 0) + 1);
+  const currentTarget = initial?.type === "link" ? initial.target : null;
+  return links.map((link) => {
+    const target = link.target ?? "";
+    return {
+      key: target,
+      text: link.text,
+      detail: (names.get(link.text) ?? 0) > 1 ? folderOfFile(target) : undefined,
+      // The current link can have an alias. If the user selects the same file again, keep it.
+      value: target === currentTarget ? initial : link,
+    };
+  });
+}
+
+function LinkField({ links, ...props }: EditorFieldProps & { links: readonly LinkValue[] }) {
+  const { t } = useTranslation();
+  const [suggestions] = useState(() => createLinkSuggestions(links, props.initial));
+  const parse = (text: string): CellValue => {
+    const name = text.trim();
+    if (!name) return null;
+    return suggestions.find((suggestion) => isSameFileName(suggestion.text, name))?.value ?? { type: "link", text: name, target: null };
+  };
+  const describeUnknown = (value: CellValue): Suggestion | null =>
+    value?.type === "link" && value.target === null ? { key: "", text: value.text, detail: t("bases.edit.noNote"), value } : null;
+  return <SuggestionField {...props} suggestions={suggestions} parse={parse} describeUnknown={describeUnknown} />;
+}
+
+function ListField({
+  type,
+  label,
+  initial,
+  texts,
+  onKeyDown,
+  onCommit,
+}: EditorFieldProps & { type: "list" | "tags"; texts: readonly string[] }) {
   const [items, setItems] = useState<readonly string[]>(() => (initial?.type === "list" || initial?.type === "tags" ? initial.items : []));
   const [text, setText] = useState("");
   const commit = (after: AfterEdit) => {
@@ -126,14 +225,15 @@ function ListField({ type, label, initial, suggestions, onKeyDown, onCommit }: E
       openOnFocus
       disableClearable
       filterSelectedOptions
-      options={suggestions}
+      filterOptions={filterItems}
+      options={texts}
       value={[...items]}
       inputValue={text}
       onInputChange={(_event, next) => setText(next)}
       onChange={(_event, next) => setItems([...new Set(next.map((item) => item.trim()).filter(Boolean))])}
       // Enter adds the text or the active suggestion. If there is nothing to add, it saves.
-      onKeyDown={(event) => onKeyDown(event, commit, text.trim() === "" && !hasActiveSuggestion(event))}
-      slotProps={suggestionPopperProps}
+      onKeyDown={(event) => onKeyDown(event, commit, text.trim() === "" && !hasChosenSuggestion(event))}
+      slotProps={suggestionPopupProps}
       renderValue={(selected, getItemProps) =>
         selected.map((item, index) => {
           const { key, ...itemProps } = getItemProps({ index });
@@ -154,8 +254,9 @@ function ListField({ type, label, initial, suggestions, onKeyDown, onCommit }: E
 }
 
 function PlainField({ type, label, initial, onKeyDown, onCommit }: EditorFieldProps & { type: CellType }) {
-  const [text, setText] = useState(() => toInputText(initial));
-  const commit = (after: AfterEdit) => onCommit(fromInputText(type, text), after);
+  const [initialText] = useState(() => toInputText(initial));
+  const [text, setText] = useState(initialText);
+  const commit = (after: AfterEdit) => onCommit(text === initialText ? initial : fromInputText(type, text), after);
   return (
     <InputBase
       autoFocus
@@ -184,7 +285,6 @@ export function BaseCellEditor({ column, value, suggestions, onCommit, onCancel 
   const field: EditorFieldProps = {
     label: t("bases.edit.label", { column: column.label }),
     initial: value,
-    suggestions,
     onCommit: (next, after) => finish(() => onCommit(next, after)),
     onKeyDown: (event, commit, canCommitWithEnter = true) => {
       event.stopPropagation();
@@ -198,6 +298,15 @@ export function BaseCellEditor({ column, value, suggestions, onCommit, onCancel 
     },
   };
 
-  if (type === "list" || type === "tags") return <ListField {...field} type={type} />;
-  return type === "text" ? <TextField {...field} /> : <PlainField {...field} type={type} />;
+  switch (type) {
+    case "list":
+    case "tags":
+      return <ListField {...field} type={type} texts={suggestions.texts} />;
+    case "text":
+      return <TextField {...field} texts={suggestions.texts} />;
+    case "link":
+      return <LinkField {...field} links={suggestions.links} />;
+    default:
+      return <PlainField {...field} type={type} />;
+  }
 }

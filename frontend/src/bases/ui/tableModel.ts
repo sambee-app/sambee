@@ -1,5 +1,6 @@
+import { type LinkValue, linkToFile } from "../links";
 import type { BaseColumn, BaseGroup, BaseRow } from "../protocol";
-import type { CellFormatter, CellValue } from "../values";
+import type { CellFormatter, CellType, CellValue } from "../values";
 import { BASE_TABLE, INITIAL_WIDTH_PX } from "./tableConstants";
 
 /** Index of the header in the vertical position of the current cell. */
@@ -159,13 +160,36 @@ export function fittedColumnWidth(
   return clampColumnWidth(Math.max(headerWidth(column, measure), widestCell(rows, index, BASE_TABLE.FIT_SAMPLE_ROWS, format, measure)));
 }
 
+function byFrequency(values: Iterable<string>): string[] {
+  const counts = new Map<string, number>();
+  for (const value of values) counts.set(value, (counts.get(value) ?? 0) + 1);
+  return [...counts].sort(([, left], [, right]) => right - left).map(([value]) => value);
+}
+
 /** Values of a column for suggestions. The most frequent values come first. */
 export function columnSuggestions(rows: readonly BaseRow[], column: number): string[] {
-  const counts = new Map<string, number>();
-  for (const row of rows) {
+  return byFrequency(
+    rows.flatMap((row) => {
+      const value = row.cells[column] ?? null;
+      return value?.type === "text" ? [value.value] : value?.type === "list" || value?.type === "tags" ? value.items : [];
+    })
+  );
+}
+
+/** Files that a link can use. The files that the column already uses come first, then the other notes of the base. */
+export function linkSuggestions(rows: readonly BaseRow[], column: number): LinkValue[] {
+  const used = rows.flatMap((row) => {
     const value = row.cells[column] ?? null;
-    const texts = value?.type === "text" ? [value.value] : value?.type === "list" || value?.type === "tags" ? value.items : [];
-    for (const text of texts) counts.set(text, (counts.get(text) ?? 0) + 1);
-  }
-  return [...counts].sort(([, left], [, right]) => right - left).map(([text]) => text);
+    return value?.type === "link" && value.target !== null ? [value.target] : [];
+  });
+  return [...new Set([...byFrequency(used), ...rows.map(({ id }) => id)])].map(linkToFile);
+}
+
+export interface CellSuggestions {
+  texts: readonly string[];
+  links: readonly LinkValue[];
+}
+
+export function cellSuggestions(rows: readonly BaseRow[], column: number, type: CellType): CellSuggestions {
+  return type === "link" ? { texts: [], links: linkSuggestions(rows, column) } : { texts: columnSuggestions(rows, column), links: [] };
 }

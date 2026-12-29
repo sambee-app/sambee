@@ -2397,7 +2397,8 @@
       "saved": "저장됨: {{column}}",
       "notSaved": "저장되지 않음: {{column}}",
       "readOnlyFile": "{{column}}은(는) 파일 정보입니다. 여기에서 변경할 수 없습니다.",
-      "readOnlyFormula": "{{column}}은(는) 수식입니다. 수식이 사용하는 속성을 변경하세요."
+      "readOnlyFormula": "{{column}}은(는) 수식입니다. 수식이 사용하는 속성을 변경하세요.",
+      "noNote": "이 이름의 노트가 없습니다"
     },
     "group": {
       "empty": "값 없음"
