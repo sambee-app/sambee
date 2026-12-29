@@ -24,6 +24,8 @@ Status: approved direction, not started.
 | Sambee's own files | None. Sambee does not need a `.sambee` file for this feature. |
 | Engine | Copy and own. Start from the MIT-licensed `obsidian-bases-parser` source and its tests. |
 | Layout | Table only. Other layouts come later. |
+| Speed | The browser keeps a cache of note data on disk. A base opens from the cache and updates in the background. |
+| Sign-out | Keep the cache. A browser profile is personal. |
 | Notes in the table | Read-only |
 | Changing a base | In an edit mode, with the same rules as the Markdown editor |
 | Commands | Add property, tag, and alias through `Ctrl+P`. There is no `Ctrl+;` shortcut. |
@@ -35,7 +37,9 @@ Status: approved direction, not started.
 - Cell editing, and a form for the properties of an open document
 - Temporary filters in view mode
 - Bases embedded in notes, `file.backlinks`, and link updates after a rename
-- A persistent index, a cache for single notes, and skipping notes before reading
+- A note index on the server or in Companion
+- Encryption of the cache, and an administrator setting for it
+- Automatic updates of an open base when other programs change notes
 - A marker for the root of a collection without an `.obsidian` folder
 - Merging two versions of a base
 - Bases and notes inside ZIP archives
@@ -50,6 +54,9 @@ Status: approved direction, not started.
 | Relative links in [MarkdownViewer.tsx](../frontend/src/components/Viewer/MarkdownViewer.tsx) use the browser URL, not the folder of the document. | They open the wrong address today. |
 | SMB files need a sign-in header. A normal image address gives `401`. | Load images through the authenticated content service. |
 | Live search has safe, link-free traversal and NDJSON streaming for SMB, and for local drives on Windows and Linux. macOS has no safe traversal. | Reuse it for the scan. Exclude macOS local drives. |
+| This traversal returns the size and modified time of each file without opening it. It does not return the created time. | Find changed notes from the listing. Add the created time. |
+| The directory index of Sambee tracks folders only. | It cannot find changed notes. |
+| Viewer content uses `no-store`, and sign-out deletes saved tabs and drafts. | The cache is the first note data on disk. It needs its own rules and documentation. |
 | The Markdown editor has edit mode, edit locks with heartbeats, a leave question, and a choice for a changed file, for SMB and local drives. | Reuse all of this for bases. |
 | The viewer has one slot. A note replaces the base, and Close goes to the file list. | A note from a base needs a return target. |
 | Settings can open on top of a viewer through the browser history. Sign-out then ends the session without a question about unsaved changes. | Settings must not open on top of a viewer. |
@@ -66,9 +73,10 @@ Status: approved direction, not started.
 Browser
   Base viewer (table UI)
       |  rows, groups, summaries, progress
-  Bases worker
+  Bases worker  <-->  Note cache (IndexedDB)
       |  parse notes, resolve links, run queries
   Scan client
+      |  list files, read new and changed notes
       +--> Sambee backend   --> SMB share
       +--> Companion        --> local drive
 ```
@@ -79,7 +87,8 @@ Browser
 |---|---|
 | `frontend/src/bases/engine/` | Expressions, functions, queries, and `.base` reading and writing |
 | `frontend/src/bases/notes/` | Frontmatter, tags, and links in note text. The Markdown preview uses the same code. |
-| `frontend/src/bases/bases.worker.ts` | Scan data, queries, and message protocol |
+| `frontend/src/bases/bases.worker.ts` | Updates, queries, and message protocol |
+| `frontend/src/bases/noteCache.ts` | Records in IndexedDB, and the rules to delete them |
 | `frontend/src/bases/ui/` | Table, toolbar, menus, and states |
 | `frontend/src/components/Viewer/BaseViewer.tsx` | Viewer shell |
 
@@ -99,38 +108,81 @@ Browser
 
 Keep `dayjs` only for the `format()` function.
 
-**Slow expressions:** if a query does not answer in 2 seconds, stop the worker and name the expression. **Retry** starts a new scan. The source editor search already works this way.
+**Slow expressions:** if a query does not answer in 2 seconds, stop the worker and name the expression. **Retry** loads the records from the cache and runs the query again. The source editor search already works this way.
 
 ### Scan
 
 **Scope:** go up from the folder of the base to the first folder with an `.obsidian` folder. If there is none, use the folder of the base. Never go above the connection path or the drive root. The UI shows the scope.
 
-**One request:** `POST .../note-scan/v1` finds the scope and streams one record for each file: path, size, created time, modified time, and for `.md` files also the text. The last record says if the result is complete, or why not.
+**Two requests:** an update lists all files, then reads only the notes that are new or changed.
 
-- Always read all notes in the scope. Do not evaluate filters on the server.
+| Request | Result |
+|---|---|
+| `POST .../note-list/v1` | Finds the scope and streams it as the first record. Then streams path, size, created time, and modified time of each file. It does not open files. |
+| `POST .../note-read/v1` | Streams the text and the file facts of the `.md` files that the browser names |
+
+The last record of each stream says if the result is complete, or why not.
+
+- Update all notes in the scope. Do not evaluate filters on the server.
 - Skip folders that start with a dot. Do not follow links or reparse points.
+- For each path in a read request, do the same path and link checks as for the list. Accept only `.md` files.
+- Take the file facts before the text. If the note changes during the read, the next update finds it.
 - Share read, write, and delete access while a note is open, so other programs can save.
 - The created time can be missing.
-- A note that cannot be read is in the result with an error. It does not stop the scan.
+- A note that cannot be read is in the result with an error. It does not stop the update.
 - If a parent folder denies access, the request fails with a clear error.
+- If a subfolder denies access, the list names it and continues. The list can still be complete, and the cache removes the records in this folder. After any other folder error, the list is incomplete.
 - Check authorization during the stream, and stop when the user closes the base, as live search does.
 - Companion on macOS returns `platform_unsupported`.
 - Python and Rust share limits and test fixtures in `shared/note-scan/`.
 
-**Limits:** the server checks all of them. Phase 0 confirms the values.
+**Limits:** Phase 0 confirms the values.
 
-| Limit | Start value |
+| Limit | Start value | Checked by |
+|---|---|---|
+| Files in a scope | 100,000 | Server |
+| Notes in a scope | 20,000 | Server |
+| Notes in one read request | 200 | Server |
+| Text from one note | 1 MiB | Server |
+| Time for one update | 10 minutes | Browser |
+| Requests at the same time | One for each user and connection, and 8 on the server. Others wait. | Server |
+
+"Server" means the Sambee backend or Companion. Each read request uses 4 parallel reads and one shared SMB connection. **A partial result must never look complete.**
+
+**Records, not text:** after the worker parses a note, it keeps one record with the file facts, properties, tags, links, embeds, and read or parse errors. It then releases the note text. Queries use only these records.
+
+### Note cache
+
+The worker keeps the records in IndexedDB. The data belongs to one account, one connection, and one scope. It includes the facts of files that are not notes, because queries and links use them.
+
+**Open a base:**
+
+1. Start the list request. Its first record confirms the access and gives the scope.
+2. Show the rows from the cache for this scope immediately.
+3. Compare the list with the cache. Read a note if it is new, if its size or modified time is different, or if the last read failed. A note above the size limit does not count as failed. Save the records after each read request.
+4. If the list is complete, remove the records of deleted files. **Never remove records after an incomplete list.**
+5. Run the query again. Change the table only if the results are different.
+
+If an update stops, the saved records stay. The next update continues from there. The cache remembers if a scope was never read completely, so that its rows show as incomplete.
+
+**After a save in Sambee:** when the Markdown or text editor saves a note, read this one note again and replace its record in each cached scope that contains it. It goes before the next read request of a running update. If this read fails, the next update corrects the record. Changes by other users, other programs, or another browser appear with the next update.
+
+**When an update starts:** when a base opens, and with **Refresh**. A return from a note does not start one. The worker keeps the records of the base in memory while the user reads a note from it.
+
+**Rebuild:** a program can change a note and keep its size and modified time. This is rare. **Rebuild** in the More menu deletes the data of the scope and reads all notes again.
+
+| Event | Cache |
 |---|---|
-| Files | 100,000 |
-| Notes | 20,000 |
-| Text from one note | 1 MiB |
-| Text in total | 200 MB |
-| Time | 10 minutes |
-| Scans at the same time | One for each user and connection, and 8 on the server. Others wait. |
+| Session expires, or the user signs out | Keep on disk. Stop the worker and clear the memory. |
+| Another account signs in | Keep, but never show it. Each account sees only its own data. |
+| SMB connection is deleted, or the user loses access to it | Delete the data of this connection when Sambee detects it |
+| Local drive is missing, or Companion does not run | Keep. This is not a loss of access. |
+| A scope is not used for 30 days | Delete the next time Sambee runs |
+| New version of the parser or the record format | Delete everything, and read again |
+| **Clear stored note data** in the account settings | Delete all data of this account in this browser |
+| Browser storage is full, blocked, or cleared by the browser | Work in memory and write a log entry. The base opens, but the next opening is slow. |
 
-Each scan uses 4 parallel reads and one shared SMB connection. **A partial result must never look complete.**
-
-**In memory:** the browser keeps the last scan of 3 scopes. When a base opens again, it shows these rows immediately and starts a new scan, which replaces the old data. Clear everything on sign-out and account change, and a connection when the user loses access to it. A return from a note does not start a scan. **Refresh** does.
+**Privacy:** a person who can use the same browser profile can read the cache with the developer tools, also after sign-out. It contains file names, properties, tags, and links, but no other note text. The user guide must say this, and recommend a private window or **Clear stored note data** on a shared computer.
 
 ## Table UX
 
@@ -198,7 +250,8 @@ Each scan uses 4 parallel reads and one shared SMB connection. **A partial resul
 
 - Select the name, or press `Enter`, to open the note. Double-click a row to do the same. The behavior of a single click is an [open decision](#open-decisions).
 - Close and Back return to the base with the same view, scroll position, focused row, search, and sort.
-- Extend `ViewerOrigin` in [types.ts](../frontend/src/pages/FileBrowser/types.ts) with the base as return target. Links from one note to another pass it on. Keep the view state in memory next to the scan data.
+- Extend `ViewerOrigin` in [types.ts](../frontend/src/pages/FileBrowser/types.ts) with the base as return target. Links from one note to another pass it on. Keep the view state in memory next to the records.
+- If the user saved the note, the table shows the new values on return. If the note is no longer in the results, move the focus to the nearest row.
 - After a reload, there is no return target. Close then goes to the file list.
 
 ### Loading
@@ -206,8 +259,10 @@ Each scan uses 4 parallel reads and one shared SMB connection. **A partial resul
 | Situation | Behavior |
 |---|---|
 | Less than 200 ms | Show no loading indicator |
-| First scan | Show the toolbar and header immediately, then "Reading notes: 420". Show rows early. |
-| New scan with existing rows | Keep the rows and show a small refresh indicator |
+| No complete data in the cache | Show the toolbar and header immediately, then "Reading notes: 420 of 1,000". Show rows early. |
+| Update with rows from the cache | Show the rows immediately, with a small refresh indicator |
+| Update without changes | Remove the indicator. Do not change the table. |
+| New data, and the user did not use the table yet | Update the table one time, at the end |
 | New data while the user works in the table | Do not change the rows. Show "New results" with **Update**. |
 
 ### Empty and error states
@@ -223,10 +278,13 @@ Each state says what happened and what the user can do.
 | Function not supported | "This view uses `file.backlinks`. Sambee does not support it yet." | Open as text |
 | Slow expression | "The formula *score* takes too long." | Retry, open as text |
 | Limit reached | "Results are incomplete. Sambee read 20,000 notes." | Explain how to use a smaller folder |
+| Update takes more than 10 minutes | "Results are incomplete. Sambee read 8,200 of 15,000 notes." | Continue |
+| Update failed, with rows from the cache | "Sambee could not update this base. These results are from 14:32." | Retry |
 | Some notes not readable or larger than 1 MiB | "3 notes are missing or incomplete." | Show list |
+| No access to a subfolder | "Sambee has no access to 2 folders. Their notes are not in the results." | Show list |
 | No access to a parent folder | "Sambee has no access to the folder *Clients*." | Open as text |
 | Connection lost | "The connection was lost. These results are from 14:32." | Retry |
-| Too many scans | "Waiting for another scan." | Cancel |
+| Too many requests | "Waiting for another base to finish reading notes." | Cancel |
 | Old Companion | "Update Sambee Companion to open bases on local drives." | Open download |
 | macOS local drive | "Sambee cannot open bases on local drives on a Mac yet. Bases on SMB shares work." | Open as text |
 | Other layout | "Sambee shows this Cards view as a table." | - |
@@ -270,7 +328,8 @@ These are targets, not measurements.
 
 | Action | Target |
 |---|---|
-| Open a base with 5,000 notes in memory | Rows visible within 200 ms |
+| Open a base with 5,000 notes in the cache | Rows visible within 500 ms, including the access check |
+| Return from a note to a base | Rows visible within 200 ms |
 | Sort or search 5,000 notes | Result within 100 ms |
 | Scroll 20,000 rows and 20 columns | No visible gaps, close to 60 frames per second on a normal laptop |
 
@@ -336,11 +395,12 @@ note: |
 ### Phase 0: Prototype and measurements
 
 - Build a table prototype with generated data: 50, 5,000, and 20,000 rows, long text, empty cells, many tags, and groups. Review it on desktop and phone, in both themes, until it is approved.
-- Measure the scan with 1,000 and 5,000 notes in nested folders, on SMB and on a local drive, with the safe read method. Repeat the SMB test with added network delay, and with scans from several accounts.
-- Browsing and file search must stay usable during a scan.
+- Measure the list and the reads separately, with 1,000 and 5,000 notes in nested folders, on SMB and on a local drive, with the safe read method. Repeat the SMB test with added network delay, and with requests from several accounts.
+- Measure the time to load 5,000 and 20,000 records, and 100,000 file facts, from IndexedDB.
+- Browsing and file search must stay usable during an update.
 - Confirm the limits. Remove all test notes from the demo share.
 
-**Exit:** the prototype is approved. If the first scan of 1,000 notes takes more than 10 seconds without added delay, choose **one** optimization before Phase 3.
+**Exit:** the prototype is approved. If one of these is not true without added delay, choose **one** optimization before Phase 3: the first opening with 1,000 notes takes 10 seconds at most, and 5,000 notes from the cache meet the [performance target](#performance-targets).
 
 ### Phase 1: Properties and viewer commands
 
@@ -378,12 +438,13 @@ note: |
 ### Phase 3: Open bases as tables
 
 1. Engine copy, then engine changes
-2. Scan request in the backend and in Companion, with shared fixtures
+2. List and read requests in the backend and in Companion, with shared fixtures
 3. Worker and note parser
-4. `base` viewer type in [FileTypeRegistry.ts](../frontend/src/utils/FileTypeRegistry.ts), [routing.ts](../frontend/src/pages/FileBrowser/routing.ts), and [viewerPreferences.ts](../frontend/src/pages/FileBrowser/viewerPreferences.ts)
-5. Table with keyboard, sort, search, groups, and summaries
-6. Open a note and return
-7. All states, phone layout, and accessibility checks
+4. Note cache, with the update after a save, the rules to delete data, and **Clear stored note data**
+5. `base` viewer type in [FileTypeRegistry.ts](../frontend/src/utils/FileTypeRegistry.ts), [routing.ts](../frontend/src/pages/FileBrowser/routing.ts), and [viewerPreferences.ts](../frontend/src/pages/FileBrowser/viewerPreferences.ts)
+6. Table with keyboard, sort, search, groups, and summaries
+7. Open a note and return
+8. All states, phone layout, and accessibility checks
 
 This phase has only view mode. **Open as text** is always available. Register the viewer in the last pull request, so users never see an incomplete feature.
 
@@ -416,12 +477,15 @@ This phase has only view mode. **Open as text** is always available. Register th
 | 0 | Small to medium | Low | Prototype and measurements |
 | 1 | Small to medium | Low | New viewer palette |
 | 2 | Medium | Low to medium | Different link rules, and authenticated images |
-| 3 | **Large** | **Medium to high** | Table quality, scan speed, and two backends |
+| 3 | **Large** | **Medium to high** | Table quality, reading speed, the note cache, and two backends |
 | 4 | Medium to large | Medium | Filter editor |
 
 | Risk | Response |
 |---|---|
-| Scans are too slow or load the file server | Measure in Phase 0. Strict limits. Add one optimization only if the numbers show the need. |
+| The first opening is slow in each browser | Show rows and progress early. Measure in Phase 0. Add one optimization only if the numbers show the need. |
+| Updates load the file server | Read only new and changed notes. Strict limits. |
+| The cache shows wrong data | Each update compares all files. **Rebuild** reads everything again. Old rows always show the refresh indicator or their time. |
+| Note data stays on a shared computer | Separate data for each account, **Clear stored note data**, and clear documentation |
 | The table is not good enough | Approved prototype before Phase 3 |
 | Users want a temporary filter | Collect feedback after Phase 4 |
 | Obsidian changes the format | Record the supported version. Keep unknown settings. |
@@ -433,7 +497,8 @@ This phase has only view mode. **Open as text** is always available. Register th
 |---|---|
 | Engine | Imported fixtures, dates and regions, `this`, chained formulas, formulas that read other notes, missing created time, comments kept |
 | Notes | Frontmatter, tags in code blocks, CRLF, byte order mark, invalid YAML |
-| Scan | Shared fixtures for Python and Rust: links, access errors, each limit, stop, lost authorization. A save, rename, or delete works while a note is read. |
+| Scan | Shared fixtures for Python and Rust: links, access errors, each limit, stop, lost authorization, unsafe paths in a read request. A save, rename, or delete works while a note is read. |
+| Note cache | New, changed, and deleted notes. An unchanged scope reads no notes. An incomplete list removes nothing. Stopped update continues. Save during an update. Each row of the event table, with two accounts in one browser. |
 | Viewer | Return from a note, new results while the user works, connection lost, sign-out |
 | Edit mode | Lock held, file changed by another program, failed save, leave question, settings in the address |
 | Browser | Playwright: keyboard only, 20,000 rows, narrow widths, zoom, both themes, forced colors |
@@ -450,7 +515,7 @@ Use the `docs-update` skill. Put the text in the version that first includes the
 | Fix first | What's New |
 | 1 | User guide: properties and commands. Developer guide: viewer commands. |
 | 2 | User guide: links between documents |
-| 3 | New user guide page for bases, with limits, supported systems, and differences from Obsidian. Developer guide: engine and scan. |
+| 3 | New user guide page for bases, with limits, supported systems, and differences from Obsidian. The page explains which data stays in the browser, and how to delete it. Developer guide: engine, scan, and note cache. |
 | 4 | User guide: create and change bases |
 | All | What's New, with a focus on the benefit for the user |
 
@@ -461,7 +526,7 @@ None of them blocks the YAML fix, Phase 0, or Phase 1.
 | No. | Question | Recommendation | Decide |
 |---|---|---|---|
 | 1 | What does a single click on a row do? | It moves the focus. The name opens the note. | With the prototype |
-| 2 | What if the first scan is too slow? | Use the measurements. | End of Phase 0 |
+| 2 | What if the first opening is too slow? | Use the measurements. | End of Phase 0 |
 | 3 | When do bases work on macOS local drives? | Plan it separately, with a Mac for tests. | After Phase 3 |
 
 ## Next Step
