@@ -16,7 +16,6 @@ import {
   useState,
 } from "react";
 import { useTranslation } from "react-i18next";
-import remarkGfm from "remark-gfm";
 import {
   BROWSER_SHORTCUTS,
   CODEMIRROR_EDITOR_SHORTCUTS,
@@ -69,6 +68,7 @@ import {
 import { publishMarkdownSyntax } from "../../utils/markdownSyntaxPublication";
 import { prepareMarkdownSyntax } from "../../utils/markdownSyntaxWorker";
 import { createShareFile, supportsNativeShare } from "../../utils/nativeShare";
+import { remarkMarkdownSyntax } from "../../utils/remarkMarkdownSyntax";
 import type { CodeBlockRequest } from "../../utils/syntaxHighlighting";
 import { createViewportDomTextSearch } from "../../utils/viewportDomTextSearch";
 import { ResponsiveDialogShell } from "../Dialog/ResponsiveDialogShell";
@@ -159,7 +159,7 @@ const MarkdownPreview = memo(function MarkdownPreview({
       onReady={() => onReady(generation)}
       onFailure={(error) => onFailure(generation, error)}
       remarkPlugins={[
-        remarkGfm,
+        remarkMarkdownSyntax,
         remarkMeasureMarkdownPreparation,
         [remarkPreparedMarkdownTree, generation.tree],
         [

@@ -10,6 +10,7 @@ import {
 import type { Extension } from "@codemirror/state";
 import { NodeType, Parser, type PartialParse, Tree } from "@lezer/common";
 import { highlightTree, styleTags, type Tag, tags } from "@lezer/highlight";
+import type { MarkdownConfig } from "@lezer/markdown";
 import { languages, matchFileLanguage } from "./fileLanguages";
 import {
   type HighlightingService,
@@ -117,9 +118,14 @@ function getDescription(id: LanguageId): LanguageDescription {
   return description;
 }
 export function createMarkdownSupport(
-  codeLanguages: NonNullable<Parameters<typeof markdown>[0]>["codeLanguages"] = descriptionForFence
+  codeLanguages: NonNullable<Parameters<typeof markdown>[0]>["codeLanguages"] = descriptionForFence,
+  syntaxExtensions: readonly MarkdownConfig[] = []
 ): LanguageSupport {
-  return markdown({ base: markdownLanguage, codeLanguages, extensions: [{ props: [styleTags({ CodeText: [], CodeInfo: tags.meta })] }] });
+  return markdown({
+    base: markdownLanguage,
+    codeLanguages,
+    extensions: [{ props: [styleTags({ CodeText: [], CodeInfo: tags.meta })] }, ...syntaxExtensions],
+  });
 }
 export async function loadNativeLanguage(id: LanguageId, report: SyntaxDiagnosticReporter): Promise<LanguageSupport> {
   const description = getDescription(id);

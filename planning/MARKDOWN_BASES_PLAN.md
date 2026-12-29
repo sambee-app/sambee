@@ -12,7 +12,7 @@ The table UI is the most important part. Its quality decides if the feature is a
 
 **Simplicity is a requirement.** Reuse what Sambee already has. Do not add a special case, a cache rule, or an optimization before a measurement or a user shows the need.
 
-Status: approved direction, not started.
+Status: the bug fix and stage A are implemented and wait for the review of the user. Stage B starts after the user creates the vault.
 
 ## Decisions
 
@@ -66,10 +66,10 @@ Status: approved direction, not started.
 | Settings can open on top of a viewer through the browser history. Sign-out then ends the session without a question about unsaved changes. | Settings must not open on top of a viewer. |
 | Companion can be older than the web app. | Use a new route, and show "Update Sambee Companion" if it is missing. |
 
-**Measurements so far**
+**Measurements**
 
 - Engine: 33 ms for 5,000 synthetic notes and 194 ms for 50,000.
-- SMB: about 150 files per second with 8 parallel downloads, from a sample of only 10 files. This is a rough guide: about 7 seconds for 1,000 notes and 35 seconds for 5,000.
+- SMB, IndexedDB, and the table: see [Results of stage A](#results-of-stage-a).
 
 ## Architecture
 
@@ -141,7 +141,7 @@ The last record of each stream says if the result is complete, or why not.
 - Companion on macOS returns `platform_unsupported`.
 - Python and Rust share limits and test fixtures in `shared/note-scan/`.
 
-**Limits:** the measurements in stage A confirm the values.
+**Limits:** the measurements in stage A confirm the values. At the measured speed, 20,000 notes take about 20 seconds in a local network, and about 90 seconds with a delay of 20 ms.
 
 | Limit | Start value | Checked by |
 |---|---|---|
@@ -152,13 +152,20 @@ The last record of each stream says if the result is complete, or why not.
 | Time for one update | 10 minutes | Browser |
 | Requests at the same time | One for each user and connection, and 8 on the server. Others wait. | Server |
 
-"Server" means the Sambee backend or Companion. Each read request uses 4 parallel reads and one shared SMB connection. **A partial result must never look complete.**
+"Server" means the Sambee backend or Companion. **A partial result must never look complete.**
+
+**Read method**, chosen from the measurements in stage A:
+
+- Read each note with one combined request (`SmbDirectoryRead.read_small_file`). List each folder with one combined request (`SmbDirectoryRoot.read_listed`).
+- Use 8 parallel workers for each read request. Each worker takes a complete folder, because opening the parent folder safely needs several requests.
+- Use one lease of the SMB connection for the complete request. The normal reader uses two leases for each file, and the limit is 16 for each source.
+- Send the files of the list in groups of up to 64, and check the authorization one time each second. One message and one check for each file, as in live search, would need about 49 seconds for 100,000 files. Groups need less than 1 second.
 
 **Records, not text:** after the worker parses a note, it keeps one record with the file facts, properties, tags, links, embeds, and read or parse errors. It then releases the note text. Queries use only these records.
 
 ### Note cache
 
-The worker keeps the records in IndexedDB. The data belongs to one account, one connection, and one scope. It includes the facts of files that are not notes, because queries and links use them.
+The worker keeps the records in IndexedDB, with one entry for each note. The facts of all files are one entry. The data belongs to one account, one connection, and one scope. It includes the facts of files that are not notes, because queries and links use them.
 
 **Open a base:**
 
@@ -276,7 +283,7 @@ In the editor, use the existing completion in [buildMarkdownAutocomplete.ts](../
 
 - Select a header to sort: ascending, descending, off. Hold `Shift` to add a second sort.
 - Search filters the visible columns while the user types and highlights the matches.
-- Group titles show the value and the number of notes. Users can collapse one group or all groups.
+- Group titles show the value, the number of notes, and the summaries of the group in their columns, as in Obsidian. Users can collapse one group or all groups.
 - Summaries respect the filter and the search.
 - Outside **Edit view**, sorting, widths, and collapsed groups are temporary. **Reset view** restores the saved view.
 
@@ -285,7 +292,7 @@ In the editor, use the existing completion in [buildMarkdownAutocomplete.ts](../
 - One cell is the current cell. It has a clear outline. The arrow keys and `Ctrl+C` work from there.
 - When a base opens, the current cell is the first name. `Enter` opens the note, and the up and down keys work as in the file list. Users who do not need the other cells can ignore them.
 - One click on the name opens the note. One click on another cell makes it the current cell.
-- `Enter` or a double-click on another cell starts [editing](#c2-edit-cells). On a link, `Enter` follows it.
+- `Enter` or a double-click on another cell starts [editing](#c2-edit-cells). On a link, `Enter` follows it. One click on the text of a link also follows it, because mouse users need a way to do this. A click next to the text makes the cell the current cell.
 
 ### Open a note and return
 
@@ -465,6 +472,11 @@ note: |
 - The conversion then skips frontmatter, as it already skips code blocks.
 - The prepared tree already transports YAML blocks correctly, so its protocol does not change.
 
+**Found during the work:**
+
+- The table extension of the editor changes tables by itself after each edit, also in YAML. If a blank line follows the table in a property, it removes the indentation, and the YAML is then invalid. The editor now treats the YAML block as one unit ([codeMirrorFrontmatter.ts](../frontend/src/utils/codeMirrorFrontmatter.ts)).
+- If the first line is `---` and there is no closing line, `remark-frontmatter` loses all lists and quotes in the document. Thus, Sambee uses it only if the block is closed. All five places use one shared plugin, not a list ([remarkMarkdownSyntax.ts](../frontend/src/utils/remarkMarkdownSyntax.ts)).
+
 **Change in the preview:** it no longer shows the properties as broken text. Until stage B adds the properties list, the preview does not show them at all. They stay visible in the editor.
 
 **Tests:**
@@ -487,6 +499,34 @@ note: |
    - Confirm the limits.
 4. **[File operation review](#file-operation-review)**
 
+#### Results of stage A
+
+The table opens at `/dev/bases` in the development build. The page has data with 0, 50, 5,000, and 20,000 rows, a slow first reading, and a button that changes notes.
+
+| Table, production build | Target | Result |
+|---|---|---|
+| Sort 5,000 notes | 100 ms | About 80 ms |
+| Search 5,000 notes | 100 ms | 20-50 ms |
+| Scroll 20,000 rows and 20 columns | No gaps, about 60 frames per second | No gaps, 60 frames per second |
+| First display of 5,000 / 20,000 rows with 20 columns | - | About 320 / 420 ms |
+
+| IndexedDB, Chromium and Firefox | Result |
+|---|---|
+| Load 5,000 / 20,000 records | About 30 / 115 ms |
+| Load the facts of 100,000 files | 30-70 ms |
+
+| SMB with the new methods, 8 workers | No added delay | +5 ms | +20 ms |
+|---|---|---|---|
+| List 5,000 files in 121 folders | 0.5 s | 1.4 s | 3.6 s |
+| Read 1,000 notes | 1.0 s | 2.1 s | 5.3 s |
+| Read 5,000 notes | 5.1 s | 9.0 s | 21.7 s |
+
+- With the old methods and +20 ms, the list needed 43 seconds, and 1,000 notes needed 65 seconds.
+- Two accounts that read at the same time share the connection equally.
+- During an update, opening a folder takes about 30 ms, not 10 ms. File search for 5,000 files takes 1.2 seconds, not 0.5.
+- Local drive on Linux: 10 ms for the list and 30 ms for 5,000 notes. No change is necessary.
+- Not measured: local drives on Windows. The agent cannot run them.
+
 **Exit:** the user approves the table on desktop and phone, in both themes. The read method is chosen from the measurements. Without added delay, the first opening with 1,000 notes takes 10 seconds at most, and 5,000 notes from the cache meet the [performance target](#performance-targets).
 
 #### File operation review
@@ -495,16 +535,17 @@ Bases read many small files. This shows costs that are easy to miss when a user 
 
 **Measure for each file:** the number of network requests or system calls, and the time to list, wait, open, check, read, close, send, and parse. Extend the request counter `SmbDirectoryIo` in [directory_traversal.py](../backend/app/services/directory_traversal.py) for this. Compare the safe read with a normal read.
 
-**First candidates.** They come from reading the code. They are not measured yet.
+**Results:**
 
-| Candidate | Today | Possible improvement |
-|---|---|---|
-| Safe read of a small SMB file | At least 6 requests, one after the other: check the parent folder, open, check the file ID, check the parent folder again, read, close. A normal read needs 3. | One combined request, as `SmbCompoundDirectoryReader` already does for folders. Keep the same safety checks. |
-| Size of SMB reads | A read asks for up to 4 MiB, also for a file of 1 KB. This can reserve up to 64 SMB credits and leave fewer for parallel requests. | Do not ask for more than the file size |
-| Threads in the backend | Open, each read, and close are separate jobs in a thread pool that other operations also use | One job for each small file |
-| File sharing | The safe open blocks delete and rename by other programs while the file is open | Also share delete access |
-| Result stream | Live search sends each result as a separate message | Send files in groups in the list request |
-| Companion | Not examined yet | Count the opens and checks for each file on Linux |
+| Candidate | Before | Now | Decision |
+|---|---|---|---|
+| Safe read of a small SMB file | 6.3 requests for each file, 330 files per second | 1.3 requests, about 760-990 files per second | **Changed.** The check of the file ID, the path, and the attributes uses the same handle as the read. |
+| List of folders (found during the work) | About 15 requests for each folder, more for deep folders | 1 request for each folder. Live search for 5,000 files takes 0.4 seconds, not 2.4. | **Changed.** File search uses this now. |
+| Size of SMB reads | A file of 2 KB reserved 64 credits | 1 credit, same speed | **Changed** for viewers and downloads |
+| File sharing | Other programs could not delete or rename an open file. On Windows drives, they could not save it. | They can do all of this. | **Changed** for SMB and Windows drives |
+| Threads in the backend | Three or more jobs for each small file | One job with the combined request | **Changed** with the combined request. Other reads stay the same. |
+| Result stream | About 0.5 ms for each result, mostly for the authorization | - | **Not changed.** Live search stops after 1,000 results at most. The list request in stage B sends groups. |
+| Companion on Linux | One open and a few checks for each file, 6 microseconds | - | **Not changed** |
 
 **Rules:**
 
@@ -512,7 +553,6 @@ Bases read many small files. This shows costs that are easy to miss when a user 
 - Change one thing at a time, and measure before and after. Keep a change only if it helps.
 - Keep each change separate, so that it is easy to review and to undo.
 - Add tests that check the number of requests for each file. Do not test the time, because it is different on each system.
-- Add the results to this table.
 
 ### Stage B: Notes
 
@@ -521,8 +561,9 @@ This stage improves work with notes, also for users without bases. It also tests
 #### B1. Properties and viewer commands
 
 - In the preview, show the properties as a compact, read-only list above the document. Do not print it.
-- In the editor, highlight the YAML with `yamlFrontmatter`. Users change and remove properties there.
-  - Register completion on `markdownLanguage.data`. A test showed that it stops in the complete document otherwise.
+- In the editor, highlight the YAML. Use the YAML parser inside the block that [codeMirrorFrontmatter.ts](../frontend/src/utils/codeMirrorFrontmatter.ts) already recognizes. Do not use `yamlFrontmatter`: it shows a complete document as YAML if the first line is `---` and there is no closing line. Users change and remove properties there.
+  - Continue lists in YAML with `Enter`. The bug fix stopped this, because the editor does not read these lines as Markdown now.
+  - Check that completion works in the complete document.
   - Add `@codemirror/lang-yaml` to `package.json`.
 - Add a command palette that opens with `Ctrl+P` inside a viewer, with a `viewerCommands.ts` registry like [browserCommands.ts](../frontend/src/config/browserCommands.ts). Include the existing viewer actions. On phones, new commands are in More actions.
 
@@ -688,7 +729,7 @@ The user tests local drives on Windows. The agent corrects the errors that the u
 | A cell edit damages a note | Change only the affected lines. Stop if the value changed. Tests compare the complete file. |
 | Users confuse editing a cell with editing the base | The separate name **Edit view**, and no cell editing during it |
 | Users want a temporary filter | Collect feedback after stage D |
-| Obsidian changes the format | Record the supported version. Keep unknown settings. |
+| Obsidian changes the format | Record the supported version. Keep unknown settings. Its help now also describes `groupOrder`, which sets the order and the visibility of groups. Stage C must read it. |
 | We own about 2,500 lines of engine code | Keep it separate, with its tests |
 
 ## Validation
@@ -723,6 +764,6 @@ Use the `docs-update` skill. Put the text in the version that first includes the
 
 ## Next Step
 
-1. Correct the YAML bug in [Bug fix](#bug-fix-protect-yaml-data).
-2. Start [stage A](#stage-a-checks) with the recipe collection.
-3. The user creates the vault in the `Recipes` folder before stage B.
+1. The user reviews the bug fix and stage A, and tests the table at `/dev/bases` on desktop and phone, in both themes.
+2. The user creates the vault in the `Recipes` folder on the demo connection.
+3. Start [stage B](#stage-b-notes).

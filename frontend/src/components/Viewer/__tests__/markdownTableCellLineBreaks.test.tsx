@@ -10,6 +10,41 @@ import {
 } from "../markdownTableCellLineBreaks";
 
 describe("markdownTableCellLineBreaks", () => {
+  const frontmatter = [
+    "---",
+    "# comment",
+    "defaults: &defaults",
+    "  * plain",
+    "copy: *defaults",
+    "note: |",
+    "  * Important",
+    "  3. third step",
+    "",
+    "  | Column |",
+    "  | --- |",
+    "  | foo<BR>bar\\&baz |",
+    "",
+    "---",
+    "",
+  ].join("\n");
+
+  it("keeps property values and converts the document text after them", () => {
+    const body = "\n* First item\n3) third\n\n| Column |\n| --- |\n| foo<BR>bar |\n\n---\n\n* After a rule\n";
+    const expectedBody = "\n- First item\n1. third\n\n| Column |\n| --- |\n| foo<br />bar |\n\n---\n\n- After a rule\n";
+
+    expect(normalizeMarkdownTableCellLineBreaks(frontmatter + body)).toBe(frontmatter + expectedBody);
+    expect(prepareMarkdownTableCellLineBreaksForEditor(frontmatter + expectedBody)).toBe(
+      frontmatter + expectedBody.replace("<br />", "<br>")
+    );
+  });
+
+  it.each([
+    ["an unclosed first line", "---\n\n* item\n\n> * quote\n", "---\n\n- item\n\n> - quote\n"],
+    ["a block that does not start on the first line", "\n---\n* item\n---\n", "\n---\n- item\n---\n"],
+  ])("does not treat %s as frontmatter", (_name, markdown, expected) => {
+    expect(normalizeMarkdownTableCellLineBreaks(markdown)).toBe(expected);
+  });
+
   it("normalizes uppercase br tags in table cells to the canonical form", () => {
     const markdown = ["| Column |", "| --- |", "| foo<BR>bar |", ""].join("\n");
 

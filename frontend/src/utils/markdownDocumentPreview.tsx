@@ -1,7 +1,6 @@
 import { useLayoutEffect, useRef } from "react";
 import type { Root } from "react-dom/client";
 import ReactMarkdown, { defaultUrlTransform } from "react-markdown";
-import remarkGfm from "remark-gfm";
 import {
   normalizeMarkdownTableCellLineBreaks,
   remarkRenderMarkdownTableCellLineBreaks,
@@ -19,6 +18,7 @@ import {
 import { DocumentSearchIndexer, type DocumentSearchOptions } from "./markdownDocumentSearch";
 import { createDocumentSearchSession, type DocumentMatch, type DocumentSearchResult } from "./markdownDocumentSearchWorker";
 import { visibleSyntaxColumnWindows } from "./markdownSyntaxPublication";
+import { remarkMarkdownSyntax } from "./remarkMarkdownSyntax";
 import { type SyntaxRange, TOKEN_CATEGORIES } from "./syntaxHighlighting";
 
 const MAX_DECORATION_RANGES = 4_000;
@@ -603,7 +603,7 @@ export function renderMarkdownDocumentBaseline(root: Root, source: string): Prom
           if (element) resolve();
         }}
       >
-        <ReactMarkdown remarkPlugins={[remarkGfm, remarkRenderMarkdownTableCellLineBreaks]}>
+        <ReactMarkdown remarkPlugins={[remarkMarkdownSyntax, remarkRenderMarkdownTableCellLineBreaks]}>
           {normalizeMarkdownTableCellLineBreaks(source)}
         </ReactMarkdown>
       </div>

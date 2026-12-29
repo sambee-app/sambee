@@ -2390,5 +2390,81 @@
       "share": "Teilen",
       "skip": "Überspringen"
     }
+  },
+  "bases": {
+    "tableLabel": "Ergebnisse von {{view}}",
+    "openView": "Ansicht: {{name}}",
+    "results_one": "{{countText}} Ergebnis in {{scope}}",
+    "results_other": "{{countText}} Ergebnisse in {{scope}}",
+    "notes_one": "{{countText}} Notiz",
+    "notes_other": "{{countText}} Notizen",
+    "reading": "Notizen werden gelesen: {{read}} von {{total}}",
+    "updating": "Wird aktualisiert",
+    "newResults": "Neue Ergebnisse",
+    "update": "Aktualisieren",
+    "resetView": "Ansicht zurücksetzen",
+    "refresh": "Aktualisieren",
+    "searchLabel": "In dieser Ansicht suchen",
+    "actions": {
+      "openNote": "Notiz öffnen",
+      "copyCell": "Zelle kopieren",
+      "editCell": "Zelle bearbeiten",
+      "collapseGroups": "Alle Gruppen einklappen",
+      "expandGroups": "Alle Gruppen ausklappen"
+    },
+    "column": {
+      "sortAscending": "Aufsteigend sortieren",
+      "sortDescending": "Absteigend sortieren",
+      "removeSort": "Sortierung entfernen",
+      "fit": "An Inhalt anpassen",
+      "wider": "Breiter machen",
+      "narrower": "Schmaler machen"
+    },
+    "cell": {
+      "checked": "Ja",
+      "unchecked": "Nein",
+      "error": "Fehler",
+      "errorDetails": "Die Formel {{formula}} enthält einen Fehler: {{message}}",
+      "missingLink": "{{name}} existiert nicht.",
+      "empty": "Leer"
+    },
+    "edit": {
+      "label": "{{column}} bearbeiten",
+      "saved": "Gespeichert: {{column}}",
+      "readOnlyFile": "{{column}} stammt aus der Datei. Sie können den Wert hier nicht ändern.",
+      "readOnlyFormula": "{{column}} ist eine Formel. Ändern Sie die Eigenschaften, die sie verwendet."
+    },
+    "group": {
+      "empty": "Kein Wert"
+    },
+    "summary": {
+      "average": "Durchschnitt:",
+      "earliest": "Erstes:",
+      "latest": "Letztes:",
+      "sum": "Summe:",
+      "checked": "Ausgewählt:"
+    },
+    "states": {
+      "noMatches": "Keine Ergebnisse für {{search}}.",
+      "filtered": "Keine Notiz entspricht den Filtern dieser Ansicht."
+    },
+    "shortcuts": {
+      "nextRow": "Nächste Zeile",
+      "previousRow": "Vorherige Zeile",
+      "leftCell": "Zelle links",
+      "rightCell": "Zelle rechts",
+      "firstCell": "Erste Zelle der Zeile",
+      "lastCell": "Letzte Zelle der Zeile",
+      "firstRow": "Erste Zeile",
+      "lastRow": "Letzte Zeile",
+      "pageDown": "Nächste Bildschirmseite",
+      "pageUp": "Vorherige Bildschirmseite",
+      "open": "Notiz öffnen, Link folgen oder Zelle bearbeiten",
+      "addSort": "Diese Spalte zur Sortierung hinzufügen",
+      "editCell": "Zelle bearbeiten",
+      "toggleCheckbox": "Kontrollkästchen ändern",
+      "undoEdit": "Letzte Zellenänderung rückgängig machen",
+      "openMenu": "Menü öffnen"
+    }
   }
 }

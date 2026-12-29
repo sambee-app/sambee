@@ -899,3 +899,167 @@ export const PANE_SHORTCUTS = {
     helpGroup: "panes",
   },
 } as const satisfies Record<string, ShortcutDefinition>;
+
+/**
+ * Shortcuts in the table of a base. The table handles them itself, because they apply only while it has the focus.
+ */
+export const BASE_TABLE_SHORTCUTS = {
+  NEXT_ROW: {
+    id: "base-next-row",
+    keys: "ArrowDown",
+    get description() {
+      return translate("bases.shortcuts.nextRow");
+    },
+    label: "Down",
+    helpGroup: "navigation",
+  },
+  PREVIOUS_ROW: {
+    id: "base-previous-row",
+    keys: "ArrowUp",
+    get description() {
+      return translate("bases.shortcuts.previousRow");
+    },
+    label: "Up",
+    helpGroup: "navigation",
+  },
+  LEFT_CELL: {
+    id: "base-left-cell",
+    keys: "ArrowLeft",
+    get description() {
+      return translate("bases.shortcuts.leftCell");
+    },
+    label: "Left",
+    helpGroup: "navigation",
+  },
+  RIGHT_CELL: {
+    id: "base-right-cell",
+    keys: "ArrowRight",
+    get description() {
+      return translate("bases.shortcuts.rightCell");
+    },
+    label: "Right",
+    helpGroup: "navigation",
+  },
+  FIRST_CELL: {
+    id: "base-first-cell",
+    keys: "Home",
+    get description() {
+      return translate("bases.shortcuts.firstCell");
+    },
+    label: "Home",
+    helpGroup: "navigation",
+  },
+  LAST_CELL: {
+    id: "base-last-cell",
+    keys: "End",
+    get description() {
+      return translate("bases.shortcuts.lastCell");
+    },
+    label: "End",
+    helpGroup: "navigation",
+  },
+  FIRST_ROW: {
+    id: "base-first-row",
+    keys: "Home",
+    get description() {
+      return translate("bases.shortcuts.firstRow");
+    },
+    label: "Ctrl+Home",
+    helpGroup: "navigation",
+    ctrl: true,
+  },
+  LAST_ROW: {
+    id: "base-last-row",
+    keys: "End",
+    get description() {
+      return translate("bases.shortcuts.lastRow");
+    },
+    label: "Ctrl+End",
+    helpGroup: "navigation",
+    ctrl: true,
+  },
+  PAGE_DOWN: {
+    id: "base-page-down",
+    keys: "PageDown",
+    get description() {
+      return translate("bases.shortcuts.pageDown");
+    },
+    label: "Page Down",
+    helpGroup: "navigation",
+  },
+  PAGE_UP: {
+    id: "base-page-up",
+    keys: "PageUp",
+    get description() {
+      return translate("bases.shortcuts.pageUp");
+    },
+    label: "Page Up",
+    helpGroup: "navigation",
+  },
+  OPEN: {
+    id: "base-open",
+    keys: "Enter",
+    get description() {
+      return translate("bases.shortcuts.open");
+    },
+    label: "Enter",
+    helpGroup: "fileActions",
+  },
+  ADD_SORT: {
+    id: "base-add-sort",
+    keys: "Enter",
+    get description() {
+      return translate("bases.shortcuts.addSort");
+    },
+    label: "Shift+Enter",
+    helpGroup: "view",
+    shift: true,
+  },
+  EDIT_CELL: {
+    id: "base-edit-cell",
+    keys: "F2",
+    get description() {
+      return translate("bases.shortcuts.editCell");
+    },
+    label: "F2",
+    helpGroup: "editing",
+  },
+  TOGGLE_CHECKBOX: {
+    id: "base-toggle-checkbox",
+    keys: " ",
+    get description() {
+      return translate("bases.shortcuts.toggleCheckbox");
+    },
+    label: "Space",
+    helpGroup: "editing",
+  },
+  UNDO_EDIT: {
+    id: "base-undo-edit",
+    keys: ["z", "Z"],
+    get description() {
+      return translate("bases.shortcuts.undoEdit");
+    },
+    label: "Ctrl+Z",
+    helpGroup: "editing",
+    ctrl: true,
+  },
+  OPEN_MENU: {
+    id: "base-open-menu",
+    keys: "F10",
+    get description() {
+      return translate("bases.shortcuts.openMenu");
+    },
+    label: "Shift+F10",
+    helpGroup: "general",
+    shift: true,
+  },
+  OPEN_MENU_KEY: {
+    id: "base-open-menu-key",
+    keys: "ContextMenu",
+    get description() {
+      return translate("bases.shortcuts.openMenu");
+    },
+    label: "Menu",
+    helpGroup: "general",
+  },
+} as const satisfies Record<string, ShortcutDefinition>;

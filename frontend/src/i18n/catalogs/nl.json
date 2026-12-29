@@ -2390,5 +2390,81 @@
       "pairingLost": "Companion kon de koppeling niet verifiëren. Controleer Instellingen > Lokale schijven en koppel zo nodig opnieuw.",
       "localDriveAction": "Maak ruimte vrij of kies een andere locatie."
     }
+  },
+  "bases": {
+    "tableLabel": "Resultaten van {{view}}",
+    "openView": "Weergave: {{name}}",
+    "results_one": "{{countText}} resultaat in {{scope}}",
+    "results_other": "{{countText}} resultaten in {{scope}}",
+    "notes_one": "{{countText}} notitie",
+    "notes_other": "{{countText}} notities",
+    "reading": "Notities lezen: {{read}} van {{total}}",
+    "updating": "Bijwerken",
+    "newResults": "Nieuwe resultaten",
+    "update": "Bijwerken",
+    "resetView": "Weergave herstellen",
+    "refresh": "Vernieuwen",
+    "searchLabel": "Zoeken in deze weergave",
+    "actions": {
+      "openNote": "Notitie openen",
+      "copyCell": "Cel kopiëren",
+      "editCell": "Cel bewerken",
+      "collapseGroups": "Alle groepen samenvouwen",
+      "expandGroups": "Alle groepen uitvouwen"
+    },
+    "column": {
+      "sortAscending": "Oplopend sorteren",
+      "sortDescending": "Aflopend sorteren",
+      "removeSort": "Sortering verwijderen",
+      "fit": "Aanpassen aan inhoud",
+      "wider": "Breder maken",
+      "narrower": "Smaller maken"
+    },
+    "cell": {
+      "checked": "Ja",
+      "unchecked": "Nee",
+      "error": "Fout",
+      "errorDetails": "De formule {{formula}} bevat een fout: {{message}}",
+      "missingLink": "{{name}} bestaat niet.",
+      "empty": "Leeg"
+    },
+    "edit": {
+      "label": "{{column}} bewerken",
+      "saved": "Opgeslagen: {{column}}",
+      "readOnlyFile": "{{column}} komt uit het bestand. U kunt de waarde hier niet wijzigen.",
+      "readOnlyFormula": "{{column}} is een formule. Wijzig de eigenschappen die de formule gebruikt."
+    },
+    "group": {
+      "empty": "Geen waarde"
+    },
+    "summary": {
+      "average": "Gemiddelde:",
+      "earliest": "Eerste:",
+      "latest": "Laatste:",
+      "sum": "Som:",
+      "checked": "Aangevinkt:"
+    },
+    "states": {
+      "noMatches": "Geen resultaten voor {{search}}.",
+      "filtered": "Geen notities voldoen aan de filters van deze weergave."
+    },
+    "shortcuts": {
+      "nextRow": "Volgende rij",
+      "previousRow": "Vorige rij",
+      "leftCell": "Cel links",
+      "rightCell": "Cel rechts",
+      "firstCell": "Eerste cel van de rij",
+      "lastCell": "Laatste cel van de rij",
+      "firstRow": "Eerste rij",
+      "lastRow": "Laatste rij",
+      "pageDown": "Volgend scherm",
+      "pageUp": "Vorig scherm",
+      "open": "Notitie openen, koppeling volgen of cel bewerken",
+      "addSort": "Deze kolom aan de sortering toevoegen",
+      "editCell": "Cel bewerken",
+      "toggleCheckbox": "Selectievakje wijzigen",
+      "undoEdit": "Laatste celbewerking ongedaan maken",
+      "openMenu": "Menu openen"
+    }
   }
 }

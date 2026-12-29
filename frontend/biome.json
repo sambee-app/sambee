@@ -15,6 +15,7 @@
         "!src/**/*.spec.tsx",
         "!src/**/*.spec.jsx",
         "!src/test/**",
+        "!src/bases/dev/**",
         "!src/components/AppPickerPreview.tsx",
         "!src/components/ConflictDialogPreview.tsx",
         "!src/components/DialogPreviewLayout.tsx",

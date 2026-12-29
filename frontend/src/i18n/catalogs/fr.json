@@ -2426,5 +2426,83 @@
       "share": "Partager",
       "skip": "Ignorer"
     }
+  },
+  "bases": {
+    "tableLabel": "Résultats de {{view}}",
+    "openView": "Vue : {{name}}",
+    "results_one": "{{countText}} résultat dans {{scope}}",
+    "results_many": "{{countText}} résultats dans {{scope}}",
+    "results_other": "{{countText}} résultats dans {{scope}}",
+    "notes_one": "{{countText}} note",
+    "notes_many": "{{countText}} notes",
+    "notes_other": "{{countText}} notes",
+    "reading": "Lecture des notes : {{read}} sur {{total}}",
+    "updating": "Mise à jour",
+    "newResults": "Nouveaux résultats",
+    "update": "Mettre à jour",
+    "resetView": "Réinitialiser la vue",
+    "refresh": "Actualiser",
+    "searchLabel": "Rechercher dans cette vue",
+    "actions": {
+      "openNote": "Ouvrir la note",
+      "copyCell": "Copier la cellule",
+      "editCell": "Modifier la cellule",
+      "collapseGroups": "Réduire tous les groupes",
+      "expandGroups": "Développer tous les groupes"
+    },
+    "column": {
+      "sortAscending": "Tri croissant",
+      "sortDescending": "Tri décroissant",
+      "removeSort": "Supprimer le tri",
+      "fit": "Ajuster au contenu",
+      "wider": "Élargir",
+      "narrower": "Rétrécir"
+    },
+    "cell": {
+      "checked": "Oui",
+      "unchecked": "Non",
+      "error": "Erreur",
+      "errorDetails": "La formule {{formula}} contient une erreur : {{message}}",
+      "missingLink": "{{name}} n’existe pas.",
+      "empty": "Vide"
+    },
+    "edit": {
+      "label": "Modifier {{column}}",
+      "saved": "Enregistré : {{column}}",
+      "readOnlyFile": "{{column}} provient du fichier. Vous ne pouvez pas modifier cette valeur ici.",
+      "readOnlyFormula": "{{column}} est une formule. Modifiez les propriétés qu’elle utilise."
+    },
+    "group": {
+      "empty": "Aucune valeur"
+    },
+    "summary": {
+      "average": "Moyenne :",
+      "earliest": "Première :",
+      "latest": "Dernière :",
+      "sum": "Somme :",
+      "checked": "Cochées :"
+    },
+    "states": {
+      "noMatches": "Aucun résultat pour {{search}}.",
+      "filtered": "Aucune note ne correspond aux filtres de cette vue."
+    },
+    "shortcuts": {
+      "nextRow": "Ligne suivante",
+      "previousRow": "Ligne précédente",
+      "leftCell": "Cellule de gauche",
+      "rightCell": "Cellule de droite",
+      "firstCell": "Première cellule de la ligne",
+      "lastCell": "Dernière cellule de la ligne",
+      "firstRow": "Première ligne",
+      "lastRow": "Dernière ligne",
+      "pageDown": "Écran suivant",
+      "pageUp": "Écran précédent",
+      "open": "Ouvrir la note, suivre le lien ou modifier la cellule",
+      "addSort": "Ajouter cette colonne au tri",
+      "editCell": "Modifier la cellule",
+      "toggleCheckbox": "Modifier la case à cocher",
+      "undoEdit": "Annuler la dernière modification de cellule",
+      "openMenu": "Ouvrir le menu"
+    }
   }
 }

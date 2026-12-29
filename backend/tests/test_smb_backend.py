@@ -24,11 +24,13 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from threading import Event, get_ident
+from types import SimpleNamespace
 from unittest.mock import ANY, AsyncMock, MagicMock, call, patch
 
 import pytest
 import smbclient
 import smbclient.path
+from smbclient._io import SMBFileIO
 from smbclient._os import FileAttributes
 from smbprotocol.exceptions import AccessDenied, DeletePending, SMBOSError
 from smbprotocol.file_info import FileDispositionInformation, InfoType
@@ -54,6 +56,7 @@ from app.storage.smb_errors import (
     SMBNativeEditPublicationUnsupported,
     SMBNativeEditTargetUnverified,
 )
+from app.storage.smb_pool import SMB_CREDIT_BYTES
 
 _LIVE_SMB_ENVIRONMENT_VARIABLES = ("TEST_SMB_HOST", "TEST_SMB_SHARE", "TEST_SMB_USERNAME", "TEST_SMB_PASSWORD")
 _LIVE_SMB_ENABLED = all(os.environ.get(name) for name in _LIVE_SMB_ENVIRONMENT_VARIABLES)
@@ -1269,6 +1272,35 @@ class TestFileReading:
 
         assert chunks == [b"chunk1", b"chunk2", b"chunk3"]
         mock_file.close.assert_called_once()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("reader", ["read_file", "open_download_stream"])
+    @patch("app.storage.smb.smbclient.open_file")
+    async def test_reads_do_not_reserve_more_credits_than_the_file_needs(self, mock_open, reader):
+        """A small file must not reserve the credits of a complete read chunk."""
+        size = 5 * 1024 * 1024 + 1
+        raw = MagicMock(spec=SMBFileIO)
+        raw.fd = SimpleNamespace(end_of_file=size)
+        requested = []
+
+        class File(io.BytesIO):
+            def read(self, length):
+                requested.append(length)
+                return super().read(length)
+
+        file = File(b"x" * size)
+        file.raw = raw
+        mock_open.return_value = file
+        backend = SMBBackend(host="server.local", share_name="share", username="user", password="pass")
+        with (
+            patch("app.storage.smb.get_integer_setting_value", return_value=4 * 1024 * 1024),
+            patch("app.storage.smb._SMBRandomAccessReader.get_source_fingerprint_and_size", return_value=("fingerprint", size)),
+        ):
+            stream = backend.read_file("file.md") if reader == "read_file" else (await backend.open_download_stream("file.md"))[0]
+            data = b"".join([chunk async for chunk in stream])
+
+        assert len(data) == size
+        assert requested == [4 * 1024 * 1024, 1024 * 1024 + SMB_CREDIT_BYTES, SMB_CREDIT_BYTES]
 
     @pytest.mark.asyncio
     @patch("app.storage.smb.smbclient.open_file")

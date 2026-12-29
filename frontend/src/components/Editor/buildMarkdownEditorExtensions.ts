@@ -5,7 +5,7 @@ import { searchKeymap } from "@codemirror/search";
 import type { Extension } from "@codemirror/state";
 import { EditorView, keymap, type ViewUpdate } from "@codemirror/view";
 import { markdownTableAutocompleter, markdownTables } from "codemirror-markdown-tables";
-import { createMarkdownSupport } from "../../utils/codeMirrorHighlighting";
+import { createFrontmatterMarkdownSupport } from "../../utils/codeMirrorFrontmatter";
 import { buildPassiveSearchHighlightExtension } from "./buildCodeMirrorSearchHighlights";
 import { buildCommonEditorExtensions } from "./buildCommonEditorExtensions";
 import { EDITOR_SELECTION_RANGE_CLASS, getSelectionLineSegments, type SelectionLineSegment } from "./buildEditorSelectionLayer";
@@ -28,7 +28,7 @@ export function buildMarkdownEditorExtensions(
   lineWrapping: boolean = true,
   onNestedUpdate?: (update: ViewUpdate) => void
 ): Extension[] {
-  const markdownLanguageSupport = createMarkdownSupport();
+  const markdownLanguageSupport = createFrontmatterMarkdownSupport();
   const snippetAutocompleter = createMarkdownSnippetAutocompleter();
   const tableAutocompleter = markdownTableAutocompleter({ options: MARKDOWN_TABLE_AUTOCOMPLETE_OPTIONS });
   const markdownAutocompleteData = markdownLanguageSupport.language.data.of({

@@ -2390,5 +2390,81 @@
       "pairingLost": "Companion kunde inte verifiera parkopplingen. Kontrollera Inställningar > Lokala enheter och parkoppla på nytt vid behov.",
       "localDriveAction": "Frigör utrymme eller välj en annan plats."
     }
+  },
+  "bases": {
+    "tableLabel": "Resultat för {{view}}",
+    "openView": "Vy: {{name}}",
+    "results_one": "{{countText}} resultat i {{scope}}",
+    "results_other": "{{countText}} resultat i {{scope}}",
+    "notes_one": "{{countText}} anteckning",
+    "notes_other": "{{countText}} anteckningar",
+    "reading": "Läser anteckningar: {{read}} av {{total}}",
+    "updating": "Uppdaterar",
+    "newResults": "Nya resultat",
+    "update": "Uppdatera",
+    "resetView": "Återställ vyn",
+    "refresh": "Uppdatera",
+    "searchLabel": "Sök i den här vyn",
+    "actions": {
+      "openNote": "Öppna anteckning",
+      "copyCell": "Kopiera cell",
+      "editCell": "Redigera cell",
+      "collapseGroups": "Fäll ihop alla grupper",
+      "expandGroups": "Fäll ut alla grupper"
+    },
+    "column": {
+      "sortAscending": "Sortera stigande",
+      "sortDescending": "Sortera fallande",
+      "removeSort": "Ta bort sortering",
+      "fit": "Anpassa till innehållet",
+      "wider": "Gör bredare",
+      "narrower": "Gör smalare"
+    },
+    "cell": {
+      "checked": "Ja",
+      "unchecked": "Nej",
+      "error": "Fel",
+      "errorDetails": "Formeln {{formula}} innehåller ett fel: {{message}}",
+      "missingLink": "{{name}} finns inte.",
+      "empty": "Tom"
+    },
+    "edit": {
+      "label": "Redigera {{column}}",
+      "saved": "Sparat: {{column}}",
+      "readOnlyFile": "{{column}} kommer från filen. Du kan inte ändra värdet här.",
+      "readOnlyFormula": "{{column}} är en formel. Ändra egenskaperna som den använder."
+    },
+    "group": {
+      "empty": "Inget värde"
+    },
+    "summary": {
+      "average": "Medelvärde:",
+      "earliest": "Första:",
+      "latest": "Sista:",
+      "sum": "Summa:",
+      "checked": "Markerade:"
+    },
+    "states": {
+      "noMatches": "Inga resultat för {{search}}.",
+      "filtered": "Inga anteckningar matchar filtren i den här vyn."
+    },
+    "shortcuts": {
+      "nextRow": "Nästa rad",
+      "previousRow": "Föregående rad",
+      "leftCell": "Cellen till vänster",
+      "rightCell": "Cellen till höger",
+      "firstCell": "Första cellen på raden",
+      "lastCell": "Sista cellen på raden",
+      "firstRow": "Första raden",
+      "lastRow": "Sista raden",
+      "pageDown": "Nästa skärm",
+      "pageUp": "Föregående skärm",
+      "open": "Öppna anteckningen, följ länken eller redigera cellen",
+      "addSort": "Lägg till kolumnen i sorteringen",
+      "editCell": "Redigera cellen",
+      "toggleCheckbox": "Ändra kryssrutan",
+      "undoEdit": "Ångra den senaste cellredigeringen",
+      "openMenu": "Öppna menyn"
+    }
   }
 }

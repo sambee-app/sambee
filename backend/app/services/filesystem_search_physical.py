@@ -89,7 +89,12 @@ def search_physical(
             return True
 
         try:
-            held_reader = source.read(pending.path, check, full_root_check=is_root, include_files=True, **session)
+            listed = (
+                source.read_listed(pending.path, pending.expected_id, check, timeout=SMB_LIST_DIRECTORY_TIMEOUT_SECONDS, **session)
+                if pending.expected_id is not None
+                else None
+            )
+            held_reader = listed or source.read(pending.path, check, full_root_check=is_root, include_files=True, **session)
         except (OSError, SMBOSError, SMBResponseException) as error:
             if not report_issue(error):
                 raise
@@ -97,9 +102,10 @@ def search_physical(
         reader = held_reader
         try:
             try:
-                if pending.expected_id is not None:
-                    held_reader.verify_file_id(pending.expected_id)
-                reader = held_reader.compound_for_search(timeout=SMB_LIST_DIRECTORY_TIMEOUT_SECONDS)
+                if listed is None:
+                    if pending.expected_id is not None:
+                        held_reader.verify_file_id(pending.expected_id)
+                    reader = held_reader.compound_for_search(timeout=SMB_LIST_DIRECTORY_TIMEOUT_SECONDS)
             except (OSError, SMBOSError, SMBResponseException) as error:
                 if not report_issue(error):
                     raise

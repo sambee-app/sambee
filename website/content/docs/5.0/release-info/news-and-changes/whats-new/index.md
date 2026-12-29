@@ -21,3 +21,11 @@ With many open folders, the **All tabs** list was hard to scan, and you had to c
 ## Desktop App Launch Messages Clear Sooner
 
 After you edited an SMB file in a desktop app, the request message could still be on screen when you returned to Sambee. It now disappears after 3 seconds, even while you're in the desktop app. You can still check sync progress in [Background Sync](../../../user-guide/use-local-drives-and-desktop-apps/edit-files-in-desktop-apps/#check-sync-status).
+
+## Edit Markdown Notes Without Changing Their Properties
+
+If a Markdown note had properties at the top (YAML frontmatter), Sambee treated them like normal text. Saving an edit could change lists and tables inside a property value, or even make the properties unreadable for other apps. Sambee now leaves properties exactly as they are, unless you edit them. The preview no longer shows them as garbled text. You can still see and change them in the editor.
+
+## Get File Search Results Sooner on SMB Shares
+
+[File Search](../../../user-guide/find-and-browse-files/smart-navigation-and-the-quick-bar/#find-files-with-file-search) now needs far fewer requests for each folder. The difference is largest for shares with many nested folders, and if you connect over a VPN or another slow network. In our test with 5,000 files in 121 folders, a complete search took less than half a second instead of about two and a half seconds. Also, other apps can now rename or delete a ZIP file while Sambee searches in it.

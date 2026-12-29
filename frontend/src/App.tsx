@@ -44,6 +44,8 @@ import { SambeeThemeProvider, useSambeeTheme } from "./theme";
 const Login = lazy(() => import("./pages/Login"));
 const OidcCallback = lazy(() => import("./pages/OidcCallback"));
 const FileBrowser = lazy(() => import("./pages/FileBrowser"));
+/** Production builds do not contain this page. */
+const BaseTablePreview = import.meta.env.DEV ? lazy(() => import("./bases/dev/BaseTablePreview")) : null;
 
 function SettingsRoutePage({ item }: { item: SettingsCategory }) {
   const { isAdmin } = useSettingsAccess();
@@ -171,6 +173,7 @@ const router = createBrowserRouter(
       <Route path={LOGIN_PATH} element={<Login />} />
       <Route path={OIDC_CALLBACK_PATH} element={<OidcCallback />} />
       <Route path={PASSWORD_CHANGE_PATH} element={<PasswordChange />} />
+      {BaseTablePreview && <Route path="/dev/bases" element={<BaseTablePreview />} />}
       <Route element={<ProtectedRoutes />}>
         <Route path="/browse/:targetType/:targetId/*" element={<FileBrowser />} />
         <Route path="/browse" element={<FileBrowser />} />

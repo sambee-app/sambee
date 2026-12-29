@@ -1,8 +1,7 @@
 import type { Element, ElementContent, Root } from "hast";
 import type { Root as MarkdownRoot } from "mdast";
-import remarkGfm from "remark-gfm";
-import remarkParse from "remark-parse";
 import { type Plugin, unified } from "unified";
+import { remarkMarkdownSyntax } from "./remarkMarkdownSyntax";
 import { type CodeBlockRequest, type PreparedCodeBlock, tokenClasses } from "./syntaxHighlighting";
 
 export interface PreparedMarkdownSyntax {
@@ -41,7 +40,7 @@ export const rehypeMeasureMarkdownPreparation: Plugin<[(() => void)?], Root> = (
 
 export function collectMarkdownCodeBlocks(source: string): CodeBlockRequest[] {
   const parseStart = performance.now();
-  const tree = unified().use(remarkParse).use(remarkGfm).parse(source) as MarkdownRoot;
+  const tree = unified().use(remarkMarkdownSyntax).parse(source) as MarkdownRoot;
   recordMarkdownPreparation("collection-parse", parseStart);
   return collectMarkdownCodeBlocksFromTree(tree);
 }

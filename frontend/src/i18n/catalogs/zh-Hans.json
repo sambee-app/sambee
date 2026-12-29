@@ -2354,5 +2354,79 @@
       "share": "分享",
       "skip": "跳过"
     }
+  },
+  "bases": {
+    "tableLabel": "{{view}} 的结果",
+    "openView": "视图：{{name}}",
+    "results_other": "{{scope}} 中有 {{countText}} 条结果",
+    "notes_other": "{{countText}} 条笔记",
+    "reading": "正在读取笔记：{{read}}/{{total}}",
+    "updating": "正在更新",
+    "newResults": "有新结果",
+    "update": "更新",
+    "resetView": "重置视图",
+    "refresh": "刷新",
+    "searchLabel": "在此视图中搜索",
+    "actions": {
+      "openNote": "打开笔记",
+      "copyCell": "复制单元格",
+      "editCell": "编辑单元格",
+      "collapseGroups": "折叠所有分组",
+      "expandGroups": "展开所有分组"
+    },
+    "column": {
+      "sortAscending": "升序排序",
+      "sortDescending": "降序排序",
+      "removeSort": "取消排序",
+      "fit": "适应内容",
+      "wider": "加宽",
+      "narrower": "变窄"
+    },
+    "cell": {
+      "checked": "是",
+      "unchecked": "否",
+      "error": "错误",
+      "errorDetails": "公式 {{formula}} 有错误：{{message}}",
+      "missingLink": "{{name}} 不存在。",
+      "empty": "空"
+    },
+    "edit": {
+      "label": "编辑{{column}}",
+      "saved": "已保存：{{column}}",
+      "readOnlyFile": "{{column}}来自文件，无法在此处更改。",
+      "readOnlyFormula": "{{column}}是公式。请更改它使用的属性。"
+    },
+    "group": {
+      "empty": "无值"
+    },
+    "summary": {
+      "average": "平均值：",
+      "earliest": "最早：",
+      "latest": "最晚：",
+      "sum": "总和：",
+      "checked": "已勾选："
+    },
+    "states": {
+      "noMatches": "没有与“{{search}}”匹配的结果。",
+      "filtered": "没有笔记符合此视图的筛选条件。"
+    },
+    "shortcuts": {
+      "nextRow": "下一行",
+      "previousRow": "上一行",
+      "leftCell": "左侧单元格",
+      "rightCell": "右侧单元格",
+      "firstCell": "行内第一个单元格",
+      "lastCell": "行内最后一个单元格",
+      "firstRow": "第一行",
+      "lastRow": "最后一行",
+      "pageDown": "下一屏",
+      "pageUp": "上一屏",
+      "open": "打开笔记、访问链接或编辑单元格",
+      "addSort": "将此列添加到排序",
+      "editCell": "编辑单元格",
+      "toggleCheckbox": "切换复选框",
+      "undoEdit": "撤销上次单元格编辑",
+      "openMenu": "打开菜单"
+    }
   }
 }

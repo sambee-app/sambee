@@ -59,7 +59,7 @@ from app.storage.smb_errors import (
     SMBTransferStageError,
     translate_smb_target_error,
 )
-from app.storage.smb_pool import get_connection_pool, get_smb_connection_cache
+from app.storage.smb_pool import SMB_CREDIT_BYTES, get_connection_pool, get_smb_connection_cache
 from app.utils.file_type_registry import get_mime_type
 from app.utils.worker_wait import wait_for_worker
 
@@ -211,6 +211,22 @@ class _SMBRandomAccessReader:
                 return self._handle.read(length)
 
             return await self._operate(_read_at, SMB_READ_CHUNK_TIMEOUT_SECONDS)
+
+    async def read_next(self, maximum: int) -> bytes:
+        """Read the next part of the file. The result is empty at the end.
+
+        Do not ask for more than the rest of the file. The server reserves credits for the requested length, and
+        other operations on the same connection need these credits too.
+        """
+
+        def _read_next() -> bytes:
+            raw = getattr(self._handle, "raw", self._handle)
+            remaining = raw.fd.end_of_file - self._handle.tell() if isinstance(raw, SMBFileIO) else maximum
+            # Use complete credits. The buffered reader sends a second request for a part of a credit.
+            credits = max(-(-remaining // SMB_CREDIT_BYTES), 1)
+            return self._handle.read(min(maximum, credits * SMB_CREDIT_BYTES))
+
+        return await self._operate(_read_next, SMB_READ_CHUNK_TIMEOUT_SECONDS)
 
     async def get_source_fingerprint_and_size(self) -> tuple[str | None, int | None]:
         """Inspect the opened SMB handle once for exact size and source fingerprint."""
@@ -1128,7 +1144,7 @@ class SMBBackend(StorageBackend):
                 try:
                     while True:
                         try:
-                            chunk = await file_handle._operate(lambda: file_handle._handle.read(chunk_size), SMB_READ_CHUNK_TIMEOUT_SECONDS)
+                            chunk = await file_handle.read_next(chunk_size)
                             if not chunk:
                                 break
                             yield chunk
@@ -1211,10 +1227,7 @@ class SMBBackend(StorageBackend):
         async def _stream() -> AsyncIterator[bytes]:
             try:
                 while True:
-                    chunk = await file_handle._operate(
-                        lambda: file_handle._handle.read(chunk_size),
-                        SMB_READ_CHUNK_TIMEOUT_SECONDS,
-                    )
+                    chunk = await file_handle.read_next(chunk_size)
                     if not chunk:
                         break
                     yield chunk

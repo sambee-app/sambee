@@ -515,7 +515,8 @@ impl NativeParent<'_> {
         let expected = native_path(parent)?.join(name);
         let file = OpenOptions::new()
             .read(true)
-            .share_mode(FILE_SHARE_READ.0)
+            // Other programs can save, rename, or delete the file while it is open here.
+            .share_mode(SCAN_SHARE_MODE.0)
             .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT.0)
             .open(self.root.parent_path(&self.relative)?.join(name))?;
         let info = attributes(&file)?;
@@ -980,6 +981,25 @@ mod tests {
             .iter()
             .any(|entry| matches!(entry, NativeSearchChild::File(name, metadata) if name == "match.txt" && metadata.size == 7)));
         assert_eq!(rows.len(), 2);
+    }
+
+    #[test]
+    fn other_programs_can_change_a_file_while_the_reader_has_it_open() {
+        use std::io::Read;
+
+        let temporary = tempfile::tempdir().unwrap();
+        let path = temporary.path().join("note.md");
+        std::fs::write(&path, b"old").unwrap();
+        let root = NativeRoot::open(temporary.path()).unwrap();
+        let mut file = root.open_parent("").unwrap().open_search_file("note.md").unwrap();
+
+        std::fs::write(&path, b"new").unwrap();
+        let moved = temporary.path().join("moved.md");
+        std::fs::rename(&path, &moved).unwrap();
+        std::fs::remove_file(&moved).unwrap();
+        let mut text = String::new();
+        file.read_to_string(&mut text).unwrap();
+        assert_eq!(text, "new");
     }
 
     #[test]

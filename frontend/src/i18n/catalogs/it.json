@@ -2426,5 +2426,83 @@
       "pairingLost": "Companion non ha potuto verificare l’associazione. Controlla Impostazioni > Unità locali e, se necessario, ripeti l’associazione.",
       "localDriveAction": "Libera spazio o seleziona un’altra posizione."
     }
+  },
+  "bases": {
+    "tableLabel": "Risultati di {{view}}",
+    "openView": "Vista: {{name}}",
+    "results_one": "{{countText}} risultato in {{scope}}",
+    "results_many": "{{countText}} risultati in {{scope}}",
+    "results_other": "{{countText}} risultati in {{scope}}",
+    "notes_one": "{{countText}} nota",
+    "notes_many": "{{countText}} note",
+    "notes_other": "{{countText}} note",
+    "reading": "Lettura delle note: {{read}} di {{total}}",
+    "updating": "Aggiornamento in corso",
+    "newResults": "Nuovi risultati",
+    "update": "Aggiorna",
+    "resetView": "Ripristina vista",
+    "refresh": "Aggiorna",
+    "searchLabel": "Cerca in questa vista",
+    "actions": {
+      "openNote": "Apri nota",
+      "copyCell": "Copia cella",
+      "editCell": "Modifica cella",
+      "collapseGroups": "Comprimi tutti i gruppi",
+      "expandGroups": "Espandi tutti i gruppi"
+    },
+    "column": {
+      "sortAscending": "Ordine crescente",
+      "sortDescending": "Ordine decrescente",
+      "removeSort": "Rimuovi ordinamento",
+      "fit": "Adatta al contenuto",
+      "wider": "Allarga",
+      "narrower": "Restringi"
+    },
+    "cell": {
+      "checked": "Sì",
+      "unchecked": "No",
+      "error": "Errore",
+      "errorDetails": "La formula {{formula}} contiene un errore: {{message}}",
+      "missingLink": "{{name}} non esiste.",
+      "empty": "Vuoto"
+    },
+    "edit": {
+      "label": "Modifica {{column}}",
+      "saved": "Salvato: {{column}}",
+      "readOnlyFile": "{{column}} proviene dal file. Non è possibile modificare il valore qui.",
+      "readOnlyFormula": "{{column}} è una formula. Modificare le proprietà che utilizza."
+    },
+    "group": {
+      "empty": "Nessun valore"
+    },
+    "summary": {
+      "average": "Media:",
+      "earliest": "Prima:",
+      "latest": "Ultima:",
+      "sum": "Somma:",
+      "checked": "Selezionate:"
+    },
+    "states": {
+      "noMatches": "Nessun risultato per {{search}}.",
+      "filtered": "Nessuna nota corrisponde ai filtri di questa vista."
+    },
+    "shortcuts": {
+      "nextRow": "Riga successiva",
+      "previousRow": "Riga precedente",
+      "leftCell": "Cella a sinistra",
+      "rightCell": "Cella a destra",
+      "firstCell": "Prima cella della riga",
+      "lastCell": "Ultima cella della riga",
+      "firstRow": "Prima riga",
+      "lastRow": "Ultima riga",
+      "pageDown": "Schermata successiva",
+      "pageUp": "Schermata precedente",
+      "open": "Apri la nota, segui il link o modifica la cella",
+      "addSort": "Aggiungi questa colonna all’ordinamento",
+      "editCell": "Modifica la cella",
+      "toggleCheckbox": "Cambia la casella di controllo",
+      "undoEdit": "Annulla l’ultima modifica di una cella",
+      "openMenu": "Apri il menu"
+    }
   }
 }

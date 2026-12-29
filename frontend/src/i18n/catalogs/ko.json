@@ -2354,5 +2354,79 @@
       "pairingLost": "Companion에서 페어링을 확인할 수 없습니다. 설정 > 로컬 드라이브를 확인하고 필요한 경우 다시 페어링하세요.",
       "localDriveAction": "공간을 확보하거나 다른 위치를 선택하세요."
     }
+  },
+  "bases": {
+    "tableLabel": "{{view}} 결과",
+    "openView": "보기: {{name}}",
+    "results_other": "{{scope}}에서 결과 {{countText}}개",
+    "notes_other": "노트 {{countText}}개",
+    "reading": "노트 읽는 중: {{total}}개 중 {{read}}개",
+    "updating": "업데이트 중",
+    "newResults": "새 결과",
+    "update": "업데이트",
+    "resetView": "보기 초기화",
+    "refresh": "새로 고침",
+    "searchLabel": "이 보기에서 검색",
+    "actions": {
+      "openNote": "노트 열기",
+      "copyCell": "셀 복사",
+      "editCell": "셀 편집",
+      "collapseGroups": "모든 그룹 접기",
+      "expandGroups": "모든 그룹 펼치기"
+    },
+    "column": {
+      "sortAscending": "오름차순 정렬",
+      "sortDescending": "내림차순 정렬",
+      "removeSort": "정렬 제거",
+      "fit": "내용에 맞춤",
+      "wider": "넓게",
+      "narrower": "좁게"
+    },
+    "cell": {
+      "checked": "예",
+      "unchecked": "아니요",
+      "error": "오류",
+      "errorDetails": "수식 {{formula}}에 오류가 있습니다: {{message}}",
+      "missingLink": "{{name}}이(가) 없습니다.",
+      "empty": "비어 있음"
+    },
+    "edit": {
+      "label": "{{column}} 편집",
+      "saved": "저장됨: {{column}}",
+      "readOnlyFile": "{{column}}은(는) 파일 정보입니다. 여기에서 변경할 수 없습니다.",
+      "readOnlyFormula": "{{column}}은(는) 수식입니다. 수식이 사용하는 속성을 변경하세요."
+    },
+    "group": {
+      "empty": "값 없음"
+    },
+    "summary": {
+      "average": "평균:",
+      "earliest": "처음:",
+      "latest": "마지막:",
+      "sum": "합계:",
+      "checked": "선택됨:"
+    },
+    "states": {
+      "noMatches": "{{search}}에 대한 결과가 없습니다.",
+      "filtered": "이 보기의 필터와 일치하는 노트가 없습니다."
+    },
+    "shortcuts": {
+      "nextRow": "다음 행",
+      "previousRow": "이전 행",
+      "leftCell": "왼쪽 셀",
+      "rightCell": "오른쪽 셀",
+      "firstCell": "행의 첫 번째 셀",
+      "lastCell": "행의 마지막 셀",
+      "firstRow": "첫 번째 행",
+      "lastRow": "마지막 행",
+      "pageDown": "다음 화면",
+      "pageUp": "이전 화면",
+      "open": "노트 열기, 링크 따라가기 또는 셀 편집",
+      "addSort": "이 열을 정렬에 추가",
+      "editCell": "셀 편집",
+      "toggleCheckbox": "체크박스 변경",
+      "undoEdit": "마지막 셀 편집 실행 취소",
+      "openMenu": "메뉴 열기"
+    }
   }
 }

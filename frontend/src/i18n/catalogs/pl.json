@@ -2462,5 +2462,85 @@
       "pairingLost": "Companion nie mógł zweryfikować parowania. Sprawdź Ustawienia > Dyski lokalne i w razie potrzeby sparuj ponownie.",
       "localDriveAction": "Zwolnij miejsce lub wybierz inną lokalizację."
     }
+  },
+  "bases": {
+    "tableLabel": "Wyniki widoku {{view}}",
+    "openView": "Widok: {{name}}",
+    "results_one": "{{countText}} wynik w {{scope}}",
+    "results_few": "{{countText}} wyniki w {{scope}}",
+    "results_many": "{{countText}} wyników w {{scope}}",
+    "results_other": "{{countText}} wyniku w {{scope}}",
+    "notes_one": "{{countText}} notatka",
+    "notes_few": "{{countText}} notatki",
+    "notes_many": "{{countText}} notatek",
+    "notes_other": "{{countText}} notatki",
+    "reading": "Odczytywanie notatek: {{read}} z {{total}}",
+    "updating": "Aktualizowanie",
+    "newResults": "Nowe wyniki",
+    "update": "Aktualizuj",
+    "resetView": "Resetuj widok",
+    "refresh": "Odśwież",
+    "searchLabel": "Szukaj w tym widoku",
+    "actions": {
+      "openNote": "Otwórz notatkę",
+      "copyCell": "Kopiuj komórkę",
+      "editCell": "Edytuj komórkę",
+      "collapseGroups": "Zwiń wszystkie grupy",
+      "expandGroups": "Rozwiń wszystkie grupy"
+    },
+    "column": {
+      "sortAscending": "Sortuj rosnąco",
+      "sortDescending": "Sortuj malejąco",
+      "removeSort": "Usuń sortowanie",
+      "fit": "Dopasuj do zawartości",
+      "wider": "Poszerz",
+      "narrower": "Zwęź"
+    },
+    "cell": {
+      "checked": "Tak",
+      "unchecked": "Nie",
+      "error": "Błąd",
+      "errorDetails": "Formuła {{formula}} zawiera błąd: {{message}}",
+      "missingLink": "{{name}} nie istnieje.",
+      "empty": "Puste"
+    },
+    "edit": {
+      "label": "Edytuj: {{column}}",
+      "saved": "Zapisano: {{column}}",
+      "readOnlyFile": "{{column}} pochodzi z pliku. Nie można tego tutaj zmienić.",
+      "readOnlyFormula": "{{column}} to formuła. Zmień właściwości, których używa."
+    },
+    "group": {
+      "empty": "Brak wartości"
+    },
+    "summary": {
+      "average": "Średnia:",
+      "earliest": "Najwcześniejsza:",
+      "latest": "Najpóźniejsza:",
+      "sum": "Suma:",
+      "checked": "Zaznaczone:"
+    },
+    "states": {
+      "noMatches": "Brak wyników dla: {{search}}.",
+      "filtered": "Żadna notatka nie spełnia filtrów tego widoku."
+    },
+    "shortcuts": {
+      "nextRow": "Następny wiersz",
+      "previousRow": "Poprzedni wiersz",
+      "leftCell": "Komórka po lewej",
+      "rightCell": "Komórka po prawej",
+      "firstCell": "Pierwsza komórka w wierszu",
+      "lastCell": "Ostatnia komórka w wierszu",
+      "firstRow": "Pierwszy wiersz",
+      "lastRow": "Ostatni wiersz",
+      "pageDown": "Następny ekran",
+      "pageUp": "Poprzedni ekran",
+      "open": "Otwórz notatkę, przejdź do linku lub edytuj komórkę",
+      "addSort": "Dodaj tę kolumnę do sortowania",
+      "editCell": "Edytuj komórkę",
+      "toggleCheckbox": "Zmień pole wyboru",
+      "undoEdit": "Cofnij ostatnią edycję komórki",
+      "openMenu": "Otwórz menu"
+    }
   }
 }
