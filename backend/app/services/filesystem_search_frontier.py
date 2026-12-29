@@ -19,7 +19,8 @@ class PendingDirectory:
 
 
 class SearchFrontier:
-    def __init__(self) -> None:
+    def __init__(self, maximum_bytes: int = LIMITS["pending_directory_bytes"]) -> None:
+        self._maximum_bytes = maximum_bytes
         self._pending: deque[PendingDirectory] = deque()
         self._bytes = 0
 
@@ -27,7 +28,7 @@ class SearchFrontier:
         if path:
             validate_directory_path(path)
         cost = len(path.encode("utf-8", errors="strict")) + len(expected_id or b"") + LIMITS["pending_directory_entry_bytes"]
-        if cost > LIMITS["pending_directory_bytes"] - self._bytes:
+        if cost > self._maximum_bytes - self._bytes:
             raise SearchFrontierFull("The search reached its folder queue limit. Search a smaller folder and try again.")
         self._pending.append(PendingDirectory(path, expected_id, cost))
         self._bytes += cost

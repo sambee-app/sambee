@@ -23,6 +23,7 @@ import { AppBar, Box, Button, Container, Divider, Menu, MenuItem, Toolbar, Typog
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import { type Location, type NavigateFunction, type NavigateOptions, type To, useLocation, useNavigate, useParams } from "react-router-dom";
+import { deleteObsoleteNoteData } from "../bases/noteIndexClient";
 import { ArchiveExtractDialog, type ArchiveExtractionScope } from "../components/FileBrowser/ArchiveExtractDialog";
 import { ArchiveOperationProgress } from "../components/FileBrowser/ArchiveOperationProgress";
 import type { CompactItemAction } from "../components/FileBrowser/CompactItemActionsMenu";
@@ -108,6 +109,7 @@ import { FileType, isApiError } from "../types";
 import { type ConnectionScope, type ConnectionSettingsChange, matchesConnectionScope } from "../types/connectionSettingsChange";
 import { getApiErrorMessage, getStorageErrorCode } from "../utils/apiErrors";
 import { openExternalUrl } from "../utils/externalLinks";
+import { isMarkdownFile } from "../utils/FileTypeRegistry";
 import { getFileRowIdentity } from "../utils/fileEntries";
 import { compareLocalizedStrings } from "../utils/localeFormatting";
 import { createShareFile, supportsNativeShare } from "../utils/nativeShare";
@@ -2279,6 +2281,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
         }
         confirmedConnectionsRef.current = data;
         setConnections(data);
+        void deleteObsoleteNoteData(data.map((connection) => connection.id));
 
         if (preserveVisibleUi) {
           return;
@@ -4605,6 +4608,12 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
   const quickBarCanCopyToOtherPane = canRunQuickBarAction("copy");
   const quickBarCanMoveToOtherPane = canRunQuickBarAction("move");
 
+  const canChangeFocusedNote =
+    quickBarFocusedItem?.handle.kind === "physical" &&
+    quickBarFocusedItem.entry.type === FileType.FILE &&
+    isMarkdownFile(quickBarFocusedItem.entry.name) &&
+    browserContentServices.providers.getCapabilities(quickBarFocusedItem.handle.location).mutate;
+
   const browserCommandContext = useMemo(
     () => ({
       isDualMode,
@@ -4663,6 +4672,8 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
       refresh: quickBarPane.handleRefresh,
       navigateUp: quickBarPane.handleNavigateUpDirectory,
       openFocusedItem: () => quickBarPane.handleOpenFile({ requireListFocus: false }),
+      canChangeNoteProperties: canChangeFocusedNote,
+      runNoteCommand: quickBarPane.runNoteCommand,
       openContainingFolder: () => {
         if (quickBarFocusedFile) quickBarPane.openContainingFolder(quickBarFocusedFile);
       },
@@ -4688,6 +4699,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
     }),
     [
       canOpenQuickBarLocationInNewTab,
+      canChangeFocusedNote,
       canMatchPaneLocations,
       browserOverlayOpen,
       canUndoCloseTab,
@@ -5375,6 +5387,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
       }));
       confirmedConnectionsRef.current = data;
       setConnections(data);
+      void deleteObsoleteNoteData(data.map((connection) => connection.id));
 
       const availableConnections = mergeConnections(data, confirmedDrivesRef.current);
       applyCatalogResolution(availableConnections, (connectionId) => handledIds.has(connectionId));

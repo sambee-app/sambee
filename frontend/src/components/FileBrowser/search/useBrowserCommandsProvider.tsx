@@ -1,6 +1,7 @@
 import { useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import type { BrowserCommandDefinition } from "../../../config/browserCommands";
+import { filterCommands } from "../../../config/commandSearch";
 import { BROWSER_SHORTCUTS } from "../../../config/keyboardShortcuts";
 import type { SearchProvider, SearchResult, SearchSelectionBehavior, SearchStatusInfo } from "./types";
 
@@ -15,16 +16,7 @@ export function useBrowserCommandsProvider({ commands, onSelect }: BrowserComman
 
   const fetchResults = useCallback(
     async (query: string): Promise<SearchResult[]> => {
-      const normalizedQuery = query.trim().toLowerCase();
-      const filtered = commands.filter((command) => {
-        if (!normalizedQuery) {
-          return true;
-        }
-
-        const haystack = [command.title, command.category, command.description ?? "", ...(command.keywords ?? [])].join(" ").toLowerCase();
-
-        return haystack.includes(normalizedQuery);
-      });
+      const filtered = filterCommands(commands, query);
 
       return filtered.map((command) => ({
         kind: "result" as const,

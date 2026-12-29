@@ -1,4 +1,4 @@
-import { LockReset as LockResetIcon, Refresh as RefreshIcon } from "@mui/icons-material";
+import { DeleteSweep as DeleteSweepIcon, LockReset as LockResetIcon, Refresh as RefreshIcon } from "@mui/icons-material";
 import {
   Alert,
   Box,
@@ -16,6 +16,7 @@ import {
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
+import { clearStoredNoteData } from "../bases/noteIndexClient";
 import { adminDialogActionButtonSx, adminDialogEndActionRowSx } from "../components/Admin/dialogActionStyles";
 import { DialogNotice } from "../components/Dialog/DialogNotice";
 import { ResponsiveDialogShell } from "../components/Dialog/ResponsiveDialogShell";
@@ -25,7 +26,7 @@ import { SettingsList } from "../components/Settings/SettingsList";
 import { SettingsPage } from "../components/Settings/SettingsPage";
 import { SettingsPasswordVisibilityToggle } from "../components/Settings/SettingsPasswordVisibilityToggle";
 import { SettingsSectionList } from "../components/Settings/SettingsSectionList";
-import { settingsPrimaryButtonSx, settingsUtilityButtonSx } from "../components/Settings/settingsButtonStyles";
+import { settingsDestructiveButtonSx, settingsPrimaryButtonSx, settingsUtilityButtonSx } from "../components/Settings/settingsButtonStyles";
 import { clearCurrentBrowserSession, signOutCurrentBrowser } from "../services/accountSession";
 import api from "../services/api";
 import { PASSWORD_CHANGED_MARKER } from "../services/passwordChange";
@@ -53,6 +54,37 @@ interface AccountSessionRow {
   browser_name: string | null;
   operating_system: string | null;
   current: boolean;
+}
+
+/** The data that suggestions and bases need stays in the browser after a sign-out, so users must be able to delete it. */
+function StoredNoteData() {
+  const { t } = useTranslation();
+  const [status, setStatus] = useState<"idle" | "clearing" | "cleared" | "failed">("idle");
+  const clear = async () => {
+    setStatus("clearing");
+    setStatus((await clearStoredNoteData()) ? "cleared" : "failed");
+  };
+  return (
+    <SettingsGroup title={t("settings.accountPage.noteData.title")}>
+      <Typography variant="body2" sx={{ color: "text.secondary" }}>
+        {t("settings.accountPage.noteData.description")}
+      </Typography>
+      {(status === "cleared" || status === "failed") && (
+        <Alert severity={status === "cleared" ? "success" : "error"} role={status === "cleared" ? "status" : "alert"}>
+          {t(`settings.accountPage.noteData.${status}`)}
+        </Alert>
+      )}
+      <Button
+        variant="outlined"
+        startIcon={<DeleteSweepIcon />}
+        onClick={() => void clear()}
+        disabled={status === "clearing"}
+        sx={[settingsDestructiveButtonSx, { alignSelf: "flex-start" }]}
+      >
+        {t("settings.accountPage.noteData.clear")}
+      </Button>
+    </SettingsGroup>
+  );
 }
 
 function toAccountSessionRow(session: CurrentAccountSession): AccountSessionRow {
@@ -399,6 +431,8 @@ export function AccountSettings({ dialogSafe = false }: { dialogSafe?: boolean }
                 </SettingsSectionList>
               )}
             </SettingsGroup>
+
+            <StoredNoteData />
           </SettingsSectionList>
         )}
       </SettingsPage>

@@ -227,6 +227,88 @@
       "limitMessage": "此文件大小为 {{currentSizeMb}} MB，超过了文本编辑器的 {{maxSizeMb}} MB 上限。为安全起见，Sambee 已改用只读模式打开文件，而未使用完整的 CodeMirror 编辑器。",
       "limitDraftMessage": "已保存的文件太大，无法编辑。请在关闭编辑器前复制草稿，或在文件变小后重试。",
       "limitSearchUnavailable": "此文件以大文件只读模式显示时，无法搜索。"
+    },
+    "commands": {
+      "title": "命令",
+      "search": "搜索命令",
+      "noResults": "没有与“{{query}}”匹配的命令。"
+    },
+    "links": {
+      "searching": "正在查找“{{name}}”...",
+      "missing": "“{{name}}”不存在。文件已被移动或删除，或者链接有误。",
+      "notInVault": "此仓库中没有名为“{{name}}”的文件。",
+      "noVault": "“{{name}}”不在此文件所在的文件夹中。Sambee 只能在 Obsidian 仓库中查找其他文件夹中的文件。",
+      "noHeading": "此文件中没有标题“{{name}}”。",
+      "noViewer": "Sambee 没有适用于“{{name}}”的查看器。请从其所在文件夹打开该文件。",
+      "searchFailed": "Sambee 无法查找“{{name}}”。请检查连接后重试。",
+      "platformUnsupported": "“{{name}}”不在此文件所在的文件夹中。在 Mac 上，Sambee 无法搜索本地驱动器的其他文件夹。",
+      "companionUpdate": "“{{name}}”不在此文件所在的文件夹中。请更新 Sambee Companion，以便查找其他文件夹中的文件。",
+      "chooseTitle": "选择文件",
+      "chooseDescription": "有多个文件名为“{{name}}”。"
+    },
+    "images": {
+      "loading": "正在加载图片 {{name}}",
+      "failed": "无法加载图片 {{name}}。"
+    },
+    "tags": {
+      "create": "创建“{{tag}}”",
+      "listing": "正在查找笔记...",
+      "reading": "正在读取笔记：{{read}}/{{total}}",
+      "problems": {
+        "no-vault": "Sambee 在 Obsidian 仓库中提供标签建议。此文件不在仓库中。",
+        "access-denied": "Sambee 无权访问此文件的某个上级文件夹，因此无法提供标签建议。",
+        "companion-update": "请更新 Sambee Companion，以便在本地驱动器上获取标签建议。",
+        "platform-unsupported": "Mac 上的本地驱动器不支持标签建议。",
+        "companion-unavailable": "Sambee Companion 没有响应。请启动它以获取标签建议。",
+        "too-many-files": "仓库中的文件过多。缺少部分标签。",
+        "too-many-notes": "仓库中的笔记过多。缺少部分标签。",
+        "time-limit": "读取笔记耗时过长。缺少部分标签。请重新打开此对话框以继续。",
+        "connection": "Sambee 无法读取仓库中的笔记。可能缺少部分标签。",
+        "access-lost": "您目前无法使用此连接，因此 Sambee 无法提供标签建议。",
+        "not-found": "Sambee 找不到此文件所在的文件夹。请刷新文件夹后重试。"
+      },
+      "noteCount_other": "{{count}} 篇笔记"
+    },
+    "properties": {
+      "label": "属性",
+      "invalidSyntax": "此文件的属性在第 {{line}} 行有错误。请编辑文件进行更正。",
+      "invalidDuplicate": "第 {{line}} 行的属性重复出现。请编辑文件，删除其中一个。",
+      "invalidStructure": "此文件开头的区块不包含属性。请编辑第 {{line}} 行进行更正。",
+      "unsupported": "Sambee 无法安全地更改此 YAML 格式。请在文本中编辑属性。",
+      "commands": {
+        "addProperty": "添加属性",
+        "addTag": "添加标签",
+        "addAlias": "添加别名"
+      },
+      "add": "添加",
+      "name": "名称",
+      "value": "值",
+      "type": "类型",
+      "listHint": "输入每个值后按 Enter 键。",
+      "types": {
+        "text": "文本",
+        "number": "数字",
+        "checkbox": "复选框",
+        "date": "日期",
+        "datetime": "日期和时间",
+        "list": "列表"
+      },
+      "tag": "标签",
+      "alias": "别名",
+      "errors": {
+        "nameRequired": "请输入名称。",
+        "nameInvalid": "此名称不能用于 YAML。请使用字母、数字和空格。",
+        "nameExists": "此文件已有属性 {{name}}。请在文本中更改其值。",
+        "numberInvalid": "请输入数字。",
+        "aliasRequired": "请输入别名。",
+        "aliasExists": "此文件已有此别名。",
+        "tagEmpty": "请输入标签。",
+        "tagSpace": "标签不能包含空格。请在单词之间使用 - 或 _。",
+        "tagCharacters": "标签可以包含字母、数字、-、_ 和 /。",
+        "tagNumeric": "标签不能只包含数字。请添加一个字母。",
+        "tagEmptyPart": "请在每个 / 前后输入文本。",
+        "tagExists": "此文件已有此标签。"
+      }
     }
   },
   "systemHealth": {
@@ -474,7 +556,14 @@
       "thisBrowser": "此浏览器",
       "otherSessions": "其他会话",
       "otherSessionsFailed": "无法加载其他会话。",
-      "identitySource": "身份来源"
+      "identitySource": "身份来源",
+      "noteData": {
+        "title": "已存储的笔记数据",
+        "description": "此浏览器会存储笔记的文件名、属性、标签和链接，退出登录后也会保留。这样，建议和链接可以立即使用。笔记正文不会被存储。在共用电脑上，请删除这些数据。",
+        "clear": "清除已存储的笔记数据",
+        "cleared": "您帐户的已存储笔记数据已从此浏览器中删除。",
+        "failed": "无法删除已存储的笔记数据。请关闭所有其他 Sambee 标签页后重试。"
+      }
     },
     "userManagement": {
       "directory": {

@@ -84,6 +84,7 @@ Viewers share a common keyboard model for closing, searching, paging, and visual
 | Shortcut | What it does |
 | --- | --- |
 | <kbd>Esc</kbd> | Close the viewer |
+| <kbd>Ctrl</kbd> + <kbd>P</kbd> | Find and run a viewer action by name |
 | <kbd>D</kbd> | Download the current file |
 | <kbd>Del</kbd> | Open the delete confirmation for the current image, PDF, or Markdown preview |
 | <kbd>Ctrl</kbd> + <kbd>F</kbd> | Search inside supported viewers |
@@ -103,7 +104,7 @@ Delete is available only for files on writable connections. It is not available 
 
 ## Markdown Editor
 
-Markdown files build on the shared viewer shortcuts and add editor-specific formatting actions.
+Markdown files build on the shared viewer shortcuts and add editor-specific formatting actions. To add properties or tags with the keyboard, see [Use Properties, Tags, and Links in Notes](../../view-and-edit-files/properties-tags-and-links-in-notes/).
 
 | Shortcut | What it does |
 | --- | --- |

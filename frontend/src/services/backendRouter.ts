@@ -12,11 +12,11 @@
 
 import type { Connection } from "../types";
 import { COMPANION_BASE_URL, type DriveInfo } from "./companion";
+import { isLocalDrive, LOCAL_DRIVE_PREFIX } from "./localDriveIds";
+
+export { isLocalDrive, LOCAL_DRIVE_PREFIX };
 
 // ── Constants ────────────────────────────────────────────────────────────────
-
-/** Prefix used for synthetic connection IDs representing local drives. */
-export const LOCAL_DRIVE_PREFIX = "local-drive:";
 
 const FORWARD_SLASH = "/";
 const BACKSLASH = "\\";
@@ -64,13 +64,6 @@ export function extractDriveId(connectionId: string): string {
 }
 
 // ── Route Resolution ─────────────────────────────────────────────────────────
-
-/**
- * Determine whether a connection ID refers to a local drive.
- */
-export function isLocalDrive(connectionId: string): boolean {
-  return connectionId.startsWith(LOCAL_DRIVE_PREFIX);
-}
 
 /**
  * Normalize a local-drive path into the drive-relative format expected by the

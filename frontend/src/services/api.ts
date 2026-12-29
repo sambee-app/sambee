@@ -1,4 +1,5 @@
 import axios, { type AxiosError, type AxiosInstance, type AxiosRequestConfig } from "axios";
+import type { NoteScanRoute } from "../bases/noteScan";
 import type { ThemeConfig } from "../theme/types";
 import type {
   AboutSettings,
@@ -3453,6 +3454,20 @@ class ApiService {
     }
     const token = authSession.getAccessToken();
     return token ? { Authorization: `Bearer ${token}` } : {};
+  }
+
+  /** The address and headers for a request that a worker sends, because only this class can sign requests. */
+  async prepareNoteScanRequest(connectionId: string, route: NoteScanRoute): Promise<{ url: string; headers: Record<string, string> }> {
+    const url = `${getBaseUrl(connectionId)}/browse/${encodeURIComponent(getBrowseSegment(connectionId))}/${route}/v1`;
+    let headers: Record<string, string>;
+    if (isLocalDrive(connectionId)) {
+      headers = await this.buildCompanionHeaders("POST", url);
+    } else {
+      const credentials = await getRequestCredentials(authSession.getIdentity().epoch);
+      if (!credentials) throw new Error("The session ended. Sign in again to read notes.");
+      headers = this.getCredentialHeaders(credentials);
+    }
+    return { url: new URL(url, window.location.href).href, headers };
   }
 
   async startFilesystemSearch(

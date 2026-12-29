@@ -227,6 +227,89 @@
       "downloadSuggestion": "Laden Sie die Datei herunter und teilen Sie sie über die Dateiverwaltung Ihres Geräts.",
       "asFile": "Als Datei teilen",
       "asText": "Als Text teilen"
+    },
+    "commands": {
+      "title": "Befehle",
+      "search": "Befehle suchen",
+      "noResults": "Kein Befehl entspricht „{{query}}“."
+    },
+    "links": {
+      "searching": "„{{name}}“ wird gesucht …",
+      "missing": "„{{name}}“ existiert nicht. Die Datei wurde verschoben oder gelöscht, oder der Link ist falsch.",
+      "notInVault": "In diesem Vault gibt es keine Datei mit dem Namen „{{name}}“.",
+      "noVault": "„{{name}}“ ist nicht im Ordner dieser Datei. Sambee findet Dateien in anderen Ordnern nur in Obsidian-Vaults.",
+      "noHeading": "Diese Datei hat keine Überschrift „{{name}}“.",
+      "noViewer": "Sambee kann „{{name}}“ nicht anzeigen. Öffnen Sie die Datei in ihrem Ordner.",
+      "searchFailed": "Sambee konnte nicht nach „{{name}}“ suchen. Prüfen Sie die Verbindung und versuchen Sie es erneut.",
+      "platformUnsupported": "„{{name}}“ ist nicht im Ordner dieser Datei. Auf einem Mac kann Sambee andere Ordner lokaler Laufwerke nicht durchsuchen.",
+      "companionUpdate": "„{{name}}“ ist nicht im Ordner dieser Datei. Aktualisieren Sie Sambee Companion, um Dateien in anderen Ordnern zu finden.",
+      "chooseTitle": "Datei auswählen",
+      "chooseDescription": "Mehrere Dateien haben den Namen „{{name}}“."
+    },
+    "images": {
+      "loading": "Bild {{name}} wird geladen",
+      "failed": "Das Bild {{name}} konnte nicht geladen werden."
+    },
+    "tags": {
+      "create": "„{{tag}}“ erstellen",
+      "listing": "Notizen werden gesucht …",
+      "reading": "Notizen werden gelesen: {{read}} von {{total}}",
+      "problems": {
+        "no-vault": "Sambee schlägt Tags in Obsidian-Vaults vor. Diese Datei ist nicht in einem Vault.",
+        "access-denied": "Sambee hat keinen Zugriff auf einen übergeordneten Ordner dieser Datei. Deshalb sind keine Tag-Vorschläge möglich.",
+        "companion-update": "Aktualisieren Sie Sambee Companion, um Tag-Vorschläge auf lokalen Laufwerken zu erhalten.",
+        "platform-unsupported": "Tag-Vorschläge sind für lokale Laufwerke auf einem Mac nicht verfügbar.",
+        "companion-unavailable": "Sambee Companion antwortet nicht. Starten Sie es, um Tag-Vorschläge zu erhalten.",
+        "too-many-files": "Der Vault enthält zu viele Dateien. Einige Tags fehlen.",
+        "too-many-notes": "Der Vault enthält zu viele Notizen. Einige Tags fehlen.",
+        "time-limit": "Das Lesen der Notizen dauert zu lange. Einige Tags fehlen. Öffnen Sie diesen Dialog erneut, um fortzufahren.",
+        "connection": "Sambee konnte die Notizen des Vaults nicht lesen. Möglicherweise fehlen einige Tags.",
+        "access-lost": "Diese Verbindung ist für Sie derzeit nicht verfügbar. Deshalb sind keine Tag-Vorschläge möglich.",
+        "not-found": "Sambee findet den Ordner dieser Datei nicht. Aktualisieren Sie den Ordner und versuchen Sie es erneut."
+      },
+      "noteCount_one": "{{count}} Notiz",
+      "noteCount_other": "{{count}} Notizen"
+    },
+    "properties": {
+      "label": "Eigenschaften",
+      "invalidSyntax": "Die Eigenschaften dieser Datei enthalten einen Fehler in Zeile {{line}}. Bearbeiten Sie die Datei, um ihn zu beheben.",
+      "invalidDuplicate": "Die Eigenschaft in Zeile {{line}} ist doppelt vorhanden. Bearbeiten Sie die Datei, um eine davon zu entfernen.",
+      "invalidStructure": "Der Block am Anfang dieser Datei enthält keine Eigenschaften. Bearbeiten Sie Zeile {{line}}, um dies zu beheben.",
+      "unsupported": "Sambee kann dieses YAML-Layout nicht sicher ändern. Bearbeiten Sie die Eigenschaften im Text.",
+      "commands": {
+        "addProperty": "Eigenschaft hinzufügen",
+        "addTag": "Tag hinzufügen",
+        "addAlias": "Alias hinzufügen"
+      },
+      "add": "Hinzufügen",
+      "name": "Name",
+      "value": "Wert",
+      "type": "Typ",
+      "listHint": "Drücken Sie nach jedem Wert die Eingabetaste.",
+      "types": {
+        "text": "Text",
+        "number": "Zahl",
+        "checkbox": "Kontrollkästchen",
+        "date": "Datum",
+        "datetime": "Datum und Uhrzeit",
+        "list": "Liste"
+      },
+      "tag": "Tag",
+      "alias": "Alias",
+      "errors": {
+        "nameRequired": "Geben Sie einen Namen ein.",
+        "nameInvalid": "Dieser Name ist in YAML nicht möglich. Verwenden Sie Buchstaben, Zahlen und Leerzeichen.",
+        "nameExists": "Diese Datei hat bereits die Eigenschaft {{name}}. Ändern Sie den Wert im Text.",
+        "numberInvalid": "Geben Sie eine Zahl ein.",
+        "aliasRequired": "Geben Sie einen Alias ein.",
+        "aliasExists": "Diese Datei hat bereits diesen Alias.",
+        "tagEmpty": "Geben Sie ein Tag ein.",
+        "tagSpace": "Ein Tag darf keine Leerzeichen enthalten. Verwenden Sie - oder _ zwischen Wörtern.",
+        "tagCharacters": "Ein Tag darf Buchstaben, Zahlen, -, _ und / enthalten.",
+        "tagNumeric": "Ein Tag darf nicht nur aus Zahlen bestehen. Fügen Sie einen Buchstaben hinzu.",
+        "tagEmptyPart": "Geben Sie vor und nach jedem / Text ein.",
+        "tagExists": "Diese Datei hat bereits dieses Tag."
+      }
     }
   },
   "systemHealth": {
@@ -477,7 +560,14 @@
       "thisBrowser": "Dieser Browser",
       "otherSessions": "Andere Sitzungen",
       "otherSessionsFailed": "Andere Sitzungen konnten nicht geladen werden.",
-      "identitySource": "Identitätsquelle"
+      "identitySource": "Identitätsquelle",
+      "noteData": {
+        "title": "Gespeicherte Notizdaten",
+        "description": "Dieser Browser speichert die Dateinamen, Eigenschaften, Tags und Links Ihrer Notizen, auch nach der Abmeldung. Dadurch funktionieren Vorschläge und Links sofort. Der Text Ihrer Notizen wird nicht gespeichert. Löschen Sie diese Daten auf einem gemeinsam genutzten Computer.",
+        "clear": "Gespeicherte Notizdaten löschen",
+        "cleared": "Die gespeicherten Notizdaten Ihres Kontos wurden aus diesem Browser gelöscht.",
+        "failed": "Die gespeicherten Notizdaten konnten nicht gelöscht werden. Schließen Sie alle anderen Sambee-Tabs und versuchen Sie es erneut."
+      }
     },
     "userManagement": {
       "directory": {

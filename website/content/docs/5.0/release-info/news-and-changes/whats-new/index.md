@@ -24,7 +24,19 @@ After you edited an SMB file in a desktop app, the request message could still b
 
 ## Edit Markdown Notes Without Changing Their Properties
 
-If a Markdown note had properties at the top (YAML frontmatter), Sambee treated them like normal text. Saving an edit could change lists and tables inside a property value, or even make the properties unreadable for other apps. Sambee now leaves properties exactly as they are, unless you edit them. The preview no longer shows them as garbled text. You can still see and change them in the editor.
+If a Markdown note had properties at the top (YAML frontmatter), Sambee treated them like normal text. Saving an edit could change lists and tables inside a property value, or even make the properties unreadable for other apps. Sambee now leaves properties exactly as they are, unless you edit them. The preview no longer shows them as garbled text, but as a clear list.
+
+## Follow Links Between Your Notes
+
+In a Markdown preview, links to other notes didn't work, `[[wiki links]]` were plain text, and images from your share were missing. Now you can go from note to note, return with the Back button, and see images in the text. This makes it easy to read an Obsidian vault in the browser, also on your phone. See [how links and images work](../../../user-guide/view-and-edit-files/properties-tags-and-links-in-notes/#follow-links-and-see-images).
+
+## Add Properties and Tags Without Writing YAML
+
+To add a tag to a note, you had to write YAML and remember how you spelled the tag before. Now press <kbd>Ctrl</kbd> + <kbd>P</kbd> and choose **Add tag**, **Add property**, or **Add alias**. Sambee suggests the tags you already use in your Obsidian vault, with the most frequent ones first. The editor suggests them, too. See [how to add properties](../../../user-guide/view-and-edit-files/properties-tags-and-links-in-notes/#see-and-add-properties).
+
+## Find Any Viewer Action by Name
+
+You no longer need to remember the shortcuts of a viewer. Press <kbd>Ctrl</kbd> + <kbd>P</kbd> in the Markdown, text, image, or PDF viewer, and type what you want to do.
 
 ## Get File Search Results Sooner on SMB Shares
 

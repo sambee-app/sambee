@@ -227,6 +227,90 @@
       "removeUnderline": "Retirer le soulignement",
       "undo": "Annuler",
       "redo": "Rétablir"
+    },
+    "commands": {
+      "title": "Commandes",
+      "search": "Rechercher des commandes",
+      "noResults": "Aucune commande ne correspond à « {{query}} »."
+    },
+    "links": {
+      "searching": "Recherche de « {{name}} »...",
+      "missing": "« {{name}} » n’existe pas. Le fichier a été déplacé ou supprimé, ou le lien est incorrect.",
+      "notInVault": "Aucun fichier de ce coffre ne porte le nom « {{name}} ».",
+      "noVault": "« {{name}} » ne se trouve pas dans le dossier de ce fichier. Sambee trouve les fichiers d’autres dossiers uniquement dans les coffres Obsidian.",
+      "noHeading": "Ce fichier ne contient aucun titre « {{name}} ».",
+      "noViewer": "Sambee n’a pas de visionneuse pour « {{name}} ». Ouvrez le fichier depuis son dossier.",
+      "searchFailed": "Sambee n’a pas pu rechercher « {{name}} ». Vérifiez la connexion, puis réessayez.",
+      "platformUnsupported": "« {{name}} » ne se trouve pas dans le dossier de ce fichier. Sur un Mac, Sambee ne peut pas rechercher dans les autres dossiers des lecteurs locaux.",
+      "companionUpdate": "« {{name}} » ne se trouve pas dans le dossier de ce fichier. Mettez à jour Sambee Companion pour trouver des fichiers dans d’autres dossiers.",
+      "chooseTitle": "Sélectionner un fichier",
+      "chooseDescription": "Plusieurs fichiers portent le nom « {{name}} »."
+    },
+    "images": {
+      "loading": "Chargement de l’image {{name}}",
+      "failed": "Impossible de charger l’image {{name}}."
+    },
+    "tags": {
+      "create": "Créer « {{tag}} »",
+      "listing": "Recherche de notes...",
+      "reading": "Lecture des notes : {{read}} sur {{total}}",
+      "problems": {
+        "no-vault": "Sambee suggère des tags dans les coffres Obsidian. Ce fichier ne se trouve pas dans un coffre.",
+        "access-denied": "Sambee n’a pas accès à un dossier parent de ce fichier. Il ne peut donc pas suggérer de tags.",
+        "companion-update": "Mettez à jour Sambee Companion pour obtenir des suggestions de tags sur les lecteurs locaux.",
+        "platform-unsupported": "Les suggestions de tags ne sont pas disponibles pour les lecteurs locaux sur un Mac.",
+        "companion-unavailable": "Sambee Companion ne répond pas. Démarrez-le pour obtenir des suggestions de tags.",
+        "too-many-files": "Le coffre contient trop de fichiers. Certains tags manquent.",
+        "too-many-notes": "Le coffre contient trop de notes. Certains tags manquent.",
+        "time-limit": "La lecture des notes prend trop de temps. Certains tags manquent. Ouvrez de nouveau cette boîte de dialogue pour continuer.",
+        "connection": "Sambee n’a pas pu lire les notes du coffre. Il est possible que certains tags manquent.",
+        "access-lost": "Cette connexion n’est pas disponible pour vous actuellement. Sambee ne peut donc pas suggérer de tags.",
+        "not-found": "Sambee ne trouve pas le dossier de ce fichier. Actualisez le dossier et réessayez."
+      },
+      "noteCount_one": "{{count}} note",
+      "noteCount_many": "{{count}} notes",
+      "noteCount_other": "{{count}} notes"
+    },
+    "properties": {
+      "label": "Propriétés",
+      "invalidSyntax": "Les propriétés de ce fichier contiennent une erreur à la ligne {{line}}. Modifiez le fichier pour la corriger.",
+      "invalidDuplicate": "La propriété à la ligne {{line}} existe en double. Modifiez le fichier pour en supprimer une.",
+      "invalidStructure": "Le bloc au début de ce fichier ne contient pas de propriétés. Modifiez la ligne {{line}} pour le corriger.",
+      "unsupported": "Sambee ne peut pas modifier cette mise en forme YAML de manière sûre. Modifiez les propriétés dans le texte.",
+      "commands": {
+        "addProperty": "Ajouter une propriété",
+        "addTag": "Ajouter un tag",
+        "addAlias": "Ajouter un alias"
+      },
+      "add": "Ajouter",
+      "name": "Nom",
+      "value": "Valeur",
+      "type": "Type",
+      "listHint": "Appuyez sur Entrée après chaque valeur.",
+      "types": {
+        "text": "Texte",
+        "number": "Nombre",
+        "checkbox": "Case à cocher",
+        "date": "Date",
+        "datetime": "Date et heure",
+        "list": "Liste"
+      },
+      "tag": "Tag",
+      "alias": "Alias",
+      "errors": {
+        "nameRequired": "Saisissez un nom.",
+        "nameInvalid": "Ce nom n’est pas possible en YAML. Utilisez des lettres, des chiffres et des espaces.",
+        "nameExists": "Ce fichier contient déjà la propriété {{name}}. Modifiez sa valeur dans le texte.",
+        "numberInvalid": "Saisissez un nombre.",
+        "aliasRequired": "Saisissez un alias.",
+        "aliasExists": "Ce fichier contient déjà cet alias.",
+        "tagEmpty": "Saisissez un tag.",
+        "tagSpace": "Un tag ne peut pas contenir d’espaces. Utilisez - ou _ entre les mots.",
+        "tagCharacters": "Un tag peut contenir des lettres, des chiffres, -, _ et /.",
+        "tagNumeric": "Un tag ne peut pas contenir uniquement des chiffres. Ajoutez une lettre.",
+        "tagEmptyPart": "Saisissez du texte avant et après chaque /.",
+        "tagExists": "Ce fichier contient déjà ce tag."
+      }
     }
   },
   "systemHealth": {
@@ -480,7 +564,14 @@
       "thisBrowser": "Ce navigateur",
       "otherSessions": "Autres sessions",
       "otherSessionsFailed": "Impossible de charger les autres sessions.",
-      "identitySource": "Source de l’identité"
+      "identitySource": "Source de l’identité",
+      "noteData": {
+        "title": "Données de notes stockées",
+        "description": "Ce navigateur stocke les noms de fichiers, les propriétés, les tags et les liens de vos notes, même après votre déconnexion. Les suggestions et les liens fonctionnent ainsi immédiatement. Le texte de vos notes n’est pas stocké. Supprimez ces données sur un ordinateur partagé.",
+        "clear": "Supprimer les données de notes stockées",
+        "cleared": "Les données de notes stockées de votre compte ont été supprimées de ce navigateur.",
+        "failed": "Impossible de supprimer les données de notes stockées. Fermez tous les autres onglets Sambee et réessayez."
+      }
     },
     "userManagement": {
       "directory": {

@@ -3,6 +3,7 @@ import { Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, 
 import { memo, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { COMMON_SHORTCUTS } from "../../config/keyboardShortcuts";
+import type { NoteCommandId } from "../../config/viewerCommands";
 import { KeyboardShortcutScopeContext, useKeyboardShortcutScope, useKeyboardShortcuts } from "../../hooks/useKeyboardShortcuts";
 import type { ViewerNavigation } from "../../hooks/useRoutedViewerEditing";
 import { translate } from "../../i18n";
@@ -28,6 +29,7 @@ interface DynamicViewerProps {
     mimeType: string;
     viewerId?: "image" | "markdown" | "pdf" | "text";
     virtualSource?: VirtualItemHandle;
+    noteCommand?: NoteCommandId;
     images?: string[];
     currentIndex?: number;
     sessionId: string;
@@ -255,6 +257,7 @@ export const DynamicViewer = memo(function DynamicViewer(props: DynamicViewerPro
         path={displayedInfo.path}
         fileSize={displayedInfo.fileSize}
         fileModifiedAt={displayedInfo.fileModifiedAt}
+        initialNoteCommand={displayedInfo.noteCommand}
         onClose={onClose}
         onDeleteRequest={isTransitioning ? undefined : displayed.onDeleteRequest}
         canDelete={displayed.canDelete}

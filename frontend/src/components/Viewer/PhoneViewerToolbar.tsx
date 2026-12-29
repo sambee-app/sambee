@@ -125,7 +125,10 @@ export function PhoneViewerToolbar({
     // Let the modal release focus before choosing the next target.
     const frame = requestAnimationFrame(() => {
       const active = document.activeElement;
-      if (!findClosed || !contentRef?.current?.contains(active)) {
+      // A command can open a dialog immediately. The dialog then owns the focus.
+      const activeDialog = active?.closest('[role="dialog"]') ?? null;
+      const isInOtherDialog = activeDialog !== null && !activeDialog.contains(moreRef.current);
+      if (!isInOtherDialog && (!findClosed || !contentRef?.current?.contains(active))) {
         restoreFocus();
       }
       setHandoff(undefined);

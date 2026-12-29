@@ -28,7 +28,11 @@ pub mod links;
 pub mod localization;
 pub mod models;
 pub mod native_edit;
+mod note_scan_admission;
+mod note_scan_contract;
+mod note_scan_service;
 pub mod pairing;
+mod record_stream;
 #[cfg(feature = "recovery-verification")]
 mod recovery_verification;
 pub mod target_resolution;
@@ -98,6 +102,7 @@ pub struct AppState {
     pub drive_capacity: Arc<drive_capacity::DriveCapacityCoordinator>,
     pub native_edit_status: native_edit::NativeEditStatusService,
     filesystem_search_admission: filesystem_search_admission::SearchAdmission,
+    note_scan_admission: note_scan_admission::NoteScanAdmission,
 }
 
 /// Start the local HTTP API server.
@@ -169,6 +174,7 @@ async fn run_server(
         drive_capacity: drive_capacity::DriveCapacityCoordinator::new(),
         native_edit_status,
         filesystem_search_admission: filesystem_search_admission::SearchAdmission::default(),
+        note_scan_admission: note_scan_admission::NoteScanAdmission::default(),
     });
 
     let app = build_router(state);
@@ -234,6 +240,7 @@ fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/drives/capacity", axum::routing::get(handlers::list_drives_capacity))
         .route("/api/browse/{drive}/list", axum::routing::get(handlers::browse_list))
         .merge(filesystem_search_routes())
+        .merge(note_scan_routes())
         .route(
             "/api/browse/{drive}/archive/v2/list",
             axum::routing::get(handlers::browse_list_v2_archive),
@@ -359,6 +366,22 @@ where
         "/api/browse/{drive}/filesystem-search",
         axum::routing::post(filesystem_search_service::start),
     )
+}
+
+fn note_scan_routes<S>() -> Router<S>
+where
+    S: Clone + Send + Sync + 'static,
+    note_scan_service::NoteScanState: axum::extract::FromRef<S>,
+{
+    Router::new()
+        .route(
+            "/api/browse/{drive}/note-list/v1",
+            axum::routing::post(note_scan_service::list_notes),
+        )
+        .route(
+            "/api/browse/{drive}/note-read/v1",
+            axum::routing::post(note_scan_service::read_notes),
+        )
 }
 
 fn transfer_routes<S>() -> Router<S>

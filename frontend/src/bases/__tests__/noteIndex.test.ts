@@ -1,0 +1,282 @@
+import "fake-indexeddb/auto";
+import { IDBFactory } from "fake-indexeddb";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import contract from "../../../../shared/note-scan/contract.json";
+import { NoteCache, UNUSED_SCOPE_DAYS } from "../noteCache";
+import { NoteIndex } from "../noteIndex";
+import type { NoteIndexState } from "../noteIndexState";
+
+const CONNECTION = "smb-1";
+const NOTE = { connectionId: CONNECTION, path: "Vault/A.md" };
+const DAY_MS = 86_400_000;
+
+/** A server with one vault. It answers like the backend and records all requests. */
+class FakeServer {
+  readonly files = new Map<string, { text: string; modified: string }>();
+  readonly requests: { route: string; paths: string[] }[] = [];
+  listEnd: string = "complete";
+  readErrors = new Map<string, string>();
+  status = 200;
+  body: object = {};
+  beforeRead: () => Promise<void> | void = () => {};
+  vault = "Vault";
+  cutRead = false;
+
+  write(path: string, text: string, modified = `${this.files.size}-${text}`): void {
+    this.files.set(path, { text, modified });
+  }
+
+  fetch = async (url: string | URL | Request, init?: RequestInit): Promise<Response> => {
+    if (this.status !== 200) return Response.json(this.body, { status: this.status });
+    const request = JSON.parse(String(init?.body)) as { path?: string; paths?: string[] };
+    const route = String(url).includes("note-list") ? "list" : "read";
+    this.requests.push({ route, paths: request.paths ?? [] });
+    if (route === "read") await this.beforeRead();
+    const records = route === "list" ? this.list(request.path ?? "") : this.read(request.paths ?? []);
+    return new Response(records.map((record) => `${JSON.stringify(record)}\n`).join(""));
+  };
+
+  get readPaths(): string[][] {
+    return this.requests.filter(({ route }) => route === "read").map(({ paths }) => paths);
+  }
+
+  private facts(path: string) {
+    const file = this.files.get(path);
+    return { path, size: file?.text.length ?? 0, created_at: null, modified_at: file?.modified ?? null };
+  }
+
+  private list(path: string): object[] {
+    if (!path.startsWith(`${this.vault}/`)) return [{ type: "end", reason: "no_vault" }];
+    return [
+      { type: "scope", version: contract.version, path: this.vault, vault: true },
+      { type: "files", files: [...this.files.keys()].map((file) => this.facts(file)) },
+      { type: "end", reason: this.listEnd },
+    ];
+  }
+
+  private read(paths: string[]): object[] {
+    const records = paths.map((path) => {
+      const error = this.readErrors.get(path) ?? (this.files.has(path) ? null : "not_found");
+      return error ? { type: "note_error", path, error } : { type: "note", text: this.files.get(path)?.text, ...this.facts(path) };
+    });
+    return this.cutRead ? records.slice(0, 1) : [...records, { type: "end", reason: "complete" }];
+  }
+}
+
+let server: FakeServer;
+let now: number;
+
+function createIndex(account = "anna") {
+  const states: NoteIndexState[] = [];
+  const index = new NoteIndex({
+    account,
+    cache: new NoteCache((error) => {
+      throw error;
+    }),
+    createSource: (connectionId) => ({
+      local: connectionId.startsWith("local-drive:"),
+      prepare: async (route) => ({ url: `https://test/${route}`, headers: {} }),
+    }),
+    onState: (_watchId, state) => states.push(state),
+    onError: (_message, error) => {
+      throw error;
+    },
+    now: () => now,
+  });
+  return { index, states, tags: () => states.at(-1)?.tags.map(({ tag, count }) => `${tag}:${count}`) };
+}
+
+beforeEach(() => {
+  globalThis.indexedDB = new IDBFactory();
+  server = new FakeServer();
+  now = 0;
+  server.write("Vault/A.md", "#web #design");
+  server.write("Vault/B.md", "---\ntags: [Design]\n---\n");
+  server.write("Vault/picture.png", "");
+  vi.stubGlobal("fetch", vi.fn(server.fetch));
+});
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe("NoteIndex", () => {
+  it("reads all notes one time, and then only new and changed notes, also in a later session", async () => {
+    const first = createIndex();
+    await first.index.watch(1, NOTE);
+    expect(first.tags()).toEqual(["Design:2", "web:1"]);
+    expect(first.states.at(-1)).toMatchObject({ phase: "ready", problem: null });
+    expect(server.readPaths).toEqual([["Vault/A.md", "Vault/B.md"]]);
+
+    server.write("Vault/B.md", "#new", "changed");
+    server.write("Vault/C.md", "#web");
+    const second = createIndex();
+    await second.index.watch(1, NOTE);
+    // The stored tags are there as soon as the server confirms the access.
+    expect(second.states[1]).toMatchObject({ phase: "listing", tags: [{ tag: "Design", count: 2 }, { tag: "web" }] });
+    expect(server.readPaths[1]).toEqual(["Vault/B.md", "Vault/C.md"]);
+    expect(second.tags()).toEqual(["web:2", "design:1", "new:1"]);
+  });
+
+  it("does not start a second update in one session", async () => {
+    const { index } = createIndex();
+    await Promise.all([index.watch(1, NOTE), index.watch(2, { ...NOTE, path: "Vault/deep/X.md" })]);
+    await index.watch(3, NOTE);
+    expect(server.requests.map(({ route }) => route)).toEqual(["list", "read"]);
+  });
+
+  it("removes deleted notes only after a complete listing", async () => {
+    await createIndex().index.watch(1, NOTE);
+    server.files.delete("Vault/B.md");
+    server.listEnd = "partial";
+    const incomplete = createIndex();
+    await incomplete.index.watch(1, NOTE);
+    expect(incomplete.tags()).toEqual(["Design:2", "web:1"]);
+    expect(incomplete.states.at(-1)?.problem).toBe("connection");
+
+    server.listEnd = "complete";
+    const complete = createIndex();
+    await complete.index.watch(1, NOTE);
+    expect(complete.tags()).toEqual(["design:1", "web:1"]);
+  });
+
+  it("continues after a stopped update and repeats only failed reads", async () => {
+    server.write("Vault/large.md", "#large");
+    server.write("Vault/closed.md", "#closed");
+    server.readErrors.set("Vault/large.md", "too_large").set("Vault/closed.md", "access_denied");
+    server.cutRead = true;
+    const stopped = createIndex();
+    await stopped.index.watch(1, NOTE);
+    expect(stopped.states.at(-1)).toMatchObject({ problem: "connection", tags: [{ tag: "design" }, { tag: "web" }] });
+
+    server.cutRead = false;
+    await createIndex().index.watch(1, NOTE);
+    await createIndex().index.watch(1, NOTE);
+    expect(server.readPaths.slice(1)).toEqual([["Vault/B.md", "Vault/large.md", "Vault/closed.md"], ["Vault/closed.md"]]);
+  });
+
+  it("reads a saved note before the next notes of a running update", async () => {
+    for (let number = 0; number <= contract.limits.read_notes; number += 1) server.write(`Vault/${number}.md`, "");
+    const { index, tags } = createIndex();
+    let saved: Promise<void> | undefined;
+    server.beforeRead = () => {
+      if (saved) return;
+      server.write("Vault/A.md", "#saved", "later");
+      saved = index.noteSaved(NOTE);
+    };
+    await index.watch(1, NOTE);
+    await saved;
+    expect(server.readPaths[1]).toEqual(["Vault/A.md"]);
+    expect(server.readPaths).toHaveLength(3);
+    expect(tags()).toEqual(["Design:1", "saved:1"]);
+
+    // The new facts are stored too, so the next session does not read the note again.
+    await createIndex().index.watch(1, NOTE);
+    expect(server.readPaths).toHaveLength(3);
+  });
+
+  it("stops an update that takes too long and says so", async () => {
+    server.beforeRead = () => {
+      now += contract.limits.update_seconds * 1_000;
+    };
+    for (let number = 0; number < contract.limits.read_notes; number += 1) server.write(`Vault/${number}.md`, "");
+    const { index, states } = createIndex();
+    await index.watch(1, NOTE);
+    expect(states.at(-1)?.problem).toBe("time-limit");
+    expect(server.readPaths).toHaveLength(1);
+  });
+
+  it("never shows the data of another account", async () => {
+    await createIndex("anna").index.watch(1, NOTE);
+    server.status = 503;
+    const other = createIndex("ben");
+    await other.index.watch(1, NOTE);
+    expect(other.states.at(-1)).toMatchObject({ problem: "connection", tags: [] });
+    const same = createIndex("anna");
+    await same.index.watch(1, NOTE);
+    expect(same.tags()).toEqual(["Design:2", "web:1"]);
+  });
+
+  it("deletes the data if the connection is gone", async () => {
+    await createIndex().index.watch(1, NOTE);
+    server.status = 404;
+    const { index, states } = createIndex();
+    await index.watch(1, NOTE);
+    expect(states.at(-1)).toMatchObject({ problem: "access-lost", tags: [] });
+    server.status = 503;
+    const later = createIndex();
+    await later.index.watch(1, NOTE);
+    expect(later.states.at(-1)?.tags).toEqual([]);
+  });
+
+  it.each([
+    [404, { detail: "Not Found" }, "companion-update"],
+    [404, { code: "drive_unavailable" }, "connection"],
+    [403, {}, "companion-unavailable"],
+  ])("explains the answer %j %j of Companion", async (status, body, problem) => {
+    Object.assign(server, { status, body });
+    const { index, states } = createIndex();
+    await index.watch(1, { connectionId: "local-drive:c", path: "Vault/A.md" });
+    expect(states.at(-1)?.problem).toBe(problem);
+  });
+
+  it("reports a file without a vault and reads nothing", async () => {
+    const { index, states } = createIndex();
+    await index.watch(1, { ...NOTE, path: "Other/A.md" });
+    expect(states.at(-1)?.problem).toBe("no-vault");
+    expect(server.readPaths).toEqual([]);
+  });
+
+  it("finds linked files without reading notes, and lists again only if it finds none", async () => {
+    const { index } = createIndex();
+    server.write("Vault/deep/B.md", "");
+    const find = (target: string) => index.findLinked({ ...NOTE, target });
+    expect(await find("picture.png")).toEqual({ status: "found", paths: ["Vault/picture.png"] });
+    expect(await find("b")).toEqual({ status: "found", paths: ["Vault/B.md"] });
+    expect(await find("missing")).toEqual({ status: "none", vault: true });
+    expect(await index.findLinked({ ...NOTE, path: "Other/A.md", target: "B" })).toEqual({ status: "none", vault: false });
+    expect(server.requests.map(({ route }) => route)).toEqual(["list", "list"]);
+  });
+});
+
+describe("NoteCache", () => {
+  const createCache = () => new NoteCache(() => {});
+  const identity = { account: "anna", connectionId: CONNECTION, path: "Vault" };
+
+  it("deletes old data and removed connections, but keeps drives that are only missing", async () => {
+    const cache = createCache();
+    const drive = { ...identity, connectionId: "local-drive:x" };
+    const used = { ...identity, connectionId: "smb-2" };
+    await cache.touch(identity, true, 0);
+    await cache.touch(drive, true, UNUSED_SCOPE_DAYS * DAY_MS);
+    await cache.touch(used, true, UNUSED_SCOPE_DAYS * DAY_MS);
+    await cache.touch({ ...used, account: "ben" }, true, UNUSED_SCOPE_DAYS * DAY_MS);
+    await cache.deleteObsolete("anna", { isRemoved: (id) => id === "smb-2", now: UNUSED_SCOPE_DAYS * DAY_MS + 1 });
+    expect(await cache.load(identity)).toBeNull();
+    expect(await cache.load(used)).toBeNull();
+    expect(await cache.load(drive)).not.toBeNull();
+    expect(await cache.load({ ...used, account: "ben" })).not.toBeNull();
+  });
+
+  it("deletes the notes and files of one account only", async () => {
+    const cache = createCache();
+    for (const account of ["anna", "ben"]) {
+      const id = await cache.touch({ ...identity, account }, true, 0);
+      await cache.saveNotes(id ?? 0, [{ path: "Vault/A.md", size: 1, created: null, modified: null, error: "unreadable" }]);
+    }
+    expect(await cache.deleteAccount("anna")).toBe(true);
+    expect(await cache.load(identity)).toBeNull();
+    expect((await cache.load({ ...identity, account: "ben" }))?.notes).toHaveLength(1);
+  });
+
+  it("reports a blocked storage one time and works without it", async () => {
+    vi.stubGlobal("indexedDB", {
+      open: () => {
+        throw new DOMException("blocked", "SecurityError");
+      },
+    });
+    const onFailure = vi.fn();
+    const cache = new NoteCache(onFailure);
+    expect(await cache.touch(identity, true, 0)).toBeNull();
+    expect(await cache.load(identity)).toBeNull();
+    expect(onFailure).toHaveBeenCalledOnce();
+  });
+});

@@ -23,7 +23,11 @@ pub enum PhysicalSearchEvent {
         path: String,
         file: Result<std::fs::File, IndexError>,
     },
-    Issue(TraversalIssue),
+    /// `path` is the folder that the search could not read completely, or an entry in it that the search skipped.
+    Issue {
+        path: String,
+        issue: TraversalIssue,
+    },
     ScannedDirectory,
 }
 
@@ -40,11 +44,31 @@ pub struct PhysicalSearchOptions<'a> {
     pub item_type: ItemType,
     pub search_archives: bool,
     pub matcher: &'a NameMatcher,
+    pub skip_dot_directories: bool,
+    pub maximum_pending_bytes: usize,
 }
 
 fn archive_name(name: &str) -> bool {
     name.rsplit_once('.')
         .is_some_and(|(_, extension)| extension.eq_ignore_ascii_case(ZIP_EXTENSION))
+}
+
+fn join_path(parent: &str, name: &str) -> String {
+    if parent.is_empty() {
+        name.to_owned()
+    } else {
+        format!("{parent}/{name}")
+    }
+}
+
+fn folder_issue(path: &str, code: &str) -> PhysicalSearchEvent {
+    PhysicalSearchEvent::Issue {
+        path: path.to_owned(),
+        issue: match code {
+            "access_denied" => TraversalIssue::AccessDenied,
+            _ => TraversalIssue::ScanFailed,
+        },
+    }
 }
 
 pub fn search_physical(
@@ -53,7 +77,7 @@ pub fn search_physical(
     mut check: impl FnMut() -> Result<(), IndexError>,
     mut receive: impl FnMut(PhysicalSearchEvent) -> Result<(), IndexError>,
 ) -> Result<PhysicalSearchSummary, IndexError> {
-    let mut frontier = SearchFrontier::default();
+    let mut frontier = SearchFrontier::with_maximum(options.maximum_pending_bytes);
     frontier.enqueue(options.root.to_owned(), None).map_err(|error| match error {
         FrontierError::InvalidPath => IndexError::Invalid("Search root is invalid. Select a folder and try again."),
         FrontierError::Full => IndexError::Invalid("Search root exceeds the folder queue limit. Select a smaller folder and try again."),
@@ -67,10 +91,7 @@ pub fn search_physical(
             Err(error) if !is_root => match source_error(error) {
                 IndexError::SourceItem(code) => {
                     summary.skipped += 1;
-                    receive(PhysicalSearchEvent::Issue(match code {
-                        "access_denied" => TraversalIssue::AccessDenied,
-                        _ => TraversalIssue::ScanFailed,
-                    }))?;
+                    receive(folder_issue(&pending.path, code))?;
                     continue;
                 }
                 error => return Err(error),
@@ -83,7 +104,10 @@ pub fn search_physical(
             .is_some_and(|expected| *expected != parent.identity.file_id())
         {
             summary.skipped += 1;
-            receive(PhysicalSearchEvent::Issue(TraversalIssue::ScanFailed))?;
+            receive(PhysicalSearchEvent::Issue {
+                path: pending.path,
+                issue: TraversalIssue::ScanFailed,
+            })?;
             continue;
         }
         let mut excluded_mounts = HashSet::new();
@@ -100,12 +124,12 @@ pub fn search_physical(
             check().inspect_err(|_| callback_failed = true)?;
             match entry {
                 Ok(None) => {}
+                Ok(Some(NativeSearchChild::Directory((name, _, _)))) if options.skip_dot_directories && name.starts_with('.') => {
+                    // The reader reports a mount point two times. Ignore the second report too.
+                    excluded_mounts.insert(name);
+                }
                 Ok(Some(NativeSearchChild::Directory((name, same_mount, expected_id)))) => {
-                    let path = if pending.path.is_empty() {
-                        name.clone()
-                    } else {
-                        format!("{}/{name}", pending.path)
-                    };
+                    let path = join_path(&pending.path, &name);
                     if !matches!(options.item_type, ItemType::Files) && options.matcher.matches(&name) {
                         receive(PhysicalSearchEvent::Directory { path: path.clone() }).inspect_err(|_| callback_failed = true)?;
                     }
@@ -120,8 +144,11 @@ pub fn search_physical(
                             }
                             Err(FrontierError::InvalidPath) => {
                                 summary.skipped += 1;
-                                receive(PhysicalSearchEvent::Issue(TraversalIssue::UnsafeTraversal))
-                                    .inspect_err(|_| callback_failed = true)?;
+                                receive(PhysicalSearchEvent::Issue {
+                                    path: pending.path.clone(),
+                                    issue: TraversalIssue::UnsafeTraversal,
+                                })
+                                .inspect_err(|_| callback_failed = true)?;
                             }
                         }
                     }
@@ -132,11 +159,7 @@ pub fn search_physical(
                             "Search file metadata was not selected. Start a new search and try again.",
                         ));
                     };
-                    let path = if pending.path.is_empty() {
-                        name.clone()
-                    } else {
-                        format!("{}/{name}", pending.path)
-                    };
+                    let path = join_path(&pending.path, &name);
                     if matched {
                         receive(PhysicalSearchEvent::File {
                             path: path.clone(),
@@ -153,7 +176,11 @@ pub fn search_physical(
                 Err(TraversalIssue::UnsafeDirectory(name)) if excluded_mounts.remove(&name) => {}
                 Err(issue) => {
                     summary.skipped += 1;
-                    receive(PhysicalSearchEvent::Issue(issue)).inspect_err(|_| callback_failed = true)?;
+                    let path = match issue.name() {
+                        Some(name) => join_path(&pending.path, name),
+                        None => pending.path.clone(),
+                    };
+                    receive(PhysicalSearchEvent::Issue { path, issue }).inspect_err(|_| callback_failed = true)?;
                 }
             }
             Ok(())
@@ -175,10 +202,7 @@ pub fn search_physical(
             }
             Err(IndexError::SourceItem(code)) if !is_root => {
                 summary.skipped += 1;
-                receive(PhysicalSearchEvent::Issue(match code {
-                    "access_denied" => TraversalIssue::AccessDenied,
-                    _ => TraversalIssue::ScanFailed,
-                }))?;
+                receive(folder_issue(&pending.path, code))?;
             }
             Err(error) => return Err(error),
         }
@@ -209,6 +233,8 @@ mod tests {
             item_type: ItemType::Files,
             search_archives: true,
             matcher: &matcher,
+            skip_dot_directories: false,
+            maximum_pending_bytes: super::super::filesystem_search_contract::limits().pending_directory_bytes,
         };
         let mut files = Vec::new();
         let mut archives = Vec::new();
@@ -224,7 +250,7 @@ mod tests {
                         archives.push(path);
                     }
                     PhysicalSearchEvent::Directory { path } => panic!("Unexpected directory: {path}"),
-                    PhysicalSearchEvent::Issue(issue) => panic!("Unexpected issue: {issue:?}"),
+                    PhysicalSearchEvent::Issue { issue, .. } => panic!("Unexpected issue: {issue:?}"),
                     PhysicalSearchEvent::ScannedDirectory => {}
                 }
                 Ok(())
@@ -258,6 +284,8 @@ mod tests {
             item_type: ItemType::All,
             search_archives: false,
             matcher: &matcher,
+            skip_dot_directories: false,
+            maximum_pending_bytes: super::super::filesystem_search_contract::limits().pending_directory_bytes,
         };
         let mut paths = HashSet::new();
         let summary = search_physical(
@@ -297,6 +325,8 @@ mod tests {
             item_type: ItemType::Files,
             search_archives: false,
             matcher: &matcher,
+            skip_dot_directories: false,
+            maximum_pending_bytes: super::super::filesystem_search_contract::limits().pending_directory_bytes,
         };
         assert!(matches!(
             search_physical(
@@ -328,6 +358,8 @@ mod tests {
                 item_type: ItemType::All,
                 search_archives: false,
                 matcher: &matcher,
+                skip_dot_directories: false,
+                maximum_pending_bytes: super::super::filesystem_search_contract::limits().pending_directory_bytes,
             };
             let mut rows = Vec::new();
             let summary = search_physical(
@@ -371,6 +403,8 @@ mod tests {
             item_type: ItemType::Directories,
             search_archives: false,
             matcher: &matcher,
+            skip_dot_directories: false,
+            maximum_pending_bytes: super::super::filesystem_search_contract::limits().pending_directory_bytes,
         };
         let summary = search_physical(&source, &options, || Ok(()), |_| Ok(())).unwrap();
         assert!(summary.queue_limit_reached);

@@ -60,6 +60,7 @@ OPTIONAL_INFORMATION_UNAVAILABLE = frozenset(
 )
 logger = logging.getLogger(__name__)
 DIRECTORY_NEXT_OFFSET = 0
+DIRECTORY_CREATION_TIME_OFFSET = 8
 DIRECTORY_LAST_WRITE_TIME_OFFSET = 24
 DIRECTORY_END_OF_FILE_OFFSET = 40
 DIRECTORY_ATTRIBUTES_OFFSET = 56
@@ -150,6 +151,7 @@ class SmbDirectoryEntry:
     file_id: bytes | None = None
     size: int | None = None
     modified_at: datetime | None = None
+    created_at: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -220,12 +222,14 @@ def parse_directory_records(data: bytes, *, include_files: bool = False) -> SmbD
             expected_id = None if file_id in SMB_UNAVAILABLE_FILE_IDS else file_id.to_bytes(8, "little")
             size = None
             modified_at = None
+            created_at = None
             if not is_directory:
                 # Invalid optional metadata is reported as unknown so one entry cannot hide its siblings.
                 end_of_file = unpack_from("<q", view, offset + DIRECTORY_END_OF_FILE_OFFSET)[0]
                 size = end_of_file if end_of_file >= 0 else None
                 modified_at = _filetime(unpack_from("<Q", view, offset + DIRECTORY_LAST_WRITE_TIME_OFFSET)[0])
-            entries.append(SmbDirectoryEntry(name, SmbDirectoryEntryInformation(attributes), expected_id, size, modified_at))
+                created_at = _filetime(unpack_from("<Q", view, offset + DIRECTORY_CREATION_TIME_OFFSET)[0])
+            entries.append(SmbDirectoryEntry(name, SmbDirectoryEntryInformation(attributes), expected_id, size, modified_at, created_at))
         if not next_offset:
             break
         offset = end
@@ -640,6 +644,31 @@ class SmbDirectoryRead(Iterator[SmbDirectoryEntry]):
             records.close()
         self.verify()
         return False
+
+    def levels_to_parent_with_directory(self, name: str, levels: int) -> int | None:
+        """Look for a directory in this one and in the pinned parents. Return the number of levels up, or None.
+
+        `levels` is the number of parents that belong to the source. A redirected directory does not count.
+        """
+        _component(name)
+        if levels >= len(self._handles):
+            raise DirectoryTraversalError(SOURCE_BINDING_ERROR)
+        for level in range(levels + 1):
+            records = self._handles[-1 - level].records(self._check, pattern=name)
+            try:
+                for record in records:
+                    attributes = record.smb_info.file_attributes
+                    if (
+                        record.name == name
+                        and attributes & FileAttributes.FILE_ATTRIBUTE_DIRECTORY
+                        and not attributes & FileAttributes.FILE_ATTRIBUTE_REPARSE_POINT
+                    ):
+                        self.verify()
+                        return level
+            finally:
+                records.close()
+        self.verify()
+        return None
 
     def close(self) -> None:
         self._records.close()

@@ -209,6 +209,89 @@
       "searchUnavailable": "Zoeken niet beschikbaar: de pdf heeft geen tekstlaag (mogelijk een scan)",
       "preparingPdfSearch": "Zoeken in pdf wordt voorbereid",
       "pdfSearchPlaceholder": "Zoeken in pdf…"
+    },
+    "commands": {
+      "title": "Opdrachten",
+      "search": "Opdrachten zoeken",
+      "noResults": "Geen opdracht komt overeen met “{{query}}”."
+    },
+    "links": {
+      "searching": "“{{name}}” zoeken...",
+      "missing": "“{{name}}” bestaat niet. Het bestand is verplaatst of verwijderd, of de koppeling is onjuist.",
+      "notInVault": "Er is geen bestand met de naam “{{name}}” in deze kluis.",
+      "noVault": "“{{name}}” staat niet in de map van dit bestand. Sambee vindt bestanden in andere mappen alleen in Obsidian-kluizen.",
+      "noHeading": "Dit bestand heeft geen kop “{{name}}”.",
+      "noViewer": "Sambee heeft geen viewer voor “{{name}}”. Open het bestand vanuit de map.",
+      "searchFailed": "Sambee kon niet naar “{{name}}” zoeken. Controleer de verbinding en probeer het opnieuw.",
+      "platformUnsupported": "“{{name}}” staat niet in de map van dit bestand. Op een Mac kan Sambee niet in andere mappen van lokale schijven zoeken.",
+      "companionUpdate": "“{{name}}” staat niet in de map van dit bestand. Werk Sambee Companion bij om bestanden in andere mappen te vinden.",
+      "chooseTitle": "Een bestand selecteren",
+      "chooseDescription": "Meerdere bestanden hebben de naam “{{name}}”."
+    },
+    "images": {
+      "loading": "Afbeelding {{name}} laden",
+      "failed": "De afbeelding {{name}} kon niet worden geladen."
+    },
+    "tags": {
+      "create": "“{{tag}}” maken",
+      "listing": "Notities zoeken...",
+      "reading": "Notities lezen: {{read}} van {{total}}",
+      "problems": {
+        "no-vault": "Sambee stelt tags voor in Obsidian-kluizen. Dit bestand staat niet in een kluis.",
+        "access-denied": "Sambee heeft geen toegang tot een bovenliggende map van dit bestand. Daarom kan het geen tags voorstellen.",
+        "companion-update": "Werk Sambee Companion bij om tagsuggesties op lokale schijven te krijgen.",
+        "platform-unsupported": "Tagsuggesties zijn niet beschikbaar voor lokale schijven op een Mac.",
+        "companion-unavailable": "Sambee Companion reageert niet. Start het om tagsuggesties te krijgen.",
+        "too-many-files": "De kluis bevat te veel bestanden. Sommige tags ontbreken.",
+        "too-many-notes": "De kluis bevat te veel notities. Sommige tags ontbreken.",
+        "time-limit": "Het lezen van de notities duurt te lang. Sommige tags ontbreken. Open dit dialoogvenster opnieuw om door te gaan.",
+        "connection": "Sambee kon de notities van de kluis niet lezen. Mogelijk ontbreken sommige tags.",
+        "access-lost": "Deze verbinding is nu niet beschikbaar voor je. Daarom kan Sambee geen tags voorstellen.",
+        "not-found": "Sambee kan de map van dit bestand niet vinden. Vernieuw de map en probeer het opnieuw."
+      },
+      "noteCount_one": "{{count}} notitie",
+      "noteCount_other": "{{count}} notities"
+    },
+    "properties": {
+      "label": "Eigenschappen",
+      "invalidSyntax": "De eigenschappen van dit bestand bevatten een fout op regel {{line}}. Bewerk het bestand om de fout te herstellen.",
+      "invalidDuplicate": "De eigenschap op regel {{line}} komt twee keer voor. Bewerk het bestand om er een te verwijderen.",
+      "invalidStructure": "Het blok aan het begin van dit bestand bevat geen eigenschappen. Bewerk regel {{line}} om dit te herstellen.",
+      "unsupported": "Sambee kan deze YAML-opmaak niet veilig wijzigen. Bewerk de eigenschappen in de tekst.",
+      "commands": {
+        "addProperty": "Eigenschap toevoegen",
+        "addTag": "Tag toevoegen",
+        "addAlias": "Alias toevoegen"
+      },
+      "add": "Toevoegen",
+      "name": "Naam",
+      "value": "Waarde",
+      "type": "Type",
+      "listHint": "Druk na elke waarde op Enter.",
+      "types": {
+        "text": "Tekst",
+        "number": "Getal",
+        "checkbox": "Selectievakje",
+        "date": "Datum",
+        "datetime": "Datum en tijd",
+        "list": "Lijst"
+      },
+      "tag": "Tag",
+      "alias": "Alias",
+      "errors": {
+        "nameRequired": "Voer een naam in.",
+        "nameInvalid": "Deze naam is niet mogelijk in YAML. Gebruik letters, cijfers en spaties.",
+        "nameExists": "Dit bestand heeft de eigenschap {{name}} al. Wijzig de waarde in de tekst.",
+        "numberInvalid": "Voer een getal in.",
+        "aliasRequired": "Voer een alias in.",
+        "aliasExists": "Dit bestand heeft deze alias al.",
+        "tagEmpty": "Voer een tag in.",
+        "tagSpace": "Een tag kan geen spaties bevatten. Gebruik - of _ tussen woorden.",
+        "tagCharacters": "Een tag kan letters, cijfers, -, _ en / bevatten.",
+        "tagNumeric": "Een tag kan niet alleen uit cijfers bestaan. Voeg een letter toe.",
+        "tagEmptyPart": "Voer tekst in voor en na elke /.",
+        "tagExists": "Dit bestand heeft deze tag al."
+      }
     }
   },
   "app": {
@@ -309,7 +392,14 @@
       "thisBrowser": "Deze browser",
       "otherSessions": "Andere sessies",
       "otherSessionsFailed": "Andere sessies konden niet worden geladen.",
-      "identitySource": "Identiteitsbron"
+      "identitySource": "Identiteitsbron",
+      "noteData": {
+        "title": "Opgeslagen notitiegegevens",
+        "description": "Deze browser bewaart de bestandsnamen, eigenschappen, tags en koppelingen van je notities, ook nadat je je hebt afgemeld. Suggesties en koppelingen werken daardoor direct. De tekst van je notities wordt niet bewaard. Verwijder deze gegevens op een gedeelde computer.",
+        "clear": "Opgeslagen notitiegegevens verwijderen",
+        "cleared": "De opgeslagen notitiegegevens van je account zijn uit deze browser verwijderd.",
+        "failed": "De opgeslagen notitiegegevens konden niet worden verwijderd. Sluit alle andere Sambee-tabbladen en probeer het opnieuw."
+      }
     },
     "appearancePage": {
       "localizationTitle": "Taal en regio",

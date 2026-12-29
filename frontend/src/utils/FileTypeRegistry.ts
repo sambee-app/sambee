@@ -9,6 +9,7 @@
  */
 
 import type React from "react";
+import type { NoteCommandId } from "../config/viewerCommands";
 import type { ViewerNavigation } from "../hooks/useRoutedViewerEditing";
 import type { FrontendTranslations } from "../i18n/resources";
 import type { VirtualItemHandle } from "../pages/FileBrowser/contentProviders";
@@ -31,6 +32,8 @@ export interface ViewerComponentProps {
   isReadOnly?: boolean;
   isTransitioning?: boolean;
   virtualSource?: VirtualItemHandle;
+  /** A command from the file list that a Markdown viewer runs when the document is ready. */
+  initialNoteCommand?: NoteCommandId;
   hasMoreItems?: boolean;
   isLoadingMoreItems?: boolean;
   loadMoreError?: string | null;

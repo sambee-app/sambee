@@ -2,6 +2,7 @@ import type { ParseKeys } from "i18next";
 import { formatShortcut, type KeyboardShortcut } from "../hooks/useKeyboardShortcuts";
 import { translate } from "../i18n";
 import { BROWSER_SHORTCUTS, PANE_SHORTCUTS } from "./keyboardShortcuts";
+import { NOTE_COMMAND_IDS, NOTE_COMMANDS, type NoteCommandId } from "./viewerCommands";
 
 export interface BrowserCommandContext {
   isDualMode: boolean;
@@ -30,6 +31,8 @@ export interface BrowserCommandContext {
   canMatchPaneLocations: boolean;
   canOpenSystemHealth: boolean;
   canOpenCompanionStatus: boolean;
+  /** The focused file is a Markdown file that the user can change. */
+  canChangeNoteProperties?: boolean;
   canCreateTab?: boolean;
   canCloseTab?: boolean;
   canUndoCloseTab?: boolean;
@@ -59,6 +62,7 @@ export interface BrowserCommandContext {
   refresh: () => void;
   navigateUp: () => void;
   openFocusedItem: () => void;
+  runNoteCommand?: (command: NoteCommandId) => void;
   openContainingFolder?: () => void;
   renameFocusedItem: () => void;
   deleteFocusedItem: () => void;
@@ -162,6 +166,17 @@ const BROWSER_COMMANDS = [
     isEnabled: (context) => context.canOpenContainingFolder === true,
     run: (context) => context.openContainingFolder?.(),
   }),
+  ...NOTE_COMMAND_IDS.map((id) =>
+    createCommand({
+      id: `browser.${id}`,
+      titleKey: NOTE_COMMANDS[id].titleKey,
+      categoryKey: "fileBrowser.commands.categories.files",
+      keywords: [...NOTE_COMMANDS[id].keywords],
+      selectionFocusTarget: "none",
+      isEnabled: (context) => context.canChangeNoteProperties === true,
+      run: (context) => context.runNoteCommand?.(id),
+    })
+  ),
   createCommand({
     id: "browser.navigateUp",
     titleKey: "fileBrowser.commands.items.navigateUp.title",

@@ -209,6 +209,90 @@
       "rotateRight": "Girar a la derecha",
       "rotateLeft": "Girar a la izquierda",
       "toggleFullscreen": "Alternar pantalla completa"
+    },
+    "commands": {
+      "title": "Comandos",
+      "search": "Buscar comandos",
+      "noResults": "Ningún comando coincide con «{{query}}»."
+    },
+    "links": {
+      "searching": "Buscando «{{name}}»...",
+      "missing": "«{{name}}» no existe. El archivo se movió o se eliminó, o el enlace es incorrecto.",
+      "notInVault": "No hay ningún archivo con el nombre «{{name}}» en esta bóveda.",
+      "noVault": "«{{name}}» no está en la carpeta de este archivo. Sambee solo encuentra archivos de otras carpetas en bóvedas de Obsidian.",
+      "noHeading": "Este archivo no tiene ningún encabezado «{{name}}».",
+      "noViewer": "Sambee no tiene un visor para «{{name}}». Abre el archivo desde su carpeta.",
+      "searchFailed": "Sambee no pudo buscar «{{name}}». Comprueba la conexión y vuelve a intentarlo.",
+      "platformUnsupported": "«{{name}}» no está en la carpeta de este archivo. Sambee no puede buscar en otras carpetas de unidades locales en un Mac.",
+      "companionUpdate": "«{{name}}» no está en la carpeta de este archivo. Actualiza Sambee Companion para encontrar archivos en otras carpetas.",
+      "chooseTitle": "Seleccionar un archivo",
+      "chooseDescription": "Varios archivos tienen el nombre «{{name}}»."
+    },
+    "images": {
+      "loading": "Cargando la imagen {{name}}",
+      "failed": "No se pudo cargar la imagen {{name}}."
+    },
+    "tags": {
+      "create": "Crear «{{tag}}»",
+      "listing": "Buscando notas...",
+      "reading": "Leyendo notas: {{read}} de {{total}}",
+      "problems": {
+        "no-vault": "Sambee sugiere etiquetas en bóvedas de Obsidian. Este archivo no está en una bóveda.",
+        "access-denied": "Sambee no tiene acceso a una carpeta superior a este archivo. Por eso no puede sugerir etiquetas.",
+        "companion-update": "Actualiza Sambee Companion para obtener sugerencias de etiquetas en unidades locales.",
+        "platform-unsupported": "Las sugerencias de etiquetas no están disponibles para unidades locales en un Mac.",
+        "companion-unavailable": "Sambee Companion no responde. Inícialo para obtener sugerencias de etiquetas.",
+        "too-many-files": "La bóveda tiene demasiados archivos. Faltan algunas etiquetas.",
+        "too-many-notes": "La bóveda tiene demasiadas notas. Faltan algunas etiquetas.",
+        "time-limit": "La lectura de las notas tarda demasiado. Faltan algunas etiquetas. Vuelve a abrir este cuadro de diálogo para continuar.",
+        "connection": "Sambee no pudo leer las notas de la bóveda. Es posible que falten algunas etiquetas.",
+        "access-lost": "Esta conexión no está disponible para ti en este momento. Por eso Sambee no puede sugerir etiquetas.",
+        "not-found": "Sambee no encuentra la carpeta de este archivo. Actualiza la carpeta y vuelve a intentarlo."
+      },
+      "noteCount_one": "{{count}} nota",
+      "noteCount_many": "{{count}} notas",
+      "noteCount_other": "{{count}} notas"
+    },
+    "properties": {
+      "label": "Propiedades",
+      "invalidSyntax": "Las propiedades de este archivo contienen un error en la línea {{line}}. Edita el archivo para corregirlo.",
+      "invalidDuplicate": "La propiedad de la línea {{line}} existe dos veces. Edita el archivo para quitar una de ellas.",
+      "invalidStructure": "El bloque al inicio de este archivo no contiene propiedades. Edita la línea {{line}} para corregirlo.",
+      "unsupported": "Sambee no puede cambiar este formato YAML de forma segura. Edita las propiedades en el texto.",
+      "commands": {
+        "addProperty": "Añadir propiedad",
+        "addTag": "Añadir etiqueta",
+        "addAlias": "Añadir alias"
+      },
+      "add": "Añadir",
+      "name": "Nombre",
+      "value": "Valor",
+      "type": "Tipo",
+      "listHint": "Pulsa Intro después de cada valor.",
+      "types": {
+        "text": "Texto",
+        "number": "Número",
+        "checkbox": "Casilla",
+        "date": "Fecha",
+        "datetime": "Fecha y hora",
+        "list": "Lista"
+      },
+      "tag": "Etiqueta",
+      "alias": "Alias",
+      "errors": {
+        "nameRequired": "Introduce un nombre.",
+        "nameInvalid": "Este nombre no es posible en YAML. Usa letras, números y espacios.",
+        "nameExists": "Este archivo ya tiene la propiedad {{name}}. Cambia su valor en el texto.",
+        "numberInvalid": "Introduce un número.",
+        "aliasRequired": "Introduce un alias.",
+        "aliasExists": "Este archivo ya tiene este alias.",
+        "tagEmpty": "Introduce una etiqueta.",
+        "tagSpace": "Una etiqueta no puede contener espacios. Usa - o _ entre palabras.",
+        "tagCharacters": "Una etiqueta puede contener letras, números, -, _ y /.",
+        "tagNumeric": "Una etiqueta no puede contener solo números. Añade una letra.",
+        "tagEmptyPart": "Introduce texto antes y después de cada /.",
+        "tagExists": "Este archivo ya tiene esta etiqueta."
+      }
     }
   },
   "app": {
@@ -337,7 +421,14 @@
       "thisBrowser": "Este navegador",
       "otherSessions": "Otras sesiones",
       "otherSessionsFailed": "No se pudieron cargar las otras sesiones.",
-      "identitySource": "Origen de la identidad"
+      "identitySource": "Origen de la identidad",
+      "noteData": {
+        "title": "Datos de notas almacenados",
+        "description": "Este navegador almacena los nombres de archivo, las propiedades, las etiquetas y los enlaces de tus notas, incluso después de cerrar sesión. Así, las sugerencias y los enlaces funcionan de inmediato. El texto de tus notas no se almacena. Elimina estos datos en un equipo compartido.",
+        "clear": "Eliminar datos de notas almacenados",
+        "cleared": "Los datos de notas almacenados de tu cuenta se eliminaron de este navegador.",
+        "failed": "No se pudieron eliminar los datos de notas almacenados. Cierra todas las demás pestañas de Sambee y vuelve a intentarlo."
+      }
     },
     "categories": {
       "appearance": {

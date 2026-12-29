@@ -2,6 +2,7 @@ import { startTransition, useCallback, useEffect, useEffectEvent, useLayoutEffec
 import { flushSync } from "react-dom";
 import { type createBrowserRouter, type Location, NavigationType, useLocation, useNavigate, useNavigationType } from "react-router-dom";
 import type { MobileSettingsView } from "../../components/Settings/settingsNavigation";
+import type { LinkedFile } from "../../hooks/useRoutedViewerEditing";
 import type { BrowserContentServices } from "../../services/browserContentServices";
 import { publishMissingPhysicalFile } from "../../services/fileRecoveryEvents";
 import type { Connection } from "../../types";
@@ -30,6 +31,13 @@ function isSameViewerOrigin(first: ViewerOrigin | undefined, second: ViewerOrigi
     first?.searchSessionId === second?.searchSessionId
   );
 }
+
+/** The history entry keeps the heading of a link, so that Back and a reload show the same place. */
+const LINKED_HEADING_STATE_KEY = "sambeeLinkedHeading";
+const getLinkedHeading = (state: unknown): string | null => {
+  const heading = typeof state === "object" && state !== null ? Reflect.get(state, LINKED_HEADING_STATE_KEY) : null;
+  return typeof heading === "string" ? heading : null;
+};
 
 const getViewerIdentity = ({ file, viewerId, paneId }: ViewerRoute): string => JSON.stringify([file, viewerId, paneId]);
 
@@ -164,19 +172,24 @@ export function useWorkspaceNavigation({
   });
 
   const navigateRoute = useCallback(
-    (next: BrowseRouteState, options?: { replace?: boolean; flushSync?: boolean; force?: boolean }) => {
+    (next: BrowseRouteState, options?: { replace?: boolean; flushSync?: boolean; force?: boolean; heading?: string | null }) => {
       const url = serializeBrowseRoute(next);
       if (!options?.force && url === location.pathname + location.search) return;
+      const sameDocument = next.viewer && route.viewer && getViewerIdentity(next.viewer) === getViewerIdentity(route.viewer);
+      const heading = options?.heading ?? (sameDocument ? getLinkedHeading(location.state) : null);
       void navigate(
         { pathname: url.split("?")[0], search: url.includes("?") ? url.slice(url.indexOf("?")) : "", hash: location.hash },
         {
           replace: options?.replace,
           flushSync: options?.flushSync,
-          state: withPaneTabHistoryState(location.state, getPaneTabMetadata(next.right !== null)),
+          state: {
+            ...withPaneTabHistoryState(location.state, getPaneTabMetadata(next.right !== null)),
+            [LINKED_HEADING_STATE_KEY]: heading,
+          },
         }
       );
     },
-    [getPaneTabMetadata, location, navigate]
+    [getPaneTabMetadata, location, navigate, route.viewer]
   );
 
   useEffect(() => {
@@ -411,6 +424,16 @@ export function useWorkspaceNavigation({
         );
       });
     },
+    openLinkedFile: ({ connectionId, path, viewerId, heading }: LinkedFile) => {
+      const target = viewer && buildBrowseRouteTarget(connectionId, path, connections, null);
+      if (!target) return;
+      const next: ViewerRoute = { file: target, paneId: viewer.paneId, viewerId, mode: "view" };
+      navigateRoute({ ...route, viewer: next, settings: undefined }, { heading });
+    },
+    openLinkedFolder: (connectionId: string, path: string) => {
+      const target = viewer && buildBrowseRouteTarget(connectionId, path, connections, null);
+      if (target) navigateRoute({ ...route, [viewer.paneId]: target, viewer: undefined });
+    },
     changeMode: (mode: "view" | "edit", replace = false) => {
       if (!viewer || viewer.mode === mode) return;
       const next = { ...route, viewer: { ...viewer, mode } };
@@ -423,6 +446,8 @@ export function useWorkspaceNavigation({
       else navigateRoute({ ...route, settings: route.settings === "main" ? undefined : "main" }, { replace: true });
     },
     viewerError,
+    /** The heading of the link that opened this document. */
+    viewerHeading: getLinkedHeading(location.state),
     viewerSelection: gallerySelection,
     viewerSelectionKey: gallerySelection ? `${location.key}:${viewerRequestRevision}` : String(viewerSelectionRevision),
     viewerLoading: Boolean(viewer && !gallerySelection && (viewerLoading || resolvedViewerIdentity !== viewerIdentity)),

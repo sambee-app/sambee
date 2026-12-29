@@ -6,6 +6,7 @@ import type { Virtualizer } from "@tanstack/react-virtual";
 import type React from "react";
 import type { SearchProvider } from "../../components/FileBrowser/search/types";
 import type { NavigationScope } from "../../components/FileBrowser/search/useNavigationSearchProvider";
+import type { NoteCommandId } from "../../config/viewerCommands";
 import type { BrowserHistoryService } from "../../services/browserHistoryService";
 import type { BrowserLinkTargetService } from "../../services/browserLinkTargetService";
 import type { FilesystemSearchRequest } from "../../services/filesystemSearchContract";
@@ -51,6 +52,8 @@ export interface ViewInfo {
   mimeType: string;
   viewerId?: ViewerId;
   virtualSource?: VirtualItemHandle;
+  /** Runs in the viewer when the document is ready. */
+  noteCommand?: NoteCommandId;
   images?: string[];
   currentIndex?: number;
   sessionId: string;
@@ -418,6 +421,8 @@ export interface UseFileBrowserPaneReturn {
   handlePageDown: (e?: KeyboardEvent) => void;
   handlePageUp: (e?: KeyboardEvent) => void;
   handleOpenFile: (options?: { requireListFocus?: boolean; mode?: BrowserOpenMode }) => void;
+  /** Opens the focused Markdown file in the editor and runs a command for its properties. */
+  runNoteCommand: (command: NoteCommandId) => void;
   handleOpenFileForFile: (file: FileEntry, index: number, mode?: BrowserOpenMode) => void;
   handleOpenFileAtPath: (connectionId: string, path: string, mode?: BrowserOpenMode, recentRecordId?: string) => Promise<void>;
   openArchive: (archivePath: string) => void;

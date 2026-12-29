@@ -2,6 +2,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as noteIndexClient from "../../bases/noteIndexClient";
 import { setRegionalLocalePreference } from "../../i18n";
 import { requireTestValue } from "../../test/helpers/assertions";
 import { SambeeThemeProvider } from "../../theme";
@@ -75,6 +76,17 @@ describe("AccountSettings", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(api.getCurrentAccount).mockResolvedValue(PASSWORD_ACCOUNT);
+  });
+
+  it.each([
+    [true, "status", "The stored note data of your account was deleted from this browser."],
+    [false, "alert", "The stored note data could not be deleted. Close all other Sambee tabs and try again."],
+  ])("clears the stored note data and tells the result (%s)", async (deleted, role, message) => {
+    const clear = vi.spyOn(noteIndexClient, "clearStoredNoteData").mockResolvedValue(deleted);
+    renderAccount();
+    await userEvent.click(await screen.findByRole("button", { name: "Clear stored note data" }));
+    expect(clear).toHaveBeenCalledOnce();
+    expect((await screen.findByText(message)).closest(`[role="${role}"]`)).toBeVisible();
   });
 
   it("shows password controls without requesting OIDC sessions when they do not apply", async () => {

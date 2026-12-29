@@ -209,6 +209,88 @@
       "rotateRight": "右に回転",
       "rotateLeft": "左に回転",
       "toggleFullscreen": "全画面表示を切り替え"
+    },
+    "commands": {
+      "title": "コマンド",
+      "search": "コマンドを検索",
+      "noResults": "「{{query}}」に一致するコマンドはありません。"
+    },
+    "links": {
+      "searching": "「{{name}}」を探しています...",
+      "missing": "「{{name}}」は存在しません。ファイルが移動または削除されたか、リンクが間違っています。",
+      "notInVault": "この保管庫に「{{name}}」という名前のファイルはありません。",
+      "noVault": "「{{name}}」はこのファイルのフォルダーにありません。Sambee がほかのフォルダーのファイルを見つけられるのは、Obsidian の保管庫だけです。",
+      "noHeading": "このファイルに見出し「{{name}}」はありません。",
+      "noViewer": "Sambee には「{{name}}」用のビューアーがありません。フォルダーからファイルを開いてください。",
+      "searchFailed": "Sambee は「{{name}}」を探せませんでした。接続を確認してから、もう一度お試しください。",
+      "platformUnsupported": "「{{name}}」はこのファイルのフォルダーにありません。Mac では、Sambee はローカルドライブのほかのフォルダーを検索できません。",
+      "companionUpdate": "「{{name}}」はこのファイルのフォルダーにありません。ほかのフォルダーのファイルを見つけるには、Sambee Companion を更新してください。",
+      "chooseTitle": "ファイルを選択",
+      "chooseDescription": "「{{name}}」という名前のファイルが複数あります。"
+    },
+    "images": {
+      "loading": "画像 {{name}} を読み込んでいます",
+      "failed": "画像 {{name}} を読み込めませんでした。"
+    },
+    "tags": {
+      "create": "「{{tag}}」を作成",
+      "listing": "ノートを探しています...",
+      "reading": "ノートを読み取り中: {{total}} 件中 {{read}} 件",
+      "problems": {
+        "no-vault": "Sambee は Obsidian の保管庫でタグの候補を表示します。このファイルは保管庫にありません。",
+        "access-denied": "Sambee はこのファイルの上位フォルダーにアクセスできません。そのため、タグの候補を表示できません。",
+        "companion-update": "ローカルドライブでタグの候補を表示するには、Sambee Companion を更新してください。",
+        "platform-unsupported": "Mac のローカルドライブでは、タグの候補を利用できません。",
+        "companion-unavailable": "Sambee Companion が応答しません。タグの候補を表示するには、起動してください。",
+        "too-many-files": "保管庫のファイルが多すぎます。一部のタグが表示されません。",
+        "too-many-notes": "保管庫のノートが多すぎます。一部のタグが表示されません。",
+        "time-limit": "ノートの読み取りに時間がかかりすぎています。一部のタグが表示されません。続行するには、このダイアログをもう一度開いてください。",
+        "connection": "Sambee は保管庫のノートを読み取れませんでした。一部のタグが表示されない可能性があります。",
+        "access-lost": "現在、この接続は利用できません。そのため、Sambee はタグの候補を表示できません。",
+        "not-found": "Sambee はこのファイルのフォルダーを見つけられません。フォルダーを更新してから、もう一度お試しください。"
+      },
+      "noteCount_other": "{{count}} 件のノート"
+    },
+    "properties": {
+      "label": "プロパティ",
+      "invalidSyntax": "このファイルのプロパティの {{line}} 行目にエラーがあります。ファイルを編集して修正してください。",
+      "invalidDuplicate": "{{line}} 行目のプロパティが重複しています。ファイルを編集して、どちらか一方を削除してください。",
+      "invalidStructure": "このファイルの先頭のブロックにプロパティがありません。{{line}} 行目を編集して修正してください。",
+      "unsupported": "Sambee はこの YAML の書式を安全に変更できません。テキスト内でプロパティを編集してください。",
+      "commands": {
+        "addProperty": "プロパティを追加",
+        "addTag": "タグを追加",
+        "addAlias": "エイリアスを追加"
+      },
+      "add": "追加",
+      "name": "名前",
+      "value": "値",
+      "type": "種類",
+      "listHint": "値を入力するたびに Enter キーを押してください。",
+      "types": {
+        "text": "テキスト",
+        "number": "数値",
+        "checkbox": "チェックボックス",
+        "date": "日付",
+        "datetime": "日付と時刻",
+        "list": "リスト"
+      },
+      "tag": "タグ",
+      "alias": "エイリアス",
+      "errors": {
+        "nameRequired": "名前を入力してください。",
+        "nameInvalid": "この名前は YAML で使用できません。文字、数字、スペースを使用してください。",
+        "nameExists": "このファイルにはすでにプロパティ {{name}} があります。テキスト内で値を変更してください。",
+        "numberInvalid": "数値を入力してください。",
+        "aliasRequired": "エイリアスを入力してください。",
+        "aliasExists": "このファイルにはすでにこのエイリアスがあります。",
+        "tagEmpty": "タグを入力してください。",
+        "tagSpace": "タグにスペースは使用できません。単語の間には - または _ を使用してください。",
+        "tagCharacters": "タグには文字、数字、-、_、/ を使用できます。",
+        "tagNumeric": "数字だけのタグは使用できません。文字を追加してください。",
+        "tagEmptyPart": "各 / の前後にテキストを入力してください。",
+        "tagExists": "このファイルにはすでにこのタグがあります。"
+      }
     }
   },
   "app": {
@@ -308,7 +390,14 @@
       "thisBrowser": "このブラウザー",
       "otherSessions": "その他のセッション",
       "otherSessionsFailed": "その他のセッションを読み込めませんでした。",
-      "identitySource": "ID の取得元"
+      "identitySource": "ID の取得元",
+      "noteData": {
+        "title": "保存されたノートデータ",
+        "description": "このブラウザーは、サインアウト後も、ノートのファイル名、プロパティ、タグ、リンクを保存します。これにより、候補とリンクがすぐに使えます。ノートの本文は保存されません。共有のコンピューターでは、このデータを削除してください。",
+        "clear": "保存されたノートデータを削除",
+        "cleared": "アカウントの保存されたノートデータを、このブラウザーから削除しました。",
+        "failed": "保存されたノートデータを削除できませんでした。ほかの Sambee タブをすべて閉じてから、もう一度お試しください。"
+      }
     },
     "appearancePage": {
       "localizationTitle": "言語と地域",

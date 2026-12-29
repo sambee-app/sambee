@@ -262,6 +262,8 @@ pub struct NativeFileMetadata {
     pub size: u64,
     pub modified_seconds: i64,
     pub modified_nanoseconds: u32,
+    /// Seconds and nanoseconds. Some file systems do not store this time.
+    pub created: Option<(i64, u32)>,
 }
 
 #[cfg(target_os = "linux")]
@@ -276,6 +278,7 @@ impl NativeFileMetadata {
             size,
             modified_seconds,
             modified_nanoseconds,
+            created: None,
         })
     }
 }
@@ -1234,7 +1237,7 @@ mod platform {
                         descriptor,
                         name.as_ptr(),
                         libc::AT_SYMLINK_NOFOLLOW | libc::AT_NO_AUTOMOUNT,
-                        mask,
+                        mask | libc::STATX_BTIME,
                         extended.as_mut_ptr(),
                     )
                 };
@@ -1269,12 +1272,15 @@ mod platform {
                                 receive(Err(TraversalIssue::ScanFailed))?;
                                 continue;
                             }
-                            let Some(file_metadata) =
+                            let Some(mut file_metadata) =
                                 NativeFileMetadata::from_stat(file_metadata.st_size, file_metadata.st_mtime, file_metadata.st_mtime_nsec)
                             else {
                                 receive(Err(TraversalIssue::ScanFailed))?;
                                 continue;
                             };
+                            if metadata.stx_mask & libc::STATX_BTIME != 0 {
+                                file_metadata.created = Some((metadata.stx_btime.tv_sec, metadata.stx_btime.tv_nsec));
+                            }
                             receive(Ok(Some(NativeSearchChild::File(text.to_owned(), file_metadata))))?;
                             continue;
                         }

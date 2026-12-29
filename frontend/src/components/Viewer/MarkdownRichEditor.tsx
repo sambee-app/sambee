@@ -1,12 +1,15 @@
+import { isolateHistory } from "@codemirror/commands";
 import { EditorSelection, type EditorState } from "@codemirror/state";
 import { EditorView, type ViewUpdate } from "@codemirror/view";
 import { insertEmptyMarkdownTable } from "codemirror-markdown-tables";
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { TextChange } from "../../bases/notes/editProperties";
 import { DRAFT_TRANSITION_FLUSH_MS } from "../../services/draftCheckpoint";
 import { error as logError } from "../../services/logger";
 import { createMarkdownEditNormalization } from "../../utils/markdownCodePreparation";
 import { buildMarkdownEditorExtensions } from "../Editor/buildMarkdownEditorExtensions";
 import type { MarkdownEditorThemeOptions } from "../Editor/buildMarkdownEditorTheme";
+import type { NoteSuggestions } from "../Editor/noteCompletions";
 import { SourceTextEditor } from "../Editor/SourceTextEditor";
 import type { SourceTextEditorHandle, SourceTextSnapshot } from "../Editor/sourceTextEditorTypes";
 import {
@@ -51,6 +54,10 @@ export interface MarkdownRichEditorHandle {
   toggleItalic: () => void;
   toggleInlineCode: () => void;
   insertCodeBlock: () => void;
+  /** The text as the editor shows it. The offsets of `applyTextChange` refer to it. */
+  getSource: () => string;
+  /** Makes one change that the user can undo in one step, and moves the cursor behind it. */
+  applyTextChange: (change: TextChange) => void;
 }
 
 export interface MarkdownRichEditorSearchState {
@@ -86,6 +93,8 @@ export interface MarkdownRichEditorProps {
   searchReplaceText?: string;
   searchWholeWord?: boolean;
   onSearchStateChange?: (state: MarkdownRichEditorSearchState) => void;
+  /** Must keep its identity, because a new object builds the editor again. */
+  noteSuggestions?: NoteSuggestions;
 }
 
 interface NestedPublicationState {
@@ -263,6 +272,20 @@ function insertCodeBlockCommand(editorRef: React.RefObject<SourceTextEditorHandl
   });
 }
 
+function applyTextChangeCommand(editorRef: React.RefObject<SourceTextEditorHandle | null>, { from, to, insert }: TextChange): void {
+  const view = editorRef.current?.getView();
+  if (!view) throw new Error("The Markdown editor is not available for a change");
+  const end = from + insert.trimEnd().length;
+  view.dispatch({
+    changes: { from, to, insert },
+    selection: { anchor: end },
+    effects: EditorView.scrollIntoView(end, { y: "nearest", yMargin: view.defaultLineHeight }),
+    annotations: isolateHistory.of("full"),
+    userEvent: "input",
+  });
+  view.focus();
+}
+
 const MarkdownRichEditor = forwardRef<MarkdownRichEditorHandle, MarkdownRichEditorProps>(
   (
     {
@@ -286,6 +309,7 @@ const MarkdownRichEditor = forwardRef<MarkdownRichEditorHandle, MarkdownRichEdit
       searchReplaceText = "",
       searchWholeWord = false,
       onSearchStateChange,
+      noteSuggestions,
     },
     ref
   ) => {
@@ -413,8 +437,8 @@ const MarkdownRichEditor = forwardRef<MarkdownRichEditorHandle, MarkdownRichEdit
       [resolveNestedPublication]
     );
     const extensions = useMemo(
-      () => buildMarkdownEditorExtensions(theme, lineWrapping, handleNestedUpdate),
-      [handleNestedUpdate, lineWrapping, theme]
+      () => buildMarkdownEditorExtensions(theme, lineWrapping, handleNestedUpdate, noteSuggestions),
+      [handleNestedUpdate, lineWrapping, noteSuggestions, theme]
     );
 
     const flushNestedPublication = useCallback(async (signal?: AbortSignal) => {
@@ -904,6 +928,15 @@ const MarkdownRichEditor = forwardRef<MarkdownRichEditorHandle, MarkdownRichEdit
         },
         insertCodeBlock: () => {
           insertCodeBlockCommand(editorRef);
+          reportSearchState();
+        },
+        getSource: () => {
+          const source = editorRef.current?.getValue();
+          if (source === undefined) throw new Error("The Markdown editor is not available for reading");
+          return source;
+        },
+        applyTextChange: (change) => {
+          applyTextChangeCommand(editorRef, change);
           reportSearchState();
         },
       }),

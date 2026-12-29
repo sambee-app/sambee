@@ -38,6 +38,7 @@
     "@codemirror/autocomplete": "^6.20.4",
     "@codemirror/commands": "^6.11.2",
     "@codemirror/lang-markdown": "^6.5.3",
+    "@codemirror/lang-yaml": "^6.1.4",
     "@codemirror/language": "^6.13.1",
     "@codemirror/language-data": "^6.5.1",
     "@codemirror/search": "^6.7.3",
@@ -70,6 +71,7 @@
     "remark-rehype": "11.1.2",
     "swiper": "^14.5.0",
     "unified": "^11.0.5",
+    "yaml": "^2.9.1",
     "yet-another-react-lightbox": "^3.33.2"
   },
   "overrides": {
@@ -90,6 +92,7 @@
     "@vitejs/plugin-react": "6.4.0",
     "@vitest/coverage-v8": "^5.1.2",
     "@vitest/ui": "^5.0.0",
+    "fake-indexeddb": "^6.2.9",
     "jsdom": "^31.3.0",
     "msw": "^3.0.13",
     "playwright": "^1.59.1",

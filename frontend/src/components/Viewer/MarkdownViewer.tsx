@@ -1,4 +1,4 @@
-import { Keyboard, Refresh } from "@mui/icons-material";
+import { Keyboard, PlaylistAdd, Refresh } from "@mui/icons-material";
 import { Alert, Box, Button, CircularProgress, Dialog, GlobalStyles, useMediaQuery, useTheme } from "@mui/material";
 import type { Root as MarkdownRoot } from "mdast";
 import {
@@ -16,6 +16,9 @@ import {
   useState,
 } from "react";
 import { useTranslation } from "react-i18next";
+import { noteIndexClient } from "../../bases/noteIndexClient";
+import { toRelativePath } from "../../bases/notes/noteParser";
+import { remarkWikiLinks, WIKI_HEADING_ATTRIBUTE, WIKI_TARGET_ATTRIBUTE } from "../../bases/notes/wikiLinks";
 import {
   BROWSER_SHORTCUTS,
   CODEMIRROR_EDITOR_SHORTCUTS,
@@ -75,6 +78,9 @@ import { ResponsiveDialogShell } from "../Dialog/ResponsiveDialogShell";
 import { KeyboardShortcutsHelp } from "../KeyboardShortcutsHelp";
 import { settingsUtilityButtonSx } from "../Settings/settingsButtonStyles";
 import { CodeMirrorFindReplacePopover } from "./CodeMirrorFindReplacePopover";
+import { DocumentImage } from "./DocumentImage";
+import { DocumentLink } from "./DocumentLink";
+import { findHeading } from "./documentLinks";
 import { scheduleRetriableFocusRestore } from "./focusRestoration";
 import { loadMarkdownRichEditor } from "./loadMarkdownRichEditor";
 import MarkdownEditorErrorBoundary from "./MarkdownEditorErrorBoundary";
@@ -90,11 +96,16 @@ import {
 } from "./markdownEditorConstants";
 import { areMarkdownSearchStatesEqual } from "./markdownSearchState";
 import { normalizeMarkdownTableCellLineBreaks, remarkRenderMarkdownTableCellLineBreaks } from "./markdownTableCellLineBreaks";
+import { NotePropertiesList } from "./NotePropertiesList";
 import { PROGRESSIVE_MARKDOWN_MIN_UNITS, ProgressiveMarkdown } from "./ProgressiveMarkdown";
 import { RecoveredDraftDialog } from "./RecoveredDraftDialog";
 import { useCodeMirrorFindReplaceCommands } from "./useCodeMirrorFindReplaceCommands";
+import { DocumentLinksContext, useDocumentLinks } from "./useDocumentLinks";
 import { useMarkdownEditSession } from "./useMarkdownEditSession";
+import { useNoteCommands } from "./useNoteCommands";
+import { useNoteSuggestions } from "./useNoteSuggestions";
 import { useViewerDeleteAction } from "./useViewerDeleteAction";
+import { ViewerCommandPalette } from "./ViewerCommandPalette";
 import { VIEWER_SEARCH_INPUT_ATTRIBUTE, ViewerControls, ViewerFilenameBadge, type ViewerToolbarAction } from "./ViewerControls";
 import {
   useViewerLockNotice,
@@ -169,6 +180,7 @@ const MarkdownPreview = memo(function MarkdownPreview({
           },
         ],
         remarkRenderMarkdownTableCellLineBreaks,
+        remarkWikiLinks,
       ]}
       rehypePlugins={[
         rehypeMarkdownHeadingLinks,
@@ -180,8 +192,24 @@ const MarkdownPreview = memo(function MarkdownPreview({
         ],
       ]}
       components={{
+        img: ({ node: _node, src, ...props }) => (
+          <DocumentImage
+            {...props}
+            src={typeof src === "string" ? src : undefined}
+            wikiName={getWikiAttribute(props, WIKI_TARGET_ATTRIBUTE)}
+          />
+        ),
         a: ({ href, node: _node, ...props }) => {
+          const wikiName = getWikiAttribute(props, WIKI_TARGET_ATTRIBUTE);
+          if (wikiName !== undefined) {
+            return (
+              <DocumentLink link={{ target: wikiName, heading: getWikiAttribute(props, WIKI_HEADING_ATTRIBUTE) ?? null }}>
+                {props.children}
+              </DocumentLink>
+            );
+          }
           if (typeof href !== "string") return <a {...props} />;
+          if (toRelativePath(href)) return <DocumentLink link={href}>{props.children}</DocumentLink>;
           const resolvedHref = resolveMarkdownLinkHref(href);
           if (!resolvedHref) return <span>{props.children}</span>;
           const opensNewTab = !resolvedHref.startsWith(MARKDOWN_HASH_PREFIX);
@@ -209,6 +237,12 @@ const MarkdownPreview = memo(function MarkdownPreview({
     </ProgressiveMarkdown>
   );
 });
+
+/** The wiki link plugin adds these attributes. The types of the renderer do not contain them. */
+function getWikiAttribute(props: object, name: string): string | undefined {
+  const value: unknown = Reflect.get(props, name);
+  return typeof value === "string" ? value : undefined;
+}
 
 function resolveMarkdownLinkHref(href: string): string | null {
   const trimmedHref = href.trim();
@@ -314,6 +348,7 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
   onDeleteRequest,
   deletePending = false,
   isTransitioning = false,
+  initialNoteCommand,
 }) => {
   const isReadOnly = connectionIsReadOnly || virtualSource !== undefined;
   const contentProviders = useContentProviderRegistry();
@@ -334,6 +369,7 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
   const [resumedRecoveryDraft, setResumedRecoveryDraft] = useState(false);
   const [showViewerHelp, setShowViewerHelp] = useState(false);
   const [showEditorHelp, setShowEditorHelp] = useState(false);
+  const [showCommands, setShowCommands] = useState(false);
   const [isEditing, setIsEditing] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [isAcquiring, setIsAcquiring] = useState(false);
@@ -782,37 +818,6 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
       window.clearTimeout(timeoutId);
     };
   }, [error, focusViewerContent, isEditing, isMobile, loading]);
-
-  useEffect(() => {
-    if (!isEditing || !editorReady || editorLoadError || editorFailed || searchPanelOpen) {
-      return;
-    }
-
-    const focusEditor = () =>
-      scheduleRetriableFocusRestore({
-        delaysMs: MARKDOWN_VIEWER_EDIT_FOCUS_RETRY_DELAYS_MS,
-        attemptRestore: () => {
-          if (isMarkdownEditorTextInputFocused() || isViewerSearchInputFocused() || document.activeElement?.closest('[role="menu"]')) {
-            return true;
-          }
-
-          editorRef.current?.focus();
-          return isMarkdownEditorTextInputFocused();
-        },
-      });
-
-    if (!isMobile) return focusEditor();
-
-    // Let More actions restore focus before the editor takes it.
-    let cleanupFocus: ReturnType<typeof focusEditor> | undefined;
-    const frame = window.requestAnimationFrame(() => {
-      cleanupFocus = focusEditor();
-    });
-    return () => {
-      window.cancelAnimationFrame(frame);
-      cleanupFocus?.();
-    };
-  }, [editorFailed, editorLoadError, editorReady, isEditing, isMobile, searchPanelOpen]);
 
   useEffect(() => {
     if (showPreview) {
@@ -1428,6 +1433,7 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
         if (!editSession) throw new Error("Edit session is no longer active");
         writingTarget = true;
         await editSession.writeText(savedContent, { mimeType: "text/markdown;charset=utf-8", reacquireExpiredLock: false });
+        noteIndexClient.noteSaved({ connectionId, path });
         emitMarkdownDebugTrace("MarkdownViewer", "persistDraft:save-resolved", {
           savedContentLength: savedContent.length,
         });
@@ -1743,6 +1749,65 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
     searchText: editorSearchText,
   });
 
+  const scrollToHeading = useCallback((heading: string): boolean => {
+    const root = contentRef.current?.querySelector(MARKDOWN_SEARCH_ROOT_SELECTOR);
+    const element = root && findHeading(root, heading);
+    element?.scrollIntoView({ block: "start" });
+    return Boolean(element);
+  }, []);
+  const openedAtHeading = useRef(false);
+  const linkedHeading = navigation?.heading;
+  useEffect(() => {
+    if (openedAtHeading.current || !showPreview || loading || error || !previewReady) return;
+    openedAtHeading.current = true;
+    if (linkedHeading) scrollToHeading(linkedHeading);
+  }, [error, linkedHeading, loading, previewReady, scrollToHeading, showPreview]);
+  const documentLinks = useDocumentLinks({ connectionId, path, virtualSource, navigation, scrollToHeading });
+  const noteSuggestions = useNoteSuggestions({ connectionId, path, active: isEditing && virtualSource === undefined });
+  const noteCommands = useNoteCommands({
+    editorRef,
+    available: isEditing
+      ? editorCommandsAvailable || openingEditor
+      : !isReadOnly && !loading && !error && previewReady && !deletePending && !isTransitioning,
+    isEditing,
+    editorReady: editorCommandsAvailable && !isSaving,
+    enterEdit: handleEnterEditMode,
+    index: noteSuggestions.index,
+    onStart: noteSuggestions.refresh,
+    initialCommand: initialNoteCommand,
+  });
+
+  useEffect(() => {
+    if (!isEditing || !editorReady || editorLoadError || editorFailed || searchPanelOpen || noteCommands.active) {
+      return;
+    }
+
+    const focusEditor = () =>
+      scheduleRetriableFocusRestore({
+        delaysMs: MARKDOWN_VIEWER_EDIT_FOCUS_RETRY_DELAYS_MS,
+        attemptRestore: () => {
+          if (isMarkdownEditorTextInputFocused() || isViewerSearchInputFocused() || document.activeElement?.closest('[role="menu"]')) {
+            return true;
+          }
+
+          editorRef.current?.focus();
+          return isMarkdownEditorTextInputFocused();
+        },
+      });
+
+    if (!isMobile) return focusEditor();
+
+    // Let More actions restore focus before the editor takes it.
+    let cleanupFocus: ReturnType<typeof focusEditor> | undefined;
+    const frame = window.requestAnimationFrame(() => {
+      cleanupFocus = focusEditor();
+    });
+    return () => {
+      window.cancelAnimationFrame(frame);
+      cleanupFocus?.();
+    };
+  }, [editorFailed, editorLoadError, editorReady, isEditing, isMobile, noteCommands.active, searchPanelOpen]);
+
   const handleSearchPanelToggle = useCallback(
     (open: boolean) => {
       if (open && showPreview && !previewReady) return;
@@ -1956,6 +2021,11 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
     setShowEditorHelp(true);
   }, []);
 
+  const handleShowCommands = useCallback(() => {
+    preserveMarkdownEditorSelection(editorRef);
+    setShowCommands(true);
+  }, []);
+
   const deleteAction = useViewerDeleteAction(
     !deletePending &&
       !isEditing &&
@@ -2012,6 +2082,11 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
         enabled: !isEditing && !unsavedChangesDialogOpen,
       },
       {
+        ...VIEWER_SHORTCUTS.COMMAND_PALETTE,
+        handler: handleShowCommands,
+        enabled: !isEditing,
+      },
+      {
         ...BROWSER_SHORTCUTS.SHOW_HELP,
         handler: handleShowViewerHelp,
         enabled: !isEditing,
@@ -2031,6 +2106,7 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
       handleOpenSearch,
       handleSearchNext,
       handleSearchPrevious,
+      handleShowCommands,
       handleShowViewerHelp,
       handleToggleFullscreen,
       error,
@@ -2150,6 +2226,11 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
         enabled: isEditing && !unsavedChangesDialogOpen,
       },
       {
+        ...VIEWER_SHORTCUTS.COMMAND_PALETTE,
+        handler: handleShowCommands,
+        enabled: isEditing,
+      },
+      {
         ...MARKDOWN_EDITOR_SHORTCUTS.SHOW_HELP,
         handler: handleShowEditorHelp,
         enabled: isEditing,
@@ -2175,6 +2256,7 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
       handleSave,
       handleSearchNext,
       handleSearchPrevious,
+      handleShowCommands,
       handleShowEditorHelp,
       handleToggleBold,
       handleToggleInlineCode,
@@ -2247,6 +2329,13 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
         },
       })
     : undefined;
+  const paletteCommands = useMemo(
+    () =>
+      printAction && !printAction.disabled
+        ? [...noteCommands.commands, { id: printAction.id, title: printAction.label, run: printAction.onClick }]
+        : noteCommands.commands,
+    [noteCommands.commands, printAction]
+  );
   const canRetryEditing = readOnlyReason === "locked" || readOnlyReason === "unavailable" || readOnlyReason === "lost";
   const retryAction: ViewerToolbarAction | undefined =
     canRetryEditing || (openingEditor && openingFromRetry)
@@ -2293,6 +2382,10 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
   const notices: ViewerNotice[] = [];
   if (lockNotice) notices.push(lockNotice);
   else if (editError) notices.push({ id: "edit-error", message: editError, severity: "error", occurrence: editErrorOccurrence });
+  if (documentLinks.problem) {
+    const { message, occurrence } = documentLinks.problem;
+    notices.push({ id: "link-problem", message, severity: "warning", occurrence });
+  }
   if (printError) notices.push({ id: "print-error", message: printError, severity: "error", occurrence: printErrorOccurrence });
   if (heartbeatWarning && readOnlyReason === null)
     notices.push({ id: "heartbeat", message: t("viewer.text.heartbeatFailed"), severity: "warning" });
@@ -2330,6 +2423,7 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
     if (routedEditing.isExiting) editProgressMessage = t("viewer.edit.closingEditor");
     else if (isAcquiring && (!openingEditor || openingFromRetry)) editProgressMessage = t("viewer.text.acquiring");
     else if (openingEditor) editProgressMessage = t("viewer.edit.openingEditor");
+    else if (documentLinks.pendingLabel !== null) editProgressMessage = t("viewer.links.searching", { name: documentLinks.pendingLabel });
   }
 
   return (
@@ -2428,6 +2522,16 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
               }}
               onDownload={handleDownload}
               phoneActions={[
+                ...noteCommands.commands.map(
+                  (command): ViewerToolbarAction => ({
+                    id: command.id,
+                    kind: "icon",
+                    label: command.title,
+                    icon: <PlaylistAdd fontSize="small" />,
+                    onClick: command.run,
+                    opens: "dialog",
+                  })
+                ),
                 ...(shareEnabled
                   ? createViewerShareActions({
                       onFile: nativeSharing.shareFile,
@@ -2628,6 +2732,7 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
                         searchRegexp={editorSearchRegexp}
                         searchReplaceText={editorSearchReplaceText}
                         searchWholeWord={editorSearchWholeWord}
+                        noteSuggestions={noteSuggestions.suggestions}
                       />
                     </MarkdownEditorErrorBoundary>
                   ) : null}
@@ -2650,13 +2755,16 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
                     "--sambee-search-foreground": viewerText,
                   }}
                 >
-                  <MarkdownPreview
-                    generation={previewGeneration}
-                    onExternalLink={focusViewerContent}
-                    onPending={handlePreviewPending}
-                    onReady={handlePreviewReady}
-                    onFailure={handlePreviewFailure}
-                  />
+                  <DocumentLinksContext.Provider value={documentLinks.links}>
+                    <NotePropertiesList source={content} />
+                    <MarkdownPreview
+                      generation={previewGeneration}
+                      onExternalLink={focusViewerContent}
+                      onPending={handlePreviewPending}
+                      onReady={handlePreviewReady}
+                      onFailure={handlePreviewFailure}
+                    />
+                  </DocumentLinksContext.Provider>
                 </Box>
               )}
               {showPreview && !loading && !error && !previewReady && (
@@ -2778,6 +2886,15 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
       >
         {null}
       </ResponsiveDialogShell>
+
+      <ViewerCommandPalette
+        open={showCommands}
+        onClose={() => setShowCommands(false)}
+        shortcuts={isEditing ? markdownEditorShortcuts : markdownViewerShortcuts}
+        commands={paletteCommands}
+      />
+      {noteCommands.dialog}
+      {documentLinks.dialog}
 
       <KeyboardShortcutsHelp
         open={showViewerHelp}

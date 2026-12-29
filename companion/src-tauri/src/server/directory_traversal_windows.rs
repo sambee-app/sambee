@@ -488,6 +488,17 @@ fn visit(
     }
 }
 
+/// Converts a FILETIME to seconds and nanoseconds from the Unix epoch.
+fn unix_time(filetime: i64) -> (i64, u32) {
+    let ticks = filetime - FILETIME_UNIX_EPOCH_TICKS;
+    // The remainder is below ten million, so it always fits.
+    let fraction = ticks.rem_euclid(FILETIME_TICKS_PER_SECOND) as u32;
+    (
+        ticks.div_euclid(FILETIME_TICKS_PER_SECOND),
+        fraction * FILETIME_NANOSECONDS_PER_TICK,
+    )
+}
+
 pub struct NativeRoot {
     path: PathBuf,
     binding: PathBuf,
@@ -935,17 +946,14 @@ impl NativeRoot {
                     receive(Err(TraversalIssue::ScanFailed))?;
                     return Ok(true);
                 }
-                let ticks = record.LastWriteTime - FILETIME_UNIX_EPOCH_TICKS;
-                let seconds = ticks.div_euclid(FILETIME_TICKS_PER_SECOND);
-                let nanoseconds = u32::try_from(ticks.rem_euclid(FILETIME_TICKS_PER_SECOND))
-                    .map_err(|_| IndexError::Invalid("File modification time is invalid. Retry the search."))?
-                    * FILETIME_NANOSECONDS_PER_TICK;
+                let (modified_seconds, modified_nanoseconds) = unix_time(record.LastWriteTime);
                 receive(Ok(Some(NativeSearchChild::File(
                     name,
                     NativeFileMetadata {
                         size,
-                        modified_seconds: seconds,
-                        modified_nanoseconds: nanoseconds,
+                        modified_seconds,
+                        modified_nanoseconds,
+                        created: (record.CreationTime > 0).then(|| unix_time(record.CreationTime)),
                     },
                 ))))?;
             }

@@ -1,0 +1,85 @@
+{
+  "tree": {
+    "outside.md": "outside",
+    "Team/Vault/.obsidian/app.json": "{}",
+    "Team/Vault/.obsidian/hidden.md": "hidden",
+    "Team/Vault/.trash/old.md": "old",
+    "Team/Vault/Start.md": "# Start",
+    "Team/Vault/UPPER.MD": "upper",
+    "Team/Vault/Notes/Ä b.md": "text ä",
+    "Team/Vault/Notes/deep/Note.md": "deep",
+    "Team/Vault/Notes/deep/picture.png": "png",
+    "Team/Vault/empty.md": "",
+    "Team/Plain/Note.md": "plain",
+    "Team/Plain/sub/Other.md": "other"
+  },
+  "lists": [
+    {
+      "name": "uses the first folder with a vault marker above the note",
+      "request": { "version": 1, "path": "Team/Vault/Notes/deep/Note.md", "require_vault": true },
+      "scope": { "path": "Team/Vault", "vault": true },
+      "files": [
+        "Team/Vault/Notes/deep/Note.md",
+        "Team/Vault/Notes/deep/picture.png",
+        "Team/Vault/Notes/Ä b.md",
+        "Team/Vault/Start.md",
+        "Team/Vault/UPPER.MD",
+        "Team/Vault/empty.md"
+      ],
+      "reason": "complete"
+    },
+    {
+      "name": "lists nothing without a vault if the request needs one",
+      "request": { "version": 1, "path": "Team/Plain/Note.md", "require_vault": true },
+      "scope": null,
+      "files": [],
+      "reason": "no_vault"
+    },
+    {
+      "name": "uses the folder of the file without a vault",
+      "request": { "version": 1, "path": "Team/Plain/Note.md", "require_vault": false },
+      "scope": { "path": "Team/Plain", "vault": false },
+      "files": ["Team/Plain/Note.md", "Team/Plain/sub/Other.md"],
+      "reason": "complete"
+    },
+    {
+      "name": "reports a missing folder",
+      "request": { "version": 1, "path": "Team/Missing/Note.md", "require_vault": true },
+      "scope": null,
+      "files": [],
+      "reason": "not_found"
+    }
+  ],
+  "invalid_list_paths": ["", "/Team/Note.md", "Team//Note.md", "../Note.md", "Team/../Note.md", "Team/./Note.md"],
+  "read": {
+    "request": {
+      "version": 1,
+      "paths": [
+        "Team/Vault/Start.md",
+        "Team/Vault/UPPER.MD",
+        "Team/Vault/Notes/Ä b.md",
+        "Team/Vault/empty.md",
+        "Team/Vault/missing.md",
+        "Team/Missing/note.md"
+      ]
+    },
+    "notes": {
+      "Team/Vault/Start.md": { "text": "# Start" },
+      "Team/Vault/UPPER.MD": { "text": "upper" },
+      "Team/Vault/Notes/Ä b.md": { "text": "text ä" },
+      "Team/Vault/empty.md": { "text": "" },
+      "Team/Vault/missing.md": { "error": "not_found" },
+      "Team/Missing/note.md": { "error": "not_found" }
+    }
+  },
+  "invalid_read_paths": [
+    "Team/Vault/Notes/deep/picture.png",
+    "Team/Vault/.obsidian/hidden.md",
+    "Team/Vault/.obsidian/app.json",
+    "../outside.md",
+    "Team/Vault/../outside.md",
+    "/outside.md",
+    "Team\\Vault\\Start.md\u0000",
+    ""
+  ]
+}

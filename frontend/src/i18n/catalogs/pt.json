@@ -209,6 +209,90 @@
       "searchUnavailable": "Pesquisa indisponível: o PDF não tem camada de texto (pode ser uma imagem digitalizada)",
       "preparingPdfSearch": "A preparar a pesquisa no PDF",
       "pdfSearchPlaceholder": "Pesquisar no PDF…"
+    },
+    "commands": {
+      "title": "Comandos",
+      "search": "Pesquisar comandos",
+      "noResults": "Nenhum comando corresponde a “{{query}}”."
+    },
+    "links": {
+      "searching": "Procurando “{{name}}”...",
+      "missing": "“{{name}}” não existe. O arquivo foi movido ou excluído, ou o link está incorreto.",
+      "notInVault": "Não há nenhum arquivo com o nome “{{name}}” neste cofre.",
+      "noVault": "“{{name}}” não está na pasta deste arquivo. O Sambee encontra arquivos em outras pastas apenas em cofres do Obsidian.",
+      "noHeading": "Este arquivo não tem o título “{{name}}”.",
+      "noViewer": "O Sambee não tem um visualizador para “{{name}}”. Abra o arquivo a partir da pasta dele.",
+      "searchFailed": "O Sambee não conseguiu procurar “{{name}}”. Verifique a conexão e tente novamente.",
+      "platformUnsupported": "“{{name}}” não está na pasta deste arquivo. Em um Mac, o Sambee não pode pesquisar outras pastas de unidades locais.",
+      "companionUpdate": "“{{name}}” não está na pasta deste arquivo. Atualize o Sambee Companion para encontrar arquivos em outras pastas.",
+      "chooseTitle": "Selecionar um arquivo",
+      "chooseDescription": "Vários arquivos têm o nome “{{name}}”."
+    },
+    "images": {
+      "loading": "Carregando a imagem {{name}}",
+      "failed": "Não foi possível carregar a imagem {{name}}."
+    },
+    "tags": {
+      "create": "Criar “{{tag}}”",
+      "listing": "Procurando notas...",
+      "reading": "Lendo notas: {{read}} de {{total}}",
+      "problems": {
+        "no-vault": "O Sambee sugere tags em cofres do Obsidian. Este arquivo não está em um cofre.",
+        "access-denied": "O Sambee não tem acesso a uma pasta acima deste arquivo. Por isso, não pode sugerir tags.",
+        "companion-update": "Atualize o Sambee Companion para receber sugestões de tags em unidades locais.",
+        "platform-unsupported": "As sugestões de tags não estão disponíveis para unidades locais em um Mac.",
+        "companion-unavailable": "O Sambee Companion não responde. Inicie-o para receber sugestões de tags.",
+        "too-many-files": "O cofre tem arquivos demais. Faltam algumas tags.",
+        "too-many-notes": "O cofre tem notas demais. Faltam algumas tags.",
+        "time-limit": "A leitura das notas está demorando demais. Faltam algumas tags. Abra esta caixa de diálogo novamente para continuar.",
+        "connection": "O Sambee não conseguiu ler as notas do cofre. Algumas tags podem estar faltando.",
+        "access-lost": "Esta conexão não está disponível para você no momento. Por isso, o Sambee não pode sugerir tags.",
+        "not-found": "O Sambee não encontra a pasta deste arquivo. Atualize a pasta e tente novamente."
+      },
+      "noteCount_one": "{{count}} nota",
+      "noteCount_many": "{{count}} notas",
+      "noteCount_other": "{{count}} notas"
+    },
+    "properties": {
+      "label": "Propriedades",
+      "invalidSyntax": "As propriedades deste arquivo contêm um erro na linha {{line}}. Edite o arquivo para corrigi-lo.",
+      "invalidDuplicate": "A propriedade na linha {{line}} existe duas vezes. Edite o arquivo para remover uma delas.",
+      "invalidStructure": "O bloco no início deste arquivo não contém propriedades. Edite a linha {{line}} para corrigir isso.",
+      "unsupported": "O Sambee não pode alterar este formato YAML com segurança. Edite as propriedades no texto.",
+      "commands": {
+        "addProperty": "Adicionar propriedade",
+        "addTag": "Adicionar tag",
+        "addAlias": "Adicionar alias"
+      },
+      "add": "Adicionar",
+      "name": "Nome",
+      "value": "Valor",
+      "type": "Tipo",
+      "listHint": "Pressione Enter após cada valor.",
+      "types": {
+        "text": "Texto",
+        "number": "Número",
+        "checkbox": "Caixa de seleção",
+        "date": "Data",
+        "datetime": "Data e hora",
+        "list": "Lista"
+      },
+      "tag": "Tag",
+      "alias": "Alias",
+      "errors": {
+        "nameRequired": "Digite um nome.",
+        "nameInvalid": "Este nome não é possível em YAML. Use letras, números e espaços.",
+        "nameExists": "Este arquivo já tem a propriedade {{name}}. Altere o valor dela no texto.",
+        "numberInvalid": "Digite um número.",
+        "aliasRequired": "Digite um alias.",
+        "aliasExists": "Este arquivo já tem este alias.",
+        "tagEmpty": "Digite uma tag.",
+        "tagSpace": "Uma tag não pode conter espaços. Use - ou _ entre as palavras.",
+        "tagCharacters": "Uma tag pode conter letras, números, -, _ e /.",
+        "tagNumeric": "Uma tag não pode conter apenas números. Adicione uma letra.",
+        "tagEmptyPart": "Digite texto antes e depois de cada /.",
+        "tagExists": "Este arquivo já tem esta tag."
+      }
     }
   },
   "app": {
@@ -310,7 +394,14 @@
       "thisBrowser": "Este navegador",
       "otherSessions": "Outras sessões",
       "otherSessionsFailed": "Não foi possível carregar as outras sessões.",
-      "identitySource": "Origem da identidade"
+      "identitySource": "Origem da identidade",
+      "noteData": {
+        "title": "Dados de notas armazenados",
+        "description": "Este navegador armazena os nomes de arquivos, as propriedades, as tags e os links das suas notas, mesmo depois de sair da conta. Assim, as sugestões e os links funcionam imediatamente. O texto das suas notas não é armazenado. Exclua estes dados em um computador compartilhado.",
+        "clear": "Excluir dados de notas armazenados",
+        "cleared": "Os dados de notas armazenados da sua conta foram excluídos deste navegador.",
+        "failed": "Não foi possível excluir os dados de notas armazenados. Feche todas as outras abas do Sambee e tente novamente."
+      }
     },
     "appearancePage": {
       "localizationTitle": "Idioma e região",

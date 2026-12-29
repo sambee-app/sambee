@@ -3,6 +3,7 @@ import { Alert, Box, Button, CircularProgress, Dialog, useMediaQuery, useTheme }
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { useTranslation } from "react-i18next";
+import { noteIndexClient } from "../../bases/noteIndexClient";
 import { BROWSER_SHORTCUTS, CODEMIRROR_EDITOR_SHORTCUTS, COMMON_SHORTCUTS, VIEWER_SHORTCUTS } from "../../config/keyboardShortcuts";
 import { checkIsTransientError, getTransientErrorMessage, useApiRetry } from "../../hooks/useApiRetry";
 import { useKeyboardShortcuts, withShortcut } from "../../hooks/useKeyboardShortcuts";
@@ -44,6 +45,7 @@ import { RecoveredDraftDialog } from "./RecoveredDraftDialog";
 import { TextCodeEditor, type TextCodeEditorHandle, type TextCodeEditorSearchState } from "./TextCodeEditor";
 import { useCodeMirrorFindReplaceCommands } from "./useCodeMirrorFindReplaceCommands";
 import { useMarkdownEditSession } from "./useMarkdownEditSession";
+import { ViewerCommandPalette } from "./ViewerCommandPalette";
 import { VIEWER_SEARCH_INPUT_ATTRIBUTE, ViewerControls, ViewerFilenameBadge, type ViewerToolbarAction } from "./ViewerControls";
 import {
   useViewerLockNotice,
@@ -149,6 +151,7 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
   const [recoveryDraft, setRecoveryDraft] = useState<DraftSnapshot | null>(null);
   const [isResumingRecoveryDraft, setIsResumingRecoveryDraft] = useState(false);
   const [showEditorHelp, setShowEditorHelp] = useState(false);
+  const [showCommands, setShowCommands] = useState(false);
   const [isEditing, setIsEditing] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [isAcquiring, setIsAcquiring] = useState(false);
@@ -760,6 +763,7 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
         if (!editSession) throw new Error("Edit session is no longer active");
         writingTarget = true;
         await editSession.writeText(savedContent, { reacquireExpiredLock: false });
+        noteIndexClient.noteSaved({ connectionId, path });
         const hasNewerEdits = getEditGeneration() !== saveGeneration && editor.getCanonicalText() !== savedContent;
         setContent(savedContent);
         setShareRevision((revision) => revision + 1);
@@ -1096,6 +1100,7 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
         enabled: canSave,
       },
       { ...COMMON_SHORTCUTS.CLOSE, handler: handleEscape, allowInInput: false, enabled: !unsavedChangesDialogOpen },
+      { ...VIEWER_SHORTCUTS.COMMAND_PALETTE, handler: () => setShowCommands(true) },
       { ...BROWSER_SHORTCUTS.SHOW_HELP_ALTERNATE, handler: () => setShowEditorHelp(true) },
     ],
     [
@@ -1630,6 +1635,7 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
       >
         {null}
       </ResponsiveDialogShell>
+      <ViewerCommandPalette open={showCommands} onClose={() => setShowCommands(false)} shortcuts={textEditorShortcuts} />
       <KeyboardShortcutsHelp
         open={showEditorHelp}
         container={viewerFullscreenContainer}

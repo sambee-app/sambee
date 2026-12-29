@@ -21,6 +21,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useState } fro
 import { getLiveSearchMessage } from "../../components/FileBrowser/LiveSearchStatus";
 import { useDirectorySearchProvider } from "../../components/FileBrowser/search";
 import { formatNoticeTarget, NOTICE_DURATION_MS, type OperationNotice, useOperationError } from "../../components/OperationNotifications";
+import type { NoteCommandId } from "../../config/viewerCommands";
 import { translate } from "../../i18n";
 import { authSession } from "../../services/authSession";
 import { isClientTimeoutError, isLocalAbortError } from "../../services/backendAvailability";
@@ -42,7 +43,14 @@ import type { NativeSmbEditCapability } from "../../types/companionNativeEdit";
 import { type ConnectionScope, matchesConnectionScope, matchesDirectoryCacheKey } from "../../types/connectionSettingsChange";
 import { classifyFileFailure, type FileFailureKind, getApiErrorMessage, getStorageErrorCode } from "../../utils/apiErrors";
 import { getNativeSmbCapabilityReasonKey } from "../../utils/companionNativeEdit";
-import { getAllViewerIds, getCompatibleViewerIds, getFileTypeByExtension, isImageFile, type ViewerId } from "../../utils/FileTypeRegistry";
+import {
+  getAllViewerIds,
+  getCompatibleViewerIds,
+  getFileTypeByExtension,
+  isImageFile,
+  isMarkdownFile,
+  type ViewerId,
+} from "../../utils/FileTypeRegistry";
 import { getArchiveMemberUnavailableMessageKey, getFileRowIdentity, isShortcutFile } from "../../utils/fileEntries";
 import { getConnectionById, isConnectionReadOnly } from "./access";
 import { dispatchCompanionUri } from "./companionUriDispatch";
@@ -2964,7 +2972,8 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
       mimeType: string,
       viewerId?: ViewerId,
       targetConnectionId = connectionIdRef.current,
-      virtualSource?: VirtualItemHandle
+      virtualSource?: VirtualItemHandle,
+      noteCommand?: NoteCommandId
     ) => {
       const viewerSessionId = createViewerSessionId();
       const activeSearchId = tabCollectionRef.current.sessions.get(activeTabIdRef.current)?.searchSessionId;
@@ -3035,6 +3044,7 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
         mimeType,
         viewerId,
         virtualSource,
+        noteCommand,
         sessionId: viewerSessionId,
         originTabId: activeTabIdRef.current,
         searchSessionId,
@@ -3802,6 +3812,25 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
       }
     },
     [focusedIndex, getFocusedFileForAction, handleOpenFileForFile]
+  );
+
+  const runNoteCommand = useCallback(
+    (command: NoteCommandId) => {
+      const file = getFocusedFileForAction({ requireListFocus: false });
+      const item = file && getItemForEntry(file);
+      if (!file || item?.handle.kind !== "physical" || !isMarkdownFile(file.name)) return;
+      const { location, path } = item.handle;
+      openFileInViewer(
+        file,
+        path,
+        file.mime_type || (getFileTypeByExtension(file.name)?.mimeTypes[0] ?? ""),
+        "markdown",
+        location.connectionId,
+        undefined,
+        command
+      );
+    },
+    [getFocusedFileForAction, getItemForEntry, openFileInViewer]
   );
 
   const handleNavigateUpDirectory = useCallback(() => {
@@ -6299,6 +6328,7 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
     handlePageDown,
     handlePageUp,
     handleOpenFile,
+    runNoteCommand,
     handleOpenFileForFile,
     handleOpenFileAtPath,
     openArchive,

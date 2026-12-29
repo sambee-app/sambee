@@ -151,6 +151,7 @@ const testFiles: FileEntry[] = [
  */
 function createMockPane(overrides: Partial<UseFileBrowserPaneReturn> = {}): UseFileBrowserPaneReturn {
   return {
+    runNoteCommand: vi.fn(),
     // Pane tabs
     tabs: [
       {

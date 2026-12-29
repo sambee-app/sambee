@@ -1,23 +1,19 @@
 """Authenticated live-search endpoint for SMB connections."""
 
-import asyncio
 import logging
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import StreamingResponse
-from sqlalchemy.exc import SQLAlchemyError
 from sqlmodel import Session
 from starlette.types import Receive, Scope, Send
 
 from app.api._smb_helpers import build_smb_backend
+from app.api._source_stream import NDJSON_MEDIA_TYPE, STREAM_HEADERS, create_source_authorizer, require_smb_source
 from app.core.filesystem_search_contract import SearchRequest
-from app.core.security import get_current_browser_authentication_with_auth_check, get_current_user_with_auth_check, oauth2_scheme_optional
+from app.core.security import get_current_user_with_auth_check, oauth2_scheme_optional
 from app.db.database import get_session
-from app.models.connection import Connection
 from app.models.user import User
-from app.services.connection_access import get_accessible_connection_or_404
-from app.services.directory_traversal import DirectoryTraversalError, validate_smb_search_path
 from app.services.filesystem_search_admission import SearchAdmission, SearchAdmissionError
 from app.services.filesystem_search_worker import SearchCapacityError, SearchPolicy, SmbSearchWorker
 from app.services.system_settings import FilesystemSearchPolicyError, get_filesystem_search_policy
@@ -32,8 +28,8 @@ class _SearchStreamingResponse(StreamingResponse):
         self._worker = worker
         super().__init__(
             worker.stream(),
-            media_type="application/x-ndjson",
-            headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+            media_type=NDJSON_MEDIA_TYPE,
+            headers=STREAM_HEADERS,
         )
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
@@ -41,20 +37,6 @@ class _SearchStreamingResponse(StreamingResponse):
             await super().__call__(scope, receive, send)
         finally:
             self._worker.stop()
-
-
-def _source_revision(connection: Connection) -> tuple[object, ...]:
-    return (
-        connection.host,
-        connection.port,
-        connection.share_name,
-        connection.username,
-        connection.password_encrypted,
-        connection.path_prefix,
-        connection.scope,
-        connection.owner_user_id,
-        connection.type,
-    )
 
 
 @router.post("/{connection_id}/filesystem-search")
@@ -74,18 +56,7 @@ async def start_filesystem_search(
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="The search source does not match the selected connection."
         )
-    try:
-        validate_smb_search_path(body.root.path)
-    except (ValueError, DirectoryTraversalError) as error:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(error)) from error
-    connection = get_accessible_connection_or_404(session, current_user, connection_id)
-    if connection.type != "smb" or not connection.share_name:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Select an SMB share and try again.")
-    prefix = (connection.path_prefix or "").replace("\\", "/").strip("/")
-    try:
-        validate_smb_search_path("/".join(part for part in (prefix, body.root.path) if part))
-    except (ValueError, DirectoryTraversalError) as error:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(error)) from error
+    connection = require_smb_source(session, current_user, connection_id, [body.root.path])
     backend = build_smb_backend(connection)
     try:
         policy = SearchPolicy(**get_filesystem_search_policy(session).model_dump())
@@ -103,30 +74,7 @@ async def start_filesystem_search(
             detail={"code": f"search_{error.reason.value}", "message": str(error)},
         ) from error
 
-    account_id = current_user.id
-    revision = _source_revision(connection)
-    bind = session.get_bind()
-
-    async def check_authorization() -> bool:
-        try:
-            with Session(bind) as check_session:
-                authentication = await get_current_browser_authentication_with_auth_check(token, check_session)
-                if authentication.user.id != account_id:
-                    return False
-                current = get_accessible_connection_or_404(check_session, authentication.user, connection_id)
-                return _source_revision(current) == revision
-        except HTTPException:
-            return False
-        except SQLAlchemyError:
-            logger.exception("Could not verify search authorization. The search was stopped.")
-            return False
-        except Exception:
-            logger.exception("Search authorization failed unexpectedly. The search was stopped.")
-            return False
-
-    async def authorize() -> bool:
-        return await asyncio.to_thread(lambda: asyncio.run(check_authorization()))
-
+    authorize = create_source_authorizer(session, current_user, token, connection)
     try:
         worker = SmbSearchWorker(body, policy, lease, backend, authorize)
         worker.start()

@@ -12,7 +12,7 @@ The table UI is the most important part. Its quality decides if the feature is a
 
 **Simplicity is a requirement.** Reuse what Sambee already has. Do not add a special case, a cache rule, or an optimization before a measurement or a user shows the need.
 
-Status: the bug fix and stage A are implemented and wait for the review of the user. Stage B starts after the user creates the vault.
+Status: the bug fix and stages A and B are implemented. Stage B waits for the review of the user. Stage C starts after that.
 
 ## Decisions
 
@@ -610,6 +610,24 @@ This stage improves work with notes, also for users without bases. It also tests
 - The second use of the suggestions shows all tags immediately, also after sign-out and a new sign-in.
 - Links and images between recipes work in Sambee and in Obsidian.
 
+#### Results of stage B
+
+All steps of B1, B2, and B3 are implemented for SMB connections and local drives. The agent tested the recipe vault on the demo connection (SMB), on desktop and phone, in both themes. Automatic tests check the local-drive requests on Linux. The agent did not test Obsidian, Windows, or macOS, because it cannot run them.
+
+These parts are different from the text above:
+
+| Part | Plan | Now | Reason |
+|---|---|---|---|
+| Find a `[[note]]` without a complete note cache | Use the file search | Request only the file list of the vault. Sambee reads no notes for this. | It is fast, finds each file in the vault, and works the same on SMB and local drives. An old Companion gives the message "Update Sambee Companion". |
+| Order to find a `[[note]]` | Path from the document, root of the vault, same folder | The folder of the document first, then the root of the vault, then all other folders | Most links are found with one or two requests and without a list |
+| Limit for files | 100,000 files | 100,000 files and folders together | The server must also limit scopes that contain mostly folders |
+| Command palette | Markdown viewer | Also the image, PDF, and text viewers | The same shortcut must not open the print dialog in one viewer and commands in another |
+| Links in ZIP archives | Not decided | Links are plain text. Images work. | A link from an archive member needs a different target. Users can extract the archive. |
+| Heading of a link | Not decided | In the history entry, not in the address | Back and a reload show the same place. The address of a file stays the same. |
+| Suggestions in the editor | `Enter` or `Tab` accepts | Only `Enter` accepts. `Esc` closes the list. | `Tab` must not insert a suggestion when the user wants to indent a list. The other suggestions in the editor work the same. |
+
+For stage C, the worker, the note cache, and the scan requests are ready. Not included until stage C, because only bases need them: **Rebuild**, scopes without a vault, and queries.
+
 ### Stage C: Bases
 
 #### C1. Table with real data
@@ -842,6 +860,6 @@ Use the `docs-update` skill. Put the text in the version that first includes the
 
 ## Next Step
 
-1. The user reviews the bug fix and stage A, and tests the table at `/dev/bases` on desktop and phone, in both themes.
-2. The user creates the vault in the `Recipes` folder on the demo connection.
-3. Start [stage B](#stage-b-notes).
+1. The user reviews stage B in the `Recipes` vault, and compares the results with Obsidian: add an existing and a new tag with the keyboard only, save, and follow links and images in both programs.
+2. If possible, the user also tests a vault on a local drive on Windows.
+3. Start [stage C](#stage-c-bases).

@@ -1,6 +1,7 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { useBlocker } from "react-router-dom";
 import { parseViewerRoute } from "../pages/FileBrowser/routing";
+import type { ViewerId } from "../utils/FileTypeRegistry";
 
 interface BlockedTransition {
   proceed: () => void;
@@ -10,11 +11,24 @@ export interface ViewerLeaveGuard {
   shouldBlock: () => boolean;
   requestLeave: (transition: BlockedTransition) => void;
 }
+export interface LinkedFile {
+  connectionId: string;
+  path: string;
+  viewerId: ViewerId;
+  /** ID or text of a heading in a Markdown document. */
+  heading?: string | null;
+}
 export interface ViewerNavigation {
   selectionKey?: string;
   mode: "view" | "edit";
   onModeChange: (mode: "view" | "edit", replace?: boolean) => void;
   onGuardChange: (guard: ViewerLeaveGuard | null) => void;
+  /** The document opens at this heading. */
+  heading?: string | null;
+  /** Replaces the document in the viewer. Back returns to this document. */
+  onOpenFile?: (file: LinkedFile) => void;
+  /** Closes the viewer and shows the folder. */
+  onOpenFolder?: (connectionId: string, path: string) => void;
 }
 
 export function WorkspaceNavigationGuard({ guard }: { guard: ViewerLeaveGuard }) {

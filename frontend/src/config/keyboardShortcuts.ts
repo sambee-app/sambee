@@ -203,6 +203,17 @@ export const COMMON_SHORTCUTS = {
  * Common viewer shortcuts shared across viewers
  */
 export const VIEWER_SHORTCUTS = {
+  COMMAND_PALETTE: {
+    id: "viewer-command-palette",
+    keys: "p",
+    get description() {
+      return translate("fileBrowser.shortcuts.showCommands");
+    },
+    label: "Ctrl+P",
+    helpGroup: "general",
+    ctrl: true,
+    allowInInput: true,
+  },
   DELETE_FILE: {
     id: "delete-viewed-file",
     keys: ["Delete"],
