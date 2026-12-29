@@ -5,7 +5,7 @@ import { ThemeSelector } from "../../components/ThemeSelector";
 import { logger } from "../../services/logger";
 import type { BaseDataSource, BaseResponse } from "../protocol";
 import { BaseView } from "../ui/BaseView";
-import type { PreviewRequest } from "./generatedBase";
+import type { PreviewRequest, SaveMode } from "./generatedBase";
 import workerUrl from "./generatedBase.worker.ts?worker&url";
 
 const ROW_COUNTS = [0, 50, 5_000, 20_000];
@@ -17,6 +17,7 @@ let previewCount = 0;
 interface PreviewSource extends BaseDataSource {
   id: number;
   change: () => void;
+  setSaveMode: (mode: SaveMode) => void;
   dispose: () => void;
 }
 
@@ -26,6 +27,7 @@ function createPreviewSource(rows: number, readingSeconds: number): PreviewSourc
     for (const listener of listeners) listener(response);
   };
   let starts = 0;
+  let saveMode: SaveMode = "normal";
   const start = () => {
     // The browser lets a request wait for an earlier one with the same address. If the first script request hangs, a
     // restart needs another address.
@@ -39,6 +41,7 @@ function createPreviewSource(rows: number, readingSeconds: number): PreviewSourc
       publish({ type: "failed" });
     };
     started.postMessage({ type: "preview-options", rows, readingSeconds } satisfies PreviewRequest);
+    started.postMessage({ type: "preview-saves", mode: saveMode } satisfies PreviewRequest);
     return started;
   };
   let worker = start();
@@ -56,6 +59,10 @@ function createPreviewSource(rows: number, readingSeconds: number): PreviewSourc
       return () => listeners.delete(listener);
     },
     change: () => post({ type: "preview-change" }),
+    setSaveMode: (mode) => {
+      saveMode = mode;
+      post({ type: "preview-saves", mode });
+    },
     dispose: () => worker.terminate(),
   };
 }
@@ -66,6 +73,7 @@ export default function BaseTablePreview() {
   const rows = Number(params.get("rows") ?? DEFAULT_ROW_COUNT);
   const slow = params.has("slow");
   const [opened, setOpened] = useState("");
+  const [saveMode, setSaveMode] = useState<SaveMode>("normal");
   const [source, setSource] = useState<PreviewSource | null>(null);
   useEffect(() => {
     // Strict mode runs each effect twice. Without the timer, it starts a second worker, which then waits for the
@@ -80,6 +88,8 @@ export default function BaseTablePreview() {
       created?.dispose();
     };
   }, [rows, slow]);
+
+  useEffect(() => source?.setSaveMode(saveMode), [source, saveMode]);
 
   const open = (path: string) => {
     logger.info("Preview: open note", { path }, "bases-preview");
@@ -116,6 +126,19 @@ export default function BaseTablePreview() {
         <ToggleButton size="small" value="change" sx={{ py: 0 }} onChange={() => source?.change()}>
           Change notes
         </ToggleButton>
+        <ToggleButtonGroup
+          size="small"
+          exclusive
+          value={saveMode}
+          onChange={(_event, mode: SaveMode | null) => setSaveMode(mode ?? "normal")}
+        >
+          <ToggleButton value="slow" sx={{ py: 0 }}>
+            Slow saves
+          </ToggleButton>
+          <ToggleButton value="failing" sx={{ py: 0 }}>
+            Failing saves
+          </ToggleButton>
+        </ToggleButtonGroup>
         <ThemeSelector />
         <Typography variant="caption" noWrap data-testid="opened-note" sx={{ flex: 1, minWidth: 0 }}>
           {opened && `Opened: ${opened}`}

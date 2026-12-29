@@ -2405,7 +2405,9 @@ export const EN_TRANSLATIONS = {
     },
     edit: {
       label: "Edit {{column}}",
+      saving: "Saving",
       saved: "Saved: {{column}}",
+      notSaved: "Not saved: {{column}}",
       readOnlyFile: "{{column}} comes from the file. You cannot change it here.",
       readOnlyFormula: "{{column}} is a formula. Change the properties that it uses.",
     },

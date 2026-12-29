@@ -40,5 +40,8 @@ export const INITIAL_WIDTH_PX = {
   link: [120, 260],
 } as const satisfies Record<string, readonly [number, number]>;
 
+/** Do not show that a save runs before this time. The new value is already visible. */
+export const SAVING_INDICATOR_DELAY_MS = 1_000;
+
 /** Do not show a loading indicator for a shorter wait. */
 export const LOADING_INDICATOR_DELAY_MS = 200;

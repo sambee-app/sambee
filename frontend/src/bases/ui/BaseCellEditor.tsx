@@ -28,6 +28,12 @@ export function editedType(column: BaseColumn, value: CellValue): CellType {
   return value === null || value.type === "error" ? column.type : value.type;
 }
 
+/** The opposite value of a checkbox, or `null` if the cell needs an editor. */
+export function toggledCheckbox(column: BaseColumn, value: CellValue): CellValue {
+  if (editedType(column, value) !== "checkbox") return null;
+  return { type: "checkbox", value: !(value?.type === "checkbox" && value.value) };
+}
+
 function toInputText(value: CellValue): string {
   if (value === null || value.type === "error" || value.type === "list" || value.type === "tags" || value.type === "checkbox") return "";
   return value.type === "link" ? value.text : String(value.value);

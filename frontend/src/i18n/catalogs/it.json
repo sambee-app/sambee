@@ -2469,7 +2469,9 @@
     },
     "edit": {
       "label": "Modifica {{column}}",
+      "saving": "Salvataggio in corso",
       "saved": "Salvato: {{column}}",
+      "notSaved": "Non salvato: {{column}}",
       "readOnlyFile": "{{column}} proviene dal file. Non è possibile modificare il valore qui.",
       "readOnlyFormula": "{{column}} è una formula. Modificare le proprietà che utilizza."
     },

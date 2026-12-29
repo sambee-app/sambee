@@ -214,6 +214,7 @@ describe("BaseView", () => {
     source.send({ type: "result", requestId: null, result: result() });
     expect(names()).toEqual(["Gamma", "Alpha", "Beta"]);
     await user.click(screen.getByRole("button", { name: "Update" }));
+    source.answer();
     expect(names()).toEqual(["Alpha", "Beta", "Gamma"]);
     expect(screen.queryByText("New results")).not.toBeInTheDocument();
   });
@@ -239,17 +240,21 @@ describe("BaseView", () => {
   });
 
   describe("cell editing", () => {
-    const saved = (source: TestSource, changed: BaseRow, orderChanged = false) =>
+    const changed = (source: TestSource, changedRow: BaseRow, orderChanged = false) =>
       source.send({
-        type: "cell-saved",
+        type: "cell-changed",
         requestId: source.last("edit-cell").requestId,
-        row: changed,
+        row: changedRow,
         groups: null,
         summaries: {},
         orderChanged,
       });
+    const finish = (source: TestSource, type: "cell-saved" | "cell-save-failed", ...requestIds: number[]) =>
+      source.send({ type, requestIds: requestIds.length > 0 ? requestIds : [source.last("edit-cell").requestId] });
+    const editStatus = (user: ReturnType<typeof userEvent.setup>, value: string) =>
+      user.keyboard(`{F2}{Control>}a{/Control}${value}{Enter}`);
 
-    it("shows the value while it saves, keeps the row in place, and restores the value with undo", async () => {
+    it("shows the value at once, keeps the row in place, and restores value and order with undo", async () => {
       const { user, source, grid, current, names } = open();
       await user.keyboard("{ArrowRight}{F2}");
       const input = await screen.findByRole("combobox", { name: "Edit Status" });
@@ -258,27 +263,69 @@ describe("BaseView", () => {
       await user.keyboard("Waiting{Enter}");
       expect(source.last("edit-cell")).toMatchObject({ rowId: "Alpha.md", columnId: "note.status", value: text("Waiting") });
       expect(current()).toHaveTextContent("Waiting");
-      expect(current()).toHaveAttribute("aria-busy", "true");
       expect(grid).toHaveFocus();
-      saved(source, row("Alpha", "Waiting"), true);
-      expect(current()).not.toHaveAttribute("aria-busy");
+      changed(source, row("Alpha", "Waiting"), true);
       expect(names()).toEqual(["Alpha", "Beta", "Gamma"]);
       expect(screen.getByText("New results")).toBeInTheDocument();
       await user.keyboard("{Control>}z{/Control}");
       expect(source.last("edit-cell")).toMatchObject({ rowId: "Alpha.md", value: text("Open") });
       expect(current()).toHaveTextContent("Open");
+      changed(source, row("Alpha", "Open"));
+      expect(screen.queryByText("New results")).not.toBeInTheDocument();
     });
 
-    it("keeps another unsaved value of the same note when one save ends", async () => {
-      const { user, source, grid } = open();
+    it("changes a cell again while its first value is not saved", async () => {
+      const { user, source, current } = open();
       await user.keyboard("{ArrowRight}{ArrowRight} ");
       const first = source.last("edit-cell").requestId;
       expect(source.last("edit-cell").value).toEqual({ type: "checkbox", value: true });
-      await user.keyboard("{ArrowLeft}{F2}{Control>}a{/Control}Waiting{Enter}");
-      const savedRow = { ...ROWS[0]!, cells: ROWS[0]!.cells.with(2, { type: "checkbox", value: true }) };
-      source.send({ type: "cell-saved", requestId: first, row: savedRow, groups: null, summaries: {}, orderChanged: false });
-      expect(within(grid).getByText("Waiting")).toBeInTheDocument();
-      expect(within(grid).getByRole("img", { name: "Yes" })).toBeInTheDocument();
+      await user.keyboard(" ");
+      expect(source.last("edit-cell").value).toEqual({ type: "checkbox", value: false });
+      finish(source, "cell-saved", first);
+      expect(within(current()!).getByRole("img", { name: "No" })).toBeInTheDocument();
+    });
+
+    it("keeps an edit when data from before the edit arrives", async () => {
+      const { user, source, current } = open();
+      await user.keyboard("{ArrowRight}");
+      source.send({ type: "result", requestId: null, result: result() });
+      await editStatus(user, "Waiting");
+      await user.click(screen.getByRole("button", { name: "Update" }));
+      source.answer();
+      expect(current()).toHaveTextContent("Waiting");
+      finish(source, "cell-saved");
+      expect(current()).toHaveTextContent("Waiting");
+    });
+
+    it("mentions a save only if it is slow, and never in the cell", async () => {
+      const { user, source, current } = open();
+      await user.keyboard("{ArrowRight}");
+      await editStatus(user, "Waiting");
+      const content = current()?.innerHTML;
+      expect(screen.queryByText("Saving")).not.toBeInTheDocument();
+      expect(await screen.findByText("Saving", {}, { timeout: 2_000 })).toBeInTheDocument();
+      expect(current()?.innerHTML).toBe(content);
+      finish(source, "cell-saved");
+      expect(screen.queryByText("Saving")).not.toBeInTheDocument();
+      expect(screen.getByText("Saved: Status")).toBeInTheDocument();
+      expect(current()?.innerHTML).toBe(content);
+    });
+
+    it("marks a value that is not saved, and saves the same value again on request", async () => {
+      const { user, source, current } = open();
+      await user.keyboard("{ArrowRight}");
+      await editStatus(user, "Waiting");
+      const failed = source.last("edit-cell").requestId;
+      finish(source, "cell-save-failed");
+      expect(current()).toHaveTextContent("Waiting");
+      expect(current()).toHaveAttribute("aria-invalid", "true");
+      expect(screen.getByText("Not saved: Status")).toBeInTheDocument();
+      await user.keyboard("{F2}{Enter}");
+      expect(source.last("edit-cell")).toMatchObject({ value: text("Waiting") });
+      expect(source.last("edit-cell").requestId).not.toBe(failed);
+      finish(source, "cell-saved");
+      expect(current()).not.toHaveAttribute("aria-invalid");
+      expect(screen.queryByText("Not saved: Status")).not.toBeInTheDocument();
     });
 
     it("saves nothing after Escape or without a change", async () => {

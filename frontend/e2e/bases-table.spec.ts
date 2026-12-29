@@ -25,6 +25,45 @@ const currentCell = (page: Page) =>
     };
   });
 
+/** Records the content of the current cell in each frame, until `stopRecording`. */
+const startRecording = (page: Page) =>
+  page.evaluate(() => {
+    const id = document.querySelector("[aria-activedescendant]")?.getAttribute("aria-activedescendant") ?? "";
+    const frames = new Set<string>();
+    const recorder = { frames, active: true };
+    Object.assign(window, { cellRecorder: recorder });
+    const record = () => {
+      const cell = document.getElementById(id);
+      if (cell) {
+        const range = document.createRange();
+        range.selectNodeContents(cell);
+        const { left, right, top, bottom } = range.getBoundingClientRect();
+        const opacities = [cell, ...cell.querySelectorAll("*")].map((element) => getComputedStyle(element).opacity);
+        frames.add(JSON.stringify({ left, right, top, bottom, opacities, content: cell.innerHTML }));
+      }
+      if (recorder.active) requestAnimationFrame(record);
+    };
+    record();
+  });
+const stopRecording = (page: Page) =>
+  page.evaluate(() => {
+    const { cellRecorder } = window as unknown as { cellRecorder: { frames: Set<string>; active: boolean } };
+    cellRecorder.active = false;
+    return [...cellRecorder.frames].map((frame) => JSON.parse(frame) as { left: number; right: number; top: number });
+  });
+
+/** One column for each type. `null` changes a checkbox. The other values are saved with Enter. */
+const EDITS = [
+  { column: "Status", value: "Reviewed" },
+  { column: "Due", value: "2031-05-17" },
+  { column: "Done", value: null },
+  { column: "Tags", value: "new", isList: true },
+  { column: "Budget", value: "4321" },
+  { column: "Owner", value: "New owner" },
+  { column: "Team", value: "New member", isList: true },
+  { column: "Next meeting", value: "2031-05-17T09:30" },
+];
+
 test.describe("Bases table", () => {
   test("keeps the current cell visible with 20,000 rows, with the keyboard only", async ({ page }) => {
     await openTable(page, 20_000);
@@ -49,6 +88,61 @@ test.describe("Bases table", () => {
     await expect(page.getByText("New results")).toBeVisible();
     await page.keyboard.press("Control+z");
     await expect.poll(async () => (await currentCell(page)).text).toBe(before);
+    await expect(page.getByText("New results")).toBeHidden();
+  });
+
+  test("does not move or fade the content of a cell while it saves", async ({ page }) => {
+    test.setTimeout(90_000);
+    await openTable(page, 50);
+    await page.getByRole("button", { name: "Active", exact: false }).first().click();
+    await page.getByRole("menuitem", { name: "All columns" }).click();
+    const grid = page.getByRole("grid");
+    await expect(grid).toBeFocused();
+    await page.getByRole("button", { name: "Slow saves" }).click();
+    await grid.focus();
+    for (const { column, value, isList } of EDITS) {
+      await test.step(column, async () => {
+        const index = await grid.getByRole("columnheader", { name: column, exact: true }).getAttribute("aria-colindex");
+        await page.keyboard.press("Home");
+        for (let step = 1; step < Number(index); step += 1) await page.keyboard.press("ArrowRight");
+        await expect.poll(async () => (await currentCell(page)).column).toBe(index);
+        await startRecording(page);
+        const [before] = await stopRecording(page);
+
+        if (value === null) {
+          await page.keyboard.press("Space");
+        } else {
+          await page.keyboard.press("F2");
+          const input = page.getByLabel(`Edit ${column}`, { exact: true });
+          await input.fill(value);
+          await input.press("Enter");
+          if (isList) await input.press("Enter");
+          await expect(input).toBeHidden();
+        }
+        await startRecording(page);
+        await expect(page.getByText("Saving", { exact: true })).toBeVisible();
+        await expect(page.getByText("Saving", { exact: true })).toBeHidden();
+        const frames = await stopRecording(page);
+        expect(frames).toHaveLength(1);
+        expect(frames[0]?.top).toBe(before?.top);
+        // Numbers align at the end.
+        const edge = column === "Budget" ? "right" : "left";
+        expect(frames[0]?.[edge]).toBeCloseTo(before?.[edge] ?? 0, 1);
+      });
+    }
+  });
+
+  test("changes a checkbox again while the first change saves", async ({ page }) => {
+    const grid = await openTable(page, 50);
+    await page.getByRole("button", { name: "Slow saves" }).click();
+    const checkbox = grid.locator(".base-check").first();
+    const before = await checkbox.getAttribute("aria-label");
+    await checkbox.click();
+    await expect(checkbox).not.toHaveAttribute("aria-label", before ?? "");
+    await checkbox.click();
+    await expect(checkbox).toHaveAttribute("aria-label", before ?? "");
+    await expect(page.getByText("Saved: Done")).toBeAttached();
+    await expect(checkbox).toHaveAttribute("aria-label", before ?? "");
   });
 
   test("leaves space for other columns on a narrow screen and shows all properties of a row", async ({ page }) => {
@@ -58,6 +152,18 @@ test.describe("Bases table", () => {
     expect(name?.width).toBeLessThanOrEqual(360 * 0.45);
     await page.locator(".base-row:not(.base-group)").first().click();
     await expect(page.getByRole("button", { name: "Open note" })).toBeVisible();
+
+    const done = page.getByRole("button", { name: /^Edit Done:/ });
+    // Waits until the sheet has stopped moving.
+    await done.click({ trial: true });
+    const box = await done.boundingBox();
+    const before = await done.textContent();
+    await done.click();
+    await expect(done).not.toHaveText(before ?? "");
+    expect(await done.boundingBox()).toEqual(box);
+    await done.click();
+    await expect(done).toHaveText(before ?? "");
+
     await page.keyboard.press("Escape");
     await expect(page.getByRole("button", { name: "Open note" })).toBeHidden();
     await expect(grid).toBeVisible();

@@ -1,16 +1,28 @@
+import { CellSaveQueue } from "../cellSaveQueue";
 import type { BaseResponse } from "../protocol";
-import { GeneratedBase, type PreviewRequest } from "./generatedBase";
+import { GeneratedBase, type PreviewRequest, type SaveMode } from "./generatedBase";
 
-const SAVE_DELAY_MS = 500;
+/** A save on the demo share takes about 30 ms. */
+const SAVE_MS = { normal: 30, slow: 2_000, failing: 300 } as const satisfies Record<SaveMode, number>;
 const PROGRESS_STEPS = 20;
 
 let options = { rows: 0, readingSeconds: 0 };
 let base: GeneratedBase | null = null;
-/** Runs one request after another, as the real worker does for cell edits. */
+let saveMode: SaveMode = "normal";
+/** Requests run one after another. They only need the memory, so they do not wait for saves. */
 let queue = Promise.resolve();
 
 const send = (response: BaseResponse) => postMessage(response);
 const wait = (milliseconds: number) => new Promise<void>((resolve) => setTimeout(resolve, milliseconds));
+
+const saves = new CellSaveQueue(
+  async () => {
+    const mode = saveMode;
+    await wait(SAVE_MS[mode]);
+    if (mode === "failing") throw new Error("Preview: simulated failure");
+  },
+  (requestIds, saved) => send({ type: saved ? "cell-saved" : "cell-save-failed", requestIds })
+);
 
 async function handle(request: PreviewRequest): Promise<void> {
   switch (request.type) {
@@ -35,10 +47,14 @@ async function handle(request: PreviewRequest): Promise<void> {
       send({ type: "result", requestId: null, result });
       return;
     }
+    case "preview-saves":
+      saveMode = request.mode;
+      return;
     case "edit-cell": {
-      await wait(SAVE_DELAY_MS);
-      const saved = base?.edit(request.rowId, request.columnId, request.value);
-      if (saved) send({ type: "cell-saved", requestId: request.requestId, ...saved });
+      const changed = base?.edit(request.rowId, request.columnId, request.value);
+      if (!changed) throw new Error("The edited cell does not exist.");
+      send({ type: "cell-changed", requestId: request.requestId, ...changed });
+      saves.add(request);
     }
   }
 }

@@ -88,15 +88,23 @@ export type BaseResponse =
   | { type: "failed" }
   /** `requestId` is `null` if the data changed without a request from the table. */
   | { type: "result"; requestId: number | null; result: BaseResult }
-  /** `orderChanged` is true if the order, the group, or the filter result is now different. */
+  /**
+   * Answers an edit immediately, before it is saved. `row` contains the new values of formulas. `orderChanged` is true
+   * if the order, a group, or the filter result that the table shows is now out of date.
+   */
   | {
-      type: "cell-saved";
+      type: "cell-changed";
       requestId: number;
       row: BaseRow;
       groups: readonly BaseGroup[] | null;
       summaries: BaseSummaries;
       orderChanged: boolean;
-    };
+    }
+  /** One save can include several edits of the same cell. */
+  | { type: "cell-saved" | "cell-save-failed"; requestIds: readonly number[] };
+
+/** Identifies a cell, independent of its position in the table. */
+export const cellKey = (rowId: string, columnId: string): string => `${columnId}\n${rowId}`;
 
 export interface BaseDataSource {
   post(request: BaseRequest): void;

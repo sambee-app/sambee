@@ -2393,7 +2393,9 @@
     },
     "edit": {
       "label": "{{column}} を編集",
+      "saving": "保存中",
       "saved": "保存しました: {{column}}",
+      "notSaved": "保存できませんでした: {{column}}",
       "readOnlyFile": "{{column}} はファイルの情報です。ここでは変更できません。",
       "readOnlyFormula": "{{column}} は数式です。数式が使用するプロパティを変更してください。"
     },

@@ -631,7 +631,7 @@ A cell edit changes one property of one note. It saves immediately, without a **
 - Notes with invalid YAML, or that are not UTF-8
 - All cells during **Edit view**, or if the user cannot write to the connection
 
-An editable current cell shows a small edit symbol. If the user tries to edit a read-only cell, Sambee says why.
+The current cell shows no edit symbol, because `F2`, `Enter`, a double-click, and **Edit cell** in the menu are sufficient. If the user tries to edit a read-only cell, Sambee says why.
 
 | Type | Editor |
 |---|---|
@@ -664,11 +664,14 @@ Other keys do not start editing, so an accidental key press cannot change a note
 4. Write the note, and release the lock.
 5. Update the record in the cache and run the query again.
 
-- Show the new value immediately, with a small saving indicator. Save one cell at a time, in the order of the edits.
+- **"Changed" and "saved" are separate.** The worker changes its data in memory and answers immediately. The save runs in the background, so the user can continue, also in the same cell.
+- Save one cell at a time, in the order of the edits. If the user changes a cell again while its save waits, write only the last value.
+- Keep values that are not saved yet separate from the rows of the worker, so that new data cannot hide them.
+- **The save state never moves or fades the content of a cell.** After 1 second, the view bar shows "Saving". A failed save marks the cell only with a color and an outline, and the view bar shows "Not saved" with the column name.
 - Values, formulas, and summaries change immediately. **Rows do not move or disappear.** If the order, group, or filter result changed, show "New results" with **Update**, as for other new data.
 - If a save fails, keep the input in the cell and show the cause with **Retry** and **Discard**. Closing the base waits for a running save, and asks the leave question if a save failed.
 - `Ctrl+Z` uses the same steps, also removes a property that the edit added, and works until the base closes.
-- Announce "saved" and errors to screen readers, and mark read-only cells with `aria-readonly`.
+- Announce "saved" only to screen readers, because the table already shows the new value. Announce errors to screen readers, and mark read-only cells with `aria-readonly`.
 
 **Known limit:** the edit lock stops other Sambee users, but not Obsidian or other programs. If such a program saves between step 2 and step 4, its change is lost. This time is short, but not zero. Measure it in this stage.
 

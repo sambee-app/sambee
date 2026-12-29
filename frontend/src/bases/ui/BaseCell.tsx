@@ -6,7 +6,7 @@ import { countFittingChips, type TextMeasurer } from "./tableModel";
 
 /** The table handles all clicks in one place. This attribute tells it which part of a cell was clicked. */
 export const CELL_ACTION_ATTRIBUTE = "data-cell-action";
-export type CellAction = "open" | "follow" | "toggle" | "edit";
+export type CellAction = "open" | "follow" | "toggle";
 const cellAction = (action: CellAction) => ({ [CELL_ACTION_ATTRIBUTE]: action });
 
 function highlight(text: string, search: string): ReactNode {

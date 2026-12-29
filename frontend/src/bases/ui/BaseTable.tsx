@@ -25,10 +25,10 @@ import { BASE_TABLE_SHORTCUTS } from "../../config/keyboardShortcuts";
 import { matchesKeyboardShortcut } from "../../hooks/useKeyboardShortcuts";
 import { useSambeeTheme } from "../../theme";
 import { formatLocalizedNumber } from "../../utils/localeFormatting";
-import type { BaseColumn, BaseGroup, BaseRow, BaseSummaries, SortKey } from "../protocol";
+import { type BaseColumn, type BaseGroup, type BaseRow, type BaseSummaries, cellKey, type SortKey } from "../protocol";
 import type { CellFormatter, CellValue } from "../values";
 import { BaseCellContent, CELL_ACTION_ATTRIBUTE, type CellAction } from "./BaseCell";
-import { type AfterEdit, BaseCellEditor } from "./BaseCellEditor";
+import { type AfterEdit, BaseCellEditor, toggledCheckbox } from "./BaseCellEditor";
 import { BASE_TABLE } from "./tableConstants";
 import {
   clampColumnWidth,
@@ -79,8 +79,8 @@ export interface BaseTableProps {
   search: string;
   format: CellFormatter;
   measure: TextMeasurer;
-  /** Keys of cells that are not saved yet. See `cellKey`. */
-  savingCells: ReadonlySet<string>;
+  /** Keys of cells with a failed save. See `cellKey`. */
+  failedCells: ReadonlyMap<string, unknown>;
   active: CellPosition;
   /** Tapping a row opens its details instead of selecting a cell. */
   opensRowOnTap: boolean;
@@ -98,12 +98,10 @@ export interface BaseTableProps {
   onMenu: (request: TableMenuRequest) => void;
 }
 
-export const cellKey = (rowId: string, columnId: string): string => `${columnId}\n${rowId}`;
 export const isEditableColumn = (column: BaseColumn): boolean => column.source === "note";
 
 const EXPAND_PATH = "M7 10l5 5 5-5z";
 const SORT_PATH = "M4 12l1.41 1.41L11 7.83V20h2V7.83l5.58 5.59L20 12l-8-8z";
-const EDIT_PATH = "M3 17.25V21h3.75L17.81 9.94l-3.75-3.75zM20.71 7.04a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75z";
 
 const cellClass = (column: BaseColumn, index: number, ...states: (string | false)[]) =>
   ["base-cell", `base-cell-${index === 0 ? "name" : column.type}`, index === 0 && "base-cell-sticky", ...states].filter(Boolean).join(" ");
@@ -145,7 +143,7 @@ interface BodyRowProps {
   widths: readonly number[];
   activeColumn: number | null;
   editing: EditingState | null;
-  savingCells: ReadonlySet<string>;
+  failedCells: ReadonlyMap<string, unknown>;
   search: string;
   format: CellFormatter;
   measure: TextMeasurer;
@@ -167,7 +165,7 @@ const BodyRow = memo(function BodyRow({
   widths,
   activeColumn,
   editing,
-  savingCells,
+  failedCells,
   search,
   format,
   measure,
@@ -190,7 +188,7 @@ const BodyRow = memo(function BodyRow({
         const value = row.cells[index] ?? null;
         const isActive = activeColumn === index;
         const isEditing = editing?.column === index;
-        const isSaving = savingCells.size > 0 && savingCells.has(cellKey(row.id, column.id));
+        const isFailed = failedCells.size > 0 && failedCells.has(cellKey(row.id, column.id));
         const editable = isEditableColumn(column);
         return (
           <div
@@ -199,7 +197,7 @@ const BodyRow = memo(function BodyRow({
             role={index === 0 ? "rowheader" : "gridcell"}
             aria-colindex={index + 1}
             aria-readonly={!editable}
-            aria-busy={isSaving || undefined}
+            aria-invalid={isFailed || undefined}
             data-item={item}
             data-column={index}
             className={cellClass(
@@ -207,7 +205,7 @@ const BodyRow = memo(function BodyRow({
               index,
               isActive && "base-cell-active",
               isEditing && "base-cell-editing",
-              isSaving && "base-cell-saving"
+              isFailed && "base-cell-failed"
             )}
             style={style}
           >
@@ -216,23 +214,15 @@ const BodyRow = memo(function BodyRow({
                 <BaseCellEditor column={column} value={value} suggestions={editing.suggestions} onCommit={onCommit} onCancel={onCancel} />
               </div>
             ) : (
-              <>
-                <BaseCellContent
-                  value={value}
-                  isName={index === 0}
-                  width={widths[index] ?? 0}
-                  lines={lines}
-                  search={search}
-                  format={format}
-                  measure={measure}
-                />
-                {isSaving && <span className="base-spinner" aria-hidden="true" />}
-                {isActive && editable && !isSaving && column.type !== "checkbox" && (
-                  <svg className="base-edit-hint" viewBox="0 0 24 24" aria-hidden="true" {...{ [CELL_ACTION_ATTRIBUTE]: "edit" }}>
-                    <path d={EDIT_PATH} />
-                  </svg>
-                )}
-              </>
+              <BaseCellContent
+                value={value}
+                isName={index === 0}
+                width={widths[index] ?? 0}
+                lines={lines}
+                search={search}
+                format={format}
+                measure={measure}
+              />
             )}
           </div>
         );
@@ -302,7 +292,7 @@ export const BaseTable = forwardRef<BaseTableHandle, BaseTableProps>(function Ba
     search,
     format,
     measure,
-    savingCells,
+    failedCells,
     active,
     opensRowOnTap,
   } = props;
@@ -403,10 +393,10 @@ export const BaseTable = forwardRef<BaseTableHandle, BaseTableProps>(function Ba
       props.onEditRefused(column);
       return;
     }
-    if (savingCells.has(cellKey(row.id, column.id))) return;
     const value = row.cells[position.column] ?? null;
-    if (value?.type === "checkbox" || (value === null && column.type === "checkbox")) {
-      props.onEdit(row, position.column, { type: "checkbox", value: !(value?.value ?? false) });
+    const toggled = toggledCheckbox(column, value);
+    if (toggled) {
+      props.onEdit(row, position.column, toggled);
       return;
     }
     props.onActiveChange(position);
@@ -538,7 +528,6 @@ export const BaseTable = forwardRef<BaseTableHandle, BaseTableProps>(function Ba
       case "follow":
         return activate(position);
       case "toggle":
-      case "edit":
         return startEditing(position);
     }
   };
@@ -718,7 +707,7 @@ export const BaseTable = forwardRef<BaseTableHandle, BaseTableProps>(function Ba
               widths={widths}
               activeColumn={active.item === item ? active.column : null}
               editing={editing?.item === item ? editing : null}
-              savingCells={savingCells}
+              failedCells={failedCells}
               search={search}
               format={format}
               measure={measure}

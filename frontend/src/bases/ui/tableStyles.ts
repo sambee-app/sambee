@@ -115,29 +115,11 @@ export function getBaseTableStyles(theme: Theme, themeConfig: ThemeConfig): Syst
     "& .base-cell-checkbox": { justifyContent: "center" },
     "& .base-cell-active": { outline: `${ACTIVE_OUTLINE_PX}px solid ${alpha(accent, 0.45)}`, outlineOffset: -ACTIVE_OUTLINE_PX },
     "&:focus-visible .base-cell-active, &:focus .base-cell-active, &:focus-within .base-cell-active": { outlineColor: accent },
-    "& .base-cell-saving .base-text, & .base-cell-saving .base-chips, & .base-cell-saving .base-check": { opacity: 0.6 },
-    "& .base-spinner": {
-      flexShrink: 0,
-      width: 12,
-      height: 12,
-      marginInlineStart: "auto",
-      borderRadius: "50%",
-      border: `2px solid ${alpha(accent, 0.3)}`,
-      borderTopColor: accent,
-      animation: "base-spin 800ms linear infinite",
-      "@media (prefers-reduced-motion: reduce)": { animation: "none" },
-    },
-    "@keyframes base-spin": { to: { transform: "rotate(360deg)" } },
-    "& .base-edit-hint": {
-      // In the padding of the cell, so that the current cell does not cut more text than the other cells.
-      position: "absolute",
-      insetInlineEnd: 1,
-      top: 1,
-      width: 13,
-      height: 13,
-      color: accent,
-      fill: "currentColor",
-      cursor: "pointer",
+    // States of a cell use only colors and outlines. They must never move the content.
+    "& .base-cell-failed": {
+      outline: `${ACTIVE_OUTLINE_PX}px dashed ${palette.error.main}`,
+      outlineOffset: -ACTIVE_OUTLINE_PX,
+      backgroundImage: tint(alpha(palette.error.main, 0.12)),
     },
 
     "& .base-header .base-cell": { gap: "4px", cursor: "pointer" },

@@ -198,6 +198,8 @@ export class GeneratedBase {
   private revision = 1;
   private sentViewId = "";
   private shownRows: { row: number; keys: string }[] = [];
+  /** Rows that an edit gave another position than the table shows. */
+  private readonly movedRows = new Set<number>();
 
   constructor(
     count: number,
@@ -231,6 +233,7 @@ export class GeneratedBase {
     }
     this.sortRows(order, view, sort);
     this.shownRows = order.map((row) => ({ row, keys: this.sortKeys(row, view, sort) }));
+    this.movedRows.clear();
     const groups = view.groupBy ? this.groupRows(order, view) : null;
     if (this.sentViewId !== view.id) this.revision += 1;
     this.query = query;
@@ -259,7 +262,7 @@ export class GeneratedBase {
     rowId: string,
     columnId: string,
     value: CellValue
-  ): Omit<Extract<BaseResponse, { type: "cell-saved" }>, "type" | "requestId"> | null {
+  ): Omit<Extract<BaseResponse, { type: "cell-changed" }>, "type" | "requestId"> | null {
     const index = this.rows.findIndex((cells) => this.rowId(cells) === rowId);
     const cells = this.rows[index];
     const column = COLUMNS.findIndex(({ id }) => id === columnId);
@@ -272,6 +275,8 @@ export class GeneratedBase {
     const view = this.viewOf(this.query);
     const sort = this.query.sort ?? view.sort;
     const shown = this.shownRows.find(({ row }) => row === index);
+    if (shown && shown.keys !== this.sortKeys(index, view, sort)) this.movedRows.add(index);
+    else this.movedRows.delete(index);
     const order = this.shownRows.map(({ row }) => row);
     // The rows stay in their groups until the user updates the results.
     const groups = view.groupBy && this.lastGroups ? this.summarizeGroups(order, this.lastGroups, view) : null;
@@ -279,7 +284,7 @@ export class GeneratedBase {
       row: this.toRow(index, this.columnIndexes(view)),
       groups,
       summaries: this.summarize(order, view),
-      orderChanged: shown !== undefined && shown.keys !== this.sortKeys(index, view, sort),
+      orderChanged: this.movedRows.size > 0,
     };
   }
 
@@ -390,5 +395,11 @@ function summarizeValues(kind: SummaryKind, values: readonly CellValue[]): CellV
   return { type: "number", value: kind === "sum" ? sum : Math.round((sum / numbers.length) * 100) / 100 };
 }
 
+export type SaveMode = "normal" | "slow" | "failing";
+
 /** Additional messages that only the preview page sends. */
-export type PreviewRequest = BaseRequest | { type: "preview-options"; rows: number; readingSeconds: number } | { type: "preview-change" };
+export type PreviewRequest =
+  | BaseRequest
+  | { type: "preview-options"; rows: number; readingSeconds: number }
+  | { type: "preview-saves"; mode: SaveMode }
+  | { type: "preview-change" };

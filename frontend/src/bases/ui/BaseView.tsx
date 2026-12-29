@@ -36,7 +36,7 @@ import type { BaseColumn, BaseDataSource, BaseRow, SortKey } from "../protocol";
 import { type CellValue, createCellFormatter } from "../values";
 import { BaseRowSheet } from "./BaseRowSheet";
 import { BaseTable, type BaseTableHandle, type CellPosition, isEditableColumn, type TableMenuRequest } from "./BaseTable";
-import { BASE_TABLE, LOADING_INDICATOR_DELAY_MS, ROW_LINES } from "./tableConstants";
+import { BASE_TABLE, LOADING_INDICATOR_DELAY_MS, ROW_LINES, SAVING_INDICATOR_DELAY_MS } from "./tableConstants";
 import {
   buildTableItems,
   clampColumnWidth,
@@ -88,16 +88,14 @@ export function BaseView({ filename, source, onClose, onOpenNote }: BaseViewProp
   const focusTableAfterMenu = useRef(false);
   const viewMenuScope = useKeyboardShortcutScope(viewMenuAnchor !== null);
   const [message, setMessage] = useState("");
+  const [savedMessage, setSavedMessage] = useState("");
   const data = useBaseData({
     source,
-    onCellSaved: (columnId) => {
-      const column = columns.find(({ id }) => id === columnId);
-      if (column) setMessage(t("bases.edit.saved", { column: column.label }));
-    },
+    onCellSaved: (column) => setSavedMessage(t("bases.edit.saved", { column })),
   });
   const { view, base } = data;
   const columns = view?.settings.columns ?? [];
-  const rows = view?.rows ?? [];
+  const { rows, unsaved } = data;
   const result = view?.result;
 
   const [viewId, setViewId] = useState<string | null>(null);
@@ -153,6 +151,15 @@ export function BaseView({ filename, source, onClose, onOpenNote }: BaseViewProp
     const timer = setTimeout(() => setShowLoading(true), LOADING_INDICATOR_DELAY_MS);
     return () => clearTimeout(timer);
   }, [data.loading]);
+
+  const failedCells = useMemo(() => new Map([...unsaved].filter(([, { failed }]) => failed)), [unsaved]);
+  const isSaving = unsaved.size > failedCells.size;
+  const [showSaving, setShowSaving] = useState(false);
+  useEffect(() => {
+    if (!isSaving) return setShowSaving(false);
+    const timer = setTimeout(() => setShowSaving(true), SAVING_INDICATOR_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [isSaving]);
 
   const hasTable = view !== null;
   useEffect(() => {
@@ -212,6 +219,8 @@ export function BaseView({ filename, source, onClose, onOpenNote }: BaseViewProp
     const column = columns[index];
     if (!column) return;
     data.markUserWork();
+    // The same text again is not announced, for example for two edits in the same column.
+    setSavedMessage("");
     data.editCell(row.id, index, column.id, value);
   };
   const refuseEdit = (column: BaseColumn) =>
@@ -279,6 +288,9 @@ export function BaseView({ filename, source, onClose, onOpenNote }: BaseViewProp
       : data.loading
         ? t("bases.opening")
         : "";
+  const lastFailed = [...failedCells.values()].at(-1);
+  const saveNotice = lastFailed ? t("bases.edit.notSaved", { column: lastFailed.columnLabel }) : showSaving ? t("bases.edit.saving") : "";
+  const notice = message || saveNotice;
   const emptyMessage =
     view && resultCount === 0 && !data.loading ? (search ? t("bases.states.noMatches", { search }) : t("bases.states.filtered")) : null;
   const sheetRow = rows.find(({ id }) => id === sheetRowId) ?? null;
@@ -383,8 +395,8 @@ export function BaseView({ filename, source, onClose, onOpenNote }: BaseViewProp
             </Button>
           </Box>
         )}
-        <Typography role="status" variant="body2" noWrap sx={{ flex: 1, minWidth: 0, ...(isPhone && !message ? visuallyHidden : {}) }}>
-          {message}
+        <Typography role="status" variant="body2" noWrap sx={{ flex: 1, minWidth: 0, ...(isPhone && !notice ? visuallyHidden : {}) }}>
+          {notice}
         </Typography>
         {searchOpen && (
           <InputBase
@@ -444,6 +456,10 @@ export function BaseView({ filename, source, onClose, onOpenNote }: BaseViewProp
             {status}
           </Typography>
         )}
+        {/* The table shows the new value, so a visible message for each save is not necessary. */}
+        <Box role="status" sx={visuallyHidden}>
+          {savedMessage}
+        </Box>
         {/* Progress steps are too many to announce. */}
         <Box role="status" sx={visuallyHidden}>
           {!data.loading && status}
@@ -471,7 +487,7 @@ export function BaseView({ filename, source, onClose, onOpenNote }: BaseViewProp
             search={search.trim().toLowerCase()}
             format={format}
             measure={measure}
-            savingCells={data.savingCells}
+            failedCells={failedCells}
             active={active}
             opensRowOnTap={isPhone}
             onActiveChange={moveActive}
@@ -560,7 +576,7 @@ export function BaseView({ filename, source, onClose, onOpenNote }: BaseViewProp
         row={sheetRow}
         rows={rows}
         columns={columns}
-        savingCells={data.savingCells}
+        failedCells={failedCells}
         format={format}
         onClose={() => setSheetRowId(null)}
         onOpenRow={(row) => {

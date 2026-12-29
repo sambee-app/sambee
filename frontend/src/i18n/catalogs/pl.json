@@ -2507,7 +2507,9 @@
     },
     "edit": {
       "label": "Edytuj: {{column}}",
+      "saving": "Zapisywanie",
       "saved": "Zapisano: {{column}}",
+      "notSaved": "Nie zapisano: {{column}}",
       "readOnlyFile": "{{column}} pochodzi z pliku. Nie można tego tutaj zmienić.",
       "readOnlyFormula": "{{column}} to formuła. Zmień właściwości, których używa."
     },

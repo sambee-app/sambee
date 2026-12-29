@@ -3,17 +3,17 @@ import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { KEYBOARD_SHORTCUT_SCOPE_ATTRIBUTE, useKeyboardShortcutScope } from "../../hooks/useKeyboardShortcuts";
 import { TOUCH_TARGET_MIN_SIZE_PX } from "../../theme/constants";
-import type { BaseColumn, BaseRow } from "../protocol";
+import { type BaseColumn, type BaseRow, cellKey } from "../protocol";
 import type { CellFormatter, CellValue } from "../values";
-import { BaseCellEditor } from "./BaseCellEditor";
-import { cellKey, isEditableColumn } from "./BaseTable";
+import { BaseCellEditor, toggledCheckbox } from "./BaseCellEditor";
+import { isEditableColumn } from "./BaseTable";
 import { columnSuggestions } from "./tableModel";
 
 interface BaseRowSheetProps {
   row: BaseRow | null;
   rows: readonly BaseRow[];
   columns: readonly BaseColumn[];
-  savingCells: ReadonlySet<string>;
+  failedCells: ReadonlyMap<string, unknown>;
   format: CellFormatter;
   onClose: () => void;
   onOpenRow: (row: BaseRow) => void;
@@ -21,7 +21,7 @@ interface BaseRowSheetProps {
 }
 
 /** All properties of a note, for screens that are too narrow for the complete table. */
-export function BaseRowSheet({ row, rows, columns, savingCells, format, onClose, onOpenRow, onEdit }: BaseRowSheetProps) {
+export function BaseRowSheet({ row, rows, columns, failedCells, format, onClose, onOpenRow, onEdit }: BaseRowSheetProps) {
   const { t, i18n } = useTranslation();
   const [editing, setEditing] = useState<number | null>(null);
   const scope = useKeyboardShortcutScope(row !== null);
@@ -72,10 +72,12 @@ export function BaseRowSheet({ row, rows, columns, savingCells, format, onClose,
           columns.map((column, index) => {
             if (index === 0) return null;
             const value = current.cells[index] ?? null;
-            const editable = isEditableColumn(column) && !savingCells.has(cellKey(current.id, column.id));
+            const editable = isEditableColumn(column);
+            const failed = failedCells.has(cellKey(current.id, column.id));
             const text = displayText(value);
             const startEdit = () => {
-              if (value?.type === "checkbox") onEdit(current, index, { type: "checkbox", value: !value.value });
+              const toggled = toggledCheckbox(column, value);
+              if (toggled) onEdit(current, index, toggled);
               else setEditing(index);
             };
             return (
@@ -101,7 +103,12 @@ export function BaseRowSheet({ row, rows, columns, savingCells, format, onClose,
                     <Button
                       fullWidth
                       onClick={startEdit}
-                      aria-label={`${t("bases.edit.label", { column: column.label })}: ${text}`}
+                      aria-label={[
+                        `${t("bases.edit.label", { column: column.label })}: ${text}`,
+                        failed && t("bases.edit.notSaved", { column: column.label }),
+                      ]
+                        .filter(Boolean)
+                        .join(". ")}
                       sx={{
                         minHeight: TOUCH_TARGET_MIN_SIZE_PX,
                         justifyContent: "flex-start",
@@ -113,6 +120,7 @@ export function BaseRowSheet({ row, rows, columns, savingCells, format, onClose,
                         mx: -1,
                         px: 1,
                         overflowWrap: "anywhere",
+                        ...(failed && { outline: "2px dashed", outlineColor: "error.main", outlineOffset: -2 }),
                       }}
                     >
                       {text}
