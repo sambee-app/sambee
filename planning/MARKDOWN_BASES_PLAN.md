@@ -29,7 +29,8 @@ Status: approved direction, not started.
 | Notes in the table | Read-only |
 | Changing a base | In an edit mode, with the same rules as the Markdown editor |
 | Commands | Add property, tag, and alias through `Ctrl+P`. There is no `Ctrl+;` shortcut. |
-| macOS | The first release does not open bases on macOS local drives. SMB shares work on a Mac. |
+| macOS | Local drives on a Mac are not supported. SMB shares work on a Mac. |
+| File time | The modified time finds changed notes. The created time is only a value for bases that use `file.ctime`. |
 
 ### Not in scope
 
@@ -128,7 +129,7 @@ The last record of each stream says if the result is complete, or why not.
 - For each path in a read request, do the same path and link checks as for the list. Accept only `.md` files.
 - Take the file facts before the text. If the note changes during the read, the next update finds it.
 - Share read, write, and delete access while a note is open, so other programs can save.
-- The created time can be missing.
+- Use the modified time and the size to find changes. Never use the created time for this. It can be missing, and a copy or restore can change it.
 - A note that cannot be read is in the result with an error. It does not stop the update.
 - If a parent folder denies access, the request fails with a clear error.
 - If a subfolder denies access, the list names it and continues. The list can still be complete, and the cache removes the records in this folder. After any other folder error, the list is incomplete.
@@ -248,7 +249,7 @@ If an update stops, the saved records stay. The next update continues from there
 
 ### Open a note and return
 
-- Select the name, or press `Enter`, to open the note. Double-click a row to do the same. The behavior of a single click is an [open decision](#open-decisions).
+- Select the name, or press `Enter`, to open the note. Double-click a row to do the same. The behavior of one click on another cell is an [open decision](#open-decisions).
 - Close and Back return to the base with the same view, scroll position, focused row, search, and sort.
 - Extend `ViewerOrigin` in [types.ts](../frontend/src/pages/FileBrowser/types.ts) with the base as return target. Links from one note to another pass it on. Keep the view state in memory next to the records.
 - If the user saved the note, the table shows the new values on return. If the note is no longer in the results, move the focus to the nearest row.
@@ -286,7 +287,7 @@ Each state says what happened and what the user can do.
 | Connection lost | "The connection was lost. These results are from 14:32." | Retry |
 | Too many requests | "Waiting for another base to finish reading notes." | Cancel |
 | Old Companion | "Update Sambee Companion to open bases on local drives." | Open download |
-| macOS local drive | "Sambee cannot open bases on local drives on a Mac yet. Bases on SMB shares work." | Open as text |
+| macOS local drive | "Sambee cannot open bases on local drives on a Mac. Bases on SMB shares work." | Open as text |
 | Other layout | "Sambee shows this Cards view as a table." | - |
 
 ### Keyboard
@@ -398,9 +399,35 @@ note: |
 - Measure the list and the reads separately, with 1,000 and 5,000 notes in nested folders, on SMB and on a local drive, with the safe read method. Repeat the SMB test with added network delay, and with requests from several accounts.
 - Measure the time to load 5,000 and 20,000 records, and 100,000 file facts, from IndexedDB.
 - Browsing and file search must stay usable during an update.
+- Do the [file operation review](#file-operation-review).
 - Confirm the limits. Remove all test notes from the demo share.
 
-**Exit:** the prototype is approved. If one of these is not true without added delay, choose **one** optimization before Phase 3: the first opening with 1,000 notes takes 10 seconds at most, and 5,000 notes from the cache meet the [performance target](#performance-targets).
+**Exit:** the prototype is approved. The read method for Phase 3 is chosen from the measurements. Without added delay, the first opening with 1,000 notes takes 10 seconds at most, and 5,000 notes from the cache meet the [performance target](#performance-targets).
+
+#### File operation review
+
+Bases read many small files. This shows costs that are easy to miss when a user opens one file. Use it to find slow or wasteful steps in the shared file code, for SMB and local drives.
+
+**Measure for each file:** the number of network requests or system calls, and the time to list, wait, open, check, read, close, send, and parse. Extend the request counter `SmbDirectoryIo` in [directory_traversal.py](../backend/app/services/directory_traversal.py) for this. Compare the safe read with a normal read.
+
+**First candidates.** They come from reading the code. They are not measured yet.
+
+| Candidate | Today | Possible improvement |
+|---|---|---|
+| Safe read of a small SMB file | At least 6 requests, one after the other: check the parent folder, open, check the file ID, check the parent folder again, read, close. A normal read needs 3. | One combined request, as `SmbCompoundDirectoryReader` already does for folders. Keep the same safety checks. |
+| Size of SMB reads | A read asks for up to 4 MiB, also for a file of 1 KB. This can reserve up to 64 SMB credits and leave fewer for parallel requests. | Do not ask for more than the file size |
+| Threads in the backend | Open, each read, and close are separate jobs in a thread pool that other operations also use | One job for each small file |
+| File sharing | The safe open blocks delete and rename by other programs while the file is open | Also share delete access |
+| Result stream | Live search sends each result as a separate message | Send files in groups in the list request |
+| Companion | Not examined yet | Count the opens and checks for each file on Windows and Linux |
+
+**Rules:**
+
+- Improve the shared code, not a special path for notes, so that viewers, downloads, search, and copy can use it too.
+- Change one thing at a time, and measure before and after. Keep a change only if it helps.
+- Use a separate pull request for each change. Findings that bases do not need become separate tasks.
+- Add tests that check the number of requests for each file. Do not test the time, because it is different on each system.
+- Add the results to this table.
 
 ### Phase 1: Properties and viewer commands
 
@@ -438,7 +465,7 @@ note: |
 ### Phase 3: Open bases as tables
 
 1. Engine copy, then engine changes
-2. List and read requests in the backend and in Companion, with shared fixtures
+2. List and read requests in the backend and in Companion, with the read method from Phase 0 and shared fixtures
 3. Worker and note parser
 4. Note cache, with the update after a save, the rules to delete data, and **Clear stored note data**
 5. `base` viewer type in [FileTypeRegistry.ts](../frontend/src/utils/FileTypeRegistry.ts), [routing.ts](../frontend/src/pages/FileBrowser/routing.ts), and [viewerPreferences.ts](../frontend/src/pages/FileBrowser/viewerPreferences.ts)
@@ -474,7 +501,7 @@ This phase has only view mode. **Open as text** is always available. Register th
 | Phase | Effort | Risk | Main reason |
 |---|---|---|---|
 | Fix first | Small | Low | All Markdown parsers must use the same plugins |
-| 0 | Small to medium | Low | Prototype and measurements |
+| 0 | Medium | Low to medium | Prototype and measurements. A combined SMB read changes low-level code that other features use. |
 | 1 | Small to medium | Low | New viewer palette |
 | 2 | Medium | Low to medium | Different link rules, and authenticated images |
 | 3 | **Large** | **Medium to high** | Table quality, reading speed, the note cache, and two backends |
@@ -482,11 +509,12 @@ This phase has only view mode. **Open as text** is always available. Register th
 
 | Risk | Response |
 |---|---|
-| The first opening is slow in each browser | Show rows and progress early. Measure in Phase 0. Add one optimization only if the numbers show the need. |
+| The first opening is slow in each browser | Show rows and progress early. Reduce the cost of each file in the [file operation review](#file-operation-review). |
 | Updates load the file server | Read only new and changed notes. Strict limits. |
 | The cache shows wrong data | Each update compares all files. **Rebuild** reads everything again. Old rows always show the refresh indicator or their time. |
 | Note data stays on a shared computer | Separate data for each account, **Clear stored note data**, and clear documentation |
 | The table is not good enough | Approved prototype before Phase 3 |
+| A faster read weakens the link and path checks | Keep the existing safety tests, and run them for the old and the new method |
 | Users want a temporary filter | Collect feedback after Phase 4 |
 | Obsidian changes the format | Record the supported version. Keep unknown settings. |
 | We own about 2,500 lines of engine code | Keep it separate, with its tests |
@@ -513,6 +541,7 @@ Use the `docs-update` skill. Put the text in the version that first includes the
 | Phase | Documentation |
 |---|---|
 | Fix first | What's New |
+| 0 | Developer guide: changes to shared file operations, if there are any |
 | 1 | User guide: properties and commands. Developer guide: viewer commands. |
 | 2 | User guide: links between documents |
 | 3 | New user guide page for bases, with limits, supported systems, and differences from Obsidian. The page explains which data stays in the browser, and how to delete it. Developer guide: engine, scan, and note cache. |
@@ -521,13 +550,11 @@ Use the `docs-update` skill. Put the text in the version that first includes the
 
 ## Open Decisions
 
-None of them blocks the YAML fix, Phase 0, or Phase 1.
+It does not block the YAML fix, Phase 0, or Phase 1.
 
 | No. | Question | Recommendation | Decide |
 |---|---|---|---|
-| 1 | What does a single click on a row do? | It moves the focus. The name opens the note. | With the prototype |
-| 2 | What if the first opening is too slow? | Use the measurements. | End of Phase 0 |
-| 3 | When do bases work on macOS local drives? | Plan it separately, with a Mac for tests. | After Phase 3 |
+| 1 | What does one click on a cell do, if it is not the name or a link? | It marks the cell as the current cell, as in a spreadsheet, and opens nothing. One click on the name opens the note. In the file list, one click on a row opens the file, so test both variants. | With the prototype |
 
 ## Next Step
 
