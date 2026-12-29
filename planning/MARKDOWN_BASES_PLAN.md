@@ -26,8 +26,9 @@ Status: approved direction, not started.
 | Layout | Table only. Other layouts come later. |
 | Speed | The browser keeps a cache of note data on disk. A base opens from the cache and updates in the background. |
 | Sign-out | Keep the cache. A browser profile is personal. |
-| Notes in the table | Read-only |
-| Changing a base | In an edit mode, with the same rules as the Markdown editor |
+| Notes in the table | Read-only in Phase 3. Phase 4 adds editing of single cells. |
+| Interaction | Cells, as in a spreadsheet. The focus starts in the name column. |
+| Changing a base | With **Edit view**, and with the same rules as the Markdown editor |
 | Commands | Add property, tag, and alias through `Ctrl+P`. There is no `Ctrl+;` shortcut. |
 | macOS | Local drives on a Mac are not supported. SMB shares work on a Mac. |
 | File time | The modified time finds changed notes. The created time is only a value for bases that use `file.ctime`. |
@@ -35,8 +36,9 @@ Status: approved direction, not started.
 ### Not in scope
 
 - Cards, list, Kanban, and map layouts, and layouts from Obsidian plugins
-- Cell editing, and a form for the properties of an open document
-- Temporary filters in view mode
+- Paste into several cells, fill-down, and renaming files in the table
+- A form for the properties of an open document
+- Temporary filters
 - Bases embedded in notes, `file.backlinks`, and link updates after a rename
 - A note index on the server or in Companion
 - Encryption of the cache, and an administrator setting for it
@@ -191,7 +193,7 @@ If an update stops, the saved records stay. The next update continues from there
 
 1. **Fast to read.** Data comes first. Borders, icons, and colors stay quiet.
 2. **Stable.** Rows, columns, and controls do not move unless the user causes it.
-3. **Safe to explore.** Sorting, searching, and resizing in view mode never change the file.
+3. **Safe to explore.** Sorting, searching, and resizing never change a file outside **Edit view**. A cell changes only after a clear action to edit it.
 4. **Honest.** Loading, partial, old, and failed states are always clear.
 5. **Complete with the keyboard.** Every action works without a mouse.
 6. **Native to Sambee.** Use the existing toolbar, themes, menus, dialogs, and row sizes.
@@ -200,7 +202,7 @@ If an update stops, the saved records stay. The next update continues from there
 
 ```text
 +--------------------------------------------------------------------------+
-| Projects.base                       [Search] [Refresh] [Edit] [...] [X]  |
+| Projects.base                  [Search] [Refresh] [Edit view] [...] [X]  |
 | [Active v]                                     42 results in Projects    |
 +------------------------+-------------+--------------+--------------------+
 | Name                 ^ | Status      | Due          | Tags               |
@@ -215,7 +217,7 @@ If an update stops, the saved records stay. The next update continues from there
 ```
 
 - The first bar is the shared viewer toolbar. The second bar has the view switcher, the result count, and the scope.
-- In edit mode, **Save** replaces **Edit**, as in the Markdown viewer. The second bar then also shows **Columns**, **Sort**, **Group**, and **Filter**.
+- **Edit view** changes the base, not the notes. It is available from Phase 5. During the change, **Save** replaces it, as in the Markdown viewer. The second bar then also shows **Columns**, **Sort**, **Group**, and **Filter**.
 - The header, the group title, the first column, and the summary row stay visible during scrolling.
 - The base opens as a full viewer, like PDF and Markdown files.
 
@@ -227,7 +229,7 @@ If an update stops, the saved records stay. The next update continues from there
 | Text | Start | One line with an ellipsis. The full text is in a tooltip if it is cut. |
 | Number | End | User's regional format, with figures of equal width |
 | Date, date and time | Start | User's regional format, with figures of equal width |
-| Checkbox | Center | Read-only check mark with a text label for screen readers |
+| Checkbox | Center | Check mark with a text label for screen readers. Read-only in Phase 3. |
 | List | Start | Quiet chips, with `+3` if they do not fit |
 | Tags | Start | Same chips as lists, without strong colors |
 | Link | Start | Display text. A missing target has a different style and a tooltip. |
@@ -236,7 +238,7 @@ If an update stops, the saved records stay. The next update continues from there
 
 - Use the width from the base. Otherwise choose a width from the type and the first results, then keep it.
 - Drag the edge of a header to resize. Double-click the edge to fit the content.
-- In edit mode, drag a header to move the column, with a clear line at the target position.
+- In **Edit view**, drag a header to move the column, with a clear line at the target position.
 - Use Obsidian's row heights: short, medium, tall, and extra tall. Short is 32 px on desktop and 48 px on touch screens, as in the file list.
 
 ### Sort, search, and groups
@@ -245,11 +247,18 @@ If an update stops, the saved records stay. The next update continues from there
 - Search filters the visible columns while the user types and highlights the matches.
 - Group titles show the value and the number of notes. Users can collapse one group or all groups.
 - Summaries respect the filter and the search.
-- In view mode, sorting, widths, and collapsed groups are temporary. **Reset view** restores the saved view.
+- Outside **Edit view**, sorting, widths, and collapsed groups are temporary. **Reset view** restores the saved view.
+
+### Select cells
+
+- One cell is the current cell. It has a clear outline. The arrow keys and `Ctrl+C` work from there.
+- When a base opens, the current cell is the first name. `Enter` opens the note, and the up and down keys work as in the file list. Users who do not need the other cells can ignore them.
+- One click on the name opens the note. One click on another cell makes it the current cell.
+- In Phase 3, `Enter` on another cell only follows a link, and a double-click does nothing. **These actions are reserved for editing in Phase 4**, so that users do not have to learn new keys later.
 
 ### Open a note and return
 
-- Select the name, or press `Enter`, to open the note. Double-click a row to do the same. The behavior of one click on another cell is an [open decision](#open-decisions).
+- Select the name, or press `Enter` on it, to open the note. **Open note** is also in the row menu.
 - Close and Back return to the base with the same view, scroll position, focused row, search, and sort.
 - Extend `ViewerOrigin` in [types.ts](../frontend/src/pages/FileBrowser/types.ts) with the base as return target. Links from one note to another pass it on. Keep the view state in memory next to the records.
 - If the user saved the note, the table shows the new values on return. If the note is no longer in the results, move the focus to the nearest row.
@@ -273,7 +282,7 @@ Each state says what happened and what the user can do.
 | State | Message | Action |
 |---|---|---|
 | No notes | "There are no notes in *Projects*." | - |
-| Filters remove all notes | "No notes match the filters of this view." | Edit |
+| Filters remove all notes | "No notes match the filters of this view." | Edit view (from Phase 5) |
 | Search finds nothing | "No results for *invoice*." | Clear search |
 | Invalid file | "This base has an error in line 12: ..." | Open as text |
 | Function not supported | "This view uses `file.backlinks`. Sambee does not support it yet." | Open as text |
@@ -298,7 +307,8 @@ Each state says what happened and what the user can do.
 | `Home`, `End` | First or last cell in the row |
 | `Ctrl+Home`, `Ctrl+End` | First or last row |
 | `Page Up`, `Page Down` | Move one screen |
-| `Enter` | Open the note, or follow the link in the cell. On a header: sort. |
+| `Enter` | On a name: open the note. On a link: follow it. On a header: sort. From Phase 4, on an editable cell: edit. |
+| `F2`, `Space`, `Ctrl+Z` | From Phase 4: see [Edit cells](#phase-4-edit-cells) |
 | `Left`, `Right` on a group title | Collapse or expand |
 | `Shift+F10` or menu key | Open the row or column menu |
 | `Ctrl+C` | Copy the cell text |
@@ -307,13 +317,13 @@ Each state says what happened and what the user can do.
 | `Ctrl+R` | Refresh |
 | `Esc` | Clear the search, then close the base |
 
-Resize columns with the keyboard through the column menu. In edit mode, the menu also moves them. Define all keys in [keyboardShortcuts.ts](../frontend/src/config/keyboardShortcuts.ts).
+Resize columns with the keyboard through the column menu. In **Edit view**, the menu also moves them. Define all keys in [keyboardShortcuts.ts](../frontend/src/config/keyboardShortcuts.ts).
 
 ### Phone and narrow windows
 
 - Keep the table. The name column stays visible, uses 45% of the width at most, and the other columns scroll sideways.
 - Tap a row to open a sheet with all its properties and an **Open note** button.
-- In edit mode, put sort, group, filter, and columns in one sheet. Use the existing phone toolbar.
+- In **Edit view**, put sort, group, filter, and columns in one sheet. Use the existing phone toolbar.
 - Touch targets are at least 44 px.
 
 ### Accessibility
@@ -396,6 +406,7 @@ note: |
 ### Phase 0: Prototype and measurements
 
 - Build a table prototype with generated data: 50, 5,000, and 20,000 rows, long text, empty cells, many tags, and groups. Review it on desktop and phone, in both themes, until it is approved.
+- Include cell selection and a simulated cell edit in the prototype, so that the table of Phase 3 is ready for Phase 4.
 - Measure the list and the reads separately, with 1,000 and 5,000 notes in nested folders, on SMB and on a local drive, with the safe read method. Repeat the SMB test with added network delay, and with requests from several accounts.
 - Measure the time to load 5,000 and 20,000 records, and 100,000 file facts, from IndexedDB.
 - Browsing and file search must stay usable during an update.
@@ -469,19 +480,80 @@ Bases read many small files. This shows costs that are easy to miss when a user 
 3. Worker and note parser
 4. Note cache, with the update after a save, the rules to delete data, and **Clear stored note data**
 5. `base` viewer type in [FileTypeRegistry.ts](../frontend/src/utils/FileTypeRegistry.ts), [routing.ts](../frontend/src/pages/FileBrowser/routing.ts), and [viewerPreferences.ts](../frontend/src/pages/FileBrowser/viewerPreferences.ts)
-6. Table with keyboard, sort, search, groups, and summaries
+6. Table with cell selection, keyboard, sort, search, groups, and summaries
 7. Open a note and return
 8. All states, phone layout, and accessibility checks
 
-This phase has only view mode. **Open as text** is always available. Register the viewer in the last pull request, so users never see an incomplete feature.
+This phase does not change notes or bases. **Open as text** is always available. Register the viewer in the last pull request, so users never see an incomplete feature.
 
 **Exit:** the UX is approved with real data, and the results for the test vault match Obsidian.
 
-### Phase 4: Create and change bases
+### Phase 4: Edit cells
 
-**Create:** add **New base** to the command palette and the create menus. Ask only for a name. The new base has one table with the notes of the current folder and opens in edit mode.
+A cell edit changes one property of one note. It saves immediately, without a **Save** button.
 
-**Edit mode:** it works like the Markdown editor and uses the same code for the edit lock, the leave question (**Save**, **Discard**, **Cancel**), and the read-only and locked messages.
+**Which cells:** only note properties, for example `status` or `tags`. These cells are read-only:
+
+- File facts such as `file.name` and `file.tags`, and formulas
+- Nested values and text with several lines
+- Notes with invalid YAML, or that are not UTF-8
+- All cells during **Edit view**, or if the user cannot write to the connection
+
+An editable current cell shows a small edit symbol. If the user tries to edit a read-only cell, Sambee says why.
+
+| Type | Editor |
+|---|---|
+| Text | Text field, with the values of this column as suggestions |
+| Number | Number field |
+| Date, date and time | Date field with a calendar |
+| Checkbox | Change it directly |
+| List, tags | Chips with suggestions. Tags use the same rules as **Add tag**. |
+| Link | Text field with the link text |
+
+The type comes from the current value. For an empty cell, use the most frequent type in the column. If the column has no values, the user chooses the type, as in **Add property**.
+
+| Action | Result |
+|---|---|
+| `Enter`, `F2`, or double-click on a cell | Start editing. On a link, `Enter` follows it, so use `F2` or a double-click. |
+| `Space`, or a click on the checkbox | Change the checkbox |
+| `Enter`, or a click outside | Save |
+| `Tab` | Save, and go to the next cell |
+| `Esc` | Cancel |
+| `Ctrl+Z` | Restore the value before the last cell edit |
+
+Other keys do not start editing, so an accidental key press cannot change a note. An empty value keeps the property without a value. On phones, the user edits in the sheet of the row.
+
+**Save a cell:**
+
+1. Get the edit lock of the note.
+2. Read the note again. If this property is different from the value at the start of editing, do not write. The user chooses **Use saved value** or **Keep mine**.
+3. Change only the affected lines, with the code from Phase 1. Keep everything else, including line endings and a byte order mark.
+4. Write the note, and release the lock.
+5. Update the record in the cache and run the query again.
+
+- Show the new value immediately, with a small saving indicator. Save one cell at a time, in the order of the edits.
+- Values, formulas, and summaries change immediately. **Rows do not move or disappear.** If the order, group, or filter result changed, show "New results" with **Update**, as for other new data.
+- If a save fails, keep the input in the cell and show the cause with **Retry** and **Discard**. Closing the base waits for a running save, and asks the leave question if a save failed.
+- `Ctrl+Z` uses the same steps, also removes a property that the edit added, and works until the base closes.
+- Announce "saved" and errors to screen readers, and mark read-only cells with `aria-readonly`.
+
+**Known limit:** the edit lock stops other Sambee users, but not Obsidian or other programs. If such a program saves between step 2 and step 4, its change is lost. This time is short, but not zero. Measure it in this phase.
+
+| State | Message | Action |
+|---|---|---|
+| Note locked | "*Price list* is open for editing in another place." | Retry, discard |
+| Value changed by another program | "The status is now *Done* in the note." | Use saved value, keep mine |
+| Note deleted or moved | "*Price list* no longer exists in this folder." | Discard |
+| No write access | "You have no permission to change *Price list*." | Discard |
+| Connection lost | "The change to *Price list* is not saved. The connection was lost." | Retry, discard |
+
+**Exit:** a user changes a status, a date, and a tag in the table with the keyboard only. Obsidian shows the new values, and nothing else in the notes changed.
+
+### Phase 5: Create and change bases
+
+**Create:** add **New base** to the command palette and the create menus. Ask only for a name. The new base has one table with the notes of the current folder and opens in **Edit view**.
+
+**Edit view:** it works like the Markdown editor and uses the same code for the edit lock, the leave question (**Save**, **Discard**, **Cancel**), and the read-only and locked messages.
 
 - **Columns:** show, hide, move, resize, and rename. List the most common properties first.
 - **Sort and group:** add, remove, and reorder.
@@ -505,7 +577,8 @@ This phase has only view mode. **Open as text** is always available. Register th
 | 1 | Small to medium | Low | New viewer palette |
 | 2 | Medium | Low to medium | Different link rules, and authenticated images |
 | 3 | **Large** | **Medium to high** | Table quality, reading speed, the note cache, and two backends |
-| 4 | Medium to large | Medium | Filter editor |
+| 4 | Medium | Medium | Editors for each type, and writes to user files |
+| 5 | Medium to large | Medium | Filter editor |
 
 | Risk | Response |
 |---|---|
@@ -515,7 +588,9 @@ This phase has only view mode. **Open as text** is always available. Register th
 | Note data stays on a shared computer | Separate data for each account, **Clear stored note data**, and clear documentation |
 | The table is not good enough | Approved prototype before Phase 3 |
 | A faster read weakens the link and path checks | Keep the existing safety tests, and run them for the old and the new method |
-| Users want a temporary filter | Collect feedback after Phase 4 |
+| A cell edit damages a note | Change only the affected lines. Stop if the value changed. Tests compare the complete file. |
+| Users confuse editing a cell with editing the base | The separate name **Edit view**, and no cell editing during it |
+| Users want a temporary filter | Collect feedback after Phase 5 |
 | Obsidian changes the format | Record the supported version. Keep unknown settings. |
 | We own about 2,500 lines of engine code | Keep it separate, with its tests |
 
@@ -528,7 +603,8 @@ This phase has only view mode. **Open as text** is always available. Register th
 | Scan | Shared fixtures for Python and Rust: links, access errors, each limit, stop, lost authorization, unsafe paths in a read request. A save, rename, or delete works while a note is read. |
 | Note cache | New, changed, and deleted notes. An unchanged scope reads no notes. An incomplete list removes nothing. Stopped update continues. Save during an update. Each row of the event table, with two accounts in one browser. |
 | Viewer | Return from a note, new results while the user works, connection lost, sign-out |
-| Edit mode | Lock held, file changed by another program, failed save, leave question, settings in the address |
+| Edit cells | Each type, empty and missing properties, CRLF, byte order mark, comments, quotes, and aliases. Only the expected lines change. Lock held, value changed, failed save, undo, and rows that no longer match. SMB and local drives. |
+| Edit view | Lock held, file changed by another program, failed save, leave question, settings in the address |
 | Browser | Playwright: keyboard only, 20,000 rows, narrow widths, zoom, both themes, forced colors |
 | Compatibility | Open and save the same vault in Sambee and Obsidian. Nothing changes in `.obsidian`. |
 
@@ -545,16 +621,9 @@ Use the `docs-update` skill. Put the text in the version that first includes the
 | 1 | User guide: properties and commands. Developer guide: viewer commands. |
 | 2 | User guide: links between documents |
 | 3 | New user guide page for bases, with limits, supported systems, and differences from Obsidian. The page explains which data stays in the browser, and how to delete it. Developer guide: engine, scan, and note cache. |
-| 4 | User guide: create and change bases |
+| 4 | User guide: edit cells, and which cells are read-only. Developer guide: save steps. |
+| 5 | User guide: create and change bases |
 | All | What's New, with a focus on the benefit for the user |
-
-## Open Decisions
-
-It does not block the YAML fix, Phase 0, or Phase 1.
-
-| No. | Question | Recommendation | Decide |
-|---|---|---|---|
-| 1 | What does one click on a cell do, if it is not the name or a link? | It marks the cell as the current cell, as in a spreadsheet, and opens nothing. One click on the name opens the note. In the file list, one click on a row opens the file, so test both variants. | With the prototype |
 
 ## Next Step
 
