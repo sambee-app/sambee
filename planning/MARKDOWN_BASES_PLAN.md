@@ -26,7 +26,7 @@ Status: approved direction, not started.
 | Layout | Table only. Other layouts come later. |
 | Speed | The browser keeps a cache of note data on disk. A base opens from the cache and updates in the background. |
 | Sign-out | Keep the cache. A browser profile is personal. |
-| Notes in the table | Read-only in Phase 4. Phase 5 adds editing of single cells. |
+| Notes in the table | Users edit single cells. File facts and formulas are read-only. |
 | Interaction | Cells, as in a spreadsheet. The focus starts in the name column. |
 | Changing a base | With **Edit view**, and with the same rules as the Markdown editor |
 | Commands | Add property, tag, and alias through `Ctrl+P`. There is no `Ctrl+;` shortcut. |
@@ -101,7 +101,7 @@ Browser
 
 - Copy commit `8dcafb67819ca61952a6c53bcb555c2b63aa86c6`. Keep its MIT license text, and record the source in a `README.md` in the engine folder.
 - Copy the general test fixtures. **Do not copy** `kthalatir.json` or the `vault/` folder, because they contain private data. Check the other fixtures before the import.
-- Import in two pull requests: first the copy, then the changes.
+- First copy the source without changes, then change it. The recorded commit makes a comparison with the original possible.
 
 | Change after the import | Reason |
 |---|---|
@@ -141,7 +141,7 @@ The last record of each stream says if the result is complete, or why not.
 - Companion on macOS returns `platform_unsupported`.
 - Python and Rust share limits and test fixtures in `shared/note-scan/`.
 
-**Limits:** Phase 0 confirms the values.
+**Limits:** the measurements in stage A confirm the values.
 
 | Limit | Start value | Checked by |
 |---|---|---|
@@ -174,7 +174,7 @@ If an update stops, the saved records stay. The next update continues from there
 
 **When an update starts:** when a base opens, with **Refresh**, and for [tag suggestions](#tag-suggestions). A return from a note does not start one. The worker keeps the records of the base in memory while the user reads a note from it.
 
-**Rebuild (from Phase 4):** a program can change a note and keep its size and modified time. This is rare. **Rebuild** in the More menu deletes the data of the scope and reads all notes again. Before Phase 4, **Clear stored note data** has the same effect.
+**Rebuild:** a program can change a note and keep its size and modified time. This is rare. **Rebuild** in the More menu deletes the data of the scope and reads all notes again.
 
 | Event | Cache |
 |---|---|
@@ -196,7 +196,7 @@ Users must find and reuse existing tags easily. Without this, different spelling
 | Place | When |
 |---|---|
 | **Add tag** dialog | Immediately, with the most used tags. Then for each character. |
-| `tags` cell in a table (Phase 5) | Same as the dialog |
+| `tags` cell in a table | Same as the dialog |
 | `tags` property in the editor | While the user types a value |
 | Note text in the editor | After `#` and one character. Not in headings, code, links, or addresses. |
 
@@ -212,7 +212,7 @@ Users must find and reuse existing tags easily. Without this, different spelling
 **Source:** the tags in the note cache, from properties and note text. No new storage is necessary. Suggestions come from memory and never wait for the server.
 
 - If the note is in a vault, use the tags of the vault. Start one update when the user opens **Add tag** or edits a note for the first time in a page session. Show the tags that are already known, and add new ones when they arrive.
-- If there is no vault, use the cached scopes of bases that contain the note. **Never scan a folder only for suggestions,** because it can be a complete share. If there is no data, say "Sambee suggests tags in Obsidian vaults." From Phase 4, add "and in folders where you opened a base".
+- If there is no vault, use the cached scopes of bases that contain the note. **Never scan a folder only for suggestions,** because it can be a complete share. If there is no data, say "Sambee suggests tags in Obsidian vaults and in folders where you opened a base."
 - The list request accepts a note as the start. If it finds no vault, it says so and lists nothing.
 - A saved tag is available immediately, because Sambee updates the record after each save.
 
@@ -248,7 +248,7 @@ In the editor, use the existing completion in [buildMarkdownAutocomplete.ts](../
 ```
 
 - The first bar is the shared viewer toolbar. The second bar has the view switcher, the result count, and the scope.
-- **Edit view** changes the base, not the notes. It is available from Phase 6. During the change, **Save** replaces it, as in the Markdown viewer. The second bar then also shows **Columns**, **Sort**, **Group**, and **Filter**.
+- **Edit view** changes the base, not the notes. During the change, **Save** replaces it, as in the Markdown viewer. The second bar then also shows **Columns**, **Sort**, **Group**, and **Filter**.
 - The header, the group title, the first column, and the summary row stay visible during scrolling.
 - The base opens as a full viewer, like PDF and Markdown files.
 
@@ -260,7 +260,7 @@ In the editor, use the existing completion in [buildMarkdownAutocomplete.ts](../
 | Text | Start | One line with an ellipsis. The full text is in a tooltip if it is cut. |
 | Number | End | User's regional format, with figures of equal width |
 | Date, date and time | Start | User's regional format, with figures of equal width |
-| Checkbox | Center | Check mark with a text label for screen readers. Read-only in Phase 4. |
+| Checkbox | Center | Check mark with a text label for screen readers. Users can change it directly. |
 | List | Start | Quiet chips, with `+3` if they do not fit |
 | Tags | Start | Same chips as lists, without strong colors |
 | Link | Start | Display text. A missing target has a different style and a tooltip. |
@@ -285,7 +285,7 @@ In the editor, use the existing completion in [buildMarkdownAutocomplete.ts](../
 - One cell is the current cell. It has a clear outline. The arrow keys and `Ctrl+C` work from there.
 - When a base opens, the current cell is the first name. `Enter` opens the note, and the up and down keys work as in the file list. Users who do not need the other cells can ignore them.
 - One click on the name opens the note. One click on another cell makes it the current cell.
-- In Phase 4, `Enter` on another cell only follows a link, and a double-click does nothing. **These actions are reserved for editing in Phase 5**, so that users do not have to learn new keys later.
+- `Enter` or a double-click on another cell starts [editing](#c2-edit-cells). On a link, `Enter` follows it.
 
 ### Open a note and return
 
@@ -313,7 +313,7 @@ Each state says what happened and what the user can do.
 | State | Message | Action |
 |---|---|---|
 | No notes | "There are no notes in *Projects*." | - |
-| Filters remove all notes | "No notes match the filters of this view." | Edit view (from Phase 6) |
+| Filters remove all notes | "No notes match the filters of this view." | Edit view |
 | Search finds nothing | "No results for *invoice*." | Clear search |
 | Invalid file | "This base has an error in line 12: ..." | Open as text |
 | Function not supported | "This view uses `file.backlinks`. Sambee does not support it yet." | Open as text |
@@ -338,8 +338,8 @@ Each state says what happened and what the user can do.
 | `Home`, `End` | First or last cell in the row |
 | `Ctrl+Home`, `Ctrl+End` | First or last row |
 | `Page Up`, `Page Down` | Move one screen |
-| `Enter` | On a name: open the note. On a link: follow it. On a header: sort. From Phase 5, on an editable cell: edit. |
-| `F2`, `Space`, `Ctrl+Z` | From Phase 5: see [Edit cells](#phase-5-edit-cells) |
+| `Enter` | On a name: open the note. On a link: follow it. On a header: sort. On an editable cell: edit. |
+| `F2`, `Space`, `Ctrl+Z` | See [Edit cells](#c2-edit-cells) |
 | `Left`, `Right` on a group title | Collapse or expand |
 | `Shift+F10` or menu key | Open the row or column menu |
 | `Ctrl+C` | Copy the cell text |
@@ -362,7 +362,6 @@ Resize columns with the keyboard through the column menu. In **Edit view**, the 
 - Use the ARIA `grid` pattern, or `treegrid` for grouped tables. Give the full row and column counts, because only visible rows are in the page.
 - Announce sort changes, result counts, and the end of loading. Do not announce each progress step.
 - Do not use color as the only signal. Support forced colors, reduced motion, 200% zoom, and right-to-left text.
-- Test with NVDA and VoiceOver before release.
 
 ### Performance targets
 
@@ -378,13 +377,55 @@ These are targets, not measurements.
 
 Use `@tanstack/react-virtual`, which is already in the project. Do not add a data-grid library.
 
-## Phases
+## Stages
 
-Each phase can be released on its own, except Phase 0.
+| Stage | Content | Result of the review |
+|---|---|---|
+| [Bug fix](#bug-fix-protect-yaml-data) | Protect YAML data | Can be released alone |
+| [A. Checks](#stage-a-checks) | Test data, table with generated data, measurements | The table is approved, and the read method is chosen |
+| [B. Notes](#stage-b-notes) | Properties, commands, note cache, tag suggestions, links | The cache works in real use |
+| [C. Bases](#stage-c-bases) | Table with real data, and cell editing | Reading and writing notes is safe |
+| [D. Edit view](#stage-d-create-and-change-bases) | Create and change bases | The feature is complete |
 
-### Fix first: Protect YAML data
+**Way of working:**
 
-This is a small bug fix for the current version. Do it before Phase 1, as a separate pull request. It is useful even without bases.
+- An AI agent does the work, one step after another. There is no parallel work.
+- Stop only at the end of the bug fix and of each stage. The user then tests, reviews, and commits. The agent does not commit. It gives the user a list of the changes, grouped by topic, so that the user can make separate commits.
+- During a stage, run only the tests for the changed code. At the end of a stage, run all tests one time, and complete the translations and the documentation.
+- Between stages, all existing functions work, and users see no incomplete feature.
+
+### Test data
+
+**Recipe collection:** create the folder `Recipes` on the demo connection, with one note for each recipe and the file `Recipes.base`. The agent and the user use it for all tests with real data. **It stays there when the work is complete.**
+
+- About 40 recipes, with short texts written for this purpose. Do not copy recipes from other sources.
+- Put the recipes in a few subfolders, for example `Main dishes`, `Desserts`, and `Basics`.
+
+| Part | Content |
+|---|---|
+| Text | `cuisine`, `course`, `status` (for example "To try", "Tested", "Favorite") |
+| Number | `servings`, `prep_minutes`, `cook_minutes`, `rating` |
+| Date | `last_cooked` |
+| Checkbox | `vegetarian` |
+| List | `ingredients`, `aliases` |
+| Tags | In properties and in the text, with nested tags such as `diet/vegan` |
+| Links | Between recipes, for example to a basic sauce, with `[[...]]` and relative links |
+| Images | A few images that are created for this purpose |
+| Normal gaps | Some recipes have empty or missing properties, a long name, or a long text |
+
+`Recipes.base` has these views: all recipes, quick recipes (a filter on the formula for the total time), recipes grouped by cuisine with the average rating, and recipes to try. Use only functions that Obsidian supports.
+
+**Vault:** the user creates an Obsidian vault in the `Recipes` folder by hand, before stage B starts. The agent never creates or changes `.obsidian`. The user compares the results with Obsidian, because the agent cannot run it.
+
+**Rules for tests:**
+
+- If a test changes a recipe or the base, restore it after the test.
+- Damaged files and other special cases belong in the automated tests, not in the collection. Automated tests use their own data, because CI has no access to the demo connection.
+- The measurements need up to 5,000 generated notes. Put them in a separate folder outside `Recipes`, and remove this folder after the measurements.
+
+### Bug fix: Protect YAML data
+
+This is a small bug fix for the current version. It is useful even without bases.
 
 **Problem:** Sambee converts list markers and table line breaks to one common form when it opens a Markdown file. It does not recognize the YAML block at the top, so it converts the text there too:
 
@@ -424,7 +465,7 @@ note: |
 - The conversion then skips frontmatter, as it already skips code blocks.
 - The prepared tree already transports YAML blocks correctly, so its protocol does not change.
 
-**Change in the preview:** it no longer shows the properties as broken text. Until Phase 1 adds the properties list, the preview does not show them at all. They stay visible in the editor.
+**Change in the preview:** it no longer shows the properties as broken text. Until stage B adds the properties list, the preview does not show them at all. They stay visible in the editor.
 
 **Tests:**
 
@@ -435,21 +476,22 @@ note: |
 
 **Exit:** opening, editing, and saving a file never changes a property value, unless the user edits it.
 
-### Phase 0: Prototype and measurements
+### Stage A: Checks
 
-- Build a table prototype with generated data: 50, 5,000, and 20,000 rows, long text, empty cells, many tags, and groups. Review it on desktop and phone, in both themes, until it is approved.
-- Include cell selection and a simulated cell edit in the prototype, so that the table of Phase 4 is ready for Phase 5.
-- Measure the list and the reads separately, with 1,000 and 5,000 notes in nested folders, on SMB and on a local drive, with the safe read method. Repeat the SMB test with added network delay, and with requests from several accounts.
-- Measure the time to load 5,000 and 20,000 records, and 100,000 file facts, from IndexedDB.
-- Browsing and file search must stay usable during an update.
-- Do the [file operation review](#file-operation-review).
-- Confirm the limits. Remove all test notes from the demo share.
+1. **Test data:** create the [recipe collection](#test-data).
+2. **Table with generated data:** build the real table component in `frontend/src/bases/ui/`, not a separate prototype. It gets generated data through the same messages as later from the worker: 50, 5,000, and 20,000 rows, long text, empty cells, many tags, and groups. Include cell selection and a simulated cell edit. Open it only in the development build.
+3. **Measurements:**
+   - Measure the list and the reads separately, with 1,000 and 5,000 notes in nested folders, on SMB and on a local drive on Linux, with the safe read method. Repeat the SMB test with added network delay, and with requests from two accounts.
+   - Measure the time to load 5,000 and 20,000 records, and 100,000 file facts, from IndexedDB.
+   - Browsing and file search must stay usable during an update.
+   - Confirm the limits.
+4. **[File operation review](#file-operation-review)**
 
-**Exit:** the prototype is approved. The read method for Phase 2 is chosen from the measurements. Without added delay, the first opening with 1,000 notes takes 10 seconds at most, and 5,000 notes from the cache meet the [performance target](#performance-targets). Phase 2 needs only the measurements. The table prototype must be approved before Phase 4.
+**Exit:** the user approves the table on desktop and phone, in both themes. The read method is chosen from the measurements. Without added delay, the first opening with 1,000 notes takes 10 seconds at most, and 5,000 notes from the cache meet the [performance target](#performance-targets).
 
 #### File operation review
 
-Bases read many small files. This shows costs that are easy to miss when a user opens one file. Use it to find slow or wasteful steps in the shared file code, for SMB and local drives.
+Bases read many small files. This shows costs that are easy to miss when a user opens one file. Use it to find slow or wasteful steps in the shared file code, for SMB and local drives. **Limit the review to the steps that a note read uses.** Other findings become separate tasks.
 
 **Measure for each file:** the number of network requests or system calls, and the time to list, wait, open, check, read, close, send, and parse. Extend the request counter `SmbDirectoryIo` in [directory_traversal.py](../backend/app/services/directory_traversal.py) for this. Compare the safe read with a normal read.
 
@@ -462,17 +504,21 @@ Bases read many small files. This shows costs that are easy to miss when a user 
 | Threads in the backend | Open, each read, and close are separate jobs in a thread pool that other operations also use | One job for each small file |
 | File sharing | The safe open blocks delete and rename by other programs while the file is open | Also share delete access |
 | Result stream | Live search sends each result as a separate message | Send files in groups in the list request |
-| Companion | Not examined yet | Count the opens and checks for each file on Windows and Linux |
+| Companion | Not examined yet | Count the opens and checks for each file on Linux |
 
 **Rules:**
 
 - Improve the shared code, not a special path for notes, so that viewers, downloads, search, and copy can use it too.
 - Change one thing at a time, and measure before and after. Keep a change only if it helps.
-- Use a separate pull request for each change. Findings that bases do not need become separate tasks.
+- Keep each change separate, so that it is easy to review and to undo.
 - Add tests that check the number of requests for each file. Do not test the time, because it is different on each system.
 - Add the results to this table.
 
-### Phase 1: Properties and viewer commands
+### Stage B: Notes
+
+This stage improves work with notes, also for users without bases. It also tests the note cache in real use before the table needs it.
+
+#### B1. Properties and viewer commands
 
 - In the preview, show the properties as a compact, read-only list above the document. Do not print it.
 - In the editor, highlight the YAML with `yamlFrontmatter`. Users change and remove properties there.
@@ -483,31 +529,24 @@ Bases read many small files. This shows costs that are easy to miss when a user 
 | Command | Behavior |
 |---|---|
 | Add property | Choose a name, type, and value |
-| Add tag | Add to the `tags` list. Reject invalid tags with a clear reason. [Suggestions](#tag-suggestions) come in Phase 2. |
+| Add tag | Add to the `tags` list. Reject invalid tags with a clear reason. Show [suggestions](#tag-suggestions). |
 | Add alias | Add to the `aliases` list |
 
 - Each command opens a small dialog and inserts the YAML into the open draft. It changes only the affected lines. Undo, Save, and edit locks work as before.
 - From the preview, a command first starts editing. In the file list, the commands work for a focused `.md` file.
 - If the YAML is invalid, do not change the text. Show the error with its line.
 
-**Exit:** a user can add a tag with the keyboard only, save it, and see it in Obsidian.
+#### B2. Note cache and tag suggestions
 
-### Phase 2: Note cache and tag suggestions
-
-This phase builds the data for tag suggestions, links, and bases. Tag suggestions are its first use, so that the cache is tested in real work before the table needs it.
-
-1. List and read requests in the backend and in Companion, with the read method from Phase 0 and shared fixtures
+1. List and read requests in the backend and in Companion, with the read method from stage A and shared fixtures
 2. Worker and note parser, without queries
 3. Note cache, with the update after a save, the rules to delete data, and **Clear stored note data**
 4. [Tag suggestions](#tag-suggestions) in the **Add tag** dialog and in the editor
 
-- In this phase, only notes in a vault get suggestions, because users cannot open bases yet.
 - During the first update, the dialog shows "Reading notes: 420 of 1,000" and the tags that are already known.
 - If an update fails or is not possible, for example with an old Companion or on a local drive on a Mac, the dialog gives the reason. The user can always enter a tag without suggestions.
 
-**Exit:** in a vault with 5,000 notes, a user finds an existing tag with the keyboard. The second use shows all tags immediately. After sign-out and a new sign-in, the cache is still there.
-
-### Phase 3: Links between documents
+#### B3. Links between documents
 
 - Resolve relative links and images against the folder of the document, and open linked documents in Sambee. External links and headings stay as today.
 - Render `[[note]]`, `[[note|text]]`, `[[note#heading]]`, and `![[image.png]]`.
@@ -518,23 +557,27 @@ This phase builds the data for tag suggestions, links, and bases. Tag suggestion
 
 **Images:** one component loads local images with `readViewerContent`, 4 at a time, when the document opens. It uses an `<img>` element with an object URL and releases it on close. External images load as today, without sign-in data. A failed image shows a placeholder. Print uses the images that are loaded.
 
-**Exit:** the same linked documents work in Sambee and Obsidian on SMB and local drives.
+**Exit of stage B**, in the recipe vault:
 
-### Phase 4: Open bases as tables
+- A user adds an existing tag and a new tag with the keyboard only, saves the recipe, and sees both in Obsidian.
+- The second use of the suggestions shows all tags immediately, also after sign-out and a new sign-in.
+- Links and images between recipes work in Sambee and in Obsidian.
+
+### Stage C: Bases
+
+#### C1. Table with real data
 
 1. Engine copy, then engine changes
 2. Queries in the worker, and link resolution for all notes
-3. Scopes without a vault, and **Rebuild**
+3. Scopes without a vault, also for tag suggestions, and **Rebuild**
 4. `base` viewer type in [FileTypeRegistry.ts](../frontend/src/utils/FileTypeRegistry.ts), [routing.ts](../frontend/src/pages/FileBrowser/routing.ts), and [viewerPreferences.ts](../frontend/src/pages/FileBrowser/viewerPreferences.ts)
-5. Table with cell selection, keyboard, sort, search, groups, and summaries
+5. Connect the table from stage A to the worker, and complete keyboard, sort, search, groups, and summaries
 6. Open a note and return
 7. All states, phone layout, and accessibility checks
 
-This phase does not change notes or bases. **Open as text** is always available. Register the viewer in the last pull request, so users never see an incomplete feature.
+**Open as text** is always available. Register the viewer as the last step of stage C, after cell editing, so that users never see an incomplete feature.
 
-**Exit:** the UX is approved with real data, and the results for the test vault match Obsidian.
-
-### Phase 5: Edit cells
+#### C2. Edit cells
 
 A cell edit changes one property of one note. It saves immediately, without a **Save** button.
 
@@ -574,7 +617,7 @@ Other keys do not start editing, so an accidental key press cannot change a note
 
 1. Get the edit lock of the note.
 2. Read the note again. If this property is different from the value at the start of editing, do not write. The user chooses **Use saved value** or **Keep mine**.
-3. Change only the affected lines, with the code from Phase 1. Keep everything else, including line endings and a byte order mark.
+3. Change only the affected lines, with the code from B1. Keep everything else, including line endings and a byte order mark.
 4. Write the note, and release the lock.
 5. Update the record in the cache and run the query again.
 
@@ -584,7 +627,7 @@ Other keys do not start editing, so an accidental key press cannot change a note
 - `Ctrl+Z` uses the same steps, also removes a property that the edit added, and works until the base closes.
 - Announce "saved" and errors to screen readers, and mark read-only cells with `aria-readonly`.
 
-**Known limit:** the edit lock stops other Sambee users, but not Obsidian or other programs. If such a program saves between step 2 and step 4, its change is lost. This time is short, but not zero. Measure it in this phase.
+**Known limit:** the edit lock stops other Sambee users, but not Obsidian or other programs. If such a program saves between step 2 and step 4, its change is lost. This time is short, but not zero. Measure it in this stage.
 
 | State | Message | Action |
 |---|---|---|
@@ -594,9 +637,12 @@ Other keys do not start editing, so an accidental key press cannot change a note
 | No write access | "You have no permission to change *Price list*." | Discard |
 | Connection lost | "The change to *Price list* is not saved. The connection was lost." | Retry, discard |
 
-**Exit:** a user changes a status, a date, and a tag in the table with the keyboard only. Obsidian shows the new values, and nothing else in the notes changed.
+**Exit of stage C**, with `Recipes.base`:
 
-### Phase 6: Create and change bases
+- All views show the same results as Obsidian.
+- A user changes a status, a date, and a tag in the table with the keyboard only. Obsidian shows the new values, and nothing else in the recipes changed.
+
+### Stage D: Create and change bases
 
 **Create:** add **New base** to the command palette and the create menus. Ask only for a name. The new base has one table with the notes of the current folder and opens in **Edit view**.
 
@@ -611,22 +657,23 @@ Other keys do not start editing, so an accidental key press cannot change a note
 
 **Save:** read the file again before writing. If it is different from the version at the start of editing, the user chooses **Use saved file** or **Keep mine**. **Keep mine** writes the user's complete version. Sambee does not merge. Keep comments and unknown settings of the version that the user edited. Block changes while the save runs.
 
-**Settings and viewers:** if the address contains a viewer and settings, open only the viewer. This closes the gap for sign-out, also for the Markdown and text editors, and can be released earlier.
+**Settings and viewers:** if the address contains a viewer and settings, open only the viewer. This closes the gap for sign-out, also for the Markdown and text editors.
 
-**Exit:** a user creates a useful base without YAML, and Obsidian opens it correctly. Comments and plugin settings stay in the file.
+**Exit of stage D:** a user creates a second base in the recipe vault without YAML, and Obsidian opens it correctly. Comments and plugin settings stay in the file.
+
+### After stage D
+
+The user tests local drives on Windows. The agent corrects the errors that the user finds.
 
 ## Effort and Risk
 
-| Phase | Effort | Risk | Main reason |
+| Stage | Effort | Risk | Main reason |
 |---|---|---|---|
-| Fix first | Small | Low | All Markdown parsers must use the same plugins |
-| 0 | Medium | Low to medium | Prototype and measurements. A combined SMB read changes low-level code that other features use. |
-| 1 | Small to medium | Low | New viewer palette |
-| 2 | Medium to large | Medium | Reading speed, the note cache, and two backends |
-| 3 | Medium | Low to medium | Different link rules, and authenticated images |
-| 4 | **Large** | Medium | Table quality, and the same results as Obsidian |
-| 5 | Medium | Medium | Editors for each type, and writes to user files |
-| 6 | Medium to large | Medium | Filter editor |
+| Bug fix | Small | Low | All Markdown parsers must use the same plugins |
+| A | Medium | Low to medium | The quality of the table. A combined SMB read changes low-level code that other features use. |
+| B | **Large** | Medium | Note cache, two backends, different link rules, and authenticated images |
+| C | **Large** | Medium | The same results as Obsidian, and writes to user files |
+| D | Medium to large | Medium | Filter editor |
 
 | Risk | Response |
 |---|---|
@@ -634,11 +681,13 @@ Other keys do not start editing, so an accidental key press cannot change a note
 | Updates load the file server | Read only new and changed notes. Strict limits. |
 | The cache shows wrong data | Each update compares all files. **Rebuild** reads everything again. Old rows always show the refresh indicator or their time. |
 | Note data stays on a shared computer | Separate data for each account, **Clear stored note data**, and clear documentation |
-| The table is not good enough | Approved prototype before Phase 4 |
+| The table is not good enough | The user approves it in stage A, before it gets real data |
+| Large stages are difficult to review | A list of changes grouped by topic, and tests with the recipe collection |
+| Errors on Windows drives appear late | Automated tests for Windows run in CI. The user tests Windows drives after stage D. |
 | A faster read weakens the link and path checks | Keep the existing safety tests, and run them for the old and the new method |
 | A cell edit damages a note | Change only the affected lines. Stop if the value changed. Tests compare the complete file. |
 | Users confuse editing a cell with editing the base | The separate name **Edit view**, and no cell editing during it |
-| Users want a temporary filter | Collect feedback after Phase 6 |
+| Users want a temporary filter | Collect feedback after stage D |
 | Obsidian changes the format | Record the supported version. Keep unknown settings. |
 | We own about 2,500 lines of engine code | Keep it separate, with its tests |
 
@@ -651,11 +700,11 @@ Other keys do not start editing, so an accidental key press cannot change a note
 | Scan | Shared fixtures for Python and Rust: links, access errors, each limit, stop, lost authorization, unsafe paths in a read request. A save, rename, or delete works while a note is read. |
 | Note cache | New, changed, and deleted notes. An unchanged scope reads no notes. An incomplete list removes nothing. Stopped update continues. Save during an update. Each row of the event table, with two accounts in one browser. |
 | Viewer | Return from a note, new results while the user works, connection lost, sign-out |
-| Tag suggestions | Order of matches, spelling, nested tags, new tags, tags already in the note. No list in headings, code, or addresses. No scan without a vault. Keyboard and screen reader. |
+| Tag suggestions | Order of matches, spelling, nested tags, new tags, tags already in the note. No list in headings, code, or addresses. No scan without a vault. Keyboard. |
 | Edit cells | Each type, empty and missing properties, CRLF, byte order mark, comments, quotes, and aliases. Only the expected lines change. Lock held, value changed, failed save, undo, and rows that no longer match. SMB and local drives. |
 | Edit view | Lock held, file changed by another program, failed save, leave question, settings in the address |
 | Browser | Playwright: keyboard only, 20,000 rows, narrow widths, zoom, both themes, forced colors |
-| Compatibility | Open and save the same vault in Sambee and Obsidian. Nothing changes in `.obsidian`. |
+| Compatibility | The user opens and saves the recipe vault in Sambee and Obsidian. Nothing changes in `.obsidian`. |
 
 Also run `node scripts/validate-localization.mjs --release` after text changes, and the docs report after documentation changes. Before new packages are added, follow the [dependency update workflow](../website/content/docs/5.0/developer-guide/release-and-versioning/dependency-update-workflow/index.md).
 
@@ -663,20 +712,17 @@ Also run `node scripts/validate-localization.mjs --release` after text changes, 
 
 Use the `docs-update` skill. Put the text in the version that first includes the feature.
 
-| Phase | Documentation |
+| Stage | Documentation |
 |---|---|
-| Fix first | What's New |
-| 0 | Developer guide: changes to shared file operations, if there are any |
-| 1 | User guide: properties and commands. Developer guide: viewer commands. |
-| 2 | User guide: tag suggestions, where the tags come from, which data stays in the browser, and how to delete it. Developer guide: scan and note cache. |
-| 3 | User guide: links between documents |
-| 4 | New user guide page for bases, with limits, supported systems, and differences from Obsidian. Developer guide: engine and queries. |
-| 5 | User guide: edit cells, and which cells are read-only. Developer guide: save steps. |
-| 6 | User guide: create and change bases |
-| All | What's New, with a focus on the benefit for the user |
+| Bug fix | What's New |
+| A | Developer guide: changes to shared file operations, if there are any |
+| B | User guide: properties and commands, links between documents, tag suggestions, where the tags come from, which data stays in the browser, and how to delete it. Developer guide: viewer commands, scan, and note cache. |
+| C | New user guide page for bases, with limits, supported systems, differences from Obsidian, and cell editing. Developer guide: engine, queries, and the steps to save a cell. |
+| D | User guide: create and change bases |
+| B, C, D | What's New, with a focus on the benefit for the user |
 
 ## Next Step
 
-1. Correct the YAML bug in [Fix first](#fix-first-protect-yaml-data).
-2. Start Phase 0. Phase 1 can run at the same time.
-3. Start Phase 2 after Phase 1 and after the measurements of Phase 0. The table prototype can continue until Phase 4.
+1. Correct the YAML bug in [Bug fix](#bug-fix-protect-yaml-data).
+2. Start [stage A](#stage-a-checks) with the recipe collection.
+3. The user creates the vault in the `Recipes` folder before stage B.
