@@ -764,7 +764,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
   const uploadTriggerRef = React.useRef<HTMLElement | null>(null);
   const uploadMenuFocusRef = React.useRef<HTMLElement | null>(null);
   const uploadMenuOpenId = React.useRef(0);
-  const [uploadMenu, setUploadMenu] = useState<{ anchor: HTMLElement; paneId: PaneId; destination: PhysicalLocation } | null>(null);
+  const [uploadMenu, setUploadMenu] = useState<{ anchor: HTMLElement | null; paneId: PaneId; destination: PhysicalLocation } | null>(null);
   const backendAvailability = useBackendAvailability();
 
   // ── Companion detection & drive management ──────────────────────────────
@@ -4323,8 +4323,9 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
 
   const openUploadMenu = useCallback(
     (paneId: PaneId) => {
-      const anchor = uploadTriggerRef.current;
-      if (!anchor?.isConnected || uploadSessionActive) return;
+      if (uploadSessionActive) return;
+      // The narrow layout has no toolbar. The menu then opens in the center of the window.
+      const anchor = uploadTriggerRef.current?.isConnected ? uploadTriggerRef.current : null;
       const pane = getPaneForId(paneId);
       const destination = pane.currentLocation;
       if (
@@ -6352,7 +6353,19 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
           onResolve={handleConflictResolve}
           onCancel={handleConflictCancel}
         />
-        <Menu key={uploadMenuOpenId.current} anchorEl={uploadMenu?.anchor} open={Boolean(uploadMenu)} onClose={closeUploadMenu} autoFocus>
+        <Menu
+          key={uploadMenuOpenId.current}
+          anchorEl={uploadMenu?.anchor}
+          {...(uploadMenu &&
+            !uploadMenu.anchor && {
+              anchorReference: "anchorPosition" as const,
+              anchorPosition: { top: window.innerHeight / 2, left: window.innerWidth / 2 },
+              transformOrigin: { vertical: "center" as const, horizontal: "center" as const },
+            })}
+          open={Boolean(uploadMenu)}
+          onClose={closeUploadMenu}
+          autoFocus
+        >
           <MenuItem onClick={() => selectUploadChoice(false)}>{t("fileBrowser.toolbar.uploadChoiceFiles")}</MenuItem>
           <MenuItem onClick={() => selectUploadChoice(true)}>{t("fileBrowser.toolbar.uploadChoiceFolder")}</MenuItem>
         </Menu>
@@ -6396,6 +6409,8 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
         />
         {nativeSharing.failureDialog}
         <OperationNotifications
+          // The notice can cover the buttons of the conflict dialog. The upload waits for the answer.
+          suppressed={uploadConflict !== null}
           notices={
             uploadProgress || uploadPreparing || showDownloadNotice || transferNotice
               ? [

@@ -91,6 +91,8 @@ The stored list can be old. The viewer loads the document before it opens it. If
 
 `openLinkedFile` in `useWorkspaceNavigation.ts` adds a history entry, so that Back returns to the previous document. The heading of a link is in the history state, not in the address. Leave guards for unsaved changes stay active.
 
+`HeadingLink` handles links to a heading, a footnote, or the start of the same document (`#heading`, `#`). The browser must not follow such a link: its history entry has no Sambee state, so Sambee would reset the open tabs and load the document again.
+
 `DocumentImage` loads images with the session of the user, four at a time, and releases the object URL when it unmounts. External images load without sign-in data.
 
 ## Validation

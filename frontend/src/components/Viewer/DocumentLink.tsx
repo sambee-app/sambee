@@ -1,6 +1,6 @@
-import type { ReactNode } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import type { WikiLink } from "../../bases/notes/wikiLinks";
-import { markdownTarget, wikiTarget } from "./documentLinks";
+import { decodeFragment, markdownTarget, wikiTarget } from "./documentLinks";
 import { useDocumentLinksContext } from "./useDocumentLinks";
 
 interface DocumentLinkProps {
@@ -22,6 +22,26 @@ export function DocumentLink({ link, children }: DocumentLinkProps) {
       onClick={(event) => {
         event.preventDefault();
         open(target);
+      }}
+    >
+      {children}
+    </a>
+  );
+}
+
+/**
+ * A link to a heading or a footnote of the same document. The browser must not follow it: this would add a history entry
+ * without the state of the open tabs, and Sambee would load the document again.
+ */
+export function HeadingLink({ href, children, ...props }: ComponentProps<"a"> & { href: string }) {
+  const { openHeading } = useDocumentLinksContext();
+  return (
+    <a
+      {...props}
+      href={href}
+      onClick={(event) => {
+        event.preventDefault();
+        openHeading(decodeFragment(href));
       }}
     >
       {children}

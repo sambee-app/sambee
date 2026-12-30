@@ -55,6 +55,16 @@ describe("targets of links", () => {
     expect(findHeading(root, "über UNS")?.tagName).toBe("H2");
     expect(findHeading(root, "other")).toBeNull();
   });
+
+  it("finds a footnote, and the start of the document", () => {
+    const root = document.createElement("div");
+    root.innerHTML = '<p>Text</p><ol><li id="user-content-fn-1">Note</li></ol>';
+    expect(findHeading(root, "user-content-fn-1")?.tagName).toBe("LI");
+    expect(findHeading(root, "")).toBe(root);
+    expect(findHeading(root, "top")).toBe(root);
+    root.innerHTML = "<h2>Top</h2>";
+    expect(findHeading(root, "top")?.tagName).toBe("H2");
+  });
 });
 
 it("runs only a limited number of tasks at the same time", async () => {
@@ -132,6 +142,19 @@ describe("links and images in the Markdown viewer", () => {
       })
     );
     expect(query).not.toHaveBeenCalled();
+  });
+
+  it("shows a heading of the same document without a new history entry", async () => {
+    const scrollIntoView = vi.fn();
+    Element.prototype.scrollIntoView = scrollIntoView;
+    const { user } = await open("Start [there](#%C3%BCber-uns) [lost](#lost)\n\n## Über uns");
+    const address = window.location.href;
+    await user.click(screen.getByRole("link", { name: "there" }));
+    expect(scrollIntoView.mock.contexts).toEqual([screen.getByRole("heading", { name: "Über uns" })]);
+    await user.click(screen.getByRole("link", { name: "lost" }));
+    expect(await screen.findByText('This file has no heading "lost".')).toBeInTheDocument();
+    expect(window.location.href).toBe(address);
+    expect(onOpenFile).not.toHaveBeenCalled();
   });
 
   it("finds a note by its name in the vault, also from a property", async () => {

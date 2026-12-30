@@ -79,7 +79,7 @@ import { KeyboardShortcutsHelp } from "../KeyboardShortcutsHelp";
 import { settingsUtilityButtonSx } from "../Settings/settingsButtonStyles";
 import { CodeMirrorFindReplacePopover } from "./CodeMirrorFindReplacePopover";
 import { DocumentImage } from "./DocumentImage";
-import { DocumentLink } from "./DocumentLink";
+import { DocumentLink, HeadingLink } from "./DocumentLink";
 import { findHeading } from "./documentLinks";
 import { scheduleRetriableFocusRestore } from "./focusRestoration";
 import { loadMarkdownRichEditor } from "./loadMarkdownRichEditor";
@@ -215,22 +215,18 @@ const MarkdownPreview = memo(function MarkdownPreview({
           if (toRelativePath(href)) return <DocumentLink link={href}>{props.children}</DocumentLink>;
           const resolvedHref = resolveMarkdownLinkHref(href);
           if (!resolvedHref) return <span>{props.children}</span>;
-          const opensNewTab = !resolvedHref.startsWith(MARKDOWN_HASH_PREFIX);
+          if (resolvedHref.startsWith(MARKDOWN_HASH_PREFIX)) return <HeadingLink {...props} href={resolvedHref} />;
           return (
             <a
               {...props}
               href={resolvedHref}
-              rel={opensNewTab ? "noopener noreferrer" : undefined}
-              target={opensNewTab ? "_blank" : undefined}
-              onClick={
-                opensNewTab
-                  ? (event) => {
-                      event.preventDefault();
-                      openExternalUrl(resolvedHref);
-                      onExternalLink();
-                    }
-                  : undefined
-              }
+              rel="noopener noreferrer"
+              target="_blank"
+              onClick={(event) => {
+                event.preventDefault();
+                openExternalUrl(resolvedHref);
+                onExternalLink();
+              }}
             />
           );
         },

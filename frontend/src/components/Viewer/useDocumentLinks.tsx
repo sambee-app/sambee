@@ -31,6 +31,8 @@ export interface DocumentLinks {
   /** False in archives, because Sambee cannot open other files from there. */
   canOpen: boolean;
   open: (target: DocumentTarget) => void;
+  /** Shows a heading of this document. */
+  openHeading: (heading: string) => void;
   /** Reads an image of the connection. It fails if the image does not exist. */
   loadImage: (target: DocumentTarget, signal: AbortSignal) => Promise<Blob>;
 }
@@ -121,15 +123,22 @@ export function useDocumentLinks({ connectionId, path, virtualSource, navigation
 
   const report = useCallback((message: string) => setProblem((previous) => ({ message, occurrence: (previous?.occurrence ?? 0) + 1 })), []);
 
+  const openHeading = useCallback(
+    (heading: string) => {
+      if (!latest.current.scrollToHeading(heading)) report(t("viewer.links.noHeading", { name: heading }));
+    },
+    [report, t]
+  );
+
   const openFound = useCallback(
     async ({ path: found, type }: FoundFile, target: DocumentTarget, signal: AbortSignal) => {
-      const { navigation, scrollToHeading } = latest.current;
+      const { navigation } = latest.current;
       if (type === FileType.DIRECTORY) {
         navigation?.onOpenFolder?.(connectionId, found);
         return;
       }
       if (found === path) {
-        if (target.heading && !scrollToHeading(target.heading)) report(t("viewer.links.noHeading", { name: target.heading }));
+        if (target.heading) openHeading(target.heading);
         return;
       }
       const viewerId = await findViewer(found);
@@ -139,7 +148,7 @@ export function useDocumentLinks({ connectionId, path, virtualSource, navigation
       if (signal.aborted) return;
       navigation?.onOpenFile?.({ connectionId, path: found, viewerId, heading: target.heading, loaded });
     },
-    [connectionId, path, providers, report, t]
+    [connectionId, openHeading, path, providers, report, t]
   );
 
   /** Opens a file that probably exists. Returns false if it does not exist. */
@@ -242,8 +251,8 @@ export function useDocumentLinks({ connectionId, path, virtualSource, navigation
   }, [connectionId, path, providers, virtualSource]);
 
   const links = useMemo<DocumentLinks>(
-    () => ({ documentPath: path, canOpen: virtualSource === undefined, open, loadImage }),
-    [loadImage, open, path, virtualSource]
+    () => ({ documentPath: path, canOpen: virtualSource === undefined, open, openHeading, loadImage }),
+    [loadImage, open, openHeading, path, virtualSource]
   );
 
   const choose = (chosen: string) => {

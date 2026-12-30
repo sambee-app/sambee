@@ -27,18 +27,24 @@ export function resolveRelativePath(folder: string, target: string): string | nu
 
 const lastPart = (path: string): string => path.slice(path.lastIndexOf("/") + 1);
 
+/** The part of an address after `#`. */
+export function decodeFragment(url: string): string {
+  const hash = url.indexOf("#");
+  const fragment = hash < 0 ? "" : url.slice(hash + 1);
+  try {
+    return decodeURIComponent(fragment);
+  } catch {
+    // A percent sign can be a normal character of the heading.
+    return fragment;
+  }
+}
+
 /** The target of a Markdown link with a relative address, or `null` for other addresses and for unsafe paths. */
 export function markdownTarget(documentPath: string, url: string): DocumentTarget | null {
   const relative = toRelativePath(url);
   const path = relative && resolveRelativePath(parentFolder(documentPath), relative);
   if (!path) return null;
-  const hash = url.indexOf("#");
-  let heading = hash < 0 ? null : url.slice(hash + 1) || null;
-  try {
-    heading = heading && decodeURIComponent(heading);
-  } catch {
-    // A percent sign can be a normal character of the heading.
-  }
+  const heading = decodeFragment(url) || null;
   // Some programs write links to notes without the extension.
   const candidates = getFileTypeByExtension(lastPart(path)) ? [path] : [path, ...linkedFileNames(path).slice(0, 1)];
   return { name: null, label: relative, candidates, heading };
@@ -57,14 +63,18 @@ export function wikiTarget(documentPath: string, { target, heading }: Pick<WikiL
 
 const comparable = (text: string): string => text.normalize("NFC").trim().toLowerCase();
 
-/** Finds a heading by its ID, as in Markdown links, or by its text, as in Obsidian. */
-export function findHeading(root: ParentNode, heading: string): Element | null {
-  const headings = Array.from(root.querySelectorAll("h1, h2, h3, h4, h5, h6"));
+/** Addresses for the start of a document. A heading with this name has priority. */
+const DOCUMENT_START = ["", "top"];
+
+/** Finds a heading or a footnote by its ID, as in Markdown links, or a heading by its text, as in Obsidian. */
+export function findHeading(root: Element, heading: string): Element | null {
   const ids = [heading, `${MARKDOWN_HEADING_ID_PREFIX}${heading}`];
   return (
-    headings.find((element) => ids.includes(element.id)) ??
-    headings.find((element) => comparable(element.textContent ?? "") === comparable(heading)) ??
-    null
+    Array.from(root.querySelectorAll("[id]")).find((element) => ids.includes(element.id)) ??
+    Array.from(root.querySelectorAll("h1, h2, h3, h4, h5, h6")).find(
+      (element) => comparable(element.textContent ?? "") === comparable(heading)
+    ) ??
+    (DOCUMENT_START.includes(heading.toLowerCase()) ? root : null)
   );
 }
 

@@ -13,6 +13,7 @@ import { renderBrowserAndFlush } from "./FileBrowser.test.utils";
 import {
   completedTransferResult,
   expectDirectoryLoad,
+  setupCompactNativeShare,
   setupFileBrowserInteractions,
   setupRegularFileTransferListing,
 } from "./FileBrowser-interactions.setup";
@@ -123,6 +124,19 @@ describe("Browser Component - Interactions", () => {
     fireEvent.keyDown(shortcutChoice, { key: "Escape" });
     await waitFor(() => expect(screen.queryByRole("menuitem", { name: "Files" })).not.toBeInTheDocument());
     expect(previousTarget).toHaveFocus();
+  });
+
+  it("opens the upload choices by keyboard in the narrow layout, which has no toolbar", async () => {
+    const { restore } = setupCompactNativeShare();
+    try {
+      await renderBrowserAndFlush("/browse/smb/test-server-1");
+      await screen.findByRole("button", { name: "Create new item" });
+      expect(screen.queryByRole("button", { name: "Upload" })).not.toBeInTheDocument();
+      fireEvent.keyDown(document, { key: "u", code: "KeyU", ctrlKey: true });
+      expect(await screen.findByRole("menuitem", { name: "Files" })).toBeVisible();
+    } finally {
+      restore();
+    }
   });
 
   it("rejects a pending picker result after navigating to another folder", async () => {
@@ -285,6 +299,8 @@ describe("Browser Component - Interactions", () => {
       fireEvent.click(await screen.findByRole("menuitem", { name: "Folder" }));
 
       expect(await screen.findByRole("button", { name: "Cancel upload" })).toBeInTheDocument();
+      // The progress notice must not cover the buttons of the dialog.
+      expect(screen.queryByText(/^(Uploading|Preparing upload)/)).not.toBeInTheDocument();
       expect(screen.queryByRole("radio", { name: "Replace" })).not.toBeInTheDocument();
       fireEvent.click(screen.getByRole("radio", { name: /rename/i }));
       fireEvent.change(screen.getByRole("textbox", { name: /name/i }), { target: { value: "Renamed" } });
