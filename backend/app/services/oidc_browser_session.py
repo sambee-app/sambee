@@ -28,6 +28,7 @@ OIDC_NO_REFRESH_MIN_HOURS = 1
 OIDC_NO_REFRESH_MAX_HOURS = 24
 OIDC_REFRESH_LEASE_SECONDS = 45
 USER_AGENT_CLASSIFICATION_MAX_LENGTH = 512
+USER_REVOKED_SESSION_REASON = "user_revoked_session"
 _OIDC_BROWSER_SESSION_TABLE = SQLModel.metadata.tables["oidcbrowsersession"]
 
 
@@ -98,6 +99,16 @@ def browser_session_policy_expiry(browser_session: OidcBrowserSession, configura
     if browser_session.capability == OidcSessionCapability.REAUTHORIZATION_ONLY:
         return min(idp_deadline, _as_utc(browser_session.created_at) + timedelta(hours=_no_refresh_limit_hours(configuration)))
     return idp_deadline
+
+
+def requires_interactive_reauthentication(browser_session: OidcBrowserSession) -> bool:
+    """Return whether the user explicitly withdrew trust from this browser.
+
+    Other ended sessions may reuse the IdP's SSO session. The requested ``max_age``
+    already limits the age of that sign-in.
+    """
+
+    return browser_session.status == OidcBrowserSessionStatus.REVOKED and browser_session.revocation_reason == USER_REVOKED_SESSION_REASON
 
 
 def _no_refresh_limit_hours(configuration: OidcProviderConfiguration) -> int:
@@ -353,6 +364,10 @@ def revoke_expired_pending_browser_sessions(session: Session, *, now: datetime |
 
 
 def revoke_browser_session(browser_session: OidcBrowserSession, *, reason: str, now: datetime | None = None) -> None:
+    """Revoke a session and keep the first reason, which decides whether the browser needs a new IdP sign-in."""
+
+    if browser_session.status == OidcBrowserSessionStatus.REVOKED:
+        return
     browser_session.status = OidcBrowserSessionStatus.REVOKED
     browser_session.revoked_at = now or _utc_now()
     browser_session.revocation_reason = reason
@@ -360,6 +375,10 @@ def revoke_browser_session(browser_session: OidcBrowserSession, *, reason: str, 
 
 
 def mark_refresh_uncertain(browser_session: OidcBrowserSession, *, now: datetime | None = None) -> None:
+    """Record an unknown refresh result, but never reactivate a session that was revoked in the meantime."""
+
+    if browser_session.status == OidcBrowserSessionStatus.REVOKED:
+        return
     browser_session.status = OidcBrowserSessionStatus.REFRESH_UNCERTAIN
     browser_session.refresh_lease_until = None
     browser_session.revocation_reason = "refresh_outcome_uncertain"
