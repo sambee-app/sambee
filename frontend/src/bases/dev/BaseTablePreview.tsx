@@ -2,10 +2,12 @@ import { Box, ToggleButton, ToggleButtonGroup, Typography } from "@mui/material"
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { ThemeSelector } from "../../components/ThemeSelector";
+import { getCurrentRegionalLocale } from "../../i18n";
 import { logger } from "../../services/logger";
+import type { LinkValue } from "../links";
 import type { BaseDataSource, BaseResponse } from "../protocol";
 import { BaseView } from "../ui/BaseView";
-import type { PreviewRequest, SaveMode } from "./generatedBase";
+import type { PreviewRequest, PreviewResponse, SaveMode } from "./generatedBase";
 import workerUrl from "./generatedBase.worker.ts?worker&url";
 
 const ROW_COUNTS = [0, 50, 5_000, 20_000];
@@ -26,6 +28,8 @@ function createPreviewSource(rows: number, readingSeconds: number): PreviewSourc
   const publish = (response: BaseResponse) => {
     for (const listener of listeners) listener(response);
   };
+  const searches = new Map<number, (files: readonly LinkValue[]) => void>();
+  let lastSearchId = 0;
   let starts = 0;
   let saveMode: SaveMode = "normal";
   const start = () => {
@@ -35,12 +39,17 @@ function createPreviewSource(rows: number, readingSeconds: number): PreviewSourc
     if (starts > 0) url.searchParams.set("restart", String(starts));
     starts += 1;
     const started = new Worker(url, { type: "module" });
-    started.onmessage = ({ data }: MessageEvent<BaseResponse>) => publish(data);
+    started.onmessage = ({ data }: MessageEvent<PreviewResponse>) => {
+      if (data.type !== "preview-files") return publish(data);
+      searches.get(data.searchId)?.(data.files);
+      searches.delete(data.searchId);
+    };
     started.onerror = (event) => {
       logger.error("Preview: worker failed", { message: event.message }, "bases-preview");
-      publish({ type: "failed" });
+      publish({ type: "failed", requestId: null, problem: { kind: "stopped" } });
     };
-    started.postMessage({ type: "preview-options", rows, readingSeconds } satisfies PreviewRequest);
+    const locale = getCurrentRegionalLocale();
+    started.postMessage({ type: "preview-options", rows, readingSeconds, locale } satisfies PreviewRequest);
     started.postMessage({ type: "preview-saves", mode: saveMode } satisfies PreviewRequest);
     return started;
   };
@@ -58,6 +67,12 @@ function createPreviewSource(rows: number, readingSeconds: number): PreviewSourc
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
+    suggestFiles: (_rowId, text) =>
+      new Promise((resolve) => {
+        lastSearchId += 1;
+        searches.set(lastSearchId, resolve);
+        post({ type: "preview-files", searchId: lastSearchId, text });
+      }),
     change: () => post({ type: "preview-change" }),
     setSaveMode: (mode) => {
       saveMode = mode;
@@ -67,7 +82,7 @@ function createPreviewSource(rows: number, readingSeconds: number): PreviewSourc
   };
 }
 
-/** Development page at `/dev/bases`. It shows the table with generated data, before the real worker exists. */
+/** Development page at `/dev/bases`. It shows the table with generated data, for tests of the table without a server. */
 export default function BaseTablePreview() {
   const [params, setParams] = useSearchParams();
   const rows = Number(params.get("rows") ?? DEFAULT_ROW_COUNT);
@@ -135,8 +150,11 @@ export default function BaseTablePreview() {
           <ToggleButton value="slow" sx={{ py: 0 }}>
             Slow saves
           </ToggleButton>
-          <ToggleButton value="failing" sx={{ py: 0 }}>
-            Failing saves
+          <ToggleButton value="locked" sx={{ py: 0 }}>
+            Locked notes
+          </ToggleButton>
+          <ToggleButton value="changed" sx={{ py: 0 }}>
+            Changed notes
           </ToggleButton>
         </ToggleButtonGroup>
         <ThemeSelector />
@@ -146,7 +164,14 @@ export default function BaseTablePreview() {
       </Box>
       <Box sx={{ flex: 1, minHeight: 0 }}>
         {source && (
-          <BaseView key={source.id} filename="Projects.base" source={source} onClose={() => setOpened("(closed)")} onOpenNote={open} />
+          <BaseView
+            key={source.id}
+            filename="Projects.base"
+            source={source}
+            onClose={() => setOpened("(closed)")}
+            onOpenNote={open}
+            onOpenAsText={() => setOpened("(text)")}
+          />
         )}
       </Box>
     </Box>

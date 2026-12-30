@@ -256,7 +256,7 @@
       "listing": "Recherche de notes...",
       "reading": "Lecture des notes : {{read}} sur {{total}}",
       "problems": {
-        "no-vault": "Sambee suggère des tags dans les coffres Obsidian. Ce fichier ne se trouve pas dans un coffre.",
+        "no-vault": "Sambee suggère des tags dans les coffres Obsidian et dans les dossiers où vous avez ouvert une base.",
         "access-denied": "Sambee n’a pas accès à un dossier parent de ce fichier. Il ne peut donc pas suggérer de tags.",
         "companion-update": "Mettez à jour Sambee Companion pour obtenir des suggestions de tags sur les lecteurs locaux.",
         "platform-unsupported": "Les suggestions de tags ne sont pas disponibles pour les lecteurs locaux sur un Mac.",
@@ -481,7 +481,8 @@
       "imageViewer": "Raccourcis de la visionneuse d’images",
       "markdownViewer": "Raccourcis de la visionneuse Markdown",
       "markdownEditor": "Raccourcis de l’éditeur Markdown",
-      "textEditor": "Raccourcis de l’éditeur de texte"
+      "textEditor": "Raccourcis de l’éditeur de texte",
+      "baseViewer": "Raccourcis des bases"
     }
   },
   "auth": {
@@ -1927,7 +1928,8 @@
         "image": "Visionneuse d’images",
         "markdown": "Visionneuse Markdown",
         "pdf": "Visionneuse PDF",
-        "text": "Éditeur de texte"
+        "text": "Éditeur de texte",
+        "base": "Visionneuse de bases"
       }
     },
     "tabs": {
@@ -2525,9 +2527,12 @@
     "results_one": "{{countText}} résultat dans {{scope}}",
     "results_many": "{{countText}} résultats dans {{scope}}",
     "results_other": "{{countText}} résultats dans {{scope}}",
-    "notes_one": "{{countText}} note",
-    "notes_many": "{{countText}} notes",
-    "notes_other": "{{countText}} notes",
+    "count_one": "{{countText}} résultat",
+    "count_many": "{{countText}} résultats",
+    "count_other": "{{countText}} résultats",
+    "connectionRoot": "toute la connexion",
+    "listing": "Recherche de notes",
+    "waiting": "En attente de la fin de la lecture des notes par une autre base",
     "reading": "Lecture des notes : {{read}} sur {{total}}",
     "updating": "Mise à jour",
     "opening": "Ouverture de la base",
@@ -2538,8 +2543,16 @@
     "searchLabel": "Rechercher dans cette vue",
     "actions": {
       "openNote": "Ouvrir la note",
+      "openFile": "Ouvrir le fichier",
+      "openLink": "Ouvrir {{name}}",
+      "openAsText": "Ouvrir comme texte",
+      "rebuild": "Relire toutes les notes",
       "copyCell": "Copier la cellule",
       "editCell": "Modifier la cellule",
+      "useSavedValue": "Utiliser la valeur enregistrée",
+      "keepMine": "Garder la mienne",
+      "updateCompanion": "Afficher le téléchargement",
+      "continueReading": "Continuer",
       "collapseGroups": "Réduire tous les groupes",
       "expandGroups": "Développer tous les groupes"
     },
@@ -2556,6 +2569,28 @@
       "unchecked": "Non",
       "error": "Erreur",
       "errorDetails": "La formule {{formula}} contient une erreur : {{message}}",
+      "errors": {
+        "unknown-field": "{{type}} n’a pas de champ nommé {{name}}.",
+        "recursive-formula": "La formule s’utilise elle-même, peut-être par l’intermédiaire d’une autre formule.",
+        "not-negatable": "Le signe moins n’est pas possible devant {{value}}.",
+        "list-index": "La position dans une liste doit être un nombre, pas {{type}}.",
+        "object-key": "Le nom d’un champ doit être un texte, pas {{type}}.",
+        "text-index": "La position dans un texte doit être un nombre, pas {{type}}.",
+        "no-index": "Cette valeur n’a pas de partie {{index}}.",
+        "unknown-function": "Il n’existe aucune fonction nommée {{name}}.",
+        "unknown-method": "{{type}} n’a pas de fonction nommée {{name}}.",
+        "invalid-operator": "Cet opérateur ne fonctionne pas avec {{left}} et {{right}}.",
+        "too-few-arguments": "La fonction {{name}} nécessite plus de valeurs entre ses parenthèses.",
+        "too-many-arguments": "La fonction {{name}} a trop de valeurs entre ses parenthèses.",
+        "argument-type": "La fonction {{name}} a reçu {{type}}, mais elle nécessite {{expected}}.",
+        "number-from-type": "{{type}} ne peut pas être converti en nombre.",
+        "number-from-text": "Le texte {{text}} n’est pas un nombre.",
+        "repeat-count": "Un texte ne peut pas être répété {{value}} fois.",
+        "fixed-digits": "Le nombre de décimales doit être compris entre 0 et 100.",
+        "not-supported": "Sambee ne prend pas en charge {{name}}.",
+        "syntax": "La formule n’est pas complète ou contient un caractère au mauvais endroit.",
+        "invalid-date": "Le résultat n’est pas une date valide."
+      },
       "missingLink": "{{name}} n’existe pas.",
       "empty": "Vide"
     },
@@ -2563,12 +2598,48 @@
       "label": "Modifier {{column}}",
       "saving": "Enregistrement",
       "saved": "Enregistré : {{column}}",
-      "notSaved": "Non enregistré : {{column}}",
+      "notSaved": "Non enregistré : {{column}}.",
       "readOnlyFile": "{{column}} provient du fichier. Vous ne pouvez pas modifier cette valeur ici.",
       "readOnlyFormula": "{{column}} est une formule. Modifiez les propriétés qu’elle utilise.",
+      "readOnlyConnection": "Vous n’êtes pas autorisé à modifier des fichiers ici.",
+      "readOnlyValue": {
+        "nested": "{{column}} contient des valeurs imbriquées. Ouvrez la note pour les modifier.",
+        "lines": "{{column}} contient plusieurs lignes. Ouvrez la note pour les modifier."
+      },
+      "readOnlyRow": {
+        "not-a-note": "{{name}} n’est pas une note et n’a donc pas de propriétés.",
+        "unread": "Sambee n’a pas encore lu {{name}}. Attendez que toutes les notes soient lues.",
+        "invalid-properties": "Les propriétés de {{name}} contiennent une erreur. Ouvrez la note pour la corriger.",
+        "not_found": "{{name}} n’existe plus. Actualisez la base.",
+        "access_denied": "Vous n’êtes pas autorisé à lire {{name}}.",
+        "too_large": "{{name}} dépasse 1 Mio. Ouvrez la note pour la modifier.",
+        "not_utf8": "{{name}} n’utilise pas l’encodage UTF-8. Modifiez la note dans un autre programme.",
+        "unreadable": "Sambee n’a pas pu lire {{name}}. Actualisez la base pour réessayer."
+      },
+      "chooseType": "Type de {{column}}",
+      "undone": "{{column}} de {{name}} a retrouvé sa valeur précédente.",
+      "undoHidden": "La dernière modification concerne la colonne {{column}}. Ouvrez une vue contenant cette colonne pour l’annuler.",
+      "moreFailed_one": "{{count}} autre cellule n’est pas enregistrée.",
+      "moreFailed_many": "{{count}} autres cellules ne sont pas enregistrées.",
+      "moreFailed_other": "{{count}} autres cellules ne sont pas enregistrées.",
+      "problems": {
+        "locked": "{{name}} est en cours de modification à un autre endroit.",
+        "changed": "Dans {{name}}, {{column}} est maintenant {{value}}.",
+        "changedEmpty": "Dans {{name}}, {{column}} n’a plus de valeur.",
+        "missing": "{{name}} n’existe plus dans ce dossier.",
+        "access-denied": "Vous n’êtes pas autorisé à modifier {{name}}.",
+        "connection": "La modification de {{name}} n’est pas enregistrée. La connexion a été perdue.",
+        "layout": "Sambee ne peut pas modifier les propriétés de {{name}} en toute sécurité. Ouvrez la note pour la modifier."
+      },
       "invalidNumber": "{{column}} attend un nombre. Saisissez un nombre ou videz le champ.",
       "invalidDate": "{{column}} : date incomplète. Saisissez toutes les parties de la date ou videz le champ.",
       "noNote": "Aucune note ne porte ce nom"
+    },
+    "leave": {
+      "title": "Ignorer les modifications ?",
+      "description_one": "Sambee n’a pas pu enregistrer {{count}} cellule. Sa nouvelle valeur sera perdue si vous quittez le tableau maintenant.",
+      "description_many": "Sambee n’a pas pu enregistrer {{count}} cellules. Leurs nouvelles valeurs seront perdues si vous quittez le tableau maintenant.",
+      "description_other": "Sambee n’a pas pu enregistrer {{count}} cellules. Leurs nouvelles valeurs seront perdues si vous quittez le tableau maintenant."
     },
     "group": {
       "empty": "Aucune valeur"
@@ -2578,13 +2649,100 @@
       "earliest": "Première :",
       "latest": "Dernière :",
       "sum": "Somme :",
-      "checked": "Cochées :"
+      "min": "Minimum :",
+      "max": "Maximum :",
+      "median": "Médiane :",
+      "stddev": "Écart type :",
+      "range": "Étendue :",
+      "checked": "Cochées :",
+      "unchecked": "Non cochées :",
+      "empty": "Vides :",
+      "filled": "Non vides :",
+      "unique": "Différentes :",
+      "custom": "{{name}} :"
+    },
+    "facts": {
+      "name": "Nom",
+      "file": "Fichier",
+      "basename": "Nom sans extension",
+      "fullname": "Nom avec extension",
+      "path": "Chemin",
+      "folder": "Dossier",
+      "ext": "Extension",
+      "size": "Taille",
+      "ctime": "Création",
+      "mtime": "Modification",
+      "tags": "Tous les tags",
+      "links": "Liens",
+      "embeds": "Fichiers intégrés",
+      "properties": "Propriétés"
     },
     "states": {
-      "openFailed": "Sambee n’a pas pu ouvrir cette base.",
-      "updateFailed": "Sambee n’a pas pu mettre à jour cette base. Les résultats sont peut-être obsolètes.",
+      "noNotes": "Il n’y a aucune note dans {{scope}}.",
+      "updateFailed": "Sambee n’a pas pu mettre à jour cette base. Ces résultats datent de {{time}}.",
+      "connectionLost": "La connexion a été perdue. Ces résultats datent de {{time}}.",
+      "incomplete": "Les résultats sont incomplets. Sambee a lu {{read}} notes sur {{total}}.",
       "noMatches": "Aucun résultat pour {{search}}.",
       "filtered": "Aucune note ne correspond aux filtres de cette vue."
+    },
+    "problems": {
+      "file": {
+        "missing": "Cette base n’existe plus. Elle a été déplacée ou supprimée.",
+        "access-denied": "Vous n’êtes pas autorisé à lire cette base.",
+        "connection": "Sambee n’a pas pu lire cette base. Vérifiez la connexion, puis réessayez."
+      },
+      "invalid": {
+        "syntax": "Cette base contient une erreur à la ligne {{line}}. Le texte n’est pas du YAML valide.",
+        "duplicate": "Cette base contient une erreur à la ligne {{line}}. Ce paramètre existe deux fois.",
+        "setting": "Cette base contient une erreur à la ligne {{line}}. La valeur de {{setting}} n’est pas valide.",
+        "structure": "Cette base contient une erreur à la ligne {{line}}. Le texte ne contient pas de paramètres."
+      },
+      "notSupported": "Cette vue utilise {{name}}. Sambee ne le prend pas encore en charge.",
+      "syntax": "Cette expression contient une erreur : {{expression}}",
+      "slow": "Cette expression prend trop de temps : {{expression}}",
+      "stopped": "La base s’est arrêtée avant d’être complète. Réessayez.",
+      "notes": {
+        "no-vault": "Sambee ne trouve pas le dossier de cette base. Actualisez le dossier et réessayez.",
+        "access-denied": "Sambee n’a pas accès au dossier {{folder}}.",
+        "access-lost": "Cette connexion n’est plus disponible pour vous.",
+        "not-found": "Le dossier de cette base n’existe plus. Il a été déplacé ou supprimé.",
+        "companion-update": "Mettez à jour Sambee Companion pour ouvrir des bases sur les lecteurs locaux.",
+        "platform-unsupported": "Sambee ne peut pas ouvrir de bases sur les lecteurs locaux d’un Mac. Les bases sur les partages SMB fonctionnent.",
+        "companion-unavailable": "Sambee Companion ne répond pas. Démarrez-le, puis réessayez.",
+        "too-many-files": "Ce dossier contient trop de fichiers. Déplacez la base dans un dossier plus petit.",
+        "too-many-notes": "Ce dossier contient trop de notes. Déplacez la base dans un dossier plus petit.",
+        "time-limit": "La lecture des notes prend trop de temps. Réessayez pour continuer.",
+        "connection": "Sambee n’a pas pu lire les notes. Vérifiez la connexion, puis réessayez."
+      }
+    },
+    "notices": {
+      "title": "À propos de ces résultats",
+      "show": "Afficher les détails : {{notice}}",
+      "otherLayoutTitle": "Affichée comme tableau",
+      "otherLayout": "Sambee affiche cette vue comme un tableau. Dans Obsidian, sa disposition est {{layout}}.",
+      "limitTitle": "Les résultats sont incomplets",
+      "too-many-files": "Sambee peut lire {{limit}} fichiers, et ce dossier en contient plus. Placez la base dans un dossier contenant moins de fichiers. Dans un coffre Obsidian, Sambee lit toujours le coffre entier.",
+      "too-many-notes": "Sambee peut lire {{limit}} notes, et ce dossier en contient plus. Placez la base dans un dossier contenant moins de notes. Dans un coffre Obsidian, Sambee lit toujours le coffre entier.",
+      "incompleteNotes_one": "{{countText}} note est manquante ou incomplète.",
+      "incompleteNotes_many": "{{countText}} notes sont manquantes ou incomplètes.",
+      "incompleteNotes_other": "{{countText}} notes sont manquantes ou incomplètes.",
+      "deniedFolders_one": "Sambee n’a pas accès à {{countText}} dossier. Ses notes ne figurent pas dans les résultats.",
+      "deniedFolders_many": "Sambee n’a pas accès à {{countText}} dossiers. Leurs notes ne figurent pas dans les résultats.",
+      "deniedFolders_other": "Sambee n’a pas accès à {{countText}} dossiers. Leurs notes ne figurent pas dans les résultats.",
+      "unsafeNames_one": "{{countText}} fichier a un nom que Sambee ne peut pas utiliser. Il ne figure pas dans les résultats.",
+      "unsafeNames_many": "{{countText}} fichiers ont des noms que Sambee ne peut pas utiliser. Ils ne figurent pas dans les résultats.",
+      "unsafeNames_other": "{{countText}} fichiers ont des noms que Sambee ne peut pas utiliser. Ils ne figurent pas dans les résultats.",
+      "more_one": "Et {{countText}} autre",
+      "more_many": "Et {{countText}} autres",
+      "more_other": "Et {{countText}} autres",
+      "reasons": {
+        "invalid-properties": "Les propriétés contiennent une erreur.",
+        "not_found": "La note n’existe plus.",
+        "access_denied": "Vous n’êtes pas autorisé à lire la note.",
+        "too_large": "La note dépasse 1 Mio.",
+        "not_utf8": "La note n’utilise pas l’encodage UTF-8.",
+        "unreadable": "Sambee n’a pas pu lire la note."
+      }
     },
     "shortcuts": {
       "nextRow": "Ligne suivante",

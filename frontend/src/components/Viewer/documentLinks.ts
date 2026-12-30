@@ -1,4 +1,4 @@
-import { linkedFileNames, parentFolder } from "../../bases/noteFiles";
+import { linkedFileNames, parentFolder, resolveRelativePath } from "../../bases/noteFiles";
 import { toRelativePath } from "../../bases/notes/noteParser";
 import type { WikiLink } from "../../bases/notes/wikiLinks";
 import { getFileTypeByExtension } from "../../utils/FileTypeRegistry";
@@ -8,22 +8,6 @@ import { MARKDOWN_HEADING_ID_PREFIX } from "../../utils/markdownHeadingLinks";
 export type DocumentTarget =
   /** Paths in the order of the search. `name` is set if the file can also be in another folder of the vault. */
   { name: string | null; label: string; candidates: readonly string[]; heading: string | null };
-
-/**
- * The path of a relative link, or `null` if it leaves the connection. A path with a slash at the start belongs to the
- * root of the connection.
- */
-export function resolveRelativePath(folder: string, target: string): string | null {
-  // Links from Windows programs can contain backslashes.
-  const path = target.replaceAll("\\", "/");
-  const parts = path.startsWith("/") || !folder ? [] : folder.split("/");
-  for (const part of path.split("/")) {
-    if (part === "" || part === ".") continue;
-    if (part !== "..") parts.push(part);
-    else if (parts.pop() === undefined) return null;
-  }
-  return parts.length > 0 ? parts.join("/") : null;
-}
 
 const lastPart = (path: string): string => path.slice(path.lastIndexOf("/") + 1);
 

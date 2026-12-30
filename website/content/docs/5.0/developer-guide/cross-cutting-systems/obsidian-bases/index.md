@@ -1,0 +1,87 @@
++++
+title = "Obsidian Bases"
++++
+
+A base is a `.base` file with filters, formulas, and views. Sambee shows the notes of its vault or folder as a table, and writes changed cells into the notes. The browser does all of this. The backend and Companion only list, read, and write files, so there's no server code for bases.
+
+[Markdown Notes and the Note Cache](../markdown-notes-and-note-cache/) explains how the facts about the notes get into the browser. This page starts there.
+
+## Components
+
+| Path in `frontend/src/` | Responsibility | Runs in |
+|---|---|---|
+| `bases/engine/` | Reads `.base` files, parses expressions, and runs filters, sorting, groups, and summaries | Worker |
+| `bases/baseEvaluation.ts` | Gives the notes to the engine, and turns the results into columns, rows, and cells | Worker |
+| `bases/baseSession.ts` | One open base: queries, edits, and early results | Worker |
+| `bases/linkResolver.ts` | Finds the target of each link in the same order as Obsidian | Worker |
+| `bases/protocol.ts` | Messages between the table and its source | Both |
+| `bases/notesBaseSource.ts` | Reads the base, sends requests to the worker, and starts saves | Page |
+| `bases/cellSaves.ts`, `bases/writeNoteProperty.ts` | Order of the saves, and the write of one property | Page |
+| `bases/keptBase.ts` | Keeps the open base while the user reads a note | Page |
+| `bases/ui/` | Table, cell editors, row sheet, and messages | Page |
+| `components/Viewer/BaseViewer.tsx` | Connects the table with the workspace | Page |
+
+`bases/ui/` knows only `protocol.ts`. Thus, the page `/dev/bases` of the development build can show the same table with generated data. Use `?rows=20000` to test large tables.
+
+## Engine
+
+The engine is a changed copy of an MIT-licensed package. `bases/engine/README.md` contains the source, the supported version of Obsidian, and all changes. Add each new change there.
+
+- The engine doesn't know files, the network, or the user interface. Keep it like this, so that a comparison with the original stays possible.
+- The fixtures contain results of Obsidian. If a result is different, correct the engine, not the fixture.
+- Errors are codes with details. `bases.cell.errors` contains the texts.
+- `checkView` finds functions that Sambee doesn't support before a view opens. An empty column would look like a correct result.
+
+## Queries
+
+1. The page reads the `.base` file and sends its text to the worker.
+1. The worker finds the scope: the vault, or the folder of the base if there's no vault. It shows stored notes immediately and starts an update.
+1. The table asks for a view with a sort order and a search text.
+1. The worker sends the rows with a `revision`. If the table already has this revision, a new sort order or search sends only the order of the rows.
+
+Keep these rules:
+
+- **Rows move only if the user causes it.** After the first key press or click in the table, new results wait for **Update**.
+- During the first reading, results come early and are marked with `early`. The table then puts new values into the rows that it shows. Otherwise, a user who starts to work early would see empty cells.
+- An expression can run without an end. The worker reports each expression before it starts. If the answer takes too long, the page stops the worker, names the expression, and starts a new worker.
+- After a restart, `notesBaseSource.ts` opens the base again and sends all edits that aren't saved.
+
+## Save a Cell
+
+"Changed" and "saved" are separate. The worker changes its data and answers immediately. The page saves in the background.
+
+1. The table sends `edit-cell` with the old and the new value.
+1. The worker keeps the new value in `UnsavedProperties`, so that a later update can't hide it. It answers with all rows, groups, and summaries that changed.
+1. `CellSaves` runs one save after another. If the user changes a cell again while its save waits, only the last value is written.
+1. `writeNoteProperty.ts` gets the edit lock, reads the note, and compares the property with the expected value. If it's different, the user decides.
+1. It changes only the affected lines with `editProperties.ts`, and writes with the revision of the note. If another program changed the note in the meantime, it starts again with the read, three times at most.
+1. The worker reads the note again.
+
+Undo uses the same steps. `CellSaves` keeps the original text of the property, so that undo also restores quotes, comments, and the alias of a link.
+
+**Never write a value that the user didn't edit.** A cell shows only a part of some values, for example the alias of a link. If the user saves the same text again, the note must stay as it is.
+
+## Open a Note and Return
+
+`ViewerOrigin.base` contains the base that opened a note. Links from this note to other notes pass it on, and Close or a deletion returns to the base. `keptBase.ts` keeps one base with its worker data and the state of the table in memory, so the return needs no request. `WorkspaceViewer` releases it when no history entry on screen needs it anymore.
+
+If the viewer saves a note, call `noteIndexClient.noteChanged`. The table then shows the new values on return.
+
+`useUnsavedCellsGuard.ts` blocks navigation while a save runs, and asks the user if a save failed.
+
+## Where Bases Aren't Available
+
+- A base in an archive opens as text, because Sambee can't read the notes in an archive. `routing.ts` rejects such an address.
+- Companion can't list notes on macOS. The viewer explains this and offers **Open as text**.
+
+## Validation
+
+| Change | Tests |
+|---|---|
+| Engine | Tests in `frontend/src/bases/engine/` |
+| Queries and edits in the worker | `baseSession.test.ts`, `noteIndex.test.ts` in `frontend/src/bases/__tests__/` |
+| Saves | `cellSaves.test.ts`, `writeNoteProperty.test.ts`, `notesBaseSource.test.ts` in the same folder |
+| Table | `frontend/src/bases/ui/__tests__/`, and `frontend/e2e/bases-table.spec.ts` for layout and large tables |
+| Viewer and navigation | `BaseViewer.test.tsx`, `FileBrowser-base-viewer.test.tsx`, and `frontend/e2e/base-viewer.spec.ts` for the complete path to a saved note |
+
+Compare the complete note in a test that writes. A test that checks only the new value doesn't find damaged lines.

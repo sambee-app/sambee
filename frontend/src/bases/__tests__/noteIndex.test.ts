@@ -3,7 +3,7 @@ import { IDBFactory } from "fake-indexeddb";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import contract from "../../../../shared/note-scan/contract.json";
 import { NoteCache, UNUSED_SCOPE_DAYS } from "../noteCache";
-import { LIST_REUSE_MS, NoteIndex, SUGGESTION_LIST_MAX_AGE_MS } from "../noteIndex";
+import { LIST_REUSE_MS, NoteIndex, type NoteScope, SUGGESTION_LIST_MAX_AGE_MS } from "../noteIndex";
 import type { NoteIndexState } from "../noteIndexState";
 
 const CONNECTION = "smb-1";
@@ -21,6 +21,8 @@ class FakeServer {
   beforeRead: () => Promise<void> | void = () => {};
   vault = "Vault";
   cutRead = false;
+  /** More fields of the last record of a list. */
+  end: object = {};
 
   write(path: string, text: string, modified = `${this.files.size}-${text}`): void {
     this.files.set(path, { text, modified });
@@ -28,11 +30,11 @@ class FakeServer {
 
   fetch = async (url: string | URL | Request, init?: RequestInit): Promise<Response> => {
     if (this.status !== 200) return Response.json(this.body, { status: this.status });
-    const request = JSON.parse(String(init?.body)) as { path?: string; paths?: string[] };
+    const request = JSON.parse(String(init?.body)) as { path?: string; paths?: string[]; require_vault?: boolean };
     const route = String(url).includes("note-list") ? "list" : "read";
     this.requests.push({ route, paths: request.paths ?? [] });
     if (route === "read") await this.beforeRead();
-    const records = route === "list" ? this.list(request.path ?? "") : this.read(request.paths ?? []);
+    const records = route === "list" ? this.list(request.path ?? "", request.require_vault ?? true) : this.read(request.paths ?? []);
     return new Response(records.map((record) => `${JSON.stringify(record)}\n`).join(""));
   };
 
@@ -45,12 +47,15 @@ class FakeServer {
     return { path, size: file?.text.length ?? 0, created_at: null, modified_at: file?.modified ?? null };
   }
 
-  private list(path: string): object[] {
-    if (!path.startsWith(`${this.vault}/`)) return [{ type: "end", reason: "no_vault" }];
+  private list(path: string, requireVault: boolean): object[] {
+    const vault = path.startsWith(`${this.vault}/`);
+    if (!vault && requireVault) return [{ type: "end", reason: "no_vault" }];
+    const scope = vault ? this.vault : path.slice(0, path.lastIndexOf("/"));
+    const files = [...this.files.keys()].filter((file) => vault || file.startsWith(`${scope}/`));
     return [
-      { type: "scope", version: contract.version, path: this.vault, vault: true },
-      { type: "files", files: [...this.files.keys()].map((file) => this.facts(file)) },
-      { type: "end", reason: this.listEnd },
+      { type: "scope", version: contract.version, path: scope, vault },
+      { type: "files", files: files.map((file) => this.facts(file)) },
+      { type: "end", reason: this.listEnd, ...this.end },
     ];
   }
 
@@ -68,6 +73,7 @@ let now: number;
 
 function createIndex(account = "anna") {
   const states: NoteIndexState[] = [];
+  const scopes: (NoteScope | null)[] = [];
   const index = new NoteIndex({
     account,
     cache: new NoteCache((error) => {
@@ -77,13 +83,16 @@ function createIndex(account = "anna") {
       local: connectionId.startsWith("local-drive:"),
       prepare: async (route) => ({ url: `https://test/${route}`, headers: {} }),
     }),
-    onState: (_watchId, state) => states.push(state),
+    onState: (_watchId, state, scope) => {
+      states.push(state);
+      scopes.push(scope);
+    },
     onError: (_message, error) => {
       throw error;
     },
     now: () => now,
   });
-  return { index, states, tags: () => states.at(-1)?.tags.map(({ tag, count }) => `${tag}:${count}`) };
+  return { index, states, scope: () => scopes.at(-1) ?? null, tags: () => states.at(-1)?.tags.map(({ tag, count }) => `${tag}:${count}`) };
 }
 
 beforeEach(() => {
@@ -160,7 +169,7 @@ describe("NoteIndex", () => {
     server.beforeRead = () => {
       if (saved) return;
       server.write("Vault/A.md", "#saved", "later");
-      saved = index.noteSaved(NOTE);
+      saved = index.noteChanged(NOTE);
     };
     await index.watch(1, NOTE);
     await saved;
@@ -316,9 +325,9 @@ describe("NoteIndex", () => {
     const location = { ...NOTE, path: ".notes/Vault/A.md" };
     await index.watch(1, location);
     server.write(".notes/Vault/.trash/B.md", "#old");
-    await index.noteSaved({ ...NOTE, path: ".notes/Vault/.trash/B.md" });
+    await index.noteChanged({ ...NOTE, path: ".notes/Vault/.trash/B.md" });
     server.write(".notes/Vault/A.md", "#new", "later");
-    await index.noteSaved(location);
+    await index.noteChanged(location);
     expect(server.readPaths).toEqual([[".notes/Vault/A.md"], [".notes/Vault/A.md"]]);
     expect(tags()).toEqual(["new:1"]);
   });
@@ -365,5 +374,133 @@ describe("NoteCache", () => {
     expect(await cache.touch(identity, true, 0)).toBeNull();
     expect(await cache.load(identity)).toBeNull();
     expect(onFailure).toHaveBeenCalledOnce();
+  });
+});
+
+describe("NoteIndex for bases", () => {
+  const BASE = { connectionId: CONNECTION, path: "Projects/List.base" };
+  const open = (index: NoteIndex, watchId = 5) => index.updateForBase(watchId, BASE, { rebuild: false });
+
+  beforeEach(() => {
+    server.write("Projects/One.md", "#alpha");
+    server.write("Projects/Sub/Two.md", "#beta");
+    server.write("Projects/List.base", "");
+  });
+
+  it("uses the folder of the base if there is no vault, and always starts an update", async () => {
+    const { index, states, scope } = createIndex();
+    now = 50;
+    await open(index);
+    expect(scope()).toMatchObject({ identity: { path: "Projects" }, updatedAt: 50 });
+    expect([...(scope()?.records.keys() ?? [])]).toEqual(["Projects/One.md", "Projects/Sub/Two.md"]);
+    expect(states.at(-1)).toMatchObject({ phase: "ready", problem: null });
+    server.write("Projects/One.md", "#gamma", "changed");
+    await open(index);
+    expect(server.readPaths).toEqual([["Projects/One.md", "Projects/Sub/Two.md"], ["Projects/One.md"]]);
+  });
+
+  it("uses the vault around the base, together with its tags", async () => {
+    const { index, scope } = createIndex();
+    await index.watch(1, NOTE);
+    await index.updateForBase(5, { ...NOTE, path: "Vault/Sub/List.base" }, { rebuild: false });
+    expect(scope()?.identity.path).toBe("Vault");
+    expect(server.readPaths).toHaveLength(1);
+  });
+
+  it("reads all notes again with a rebuild", async () => {
+    const { index, scope } = createIndex();
+    await open(index);
+    await index.updateForBase(5, BASE, { rebuild: true });
+    expect(server.readPaths).toHaveLength(2);
+    expect(server.readPaths[1]).toEqual(server.readPaths[0]);
+    expect(scope()?.records.size).toBe(2);
+  });
+
+  it("does not delete the notes with a rebuild if the listing is not complete", async () => {
+    const { index, scope, states } = createIndex();
+    await open(index);
+    server.listEnd = "time_limit";
+    await index.updateForBase(5, BASE, { rebuild: true });
+    expect(scope()?.records.size).toBe(2);
+    expect(states.at(-1)?.problem).toBe("time-limit");
+  });
+
+  it("suggests the tags of a folder where the user opened a base", async () => {
+    await open(createIndex().index);
+    const { index, tags, states } = createIndex();
+    await index.watch(1, { ...BASE, path: "Projects/One.md" });
+    expect(tags()).toEqual(["alpha:1", "beta:1"]);
+    expect(states.at(-1)?.problem).toBeNull();
+    const other = createIndex();
+    await other.index.watch(1, { ...BASE, path: "Other/One.md" });
+    expect(other.states.at(-1)?.problem).toBe("no-vault");
+  });
+
+  it("shows the stored notes if the connection is lost", async () => {
+    now = 70;
+    await open(createIndex().index);
+    server.status = 503;
+    const { index, scope, states } = createIndex();
+    now = 90;
+    await open(index);
+    expect(states.at(-1)).toMatchObject({ phase: "ready", problem: "connection" });
+    expect(scope()).toMatchObject({ updatedAt: 70 });
+    expect(scope()?.records.size).toBe(2);
+  });
+
+  it("removes the notes if the user lost the access", async () => {
+    const { index, scope, states } = createIndex();
+    await open(index);
+    server.status = 404;
+    await open(index);
+    expect(scope()).toBeNull();
+    expect(states.at(-1)?.problem).toBe("access-lost");
+  });
+
+  it("reports skipped folders and the folder that stopped the listing", async () => {
+    server.end = { denied_folders: ["Projects/HR"], denied_folder_count: 4, unsafe_name_count: 2 };
+    const { index, scope, states } = createIndex();
+    await open(index);
+    expect(scope()?.skipped).toEqual({ deniedFolders: ["Projects/HR"], deniedFolderCount: 4, unsafeNameCount: 2 });
+    server.listEnd = "access_denied";
+    server.end = { path: "Projects" };
+    await open(index);
+    expect(states.at(-1)).toMatchObject({ problem: "access-denied", problemPath: "Projects" });
+  });
+
+  it("stops the update if the user closes the base", async () => {
+    const { index } = createIndex();
+    server.beforeRead = () => index.unwatch(5);
+    await open(index);
+    server.beforeRead = () => {};
+    const again = createIndex();
+    await again.index.updateForBase(6, BASE, { rebuild: false });
+    expect(again.scope()?.records.size).toBe(2);
+  });
+
+  it("removes a note that was deleted in Sambee, also from the disk", async () => {
+    const { index, scope } = createIndex();
+    await open(index);
+    server.files.delete("Projects/One.md");
+    await index.noteChanged({ connectionId: CONNECTION, path: "Projects/One.md" });
+    expect(scope()?.records.has("Projects/One.md")).toBe(false);
+    expect(scope()?.files.has("Projects/One.md")).toBe(false);
+    server.status = 503;
+    const { index: next, scope: nextScope } = createIndex();
+    await open(next);
+    expect([...(nextScope()?.records.keys() ?? [])]).not.toContain("Projects/One.md");
+  });
+
+  it("reads a saved note again for the vault and for a folder that is not in memory", async () => {
+    await createIndex().index.watch(1, NOTE);
+    await open(createIndex().index);
+    const { index } = createIndex();
+    server.write("Projects/One.md", "#saved", "later");
+    await index.noteChanged({ connectionId: CONNECTION, path: "Projects/One.md" });
+    const { index: next, scope } = createIndex();
+    server.requests.length = 0;
+    await open(next);
+    expect(server.readPaths).toEqual([]);
+    expect(scope()?.records.get("Projects/One.md")?.note?.tags).toEqual(["saved"]);
   });
 });

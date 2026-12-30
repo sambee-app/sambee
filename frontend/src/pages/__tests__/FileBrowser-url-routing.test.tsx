@@ -22,7 +22,7 @@ import { authSession } from "../../services/authSession";
 import { resetCurrentUserSettingsStoreForTests } from "../../services/userSettingsStore";
 import { type ApiMock, createMockCurrentUserSettings, setupSuccessfulApiMocks } from "../../test/helpers";
 import { FileType } from "../../types";
-import type { ViewerComponentProps } from "../../utils/FileTypeRegistry";
+import type { ViewerComponentProps, ViewerId } from "../../utils/FileTypeRegistry";
 import { type BrowseRouteState, parseBrowseRoute, serializeBrowseRoute } from "../FileBrowser/routing";
 import { ACTIVE_PANE_QUERY_KEY, RIGHT_PANE_QUERY_KEY } from "../FileBrowser/types";
 import { getStoredWorkspaceRoute, type PersistedWorkspaceTabsRecord, WORKSPACE_COPY_PREFIX } from "../FileBrowser/workspaceTabStorage";
@@ -307,8 +307,34 @@ describe("FileBrowser — URL Routing (Phase 3)", () => {
       "file=smb%2Fdemo%2Ffile.txt&viewer=text&pane=2",
       "file=smb%2Fdemo%2Fimage.png&viewer=image&mode=edit",
       "file=smb%2Fdemo%2F%25broken&viewer=text&virtual=invalid",
+      "file=smb%2Fdemo%2FProjects.base&viewer=base&mode=edit",
     ])("ignores invalid workspace descriptors: %s", (search) => {
       expect(parseBrowseRoute({ searchParams: new URLSearchParams(search) }).viewer).toBeUndefined();
+    });
+
+    it("opens a base from an archive only as text", () => {
+      const parse = (viewerId: ViewerId) => {
+        const route: BrowseRouteState = {
+          left: { kind: "smb", targetId: "demo", path: "" },
+          right: null,
+          activePaneId: "left",
+          viewer: {
+            file: {
+              kind: "smb",
+              targetId: "demo",
+              path: "archive.zip/Projects.base",
+              virtualLocation: { providerId: "zip", sourcePath: "archive.zip", virtualPath: "Projects.base" },
+            },
+            paneId: "left",
+            viewerId,
+            mode: "view",
+          },
+        };
+        const url = new URL(serializeBrowseRoute(route), "http://localhost");
+        return parseBrowseRoute({ targetType: "smb", targetId: "demo", path: "", searchParams: url.searchParams }).viewer?.viewerId;
+      };
+      expect(parse("text")).toBe("text");
+      expect(parse("base")).toBeUndefined();
     });
 
     it("RIGHT_PANE_QUERY_KEY is 'p2'", () => {

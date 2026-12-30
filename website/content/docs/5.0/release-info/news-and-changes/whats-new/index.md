@@ -2,6 +2,12 @@
 title = "What's New"
 +++
 
+## See Your Obsidian Bases as Tables, and Change Notes in Them
+
+When you opened an Obsidian base in Sambee, you saw only the text of the file. Now you see the table, in the browser and on your phone, with its views, filters, formulas, groups, and summaries. Sort and search it, open a note, and return to the same row.
+
+To change a status, a date, or a tag, you no longer need to open the note. Change it directly in the table: Sambee saves it immediately and leaves the rest of the note as it is. If another person or app changed the same value, you decide which one to keep. See [how to work with bases](../../../user-guide/view-and-edit-files/work-with-obsidian-bases/).
+
 ## Work on Files Directly from File Search
 
 To rename, delete, copy, or move a file you found, you first had to open its folder. Now you can do this without leaving the results tab, and extract ZIP files there, too. In narrow panes, Details now shows the size and date of each result. When you close a viewer, Sambee returns to the same results and focuses the last file you viewed if it's still listed. See [how to work with files in the results](../../../user-guide/find-and-browse-files/smart-navigation-and-the-quick-bar/#work-with-files-in-the-results).

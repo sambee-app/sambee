@@ -12,11 +12,11 @@ import {
   type VirtualItemHandle,
   virtualItemHandle,
 } from "../../pages/FileBrowser/contentProviders";
-import { getPreferredViewerId } from "../../pages/FileBrowser/viewerPreferences";
+import { findViewerId } from "../../pages/FileBrowser/viewerPreferences";
 import { logger } from "../../services/logger";
 import { FileType } from "../../types";
 import { classifyFileFailure } from "../../utils/apiErrors";
-import { getCompatibleViewerIds, getFileTypeByExtension, type ViewerId } from "../../utils/FileTypeRegistry";
+import { getFileTypeByExtension } from "../../utils/FileTypeRegistry";
 import { ResponsiveDialogShell } from "../Dialog/ResponsiveDialogShell";
 import { settingsUtilityButtonSx } from "../Settings/settingsButtonStyles";
 import { createLimiter, type DocumentTarget } from "./documentLinks";
@@ -71,12 +71,6 @@ async function findExisting(
     if (result?.status === "rejected" && !isMissing(result.reason, path)) throw result.reason;
   }
   return null;
-}
-
-async function findViewer(path: string): Promise<ViewerId | undefined> {
-  const name = fileName(path);
-  const mimeType = getFileTypeByExtension(name)?.mimeTypes[0] ?? "";
-  return (await getPreferredViewerId(name, mimeType, { refresh: false })) ?? getCompatibleViewerIds(name, mimeType)[0];
 }
 
 /** Loads the text before the viewer changes. Thus, the current document stays visible until the new one is complete. */
@@ -141,7 +135,7 @@ export function useDocumentLinks({ connectionId, path, virtualSource, navigation
         if (target.heading) openHeading(target.heading);
         return;
       }
-      const viewerId = await findViewer(found);
+      const viewerId = await findViewerId(fileName(found));
       if (signal.aborted) return;
       if (!viewerId) return report(t("viewer.links.noViewer", { name: fileName(found) }));
       const loaded = viewerId === "markdown" ? await loadMarkdown(connectionId, found, providers, signal) : undefined;
@@ -156,7 +150,7 @@ export function useDocumentLinks({ connectionId, path, virtualSource, navigation
     async (expected: string, target: DocumentTarget, signal: AbortSignal): Promise<boolean> => {
       try {
         // A Markdown file is loaded before it opens. This also proves that it exists.
-        const isMarkdown = (await findViewer(expected)) === "markdown";
+        const isMarkdown = (await findViewerId(fileName(expected))) === "markdown";
         const found =
           isMarkdown || expected === path
             ? { path: expected, type: FileType.FILE }

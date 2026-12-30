@@ -14,7 +14,7 @@ import {
 } from "../../pages/FileBrowser/contentProviders";
 import { logger } from "../../services/logger";
 import { PhysicalFileRequestError } from "../../utils/apiErrors";
-import type { ViewerComponentLoadResult, ViewerComponent as ViewerComponentType } from "../../utils/FileTypeRegistry";
+import type { ViewerComponentLoadResult, ViewerComponent as ViewerComponentType, ViewerId } from "../../utils/FileTypeRegistry";
 import { getViewerComponentLoadResult, getViewerLoadErrorDiagnostics } from "../../utils/FileTypeRegistry";
 import { settingsSubduedIconButtonSx, settingsUtilityButtonSx } from "../Settings/settingsButtonStyles";
 import type { MarkdownDocument } from "../Viewer/markdownDocument";
@@ -28,7 +28,7 @@ interface DynamicViewerProps {
     fileSize?: number;
     fileModifiedAt?: string;
     mimeType: string;
-    viewerId?: "image" | "markdown" | "pdf" | "text";
+    viewerId?: ViewerId;
     virtualSource?: VirtualItemHandle;
     noteCommand?: NoteCommandId;
     document?: MarkdownDocument;
@@ -54,6 +54,9 @@ type DynamicViewerLoadState =
   | { status: "loaded"; component: ViewerComponentType; viewerKey: string }
   | { status: "unsupported" }
   | { status: "failed"; error: unknown };
+
+/** These viewers keep the state of one document, so another document needs a new viewer. */
+const isDocumentViewer = (viewerId: ViewerId | undefined): boolean => viewerId === "text" || viewerId === "markdown" || viewerId === "base";
 
 function getViewerLoadFailureMessage(error: unknown): string {
   if (error instanceof PhysicalFileRequestError) return error.message;
@@ -256,9 +259,7 @@ export const DynamicViewer = memo(function DynamicViewer(props: DynamicViewerPro
         </KeyboardShortcutScopeContext.Provider>
       ) : null}
       <ViewerComponent
-        key={
-          displayedInfo.viewerId === "text" || displayedInfo.viewerId === "markdown" ? `${connectionId}:${displayedInfo.path}` : undefined
-        }
+        key={isDocumentViewer(displayedInfo.viewerId) ? `${connectionId}:${displayedInfo.path}` : undefined}
         connectionId={connectionId}
         path={displayedInfo.path}
         fileSize={displayedInfo.fileSize}

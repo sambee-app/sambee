@@ -138,7 +138,7 @@ Each browser command definition includes concepts such as:
 
 ## Viewer Commands
 
-`Ctrl+P` opens `ViewerCommandPalette` in the Markdown, text, image, and PDF viewers. It also prevents the print dialog of the browser.
+`Ctrl+P` opens `ViewerCommandPalette` in the Markdown, text, image, PDF, and base viewers. It also prevents the print dialog of the browser.
 
 - `getViewerCommands` creates the list from the shortcuts that the viewer already gives to `useKeyboardShortcuts`. To show a new shortcut there, add it to `COMMAND_SHORTCUTS`. Keys that only move, such as the arrow keys, aren't in this list.
 - Give actions without a shortcut in `commands`. `createNoteCommands` does this for the note commands, which are also in `browserCommands.ts` for a focused Markdown file.
@@ -146,6 +146,8 @@ Each browser command definition includes concepts such as:
 - On phones, add new commands to **More actions**, because there is no `Ctrl+P`.
 
 Both palettes use `filterCommands` from `commandSearch.ts`.
+
+The table of a [base](../../cross-cutting-systems/obsidian-bases/) handles its cell shortcuts itself, because they apply only while the table has the focus. Their definitions are still in `keyboardShortcuts.ts`, so that the shortcuts help shows them.
 
 ## Quick-Bar Modes
 

@@ -1,5 +1,5 @@
-import type { NoteCache, NoteRecord, ScopeIdentity } from "./noteCache";
-import { findLinkedFiles, isInHiddenFolder, parentFolder, pathInScope, suggestFiles } from "./noteFiles";
+import { type NoteCache, type NoteRecord, type ScopeIdentity, smallestScopeFirst } from "./noteCache";
+import { findLinkedFiles, isInHiddenFolder, isInScope, parentFolder, pathInScope, suggestFiles } from "./noteFiles";
 import type { LinkedFiles, NoteIndexQueries, NoteLocation } from "./noteIndexProtocol";
 import { EMPTY_NOTE_INDEX, type NoteIndexProblem, type NoteIndexState } from "./noteIndexState";
 import {
@@ -7,10 +7,12 @@ import {
   isNotePath,
   listNotes,
   NOTE_SCAN_LIMITS,
+  NOTHING_SKIPPED,
   type NoteListEnd,
   NoteScanError,
   type NoteSource,
   readNotes,
+  type SkippedEntries,
 } from "./noteScan";
 import { parseNote } from "./notes/noteParser";
 import { TagCounter } from "./tagSuggestions";
@@ -68,23 +70,47 @@ class RequestQueue {
 interface Listing {
   index: ScopeIndex | null;
   problem: NoteIndexProblem | null;
+  problemPath: string | null;
+}
+
+/** The notes and files of one vault or folder, as a base sees them. */
+export interface NoteScope {
+  readonly identity: ScopeIdentity;
+  readonly records: ReadonlyMap<string, NoteRecord>;
+  readonly files: ReadonlyMap<string, FileFacts>;
+  readonly skipped: SkippedEntries;
+  /** The end of the last complete update, also in an earlier session. */
+  readonly updatedAt: number | null;
 }
 
 /** The notes and files of one vault or folder in memory. */
-class ScopeIndex {
+class ScopeIndex implements NoteScope {
   readonly records = new Map<string, NoteRecord>();
   readonly watchers = new Set<number>();
   readonly tags = new TagCounter();
   files: ReadonlyMap<string, FileFacts> = new Map();
+  skipped = NOTHING_SKIPPED;
+  updatedAt: number | null = null;
   storedId: number | null = null;
   /** The end of the last listing in this session, and why it was not complete. */
   listed: { at: number; problem: NoteIndexProblem | null } | null = null;
   /** The last update of this session was complete. */
   current = false;
-  updating = false;
+  /** Number of updates that run now. A base can start one while the tags are updated. */
+  updates = 0;
+  /** Updates read the notes one after another. The next one then reads only the rest. */
+  reading: Promise<unknown> = Promise.resolve();
   state: NoteIndexState = EMPTY_NOTE_INDEX;
 
-  constructor(readonly identity: ScopeIdentity) {}
+  constructor(
+    readonly identity: ScopeIdentity,
+    /** False for the folder of a base that is not in a vault. */
+    public vault: boolean
+  ) {}
+
+  get updating(): boolean {
+    return this.updates > 0;
+  }
 
   wasListedAfter(time: number): boolean {
     return this.listed !== null && this.listed.at >= time;
@@ -92,11 +118,7 @@ class ScopeIndex {
 
   covers(account: string, connectionId: string, path: string): boolean {
     const { identity } = this;
-    return (
-      identity.account === account &&
-      identity.connectionId === connectionId &&
-      (identity.path === "" || path.startsWith(`${identity.path}/`))
-    );
+    return identity.account === account && identity.connectionId === connectionId && isInScope(path, identity.path);
   }
 
   set(record: NoteRecord): void {
@@ -110,13 +132,46 @@ class ScopeIndex {
     if (previous?.note) this.tags.remove(previous.note.tags);
     this.records.delete(path);
   }
+
+  removeAll(): void {
+    for (const path of [...this.records.keys()]) this.remove(path);
+  }
+}
+
+interface Watch {
+  location: NoteLocation;
+  /** Stops the update of a base. */
+  stop: AbortController;
+}
+
+interface UpdateOptions {
+  requireVault: boolean;
+  /** Reads all notes again, also if the size and the time are the same. */
+  rebuild?: boolean;
+  signal: AbortSignal;
+  onFound?: (index: ScopeIndex) => void;
+}
+
+interface ListOptions {
+  requireVault: boolean;
+  signal: AbortSignal;
+  onWaiting?: () => void;
+  onFound?: (index: ScopeIndex) => void;
+}
+
+interface ReadOptions {
+  /** The time when the update must stop. */
+  deadline: number;
+  listComplete: boolean;
+  signal: AbortSignal;
 }
 
 interface NoteIndexOptions {
   account: string;
   cache: NoteCache;
   createSource: (connectionId: string) => NoteSource;
-  onState: (watchId: number, state: NoteIndexState) => void;
+  /** `scope` is `null` until the vault or folder is known. */
+  onState: (watchId: number, state: NoteIndexState, scope: NoteScope | null) => void;
   onError: (message: string, error: unknown) => void;
   now?: () => number;
 }
@@ -124,7 +179,7 @@ interface NoteIndexOptions {
 /** Keeps the notes of vaults in memory and on disk, and reads only what changed. It runs in a worker. */
 export class NoteIndex {
   private readonly indexes: ScopeIndex[] = [];
-  private readonly watched = new Map<number, NoteLocation>();
+  private readonly watched = new Map<number, Watch>();
   private readonly queues = new Map<string, RequestQueue>();
   /** Requests for the same vault share one index, also while it loads. */
   private readonly loading = new Map<string, Promise<ScopeIndex>>();
@@ -143,7 +198,7 @@ export class NoteIndex {
 
   /** Sends the known tags, and starts one update if this session has no complete result yet. */
   async watch(watchId: number, location: NoteLocation): Promise<void> {
-    this.watched.set(watchId, location);
+    this.watched.set(watchId, { location, stop: new AbortController() });
     const started = this.discovery.then(() => this.discover(watchId, location));
     this.discovery = started.then(
       ({ found }) => found,
@@ -152,29 +207,47 @@ export class NoteIndex {
     await (await started).finished;
   }
 
-  unwatch(watchId: number): void {
-    this.watched.delete(watchId);
-    for (const index of this.indexes) index.watchers.delete(watchId);
+  /**
+   * Updates the notes for a base. The scope is the vault around the base, or the folder of the base if there is no vault.
+   * It always starts an update, because the user expects the current values.
+   */
+  async updateForBase(watchId: number, location: NoteLocation, { rebuild }: { rebuild: boolean }): Promise<void> {
+    const watch = this.watched.get(watchId) ?? { location, stop: new AbortController() };
+    this.watched.set(watchId, watch);
+    await this.update(watchId, location, { requireVault: false, rebuild, signal: watch.stop.signal });
   }
 
-  /** Reads one note again after a save in Sambee, before the next notes of a running update. */
-  async noteSaved({ connectionId, path }: NoteLocation): Promise<void> {
+  /** The update of a base stops if nobody else needs it. The saved notes stay, so the next update is shorter. */
+  unwatch(watchId: number): void {
+    const watch = this.watched.get(watchId);
+    this.watched.delete(watchId);
+    const indexes = this.indexes.filter((index) => index.watchers.delete(watchId));
+    if (indexes.every((index) => index.watchers.size === 0)) watch?.stop.abort();
+  }
+
+  /** Reads one note again after a save or a deletion in Sambee, before the next notes of a running update. */
+  async noteChanged({ connectionId, path }: NoteLocation): Promise<void> {
     if (!isNotePath(path)) return;
-    const { account } = this.options;
-    if (!this.findIndex(connectionId, path)) {
-      const stored = await this.options.cache.findScope(account, connectionId, path);
-      if (stored) await this.load({ account, connectionId, path: stored.path }, stored.vault, { touch: false });
-    }
+    const { account, cache } = this.options;
     // A listing skips hidden folders, for example the trash of a vault.
-    const indexes = this.indexes.filter(
-      (index) => index.covers(account, connectionId, path) && !isInHiddenFolder(pathInScope(path, index.identity.path))
-    );
-    if (indexes.length === 0) return;
+    const isListed = (scope: string) => !isInHiddenFolder(pathInScope(path, scope));
+    const stored = (await cache.findScopes(account, connectionId, path)).filter((scope) => isListed(scope.path));
+    const vault = stored.find((scope) => scope.vault);
+    // The new tags must be available immediately.
+    if (vault && !this.findVault(connectionId, path)) {
+      await this.load({ account, connectionId, path: vault.path }, vault.vault, { touch: false });
+    }
+    const indexes = this.indexes.filter((index) => index.covers(account, connectionId, path) && isListed(index.identity.path));
+    const onlyStored = stored.filter(({ path: scope }) => !indexes.some((index) => index.identity.path === scope)).map(({ id }) => id);
+    if (indexes.length === 0 && onlyStored.length === 0) return;
     try {
-      await this.queue(connectionId).run(() => this.readInto(indexes, connectionId, [path]), { urgent: true });
+      await this.queue(connectionId).run(
+        () => this.readInto(indexes, connectionId, [path], { signal: this.stop.signal, alsoStoreIn: onlyStored }),
+        { urgent: true }
+      );
     } catch (error) {
       // The next update finds the change, because the modified time is different.
-      this.options.onError("A saved note was not read again. The next update corrects it.", error);
+      this.options.onError("A changed note was not read again. The next update corrects it.", error);
     }
     for (const index of indexes) this.publish(index, {}, { tags: true });
   }
@@ -185,7 +258,7 @@ export class NoteIndex {
     target,
     candidates,
   }: NoteIndexQueries["find-known"]["request"]): Promise<NoteIndexQueries["find-known"]["answer"]> {
-    const known = await this.knownIndex(connectionId, path);
+    const known = await this.knownVault(connectionId, path);
     if (!known) return null;
     const paths = target === null ? [] : findLinkedFiles(known.files.keys(), known.identity.path, target);
     // A path from the root of the vault goes before the folder of the document, as in Obsidian.
@@ -196,7 +269,7 @@ export class NoteIndex {
   }
 
   async findLinked({ connectionId, path, target, missing }: NoteIndexQueries["find-linked"]["request"]): Promise<LinkedFiles> {
-    const known = missing === undefined ? await this.knownIndex(connectionId, path) : null;
+    const known = missing === undefined ? await this.knownVault(connectionId, path) : null;
     const knownPaths = known ? findLinkedFiles(known.files.keys(), known.identity.path, target) : [];
     if (knownPaths.length > 0) return { status: "found", paths: knownPaths };
     // Another program can create or move files at any time, so an old list cannot prove that a file does not exist.
@@ -212,7 +285,7 @@ export class NoteIndex {
     path,
     text,
   }: NoteIndexQueries["suggest-files"]["request"]): Promise<NoteIndexQueries["suggest-files"]["answer"]> {
-    const index = await this.knownIndex(connectionId, path);
+    const index = await this.knownVault(connectionId, path);
     if (!index) return null;
     if (!index.updating && !index.wasListedAfter(this.now() - SUGGESTION_LIST_MAX_AGE_MS)) {
       // Suggestions never wait for the server. The next character or the next link uses the new list.
@@ -233,20 +306,25 @@ export class NoteIndex {
     { maximumAge, missing }: { maximumAge: number; missing?: string }
   ): Promise<Listing> {
     const recent = (): Listing | null => {
-      const index = this.findIndex(connectionId, path);
+      const index = this.findVault(connectionId, path);
       if (!index?.listed || !index.wasListedAfter(this.now() - maximumAge)) return null;
-      return missing !== undefined && index.files.has(missing) ? null : { index, problem: index.listed.problem };
+      return missing !== undefined && index.files.has(missing) ? null : { index, problem: index.listed.problem, problemPath: null };
     };
     try {
       // A listing can end while this request waits.
-      return recent() ?? (await this.queue(connectionId).run(async () => recent() ?? (await this.list(connectionId, path))));
+      return (
+        recent() ??
+        (await this.queue(connectionId).run(
+          async () => recent() ?? (await this.list(connectionId, path, { requireVault: true, signal: this.stop.signal }))
+        ))
+      );
     } catch (error) {
       if (!(error instanceof NoteScanError)) throw error;
       const problem = error.failure;
       if (problem === "access-lost") await this.forgetConnection(connectionId);
-      const index = this.findIndex(connectionId, path);
+      const index = this.findVault(connectionId, path);
       if (index) index.listed = { at: this.now(), problem };
-      return { index: null, problem };
+      return { index: null, problem, problemPath: null };
     }
   }
 
@@ -259,70 +337,104 @@ export class NoteIndex {
     return queue;
   }
 
-  /** The smallest vault or folder in memory that contains the file. */
-  private findIndex(connectionId: string, path: string): ScopeIndex | undefined {
+  /** The smallest vault in memory that contains the file. */
+  private findVault(connectionId: string, path: string): ScopeIndex | undefined {
     return this.indexes
-      .filter((index) => index.covers(this.options.account, connectionId, path))
-      .sort((left, right) => right.identity.path.length - left.identity.path.length)[0];
+      .filter((index) => index.vault && index.covers(this.options.account, connectionId, path))
+      .sort((left, right) => smallestScopeFirst(left.identity, right.identity))[0];
   }
 
-  private async knownIndex(connectionId: string, path: string): Promise<ScopeIndex | null> {
-    const known = this.findIndex(connectionId, path);
-    if (known) return known;
+  private async knownVault(connectionId: string, path: string): Promise<ScopeIndex | null> {
+    return this.findVault(connectionId, path) ?? this.loadKnown(connectionId, path, (scope) => scope.vault);
+  }
+
+  /** The vault around the base, or its folder. */
+  private async knownBaseScope(connectionId: string, path: string): Promise<ScopeIndex | null> {
+    const folder = parentFolder(path);
+    return (await this.knownVault(connectionId, path)) ?? this.loadKnown(connectionId, path, (scope) => scope.path === folder);
+  }
+
+  /** Loads the smallest stored scope that contains the file and fits the condition. */
+  private async loadKnown(
+    connectionId: string,
+    path: string,
+    fits: (scope: { path: string; vault: boolean }) => boolean
+  ): Promise<ScopeIndex | null> {
     const { account, cache } = this.options;
-    const stored = await cache.findScope(account, connectionId, path);
+    const stored = (await cache.findScopes(account, connectionId, path)).find(fits);
     return stored ? this.load({ account, connectionId, path: stored.path }, stored.vault, { touch: false }) : null;
   }
 
   private publish(index: ScopeIndex, change: Partial<NoteIndexState>, { tags = false } = {}): void {
     index.state = { ...index.state, ...change, ...(tags ? { tags: index.tags.list() } : {}) };
-    for (const watchId of index.watchers) this.options.onState(watchId, index.state);
+    for (const watchId of index.watchers) this.options.onState(watchId, index.state, index);
   }
 
-  private publishTo(watchId: number, state: NoteIndexState): void {
-    if (this.watched.has(watchId)) this.options.onState(watchId, state);
+  private publishTo(watchId: number, state: NoteIndexState, scope: ScopeIndex | null): void {
+    if (this.watched.has(watchId)) this.options.onState(watchId, state, scope);
+  }
+
+  private indexOfWatch(watchId: number): ScopeIndex | undefined {
+    return this.indexes.find((index) => index.watchers.has(watchId));
   }
 
   /** `finished` ends with the update. The next request can start before that, as soon as the vault is known. */
-  private async discover(
-    watchId: number,
-    { connectionId, path }: NoteLocation
-  ): Promise<{ found: ScopeIndex | null; finished: Promise<void> }> {
+  private async discover(watchId: number, location: NoteLocation): Promise<{ found: ScopeIndex | null; finished: Promise<void> }> {
     if (!this.watched.has(watchId)) return { found: null, finished: Promise.resolve() };
-    const known = this.findIndex(connectionId, path);
+    const known = this.findVault(location.connectionId, location.path);
     if (known && (known.updating || known.current)) {
       known.watchers.add(watchId);
       this.publish(known, {});
       return { found: known, finished: Promise.resolve() };
     }
     return new Promise((resolve) => {
-      const finished = this.update(watchId, connectionId, path, (index) => resolve({ found: index, finished })).finally(() =>
-        resolve({ found: null, finished: Promise.resolve() })
-      );
+      const finished = this.update(watchId, location, {
+        requireVault: true,
+        signal: this.stop.signal,
+        onFound: (index) => resolve({ found: index, finished }),
+      }).finally(() => resolve({ found: null, finished: Promise.resolve() }));
     });
   }
 
-  private async update(watchId: number, connectionId: string, path: string, onFound: (index: ScopeIndex) => void): Promise<void> {
-    const known = this.findIndex(connectionId, path);
-    this.publishTo(watchId, { ...(known?.state ?? EMPTY_NOTE_INDEX), phase: "listing", problem: null });
+  private async update(
+    watchId: number,
+    { connectionId, path }: NoteLocation,
+    { requireVault, rebuild = false, signal, onFound }: UpdateOptions
+  ): Promise<void> {
+    const known = this.indexOfWatch(watchId) ?? (requireVault ? this.findVault(connectionId, path) : undefined);
+    const start: Partial<NoteIndexState> = { phase: "listing", read: 0, total: 0, problem: null, problemPath: null };
+    this.publishTo(watchId, { ...(known?.state ?? EMPTY_NOTE_INDEX), ...start }, known ?? null);
     const deadline = this.now() + NOTE_SCAN_LIMITS.update_seconds * MILLISECONDS;
     let index: ScopeIndex | null = null;
     let problem: NoteIndexProblem | null;
+    let problemPath: string | null = null;
     try {
       const listed = await this.queue(connectionId).run(() =>
-        this.list(connectionId, path, (found) => {
-          index = found;
-          found.updating = true;
-          if (this.watched.has(watchId)) found.watchers.add(watchId);
-          this.publish(found, { phase: "listing", read: 0, total: 0, problem: null }, { tags: true });
-          onFound(found);
+        this.list(connectionId, path, {
+          requireVault,
+          signal,
+          onWaiting: () => this.publishTo(watchId, { ...(known?.state ?? EMPTY_NOTE_INDEX), ...start, phase: "waiting" }, known ?? null),
+          onFound: (found) => {
+            index = found;
+            found.updates += 1;
+            if (this.watched.has(watchId)) found.watchers.add(watchId);
+            this.publish(found, start, { tags: true });
+            onFound?.(found);
+          },
         })
       );
-      index = listed.index;
-      problem = listed.problem;
-      if (index) problem = (await this.readChanges(index, deadline, problem === null)) ?? problem;
+      ({ index, problem, problemPath } = listed);
+      if (index) {
+        const listComplete = problem === null;
+        if (rebuild && listComplete) await this.clear(index);
+        problem = (await this.readChangesInTurn(index, { deadline, listComplete, signal })) ?? problem;
+      }
     } catch (error) {
       if (this.stop.signal.aborted) return;
+      if (signal.aborted) {
+        this.finishUpdate(index, { phase: "idle" });
+        return;
+      }
       problem = error instanceof NoteScanError ? error.failure : "connection";
       if (!(error instanceof NoteScanError)) this.options.onError("Reading the notes of a vault failed.", error);
       if (problem === "access-lost") {
@@ -330,26 +442,46 @@ export class NoteIndex {
         index = null;
       }
     }
-    // Without an answer from the server, the stored notes are still useful.
-    const fallback = problem === "connection" || problem === "companion-unavailable" ? await this.knownIndex(connectionId, path) : null;
-    const result: ScopeIndex | null = index ?? fallback;
+    const result = index ?? (await this.knownAfterProblem(connectionId, path, problem, requireVault));
     if (!result) {
-      this.publishTo(watchId, { ...EMPTY_NOTE_INDEX, phase: "ready", problem });
+      this.publishTo(watchId, { ...EMPTY_NOTE_INDEX, phase: "ready", problem, problemPath }, null);
       return;
     }
+    // Without a vault, the notes of a base are the best source of tags.
+    if (problem === "no-vault") problem = null;
     if (this.watched.has(watchId)) result.watchers.add(watchId);
-    result.updating = false;
     result.current = problem === null;
-    this.publish(result, { phase: "ready", problem }, { tags: true });
+    this.finishUpdate(result, { phase: "ready", problem, problemPath }, { started: index !== null });
+  }
+
+  /** Stored notes that are still useful, although the server did not give a result. */
+  private async knownAfterProblem(
+    connectionId: string,
+    path: string,
+    problem: NoteIndexProblem | null,
+    requireVault: boolean
+  ): Promise<ScopeIndex | null> {
+    if (problem === "no-vault") return this.loadKnown(connectionId, path, () => true);
+    if (problem !== "connection" && problem !== "companion-unavailable") return null;
+    return requireVault ? this.knownVault(connectionId, path) : this.knownBaseScope(connectionId, path);
+  }
+
+  private finishUpdate(index: ScopeIndex | null, change: Partial<NoteIndexState>, { started = true } = {}): void {
+    if (!index) return;
+    if (started) index.updates -= 1;
+    // Another update still runs, and it reports its own end.
+    this.publish(index, index.updating ? {} : change, { tags: true });
   }
 
   /** Lists all files of the vault around `path`. It reads no notes. */
-  private async list(connectionId: string, path: string, onFound?: (index: ScopeIndex) => void): Promise<Listing> {
+  private async list(connectionId: string, path: string, options: ListOptions): Promise<Listing> {
+    const { requireVault, signal, onWaiting, onFound } = options;
     const { account, cache } = this.options;
     const files = new Map<string, FileFacts>();
     let index: ScopeIndex | null = null;
-    for await (const record of listNotes(this.options.createSource(connectionId), path, { requireVault: true, signal: this.stop.signal })) {
-      if (record.type === "scope") {
+    for await (const record of listNotes(this.options.createSource(connectionId), path, { requireVault, signal })) {
+      if (record.type === "waiting") onWaiting?.();
+      else if (record.type === "scope") {
         index = await this.load({ account, connectionId, path: record.path }, record.vault, { touch: true });
         onFound?.(index);
       } else if (record.type === "files") {
@@ -360,18 +492,35 @@ export class NoteIndex {
           const deletedNotes = problem ? [] : Array.from(index.records.keys()).filter((note) => !files.has(note));
           // An incomplete listing removes nothing.
           index.files = problem ? new Map([...index.files, ...files]) : files;
+          index.skipped = record.skipped;
           index.listed = { at: this.now(), problem };
           for (const note of deletedNotes) index.remove(note);
-          if (index.storedId !== null) await cache.saveFiles(index.storedId, index.files, { deletedNotes, complete: false });
+          if (index.storedId !== null) await cache.saveFiles(index.storedId, index.files, { deletedNotes });
         }
-        return { index, problem };
+        return { index, problem, problemPath: record.path };
       }
     }
-    return { index, problem: "connection" };
+    return { index, problem: "connection", problemPath: null };
+  }
+
+  /** Deletes the stored and the known notes of a scope, so that the update reads all of them. */
+  private async clear(index: ScopeIndex): Promise<void> {
+    const { cache } = this.options;
+    index.removeAll();
+    index.updatedAt = null;
+    if (index.storedId !== null) await cache.deleteScope(index.storedId);
+    index.storedId = await cache.touch(index.identity, index.vault, this.now());
+    if (index.storedId !== null) await cache.saveFiles(index.storedId, index.files, {});
+  }
+
+  private readChangesInTurn(index: ScopeIndex, options: ReadOptions): Promise<NoteIndexProblem | null> {
+    const result = index.reading.then(() => this.readChanges(index, options));
+    index.reading = result.catch(() => undefined);
+    return result;
   }
 
   /** Reads the new and changed notes. Returns the reason if it did not read all of them. */
-  private async readChanges(index: ScopeIndex, deadline: number, listComplete: boolean): Promise<NoteIndexProblem | null> {
+  private async readChanges(index: ScopeIndex, { deadline, listComplete, signal }: ReadOptions): Promise<NoteIndexProblem | null> {
     const changed = Array.from(index.files)
       .filter(([path, facts]) => {
         const known = index.records.get(path);
@@ -383,24 +532,35 @@ export class NoteIndex {
       this.publish(index, { phase: "reading", read: position, total: changed.length }, { tags: position > 0 });
       if (this.now() >= deadline) return "time-limit";
       const paths = changed.slice(position, position + NOTE_SCAN_LIMITS.read_notes);
-      const complete = await this.queue(connectionId).run(() => this.readInto([index], connectionId, paths));
+      const complete = await this.queue(connectionId).run(() =>
+        this.readInto([index], connectionId, paths, { signal, onWaiting: () => this.publish(index, { phase: "waiting" }) })
+      );
       if (!complete) return "connection";
     }
-    if (index.storedId !== null && listComplete) {
-      await this.options.cache.saveFiles(index.storedId, index.files, { deletedNotes: [], complete: true });
-    }
+    if (!listComplete) return null;
+    index.updatedAt = this.now();
+    if (index.storedId !== null) await this.options.cache.saveFiles(index.storedId, index.files, { updatedAt: index.updatedAt });
     return null;
   }
 
   /** Reads notes, and stores only their properties, tags, and links. The text is not kept. */
-  private async readInto(indexes: readonly ScopeIndex[], connectionId: string, paths: readonly string[]): Promise<boolean> {
+  private async readInto(
+    indexes: readonly ScopeIndex[],
+    connectionId: string,
+    paths: readonly string[],
+    { signal, alsoStoreIn = [], onWaiting }: { signal: AbortSignal; alsoStoreIn?: readonly number[]; onWaiting?: () => void }
+  ): Promise<boolean> {
+    signal.throwIfAborted();
     const records: NoteRecord[] = [];
+    const deleted: string[] = [];
     let complete = false;
     try {
-      for await (const record of readNotes(this.options.createSource(connectionId), paths, { signal: this.stop.signal })) {
-        if (record.type === "note") records.push({ path: record.path, ...record.facts, note: parseNote(record.text) });
+      for await (const record of readNotes(this.options.createSource(connectionId), paths, { signal })) {
+        if (record.type === "waiting") onWaiting?.();
+        else if (record.type === "note") records.push({ path: record.path, ...record.facts, note: parseNote(record.text) });
         else if (record.type === "end") complete = record.complete;
-        else if (record.type === "note_error" && record.error !== "not_found") {
+        else if (record.error === "not_found") deleted.push(record.path);
+        else {
           const facts = indexes[0]?.files.get(record.path) ?? { size: null, created: null, modified: null };
           records.push({ path: record.path, ...facts, error: record.error });
         }
@@ -415,10 +575,16 @@ export class NoteIndex {
           const listed = index.files.get(path);
           if (!listed || !sameFacts(listed, record)) newFacts.set(path, { size, created, modified });
         }
+        for (const path of deleted) index.remove(path);
         // The list can contain many files, so copy it only if a note changed after the listing.
-        if (newFacts.size > 0) index.files = new Map([...index.files, ...newFacts]);
-        if (index.storedId !== null) await this.options.cache.saveNotes(index.storedId, records);
+        if (newFacts.size > 0 || deleted.some((path) => index.files.has(path))) {
+          const files = new Map([...index.files, ...newFacts]);
+          for (const path of deleted) files.delete(path);
+          index.files = files;
+        }
       }
+      const storedIds = indexes.map(({ storedId }) => storedId).filter((id) => id !== null);
+      for (const id of [...storedIds, ...alsoStoreIn]) await this.options.cache.saveNotes(id, records, deleted);
     }
     return complete;
   }
@@ -431,20 +597,25 @@ export class NoteIndex {
     if (!index) {
       let loading = this.loading.get(key);
       if (!loading) {
-        loading = this.loadStored(identity).finally(() => this.loading.delete(key));
+        loading = this.loadStored(identity, vault).finally(() => this.loading.delete(key));
         this.loading.set(key, loading);
       }
       index = await loading;
     }
-    if (touch) index.storedId = await this.options.cache.touch(identity, vault, this.now());
+    if (touch) {
+      // The user can create or remove a vault at any time.
+      index.vault = vault;
+      index.storedId = await this.options.cache.touch(identity, vault, this.now());
+    }
     return index;
   }
 
-  private async loadStored(identity: ScopeIdentity): Promise<ScopeIndex> {
-    const index = new ScopeIndex(identity);
+  private async loadStored(identity: ScopeIdentity, vault: boolean): Promise<ScopeIndex> {
+    const index = new ScopeIndex(identity, vault);
     const cached = await this.options.cache.load(identity);
     if (cached) {
       index.storedId = cached.scope.id;
+      index.updatedAt = cached.scope.updatedAt;
       index.files = cached.files;
       for (const { path, size, created, modified, note, error } of cached.notes) {
         index.set({ path, size, created, modified, note, error });

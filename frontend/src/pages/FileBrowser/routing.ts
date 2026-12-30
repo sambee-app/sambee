@@ -3,7 +3,7 @@ import { SETTINGS_CATEGORY_ORDER, type SettingsCategory } from "../../components
 import type { MobileSettingsView } from "../../components/Settings/settingsNavigation";
 import { extractDriveId, isLocalDrive, LOCAL_DRIVE_PREFIX } from "../../services/backendRouter";
 import type { Connection } from "../../types";
-import type { ViewerId } from "../../utils/FileTypeRegistry";
+import { isViewerId, type ViewerId } from "../../utils/FileTypeRegistry";
 import type { PaneId, VirtualRouteLocation } from "./types";
 import { ACTIVE_PANE_QUERY_KEY, RIGHT_PANE_QUERY_KEY } from "./types";
 
@@ -20,7 +20,6 @@ export function getBrowseParentPath(path: string): string {
 export const VIEWER_QUERY_KEYS = ["file", "viewer", "mode", "pane", "virtual"] as const;
 export const WORKSPACE_QUERY_KEYS = [...VIEWER_QUERY_KEYS, "settings"] as const;
 export const WORKSPACE_COPY_QUERY_KEY = "workspace-copy";
-const VIEWER_IDS: readonly string[] = ["image", "markdown", "pdf", "text"];
 
 export interface ViewerRoute {
   file: BrowseRouteTarget;
@@ -220,13 +219,15 @@ export function parseViewerRoute(searchParams: URLSearchParams, hasRightPane: bo
   const viewerId = searchParams.get("viewer");
   const mode = searchParams.get("mode") ?? "view";
   const pane = searchParams.get("pane") ?? "1";
-  if (!file || !viewerId || !VIEWER_IDS.includes(viewerId) || !["view", "edit"].includes(mode)) return;
+  if (!file || !isViewerId(viewerId) || !["view", "edit"].includes(mode)) return;
   if (!["1", "2"].includes(pane) || (pane === "2" && !hasRightPane)) return;
   if (mode === "edit" && viewerId !== "text" && viewerId !== "markdown") return;
   const [kind, targetId, ...segments] = file.split("/");
   const target = parseRouteTarget(kind, targetId, segments.join("/"));
   if (!target?.path) return;
   const virtual = searchParams.get("virtual");
+  // Sambee cannot read the notes in an archive.
+  if (virtual && viewerId === "base") return;
   if (virtual) {
     try {
       const descriptor: unknown = JSON.parse(virtual);
@@ -240,7 +241,7 @@ export function parseViewerRoute(searchParams: URLSearchParams, hasRightPane: bo
   }
   return {
     file: target,
-    viewerId: viewerId as ViewerId,
+    viewerId,
     paneId: pane === "2" ? "right" : "left",
     mode: viewerId === "text" ? "view" : (mode as ViewerRoute["mode"]),
   };

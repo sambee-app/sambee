@@ -27,11 +27,21 @@ export type NoteListEnd =
   | "source_failure"
   | "platform_unsupported";
 
+/** What a listing did not contain. It can still be complete, because the user has no access to these files. */
+export interface SkippedEntries {
+  /** The server names only some of the folders. */
+  deniedFolders: readonly string[];
+  deniedFolderCount: number;
+  unsafeNameCount: number;
+}
+export const NOTHING_SKIPPED: SkippedEntries = { deniedFolders: [], deniedFolderCount: 0, unsafeNameCount: 0 };
+
 export type NoteListRecord =
   | { type: "waiting" }
   | { type: "scope"; path: string; vault: boolean }
   | { type: "files"; files: ReadonlyMap<string, FileFacts> }
-  | { type: "end"; reason: NoteListEnd };
+  /** `path` is the folder that stopped the listing, for example a parent folder without access. */
+  | { type: "end"; reason: NoteListEnd; path: string | null; skipped: SkippedEntries };
 
 export type NoteReadRecord =
   | { type: "waiting" }
@@ -90,6 +100,10 @@ function asObject(value: unknown): JsonObject {
 const asText = (value: unknown): string => (typeof value === "string" ? value : invalid());
 const asOptionalText = (value: unknown): string | null => (value === null || value === undefined ? null : asText(value));
 
+const asCount = (value: unknown): number =>
+  value === undefined ? 0 : typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : invalid();
+const asTexts = (value: unknown): string[] => (value === undefined ? [] : Array.isArray(value) ? value.map(asText) : invalid());
+
 function parseFacts(value: JsonObject): FileFacts {
   const size = value["size"] ?? null;
   if (size !== null && !(typeof size === "number" && Number.isSafeInteger(size) && size >= 0)) return invalid();
@@ -118,7 +132,17 @@ function parseListRecord(value: unknown): NoteListRecord {
       };
     }
     case "end":
-      return LIST_ENDS.has(record["reason"]) ? { type: "end", reason: record["reason"] as NoteListEnd } : invalid();
+      if (!LIST_ENDS.has(record["reason"])) return invalid();
+      return {
+        type: "end",
+        reason: record["reason"] as NoteListEnd,
+        path: asOptionalText(record["path"]),
+        skipped: {
+          deniedFolders: asTexts(record["denied_folders"]),
+          deniedFolderCount: asCount(record["denied_folder_count"]),
+          unsafeNameCount: asCount(record["unsafe_name_count"]),
+        },
+      };
     default:
       return invalid();
   }

@@ -71,6 +71,7 @@ items = [
   "view-and-edit-text-files",
   "edit-markdown",
   "properties-tags-and-links-in-notes",
+  "work-with-obsidian-bases",
   "file-locking-and-conflict-resolution",
   "recover-unsaved-edits",
 ]
@@ -252,6 +253,7 @@ items = [
   "localization-and-locale-behavior",
   "frontend-logging-and-tracing",
   "markdown-notes-and-note-cache",
+  "obsidian-bases",
 ]
 
 [[sections.developer-guide.items]]

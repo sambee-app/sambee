@@ -1,18 +1,24 @@
+import type { FormulaError } from "./engine/values/errors";
+import { parseWholeWikiLink, wikiLinkText } from "./notes/wikiLinks";
+
+/** Users cannot change these values in a table: a list or a map in the value, or a text with several lines. */
+export type FixedValueReason = "nested" | "lines";
+
 /** A typed property value. `null` is an empty or missing value. */
 export type CellValue =
   | null
-  | { type: "text"; value: string }
+  | { type: "text"; value: string; fixed?: FixedValueReason }
   | { type: "number"; value: number }
   /** `YYYY-MM-DD` */
   | { type: "date"; value: string }
   /** Local time without a time zone: `YYYY-MM-DDTHH:mm` */
   | { type: "datetime"; value: string }
   | { type: "checkbox"; value: boolean }
-  | { type: "list"; items: readonly string[] }
+  | { type: "list"; items: readonly string[]; fixed?: FixedValueReason }
   | { type: "tags"; items: readonly string[] }
   /** `target` is `null` if the linked file does not exist. */
   | { type: "link"; text: string; target: string | null }
-  | { type: "error"; formula: string; message: string };
+  | ({ type: "error"; formula: string } & FormulaError);
 
 export type CellType = Exclude<NonNullable<CellValue>["type"], "error">;
 
@@ -22,6 +28,12 @@ const LIST_SEPARATOR = ", ";
 /** Parse as local time, because a date-only string otherwise means midnight UTC. */
 function parseLocalDate(value: string): Date {
   return new Date(value.length === ISO_DATE_LENGTH ? `${value}T00:00` : value);
+}
+
+/** The visible text of a list item. An item can be a link in double brackets. */
+export function listItemText(item: string): string {
+  const link = item.startsWith("[[") ? parseWholeWikiLink(item) : null;
+  return link ? wikiLinkText(link) : item;
 }
 
 export type CellFormatter = (value: CellValue) => string;
@@ -57,7 +69,7 @@ export function createCellFormatter(locale: string): CellFormatter {
         return value.text;
       case "list":
       case "tags":
-        return value.items.join(LIST_SEPARATOR);
+        return value.items.map(listItemText).join(LIST_SEPARATOR);
       case "checkbox":
       case "error":
         return "";

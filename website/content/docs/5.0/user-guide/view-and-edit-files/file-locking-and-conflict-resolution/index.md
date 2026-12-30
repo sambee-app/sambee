@@ -24,6 +24,10 @@ If the editor detects that the lock is lost during renewal or Save, it becomes r
 
 If you no longer have write permission, the editor stays read-only and keeps your draft.
 
+### Editing Cells of a Base
+
+When you change a cell in a [base](../work-with-obsidian-bases/), Sambee locks the note only for the moment of the save. If another session is editing the note, the cell keeps your value, and you can choose **Retry** later.
+
 ### Desktop Editing
 
 Companion acquires an edit lock when it starts an SMB desktop-edit session. It can release that lock after the local copy is confirmed clean, even while it keeps watching the retained copy.
@@ -40,6 +44,8 @@ If you have unsaved changes in Sambee, your text stays as it is, and a message t
 
 - **Use saved file** discards your changes, and shows the version of the other program.
 - **Keep my draft** keeps your text in the editor. **Save** then replaces the other version.
+
+In a base, Sambee compares the property with its value in the note before it saves a cell. If another program changed it, you choose **Use saved value** or **Keep mine**.
 
 Some SMB servers don't report changes. Then, Sambee checks the file when you return to its window, and always before it saves.
 

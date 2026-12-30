@@ -1,9 +1,10 @@
+import { isInScope } from "./noteFiles";
 import type { FileFacts, NoteReadError } from "./noteScan";
 import { NOTE_PARSER_VERSION, type ParsedNote } from "./notes/noteParser";
 
 const DATABASE = "sambee-notes";
 /** Increase this number if the format of the records changes. */
-const RECORD_FORMAT = 1;
+const RECORD_FORMAT = 2;
 const FORMAT_FACTOR = 1_000;
 /** A new version of the parser or of the format deletes everything, because the database upgrade starts empty. */
 export const NOTE_CACHE_VERSION = RECORD_FORMAT * FORMAT_FACTOR + NOTE_PARSER_VERSION;
@@ -32,8 +33,8 @@ export interface StoredScope extends ScopeIdentity {
   id: number;
   vault: boolean;
   lastUsed: number;
-  /** False until all notes were read one time. */
-  complete: boolean;
+  /** The end of the last complete update. `null` until all notes were read one time. */
+  updatedAt: number | null;
 }
 
 export interface CachedScope {
@@ -71,6 +72,10 @@ function openDatabase(): Promise<IDBDatabase> {
   });
 }
 
+/** Sorts scopes that contain the same file. */
+export const smallestScopeFirst = (left: Pick<ScopeIdentity, "path">, right: Pick<ScopeIdentity, "path">): number =>
+  right.path.length - left.path.length;
+
 const notesOf = (scope: number): IDBKeyRange => IDBKeyRange.bound([scope], [scope, []]);
 
 /**
@@ -83,12 +88,11 @@ export class NoteCache {
 
   constructor(private readonly onFailure: (error: unknown) => void) {}
 
-  /** Finds the smallest stored scope that contains the file. */
-  findScope(account: string, connectionId: string, path: string): Promise<StoredScope | null> {
-    return this.attempt(null, async (database) => {
+  /** Finds the stored scopes that contain the file. The smallest one comes first. */
+  findScopes(account: string, connectionId: string, path: string): Promise<readonly StoredScope[]> {
+    return this.attempt<readonly StoredScope[]>([], async (database) => {
       const scopes = await this.scopes(database, account, connectionId);
-      const matches = scopes.filter((scope) => scope.path === "" || path.startsWith(`${scope.path}/`));
-      return matches.reduce<StoredScope | null>((best, next) => (!best || next.path.length > best.path.length ? next : best), null);
+      return scopes.filter((scope) => isInScope(path, scope.path)).sort(smallestScopeFirst);
     });
   }
 
@@ -116,20 +120,22 @@ export class NoteCache {
       const store = transaction.objectStore(STORES.scopes);
       const { account, connectionId, path } = identity;
       const known: StoredScope | undefined = await completed(store.index(SCOPE_INDEX).get([account, connectionId, path]));
-      const scope = known ? { ...known, vault, lastUsed: now } : { account, connectionId, path, vault, lastUsed: now, complete: false };
+      const scope = known ? { ...known, vault, lastUsed: now } : { account, connectionId, path, vault, lastUsed: now, updatedAt: null };
       const id = await completed(store.put(scope));
       await done;
       return Number(id);
     });
   }
 
-  saveNotes(scope: number, records: readonly NoteRecord[]): Promise<void> {
+  /** Saves the result of reading notes. `deleted` are notes that do not exist now. */
+  saveNotes(scope: number, records: readonly NoteRecord[], deleted: readonly string[] = []): Promise<void> {
     return this.attempt(undefined, async (database) => {
       const transaction = database.transaction([STORES.scopes, STORES.notes], "readwrite");
       const done = committed(transaction);
       // Another tab can delete the data during an update. Then do not create it again.
       if (await completed(transaction.objectStore(STORES.scopes).get(scope))) {
         for (const record of records) transaction.objectStore(STORES.notes).put({ scope, ...record });
+        for (const path of deleted) transaction.objectStore(STORES.notes).delete([scope, path]);
       }
       await done;
     });
@@ -139,7 +145,7 @@ export class NoteCache {
   saveFiles(
     scope: number,
     files: ReadonlyMap<string, FileFacts>,
-    { deletedNotes, complete }: { deletedNotes: readonly string[]; complete: boolean }
+    { deletedNotes = [], updatedAt }: { deletedNotes?: readonly string[]; updatedAt?: number }
   ): Promise<void> {
     return this.attempt(undefined, async (database) => {
       const transaction = database.transaction(Object.values(STORES), "readwrite");
@@ -147,12 +153,17 @@ export class NoteCache {
       const scopes = transaction.objectStore(STORES.scopes);
       const stored: StoredScope | undefined = await completed(scopes.get(scope));
       if (stored) {
-        if (complete && !stored.complete) scopes.put({ ...stored, complete });
+        if (updatedAt !== undefined) scopes.put({ ...stored, updatedAt });
         transaction.objectStore(STORES.files).put(new Map(files), scope);
         for (const path of deletedNotes) transaction.objectStore(STORES.notes).delete([scope, path]);
       }
       await done;
     });
+  }
+
+  /** Deletes the notes and files of one scope, for example before all notes are read again. */
+  deleteScope(id: number): Promise<boolean> {
+    return this.deleteScopes((scope) => scope.id === id);
   }
 
   deleteAccount(account: string): Promise<boolean> {

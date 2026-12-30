@@ -1,18 +1,21 @@
-import type { Root, Text } from "mdast";
+import type { Nodes, Root, Text } from "mdast";
 import { unified } from "unified";
 import { visit } from "unist-util-visit";
 import { remarkMarkdownSyntax } from "../../utils/remarkMarkdownSyntax";
 import { type NoteProperties, noteTags, readProperties } from "./properties";
 import { findTagsInText, tagKey } from "./tags";
-import { findWikiLinks, type WikiLink, wikiLinksOfNode } from "./wikiLinks";
+import { parseWholeWikiLink, type WikiLink, wikiLinksOfNode } from "./wikiLinks";
 
 /** Increase this number if the parser gives other results for the same text. The cache then reads all notes again. */
-export const NOTE_PARSER_VERSION = 1;
+export const NOTE_PARSER_VERSION = 2;
 
 export interface NoteLink {
   /** `name` follows the rules of Obsidian. `path` is relative to the folder of the note. */
   kind: "name" | "path";
   target: string;
+  heading?: string;
+  /** The text that the document shows for the link. Missing if it is the target. */
+  text?: string;
 }
 
 export interface ParsedNote {
@@ -40,9 +43,19 @@ export function toRelativePath(url: string): string | null {
   }
 }
 
+/** Obsidian finds a link in a property only if there is no other text. */
 function* wikiLinksInValue(value: unknown): Generator<WikiLink> {
-  if (typeof value === "string") yield* findWikiLinks(value);
-  else if (value !== null && typeof value === "object") for (const item of Object.values(value)) yield* wikiLinksInValue(item);
+  if (typeof value === "string") {
+    const link = parseWholeWikiLink(value);
+    if (link) yield link;
+  } else if (value !== null && typeof value === "object") for (const item of Object.values(value)) yield* wikiLinksInValue(item);
+}
+
+/** The visible text of a link or an image. */
+function textOf(node: Nodes): string {
+  if ("value" in node) return node.value;
+  if ("alt" in node) return node.alt ?? "";
+  return "children" in node ? node.children.map(textOf).join("") : "";
 }
 
 /** `\#text` is not a tag, but the parser already removed the backslash. */
@@ -60,8 +73,9 @@ export function parseNote(text: string): ParsedNote {
   const addTag = (tag: string) => {
     if (!tags.has(tagKey(tag))) tags.set(tagKey(tag), tag);
   };
-  const addWikiLink = ({ target, embed }: WikiLink) => {
-    if (target) (embed ? embeds : links).push({ kind: "name", target });
+  const addWikiLink = ({ target, heading, alias, embed }: WikiLink) => {
+    if (!target) return;
+    (embed ? embeds : links).push({ kind: "name", target, ...(heading && { heading }), ...(alias && { text: alias }) });
   };
 
   for (const tag of noteTags(properties)) addTag(tag);
@@ -73,7 +87,8 @@ export function parseNote(text: string): ParsedNote {
   visit(tree, (node, _index, parent) => {
     if (node.type === "link" || node.type === "image" || node.type === "definition") {
       const target = toRelativePath(node.url);
-      if (target) (node.type === "image" ? embeds : links).push({ kind: "path", target });
+      const text = textOf(node);
+      if (target) (node.type === "image" ? embeds : links).push({ kind: "path", target, ...(text && { text }) });
     }
     if (node.type !== "text" || (parent && LINK_NODES.has(parent.type))) return;
     for (const link of wikiLinksOfNode(node, source)) addWikiLink(link);

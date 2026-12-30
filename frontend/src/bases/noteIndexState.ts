@@ -17,8 +17,11 @@ export const NOTE_INDEX_PROBLEMS = [
 export type NoteIndexProblem = (typeof NOTE_INDEX_PROBLEMS)[number];
 
 export interface NoteIndexState {
-  /** `idle`: nothing was requested yet. `ready`: the last update is complete, or `problem` says why not. */
-  phase: "idle" | "listing" | "reading" | "ready";
+  /**
+   * `idle`: nothing was requested yet. `waiting`: the server works for another request of this user. `ready`: the last
+   * update is complete, or `problem` says why not.
+   */
+  phase: "idle" | "waiting" | "listing" | "reading" | "ready";
   /** From the last complete or partial result. They stay visible during an update. */
   tags: readonly TagCount[];
   /** Notes that this update already read. */
@@ -26,6 +29,8 @@ export interface NoteIndexState {
   /** Notes that this update must read. */
   total: number;
   problem: NoteIndexProblem | null;
+  /** The folder that caused the problem, for example a parent folder without access. */
+  problemPath: string | null;
 }
 
-export const EMPTY_NOTE_INDEX: NoteIndexState = { phase: "idle", tags: [], read: 0, total: 0, problem: null };
+export const EMPTY_NOTE_INDEX: NoteIndexState = { phase: "idle", tags: [], read: 0, total: 0, problem: null, problemPath: null };

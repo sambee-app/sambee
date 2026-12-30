@@ -24,7 +24,7 @@ import { type BrowserHistoryService, browserHistoryService, type QuickNavigation
 import { logger } from "../../../services/logger";
 import { publishRecentDirectoriesChanged } from "../../../services/recentDirectoriesSync";
 import type { DirectorySearchResult, DirectorySearchStatus, RecentDirectory, RecentDirectorySearchResponse } from "../../../types";
-import { formatLocalizedDateTime } from "../../../utils/localeFormatting";
+import { formatLocalizedTime } from "../../../utils/localeFormatting";
 import { normalizeQuerySeparators } from "./normalizeQuerySeparators";
 import {
   bestSearchRelevance,
@@ -644,16 +644,9 @@ export function useDirectorySearchProvider(
     const progress = coverageStatus?.scan_progress;
     const nextCheck = coverageStatus?.next_verification_at_ms;
     if (nextCheck != null && cacheState === "ready" && (!progress || progress.phase === "idle")) {
-      const now = new Date();
-      const checkDate = new Date(nextCheck);
       const checkStatus =
-        nextCheck > now.getTime()
-          ? t("fileBrowser.search.status.indexVerificationScheduled", {
-              time: formatLocalizedDateTime(checkDate, {
-                dateStyle: checkDate.toDateString() === now.toDateString() ? undefined : "medium",
-                timeStyle: "medium",
-              }),
-            })
+        nextCheck > Date.now()
+          ? t("fileBrowser.search.status.indexVerificationScheduled", { time: formatLocalizedTime(new Date(nextCheck), "medium") })
           : t("fileBrowser.search.status.indexVerificationWaiting");
       const issue =
         coverageStatus?.status_message ??

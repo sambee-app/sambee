@@ -62,6 +62,7 @@ const COMMAND_SHORTCUTS: readonly { id: string; keywords?: readonly string[] }[]
   { id: COMMON_SHORTCUTS.LAST_PAGE.id },
   { id: COMMON_SHORTCUTS.FIRST_IMAGE.id },
   { id: COMMON_SHORTCUTS.LAST_IMAGE.id },
+  { id: BROWSER_SHORTCUTS.REFRESH.id, keywords: ["update", "reload"] },
   { id: VIEWER_SHORTCUTS.FULLSCREEN.id, keywords: ["full screen"] },
   { id: COMMON_SHORTCUTS.DOWNLOAD.id },
   { id: VIEWER_SHORTCUTS.DELETE_FILE.id, keywords: ["remove"] },

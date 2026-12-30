@@ -19,11 +19,11 @@ describe("findLinkedFiles", () => {
 
 it("suggests files of the current folder first and uses the path only for equal names", () => {
   expect(suggestFiles(FILES, "V", "n", "V/People")).toEqual([
-    { link: "People/Anna", name: "Anna", folder: "People" },
-    { link: "People/Ben", name: "Ben", folder: "People" },
-    { link: "Anna", name: "Anna", folder: "/" },
-    { link: "a/b/Ben", name: "Ben", folder: "a/b" },
-    { link: "image.png", name: "image.png" },
+    { path: "V/People/Anna.md", link: "People/Anna", name: "Anna", folder: "People" },
+    { path: "V/People/Ben.md", link: "People/Ben", name: "Ben", folder: "People" },
+    { path: "V/Anna.md", link: "Anna", name: "Anna", folder: "/" },
+    { path: "V/a/b/Ben.md", link: "a/b/Ben", name: "Ben", folder: "a/b" },
+    { path: "V/image.png", link: "image.png", name: "image.png" },
   ]);
-  expect(suggestFiles(FILES, "V", "ima", "V")).toEqual([{ link: "image.png", name: "image.png" }]);
+  expect(suggestFiles(FILES, "V", "ima", "V")).toEqual([{ path: "V/image.png", link: "image.png", name: "image.png" }]);
 });

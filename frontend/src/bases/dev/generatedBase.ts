@@ -1,16 +1,19 @@
-import { isSameFileName, linkToFile } from "../links";
-import type {
-  BaseColumn,
-  BaseGroup,
-  BaseQuery,
-  BaseRequest,
-  BaseResponse,
-  BaseResult,
-  BaseRow,
-  BaseSummaries,
-  RowHeight,
-  SortKey,
-  SummaryKind,
+import { isSameFileName, type LinkValue, linkToFile } from "../links";
+import {
+  type BaseColumn,
+  type BaseGroup,
+  type BaseQuery,
+  type BaseRequest,
+  type BaseResponse,
+  type BaseResult,
+  type BaseRow,
+  type BaseStatus,
+  type BaseSummaries,
+  type CellId,
+  cellKey,
+  type RowHeight,
+  type SortKey,
+  type SummaryKind,
 } from "../protocol";
 import { type CellFormatter, type CellValue, createCellFormatter } from "../values";
 
@@ -88,6 +91,10 @@ const COLUMNS: readonly BaseColumn[] = [
   { id: "file.size", label: "Size", type: "number", source: "file" },
   { id: "file.mtime", label: "Modified", type: "datetime", source: "file" },
 ];
+
+const MAX_FILES = 100;
+
+type CellChanged = Extract<BaseResponse, { type: "cell-changed" }>;
 
 interface ViewDefinition {
   id: string;
@@ -170,7 +177,7 @@ function generateRow(index: number, random: () => number): CellValue[] {
     optional({ type: "checkbox", value: random() < 0.5 }),
     optional({ type: "date", value: isoDate(day - 60) }),
     random() < 0.04
-      ? { type: "error", formula: "score", message: "Cannot divide by zero" }
+      ? { type: "error", formula: "score", code: "number-from-type", details: { type: "Object" } }
       : { type: "number", value: Math.round(random() * 1_000) / 10 },
     optional({ type: "text", value: `REF-${100_000 + index}` }),
     { type: "number", value: 200 + Math.floor(random() * 40_000) },
@@ -204,6 +211,10 @@ export class GeneratedBase {
   private shownRows: { row: number; keys: string }[] = [];
   /** Rows that an edit gave another position than the table shows. */
   private readonly movedRows = new Set<number>();
+  /** The value before each edit. */
+  private readonly history = new Map<number, CellValue>();
+  /** Values of cells with an edit that is not saved. */
+  private readonly savedValues = new Map<string, CellValue>();
 
   constructor(
     count: number,
@@ -262,16 +273,34 @@ export class GeneratedBase {
     };
   }
 
-  edit(
-    rowId: string,
-    columnId: string,
-    value: CellValue
-  ): Omit<Extract<BaseResponse, { type: "cell-changed" }>, "type" | "requestId"> | null {
+  /** Restores the value before an edit. */
+  undo(requestId: number, undoOf: number, cell: CellId): CellChanged | null {
+    return this.edit(requestId, cell, this.history.get(undoOf) ?? null);
+  }
+
+  saved({ rowId, columnId }: CellId): void {
+    this.savedValues.delete(cellKey(rowId, columnId));
+  }
+
+  /** Gives up an edit that was not saved. */
+  discard(cell: CellId): CellChanged | null {
+    const value = this.savedValues.get(cellKey(cell.rowId, cell.columnId)) ?? null;
+    this.saved(cell);
+    return this.edit(null, cell, value);
+  }
+
+  edit(requestId: number | null, { rowId, columnId }: CellId, value: CellValue): CellChanged | null {
     const index = this.rows.findIndex((cells) => this.rowId(cells) === rowId);
     const cells = this.rows[index];
     const column = COLUMNS.findIndex(({ id }) => id === columnId);
     if (!cells || column < 0 || !this.query) return null;
     const stored = this.resolveLink(value);
+    if (requestId !== null) {
+      const previous = cells[column] ?? null;
+      const key = cellKey(rowId, columnId);
+      this.history.set(requestId, previous);
+      if (!this.savedValues.has(key)) this.savedValues.set(key, previous);
+    }
     cells[column] = stored;
     const budget = this.numberAt(cells, "note.budget");
     const spent = this.numberAt(cells, "note.spent");
@@ -286,8 +315,12 @@ export class GeneratedBase {
     // The rows stay in their groups until the user updates the results.
     const groups = view.groupBy && this.lastGroups ? this.summarizeGroups(order, this.lastGroups, view) : null;
     return {
+      type: "cell-changed",
+      requestId,
+      rowId,
+      columnId,
       value: stored,
-      row: this.toRow(index, this.columnIndexes(view)),
+      rows: [this.toRow(index, this.columnIndexes(view))],
       groups,
       summaries: this.summarize(order, view),
       orderChanged: this.movedRows.size > 0,
@@ -306,10 +339,18 @@ export class GeneratedBase {
     return this.run(this.query, null);
   }
 
+  suggestFiles(text: string): readonly LinkValue[] {
+    const search = text.toLowerCase();
+    return this.files.filter((file) => file.text.toLowerCase().includes(search)).slice(0, MAX_FILES);
+  }
+
+  private get files(): readonly LinkValue[] {
+    return [...PEOPLE.map(personPath), ...this.rows.map(this.rowId)].map(linkToFile);
+  }
+
   private resolveLink(value: CellValue): CellValue {
     if (value?.type !== "link" || value.target !== null) return value;
-    const files = [...PEOPLE.map(personPath), ...this.rows.map(this.rowId)];
-    return files.map(linkToFile).find(({ text }) => isSameFileName(text, value.text)) ?? value;
+    return this.files.find(({ text }) => isSameFileName(text, value.text)) ?? value;
   }
 
   private lastGroups: readonly BaseGroup[] | null = null;
@@ -407,11 +448,30 @@ function summarizeValues(kind: SummaryKind, values: readonly CellValue[]): CellV
   return { type: "number", value: kind === "sum" ? sum : Math.round((sum / numbers.length) * 100) / 100 };
 }
 
-export type SaveMode = "normal" | "slow" | "failing";
+/** `complete` is false while the first reading runs. */
+export function createStatus(total: number, read: number, complete: boolean): BaseStatus {
+  return {
+    update: complete ? null : { phase: "reading", read, total },
+    problem: null,
+    complete,
+    updatedAt: complete ? Date.now() : null,
+    notes: { read, total },
+    incompleteNotes: { items: [], count: 0 },
+    deniedFolders: { items: [], count: 0 },
+    unsafeNames: 0,
+    tags: TAGS.map((tag, index) => ({ tag, count: TAGS.length - index })),
+  };
+}
+
+/** What happens to the next saves. */
+export type SaveMode = "normal" | "slow" | "locked" | "changed";
 
 /** Additional messages that only the preview page sends. */
 export type PreviewRequest =
   | BaseRequest
-  | { type: "preview-options"; rows: number; readingSeconds: number }
+  | { type: "preview-options"; rows: number; readingSeconds: number; locale: string }
   | { type: "preview-saves"; mode: SaveMode }
+  | { type: "preview-files"; searchId: number; text: string }
   | { type: "preview-change" };
+
+export type PreviewResponse = BaseResponse | { type: "preview-files"; searchId: number; files: readonly LinkValue[] };

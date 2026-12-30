@@ -1,8 +1,9 @@
 import { memo, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import type { CellFormatter, CellValue } from "../values";
+import { type CellFormatter, type CellValue, listItemText } from "../values";
+import { errorDetails } from "./baseText";
 import { BASE_TABLE } from "./tableConstants";
-import { countFittingChips, type TextMeasurer } from "./tableModel";
+import { countFittingChips, moreChipWidth, type TextMeasurer } from "./tableModel";
 
 /** The table handles all clicks in one place. This attribute tells it which part of a cell was clicked. */
 export const CELL_ACTION_ATTRIBUTE = "data-cell-action";
@@ -71,13 +72,17 @@ export const BaseCellContent = memo(function BaseCellContent({
       );
     case "list":
     case "tags": {
-      const visible = countFittingChips(value.items, width - 2 * BASE_TABLE.CELL_PADDING_PX, lines, measure);
-      const hidden = value.items.slice(visible);
+      const texts = value.items.map(listItemText);
+      const visible = countFittingChips(texts, width - 2 * BASE_TABLE.CELL_PADDING_PX, lines, measure);
+      const hidden = texts.slice(visible);
+      // A long text must leave space for the number of the other entries.
+      const lastStyle = hidden.length > 0 ? { maxWidth: `calc(100% - ${moreChipWidth(hidden.length, measure)}px)` } : undefined;
       return (
         <span className="base-chips">
-          {value.items.slice(0, visible).map((item) => (
-            <span key={item} className="base-chip" data-cut-text>
-              {highlight(item, search)}
+          {texts.slice(0, visible).map((text, index) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: A list can contain the same text more than one time.
+            <span key={index} className="base-chip" style={index === visible - 1 ? lastStyle : undefined} data-cut-text>
+              {highlight(text, search)}
             </span>
           ))}
           {hidden.length > 0 && (
@@ -104,7 +109,7 @@ export const BaseCellContent = memo(function BaseCellContent({
       );
     case "error":
       return (
-        <span className="base-error" title={t("bases.cell.errorDetails", { formula: value.formula, message: value.message })}>
+        <span className="base-error" title={errorDetails(t, value)}>
           {t("bases.cell.error")}
         </span>
       );

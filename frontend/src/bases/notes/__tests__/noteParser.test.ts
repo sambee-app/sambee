@@ -36,16 +36,16 @@ describe("parseNote", () => {
 
   it("separates links and embedded files", () => {
     const note = parseNote(
-      '---\nbase: "[[Stock]]"\n---\n[a](../My%20file.md#x) [b](https://x.test) [c](#here) ![[Images/a.png|300]] ![d](b.png) `[[no]]` \\[[no]]\n\n| [[A\\|B]] |\n|---|\n'
+      '---\nbase: "[[Stock]]"\nabout: "see [[no]] here"\n---\n[a *b*](../My%20file.md#x) [b](https://x.test) [c](#here) ![[Images/a.png|300]] ![d](b.png) `[[no]]` \\[[no]]\n\n| [[A\\|B]] |\n|---|\n'
     );
     expect(note.links).toEqual([
       { kind: "name", target: "Stock" },
-      { kind: "path", target: "../My file.md" },
-      { kind: "name", target: "A" },
+      { kind: "path", target: "../My file.md", text: "a b" },
+      { kind: "name", target: "A", text: "B" },
     ]);
     expect(note.embeds).toEqual([
-      { kind: "name", target: "Images/a.png" },
-      { kind: "path", target: "b.png" },
+      { kind: "name", target: "Images/a.png", text: "300" },
+      { kind: "path", target: "b.png", text: "d" },
     ]);
   });
 

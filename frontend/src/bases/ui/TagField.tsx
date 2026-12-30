@@ -34,7 +34,8 @@ function createOptions(tags: readonly TagCount[], text: string, exclude: readonl
 export function TagIndexStatus({ index }: { index: NoteIndexState }) {
   const { t } = useTranslation();
   let message: string | null = null;
-  if (index.phase === "listing") message = t("viewer.tags.listing");
+  // While Sambee waits for its turn, it did not count the notes yet.
+  if (index.phase === "listing" || index.phase === "waiting") message = t("viewer.tags.listing");
   else if (index.phase === "reading") {
     message = t("viewer.tags.reading", { read: formatLocalizedNumber(index.read), total: formatLocalizedNumber(index.total) });
   } else if (index.problem) message = t(`viewer.tags.problems.${index.problem}`);

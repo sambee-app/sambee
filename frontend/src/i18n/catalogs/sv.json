@@ -238,7 +238,7 @@
       "listing": "Letar efter anteckningar...",
       "reading": "Läser anteckningar: {{read}} av {{total}}",
       "problems": {
-        "no-vault": "Sambee föreslår taggar i Obsidian-valv. Den här filen finns inte i ett valv.",
+        "no-vault": "Sambee föreslår taggar i Obsidian-valv och i mappar där du har öppnat en bas.",
         "access-denied": "Sambee har inte åtkomst till en mapp ovanför den här filen. Därför kan inga taggar föreslås.",
         "companion-update": "Uppdatera Sambee Companion för att få taggförslag på lokala enheter.",
         "platform-unsupported": "Taggförslag är inte tillgängliga för lokala enheter på en Mac.",
@@ -1749,7 +1749,8 @@
         "image": "Bildvisare",
         "markdown": "Markdown-visare",
         "pdf": "PDF-visare",
-        "text": "Textredigerare"
+        "text": "Textredigerare",
+        "base": "Basvisare"
       }
     },
     "shortcuts": {
@@ -2365,7 +2366,8 @@
       "imageViewer": "Genvägar för bildvisaren",
       "markdownViewer": "Genvägar för Markdown-visaren",
       "markdownEditor": "Genvägar för Markdown-redigeraren",
-      "textEditor": "Genvägar för textredigeraren"
+      "textEditor": "Genvägar för textredigeraren",
+      "baseViewer": "Genvägar för baser"
     }
   },
   "systemHealth": {
@@ -2487,8 +2489,11 @@
     "openView": "Vy: {{name}}",
     "results_one": "{{countText}} resultat i {{scope}}",
     "results_other": "{{countText}} resultat i {{scope}}",
-    "notes_one": "{{countText}} anteckning",
-    "notes_other": "{{countText}} anteckningar",
+    "count_one": "{{countText}} resultat",
+    "count_other": "{{countText}} resultat",
+    "connectionRoot": "hela anslutningen",
+    "listing": "Letar efter anteckningar",
+    "waiting": "Väntar på att en annan bas ska läsa klart anteckningar",
     "reading": "Läser anteckningar: {{read}} av {{total}}",
     "updating": "Uppdaterar",
     "opening": "Öppnar basen",
@@ -2499,8 +2504,16 @@
     "searchLabel": "Sök i den här vyn",
     "actions": {
       "openNote": "Öppna anteckning",
+      "openFile": "Öppna fil",
+      "openLink": "Öppna {{name}}",
+      "openAsText": "Öppna som text",
+      "rebuild": "Läs alla anteckningar igen",
       "copyCell": "Kopiera cell",
       "editCell": "Redigera cell",
+      "useSavedValue": "Använd sparat värde",
+      "keepMine": "Behåll mitt",
+      "updateCompanion": "Visa nedladdning",
+      "continueReading": "Fortsätt",
       "collapseGroups": "Fäll ihop alla grupper",
       "expandGroups": "Fäll ut alla grupper"
     },
@@ -2517,6 +2530,28 @@
       "unchecked": "Nej",
       "error": "Fel",
       "errorDetails": "Formeln {{formula}} innehåller ett fel: {{message}}",
+      "errors": {
+        "unknown-field": "{{type}} har inget fält med namnet {{name}}.",
+        "recursive-formula": "Formeln använder sig själv, kanske via en annan formel.",
+        "not-negatable": "Ett minustecken är inte möjligt före {{value}}.",
+        "list-index": "Positionen i en lista måste vara ett tal, inte {{type}}.",
+        "object-key": "Namnet på ett fält måste vara en text, inte {{type}}.",
+        "text-index": "Positionen i en text måste vara ett tal, inte {{type}}.",
+        "no-index": "Det här värdet har ingen del {{index}}.",
+        "unknown-function": "Det finns ingen funktion med namnet {{name}}.",
+        "unknown-method": "{{type}} har ingen funktion med namnet {{name}}.",
+        "invalid-operator": "Den här operatorn fungerar inte med {{left}} och {{right}}.",
+        "too-few-arguments": "Funktionen {{name}} behöver fler värden inom parenteserna.",
+        "too-many-arguments": "Funktionen {{name}} har för många värden inom parenteserna.",
+        "argument-type": "Funktionen {{name}} fick {{type}}, men behöver {{expected}}.",
+        "number-from-type": "{{type}} kan inte bli ett tal.",
+        "number-from-text": "Texten {{text}} är inte ett tal.",
+        "repeat-count": "En text kan inte upprepas {{value}} gånger.",
+        "fixed-digits": "Antalet decimaler måste vara från 0 till 100.",
+        "not-supported": "Sambee stöder inte {{name}}.",
+        "syntax": "Formeln är inte fullständig eller innehåller ett tecken på fel plats.",
+        "invalid-date": "Resultatet är inte ett giltigt datum."
+      },
       "missingLink": "{{name}} finns inte.",
       "empty": "Tom"
     },
@@ -2524,12 +2559,46 @@
       "label": "Redigera {{column}}",
       "saving": "Sparar",
       "saved": "Sparat: {{column}}",
-      "notSaved": "Inte sparat: {{column}}",
+      "notSaved": "Inte sparat: {{column}}.",
       "readOnlyFile": "{{column}} kommer från filen. Du kan inte ändra värdet här.",
       "readOnlyFormula": "{{column}} är en formel. Ändra egenskaperna som den använder.",
+      "readOnlyConnection": "Du har inte behörighet att ändra filer här.",
+      "readOnlyValue": {
+        "nested": "{{column}} innehåller kapslade värden. Öppna anteckningen för att ändra dem.",
+        "lines": "{{column}} innehåller flera rader. Öppna anteckningen för att ändra dem."
+      },
+      "readOnlyRow": {
+        "not-a-note": "{{name}} är inte en anteckning och har därför inga egenskaper.",
+        "unread": "Sambee har inte läst {{name}} än. Vänta tills alla anteckningar är lästa.",
+        "invalid-properties": "Egenskaperna i {{name}} innehåller ett fel. Öppna anteckningen för att rätta det.",
+        "not_found": "{{name}} finns inte längre. Uppdatera basen.",
+        "access_denied": "Du har inte behörighet att läsa {{name}}.",
+        "too_large": "{{name}} är större än 1 MiB. Öppna anteckningen för att ändra den.",
+        "not_utf8": "{{name}} använder inte kodningen UTF-8. Ändra anteckningen i ett annat program.",
+        "unreadable": "Sambee kunde inte läsa {{name}}. Uppdatera basen för att försöka igen."
+      },
+      "chooseType": "Typ för {{column}}",
+      "undone": "{{column}} i {{name}} har sitt tidigare värde igen.",
+      "undoHidden": "Den senaste ändringen är i kolumnen {{column}}. Öppna en vy med den här kolumnen för att ångra den.",
+      "moreFailed_one": "Ytterligare {{count}} cell är inte sparad.",
+      "moreFailed_other": "Ytterligare {{count}} celler är inte sparade.",
+      "problems": {
+        "locked": "{{name}} redigeras på en annan plats.",
+        "changed": "I {{name}} är {{column}} nu {{value}}.",
+        "changedEmpty": "I {{name}} har {{column}} inget värde nu.",
+        "missing": "{{name}} finns inte längre i den här mappen.",
+        "access-denied": "Du har inte behörighet att ändra {{name}}.",
+        "connection": "Ändringen i {{name}} är inte sparad. Anslutningen bröts.",
+        "layout": "Sambee kan inte ändra egenskaperna i {{name}} på ett säkert sätt. Öppna anteckningen för att redigera den."
+      },
       "invalidNumber": "{{column}} kräver ett tal. Ange ett tal eller töm fältet.",
       "invalidDate": "{{column}} är inte fullständigt. Ange alla delar av datumet eller töm fältet.",
       "noNote": "Ingen anteckning med det här namnet"
+    },
+    "leave": {
+      "title": "Ignorera ändringarna?",
+      "description_one": "Sambee kunde inte spara {{count}} cell. Det nya värdet går förlorat om du lämnar tabellen nu.",
+      "description_other": "Sambee kunde inte spara {{count}} celler. De nya värdena går förlorade om du lämnar tabellen nu."
     },
     "group": {
       "empty": "Inget värde"
@@ -2539,13 +2608,96 @@
       "earliest": "Första:",
       "latest": "Sista:",
       "sum": "Summa:",
-      "checked": "Markerade:"
+      "min": "Lägsta:",
+      "max": "Högsta:",
+      "median": "Median:",
+      "stddev": "Standardavvikelse:",
+      "range": "Variationsbredd:",
+      "checked": "Markerade:",
+      "unchecked": "Inte markerade:",
+      "empty": "Tomma:",
+      "filled": "Inte tomma:",
+      "unique": "Olika:",
+      "custom": "{{name}}:"
+    },
+    "facts": {
+      "name": "Namn",
+      "file": "Fil",
+      "basename": "Namn utan filändelse",
+      "fullname": "Namn med filändelse",
+      "path": "Sökväg",
+      "folder": "Mapp",
+      "ext": "Filändelse",
+      "size": "Storlek",
+      "ctime": "Skapad",
+      "mtime": "Ändrad",
+      "tags": "Alla taggar",
+      "links": "Länkar",
+      "embeds": "Inbäddade filer",
+      "properties": "Egenskaper"
     },
     "states": {
-      "openFailed": "Sambee kunde inte öppna den här basen.",
-      "updateFailed": "Sambee kunde inte uppdatera den här basen. Resultaten kan vara inaktuella.",
+      "noNotes": "Det finns inga anteckningar i {{scope}}.",
+      "updateFailed": "Sambee kunde inte uppdatera den här basen. De här resultaten är från {{time}}.",
+      "connectionLost": "Anslutningen bröts. De här resultaten är från {{time}}.",
+      "incomplete": "Resultaten är ofullständiga. Sambee har läst {{read}} av {{total}} anteckningar.",
       "noMatches": "Inga resultat för {{search}}.",
       "filtered": "Inga anteckningar matchar filtren i den här vyn."
+    },
+    "problems": {
+      "file": {
+        "missing": "Den här basen finns inte längre. Den har flyttats eller tagits bort.",
+        "access-denied": "Du har inte behörighet att läsa den här basen.",
+        "connection": "Sambee kunde inte läsa den här basen. Kontrollera anslutningen och försök igen."
+      },
+      "invalid": {
+        "syntax": "Den här basen har ett fel på rad {{line}}. Texten är inte giltig YAML.",
+        "duplicate": "Den här basen har ett fel på rad {{line}}. Inställningen finns två gånger.",
+        "setting": "Den här basen har ett fel på rad {{line}}. Värdet för {{setting}} är inte giltigt.",
+        "structure": "Den här basen har ett fel på rad {{line}}. Texten innehåller inga inställningar."
+      },
+      "notSupported": "Den här vyn använder {{name}}. Sambee stöder inte det än.",
+      "syntax": "Det här uttrycket innehåller ett fel: {{expression}}",
+      "slow": "Det här uttrycket tar för lång tid: {{expression}}",
+      "stopped": "Basen stoppades innan den var klar. Försök igen.",
+      "notes": {
+        "no-vault": "Sambee kan inte hitta mappen för den här basen. Uppdatera mappen och försök igen.",
+        "access-denied": "Sambee har inte åtkomst till mappen {{folder}}.",
+        "access-lost": "Den här anslutningen är inte längre tillgänglig för dig.",
+        "not-found": "Mappen för den här basen finns inte längre. Den har flyttats eller tagits bort.",
+        "companion-update": "Uppdatera Sambee Companion för att öppna baser på lokala enheter.",
+        "platform-unsupported": "Sambee kan inte öppna baser på lokala enheter på en Mac. Baser på SMB-resurser fungerar.",
+        "companion-unavailable": "Sambee Companion svarar inte. Starta programmet och försök igen.",
+        "too-many-files": "Den här mappen har för många filer. Flytta basen till en mindre mapp.",
+        "too-many-notes": "Den här mappen har för många anteckningar. Flytta basen till en mindre mapp.",
+        "time-limit": "Det tar för lång tid att läsa anteckningarna. Försök igen för att fortsätta.",
+        "connection": "Sambee kunde inte läsa anteckningarna. Kontrollera anslutningen och försök igen."
+      }
+    },
+    "notices": {
+      "title": "Om de här resultaten",
+      "show": "Visa detaljer: {{notice}}",
+      "otherLayoutTitle": "Visas som tabell",
+      "otherLayout": "Sambee visar den här vyn som en tabell. I Obsidian är layouten {{layout}}.",
+      "limitTitle": "Resultaten är ofullständiga",
+      "too-many-files": "Sambee kan läsa {{limit}} filer, och den här mappen har fler. Lägg basen i en mapp med färre filer. I ett Obsidian-valv läser Sambee alltid hela valvet.",
+      "too-many-notes": "Sambee kan läsa {{limit}} anteckningar, och den här mappen har fler. Lägg basen i en mapp med färre anteckningar. I ett Obsidian-valv läser Sambee alltid hela valvet.",
+      "incompleteNotes_one": "{{countText}} anteckning saknas eller är ofullständig.",
+      "incompleteNotes_other": "{{countText}} anteckningar saknas eller är ofullständiga.",
+      "deniedFolders_one": "Sambee har inte åtkomst till {{countText}} mapp. Anteckningarna i den finns inte i resultaten.",
+      "deniedFolders_other": "Sambee har inte åtkomst till {{countText}} mappar. Anteckningarna i dem finns inte i resultaten.",
+      "unsafeNames_one": "{{countText}} fil har ett namn som Sambee inte kan använda. Den finns inte i resultaten.",
+      "unsafeNames_other": "{{countText}} filer har namn som Sambee inte kan använda. De finns inte i resultaten.",
+      "more_one": "Och {{countText}} till",
+      "more_other": "Och {{countText}} till",
+      "reasons": {
+        "invalid-properties": "Egenskaperna innehåller ett fel.",
+        "not_found": "Anteckningen finns inte längre.",
+        "access_denied": "Du har inte behörighet att läsa anteckningen.",
+        "too_large": "Anteckningen är större än 1 MiB.",
+        "not_utf8": "Anteckningen använder inte kodningen UTF-8.",
+        "unreadable": "Sambee kunde inte läsa anteckningen."
+      }
     },
     "shortcuts": {
       "nextRow": "Nästa rad",

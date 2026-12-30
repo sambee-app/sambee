@@ -4,7 +4,7 @@ import type { MarkdownDocument } from "../components/Viewer/markdownDocument";
 import { parseViewerRoute } from "../pages/FileBrowser/routing";
 import type { ViewerId } from "../utils/FileTypeRegistry";
 
-interface BlockedTransition {
+export interface BlockedTransition {
   proceed: () => void;
   reset: () => void;
 }
@@ -32,6 +32,8 @@ export interface ViewerNavigation {
   onOpenFile?: (file: LinkedFile) => void;
   /** Closes the viewer and shows the folder. */
   onOpenFolder?: (connectionId: string, path: string) => void;
+  /** Shows the settings with the download of Sambee Companion over the viewer. */
+  onOpenLocalDrivesSettings?: () => void;
 }
 
 export function WorkspaceNavigationGuard({ guard }: { guard: ViewerLeaveGuard }) {

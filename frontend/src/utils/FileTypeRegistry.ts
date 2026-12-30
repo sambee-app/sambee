@@ -52,7 +52,7 @@ export interface ViewerComponentProps {
 }
 
 export type ViewerComponent = React.ComponentType<ViewerComponentProps>;
-export type ViewerId = "image" | "markdown" | "pdf" | "text";
+export type ViewerId = "base" | "image" | "markdown" | "pdf" | "text";
 
 type ViewerTranslationKey =
   `fileBrowser.viewerPicker.viewers.${keyof FrontendTranslations["fileBrowser"]["viewerPicker"]["viewers"] & string}`;
@@ -100,6 +100,7 @@ const imageViewerComponentLoader = () => import("../components/Viewer/ImageViewe
 const markdownViewerComponentLoader = () => import("../components/Viewer/MarkdownViewer");
 const pdfViewerComponentLoader = () => import("../components/Viewer/PDFViewer");
 const textEditorComponentLoader = () => import("../components/Viewer/TextEditor");
+const baseViewerComponentLoader = () => import("../components/Viewer/BaseViewer");
 
 const VIEWER_DEFINITIONS: Record<ViewerId, ViewerDefinition & { loader: () => Promise<{ default: ViewerComponent }> }> = {
   image: {
@@ -125,6 +126,12 @@ const VIEWER_DEFINITIONS: Record<ViewerId, ViewerDefinition & { loader: () => Pr
     translationKey: "fileBrowser.viewerPicker.viewers.text",
     description: "Text editor",
     loader: textEditorComponentLoader,
+  },
+  base: {
+    id: "base",
+    translationKey: "fileBrowser.viewerPicker.viewers.base",
+    description: "Base viewer",
+    loader: baseViewerComponentLoader,
   },
 };
 
@@ -413,6 +420,17 @@ const FILE_TYPE_REGISTRY: FileTypeDefinition[] = [
     icon: "text",
     color: "#083fa1",
     description: "Markdown",
+  },
+
+  // Tables of notes from Obsidian
+  {
+    extensions: [".base"],
+    mimeTypes: [],
+    category: "spreadsheet",
+    viewerComponent: baseViewerComponentLoader,
+    icon: "spreadsheet",
+    color: "#7c3aed",
+    description: "Obsidian Base",
   },
 
   // Documents - PDF
@@ -932,11 +950,18 @@ function getViewerIdForFileType(fileType: FileTypeDefinition | null): ViewerId |
     return "text";
   }
 
+  if (fileType.viewerComponent === baseViewerComponentLoader) {
+    return "base";
+  }
+
   return null;
 }
 
 export const getViewerDefinitions = (): ViewerDefinition[] =>
   Object.values(VIEWER_DEFINITIONS).map(({ loader: _loader, ...definition }) => definition);
+
+export const isViewerId = (value: string | null | undefined): value is ViewerId =>
+  typeof value === "string" && Object.hasOwn(VIEWER_DEFINITIONS, value);
 
 export const getAllViewerIds = (): ViewerId[] => Object.keys(VIEWER_DEFINITIONS) as ViewerId[];
 

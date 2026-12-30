@@ -1,20 +1,24 @@
 import CheckIcon from "@mui/icons-material/Check";
 import { Autocomplete, Box, createFilterOptions, InputBase, type InputBaseProps, Typography } from "@mui/material";
-import { type KeyboardEvent, useId, useRef, useState } from "react";
+import { type KeyboardEvent, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { CompactBadge } from "../../components/CompactBadge";
 import { viewerFullscreenContainer } from "../../components/Viewer/viewerSurfaces";
 import { folderOfFile, isSameFileName, type LinkValue } from "../links";
-import type { BaseColumn } from "../protocol";
-import { type CellType, type CellValue, cellValuesEqual } from "../values";
+import { normalizeTag, tagKey } from "../notes/tags";
+import { suggestTags, type TagCount, toKnownSpelling } from "../tagSuggestions";
+import { type CellType, type CellValue, cellValuesEqual, listItemText } from "../values";
 import { BASE_TABLE } from "./tableConstants";
-import type { CellSuggestions } from "./tableModel";
+import type { CellSuggestions, FindFiles } from "./tableModel";
+import { tagError } from "./tagError";
 
 /** Where the current cell goes after saving. */
 export type AfterEdit = "stay" | "next";
 
 export interface BaseCellEditorProps {
-  column: BaseColumn;
+  /** Name of the column. */
+  column: string;
+  type: CellType;
   value: CellValue;
   suggestions: CellSuggestions;
   onCommit: (value: CellValue, after: AfterEdit) => void;
@@ -26,17 +30,6 @@ const INPUT_TYPES: Partial<Record<CellType, InputBaseProps["type"]>> = {
   date: "date",
   datetime: "datetime-local",
 };
-
-/** The type comes from the current value. An empty cell uses the most frequent type of the column. */
-export function editedType(column: BaseColumn, value: CellValue): CellType {
-  return value === null || value.type === "error" ? column.type : value.type;
-}
-
-/** The opposite value of a checkbox, or `null` if the cell needs an editor. */
-export function toggledCheckbox(column: BaseColumn, value: CellValue): CellValue {
-  if (editedType(column, value) !== "checkbox") return null;
-  return { type: "checkbox", value: !(value?.type === "checkbox" && value.value) };
-}
 
 function toInputText(value: CellValue): string {
   if (value === null || value.type === "error" || value.type === "list" || value.type === "tags" || value.type === "checkbox") return "";
@@ -91,22 +84,48 @@ interface Suggestion {
 }
 
 const filterSuggestions = createFilterOptions<Suggestion>({ limit: BASE_TABLE.MAX_SUGGESTIONS });
-const filterItems = createFilterOptions<string>({ limit: BASE_TABLE.MAX_SUGGESTIONS });
+const filterItems = createFilterOptions<string>({ limit: BASE_TABLE.MAX_SUGGESTIONS, stringify: listItemText });
+const filterByText = (suggestions: readonly Suggestion[], inputValue: string): Suggestion[] =>
+  filterSuggestions([...suggestions], { inputValue, getOptionLabel: ({ text }) => text });
+
+/** Shows below a field why its text is not possible. */
+function FieldMessage({ id, children }: { id: string; children: string }) {
+  return (
+    <Typography
+      id={id}
+      role="alert"
+      variant="caption"
+      sx={{
+        display: "block",
+        width: "max-content",
+        maxWidth: BASE_TABLE.SUGGESTIONS_MIN_WIDTH_PX,
+        px: `${BASE_TABLE.CELL_PADDING_PX}px`,
+        pb: 0.5,
+        color: "error.main",
+        whiteSpace: "normal",
+      }}
+    >
+      {children}
+    </Typography>
+  );
+}
 
 interface SuggestionFieldProps extends EditorFieldProps {
-  suggestions: readonly Suggestion[];
+  /** Before the user types, `text` is `null`. Then the list contains all values, not only those that match the current text. */
+  suggest: (text: string | null) => readonly Suggestion[];
   /** Must return the same value as the suggestion with this text, if there is one. */
   parse: (text: string) => CellValue;
-  /** Explains a typed text that has no suggestion. */
-  describeUnknown?: (value: CellValue) => Suggestion | null;
+  onTextChange?: (text: string) => void;
 }
 
 /** A text field with a list. The list marks the current value. As soon as the user types, no suggestion is active. */
-function SuggestionField({ label, initial, suggestions, parse, describeUnknown, onKeyDown, onCommit }: SuggestionFieldProps) {
+function SuggestionField({ label, initial, suggest, parse, onTextChange, onKeyDown, onCommit }: SuggestionFieldProps) {
   const [initialText] = useState(() => toInputText(initial));
   const [text, setText] = useState(initialText);
   const unchanged = text === initialText;
+  const suggestions = suggest(unchanged ? null : text);
   const current = suggestions.find(({ value }) => cellValuesEqual(value, initial));
+  const first = suggestions.slice(0, BASE_TABLE.MAX_SUGGESTIONS);
   // The text does not contain everything, for example not the target of a link. Without a change, keep the exact value.
   const commit = (after: AfterEdit) => onCommit(unchanged ? initial : parse(text), after);
   return (
@@ -114,25 +133,18 @@ function SuggestionField({ label, initial, suggestions, parse, describeUnknown, 
       freeSolo
       openOnFocus
       disableClearable
-      options={suggestions}
+      options={unchanged && current && !first.includes(current) ? [current, ...first] : first}
+      filterOptions={(options) => options}
       getOptionLabel={(option) => (typeof option === "string" ? option : option.text)}
       getOptionKey={(option) => (typeof option === "string" ? option : option.key)}
       isOptionEqualToValue={(option, value) => typeof value !== "string" && option.key === value.key}
-      filterOptions={(options, state) => {
-        if (!unchanged) {
-          const unknown = describeUnknown?.(parse(text));
-          const matches = filterSuggestions(options, state);
-          return unknown ? [...matches, unknown] : matches;
-        }
-        // Before the user types, show all values, not only the values that match the current text.
-        const first = options.slice(0, BASE_TABLE.MAX_SUGGESTIONS);
-        return !current || first.includes(current) ? first : [current, ...first];
-      }}
       // After a change, the old value is not the current one. Otherwise, MUI highlights it while the user types.
       value={(unchanged && current) || ""}
       inputValue={text}
       onInputChange={(_event, next, reason) => {
-        if (reason === "input") setText(next);
+        if (reason !== "input") return;
+        setText(next);
+        onTextChange?.(next);
       }}
       onChange={(_event, next) => (typeof next === "string" ? commit("stay") : onCommit(next.value, "stay"))}
       // MUI does not report a change if the user selects the current value again.
@@ -171,7 +183,13 @@ function SuggestionField({ label, initial, suggestions, parse, describeUnknown, 
 
 function TextField({ texts, ...props }: EditorFieldProps & { texts: readonly string[] }) {
   const [suggestions] = useState(() => texts.map((text): Suggestion => ({ key: text, text, value: { type: "text", value: text } })));
-  return <SuggestionField {...props} suggestions={suggestions} parse={(text) => fromInputText("text", text)} />;
+  return (
+    <SuggestionField
+      {...props}
+      suggest={(text) => (text === null ? suggestions : filterByText(suggestions, text))}
+      parse={(text) => fromInputText("text", text)}
+    />
+  );
 }
 
 function createLinkSuggestions(links: readonly LinkValue[], initial: CellValue): Suggestion[] {
@@ -190,65 +208,179 @@ function createLinkSuggestions(links: readonly LinkValue[], initial: CellValue):
   });
 }
 
-function LinkField({ links, ...props }: EditorFieldProps & { links: readonly LinkValue[] }) {
+/** The result belongs to `text`. While the next search runs, the last result stays. */
+interface FoundFiles {
+  text: string | null;
+  files: readonly LinkValue[];
+}
+
+function useFoundFiles(findFiles: FindFiles, text: string): FoundFiles {
+  const [found, setFound] = useState<FoundFiles>({ text: null, files: [] });
+  useEffect(() => {
+    let outdated = false;
+    void findFiles(text).then((files) => {
+      if (!outdated) setFound({ text, files });
+    });
+    return () => {
+      outdated = true;
+    };
+  }, [findFiles, text]);
+  return found;
+}
+
+function LinkField({ links, findFiles, ...props }: EditorFieldProps & Pick<CellSuggestions, "links" | "findFiles">) {
   const { t } = useTranslation();
-  const [suggestions] = useState(() => createLinkSuggestions(links, props.initial));
+  const { initial } = props;
+  const [search, setSearch] = useState("");
+  const found = useFoundFiles(findFiles, search);
+  const isCurrent = found.text === search;
+  const { used, other } = useMemo(() => {
+    const known = new Set(links.map(({ target }) => target));
+    const all = createLinkSuggestions([...links, ...found.files.filter(({ target }) => !known.has(target))], initial);
+    return { used: all.slice(0, links.length), other: all.slice(links.length) };
+  }, [links, found.files, initial]);
+
+  const suggest = (text: string | null): readonly Suggestion[] => {
+    if (text === null) return [...used, ...other];
+    // The search also finds a part of a path, which is not in the name.
+    const matches = [...filterByText(used, text), ...(isCurrent ? other : filterByText(other, text))];
+    const name = text.trim();
+    const isUnknown = name !== "" && isCurrent && !matches.some((match) => isSameFileName(match.text, name));
+    const unknown: Suggestion = { key: "", text: name, detail: t("bases.edit.noNote"), value: { type: "link", text: name, target: null } };
+    return isUnknown ? [...matches, unknown] : matches;
+  };
   const parse = (text: string): CellValue => {
     const name = text.trim();
     if (!name) return null;
-    return suggestions.find((suggestion) => isSameFileName(suggestion.text, name))?.value ?? { type: "link", text: name, target: null };
+    const known = [...used, ...other].find((suggestion) => isSameFileName(suggestion.text, name));
+    return known?.value ?? { type: "link", text: name, target: null };
   };
-  const describeUnknown = (value: CellValue): Suggestion | null =>
-    value?.type === "link" && value.target === null ? { key: "", text: value.text, detail: t("bases.edit.noNote"), value } : null;
-  return <SuggestionField {...props} suggestions={suggestions} parse={parse} describeUnknown={describeUnknown} />;
+  return <SuggestionField {...props} suggest={suggest} parse={parse} onTextChange={setSearch} />;
 }
 
-function ListField({
-  type,
-  label,
-  initial,
-  texts,
-  onKeyDown,
-  onCommit,
-}: EditorFieldProps & { type: "list" | "tags"; texts: readonly string[] }) {
-  const [items, setItems] = useState<readonly string[]>(() => (initial?.type === "list" || initial?.type === "tags" ? initial.items : []));
+interface ItemsFieldProps extends EditorFieldProps {
+  type: "list" | "tags";
+  suggest: (text: string, items: readonly string[]) => readonly string[];
+  /** The item as the note stores it, or a message if this text is not possible. */
+  read: (text: string) => { item: string } | { error: string };
+  /** Two items with the same key are the same item. */
+  keyOf: (item: string) => string;
+}
+
+/** Chips with a text field for the next one. */
+function ItemsField({ type, label, initial, suggest, read, keyOf, onKeyDown, onCommit }: ItemsFieldProps) {
+  const [initialItems] = useState<readonly string[]>(() => (initial?.type === "list" || initial?.type === "tags" ? initial.items : []));
+  const [items, setItems] = useState(initialItems);
   const [text, setText] = useState("");
-  const commit = (after: AfterEdit) => {
-    const added = text.trim();
-    const next = added && !items.includes(added) ? [...items, added] : items;
-    onCommit(next.length > 0 ? { type, items: next } : null, after);
+  const [error, setError] = useState<string | null>(null);
+  const messageId = useId();
+
+  /** `null` if the text is not possible. */
+  const withText = (entered: string): readonly string[] | null => {
+    if (entered.trim() === "") return items;
+    const result = read(entered);
+    if ("error" in result) {
+      setError(result.error);
+      return null;
+    }
+    return items.some((item) => keyOf(item) === keyOf(result.item)) ? items : [...items, result.item];
   };
+  const add = (entered: string) => {
+    const next = withText(entered);
+    if (!next) return;
+    setItems(next);
+    setText("");
+  };
+  const save = (next: readonly string[], after: AfterEdit) =>
+    onCommit(next === initialItems ? initial : next.length > 0 ? { type, items: next } : null, after);
+  const commit = (after: AfterEdit) => {
+    const next = withText(text);
+    if (next) save(next, after);
+  };
+  const options = suggest(text, items);
   return (
-    <Autocomplete
-      multiple
-      freeSolo
-      openOnFocus
-      disableClearable
-      filterSelectedOptions
-      filterOptions={filterItems}
-      options={texts}
-      value={[...items]}
-      inputValue={text}
-      onInputChange={(_event, next) => setText(next)}
-      onChange={(_event, next) => setItems([...new Set(next.map((item) => item.trim()).filter(Boolean))])}
-      // Enter adds the text or the active suggestion. If there is nothing to add, it saves.
-      onKeyDown={(event) => onKeyDown(event, commit, text.trim() === "" && !hasChosenSuggestion(event))}
-      slotProps={suggestionPopupProps}
-      renderValue={(selected, getItemProps) =>
-        selected.map((item, index) => {
-          const { key, ...itemProps } = getItemProps({ index });
-          return <CompactBadge key={key} size="small" variant="outlined" label={item} {...itemProps} />;
-        })
+    <>
+      <Autocomplete
+        multiple
+        freeSolo
+        openOnFocus
+        disableClearable
+        options={options}
+        filterOptions={(all) => all}
+        getOptionLabel={listItemText}
+        getOptionKey={(option) => option}
+        value={[...items]}
+        inputValue={text}
+        onInputChange={(_event, next, reason) => {
+          if (reason !== "input") return;
+          setText(next);
+          setError(null);
+        }}
+        onChange={(_event, next, reason, details) => {
+          if ((reason === "createOption" || reason === "selectOption") && details) add(details.option);
+          else setItems(next);
+        }}
+        // Enter adds the text or the active suggestion. If there is nothing to add, it saves.
+        onKeyDown={(event) => onKeyDown(event, commit, text.trim() === "" && !hasChosenSuggestion(event))}
+        slotProps={suggestionPopupProps}
+        renderValue={(selected, getItemProps) =>
+          selected.map((item, index) => {
+            const { key, ...itemProps } = getItemProps({ index });
+            return <CompactBadge key={key} size="small" variant="outlined" label={listItemText(item)} {...itemProps} />;
+          })
+        }
+        renderInput={({ slotProps }) => (
+          <InputBase
+            {...slotProps.input}
+            autoFocus
+            fullWidth
+            // A text that is not possible must not prevent the save of the other items.
+            onBlur={() => save(withText(text) ?? items, "stay")}
+            inputProps={{
+              ...slotProps.htmlInput,
+              "aria-label": label,
+              "aria-invalid": error !== null || undefined,
+              "aria-describedby": error === null ? undefined : messageId,
+            }}
+          />
+        )}
+      />
+      {error !== null && <FieldMessage id={messageId}>{error}</FieldMessage>}
+    </>
+  );
+}
+
+function ListField({ texts, ...props }: EditorFieldProps & { texts: readonly string[] }) {
+  return (
+    <ItemsField
+      {...props}
+      type="list"
+      suggest={(inputValue, items) =>
+        filterItems(
+          texts.filter((text) => !items.includes(text)),
+          { inputValue, getOptionLabel: listItemText }
+        )
       }
-      renderInput={({ slotProps }) => (
-        <InputBase
-          {...slotProps.input}
-          autoFocus
-          fullWidth
-          onBlur={() => commit("stay")}
-          inputProps={{ ...slotProps.htmlInput, "aria-label": label }}
-        />
-      )}
+      read={(text) => ({ item: text.trim() })}
+      keyOf={(item) => item}
+    />
+  );
+}
+
+/** The same rules as for **Add tag**. */
+function TagsField({ tags, ...props }: EditorFieldProps & { tags: readonly TagCount[] }) {
+  const { t } = useTranslation();
+  return (
+    <ItemsField
+      {...props}
+      type="tags"
+      suggest={(text, items) => suggestTags(tags, normalizeTag(text), items).map(({ tag }) => tag)}
+      read={(text) => {
+        const tag = normalizeTag(text);
+        const error = tagError(t, tag);
+        return error === null ? { item: toKnownSpelling(tags, tag) } : { error };
+      }}
+      keyOf={tagKey}
     />
   );
 }
@@ -268,7 +400,8 @@ function PlainField({ type, label, invalidMessage, initial, onKeyDown, onCommit,
   const input = useRef<HTMLInputElement>(null);
   const messageId = useId();
   // For an incomplete date or a wrong number, the browser reports an empty text, as if the user cleared the field.
-  const isInvalid = () => input.current?.validity.badInput === true;
+  const isInvalid = () =>
+    input.current?.validity.badInput === true || (type === "number" && text.trim() !== "" && !Number.isFinite(Number(text)));
   const save = (after: AfterEdit) => onCommit(text === initialText ? initial : fromInputText(type, text), after);
   return (
     <>
@@ -292,31 +425,13 @@ function PlainField({ type, label, invalidMessage, initial, onKeyDown, onCommit,
           step: type === "number" ? "any" : undefined,
         }}
       />
-      {refused && (
-        <Typography
-          id={messageId}
-          role="alert"
-          variant="caption"
-          sx={{
-            display: "block",
-            width: "max-content",
-            maxWidth: BASE_TABLE.SUGGESTIONS_MIN_WIDTH_PX,
-            px: `${BASE_TABLE.CELL_PADDING_PX}px`,
-            pb: 0.5,
-            color: "error.main",
-            whiteSpace: "normal",
-          }}
-        >
-          {invalidMessage}
-        </Typography>
-      )}
+      {refused && <FieldMessage id={messageId}>{invalidMessage}</FieldMessage>}
     </>
   );
 }
 
-export function BaseCellEditor({ column, value, suggestions, onCommit, onCancel }: BaseCellEditorProps) {
+export function BaseCellEditor({ column, type, value, suggestions, onCommit, onCancel }: BaseCellEditorProps) {
   const { t } = useTranslation();
-  const type = editedType(column, value);
   // Saving moves the focus back to the table. The blur event of the input must not save again.
   const finished = useRef(false);
   const finish = (action: () => void) => {
@@ -326,7 +441,7 @@ export function BaseCellEditor({ column, value, suggestions, onCommit, onCancel 
   };
 
   const field: EditorFieldProps = {
-    label: t("bases.edit.label", { column: column.label }),
+    label: t("bases.edit.label", { column }),
     initial: value,
     onCommit: (next, after) => finish(() => onCommit(next, after)),
     onKeyDown: (event, commit, canCommitWithEnter = true) => {
@@ -343,18 +458,19 @@ export function BaseCellEditor({ column, value, suggestions, onCommit, onCancel 
 
   switch (type) {
     case "list":
+      return <ListField {...field} texts={suggestions.texts} />;
     case "tags":
-      return <ListField {...field} type={type} texts={suggestions.texts} />;
+      return <TagsField {...field} tags={suggestions.tags} />;
     case "text":
       return <TextField {...field} texts={suggestions.texts} />;
     case "link":
-      return <LinkField {...field} links={suggestions.links} />;
+      return <LinkField {...field} links={suggestions.links} findFiles={suggestions.findFiles} />;
     default:
       return (
         <PlainField
           {...field}
           type={type}
-          invalidMessage={t(type === "number" ? "bases.edit.invalidNumber" : "bases.edit.invalidDate", { column: column.label })}
+          invalidMessage={t(type === "number" ? "bases.edit.invalidNumber" : "bases.edit.invalidDate", { column })}
           onCancel={() => finish(onCancel)}
         />
       );

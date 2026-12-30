@@ -256,7 +256,7 @@
       "listing": "正在查找笔记...",
       "reading": "正在读取笔记：{{read}}/{{total}}",
       "problems": {
-        "no-vault": "Sambee 在 Obsidian 仓库中提供标签建议。此文件不在仓库中。",
+        "no-vault": "Sambee 在 Obsidian 仓库中以及您打开过数据库的文件夹中提供标签建议。",
         "access-denied": "Sambee 无权访问此文件的某个上级文件夹，因此无法提供标签建议。",
         "companion-update": "请更新 Sambee Companion，以便在本地驱动器上获取标签建议。",
         "platform-unsupported": "Mac 上的本地驱动器不支持标签建议。",
@@ -475,7 +475,8 @@
       "imageViewer": "图片查看器快捷键",
       "markdownViewer": "Markdown 查看器快捷键",
       "markdownEditor": "Markdown 编辑器快捷键",
-      "textEditor": "文本编辑器快捷键"
+      "textEditor": "文本编辑器快捷键",
+      "baseViewer": "数据库快捷键"
     }
   },
   "auth": {
@@ -2390,7 +2391,8 @@
         "image": "图片查看器",
         "markdown": "Markdown 查看器",
         "pdf": "PDF 查看器",
-        "text": "文本编辑器"
+        "text": "文本编辑器",
+        "base": "数据库查看器"
       }
     }
   },
@@ -2449,7 +2451,10 @@
     "tableLabel": "{{view}} 的结果",
     "openView": "视图：{{name}}",
     "results_other": "{{scope}} 中有 {{countText}} 条结果",
-    "notes_other": "{{countText}} 条笔记",
+    "count_other": "{{countText}} 条结果",
+    "connectionRoot": "整个连接",
+    "listing": "正在查找笔记",
+    "waiting": "正在等待另一个数据库读取完笔记",
     "reading": "正在读取笔记：{{read}}/{{total}}",
     "updating": "正在更新",
     "opening": "正在打开数据库",
@@ -2460,8 +2465,16 @@
     "searchLabel": "在此视图中搜索",
     "actions": {
       "openNote": "打开笔记",
+      "openFile": "打开文件",
+      "openLink": "打开 {{name}}",
+      "openAsText": "以文本方式打开",
+      "rebuild": "重新读取所有笔记",
       "copyCell": "复制单元格",
       "editCell": "编辑单元格",
+      "useSavedValue": "使用已保存的值",
+      "keepMine": "保留我的值",
+      "updateCompanion": "显示下载",
+      "continueReading": "继续",
       "collapseGroups": "折叠所有分组",
       "expandGroups": "展开所有分组"
     },
@@ -2478,6 +2491,28 @@
       "unchecked": "否",
       "error": "错误",
       "errorDetails": "公式 {{formula}} 有错误：{{message}}",
+      "errors": {
+        "unknown-field": "{{type}} 没有名为 {{name}} 的字段。",
+        "recursive-formula": "该公式直接或通过其他公式使用了自身。",
+        "not-negatable": "{{value}} 前面不能使用减号。",
+        "list-index": "列表中的位置必须是数字，而不是 {{type}}。",
+        "object-key": "字段名称必须是文本，而不是 {{type}}。",
+        "text-index": "文本中的位置必须是数字，而不是 {{type}}。",
+        "no-index": "此值没有 {{index}} 部分。",
+        "unknown-function": "没有名为 {{name}} 的函数。",
+        "unknown-method": "{{type}} 没有名为 {{name}} 的函数。",
+        "invalid-operator": "此运算符不能用于 {{left}} 和 {{right}}。",
+        "too-few-arguments": "函数 {{name}} 的括号中需要更多的值。",
+        "too-many-arguments": "函数 {{name}} 的括号中的值过多。",
+        "argument-type": "函数 {{name}} 收到了 {{type}}，但需要 {{expected}}。",
+        "number-from-type": "{{type}} 无法转换为数字。",
+        "number-from-text": "文本 {{text}} 不是数字。",
+        "repeat-count": "文本无法重复 {{value}} 次。",
+        "fixed-digits": "小数位数必须在 0 到 100 之间。",
+        "not-supported": "Sambee 不支持 {{name}}。",
+        "syntax": "公式不完整，或在错误的位置包含某个字符。",
+        "invalid-date": "结果不是有效的日期。"
+      },
       "missingLink": "{{name}} 不存在。",
       "empty": "空"
     },
@@ -2485,12 +2520,44 @@
       "label": "编辑{{column}}",
       "saving": "正在保存",
       "saved": "已保存：{{column}}",
-      "notSaved": "未保存：{{column}}",
+      "notSaved": "未保存：{{column}}。",
       "readOnlyFile": "{{column}}来自文件，无法在此处更改。",
       "readOnlyFormula": "{{column}}是公式。请更改它使用的属性。",
+      "readOnlyConnection": "您无权更改此处的文件。",
+      "readOnlyValue": {
+        "nested": "{{column}}包含嵌套的值。请打开笔记进行更改。",
+        "lines": "{{column}}包含多行内容。请打开笔记进行更改。"
+      },
+      "readOnlyRow": {
+        "not-a-note": "{{name}} 不是笔记，因此没有属性。",
+        "unread": "Sambee 尚未读取 {{name}}。请等待所有笔记读取完毕。",
+        "invalid-properties": "{{name}} 的属性有错误。请打开笔记进行更正。",
+        "not_found": "{{name}} 已不存在。请刷新数据库。",
+        "access_denied": "您无权读取 {{name}}。",
+        "too_large": "{{name}} 大于 1 MiB。请打开笔记进行更改。",
+        "not_utf8": "{{name}} 未使用 UTF-8 编码。请在其他程序中更改。",
+        "unreadable": "Sambee 无法读取 {{name}}。请刷新数据库重试。"
+      },
+      "chooseType": "{{column}}的类型",
+      "undone": "{{name}} 的{{column}}已恢复为之前的值。",
+      "undoHidden": "最后一次更改位于“{{column}}”列。请打开包含此列的视图以撤销更改。",
+      "moreFailed_other": "还有 {{count}} 个单元格未保存。",
+      "problems": {
+        "locked": "{{name}} 正在其他位置编辑。",
+        "changed": "在 {{name}} 中，{{column}}现在是 {{value}}。",
+        "changedEmpty": "在 {{name}} 中，{{column}}现在没有值。",
+        "missing": "{{name}} 已不在此文件夹中。",
+        "access-denied": "您无权更改 {{name}}。",
+        "connection": "对 {{name}} 的更改未保存。连接已断开。",
+        "layout": "Sambee 无法安全地更改 {{name}} 的属性。请打开笔记进行编辑。"
+      },
       "invalidNumber": "{{column}}需要数字。请输入数字，或清空该字段。",
       "invalidDate": "{{column}}的日期不完整。请输入日期的所有部分，或清空该字段。",
       "noNote": "没有使用此名称的笔记"
+    },
+    "leave": {
+      "title": "要放弃更改吗？",
+      "description_other": "Sambee 无法保存 {{count}} 个单元格。如果现在离开表格，新值将会丢失。"
     },
     "group": {
       "empty": "无值"
@@ -2500,13 +2567,92 @@
       "earliest": "最早：",
       "latest": "最晚：",
       "sum": "总和：",
-      "checked": "已勾选："
+      "min": "最小值：",
+      "max": "最大值：",
+      "median": "中位数：",
+      "stddev": "标准差：",
+      "range": "范围：",
+      "checked": "已勾选：",
+      "unchecked": "未勾选：",
+      "empty": "空：",
+      "filled": "非空：",
+      "unique": "不同值：",
+      "custom": "{{name}}："
+    },
+    "facts": {
+      "name": "名称",
+      "file": "文件",
+      "basename": "不含扩展名的名称",
+      "fullname": "含扩展名的名称",
+      "path": "路径",
+      "folder": "文件夹",
+      "ext": "扩展名",
+      "size": "大小",
+      "ctime": "创建时间",
+      "mtime": "修改时间",
+      "tags": "所有标签",
+      "links": "链接",
+      "embeds": "嵌入的文件",
+      "properties": "属性"
     },
     "states": {
-      "openFailed": "Sambee 无法打开此数据库。",
-      "updateFailed": "Sambee 无法更新此数据库。结果可能已过时。",
+      "noNotes": "{{scope}} 中没有笔记。",
+      "updateFailed": "Sambee 无法更新此数据库。这些是 {{time}} 的结果。",
+      "connectionLost": "连接已断开。这些是 {{time}} 的结果。",
+      "incomplete": "结果不完整。Sambee 已读取 {{total}} 条笔记中的 {{read}} 条。",
       "noMatches": "没有与“{{search}}”匹配的结果。",
       "filtered": "没有笔记符合此视图的筛选条件。"
+    },
+    "problems": {
+      "file": {
+        "missing": "此数据库已不存在。它已被移动或删除。",
+        "access-denied": "您无权读取此数据库。",
+        "connection": "Sambee 无法读取此数据库。请检查连接，然后重试。"
+      },
+      "invalid": {
+        "syntax": "此数据库第 {{line}} 行有错误。文本不是有效的 YAML。",
+        "duplicate": "此数据库第 {{line}} 行有错误。此设置出现了两次。",
+        "setting": "此数据库第 {{line}} 行有错误。{{setting}} 的值无效。",
+        "structure": "此数据库第 {{line}} 行有错误。文本不包含设置。"
+      },
+      "notSupported": "此视图使用了 {{name}}。Sambee 尚不支持它。",
+      "syntax": "此表达式有错误：{{expression}}",
+      "slow": "此表达式耗时过长：{{expression}}",
+      "stopped": "数据库在完成之前停止了。请重试。",
+      "notes": {
+        "no-vault": "Sambee 找不到此数据库所在的文件夹。请刷新文件夹，然后重试。",
+        "access-denied": "Sambee 无权访问文件夹 {{folder}}。",
+        "access-lost": "您已无法使用此连接。",
+        "not-found": "此数据库所在的文件夹已不存在。它已被移动或删除。",
+        "companion-update": "请更新 Sambee Companion，以便打开本地驱动器上的数据库。",
+        "platform-unsupported": "Sambee 无法打开 Mac 本地驱动器上的数据库。SMB 共享上的数据库可以使用。",
+        "companion-unavailable": "Sambee Companion 没有响应。请启动它，然后重试。",
+        "too-many-files": "此文件夹中的文件过多。请将数据库移动到较小的文件夹。",
+        "too-many-notes": "此文件夹中的笔记过多。请将数据库移动到较小的文件夹。",
+        "time-limit": "读取笔记耗时过长。请重试以继续。",
+        "connection": "Sambee 无法读取笔记。请检查连接，然后重试。"
+      }
+    },
+    "notices": {
+      "title": "关于这些结果",
+      "show": "显示详细信息：{{notice}}",
+      "otherLayoutTitle": "以表格显示",
+      "otherLayout": "Sambee 以表格显示此视图。在 Obsidian 中，其布局为 {{layout}}。",
+      "limitTitle": "结果不完整",
+      "too-many-files": "Sambee 可以读取 {{limit}} 个文件，而此文件夹中的文件更多。请将数据库放入文件较少的文件夹。在 Obsidian 仓库中，Sambee 始终读取整个仓库。",
+      "too-many-notes": "Sambee 可以读取 {{limit}} 条笔记，而此文件夹中的笔记更多。请将数据库放入笔记较少的文件夹。在 Obsidian 仓库中，Sambee 始终读取整个仓库。",
+      "incompleteNotes_other": "{{countText}} 条笔记缺失或不完整。",
+      "deniedFolders_other": "Sambee 无权访问 {{countText}} 个文件夹。其中的笔记不在结果中。",
+      "unsafeNames_other": "{{countText}} 个文件的名称 Sambee 无法使用。这些文件不在结果中。",
+      "more_other": "以及另外 {{countText}} 项",
+      "reasons": {
+        "invalid-properties": "属性有错误。",
+        "not_found": "该笔记已不存在。",
+        "access_denied": "您无权读取该笔记。",
+        "too_large": "该笔记大于 1 MiB。",
+        "not_utf8": "该笔记未使用 UTF-8 编码。",
+        "unreadable": "Sambee 无法读取该笔记。"
+      }
     },
     "shortcuts": {
       "nextRow": "下一行",

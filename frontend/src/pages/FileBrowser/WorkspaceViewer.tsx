@@ -1,6 +1,8 @@
 import { type Ref, useContext, useEffect, useEffectEvent, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { UNSAFE_DataRouterContext, useLocation, useNavigation, useParams } from "react-router-dom";
+import { releaseBase } from "../../bases/keptBase";
+import { noteIndexClient } from "../../bases/noteIndexClient";
 import ConfirmDeleteDialog from "../../components/FileBrowser/ConfirmDeleteDialog";
 import { DynamicViewer, ViewerFallbackDialog } from "../../components/FileBrowser/DynamicViewer";
 import { ViewerDeleteConfirmationContext, viewerFullscreenContainer } from "../../components/Viewer/viewerSurfaces";
@@ -115,6 +117,8 @@ export function WorkspaceViewer({
     info && isArchiveListing && info.viewerId === "image"
       ? { ...info, images: pane.imageFiles, currentIndex: Math.max(pane.imageFiles.indexOf(info.path), 0) }
       : info;
+  const needsBase = info?.viewerId === "base" || info?.origin?.base !== undefined;
+  useEffect(() => (needsBase ? releaseBase : undefined), [needsBase]);
   const connectionId = info?.connectionId ?? pane.connectionId;
   const connection = connections.find((candidate) => candidate.id === connectionId);
   const [confirmation, setConfirmation] = useState<{ target: DeleteTarget; error?: DeleteFailure } | null>(null);
@@ -217,6 +221,7 @@ export function WorkspaceViewer({
       return;
     }
     onItemRemoved(target.connectionId, target.path);
+    noteIndexClient.noteChanged(target);
     invalidate();
     setDeleteResult({ target });
   };
@@ -258,6 +263,7 @@ export function WorkspaceViewer({
               heading: workspace.viewerHeading,
               onOpenFile: workspace.openLinkedFile,
               onOpenFolder: workspace.openLinkedFolder,
+              onOpenLocalDrivesSettings: () => workspace.openSettings("local-drives"),
             }}
             onClose={workspace.closeViewer}
             onIndexChange={(index) => workspace.changeImage(left.viewInfo ? "left" : "right", index)}

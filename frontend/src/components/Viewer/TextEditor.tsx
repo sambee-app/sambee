@@ -790,7 +790,7 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
           return false;
         }
         fileRevision.current = outcome.revision;
-        noteIndexClient.noteSaved({ connectionId, path });
+        noteIndexClient.noteChanged({ connectionId, path });
         const hasNewerEdits = getEditGeneration() !== saveGeneration && editor.getCanonicalText() !== savedContent;
         setContent(savedContent);
         setShareRevision((revision) => revision + 1);

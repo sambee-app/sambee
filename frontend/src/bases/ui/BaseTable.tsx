@@ -25,22 +25,30 @@ import { BASE_TABLE_SHORTCUTS } from "../../config/keyboardShortcuts";
 import { matchesKeyboardShortcut } from "../../hooks/useKeyboardShortcuts";
 import { useSambeeTheme } from "../../theme";
 import { formatLocalizedNumber } from "../../utils/localeFormatting";
+import type { LinkValue } from "../links";
 import { type BaseColumn, type BaseGroup, type BaseRow, type BaseSummaries, cellKey, type SortKey } from "../protocol";
-import type { CellFormatter, CellValue } from "../values";
+import type { TagCount } from "../tagSuggestions";
+import type { CellFormatter, CellType, CellValue } from "../values";
 import { BaseCellContent, CELL_ACTION_ATTRIBUTE, type CellAction } from "./BaseCell";
-import { type AfterEdit, BaseCellEditor, editedType, toggledCheckbox } from "./BaseCellEditor";
+import { type AfterEdit, BaseCellEditor } from "./BaseCellEditor";
+import { cellText, summaryLabel } from "./baseText";
 import { BASE_TABLE } from "./tableConstants";
 import {
   type CellSuggestions,
   cellSuggestions,
   clampColumnWidth,
+  type EditRefusal,
+  editedType,
+  editRefusal,
   groupIndexOfItem,
   groupKey,
   groupPositionFor,
   HEADER_ITEM,
   isGroupItem,
+  shownType,
   type TableItems,
   type TextMeasurer,
+  toggledCheckbox,
 } from "./tableModel";
 import { getBaseTableStyles } from "./tableStyles";
 
@@ -58,7 +66,15 @@ export interface TableMenuRequest {
 export interface BaseTableHandle {
   focus: () => void;
   scrollToTop: () => void;
-  startEditing: (position: CellPosition) => void;
+  /** Makes a cell the current one. */
+  showCell: (position: CellPosition) => void;
+  /** `type` is necessary only for an empty cell in a column without values. See `onChooseType`. */
+  startEditing: (position: CellPosition, type?: CellType) => void;
+}
+
+export interface ScrollPosition {
+  left: number;
+  top: number;
 }
 
 export interface BaseTableProps {
@@ -85,6 +101,14 @@ export interface BaseTableProps {
   active: CellPosition;
   /** Tapping a row opens its details instead of selecting a cell. */
   opensRowOnTap: boolean;
+  /** The user cannot write to the connection. */
+  readOnly: boolean;
+  /** For suggestions in cells. */
+  tags: readonly TagCount[];
+  findFiles: (rowId: string, text: string) => Promise<readonly LinkValue[]>;
+  /** The table uses this position only when it appears. */
+  initialScroll: ScrollPosition;
+  onScroll: (position: ScrollPosition) => void;
   onActiveChange: (position: CellPosition) => void;
   onSort: (columnId: string, add: boolean) => void;
   onToggleGroup: (key: string) => void;
@@ -92,21 +116,23 @@ export interface BaseTableProps {
   onShowRow: (row: BaseRow) => void;
   onFollowLink: (target: string) => void;
   onEdit: (row: BaseRow, column: number, value: CellValue) => void;
-  onEditRefused: (column: BaseColumn) => void;
+  onEditRefused: (refusal: EditRefusal, column: BaseColumn, row: BaseRow) => void;
+  /** The column has no values, so the user must choose the type of the new one. */
+  onChooseType: (request: TableMenuRequest) => void;
   onUndo: () => void;
   onResize: (columnId: string, width: number) => void;
   onFitColumn: (columnId: string) => void;
   onMenu: (request: TableMenuRequest) => void;
 }
 
-export const isEditableColumn = (column: BaseColumn): boolean => column.source === "note";
-
 const NO_ITEM = -1;
 const EXPAND_PATH = "M7 10l5 5 5-5z";
 const SORT_PATH = "M4 12l1.41 1.41L11 7.83V20h2V7.83l5.58 5.59L20 12l-8-8z";
 
 const cellClass = (column: BaseColumn, index: number, ...states: (string | false)[]) =>
-  ["base-cell", `base-cell-${index === 0 ? "name" : column.type}`, index === 0 && "base-cell-sticky", ...states].filter(Boolean).join(" ");
+  ["base-cell", `base-cell-${index === 0 ? "name" : shownType(column)}`, index === 0 && "base-cell-sticky", ...states]
+    .filter(Boolean)
+    .join(" ");
 
 /** The first column is always visible. The other columns come from the virtualizer, which starts after the first column. */
 interface ColumnSlot {
@@ -131,6 +157,7 @@ function useColumnSlots(widths: readonly number[], virtualColumns: readonly Virt
 interface EditingState {
   rowId: string;
   column: number;
+  type: CellType;
   suggestions: CellSuggestions;
 }
 
@@ -149,6 +176,7 @@ interface BodyRowProps {
   activeColumn: number | null;
   editing: EditingState | null;
   failedCells: ReadonlyMap<string, unknown>;
+  readOnly: boolean;
   search: string;
   format: CellFormatter;
   measure: TextMeasurer;
@@ -171,6 +199,7 @@ const BodyRow = memo(function BodyRow({
   activeColumn,
   editing,
   failedCells,
+  readOnly,
   search,
   format,
   measure,
@@ -194,14 +223,13 @@ const BodyRow = memo(function BodyRow({
         const isActive = activeColumn === index;
         const isEditing = editing?.column === index;
         const isFailed = failedCells.size > 0 && failedCells.has(cellKey(row.id, column.id));
-        const editable = isEditableColumn(column);
         return (
           <div
             key={column.id}
             id={`${id}-${item}-${index}`}
             role={index === 0 ? "rowheader" : "gridcell"}
             aria-colindex={index + 1}
-            aria-readonly={!editable}
+            aria-readonly={editRefusal(column, row, value, readOnly) !== null}
             aria-invalid={isFailed || undefined}
             data-item={item}
             data-column={index}
@@ -216,7 +244,14 @@ const BodyRow = memo(function BodyRow({
           >
             {isEditing ? (
               <div className="base-editor" style={{ minHeight: height }}>
-                <BaseCellEditor column={column} value={value} suggestions={editing.suggestions} onCommit={onCommit} onCancel={onCancel} />
+                <BaseCellEditor
+                  column={column.label}
+                  type={editing.type}
+                  value={value}
+                  suggestions={editing.suggestions}
+                  onCommit={onCommit}
+                  onCancel={onCancel}
+                />
               </div>
             ) : (
               <BaseCellContent
@@ -251,8 +286,8 @@ function SummaryValue({
   const { t } = useTranslation();
   const summary = summaries[column.id];
   if (!summary) return null;
-  const label = t(`bases.summary.${summary.kind}`);
-  const value = format(summary.value);
+  const label = summaryLabel(t, summary);
+  const value = cellText(t, format, summary.value);
   return (
     <>
       {hideLabel ? <span style={visuallyHidden}>{label}</span> : <span className="base-text base-summary-label">{label}</span>}
@@ -300,6 +335,8 @@ export const BaseTable = forwardRef<BaseTableHandle, BaseTableProps>(function Ba
     failedCells,
     active,
     opensRowOnTap,
+    readOnly,
+    initialScroll,
   } = props;
   const { t, i18n } = useTranslation();
   const theme = useTheme();
@@ -331,6 +368,7 @@ export const BaseTable = forwardRef<BaseTableHandle, BaseTableProps>(function Ba
     getScrollElement: () => gridRef.current,
     estimateSize: () => rowHeight,
     overscan: BASE_TABLE.ROW_OVERSCAN,
+    initialOffset: initialScroll.top,
     // The header and the summaries cover the edges of the scroll area.
     scrollPaddingStart: groups ? rowHeight : 0,
     scrollPaddingEnd: headerHeight + summaryHeight,
@@ -353,6 +391,7 @@ export const BaseTable = forwardRef<BaseTableHandle, BaseTableProps>(function Ba
     getScrollElement: () => gridRef.current,
     estimateSize: (index) => widths[index + 1] ?? BASE_TABLE.MIN_COLUMN_WIDTH_PX,
     overscan: BASE_TABLE.COLUMN_OVERSCAN,
+    initialOffset: initialScroll.left,
     scrollPaddingEnd: nameWidth,
     rangeExtractor: useCallback(
       (range: Range) => {
@@ -402,23 +441,31 @@ export const BaseTable = forwardRef<BaseTableHandle, BaseTableProps>(function Ba
     scrollToCell(next);
   };
 
-  const startEditing = (position: CellPosition) => {
+  const startEditing = (position: CellPosition, chosenType?: CellType) => {
     const row = rowAt(position.item);
     const column = columns[position.column];
     if (!row || !column) return;
-    if (!isEditableColumn(column)) {
-      props.onEditRefused(column);
+    const value = row.cells[position.column] ?? null;
+    const refusal = editRefusal(column, row, value, readOnly);
+    if (refusal) {
+      props.onEditRefused(refusal, column, row);
       return;
     }
-    const value = row.cells[position.column] ?? null;
-    const toggled = toggledCheckbox(column, value);
-    if (toggled) {
-      props.onEdit(row, position.column, toggled);
+    const type = chosenType ?? editedType(column, position.column, value, rows);
+    if (type === null) {
+      const anchor = anchorOf(position);
+      if (anchor) props.onChooseType({ position, anchor });
+      return;
+    }
+    if (type === "checkbox") {
+      props.onEdit(row, position.column, toggledCheckbox(value));
       return;
     }
     props.onActiveChange(position);
     scrollToCell(position);
-    setEditing({ rowId: row.id, column: position.column, suggestions: cellSuggestions(rows, position.column, editedType(column, value)) });
+    const findFiles = (text: string) => props.findFiles(row.id, text);
+    const suggestions = cellSuggestions(rows, position.column, type, { tags: props.tags, findFiles });
+    setEditing({ rowId: row.id, column: position.column, type, suggestions });
   };
 
   const commitEdit = (value: CellValue, after: AfterEdit) => {
@@ -446,6 +493,7 @@ export const BaseTable = forwardRef<BaseTableHandle, BaseTableProps>(function Ba
   useImperativeHandle(ref, () => ({
     focus: () => gridRef.current?.focus({ preventScroll: true }),
     scrollToTop: () => rowVirtualizer.scrollToOffset(0),
+    showCell: ({ item, column }) => moveTo(item, column),
     startEditing,
   }));
 
@@ -474,12 +522,22 @@ export const BaseTable = forwardRef<BaseTableHandle, BaseTableProps>(function Ba
     else startEditing(position);
   };
 
-  const openMenuAtCell = (position: CellPosition) => {
+  const cellId = ({ item, column }: CellPosition) => (isGroupAt(item) ? `${id}-${item}` : `${id}-${item}-${column}`);
+  /** The position of a menu below a cell. */
+  function anchorOf(position: CellPosition): TableMenuRequest["anchor"] | null {
     const cell = document.getElementById(position.item === HEADER_ITEM ? `${id}-header-${position.column}` : cellId(position));
     const rect = cell?.getBoundingClientRect();
-    if (rect) props.onMenu({ position, anchor: { left: isRtl ? rect.right : rect.left, top: rect.bottom } });
+    return rect ? { left: isRtl ? rect.right : rect.left, top: rect.bottom } : null;
+  }
+  const openMenuAtCell = (position: CellPosition) => {
+    const anchor = anchorOf(position);
+    if (anchor) props.onMenu({ position, anchor });
   };
-  const cellId = ({ item, column }: CellPosition) => (isGroupAt(item) ? `${id}-${item}` : `${id}-${item}-${column}`);
+  const isCheckboxAt = (position: CellPosition) => {
+    const cell = columns[position.column];
+    const value = rowAt(position.item)?.cells[position.column] ?? null;
+    return cell !== undefined && editedType(cell, position.column, value, rows) === "checkbox";
+  };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (editing || event.target !== event.currentTarget) return;
@@ -509,7 +567,7 @@ export const BaseTable = forwardRef<BaseTableHandle, BaseTableProps>(function Ba
       [keys.OPEN, () => activate(active)],
       [keys.ADD_SORT, () => item === HEADER_ITEM && columns[column] && props.onSort(columns[column].id, true)],
       [keys.EDIT_CELL, () => startEditing(active)],
-      [keys.TOGGLE_CHECKBOX, () => (isGroupAt(item) ? toggleGroup(item) : columns[column]?.type === "checkbox" && startEditing(active))],
+      [keys.TOGGLE_CHECKBOX, () => (isGroupAt(item) ? toggleGroup(item) : isCheckboxAt(active) && startEditing(active))],
       [keys.UNDO_EDIT, props.onUndo],
       [keys.OPEN_MENU, () => openMenuAtCell(active)],
       [keys.OPEN_MENU_KEY, () => openMenuAtCell(active)],
@@ -569,7 +627,7 @@ export const BaseTable = forwardRef<BaseTableHandle, BaseTableProps>(function Ba
     const value = rowAt(active.item)?.cells[active.column];
     if (editing || value === undefined) return;
     event.preventDefault();
-    event.clipboardData.setData("text/plain", format(value));
+    event.clipboardData.setData("text/plain", cellText(t, format, value));
   };
 
   /** The full text is in a tooltip only if the cell cuts it. */
@@ -606,6 +664,7 @@ export const BaseTable = forwardRef<BaseTableHandle, BaseTableProps>(function Ba
       onContextMenu={handleContextMenu}
       onCopy={handleCopy}
       onPointerOver={handlePointerOver}
+      onScroll={({ currentTarget }) => props.onScroll({ left: currentTarget.scrollLeft, top: currentTarget.scrollTop })}
     >
       <div className="base-header" role="row" aria-rowindex={1} style={{ height: headerHeight, width: totalWidth }}>
         {slots.map(({ index, style }) => {
@@ -693,7 +752,7 @@ export const BaseTable = forwardRef<BaseTableHandle, BaseTableProps>(function Ba
                             <path d={EXPAND_PATH} />
                           </svg>
                           <span className="base-text" data-cut-text>
-                            {format(group.value) || t("bases.group.empty")}
+                            {cellText(t, format, group.value) || t("bases.group.empty")}
                           </span>
                           <span className="base-group-count">{formatLocalizedNumber(group.count)}</span>
                         </span>
@@ -725,6 +784,7 @@ export const BaseTable = forwardRef<BaseTableHandle, BaseTableProps>(function Ba
               activeColumn={active.item === item ? active.column : null}
               editing={editedItem === item ? editing : null}
               failedCells={failedCells}
+              readOnly={readOnly}
               search={search}
               format={format}
               measure={measure}
@@ -749,7 +809,7 @@ export const BaseTable = forwardRef<BaseTableHandle, BaseTableProps>(function Ba
               >
                 {index === 0 ? (
                   <span className="base-text">
-                    {t("bases.notes", { count: resultCount, countText: formatLocalizedNumber(resultCount) })}
+                    {t("bases.count", { count: resultCount, countText: formatLocalizedNumber(resultCount) })}
                   </span>
                 ) : (
                   <SummaryValue summaries={summaries} column={column} format={format} />

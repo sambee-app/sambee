@@ -238,7 +238,7 @@
       "listing": "노트 찾는 중...",
       "reading": "노트 읽는 중: {{total}}개 중 {{read}}개",
       "problems": {
-        "no-vault": "Sambee는 Obsidian 보관함에서 태그를 제안합니다. 이 파일은 보관함에 없습니다.",
+        "no-vault": "Sambee는 Obsidian 보관함과 베이스를 연 폴더에서 태그를 제안합니다.",
         "access-denied": "Sambee가 이 파일의 상위 폴더에 액세스할 수 없습니다. 따라서 태그를 제안할 수 없습니다.",
         "companion-update": "로컬 드라이브에서 태그 제안을 받으려면 Sambee Companion을 업데이트하세요.",
         "platform-unsupported": "Mac의 로컬 드라이브에서는 태그 제안을 사용할 수 없습니다.",
@@ -1726,7 +1726,8 @@
         "image": "이미지 뷰어",
         "markdown": "Markdown 뷰어",
         "pdf": "PDF 뷰어",
-        "text": "텍스트 편집기"
+        "text": "텍스트 편집기",
+        "base": "베이스 뷰어"
       }
     },
     "shortcuts": {
@@ -2330,7 +2331,8 @@
       "imageViewer": "이미지 뷰어 단축키",
       "markdownViewer": "Markdown 뷰어 단축키",
       "markdownEditor": "Markdown 편집기 단축키",
-      "textEditor": "텍스트 편집기 단축키"
+      "textEditor": "텍스트 편집기 단축키",
+      "baseViewer": "베이스 단축키"
     }
   },
   "systemHealth": {
@@ -2449,7 +2451,10 @@
     "tableLabel": "{{view}} 결과",
     "openView": "보기: {{name}}",
     "results_other": "{{scope}}에서 결과 {{countText}}개",
-    "notes_other": "노트 {{countText}}개",
+    "count_other": "결과 {{countText}}개",
+    "connectionRoot": "연결 전체",
+    "listing": "노트 찾는 중",
+    "waiting": "다른 베이스가 노트를 다 읽을 때까지 기다리는 중",
     "reading": "노트 읽는 중: {{total}}개 중 {{read}}개",
     "updating": "업데이트 중",
     "opening": "베이스 여는 중",
@@ -2460,8 +2465,16 @@
     "searchLabel": "이 보기에서 검색",
     "actions": {
       "openNote": "노트 열기",
+      "openFile": "파일 열기",
+      "openLink": "{{name}} 열기",
+      "openAsText": "텍스트로 열기",
+      "rebuild": "모든 노트 다시 읽기",
       "copyCell": "셀 복사",
       "editCell": "셀 편집",
+      "useSavedValue": "저장된 값 사용",
+      "keepMine": "내 값 유지",
+      "updateCompanion": "다운로드 표시",
+      "continueReading": "계속",
       "collapseGroups": "모든 그룹 접기",
       "expandGroups": "모든 그룹 펼치기"
     },
@@ -2478,6 +2491,28 @@
       "unchecked": "아니요",
       "error": "오류",
       "errorDetails": "수식 {{formula}}에 오류가 있습니다: {{message}}",
+      "errors": {
+        "unknown-field": "{{type}}에는 이름이 {{name}}인 필드가 없습니다.",
+        "recursive-formula": "이 수식은 직접 또는 다른 수식을 통해 자기 자신을 사용합니다.",
+        "not-negatable": "{{value}} 앞에는 빼기 기호를 사용할 수 없습니다.",
+        "list-index": "목록의 위치는 {{type}}이(가) 아니라 숫자여야 합니다.",
+        "object-key": "필드 이름은 {{type}}이(가) 아니라 텍스트여야 합니다.",
+        "text-index": "텍스트의 위치는 {{type}}이(가) 아니라 숫자여야 합니다.",
+        "no-index": "이 값에는 {{index}} 부분이 없습니다.",
+        "unknown-function": "이름이 {{name}}인 함수가 없습니다.",
+        "unknown-method": "{{type}}에는 이름이 {{name}}인 함수가 없습니다.",
+        "invalid-operator": "이 연산자는 {{left}} 및 {{right}}에 사용할 수 없습니다.",
+        "too-few-arguments": "함수 {{name}}의 괄호 안에 값이 더 필요합니다.",
+        "too-many-arguments": "함수 {{name}}의 괄호 안에 값이 너무 많습니다.",
+        "argument-type": "함수 {{name}}에는 {{expected}}이(가) 필요하지만 {{type}}을(를) 받았습니다.",
+        "number-from-type": "{{type}}은(는) 숫자로 바꿀 수 없습니다.",
+        "number-from-text": "텍스트 {{text}}은(는) 숫자가 아닙니다.",
+        "repeat-count": "텍스트를 {{value}}번 반복할 수 없습니다.",
+        "fixed-digits": "소수 자릿수는 0에서 100 사이여야 합니다.",
+        "not-supported": "Sambee는 {{name}}을(를) 지원하지 않습니다.",
+        "syntax": "수식이 완전하지 않거나 잘못된 위치에 문자가 있습니다.",
+        "invalid-date": "결과가 올바른 날짜가 아닙니다."
+      },
       "missingLink": "{{name}}이(가) 없습니다.",
       "empty": "비어 있음"
     },
@@ -2485,12 +2520,44 @@
       "label": "{{column}} 편집",
       "saving": "저장 중",
       "saved": "저장됨: {{column}}",
-      "notSaved": "저장되지 않음: {{column}}",
+      "notSaved": "저장되지 않음: {{column}}.",
       "readOnlyFile": "{{column}}은(는) 파일 정보입니다. 여기에서 변경할 수 없습니다.",
       "readOnlyFormula": "{{column}}은(는) 수식입니다. 수식이 사용하는 속성을 변경하세요.",
+      "readOnlyConnection": "여기에 있는 파일을 변경할 권한이 없습니다.",
+      "readOnlyValue": {
+        "nested": "{{column}}에 중첩된 값이 있습니다. 변경하려면 노트를 여세요.",
+        "lines": "{{column}}에 여러 줄이 있습니다. 변경하려면 노트를 여세요."
+      },
+      "readOnlyRow": {
+        "not-a-note": "{{name}}은(는) 노트가 아니므로 속성이 없습니다.",
+        "unread": "Sambee가 아직 {{name}}을(를) 읽지 않았습니다. 모든 노트를 읽을 때까지 기다리세요.",
+        "invalid-properties": "{{name}}의 속성에 오류가 있습니다. 수정하려면 노트를 여세요.",
+        "not_found": "{{name}}이(가) 더 이상 없습니다. 베이스를 새로 고치세요.",
+        "access_denied": "{{name}}을(를) 읽을 권한이 없습니다.",
+        "too_large": "{{name}}이(가) 1MiB보다 큽니다. 변경하려면 노트를 여세요.",
+        "not_utf8": "{{name}}은(는) UTF-8 인코딩을 사용하지 않습니다. 다른 프로그램에서 변경하세요.",
+        "unreadable": "Sambee에서 {{name}}을(를) 읽을 수 없습니다. 다시 시도하려면 베이스를 새로 고치세요."
+      },
+      "chooseType": "{{column}}의 유형",
+      "undone": "{{name}}의 {{column}} 값을 이전 값으로 되돌렸습니다.",
+      "undoHidden": "마지막 변경 사항은 {{column}} 열에 있습니다. 실행 취소하려면 이 열이 있는 보기를 여세요.",
+      "moreFailed_other": "셀 {{count}}개가 더 저장되지 않았습니다.",
+      "problems": {
+        "locked": "{{name}}을(를) 다른 곳에서 편집하고 있습니다.",
+        "changed": "{{name}}에서 {{column}}은(는) 이제 {{value}}입니다.",
+        "changedEmpty": "{{name}}에서 {{column}}에 이제 값이 없습니다.",
+        "missing": "{{name}}이(가) 더 이상 이 폴더에 없습니다.",
+        "access-denied": "{{name}}을(를) 변경할 권한이 없습니다.",
+        "connection": "{{name}}의 변경 사항이 저장되지 않았습니다. 연결이 끊어졌습니다.",
+        "layout": "Sambee에서 {{name}}의 속성을 안전하게 변경할 수 없습니다. 편집하려면 노트를 여세요."
+      },
       "invalidNumber": "{{column}}에는 숫자가 필요합니다. 숫자를 입력하거나 필드를 비우세요.",
       "invalidDate": "{{column}}의 날짜가 완전하지 않습니다. 날짜의 모든 부분을 입력하거나 필드를 비우세요.",
       "noNote": "이 이름의 노트가 없습니다"
+    },
+    "leave": {
+      "title": "변경 사항을 버리시겠습니까?",
+      "description_other": "Sambee에서 셀 {{count}}개를 저장할 수 없습니다. 지금 표를 나가면 새 값이 손실됩니다."
     },
     "group": {
       "empty": "값 없음"
@@ -2500,13 +2567,92 @@
       "earliest": "처음:",
       "latest": "마지막:",
       "sum": "합계:",
-      "checked": "선택됨:"
+      "min": "최솟값:",
+      "max": "최댓값:",
+      "median": "중앙값:",
+      "stddev": "표준 편차:",
+      "range": "범위:",
+      "checked": "선택됨:",
+      "unchecked": "선택 안 됨:",
+      "empty": "비어 있음:",
+      "filled": "비어 있지 않음:",
+      "unique": "서로 다른 값:",
+      "custom": "{{name}}:"
+    },
+    "facts": {
+      "name": "이름",
+      "file": "파일",
+      "basename": "확장명 없는 이름",
+      "fullname": "확장명 있는 이름",
+      "path": "경로",
+      "folder": "폴더",
+      "ext": "확장명",
+      "size": "크기",
+      "ctime": "만든 날짜",
+      "mtime": "수정한 날짜",
+      "tags": "모든 태그",
+      "links": "링크",
+      "embeds": "포함된 파일",
+      "properties": "속성"
     },
     "states": {
-      "openFailed": "이 베이스를 열 수 없습니다.",
-      "updateFailed": "이 베이스를 업데이트할 수 없습니다. 결과가 최신이 아닐 수 있습니다.",
+      "noNotes": "{{scope}}에 노트가 없습니다.",
+      "updateFailed": "Sambee에서 이 베이스를 업데이트할 수 없습니다. 이 결과는 {{time}} 기준입니다.",
+      "connectionLost": "연결이 끊어졌습니다. 이 결과는 {{time}} 기준입니다.",
+      "incomplete": "결과가 완전하지 않습니다. Sambee가 노트 {{total}}개 중 {{read}}개를 읽었습니다.",
       "noMatches": "{{search}}에 대한 결과가 없습니다.",
       "filtered": "이 보기의 필터와 일치하는 노트가 없습니다."
+    },
+    "problems": {
+      "file": {
+        "missing": "이 베이스가 더 이상 없습니다. 이동되었거나 삭제되었습니다.",
+        "access-denied": "이 베이스를 읽을 권한이 없습니다.",
+        "connection": "Sambee에서 이 베이스를 읽을 수 없습니다. 연결을 확인한 후 다시 시도하세요."
+      },
+      "invalid": {
+        "syntax": "이 베이스의 {{line}}번째 줄에 오류가 있습니다. 텍스트가 올바른 YAML이 아닙니다.",
+        "duplicate": "이 베이스의 {{line}}번째 줄에 오류가 있습니다. 이 설정이 두 번 있습니다.",
+        "setting": "이 베이스의 {{line}}번째 줄에 오류가 있습니다. {{setting}} 값이 올바르지 않습니다.",
+        "structure": "이 베이스의 {{line}}번째 줄에 오류가 있습니다. 텍스트에 설정이 없습니다."
+      },
+      "notSupported": "이 보기는 {{name}}을(를) 사용합니다. Sambee는 아직 이를 지원하지 않습니다.",
+      "syntax": "이 식에 오류가 있습니다: {{expression}}",
+      "slow": "이 식은 시간이 너무 오래 걸립니다: {{expression}}",
+      "stopped": "베이스가 완료되기 전에 중지되었습니다. 다시 시도하세요.",
+      "notes": {
+        "no-vault": "Sambee에서 이 베이스의 폴더를 찾을 수 없습니다. 폴더를 새로 고친 후 다시 시도하세요.",
+        "access-denied": "Sambee가 {{folder}} 폴더에 액세스할 수 없습니다.",
+        "access-lost": "이 연결을 더 이상 사용할 수 없습니다.",
+        "not-found": "이 베이스의 폴더가 더 이상 없습니다. 이동되었거나 삭제되었습니다.",
+        "companion-update": "로컬 드라이브에서 베이스를 열려면 Sambee Companion을 업데이트하세요.",
+        "platform-unsupported": "Sambee는 Mac의 로컬 드라이브에 있는 베이스를 열 수 없습니다. SMB 공유의 베이스는 열 수 있습니다.",
+        "companion-unavailable": "Sambee Companion이 응답하지 않습니다. 시작한 후 다시 시도하세요.",
+        "too-many-files": "이 폴더에 파일이 너무 많습니다. 베이스를 더 작은 폴더로 이동하세요.",
+        "too-many-notes": "이 폴더에 노트가 너무 많습니다. 베이스를 더 작은 폴더로 이동하세요.",
+        "time-limit": "노트를 읽는 데 시간이 너무 오래 걸립니다. 계속하려면 다시 시도하세요.",
+        "connection": "Sambee에서 노트를 읽을 수 없습니다. 연결을 확인한 후 다시 시도하세요."
+      }
+    },
+    "notices": {
+      "title": "이 결과 정보",
+      "show": "세부 정보 표시: {{notice}}",
+      "otherLayoutTitle": "표로 표시됨",
+      "otherLayout": "Sambee는 이 보기를 표로 표시합니다. Obsidian에서 이 보기의 레이아웃은 {{layout}}입니다.",
+      "limitTitle": "결과가 완전하지 않습니다",
+      "too-many-files": "Sambee는 파일을 {{limit}}개까지 읽을 수 있지만 이 폴더에는 더 많이 있습니다. 파일이 더 적은 폴더에 베이스를 두세요. Obsidian 보관함에서는 Sambee가 항상 보관함 전체를 읽습니다.",
+      "too-many-notes": "Sambee는 노트를 {{limit}}개까지 읽을 수 있지만 이 폴더에는 더 많이 있습니다. 노트가 더 적은 폴더에 베이스를 두세요. Obsidian 보관함에서는 Sambee가 항상 보관함 전체를 읽습니다.",
+      "incompleteNotes_other": "노트 {{countText}}개가 누락되었거나 완전하지 않습니다.",
+      "deniedFolders_other": "Sambee가 폴더 {{countText}}개에 액세스할 수 없습니다. 해당 노트는 결과에 없습니다.",
+      "unsafeNames_other": "파일 {{countText}}개의 이름을 Sambee에서 사용할 수 없습니다. 해당 파일은 결과에 없습니다.",
+      "more_other": "그 외 {{countText}}개",
+      "reasons": {
+        "invalid-properties": "속성에 오류가 있습니다.",
+        "not_found": "노트가 더 이상 없습니다.",
+        "access_denied": "노트를 읽을 권한이 없습니다.",
+        "too_large": "노트가 1MiB보다 큽니다.",
+        "not_utf8": "노트가 UTF-8 인코딩을 사용하지 않습니다.",
+        "unreadable": "Sambee에서 노트를 읽을 수 없습니다."
+      }
     },
     "shortcuts": {
       "nextRow": "다음 행",

@@ -12,7 +12,7 @@ The table UI is the most important part. Its quality decides if the feature is a
 
 **Simplicity is a requirement.** Reuse what Sambee already has. Do not add a special case, a cache rule, or an optimization before a measurement or a user shows the need.
 
-Status: the bug fix and stages A and B are implemented. Stage B waits for the review of the user. Stage C starts after that.
+Status: the bug fix and stages A, B, and C are implemented. Stage C waits for the review of the user. Stage D starts after that.
 
 ## Decisions
 
@@ -749,6 +749,30 @@ Other keys do not start editing, so an accidental key press cannot change a note
 - All views show the same results as Obsidian.
 - A user changes a status, a date, and a tag in the table with the keyboard only. Obsidian shows the new values, and nothing else in the recipes changed.
 
+#### Results of stage C
+
+All steps of C1 and C2 are implemented for SMB connections and local drives. The backend, Companion, and the shared code did not change. The agent opened the recipe vault on the demo connection (SMB), on desktop and phone, and changed no recipe. Automatic tests write to simulated notes and compare the complete text.
+
+All unit tests pass (6,723), and all browser tests pass in Chromium and Firefox (486 functional tests and 100 speed tests).
+
+**Not tested**, because the agent cannot run them: Obsidian, a real local drive with Companion, Windows, and macOS. Thus, the first condition of the exit is open. The fixtures of the engine contain results of Obsidian 1.15.1. The engine gives the same results, apart from the exceptions in the table.
+
+These parts are different from the text above:
+
+| Part | Plan | Now | Reason |
+|---|---|---|---|
+| Worker | `bases.worker.ts` | The worker of the note cache from stage B also runs the queries | One worker has all notes in memory only one time |
+| First reading | New results wait if the user works in the table | Rows stay in place, but Sambee fills in their values | Otherwise, a user who starts to work early sees empty cells |
+| Name column | Not decided | Always the first column | It opens the note, and the focus starts there |
+| Formula with a syntax error | Same result as Obsidian | The cell shows the error. Obsidian shows an empty cell. | An empty cell looks like a correct result |
+| Sort or group by a formula that is not a column | Same result as Obsidian | Sambee uses the formula. Obsidian ignores it. | The file asks for this order |
+| Sort a column with different types, for example numbers, dates, and lists | Same result as Obsidian | The order can be different | The comparisons of Obsidian contradict each other |
+| Bases in ZIP archives | Not in scope | Open as text | Sambee cannot read the notes in an archive |
+| No results | - | The message has no action for the filter | **Edit view** comes in stage D |
+| List edits | Change only the affected lines | Also in an open editor, only the changed part of a list is replaced | The cursor stays in place |
+
+For stage D, the engine reads `.base` files, but it cannot write them. The write code of the original package was not copied, because it writes the complete file again and loses all comments.
+
 ### Stage D: Create and change bases
 
 **Create:** add **New base** to the command palette and the create menus. Ask only for a name. The new base has one table with the notes of the current folder and its subfolders. This filter is in **All views**, so that new views keep it. The base opens in **Edit view**.
@@ -884,6 +908,9 @@ Use the `docs-update` skill. Put the text in the version that first includes the
 
 ## Next Step
 
-1. The user reviews stage B in the `Recipes` vault, and compares the results with Obsidian: add an existing and a new tag with the keyboard only, save, and follow links and images in both programs.
+1. The user reviews stage C in the `Recipes` vault:
+   - Compare all views of `Recipes.base` with Obsidian: rows, order, groups, and summaries.
+   - Change a status, a date, and a tag with the keyboard only. Check in Obsidian that the new values are correct, and that nothing else in the recipes changed.
+   - Open a note from the table, change it, and return.
 2. If possible, the user also tests a vault on a local drive on Windows.
-3. Start [stage C](#stage-c-bases).
+3. Start [stage D](#stage-d-create-and-change-bases).

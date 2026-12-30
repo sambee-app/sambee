@@ -3,14 +3,21 @@ import api from "../services/api";
 import { authSession } from "../services/authSession";
 import { isLocalDrive } from "../services/backendRouter";
 import { logger } from "../services/logger";
+import type { BaseSessionRequest, BaseSessionResponse } from "./baseSession";
 import { NoteCache } from "./noteCache";
-import type { NoteIndexQueries, NoteIndexRequest, NoteIndexResponse, NoteLocation } from "./noteIndexProtocol";
+import workerUrl from "./noteIndex.worker.ts?worker&url";
+import type { NoteIndexQueries, NoteIndexRequest, NoteIndexResponse, NoteLocation, OpenBase } from "./noteIndexProtocol";
 import { EMPTY_NOTE_INDEX, type NoteIndexState } from "./noteIndexState";
 import { isNotePath } from "./noteScan";
+import type { BaseProblem } from "./protocol";
 
 const LOG_COMPONENT = "note-index";
 /** Without sign-in, all users of the browser are the same person for the server. */
 const ANONYMOUS_ACCOUNT = "anonymous";
+/** An expression that needs more time probably never ends, for example a regular expression with too many combinations. */
+export const EXPRESSION_LIMIT_MS = 2_000;
+/** If the page itself was busy, the messages of the worker arrive before this time. */
+const LATE_MESSAGE_MS = 100;
 
 const currentAccount = (): string => authSession.getUserId() ?? ANONYMOUS_ACCOUNT;
 const locationKey = ({ connectionId, path }: NoteLocation): string => `${connectionId}\n${path}`;
@@ -22,6 +29,12 @@ interface Watch {
   listeners: Set<() => void>;
 }
 
+export interface BaseListener {
+  onResponse: (response: Exclude<BaseSessionResponse, { type: "evaluating" }>) => void;
+  /** The worker stopped. The base must open again with a new number. */
+  onStopped: (problem: BaseProblem) => void;
+}
+
 /** The page side of the note index. The worker starts with the first use and stops when the account changes. */
 class NoteIndexClient {
   private worker: Worker | null = null;
@@ -29,6 +42,11 @@ class NoteIndexClient {
   private lastId = 0;
   private readonly watches = new Map<string, Watch>();
   private readonly answers = new Map<number, (answer: unknown) => void>();
+  private readonly bases = new Map<number, BaseListener>();
+  /** False until the first message. Then the script of the worker probably did not load. */
+  private responded = false;
+  private starts = 0;
+  private expressionTimer: ReturnType<typeof setTimeout> | undefined;
 
   constructor() {
     // After a sign-out or an expired session, no note data stays in memory.
@@ -66,9 +84,9 @@ class NoteIndexClient {
     if (watch) this.post({ type: "watch", watchId: watch.id, ...location });
   }
 
-  /** Without a worker, no tags are in memory. The next update then finds the changed note. */
-  noteSaved(location: NoteLocation): void {
-    if (this.worker && isNotePath(location.path)) this.post({ type: "saved", ...location });
+  /** After a save or a deletion. Without a worker, no notes are in memory. The next update then finds the change. */
+  noteChanged(location: NoteLocation): void {
+    if (this.worker && isNotePath(location.path)) this.post({ type: "note-changed", ...location });
   }
 
   async query<Type extends keyof NoteIndexQueries>(
@@ -82,11 +100,40 @@ class NoteIndexClient {
     });
   }
 
+  /** Returns the number of the base for all other requests. */
+  addBase(listener: BaseListener): number {
+    const baseId = ++this.lastId;
+    this.bases.set(baseId, listener);
+    return baseId;
+  }
+
+  /** Opens a base, or updates its text and its notes. */
+  openBase(baseId: number, base: OpenBase): void {
+    if (this.bases.has(baseId) && !this.post({ type: "open-base", baseId, ...base })) this.stop({ kind: "stopped" });
+  }
+
+  postToBase(baseId: number, request: BaseSessionRequest): void {
+    if (this.bases.has(baseId)) this.post({ type: "base", baseId, request });
+  }
+
+  closeBase(baseId: number): void {
+    if (this.bases.delete(baseId) && this.worker) this.post({ type: "close-base", baseId });
+  }
+
+  /** Starts again if the worker never sent a message. */
+  restartIfSilent(): void {
+    if (this.worker && !this.responded) this.stop();
+  }
+
   /** Clears the memory. The data on disk stays for the next sign-in of the same account. */
-  stop(): void {
+  stop(problem: BaseProblem = { kind: "stopped" }): void {
+    clearTimeout(this.expressionTimer);
     this.worker?.terminate();
     this.worker = null;
     this.account = null;
+    const listeners = [...this.bases.values()];
+    this.bases.clear();
+    for (const { onStopped } of listeners) onStopped(problem);
     for (const requestId of [...this.answers.keys()]) this.answer(requestId, null);
     for (const watch of this.watches.values()) this.setState(watch, EMPTY_NOTE_INDEX);
   }
@@ -123,10 +170,17 @@ class NoteIndexClient {
   }
 
   private start(account: string): Worker {
-    const worker = new Worker(new URL("./noteIndex.worker.ts", import.meta.url), { type: "module" });
+    const url = new URL(workerUrl, window.location.href);
+    // If the first request for the script hangs, the browser lets a second one with the same address wait for it.
+    if (this.starts > 0 && !this.responded) url.searchParams.set("restart", String(this.starts));
+    this.starts += 1;
+    const worker = new Worker(url, { type: "module" });
     this.account = account;
+    this.responded = false;
     worker.onmessage = ({ data }: MessageEvent<NoteIndexResponse>) => {
-      if (worker === this.worker) this.receive(data);
+      if (worker !== this.worker) return;
+      this.responded = true;
+      this.receive(data);
     };
     worker.onerror = (event) => {
       event.preventDefault();
@@ -146,6 +200,10 @@ class NoteIndexClient {
         if (watch) this.setState(watch, response.state);
         return;
       }
+      case "base":
+        if (response.response.type === "evaluating") this.watchExpression(response.response.expression);
+        else this.bases.get(response.baseId)?.onResponse(response.response);
+        return;
       case "answer":
         this.answer(response.requestId, response.answer);
         return;
@@ -155,6 +213,21 @@ class NoteIndexClient {
       case "prepare":
         void this.prepare(response);
     }
+  }
+
+  /** Stops the worker if an expression does not end. All other requests to the worker would wait forever, too. */
+  private watchExpression(expression: string | null): void {
+    clearTimeout(this.expressionTimer);
+    if (expression === null) return;
+    this.expressionTimer = setTimeout(() => {
+      this.expressionTimer = setTimeout(() => {
+        logger.warn("The note index stopped, because an expression did not end in time.", {}, LOG_COMPONENT);
+        this.stop({ kind: "slow", expression });
+        // Open documents still need their tags. The next request starts the worker for all of them.
+        const [watch] = this.watches.values();
+        if (watch) this.post({ type: "watch", watchId: watch.id, ...watch.location });
+      }, LATE_MESSAGE_MS);
+    }, EXPRESSION_LIMIT_MS);
   }
 
   private async prepare({ prepareId, connectionId, route }: Extract<NoteIndexResponse, { type: "prepare" }>): Promise<void> {

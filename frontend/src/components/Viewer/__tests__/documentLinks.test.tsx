@@ -1,6 +1,7 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { resolveRelativePath } from "../../../bases/noteFiles";
 import { noteIndexClient } from "../../../bases/noteIndexClient";
 import type { LinkedFiles } from "../../../bases/noteIndexProtocol";
 import { ContentProviderRegistryContext } from "../../../pages/FileBrowser/contentProviders";
@@ -8,10 +9,13 @@ import apiService from "../../../services/api";
 import { createStorageBackedTestContentProviderRegistry } from "../../../test/helpers";
 import { SambeeThemeProvider } from "../../../theme";
 import { FileType } from "../../../types";
-import { createLimiter, findHeading, markdownTarget, resolveRelativePath, wikiTarget } from "../documentLinks";
+import { createLimiter, findHeading, markdownTarget, wikiTarget } from "../documentLinks";
 import MarkdownViewer from "../MarkdownViewer";
 
-vi.mock("../../../pages/FileBrowser/viewerPreferences", () => ({ getPreferredViewerId: async () => null }));
+vi.mock("../../../pages/FileBrowser/viewerPreferences", async () => {
+  const { getCompatibleViewerIds } = await import("../../../utils/FileTypeRegistry");
+  return { findViewerId: async (name: string) => getCompatibleViewerIds(name, "")[0] };
+});
 
 const DOCUMENT = "Vault/Notes/A.md";
 

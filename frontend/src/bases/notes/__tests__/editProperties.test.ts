@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { addAlias, addProperty, addTag, applyTextChange, type PropertyEdit } from "../editProperties";
+import {
+  addAlias,
+  addProperty,
+  addTag,
+  applyTextChange,
+  type PropertyEdit,
+  readPropertySource,
+  restoreProperty,
+  setProperty,
+} from "../editProperties";
 import { readProperties } from "../properties";
 
 function apply(source: string, edit: PropertyEdit): string {
@@ -80,5 +89,92 @@ describe("addProperty", () => {
 
   it("does not replace an existing property", () => {
     expect(addProperty("---\nStatus: A\n---\n", "status", "B").status).toBe("exists");
+  });
+});
+
+describe("setProperty", () => {
+  it("does not replace text that stays the same, so that the cursor of the editor does not move", () => {
+    const source = "---\ntags:\n  - web\n  - food\n  - design\n---\n";
+    const at = (text: string) => source.indexOf(text);
+    expect(setProperty(source, "tags", ["web", "design"])).toEqual({
+      status: "changed",
+      change: { from: at("food"), to: at("design"), insert: "" },
+    });
+    const end = at("design") + "design".length;
+    expect(setProperty(source, "tags", ["web", "food", "design", "new"])).toEqual({
+      status: "changed",
+      change: { from: end, to: end, insert: "\n  - new" },
+    });
+  });
+
+  const block = (yaml: string) => `---\ntitle: "A" # keep\n${yaml}\nlast: 1\n---\n# Text\n`;
+
+  it.each<[string, string, unknown, string]>([
+    ["replaces a text", "x: Open", "Done", "x: Done"],
+    ["keeps the comment behind a value", "x: Open # why", "In progress", "x: In progress # why"],
+    ["keeps the comment behind a missing value", "x: # why", 5, "x: 5 # why"],
+    ["quotes a text that looks like a number", "x: Open", "5", 'x: "5"'],
+    ["quotes a link", "x:", "[[People/Anna Berg|Anna]]", 'x: "[[People/Anna Berg|Anna]]"'],
+    ["replaces a quoted value", "x: 'It''s'", "New", "x: New"],
+    ["writes a date without quotes", "x: 2026-01-01", "2026-12-31", "x: 2026-12-31"],
+    ["writes a date with a time without quotes", "x:", "2026-12-31T10:15:00", "x: 2026-12-31T10:15:00"],
+    ["writes a checkbox", "x: false", true, "x: true"],
+    ["keeps the property without a value", "x: Open # why", null, "x: # why"],
+    ["removes a list", "x:\n  - a\n  - b # c", null, "x:"],
+    ["replaces a list with a text, and keeps the comment", "x: # why\n  - a\n  - b", "c", "x: c # why"],
+    ["replaces a text with several lines", "x: |\n  one\n  two\n", "three", "x: three\n"],
+    ["replaces a nested value", "x:\n  a: 1\n  b:\n    - 2", "c", "x: c"],
+    ["replaces a value below its name", "x:\n  Open", "Done", "x: Done"],
+    [
+      "removes one item, and keeps the others with their comments",
+      "x:\n  - 'a' # 1\n  - b\n  # above\n  - c",
+      ["a", "c"],
+      "x:\n  - 'a' # 1\n  # above\n  - c",
+    ],
+    ["adds an item, and keeps the type of the others", "x:\n- 1\n- true", [1, true, "2"], 'x:\n- 1\n- true\n- "2"'],
+    ["changes a list in brackets", "x: [ a, 'b', c ] # c", ["b", "c", "d, e"], "x: [ 'b', c, \"d, e\" ] # c"],
+    ["changes a text to a list", 'x: "a" # c', ["a", "b"], 'x: # c\n  - "a"\n  - b'],
+    ["keeps equal items", "x: [a, a]", ["a", "a", "b"], "x: [a, a, b]"],
+  ])("%s", (_name, before, value, after) => {
+    const source = block(before);
+    const edit = setProperty(source, "X", value);
+    expect(apply(source, edit)).toBe(block(after));
+  });
+
+  it("keeps CRLF", () => {
+    const source = "---\r\nx:\r\n  - a\r\n  - b\r\ny: 1\r\n---\r\nText\r\n";
+    expect(apply(source, setProperty(source, "x", ["b", "c"]))).toBe("---\r\nx:\r\n  - b\r\n  - c\r\ny: 1\r\n---\r\nText\r\n");
+  });
+
+  it("adds a missing property, also without a YAML block", () => {
+    expect(apply("Text\n", setProperty("Text\n", "status", "Open"))).toBe("---\nstatus: Open\n---\nText\n");
+    expect(apply(block("x: 1"), setProperty(block("x: 1"), "y", null))).toBe(block("x: 1").replace("last: 1", "last: 1\ny:"));
+  });
+
+  it("refuses a change that would damage other properties", () => {
+    const source = "---\nx: &name Open\ny: *name\n---\n";
+    expect(setProperty(source, "x", "Done").status).toBe("unsupported");
+    expect(setProperty("---\n{ x: 1 }\n---\n", "x", 2).status).toBe("unsupported");
+    expect(setProperty("---\nx: [\n---\n", "x", 2).status).toBe("invalid");
+  });
+});
+
+describe("restoreProperty", () => {
+  it.each<[string, string, unknown]>([
+    ["a quoted link with an alias", "---\nowner: '[[People/Anna Berg|Anna]]' # lead\nx: 1\n---\nText\n", "[[Ben]]"],
+    ["a list in brackets", "---\nx: 1\nowner: [ a, 'b' ]\n---\n", ["c"]],
+    ["a list with comments", "---\nowner: # team\n  - a # 1\n  # 2\n  - b\nx: 1\n---\n", null],
+    ["a missing property", "---\nx: 1 # one\n---\nText", "Ben"],
+    ["a note without a block", "# Title\n\nText\n", "Ben"],
+    ["an empty block", "---\n---\nText\n", "Ben"],
+    ["Windows line breaks", "---\r\nowner:\r\n  - a\r\n  - b\r\nx: 1\r\n---\r\nText\r\n", "Ben"],
+  ])("gives the same text again: %s", (_name, source, value) => {
+    const original = readPropertySource(source, "owner");
+    const before = readProperties(source);
+    const known = before.status === "valid" ? before.entries.find(({ name }) => name === "owner")?.value : undefined;
+    const edited = apply(source, setProperty(source, "owner", value));
+    expect(edited).not.toBe(source);
+    if (!original) throw new Error("The original text is missing.");
+    expect(apply(edited, restoreProperty(edited, "owner", original, known))).toBe(source);
   });
 });

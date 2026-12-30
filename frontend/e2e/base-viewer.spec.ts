@@ -1,0 +1,311 @@
+import { expect, type Page, type Route, test } from "@playwright/test";
+import noteScanContract from "../../shared/note-scan/contract.json" with { type: "json" };
+import { FILE_REVISION_HEADER } from "../src/services/fileRevision";
+
+/** Tests the complete path from the file list to a saved cell, with a server that keeps its files in memory. */
+
+const CONNECTION_ID = "00000000-0000-4000-8000-000000000001";
+const FILE_LIST = "/browse/smb/demo";
+const BASE = "Projects.base";
+const TOKEN_LIFETIME_MS = 60 * 60_000;
+const DESKTOP = { width: 1280, height: 720 };
+const PHONE = { width: 390, height: 780 };
+
+const BASE_TEXT = `filters: file.ext == "md"
+views:
+  - type: table
+    name: All
+    order: [file.name, status, budget, formula.double]
+    sort: [{ property: file.name, direction: ASC }]
+  - type: table
+    name: Open
+    filters: status == "Open"
+    order: [file.name, status]
+formulas:
+  double: budget * 2
+`;
+const USER_SETTINGS = {
+  appearance: { theme_id: "sambee-light", custom_themes: [] },
+  localization: { language: "en", regional_locale: "en-US" },
+  browser: {
+    quick_nav_include_dot_directories: false,
+    quick_bar_shortcut_hint_visibility: "auto",
+    file_browser_view_mode: "list",
+    pane_mode: "single",
+    selected_connection_id: null,
+    viewer_associations: {},
+  },
+  text_editor: { max_file_size_bytes: 52_428_800, word_wrap_enabled: null },
+};
+const ALPHA = "---\n# Changed by the team\nstatus: Open\nbudget: 100\n---\n# Alpha\n";
+const BETA = "---\nstatus: Done\nbudget: 250\n---\n# Beta\n";
+
+/** Answers the requests of the app. `files` contains the text of each file. */
+class FakeServer {
+  readonly files = new Map([
+    [BASE, BASE_TEXT],
+    ["Alpha.md", ALPHA],
+    ["Beta.md", BETA],
+  ]);
+  readonly revisions = new Map<string, number>();
+  readonly noteReads: string[] = [];
+  readonly uploads: string[] = [];
+  /** The server sends the text of notes only after this. */
+  readonly canRead = Promise.withResolvers<void>();
+  /** Another person edits these notes. */
+  readonly locked = new Set<string>();
+
+  constructor(private readonly connectionId = CONNECTION_ID) {}
+
+  async start(page: Page): Promise<void> {
+    await page.routeWebSocket(/\/api\/ws/, () => {});
+    await page.route("**/api/**", (route) => this.answer(route));
+  }
+
+  private facts(path: string) {
+    const changed = new Date(Date.UTC(2026, 0, 1) + this.revision(path) * 1_000).toISOString();
+    return { path, size: this.files.get(path)?.length ?? 0, created_at: "2026-01-01T00:00:00Z", modified_at: changed };
+  }
+
+  private revision(path: string): number {
+    return this.revisions.get(path) ?? 1;
+  }
+
+  private entry(path: string) {
+    return { ...this.facts(path), name: path, type: "file", is_readable: true, revision: String(this.revision(path)) };
+  }
+
+  private records(route: Route, records: object[]): Promise<void> {
+    return route.fulfill({ contentType: "application/x-ndjson", body: records.map((record) => `${JSON.stringify(record)}\n`).join("") });
+  }
+
+  private save(route: Route, path: string): Promise<void> {
+    const body = route.request().postDataBuffer()?.toString("utf8") ?? "";
+    // The form has one field. An empty line is between its headers and the text.
+    const text = body.slice(body.indexOf("\r\n\r\n") + 4, body.lastIndexOf("\r\n--"));
+    this.files.set(path, text);
+    this.revisions.set(path, this.revision(path) + 1);
+    this.uploads.push(path);
+    return route.fulfill({ json: { path, revision: String(this.revision(path)) } });
+  }
+
+  private answer(route: Route): Promise<void> {
+    const request = route.request();
+    const url = new URL(request.url());
+    const path = url.searchParams.get("path") ?? "";
+    const user = { id: "user-1", user_id: "user-1", username: "demo-admin", role: "admin", is_active: true };
+    const browse = `/api/browse/${this.connectionId}`;
+    switch (`${request.method()} ${url.pathname}`) {
+      case "GET /api/auth/config":
+        return route.fulfill({ json: { sign_in_mode: "none", oidc: null } });
+      case "POST /api/auth/oidc/refresh": {
+        const expires = new Date(Date.now() + TOKEN_LIFETIME_MS).toISOString();
+        return route.fulfill({ json: { ...user, access_token: "browser-test", token_type: "bearer", access_token_expires_at: expires } });
+      }
+      case "GET /api/auth/me":
+      case "GET /api/auth/account":
+        return route.fulfill({ json: user });
+      case "GET /api/auth/me/settings":
+        return route.fulfill({ json: USER_SETTINGS });
+      case "GET /api/themes":
+        return route.fulfill({ json: { themes: [], site_default_id: "sambee-light" } });
+      case "GET /api/connections": {
+        const connection = { id: this.connectionId, name: "Demo", slug: "demo", type: "smb", host: "demo.invalid", share_name: "demo" };
+        return route.fulfill({ json: [{ ...connection, scope: "private", access_mode: "read_write" }] });
+      }
+      case `GET ${browse}/list`:
+        return route.fulfill({ json: { path: "", items: [...this.files.keys()].map((name) => this.entry(name)) } });
+      case `GET ${browse}/info`:
+        return route.fulfill({ json: this.entry(path) });
+      case `POST ${browse}/note-list/v1`:
+        return this.records(route, [
+          { type: "scope", version: noteScanContract.version, path: "", vault: true },
+          { type: "files", files: [...this.files.keys()].map((name) => this.facts(name)) },
+          { type: "end", reason: "complete" },
+        ]);
+      case `POST ${browse}/note-read/v1`: {
+        const { paths } = request.postDataJSON() as { paths: string[] };
+        this.noteReads.push(...paths);
+        return this.canRead.promise.then(() => {
+          const notes = paths.map((name) => ({ type: "note", text: this.files.get(name) ?? "", ...this.facts(name) }));
+          return this.records(route, [...notes, { type: "end", reason: "complete" }]);
+        });
+      }
+      case `GET /api/viewer/${this.connectionId}/file`:
+        return route.fulfill({
+          contentType: "text/plain; charset=utf-8",
+          headers: { [FILE_REVISION_HEADER]: String(this.revision(path)) },
+          body: this.files.get(path) ?? "",
+        });
+      case `POST ${browse}/lock`:
+        if (this.locked.has(path)) return route.fulfill({ status: 409, json: { detail: "Another person edits this file." } });
+        return route.fulfill({
+          json: {
+            lock_id: "lock-1",
+            operation_id: "operation-1",
+            lock_capability: "test-capability",
+            file_path: path,
+            locked_by: user.username,
+            locked_at: "2026-01-01T00:00:00Z",
+            revision: String(this.revision(path)),
+          },
+        });
+      case `POST ${browse}/lock/heartbeat`:
+      case `DELETE ${browse}/lock`:
+        return route.fulfill({ status: 204, body: "" });
+      case `POST ${browse}/upload`:
+        return this.save(route, path);
+      default:
+        return route.fulfill({ status: 404, json: { detail: "Not available in this test." } });
+    }
+  }
+}
+
+async function startBase(page: Page): Promise<FakeServer> {
+  const server = new FakeServer();
+  await server.start(page);
+  await page.goto(FILE_LIST);
+  await page.getByRole("button", { name: `File: ${BASE}`, exact: true }).click();
+  await expect(page.getByRole("grid")).toBeFocused();
+  await expect(names(page)).toHaveText(["Alpha", "Beta"]);
+  return server;
+}
+
+/** Opens the base and waits until Sambee read all notes. */
+async function openBase(page: Page): Promise<FakeServer> {
+  const server = await startBase(page);
+  server.canRead.resolve();
+  await expect(cell(page, "Beta", STATUS)).toHaveText("Done");
+  return server;
+}
+
+const names = (page: Page) => page.getByRole("rowheader");
+const row = (page: Page, name: string) => page.getByRole("row").filter({ has: page.getByRole("rowheader", { name }) });
+const cell = (page: Page, name: string, column: number) =>
+  row(page, name)
+    .getByRole("gridcell")
+    .nth(column - 2);
+const STATUS = 2;
+const DOUBLE = 4;
+
+test.describe("Base viewer", () => {
+  test.use({ viewport: DESKTOP });
+
+  test("opens a note and returns to the same view, row, and data", async ({ page }) => {
+    const server = await openBase(page);
+    await page.getByRole("button", { name: "View: All" }).click();
+    await page.getByRole("menuitem", { name: "Open" }).click();
+    await expect(names(page)).toHaveText(["Alpha"]);
+    await expect(page.getByRole("grid")).toBeFocused();
+    expect(server.noteReads.sort()).toEqual(["Alpha.md", "Beta.md"]);
+
+    for (const leaveNote of [() => page.keyboard.press("Escape"), () => page.goBack()]) {
+      await page.keyboard.press("Enter");
+      await expect(page.getByRole("heading", { name: "Alpha", exact: true })).toBeVisible();
+      await expect(page.getByRole("grid")).toBeHidden();
+      await leaveNote();
+      await expect(page.getByRole("grid")).toBeFocused();
+      await expect(page.getByRole("button", { name: "View: Open" })).toBeVisible();
+      await expect(names(page)).toHaveText(["Alpha"]);
+    }
+
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("grid")).toBeHidden();
+    await expect(page).toHaveURL(new RegExp(`${FILE_LIST}$`));
+    await expect(page.getByRole("button", { name: `File: ${BASE}`, exact: true })).toBeVisible();
+  });
+
+  test("shows the values of the notes as soon as Sambee read them, also if the user already works in the table", async ({ page }) => {
+    const server = await startBase(page);
+    await page.keyboard.press("ArrowDown");
+    await expect(cell(page, "Beta", STATUS)).toBeEmpty();
+    server.canRead.resolve();
+    await expect(cell(page, "Beta", STATUS)).toHaveText("Done");
+    await expect(page.getByText("New results")).toBeHidden();
+  });
+
+  test("saves a cell in the note, and restores the original text", async ({ page }) => {
+    const server = await openBase(page);
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("F2");
+    const input = page.getByLabel("Edit budget", { exact: true });
+    await input.fill("175");
+    await input.press("Enter");
+    // The formula uses the new value immediately.
+    await expect(cell(page, "Alpha", DOUBLE)).toHaveText("350");
+    await expect.poll(() => server.files.get("Alpha.md")).toBe(ALPHA.replace("budget: 100", "budget: 175"));
+
+    await page.keyboard.press("Control+z");
+    await expect(cell(page, "Alpha", DOUBLE)).toHaveText("200");
+    await expect.poll(() => server.files.get("Alpha.md")).toBe(ALPHA);
+    expect(server.uploads).toEqual(["Alpha.md", "Alpha.md"]);
+    expect(server.files.get("Beta.md")).toBe(BETA);
+  });
+
+  test("keeps a value that it cannot save, and asks before the table closes", async ({ page }) => {
+    const server = await openBase(page);
+    server.locked.add("Alpha.md");
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("F2");
+    await page.getByLabel("Edit status", { exact: true }).fill("Waiting");
+    await page.keyboard.press("Enter");
+    await expect(page.getByText("Alpha is open for editing in another place.")).toBeVisible();
+    await expect(cell(page, "Alpha", STATUS)).toHaveText("Waiting");
+
+    const question = page.getByRole("dialog", { name: "Discard changes?" });
+    await page.keyboard.press("Escape");
+    await question.getByRole("button", { name: "Cancel" }).click();
+    await expect(question).toBeHidden();
+    await expect(cell(page, "Alpha", STATUS)).toHaveText("Waiting");
+
+    // The other person closes the note.
+    server.locked.clear();
+    await page.getByRole("button", { name: "Retry" }).click();
+    await expect.poll(() => server.files.get("Alpha.md")).toBe(ALPHA.replace("status: Open", "status: Waiting"));
+    await expect(page.getByText("Alpha is open for editing in another place.")).toBeHidden();
+    await page.getByRole("grid").press("Escape");
+    await expect(page.getByRole("grid")).toBeHidden();
+    await expect(question).toBeHidden();
+  });
+
+  test("shows the new value of a note that the user saved in the editor", async ({ page }) => {
+    const server = await openBase(page);
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("heading", { name: "Alpha", exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Edit", exact: true }).click();
+    const editor = page.getByRole("textbox", { name: "Markdown editor", exact: true });
+    await expect(editor).toHaveAttribute("contenteditable", "true");
+    await editor.getByText("budget: 100").dblclick();
+    await page.keyboard.press("End");
+    await page.keyboard.type("0");
+    await page.keyboard.press("Control+s");
+    await expect.poll(() => server.files.get("Alpha.md")).toBe(ALPHA.replace("budget: 100", "budget: 1000"));
+    // The first Back leaves the edit mode.
+    await page.goBack();
+    await expect(page.getByRole("button", { name: "Edit", exact: true })).toBeVisible();
+    await page.goBack();
+    await expect(page.getByRole("grid")).toBeFocused();
+    await expect(cell(page, "Alpha", DOUBLE)).toHaveText(/^2.?000$/);
+  });
+});
+
+test.describe("Base viewer on a phone", () => {
+  test.use({ viewport: PHONE, hasTouch: true });
+
+  test("edits a property in the row sheet and opens the note", async ({ page }) => {
+    const server = await openBase(page);
+    await page.getByRole("rowheader", { name: "Beta" }).tap();
+    await page.getByRole("button", { name: /^Edit status:/ }).tap();
+    const input = page.getByLabel("Edit status", { exact: true });
+    await input.fill("Op");
+    // The suggestions must be above the sheet.
+    await page.getByRole("option", { name: "Open", exact: true }).tap();
+    await expect.poll(() => server.files.get("Beta.md")).toBe(BETA.replace("status: Done", "status: Open"));
+
+    await page.getByRole("button", { name: "Open note" }).tap();
+    await expect(page.getByRole("heading", { name: "Beta", exact: true })).toBeVisible();
+    await page.goBack();
+    await expect(cell(page, "Beta", STATUS)).toHaveText("Open");
+  });
+});

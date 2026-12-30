@@ -1,5 +1,5 @@
 import { refreshCurrentUserSettings, userSettingsStore } from "../../services/userSettingsStore";
-import type { ViewerId } from "../../utils/FileTypeRegistry";
+import { getCompatibleViewerIds, getFileTypeByExtension, isViewerId, type ViewerId } from "../../utils/FileTypeRegistry";
 
 const GENERIC_MIME_TYPES = new Set(["", "application/octet-stream"]);
 
@@ -49,12 +49,16 @@ export async function getPreferredViewerId(
 
   for (const key of getViewerAssociationKeys(filename, mimeType)) {
     const viewerId = associations[key];
-    if (viewerId === "image" || viewerId === "markdown" || viewerId === "pdf" || viewerId === "text") {
-      return viewerId;
-    }
+    if (isViewerId(viewerId)) return viewerId;
   }
 
   return null;
+}
+
+/** The viewer for a linked file. It uses the settings that are already loaded, and never asks the user. */
+export async function findViewerId(filename: string): Promise<ViewerId | undefined> {
+  const mimeType = getFileTypeByExtension(filename)?.mimeTypes[0] ?? "";
+  return (await getPreferredViewerId(filename, mimeType, { refresh: false })) ?? getCompatibleViewerIds(filename, mimeType)[0];
 }
 
 export async function setPreferredViewerId(filename: string, mimeType: string, viewerId: ViewerId): Promise<void> {

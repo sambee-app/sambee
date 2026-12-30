@@ -14,9 +14,10 @@ import {
 } from "../../bases/notes/editProperties";
 import { parseNote } from "../../bases/notes/noteParser";
 import { ALIASES_PROPERTY, type InvalidProperties, isSamePropertyName, parseProperties, TAGS_PROPERTY } from "../../bases/notes/properties";
-import { normalizeTag, validateTag } from "../../bases/notes/tags";
+import { normalizeTag } from "../../bases/notes/tags";
 import { toKnownSpelling } from "../../bases/tagSuggestions";
 import { TagField, TagIndexStatus } from "../../bases/ui/TagField";
+import { tagError } from "../../bases/ui/tagError";
 import type { NoteCommandId } from "../../config/viewerCommands";
 import { NOTE_COMMANDS } from "../../config/viewerCommands";
 import { DialogNotice } from "../Dialog/DialogNotice";
@@ -53,23 +54,6 @@ interface FormProps {
    * can change the file while the dialog is open.
    */
   onSubmit: (createEdit: (currentSource: string) => PropertyEdit, messages: { exists: string }) => string | null;
-}
-
-function tagError(t: TFunction, tag: string): string | null {
-  switch (validateTag(tag)) {
-    case "empty":
-      return t("viewer.properties.errors.tagEmpty");
-    case "space":
-      return t("viewer.properties.errors.tagSpace");
-    case "characters":
-      return t("viewer.properties.errors.tagCharacters");
-    case "numeric":
-      return t("viewer.properties.errors.tagNumeric");
-    case "empty-part":
-      return t("viewer.properties.errors.tagEmptyPart");
-    case null:
-      return null;
-  }
 }
 
 function TagForm({ id, source, index, settled, onSubmit }: FormProps) {

@@ -1,11 +1,24 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { type ComponentProps, createRef } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render } from "../../../test/utils/test-utils";
 import { SambeeThemeProvider } from "../../../theme";
-import type { BaseColumn, BaseDataSource, BaseGroup, BaseRequest, BaseResponse, BaseResult, BaseRow } from "../../protocol";
+import { type LinkValue, linkToFile } from "../../links";
+import type {
+  BaseColumn,
+  BaseDataSource,
+  BaseGroup,
+  BaseProblem,
+  BaseRequest,
+  BaseResponse,
+  BaseResult,
+  BaseRow,
+  BaseStatus,
+  CellSaveProblem,
+} from "../../protocol";
 import type { CellValue } from "../../values";
-import { BaseView } from "../BaseView";
+import { BaseView, type BaseViewMemory } from "../BaseView";
 
 vi.mock("@tanstack/react-virtual", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@tanstack/react-virtual")>()),
@@ -44,8 +57,13 @@ const result = (overrides: Partial<BaseResult> = {}, rows: readonly BaseRow[] | 
 
 class TestSource implements BaseDataSource {
   requests: BaseRequest[] = [];
+  /** All files of the folder. */
+  files: LinkValue[] = [];
   private listeners = new Set<(response: BaseResponse) => void>();
   restart = vi.fn();
+  suggestFiles = vi.fn((_rowId: string, text: string) =>
+    Promise.resolve(this.files.filter((file) => file.text.toLowerCase().includes(text.toLowerCase())))
+  );
   post = (request: BaseRequest) => {
     this.requests.push(request);
   };
@@ -68,13 +86,26 @@ class TestSource implements BaseDataSource {
   }
 }
 
-function open(overrides?: Partial<BaseResult>) {
+const status = (overrides: Partial<BaseStatus> = {}): BaseStatus => ({
+  update: null,
+  problem: null,
+  complete: true,
+  updatedAt: Date.UTC(2026, 11, 30, 12, 32),
+  notes: { read: 3, total: 3 },
+  incompleteNotes: { items: [], count: 0 },
+  deniedFolders: { items: [], count: 0 },
+  unsafeNames: 0,
+  tags: [],
+  ...overrides,
+});
+
+function open(overrides?: Partial<BaseResult>, props: Partial<ComponentProps<typeof BaseView>> = {}) {
   const source = new TestSource();
   const onOpenNote = vi.fn();
   const onClose = vi.fn();
-  render(
+  const { unmount } = render(
     <SambeeThemeProvider>
-      <BaseView filename="Projects.base" source={source} onClose={onClose} onOpenNote={onOpenNote} />
+      <BaseView filename="Projects.base" source={source} onClose={onClose} onOpenNote={onOpenNote} {...props} />
     </SambeeThemeProvider>
   );
   source.send({
@@ -92,7 +123,7 @@ function open(overrides?: Partial<BaseResult>) {
     within(grid)
       .queryAllByRole("rowheader")
       .map((cell) => cell.textContent);
-  return { source, onOpenNote, onClose, grid, current, names, user: userEvent.setup() };
+  return { source, onOpenNote, onClose, grid, current, names, unmount, user: userEvent.setup() };
 }
 
 describe("BaseView", () => {
@@ -131,6 +162,26 @@ describe("BaseView", () => {
     expect(screen.getByRole("grid")).toBeInTheDocument();
   });
 
+  it("makes a column wider only while the results are early", () => {
+    const resultWith = (name: string, isEarly: boolean): Partial<BaseResult> => {
+      const settings = { columns: COLUMNS, rowHeight: "short" as const, total: 1, ...(isEarly && { early: true }) };
+      return { data: { revision: 1, settings, rows: [row(name, "Open")] }, order: Uint32Array.from([0]) };
+    };
+    const { source, grid } = open(resultWith("Alpha", true));
+    const width = () => Number.parseFloat(within(grid).getByRole("columnheader", { name: "Name" }).style.width);
+    const show = (name: string, isEarly: boolean) => {
+      source.send({ type: "result", requestId: null, result: result(resultWith(name, isEarly), null) });
+      return width();
+    };
+    const short = width();
+    const long = show("Meeting with the new customer", true);
+    expect(long).toBeGreaterThan(short);
+    expect(show("Alpha", true)).toBe(long);
+    const last = show("Meeting with the new customer and a supplier", false);
+    expect(last).toBeGreaterThan(long);
+    expect(show("Meeting with the new customer, a supplier, and the bank", false)).toBe(last);
+  });
+
   it("restarts a source that did not open the base, and offers Retry after an error", async () => {
     const source = new TestSource();
     render(
@@ -146,9 +197,9 @@ describe("BaseView", () => {
     expect(opened()).toBe(before + 1);
     expect(source.requests.some(({ type }) => type === "refresh")).toBe(false);
 
-    source.send({ type: "failed" });
+    source.send({ type: "failed", requestId: null, problem: { kind: "stopped" } });
     expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
-    expect(screen.getByRole("alert")).toHaveTextContent("Sambee could not open this base.");
+    expect(screen.getByRole("alert")).toHaveTextContent("The base stopped before it was complete. Try again.");
     await user.click(screen.getByRole("button", { name: "Retry" }));
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(source.restart).toHaveBeenCalledTimes(2);
@@ -158,9 +209,9 @@ describe("BaseView", () => {
     const { user, source, names } = open();
     await user.click(screen.getByRole("button", { name: "Refresh" }));
     expect(await screen.findByRole("progressbar")).toBeInTheDocument();
-    source.send({ type: "failed" });
+    source.send({ type: "failed", requestId: null, problem: { kind: "file", reason: "connection" } });
     expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
-    expect(screen.getByRole("alert")).toHaveTextContent("Sambee could not update this base.");
+    expect(screen.getByRole("alert")).toHaveTextContent("Sambee could not read this base.");
     expect(names()).toEqual(["Alpha", "Beta", "Gamma"]);
   });
 
@@ -219,6 +270,29 @@ describe("BaseView", () => {
     expect(screen.queryByText("New results")).not.toBeInTheDocument();
   });
 
+  it("fills empty cells during the first reading, but does not move the rows while the user works in the table", async () => {
+    const send = (rows: BaseRow[], order: number[], isEarly: boolean) => {
+      const settings = { columns: COLUMNS, rowHeight: "short" as const, total: rows.length, early: isEarly };
+      const data = { revision: 1, settings, rows };
+      source.send({ type: "result", requestId: null, result: result({ data, order: Uint32Array.from(order) }, null) });
+    };
+    const { user, source, grid, names } = open();
+    send([row("Alpha", ""), row("Beta", ""), row("Gamma", "")], [0, 1, 2], true);
+    await user.keyboard("{ArrowDown}");
+    send([row("Alpha", "Open"), row("Beta", ""), row("Gamma", "")], [0, 1, 2], true);
+    expect(within(grid).getByText("Open")).toBeInTheDocument();
+    expect(screen.queryByText("New results")).not.toBeInTheDocument();
+
+    send([row("Alpha", "Open"), row("Beta", "Paid"), row("Gamma", "Open")], [1, 0, 2], false);
+    expect(names()).toEqual(["Alpha", "Beta", "Gamma"]);
+    expect(within(grid).getByText("Paid")).toBeInTheDocument();
+    expect(screen.getByText("New results")).toBeInTheDocument();
+
+    // The first reading is complete. From now on, the values stay the same too.
+    send([row("Alpha", "Open"), row("Beta", "Closed"), row("Gamma", "Open")], [1, 0, 2], false);
+    expect(within(grid).getByText("Paid")).toBeInTheDocument();
+  });
+
   it("collapses groups with the keyboard and keeps their summaries in the title", async () => {
     const groups: BaseGroup[] = [
       {
@@ -239,19 +313,207 @@ describe("BaseView", () => {
     expect(names()).toContain("Gamma");
   });
 
+  describe("states", () => {
+    /** Opens a base that has no results. */
+    function openWithProblem(problem: BaseProblem, props: Partial<ComponentProps<typeof BaseView>> = {}) {
+      const source = new TestSource();
+      render(
+        <SambeeThemeProvider>
+          <BaseView filename="Projects.base" source={source} onClose={vi.fn()} onOpenNote={vi.fn()} {...props} />
+        </SambeeThemeProvider>
+      );
+      source.send({ type: "failed", requestId: null, problem });
+      return { source, user: userEvent.setup() };
+    }
+
+    it.each<[BaseProblem, string, string]>([
+      [
+        { kind: "invalid", problem: "syntax", line: 12, setting: null },
+        "This base has an error in line 12. The text is not valid YAML.",
+        "Open as text",
+      ],
+      [
+        { kind: "invalid", problem: "setting", line: 3, setting: "filters" },
+        "This base has an error in line 3. The value of filters is not valid.",
+        "Open as text",
+      ],
+      [{ kind: "not-supported", name: "file.backlinks" }, "This view uses file.backlinks. Sambee does not support it yet.", "Open as text"],
+      [
+        { kind: "notes", problem: "companion-update", path: null },
+        "Update Sambee Companion to open bases on local drives.",
+        "Show download",
+      ],
+      [{ kind: "notes", problem: "access-denied", path: "Clients" }, "Sambee has no access to the folder Clients.", "Open as text"],
+      [{ kind: "notes", problem: "too-many-notes", path: null }, "Sambee can read 20,000 notes", "Open as text"],
+      [{ kind: "slow", expression: "score" }, "This expression takes too long: score", "Retry"],
+    ])("explains %j and offers an action", async (problem, message, action) => {
+      const onOpenAsText = vi.fn();
+      const onUpdateCompanion = vi.fn();
+      const { source, user } = openWithProblem(problem, { onOpenAsText, onUpdateCompanion });
+      expect(screen.getByRole("alert")).toHaveTextContent(message);
+      await user.click(screen.getByRole("button", { name: action }));
+      const refreshed = source.restart.mock.calls.length;
+      expect([onOpenAsText.mock.calls.length, onUpdateCompanion.mock.calls.length, refreshed]).toEqual(
+        { "Open as text": [1, 0, 0], "Show download": [0, 1, 0], Retry: [0, 0, 1] }[action]
+      );
+    });
+
+    it("keeps the view menu if only one view has a problem", async () => {
+      const { user, source, grid } = open();
+      await user.click(screen.getByRole("button", { name: "View: All" }));
+      await user.click(screen.getByRole("menuitem", { name: "Open" }));
+      const { requestId, query } = source.last("query");
+      expect(query.viewId).toBe("open");
+      await waitFor(() => expect(grid).toHaveFocus());
+      source.send({ type: "failed", requestId, problem: { kind: "not-supported", name: "file.backlinks" } });
+      expect(screen.queryByRole("grid")).not.toBeInTheDocument();
+      expect(screen.getByRole("alert")).toHaveTextContent("file.backlinks");
+      await user.click(screen.getByRole("button", { name: "View: Open" }));
+      await user.click(screen.getByRole("menuitem", { name: "All" }));
+      source.answer();
+      await waitFor(() => expect(screen.getByRole("grid")).toHaveFocus());
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    });
+
+    it("offers Cancel while the server works for another base", async () => {
+      const source = new TestSource();
+      const onClose = vi.fn();
+      render(
+        <SambeeThemeProvider>
+          <BaseView filename="Projects.base" source={source} onClose={onClose} onOpenNote={vi.fn()} />
+        </SambeeThemeProvider>
+      );
+      source.send({ type: "status", status: status({ complete: false, update: { phase: "waiting", read: 0, total: 0 } }) });
+      await userEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+      expect(onClose).toHaveBeenCalledOnce();
+    });
+
+    it("shows the progress of the first reading, but only a small indicator for later updates", async () => {
+      const { source } = open();
+      source.send({
+        type: "status",
+        status: status({ complete: false, updatedAt: null, update: { phase: "reading", read: 420, total: 1000 } }),
+      });
+      expect(await screen.findByText("Reading notes: 420 of 1,000")).toBeInTheDocument();
+      source.send({ type: "status", status: status({ update: { phase: "reading", read: 1, total: 2 } }) });
+      expect(screen.queryByText(/Reading notes/)).not.toBeInTheDocument();
+      expect(screen.getByRole("progressbar", { name: "Updating" })).toBeInTheDocument();
+      source.send({ type: "status", status: status() });
+      expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+    });
+
+    it("says how old the results are after a lost connection, and continues an incomplete update", async () => {
+      const { user, source } = open();
+      source.send({ type: "status", status: status({ problem: "connection", updatedAt: Date.now() }) });
+      expect(screen.getByRole("alert")).toHaveTextContent(/^The connection was lost\. These results are from \d+:\d\d/);
+      // A time without a date would be wrong for old results.
+      source.send({ type: "status", status: status({ problem: "connection", updatedAt: new Date(2025, 5, 4, 14, 32).getTime() }) });
+      expect(screen.getByRole("alert")).toHaveTextContent(/These results are from Jun 4, 2025, 2:32\sPM\./);
+      await user.click(screen.getByRole("button", { name: "Retry" }));
+      expect(source.last("refresh")).toBeDefined();
+      source.send({
+        type: "status",
+        status: status({ problem: "time-limit", complete: false, updatedAt: null, notes: { read: 8200, total: 15000 } }),
+      });
+      expect(screen.getByRole("alert")).toHaveTextContent("Results are incomplete. Sambee read 8,200 of 15,000 notes.");
+      expect(screen.getByRole("button", { name: "Continue" })).toBeInTheDocument();
+    });
+
+    it("lists what is missing in the results", async () => {
+      const { user, source } = open();
+      source.send({
+        type: "status",
+        status: status({
+          incompleteNotes: { items: [{ path: "Projects/Big.md", reason: "too_large" }], count: 3 },
+          deniedFolders: { items: ["Projects/Private"], count: 1 },
+        }),
+      });
+      await user.click(
+        screen.getByRole("button", {
+          name: "Show details: Sambee has no access to 1 folder. Its notes are not in the results.",
+        })
+      );
+      const dialog = await screen.findByRole("dialog");
+      expect(dialog).toHaveTextContent("Projects/Private");
+      expect(dialog).toHaveTextContent("3 notes are missing or incomplete.");
+      expect(dialog).toHaveTextContent("Projects/Big.mdThe note is larger than 1 MiB.");
+      expect(dialog).toHaveTextContent("And 2 more");
+    });
+
+    it.each([
+      [{ notes: { read: 0, total: 0 } }, "There are no notes in Projects."],
+      [{}, "No notes match the filters of this view."],
+    ])("explains an empty table: %j", (overrides, message) => {
+      const { source } = open({ order: new Uint32Array() }, {});
+      source.send({ type: "status", status: status({ ...overrides, complete: false, update: { phase: "listing", read: 0, total: 0 } }) });
+      expect(screen.queryByText(message)).not.toBeInTheDocument();
+      source.send({ type: "status", status: status(overrides) });
+      expect(screen.getByText(message)).toBeInTheDocument();
+    });
+  });
+
+  it("opens the commands with the keyboard", async () => {
+    const onOpenAsText = vi.fn();
+    const { user, source } = open({}, { onOpenAsText });
+    fireEvent.keyDown(document.body, { key: "p", ctrlKey: true });
+    await user.type(await screen.findByRole("combobox", { name: "Search commands" }), "read all{Enter}");
+    await waitFor(() => expect(source.last("rebuild")).toBeDefined());
+    await waitFor(() => expect(screen.queryByRole("combobox")).not.toBeInTheDocument());
+    fireEvent.keyDown(document.body, { key: "p", ctrlKey: true });
+    await user.type(await screen.findByRole("combobox", { name: "Search commands" }), "as text{Enter}");
+    await waitFor(() => expect(onOpenAsText).toHaveBeenCalledOnce());
+  });
+
+  it("looks the same when the user returns from a note", async () => {
+    const memory = createRef<BaseViewMemory>() as { current: BaseViewMemory | null };
+    const first = open({ order: Uint32Array.from([2, 1, 0]) }, { memory });
+    fireEvent.keyDown(document.body, { key: "f", ctrlKey: true });
+    await first.user.type(await screen.findByRole("textbox", { name: "Search in this view" }), "a");
+    await first.user.click(screen.getByRole("columnheader", { name: /Status/ }));
+    first.source.answer({ order: Uint32Array.from([2, 1, 0]), sort: [{ columnId: "note.status", descending: false }] }, null);
+    await first.user.keyboard("{ArrowDown}{ArrowDown}");
+    expect(first.current()).toHaveTextContent("Done");
+    first.unmount();
+
+    const source = new TestSource();
+    render(
+      <SambeeThemeProvider>
+        <BaseView filename="Projects.base" source={source} onClose={vi.fn()} onOpenNote={vi.fn()} memory={memory} />
+      </SambeeThemeProvider>
+    );
+    const grid = screen.getByRole("grid");
+    const current = () => document.getElementById(grid.getAttribute("aria-activedescendant") ?? "");
+    expect(grid).toHaveFocus();
+    expect(current()).toHaveTextContent("Done");
+    expect(screen.getByRole("textbox", { name: "Search in this view" })).toHaveValue("a");
+    source.send({ type: "base", scope: "Projects", views: [{ id: "all", name: "All" }] });
+    expect(source.last("query").query).toEqual({
+      viewId: "all",
+      sort: [{ columnId: "note.status", descending: false }],
+      search: "a",
+    });
+    // The user saved the note, and now it is at another position.
+    source.answer({ order: Uint32Array.from([1, 2, 0]) }, [row("Alpha", "Open"), row("Beta", "Finished"), row("Gamma", "Open")]);
+    expect(current()).toHaveTextContent("Finished");
+  });
+
   describe("cell editing", () => {
     const changed = (source: TestSource, changedRow: BaseRow, orderChanged = false, value = source.last("edit-cell").value) =>
       source.send({
         type: "cell-changed",
         requestId: source.last("edit-cell").requestId,
         value,
-        row: changedRow,
+        rowId: source.last("edit-cell").rowId,
+        columnId: source.last("edit-cell").columnId,
+        rows: [changedRow],
         groups: null,
         summaries: {},
         orderChanged,
       });
-    const finish = (source: TestSource, type: "cell-saved" | "cell-save-failed", ...requestIds: number[]) =>
-      source.send({ type, requestIds: requestIds.length > 0 ? requestIds : [source.last("edit-cell").requestId] });
+    const saved = (source: TestSource, requestId = source.last("edit-cell").requestId) =>
+      source.send({ type: "cell-saved", requestIds: [requestId] });
+    const notSaved = (source: TestSource, problem: CellSaveProblem, requestId = source.last("edit-cell").requestId) =>
+      source.send({ type: "cell-save-failed", requestIds: [requestId], problem });
     const editStatus = (user: ReturnType<typeof userEvent.setup>, value: string) =>
       user.keyboard(`{F2}{Control>}a{/Control}${value}{Enter}`);
 
@@ -269,10 +531,31 @@ describe("BaseView", () => {
       expect(names()).toEqual(["Alpha", "Beta", "Gamma"]);
       expect(screen.getByText("New results")).toBeInTheDocument();
       await user.keyboard("{Control>}z{/Control}");
-      expect(source.last("edit-cell")).toMatchObject({ rowId: "Alpha.md", value: text("Open") });
+      const { requestId: undoOf } = source.last("edit-cell");
+      const undo = source.last("undo-cell");
+      expect(undo).toMatchObject({ rowId: "Alpha.md", columnId: "note.status", undoOf });
       expect(current()).toHaveTextContent("Open");
-      changed(source, row("Alpha", "Open"));
+      const answer = { rows: [row("Alpha", "Open")], groups: null, summaries: {}, orderChanged: false };
+      source.send({ ...undo, type: "cell-changed", value: text("Open"), ...answer });
       expect(screen.queryByText("New results")).not.toBeInTheDocument();
+    });
+
+    it("shows the values of formulas also while new results wait, but not after a change of the columns", async () => {
+      const { user, source, grid } = open();
+      const withScore = (value: number): BaseRow => {
+        const { id, cells } = row("Alpha", "Open");
+        return { id, cells: cells.with(4, { type: "number", value }) };
+      };
+      await user.keyboard("{ArrowDown}");
+      source.send({ type: "result", requestId: null, result: result({ order: Uint32Array.from([2, 0, 1]) }) });
+      source.send({ type: "rows-changed", rows: [withScore(42)], groups: null, summaries: {}, orderChanged: false });
+      expect(within(grid).getByText("42")).toBeInTheDocument();
+      expect(screen.getByText("New results")).toBeInTheDocument();
+
+      const settings = { columns: COLUMNS.slice(1), rowHeight: "short" as const, total: 3 };
+      source.send({ type: "result", requestId: null, result: result({ data: { revision: 2, settings, rows: ROWS } }, null) });
+      source.send({ type: "rows-changed", rows: [withScore(43)], groups: null, summaries: {}, orderChanged: false });
+      expect(within(grid).getByText("42")).toBeInTheDocument();
     });
 
     it("changes a cell again while its first value is not saved", async () => {
@@ -282,7 +565,7 @@ describe("BaseView", () => {
       expect(source.last("edit-cell").value).toEqual({ type: "checkbox", value: true });
       await user.keyboard(" ");
       expect(source.last("edit-cell").value).toEqual({ type: "checkbox", value: false });
-      finish(source, "cell-saved", first);
+      saved(source, first);
       expect(within(current()!).getByRole("img", { name: "No" })).toBeInTheDocument();
     });
 
@@ -294,7 +577,7 @@ describe("BaseView", () => {
       await user.click(screen.getByRole("button", { name: "Update" }));
       source.answer();
       expect(current()).toHaveTextContent("Waiting");
-      finish(source, "cell-saved");
+      saved(source);
       expect(current()).toHaveTextContent("Waiting");
     });
 
@@ -306,27 +589,72 @@ describe("BaseView", () => {
       expect(screen.queryByText("Saving")).not.toBeInTheDocument();
       expect(await screen.findByText("Saving", {}, { timeout: 2_000 })).toBeInTheDocument();
       expect(current()?.innerHTML).toBe(content);
-      finish(source, "cell-saved");
+      saved(source);
       expect(screen.queryByText("Saving")).not.toBeInTheDocument();
       expect(screen.getByText("Saved: Status")).toBeInTheDocument();
       expect(current()?.innerHTML).toBe(content);
     });
 
-    it("marks a value that is not saved, and saves the same value again on request", async () => {
+    it("marks a value that is not saved, says why, and saves it again on request", async () => {
+      const { user, source, current, grid } = open();
+      await user.keyboard("{ArrowRight}");
+      await editStatus(user, "Waiting");
+      notSaved(source, { kind: "locked" });
+      expect(current()).toHaveTextContent("Waiting");
+      expect(current()).toHaveAttribute("aria-invalid", "true");
+      const alert = "Not saved: Status. Alpha is open for editing in another place.";
+      expect(screen.getByRole("alert")).toHaveTextContent(alert);
+      await user.click(screen.getByRole("button", { name: "Retry" }));
+      expect(source.last("retry-cell")).toMatchObject({ rowId: "Alpha.md", columnId: "note.status", replace: false });
+      expect(grid).toHaveFocus();
+      expect(current()).not.toHaveAttribute("aria-invalid");
+      notSaved(source, { kind: "locked" });
+      expect(screen.getByRole("alert")).toHaveTextContent(alert);
+      // The same value again is also a new attempt.
+      await user.keyboard("{F2}{Enter}");
+      expect(source.requests.filter(({ type }) => type === "retry-cell")).toHaveLength(2);
+      saved(source);
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    });
+
+    it("gives up a value that is not saved", async () => {
       const { user, source, current } = open();
       await user.keyboard("{ArrowRight}");
       await editStatus(user, "Waiting");
-      const failed = source.last("edit-cell").requestId;
-      finish(source, "cell-save-failed");
-      expect(current()).toHaveTextContent("Waiting");
-      expect(current()).toHaveAttribute("aria-invalid", "true");
-      expect(screen.getByText("Not saved: Status")).toBeInTheDocument();
-      await user.keyboard("{F2}{Enter}");
-      expect(source.last("edit-cell")).toMatchObject({ value: text("Waiting") });
-      expect(source.last("edit-cell").requestId).not.toBe(failed);
-      finish(source, "cell-saved");
-      expect(current()).not.toHaveAttribute("aria-invalid");
-      expect(screen.queryByText("Not saved: Status")).not.toBeInTheDocument();
+      notSaved(source, { kind: "missing" });
+      expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Discard" }));
+      expect(source.last("discard-cell")).toMatchObject({ rowId: "Alpha.md", columnId: "note.status" });
+      expect(current()).toHaveTextContent("Open");
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    });
+
+    it("lets the user choose if another program changed the value", async () => {
+      const { user, source } = open();
+      await user.keyboard("{ArrowRight}");
+      await editStatus(user, "Waiting");
+      notSaved(source, { kind: "changed", value: text("Done") });
+      expect(screen.getByRole("alert")).toHaveTextContent("In Alpha, Status is now Done.");
+      await user.click(screen.getByRole("button", { name: "Keep mine" }));
+      expect(source.last("retry-cell").replace).toBe(true);
+      notSaved(source, { kind: "changed", value: null });
+      expect(screen.getByRole("alert")).toHaveTextContent("In Alpha, Status has no value now.");
+      await user.click(screen.getByRole("button", { name: "Use saved value" }));
+      expect(source.last("discard-cell").rowId).toBe("Alpha.md");
+    });
+
+    it("saves all cells again that failed for the same reason", async () => {
+      const { user, source } = open();
+      await user.keyboard("{ArrowRight}");
+      for (const value of ["Waiting", "Paused"]) {
+        await editStatus(user, value);
+        notSaved(source, { kind: "connection" });
+        await user.keyboard("{ArrowDown}");
+      }
+      expect(screen.getByRole("alert")).toHaveTextContent("1 more cell is not saved.");
+      await user.click(screen.getByRole("button", { name: "Retry" }));
+      const retried = source.requests.flatMap((request) => (request.type === "retry-cell" ? request.rowId : []));
+      expect(retried).toEqual(["Alpha.md", "Beta.md"]);
     });
 
     it("saves nothing after Escape or without a change", async () => {
@@ -369,10 +697,12 @@ describe("BaseView", () => {
       const openLinks = (...owners: CellValue[]) => {
         const rows = owners.map((owner, index) => linkRow(`Note ${index + 1}`, owner));
         const columns: BaseColumn[] = [COLUMNS[0] as BaseColumn, { id: "note.owner", label: "Owner", type: "link", source: "note" }];
-        return open({
+        const opened = open({
           data: { revision: 1, settings: { columns, rowHeight: "short", total: rows.length }, rows },
           order: Uint32Array.from(rows.keys()),
         });
+        opened.source.files = rows.map(({ id }) => linkToFile(id));
+        return opened;
       };
       const ownerLink = (current: () => HTMLElement | null) => current()?.querySelector(".base-link");
 
@@ -380,7 +710,10 @@ describe("BaseView", () => {
         const { user, source } = openLinks(anna);
         await user.keyboard("{ArrowRight}{F2}{End}x{Backspace}{Enter}");
         await user.keyboard("{F2}{Control>}a{/Control}anna berg{Enter}");
-        await user.keyboard("{F2}{ArrowDown}{ArrowUp}{Enter}");
+        expect(source.requests.some(({ type }) => type === "edit-cell")).toBe(false);
+        await user.keyboard("{F2}");
+        await screen.findByRole("option", { name: "Note 1" });
+        await user.keyboard("{ArrowDown}{ArrowUp}{Enter}");
         expect(source.requests.some(({ type }) => type === "edit-cell")).toBe(false);
       });
 
@@ -410,7 +743,7 @@ describe("BaseView", () => {
         const found = link("Chiara", "People/Chiara.md");
         changed(source, linkRow("Note 1", found), false, found);
         expect(ownerLink(current)).not.toHaveClass("base-link-missing");
-        finish(source, "cell-saved");
+        saved(source);
         expect(ownerLink(current)).not.toHaveClass("base-link-missing");
       });
     });
@@ -483,6 +816,94 @@ describe("BaseView", () => {
       fireEvent.blur(await edit());
       expect(screen.queryByLabelText("Edit Due")).not.toBeInTheDocument();
       expect(source.requests.some((request) => request.type === "edit-cell")).toBe(false);
+    });
+
+    it("restores a value that the current view does not show only after the user opens a view with it", async () => {
+      const { user, source } = open();
+      await user.keyboard("{ArrowRight}");
+      await editStatus(user, "Waiting");
+      const answer = (columns: BaseColumn[], cells: number[]) =>
+        source.answer({
+          data: {
+            revision: 2,
+            settings: { columns, rowHeight: "short", total: 3 },
+            rows: ROWS.map(({ id, cells: all }) => ({ id, cells: cells.map((index) => all[index] ?? null) })),
+          },
+        });
+      await user.click(screen.getByRole("columnheader", { name: "Name" }));
+      answer([COLUMNS[0]!, COLUMNS[4]!], [0, 4]);
+      await user.keyboard("{Control>}z{/Control}");
+      expect(source.requests.some(({ type }) => type === "undo-cell")).toBe(false);
+      expect(screen.getByText("The last change is in the column Status. Open a view with this column to undo it.")).toBeInTheDocument();
+      await user.click(screen.getByRole("columnheader", { name: "Name" }));
+      source.answer({ order: Uint32Array.from([1, 2]) });
+      await user.keyboard("{Control>}z{/Control}");
+      expect(source.last("undo-cell").rowId).toBe("Alpha.md");
+      expect(screen.getByText("Status of Alpha has its previous value again.")).toBeInTheDocument();
+    });
+
+    it("asks for the type of the first value in a column", async () => {
+      const columns: BaseColumn[] = [COLUMNS[0]!, { id: "note.rating", label: "Rating", type: null, source: "note" }];
+      const rows: BaseRow[] = ROWS.map(({ id, cells }) => ({ id, cells: [cells[0]!, null] }));
+      const { user, source } = open({ data: { revision: 1, settings: { columns, rowHeight: "short", total: 3 }, rows } });
+      await user.keyboard("{ArrowRight}{F2}");
+      await user.click(await screen.findByRole("menuitem", { name: "Number" }));
+      const input = await screen.findByLabelText("Edit Rating");
+      expect(input).toHaveAttribute("type", "number");
+      await user.type(input, "4{Enter}");
+      expect(source.last("edit-cell")).toMatchObject({ value: { type: "number", value: 4 } });
+      // Now the column has a type.
+      await user.keyboard("{ArrowDown}{F2}");
+      expect(await screen.findByLabelText("Edit Rating")).toHaveAttribute("type", "number");
+    });
+
+    it.each<[string, Partial<BaseRow>, CellValue, string]>([
+      ["note with an error", { readOnly: "invalid-properties" }, null, "The properties of Alpha contain an error."],
+      ["file without properties", { readOnly: "not-a-note" }, null, "Alpha is not a note"],
+      ["text with several lines", {}, { type: "text", value: "a\nb", fixed: "lines" }, "Status contains several lines."],
+      ["list in a list", {}, { type: "list", items: ["[1]"], fixed: "nested" }, "Status contains nested values"],
+    ])("does not change a %s", async (_name, properties, value, message) => {
+      const columns = COLUMNS.slice(0, 2);
+      const rows: BaseRow[] = [{ id: "Alpha.md", cells: [ROWS[0]!.cells[0]!, value], ...properties }];
+      const { user, source, current } = open({
+        data: { revision: 1, settings: { columns, rowHeight: "short", total: 1 }, rows },
+        order: Uint32Array.from([0]),
+      });
+      await user.keyboard("{ArrowRight}{F2}");
+      expect(current()).toHaveAttribute("aria-readonly", "true");
+      expect(document.body).toHaveTextContent(message);
+      expect(source.requests.some(({ type }) => type === "edit-cell")).toBe(false);
+    });
+
+    it("changes nothing if the user cannot write to the connection", async () => {
+      const { user, current, source } = open({}, { readOnly: true });
+      await user.keyboard("{ArrowRight}{ArrowRight} ");
+      expect(current()).toHaveAttribute("aria-readonly", "true");
+      expect(screen.getByText("You have no permission to change files here.")).toBeInTheDocument();
+      fireEvent.contextMenu(current()!);
+      expect(await screen.findByRole("menuitem", { name: "Open note" })).toBeInTheDocument();
+      expect(screen.queryByRole("menuitem", { name: "Edit cell" })).not.toBeInTheDocument();
+      expect(source.requests.some(({ type }) => type === "edit-cell")).toBe(false);
+    });
+
+    it("suggests the tags of all notes, uses their spelling, and refuses an invalid tag", async () => {
+      const { user, source } = open();
+      source.send({
+        type: "status",
+        status: status({
+          tags: [
+            { tag: "Design", count: 5 },
+            { tag: "web", count: 1 },
+          ],
+        }),
+      });
+      await user.keyboard("{ArrowRight}{ArrowRight}{ArrowRight}{F2}");
+      expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual(["Design"]);
+      await user.keyboard("two words{Enter}");
+      expect(screen.getByRole("alert")).toHaveTextContent("A tag cannot contain spaces.");
+      expect(screen.getByRole("combobox")).toBeInvalid();
+      await user.keyboard("{Control>}a{/Control}#design{Enter}{Enter}");
+      expect(source.last("edit-cell").value).toEqual({ type: "tags", items: ["web", "Design"] });
     });
 
     it("explains why a formula is read-only", async () => {

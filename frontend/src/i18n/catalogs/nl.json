@@ -238,7 +238,7 @@
       "listing": "Notities zoeken...",
       "reading": "Notities lezen: {{read}} van {{total}}",
       "problems": {
-        "no-vault": "Sambee stelt tags voor in Obsidian-kluizen. Dit bestand staat niet in een kluis.",
+        "no-vault": "Sambee stelt tags voor in Obsidian-kluizen en in mappen waarin u een base hebt geopend.",
         "access-denied": "Sambee heeft geen toegang tot een bovenliggende map van dit bestand. Daarom kan het geen tags voorstellen.",
         "companion-update": "Werk Sambee Companion bij om tagsuggesties op lokale schijven te krijgen.",
         "platform-unsupported": "Tagsuggesties zijn niet beschikbaar voor lokale schijven op een Mac.",
@@ -1700,6 +1700,7 @@
     "viewerPicker": {
       "viewers": {
         "text": "Teksteditor",
+        "base": "Base-viewer",
         "image": "Afbeeldingsviewer",
         "pdf": "Pdf-viewer",
         "markdown": "Markdown-viewer"
@@ -2338,7 +2339,8 @@
       "imageViewer": "Sneltoetsen voor de afbeeldingsviewer",
       "markdownViewer": "Sneltoetsen voor de Markdown-viewer",
       "markdownEditor": "Sneltoetsen voor de Markdown-editor",
-      "textEditor": "Sneltoetsen voor de teksteditor"
+      "textEditor": "Sneltoetsen voor de teksteditor",
+      "baseViewer": "Sneltoetsen voor bases"
     }
   },
   "themeSelector": {
@@ -2487,8 +2489,11 @@
     "openView": "Weergave: {{name}}",
     "results_one": "{{countText}} resultaat in {{scope}}",
     "results_other": "{{countText}} resultaten in {{scope}}",
-    "notes_one": "{{countText}} notitie",
-    "notes_other": "{{countText}} notities",
+    "count_one": "{{countText}} resultaat",
+    "count_other": "{{countText}} resultaten",
+    "connectionRoot": "de volledige verbinding",
+    "listing": "Notities zoeken",
+    "waiting": "Wachten tot een andere base klaar is met het lezen van notities",
     "reading": "Notities lezen: {{read}} van {{total}}",
     "updating": "Bijwerken",
     "opening": "De base wordt geopend",
@@ -2499,8 +2504,16 @@
     "searchLabel": "Zoeken in deze weergave",
     "actions": {
       "openNote": "Notitie openen",
+      "openFile": "Bestand openen",
+      "openLink": "{{name}} openen",
+      "openAsText": "Openen als tekst",
+      "rebuild": "Alle notities opnieuw lezen",
       "copyCell": "Cel kopiëren",
       "editCell": "Cel bewerken",
+      "useSavedValue": "Opgeslagen waarde gebruiken",
+      "keepMine": "Mijn waarde behouden",
+      "updateCompanion": "Download tonen",
+      "continueReading": "Doorgaan",
       "collapseGroups": "Alle groepen samenvouwen",
       "expandGroups": "Alle groepen uitvouwen"
     },
@@ -2517,6 +2530,28 @@
       "unchecked": "Nee",
       "error": "Fout",
       "errorDetails": "De formule {{formula}} bevat een fout: {{message}}",
+      "errors": {
+        "unknown-field": "{{type}} heeft geen veld met de naam {{name}}.",
+        "recursive-formula": "De formule gebruikt zichzelf, mogelijk via een andere formule.",
+        "not-negatable": "Een minteken is niet mogelijk vóór {{value}}.",
+        "list-index": "De positie in een lijst moet een getal zijn, niet {{type}}.",
+        "object-key": "De naam van een veld moet een tekst zijn, niet {{type}}.",
+        "text-index": "De positie in een tekst moet een getal zijn, niet {{type}}.",
+        "no-index": "Deze waarde heeft geen deel {{index}}.",
+        "unknown-function": "Er is geen functie met de naam {{name}}.",
+        "unknown-method": "{{type}} heeft geen functie met de naam {{name}}.",
+        "invalid-operator": "Deze operator werkt niet met {{left}} en {{right}}.",
+        "too-few-arguments": "De functie {{name}} heeft meer waarden tussen de haakjes nodig.",
+        "too-many-arguments": "De functie {{name}} heeft te veel waarden tussen de haakjes.",
+        "argument-type": "De functie {{name}} kreeg {{type}}, maar heeft {{expected}} nodig.",
+        "number-from-type": "{{type}} kan geen getal worden.",
+        "number-from-text": "De tekst {{text}} is geen getal.",
+        "repeat-count": "Een tekst kan niet {{value}} keer worden herhaald.",
+        "fixed-digits": "Het aantal decimalen moet tussen 0 en 100 liggen.",
+        "not-supported": "Sambee ondersteunt {{name}} niet.",
+        "syntax": "De formule is niet volledig of bevat een teken op de verkeerde plaats.",
+        "invalid-date": "Het resultaat is geen geldige datum."
+      },
       "missingLink": "{{name}} bestaat niet.",
       "empty": "Leeg"
     },
@@ -2524,12 +2559,46 @@
       "label": "{{column}} bewerken",
       "saving": "Opslaan",
       "saved": "Opgeslagen: {{column}}",
-      "notSaved": "Niet opgeslagen: {{column}}",
+      "notSaved": "Niet opgeslagen: {{column}}.",
       "readOnlyFile": "{{column}} komt uit het bestand. U kunt de waarde hier niet wijzigen.",
       "readOnlyFormula": "{{column}} is een formule. Wijzig de eigenschappen die de formule gebruikt.",
+      "readOnlyConnection": "U hebt geen toestemming om hier bestanden te wijzigen.",
+      "readOnlyValue": {
+        "nested": "{{column}} bevat geneste waarden. Open de notitie om ze te wijzigen.",
+        "lines": "{{column}} bevat meerdere regels. Open de notitie om ze te wijzigen."
+      },
+      "readOnlyRow": {
+        "not-a-note": "{{name}} is geen notitie en heeft daarom geen eigenschappen.",
+        "unread": "Sambee heeft {{name}} nog niet gelezen. Wacht tot alle notities zijn gelezen.",
+        "invalid-properties": "De eigenschappen van {{name}} bevatten een fout. Open de notitie om deze te corrigeren.",
+        "not_found": "{{name}} bestaat niet meer. Vernieuw de base.",
+        "access_denied": "U hebt geen toestemming om {{name}} te lezen.",
+        "too_large": "{{name}} is groter dan 1 MiB. Open de notitie om deze te wijzigen.",
+        "not_utf8": "{{name}} gebruikt niet de codering UTF-8. Wijzig de notitie in een ander programma.",
+        "unreadable": "Sambee kon {{name}} niet lezen. Vernieuw de base om het opnieuw te proberen."
+      },
+      "chooseType": "Type van {{column}}",
+      "undone": "{{column}} van {{name}} heeft weer de vorige waarde.",
+      "undoHidden": "De laatste wijziging staat in de kolom {{column}}. Open een weergave met deze kolom om deze ongedaan te maken.",
+      "moreFailed_one": "Er is nog {{count}} andere cel niet opgeslagen.",
+      "moreFailed_other": "Er zijn nog {{count}} andere cellen niet opgeslagen.",
+      "problems": {
+        "locked": "{{name}} wordt op een andere plaats bewerkt.",
+        "changed": "In {{name}} is {{column}} nu {{value}}.",
+        "changedEmpty": "In {{name}} heeft {{column}} nu geen waarde.",
+        "missing": "{{name}} bestaat niet meer in deze map.",
+        "access-denied": "U hebt geen toestemming om {{name}} te wijzigen.",
+        "connection": "De wijziging in {{name}} is niet opgeslagen. De verbinding is verbroken.",
+        "layout": "Sambee kan de eigenschappen van {{name}} niet veilig wijzigen. Open de notitie om deze te bewerken."
+      },
       "invalidNumber": "{{column}} vereist een getal. Voer een getal in of maak het veld leeg.",
       "invalidDate": "{{column}} is niet volledig. Voer alle delen van de datum in of maak het veld leeg.",
       "noNote": "Geen notitie met deze naam"
+    },
+    "leave": {
+      "title": "Wijzigingen verwerpen?",
+      "description_one": "Sambee kon {{count}} cel niet opslaan. De nieuwe waarde gaat verloren als u de tabel nu verlaat.",
+      "description_other": "Sambee kon {{count}} cellen niet opslaan. De nieuwe waarden gaan verloren als u de tabel nu verlaat."
     },
     "group": {
       "empty": "Geen waarde"
@@ -2539,13 +2608,96 @@
       "earliest": "Eerste:",
       "latest": "Laatste:",
       "sum": "Som:",
-      "checked": "Aangevinkt:"
+      "min": "Laagste:",
+      "max": "Hoogste:",
+      "median": "Mediaan:",
+      "stddev": "Standaardafwijking:",
+      "range": "Bereik:",
+      "checked": "Aangevinkt:",
+      "unchecked": "Niet aangevinkt:",
+      "empty": "Leeg:",
+      "filled": "Niet leeg:",
+      "unique": "Verschillend:",
+      "custom": "{{name}}:"
+    },
+    "facts": {
+      "name": "Naam",
+      "file": "Bestand",
+      "basename": "Naam zonder extensie",
+      "fullname": "Naam met extensie",
+      "path": "Pad",
+      "folder": "Map",
+      "ext": "Extensie",
+      "size": "Grootte",
+      "ctime": "Gemaakt",
+      "mtime": "Gewijzigd",
+      "tags": "Alle tags",
+      "links": "Koppelingen",
+      "embeds": "Ingesloten bestanden",
+      "properties": "Eigenschappen"
     },
     "states": {
-      "openFailed": "Sambee kon deze base niet openen.",
-      "updateFailed": "Sambee kon deze base niet bijwerken. De resultaten zijn mogelijk verouderd.",
+      "noNotes": "Er zijn geen notities in {{scope}}.",
+      "updateFailed": "Sambee kon deze base niet bijwerken. Deze resultaten zijn van {{time}}.",
+      "connectionLost": "De verbinding is verbroken. Deze resultaten zijn van {{time}}.",
+      "incomplete": "De resultaten zijn onvolledig. Sambee heeft {{read}} van {{total}} notities gelezen.",
       "noMatches": "Geen resultaten voor {{search}}.",
       "filtered": "Geen notities voldoen aan de filters van deze weergave."
+    },
+    "problems": {
+      "file": {
+        "missing": "Deze base bestaat niet meer. De base is verplaatst of verwijderd.",
+        "access-denied": "U hebt geen toestemming om deze base te lezen.",
+        "connection": "Sambee kon deze base niet lezen. Controleer de verbinding en probeer het opnieuw."
+      },
+      "invalid": {
+        "syntax": "Deze base bevat een fout op regel {{line}}. De tekst is geen geldige YAML.",
+        "duplicate": "Deze base bevat een fout op regel {{line}}. Deze instelling komt twee keer voor.",
+        "setting": "Deze base bevat een fout op regel {{line}}. De waarde van {{setting}} is niet geldig.",
+        "structure": "Deze base bevat een fout op regel {{line}}. De tekst bevat geen instellingen."
+      },
+      "notSupported": "Deze weergave gebruikt {{name}}. Sambee ondersteunt dit nog niet.",
+      "syntax": "Deze expressie bevat een fout: {{expression}}",
+      "slow": "Deze expressie duurt te lang: {{expression}}",
+      "stopped": "De base is gestopt voordat deze volledig was. Probeer het opnieuw.",
+      "notes": {
+        "no-vault": "Sambee kan de map van deze base niet vinden. Vernieuw de map en probeer het opnieuw.",
+        "access-denied": "Sambee heeft geen toegang tot de map {{folder}}.",
+        "access-lost": "Deze verbinding is niet meer beschikbaar voor u.",
+        "not-found": "De map van deze base bestaat niet meer. De map is verplaatst of verwijderd.",
+        "companion-update": "Werk Sambee Companion bij om bases op lokale schijven te openen.",
+        "platform-unsupported": "Sambee kan geen bases op lokale schijven van een Mac openen. Bases op SMB-shares werken wel.",
+        "companion-unavailable": "Sambee Companion reageert niet. Start het en probeer het opnieuw.",
+        "too-many-files": "Deze map bevat te veel bestanden. Verplaats de base naar een kleinere map.",
+        "too-many-notes": "Deze map bevat te veel notities. Verplaats de base naar een kleinere map.",
+        "time-limit": "Het lezen van de notities duurt te lang. Probeer het opnieuw om door te gaan.",
+        "connection": "Sambee kon de notities niet lezen. Controleer de verbinding en probeer het opnieuw."
+      }
+    },
+    "notices": {
+      "title": "Over deze resultaten",
+      "show": "Details tonen: {{notice}}",
+      "otherLayoutTitle": "Weergegeven als tabel",
+      "otherLayout": "Sambee toont deze weergave als tabel. In Obsidian is de indeling {{layout}}.",
+      "limitTitle": "De resultaten zijn onvolledig",
+      "too-many-files": "Sambee kan {{limit}} bestanden lezen en deze map bevat er meer. Plaats de base in een map met minder bestanden. In een Obsidian-kluis leest Sambee altijd de volledige kluis.",
+      "too-many-notes": "Sambee kan {{limit}} notities lezen en deze map bevat er meer. Plaats de base in een map met minder notities. In een Obsidian-kluis leest Sambee altijd de volledige kluis.",
+      "incompleteNotes_one": "{{countText}} notitie ontbreekt of is onvolledig.",
+      "incompleteNotes_other": "{{countText}} notities ontbreken of zijn onvolledig.",
+      "deniedFolders_one": "Sambee heeft geen toegang tot {{countText}} map. De notities daarin staan niet in de resultaten.",
+      "deniedFolders_other": "Sambee heeft geen toegang tot {{countText}} mappen. De notities daarin staan niet in de resultaten.",
+      "unsafeNames_one": "{{countText}} bestand heeft een naam die Sambee niet kan gebruiken. Het staat niet in de resultaten.",
+      "unsafeNames_other": "{{countText}} bestanden hebben namen die Sambee niet kan gebruiken. Ze staan niet in de resultaten.",
+      "more_one": "En nog {{countText}}",
+      "more_other": "En nog {{countText}}",
+      "reasons": {
+        "invalid-properties": "De eigenschappen bevatten een fout.",
+        "not_found": "De notitie bestaat niet meer.",
+        "access_denied": "U hebt geen toestemming om de notitie te lezen.",
+        "too_large": "De notitie is groter dan 1 MiB.",
+        "not_utf8": "De notitie gebruikt niet de codering UTF-8.",
+        "unreadable": "Sambee kon de notitie niet lezen."
+      }
     },
     "shortcuts": {
       "nextRow": "Volgende rij",

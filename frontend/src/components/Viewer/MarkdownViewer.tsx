@@ -1463,7 +1463,7 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
           return false;
         }
         fileRevision.current = outcome.revision;
-        noteIndexClient.noteSaved({ connectionId, path });
+        noteIndexClient.noteChanged({ connectionId, path });
         emitMarkdownDebugTrace("MarkdownViewer", "persistDraft:save-resolved", {
           savedContentLength: savedContent.length,
         });

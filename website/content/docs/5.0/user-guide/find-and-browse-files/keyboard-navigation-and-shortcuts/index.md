@@ -131,6 +131,27 @@ Markdown files build on the shared viewer shortcuts and add editor-specific form
 
 The Find and Replace panel shows the current match and the total number of matches. Use a button or shortcut to move between matches or replace them. The editor saves up to ten search terms and ten replacement values in this browser. In either field, press <kbd>Up</kbd> or <kbd>Down</kbd> to recall a value. Typing or closing the panel does not save a value. The panel reports invalid regular expressions without changing the document.
 
+## Bases
+
+In an [Obsidian base](../../view-and-edit-files/work-with-obsidian-bases/), you move from cell to cell, as in a spreadsheet.
+
+| Shortcut | What it does |
+| --- | --- |
+| Arrow keys | Move to the next cell. On a group title, <kbd>Left</kbd> and <kbd>Right</kbd> collapse and expand the group. |
+| <kbd>Home</kbd> / <kbd>End</kbd> | Go to the first or last cell of the row |
+| <kbd>Ctrl</kbd> + <kbd>Home</kbd> / <kbd>Ctrl</kbd> + <kbd>End</kbd> | Go to the first or last row |
+| <kbd>Enter</kbd> | Open the note, follow a link, edit a cell, or sort by a column |
+| <kbd>Shift</kbd> + <kbd>Enter</kbd> on a column title | Add the column to the sort order |
+| <kbd>F2</kbd> | Edit a cell, also if it contains a link |
+| <kbd>Space</kbd> | Change a checkbox |
+| <kbd>Tab</kbd> while editing | Save, and go to the next cell |
+| <kbd>Ctrl</kbd> + <kbd>Z</kbd> | Undo the last change of a cell |
+| <kbd>Ctrl</kbd> + <kbd>C</kbd> | Copy the text of a cell |
+| <kbd>Ctrl</kbd> + <kbd>F</kbd> | Search in the current view |
+| <kbd>Ctrl</kbd> + <kbd>R</kbd> | Read new and changed notes |
+| <kbd>Shift</kbd> + <kbd>F10</kbd> or the menu key | Open the menu of the row or column |
+| <kbd>Esc</kbd> | Clear the search, then close the base |
+
 ## Text Editor
 
 Find works even when the Text Editor is read-only, unless the file exceeds the editing size limit. Replace is available only while editing.

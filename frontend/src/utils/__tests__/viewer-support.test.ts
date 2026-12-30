@@ -105,6 +105,11 @@ describe("getCompatibleViewerIds", () => {
     expect(getCompatibleViewerIds("styles.css", "text/css")).toEqual(["text"]);
   });
 
+  it("opens Obsidian bases in the Base Viewer", () => {
+    expect(getCompatibleViewerIds("Projects.base", "application/octet-stream")).toEqual(["base"]);
+    expect(getCompatibleViewerIds("Projects.BASE", "")).toEqual(["base"]);
+  });
+
   it("does not route mp4 files to the Text Editor", () => {
     expect(getCompatibleViewerIds("clip.mp4", "video/mp4")).toEqual([]);
   });

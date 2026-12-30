@@ -2,7 +2,7 @@
 title = "Use Properties, Tags, and Links in Notes"
 +++
 
-Sambee works with the Markdown notes of other apps, such as Obsidian. You can see and add properties, reuse the tags you already have, and follow links from note to note. Sambee never changes the settings of an Obsidian vault.
+Sambee works with the Markdown notes of other apps, such as Obsidian. You can see and add properties, reuse the tags you already have, and follow links from note to note. To see and change the properties of many notes in one table, [open an Obsidian base](../work-with-obsidian-bases/). Sambee never changes the settings of an Obsidian vault.
 
 ## See and Add Properties
 
@@ -20,11 +20,11 @@ To add a property, tag, or alias, press <kbd>Ctrl</kbd> + <kbd>P</kbd> in the Ma
 
 The editor suggests tags, too: in the `tags` property, and in the text after `#` and one character.
 
-Suggestions come from all notes in the same Obsidian vault. This is the nearest folder above the note that contains an `.obsidian` folder. On the first use, Sambee reads the notes of the vault. You can enter a tag while this continues.
+Suggestions come from all notes in the same Obsidian vault. This is the nearest folder above the note that contains an `.obsidian` folder. On the first use, Sambee reads the notes of the vault. You can enter a tag while this continues. Outside a vault, Sambee suggests the tags of a folder after you [opened a base](../work-with-obsidian-bases/) in it.
 
 Suggestions aren't available in these cases, but you can always enter a tag:
 
-- The note isn't in a vault.
+- The note isn't in a vault, or in a folder where you opened a base.
 - The note is on a local drive of a Mac.
 - The note is on a local drive, and Sambee Companion doesn't run or is too old. Start or update it.
 
@@ -51,8 +51,8 @@ Links in a ZIP archive don't open. Extract the archive first.
 
 ## Note Data in Your Browser
 
-To show suggestions immediately, this browser stores the file names, properties, tags, and links of the notes in your vaults. It doesn't store the text of the notes.
+To show suggestions and bases immediately, this browser stores the file names, properties, tags, and links of the notes in your vaults, and in other folders where you opened a base. It doesn't store the text of the notes.
 
 The data stays in the browser after you sign out. Another Sambee account doesn't see it, but a person who uses the same browser profile can read it with developer tools. **On a shared computer, use a private window, or delete the data before you leave.**
 
-To delete it, open **Settings**, then **Account**, and choose **Clear stored note data**. Sambee also deletes the data of a vault that you didn't use for 30 days, and of a connection that you can't access anymore.
+To delete it, open **Settings**, then **Account**, and choose **Clear stored note data**. Sambee also deletes the data of a vault or folder that you didn't use for 30 days, and of a connection that you can't access anymore.

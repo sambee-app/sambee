@@ -1,3 +1,4 @@
+import type { BaseSessionRequest, BaseSessionResponse, UnsavedCell } from "./baseSession";
 import type { FileSuggestion } from "./noteFiles";
 import type { NoteIndexProblem, NoteIndexState } from "./noteIndexState";
 import type { NoteScanRoute } from "./noteScan";
@@ -29,24 +30,40 @@ export interface NoteIndexQueries {
   "find-linked": { request: NoteLocation & { target: string; missing?: string }; answer: LinkedFiles };
   /** `null` if there is no vault. */
   "suggest-files": { request: NoteLocation & { text: string }; answer: readonly FileSuggestion[] | null };
+  /** Files for a link in a cell. The base can also belong to a folder without a vault. */
+  "suggest-base-files": { request: { baseId: number; rowId: string; text: string }; answer: readonly FileSuggestion[] | null };
 }
 
 export type NoteIndexQuery = {
   [Type in keyof NoteIndexQueries]: { type: Type; requestId: number } & NoteIndexQueries[Type]["request"];
 }[keyof NoteIndexQueries];
 
+/** `text` is the content of the `.base` file. */
+export interface OpenBase extends NoteLocation {
+  text: string;
+  locale: string;
+  rebuild: boolean;
+  /** Values from a worker that stopped before they were saved. */
+  unsaved: readonly UnsavedCell[];
+}
+
 export type NoteIndexRequest =
   | { type: "start"; account: string }
   /** Sends the state of the vault around the file, and starts one update if there was none in this session. */
   | ({ type: "watch"; watchId: number } & NoteLocation)
   | { type: "unwatch"; watchId: number }
-  /** Sambee saved this note. */
-  | ({ type: "saved" } & NoteLocation)
+  /** Sambee saved or deleted this note. */
+  | ({ type: "note-changed" } & NoteLocation)
+  /** Opens a base, or updates an open one. Both start an update of the notes. */
+  | ({ type: "open-base"; baseId: number } & OpenBase)
+  | { type: "base"; baseId: number; request: BaseSessionRequest }
+  | { type: "close-base"; baseId: number }
   | { type: "prepared"; prepareId: number; request: { url: string; headers: Record<string, string> } | null }
   | NoteIndexQuery;
 
 export type NoteIndexResponse =
   | { type: "state"; watchId: number; state: NoteIndexState }
+  | { type: "base"; baseId: number; response: BaseSessionResponse }
   /** Only the page can sign requests. */
   | { type: "prepare"; prepareId: number; connectionId: string; route: NoteScanRoute }
   | { type: "answer"; requestId: number; answer: unknown }

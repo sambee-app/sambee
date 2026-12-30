@@ -13,7 +13,7 @@ vi.mock("../../../services/userSettingsStore", () => ({
   },
 }));
 
-import { getPreferredViewerId, getViewerAssociationKeys, setPreferredViewerId } from "../viewerPreferences";
+import { findViewerId, getPreferredViewerId, getViewerAssociationKeys, setPreferredViewerId } from "../viewerPreferences";
 
 describe("viewerPreferences", () => {
   beforeEach(() => {
@@ -39,6 +39,16 @@ describe("viewerPreferences", () => {
     associations.value = { "mime:application/pdf": "spreadsheet" };
 
     await expect(getPreferredViewerId("report.pdf", "application/pdf")).resolves.toBeNull();
+  });
+
+  it("finds the viewer for a linked file without a request", async () => {
+    await expect(findViewerId("Projects.base")).resolves.toBe("base");
+    await expect(findViewerId("Projects/Notes.md")).resolves.toBe("markdown");
+    await expect(findViewerId("clip.mp4")).resolves.toBeUndefined();
+
+    associations.value = { "ext:.base": "text" };
+    await expect(findViewerId("Projects.base")).resolves.toBe("text");
+    expect(refreshMock).not.toHaveBeenCalled();
   });
 
   it("commits both MIME and extension associations as one field", async () => {

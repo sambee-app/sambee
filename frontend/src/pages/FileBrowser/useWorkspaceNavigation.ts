@@ -8,7 +8,7 @@ import { publishMissingPhysicalFile } from "../../services/fileRecoveryEvents";
 import type { Connection } from "../../types";
 import { FileType } from "../../types";
 import { normalizePhysicalFileFailure } from "../../utils/apiErrors";
-import { getFileTypeByExtension } from "../../utils/FileTypeRegistry";
+import { getFileTypeByExtension, type ViewerId } from "../../utils/FileTypeRegistry";
 import { randomUuid } from "../../utils/randomUuid";
 import { type BrowserItem, physicalLocation, virtualItemHandle, virtualLocation } from "./contentProviders";
 import {
@@ -28,7 +28,9 @@ function isSameViewerOrigin(first: ViewerOrigin | undefined, second: ViewerOrigi
     first?.paneId === second?.paneId &&
     first?.tabId === second?.tabId &&
     first?.isSearch === second?.isSearch &&
-    first?.searchSessionId === second?.searchSessionId
+    first?.searchSessionId === second?.searchSessionId &&
+    first?.base?.connectionId === second?.base?.connectionId &&
+    first?.base?.path === second?.base?.path
   );
 }
 
@@ -40,6 +42,14 @@ const getLinkedHeading = (state: unknown): string | null => {
 };
 
 const UNKNOWN_MIME_TYPE = "application/octet-stream";
+
+const createViewInfo = (connectionId: string, path: string, viewerId: ViewerId) => ({
+  connectionId,
+  path,
+  viewerId,
+  mimeType: getFileTypeByExtension(path)?.mimeTypes[0] ?? UNKNOWN_MIME_TYPE,
+  sessionId: randomUuid(),
+});
 
 const getViewerIdentity = ({ file, viewerId, paneId }: ViewerRoute): string => JSON.stringify([file, viewerId, paneId]);
 
@@ -72,7 +82,8 @@ export function useWorkspaceNavigation({
   const navigate = useNavigate();
   const action = useNavigationType();
   const entries = useRef({ keys: [location.key], index: 0, current: location.key });
-  const pendingViewer = useRef<{ identity: string; info: ViewInfo; origin?: ViewerOrigin } | null>(null);
+  /** Without `info`, the viewer waits for the metadata of the file. */
+  const pendingViewer = useRef<{ identity: string; info?: ViewInfo; origin?: ViewerOrigin } | null>(null);
   const panes = useRef({ left, right });
   panes.current = { left, right };
   const [viewerError, setViewerError] = useState<unknown>(null);
@@ -260,7 +271,7 @@ export function useWorkspaceNavigation({
       return;
     }
     const origin = viewerOrigins.get(location.key);
-    if (cached?.identity === viewerIdentity) {
+    if (cached?.info && cached.identity === viewerIdentity) {
       applyViewer(paneId, { ...cached.info, origin });
       setViewerLoading(false);
       resolveViewerSelection(viewerIdentity);
@@ -291,6 +302,13 @@ export function useWorkspaceNavigation({
       resolvedRetry.current = retry;
       setResolvedViewerIdentity(viewerIdentity);
       if (cached && cached.identity !== viewerIdentity) resolveViewerSelection(viewerIdentity);
+      return;
+    }
+    if (viewer.viewerId === "base" && target) {
+      // A base reads its file itself. Thus, the return from a note does not wait for the server.
+      applyViewer(paneId, { ...createViewInfo(target.connectionId, path, viewer.viewerId), origin });
+      setViewerLoading(false);
+      resolveViewerSelection(viewerIdentity);
       return;
     }
     setViewerLoading(true);
@@ -370,8 +388,31 @@ export function useWorkspaceNavigation({
     return () => controller.abort();
   }, [viewerIdentity, location.key, viewerRequestRevision, ready, retry, connections, services]);
 
-  const closeViewer = (options?: { replace?: boolean }) =>
-    navigateRoute({ ...route, viewer: undefined }, { replace: options?.replace, flushSync: true });
+  /** The base to which Close returns. */
+  const returnTarget = ((): ViewerRoute | null => {
+    const base = viewerOrigin?.base;
+    const file = viewer && base && buildBrowseRouteTarget(base.connectionId, base.path, connections, null);
+    return file ? { file, paneId: viewer.paneId, viewerId: "base", mode: "view" } : null;
+  })();
+
+  const closeViewer = (options?: { replace?: boolean }) => {
+    if (returnTarget && viewerOrigin) {
+      pendingViewer.current = { identity: getViewerIdentity(returnTarget), origin: { ...viewerOrigin, base: undefined } };
+    }
+    navigateRoute({ ...route, viewer: returnTarget ?? undefined }, { replace: options?.replace, flushSync: true });
+  };
+
+  /** A file that a base opens gets the base as return target. All other files keep the origin of the current file. */
+  const originOfLinkedFile = (connectionId: string, path: string): ViewerOrigin | undefined => {
+    const base = viewer?.viewerId === "base" ? resolveBrowseRouteTarget(viewer.file, connections) : null;
+    // Another viewer for the same file replaces the base.
+    if (!viewer || !base || (base.connectionId === connectionId && base.path === path)) return undefined;
+    const pane = panes.current[viewer.paneId];
+    const tabId = pane.selectedTabIdRef.current;
+    // After a reload, the base has no origin.
+    const origin = viewerOrigin ?? { paneId: viewer.paneId, tabId, isSearch: pane.hasOpenSearchTab(tabId) };
+    return { ...origin, base: { connectionId: base.connectionId, path: base.path } };
+  };
 
   const focusListAfterClose = (paneId: PaneId) => {
     const closedKey = entries.current.current;
@@ -410,7 +451,8 @@ export function useWorkspaceNavigation({
         if (target) {
           navigateRoute({ ...route, viewer: { file: target, paneId, viewerId: "image", mode: "view" } }, { replace: true });
         } else {
-          pane.handleViewClose(path);
+          // The base takes the place of the deleted note immediately.
+          if (!returnTarget) pane.handleViewClose(path);
           closeViewer({ replace: true });
           closed = true;
         }
@@ -442,22 +484,15 @@ export function useWorkspaceNavigation({
       const target = viewer && buildBrowseRouteTarget(connectionId, path, connections, null);
       if (!target) return;
       const next: ViewerRoute = { file: target, paneId: viewer.paneId, viewerId, mode: "view" };
-      if (loaded) {
-        pendingViewer.current = {
-          identity: getViewerIdentity(next),
-          info: {
-            connectionId,
-            path,
-            viewerId,
-            mimeType: getFileTypeByExtension(path)?.mimeTypes[0] ?? UNKNOWN_MIME_TYPE,
-            fileSize: loaded.size,
-            fileModifiedAt: loaded.modifiedAt,
-            document: loaded.document,
-            ...panes.current[viewer.paneId].resolveViewerSource({ connectionId, path, viewerId }, viewerOrigin),
-            sessionId: randomUuid(),
-          },
-        };
-      }
+      const info = loaded && {
+        ...createViewInfo(connectionId, path, viewerId),
+        fileSize: loaded.size,
+        fileModifiedAt: loaded.modifiedAt,
+        document: loaded.document,
+        ...panes.current[viewer.paneId].resolveViewerSource({ connectionId, path, viewerId }, viewerOrigin),
+      };
+      const origin = originOfLinkedFile(connectionId, path);
+      if (info || origin) pendingViewer.current = { identity: getViewerIdentity(next), info, origin };
       navigateRoute({ ...route, viewer: next, settings: undefined }, { heading });
     },
     openLinkedFolder: (connectionId: string, path: string) => {

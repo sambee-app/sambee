@@ -2970,11 +2970,13 @@ export function useFileBrowserPane(config: UseFileBrowserPaneConfig): UseFileBro
       file: FileEntry,
       filePath: string,
       mimeType: string,
-      viewerId?: ViewerId,
+      requestedViewerId?: ViewerId,
       targetConnectionId = connectionIdRef.current,
       virtualSource?: VirtualItemHandle,
       noteCommand?: NoteCommandId
     ) => {
+      // Sambee cannot read the notes in an archive, so it shows a base from there as text.
+      const viewerId = virtualSource && requestedViewerId === "base" ? "text" : requestedViewerId;
       const viewerSessionId = createViewerSessionId();
       const activeSearchId = tabCollectionRef.current.sessions.get(activeTabIdRef.current)?.searchSessionId;
       const searchSessionId = file.browser_identity ? activeSearchId : undefined;

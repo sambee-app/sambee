@@ -2,7 +2,7 @@
 title = "Markdown Notes and the Note Cache"
 +++
 
-Properties, tag suggestions, and links between documents use the same facts about Markdown notes. This page shows how the browser gets, stores, and uses them. SMB connections and local drives use the same contract.
+Properties, tag suggestions, links between documents, and [Obsidian bases](../obsidian-bases/) use the same facts about Markdown notes. This page shows how the browser gets, stores, and uses them. SMB connections and local drives use the same contract.
 
 ## Components
 
@@ -62,7 +62,9 @@ An update does these steps:
 1. Save the records after each read request, so that a stopped update continues there.
 1. Remove the records of missing files, but only after a complete list.
 
-After a save in Sambee, the worker reads this one note again.
+After a save or a deletion in Sambee, the worker reads this one note again (`noteIndexClient.noteChanged`). If the note doesn't exist now, it removes the record.
+
+A base can use a folder without a vault. Such a folder is a scope like a vault, with its own entries. **Read all notes again** in a base deletes its stored records, and then reads all notes.
 
 | Event | Stored data |
 |---|---|
@@ -84,7 +86,7 @@ The worker can't use the page session. It asks the page to prepare each request 
 
 ## Tag Suggestions
 
-`useNoteSuggestions` starts one update in each page session, when a user opens **Add tag** or the editor. Suggestions come from memory and never wait for the server. `tagSuggestions.ts` contains the order and the rules for spelling. Sambee never scans a folder that isn't in a vault only for suggestions, because it can be a complete share.
+`useNoteSuggestions` starts one update in each page session, when a user opens **Add tag** or the editor. Suggestions come from memory and never wait for the server. `tagSuggestions.ts` contains the order and the rules for spelling. Sambee never scans a folder that isn't in a vault only for suggestions, because it can be a complete share. If the user opened a base there, suggestions use its scope.
 
 ## Links and Images
 
@@ -119,5 +121,6 @@ If the browser has no list of the vault yet, the second step finds a file in the
 
 ## Where to Continue
 
+- [Obsidian Bases](../obsidian-bases/) explains queries and the steps to save a cell.
 - [Keyboard Shortcuts and Command Model](../../frontend-architecture/keyboard-shortcuts-and-command-model/) explains the viewer commands.
 - [Viewer Architecture and Preview Contracts](../../frontend-architecture/viewer-architecture-and-preview-contracts/) explains the Markdown viewer and editor.

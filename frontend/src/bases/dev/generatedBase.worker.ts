@@ -1,28 +1,48 @@
-import { CellSaveQueue } from "../cellSaveQueue";
-import type { BaseResponse } from "../protocol";
-import { GeneratedBase, type PreviewRequest, type SaveMode } from "./generatedBase";
+import { CellSaves } from "../cellSaves";
+import type { BaseProblem, BaseResponse } from "../protocol";
+import { createStatus, GeneratedBase, type PreviewRequest, type PreviewResponse, type SaveMode } from "./generatedBase";
 
 /** A save on the demo share takes about 30 ms. */
-const SAVE_MS = { normal: 30, slow: 2_000, failing: 300 } as const satisfies Record<SaveMode, number>;
+const SAVE_MS = { normal: 30, slow: 1_500, locked: 300, changed: 300 } as const satisfies Record<SaveMode, number>;
 const PROGRESS_STEPS = 20;
+const STOPPED: BaseProblem = { kind: "stopped" };
 
-let options = { rows: 0, readingSeconds: 0 };
+let options = { rows: 0, readingSeconds: 0, locale: "en" };
 let base: GeneratedBase | null = null;
 let saveMode: SaveMode = "normal";
 /** Requests run one after another. They only need the memory, so they do not wait for saves. */
 let queue = Promise.resolve();
 
-const send = (response: BaseResponse) => postMessage(response);
+const send = (response: PreviewResponse) => postMessage(response);
 const wait = (milliseconds: number) => new Promise<void>((resolve) => setTimeout(resolve, milliseconds));
 
-const saves = new CellSaveQueue(
-  async () => {
+const saves = new CellSaves({
+  write: async ({ expected, replace }) => {
     const mode = saveMode;
     await wait(SAVE_MS[mode]);
-    if (mode === "failing") throw new Error("Preview: simulated failure");
+    if (mode === "locked") return { status: "failed", problem: { kind: "locked" } };
+    if (mode === "changed" && !replace) return { status: "failed", problem: { kind: "changed", value: "Changed" } };
+    return { status: "saved", replaced: expected, original: null };
   },
-  (requestIds, saved) => send({ type: saved ? "cell-saved" : "cell-save-failed", requestIds })
-);
+  onSaved: ({ requestIds, ...cell }) => {
+    base?.saved(cell);
+    send({ type: "cell-saved", requestIds });
+  },
+  onFailed: ({ requestIds, problem }) =>
+    send({
+      type: "cell-save-failed",
+      requestIds,
+      problem: problem.kind === "changed" ? { kind: "changed", value: { type: "text", value: String(problem.value) } } : problem,
+    }),
+});
+
+/** The generated base saves nothing, so the queue gets only the order of the edits. */
+function save(response: Extract<BaseResponse, { type: "cell-changed" }> | null | undefined): void {
+  if (!response) throw new Error("The edited cell does not exist.");
+  send(response);
+  const { requestId, rowId, columnId } = response;
+  if (requestId !== null) saves.add({ requestId, rowId, columnId, name: columnId, value: null, previous: null, outdated: false });
+}
 
 async function handle(request: PreviewRequest): Promise<void> {
   switch (request.type) {
@@ -30,17 +50,21 @@ async function handle(request: PreviewRequest): Promise<void> {
       options = request;
       return;
     case "open":
-      for (let step = 1; options.readingSeconds > 0 && step <= PROGRESS_STEPS; step += 1) {
-        send({ type: "progress", read: Math.round((options.rows * step) / PROGRESS_STEPS), total: options.rows });
-        await wait((options.readingSeconds * 1_000) / PROGRESS_STEPS);
+      if (!base) {
+        for (let step = 1; options.readingSeconds > 0 && step <= PROGRESS_STEPS; step += 1) {
+          send({ type: "status", status: createStatus(options.rows, Math.round((options.rows * step) / PROGRESS_STEPS), false) });
+          await wait((options.readingSeconds * 1_000) / PROGRESS_STEPS);
+        }
+        base = new GeneratedBase(options.rows, options.locale);
       }
-      base = new GeneratedBase(options.rows, request.locale);
       send(base.base);
+      send({ type: "status", status: createStatus(options.rows, options.rows, true) });
       return;
     case "query":
       if (base) send({ type: "result", requestId: request.requestId, result: base.run(request.query, request.revision) });
       return;
     case "refresh":
+    case "rebuild":
     case "preview-change": {
       const result = base?.changeRows();
       if (!result) throw new Error("There is no open base to refresh.");
@@ -50,12 +74,21 @@ async function handle(request: PreviewRequest): Promise<void> {
     case "preview-saves":
       saveMode = request.mode;
       return;
-    case "edit-cell": {
-      const changed = base?.edit(request.rowId, request.columnId, request.value);
-      if (!changed) throw new Error("The edited cell does not exist.");
-      send({ type: "cell-changed", requestId: request.requestId, ...changed });
-      saves.add(request);
-    }
+    case "preview-files":
+      send({ type: "preview-files", searchId: request.searchId, files: base?.suggestFiles(request.text) ?? [] });
+      return;
+    case "edit-cell":
+      save(base?.edit(request.requestId, request, request.value));
+      return;
+    case "undo-cell":
+      save(base?.undo(request.requestId, request.undoOf, request));
+      return;
+    case "retry-cell":
+      saves.retry(request, request);
+      return;
+    case "discard-cell":
+      saves.discard(request);
+      save(base?.discard(request));
   }
 }
 
@@ -65,6 +98,6 @@ self.onmessage = ({ data }: MessageEvent<PreviewRequest>) => {
     .catch((error: unknown) => {
       // A rejected queue would ignore all later requests.
       console.error("Preview: request failed", data.type, error);
-      send({ type: "failed" });
+      send({ type: "failed", requestId: null, problem: STOPPED });
     });
 };

@@ -20,7 +20,7 @@ const THEME = {
   tableHeaderText: "#000",
   textColor: "#000",
 };
-const suggestFiles = vi.fn(async (text: string) => [{ link: `${text}!`, name: text, folder: "F" }]);
+const suggestFiles = vi.fn(async (text: string) => [{ path: `F/${text}.md`, link: `${text}!`, name: text, folder: "F" }]);
 
 /** Asks all sources at the position of `|`, as the editor does. */
 async function complete(text: string): Promise<string[]> {

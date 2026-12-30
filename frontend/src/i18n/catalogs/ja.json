@@ -238,7 +238,7 @@
       "listing": "ノートを探しています...",
       "reading": "ノートを読み取り中: {{total}} 件中 {{read}} 件",
       "problems": {
-        "no-vault": "Sambee は Obsidian の保管庫でタグの候補を表示します。このファイルは保管庫にありません。",
+        "no-vault": "Sambee は Obsidian の保管庫と、ベースを開いたフォルダーでタグの候補を表示します。",
         "access-denied": "Sambee はこのファイルの上位フォルダーにアクセスできません。そのため、タグの候補を表示できません。",
         "companion-update": "ローカルドライブでタグの候補を表示するには、Sambee Companion を更新してください。",
         "platform-unsupported": "Mac のローカルドライブでは、タグの候補を利用できません。",
@@ -1726,7 +1726,8 @@
         "image": "画像ビューアー",
         "markdown": "Markdown ビューアー",
         "pdf": "PDF ビューアー",
-        "text": "テキストエディター"
+        "text": "テキストエディター",
+        "base": "ベースビューアー"
       }
     },
     "shortcuts": {
@@ -2330,7 +2331,8 @@
       "imageViewer": "画像ビューアーのショートカット",
       "markdownViewer": "Markdown ビューアーのショートカット",
       "markdownEditor": "Markdown エディターのショートカット",
-      "textEditor": "テキストエディターのショートカット"
+      "textEditor": "テキストエディターのショートカット",
+      "baseViewer": "ベースのショートカット"
     }
   },
   "systemHealth": {
@@ -2449,7 +2451,10 @@
     "tableLabel": "{{view}}の結果",
     "openView": "ビュー: {{name}}",
     "results_other": "{{scope}} に {{countText}} 件の結果",
-    "notes_other": "{{countText}} 件のノート",
+    "count_other": "{{countText}} 件の結果",
+    "connectionRoot": "接続全体",
+    "listing": "ノートを探しています",
+    "waiting": "別のベースがノートの読み込みを終えるのを待っています",
     "reading": "ノートを読み込み中: {{read}} / {{total}}",
     "updating": "更新中",
     "opening": "ベースを開いています",
@@ -2460,8 +2465,16 @@
     "searchLabel": "このビュー内を検索",
     "actions": {
       "openNote": "ノートを開く",
+      "openFile": "ファイルを開く",
+      "openLink": "{{name}} を開く",
+      "openAsText": "テキストとして開く",
+      "rebuild": "すべてのノートを再読み込み",
       "copyCell": "セルをコピー",
       "editCell": "セルを編集",
+      "useSavedValue": "保存済みの値を使用",
+      "keepMine": "自分の値を保持",
+      "updateCompanion": "ダウンロードを表示",
+      "continueReading": "続行",
       "collapseGroups": "すべてのグループを折りたたむ",
       "expandGroups": "すべてのグループを展開"
     },
@@ -2478,6 +2491,28 @@
       "unchecked": "いいえ",
       "error": "エラー",
       "errorDetails": "数式 {{formula}} にエラーがあります: {{message}}",
+      "errors": {
+        "unknown-field": "{{type}} には {{name}} という名前のフィールドがありません。",
+        "recursive-formula": "この数式は、直接または別の数式を通じて自分自身を使用しています。",
+        "not-negatable": "{{value}} の前にマイナス記号は使用できません。",
+        "list-index": "リスト内の位置は数値でなければなりません。{{type}} は使用できません。",
+        "object-key": "フィールドの名前はテキストでなければなりません。{{type}} は使用できません。",
+        "text-index": "テキスト内の位置は数値でなければなりません。{{type}} は使用できません。",
+        "no-index": "この値には {{index}} の部分がありません。",
+        "unknown-function": "{{name}} という名前の関数はありません。",
+        "unknown-method": "{{type}} には {{name}} という名前の関数がありません。",
+        "invalid-operator": "この演算子は {{left}} と {{right}} には使用できません。",
+        "too-few-arguments": "関数 {{name}} の括弧内の値が足りません。",
+        "too-many-arguments": "関数 {{name}} の括弧内の値が多すぎます。",
+        "argument-type": "関数 {{name}} には {{expected}} が必要ですが、{{type}} が渡されました。",
+        "number-from-type": "{{type}} は数値に変換できません。",
+        "number-from-text": "テキスト {{text}} は数値ではありません。",
+        "repeat-count": "テキストを {{value}} 回繰り返すことはできません。",
+        "fixed-digits": "小数点以下の桁数は 0 から 100 の範囲で指定してください。",
+        "not-supported": "Sambee は {{name}} に対応していません。",
+        "syntax": "数式が完成していないか、誤った位置に文字があります。",
+        "invalid-date": "結果が有効な日付ではありません。"
+      },
       "missingLink": "{{name}} は存在しません。",
       "empty": "空"
     },
@@ -2485,12 +2520,44 @@
       "label": "{{column}} を編集",
       "saving": "保存中",
       "saved": "保存しました: {{column}}",
-      "notSaved": "保存できませんでした: {{column}}",
+      "notSaved": "保存できませんでした: {{column}}。",
       "readOnlyFile": "{{column}} はファイルの情報です。ここでは変更できません。",
       "readOnlyFormula": "{{column}} は数式です。数式が使用するプロパティを変更してください。",
+      "readOnlyConnection": "ここにあるファイルを変更する権限がありません。",
+      "readOnlyValue": {
+        "nested": "{{column}} には入れ子になった値が含まれています。変更するには、ノートを開いてください。",
+        "lines": "{{column}} には複数の行が含まれています。変更するには、ノートを開いてください。"
+      },
+      "readOnlyRow": {
+        "not-a-note": "{{name}} はノートではないため、プロパティがありません。",
+        "unread": "{{name}} はまだ読み込まれていません。すべてのノートの読み込みが終わるまでお待ちください。",
+        "invalid-properties": "{{name}} のプロパティにエラーがあります。修正するには、ノートを開いてください。",
+        "not_found": "{{name}} は存在しなくなりました。ベースを更新してください。",
+        "access_denied": "{{name}} を読み取る権限がありません。",
+        "too_large": "{{name}} は 1 MiB を超えています。変更するには、ノートを開いてください。",
+        "not_utf8": "{{name}} の文字コードは UTF-8 ではありません。別のプログラムで変更してください。",
+        "unreadable": "{{name}} を読み取れませんでした。もう一度試すには、ベースを更新してください。"
+      },
+      "chooseType": "{{column}} の種類",
+      "undone": "{{name}} の {{column}} を元の値に戻しました。",
+      "undoHidden": "最後の変更は列 {{column}} にあります。元に戻すには、この列があるビューを開いてください。",
+      "moreFailed_other": "ほかに {{count}} 個のセルが保存されていません。",
+      "problems": {
+        "locked": "{{name}} は別の場所で編集中です。",
+        "changed": "{{name}} の {{column}} は現在 {{value}} です。",
+        "changedEmpty": "{{name}} の {{column}} には現在値がありません。",
+        "missing": "{{name}} はこのフォルダーに存在しなくなりました。",
+        "access-denied": "{{name}} を変更する権限がありません。",
+        "connection": "{{name}} の変更は保存されていません。接続が切断されました。",
+        "layout": "{{name}} のプロパティを安全に変更できません。編集するには、ノートを開いてください。"
+      },
       "invalidNumber": "{{column}} には数値が必要です。数値を入力するか、フィールドを空にしてください。",
       "invalidDate": "{{column}} の日付が不完全です。日付のすべての部分を入力するか、フィールドを空にしてください。",
       "noNote": "この名前のノートはありません"
+    },
+    "leave": {
+      "title": "変更を破棄しますか?",
+      "description_other": "{{count}} 個のセルを保存できませんでした。今テーブルを閉じると、新しい値は失われます。"
     },
     "group": {
       "empty": "値なし"
@@ -2500,13 +2567,92 @@
       "earliest": "最初:",
       "latest": "最後:",
       "sum": "合計:",
-      "checked": "チェック済み:"
+      "min": "最小:",
+      "max": "最大:",
+      "median": "中央値:",
+      "stddev": "標準偏差:",
+      "range": "範囲:",
+      "checked": "チェック済み:",
+      "unchecked": "未チェック:",
+      "empty": "空:",
+      "filled": "空ではない:",
+      "unique": "異なる値:",
+      "custom": "{{name}}:"
+    },
+    "facts": {
+      "name": "名前",
+      "file": "ファイル",
+      "basename": "拡張子なしの名前",
+      "fullname": "拡張子付きの名前",
+      "path": "パス",
+      "folder": "フォルダー",
+      "ext": "拡張子",
+      "size": "サイズ",
+      "ctime": "作成日時",
+      "mtime": "更新日時",
+      "tags": "すべてのタグ",
+      "links": "リンク",
+      "embeds": "埋め込みファイル",
+      "properties": "プロパティ"
     },
     "states": {
-      "openFailed": "このベースを開けませんでした。",
-      "updateFailed": "このベースを更新できませんでした。結果が古い可能性があります。",
+      "noNotes": "{{scope}} にノートはありません。",
+      "updateFailed": "このベースを更新できませんでした。これは {{time}} の結果です。",
+      "connectionLost": "接続が切断されました。これは {{time}} の結果です。",
+      "incomplete": "結果は不完全です。{{total}} 件中 {{read}} 件のノートを読み込みました。",
       "noMatches": "{{search}} に一致する結果はありません。",
       "filtered": "このビューのフィルターに一致するノートはありません。"
+    },
+    "problems": {
+      "file": {
+        "missing": "このベースは存在しなくなりました。移動または削除されています。",
+        "access-denied": "このベースを読み取る権限がありません。",
+        "connection": "このベースを読み取れませんでした。接続を確認してから、もう一度お試しください。"
+      },
+      "invalid": {
+        "syntax": "このベースの {{line}} 行目にエラーがあります。テキストが有効な YAML ではありません。",
+        "duplicate": "このベースの {{line}} 行目にエラーがあります。この設定が重複しています。",
+        "setting": "このベースの {{line}} 行目にエラーがあります。{{setting}} の値が正しくありません。",
+        "structure": "このベースの {{line}} 行目にエラーがあります。テキストに設定が含まれていません。"
+      },
+      "notSupported": "このビューは {{name}} を使用しています。Sambee はまだ対応していません。",
+      "syntax": "この式にエラーがあります: {{expression}}",
+      "slow": "この式の処理に時間がかかりすぎています: {{expression}}",
+      "stopped": "ベースの処理が途中で停止しました。もう一度お試しください。",
+      "notes": {
+        "no-vault": "このベースのフォルダーが見つかりません。フォルダーを更新してから、もう一度お試しください。",
+        "access-denied": "Sambee はフォルダー {{folder}} にアクセスできません。",
+        "access-lost": "この接続は利用できなくなりました。",
+        "not-found": "このベースのフォルダーは存在しなくなりました。移動または削除されています。",
+        "companion-update": "ローカルドライブのベースを開くには、Sambee Companion を更新してください。",
+        "platform-unsupported": "Mac のローカルドライブにあるベースは開けません。SMB 共有のベースは開けます。",
+        "companion-unavailable": "Sambee Companion が応答しません。起動してから、もう一度お試しください。",
+        "too-many-files": "このフォルダーのファイルが多すぎます。ベースをより小さなフォルダーに移動してください。",
+        "too-many-notes": "このフォルダーのノートが多すぎます。ベースをより小さなフォルダーに移動してください。",
+        "time-limit": "ノートの読み込みに時間がかかりすぎています。続行するには、もう一度お試しください。",
+        "connection": "ノートを読み取れませんでした。接続を確認してから、もう一度お試しください。"
+      }
+    },
+    "notices": {
+      "title": "この結果について",
+      "show": "詳細を表示: {{notice}}",
+      "otherLayoutTitle": "テーブルとして表示中",
+      "otherLayout": "Sambee はこのビューをテーブルとして表示します。Obsidian でのレイアウトは {{layout}} です。",
+      "limitTitle": "結果は不完全です",
+      "too-many-files": "Sambee が読み取れるファイルは {{limit}} 件までですが、このフォルダーにはそれより多くあります。ファイルの少ないフォルダーにベースを置いてください。Obsidian の保管庫では、Sambee は常に保管庫全体を読み取ります。",
+      "too-many-notes": "Sambee が読み取れるノートは {{limit}} 件までですが、このフォルダーにはそれより多くあります。ノートの少ないフォルダーにベースを置いてください。Obsidian の保管庫では、Sambee は常に保管庫全体を読み取ります。",
+      "incompleteNotes_other": "{{countText}} 件のノートがないか、不完全です。",
+      "deniedFolders_other": "Sambee は {{countText}} 個のフォルダーにアクセスできません。その中のノートは結果に含まれていません。",
+      "unsafeNames_other": "{{countText}} 個のファイルの名前を Sambee は使用できません。これらのファイルは結果に含まれていません。",
+      "more_other": "ほか {{countText}} 件",
+      "reasons": {
+        "invalid-properties": "プロパティにエラーがあります。",
+        "not_found": "ノートは存在しなくなりました。",
+        "access_denied": "ノートを読み取る権限がありません。",
+        "too_large": "ノートが 1 MiB を超えています。",
+        "not_utf8": "ノートの文字コードが UTF-8 ではありません。",
+        "unreadable": "ノートを読み取れませんでした。"
+      }
     },
     "shortcuts": {
       "nextRow": "次の行",

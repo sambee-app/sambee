@@ -1,4 +1,5 @@
 import { isLocalDrive } from "../services/localDriveIds";
+import { BaseSession } from "./baseSession";
 import { NoteCache } from "./noteCache";
 import { NoteIndex } from "./noteIndex";
 import type { NoteIndexQuery, NoteIndexRequest, NoteIndexResponse } from "./noteIndexProtocol";
@@ -8,10 +9,13 @@ const send = (response: NoteIndexResponse) => postMessage(response);
 const logError = (message: string, error: unknown) =>
   send({ type: "log", message, detail: error instanceof Error ? error.message : String(error) });
 
+type OpenBaseRequest = Extract<NoteIndexRequest, { type: "open-base" }>;
 type Prepared = Extract<NoteIndexRequest, { type: "prepared" }>["request"];
 const preparing = new Map<number, (request: Prepared) => void>();
 let lastPrepareId = 0;
 let index: NoteIndex | null = null;
+/** Open bases. They use the same numbers as the watches of the index. */
+const bases = new Map<number, { connectionId: string; session: BaseSession }>();
 
 function createSource(connectionId: string): NoteSource {
   return {
@@ -37,7 +41,35 @@ function answer(target: NoteIndex, query: NoteIndexQuery): Promise<unknown> {
       return target.findLinked(query);
     case "suggest-files":
       return target.suggestFiles(query);
+    case "suggest-base-files":
+      return Promise.resolve(bases.get(query.baseId)?.session.suggestFiles(query.rowId, query.text) ?? null);
   }
+}
+
+/** An error in one base must not stop the update of the notes. The page must not wait for an answer after an error. */
+function runForBase(baseId: number, action: () => void): void {
+  try {
+    action();
+  } catch (error) {
+    logError("A base could not be shown.", error);
+    send({ type: "base", baseId, response: { type: "evaluating", expression: null } });
+    send({ type: "base", baseId, response: { type: "failed", requestId: null, problem: { kind: "stopped" } } });
+  }
+}
+
+function openBase(target: NoteIndex, { baseId, connectionId, path, text, locale, rebuild, unsaved }: OpenBaseRequest): Promise<void> {
+  let base = bases.get(baseId);
+  if (!base) {
+    base = {
+      connectionId,
+      session: new BaseSession({ path, locale, send: (response) => send({ type: "base", baseId, response }) }),
+    };
+    bases.set(baseId, base);
+    base.session.restoreUnsaved(unsaved);
+  }
+  const { session } = base;
+  runForBase(baseId, () => session.setText(text));
+  return target.updateForBase(baseId, { connectionId, path }, { rebuild });
 }
 
 async function handle(request: NoteIndexRequest): Promise<void> {
@@ -46,7 +78,11 @@ async function handle(request: NoteIndexRequest): Promise<void> {
       account: request.account,
       cache: new NoteCache((error) => logError("The browser cannot store note data. Notes are read again after each start.", error)),
       createSource,
-      onState: (watchId, state) => send({ type: "state", watchId, state }),
+      onState: (watchId, state, scope) => {
+        const base = bases.get(watchId);
+        if (base) runForBase(watchId, () => base.session.setNotes(state, scope));
+        else send({ type: "state", watchId, state });
+      },
       onError: logError,
     });
     return;
@@ -57,8 +93,21 @@ async function handle(request: NoteIndexRequest): Promise<void> {
       return index.watch(request.watchId, request);
     case "unwatch":
       return index.unwatch(request.watchId);
-    case "saved":
-      return index.noteSaved(request);
+    case "note-changed":
+      await index.noteChanged(request);
+      for (const [baseId, { connectionId, session }] of bases) {
+        if (connectionId === request.connectionId) runForBase(baseId, () => session.noteRead(request.path));
+      }
+      return;
+    case "open-base":
+      return openBase(index, request);
+    case "base":
+      runForBase(request.baseId, () => bases.get(request.baseId)?.session.handle(request.request));
+      return;
+    case "close-base":
+      bases.delete(request.baseId);
+      index.unwatch(request.baseId);
+      return;
     case "prepared":
       preparing.get(request.prepareId)?.(request.request);
       preparing.delete(request.prepareId);

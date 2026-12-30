@@ -45,6 +45,12 @@ export function findWikiLinks(text: string): WikiLinkMatch[] {
   })).filter((link) => link.target !== "" || link.heading !== null);
 }
 
+/** The link, if the complete text is one link. */
+export function parseWholeWikiLink(text: string): WikiLink | null {
+  const [link] = findWikiLinks(text);
+  return link && !link.embed && link.from === 0 && link.to === text.length ? link : null;
+}
+
 export const wikiLinkText = ({ target, heading, alias }: WikiLink): string =>
   alias ?? [target, heading].filter(Boolean).join(target ? " > " : "");
 
