@@ -4,7 +4,14 @@ import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { API } from "typescript/sync";
 import { describe, expect, it } from "vitest";
-import { ciWorkerCount, expectedBrowserCases, validateBrowserCases } from "../../../scripts/ci-test-policy.mjs";
+import {
+  ciWorkerCount,
+  expectedBrowserCases,
+  type FullBrowserReport,
+  fullBrowserReportDirectory,
+  summarizeFullBrowserReport,
+  validateBrowserCases,
+} from "../../../scripts/ci-test-policy.mjs";
 
 describe("CI resource and browser policy", () => {
   it.each([
@@ -69,6 +76,57 @@ describe("CI resource and browser policy", () => {
     });
   }
   it("rejects unknown modes", () => expect(() => expectedBrowserCases("diagnostic")).toThrow("Unknown"));
+});
+
+describe("full browser run", () => {
+  const report = (stats: Partial<FullBrowserReport["stats"]>): FullBrowserReport => ({
+    stats: { expected: 0, unexpected: 0, skipped: 0, flaky: 0, ...stats },
+    suites: [],
+  });
+
+  it("keeps the reports of both parts separate and rejects unknown parts", () => {
+    expect(fullBrowserReportDirectory("functional")).not.toBe(fullBrowserReportDirectory("speed"));
+    expect(() => fullBrowserReportDirectory("fast")).toThrow("Use one of: functional, speed");
+  });
+
+  it("accepts a run in which every test passed", () => {
+    expect(summarizeFullBrowserReport(report({ expected: 2 }))).toEqual({ passed: 2, failed: 0, skipped: 0, unstable: [], errors: [] });
+  });
+
+  it.each([
+    ["failed", { expected: 2, unexpected: 1 }, "1 tests failed"],
+    ["skipped", { expected: 2, skipped: 1 }, "1 tests were skipped"],
+    ["missing", {}, "No test passed"],
+  ])("rejects a run with %s tests", (_label, stats, message) => {
+    expect(summarizeFullBrowserReport(report(stats)).errors.join()).toContain(message);
+  });
+
+  it("rejects a run with an error outside the tests", () => {
+    const { errors } = summarizeFullBrowserReport({ ...report({ expected: 1 }), errors: [{ message: "The dev server stopped" }] });
+    expect(errors).toEqual(["Playwright error: The dev server stopped"]);
+  });
+
+  it("names tests that passed only when repeated, without an error", () => {
+    const summary = summarizeFullBrowserReport({
+      ...report({ expected: 1, flaky: 1 }),
+      suites: [
+        {
+          title: "viewer.spec.ts",
+          suites: [
+            {
+              title: "toolbar",
+              specs: [
+                { title: "stays in place", tests: [{ projectName: "firefox", status: "flaky" }] },
+                { title: "keeps the focus", tests: [{ projectName: "firefox", status: "expected" }] },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+    expect(summary.unstable).toEqual(["firefox: viewer.spec.ts › toolbar › stays in place"]);
+    expect(summary.errors).toEqual([]);
+  });
 });
 
 describe("required frontend type correctness", () => {

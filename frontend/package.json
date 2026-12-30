@@ -29,6 +29,7 @@
     "test:e2e": "playwright test --project=chromium",
     "test:e2e:all": "playwright test",
     "test:browser:ci": "node scripts/run-browser-ci.mjs",
+    "test:browser:full": "node scripts/run-browser-full.mjs",
     "test:e2e:debug": "playwright test --project=chromium --headed --debug",
     "test:e2e:install": "playwright install chromium firefox",
     "test:changed": "vitest run --changed",

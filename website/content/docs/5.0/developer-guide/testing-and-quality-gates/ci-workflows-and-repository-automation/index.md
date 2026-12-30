@@ -27,6 +27,7 @@ Keep new names short, stable, and grouped by what the workflow does rather than 
 |---|---|---|
 | `CI: Test` | `.github/workflows/test.yml` | Runs the main backend, frontend, and companion validation suites. |
 | `CI: Lint` | `.github/workflows/lint.yml` | Runs repository lint and formatting checks across backend, frontend, and companion. |
+| `CI: Nightly Browser Tests` | `.github/workflows/browser-nightly.yml` | Runs every browser test in Chromium and Firefox each night. |
 | `CI: Check Backend Lockfiles` | `.github/workflows/check-backend-lockfiles.yml` | Verifies that committed backend lockfiles still match the reviewed requirement sources. |
 | `CI: Validate Docker Image` | `.github/workflows/docker-image-validate.yml` | Builds and smoke-tests the production container image on pull requests, pushes, and manual runs. |
 | `Release: Publish Docker Image` | `.github/workflows/docker-image-publish.yml` | Promotes an existing preview candidate onto release tags and the `stable` or `beta` channel, then signs the digest. |
@@ -73,9 +74,9 @@ The `backend-test` Docker target copies the same matrix file to its repository p
 
 The `frontend-checks` job runs in parallel with the shards. It checks version metadata and Tauri version alignment, checks TypeScript, and builds production assets with `npm run build:assets`. The asset command does not repeat the TypeScript check. The job then installs Playwright Chromium and Firefox with their Linux dependencies and runs `npm run test:browser:ci`. Both engines run on frontend pull requests, pushes, and manual dispatch.
 
-The browser command requires exactly 28 production cases. In each engine, six scenarios run at desktop and narrow widths, and two more check Markdown print-link formatting in light and dark modes. The width scenarios check real normalization and syntax workers, entity decoding, native selection, focus, heading links, search, regex replacement with undo and redo, exact saved content, and cleanup when a file closes and opens again. They also check that the Text and Markdown editors scroll horizontally to keep the caret visible when wrapping is off. Two development cases per engine exercise Vite's dependency-resolution path. Browser APIs and workers are real; backend responses are mocked at `http://localhost:3000/browse/smb/demo`. This isn't full-stack SMB E2E or evidence of physical printing, browser-menu Find, hardware IME, or assistive-technology behavior.
+The browser command requires exactly 42 production cases, 21 in each engine. Six scenarios run at desktop and narrow widths. Two cases check Markdown print-link formatting in light and dark modes, six check scroll positions in the file browser, and one checks that a new browser tab copies the open Sambee tabs. The width scenarios check real normalization and syntax workers, entity decoding, native selection, focus, heading links, search, regex replacement with undo and redo, exact saved content, and cleanup when a file closes and opens again. They also check that the Text and Markdown editors scroll horizontally to keep the caret visible when wrapping is off. Two development cases per engine exercise Vite's dependency-resolution path. Browser APIs and workers are real; backend responses are mocked at `http://localhost:3000/browse/smb/demo`. This isn't full-stack SMB E2E or evidence of physical printing, browser-menu Find, hardware IME, or assistive-technology behavior.
 
-The correctness reporter rejects missing, duplicate, skipped, failed, and retried cases. Browser cases run with one worker and no retries. Reports and retained failure traces/screenshots are uploaded for seven days. Timing budgets, profiling, heap measurements, alternate renderers, and repeated cache/performance matrices remain separate opt-in diagnostics.
+The correctness reporter rejects missing, duplicate, skipped, failed, and retried cases. Browser cases run with one worker and no retries. Reports and retained failure traces/screenshots are uploaded for seven days. Timing budgets, profiling, heap measurements, alternate renderers, and repeated cache/performance matrices remain separate opt-in diagnostics. [`CI: Nightly Browser Tests`](#ci-nightly-browser-tests) runs the browser tests that aren't part of this selection.
 
 `npm run typecheck` runs `tsc -b --noEmit` across the application, unit tests, Playwright tests, and Node configuration projects. Application code uses browser types. Unit tests add Vitest and Node types. The Playwright project uses Node and browser types because its tests run in Node and also evaluate code in the browser. The projects check nulls, indexed access, and unused code. The library declarations describe available APIs but do not provide runtime polyfills.
 
@@ -129,10 +130,30 @@ For frontend work, that usually means:
 - `cd frontend && npm run test:ci` for runner-aware Vitest concurrency
 - `cd frontend && npm run typecheck` for the complete strict compiler check
 - `cd frontend && npm run build` followed by `npm run test:browser:ci` for the exact production/development browser contract
+- `cd frontend && npm run build` followed by `npm run test:browser:full` for the same browser tests as the nightly run. Add `-- --project=firefox` to use only one browser.
 - `cd frontend && npm run test:e2e:install -- --with-deps` to install the matching browsers and Linux dependencies
 
 `./scripts/test` now includes a local companion Windows GNU target compatibility check.
 That check is intentionally a local validation aid, not part of the current `CI: Test` workflow contract.
+
+## CI: Nightly Browser Tests
+
+Pull requests run only a small selection of the browser tests, so that they get a quick answer. `CI: Nightly Browser Tests` runs all of them on `main` each night, with one job for Chromium and one for Firefox. You can also start it manually. It isn't a required check.
+
+A pull request starts this workflow only if it changes the workflow, the Playwright configuration, or the scripts that start the run. This gives such a change a trial run before the merge.
+
+Each job builds the production frontend and runs `npm run test:browser:full` in two parts:
+
+1. The functional tests run in parallel, with two workers on GitHub.
+2. The speed tests run one at a time, because parallel tests change the measured times.
+
+Production tests use the build in `dist/`. All other tests use the Vite dev server. No test needs a running backend.
+
+The speed tests record their times, but don't check limits: computers on GitHub vary too much. Compare the recorded times, or [check the limits locally](../../frontend-architecture/viewer-architecture-and-preview-contracts/#single-renderer-acceptance).
+
+A run fails if a test fails twice or is skipped. A test that passes only when it's repeated is listed as unstable in the run summary, but doesn't fail the run. Find the cause of a test that is listed often.
+
+Reports are available for 14 days, also for successful runs. They contain the recorded times. Failed tests add screenshots, and traces of the repeated attempt.
 
 ## CI: Lint
 

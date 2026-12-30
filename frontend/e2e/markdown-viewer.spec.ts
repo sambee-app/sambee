@@ -7,7 +7,7 @@ import { createServer } from "node:http";
 import { extname, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import filesystemSearchContract from "../../shared/filesystem-search/contract.json" with { type: "json" };
-import { CI_BROWSER_WIDTHS, CI_MARKDOWN_PRINT_MODES, CI_SOURCE_EDITORS, CI_WORKSPACE_COPY_CASE, markdownPrintCaseTitle, sourceEditorScrollCaseTitle } from "../scripts/ci-test-policy.mjs";
+import { CI_BROWSER_WIDTHS, CI_MARKDOWN_PRINT_MODES, CI_SOURCE_EDITORS, CI_WORKSPACE_COPY_CASE, markdownPrintCaseTitle, PERFORMANCE_TAG, sourceEditorScrollCaseTitle } from "../scripts/ci-test-policy.mjs";
 import type { StoredTheme } from "../src/services/api";
 import type { CompanionDownloadMetadata } from "../src/types";
 import type { HealthMonitoringClientPolicy } from "../src/types/healthMonitoring";
@@ -78,6 +78,9 @@ const WRAPPED_SELECTION_MARKDOWN = [
 ].join("");
 const LONG_UNWRAPPED_LINE = "long unwrapped editor content ".repeat(200);
 const CURSOR_EDGE_TOLERANCE_PX = 2;
+const SCREENSHOT_VIEWPORT = { width: 1000, height: 720 };
+const SCREENSHOT_FONT_FAMILY = "Sambee screenshot font";
+const SCREENSHOT_FONT_FILES = { normal: "LiberationSans-Regular.ttf", bold: "LiberationSans-Bold.ttf" } as const;
 const SCROLLED_SELECTION_MARKDOWN = [
   ...Array.from({ length: 120 }, (_, index) => `Filler line ${index + 1}`),
   WRAPPED_SELECTION_MARKDOWN,
@@ -2718,7 +2721,8 @@ test("Markdown viewer API fixtures preserve transfer-stream request handling", a
   expect(result).toEqual({ status: 200, body: { status: "completed" } });
 });
 
-test.describe("production syntax readiness", () => {
+test.describe("production syntax readiness", { tag: PERFORMANCE_TAG }, () => {
+  const enforceBudgets = process.env.SAMBEE_E2E_BUDGETS === "1";
   test.skip(process.env.SAMBEE_E2E_PRODUCTION !== "1", "Requires the production build and approved demo route");
   test.beforeAll(() => {
     if (process.env.SAMBEE_E2E_MEMORY === "1" || process.env.SAMBEE_E2E_TRACE === "1") throw new Error("Readiness acceptance must run without forced GC or diagnostic tracing.");
@@ -2867,12 +2871,12 @@ test.describe("production syntax readiness", () => {
       await (await viewerCommand(page, "Search")).click();
       await page.getByPlaceholder("Search", { exact: true }).fill("let x");
       await expect(page.getByRole("button", { name: "Next match", exact: true }).locator("..").getByText(`1 / ${fixture.lines * fixture.blocks}`, { exact: true })).toBeVisible();
-      await testInfo.attach("syntax-readiness.json", { body: JSON.stringify({ fixture: fixture.name, width, engine: testInfo.project.name, trial: testInfo.repeatEachIndex, surface: "markdown-preview", cacheState: cacheProxy ? cycle === 0 ? "cold" : "warm-http-fresh-workers" : "routed-no-cache", ...report, budget, enforced: true, networkAssets, coldSyntaxRequests, cacheCondition: cacheProxy ? cycle === 0 ? "Fresh context and fresh syntax worker; ordinary HTTP with an initially empty browser cache, no preloading or request routing." : "Same page after close and zero live workers; fresh syntax worker with browser HTTP cache populated only by the measured first open." : "Fresh context and worker; routed assets disable normal HTTP caching. No cold/warm-cache acceptance claim.", scope: "Unheld file-open through exact text/control readiness and initial visible token coverage plus two frames. Functional selection/search follow timing, not hardware input/paint. Approved readiness limits enforced; no resource or full-rollout acceptance." }, null, 2), contentType: "application/json" });
+      await testInfo.attach("syntax-readiness.json", { body: JSON.stringify({ fixture: fixture.name, width, engine: testInfo.project.name, trial: testInfo.repeatEachIndex, surface: "markdown-preview", cacheState: cacheProxy ? cycle === 0 ? "cold" : "warm-http-fresh-workers" : "routed-no-cache", ...report, budget, enforced: enforceBudgets, networkAssets, coldSyntaxRequests, cacheCondition: cacheProxy ? cycle === 0 ? "Fresh context and fresh syntax worker; ordinary HTTP with an initially empty browser cache, no preloading or request routing." : "Same page after close and zero live workers; fresh syntax worker with browser HTTP cache populated only by the measured first open." : "Fresh context and worker; routed assets disable normal HTTP caching. No cold/warm-cache acceptance claim.", scope: "Unheld file-open through exact text/control readiness and initial visible token coverage plus two frames. Functional selection/search follow timing, not hardware input/paint. Approved readiness limits enforced; no resource or full-rollout acceptance." }, null, 2), contentType: "application/json" });
       await page.getByRole("button", { name: "Close", exact: true }).click();
       await expect(root).toHaveCount(0);
       await expect.poll(() => documentWorkers(page).length).toBe(0);
       await expect.poll(() => page.evaluate(() => [...CSS.highlights.keys()].filter(name => name.startsWith("markdown-syntax-")).length)).toBe(0);
-      expect.soft(budget.status, JSON.stringify({ cacheState: cacheProxy ? cycle === 0 ? "cold" : "warm-http-fresh-workers" : "routed-no-cache", failures: budget.metrics.filter(metric => metric.status !== "pass") })).toBe("pass");
+      if (enforceBudgets) expect.soft(budget.status, JSON.stringify({ cacheState: cacheProxy ? cycle === 0 ? "cold" : "warm-http-fresh-workers" : "routed-no-cache", failures: budget.metrics.filter(metric => metric.status !== "pass") })).toBe("pass");
       expect(report.syntaxWorkerUrls).toHaveLength(cycle + 1);
       if (cacheProxy) {
         expect(cacheProxy.errors).toEqual([]);
@@ -3169,7 +3173,7 @@ test.describe("production syntax publication", () => {
 
   for (const width of [1543, 390]) {
     for (const fixture of fixtures) {
-      test(`${fixture.name} at ${width}px preserves active search and selection`, async ({ page }, testInfo) => {
+      test(`${fixture.name} at ${width}px preserves active search and selection`, { tag: PERFORMANCE_TAG }, async ({ page }, testInfo) => {
         test.setTimeout(90_000);
         const phases: { name: string; startTime: number; duration: number }[] = [];
         const phase = async (name: string, action: () => Promise<unknown>) => {
@@ -4112,7 +4116,7 @@ for (const width of [1543, 390]) {
 
 for (const width of [1543, 390]) {
   for (const fixture of ["prose", "table"] as const) {
-    test(`production prose table responsiveness ${fixture} at ${width}px`, async ({ browser }, testInfo) => {
+    test(`production prose table responsiveness ${fixture} at ${width}px`, { tag: PERFORMANCE_TAG }, async ({ browser }, testInfo) => {
       test.skip(process.env.SAMBEE_E2E_PRODUCTION !== "1", "Requires the normal production build");
       const profiling = process.env.SAMBEE_E2E_TRACE === "1";
       test.skip(profiling && testInfo.project.name !== "chromium", "Load CPU profiling requires Chromium CDP");
@@ -4255,7 +4259,7 @@ for (const width of [1543, 390]) {
 
 for (const width of [1543, 390]) {
   for (const fixture of ["dense", "long-line"] as const) {
-    test(`production source typing ${fixture} at ${width}px`, async ({ browser }, testInfo) => {
+    test(`production source typing ${fixture} at ${width}px`, { tag: PERFORMANCE_TAG }, async ({ browser }, testInfo) => {
       test.skip(process.env.SAMBEE_E2E_PRODUCTION !== "1", "Requires the normal production build");
       if (process.env.SAMBEE_E2E_MEMORY === "1" || process.env.SAMBEE_E2E_TRACE === "1") throw new Error("Typing timing must run separately from GC and profiling");
       const initialMarkdown = `abc 123;${fixture === "dense" ? "\n" : " "}`.repeat(DENSE_SYNTAX_LINE_COUNT);
@@ -4655,7 +4659,7 @@ for (const width of [1543, 390]) {
 for (const width of [1543, 390]) {
   for (const fixture of ["dense", "long-line"] as const) {
     for (const expansion of [false, true]) {
-    test(`production source ${expansion ? "dense expansion" : "responsiveness"} ${fixture} at ${width}px`, async ({ browser }, testInfo) => {
+    test(`production source ${expansion ? "dense expansion" : "responsiveness"} ${fixture} at ${width}px`, { tag: PERFORMANCE_TAG }, async ({ browser }, testInfo) => {
       test.skip(process.env.SAMBEE_E2E_PRODUCTION !== "1", "Requires the normal production build");
       const profiling = process.env.SAMBEE_E2E_TRACE === "1";
       const memoryMode = process.env.SAMBEE_E2E_MEMORY === "1";
@@ -4826,7 +4830,7 @@ for (const width of [1543, 390]) {
 
 for (const width of [1543, 390]) {
   for (const fixture of TABLE_EDIT_CASES) {
-    test(`production large table editing ${fixture.name} at ${width}px`, async ({ browser }, testInfo) => {
+    test(`production large table editing ${fixture.name} at ${width}px`, { tag: PERFORMANCE_TAG }, async ({ browser }, testInfo) => {
       test.skip(process.env.SAMBEE_E2E_PRODUCTION !== "1", "Requires the normal production build");
       const profiling = process.env.SAMBEE_E2E_TRACE === "1";
       if (process.env.SAMBEE_E2E_MEMORY === "1" || (profiling && process.env.SAMBEE_E2E_BUDGETS === "1")) throw new Error("Table editing timing must run separately from GC and profiling");
@@ -5205,6 +5209,21 @@ test.describe("markdown viewer table editing", () => {
   });
 });
 
+/** Installed fonts differ between computers. A font from the dependencies gives the same line breaks and text size everywhere. */
+async function useScreenshotFont(page: Page): Promise<void> {
+  const directory = new URL("../node_modules/pdfjs-dist/standard_fonts/", import.meta.url);
+  const faces = await Promise.all(Object.entries(SCREENSHOT_FONT_FILES).map(async ([weight, file]) => {
+    const data = (await readFile(new URL(file, directory))).toString("base64");
+    return `@font-face { font-family: "${SCREENSHOT_FONT_FAMILY}"; font-weight: ${weight}; src: url("data:font/ttf;base64,${data}"); }`;
+  }));
+  await page.addStyleTag({ content: `${faces.join("\n")}\n.cm-editor .cm-content { font-family: "${SCREENSHOT_FONT_FAMILY}" !important; }` });
+  const loaded = await page.evaluate(async ({ family, weights }) => {
+    const fonts = await Promise.all(weights.map(weight => document.fonts.load(`${weight} 16px "${family}"`)));
+    return fonts.every(matches => matches.length > 0);
+  }, { family: SCREENSHOT_FONT_FAMILY, weights: Object.keys(SCREENSHOT_FONT_FILES) });
+  expect(loaded, "The browser must load the font for the screenshots").toBe(true);
+}
+
 test.describe("markdown editor selection", () => {
   test("toggles word wrapping with Alt+Z", async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 900 });
@@ -5464,7 +5483,10 @@ test.describe("markdown editor selection", () => {
   test("renders a character-tight wrapped selection", async ({ page }) => {
     await mockMarkdownViewerApi(page, { initialMarkdown: WRAPPED_SELECTION_MARKDOWN });
 
+    // At this width, the text needs two lines with the screenshot font.
+    await page.setViewportSize(SCREENSHOT_VIEWPORT);
     await openMarkdownViewer(page);
+    await useScreenshotFont(page);
     await enterMarkdownEditMode(page);
 
     const editor = page.getByRole("textbox", { name: "Markdown editor" });

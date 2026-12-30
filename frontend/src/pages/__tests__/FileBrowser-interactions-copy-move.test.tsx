@@ -369,8 +369,11 @@ describe("Browser Component - Interactions", () => {
       await user.keyboard("{F6}");
       await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Move" }));
 
-      expect(await screen.findByText(kind === "file" ? retainedNotice : partialNotice)).toBeInTheDocument();
-      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+      // The notice moves from the closing dialog to the page as a new element. Do not keep the element from the dialog.
+      await waitFor(() => {
+        expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+        expect(screen.getByText(kind === "file" ? retainedNotice : partialNotice)).toBeInTheDocument();
+      });
       expect(screen.queryByText(privateDetail, { exact: false })).not.toBeInTheDocument();
       if (kind === "folder") {
         expect(api.createItem).toHaveBeenCalledOnce();

@@ -7,7 +7,7 @@
 
 The product code does not change. Pull requests do not become slower, except those that change the nightly run itself.
 
-Status: not started. Line numbers refer to commit `9ec9cead`.
+Status: stage 1 is implemented and waits for its trial run on GitHub. Stage 2 is postponed; the user decides later if it is necessary. Line numbers refer to commit `9ec9cead`.
 
 ## Measurements
 
@@ -40,7 +40,7 @@ Not measured: Firefox with parallel tests, Firefox without a backend, and any ru
 | Retries | The nightly run repeats a failed test one time. A test that passes only then is listed as unstable in the run summary, but does not fail the run. |
 | Parallel tests | Four workers locally, two on GitHub. Speed tests always run one at a time. |
 | Required check | The nightly run is not a required check for pull requests. `CI: Test` stays as it is. |
-| Branch | `Markdown-bases`, because the latest test fixes and screenshots are only there. |
+| Branch | `Browser-tests-run-nightly`. `Markdown-bases` with the latest test fixes and screenshots is merged. |
 
 ## Stage 1: Nightly Run
 
@@ -65,14 +65,14 @@ In [markdown-viewer.spec.ts](../frontend/e2e/markdown-viewer.spec.ts):
 
 ### 1.2 Playwright configuration
 
-In [playwright.config.ts](../frontend/playwright.config.ts), add the mode `SAMBEE_E2E_FULL=1`:
+In [playwright.config.ts](../frontend/playwright.config.ts), add the mode `SAMBEE_E2E_FULL`. Its value is `functional` or `speed` and selects one part of the run:
 
 - Start the dev server on port 3000, also when the production build is under test.
 - Use a test timeout of 30 s, as in the CI mode, and an `expect` timeout of 15 s. GitHub computers are slower than this one.
 - Save the HTML and JSON reports, screenshots, and traces in `test-results/full/`.
 - Stop with a clear message if this mode is combined with the CI, speed limit, memory, trace, or HTTP cache mode.
 
-For all modes except the CI mode, set `fullyParallel: true` and four workers. Use one worker if `SAMBEE_E2E_BUDGETS=1` is set. The CI mode keeps one worker, no retries, and its check of the 46 cases.
+For all modes except the CI mode, set `fullyParallel: true` and four workers. Use one worker in the speed, limit, and diagnostic runs. The CI mode keeps one worker, no retries, and its check of the 46 cases.
 
 Put the new numbers as named constants in [ci-test-policy.mjs](../frontend/scripts/ci-test-policy.mjs).
 
@@ -81,8 +81,8 @@ Put the new numbers as named constants in [ci-test-policy.mjs](../frontend/scrip
 Add `npm run test:browser:full` with the new script `frontend/scripts/run-browser-full.mjs`. The script does these steps:
 
 1. Stop if `dist/index.html` does not exist, and tell the user to run `npm run build:assets`.
-2. Run the functional tests in parallel (`--grep-invert @performance`).
-3. Run the speed tests with one worker (`--grep @performance`), also if step 2 failed.
+2. Run the functional tests in parallel (all tests without the tag `@performance`).
+3. Run the speed tests with one worker (tag `@performance`), also if step 2 failed.
 4. Fail if a test failed or was skipped. In this mode, a skipped test shows an error in the setup.
 5. Print the number of tests and the unstable tests, and write them to the GitHub run summary.
 
@@ -90,7 +90,7 @@ Move the common start code of [run-browser-ci.mjs](../frontend/scripts/run-brows
 
 ### 1.4 Fixed font for the screenshot test
 
-In the test at line 5464, load `LiberationSans-Regular.ttf` from the installed `pdfjs-dist` package before the editor opens. Then make the four reference screenshots again and look at each one.
+In the test at line 5464, load `LiberationSans-Regular.ttf` from the installed `pdfjs-dist` package before the editor opens. Use a fixed window width of 1,000 px, because the text needs two lines. Then make the four reference screenshots again and look at each one.
 
 ### 1.5 Workflow
 
@@ -98,7 +98,7 @@ Add `.github/workflows/browser-nightly.yml` with the name `CI: Nightly Browser T
 
 - **Start:** each night at 02:07 UTC, manually, and for pull requests that change this workflow, the Playwright configuration, or the scripts of 1.3
 - **Jobs:** one for Chromium and one for Firefox, with `fail-fast: false` and a limit of 60 minutes
-- **Steps:** the same as in `frontend-checks` of [test.yml](../.github/workflows/test.yml): checkout, version check, Node 24, `npm ci`, `build:assets`, and browser installation. Then run `npm run test:browser:full -- --project=<browser>`.
+- **Steps:** the same as in `frontend-checks` of [test.yml](../.github/workflows/test.yml): checkout, Node 24, `npm ci`, `build:assets`, and browser installation. Then run `npm run test:browser:full -- --project=<browser>`.
 - **Reports:** upload `test-results/full/` for 14 days after each run, also after a success. The recorded times are then available. Traces exist only for repeated tests.
 - **Safety:** `contents: read` only, the same pinned actions as in the other workflows, and cancellation of older runs of the same pull request
 
