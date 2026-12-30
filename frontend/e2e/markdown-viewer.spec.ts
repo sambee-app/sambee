@@ -11,6 +11,7 @@ import { CI_BROWSER_WIDTHS, CI_MARKDOWN_PRINT_MODES, CI_SOURCE_EDITORS, CI_WORKS
 import type { StoredTheme } from "../src/services/api";
 import type { CompanionDownloadMetadata } from "../src/types";
 import type { HealthMonitoringClientPolicy } from "../src/types/healthMonitoring";
+import { FILE_REVISION_HEADER } from "../src/services/fileRevision";
 import { editableDefinition } from "../src/theme/themeDefinition";
 import { builtInThemes } from "../src/theme/themes";
 import { MARKDOWN_HEADING_ID_PREFIX } from "../src/utils/markdownHeadingLinks";
@@ -240,6 +241,8 @@ test("keeps stacked search rows and keyboard focus aligned when a desktop pane r
 
 function createMarkdownViewerApiHandler({ initialMarkdown, filePath = DEMO_PATH, additionalFilePaths = [], mimeType = (path) => path.endsWith(".md") ? "text/markdown" : "text/plain", themeId = () => "sambee-light", wordWrapEnabled, userRole = "admin", accessMode = "read_write", includeDirectory, includeZip, existingFilePaths, onUploadBody }: MockMarkdownViewerApiOptions): (route: ViewerApiRoute) => Promise<void> {
   let currentMarkdown = initialMarkdown;
+  // Without a revision, the viewer reads the full file again each time the window gets the focus.
+  let revision = 1;
   let currentWordWrap = wordWrapEnabled ?? null;
 
   return async (route) => {
@@ -440,7 +443,7 @@ function createMarkdownViewerApiHandler({ initialMarkdown, filePath = DEMO_PATH,
       (existingFilePaths?.includes(url.searchParams.get("path") ?? "") || (includeZip && url.searchParams.get("path") === DEMO_ARCHIVE))
     ) {
       const path = url.searchParams.get("path")!;
-      await fulfillJson(route, { name: path, path, type: "file", size: path === DEMO_ARCHIVE ? 512 : 5, is_readable: true, modified_at: "2026-04-12T12:00:00Z" });
+      await fulfillJson(route, { name: path, path, type: "file", size: path === DEMO_ARCHIVE ? 512 : 5, is_readable: true, modified_at: "2026-04-12T12:00:00Z", revision: String(revision) });
       return;
     }
 
@@ -453,6 +456,7 @@ function createMarkdownViewerApiHandler({ initialMarkdown, filePath = DEMO_PATH,
       await route.fulfill({
         status: 200,
         contentType: "text/markdown; charset=utf-8",
+        headers: { [FILE_REVISION_HEADER]: String(revision) },
         body: currentMarkdown,
       });
       return;
@@ -489,12 +493,13 @@ function createMarkdownViewerApiHandler({ initialMarkdown, filePath = DEMO_PATH,
       const uploadBody = request.postDataBuffer()?.toString("utf8") ?? "";
       onUploadBody?.(uploadBody, (markdown) => {
         currentMarkdown = markdown;
+        revision += 1;
       });
 
       await route.fulfill({
         status: 200,
         contentType: "application/json",
-        body: JSON.stringify({ path: filePath }),
+        body: JSON.stringify({ path: filePath, revision: String(revision) }),
       });
       return;
     }
@@ -3704,6 +3709,8 @@ for (const layout of ["desktop", "compact"] as const) {
       await fulfillJson(route, { detail: "Download intentionally blocked in E2E" }, 503);
     });
     await page.goto("/browse/smb/demo");
+    // Ctrl+A selects only the items that are already in the list.
+    await expect(page.getByRole("button", { name: `File: ${DEMO_PATH}` })).toBeVisible();
     await page.getByTestId("file-list-container").focus();
     await page.keyboard.press("Control+a");
     const downloadRequest = page.waitForRequest((request) =>

@@ -130,6 +130,11 @@ In Chromium, 34 of the 236 functional tests failed, for three different reasons:
 | 1 table search test | The editor removes its screen reader message after 200 ms. A slow computer looks too late. | The test records all messages. |
 | 1 selection test | The stored screenshot depends on the text rendering of the computer. | See 1.4. |
 
+Local runs on a slow configuration then found two more unstable tests:
+
+- The ZIP download of a selection pressed Ctrl+A before the file list was loaded. The test now waits for the files.
+- The syntax theme test failed if one step took more than 300 ms. The viewer then checks the file for changes, and it read the full file again because the test server reported no file version. The test server now reports the version, as the real server does.
+
 The Firefox job also failed. Its log was not available for this analysis.
 
 ## Stage 2: Split of the Test File
