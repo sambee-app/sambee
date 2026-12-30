@@ -475,6 +475,7 @@ function createMarkdownViewerApiHandler({ initialMarkdown, filePath = DEMO_PATH,
         locked_at: "2026-04-12T12:00:00Z",
          lock_capability: "test-lock-capability",
          operation_id: "test-operation-1",
+        revision: String(revision),
       });
       return;
     }
