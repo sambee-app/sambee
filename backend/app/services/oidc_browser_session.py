@@ -364,6 +364,10 @@ def revoke_expired_pending_browser_sessions(session: Session, *, now: datetime |
 
 
 def revoke_browser_session(browser_session: OidcBrowserSession, *, reason: str, now: datetime | None = None) -> None:
+    """Revoke a session and keep the first reason, which decides whether the browser needs a new IdP sign-in."""
+
+    if browser_session.status == OidcBrowserSessionStatus.REVOKED:
+        return
     browser_session.status = OidcBrowserSessionStatus.REVOKED
     browser_session.revoked_at = now or _utc_now()
     browser_session.revocation_reason = reason
@@ -371,6 +375,10 @@ def revoke_browser_session(browser_session: OidcBrowserSession, *, reason: str, 
 
 
 def mark_refresh_uncertain(browser_session: OidcBrowserSession, *, now: datetime | None = None) -> None:
+    """Record an unknown refresh result, but never reactivate a session that was revoked in the meantime."""
+
+    if browser_session.status == OidcBrowserSessionStatus.REVOKED:
+        return
     browser_session.status = OidcBrowserSessionStatus.REFRESH_UNCERTAIN
     browser_session.refresh_lease_until = None
     browser_session.revocation_reason = "refresh_outcome_uncertain"

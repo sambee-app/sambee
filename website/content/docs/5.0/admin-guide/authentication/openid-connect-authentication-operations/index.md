@@ -36,7 +36,7 @@ Users can open **Settings** > **Account** to review their current session and ot
 
 Revocation immediately invalidates API tokens issued for the affected browser sessions. After **Revoke**, the affected browser needs a new sign-in at the identity provider, even if the user is still signed in there.
 
-Revocation does not sign the user out of the identity provider itself. If a device is lost or stolen, also end its session at the identity provider. Sambee recognizes a revoked browser only by its session cookie, so it can't require a new sign-in once that cookie is deleted.
+Revocation does not sign the user out of the identity provider itself. If a device is lost or stolen, also end its session at the identity provider. Sambee recognizes a revoked browser only by its session cookie, so it can't require a new sign-in once that cookie is gone. This happens when the cookie expires (after 8 hours by default for sessions without a refresh token), or when someone deletes it, for example by selecting **Sign out** in the revoked browser.
 
 ## Manage Account Mappings
 

@@ -46,9 +46,11 @@ To add a tag to a note, you had to write YAML and remember how you spelled the t
 
 You no longer need to remember the shortcuts of a viewer. Press <kbd>Ctrl</kbd> + <kbd>P</kbd> in the Markdown, text, image, or PDF viewer, and type what you want to do.
 
-## Sign In with OpenID Connect Without Repeated Password Prompts
+## OIDC: Sign In Without Unnecessary Password Prompts
 
-If your OIDC session in Sambee ended early, for example after a few days away, you had to enter your password at the identity provider, even if you were still signed in there. With Authelia, this could even lock you out: it rejected the correct password every time, until you deleted Sambee's cookie. Sambee now uses your existing sign-in, so you get back to your files without entering your password. A browser you ended with **Revoke** still needs a new sign-in. See [when users need their password again](../../../admin-guide/authentication/openid-connect-authentication-operations/#when-users-need-their-password-again).
+When Sambee couldn't renew your session, for example because the refresh token had expired, you had to re-enter your password at the OIDC identity provider, even if your single sign-on (SSO) session there was still active. With Authelia, this sign-in failed despite the correct password, and you were locked out. Sambee now uses your active SSO session, so you can sign in again without your password.
+
+For security, you still have to authenticate again in a browser whose session you ended with **Revoke**, or when your last sign-in at the identity provider is older than the interactive sign-in interval (30 days by default). See [when users need their password again](../../../admin-guide/authentication/openid-connect-authentication-operations/#when-users-need-their-password-again).
 
 ## Get File Search Results Sooner on SMB Shares
 
