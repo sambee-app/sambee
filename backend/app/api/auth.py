@@ -62,18 +62,19 @@ from app.services.authentication_config import (
 from app.services.authentication_rate_limit import RateLimitDecision, authentication_rate_limiter, resolve_source_ip
 from app.services.oidc_browser_session import (
     OIDC_BROWSER_SESSION_COOKIE_NAME,
+    USER_REVOKED_SESSION_REASON,
     OidcBrowserSessionError,
     OidcBrowserSessionErrorCode,
     OidcRefreshLeaseState,
     acquire_refresh_lease,
     activate_pending_browser_session,
     browser_session_cookie_expiry,
-    browser_session_policy_expiry,
     build_cookie_value,
     create_pending_browser_session,
     get_browser_session_for_cookie,
     mark_refresh_uncertain,
     release_refresh_lease,
+    requires_interactive_reauthentication,
     resolve_browser_session,
     revoke_browser_session,
     revoke_expired_pending_browser_sessions,
@@ -495,10 +496,7 @@ async def oidc_authorize(
                 session,
                 cookie_value=request.cookies.get(OIDC_BROWSER_SESSION_COOKIE_NAME),
             )
-            interactive_reauthentication_required = (
-                existing_browser_session.status != OidcBrowserSessionStatus.ACTIVE
-                or browser_session_policy_expiry(existing_browser_session, configuration) <= datetime.now(timezone.utc)
-            )
+            interactive_reauthentication_required = requires_interactive_reauthentication(existing_browser_session)
         except OidcBrowserSessionError:
             pass
         cipher = get_oidc_secret_cipher()
@@ -523,7 +521,7 @@ async def oidc_authorize(
             state=started.state,
             nonce=started.nonce,
             code_verifier=started.code_verifier,
-            max_age=0 if interactive_reauthentication_required else configuration.interactive_reauthentication_max_age_days * 24 * 60 * 60,
+            max_age=configuration.interactive_reauthentication_max_age_days * 24 * 60 * 60,
             prompt="login" if interactive_reauthentication_required else None,
         )
         write_audit_event(
@@ -752,7 +750,11 @@ async def oidc_exchange(
             flow_cipher=get_oidc_secret_cipher(),
         )
         validate_browser_session(session, browser_session=browser_session)
-        if previous_browser_session is not None and previous_browser_session.id != browser_session.id:
+        if (
+            previous_browser_session is not None
+            and previous_browser_session.id != browser_session.id
+            and previous_browser_session.status != OidcBrowserSessionStatus.REVOKED
+        ):
             revoke_browser_session(previous_browser_session, reason="replaced_by_new_login")
             write_audit_event(
                 session,
@@ -1115,7 +1117,7 @@ async def revoke_oidc_browser_session(
         session,
         current_user=current_user,
         target_ids={browser_session_id},
-        reason="user_revoked_session",
+        reason=USER_REVOKED_SESSION_REASON,
     )
     response = _token_response(result.model_dump(mode="json"))
     if getattr(request.state, "clear_oidc_browser_session_cookie", False):

@@ -28,6 +28,7 @@ OIDC_NO_REFRESH_MIN_HOURS = 1
 OIDC_NO_REFRESH_MAX_HOURS = 24
 OIDC_REFRESH_LEASE_SECONDS = 45
 USER_AGENT_CLASSIFICATION_MAX_LENGTH = 512
+USER_REVOKED_SESSION_REASON = "user_revoked_session"
 _OIDC_BROWSER_SESSION_TABLE = SQLModel.metadata.tables["oidcbrowsersession"]
 
 
@@ -98,6 +99,16 @@ def browser_session_policy_expiry(browser_session: OidcBrowserSession, configura
     if browser_session.capability == OidcSessionCapability.REAUTHORIZATION_ONLY:
         return min(idp_deadline, _as_utc(browser_session.created_at) + timedelta(hours=_no_refresh_limit_hours(configuration)))
     return idp_deadline
+
+
+def requires_interactive_reauthentication(browser_session: OidcBrowserSession) -> bool:
+    """Return whether the user explicitly withdrew trust from this browser.
+
+    Other ended sessions may reuse the IdP's SSO session. The requested ``max_age``
+    already limits the age of that sign-in.
+    """
+
+    return browser_session.status == OidcBrowserSessionStatus.REVOKED and browser_session.revocation_reason == USER_REVOKED_SESSION_REASON
 
 
 def _no_refresh_limit_hours(configuration: OidcProviderConfiguration) -> int:

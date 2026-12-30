@@ -46,6 +46,10 @@ To add a tag to a note, you had to write YAML and remember how you spelled the t
 
 You no longer need to remember the shortcuts of a viewer. Press <kbd>Ctrl</kbd> + <kbd>P</kbd> in the Markdown, text, image, or PDF viewer, and type what you want to do.
 
+## Sign In with OpenID Connect Without Repeated Password Prompts
+
+If your OIDC session in Sambee ended early, for example after a few days away, you had to enter your password at the identity provider, even if you were still signed in there. With Authelia, this could even lock you out: it rejected the correct password every time, until you deleted Sambee's cookie. Sambee now uses your existing sign-in, so you get back to your files without entering your password. A browser you ended with **Revoke** still needs a new sign-in. See [when users need their password again](../../../admin-guide/authentication/openid-connect-authentication-operations/#when-users-need-their-password-again).
+
 ## Get File Search Results Sooner on SMB Shares
 
 [File Search](../../../user-guide/find-and-browse-files/smart-navigation-and-the-quick-bar/#find-files-with-file-search) now needs far fewer requests for each folder. The difference is largest for shares with many nested folders, and if you connect over a VPN or another slow network. In our test with 5,000 files in 121 folders, a complete search took less than half a second instead of about two and a half seconds. Also, other apps can now rename or delete a ZIP file while Sambee searches in it.
