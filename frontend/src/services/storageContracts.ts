@@ -1,5 +1,6 @@
 import type { ArchiveDirectoryListing, Connection, DirectoryListing, FileInfo } from "../types";
 import type { TransferErrorCategory } from "./crossBackendTransferContract";
+import type { FileRevision } from "./fileRevision";
 
 export type StorageTarget = { kind: "smb"; connectionId: string } | { kind: "local"; driveId: string };
 
@@ -90,6 +91,8 @@ export interface StorageListOptions extends StorageDispatchOptions {
 
 export interface StorageRequestOptions extends StorageDispatchOptions {
   download?: boolean;
+  /** Receives the version of the file that the content belongs to. An older Companion does not report it. */
+  onRevision?: (revision: FileRevision) => void;
 }
 
 export interface WriteFileRequest {
@@ -111,12 +114,21 @@ export class ExpiredEditLockError extends Error {
 export interface StorageTextWriteOptions {
   mimeType?: string;
   reacquireExpiredLock?: boolean;
+  /** Fail with a `FileChangedError` if the file has a different version. */
+  expectedRevision?: FileRevision | null;
+}
+
+export interface StorageTextWriteResult {
+  /** The version of the saved file, or `null` if it is unknown. */
+  revision: FileRevision | null;
 }
 
 export interface StorageEditSession {
+  /** The version of the file at the start of the session, or `null` if it is unknown. */
+  readonly revision: FileRevision | null;
   heartbeat(): Promise<void>;
   /** Writes the editor content, recreating the target when it was deleted during the edit session. */
-  writeText(content: string, options?: StorageTextWriteOptions): Promise<void>;
+  writeText(content: string, options?: StorageTextWriteOptions): Promise<StorageTextWriteResult>;
   release(): Promise<void>;
 }
 

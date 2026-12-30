@@ -74,15 +74,17 @@ it("runs only a limited number of tasks at the same time", async () => {
 
 describe("links and images in the Markdown viewer", () => {
   const onOpenFile = vi.fn();
+  const missing = (path: string) =>
+    Object.assign(new Error(path), { isAxiosError: true, response: { status: 404, data: { detail: { code: "item_not_found" } } } });
   const existing = new Set<string>();
   const query = vi.spyOn(noteIndexClient, "query");
-  const answer = (linked: LinkedFiles) => query.mockResolvedValue(linked as never);
+  /** `known` is the stored list of the vault. */
+  const answer = (linked: LinkedFiles, known: readonly string[] | null = null) =>
+    query.mockImplementation(async (type) => (type === "find-known" ? known : linked) as never);
 
   beforeEach(() => {
     vi.clearAllMocks();
     existing.clear();
-    const missing = (path: string) =>
-      Object.assign(new Error(path), { isAxiosError: true, response: { status: 404, data: { detail: { code: "item_not_found" } } } });
     vi.spyOn(apiService, "getFileInfo").mockImplementation(async (_connection, path) => {
       if (!existing.has(path)) throw missing(path);
       return { name: path, path, type: FileType.FILE, is_readable: true, is_hidden: false };
@@ -96,7 +98,10 @@ describe("links and images in the Markdown viewer", () => {
   });
 
   async function open(text: string) {
-    vi.spyOn(apiService, "getFileContent").mockResolvedValue(text);
+    vi.spyOn(apiService, "getFileContent").mockImplementation(async (_connection, path) => {
+      if (path !== DOCUMENT && !existing.has(path)) throw missing(path);
+      return path === DOCUMENT ? text : path;
+    });
     const view = render(
       <SambeeThemeProvider>
         <ContentProviderRegistryContext.Provider value={createStorageBackedTestContentProviderRegistry()}>
@@ -118,12 +123,19 @@ describe("links and images in the Markdown viewer", () => {
     const { user } = await open("Start [there](../B%20c.md#Part)");
     await user.click(screen.getByRole("link", { name: "there" }));
     await waitFor(() =>
-      expect(onOpenFile).toHaveBeenCalledWith({ connectionId: "conn1", path: "Vault/B c.md", viewerId: "markdown", heading: "Part" })
+      expect(onOpenFile).toHaveBeenCalledWith({
+        connectionId: "conn1",
+        path: "Vault/B c.md",
+        viewerId: "markdown",
+        heading: "Part",
+        loaded: { document: expect.objectContaining({ text: "Vault/B c.md" }), size: undefined, modifiedAt: undefined },
+      })
     );
     expect(query).not.toHaveBeenCalled();
   });
 
   it("finds a note by its name in the vault, also from a property", async () => {
+    existing.add("Vault/Other/B.md");
     answer({ status: "found", paths: ["Vault/Other/B.md"] });
     const { user } = await open('---\nsee: "[[B]]"\n---\nStart [[B#Part|text]] `[[code]]`');
     expect(screen.queryByRole("link", { name: "code" })).toBeNull();
@@ -133,7 +145,23 @@ describe("links and images in the Markdown viewer", () => {
     await waitFor(() => expect(onOpenFile).toHaveBeenLastCalledWith(expect.objectContaining({ heading: "Part" })));
   });
 
+  it("opens a known note with its text only, and looks again if the note moved", async () => {
+    existing.add("Vault/Other/B.md");
+    answer({ status: "found", paths: ["Vault/Moved/B.md"] }, ["Vault/Other/B.md"]);
+    const { user } = await open("Start [[B]]");
+    await user.click(screen.getByRole("link", { name: "B" }));
+    await waitFor(() => expect(onOpenFile).toHaveBeenCalledWith(expect.objectContaining({ path: "Vault/Other/B.md" })));
+    expect(apiService.getFileInfo).toHaveBeenCalledTimes(1);
+
+    existing.clear();
+    existing.add("Vault/Moved/B.md");
+    await user.click(screen.getByRole("link", { name: "B" }));
+    await waitFor(() => expect(onOpenFile).toHaveBeenLastCalledWith(expect.objectContaining({ path: "Vault/Moved/B.md" })));
+    expect(query).toHaveBeenLastCalledWith("find-linked", expect.objectContaining({ missing: "Vault/Other/B.md" }));
+  });
+
   it("lets the user select one of several files", async () => {
+    existing.add("Vault/2/B.md");
     answer({ status: "found", paths: ["Vault/1/B.md", "Vault/2/B.md"] });
     const { user } = await open("Start [[B]]");
     await user.click(screen.getByRole("link", { name: "B" }));

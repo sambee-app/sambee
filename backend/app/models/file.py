@@ -26,6 +26,12 @@ class FileInfo(BaseModel):
     is_hidden: bool = False
 
 
+class FileDetails(FileInfo):
+    """Information about one item. `revision` identifies the version of a file."""
+
+    revision: Optional[str] = None
+
+
 class DirectoryListing(BaseModel):
     path: str
     items: List[FileInfo]

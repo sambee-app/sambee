@@ -184,6 +184,7 @@ interface PdfInternalLinkTarget {
  */
 const PDFViewer: React.FC<ViewerComponentProps> = ({
   isTransitioning = false,
+  isReplacement = false,
   connectionId,
   path,
   onClose,
@@ -1552,6 +1553,7 @@ const PDFViewer: React.FC<ViewerComponentProps> = ({
     <Dialog
       aria-busy={isTransitioning}
       open
+      transitionDuration={isReplacement ? 0 : undefined}
       onClose={handleDialogClose}
       maxWidth={false}
       fullScreen

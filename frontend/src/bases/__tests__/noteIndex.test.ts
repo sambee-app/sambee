@@ -235,6 +235,22 @@ describe("NoteIndex", () => {
     expect(await index.findLinked({ ...NOTE, path: "Other/A.md", target: "B" })).toEqual({ status: "none", vault: false });
     expect(server.requests.map(({ route }) => route)).toEqual(["list", "list"]);
   });
+
+  it("finds known files without a request, and lists again if a known file is missing", async () => {
+    const { index } = createIndex();
+    server.write("Vault/deep/B.md", "");
+    const known = (target: string | null, ...candidates: string[]) => index.findKnown({ ...NOTE, target, candidates });
+    expect(await known("B")).toBeNull();
+    await index.findLinked({ ...NOTE, target: "B" });
+    expect(await known("deep/B")).toEqual(["Vault/deep/B.md"]);
+    expect(await known("B", "Vault/deep/B.md")).toEqual(["Vault/deep/B.md"]);
+    expect(await known(null, "Vault/deep/B.md")).toEqual(["Vault/deep/B.md"]);
+    expect(await known("missing")).toBeNull();
+    expect(server.requests).toHaveLength(1);
+
+    expect(await index.findLinked({ ...NOTE, target: "deep/B", missing: "Vault/deep/B.md" })).toMatchObject({ status: "found" });
+    expect(server.requests).toHaveLength(2);
+  });
 });
 
 describe("NoteCache", () => {

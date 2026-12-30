@@ -2,20 +2,23 @@ import type { ViewUpdate } from "@codemirror/view";
 import { createTheme, ThemeProvider } from "@mui/material";
 import { act, cleanup, configure, fireEvent, render as renderBase, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { forwardRef, type ReactNode, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { forwardRef, type ReactNode, StrictMode, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { createMemoryRouter, RouterProvider, useLocation, useNavigate } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type ViewerLeaveGuard, WorkspaceNavigationGuard } from "../../../hooks/useRoutedViewerEditing";
 import { ContentProviderRegistryContext } from "../../../pages/FileBrowser/contentProviders";
 import apiService from "../../../services/api";
 import { authSession } from "../../../services/authSession";
+import { publishDirectoryChange } from "../../../services/directoryChangeEvents";
 import { loadDraft, snapshotRegisteredDrafts } from "../../../services/draftRecovery";
+import { FileChangedError } from "../../../services/fileRevision";
 import { logger } from "../../../services/logger";
 import { ExpiredEditLockError } from "../../../services/storageContracts";
 import { createStorageBackedTestContentProviderRegistry, readBlobAsText } from "../../../test/helpers";
 import { requireTestElement, requireTestValue, uninitializedTestCallback } from "../../../test/helpers/assertions";
 import { SambeeThemeProvider } from "../../../theme";
 import { getDefaultTheme } from "../../../theme/themes";
+import { FileType } from "../../../types";
 import { highlightingService } from "../../../utils/highlightingService";
 import * as markdownCodePreparation from "../../../utils/markdownCodePreparation";
 import * as markdownDocumentPreview from "../../../utils/markdownDocumentPreview";
@@ -121,6 +124,30 @@ const mockMarkdownEditorCommands = {
   toggleInlineCode: vi.fn(),
 };
 
+/** A file that no other program changes. The lock reports the same version. */
+function mockFile(text: string, { once = false, revision = mockEditLockInfo.revision } = {}) {
+  const read: typeof apiService.getFileContent = async (_connectionId, _path, options) => {
+    options?.onRevision?.(revision);
+    return text;
+  };
+  const spy = vi.spyOn(apiService, "getFileContent");
+  return once ? spy.mockImplementationOnce(read) : spy.mockImplementation(read);
+}
+
+/** Another program saves the file. */
+function changeFileOutside(text: string, revision = "revision-2") {
+  mockFile(text, { revision });
+  vi.spyOn(apiService, "acquireEditLock").mockResolvedValue({ ...mockEditLockInfo, revision });
+  vi.spyOn(apiService, "getFileInfo").mockResolvedValue({
+    name: "readme.md",
+    path: "/docs/readme.md",
+    type: FileType.FILE,
+    is_readable: true,
+    is_hidden: false,
+    revision,
+  });
+}
+
 const mockEditLockInfo = {
   lock_id: "lock-1",
   lock_capability: "capability-1",
@@ -128,6 +155,7 @@ const mockEditLockInfo = {
   file_path: "/docs/readme.md",
   locked_by: "alice",
   locked_at: "2026-03-23T12:00:00Z",
+  revision: "revision-1",
 };
 
 const MockMarkdownRichEditor = forwardRef<
@@ -634,7 +662,7 @@ describe("MarkdownViewer", () => {
         dispatchEvent: vi.fn(),
       }))
     );
-    vi.spyOn(apiService, "getFileContent").mockResolvedValue("# Saved\n");
+    mockFile("# Saved\n");
     const raw = vi
       .spyOn(apiService, "getOriginalFileBlob")
       .mockResolvedValue(new Blob(["# Saved\n"], { type: "application/octet-stream" }));
@@ -761,6 +789,7 @@ describe("MarkdownViewer", () => {
         filename: path.split("/").pop() ?? path,
         mimeType: requireTestValue(options).mimeType,
       });
+      return { revision: null };
     });
     vi.spyOn(apiService, "acquireEditLock").mockResolvedValue(mockEditLockInfo);
     mockLoadMarkdownRichEditor.mockReset();
@@ -831,7 +860,7 @@ describe("MarkdownViewer", () => {
     { path: "/docs/.notes.md", title: ".notes" },
     { path: "/docs/README", title: "README" },
   ])("uses $title as the print title for $path and restores the previous page title", async ({ path, title }) => {
-    vi.spyOn(apiService, "getFileContent").mockResolvedValue("# Printable preview");
+    mockFile("# Printable preview");
     const previousTitle = document.title;
     try {
       document.title = "Sambee";
@@ -851,7 +880,7 @@ describe("MarkdownViewer", () => {
   });
 
   it("does not replace a page title set by another owner when the viewer closes", async () => {
-    vi.spyOn(apiService, "getFileContent").mockResolvedValue("# Printable preview");
+    mockFile("# Printable preview");
     const previousTitle = document.title;
     try {
       const { unmount } = renderViewer();
@@ -865,7 +894,7 @@ describe("MarkdownViewer", () => {
   });
 
   it("prints read-only previews and reports native dialog failures without changing content", async () => {
-    vi.spyOn(apiService, "getFileContent").mockResolvedValue("# Printable preview");
+    mockFile("# Printable preview");
     const print = vi
       .spyOn(window, "print")
       .mockImplementationOnce(() => {
@@ -893,7 +922,7 @@ describe("MarkdownViewer", () => {
   });
 
   it("doesn't offer preview printing while editing", async () => {
-    vi.spyOn(apiService, "getFileContent").mockResolvedValue("# Printable preview");
+    mockFile("# Printable preview");
     renderViewer();
     await screen.findByRole("heading", { name: "Printable preview" });
     await userEvent.click(screen.getByRole("button", { name: "Edit" }));
@@ -903,7 +932,7 @@ describe("MarkdownViewer", () => {
   });
 
   it("restores native print scroll and selection and releases its lifecycle listeners", async () => {
-    vi.spyOn(apiService, "getFileContent").mockResolvedValue("```js\nconst printed = 1;\n```\n");
+    mockFile("```js\nconst printed = 1;\n```\n");
     const { unmount } = renderViewer();
     const code = await screen.findByText("const printed = 1;");
     const viewport = screen.getByTestId("markdown-viewer-content");
@@ -944,13 +973,13 @@ describe("MarkdownViewer", () => {
     await screen.findByText('File "readme.md" was not found. It may have been moved or deleted.');
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByText("Recovered")).toBeInTheDocument();
-    expect(read).toHaveBeenLastCalledWith("conn1", "/docs/readme.md");
+    expect(read).toHaveBeenLastCalledWith("conn1", "/docs/readme.md", expect.anything());
     expect(read).toHaveBeenCalledTimes(2);
     expect(apiService.acquireEditLock).not.toHaveBeenCalled();
   });
 
   it("reports a local normalization failure without blaming the server", async () => {
-    vi.spyOn(apiService, "getFileContent").mockResolvedValue("# Preview");
+    mockFile("# Preview");
     vi.spyOn(markdownCodePreparation, "normalizeMarkdownSource").mockRejectedValue(new Error("Markdown worker initialization failed"));
     renderViewer();
 
@@ -959,7 +988,7 @@ describe("MarkdownViewer", () => {
   });
 
   it("prepares collected requests only after their semantic code blocks commit without a collection parse", async () => {
-    vi.spyOn(apiService, "getFileContent").mockResolvedValue("> ```js title\n> const x=1;\n> ```\n\n```\nplain\n```\n");
+    mockFile("> ```js title\n> const x=1;\n> ```\n\n```\nplain\n```\n");
     const measure = vi.spyOn(performance, "measure");
     const prepare = vi.spyOn(highlightingService, "prepare").mockImplementation((requests) => {
       const code = document.querySelectorAll('[data-markdown-search-root="true"] pre code');
@@ -978,7 +1007,7 @@ describe("MarkdownViewer", () => {
 
   it("keeps plain text, selection and search usable when syntax preparation fails", async () => {
     enableSearchHighlights();
-    vi.spyOn(apiService, "getFileContent").mockResolvedValue("# Preview\n\n```js\nconst x=1; const x=2;\n```\n");
+    mockFile("# Preview\n\n```js\nconst x=1; const x=2;\n```\n");
     let rejectPreparation!: (error: Error) => void;
     const prepare = vi.spyOn(markdownSyntaxWorker, "prepareMarkdownSyntax").mockImplementation(
       () =>
@@ -1056,7 +1085,7 @@ describe("MarkdownViewer", () => {
   });
 
   it("preserves the semantic DOM, active logical match and scroll when syntax becomes available", async () => {
-    vi.spyOn(apiService, "getFileContent").mockResolvedValue("```js\nconst x=1; const x=2;\n```");
+    mockFile("```js\nconst x=1; const x=2;\n```");
     let finish!: (results: readonly PreparedCodeBlock[]) => void;
     const prepare = vi.spyOn(highlightingService, "prepare").mockImplementation(
       () =>
@@ -1105,7 +1134,7 @@ describe("MarkdownViewer", () => {
   });
 
   it.each(["dark", "custom-alpha"])("changes %s preview colors without reprocessing content or resetting native state", async (variant) => {
-    const load = vi.spyOn(apiService, "getFileContent").mockResolvedValue("```js\nconst x=1; const x=2;\n```");
+    const load = mockFile("```js\nconst x=1; const x=2;\n```");
     const prepare = vi.spyOn(highlightingService, "prepare").mockResolvedValue([{ ranges: [{ from: 0, to: 5, categories: ["keyword"] }] }]);
     const dispose = vi.fn();
     const publish = vi.spyOn(markdownSyntaxPublication, "publishMarkdownSyntax").mockReturnValue(dispose);
@@ -1167,7 +1196,7 @@ describe("MarkdownViewer", () => {
   });
 
   it("preserves native selection without replacing the preview when syntax becomes available", async () => {
-    vi.spyOn(apiService, "getFileContent").mockResolvedValue("```js\nconst x=1;\n```");
+    mockFile("```js\nconst x=1;\n```");
     let finish!: (results: readonly PreparedCodeBlock[]) => void;
     vi.spyOn(highlightingService, "prepare").mockImplementation(
       () =>
@@ -1195,7 +1224,7 @@ describe("MarkdownViewer", () => {
   });
 
   it("aborts obsolete syntax preparation on unmount and ignores a late result", async () => {
-    vi.spyOn(apiService, "getFileContent").mockResolvedValue("```js\nconst x=1;\n```");
+    mockFile("```js\nconst x=1;\n```");
     let finish!: (results: readonly PreparedCodeBlock[]) => void;
     const prepare = vi.spyOn(highlightingService, "prepare").mockImplementation(
       () =>
@@ -1214,7 +1243,7 @@ describe("MarkdownViewer", () => {
   });
 
   it.each(["Back", "Close"])("leaves clean editing with %s and serializes rapid re-entry behind lock release", async (action) => {
-    vi.spyOn(apiService, "getFileContent").mockResolvedValue("# Readme\n");
+    mockFile("# Readme\n");
     vi.spyOn(apiService, "supportsEditLocks").mockReturnValue(true);
     let finishRelease!: () => void;
     const release = vi.spyOn(apiService, "releaseEditLock").mockResolvedValue();
@@ -1243,8 +1272,9 @@ describe("MarkdownViewer", () => {
       else fireEvent.click(screen.getByRole("button", { name: "Close" }));
       await waitFor(() => expect(release).toHaveBeenCalledTimes(1));
       expect(router.state.location.search).not.toContain("mode=edit");
-      expect(screen.getByRole("textbox", { name: "Markdown editor" })).toHaveAttribute("readonly");
-      expect(await screen.findByRole("status", { name: "Closing editor..." })).toBeInTheDocument();
+      // The editor does not wait for the server.
+      expect(await screen.findByRole("heading", { name: "Readme" })).toBeInTheDocument();
+      expect(screen.queryByRole("textbox", { name: "Markdown editor" })).not.toBeInTheDocument();
 
       await act(() => router.navigate(action === "Back" ? 1 : -1));
       expect(router.state.location.search).toContain("mode=edit");
@@ -1254,7 +1284,6 @@ describe("MarkdownViewer", () => {
       });
       await waitFor(() => expect(apiService.acquireEditLock).toHaveBeenCalledTimes(2));
       await screen.findByRole("textbox", { name: "Markdown editor" });
-      expect(screen.queryByRole("status", { name: "Closing editor..." })).not.toBeInTheDocument();
       expect(blocked).not.toHaveBeenCalled();
 
       await act(() => router.navigate(-1));
@@ -1266,7 +1295,7 @@ describe("MarkdownViewer", () => {
 
   it("replaces a pending delete's edit route without acquiring a lock and allows editing after failure", async () => {
     const user = userEvent.setup();
-    vi.spyOn(apiService, "getFileContent").mockResolvedValue("# Readme\n");
+    mockFile("# Readme\n");
     vi.spyOn(apiService, "supportsEditLocks").mockReturnValue(true);
     const deleteRequest = vi.fn();
     let finishDelete = () => {};
@@ -1318,7 +1347,7 @@ describe("MarkdownViewer", () => {
   });
 
   it("opens an edit bookmark and guards dirty Back with Cancel and Discard", async () => {
-    vi.spyOn(apiService, "getFileContent").mockResolvedValue("# Readme\n");
+    mockFile("# Readme\n");
     vi.spyOn(apiService, "supportsEditLocks").mockReturnValue(true);
     const release = vi.spyOn(apiService, "releaseEditLock").mockResolvedValue();
     const router = createMemoryRouter(
@@ -1349,7 +1378,7 @@ describe("MarkdownViewer", () => {
   });
 
   it("leaves edit mode after a failed Save, cancelled Close, and confirmed Discard", async () => {
-    vi.spyOn(apiService, "getFileContent").mockResolvedValue("# Readme\n");
+    mockFile("# Readme\n");
     vi.spyOn(apiService, "supportsEditLocks").mockReturnValue(true);
     vi.spyOn(apiService, "heartbeatEditLock").mockResolvedValue();
     vi.spyOn(logger, "error").mockImplementation(() => {});
@@ -1390,7 +1419,7 @@ describe("MarkdownViewer", () => {
   });
 
   it("does not expose markdown edit mode for read-only connections", async () => {
-    vi.spyOn(apiService, "getFileContent").mockResolvedValueOnce("# Readme\n");
+    mockFile("# Readme\n", { once: true });
     vi.spyOn(apiService, "supportsEditLocks").mockReturnValue(true);
     const acquireLockSpy = vi.spyOn(apiService, "acquireEditLock").mockResolvedValueOnce({
       lock_id: "lock-1",
@@ -1399,6 +1428,7 @@ describe("MarkdownViewer", () => {
       file_path: "/docs/readme.md",
       locked_by: "alice",
       locked_at: "2026-03-23T12:00:00Z",
+      revision: "revision-1",
     });
 
     renderViewerWithProps({ isReadOnly: true });
@@ -1432,7 +1462,7 @@ describe("MarkdownViewer", () => {
     const getArchiveMemberSpy = vi
       .spyOn(apiService, "getArchiveMember")
       .mockResolvedValue(new Blob(["# Virtual Readme\n"], { type: "text/markdown" }));
-    const getFileContentSpy = vi.spyOn(apiService, "getFileContent").mockResolvedValue("physical content");
+    const getFileContentSpy = mockFile("physical content");
     const acquireLockSpy = vi.spyOn(apiService, "acquireEditLock");
 
     render(
@@ -1454,7 +1484,7 @@ describe("MarkdownViewer", () => {
   });
 
   it("enters edit mode and acquires a lock for server-backed markdown files", async () => {
-    const getFileContentSpy = vi.spyOn(apiService, "getFileContent").mockResolvedValueOnce("# Readme\n");
+    const getFileContentSpy = mockFile("# Readme\n", { once: true });
     vi.spyOn(apiService, "supportsEditLocks").mockReturnValue(true);
     vi.spyOn(apiService, "releaseEditLock").mockResolvedValue();
     const acquireLockSpy = vi.spyOn(apiService, "acquireEditLock").mockResolvedValueOnce({
@@ -1464,6 +1494,7 @@ describe("MarkdownViewer", () => {
       file_path: "/docs/readme.md",
       locked_by: "alice",
       locked_at: "2026-03-23T12:00:00Z",
+      revision: "revision-1",
     });
 
     renderViewer();
@@ -1483,7 +1514,7 @@ describe("MarkdownViewer", () => {
 
   it.each(["pagehide", "registered"])("captures current Markdown before React publication on %s", async (trigger) => {
     vi.spyOn(authSession, "getUserId").mockReturnValue("test-user");
-    vi.spyOn(apiService, "getFileContent").mockResolvedValueOnce("# Readme\n");
+    mockFile("# Readme\n", { once: true });
     vi.spyOn(apiService, "getThemes").mockResolvedValue({ themes: [], site_default_id: "sambee-light" });
     vi.spyOn(apiService, "getOriginalFileBlob").mockResolvedValue(new Blob(["# Readme\n"], { type: "text/markdown" }));
     vi.spyOn(apiService, "releaseEditLock").mockResolvedValue();
@@ -1519,7 +1550,7 @@ describe("MarkdownViewer", () => {
   it.each(["capture", "serialization", "storage"])("preserves the last recovery checkpoint on %s failure", async (failure) => {
     vi.spyOn(authSession, "getUserId").mockReturnValue("test-user");
     vi.spyOn(authSession, "refreshIfNeeded").mockResolvedValue(undefined);
-    vi.spyOn(apiService, "getFileContent").mockResolvedValueOnce("# Readme\n");
+    mockFile("# Readme\n", { once: true });
     vi.spyOn(apiService, "getThemes").mockResolvedValue({ themes: [], site_default_id: "sambee-light" });
     vi.spyOn(apiService, "getOriginalFileBlob").mockResolvedValue(new Blob(["# Readme\n"], { type: "text/markdown" }));
     vi.spyOn(apiService, "saveTextFile").mockResolvedValue();
@@ -1569,7 +1600,7 @@ describe("MarkdownViewer", () => {
     vi.spyOn(authSession, "getUserId").mockReturnValue("test-user");
     vi.spyOn(authSession, "refreshIfNeeded").mockResolvedValue(undefined);
     vi.spyOn(authSession, "requestRefresh").mockResolvedValue(token);
-    vi.spyOn(apiService, "getFileContent").mockResolvedValueOnce("# Readme\n");
+    mockFile("# Readme\n", { once: true });
     vi.spyOn(apiService, "getOriginalFileBlob").mockResolvedValue(new Blob(["# Readme\n"], { type: "text/markdown" }));
     vi.spyOn(apiService, "releaseEditLock").mockResolvedValue();
     vi.spyOn(apiService, "saveTextFile").mockResolvedValue();
@@ -1612,7 +1643,7 @@ describe("MarkdownViewer", () => {
 
   it("clears the local draft when Markdown returns to its saved baseline", async () => {
     vi.spyOn(authSession, "getUserId").mockReturnValue("test-user");
-    vi.spyOn(apiService, "getFileContent").mockResolvedValueOnce("# Readme\n");
+    mockFile("# Readme\n", { once: true });
     renderViewer();
 
     await userEvent.setup().click(await screen.findByRole("button", { name: "Edit" }));
@@ -1629,7 +1660,7 @@ describe("MarkdownViewer", () => {
 
   it("shows a saved markdown viewer behind a recovered draft decision", async () => {
     vi.spyOn(authSession, "getUserId").mockReturnValue("test-user");
-    vi.spyOn(apiService, "getFileContent").mockResolvedValueOnce("# Readme\n");
+    mockFile("# Readme\n", { once: true });
     vi.spyOn(apiService, "supportsEditLocks").mockReturnValue(true);
     sessionStorage.setItem(
       `sambee_oidc_draft:test-user:conn1:markdown:${encodeURIComponent("/docs/readme.md")}`,
@@ -1652,7 +1683,7 @@ describe("MarkdownViewer", () => {
 
   it("offers recovery when the draft baseline differs from the saved markdown", async () => {
     vi.spyOn(authSession, "getUserId").mockReturnValue("test-user");
-    vi.spyOn(apiService, "getFileContent").mockResolvedValueOnce("# Current saved file\n");
+    mockFile("# Current saved file\n", { once: true });
     sessionStorage.setItem(
       `sambee_oidc_draft:test-user:conn1:markdown:${encodeURIComponent("/docs/readme.md")}`,
       JSON.stringify({ baseline: "# Earlier saved file\n", content: "# Local draft\n", createdAt: Date.now(), updatedAt: Date.now() })
@@ -1666,7 +1697,7 @@ describe("MarkdownViewer", () => {
 
   it("keeps the Markdown recovery dialog open after an edit lock failure", async () => {
     vi.spyOn(authSession, "getUserId").mockReturnValue("test-user");
-    vi.spyOn(apiService, "getFileContent").mockResolvedValueOnce("# Readme\n");
+    mockFile("# Readme\n", { once: true });
     vi.spyOn(apiService, "supportsEditLocks").mockReturnValue(true);
     vi.spyOn(apiService, "acquireEditLock").mockRejectedValueOnce(new Error("locked"));
     sessionStorage.setItem(
@@ -1683,7 +1714,7 @@ describe("MarkdownViewer", () => {
   });
 
   it("runs bold and italic shortcuts while Markdown editing has focus", async () => {
-    vi.spyOn(apiService, "getFileContent").mockResolvedValueOnce("# Readme\n");
+    mockFile("# Readme\n", { once: true });
     vi.spyOn(apiService, "supportsEditLocks").mockReturnValue(true);
     vi.spyOn(apiService, "releaseEditLock").mockResolvedValue();
     vi.spyOn(apiService, "acquireEditLock").mockResolvedValueOnce(mockEditLockInfo);
@@ -1703,7 +1734,7 @@ describe("MarkdownViewer", () => {
   });
 
   it("opens Markdown editor shortcuts from More actions and F1", async () => {
-    vi.spyOn(apiService, "getFileContent").mockResolvedValueOnce("# Readme\n");
+    mockFile("# Readme\n", { once: true });
     vi.spyOn(apiService, "supportsEditLocks").mockReturnValue(true);
     vi.spyOn(apiService, "releaseEditLock").mockResolvedValue();
     vi.spyOn(apiService, "acquireEditLock").mockResolvedValueOnce(mockEditLockInfo);
@@ -1735,7 +1766,7 @@ describe("MarkdownViewer", () => {
   });
 
   it("keeps question marks as Markdown input and limits preview Help to viewer shortcuts", async () => {
-    vi.spyOn(apiService, "getFileContent").mockResolvedValueOnce("# Readme\n");
+    mockFile("# Readme\n", { once: true });
     vi.spyOn(apiService, "supportsEditLocks").mockReturnValue(true);
     vi.spyOn(apiService, "releaseEditLock").mockResolvedValue();
     vi.spyOn(apiService, "acquireEditLock").mockResolvedValueOnce(mockEditLockInfo);
@@ -1762,7 +1793,7 @@ describe("MarkdownViewer", () => {
   });
 
   it("retries loading the editor after a transient module-load failure", async () => {
-    vi.spyOn(apiService, "getFileContent").mockResolvedValueOnce("# Readme\n");
+    mockFile("# Readme\n", { once: true });
     vi.spyOn(apiService, "supportsEditLocks").mockReturnValue(true);
     vi.spyOn(apiService, "releaseEditLock").mockResolvedValue();
     vi.spyOn(apiService, "acquireEditLock").mockResolvedValueOnce({
@@ -1772,6 +1803,7 @@ describe("MarkdownViewer", () => {
       file_path: "/docs/readme.md",
       locked_by: "alice",
       locked_at: "2026-03-23T12:00:00Z",
+      revision: "revision-1",
     });
     mockLoadMarkdownRichEditor.mockRejectedValueOnce(new Error("Loading editor failed")).mockResolvedValueOnce({
       default: MockMarkdownRichEditor,
@@ -1793,7 +1825,7 @@ describe("MarkdownViewer", () => {
   });
 
   it("resets the viewer scroll position when entering edit mode", async () => {
-    vi.spyOn(apiService, "getFileContent").mockResolvedValueOnce("# Readme\n\nLine 2\n\nLine 3\n\nLine 4\n");
+    mockFile("# Readme\n\nLine 2\n\nLine 3\n\nLine 4\n", { once: true });
     vi.spyOn(apiService, "supportsEditLocks").mockReturnValue(true);
     vi.spyOn(apiService, "releaseEditLock").mockResolvedValue();
     vi.spyOn(apiService, "acquireEditLock").mockResolvedValueOnce({
@@ -1803,6 +1835,7 @@ describe("MarkdownViewer", () => {
       file_path: "/docs/readme.md",
       locked_by: "alice",
       locked_at: "2026-03-23T12:00:00Z",
+      revision: "revision-1",
     });
 
     renderViewer();
@@ -1824,7 +1857,7 @@ describe("MarkdownViewer", () => {
 
   it("closes exactly once on Escape from viewer content", async () => {
     const onClose = vi.fn();
-    vi.spyOn(apiService, "getFileContent").mockResolvedValueOnce("# Readme\n");
+    mockFile("# Readme\n", { once: true });
     renderViewerWithProps({ onClose });
     await screen.findByText("Readme");
     const content = screen.getByTestId("markdown-viewer-content");
@@ -1837,7 +1870,7 @@ describe("MarkdownViewer", () => {
 
   it("blurs toolbar focus on the first Escape and closes once on the next", async () => {
     const onClose = vi.fn();
-    vi.spyOn(apiService, "getFileContent").mockResolvedValueOnce("# Readme\n");
+    mockFile("# Readme\n", { once: true });
     renderViewerWithProps({ onClose });
     await screen.findByText("Readme");
     const close = screen.getByRole("button", { name: "Close" });
@@ -1854,7 +1887,7 @@ describe("MarkdownViewer", () => {
   it.each(["Escape", "Close"])("exits edit mode on %s without closing the viewer or prompting when nothing changed", async (action) => {
     const onClose = vi.fn();
 
-    vi.spyOn(apiService, "getFileContent").mockResolvedValueOnce("# Readme\n");
+    mockFile("# Readme\n", { once: true });
     vi.spyOn(apiService, "supportsEditLocks").mockReturnValue(true);
     vi.spyOn(apiService, "acquireEditLock").mockResolvedValueOnce({
       lock_id: "lock-1",
@@ -1863,6 +1896,7 @@ describe("MarkdownViewer", () => {
       file_path: "/docs/readme.md",
       locked_by: "alice",
       locked_at: "2026-03-23T12:00:00Z",
+      revision: "revision-1",
     });
     const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
     const releaseSpy = vi.spyOn(apiService, "releaseEditLock").mockResolvedValue();
@@ -1897,7 +1931,7 @@ describe("MarkdownViewer", () => {
   });
 
   it("renders only the close button in the top bar while editing", async () => {
-    vi.spyOn(apiService, "getFileContent").mockResolvedValueOnce("# Readme\n");
+    mockFile("# Readme\n", { once: true });
     vi.spyOn(apiService, "supportsEditLocks").mockReturnValue(true);
     vi.spyOn(apiService, "acquireEditLock").mockResolvedValueOnce(mockEditLockInfo);
 
@@ -1912,7 +1946,7 @@ describe("MarkdownViewer", () => {
   });
 
   it("shows an error and stays in read-only mode when entering edit mode fails", async () => {
-    vi.spyOn(apiService, "getFileContent").mockResolvedValueOnce("# Readme\n");
+    mockFile("# Readme\n", { once: true });
     vi.spyOn(apiService, "supportsEditLocks").mockReturnValue(true);
     vi.spyOn(apiService, "releaseEditLock").mockResolvedValue();
     vi.spyOn(apiService, "acquireEditLock").mockRejectedValueOnce(new Error("Lock conflict"));
@@ -1932,7 +1966,7 @@ describe("MarkdownViewer", () => {
   });
 
   it("keeps the primary button and preview in place while acquiring an edit lock", async () => {
-    vi.spyOn(apiService, "getFileContent").mockResolvedValue("# Readme\n");
+    mockFile("# Readme\n");
     vi.spyOn(apiService, "supportsEditLocks").mockReturnValue(true);
     const acquire = vi.spyOn(apiService, "acquireEditLock").mockRejectedValueOnce({ response: { status: 409 } });
     const timeout = vi.spyOn(window, "setTimeout");
@@ -1982,7 +2016,7 @@ describe("MarkdownViewer", () => {
   });
 
   it.each([false, true])("keeps the preview and Edit icon until Save is available (Find open: %s)", async (findOpen) => {
-    vi.spyOn(apiService, "getFileContent").mockResolvedValue("# Readme\n");
+    mockFile("# Readme\n");
     let finish!: () => void;
     const editorMounted = vi.fn<(ready: () => void) => void>();
     mockMarkdownEditorBehavior.onEditorMount = editorMounted;
@@ -2045,7 +2079,7 @@ describe("MarkdownViewer", () => {
   });
 
   it("silently retries transient heartbeats, warns on persistent failure, and resets on recovery", async () => {
-    vi.spyOn(apiService, "getFileContent").mockResolvedValue("# Readme\n");
+    mockFile("# Readme\n");
     vi.spyOn(apiService, "supportsEditLocks").mockReturnValue(true);
     const heartbeatRequest = vi.spyOn(apiService, "heartbeatEditLock").mockRejectedValue(new Error("Disconnected"));
     const interval = vi.spyOn(window, "setInterval");
@@ -2083,7 +2117,7 @@ describe("MarkdownViewer", () => {
   });
 
   it("does not overlap heartbeat requests", async () => {
-    vi.spyOn(apiService, "getFileContent").mockResolvedValue("# Readme\n");
+    mockFile("# Readme\n");
     vi.spyOn(apiService, "supportsEditLocks").mockReturnValue(true);
     const interval = vi.spyOn(window, "setInterval");
     let finish!: () => void;
@@ -2110,10 +2144,104 @@ describe("MarkdownViewer", () => {
     expect(heartbeatRequest).toHaveBeenCalledTimes(2);
   });
 
+  it("shows a document that is already loaded without a request", () => {
+    const read = mockFile("# Other\n");
+    render(
+      <StrictMode>
+        <SambeeThemeProvider>
+          <MarkdownViewer
+            connectionId="conn1"
+            path="/docs/readme.md"
+            onClose={() => {}}
+            initialDocument={{ text: "# Loaded\n", revision: "revision-1" }}
+          />
+        </SambeeThemeProvider>
+      </StrictMode>
+    );
+    expect(screen.getByRole("heading", { name: "Loaded" })).toBeInTheDocument();
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  describe("changes by other programs", () => {
+    const changed = () => act(() => publishDirectoryChange({ connectionId: "conn1", path: "/docs" }));
+    const edit = async () => {
+      await screen.findByRole("heading", { level: 1 });
+      fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+      const editor = await screen.findByRole("textbox", { name: "Markdown editor" });
+      await waitFor(() => expect(screen.getByRole("button", { name: "Save" })).toBeEnabled());
+      return editor;
+    };
+    const save = () => fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    beforeEach(() => {
+      vi.spyOn(apiService, "supportsEditLocks").mockReturnValue(true);
+      mockFile("# Old\n");
+      renderViewer();
+    });
+
+    it("shows them in the viewer and in an editor without unsaved text", async () => {
+      await screen.findByRole("heading", { name: "Old" });
+      changeFileOutside("# New\n");
+      changed();
+      expect(await screen.findByRole("heading", { name: "New" })).toBeInTheDocument();
+
+      const editor = await edit();
+      changeFileOutside("# Newer\n", "revision-3");
+      changed();
+      await waitFor(() => expect(editor).toHaveValue("# Newer\n"));
+      expect(screen.queryByRole("status", { name: "You have unsaved changes" })).not.toBeInTheDocument();
+    });
+
+    it("starts an edit with the current text", async () => {
+      await screen.findByRole("heading", { name: "Old" });
+      changeFileOutside("# New\n");
+      expect(await edit()).toHaveValue("# New\n");
+    });
+
+    it("keeps unsaved text, and lets the user choose at the save", async () => {
+      const editor = await edit();
+      fireEvent.change(editor, { target: { value: "# Mine\n" } });
+      changeFileOutside("# Theirs\n");
+      changed();
+      expect(await screen.findByText(/Another program changed this file/)).toBeInTheDocument();
+      expect(editor).toHaveValue("# Mine\n");
+
+      const write = vi.spyOn(apiService, "writeTextWithEditLock").mockRejectedValueOnce(new FileChangedError());
+      write.mockResolvedValue({ revision: "revision-3" });
+      save();
+      const dialog = await screen.findByRole("dialog", { name: "File changed" });
+      expect(write).toHaveBeenLastCalledWith(
+        "conn1",
+        "/docs/readme.md",
+        "# Mine\n",
+        expect.anything(),
+        expect.objectContaining({ expectedRevision: "revision-1" })
+      );
+      fireEvent.click(within(dialog).getByRole("button", { name: "Keep my draft" }));
+      expect(editor).toHaveValue("# Mine\n");
+      await waitFor(() => expect(screen.getByRole("button", { name: "Save" })).toBeEnabled());
+      save();
+      await waitFor(() => expect(write).toHaveBeenCalledTimes(2));
+      expect(write.mock.lastCall?.[4]).toMatchObject({ expectedRevision: "revision-2" });
+    });
+
+    it("saves without a question if only the time of the file is different", async () => {
+      const editor = await edit();
+      fireEvent.change(editor, { target: { value: "# Mine\n" } });
+      changeFileOutside("# Old\n");
+      const write = vi.spyOn(apiService, "writeTextWithEditLock").mockRejectedValueOnce(new FileChangedError());
+      write.mockResolvedValue({ revision: "revision-3" });
+      save();
+      await waitFor(() => expect(write).toHaveBeenCalledTimes(2));
+      expect(write.mock.lastCall?.[4]).toMatchObject({ expectedRevision: "revision-2" });
+      expect(screen.queryByRole("dialog", { name: "File changed" })).not.toBeInTheDocument();
+    });
+  });
+
   it.each(["Keep my draft", "Use saved file"])(
     "preserves the draft after lock loss and resolves remote changes with %s",
     async (choice) => {
-      const read = vi.spyOn(apiService, "getFileContent").mockResolvedValue("# Readme\n");
+      mockFile("# Readme\n");
       vi.spyOn(apiService, "supportsEditLocks").mockReturnValue(true);
       vi.spyOn(apiService, "heartbeatEditLock").mockRejectedValueOnce(new ExpiredEditLockError());
       const release = vi.spyOn(apiService, "releaseEditLock").mockResolvedValue();
@@ -2126,7 +2254,7 @@ describe("MarkdownViewer", () => {
       const save = screen.getByRole("button", { name: "Save" });
       const heartbeat = interval.mock.calls.find(([, delay]) => delay === 30_000)?.[0];
       if (typeof heartbeat !== "function") throw new Error("Expected heartbeat interval");
-      read.mockResolvedValue("# External change\n");
+      changeFileOutside("# External change\n");
       await act(async () => heartbeat());
       expect(editor).toHaveAttribute("readonly");
       expect(editor).toHaveValue("# Retained draft\n");
@@ -2145,7 +2273,7 @@ describe("MarkdownViewer", () => {
   it.each([false, true])(
     "automatically restores editing without inventing a normalization conflict (editor normalization: %s)",
     async (editorNormalization) => {
-      vi.spyOn(apiService, "getFileContent").mockResolvedValue("# Readme\n");
+      mockFile("# Readme\n");
       vi.spyOn(markdownCodePreparation, "normalizeMarkdownSource").mockResolvedValue("# Readme\n\n");
       if (editorNormalization) mockMarkdownEditorBehavior.initialNormalizedMarkdown = "# Readme\n\n\n";
       vi.spyOn(apiService, "supportsEditLocks").mockReturnValue(true);
@@ -2161,6 +2289,8 @@ describe("MarkdownViewer", () => {
       fireEvent.change(editor, { target: { value: "# Retained draft\n" } });
       const heartbeat = interval.mock.calls.find(([, delay]) => delay === 30_000)?.[0];
       if (typeof heartbeat !== "function") throw new Error("Expected heartbeat interval");
+      // Only the time of the file is different.
+      changeFileOutside("# Readme\n");
       await act(async () => heartbeat());
       expect(editor).toHaveValue("# Retained draft\n");
       await waitFor(() => expect(editor).not.toHaveAttribute("readonly"));
@@ -2171,7 +2301,7 @@ describe("MarkdownViewer", () => {
   );
 
   it("resumes local Markdown editing after Save detects an expired lock without writing again", async () => {
-    vi.spyOn(apiService, "getFileContent").mockResolvedValue("# Readme\n");
+    mockFile("# Readme\n");
     vi.spyOn(apiService, "supportsEditLocks").mockReturnValue(true);
     const write = vi.spyOn(apiService, "writeTextWithEditLock").mockRejectedValueOnce(new ExpiredEditLockError());
     renderViewerWithProps({ connectionId: "local-drive:c" });
@@ -2194,7 +2324,7 @@ describe("MarkdownViewer", () => {
 
   it("clears the recovery draft when the reacquired Markdown file already matches it", async () => {
     vi.spyOn(authSession, "getUserId").mockReturnValue("test-user");
-    const read = vi.spyOn(apiService, "getFileContent").mockResolvedValue("# Readme\n");
+    mockFile("# Readme\n");
     vi.spyOn(apiService, "supportsEditLocks").mockReturnValue(true);
     vi.spyOn(apiService, "heartbeatEditLock").mockRejectedValueOnce(new ExpiredEditLockError());
     const interval = vi.spyOn(window, "setInterval");
@@ -2206,7 +2336,7 @@ describe("MarkdownViewer", () => {
     fireEvent.change(editor, { target: { value: draft } });
     await waitFor(() => expect(loadDraft("conn1", "/docs/readme.md", "markdown")?.content).toBe(draft));
 
-    read.mockResolvedValue(draft);
+    changeFileOutside(draft);
     const heartbeat = interval.mock.calls.find(([, delay]) => delay === 30_000)?.[0];
     if (typeof heartbeat !== "function") throw new Error("Expected heartbeat interval");
     await act(async () => heartbeat());
@@ -2222,13 +2352,13 @@ describe("MarkdownViewer", () => {
     { status: 404, data: { detail: { code: "item_not_found" } } },
   ])("does not recover an expired Markdown lock after Save returns $status", async ({ status, data }) => {
     vi.spyOn(authSession, "getUserId").mockReturnValue("test-user");
-    vi.spyOn(apiService, "getFileContent").mockResolvedValue("# Readme\n");
+    mockFile("# Readme\n");
     vi.spyOn(apiService, "supportsEditLocks").mockReturnValue(true);
     vi.spyOn(apiService, "heartbeatEditLock").mockRejectedValueOnce(new ExpiredEditLockError());
     const interval = vi.spyOn(window, "setInterval");
     let rejectSave!: (error: unknown) => void;
     const write = vi.spyOn(apiService, "writeTextWithEditLock").mockReturnValueOnce(
-      new Promise<void>((_resolve, reject) => {
+      new Promise((_resolve, reject) => {
         rejectSave = reject;
       })
     );
@@ -2264,7 +2394,7 @@ describe("MarkdownViewer", () => {
   });
 
   it.each([false, true])("waits for the Markdown draft before reacquiring the lock (discard: %s)", async (discard) => {
-    const read = vi.spyOn(apiService, "getFileContent").mockResolvedValue("# Readme\n");
+    mockFile("# Readme\n");
     vi.spyOn(apiService, "supportsEditLocks").mockReturnValue(true);
     vi.spyOn(apiService, "heartbeatEditLock").mockRejectedValueOnce(new ExpiredEditLockError());
     const release = vi.spyOn(apiService, "releaseEditLock").mockResolvedValue();
@@ -2281,7 +2411,7 @@ describe("MarkdownViewer", () => {
       finishSnapshot = resolve;
     });
     mockMarkdownEditorBehavior.syncSnapshotError = new DOMException("Normalization pending", "InvalidStateError");
-    read.mockResolvedValue("# External change\n");
+    changeFileOutside("# External change\n");
 
     await act(async () => heartbeat());
     expect(editor).toHaveAttribute("readonly");
@@ -2316,7 +2446,7 @@ describe("MarkdownViewer", () => {
   });
 
   it("loads the current local Markdown file on recovery when there is no draft", async () => {
-    const read = vi.spyOn(apiService, "getFileContent").mockResolvedValue("# Readme\n");
+    mockFile("# Readme\n");
     vi.spyOn(apiService, "supportsEditLocks").mockReturnValue(true);
     vi.spyOn(apiService, "heartbeatEditLock").mockRejectedValueOnce(new ExpiredEditLockError());
     const interval = vi.spyOn(window, "setInterval");
@@ -2326,7 +2456,7 @@ describe("MarkdownViewer", () => {
     const editor = await screen.findByRole("textbox", { name: "Markdown editor" });
     const heartbeat = interval.mock.calls.find(([, delay]) => delay === 30_000)?.[0];
     if (typeof heartbeat !== "function") throw new Error("Expected heartbeat interval");
-    read.mockResolvedValue("# Current file\n");
+    changeFileOutside("# Current file\n");
     await act(async () => heartbeat());
     expect(apiService.acquireEditLock).toHaveBeenCalledTimes(2);
     expect(apiService.acquireEditLock).toHaveBeenLastCalledWith("local-drive:c", "/docs/readme.md");
@@ -2337,7 +2467,7 @@ describe("MarkdownViewer", () => {
   });
 
   it("keeps lock loss inside an active unsaved-changes dialog and restores the toast after Cancel", async () => {
-    vi.spyOn(apiService, "getFileContent").mockResolvedValue("# Readme\n");
+    mockFile("# Readme\n");
     vi.spyOn(apiService, "supportsEditLocks").mockReturnValue(true);
     vi.spyOn(apiService, "heartbeatEditLock").mockRejectedValueOnce(new ExpiredEditLockError());
     const interval = vi.spyOn(window, "setInterval");
@@ -2361,7 +2491,7 @@ describe("MarkdownViewer", () => {
   });
 
   it("shows each failed Save in a toast without discarding edits or stealing focus", async () => {
-    vi.spyOn(apiService, "getFileContent").mockResolvedValue("# Readme\n");
+    mockFile("# Readme\n");
     vi.spyOn(apiService, "saveTextFile").mockRejectedValue(new Error("Disk full"));
     renderViewer();
     await screen.findByText("Readme");
@@ -2381,7 +2511,7 @@ describe("MarkdownViewer", () => {
   });
 
   it("saves markdown changes and stays in edit mode", async () => {
-    vi.spyOn(apiService, "getFileContent").mockResolvedValueOnce("# Readme\n");
+    mockFile("# Readme\n", { once: true });
     vi.spyOn(apiService, "supportsEditLocks").mockReturnValue(true);
     vi.spyOn(apiService, "acquireEditLock").mockResolvedValueOnce({
       lock_id: "lock-1",
@@ -2390,6 +2520,7 @@ describe("MarkdownViewer", () => {
       file_path: "/docs/readme.md",
       locked_by: "alice",
       locked_at: "2026-03-23T12:00:00Z",
+      revision: "revision-1",
     });
     const saveSpy = vi.spyOn(apiService, "saveTextFile").mockResolvedValue();
     const releaseSpy = vi.spyOn(apiService, "releaseEditLock").mockResolvedValue();
@@ -2415,7 +2546,7 @@ describe("MarkdownViewer", () => {
   });
 
   it("saves canonical editor export instead of stale outer draft state", async () => {
-    vi.spyOn(apiService, "getFileContent").mockResolvedValueOnce("# Readme\n");
+    mockFile("# Readme\n", { once: true });
     vi.spyOn(apiService, "supportsEditLocks").mockReturnValue(true);
     vi.spyOn(apiService, "acquireEditLock").mockResolvedValueOnce({
       lock_id: "lock-1",
@@ -2424,6 +2555,7 @@ describe("MarkdownViewer", () => {
       file_path: "/docs/readme.md",
       locked_by: "alice",
       locked_at: "2026-03-23T12:00:00Z",
+      revision: "revision-1",
     });
     const saveSpy = vi.spyOn(apiService, "saveTextFile").mockResolvedValue();
     vi.spyOn(apiService, "releaseEditLock").mockResolvedValue();
@@ -2451,7 +2583,7 @@ describe("MarkdownViewer", () => {
   });
 
   it("shows save-time Markdown normalization in the open editor", async () => {
-    vi.spyOn(apiService, "getFileContent").mockResolvedValueOnce("# Readme\n");
+    mockFile("# Readme\n", { once: true });
     vi.spyOn(apiService, "supportsEditLocks").mockReturnValue(true);
     vi.spyOn(apiService, "acquireEditLock").mockResolvedValueOnce({
       lock_id: "lock-1",
@@ -2460,6 +2592,7 @@ describe("MarkdownViewer", () => {
       file_path: "/docs/readme.md",
       locked_by: "alice",
       locked_at: "2026-03-23T12:00:00Z",
+      revision: "revision-1",
     });
     const saveSpy = vi.spyOn(apiService, "saveTextFile").mockResolvedValue();
     vi.spyOn(apiService, "releaseEditLock").mockResolvedValue();
@@ -2485,7 +2618,7 @@ describe("MarkdownViewer", () => {
   });
 
   it("remains pristine after an unannotated editor reformat following Ctrl+S", async () => {
-    vi.spyOn(apiService, "getFileContent").mockResolvedValueOnce("# Readme\n");
+    mockFile("# Readme\n", { once: true });
     vi.spyOn(apiService, "supportsEditLocks").mockReturnValue(true);
     vi.spyOn(apiService, "acquireEditLock").mockResolvedValueOnce({
       lock_id: "lock-1",
@@ -2494,6 +2627,7 @@ describe("MarkdownViewer", () => {
       file_path: "/docs/readme.md",
       locked_by: "alice",
       locked_at: "2026-03-23T12:00:00Z",
+      revision: "revision-1",
     });
     vi.spyOn(apiService, "saveTextFile").mockResolvedValue();
     vi.spyOn(apiService, "releaseEditLock").mockResolvedValue();
@@ -2527,7 +2661,7 @@ describe("MarkdownViewer", () => {
   });
 
   it("restores focus to the editor after save even when editor focus is delayed", async () => {
-    vi.spyOn(apiService, "getFileContent").mockResolvedValueOnce("# Readme\n");
+    mockFile("# Readme\n", { once: true });
     vi.spyOn(apiService, "supportsEditLocks").mockReturnValue(true);
     vi.spyOn(apiService, "acquireEditLock").mockResolvedValueOnce({
       lock_id: "lock-1",
@@ -2536,6 +2670,7 @@ describe("MarkdownViewer", () => {
       file_path: "/docs/readme.md",
       locked_by: "alice",
       locked_at: "2026-03-23T12:00:00Z",
+      revision: "revision-1",
     });
     vi.spyOn(apiService, "saveTextFile").mockResolvedValue();
     vi.spyOn(apiService, "releaseEditLock").mockResolvedValue();
@@ -2556,7 +2691,7 @@ describe("MarkdownViewer", () => {
   });
 
   it("does not flip the editor surface to read-only during a stay-in-editor save", async () => {
-    vi.spyOn(apiService, "getFileContent").mockResolvedValueOnce("# Readme\n");
+    mockFile("# Readme\n", { once: true });
     vi.spyOn(apiService, "supportsEditLocks").mockReturnValue(true);
     vi.spyOn(apiService, "acquireEditLock").mockResolvedValueOnce({
       lock_id: "lock-1",
@@ -2565,6 +2700,7 @@ describe("MarkdownViewer", () => {
       file_path: "/docs/readme.md",
       locked_by: "alice",
       locked_at: "2026-03-23T12:00:00Z",
+      revision: "revision-1",
     });
     let resolveSave: () => void = uninitializedTestCallback;
     const saveSpy = vi.spyOn(apiService, "saveTextFile").mockImplementation(
@@ -2597,7 +2733,7 @@ describe("MarkdownViewer", () => {
   });
 
   it("preserves the caret position after saving", async () => {
-    vi.spyOn(apiService, "getFileContent").mockResolvedValueOnce("# Readme\n");
+    mockFile("# Readme\n", { once: true });
     vi.spyOn(apiService, "supportsEditLocks").mockReturnValue(true);
     vi.spyOn(apiService, "acquireEditLock").mockResolvedValueOnce({
       lock_id: "lock-1",
@@ -2606,6 +2742,7 @@ describe("MarkdownViewer", () => {
       file_path: "/docs/readme.md",
       locked_by: "alice",
       locked_at: "2026-03-23T12:00:00Z",
+      revision: "revision-1",
     });
     vi.spyOn(apiService, "saveTextFile").mockResolvedValue();
     vi.spyOn(apiService, "releaseEditLock").mockResolvedValue();
@@ -2630,7 +2767,7 @@ describe("MarkdownViewer", () => {
   });
 
   it("restores the preserved caret after save even if the refreshed editor content moves it to the end", async () => {
-    vi.spyOn(apiService, "getFileContent").mockResolvedValueOnce("# Readme\n");
+    mockFile("# Readme\n", { once: true });
     vi.spyOn(apiService, "supportsEditLocks").mockReturnValue(true);
     vi.spyOn(apiService, "acquireEditLock").mockResolvedValueOnce({
       lock_id: "lock-1",
@@ -2639,6 +2776,7 @@ describe("MarkdownViewer", () => {
       file_path: "/docs/readme.md",
       locked_by: "alice",
       locked_at: "2026-03-23T12:00:00Z",
+      revision: "revision-1",
     });
     vi.spyOn(apiService, "saveTextFile").mockResolvedValue();
     vi.spyOn(apiService, "releaseEditLock").mockResolvedValue();
@@ -2664,7 +2802,7 @@ describe("MarkdownViewer", () => {
   });
 
   it("restores focus to the editor after saving with Ctrl+S", async () => {
-    vi.spyOn(apiService, "getFileContent").mockResolvedValueOnce("# Readme\n");
+    mockFile("# Readme\n", { once: true });
     vi.spyOn(apiService, "supportsEditLocks").mockReturnValue(true);
     vi.spyOn(apiService, "acquireEditLock").mockResolvedValueOnce({
       lock_id: "lock-1",
@@ -2673,6 +2811,7 @@ describe("MarkdownViewer", () => {
       file_path: "/docs/readme.md",
       locked_by: "alice",
       locked_at: "2026-03-23T12:00:00Z",
+      revision: "revision-1",
     });
     const saveSpy = vi.spyOn(apiService, "saveTextFile").mockResolvedValue();
     vi.spyOn(apiService, "releaseEditLock").mockResolvedValue();
@@ -2698,7 +2837,7 @@ describe("MarkdownViewer", () => {
   });
 
   it("shows an error and stays in edit mode when saving fails", async () => {
-    vi.spyOn(apiService, "getFileContent").mockResolvedValueOnce("# Readme\n");
+    mockFile("# Readme\n", { once: true });
     vi.spyOn(apiService, "supportsEditLocks").mockReturnValue(true);
     vi.spyOn(apiService, "acquireEditLock").mockResolvedValueOnce({
       lock_id: "lock-1",
@@ -2707,6 +2846,7 @@ describe("MarkdownViewer", () => {
       file_path: "/docs/readme.md",
       locked_by: "alice",
       locked_at: "2026-03-23T12:00:00Z",
+      revision: "revision-1",
     });
     vi.spyOn(apiService, "saveTextFile").mockRejectedValueOnce(new Error("Disk full"));
     const releaseSpy = vi.spyOn(apiService, "releaseEditLock").mockResolvedValue();
@@ -2734,7 +2874,7 @@ describe("MarkdownViewer", () => {
     new DOMException("Markdown publication timed out", "TimeoutError"),
     new DOMException("Finish the current input method composition before saving or creating a recovery snapshot.", "InvalidStateError"),
   ])("retains edits and permits retry when snapshot capture fails: %s", async (failure) => {
-    vi.spyOn(apiService, "getFileContent").mockResolvedValueOnce("# Readme\n");
+    mockFile("# Readme\n", { once: true });
     vi.spyOn(apiService, "supportsEditLocks").mockReturnValue(true);
     vi.spyOn(apiService, "acquireEditLock").mockResolvedValueOnce({
       lock_id: "lock-1",
@@ -2743,6 +2883,7 @@ describe("MarkdownViewer", () => {
       file_path: "/docs/readme.md",
       locked_by: "alice",
       locked_at: "2026-03-23T12:00:00Z",
+      revision: "revision-1",
     });
     const saveSpy = vi.spyOn(apiService, "saveTextFile").mockResolvedValue();
     const releaseSpy = vi.spyOn(apiService, "releaseEditLock").mockResolvedValue();
@@ -2776,14 +2917,14 @@ describe("MarkdownViewer", () => {
     { latest: "# Saved\n", pending: false },
     { latest: "# Newer unsaved\n", pending: true },
   ])("acknowledges Markdown Save without losing current draft $latest with normalization pending $pending", async ({ latest, pending }) => {
-    vi.spyOn(apiService, "getFileContent").mockResolvedValueOnce("# Readme\n");
+    mockFile("# Readme\n", { once: true });
     vi.spyOn(apiService, "getThemes").mockResolvedValue({ themes: [], site_default_id: "sambee-light" });
     vi.spyOn(apiService, "getOriginalFileBlob").mockResolvedValue(new Blob(["# Saved\n"], { type: "text/markdown" }));
     vi.spyOn(apiService, "releaseEditLock").mockResolvedValue();
     let finishWrite: (() => void) | undefined;
     const save = vi.spyOn(apiService, "saveTextFile").mockImplementationOnce(
       () =>
-        new Promise<void>((resolve) => {
+        new Promise((resolve) => {
           finishWrite = resolve;
         })
     );
@@ -2816,7 +2957,7 @@ describe("MarkdownViewer", () => {
   });
 
   it("keeps edits made during snapshot preparation dirty after saving the captured revision", async () => {
-    vi.spyOn(apiService, "getFileContent").mockResolvedValueOnce("# Readme\n");
+    mockFile("# Readme\n", { once: true });
     vi.spyOn(apiService, "getOriginalFileBlob").mockResolvedValue(new Blob(["# Captured\n"], { type: "text/markdown" }));
     const release = vi.spyOn(apiService, "releaseEditLock").mockResolvedValue();
     const save = vi.spyOn(apiService, "saveTextFile").mockResolvedValue();
@@ -2853,7 +2994,7 @@ describe("MarkdownViewer", () => {
   });
 
   it("preserves newer edits after a delayed write fails and retries the latest snapshot", async () => {
-    vi.spyOn(apiService, "getFileContent").mockResolvedValueOnce("# Readme\n");
+    mockFile("# Readme\n", { once: true });
     const release = vi.spyOn(apiService, "releaseEditLock").mockResolvedValue();
     let failWrite: ((reason: Error) => void) | undefined;
     const save = vi
@@ -2899,7 +3040,7 @@ describe("MarkdownViewer", () => {
   });
 
   it("fails closed when canonical markdown export throws before save", async () => {
-    vi.spyOn(apiService, "getFileContent").mockResolvedValueOnce("# Readme\n");
+    mockFile("# Readme\n", { once: true });
     vi.spyOn(apiService, "supportsEditLocks").mockReturnValue(true);
     vi.spyOn(apiService, "acquireEditLock").mockResolvedValueOnce({
       lock_id: "lock-1",
@@ -2908,6 +3049,7 @@ describe("MarkdownViewer", () => {
       file_path: "/docs/readme.md",
       locked_by: "alice",
       locked_at: "2026-03-23T12:00:00Z",
+      revision: "revision-1",
     });
     const saveSpy = vi.spyOn(apiService, "saveTextFile").mockResolvedValue();
     const releaseSpy = vi.spyOn(apiService, "releaseEditLock").mockResolvedValue();
@@ -2933,7 +3075,7 @@ describe("MarkdownViewer", () => {
 
   it("keeps the mounted Markdown draft and recovery data after a confirmed missing-target save", async () => {
     vi.spyOn(authSession, "getUserId").mockReturnValue("test-user");
-    vi.spyOn(apiService, "getFileContent").mockResolvedValue("# Readme\n");
+    mockFile("# Readme\n");
     vi.spyOn(apiService, "saveTextFile").mockRejectedValueOnce({
       response: { status: 404, data: { code: "item_not_found", detail: "private OS path" } },
     });
@@ -2954,7 +3096,7 @@ describe("MarkdownViewer", () => {
 
   it("preserves a dirty Markdown editor and lock during a directory-only route replacement", async () => {
     vi.spyOn(authSession, "getUserId").mockReturnValue("test-user");
-    vi.spyOn(apiService, "getFileContent").mockResolvedValue("# Readme\n");
+    mockFile("# Readme\n");
     const router = createMemoryRouter([{ path: "/viewer/*", element: <RoutedMarkdownViewer /> }], {
       initialEntries: ["/viewer?file=smb%2Fdemo%2Fdocs%2Freadme.md&viewer=markdown&mode=edit"],
     });
@@ -2979,7 +3121,7 @@ describe("MarkdownViewer", () => {
   });
 
   it("shows safe access guidance when a stale client save is rejected with 403", async () => {
-    vi.spyOn(apiService, "getFileContent").mockResolvedValueOnce("# Readme\n");
+    mockFile("# Readme\n", { once: true });
     vi.spyOn(apiService, "supportsEditLocks").mockReturnValue(true);
     vi.spyOn(apiService, "acquireEditLock").mockResolvedValueOnce({
       lock_id: "lock-1",
@@ -2988,6 +3130,7 @@ describe("MarkdownViewer", () => {
       file_path: "/docs/readme.md",
       locked_by: "alice",
       locked_at: "2026-03-23T12:00:00Z",
+      revision: "revision-1",
     });
     vi.spyOn(apiService, "saveTextFile").mockRejectedValueOnce({
       response: {
@@ -3014,7 +3157,7 @@ describe("MarkdownViewer", () => {
   });
 
   it("does not steal search focus when delayed preview autofocus runs", async () => {
-    vi.spyOn(apiService, "getFileContent").mockResolvedValueOnce("alpha beta\n");
+    mockFile("alpha beta\n", { once: true });
     const callbacks: (() => void)[] = [];
     const originalTimeout = setTimeout;
     const timer = vi.spyOn(window, "setTimeout").mockImplementation((callback, delay, ...args) => {
@@ -3044,7 +3187,7 @@ describe("MarkdownViewer", () => {
     enableSearchHighlights();
     const paragraphCount = 1500;
     const markdown = `# Search fixture\n\n${"needle ordinary paragraph text for the search fixture.\n\n".repeat(paragraphCount)}`;
-    vi.spyOn(apiService, "getFileContent").mockResolvedValue(markdown);
+    mockFile(markdown);
     vi.spyOn(apiService, "getOriginalFileBlob").mockResolvedValue(new Blob([markdown], { type: "text/markdown" }));
     vi.spyOn(apiService, "supportsEditLocks").mockReturnValue(true);
     vi.spyOn(apiService, "releaseEditLock").mockResolvedValue();
@@ -3069,7 +3212,7 @@ describe("MarkdownViewer", () => {
 
   it("searches rendered markdown and navigates between matches", async () => {
     enableSearchHighlights();
-    vi.spyOn(apiService, "getFileContent").mockResolvedValueOnce("# Alpha\n\nAlpha beta alpha\n");
+    mockFile("# Alpha\n\nAlpha beta alpha\n", { once: true });
 
     renderViewer();
 
@@ -3095,7 +3238,7 @@ describe("MarkdownViewer", () => {
 
   it("treats cross-inline markdown text as a single search match", async () => {
     enableSearchHighlights();
-    vi.spyOn(apiService, "getFileContent").mockResolvedValueOnce("sam**bee** sambee\n");
+    mockFile("sam**bee** sambee\n", { once: true });
 
     renderViewer();
 
@@ -3118,7 +3261,7 @@ describe("MarkdownViewer", () => {
   });
 
   it("opens rendered markdown links in a new tab while in viewer mode", async () => {
-    vi.spyOn(apiService, "getFileContent").mockResolvedValueOnce("[Docs](https://example.com/docs)\n");
+    mockFile("[Docs](https://example.com/docs)\n", { once: true });
 
     renderViewer();
 
@@ -3129,7 +3272,7 @@ describe("MarkdownViewer", () => {
   });
 
   it("renders canonical table-cell br tags as visual line breaks only inside table cells", async () => {
-    vi.spyOn(apiService, "getFileContent").mockResolvedValueOnce("Outside <br /> stays literal.\n\n| A |\n| - |\n| foo<br />bar |\n");
+    mockFile("Outside <br /> stays literal.\n\n| A |\n| - |\n| foo<br />bar |\n", { once: true });
 
     renderViewer();
 
@@ -3147,7 +3290,7 @@ describe("MarkdownViewer", () => {
   });
 
   it("does not rewrite inline code containing br text inside a table cell into DOM breaks", async () => {
-    vi.spyOn(apiService, "getFileContent").mockResolvedValueOnce("| A |\n| - |\n| `foo <br /> bar` |\n");
+    mockFile("| A |\n| - |\n| `foo <br /> bar` |\n", { once: true });
 
     renderViewer();
 
@@ -3163,7 +3306,7 @@ describe("MarkdownViewer", () => {
   });
 
   it("preserves mixed inline formatting while rendering table-cell br tags structurally", async () => {
-    vi.spyOn(apiService, "getFileContent").mockResolvedValueOnce("| A |\n| - |\n| *Alpha*<br />[Docs](https://example.com/docs) |\n");
+    mockFile("| A |\n| - |\n| *Alpha*<br />[Docs](https://example.com/docs) |\n", { once: true });
 
     renderViewer();
 
@@ -3182,7 +3325,7 @@ describe("MarkdownViewer", () => {
 
   it("opens a markdown link on the first click even before viewer autofocus settles", async () => {
     const windowOpenSpy = vi.spyOn(window, "open").mockImplementation(() => null);
-    vi.spyOn(apiService, "getFileContent").mockResolvedValueOnce("[Docs](https://example.com/docs)\n");
+    mockFile("[Docs](https://example.com/docs)\n", { once: true });
 
     renderViewer();
 
@@ -3201,7 +3344,7 @@ describe("MarkdownViewer", () => {
 
   it("restores viewer focus after opening an external markdown link so shortcuts still work", async () => {
     vi.spyOn(window, "open").mockImplementation(() => null);
-    vi.spyOn(apiService, "getFileContent").mockResolvedValueOnce("[Docs](https://example.com/docs)\n");
+    mockFile("[Docs](https://example.com/docs)\n", { once: true });
     vi.spyOn(apiService, "supportsEditLocks").mockReturnValue(true);
     vi.spyOn(apiService, "acquireEditLock").mockResolvedValueOnce(mockEditLockInfo);
 
@@ -3233,7 +3376,7 @@ describe("MarkdownViewer", () => {
   });
 
   it("keeps edit mode open when discard confirmation is rejected", async () => {
-    vi.spyOn(apiService, "getFileContent").mockResolvedValueOnce("# Readme\n");
+    mockFile("# Readme\n", { once: true });
     vi.spyOn(apiService, "supportsEditLocks").mockReturnValue(true);
     vi.spyOn(apiService, "acquireEditLock").mockResolvedValueOnce({
       lock_id: "lock-1",
@@ -3242,6 +3385,7 @@ describe("MarkdownViewer", () => {
       file_path: "/docs/readme.md",
       locked_by: "alice",
       locked_at: "2026-03-23T12:00:00Z",
+      revision: "revision-1",
     });
     const releaseSpy = vi.spyOn(apiService, "releaseEditLock").mockResolvedValue();
 
@@ -3265,7 +3409,7 @@ describe("MarkdownViewer", () => {
   });
 
   it("prompts on Escape after a real edit even if the editor reports change before user-edit", async () => {
-    vi.spyOn(apiService, "getFileContent").mockResolvedValueOnce("# Readme\n");
+    mockFile("# Readme\n", { once: true });
     vi.spyOn(apiService, "supportsEditLocks").mockReturnValue(true);
     vi.spyOn(apiService, "acquireEditLock").mockResolvedValueOnce({
       lock_id: "lock-1",
@@ -3274,6 +3418,7 @@ describe("MarkdownViewer", () => {
       file_path: "/docs/readme.md",
       locked_by: "alice",
       locked_at: "2026-03-23T12:00:00Z",
+      revision: "revision-1",
     });
     vi.spyOn(apiService, "releaseEditLock").mockResolvedValue();
     mockMarkdownEditorBehavior.changeBeforeUserEdit = true;
@@ -3303,7 +3448,7 @@ describe("MarkdownViewer", () => {
   });
 
   it("restores the caret position after cancelling the unsaved changes dialog", async () => {
-    vi.spyOn(apiService, "getFileContent").mockResolvedValueOnce("# Readme\n");
+    mockFile("# Readme\n", { once: true });
     vi.spyOn(apiService, "supportsEditLocks").mockReturnValue(true);
     vi.spyOn(apiService, "acquireEditLock").mockResolvedValueOnce({
       lock_id: "lock-1",
@@ -3312,6 +3457,7 @@ describe("MarkdownViewer", () => {
       file_path: "/docs/readme.md",
       locked_by: "alice",
       locked_at: "2026-03-23T12:00:00Z",
+      revision: "revision-1",
     });
     vi.spyOn(apiService, "releaseEditLock").mockResolvedValue();
 
@@ -3344,7 +3490,7 @@ describe("MarkdownViewer", () => {
   });
 
   it("preserves editor state before opening the unsaved changes dialog", async () => {
-    vi.spyOn(apiService, "getFileContent").mockResolvedValueOnce("# Readme\n");
+    mockFile("# Readme\n", { once: true });
     vi.spyOn(apiService, "supportsEditLocks").mockReturnValue(true);
     vi.spyOn(apiService, "acquireEditLock").mockResolvedValueOnce({
       lock_id: "lock-1",
@@ -3353,6 +3499,7 @@ describe("MarkdownViewer", () => {
       file_path: "/docs/readme.md",
       locked_by: "alice",
       locked_at: "2026-03-23T12:00:00Z",
+      revision: "revision-1",
     });
     vi.spyOn(apiService, "releaseEditLock").mockResolvedValue();
 
@@ -3377,7 +3524,7 @@ describe("MarkdownViewer", () => {
   });
 
   it("shows an unsaved indicator in the header when the markdown draft is dirty", async () => {
-    vi.spyOn(apiService, "getFileContent").mockResolvedValueOnce("# Readme\n");
+    mockFile("# Readme\n", { once: true });
     vi.spyOn(apiService, "supportsEditLocks").mockReturnValue(true);
     vi.spyOn(apiService, "releaseEditLock").mockResolvedValue();
     vi.spyOn(apiService, "acquireEditLock").mockResolvedValueOnce({
@@ -3387,6 +3534,7 @@ describe("MarkdownViewer", () => {
       file_path: "/docs/readme.md",
       locked_by: "alice",
       locked_at: "2026-03-23T12:00:00Z",
+      revision: "revision-1",
     });
 
     renderViewer();
@@ -3404,7 +3552,7 @@ describe("MarkdownViewer", () => {
   });
 
   it("does not mark the document dirty from a non-editable mount event before the initial editor normalization change", async () => {
-    vi.spyOn(apiService, "getFileContent").mockResolvedValueOnce("# Readme\n");
+    mockFile("# Readme\n", { once: true });
     vi.spyOn(apiService, "supportsEditLocks").mockReturnValue(true);
     vi.spyOn(apiService, "releaseEditLock").mockResolvedValue();
     vi.spyOn(apiService, "acquireEditLock").mockResolvedValueOnce({
@@ -3414,6 +3562,7 @@ describe("MarkdownViewer", () => {
       file_path: "/docs/readme.md",
       locked_by: "alice",
       locked_at: "2026-03-23T12:00:00Z",
+      revision: "revision-1",
     });
     mockMarkdownEditorBehavior.emitNonEditableInputBeforeInitialChange = true;
     mockMarkdownEditorBehavior.initialNormalizedMarkdown = "# Readme\n\n";
@@ -3431,7 +3580,7 @@ describe("MarkdownViewer", () => {
   });
 
   it("treats an unannotated mount-time document change as initial baseline synchronization", async () => {
-    vi.spyOn(apiService, "getFileContent").mockResolvedValueOnce("# Readme\n");
+    mockFile("# Readme\n", { once: true });
     vi.spyOn(apiService, "supportsEditLocks").mockReturnValue(true);
     vi.spyOn(apiService, "releaseEditLock").mockResolvedValue();
     vi.spyOn(apiService, "acquireEditLock").mockResolvedValueOnce({
@@ -3441,6 +3590,7 @@ describe("MarkdownViewer", () => {
       file_path: "/docs/readme.md",
       locked_by: "alice",
       locked_at: "2026-03-23T12:00:00Z",
+      revision: "revision-1",
     });
     mockMarkdownEditorBehavior.emitUnannotatedDocChangeBeforeInitialChange = true;
     mockMarkdownEditorBehavior.initialNormalizedMarkdown = "# Readme\n\n";
@@ -3462,7 +3612,7 @@ describe("MarkdownViewer", () => {
   });
 
   it("does not mark the document dirty when autofocus happens before the initial editor normalization change", async () => {
-    vi.spyOn(apiService, "getFileContent").mockResolvedValueOnce("# Readme\n");
+    mockFile("# Readme\n", { once: true });
     vi.spyOn(apiService, "supportsEditLocks").mockReturnValue(true);
     vi.spyOn(apiService, "releaseEditLock").mockResolvedValue();
     vi.spyOn(apiService, "acquireEditLock").mockResolvedValueOnce({
@@ -3472,6 +3622,7 @@ describe("MarkdownViewer", () => {
       file_path: "/docs/readme.md",
       locked_by: "alice",
       locked_at: "2026-03-23T12:00:00Z",
+      revision: "revision-1",
     });
     mockMarkdownEditorBehavior.focusEditableBeforeInitialChange = true;
     mockMarkdownEditorBehavior.initialNormalizedMarkdown = "# Readme\n\n";
@@ -3492,7 +3643,7 @@ describe("MarkdownViewer", () => {
     const loadedMarkdown = ["| Column |", "| --- |", "| foo<BR>bar |"].join("\n");
     const canonicalMarkdown = normalizeMarkdownTableCellLineBreaks(loadedMarkdown);
 
-    vi.spyOn(apiService, "getFileContent").mockResolvedValueOnce(loadedMarkdown);
+    mockFile(loadedMarkdown, { once: true });
     vi.spyOn(apiService, "supportsEditLocks").mockReturnValue(true);
     vi.spyOn(apiService, "releaseEditLock").mockResolvedValue();
     vi.spyOn(apiService, "acquireEditLock").mockResolvedValueOnce({
@@ -3502,6 +3653,7 @@ describe("MarkdownViewer", () => {
       file_path: "/docs/readme.md",
       locked_by: "alice",
       locked_at: "2026-03-23T12:00:00Z",
+      revision: "revision-1",
     });
     mockMarkdownEditorBehavior.initialNormalizedMarkdown = canonicalMarkdown;
 
@@ -3527,7 +3679,7 @@ describe("MarkdownViewer", () => {
     const loadedMarkdown = ["| Column |", "| --- |", "| foo</br>bar |", ""].join("\n");
     const canonicalMarkdown = normalizeMarkdownTableCellLineBreaks(loadedMarkdown);
 
-    vi.spyOn(apiService, "getFileContent").mockResolvedValueOnce(loadedMarkdown);
+    mockFile(loadedMarkdown, { once: true });
     vi.spyOn(apiService, "supportsEditLocks").mockReturnValue(true);
     vi.spyOn(apiService, "releaseEditLock").mockResolvedValue();
     vi.spyOn(apiService, "acquireEditLock").mockResolvedValueOnce({
@@ -3537,6 +3689,7 @@ describe("MarkdownViewer", () => {
       file_path: "/docs/readme.md",
       locked_by: "alice",
       locked_at: "2026-03-23T12:00:00Z",
+      revision: "revision-1",
     });
     mockMarkdownEditorBehavior.initialNormalizedMarkdown = canonicalMarkdown;
 
@@ -3562,7 +3715,7 @@ describe("MarkdownViewer", () => {
     const loadedMarkdown = ["| Left | Right |", "| --- | --- |", "| foo&#10;bar | baz&#x000A;qux |"].join("\n");
     const canonicalMarkdown = normalizeMarkdownTableCellLineBreaks(loadedMarkdown);
 
-    vi.spyOn(apiService, "getFileContent").mockResolvedValueOnce(loadedMarkdown);
+    mockFile(loadedMarkdown, { once: true });
     vi.spyOn(apiService, "supportsEditLocks").mockReturnValue(true);
     vi.spyOn(apiService, "releaseEditLock").mockResolvedValue();
     vi.spyOn(apiService, "acquireEditLock").mockResolvedValueOnce({
@@ -3572,6 +3725,7 @@ describe("MarkdownViewer", () => {
       file_path: "/docs/readme.md",
       locked_by: "alice",
       locked_at: "2026-03-23T12:00:00Z",
+      revision: "revision-1",
     });
     mockMarkdownEditorBehavior.initialNormalizedMarkdown = canonicalMarkdown;
 
@@ -3593,7 +3747,7 @@ describe("MarkdownViewer", () => {
     const loadedMarkdown = ["| Column |", "| --- |", "| foo<br />bar |", ""].join("\n");
     const canonicalMarkdown = normalizeMarkdownTableCellLineBreaks(loadedMarkdown);
 
-    vi.spyOn(apiService, "getFileContent").mockResolvedValueOnce(loadedMarkdown);
+    mockFile(loadedMarkdown, { once: true });
     vi.spyOn(apiService, "supportsEditLocks").mockReturnValue(true);
     vi.spyOn(apiService, "releaseEditLock").mockResolvedValue();
     vi.spyOn(apiService, "acquireEditLock").mockResolvedValueOnce({
@@ -3603,6 +3757,7 @@ describe("MarkdownViewer", () => {
       file_path: "/docs/readme.md",
       locked_by: "alice",
       locked_at: "2026-03-23T12:00:00Z",
+      revision: "revision-1",
     });
     mockMarkdownEditorBehavior.initialNormalizedMarkdown = canonicalMarkdown;
 
@@ -3621,7 +3776,7 @@ describe("MarkdownViewer", () => {
   });
 
   it("keeps the unsaved indicator when the editor change event arrives without a user-edit callback", async () => {
-    vi.spyOn(apiService, "getFileContent").mockResolvedValueOnce("# Readme\n");
+    mockFile("# Readme\n", { once: true });
     vi.spyOn(apiService, "supportsEditLocks").mockReturnValue(true);
     vi.spyOn(apiService, "releaseEditLock").mockResolvedValue();
     vi.spyOn(apiService, "acquireEditLock").mockResolvedValueOnce({
@@ -3631,6 +3786,7 @@ describe("MarkdownViewer", () => {
       file_path: "/docs/readme.md",
       locked_by: "alice",
       locked_at: "2026-03-23T12:00:00Z",
+      revision: "revision-1",
     });
     mockMarkdownEditorBehavior.skipUserEdit = true;
 
@@ -3649,7 +3805,7 @@ describe("MarkdownViewer", () => {
   });
 
   it("prompts again after dismissing the unsaved changes dialog with Escape", async () => {
-    vi.spyOn(apiService, "getFileContent").mockResolvedValueOnce("# Readme\n");
+    mockFile("# Readme\n", { once: true });
     vi.spyOn(apiService, "supportsEditLocks").mockReturnValue(true);
     vi.spyOn(apiService, "acquireEditLock").mockResolvedValueOnce({
       lock_id: "lock-1",
@@ -3658,6 +3814,7 @@ describe("MarkdownViewer", () => {
       file_path: "/docs/readme.md",
       locked_by: "alice",
       locked_at: "2026-03-23T12:00:00Z",
+      revision: "revision-1",
     });
     const releaseSpy = vi.spyOn(apiService, "releaseEditLock").mockResolvedValue();
 
@@ -3705,7 +3862,7 @@ describe("MarkdownViewer", () => {
   it("discards to the viewer and requires a second Close to close the viewer", async () => {
     const onClose = vi.fn();
 
-    vi.spyOn(apiService, "getFileContent").mockResolvedValueOnce("# Readme\n");
+    mockFile("# Readme\n", { once: true });
     vi.spyOn(apiService, "supportsEditLocks").mockReturnValue(true);
     vi.spyOn(apiService, "acquireEditLock").mockResolvedValueOnce({
       lock_id: "lock-1",
@@ -3714,6 +3871,7 @@ describe("MarkdownViewer", () => {
       file_path: "/docs/readme.md",
       locked_by: "alice",
       locked_at: "2026-03-23T12:00:00Z",
+      revision: "revision-1",
     });
     const releaseSpy = vi.spyOn(apiService, "releaseEditLock").mockResolvedValue();
 
@@ -3742,7 +3900,7 @@ describe("MarkdownViewer", () => {
   it("saves to the viewer and requires a second Close to close the viewer", async () => {
     const onClose = vi.fn();
 
-    vi.spyOn(apiService, "getFileContent").mockResolvedValueOnce("# Readme\n");
+    mockFile("# Readme\n", { once: true });
     vi.spyOn(apiService, "supportsEditLocks").mockReturnValue(true);
     vi.spyOn(apiService, "acquireEditLock").mockResolvedValueOnce({
       lock_id: "lock-1",
@@ -3751,6 +3909,7 @@ describe("MarkdownViewer", () => {
       file_path: "/docs/readme.md",
       locked_by: "alice",
       locked_at: "2026-03-23T12:00:00Z",
+      revision: "revision-1",
     });
     const saveSpy = vi.spyOn(apiService, "saveTextFile").mockResolvedValue();
     const releaseSpy = vi.spyOn(apiService, "releaseEditLock").mockResolvedValue();
@@ -3783,7 +3942,7 @@ describe("MarkdownViewer", () => {
 
   it.each(["Cancel", "failed Save"])("keeps Markdown editing after Close and %s", async (choice) => {
     const onClose = vi.fn();
-    vi.spyOn(apiService, "getFileContent").mockResolvedValueOnce("# Readme\n");
+    mockFile("# Readme\n", { once: true });
     vi.spyOn(apiService, "supportsEditLocks").mockReturnValue(true);
     const releaseSpy = vi.spyOn(apiService, "releaseEditLock").mockResolvedValue();
     if (choice === "failed Save") {
@@ -3813,7 +3972,7 @@ describe("MarkdownViewer", () => {
   });
 
   it("sends heartbeat requests while an edit lock is held", async () => {
-    vi.spyOn(apiService, "getFileContent").mockResolvedValueOnce("# Readme\n");
+    mockFile("# Readme\n", { once: true });
     vi.spyOn(apiService, "supportsEditLocks").mockReturnValue(true);
     vi.spyOn(apiService, "acquireEditLock").mockResolvedValueOnce({
       lock_id: "lock-1",
@@ -3822,6 +3981,7 @@ describe("MarkdownViewer", () => {
       file_path: "/docs/readme.md",
       locked_by: "alice",
       locked_at: "2026-03-23T12:00:00Z",
+      revision: "revision-1",
     });
     const heartbeatSpy = vi.spyOn(apiService, "heartbeatEditLock").mockResolvedValue();
     vi.spyOn(apiService, "releaseEditLock").mockResolvedValue();
@@ -3853,7 +4013,7 @@ describe("MarkdownViewer", () => {
   it("closes search instead of the viewer when Escape is pressed in the search input", async () => {
     const onClose = vi.fn();
 
-    vi.spyOn(apiService, "getFileContent").mockResolvedValueOnce("# Alpha\n\nAlpha beta alpha\n");
+    mockFile("# Alpha\n\nAlpha beta alpha\n", { once: true });
 
     renderViewerWithProps({ onClose });
 
@@ -3869,7 +4029,7 @@ describe("MarkdownViewer", () => {
   it("closes shortcuts help on Escape without closing the markdown viewer", async () => {
     const onClose = vi.fn();
 
-    vi.spyOn(apiService, "getFileContent").mockResolvedValueOnce("# Alpha\n\nAlpha beta alpha\n");
+    mockFile("# Alpha\n\nAlpha beta alpha\n", { once: true });
 
     renderViewerWithProps({ onClose });
 
@@ -3894,7 +4054,7 @@ describe("MarkdownViewer", () => {
   });
 
   it("searches markdown while editing and navigates between matches", async () => {
-    vi.spyOn(apiService, "getFileContent").mockResolvedValueOnce("# Alpha\n\nAlpha beta alpha\n");
+    mockFile("# Alpha\n\nAlpha beta alpha\n", { once: true });
     vi.spyOn(apiService, "supportsEditLocks").mockReturnValue(true);
 
     renderViewer();
@@ -3917,7 +4077,7 @@ describe("MarkdownViewer", () => {
   });
 
   it("seeds edit-mode search from the current editor selection without moving it", async () => {
-    vi.spyOn(apiService, "getFileContent").mockResolvedValueOnce("# Alpha\n\nAlpha beta alpha\n");
+    mockFile("# Alpha\n\nAlpha beta alpha\n", { once: true });
     vi.spyOn(apiService, "supportsEditLocks").mockReturnValue(true);
 
     renderViewer();
@@ -3943,7 +4103,7 @@ describe("MarkdownViewer", () => {
   });
 
   it("reseeds edit-mode search from the latest selection when reopening search", async () => {
-    vi.spyOn(apiService, "getFileContent").mockResolvedValueOnce("# Alpha\n\nAlpha beta alpha\n");
+    mockFile("# Alpha\n\nAlpha beta alpha\n", { once: true });
     vi.spyOn(apiService, "supportsEditLocks").mockReturnValue(true);
 
     renderViewer();
@@ -3989,7 +4149,7 @@ describe("MarkdownViewer", () => {
   });
 
   it("clears the search input when reopening edit-mode search without a selection", async () => {
-    vi.spyOn(apiService, "getFileContent").mockResolvedValueOnce("# Alpha\n\nAlpha beta alpha\n");
+    mockFile("# Alpha\n\nAlpha beta alpha\n", { once: true });
     vi.spyOn(apiService, "supportsEditLocks").mockReturnValue(true);
 
     renderViewer();
@@ -4035,7 +4195,7 @@ describe("MarkdownViewer", () => {
   it("returns focus to the active editor match when edit-mode search is dismissed with Escape", async () => {
     const onClose = vi.fn();
 
-    vi.spyOn(apiService, "getFileContent").mockResolvedValueOnce("# Alpha\n\nAlpha beta alpha\n");
+    mockFile("# Alpha\n\nAlpha beta alpha\n", { once: true });
     vi.spyOn(apiService, "supportsEditLocks").mockReturnValue(true);
 
     renderViewerWithProps({ onClose });
@@ -4071,7 +4231,7 @@ describe("MarkdownViewer", () => {
   });
 
   it("keeps focus in the search input while typing in edit-mode search", async () => {
-    vi.spyOn(apiService, "getFileContent").mockResolvedValueOnce("# Alpha\n\nAlpha beta alpha\n");
+    mockFile("# Alpha\n\nAlpha beta alpha\n", { once: true });
     vi.spyOn(apiService, "supportsEditLocks").mockReturnValue(true);
 
     renderViewer();
@@ -4094,7 +4254,7 @@ describe("MarkdownViewer", () => {
   });
 
   it("opens find and replace with Ctrl+H and keeps F3 navigation available from the panel", async () => {
-    vi.spyOn(apiService, "getFileContent").mockResolvedValueOnce("# Alpha\n\nAlpha beta alpha\n");
+    mockFile("# Alpha\n\nAlpha beta alpha\n", { once: true });
     vi.spyOn(apiService, "supportsEditLocks").mockReturnValue(true);
 
     renderViewer();
@@ -4163,7 +4323,7 @@ describe("MarkdownViewer", () => {
   });
 
   it("recalls history from another tab and keeps entries written just before a command", async () => {
-    vi.spyOn(apiService, "getFileContent").mockResolvedValueOnce("# Alpha\n\nAlpha beta alpha\n");
+    mockFile("# Alpha\n\nAlpha beta alpha\n", { once: true });
     vi.spyOn(apiService, "supportsEditLocks").mockReturnValue(true);
     renderViewer();
 
@@ -4205,7 +4365,7 @@ describe("MarkdownViewer", () => {
   });
 
   it("does not restore preview highlights after exiting edit mode when edit search was already closed", async () => {
-    vi.spyOn(apiService, "getFileContent").mockResolvedValueOnce("# Alpha\n\nAlpha beta alpha\n");
+    mockFile("# Alpha\n\nAlpha beta alpha\n", { once: true });
     vi.spyOn(apiService, "supportsEditLocks").mockReturnValue(true);
     vi.spyOn(apiService, "releaseEditLock").mockResolvedValue();
 
@@ -4237,7 +4397,7 @@ describe("MarkdownViewer", () => {
   });
 
   it("triggers inline code formatting from the markdown shortcut", async () => {
-    vi.spyOn(apiService, "getFileContent").mockResolvedValueOnce("# Alpha\n");
+    mockFile("# Alpha\n", { once: true });
     vi.spyOn(apiService, "supportsEditLocks").mockReturnValue(true);
 
     renderViewer();
@@ -4252,7 +4412,7 @@ describe("MarkdownViewer", () => {
   });
 
   it("opens the create-link dialog from the markdown shortcut", async () => {
-    vi.spyOn(apiService, "getFileContent").mockResolvedValueOnce("# Alpha\n");
+    mockFile("# Alpha\n", { once: true });
     vi.spyOn(apiService, "supportsEditLocks").mockReturnValue(true);
 
     renderViewer();
@@ -4267,7 +4427,7 @@ describe("MarkdownViewer", () => {
   });
 
   it("inserts a table from the markdown shortcut", async () => {
-    vi.spyOn(apiService, "getFileContent").mockResolvedValueOnce("# Alpha\n");
+    mockFile("# Alpha\n", { once: true });
     vi.spyOn(apiService, "supportsEditLocks").mockReturnValue(true);
 
     renderViewer();
@@ -4282,7 +4442,7 @@ describe("MarkdownViewer", () => {
   });
 
   it("inserts a thematic break from the markdown shortcut", async () => {
-    vi.spyOn(apiService, "getFileContent").mockResolvedValueOnce("# Alpha\n");
+    mockFile("# Alpha\n", { once: true });
     vi.spyOn(apiService, "supportsEditLocks").mockReturnValue(true);
 
     renderViewer();
@@ -4299,7 +4459,7 @@ describe("MarkdownViewer", () => {
   });
 
   it("inserts a code block from the markdown shortcut", async () => {
-    vi.spyOn(apiService, "getFileContent").mockResolvedValueOnce("# Alpha\n");
+    mockFile("# Alpha\n", { once: true });
     vi.spyOn(apiService, "supportsEditLocks").mockReturnValue(true);
 
     renderViewer();
@@ -4316,7 +4476,7 @@ describe("MarkdownViewer", () => {
   it("recovers from a markdown editor render crash without closing the viewer", async () => {
     const restoreCrashNoiseSuppression = suppressExpectedRenderCrashNoise("Editor render failed");
 
-    vi.spyOn(apiService, "getFileContent").mockResolvedValueOnce("# Alpha\n");
+    mockFile("# Alpha\n", { once: true });
     vi.spyOn(apiService, "supportsEditLocks").mockReturnValue(true);
     mockMarkdownEditorBehavior.throwOnRender = true;
 
@@ -4339,7 +4499,7 @@ describe("MarkdownViewer", () => {
   });
 
   it("shows a recoverable error when a markdown editor command throws", async () => {
-    vi.spyOn(apiService, "getFileContent").mockResolvedValueOnce("# Alpha\n");
+    mockFile("# Alpha\n", { once: true });
     vi.spyOn(apiService, "supportsEditLocks").mockReturnValue(true);
     mockMarkdownEditorBehavior.throwOnInsertCodeBlock = true;
 

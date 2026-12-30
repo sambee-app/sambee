@@ -626,6 +626,16 @@ These parts are different from the text above:
 | Heading of a link | Not decided | In the history entry, not in the address | Back and a reload show the same place. The address of a file stays the same. |
 | Suggestions in the editor | `Enter` or `Tab` accepts | Only `Enter` accepts. `Esc` closes the list. | `Tab` must not insert a suggestion when the user wants to indent a list. The other suggestions in the editor work the same. |
 
+**Changes after the manual review of stage B:**
+
+| Finding | Now |
+|---|---|
+| A save could overwrite the changes of Obsidian without a warning. | Each file has a revision (modified time and size). A save writes only if the revision is the same. Otherwise, the user chooses a version. |
+| A change in Obsidian was visible only after the user opened the note again. | An open Markdown or text file follows changes by other programs. Unsaved text is never replaced. |
+| A click on a link was slow and caused a flash. | The stored file list of the vault comes first. The new note is loaded before the old one goes away. |
+| `E` and `Esc` were slow. | `Esc` does not wait for the lock release. The development server keeps connections open. |
+| The list of properties was hard to read. | It has a heading, an icon for each type, and colored tags. |
+
 For stage C, the worker, the note cache, and the scan requests are ready. Not included until stage C, because only bases need them: **Rebuild**, scopes without a vault, and queries.
 
 ### Stage C: Bases
@@ -698,7 +708,7 @@ Other keys do not start editing, so an accidental key press cannot change a note
 1. Get the edit lock of the note.
 2. Read the note again. If this property is different from the value at the start of editing, do not write. The user chooses **Use saved value** or **Keep mine**.
 3. Change only the affected lines, with the code from B1. Keep everything else, including line endings and a byte order mark.
-4. Write the note, and release the lock.
+4. Write the note with the revision from step 2, and release the lock. If the revision is different, start again with step 2.
 5. Update the record in the cache and run the query again.
 
 - **"Changed" and "saved" are separate.** The worker changes its data in memory and answers immediately. The save runs in the background, so the user can continue, also in the same cell.
@@ -710,7 +720,7 @@ Other keys do not start editing, so an accidental key press cannot change a note
 - `Ctrl+Z` uses the same steps, also removes a property that the edit added, and works until the base closes. It restores the original text of the property, for example with the alias of a link.
 - Announce "saved" only to screen readers, because the table already shows the new value. Announce errors to screen readers, and mark read-only cells with `aria-readonly`.
 
-**Known limit:** the edit lock stops other Sambee users, but not Obsidian or other programs. If such a program saves between step 2 and step 4, its change is lost. This time is short, but not zero. Measure it in this stage.
+**Known limit:** the edit lock stops other Sambee users, but not Obsidian or other programs. The revision finds their changes. Only a program that keeps the time and the size of the file stays unnoticed. On local drives, a program can also write in the very short time between the check and the write.
 
 | State | Message | Action |
 |---|---|---|

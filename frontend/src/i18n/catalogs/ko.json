@@ -76,7 +76,6 @@
       "editorLabel": "Markdown 편집기",
       "editorLoadTitle": "편집기를 불러오지 못함",
       "openingEditor": "편집기 여는 중…",
-      "closingEditor": "편집기 닫는 중…",
       "editorLoadMessage": "Markdown 편집기를 불러올 수 없습니다. 초안은 아직 메모리에 남아 있습니다. 편집기를 다시 열거나 읽기 전용 미리 보기로 돌아가세요.",
       "editorLoadFailedReason": "편집기 코드를 불러올 수 없습니다.",
       "editorCrashTitle": "편집기 사용 불가",
@@ -157,6 +156,7 @@
       },
       "conflictTitle": "파일이 변경됨",
       "conflictDescription": "저장된 파일이 초안의 원본과 다릅니다. 편집기에 남길 내용을 선택하세요. 초안을 유지하더라도 ‘저장’을 선택하기 전에는 파일에 저장되지 않습니다.",
+      "changedOutside": "다른 프로그램에서 이 파일을 변경했습니다. 저장할 때 유지할 버전을 선택할 수 있습니다.",
       "useSavedFile": "저장된 파일 사용",
       "keepDraft": "내 초안 유지",
       "limitMessage": "이 파일의 크기({{currentSizeMb}} MB)가 텍스트 편집기 한도({{maxSizeMb}} MB)를 초과합니다. Sambee는 전체 기능을 갖춘 CodeMirror 편집기 대신 더 안전한 읽기 전용 모드로 파일을 열었습니다.",
@@ -217,6 +217,7 @@
     },
     "links": {
       "searching": "“{{name}}” 찾는 중...",
+      "opening": "파일 여는 중…",
       "missing": "“{{name}}”이(가) 없습니다. 파일이 이동 또는 삭제되었거나 링크가 잘못되었습니다.",
       "notInVault": "이 보관함에 이름이 “{{name}}”인 파일이 없습니다.",
       "noVault": "“{{name}}”이(가) 이 파일의 폴더에 없습니다. Sambee는 Obsidian 보관함에서만 다른 폴더의 파일을 찾습니다.",

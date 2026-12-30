@@ -203,4 +203,4 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
     CMD python -c "from urllib.request import urlopen; urlopen('http://localhost:8000/api/health', timeout=5).close()" || exit 1
 
 # Block deployment before migrations when legacy archive operation state remains.
-CMD ["sh", "-c", "/app/scripts/preflight-archive-v2-cutover && exec uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 1 --no-proxy-headers --ws-max-size 1048576 --ws-per-message-deflate false"]
+CMD ["sh", "-c", "/app/scripts/preflight-archive-v2-cutover && exec uvicorn app.main:app --host 0.0.0.0 --port 8000 --timeout-keep-alive 65 --workers 1 --no-proxy-headers --ws-max-size 1048576 --ws-per-message-deflate false"]

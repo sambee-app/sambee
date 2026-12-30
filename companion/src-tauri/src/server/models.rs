@@ -91,6 +91,16 @@ pub struct FileInfo {
     pub link_kind: Option<LinkKind>,
 }
 
+/// Metadata for one item. The revision identifies the version of a file.
+/// Matches the backend `FileDetails` Pydantic model.
+#[derive(Debug, Serialize)]
+pub struct FileDetails {
+    #[serde(flatten)]
+    pub info: FileInfo,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub revision: Option<String>,
+}
+
 /// A listing of directory contents.
 /// Matches the backend `DirectoryListing` Pydantic model.
 #[derive(Debug, Serialize)]
@@ -516,6 +526,7 @@ pub struct UploadResponse {
     pub path: String,
     pub size: u64,
     pub last_modified: Option<String>,
+    pub revision: Option<String>,
 }
 
 /// Opaque edit-lock control material sent by a browser editor.
@@ -535,6 +546,8 @@ pub struct EditLockResponse {
     pub file_path: String,
     pub locked_by: String,
     pub locked_at: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub revision: Option<String>,
 }
 
 /// Display-safe edit-lock status that intentionally omits secret material.

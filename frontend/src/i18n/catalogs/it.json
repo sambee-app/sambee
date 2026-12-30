@@ -76,7 +76,6 @@
       "editorLabel": "Editor Markdown",
       "editorLoadTitle": "Impossibile caricare l’editor",
       "openingEditor": "Apertura dell’editor…",
-      "closingEditor": "Chiusura dell’editor…",
       "editorLoadMessage": "Impossibile caricare l’editor Markdown. La bozza resta in memoria. Riprova ad aprire l’editor o torna all’anteprima in sola lettura.",
       "editorLoadFailedReason": "Impossibile caricare il codice dell’editor.",
       "editorCrashTitle": "Editor non disponibile",
@@ -157,6 +156,7 @@
       },
       "conflictTitle": "File modificato",
       "conflictDescription": "Il file salvato è diverso dalla versione da cui è partita la bozza. Scegli quale contenuto tenere nell’editor. Se tieni la bozza, non verrà salvata finché non selezioni Salva.",
+      "changedOutside": "Un altro programma ha modificato questo file. Al salvataggio potrai scegliere quale versione conservare.",
       "useSavedFile": "Usa file salvato",
       "keepDraft": "Mantieni la mia bozza",
       "limitMessage": "Il file occupa {{currentSizeMb}} MB e supera il limite di {{maxSizeMb}} MB dell’editor di testo. Sambee lo ha aperto in una vista in sola lettura più sicura, invece di usare l’editor CodeMirror completo.",
@@ -217,6 +217,7 @@
     },
     "links": {
       "searching": "Ricerca di «{{name}}»...",
+      "opening": "Apertura del file…",
       "missing": "«{{name}}» non esiste. Il file è stato spostato o eliminato, oppure il collegamento è errato.",
       "notInVault": "In questo vault non c’è alcun file con il nome «{{name}}».",
       "noVault": "«{{name}}» non è nella cartella di questo file. Sambee trova i file in altre cartelle solo nei vault di Obsidian.",

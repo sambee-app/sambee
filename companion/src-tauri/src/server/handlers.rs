@@ -65,11 +65,13 @@ use super::drives;
 use super::edit_locks::EDIT_LOCK_LOST_CODE;
 use super::errors::{
     ApiError, ArchiveV2Error, ArchiveV2Json, ArchiveV2NoQuery, ArchiveV2Query, ARCHIVE_SOURCE_CHANGED_CODE, DIRECTORY_ACCESS_DENIED_CODE,
-    DIRECTORY_NOT_FOUND_CODE, DIRECTORY_UNAVAILABLE_CODE, FILE_ACCESS_DENIED_CODE, FILE_TIMEOUT_CODE, FILE_UNAVAILABLE_CODE,
-    ITEM_NOT_FOUND_CODE, LOCAL_ARCHIVE_CREATION_PARTIAL_CODE, LOCAL_LINK_TARGET_ACCESS_DENIED_CODE, LOCAL_LINK_TARGET_MISSING_CODE,
-    LOCAL_LINK_TARGET_UNMAPPED_DRIVE_CODE, LOCAL_LINK_TARGET_UNRESOLVABLE_CODE, LOCAL_LINK_TARGET_UNSUPPORTED_TYPE_CODE,
-    NOT_A_DIRECTORY_CODE, NOT_A_FILE_CODE, PAIR_CONFIRMATION_PENDING_CODE, RECENT_FILE_NATIVE_LAUNCH_FAILED_CODE,
+    DIRECTORY_NOT_FOUND_CODE, DIRECTORY_UNAVAILABLE_CODE, FILE_ACCESS_DENIED_CODE, FILE_CHANGED_CODE, FILE_TIMEOUT_CODE,
+    FILE_UNAVAILABLE_CODE, ITEM_NOT_FOUND_CODE, LOCAL_ARCHIVE_CREATION_PARTIAL_CODE, LOCAL_LINK_TARGET_ACCESS_DENIED_CODE,
+    LOCAL_LINK_TARGET_MISSING_CODE, LOCAL_LINK_TARGET_UNMAPPED_DRIVE_CODE, LOCAL_LINK_TARGET_UNRESOLVABLE_CODE,
+    LOCAL_LINK_TARGET_UNSUPPORTED_TYPE_CODE, NOT_A_DIRECTORY_CODE, NOT_A_FILE_CODE, PAIR_CONFIRMATION_PENDING_CODE,
+    RECENT_FILE_NATIVE_LAUNCH_FAILED_CODE,
 };
+use super::file_revision::{file_revision, write_if_unchanged, WriteOutcome, FILE_REVISION_HEADER};
 use super::links::{resolve_activation_target, LinkResolutionError};
 use super::models::*;
 use super::pairing::{PairingInitiateError, PairingState};
@@ -853,7 +855,7 @@ pub async fn browse_list_link_targets(
 }
 
 /// `GET /api/browse/{drive}/info` — get metadata for a single file/directory.
-pub async fn browse_info(Path(drive): Path<String>, Query(query): Query<BrowseQuery>) -> Result<Json<FileInfo>, ApiError> {
+pub async fn browse_info(Path(drive): Path<String>, Query(query): Query<BrowseQuery>) -> Result<Json<FileDetails>, ApiError> {
     let base_path = drives::resolve_drive_path(&drive).ok_or_else(|| ApiError::NotFound(DRIVE_UNAVAILABLE_MESSAGE.to_string()))?;
 
     let relative = query.path.as_deref().unwrap_or("");
@@ -882,7 +884,8 @@ pub async fn browse_info(Path(drive): Path<String>, Query(query): Query<BrowseQu
         .await
         .map_err(|error| map_metadata_io_error(error, &source_path))?;
 
-    Ok(Json(FileInfo {
+    let revision = metadata.is_file().then(|| file_revision(&metadata)).flatten();
+    let info = FileInfo {
         name,
         path: normalized_relative,
         file_type,
@@ -893,7 +896,8 @@ pub async fn browse_info(Path(drive): Path<String>, Query(query): Query<BrowseQu
         is_readable: true, // We can read it if we could stat it
         is_hidden,
         link_kind,
-    }))
+    };
+    Ok(Json(FileDetails { info, revision }))
 }
 
 /// `GET /api/browse/{drive}/resolve-activation` — resolve a local entry before opening it.
@@ -1122,6 +1126,9 @@ pub async fn viewer_file(Path(drive): Path<String>, Query(query): Query<ViewerQu
     let (full_path, mime_type) = resolve_viewer_path(&drive, &query)?;
 
     let file = File::open(&full_path).await.map_err(|error| map_file_io_error(error, &full_path))?;
+    // The revision is older than the content or equal. Thus, a change during the read cannot stay hidden.
+    let metadata = file.metadata().await.map_err(|error| map_file_io_error(error, &full_path))?;
+    let revision = file_revision(&metadata);
     let stream = ReaderStream::new(file);
     let body = Body::from_stream(stream);
 
@@ -1132,14 +1139,18 @@ pub async fn viewer_file(Path(drive): Path<String>, Query(query): Query<ViewerQu
         format!("inline; filename=\"{filename}\"")
     };
 
-    Response::builder()
+    let mut response = Response::builder()
         .status(StatusCode::OK)
         .header("Content-Type", &mime_type)
         .header("X-Content-Type-Options", "nosniff")
         .header(
             "Content-Disposition",
             HeaderValue::from_str(&disposition).unwrap_or_else(|_| HeaderValue::from_static("inline")),
-        )
+        );
+    if let Some(revision) = revision {
+        response = response.header(FILE_REVISION_HEADER, revision);
+    }
+    response
         .body(body)
         .map_err(|e| ApiError::Internal(format!("Failed to build response: {e}")))
 }
@@ -6869,6 +6880,8 @@ pub struct UploadQuery {
     pub editor_operation_id: Option<String>,
     pub editor_lock_id: Option<String>,
     pub editor_lock_capability: Option<String>,
+    /// Do not write if the existing file has a different revision.
+    pub expected_revision: Option<String>,
 }
 
 /// Query parameters used to identify the file covered by an edit lock.
@@ -6889,7 +6902,7 @@ async fn validate_editor_write_target(dest: &FsPath) -> Result<(), ApiError> {
     }
 }
 
-fn lock_response(lock: super::edit_locks::LocalEditLock) -> EditLockResponse {
+fn lock_response(lock: super::edit_locks::LocalEditLock, revision: Option<String>) -> EditLockResponse {
     EditLockResponse {
         lock_id: lock.lock_id,
         lock_capability: lock.lock_capability,
@@ -6897,10 +6910,12 @@ fn lock_response(lock: super::edit_locks::LocalEditLock) -> EditLockResponse {
         file_path: lock.file_path,
         locked_by: lock.locked_by,
         locked_at: lock.locked_at.format_with_numeric_offset(),
+        revision,
     }
 }
 
-async fn check_editor_write_access(path: &FsPath) -> Result<(), ApiError> {
+/// Checks the access, and returns the revision of the file.
+async fn check_editor_write_access(path: &FsPath) -> Result<Option<String>, ApiError> {
     validate_editor_write_target(path).await?;
     let probe = tokio::fs::OpenOptions::new()
         .read(true)
@@ -6908,8 +6923,8 @@ async fn check_editor_write_access(path: &FsPath) -> Result<(), ApiError> {
         .open(path)
         .await
         .map_err(|error| map_file_io_error(error, path))?;
-    drop(probe);
-    Ok(())
+    let metadata = probe.metadata().await.map_err(|error| map_file_io_error(error, path))?;
+    Ok(file_revision(&metadata))
 }
 
 /// `POST /api/browse/{drive}/lock` — acquire an exclusive local editor lease.
@@ -6923,9 +6938,9 @@ pub async fn browse_acquire_edit_lock(
         .ok_or_else(|| ApiError::internal_code("The local drive is unavailable. Reconnect it and retry.", FILE_UNAVAILABLE_CODE))?;
     let path = normalize_drive_relative_path(&drive, &query.path)?;
     let full_path = resolve_safe_path(&base_path, &drive, &query.path)?;
-    check_editor_write_access(&full_path).await?;
+    let revision = check_editor_write_access(&full_path).await?;
     let lock = state.edit_locks.acquire(&drive, &path, extract_origin(&headers)?).await?;
-    Ok(Json(lock_response(lock)))
+    Ok(Json(lock_response(lock, revision)))
 }
 
 /// `POST /api/browse/{drive}/lock/heartbeat` — renew an active local editor lease.
@@ -7075,18 +7090,31 @@ pub async fn browse_upload(
     }
 
     let size = data.len() as u64;
-    tokio::fs::write(&dest, &data).await.map_err(|error| {
-        if has_editor_lock_context {
-            map_file_io_error(error, &dest)
-        } else {
-            map_io_error(error, &dest)
+    let written = match query.expected_revision {
+        Some(expected) => {
+            let target = dest.clone();
+            tokio::task::spawn_blocking(move || write_if_unchanged(&target, &data, &expected))
+                .await
+                .map_err(|error| ApiError::Internal(format!("The write task failed: {error}")))?
         }
-    })?;
+        None => tokio::fs::write(&dest, &data).await.map(|()| WriteOutcome::Written),
+    };
+    match written {
+        Ok(WriteOutcome::Written) => {}
+        Ok(WriteOutcome::Changed) => {
+            return Err(ApiError::conflict_code(
+                "Another program changed this file. Reload the file before you save it.",
+                FILE_CHANGED_CODE,
+            ))
+        }
+        Err(error) if has_editor_lock_context => return Err(map_file_io_error(error, &dest)),
+        Err(error) => return Err(map_io_error(error, &dest)),
+    }
 
     // Read metadata for the response
-    let last_modified = tokio::fs::metadata(&dest)
-        .await
-        .ok()
+    let metadata = tokio::fs::metadata(&dest).await.ok();
+    let revision = metadata.as_ref().and_then(file_revision);
+    let last_modified = metadata
         .and_then(|m| m.modified().ok())
         .and_then(UtcTimestamp::from_system_time)
         .map(UtcTimestamp::format_with_numeric_offset);
@@ -7098,6 +7126,7 @@ pub async fn browse_upload(
         path: normalized_path,
         size,
         last_modified,
+        revision,
     }))
 }
 

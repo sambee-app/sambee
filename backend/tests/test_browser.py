@@ -32,7 +32,7 @@ from app.models.file import ContentTransferEffects, ContentTransferResult, CopyM
 from app.models.transfer_operation import TransferOperation, TransferOperationPhase
 from app.services.content_transfer import SourceChangedError, SourceDeleteError, SourceDeletionOutcomeUnknown
 from app.services.preprocessor import PreprocessorFileTooLargeError
-from app.storage.smb_errors import SMBMutationUncertain
+from app.storage.smb_errors import FileChangedError, SMBMutationUncertain
 
 PUBLISH_CONTRACT = json.loads(
     (Path(__file__).resolve().parents[2] / "shared/archive-contract/v2/fixtures/browser-file-publish-scenarios-v2.json").read_text()
@@ -2168,6 +2168,7 @@ class TestBrowserEditLocks:
         self, client: TestClient, auth_headers_user: dict, test_connection: Connection, session: Session, denied: bool
     ) -> None:
         backend = AsyncMock()
+        backend.get_file_info.return_value = FileInfo(name="readme.txt", path="/docs/readme.txt", type=FileType.FILE, size=8)
         if denied:
             backend.check_write_access.side_effect = PermissionError("read-only file")
         with patch("app.api.browser.SMBBackend", return_value=backend):
@@ -3519,10 +3520,37 @@ class TestUploadFile:
                 files={"file": ("readme.md", b"updated", "text/markdown")},
             )
         assert response.status_code == 200
-        assert response.json() == {"status": "ok", "path": path, "size": 7, "last_modified": None}
+        assert response.json() == {"status": "ok", "path": path, "size": 7, "last_modified": None, "revision": None}
         assert "private storage detail" not in response.text
         backend.write_file.assert_awaited_once()
         backend.disconnect.assert_awaited_once()
+
+    def test_editor_save_uses_the_revision_of_the_lock(self, client, auth_headers_user, test_connection):
+        """The save request carries the revision, and a changed file is a conflict and not a lost lock."""
+        path = "/docs/readme.md"
+        url = f"/api/browse/{test_connection.id}"
+        info = FileInfo(name="readme.md", path=path, type=FileType.FILE, size=8, modified_at=datetime(2026, 1, 2, tzinfo=timezone.utc))
+        with patch("app.api.browser.SMBBackend") as backend_class:
+            backend = backend_class.return_value = AsyncMock()
+            backend.get_file_info.return_value = info
+            lock = client.post(f"{url}/lock", headers=auth_headers_user, params={"path": path, "check_write_access": True}).json()
+            assert lock["revision"] == client.get(f"{url}/info", headers=auth_headers_user, params={"path": path}).json()["revision"]
+            backend.write_file.side_effect = FileChangedError(path)
+            response = client.post(
+                f"{url}/upload",
+                headers=auth_headers_user,
+                params={
+                    "path": path,
+                    "editor_operation_id": lock["operation_id"],
+                    "editor_lock_id": lock["lock_id"],
+                    "editor_lock_capability": lock["lock_capability"],
+                    "expected_revision": lock["revision"],
+                },
+                files={"file": ("readme.md", b"updated", "text/markdown")},
+            )
+        assert response.status_code == 409
+        assert response.json()["detail"]["code"] == "file_changed"
+        assert backend.write_file.await_args.kwargs == {"expected_revision": lock["revision"]}
 
     def test_editor_upload_accepts_matching_browser_lock(
         self,
@@ -3577,7 +3605,7 @@ class TestUploadFile:
 
         with patch("app.api.browser.SMBBackend") as mock_backend:
             backend = AsyncMock()
-            backend.write_file = AsyncMock(side_effect=lambda _path, data: target.write_bytes(data.read()))
+            backend.write_file = AsyncMock(side_effect=lambda _path, data, **_options: target.write_bytes(data.read()))
             backend.get_file_info = AsyncMock(return_value=mock_info)
             mock_backend.return_value = backend
             response = client.post(

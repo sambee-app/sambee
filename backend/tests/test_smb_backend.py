@@ -38,6 +38,7 @@ from smbprotocol.header import NtStatus
 from smbprotocol.open import CreateOptions, FileInformationClass, FilePipePrinterAccessMask, SMB2SetInfoResponse
 from smbprotocol.structure import DateTimeField
 
+from app.core.file_revision import file_revision
 from app.models.file import DirectoryListing, FileInfo, FileType
 from app.services.archive.creation import normalize_archive_creation_source_modified_at
 from app.services.archive.extraction import extract_archive_to_new_paths
@@ -51,6 +52,7 @@ from app.storage.smb import (
     _resolve_native_edit_rename_destination,
 )
 from app.storage.smb_errors import (
+    FileChangedError,
     SMBMutationUncertain,
     SMBNativeEditPublicationRejected,
     SMBNativeEditPublicationUnsupported,
@@ -159,6 +161,36 @@ async def test_write_recreates_missing_target_and_truncates_existing_content(tmp
         target.write_bytes(b"old content longer than draft")
         assert await backend.write_file("draft.txt", io.BytesIO(b"draft")) == 5
     assert target.read_bytes() == b"draft"
+
+
+@pytest.mark.asyncio
+async def test_write_with_expected_revision_keeps_changes_of_other_programs(tmp_path) -> None:
+    target = tmp_path / "draft.txt"
+    backend = SMBBackend(host="server", share_name="share", username="user", password="pass")
+
+    async def revision() -> str | None:
+        info = await backend.get_file_info("draft.txt")
+        return file_revision(info.modified_at, info.size)
+
+    with (
+        patch("app.storage.smb.smbclient.open_file", side_effect=lambda _path, *, mode, **_kwargs: target.open(mode)),
+        patch("app.storage.smb.smbclient.stat", side_effect=lambda _path, **_kwargs: target.stat()),
+    ):
+        target.write_bytes(b"old content longer than draft")
+        loaded = await revision()
+        assert await backend.write_file("draft.txt", io.BytesIO(b"draft"), expected_revision=loaded) == 5
+        assert target.read_bytes() == b"draft"
+
+        # An older time is a change, too. This occurs after a restore from a backup.
+        loaded = await revision()
+        os.utime(target, (1_000_000_000, 1_000_000_000))
+        with pytest.raises(FileChangedError):
+            await backend.write_file("draft.txt", io.BytesIO(b"mine"), expected_revision=loaded)
+        assert target.read_bytes() == b"draft"
+
+        target.unlink()
+        assert await backend.write_file("draft.txt", io.BytesIO(b"again"), expected_revision=loaded) == 5
+        assert target.read_bytes() == b"again"
 
 
 @pytest.mark.asyncio

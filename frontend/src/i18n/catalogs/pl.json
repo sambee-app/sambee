@@ -76,7 +76,6 @@
       "editorLabel": "Edytor Markdown",
       "editorLoadTitle": "Nie udało się wczytać edytora",
       "openingEditor": "Otwieranie edytora…",
-      "closingEditor": "Zamykanie edytora…",
       "editorLoadMessage": "Nie udało się wczytać edytora Markdown. Wersja robocza nadal jest w pamięci. Spróbuj ponownie uruchomić edytor lub wróć do podglądu tylko do odczytu.",
       "editorLoadFailedReason": "Nie udało się wczytać kodu edytora.",
       "editorCrashTitle": "Edytor niedostępny",
@@ -157,6 +156,7 @@
       },
       "conflictTitle": "Plik został zmieniony",
       "conflictDescription": "Zapisany plik różni się od wersji, na której oparto wersję roboczą. Wybierz treść, którą chcesz zachować w edytorze. Jeśli zachowasz wersję roboczą, zostanie ona zapisana dopiero po wybraniu opcji Zapisz.",
+      "changedOutside": "Inny program zmienił ten plik. Podczas zapisywania możesz wybrać wersję, którą chcesz zachować.",
       "useSavedFile": "Użyj zapisanego pliku",
       "keepDraft": "Zachowaj moją wersję roboczą",
       "limitMessage": "Ten plik ma {{currentSizeMb}} MB, czyli przekracza limit edytora tekstu wynoszący {{maxSizeMb}} MB. Zamiast pełnego edytora CodeMirror Sambee otworzył plik w bezpieczniejszym trybie awaryjnym tylko do odczytu.",
@@ -217,6 +217,7 @@
     },
     "links": {
       "searching": "Szukanie „{{name}}”...",
+      "opening": "Otwieranie pliku…",
       "missing": "„{{name}}” nie istnieje. Plik został przeniesiony lub usunięty albo link jest nieprawidłowy.",
       "notInVault": "W tym sejfie nie ma pliku o nazwie „{{name}}”.",
       "noVault": "„{{name}}” nie znajduje się w folderze tego pliku. Sambee znajduje pliki w innych folderach tylko w sejfach Obsidian.",

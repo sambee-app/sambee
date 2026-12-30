@@ -76,7 +76,6 @@
       "editorLabel": "Markdown エディター",
       "editorLoadTitle": "エディターを読み込めませんでした",
       "openingEditor": "エディターを開いています…",
-      "closingEditor": "エディターを閉じています…",
       "editorLoadMessage": "Markdown エディターを読み込めませんでした。下書きはメモリに残っています。エディターの読み込みを再試行するか、読み取り専用のプレビューに戻ってください。",
       "editorLoadFailedReason": "エディターのコードを読み込めませんでした。",
       "editorCrashTitle": "エディターを利用できません",
@@ -157,6 +156,7 @@
       },
       "conflictTitle": "ファイルが変更されました",
       "conflictDescription": "保存済みのファイルは、下書きの元になった版と異なります。エディターに残す内容を選択してください。下書きを残しても、「保存」を選択するまではファイルに保存されません。",
+      "changedOutside": "別のプログラムがこのファイルを変更しました。保存するときに、残すバージョンを選択できます。",
       "useSavedFile": "保存済みファイルを使用",
       "keepDraft": "下書きを残す",
       "limitMessage": "このファイルは {{currentSizeMb}} MB で、テキストエディターの上限（{{maxSizeMb}} MB）を超えています。Sambee は高機能な CodeMirror エディターの代わりに、より安全な読み取り専用表示で開きました。",
@@ -217,6 +217,7 @@
     },
     "links": {
       "searching": "「{{name}}」を探しています...",
+      "opening": "ファイルを開いています…",
       "missing": "「{{name}}」は存在しません。ファイルが移動または削除されたか、リンクが間違っています。",
       "notInVault": "この保管庫に「{{name}}」という名前のファイルはありません。",
       "noVault": "「{{name}}」はこのファイルのフォルダーにありません。Sambee がほかのフォルダーのファイルを見つけられるのは、Obsidian の保管庫だけです。",

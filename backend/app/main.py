@@ -43,6 +43,7 @@ from app.core.config import consume_unsupported_config_settings, settings, stati
 from app.core.cross_backend_transfer_contract import SOURCE_FINGERPRINT_HEADER
 from app.core.environment import DEV_CORS_ORIGINS, IS_DEVELOPMENT, IS_PRODUCTION
 from app.core.exceptions import ConfigurationError, SambeeError
+from app.core.file_revision import FILE_REVISION_HEADER
 from app.core.logging import (
     ExceptionDiagnosticFilter,
     RecoveryLogFormatter,
@@ -520,7 +521,7 @@ if IS_DEVELOPMENT:
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
-        expose_headers=[SOURCE_FINGERPRINT_HEADER],
+        expose_headers=[SOURCE_FINGERPRINT_HEADER, FILE_REVISION_HEADER],
     )
 else:
     logger.info("CORS disabled (production mode - frontend served from same origin)")

@@ -39,6 +39,8 @@ const getLinkedHeading = (state: unknown): string | null => {
   return typeof heading === "string" ? heading : null;
 };
 
+const UNKNOWN_MIME_TYPE = "application/octet-stream";
+
 const getViewerIdentity = ({ file, viewerId, paneId }: ViewerRoute): string => JSON.stringify([file, viewerId, paneId]);
 
 export function useWorkspaceNavigation({
@@ -70,7 +72,7 @@ export function useWorkspaceNavigation({
   const navigate = useNavigate();
   const action = useNavigationType();
   const entries = useRef({ keys: [location.key], index: 0, current: location.key });
-  const pendingViewer = useRef<{ identity: string; info: ViewInfo; origin: ViewerOrigin } | null>(null);
+  const pendingViewer = useRef<{ identity: string; info: ViewInfo; origin?: ViewerOrigin } | null>(null);
   const panes = useRef({ left, right });
   panes.current = { left, right };
   const [viewerError, setViewerError] = useState<unknown>(null);
@@ -297,6 +299,16 @@ export function useWorkspaceNavigation({
       const parent = path.split("/").slice(0, -1).join("/");
       let virtualSource: ViewInfo["virtualSource"];
       let metadata: { type?: FileType; size?: number; modified_at?: string; mime_type?: string };
+      // Load the text at the same time. The previous document stays visible until the new one is complete.
+      const loadedDocument =
+        !virtual && viewer.viewerId === "markdown"
+          ? import("../../components/Viewer/markdownDocument")
+              .then(({ readMarkdownDocument }) =>
+                readMarkdownDocument(target.connectionId, path, { signal: controller.signal }, services.providers)
+              )
+              // The viewer loads the text again, and shows the problem with a Retry button.
+              .catch(() => undefined)
+          : undefined;
       if (virtual) {
         const location = virtualLocation(
           virtual.providerId,
@@ -321,12 +333,14 @@ export function useWorkspaceNavigation({
       }
       if (metadata.type && metadata.type !== FileType.FILE)
         throw new Error("This location is not a file. Close the viewer to browse its directory.");
+      const document = await loadedDocument;
       if (controller.signal.aborted) return;
       applyViewer(paneId, {
         connectionId: target.connectionId,
+        document,
         path,
         viewerId: viewer.viewerId,
-        mimeType: metadata.mime_type ?? getFileTypeByExtension(path)?.mimeTypes[0] ?? "application/octet-stream",
+        mimeType: metadata.mime_type ?? getFileTypeByExtension(path)?.mimeTypes[0] ?? UNKNOWN_MIME_TYPE,
         fileSize: metadata.size,
         fileModifiedAt: metadata.modified_at,
         virtualSource,
@@ -424,10 +438,26 @@ export function useWorkspaceNavigation({
         );
       });
     },
-    openLinkedFile: ({ connectionId, path, viewerId, heading }: LinkedFile) => {
+    openLinkedFile: ({ connectionId, path, viewerId, heading, loaded }: LinkedFile) => {
       const target = viewer && buildBrowseRouteTarget(connectionId, path, connections, null);
       if (!target) return;
       const next: ViewerRoute = { file: target, paneId: viewer.paneId, viewerId, mode: "view" };
+      if (loaded) {
+        pendingViewer.current = {
+          identity: getViewerIdentity(next),
+          info: {
+            connectionId,
+            path,
+            viewerId,
+            mimeType: getFileTypeByExtension(path)?.mimeTypes[0] ?? UNKNOWN_MIME_TYPE,
+            fileSize: loaded.size,
+            fileModifiedAt: loaded.modifiedAt,
+            document: loaded.document,
+            ...panes.current[viewer.paneId].resolveViewerSource({ connectionId, path, viewerId }, viewerOrigin),
+            sessionId: randomUuid(),
+          },
+        };
+      }
       navigateRoute({ ...route, viewer: next, settings: undefined }, { heading });
     },
     openLinkedFolder: (connectionId: string, path: string) => {

@@ -10,6 +10,7 @@ import { ContentProviderRegistryContext } from "../../../pages/FileBrowser/conte
 import apiService, { ExpiredEditLockError } from "../../../services/api";
 import { authSession } from "../../../services/authSession";
 import { loadDraft, snapshotRegisteredDrafts } from "../../../services/draftRecovery";
+import { FileChangedError } from "../../../services/fileRevision";
 import { createStorageBackedTestContentProviderRegistry, readBlobAsText } from "../../../test/helpers";
 import { SambeeThemeProvider } from "../../../theme";
 import { CODEMIRROR_FIND_HISTORY_STORAGE_KEY, CODEMIRROR_REPLACE_HISTORY_STORAGE_KEY } from "../codeMirrorFindReplaceConstants";
@@ -224,7 +225,7 @@ describe("TextEditor", () => {
     await screen.findByText('File "readme.txt" was not found. It may have been moved or deleted.');
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByText("recovered text")).toBeInTheDocument();
-    expect(apiService.getFileContent).toHaveBeenLastCalledWith("conn1", "/docs/readme.txt");
+    expect(apiService.getFileContent).toHaveBeenLastCalledWith("conn1", "/docs/readme.txt", expect.anything());
     expect(apiService.getFileContent).toHaveBeenCalledTimes(2);
     expect(apiService.acquireEditLock).not.toHaveBeenCalled();
   });
@@ -483,16 +484,19 @@ describe("TextEditor", () => {
     useTextEditorMaxFileSizeBytesPreferenceMock.mockReturnValue([52_428_800, vi.fn()]);
     vi.spyOn(apiService, "supportsEditLocks").mockReturnValue(true);
     vi.spyOn(apiService, "getFileContent").mockResolvedValue("hello world");
-    vi.spyOn(apiService, "acquireEditLock").mockResolvedValue({
+    let lockCount = 0;
+    vi.spyOn(apiService, "acquireEditLock").mockImplementation(async () => ({
       lock_id: "lock-1",
       lock_capability: "capability-1",
       operation_id: "operation-1",
       file_path: "/docs/readme.txt",
       locked_by: "alice",
       locked_at: "2026-03-23T12:00:00Z",
-    });
+      // The file can be different after each new lock.
+      revision: `revision-${++lockCount}`,
+    }));
     vi.spyOn(apiService, "releaseEditLock").mockResolvedValue();
-    vi.spyOn(apiService, "writeTextWithEditLock").mockResolvedValue();
+    vi.spyOn(apiService, "writeTextWithEditLock").mockResolvedValue({ revision: null });
     vi.spyOn(apiService, "downloadFile").mockResolvedValue();
     vi.spyOn(apiService, "getFileBlob").mockResolvedValue(new Blob(["test"]));
     mockTextEditorCommands.nextSearchResult.mockReset();
@@ -705,8 +709,8 @@ describe("TextEditor", () => {
     let finishWrite: (() => void) | undefined;
     vi.mocked(apiService.writeTextWithEditLock).mockImplementationOnce(
       () =>
-        new Promise<void>((resolve) => {
-          finishWrite = resolve;
+        new Promise((resolve) => {
+          finishWrite = () => resolve({ revision: null });
         })
     );
     renderViewer();
@@ -817,7 +821,7 @@ describe("TextEditor", () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
-  it.each(["Back", "Close"])("leaves clean editing with %s after releasing the lock", async (action) => {
+  it.each(["Back", "Close"])("leaves clean editing with %s immediately, and edits again after the lock is released", async (action) => {
     const user = userEvent.setup();
     const router = renderRoutedViewer();
     await enterEditMode();
@@ -837,19 +841,13 @@ describe("TextEditor", () => {
       if (action === "Back") await act(() => router.navigate(-1));
       else await user.click(screen.getByRole("button", { name: "Close" }));
       await waitFor(() => expect(apiService.releaseEditLock).toHaveBeenCalledTimes(1));
-      expect(router.state.location.pathname).toBe(action === "Back" ? "/browse" : "/viewer");
+      expect(await screen.findByText("Files")).toBeInTheDocument();
+      await act(() => router.navigate(action === "Back" ? 1 : -1));
+      expect(await screen.findByRole("textbox", { name: "Text editor" })).toHaveAttribute("readonly");
       expect(apiService.acquireEditLock).toHaveBeenCalledTimes(1);
-      if (action === "Close") {
-        expect(await screen.findByRole("status", { name: "Closing editor..." })).toBeInTheDocument();
-        expect(screen.getByRole("textbox", { name: "Text editor" })).toHaveAttribute("readonly");
-        expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
-      }
       await act(async () => {
         finishRelease();
       });
-      expect(await screen.findByText("Files")).toBeInTheDocument();
-      expect(screen.queryByRole("status", { name: "Closing editor..." })).not.toBeInTheDocument();
-      await act(() => router.navigate(action === "Back" ? 1 : -1));
       await enterEditMode();
       await waitFor(() => expect(apiService.acquireEditLock).toHaveBeenCalledTimes(2));
     } finally {
@@ -951,12 +949,10 @@ describe("TextEditor", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
     await waitFor(() => expect(apiService.writeTextWithEditLock).toHaveBeenCalledTimes(1));
     if (choice === "Save") {
-      await waitFor(() => expect(apiService.releaseEditLock).toHaveBeenCalledTimes(1));
-      expect(router.state.location.pathname).toBe("/viewer");
+      await screen.findByText("Files");
       await act(async () => {
         release();
       });
-      await screen.findByText("Files");
       expect(apiService.releaseEditLock).toHaveBeenCalledTimes(1);
       expect(router.state.location.pathname).toBe("/browse");
       await act(() => router.navigate(1));
@@ -1004,7 +1000,7 @@ describe("TextEditor", () => {
         "/docs/readme.txt",
         "updated text",
         { lock_id: "lock-1", lock_capability: "capability-1", operation_id: "operation-1" },
-        { mimeType: undefined }
+        { mimeType: undefined, expectedRevision: "revision-1" }
       );
     });
   });
@@ -1021,6 +1017,26 @@ describe("TextEditor", () => {
     expect(mockSetWordWrapEnabled).toHaveBeenCalledWith(true);
     fireEvent.keyDown(editor, { ctrlKey: true, key: "h" });
     expect(screen.queryByRole("textbox", { name: "Replace" })).not.toBeInTheDocument();
+  });
+
+  it("does not overwrite the changes of another program", async () => {
+    renderViewer();
+    const editor = await enterEditMode();
+    fireEvent.change(editor, { target: { value: "mine" } });
+    let rejectSave = (_error: Error) => {};
+    vi.mocked(apiService.writeTextWithEditLock).mockReturnValueOnce(new Promise((_resolve, reject) => (rejectSave = reject)));
+    vi.mocked(apiService.getFileContent).mockResolvedValue("theirs");
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(apiService.writeTextWithEditLock).toHaveBeenCalledTimes(1));
+    fireEvent.change(editor, { target: { value: "mine, typed during the save" } });
+    act(() => rejectSave(new FileChangedError("revision-9")));
+    const dialog = await screen.findByRole("dialog", { name: "File changed" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Keep my draft" }));
+    expect(editor).toHaveValue("mine, typed during the save");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(apiService.writeTextWithEditLock).toHaveBeenCalledTimes(2));
+    expect(vi.mocked(apiService.writeTextWithEditLock).mock.lastCall?.[4]).toMatchObject({ expectedRevision: "revision-9" });
   });
 
   it.each([409, 403, 503])("opens read-only after access failure %s without repeatedly acquiring", async (status) => {
@@ -1210,7 +1226,7 @@ describe("TextEditor", () => {
     vi.spyOn(apiService, "heartbeatEditLock").mockRejectedValueOnce(new ExpiredEditLockError());
     let rejectSave!: (error: unknown) => void;
     const write = vi.mocked(apiService.writeTextWithEditLock).mockReturnValueOnce(
-      new Promise<void>((_resolve, reject) => {
+      new Promise((_resolve, reject) => {
         rejectSave = reject;
       })
     );

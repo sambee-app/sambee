@@ -16,6 +16,7 @@ pub mod drive_capacity;
 pub mod drives;
 pub mod edit_locks;
 pub mod errors;
+pub mod file_revision;
 mod filesystem_search_admission;
 mod filesystem_search_archive;
 pub mod filesystem_search_contract;
@@ -201,9 +202,10 @@ fn build_router(state: Arc<AppState>) -> Router {
             header::HeaderName::from_static("x-companion-secret"),
             header::HeaderName::from_static("x-companion-timestamp"),
         ])
-        .expose_headers([header::HeaderName::from_static(
-            cross_backend_transfer_contract::SOURCE_FINGERPRINT_HEADER,
-        )]);
+        .expose_headers([
+            header::HeaderName::from_static(cross_backend_transfer_contract::SOURCE_FINGERPRINT_HEADER),
+            header::HeaderName::from_static(file_revision::FILE_REVISION_HEADER),
+        ]);
 
     let public_routes = Router::new()
         .route(

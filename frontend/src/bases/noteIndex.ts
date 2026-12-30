@@ -161,8 +161,22 @@ export class NoteIndex {
     for (const index of indexes) this.publish(index, {}, { tags: true });
   }
 
-  async findLinked({ connectionId, path, target }: NoteIndexQueries["find-linked"]["request"]): Promise<LinkedFiles> {
+  async findKnown({
+    connectionId,
+    path,
+    target,
+    candidates,
+  }: NoteIndexQueries["find-known"]["request"]): Promise<NoteIndexQueries["find-known"]["answer"]> {
     const known = await this.knownIndex(connectionId, path);
+    if (!known) return null;
+    const exact = candidates.find((candidate) => known.files.has(candidate));
+    if (exact) return [exact];
+    const paths = target === null ? [] : findLinkedFiles(known.files.keys(), known.identity.path, target);
+    return paths.length > 0 ? paths : null;
+  }
+
+  async findLinked({ connectionId, path, target, missing }: NoteIndexQueries["find-linked"]["request"]): Promise<LinkedFiles> {
+    const known = missing === undefined ? await this.knownIndex(connectionId, path) : null;
     if (known) {
       const paths = findLinkedFiles(known.files.keys(), known.identity.path, target);
       if (paths.length > 0) return { status: "found", paths };

@@ -76,7 +76,6 @@
       "editorLabel": "Markdown-redigerare",
       "editorLoadTitle": "Det gick inte att läsa in redigeraren",
       "openingEditor": "Öppnar redigeraren…",
-      "closingEditor": "Stänger redigeraren…",
       "editorLoadMessage": "Det gick inte att läsa in Markdown-redigeraren. Utkastet finns kvar i minnet. Försök öppna redigeraren igen eller gå tillbaka till den skrivskyddade förhandsvisningen.",
       "editorLoadFailedReason": "Det gick inte att läsa in redigerarens kod.",
       "editorCrashTitle": "Redigeraren är inte tillgänglig",
@@ -157,6 +156,7 @@
       },
       "conflictTitle": "Filen har ändrats",
       "conflictDescription": "Den sparade filen skiljer sig från utkastets ursprungliga version. Välj vilket innehåll som ska behållas i redigeraren. Om du behåller utkastet sparas det inte förrän du väljer Spara.",
+      "changedOutside": "Ett annat program har ändrat filen. När du sparar kan du välja vilken version du vill behålla.",
       "useSavedFile": "Använd sparad fil",
       "keepDraft": "Behåll mitt utkast",
       "limitMessage": "Filen är {{currentSizeMb}} MB, vilket överskrider textredigerarens gräns på {{maxSizeMb}} MB. Sambee öppnade filen i ett säkrare skrivskyddat läge i stället för i den fullständiga CodeMirror-redigeraren.",
@@ -217,6 +217,7 @@
     },
     "links": {
       "searching": "Letar efter ”{{name}}”...",
+      "opening": "Öppnar filen…",
       "missing": "”{{name}}” finns inte. Filen har flyttats eller tagits bort, eller så är länken fel.",
       "notInVault": "Det finns ingen fil med namnet ”{{name}}” i det här valvet.",
       "noVault": "”{{name}}” finns inte i den här filens mapp. Sambee hittar filer i andra mappar endast i Obsidian-valv.",

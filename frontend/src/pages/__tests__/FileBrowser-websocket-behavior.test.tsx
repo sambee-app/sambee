@@ -13,10 +13,12 @@ import {
 } from "../../services/backendAvailability";
 import { emitBackendRecoveryReconnect } from "../../services/backendRecoveryEvents";
 import { probeBackend } from "../../services/backendRecoveryProbe";
+import { subscribeDirectoryChanges } from "../../services/directoryChangeEvents";
 import { logger } from "../../services/logger";
 import { createMockAuthToken } from "../../test/fixtures/users";
 import { type ApiMock, setupSuccessfulApiMocks } from "../../test/helpers";
 import { requireTestValue } from "../../test/helpers/assertions";
+import { FileType } from "../../types";
 import { renderBrowserAndFlush } from "./FileBrowser.test.utils";
 
 const mockUseCompanion = vi.fn<() => UseCompanionResult>();
@@ -170,6 +172,33 @@ describe("FileBrowser WebSocket behavior", () => {
       )
     );
     await acknowledgeSubscriptions(socket);
+  });
+
+  it("follows the folder of an open document, and reports its changes", async () => {
+    vi.mocked(api.getFileInfo).mockResolvedValue({
+      name: "note.md",
+      path: "Notes/note.md",
+      type: FileType.FILE,
+      is_readable: true,
+      is_hidden: false,
+    });
+    vi.mocked(api.getFileContent).mockResolvedValue("# Note");
+    const reported = vi.fn();
+    const unsubscribe = subscribeDirectoryChanges(reported);
+    try {
+      await renderBrowserAndFlush("/browse/smb/test-server-1?file=smb%2Ftest-server-1%2FNotes%2Fnote.md&viewer=markdown");
+      await waitFor(() => expect(InspectableWebSocket.instances.some(isServerSocket)).toBe(true));
+      const socket = getServerSocket();
+      act(() => socket.open());
+      const folder = { connection_id: "conn-1", path: "Notes" };
+      await waitFor(() => expect(parseSentMessages(socket)).toContainEqual({ action: "subscribe", ...folder }));
+      await acknowledgeSubscriptions(socket);
+      reported.mockClear();
+      act(() => socket.onmessage?.(new MessageEvent("message", { data: JSON.stringify({ type: "directory_changed", ...folder }) })));
+      expect(reported).toHaveBeenCalledExactlyOnceWith({ connectionId: "conn-1", path: "Notes" });
+    } finally {
+      unsubscribe();
+    }
   });
 
   it("redacts the server WebSocket token from connection logs", async () => {

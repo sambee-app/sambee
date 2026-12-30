@@ -2,14 +2,17 @@ import { createContext, useContext } from "react";
 import api from "../../services/api";
 import { isLocalDrive } from "../../services/backendRouter";
 import { publishMissingPhysicalFile } from "../../services/fileRecoveryEvents";
+import type { FileRevision } from "../../services/fileRevision";
 import { PreviewUnavailableError } from "../../services/previewPolicy";
 import type {
   ResolvedStorageDirectoryLocation,
   StorageBackendRegistry,
   StorageEditSession,
   StorageReadRequest,
+  StorageRequestOptions,
+  StorageTextWriteOptions,
 } from "../../services/storageContracts";
-import type { ArchiveEntryInfo, ArchiveExtractionDecisionAction, FileEntry } from "../../types";
+import type { ArchiveEntryInfo, ArchiveExtractionDecisionAction, FileEntry, FileInfo } from "../../types";
 import { FileType } from "../../types";
 import { classifyFileFailure, normalizePhysicalFileFailure } from "../../utils/apiErrors";
 
@@ -57,22 +60,11 @@ export type ContentReadRequest =
   | { kind: "image"; viewportWidth?: number; viewportHeight?: number; noResizing?: boolean }
   | { kind: "pdf"; variant?: "normalized"; screenProfile?: PdfScreenProfile };
 
-export interface ContentReadOptions {
-  download?: boolean;
-  signal?: AbortSignal;
-}
+export type ContentReadOptions = Pick<StorageRequestOptions, "download" | "signal" | "onRevision">;
 
-export interface ContentTextWriteOptions {
-  mimeType?: string;
-  reacquireExpiredLock?: boolean;
-}
+export type ContentTextWriteOptions = StorageTextWriteOptions;
 
-export interface ContentEditSession {
-  heartbeat(): Promise<void>;
-  /** Writes the editor content, recreating a deleted target. A normal write can overwrite changes at the same path. */
-  writeText(content: string, options?: ContentTextWriteOptions): Promise<void>;
-  release(): Promise<void>;
-}
+export type ContentEditSession = StorageEditSession;
 
 export type ContentEditStartResult =
   | { kind: "acquired"; session: ContentEditSession }
@@ -164,7 +156,10 @@ export interface ContentProvider {
   readonly id: "physical" | VirtualContentProviderId;
   list(location: ContentLocation, options?: { cursor?: string; pageSize?: number; signal?: AbortSignal }): Promise<ProviderListResult>;
   getCapabilities(location: ContentLocation): ContentCapabilities;
-  getInfo?(item: ContentItemHandle, options?: { signal?: AbortSignal }): Promise<Pick<FileEntry, "type">>;
+  getInfo?(
+    item: ContentItemHandle,
+    options?: { signal?: AbortSignal }
+  ): Promise<Pick<FileInfo, "type" | "size" | "modified_at" | "revision">>;
   read(item: ContentItemHandle, request: ContentReadRequest, options?: ContentReadOptions): Promise<Blob>;
   beginEdit(item: ContentItemHandle): Promise<ContentEditStartResult>;
   invalidatePdfDerivative(item: ContentItemHandle, screenProfile?: PdfScreenProfile): Promise<void>;
@@ -271,10 +266,6 @@ function storageReadRequest(request: ContentReadRequest): StorageReadRequest {
   return request;
 }
 
-function toContentEditSession(session: StorageEditSession): ContentEditSession {
-  return session;
-}
-
 function storageCapabilities(location: PhysicalLocation, registry: StorageBackendRegistry): ContentCapabilities {
   try {
     const target = registry.resolveDirectory(location);
@@ -327,8 +318,7 @@ export function createStorageBackedContentProviderRegistry(registry: StorageBack
       const resolved = registry.resolveItem({ connectionId: item.location.connectionId, path: item.path });
       const editing = registry.getBackend(resolved.target).editing;
       if (!editing) return { kind: "unsupported" };
-      const result = await editing.begin(resolved);
-      return result.kind === "acquired" ? { kind: "acquired", session: toContentEditSession(result.session) } : result;
+      return editing.begin(resolved);
     },
     async invalidatePdfDerivative(item, screenProfile) {
       if (item.kind !== "physical") throw new Error("Physical provider requires a physical item");
@@ -452,6 +442,21 @@ export async function readViewerContent(
     if (failure.failure.kind === "missing") publishMissingPhysicalFile({ connectionId, path });
     throw failure;
   }
+}
+
+/** The text, and the version of the file that it belongs to. The version is `null` in archives and with an older Companion. */
+export async function readViewerText(
+  connectionId: string,
+  path: string,
+  options: { signal?: AbortSignal; virtualSource?: VirtualItemHandle },
+  registry: ContentProviderRegistry
+): Promise<{ text: string; revision: FileRevision | null }> {
+  let revision: FileRevision | null = null;
+  const onRevision = (value: FileRevision) => {
+    revision = value;
+  };
+  const blob = await readViewerContent(connectionId, path, { kind: "text" }, { ...options, onRevision }, registry);
+  return { text: await blob.text(), revision };
 }
 
 export async function beginViewerTextEdit(

@@ -31,6 +31,7 @@ from app.api.companion import (
     _validate_operation_lock_scope,
 )
 from app.core.cross_backend_transfer_contract import SOURCE_FINGERPRINT_HEADER
+from app.core.file_revision import FILE_REVISION_HEADER, file_revision
 from app.core.logging import get_logger, set_user
 from app.core.security import get_current_user_for_token, get_current_user_with_auth_check, oauth2_scheme_optional
 from app.core.system_setting_definitions import SystemSettingKey
@@ -1045,6 +1046,8 @@ async def view_file(
             timings.outcome = "original"
         # Stream the file (browser-native format or non-image/non-PDF)
         logger.debug(f"Streaming file for viewing: connection_id={connection_id}, path='{path}', mime_type={file_info.mime_type}")
+        # The revision is older than the content or equal. Thus, a change during the read cannot stay hidden.
+        revision = file_revision(file_info.modified_at, file_info.size)
         return StreamingResponse(
             await prepare_file_streamer(backend, path),
             media_type=file_info.mime_type,
@@ -1053,6 +1056,7 @@ async def view_file(
                     "attachment" if is_active_document_mime_type(file_info.mime_type) else "inline", file_info.name
                 ),
                 "X-Content-Type-Options": "nosniff",
+                **({FILE_REVISION_HEADER: revision} if revision else {}),
             },
         )
 

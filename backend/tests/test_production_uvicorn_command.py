@@ -30,3 +30,5 @@ def test_production_uvicorn_command(monkeypatch: pytest.MonkeyPatch) -> None:
     assert run.call_count == 1
     assert run.call_args.kwargs["ws_max_size"] == MAX_BINARY_BLOCK_BYTES
     assert run.call_args.kwargs["ws_per_message_deflate"] is False
+    # A user who reads for a while must not wait for a new connection.
+    assert run.call_args.kwargs["timeout_keep_alive"] >= 60

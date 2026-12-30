@@ -1,5 +1,6 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { useBlocker } from "react-router-dom";
+import type { MarkdownDocument } from "../components/Viewer/markdownDocument";
 import { parseViewerRoute } from "../pages/FileBrowser/routing";
 import type { ViewerId } from "../utils/FileTypeRegistry";
 
@@ -17,6 +18,8 @@ export interface LinkedFile {
   viewerId: ViewerId;
   /** ID or text of a heading in a Markdown document. */
   heading?: string | null;
+  /** The loaded text of a Markdown file. The viewer then opens it without another request. */
+  loaded?: { document: MarkdownDocument; size?: number; modifiedAt?: string };
 }
 export interface ViewerNavigation {
   selectionKey?: string;

@@ -76,7 +76,6 @@
       "editorLabel": "Editor de Markdown",
       "editorLoadTitle": "No se pudo cargar el editor",
       "openingEditor": "Abriendo el editor…",
-      "closingEditor": "Cerrando el editor…",
       "editorLoadMessage": "No se pudo cargar el editor de Markdown. Tu borrador sigue en memoria. Vuelve a intentar abrir el editor o vuelve a la vista previa de solo lectura.",
       "editorLoadFailedReason": "No se pudo cargar el código del editor.",
       "editorCrashTitle": "Editor no disponible",
@@ -157,6 +156,7 @@
       },
       "conflictTitle": "El archivo ha cambiado",
       "conflictDescription": "El archivo guardado es distinto de la versión en la que se basa tu borrador. Elige qué contenido conservar en el editor. Si conservas tu borrador, no se guardará hasta que selecciones «Guardar».",
+      "changedOutside": "Otro programa ha modificado este archivo. Al guardar, podrá elegir qué versión conservar.",
       "useSavedFile": "Usar archivo guardado",
       "keepDraft": "Conservar mi borrador",
       "limitDraftMessage": "El archivo guardado es demasiado grande para editarlo. Copia tu borrador antes de cerrar el editor o vuelve a intentarlo cuando el archivo sea más pequeño.",
@@ -217,6 +217,7 @@
     },
     "links": {
       "searching": "Buscando «{{name}}»...",
+      "opening": "Abriendo el archivo…",
       "missing": "«{{name}}» no existe. El archivo se movió o se eliminó, o el enlace es incorrecto.",
       "notInVault": "No hay ningún archivo con el nombre «{{name}}» en esta bóveda.",
       "noVault": "«{{name}}» no está en la carpeta de este archivo. Sambee solo encuentra archivos de otras carpetas en bóvedas de Obsidian.",

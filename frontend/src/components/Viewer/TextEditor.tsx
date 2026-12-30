@@ -14,12 +14,14 @@ import {
   beginViewerTextEdit,
   type ContentEditSession,
   readViewerContent,
+  readViewerText,
   readVirtualContent,
   useContentProviderRegistry,
 } from "../../pages/FileBrowser/contentProviders";
 import { useTextEditorMaxFileSizeBytesPreference, useTextEditorWordWrapPreference } from "../../pages/FileBrowser/preferences";
 import { clearDraft, type DraftSnapshot, loadDraft, registerDraftSnapshot, saveDraft } from "../../services/draftRecovery";
 import { publishMissingPhysicalFile } from "../../services/fileRecoveryEvents";
+import type { FileRevision } from "../../services/fileRevision";
 import { error as logError, info as logInfo } from "../../services/logger";
 import { ExpiredEditLockError } from "../../services/storageContracts";
 import { useSambeeTheme } from "../../theme";
@@ -42,9 +44,11 @@ import { CodeMirrorFindReplacePopover } from "./CodeMirrorFindReplacePopover";
 import { scheduleRetriableFocusRestore } from "./focusRestoration";
 import MarkdownEditorErrorBoundary from "./MarkdownEditorErrorBoundary";
 import { RecoveredDraftDialog } from "./RecoveredDraftDialog";
+import { saveUnlessChanged } from "./saveUnlessChanged";
 import { TextCodeEditor, type TextCodeEditorHandle, type TextCodeEditorSearchState } from "./TextCodeEditor";
 import { useCodeMirrorFindReplaceCommands } from "./useCodeMirrorFindReplaceCommands";
 import { useMarkdownEditSession } from "./useMarkdownEditSession";
+import { useOutsideFileChanges } from "./useOutsideFileChanges";
 import { ViewerCommandPalette } from "./ViewerCommandPalette";
 import { VIEWER_SEARCH_INPUT_ATTRIBUTE, ViewerControls, ViewerFilenameBadge, type ViewerToolbarAction } from "./ViewerControls";
 import {
@@ -136,11 +140,14 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
   virtualSource,
   navigation,
   isTransitioning = false,
+  isReplacement = false,
 }) => {
   const isReadOnly = connectionIsReadOnly || virtualSource !== undefined;
   const contentProviders = useContentProviderRegistry();
   const { t } = useTranslation();
   const [content, setContent] = useState("");
+  /** The version of the file that `content` belongs to. */
+  const fileRevision = useRef<FileRevision | null>(null);
   const [draftContent, setDraftContent] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -155,11 +162,14 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
   const [isEditing, setIsEditing] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [isAcquiring, setIsAcquiring] = useState(false);
-  const [isClosing, setIsClosing] = useState(false);
   const [readOnlyReason, setReadOnlyReason] = useState<TextReadOnlyReason | null>(null);
   const [lockNoticeOccurrence, setLockNoticeOccurrence] = useState(0);
   const [heartbeatWarning, setHeartbeatWarning] = useState(false);
-  const [conflict, setConflict] = useState<{ serverContent: string; draftContent: string } | null>(null);
+  const [conflict, setConflict] = useState<{
+    serverContent: string;
+    /** `null` if the editor contains the draft, possibly with edits that are newer than the failed save. */
+    draftContent: string | null;
+  } | null>(null);
   const acquisitionPending = useRef(false);
   const editActivation = useRef(0);
   const pendingEditRecovery = useRef<{ session: ContentEditSession; activation: number } | null>(null);
@@ -269,8 +279,7 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
 
   const unsavedChangesDialogOpen = pendingUnsavedChangesAction !== null;
   const hasUnsavedChanges = isEditing && draftContent !== editBaselineContentRef.current;
-  const editorShouldBeReadOnly =
-    !isEditing || isAcquiring || isClosing || readOnlyReason !== null || Boolean(isSaving && pendingUnsavedChangesAction);
+  const editorShouldBeReadOnly = !isEditing || isAcquiring || readOnlyReason !== null || Boolean(isSaving && pendingUnsavedChangesAction);
 
   const {
     beginBaselineSyncWindow,
@@ -299,15 +308,8 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
       try {
         setLoading(true);
         setError(null);
-        const data = await fetchWithRetry(
-          () =>
-            readViewerContent(
-              connectionId,
-              path,
-              { kind: "text" },
-              { signal: abortController.signal, virtualSource },
-              contentProviders
-            ).then((blob) => blob.text()),
+        const { text: data, revision } = await fetchWithRetry(
+          () => readViewerText(connectionId, path, { signal: abortController.signal, virtualSource }, contentProviders),
           {
             signal: abortController.signal,
             maxRetries: 1,
@@ -315,6 +317,7 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
           }
         );
         if (abortController.signal.aborted) return;
+        fileRevision.current = revision;
         setContent(data);
         if (!isEditingRef.current && !isReadOnly) {
           const recoveredDraft = loadDraft(connectionId, path, "text");
@@ -517,7 +520,8 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
     async (nextContent = content) => {
       clearPendingBaselineSync();
       clearBaselineSyncWindow();
-      await releaseEditSession();
+      // The editor closes immediately. A new edit session waits for the release.
+      void releaseEditSession();
       setDraftContent(nextContent);
       setEditBaselineContent(nextContent);
       markEditSessionPristine();
@@ -540,15 +544,15 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
   const closeViewer = useCallback(async () => {
     clearPendingBaselineSync();
     clearBaselineSyncWindow();
-    setIsClosing(true);
-    try {
-      await releaseEditSession();
-      setPendingUnsavedChangesAction(null);
-      onClose();
-    } finally {
-      setIsClosing(false);
-    }
+    void releaseEditSession();
+    setPendingUnsavedChangesAction(null);
+    onClose();
   }, [clearBaselineSyncWindow, clearPendingBaselineSync, onClose, releaseEditSession]);
+
+  const readText = useCallback(
+    (signal?: AbortSignal) => readViewerText(connectionId, path, { signal, virtualSource }, contentProviders),
+    [connectionId, contentProviders, path, virtualSource]
+  );
 
   const handleEnterEditMode = useCallback(
     async (initialDraft?: string, { preserveEditError = false } = {}): Promise<boolean> => {
@@ -581,9 +585,14 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
           acquiredSession = null;
           return false;
         }
-        const freshContent = await readViewerContent(connectionId, path, { kind: "text" }, undefined, contentProviders).then((blob) =>
-          blob.text()
-        );
+        let freshContent = content;
+        let freshRevision = editResult.session.revision;
+        // Other programs can change the file while it is open here.
+        if (freshRevision === null || freshRevision !== fileRevision.current) {
+          const fresh = await readText();
+          freshContent = fresh.text;
+          freshRevision = fresh.revision ?? freshRevision;
+        }
         if (activation !== editActivation.current) {
           await editResult.session.release();
           acquiredSession = null;
@@ -598,12 +607,14 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
             setReadOnlyReason("unavailable");
             setEditError(t("viewer.text.limitDraftMessage"));
           } else {
+            fileRevision.current = freshRevision;
             setContent(freshContent);
           }
           return false;
         }
         editSessionRef.current = editResult.session;
         setEditSession(editResult.session);
+        fileRevision.current = freshRevision;
 
         const retainedDraft = initialDraft ?? (hasUnsavedChanges ? draftContent : undefined);
         const previousBaseline = initialDraft === undefined ? editBaselineContentRef.current : (recoveryDraft?.baseline ?? content);
@@ -669,6 +680,7 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
       markEditSessionPristine,
       maxFileSizeBytes,
       path,
+      readText,
       requestRestoreEditingFocus,
       setEditBaselineContent,
       t,
@@ -762,7 +774,21 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
 
         if (!editSession) throw new Error("Edit session is no longer active");
         writingTarget = true;
-        await editSession.writeText(savedContent, { reacquireExpiredLock: false });
+        const outcome = await saveUnlessChanged({
+          session: editSession,
+          text: savedContent,
+          known: { text: content, revision: fileRevision.current },
+          read: () => readText(),
+        });
+        if (outcome.status === "changed") {
+          snapshotDraft();
+          fileRevision.current = outcome.current.revision;
+          setContent(outcome.current.text);
+          setConflict({ serverContent: outcome.current.text, draftContent: null });
+          setReadOnlyReason("conflict");
+          return false;
+        }
+        fileRevision.current = outcome.revision;
         noteIndexClient.noteSaved({ connectionId, path });
         const hasNewerEdits = getEditGeneration() !== saveGeneration && editor.getCanonicalText() !== savedContent;
         setContent(savedContent);
@@ -814,6 +840,7 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
       clearBaselineSyncWindow,
       closeViewer,
       connectionId,
+      content,
       editSession,
       getEditGeneration,
       isEditing,
@@ -824,6 +851,7 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
       snapshotDraft,
       markEditSessionPristine,
       path,
+      readText,
       requestRestoreEditingFocus,
       restoreEditingFocus,
       setEditBaselineContent,
@@ -831,6 +859,25 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
       setEditError,
     ]
   );
+
+  const changedOutside = useOutsideFileChanges({
+    connectionId,
+    path,
+    enabled: !loading && !error && virtualSource === undefined,
+    busy: isSaving || isAcquiring || conflict !== null || recoveryDraft !== null || isTransitioning,
+    dirty: hasUnsavedChanges,
+    isDirty: () => isEditing && editorRef.current?.captureSnapshotSync().serialize() !== editBaselineContentRef.current,
+    text: content,
+    revision: fileRevision,
+    read: readText,
+    onChange: (text) => {
+      setContent(text);
+      setDraftContent(text);
+      setEditBaselineContent(text);
+      setShareRevision((revision) => revision + 1);
+      if (isEditing) markEditSessionPristine();
+    },
+  });
 
   const canSave =
     !isReadOnly &&
@@ -841,20 +888,24 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
     !isSaving &&
     !isTransitioning &&
     !routedEditing.isExiting;
-  const editorIsClosing = isClosing || routedEditing.isExiting;
   const saveBusy =
     !error &&
     !exceedsEditorLimit &&
     readOnlyReason === null &&
     !isTransitioning &&
-    (editorIsClosing ? isEditing && !loading : !isEditing && !recoveryDraft);
+    (routedEditing.isExiting ? isEditing && !loading : !isEditing && !recoveryDraft);
   const handleSave = useCallback(async () => {
     if (!canSave) return;
     await persistDraft("stay-edit");
   }, [canSave, persistDraft]);
 
+  const handleUnsavedChangesDialogClose = () => {
+    routedEditing.cancelNavigation();
+    setPendingUnsavedChangesAction(null);
+  };
+
   const handleRequestClose = useCallback(async () => {
-    if (isSaving || isClosing) return;
+    if (isSaving) return;
     editActivation.current += 1;
     if (hasUnsavedChanges) {
       preserveTextEditorSelection(editorRef);
@@ -863,7 +914,7 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
     }
 
     await closeViewer();
-  }, [closeViewer, hasUnsavedChanges, isClosing, isSaving]);
+  }, [closeViewer, hasUnsavedChanges, isSaving]);
 
   const closeSearchPanel = useCallback(({ preserveQuery, restoreEditorFocus }: { preserveQuery: boolean; restoreEditorFocus: boolean }) => {
     setSearchPanelOpen(false);
@@ -1205,6 +1256,8 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
   else if (editError) notices.push({ id: "edit-error", message: editError, severity: "error", occurrence: editErrorOccurrence });
   if (heartbeatWarning && readOnlyReason === null)
     notices.push({ id: "heartbeat", message: t("viewer.text.heartbeatFailed"), severity: "warning" });
+  if (changedOutside && conflict === null)
+    notices.push({ id: "changed-outside", message: t("viewer.text.changedOutside"), severity: "warning" });
   if (draftStorageWarning) notices.push({ id: "draft-storage", message: draftStorageWarning, severity: "warning" });
 
   const handleDialogClose = useCallback(
@@ -1233,8 +1286,7 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
 
   let editProgressMessage = null;
   if (!loading && !error && !exceedsEditorLimit && !isTransitioning) {
-    if (editorIsClosing) editProgressMessage = t("viewer.edit.closingEditor");
-    else if (isAcquiring) editProgressMessage = t("viewer.text.acquiring");
+    if (isAcquiring) editProgressMessage = t("viewer.text.acquiring");
   }
 
   return (
@@ -1242,6 +1294,7 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
       <Dialog
         aria-busy={isTransitioning}
         open
+        transitionDuration={isReplacement ? 0 : undefined}
         onClose={handleDialogClose}
         maxWidth={false}
         fullScreen
@@ -1521,10 +1574,7 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
       <ResponsiveDialogShell
         container={viewerFullscreenContainer}
         open={unsavedChangesDialogOpen}
-        onClose={() => {
-          routedEditing.cancelNavigation();
-          setPendingUnsavedChangesAction(null);
-        }}
+        onClose={handleUnsavedChangesDialogClose}
         title={t("viewer.edit.unsavedChangesTitle")}
         description={t("viewer.edit.unsavedChangesExitMessage")}
         actionNotice={
@@ -1542,10 +1592,7 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
           <>
             <Button
               ref={unsavedChangesCancelButtonRef}
-              onClick={() => {
-                routedEditing.cancelNavigation();
-                setPendingUnsavedChangesAction(null);
-              }}
+              onClick={handleUnsavedChangesDialogClose}
               disabled={isSaving}
               autoFocus
               variant="outlined"
@@ -1612,6 +1659,8 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
                   setEditBaselineContent(conflict.serverContent);
                   clearDraft(connectionId, path, "text");
                   markEditSessionPristine();
+                  // The question about unsaved changes has no purpose now.
+                  handleUnsavedChangesDialogClose();
                   setConflict(null);
                   setReadOnlyReason((reason) => (reason === "conflict" ? null : reason));
                 }}
@@ -1621,7 +1670,7 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
               <Button
                 variant="contained"
                 onClick={() => {
-                  setDraftContent(conflict.draftContent);
+                  if (conflict.draftContent !== null) setDraftContent(conflict.draftContent);
                   setEditBaselineContent(conflict.serverContent);
                   setConflict(null);
                   setReadOnlyReason((reason) => (reason === "conflict" ? null : reason));

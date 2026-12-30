@@ -9,6 +9,7 @@
  */
 
 import type React from "react";
+import type { MarkdownDocument } from "../components/Viewer/markdownDocument";
 import type { NoteCommandId } from "../config/viewerCommands";
 import type { ViewerNavigation } from "../hooks/useRoutedViewerEditing";
 import type { FrontendTranslations } from "../i18n/resources";
@@ -31,6 +32,10 @@ export interface ViewerComponentProps {
   deletePending?: boolean;
   isReadOnly?: boolean;
   isTransitioning?: boolean;
+  /** The viewer replaces another one. It must appear without an animation, so that the file list stays hidden. */
+  isReplacement?: boolean;
+  /** The text of a Markdown file that is already loaded. The viewer shows it immediately. */
+  initialDocument?: MarkdownDocument;
   virtualSource?: VirtualItemHandle;
   /** A command from the file list that a Markdown viewer runs when the document is ready. */
   initialNoteCommand?: NoteCommandId;

@@ -6,6 +6,7 @@ import type { Virtualizer } from "@tanstack/react-virtual";
 import type React from "react";
 import type { SearchProvider } from "../../components/FileBrowser/search/types";
 import type { NavigationScope } from "../../components/FileBrowser/search/useNavigationSearchProvider";
+import type { MarkdownDocument } from "../../components/Viewer/markdownDocument";
 import type { NoteCommandId } from "../../config/viewerCommands";
 import type { BrowserHistoryService } from "../../services/browserHistoryService";
 import type { BrowserLinkTargetService } from "../../services/browserLinkTargetService";
@@ -54,6 +55,8 @@ export interface ViewInfo {
   virtualSource?: VirtualItemHandle;
   /** Runs in the viewer when the document is ready. */
   noteCommand?: NoteCommandId;
+  /** The text of a Markdown file that is already loaded. */
+  document?: MarkdownDocument;
   images?: string[];
   currentIndex?: number;
   sessionId: string;

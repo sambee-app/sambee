@@ -792,7 +792,7 @@ test.describe("desktop viewer toolbar stability", () => {
     }
   });
 
-  test("Markdown keeps Save at full contrast while returning to the viewer", async ({ page }) => {
+  test("Markdown returns to the viewer without waiting for the lock release", async ({ page }) => {
     await mockMarkdownViewerApi(page, { initialMarkdown: "# Preview content" });
     const release = Promise.withResolvers<void>();
     await page.route((url) => url.pathname === `/api/browse/${DEMO_CONNECTION_ID}/lock`, async (route) => {
@@ -811,17 +811,14 @@ test.describe("desktop viewer toolbar stability", () => {
       const before = await position(save);
 
       await button(page, "Close").click();
-      await expect(save).toBeDisabled();
-      await expect(save).toHaveAttribute("aria-busy", "true");
-      await expect(save).toHaveCSS("color", saveColor);
-      await expect(save.getByTestId("SaveIcon")).toBeVisible();
-      await expect(edit).toHaveCount(0);
-      await expectStable([save], [before]);
-
-      release.resolve();
       await expect(edit).toBeEnabled();
       await expect(edit).toHaveCSS("color", saveColor);
       await expectStable([edit], [before]);
+
+      await edit.click();
+      await expect(save).toHaveCount(0);
+      release.resolve();
+      await expect(save).toBeEnabled();
     } finally {
       release.resolve();
     }
@@ -1315,7 +1312,7 @@ test.describe("production unified text editor", () => {
       await expect(editor).toHaveCount(0);
     });
 
-    test(`Escape keeps Save at full contrast until the text editor closes at ${width}px`, async ({ page }) => {
+    test(`Escape closes the text editor without waiting for the lock release at ${width}px`, async ({ page }) => {
       await page.setViewportSize({ width, height: 900 });
       await serveProductionAssets(page);
       await mockMarkdownViewerApi(page, { initialMarkdown: "saved text", filePath: filename });
@@ -1333,17 +1330,8 @@ test.describe("production unified text editor", () => {
         const close = page.getByRole("button", { name: "Close", exact: true });
         await expect(save).toBeEnabled();
         await expect(page.locator(".sambee-text-editor .cm-content")).toBeFocused();
-        const saveColor = await save.evaluate(element => getComputedStyle(element).color);
-        const saveBounds = await save.boundingBox();
 
         await page.keyboard.press("Escape");
-        await expect(save).toBeDisabled();
-        await expect(save).toHaveCSS("color", saveColor);
-        await expect(save.locator("svg")).toBeVisible();
-        await expect(close).toBeVisible();
-        expect(await save.boundingBox()).toEqual(saveBounds);
-
-        release.resolve();
         await expect(save).toHaveCount(0);
         await expect(close).toHaveCount(0);
         await expect(page).toHaveURL("/browse/smb/demo");

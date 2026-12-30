@@ -87,7 +87,6 @@
       "editorLabel": "Editor de Markdown",
       "editorLoadTitle": "Não foi possível carregar o editor",
       "openingEditor": "A abrir o editor…",
-      "closingEditor": "A fechar o editor…",
       "editorLoadMessage": "Não foi possível carregar o editor de Markdown. O rascunho continua na memória. Tente abrir o editor novamente ou volte à prévia em modo somente de leitura.",
       "editorLoadFailedReason": "Não foi possível carregar o código do editor.",
       "editorCrashTitle": "Editor indisponível",
@@ -156,6 +155,7 @@
       "heartbeatFailed": "Não foi possível renovar o bloqueio de edição. Verifique a conexão. Pode ser necessário obter novamente o bloqueio para salvar.",
       "conflictTitle": "Arquivo alterado",
       "conflictDescription": "O arquivo salvo é diferente da versão original do rascunho. Escolha que conteúdo manter no editor. Se mantiver o rascunho, ele só será salvo quando selecionar Salvar.",
+      "changedOutside": "Outro programa alterou este arquivo. Ao salvar, pode escolher a versão a manter.",
       "useSavedFile": "Usar arquivo salvo",
       "keepDraft": "Manter o meu rascunho",
       "limitDraftMessage": "O arquivo salvo é grande demais para editar. Copie seu rascunho antes de fechar o editor ou tente novamente quando o arquivo ficar menor.",
@@ -217,6 +217,7 @@
     },
     "links": {
       "searching": "Procurando “{{name}}”...",
+      "opening": "A abrir o arquivo…",
       "missing": "“{{name}}” não existe. O arquivo foi movido ou excluído, ou o link está incorreto.",
       "notInVault": "Não há nenhum arquivo com o nome “{{name}}” neste cofre.",
       "noVault": "“{{name}}” não está na pasta deste arquivo. O Sambee encontra arquivos em outras pastas apenas em cofres do Obsidian.",

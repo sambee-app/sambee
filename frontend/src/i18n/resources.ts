@@ -2171,6 +2171,7 @@ export const EN_TRANSLATIONS = {
     },
     links: {
       searching: 'Looking for "{{name}}"...',
+      opening: "Opening the file...",
       missing: '"{{name}}" does not exist. The file was moved or deleted, or the link is wrong.',
       notInVault: 'There is no file with the name "{{name}}" in this vault.',
       noVault: '"{{name}}" is not in the folder of this file. Sambee finds files in other folders only in Obsidian vaults.',
@@ -2314,7 +2315,6 @@ export const EN_TRANSLATIONS = {
       editorLabel: "Markdown editor",
       editorLoadTitle: "Editor failed to load",
       openingEditor: "Opening editor...",
-      closingEditor: "Closing editor...",
       editorLoadMessage:
         "The markdown editor could not be loaded. Your draft is still kept in memory. Retry the editor or return to the read-only preview.",
       editorLoadFailedReason: "The editor code could not be loaded.",
@@ -2400,6 +2400,7 @@ export const EN_TRANSLATIONS = {
       conflictTitle: "File changed",
       conflictDescription:
         "The saved file differs from your draft's original version. Choose which content to keep in the editor. Keeping your draft does not save it until you choose Save.",
+      changedOutside: "Another program changed this file. When you save, you can choose which version to keep.",
       useSavedFile: "Use saved file",
       keepDraft: "Keep my draft",
       limitMessage:

@@ -31,6 +31,8 @@ function createSource(connectionId: string): NoteSource {
 
 function answer(target: NoteIndex, query: NoteIndexQuery): Promise<unknown> {
   switch (query.type) {
+    case "find-known":
+      return target.findKnown(query);
     case "find-linked":
       return target.findLinked(query);
     case "suggest-files":

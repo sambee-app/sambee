@@ -129,6 +129,7 @@ const ImageViewer: React.FC<ViewerComponentProps> = ({
   canDelete = Boolean(onDeleteRequest),
   isReadOnly = false,
   isTransitioning = false,
+  isReplacement = false,
   navigation,
   virtualSource,
   hasMoreItems = false,
@@ -802,6 +803,7 @@ const ImageViewer: React.FC<ViewerComponentProps> = ({
         ref={dialogRef}
         aria-busy={isTransitioning}
         open
+        transitionDuration={isReplacement ? 0 : undefined}
         onClose={handleDialogClose}
         maxWidth={false}
         fullScreen

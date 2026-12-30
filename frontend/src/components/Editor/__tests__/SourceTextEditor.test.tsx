@@ -19,8 +19,18 @@ import {
 import { buildMarkdownEditorExtensions } from "../buildMarkdownEditorExtensions";
 import type { MarkdownEditorThemeOptions } from "../buildMarkdownEditorTheme";
 import { buildTextEditorTheme, type TextEditorThemeOptions } from "../buildTextEditorTheme";
-import { SOURCE_EDITOR_MEASURES, SourceTextEditor } from "../SourceTextEditor";
+import { getChangedRange, SOURCE_EDITOR_MEASURES, SourceTextEditor } from "../SourceTextEditor";
 import type { SourceTextEditorHandle } from "../sourceTextEditorTypes";
+
+it.each([
+  ["status: one\ntext", "status: two\r\ntext", { from: 8, to: 11, insert: "two" }],
+  ["aa", "aaa", { from: 2, to: 2, insert: "a" }],
+  ["aaa", "aa", { from: 2, to: 3, insert: "" }],
+  ["a\n", "a\r\n\r\n", { from: 2, to: 2, insert: "\n" }],
+  ["", "new", { from: 0, to: 0, insert: "new" }],
+])("changes only the different part from %j to %j", (current, next, expected) => {
+  expect(getChangedRange(current, next)).toEqual(expected);
+});
 
 const TEST_MARKDOWN_THEME: MarkdownEditorThemeOptions = {
   currentSearchMatchBackground: "rgba(244, 196, 48, 0.32)",
@@ -78,7 +88,7 @@ describe("SourceTextEditor", () => {
     expect(editorRef.current?.getView()).toBe(view);
     expect(view.contentDOM).toBe(contentDOM);
     expect(view.state.readOnly).toBe(false);
-    expect(view.state.selection.main.anchor).toBe(3);
+    expect(view.state.selection.main.anchor).toBe(5);
     expect(view.state.doc.toString()).toBe("fresh baseline");
     expect(onChange).not.toHaveBeenCalled();
     expect(undo(view)).toBe(false);

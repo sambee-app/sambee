@@ -24,7 +24,15 @@ After you edited an SMB file in a desktop app, the request message could still b
 
 ## Edit Markdown Notes Without Changing Their Properties
 
-If a Markdown note had properties at the top (YAML frontmatter), Sambee treated them like normal text. Saving an edit could change lists and tables inside a property value, or even make the properties unreadable for other apps. Sambee now leaves properties exactly as they are, unless you edit them. The preview no longer shows them as garbled text, but as a clear list.
+If a Markdown note had properties at the top (YAML frontmatter), Sambee treated them like normal text. Saving an edit could change lists and tables inside a property value, or even make the properties unreadable for other apps. Sambee now leaves properties exactly as they are, unless you edit them. The preview no longer shows them as garbled text, but as a clear list with an icon for each type.
+
+## Work in Sambee and Other Apps at the Same Time
+
+If you changed an open file in another app, such as Obsidian, Sambee still showed the old text, and saving in Sambee could overwrite your change without a warning. Now Markdown and text files update shortly after the other app saves them. If you have unsaved changes, Sambee keeps them, and lets you choose which version to keep when you save. See [how Sambee handles changes by other programs](../../../user-guide/view-and-edit-files/file-locking-and-conflict-resolution/#changes-by-other-programs).
+
+## Leave the Editor Without Waiting
+
+When you closed the editor, Sambee waited for the server before it returned to the document or the file list. On a slow connection, this took a noticeable time. The editor now closes immediately.
 
 ## Follow Links Between Your Notes
 

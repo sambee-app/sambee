@@ -18,6 +18,7 @@ pub const DIRECTORY_UNAVAILABLE_CODE: &str = "directory_unavailable";
 pub const ITEM_NOT_FOUND_CODE: &str = "item_not_found";
 pub const FILE_ACCESS_DENIED_CODE: &str = "file_access_denied";
 pub const NOT_A_FILE_CODE: &str = "not_a_file";
+pub const FILE_CHANGED_CODE: &str = "file_changed";
 pub const FILE_TIMEOUT_CODE: &str = "file_timeout";
 pub const FILE_UNAVAILABLE_CODE: &str = "file_unavailable";
 /// Stable error code for a recent local target that is no longer a regular file.

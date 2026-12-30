@@ -141,7 +141,6 @@
       "editorLabel": "Markdown 编辑器",
       "editorLoadTitle": "无法加载编辑器",
       "openingEditor": "正在打开编辑器…",
-      "closingEditor": "正在关闭编辑器…",
       "editorLoadMessage": "无法加载 Markdown 编辑器。草稿仍保留在内存中。请重试加载编辑器，或返回只读预览。",
       "editorLoadFailedReason": "无法加载编辑器代码。",
       "editorCrashTitle": "编辑器不可用",
@@ -222,6 +221,7 @@
       },
       "conflictTitle": "文件已更改",
       "conflictDescription": "已保存的文件与草稿所基于的版本不同。请选择要在编辑器中保留的内容。选择保留草稿不会立即保存，只有选择“保存”后才会写入。",
+      "changedOutside": "其他程序更改了此文件。保存时，您可以选择要保留的版本。",
       "useSavedFile": "使用已保存的文件",
       "keepDraft": "保留我的草稿",
       "limitMessage": "此文件大小为 {{currentSizeMb}} MB，超过了文本编辑器的 {{maxSizeMb}} MB 上限。为安全起见，Sambee 已改用只读模式打开文件，而未使用完整的 CodeMirror 编辑器。",
@@ -235,6 +235,7 @@
     },
     "links": {
       "searching": "正在查找“{{name}}”...",
+      "opening": "正在打开文件…",
       "missing": "“{{name}}”不存在。文件已被移动或删除，或者链接有误。",
       "notInVault": "此仓库中没有名为“{{name}}”的文件。",
       "noVault": "“{{name}}”不在此文件所在的文件夹中。Sambee 只能在 Obsidian 仓库中查找其他文件夹中的文件。",

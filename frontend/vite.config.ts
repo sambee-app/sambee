@@ -1,5 +1,5 @@
-import type { ServerResponse } from "node:http";
 import { readFileSync } from "node:fs";
+import type { ServerResponse } from "node:http";
 import { createRequire } from "node:module";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -11,6 +11,8 @@ const WORKER_CHARACTER_DECODER = createRequire(import.meta.url).resolve("decode-
 const WORKSPACE_ROOT = resolve(FRONTEND_DIR, "..");
 const BACKEND_PROXY_TARGET = "http://localhost:8000";
 const BACKEND_PROXY_TIMEOUT_MS = 60_000;
+/** The same as in production. A new connection is slow if the browser reaches this server through a port forward. */
+const IDLE_CONNECTION_TIMEOUT_MS = 65_000;
 const TRANSIENT_PROXY_ERROR_CODES = new Set(["ECONNRESET", "ECONNREFUSED", "EPIPE"]);
 const TRANSIENT_PROXY_ERROR_MESSAGES = ["socket hang up", "aborted", "upstream prematurely closed connection"];
 const OPTIMIZE_DEPS_ENTRIES = [
@@ -36,9 +38,7 @@ const OPTIMIZE_DEPS_INCLUDE = [
   "yet-another-react-lightbox",
   "yet-another-react-lightbox/plugins/zoom",
 ];
-const OPTIMIZE_DEPS_EXCLUDE = [
-  "@mui/material/styles",
-];
+const OPTIMIZE_DEPS_EXCLUDE = ["@mui/material/styles"];
 
 interface ProxyErrorLike {
   code?: unknown;
@@ -106,7 +106,15 @@ export default defineConfig({
     __SAMBEE_VERSION__: JSON.stringify(SAMBEE_VERSION),
     __SAMBEE_GIT_COMMIT__: JSON.stringify(SAMBEE_GIT_COMMIT),
   },
-  plugins: [react()],
+  plugins: [
+    react(),
+    {
+      name: "sambee-keep-connections",
+      configureServer({ httpServer }) {
+        if (httpServer && "keepAliveTimeout" in httpServer) httpServer.keepAliveTimeout = IDLE_CONNECTION_TIMEOUT_MS;
+      },
+    },
+  ],
   resolve: {
     dedupe: ["react", "react-dom"],
     alias: {
@@ -124,6 +132,10 @@ export default defineConfig({
         timeout: BACKEND_PROXY_TIMEOUT_MS,
         proxyTimeout: BACKEND_PROXY_TIMEOUT_MS,
         configure(proxy) {
+          // The proxy closes its connection to the backend. The connection of the browser must stay open.
+          proxy.on("proxyRes", ({ headers }) => {
+            delete headers.connection;
+          });
           queueMicrotask(() => {
             proxy.removeAllListeners("error");
             proxy.on("error", (error, ...args: unknown[]) => {
@@ -162,20 +174,21 @@ export default defineConfig({
               }
             });
           });
-
         },
       },
     },
   },
   worker: {
     format: "es",
-    plugins: () => [{
-      name: "worker-character-decoder",
-      enforce: "pre",
-      resolveId(source) {
-        if (source === "decode-named-character-reference") return WORKER_CHARACTER_DECODER;
+    plugins: () => [
+      {
+        name: "worker-character-decoder",
+        enforce: "pre",
+        resolveId(source) {
+          if (source === "decode-named-character-reference") return WORKER_CHARACTER_DECODER;
+        },
       },
-    }],
+    ],
   },
   optimizeDeps: {
     // Crawl lazy-loaded route modules during startup so navigation does not

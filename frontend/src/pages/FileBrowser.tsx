@@ -23,6 +23,7 @@ import { AppBar, Box, Button, Container, Divider, Menu, MenuItem, Toolbar, Typog
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import { type Location, type NavigateFunction, type NavigateOptions, type To, useLocation, useNavigate, useParams } from "react-router-dom";
+import { parentFolder } from "../bases/noteFiles";
 import { deleteObsoleteNoteData } from "../bases/noteIndexClient";
 import { ArchiveExtractDialog, type ArchiveExtractionScope } from "../components/FileBrowser/ArchiveExtractDialog";
 import { ArchiveOperationProgress } from "../components/FileBrowser/ArchiveOperationProgress";
@@ -83,6 +84,7 @@ import {
   saveBrowserRecoverySnapshot,
 } from "../services/browserRecoverySnapshot";
 import { companionSession } from "../services/companionSession";
+import { publishDirectoryChange } from "../services/directoryChangeEvents";
 import {
   hasForegroundArchiveWork,
   loadForegroundArchiveOperation,
@@ -507,11 +509,13 @@ function diffDirectorySubscriptions(
 function collectDirectorySubscriptions({
   left,
   right,
+  viewed,
   isDualMode,
   includeLocalDrives,
 }: {
   left: DirectorySubscription;
   right: DirectorySubscription;
+  viewed: DirectorySubscription;
   isDualMode: boolean;
   includeLocalDrives: boolean;
 }): DirectorySubscription[] {
@@ -537,6 +541,8 @@ function collectDirectorySubscriptions({
   if (isDualMode) {
     maybeAdd(right);
   }
+
+  maybeAdd(viewed);
 
   return subscriptions;
 }
@@ -1584,7 +1590,18 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
     },
     [getFileListShortcutAvailability, getUnavailableShortcutMessage, isActiveFileListKeyboardTarget]
   );
-  const hasVisibleLocalDrivePane =
+  const viewingPane = leftPane.viewInfo ? leftPane : rightPane;
+  const viewedFile = viewingPane.viewInfo;
+  const followsChanges = (viewedFile?.viewerId === "markdown" || viewedFile?.viewerId === "text") && !viewedFile.virtualSource;
+  const viewedConnectionId = followsChanges ? (viewedFile.connectionId ?? viewingPane.connectionId) : "";
+  const viewedFolderPath = followsChanges ? parentFolder(viewedFile.path) : "";
+  /** A link can open a file in a folder that no pane shows. */
+  const viewedFolder = useMemo(
+    () => ({ connectionId: viewedConnectionId, path: viewedFolderPath }),
+    [viewedConnectionId, viewedFolderPath]
+  );
+  const hasVisibleLocalDrive =
+    Boolean(viewedConnectionId && isLocalDrive(viewedConnectionId)) ||
     Boolean(leftPane.connectionId && isLocalDrive(leftPane.connectionId)) ||
     Boolean(isDualMode && rightPane.connectionId && isLocalDrive(rightPane.connectionId));
 
@@ -2534,6 +2551,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
   // ──────────────────────────────────────────────────────────────────────────
 
   const handleRealtimeDirectoryChange = (change: DirectoryChange) => {
+    publishDirectoryChange(change);
     const deferReload = deferDirectoryChange(change.connectionId, change.path);
     leftPane.handleDirectoryChanged(change, { invalidateOnly: deferReload });
     rightPane.handleDirectoryChanged(change, { invalidateOnly: deferReload });
@@ -2551,6 +2569,8 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
     window.clearTimeout(request.timeoutId);
     if (message.type === "subscribed") {
       acknowledgedSubscriptionsRef.current.set(key, ws);
+      // The folder could change before the subscription, for example while the connection was lost.
+      publishDirectoryChange(message.change);
       leftPaneRef.current.handleDirectorySubscribed?.(message.change);
       rightPaneRef.current.handleDirectorySubscribed?.(message.change);
       return;
@@ -2885,7 +2905,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
    */
   // biome-ignore lint/correctness/useExhaustiveDependencies: handleDirectoryChanged refs are stable; companion/local pane state drives connect/disconnect.
   useEffect(() => {
-    if (companion.status !== "paired" || !hasVisibleLocalDrivePane) return;
+    if (companion.status !== "paired" || !hasVisibleLocalDrive) return;
 
     let disposed = false;
     let activeWs: WebSocket | null = null;
@@ -3012,7 +3032,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
       companionAppliedSubscriptionsRef.current = new Map();
       setCompanionDirectoryWs(null);
     };
-  }, [companion.status, hasVisibleLocalDrivePane]);
+  }, [companion.status, hasVisibleLocalDrive]);
 
   useEffect(() => {
     if (!serverDirectoryWs) {
@@ -3041,6 +3061,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
     const desiredSubscriptions = collectDirectorySubscriptions({
       left: leftPane.monitoredLocation ?? { connectionId: "", path: "" },
       right: rightPane.monitoredLocation ?? { connectionId: "", path: "" },
+      viewed: viewedFolder,
       isDualMode,
       includeLocalDrives: false,
     });
@@ -3063,7 +3084,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
     }
 
     serverAppliedSubscriptionsRef.current = nextSubscriptions;
-  }, [leftPane.monitoredLocation, rightPane.monitoredLocation, isDualMode, serverDirectoryWs]);
+  }, [leftPane.monitoredLocation, rightPane.monitoredLocation, viewedFolder, isDualMode, serverDirectoryWs]);
 
   useEffect(() => {
     if (!companionDirectoryWs) {
@@ -3092,6 +3113,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
     const desiredSubscriptions = collectDirectorySubscriptions({
       left: leftPane.monitoredLocation ?? { connectionId: "", path: "" },
       right: rightPane.monitoredLocation ?? { connectionId: "", path: "" },
+      viewed: viewedFolder,
       isDualMode,
       includeLocalDrives: true,
     });
@@ -3114,7 +3136,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
     }
 
     companionAppliedSubscriptionsRef.current = nextSubscriptions;
-  }, [leftPane.monitoredLocation, rightPane.monitoredLocation, isDualMode, companionDirectoryWs]);
+  }, [leftPane.monitoredLocation, rightPane.monitoredLocation, viewedFolder, isDualMode, companionDirectoryWs]);
 
   // ──────────────────────────────────────────────────────────────────────────
   // Dual-Pane Handlers

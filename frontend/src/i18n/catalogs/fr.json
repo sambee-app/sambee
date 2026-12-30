@@ -154,6 +154,7 @@
       },
       "conflictTitle": "Fichier modifié",
       "conflictDescription": "Le fichier enregistré diffère de la version sur laquelle repose votre brouillon. Choisissez le contenu à conserver dans l’éditeur. Si vous conservez le brouillon, il ne sera enregistré que lorsque vous choisirez « Enregistrer ».",
+      "changedOutside": "Un autre programme a modifié ce fichier. Lors de l’enregistrement, vous pourrez choisir la version à conserver.",
       "useSavedFile": "Utiliser le fichier enregistré",
       "keepDraft": "Conserver mon brouillon",
       "limitDraftMessage": "Le fichier enregistré est trop volumineux pour être modifié. Copiez votre brouillon avant de fermer l’éditeur ou réessayez lorsque le fichier sera plus petit.",
@@ -171,7 +172,6 @@
       "editorLabel": "Éditeur Markdown",
       "editorLoadTitle": "Impossible de charger l’éditeur",
       "openingEditor": "Ouverture de l’éditeur…",
-      "closingEditor": "Fermeture de l’éditeur…",
       "editorLoadMessage": "Impossible de charger l’éditeur Markdown. Votre brouillon reste en mémoire. Réessayez de charger l’éditeur ou revenez à l’aperçu en lecture seule.",
       "editorLoadFailedReason": "Impossible de charger le code de l’éditeur.",
       "editorCrashTitle": "Éditeur indisponible",
@@ -235,6 +235,7 @@
     },
     "links": {
       "searching": "Recherche de « {{name}} »...",
+      "opening": "Ouverture du fichier…",
       "missing": "« {{name}} » n’existe pas. Le fichier a été déplacé ou supprimé, ou le lien est incorrect.",
       "notInVault": "Aucun fichier de ce coffre ne porte le nom « {{name}} ».",
       "noVault": "« {{name}} » ne se trouve pas dans le dossier de ce fichier. Sambee trouve les fichiers d’autres dossiers uniquement dans les coffres Obsidian.",

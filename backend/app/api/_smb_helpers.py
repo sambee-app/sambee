@@ -8,7 +8,7 @@ from fastapi import HTTPException, status
 from app.core.security import decrypt_password
 from app.models.connection import Connection
 from app.storage.smb import SMBBackend
-from app.storage.smb_errors import SMBConnectionCapacityError, SMBConnectionRetired, SMBMutationUncertain
+from app.storage.smb_errors import FileChangedError, SMBConnectionCapacityError, SMBConnectionRetired, SMBMutationUncertain
 
 BACKEND_DISCONNECT_TIMEOUT_SECONDS = 5.0
 ITEM_NOT_FOUND_CODE = "item_not_found"
@@ -17,6 +17,7 @@ NOT_A_FILE_CODE = "not_a_file"
 NOT_A_DIRECTORY_CODE = "not_a_directory"
 FILE_TIMEOUT_CODE = "file_timeout"
 FILE_UNAVAILABLE_CODE = "file_unavailable"
+FILE_CHANGED_CODE = "file_changed"
 
 
 def file_target_http_error(error: Exception, *, requires_file: bool = True) -> HTTPException:
@@ -41,7 +42,13 @@ def file_target_http_error(error: Exception, *, requires_file: bool = True) -> H
             },
             headers={"Retry-After": str(error.retry_after_seconds)},
         )
-    if isinstance(error, FileNotFoundError):
+    if isinstance(error, FileChangedError):
+        status_code, code, message = (
+            status.HTTP_409_CONFLICT,
+            FILE_CHANGED_CODE,
+            "Another program changed this file. Reload the file before you save it.",
+        )
+    elif isinstance(error, FileNotFoundError):
         status_code, code, message = (
             status.HTTP_404_NOT_FOUND,
             ITEM_NOT_FOUND_CODE,

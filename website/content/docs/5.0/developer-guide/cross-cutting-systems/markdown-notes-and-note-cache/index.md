@@ -81,7 +81,13 @@ The worker can't use the page session. It asks the page to prepare each request 
 
 ## Links and Images
 
-`documentLinks.ts` changes an address to candidate paths. It rejects addresses with a protocol, and paths above the root of the connection. For `[[name]]`, the viewer tests the candidates first, and then asks the worker for the files of the vault. This lists files, but doesn't read notes.
+`documentLinks.ts` changes an address to candidate paths. It rejects addresses with a protocol, and paths above the root of the connection. The viewer finds the file in this order, so that most links need no search:
+
+1. Ask the worker for a match in the stored list of the vault (`find-known`). This sends no request to the server.
+1. Test all candidates at the same time.
+1. For `[[name]]`, list the files of the vault (`find-linked`). This doesn't read notes.
+
+The stored list can be old. The viewer loads the document before it opens it. If the file is missing, it continues with the next step.
 
 `openLinkedFile` in `useWorkspaceNavigation.ts` adds a history entry, so that Back returns to the previous document. The heading of a link is in the history state, not in the address. Leave guards for unsaved changes stay active.
 

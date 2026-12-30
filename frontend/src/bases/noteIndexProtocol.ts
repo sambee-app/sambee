@@ -13,8 +13,19 @@ export type LinkedFiles =
 
 /** Questions with one answer. */
 export interface NoteIndexQueries {
-  /** Finds the files for a link in double brackets. It lists the vault again if the stored list has no match. */
-  "find-linked": { request: NoteLocation & { target: string }; answer: LinkedFiles };
+  /**
+   * Finds the files for a link in the stored list of the vault, without a request to the server. The candidates are exact
+   * paths in the order of the search. `null` if the list has no match.
+   */
+  "find-known": {
+    request: NoteLocation & { target: string | null; candidates: readonly string[] };
+    answer: readonly string[] | null;
+  };
+  /**
+   * Finds the files for a link in double brackets. It lists the vault again if the stored list has no match, or if a file
+   * from this list is missing now.
+   */
+  "find-linked": { request: NoteLocation & { target: string; missing?: string }; answer: LinkedFiles };
   /** `null` if there is no vault. */
   "suggest-files": { request: NoteLocation & { text: string }; answer: readonly FileSuggestion[] | null };
 }

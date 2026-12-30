@@ -94,7 +94,6 @@
       "editorLabel": "Markdown-Editor",
       "editorLoadTitle": "Editor konnte nicht geladen werden",
       "openingEditor": "Editor wird geöffnet…",
-      "closingEditor": "Editor wird geschlossen…",
       "editorLoadMessage": "Der Markdown-Editor konnte nicht geladen werden. Ihr Entwurf bleibt im Arbeitsspeicher erhalten. Laden Sie den Editor erneut oder kehren Sie zur schreibgeschützten Vorschau zurück.",
       "editorLoadFailedReason": "Der Programmcode des Editors konnte nicht geladen werden.",
       "editorCrashTitle": "Editor nicht verfügbar",
@@ -175,6 +174,7 @@
       },
       "conflictTitle": "Datei geändert",
       "conflictDescription": "Die gespeicherte Datei unterscheidet sich von der Version, auf der Ihr Entwurf beruht. Wählen Sie, welcher Inhalt im Editor bleiben soll. Wenn Sie den Entwurf behalten, wird er erst gespeichert, wenn Sie „Speichern“ wählen.",
+      "changedOutside": "Ein anderes Programm hat diese Datei geändert. Beim Speichern können Sie wählen, welche Version Sie behalten.",
       "useSavedFile": "Gespeicherte Datei verwenden",
       "keepDraft": "Meinen Entwurf behalten",
       "limitDraftMessage": "Die gespeicherte Datei ist zu groß zum Bearbeiten. Kopiere deinen Entwurf, bevor du den Editor schließt, oder versuche es erneut, wenn die Datei kleiner ist.",
@@ -235,6 +235,7 @@
     },
     "links": {
       "searching": "„{{name}}“ wird gesucht …",
+      "opening": "Datei wird geöffnet …",
       "missing": "„{{name}}“ existiert nicht. Die Datei wurde verschoben oder gelöscht, oder der Link ist falsch.",
       "notInVault": "In diesem Vault gibt es keine Datei mit dem Namen „{{name}}“.",
       "noVault": "„{{name}}“ ist nicht im Ordner dieser Datei. Sambee findet Dateien in anderen Ordnern nur in Obsidian-Vaults.",
