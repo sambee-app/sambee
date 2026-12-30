@@ -1,0 +1,70 @@
+name: "CI: Nightly Browser Tests"
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+on:
+  schedule:
+    - cron: '7 2 * * *'
+  workflow_dispatch:
+  # A change of the nightly setup gets a trial run before the merge. Other pull requests do not start this workflow.
+  pull_request:
+    branches: [ main ]
+    paths:
+      - '.github/workflows/browser-nightly.yml'
+      - 'frontend/playwright.config.ts'
+      - 'frontend/scripts/ci-test-policy.mjs'
+      - 'frontend/scripts/run-browser-full.mjs'
+      - 'frontend/scripts/run-playwright.mjs'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  browser-tests:
+    name: browser-tests (${{ matrix.browser }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [ chromium, firefox ]
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+    - name: Set up Node.js
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version: '24'
+        cache: 'npm'
+        cache-dependency-path: frontend/package-lock.json
+
+    - name: Install dependencies
+      run: npm ci --prefer-offline
+
+    - name: Build production frontend
+      run: npm run build:assets
+
+    - name: Install browser dependencies
+      run: npx playwright install --with-deps ${{ matrix.browser }}
+
+    - name: Run all browser tests
+      run: npm run test:browser:full -- --project=${{ matrix.browser }}
+
+    # Successful runs also keep their report, because it contains the recorded times.
+    - name: Upload browser test reports
+      if: ${{ !cancelled() }}
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: browser-tests-${{ matrix.browser }}-attempt-${{ github.run_attempt }}
+        path: frontend/test-results/full/
+        retention-days: 14
+        if-no-files-found: warn

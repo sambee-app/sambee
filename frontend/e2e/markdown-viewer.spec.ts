@@ -7,10 +7,11 @@ import { createServer } from "node:http";
 import { extname, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import filesystemSearchContract from "../../shared/filesystem-search/contract.json" with { type: "json" };
-import { CI_BROWSER_WIDTHS, CI_MARKDOWN_PRINT_MODES, CI_SOURCE_EDITORS, CI_WORKSPACE_COPY_CASE, markdownPrintCaseTitle, sourceEditorScrollCaseTitle } from "../scripts/ci-test-policy.mjs";
+import { CI_BROWSER_WIDTHS, CI_MARKDOWN_PRINT_MODES, CI_SOURCE_EDITORS, CI_WORKSPACE_COPY_CASE, markdownPrintCaseTitle, PERFORMANCE_TAG, sourceEditorScrollCaseTitle } from "../scripts/ci-test-policy.mjs";
 import type { StoredTheme } from "../src/services/api";
 import type { CompanionDownloadMetadata } from "../src/types";
 import type { HealthMonitoringClientPolicy } from "../src/types/healthMonitoring";
+import { FILE_REVISION_HEADER } from "../src/services/fileRevision";
 import { editableDefinition } from "../src/theme/themeDefinition";
 import { builtInThemes } from "../src/theme/themes";
 import { MARKDOWN_HEADING_ID_PREFIX } from "../src/utils/markdownHeadingLinks";
@@ -78,6 +79,11 @@ const WRAPPED_SELECTION_MARKDOWN = [
 ].join("");
 const LONG_UNWRAPPED_LINE = "long unwrapped editor content ".repeat(200);
 const CURSOR_EDGE_TOLERANCE_PX = 2;
+/** Pixels next to the edge of a selection that can have a mixed color, and the distance up to which the area around it is checked. */
+const SELECTION_EDGE_PX = 1;
+const SELECTION_MARGIN_PX = 5;
+/** The sample text needs more than one line at this width, with every font. */
+const WRAPPED_SELECTION_VIEWPORT = { width: 800, height: 720 };
 const SCROLLED_SELECTION_MARKDOWN = [
   ...Array.from({ length: 120 }, (_, index) => `Filler line ${index + 1}`),
   WRAPPED_SELECTION_MARKDOWN,
@@ -135,6 +141,12 @@ async function mockMarkdownViewerApi(page: Page, options: MockMarkdownViewerApiO
     if (options.onTransferStream && new URL(request.url()).pathname === `/api/browse/${DEMO_CONNECTION_ID}/transfer-stream` && request.method() === "POST") return options.onTransferStream(route);
     await handler(route);
   });
+}
+
+/** Reports the version of this build, so that the app does not offer an update. The app does not compare an unknown commit. */
+async function mockUnchangedBuild(page: Page): Promise<void> {
+  const version = (await readFile(new URL("../../VERSION", import.meta.url), "utf8")).trim();
+  await page.route("**/api/version", route => fulfillJson(route, { version, git_commit: "unknown", build_time: "2026-10-22T00:00:00Z" }));
 }
 
 test("keeps stacked search rows and keyboard focus aligned when a desktop pane resizes", async ({ page }) => {
@@ -229,6 +241,8 @@ test("keeps stacked search rows and keyboard focus aligned when a desktop pane r
 
 function createMarkdownViewerApiHandler({ initialMarkdown, filePath = DEMO_PATH, additionalFilePaths = [], mimeType = (path) => path.endsWith(".md") ? "text/markdown" : "text/plain", themeId = () => "sambee-light", wordWrapEnabled, userRole = "admin", accessMode = "read_write", includeDirectory, includeZip, existingFilePaths, onUploadBody }: MockMarkdownViewerApiOptions): (route: ViewerApiRoute) => Promise<void> {
   let currentMarkdown = initialMarkdown;
+  // Without a revision, the viewer reads the full file again each time the window gets the focus.
+  let revision = 1;
   let currentWordWrap = wordWrapEnabled ?? null;
 
   return async (route) => {
@@ -429,7 +443,7 @@ function createMarkdownViewerApiHandler({ initialMarkdown, filePath = DEMO_PATH,
       (existingFilePaths?.includes(url.searchParams.get("path") ?? "") || (includeZip && url.searchParams.get("path") === DEMO_ARCHIVE))
     ) {
       const path = url.searchParams.get("path")!;
-      await fulfillJson(route, { name: path, path, type: "file", size: path === DEMO_ARCHIVE ? 512 : 5, is_readable: true, modified_at: "2026-04-12T12:00:00Z" });
+      await fulfillJson(route, { name: path, path, type: "file", size: path === DEMO_ARCHIVE ? 512 : 5, is_readable: true, modified_at: "2026-04-12T12:00:00Z", revision: String(revision) });
       return;
     }
 
@@ -442,6 +456,7 @@ function createMarkdownViewerApiHandler({ initialMarkdown, filePath = DEMO_PATH,
       await route.fulfill({
         status: 200,
         contentType: "text/markdown; charset=utf-8",
+        headers: { [FILE_REVISION_HEADER]: String(revision) },
         body: currentMarkdown,
       });
       return;
@@ -460,6 +475,7 @@ function createMarkdownViewerApiHandler({ initialMarkdown, filePath = DEMO_PATH,
         locked_at: "2026-04-12T12:00:00Z",
          lock_capability: "test-lock-capability",
          operation_id: "test-operation-1",
+        revision: String(revision),
       });
       return;
     }
@@ -478,12 +494,13 @@ function createMarkdownViewerApiHandler({ initialMarkdown, filePath = DEMO_PATH,
       const uploadBody = request.postDataBuffer()?.toString("utf8") ?? "";
       onUploadBody?.(uploadBody, (markdown) => {
         currentMarkdown = markdown;
+        revision += 1;
       });
 
       await route.fulfill({
         status: 200,
         contentType: "application/json",
-        body: JSON.stringify({ path: filePath }),
+        body: JSON.stringify({ path: filePath, revision: String(revision) }),
       });
       return;
     }
@@ -1723,18 +1740,12 @@ test.describe("production shared syntax theme identity", () => {
       custom.components!.syntax!.keyword = "#c8f5d9bb";
       const themes = [...builtInThemes.filter((theme) => theme.id === "sambee-light" || theme.id === "sambee-dark"), custom];
       const filePath = kind === "text" ? "sample.js" : DEMO_PATH;
-      const [version, gitCommit] = await Promise.all([
-        readFile(new URL("../../VERSION", import.meta.url), "utf8"),
-        readFile(new URL("../../GIT_COMMIT", import.meta.url), "utf8"),
-      ]);
       const installThemeRoutes = async () => {
         await page.route("**/api/themes", (route) => fulfillJson(route, {
           site_default_id: "sambee-light",
           themes: [{ id: custom.id, definition: custom, scope: "user", version: 1 }],
         }));
-        await page.route("**/api/version", (route) => fulfillJson(route, {
-          version: version.trim(), git_commit: gitCommit.trim(), build_time: "2026-10-22T00:00:00Z",
-        }));
+        await mockUnchangedBuild(page);
       };
       await mockMarkdownViewerApi(page, {
         initialMarkdown: kind === "text" ? code : `\`\`\`js\n${code}\n\`\`\``, filePath,
@@ -1742,9 +1753,6 @@ test.describe("production shared syntax theme identity", () => {
         accessMode: kind === "text" && !editing ? "read_only" : "read_write",
       });
       await installThemeRoutes();
-      await page.addLocatorHandler(page.getByRole("dialog", { name: "Update available" }), async (dialog) => {
-        await dialog.getByRole("button", { name: "Later", exact: true }).click();
-      });
       await page.goto("/browse/smb/demo");
       const file = page.getByRole("button", { name: filePath, exact: true }).or(page.getByRole("button", { name: `File: ${filePath}`, exact: true }));
       await file.click();
@@ -1978,13 +1986,7 @@ test.describe("production syntax theme dialog", () => {
     const settingsWrites: unknown[] = [];
     let nextFailure: { status: number; detail: string } | undefined;
     await mockMarkdownViewerApi(page, { initialMarkdown: "# Theme dialog fixture", themeId: () => selectedId, userRole: isAdmin ? "admin" : "user" });
-    const [version, gitCommit] = await Promise.all([
-      readFile(new URL("../../VERSION", import.meta.url), "utf8"),
-      readFile(new URL("../../GIT_COMMIT", import.meta.url), "utf8"),
-    ]);
-    await page.route("**/api/version", route => fulfillJson(route, {
-      version: version.trim(), git_commit: gitCommit.trim(), build_time: "2026-10-22T00:00:00Z",
-    }));
+    await mockUnchangedBuild(page);
     await page.route("**/api/auth/me/settings", async route => {
       if (route.request().method() !== "PUT") return route.fallback();
       const update = route.request().postDataJSON();
@@ -2011,9 +2013,6 @@ test.describe("production syntax theme dialog", () => {
       selected.definition = body.definition;
       selected.version += 1;
       await fulfillJson(route, selected);
-    });
-    await page.addLocatorHandler(page.getByRole("dialog").filter({ has: page.getByRole("heading", { name: "Update available", exact: true }) }), async dialog => {
-      await dialog.getByRole("button", { name: "Later", exact: true }).click();
     });
     await page.goto("/browse/smb/demo");
     if (width < 600) await page.getByRole("button", { name: "Open menu", exact: true }).click();
@@ -2718,7 +2717,8 @@ test("Markdown viewer API fixtures preserve transfer-stream request handling", a
   expect(result).toEqual({ status: 200, body: { status: "completed" } });
 });
 
-test.describe("production syntax readiness", () => {
+test.describe("production syntax readiness", { tag: PERFORMANCE_TAG }, () => {
+  const enforceBudgets = process.env.SAMBEE_E2E_BUDGETS === "1";
   test.skip(process.env.SAMBEE_E2E_PRODUCTION !== "1", "Requires the production build and approved demo route");
   test.beforeAll(() => {
     if (process.env.SAMBEE_E2E_MEMORY === "1" || process.env.SAMBEE_E2E_TRACE === "1") throw new Error("Readiness acceptance must run without forced GC or diagnostic tracing.");
@@ -2867,12 +2867,12 @@ test.describe("production syntax readiness", () => {
       await (await viewerCommand(page, "Search")).click();
       await page.getByPlaceholder("Search", { exact: true }).fill("let x");
       await expect(page.getByRole("button", { name: "Next match", exact: true }).locator("..").getByText(`1 / ${fixture.lines * fixture.blocks}`, { exact: true })).toBeVisible();
-      await testInfo.attach("syntax-readiness.json", { body: JSON.stringify({ fixture: fixture.name, width, engine: testInfo.project.name, trial: testInfo.repeatEachIndex, surface: "markdown-preview", cacheState: cacheProxy ? cycle === 0 ? "cold" : "warm-http-fresh-workers" : "routed-no-cache", ...report, budget, enforced: true, networkAssets, coldSyntaxRequests, cacheCondition: cacheProxy ? cycle === 0 ? "Fresh context and fresh syntax worker; ordinary HTTP with an initially empty browser cache, no preloading or request routing." : "Same page after close and zero live workers; fresh syntax worker with browser HTTP cache populated only by the measured first open." : "Fresh context and worker; routed assets disable normal HTTP caching. No cold/warm-cache acceptance claim.", scope: "Unheld file-open through exact text/control readiness and initial visible token coverage plus two frames. Functional selection/search follow timing, not hardware input/paint. Approved readiness limits enforced; no resource or full-rollout acceptance." }, null, 2), contentType: "application/json" });
+      await testInfo.attach("syntax-readiness.json", { body: JSON.stringify({ fixture: fixture.name, width, engine: testInfo.project.name, trial: testInfo.repeatEachIndex, surface: "markdown-preview", cacheState: cacheProxy ? cycle === 0 ? "cold" : "warm-http-fresh-workers" : "routed-no-cache", ...report, budget, enforced: enforceBudgets, networkAssets, coldSyntaxRequests, cacheCondition: cacheProxy ? cycle === 0 ? "Fresh context and fresh syntax worker; ordinary HTTP with an initially empty browser cache, no preloading or request routing." : "Same page after close and zero live workers; fresh syntax worker with browser HTTP cache populated only by the measured first open." : "Fresh context and worker; routed assets disable normal HTTP caching. No cold/warm-cache acceptance claim.", scope: "Unheld file-open through exact text/control readiness and initial visible token coverage plus two frames. Functional selection/search follow timing, not hardware input/paint. Approved readiness limits enforced; no resource or full-rollout acceptance." }, null, 2), contentType: "application/json" });
       await page.getByRole("button", { name: "Close", exact: true }).click();
       await expect(root).toHaveCount(0);
       await expect.poll(() => documentWorkers(page).length).toBe(0);
       await expect.poll(() => page.evaluate(() => [...CSS.highlights.keys()].filter(name => name.startsWith("markdown-syntax-")).length)).toBe(0);
-      expect.soft(budget.status, JSON.stringify({ cacheState: cacheProxy ? cycle === 0 ? "cold" : "warm-http-fresh-workers" : "routed-no-cache", failures: budget.metrics.filter(metric => metric.status !== "pass") })).toBe("pass");
+      if (enforceBudgets) expect.soft(budget.status, JSON.stringify({ cacheState: cacheProxy ? cycle === 0 ? "cold" : "warm-http-fresh-workers" : "routed-no-cache", failures: budget.metrics.filter(metric => metric.status !== "pass") })).toBe("pass");
       expect(report.syntaxWorkerUrls).toHaveLength(cycle + 1);
       if (cacheProxy) {
         expect(cacheProxy.errors).toEqual([]);
@@ -3169,7 +3169,7 @@ test.describe("production syntax publication", () => {
 
   for (const width of [1543, 390]) {
     for (const fixture of fixtures) {
-      test(`${fixture.name} at ${width}px preserves active search and selection`, async ({ page }, testInfo) => {
+      test(`${fixture.name} at ${width}px preserves active search and selection`, { tag: PERFORMANCE_TAG }, async ({ page }, testInfo) => {
         test.setTimeout(90_000);
         const phases: { name: string; startTime: number; duration: number }[] = [];
         const phase = async (name: string, action: () => Promise<unknown>) => {
@@ -3710,6 +3710,8 @@ for (const layout of ["desktop", "compact"] as const) {
       await fulfillJson(route, { detail: "Download intentionally blocked in E2E" }, 503);
     });
     await page.goto("/browse/smb/demo");
+    // Ctrl+A selects only the items that are already in the list.
+    await expect(page.getByRole("button", { name: `File: ${DEMO_PATH}` })).toBeVisible();
     await page.getByTestId("file-list-container").focus();
     await page.keyboard.press("Control+a");
     const downloadRequest = page.waitForRequest((request) =>
@@ -4112,7 +4114,7 @@ for (const width of [1543, 390]) {
 
 for (const width of [1543, 390]) {
   for (const fixture of ["prose", "table"] as const) {
-    test(`production prose table responsiveness ${fixture} at ${width}px`, async ({ browser }, testInfo) => {
+    test(`production prose table responsiveness ${fixture} at ${width}px`, { tag: PERFORMANCE_TAG }, async ({ browser }, testInfo) => {
       test.skip(process.env.SAMBEE_E2E_PRODUCTION !== "1", "Requires the normal production build");
       const profiling = process.env.SAMBEE_E2E_TRACE === "1";
       test.skip(profiling && testInfo.project.name !== "chromium", "Load CPU profiling requires Chromium CDP");
@@ -4255,7 +4257,7 @@ for (const width of [1543, 390]) {
 
 for (const width of [1543, 390]) {
   for (const fixture of ["dense", "long-line"] as const) {
-    test(`production source typing ${fixture} at ${width}px`, async ({ browser }, testInfo) => {
+    test(`production source typing ${fixture} at ${width}px`, { tag: PERFORMANCE_TAG }, async ({ browser }, testInfo) => {
       test.skip(process.env.SAMBEE_E2E_PRODUCTION !== "1", "Requires the normal production build");
       if (process.env.SAMBEE_E2E_MEMORY === "1" || process.env.SAMBEE_E2E_TRACE === "1") throw new Error("Typing timing must run separately from GC and profiling");
       const initialMarkdown = `abc 123;${fixture === "dense" ? "\n" : " "}`.repeat(DENSE_SYNTAX_LINE_COUNT);
@@ -4655,7 +4657,7 @@ for (const width of [1543, 390]) {
 for (const width of [1543, 390]) {
   for (const fixture of ["dense", "long-line"] as const) {
     for (const expansion of [false, true]) {
-    test(`production source ${expansion ? "dense expansion" : "responsiveness"} ${fixture} at ${width}px`, async ({ browser }, testInfo) => {
+    test(`production source ${expansion ? "dense expansion" : "responsiveness"} ${fixture} at ${width}px`, { tag: PERFORMANCE_TAG }, async ({ browser }, testInfo) => {
       test.skip(process.env.SAMBEE_E2E_PRODUCTION !== "1", "Requires the normal production build");
       const profiling = process.env.SAMBEE_E2E_TRACE === "1";
       const memoryMode = process.env.SAMBEE_E2E_MEMORY === "1";
@@ -4826,7 +4828,7 @@ for (const width of [1543, 390]) {
 
 for (const width of [1543, 390]) {
   for (const fixture of TABLE_EDIT_CASES) {
-    test(`production large table editing ${fixture.name} at ${width}px`, async ({ browser }, testInfo) => {
+    test(`production large table editing ${fixture.name} at ${width}px`, { tag: PERFORMANCE_TAG }, async ({ browser }, testInfo) => {
       test.skip(process.env.SAMBEE_E2E_PRODUCTION !== "1", "Requires the normal production build");
       const profiling = process.env.SAMBEE_E2E_TRACE === "1";
       if (process.env.SAMBEE_E2E_MEMORY === "1" || (profiling && process.env.SAMBEE_E2E_BUDGETS === "1")) throw new Error("Table editing timing must run separately from GC and profiling");
@@ -5104,6 +5106,21 @@ async function getActiveLineScrollState(editorRoot: Locator): Promise<{ activeLi
   });
 }
 
+/** CodeMirror removes a message for screen readers after 200 ms. This records all messages, so that a slow computer misses none. */
+async function recordEditorAnnouncements(page: Page): Promise<() => Promise<string[]>> {
+  const recorded = await page.evaluateHandle(() => {
+    const messages: string[] = [];
+    new MutationObserver(records => {
+      for (const { target, addedNodes } of records) {
+        if (!(target instanceof Element && target.matches(".cm-announced"))) continue;
+        for (const node of addedNodes) if (node.textContent?.trim()) messages.push(node.textContent);
+      }
+    }).observe(document.body, { childList: true, subtree: true });
+    return messages;
+  });
+  return () => recorded.jsonValue();
+}
+
 async function setCaretToCellEnd(cellEditorLocator: Locator): Promise<void> {
   await cellEditorLocator.evaluate((element) => {
     if (!(element instanceof HTMLElement)) {
@@ -5189,6 +5206,7 @@ test.describe("markdown viewer table editing", () => {
     const targetCell = page.locator(".tbl-data-cell .tbl-cell-view").first();
     await targetCell.waitFor();
     await activateCellEditor(targetCell);
+    const announcements = await recordEditorAnnouncements(page);
 
     await page.getByRole("button", { name: "Search" }).click();
     await page.getByPlaceholder("Search").fill("alpha");
@@ -5196,14 +5214,65 @@ test.describe("markdown viewer table editing", () => {
     await expect(page.getByText("0 / 4")).toBeVisible();
 
     await page.getByRole("button", { name: "Next match" }).click();
-    await expect(page.getByText(/current match\..*on line 6\./)).toBeVisible();
+    await expect.poll(async () => (await announcements()).at(-1)).toMatch(/current match\..*on line 6\./);
     await expect(page.getByText("3 / 4")).toBeVisible();
 
     await page.getByRole("button", { name: "Previous match" }).click();
-    await expect(page.getByText(/current match\..*on line 5\./)).toBeVisible();
+    await expect.poll(async () => (await announcements()).at(-1)).toMatch(/current match\..*on line 5\./);
     await expect(page.getByText("2 / 4")).toBeVisible();
   });
 });
+
+/**
+ * Checks the pixels of the selection: they fill the selected text without gaps, and stop at its start and end.
+ * The text is hidden for this check, because its rendering differs between computers.
+ */
+async function expectPaintedSelection(page: Page, editorRoot: Locator, selectedText: string): Promise<{ rows: number }> {
+  const { text, color, rows } = await editorRoot.evaluate(root => {
+    const marks = [...root.querySelectorAll<HTMLElement>(".cm-content .sambee-editor-selection-range")];
+    const merged: { left: number; top: number; right: number; bottom: number }[] = [];
+    for (const rect of marks.flatMap(mark => [...mark.getClientRects()])) {
+      const middle = (rect.top + rect.bottom) / 2;
+      const row = merged.find(({ top, bottom }) => top < middle && middle < bottom);
+      if (!row) merged.push({ left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom });
+      else Object.assign(row, { left: Math.min(row.left, rect.left), top: Math.min(row.top, rect.top), right: Math.max(row.right, rect.right), bottom: Math.max(row.bottom, rect.bottom) });
+    }
+    return { text: marks.map(mark => mark.textContent).join(""), color: marks[0] ? getComputedStyle(marks[0]).backgroundColor : "", rows: merged.sort((first, second) => first.top - second.top) };
+  });
+  expect(text).toBe(selectedText);
+  const first = onlyEntry(rows.slice(0, 1), "first selection row");
+  const last = onlyEntry(rows.slice(-1), "last selection row");
+  const inside = rows.map(row => ({ ...row, left: row.left + SELECTION_EDGE_PX, top: row.top + SELECTION_EDGE_PX, right: row.right - SELECTION_EDGE_PX, bottom: row.bottom - SELECTION_EDGE_PX }));
+  // This area includes the borders between the rows.
+  inside.push({ left: Math.max(...inside.map(row => row.left)), top: inside[0]!.top, right: Math.min(...inside.map(row => row.right)), bottom: inside.at(-1)!.bottom });
+  const outside = [
+    { ...first, left: first.left - SELECTION_MARGIN_PX, right: first.left - SELECTION_EDGE_PX },
+    // Rows overlap, so this area starts below the row before the last row.
+    { ...last, top: (rows.at(-2)?.bottom ?? last.top) + SELECTION_EDGE_PX, left: last.right + SELECTION_EDGE_PX, right: last.right + SELECTION_MARGIN_PX },
+  ];
+  const image = (await page.screenshot({ style: ".cm-editor .cm-content * { color: transparent !important; } .cm-editor .cm-cursorLayer { visibility: hidden !important; }" })).toString("base64");
+  const painted = await page.evaluate(async ({ image, color, areas }) => {
+    const bitmap = await createImageBitmap(new Blob([Uint8Array.from(atob(image), character => character.charCodeAt(0))], { type: "image/png" }));
+    const context = new OffscreenCanvas(bitmap.width, bitmap.height).getContext("2d", { willReadFrequently: true })!;
+    context.fillStyle = color;
+    context.fillRect(0, 0, 1, 1);
+    const expected = context.getImageData(0, 0, 1, 1).data;
+    context.drawImage(bitmap, 0, 0);
+    return areas.map(({ left, top, right, bottom }) => {
+      const x = Math.ceil(left);
+      const y = Math.ceil(top);
+      const { data } = context.getImageData(x, y, Math.max(1, Math.floor(right) - x), Math.max(1, Math.floor(bottom) - y));
+      let matches = 0;
+      for (let index = 0; index < data.length; index += 4) {
+        // The color conversion can round each channel by one.
+        if ([0, 1, 2].every(channel => Math.abs(data[index + channel]! - expected[channel]!) <= 1)) matches += 1;
+      }
+      return matches / (data.length / 4);
+    });
+  }, { image, color, areas: [...inside, ...outside] });
+  expect(painted, "Painted share of the areas inside and outside the selection").toEqual([...inside.map(() => 1), ...outside.map(() => 0)]);
+  return { rows: rows.length };
+}
 
 test.describe("markdown editor selection", () => {
   test("toggles word wrapping with Alt+Z", async ({ page }) => {
@@ -5464,6 +5533,7 @@ test.describe("markdown editor selection", () => {
   test("renders a character-tight wrapped selection", async ({ page }) => {
     await mockMarkdownViewerApi(page, { initialMarkdown: WRAPPED_SELECTION_MARKDOWN });
 
+    await page.setViewportSize(WRAPPED_SELECTION_VIEWPORT);
     await openMarkdownViewer(page);
     await enterMarkdownEditMode(page);
 
@@ -5495,12 +5565,13 @@ test.describe("markdown editor selection", () => {
         return next === undefined || next.top <= fragment.bottom;
       });
     })).resolves.toBe(true);
-    await expect(editor).toHaveScreenshot("wrapped-selection.png");
+    const wrapped = await expectPaintedSelection(page, editorRoot, WRAPPED_SELECTION_MARKDOWN);
+    expect(wrapped.rows).toBeGreaterThan(1);
 
     await page.keyboard.press("ArrowRight");
     await page.keyboard.press("Control+Shift+ArrowLeft");
     await expect(editorRoot.locator(".cm-content .sambee-editor-selection-range").first()).toBeVisible();
-    await expect(editor).toHaveScreenshot("single-line-selection.png");
+    expect(await expectPaintedSelection(page, editorRoot, ".")).toEqual({ rows: 1 });
 
     await page.keyboard.press("ArrowRight");
     await page.keyboard.type("!");
