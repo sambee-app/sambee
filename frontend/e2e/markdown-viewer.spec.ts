@@ -78,9 +78,11 @@ const WRAPPED_SELECTION_MARKDOWN = [
 ].join("");
 const LONG_UNWRAPPED_LINE = "long unwrapped editor content ".repeat(200);
 const CURSOR_EDGE_TOLERANCE_PX = 2;
-const SCREENSHOT_VIEWPORT = { width: 1000, height: 720 };
-const SCREENSHOT_FONT_FAMILY = "Sambee screenshot font";
-const SCREENSHOT_FONT_FILES = { normal: "LiberationSans-Regular.ttf", bold: "LiberationSans-Bold.ttf" } as const;
+/** Pixels next to the edge of a selection that can have a mixed color, and the distance up to which the area around it is checked. */
+const SELECTION_EDGE_PX = 1;
+const SELECTION_MARGIN_PX = 5;
+/** The sample text needs more than one line at this width, with every font. */
+const WRAPPED_SELECTION_VIEWPORT = { width: 800, height: 720 };
 const SCROLLED_SELECTION_MARKDOWN = [
   ...Array.from({ length: 120 }, (_, index) => `Filler line ${index + 1}`),
   WRAPPED_SELECTION_MARKDOWN,
@@ -138,6 +140,12 @@ async function mockMarkdownViewerApi(page: Page, options: MockMarkdownViewerApiO
     if (options.onTransferStream && new URL(request.url()).pathname === `/api/browse/${DEMO_CONNECTION_ID}/transfer-stream` && request.method() === "POST") return options.onTransferStream(route);
     await handler(route);
   });
+}
+
+/** Reports the version of this build, so that the app does not offer an update. The app does not compare an unknown commit. */
+async function mockUnchangedBuild(page: Page): Promise<void> {
+  const version = (await readFile(new URL("../../VERSION", import.meta.url), "utf8")).trim();
+  await page.route("**/api/version", route => fulfillJson(route, { version, git_commit: "unknown", build_time: "2026-10-22T00:00:00Z" }));
 }
 
 test("keeps stacked search rows and keyboard focus aligned when a desktop pane resizes", async ({ page }) => {
@@ -1726,18 +1734,12 @@ test.describe("production shared syntax theme identity", () => {
       custom.components!.syntax!.keyword = "#c8f5d9bb";
       const themes = [...builtInThemes.filter((theme) => theme.id === "sambee-light" || theme.id === "sambee-dark"), custom];
       const filePath = kind === "text" ? "sample.js" : DEMO_PATH;
-      const [version, gitCommit] = await Promise.all([
-        readFile(new URL("../../VERSION", import.meta.url), "utf8"),
-        readFile(new URL("../../GIT_COMMIT", import.meta.url), "utf8"),
-      ]);
       const installThemeRoutes = async () => {
         await page.route("**/api/themes", (route) => fulfillJson(route, {
           site_default_id: "sambee-light",
           themes: [{ id: custom.id, definition: custom, scope: "user", version: 1 }],
         }));
-        await page.route("**/api/version", (route) => fulfillJson(route, {
-          version: version.trim(), git_commit: gitCommit.trim(), build_time: "2026-10-22T00:00:00Z",
-        }));
+        await mockUnchangedBuild(page);
       };
       await mockMarkdownViewerApi(page, {
         initialMarkdown: kind === "text" ? code : `\`\`\`js\n${code}\n\`\`\``, filePath,
@@ -1745,9 +1747,6 @@ test.describe("production shared syntax theme identity", () => {
         accessMode: kind === "text" && !editing ? "read_only" : "read_write",
       });
       await installThemeRoutes();
-      await page.addLocatorHandler(page.getByRole("dialog", { name: "Update available" }), async (dialog) => {
-        await dialog.getByRole("button", { name: "Later", exact: true }).click();
-      });
       await page.goto("/browse/smb/demo");
       const file = page.getByRole("button", { name: filePath, exact: true }).or(page.getByRole("button", { name: `File: ${filePath}`, exact: true }));
       await file.click();
@@ -1981,13 +1980,7 @@ test.describe("production syntax theme dialog", () => {
     const settingsWrites: unknown[] = [];
     let nextFailure: { status: number; detail: string } | undefined;
     await mockMarkdownViewerApi(page, { initialMarkdown: "# Theme dialog fixture", themeId: () => selectedId, userRole: isAdmin ? "admin" : "user" });
-    const [version, gitCommit] = await Promise.all([
-      readFile(new URL("../../VERSION", import.meta.url), "utf8"),
-      readFile(new URL("../../GIT_COMMIT", import.meta.url), "utf8"),
-    ]);
-    await page.route("**/api/version", route => fulfillJson(route, {
-      version: version.trim(), git_commit: gitCommit.trim(), build_time: "2026-10-22T00:00:00Z",
-    }));
+    await mockUnchangedBuild(page);
     await page.route("**/api/auth/me/settings", async route => {
       if (route.request().method() !== "PUT") return route.fallback();
       const update = route.request().postDataJSON();
@@ -2014,9 +2007,6 @@ test.describe("production syntax theme dialog", () => {
       selected.definition = body.definition;
       selected.version += 1;
       await fulfillJson(route, selected);
-    });
-    await page.addLocatorHandler(page.getByRole("dialog").filter({ has: page.getByRole("heading", { name: "Update available", exact: true }) }), async dialog => {
-      await dialog.getByRole("button", { name: "Later", exact: true }).click();
     });
     await page.goto("/browse/smb/demo");
     if (width < 600) await page.getByRole("button", { name: "Open menu", exact: true }).click();
@@ -5108,6 +5098,21 @@ async function getActiveLineScrollState(editorRoot: Locator): Promise<{ activeLi
   });
 }
 
+/** CodeMirror removes a message for screen readers after 200 ms. This records all messages, so that a slow computer misses none. */
+async function recordEditorAnnouncements(page: Page): Promise<() => Promise<string[]>> {
+  const recorded = await page.evaluateHandle(() => {
+    const messages: string[] = [];
+    new MutationObserver(records => {
+      for (const { target, addedNodes } of records) {
+        if (!(target instanceof Element && target.matches(".cm-announced"))) continue;
+        for (const node of addedNodes) if (node.textContent?.trim()) messages.push(node.textContent);
+      }
+    }).observe(document.body, { childList: true, subtree: true });
+    return messages;
+  });
+  return () => recorded.jsonValue();
+}
+
 async function setCaretToCellEnd(cellEditorLocator: Locator): Promise<void> {
   await cellEditorLocator.evaluate((element) => {
     if (!(element instanceof HTMLElement)) {
@@ -5193,6 +5198,7 @@ test.describe("markdown viewer table editing", () => {
     const targetCell = page.locator(".tbl-data-cell .tbl-cell-view").first();
     await targetCell.waitFor();
     await activateCellEditor(targetCell);
+    const announcements = await recordEditorAnnouncements(page);
 
     await page.getByRole("button", { name: "Search" }).click();
     await page.getByPlaceholder("Search").fill("alpha");
@@ -5200,28 +5206,64 @@ test.describe("markdown viewer table editing", () => {
     await expect(page.getByText("0 / 4")).toBeVisible();
 
     await page.getByRole("button", { name: "Next match" }).click();
-    await expect(page.getByText(/current match\..*on line 6\./)).toBeVisible();
+    await expect.poll(async () => (await announcements()).at(-1)).toMatch(/current match\..*on line 6\./);
     await expect(page.getByText("3 / 4")).toBeVisible();
 
     await page.getByRole("button", { name: "Previous match" }).click();
-    await expect(page.getByText(/current match\..*on line 5\./)).toBeVisible();
+    await expect.poll(async () => (await announcements()).at(-1)).toMatch(/current match\..*on line 5\./);
     await expect(page.getByText("2 / 4")).toBeVisible();
   });
 });
 
-/** Installed fonts differ between computers. A font from the dependencies gives the same line breaks and text size everywhere. */
-async function useScreenshotFont(page: Page): Promise<void> {
-  const directory = new URL("../node_modules/pdfjs-dist/standard_fonts/", import.meta.url);
-  const faces = await Promise.all(Object.entries(SCREENSHOT_FONT_FILES).map(async ([weight, file]) => {
-    const data = (await readFile(new URL(file, directory))).toString("base64");
-    return `@font-face { font-family: "${SCREENSHOT_FONT_FAMILY}"; font-weight: ${weight}; src: url("data:font/ttf;base64,${data}"); }`;
-  }));
-  await page.addStyleTag({ content: `${faces.join("\n")}\n.cm-editor .cm-content { font-family: "${SCREENSHOT_FONT_FAMILY}" !important; }` });
-  const loaded = await page.evaluate(async ({ family, weights }) => {
-    const fonts = await Promise.all(weights.map(weight => document.fonts.load(`${weight} 16px "${family}"`)));
-    return fonts.every(matches => matches.length > 0);
-  }, { family: SCREENSHOT_FONT_FAMILY, weights: Object.keys(SCREENSHOT_FONT_FILES) });
-  expect(loaded, "The browser must load the font for the screenshots").toBe(true);
+/**
+ * Checks the pixels of the selection: they fill the selected text without gaps, and stop at its start and end.
+ * The text is hidden for this check, because its rendering differs between computers.
+ */
+async function expectPaintedSelection(page: Page, editorRoot: Locator, selectedText: string): Promise<{ rows: number }> {
+  const { text, color, rows } = await editorRoot.evaluate(root => {
+    const marks = [...root.querySelectorAll<HTMLElement>(".cm-content .sambee-editor-selection-range")];
+    const merged: { left: number; top: number; right: number; bottom: number }[] = [];
+    for (const rect of marks.flatMap(mark => [...mark.getClientRects()])) {
+      const middle = (rect.top + rect.bottom) / 2;
+      const row = merged.find(({ top, bottom }) => top < middle && middle < bottom);
+      if (!row) merged.push({ left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom });
+      else Object.assign(row, { left: Math.min(row.left, rect.left), top: Math.min(row.top, rect.top), right: Math.max(row.right, rect.right), bottom: Math.max(row.bottom, rect.bottom) });
+    }
+    return { text: marks.map(mark => mark.textContent).join(""), color: marks[0] ? getComputedStyle(marks[0]).backgroundColor : "", rows: merged.sort((first, second) => first.top - second.top) };
+  });
+  expect(text).toBe(selectedText);
+  const first = onlyEntry(rows.slice(0, 1), "first selection row");
+  const last = onlyEntry(rows.slice(-1), "last selection row");
+  const inside = rows.map(row => ({ ...row, left: row.left + SELECTION_EDGE_PX, top: row.top + SELECTION_EDGE_PX, right: row.right - SELECTION_EDGE_PX, bottom: row.bottom - SELECTION_EDGE_PX }));
+  // This area includes the borders between the rows.
+  inside.push({ left: Math.max(...inside.map(row => row.left)), top: inside[0]!.top, right: Math.min(...inside.map(row => row.right)), bottom: inside.at(-1)!.bottom });
+  const outside = [
+    { ...first, left: first.left - SELECTION_MARGIN_PX, right: first.left - SELECTION_EDGE_PX },
+    // Rows overlap, so this area starts below the row before the last row.
+    { ...last, top: (rows.at(-2)?.bottom ?? last.top) + SELECTION_EDGE_PX, left: last.right + SELECTION_EDGE_PX, right: last.right + SELECTION_MARGIN_PX },
+  ];
+  const image = (await page.screenshot({ style: ".cm-editor .cm-content * { color: transparent !important; } .cm-editor .cm-cursorLayer { visibility: hidden !important; }" })).toString("base64");
+  const painted = await page.evaluate(async ({ image, color, areas }) => {
+    const bitmap = await createImageBitmap(new Blob([Uint8Array.from(atob(image), character => character.charCodeAt(0))], { type: "image/png" }));
+    const context = new OffscreenCanvas(bitmap.width, bitmap.height).getContext("2d", { willReadFrequently: true })!;
+    context.fillStyle = color;
+    context.fillRect(0, 0, 1, 1);
+    const expected = context.getImageData(0, 0, 1, 1).data;
+    context.drawImage(bitmap, 0, 0);
+    return areas.map(({ left, top, right, bottom }) => {
+      const x = Math.ceil(left);
+      const y = Math.ceil(top);
+      const { data } = context.getImageData(x, y, Math.max(1, Math.floor(right) - x), Math.max(1, Math.floor(bottom) - y));
+      let matches = 0;
+      for (let index = 0; index < data.length; index += 4) {
+        // The color conversion can round each channel by one.
+        if ([0, 1, 2].every(channel => Math.abs(data[index + channel]! - expected[channel]!) <= 1)) matches += 1;
+      }
+      return matches / (data.length / 4);
+    });
+  }, { image, color, areas: [...inside, ...outside] });
+  expect(painted, "Painted share of the areas inside and outside the selection").toEqual([...inside.map(() => 1), ...outside.map(() => 0)]);
+  return { rows: rows.length };
 }
 
 test.describe("markdown editor selection", () => {
@@ -5483,10 +5525,8 @@ test.describe("markdown editor selection", () => {
   test("renders a character-tight wrapped selection", async ({ page }) => {
     await mockMarkdownViewerApi(page, { initialMarkdown: WRAPPED_SELECTION_MARKDOWN });
 
-    // At this width, the text needs two lines with the screenshot font.
-    await page.setViewportSize(SCREENSHOT_VIEWPORT);
+    await page.setViewportSize(WRAPPED_SELECTION_VIEWPORT);
     await openMarkdownViewer(page);
-    await useScreenshotFont(page);
     await enterMarkdownEditMode(page);
 
     const editor = page.getByRole("textbox", { name: "Markdown editor" });
@@ -5517,12 +5557,13 @@ test.describe("markdown editor selection", () => {
         return next === undefined || next.top <= fragment.bottom;
       });
     })).resolves.toBe(true);
-    await expect(editor).toHaveScreenshot("wrapped-selection.png");
+    const wrapped = await expectPaintedSelection(page, editorRoot, WRAPPED_SELECTION_MARKDOWN);
+    expect(wrapped.rows).toBeGreaterThan(1);
 
     await page.keyboard.press("ArrowRight");
     await page.keyboard.press("Control+Shift+ArrowLeft");
     await expect(editorRoot.locator(".cm-content .sambee-editor-selection-range").first()).toBeVisible();
-    await expect(editor).toHaveScreenshot("single-line-selection.png");
+    expect(await expectPaintedSelection(page, editorRoot, ".")).toEqual({ rows: 1 });
 
     await page.keyboard.press("ArrowRight");
     await page.keyboard.type("!");

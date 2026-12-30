@@ -7,7 +7,7 @@
 
 The product code does not change. Pull requests do not become slower, except those that change the nightly run itself.
 
-Status: stage 1 is implemented and waits for its trial run on GitHub. Stage 2 is postponed; the user decides later if it is necessary. Line numbers refer to commit `9ec9cead`.
+Status: stage 1 is implemented. The first trial run on GitHub failed; section 1.8 shows the causes and corrections. The next trial run must confirm them. Stage 2 is postponed; the user decides later if it is necessary. Line numbers refer to commit `9ec9cead`.
 
 ## Measurements
 
@@ -30,7 +30,7 @@ Not measured: Firefox with parallel tests, Firefox without a backend, and any ru
 | Playwright can run tests of the same file in parallel (`fullyParallel`). | The shorter run time does not need the split. It moves to stage 1. The only benefit of stage 2 is a clearer file structure. |
 | Playwright supports tags. The backend already marks its speed tests with `performance`. | The speed tests get the tag `@performance`. They do not need a second configuration file. |
 | GitHub can start a workflow manually only after the file is on `main`. | A pull request that changes the nightly run also starts it. This makes the trial run possible before the merge. |
-| The dev container has only the DejaVu and URW fonts. On GitHub, Playwright also installs the Liberation fonts and others. | The screenshot test will probably fail on GitHub. The test must use a fixed font. |
+| The dev container has only the DejaVu and URW fonts. On GitHub, Playwright also installs the Liberation fonts and others. | The screenshot test will probably fail on GitHub. The test must not depend on the fonts. |
 
 ## Decisions
 
@@ -88,9 +88,9 @@ Add `npm run test:browser:full` with the new script `frontend/scripts/run-browse
 
 Move the common start code of [run-browser-ci.mjs](../frontend/scripts/run-browser-ci.mjs) into a small shared module. Do not copy it.
 
-### 1.4 Fixed font for the screenshot test
+### 1.4 Selection test without stored screenshots
 
-In the test at line 5464, load `LiberationSans-Regular.ttf` from the installed `pdfjs-dist` package before the editor opens. Use a fixed window width of 1,000 px, because the text needs two lines. Then make the four reference screenshots again and look at each one.
+The first version loaded a fixed font. This was not sufficient, because text rendering also differs between computers. The test now hides the text and checks the pixels of the selection: correct color, no gaps, and correct start and end. The four reference screenshots are deleted.
 
 ### 1.5 Workflow
 
@@ -119,6 +119,18 @@ Use the `docs-update` skill. All changes are for version 5.0.
 - One trial run on GitHub through the pull request
 
 **Stage 1 is complete when** the trial run on GitHub passes in both browsers, or each remaining failure has a known cause and a decision from the user.
+
+### 1.8 First trial run on GitHub
+
+In Chromium, 34 of the 236 functional tests failed, for three different reasons:
+
+| Tests | Cause | Correction |
+|---|---|---|
+| 32 syntax theme tests | They read the file `GIT_COMMIT`. Git ignores this file, so a new checkout does not have it. | The tests report an unknown commit, which the app does not compare. |
+| 1 table search test | The editor removes its screen reader message after 200 ms. A slow computer looks too late. | The test records all messages. |
+| 1 selection test | The stored screenshot depends on the text rendering of the computer. | See 1.4. |
+
+The Firefox job also failed. Its log was not available for this analysis.
 
 ## Stage 2: Split of the Test File
 
@@ -152,7 +164,7 @@ Code that only one test file uses goes into that file.
 | `find-and-replace.spec.ts` | Regex containment, parity, lifecycle, feedback | 24 |
 | `upload-download.spec.ts` | Uploads and downloads | 30 |
 | `edit-sessions.spec.ts` | Edit locks and reload | 3 |
-| `markdown-editor.spec.ts` | Table editing, selection, screenshots | 13 |
+| `markdown-editor.spec.ts` | Table editing, selection | 13 |
 | `native-output.spec.ts` | Printing, native selection, viewer contracts, loading cancellation | 21 |
 | `browser-contracts.spec.ts` | CI cases and development worker | 17 |
 | `test-support.spec.ts` | Tests of the mock server and proxy | 2 |
@@ -164,7 +176,6 @@ Code that only one test file uses goes into that file.
 These details break easily:
 
 - Paths such as `../dist/` and `../src/` need one more level in `support/`.
-- The screenshot folder must get the name `markdown-editor.spec.ts-snapshots`. Without this, Playwright makes new screenshots and the test fails.
 - The viewer architecture page names the old file. Correct the reference.
 
 ### 2.4 Proof that nothing is lost
@@ -181,13 +192,12 @@ These details break easily:
 | Risk | Level | Action |
 |---|---|---|
 | Tests fail only on GitHub because its computers are slower | Medium | Longer timeouts, two workers, one retry. The trial run shows what remains. |
-| Screenshots differ on GitHub in spite of the fixed font | Low to medium | Run the job in the pinned Debian image that the release workflow already uses. |
 | Parallel tests show timing problems in Firefox | Low to medium | Find the cause in the test. If necessary, let only that group run in sequence. |
 | A slower viewer stays unnoticed, because the nightly run checks no limits | Accepted | Compare the recorded times, or run the speed tests with `SAMBEE_E2E_BUDGETS=1` before a release. |
 | The split causes merge conflicts | Medium | No open branch may change the file. Many old remote branches differ from `main` there. They look merged, but this is not verified. |
 | The diff of stage 2 is very large | Accepted | Review the proof in 2.4, not each line. |
 
-The parts with the most uncertainty are the first runs on GitHub and the fixed font. All other parts are simple.
+The parts with the most uncertainty are the first runs on GitHub. All other parts are simple.
 
 Effort for Claude, mostly test runs: about 30 minutes for stage 1 and 30 minutes for stage 2. Trial runs on GitHub are not included. Each can take 15 to 30 minutes. This is an estimate.
 

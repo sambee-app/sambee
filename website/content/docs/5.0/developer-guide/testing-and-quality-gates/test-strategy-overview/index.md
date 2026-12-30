@@ -38,7 +38,11 @@ Playwright runs the tests of a file in parallel. A test must not depend on anoth
 
 Mark a browser test that measures time with the tag `PERFORMANCE_TAG` from `frontend/scripts/ci-test-policy.mjs`. The full run then starts it alone. Check its limits only when `SAMBEE_E2E_BUDGETS=1` is set, and always check that the measured values are valid.
 
-A screenshot test must not depend on the installed fonts, because they differ between computers. Load a font from the dependencies, as `useScreenshotFont` in `frontend/e2e/markdown-viewer.spec.ts` does.
+A browser test must give the same result on each computer:
+
+- Do not compare the page with a stored screenshot. Fonts and text rendering differ between computers. Check the property that matters, as `expectPaintedSelection` in `frontend/e2e/markdown-viewer.spec.ts` does.
+- Do not wait for content that the app removes after a short time. A slow computer can miss it. Record the content in the page, as `recordEditorAnnouncements` in the same file does.
+- Do not read files that Git ignores, such as `GIT_COMMIT`. A new checkout does not have them.
 
 Install Playwright browsers locally with `cd frontend && npm run test:e2e:install` when a fresh environment does not have the browser binaries yet.
 
