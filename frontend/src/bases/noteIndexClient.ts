@@ -106,7 +106,14 @@ class NoteIndexClient {
     const account = currentAccount();
     if (this.worker && this.account !== account) this.stop();
     try {
-      this.worker ??= this.start(account);
+      if (!this.worker) {
+        this.worker = this.start(account);
+        // After a stop, open documents still wait for the state of their vault.
+        for (const { id, location } of this.watches.values()) {
+          if (request.type === "watch" && request.watchId === id) continue;
+          this.worker.postMessage({ type: "watch", watchId: id, ...location } satisfies NoteIndexRequest);
+        }
+      }
       this.worker.postMessage(request);
       return true;
     } catch (error) {

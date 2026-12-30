@@ -619,7 +619,7 @@ These parts are different from the text above:
 | Part | Plan | Now | Reason |
 |---|---|---|---|
 | Find a `[[note]]` without a complete note cache | Use the file search | Request only the file list of the vault. Sambee reads no notes for this. | It is fast, finds each file in the vault, and works the same on SMB and local drives. An old Companion gives the message "Update Sambee Companion". |
-| Order to find a `[[note]]` | Path from the document, root of the vault, same folder | The folder of the document first, then the root of the vault, then all other folders | Most links are found with one or two requests and without a list |
+| Order to find a `[[note]]` | Path from the document, root of the vault, same folder | The root of the vault first, then the folder of the document, then all other folders. Without a stored list of the vault, the folder of the document comes first. | Obsidian uses this order. Without a list, most links are found with one or two requests. |
 | Limit for files | 100,000 files | 100,000 files and folders together | The server must also limit scopes that contain mostly folders |
 | Command palette | Markdown viewer | Also the image, PDF, and text viewers | The same shortcut must not open the print dialog in one viewer and commands in another |
 | Links in ZIP archives | Not decided | Links are plain text. Images work. | A link from an archive member needs a different target. Users can extract the archive. |
@@ -635,6 +635,20 @@ These parts are different from the text above:
 | A click on a link was slow and caused a flash. | The stored file list of the vault comes first. The new note is loaded before the old one goes away. |
 | `E` and `Esc` were slow. | `Esc` does not wait for the lock release. The development server keeps connections open. |
 | The list of properties was hard to read. | It has a heading, an icon for each type, and colored tags. |
+
+**Changes after the code review of stage B:**
+
+| Finding | Now |
+|---|---|
+| **Add tag**, **Add property**, and **Add alias** could damage a note that another program changed while the dialog was open. | The dialog calculates the change from the current text. |
+| **Add tag** deleted parts of `tags: 2024` or `tags: R&D, web` that are not valid tags. | All parts stay. |
+| After a save without a reported revision, the next save could overwrite the changes of another program. | Sambee compares the text of the file first. |
+| A scan request that waited for its place could send notes after the user lost access. | The server checks the access before the first record. |
+| New files were not found until a reload of the page. | Sambee lists the vault again if a link has no match. Suggestions use a list that is one minute old at most, plus the time for the new list. |
+| `[[B]]` opened `B` in the folder of the document, but Obsidian opens `B` in the root of the vault. | Same order as Obsidian. |
+| Each image in a document listed the complete vault. | Questions that arrive together share one list. |
+| Tags of a vault in a hidden folder were not available. | Read requests accept notes in hidden folders. |
+| Table: the editor moved to another note if a new sort result arrived, and an incomplete date deleted the stored date. | The editor belongs to the note. An incomplete date or number is not saved, and a message explains it. |
 
 For stage C, the worker, the note cache, and the scan requests are ready. Not included until stage C, because only bases need them: **Rebuild**, scopes without a vault, and queries.
 

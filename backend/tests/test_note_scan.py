@@ -178,14 +178,56 @@ def test_read_opens_a_folder_one_time(note_server):
     assert all(handle.closed for handle in note_server.handles if hasattr(handle, "closed"))
 
 
-def test_stream_stops_if_the_user_loses_access(note_server, monkeypatch):
+def test_stream_starts_with_an_access_check(note_server):
     async def denied():
         return False
 
-    monkeypatch.setattr(note_scan, "AUTHORIZATION_CHECK_SECONDS", 0)
     records = _list(authorize=denied)
     assert [record["type"] for record in records] == ["end"]
     assert records[0]["reason"] == "access_lost"
+
+
+def test_stream_checks_the_access_again_during_a_long_request(note_server, monkeypatch):
+    monkeypatch.setattr(note_scan, "AUTHORIZATION_CHECK_SECONDS", 0.01)
+    request = NoteListRequest(version=1, path="Team/Vault/Start.md", require_vault=True)
+    allowed = True
+
+    async def authorize():
+        return allowed
+
+    async def run():
+        nonlocal allowed
+        stream = stream_note_scan(lambda release: NoteListWorker(request, _backend(), authorize, release), "key")
+        assert json.loads(await anext(stream))["type"] == "scope"
+        allowed = False
+        await asyncio.sleep(2 * note_scan.AUTHORIZATION_CHECK_SECONDS)
+        return [json.loads(line) async for line in stream]
+
+    assert [(record["type"], record.get("reason")) for record in asyncio.run(run())] == [("end", "access_lost")]
+
+
+def test_waiting_request_sends_no_notes_if_the_user_lost_access(note_server, monkeypatch):
+    monkeypatch.setattr(note_scan, "_admission", NoteScanAdmission(1))
+    request = NoteReadRequest(version=1, paths=["Team/Vault/Start.md"])
+    allowed = True
+
+    async def authorize():
+        return allowed
+
+    async def run():
+        nonlocal allowed
+
+        def start():
+            return stream_note_scan(lambda release: NoteReadWorker(request, _backend(), authorize, release), "key")
+
+        first, second = start(), start()
+        await anext(first)
+        assert json.loads(await anext(second))["type"] == "waiting"
+        allowed = False
+        await first.aclose()
+        return [json.loads(line) async for line in second]
+
+    assert [(record["type"], record.get("reason")) for record in asyncio.run(run())] == [("end", "access_lost")]
 
 
 def test_connection_failure_ends_the_stream():

@@ -2488,6 +2488,8 @@
       "notSaved": "未保存：{{column}}",
       "readOnlyFile": "{{column}}来自文件，无法在此处更改。",
       "readOnlyFormula": "{{column}}是公式。请更改它使用的属性。",
+      "invalidNumber": "{{column}}需要数字。请输入数字，或清空该字段。",
+      "invalidDate": "{{column}}的日期不完整。请输入日期的所有部分，或清空该字段。",
       "noNote": "没有使用此名称的笔记"
     },
     "group": {

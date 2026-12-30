@@ -132,6 +132,35 @@ test.describe("Bases table", () => {
     }
   });
 
+  test("does not delete a date or a number if the user leaves it incomplete", async ({ page }) => {
+    const grid = await openTable(page, 50);
+    await page.getByRole("button", { name: "Active", exact: false }).first().click();
+    await page.getByRole("menuitem", { name: "All columns" }).click();
+    for (const { column, keys, message } of [
+      { column: "Due", keys: ["Backspace"], message: "Due is not complete." },
+      { column: "Budget", keys: ["1", "e"], message: "Budget needs a number." },
+    ]) {
+      await test.step(column, async () => {
+        const table = page.getByRole("grid");
+        await expect(table).toBeFocused();
+        const index = Number(await table.getByRole("columnheader", { name: column, exact: true }).getAttribute("aria-colindex"));
+        await page.keyboard.press("Home");
+        for (let step = 1; step < index; step += 1) await page.keyboard.press("ArrowRight");
+        await expect.poll(async () => (await currentCell(page)).column).toBe(String(index));
+        const before = (await currentCell(page)).text;
+        expect(before).not.toBe("");
+        await page.keyboard.press("F2");
+        for (const key of keys) await page.keyboard.press(key);
+        await page.keyboard.press("Enter");
+        await expect(page.getByRole("alert")).toContainText(message);
+        await expect(page.getByLabel(`Edit ${column}`, { exact: true })).toBeFocused();
+        await page.keyboard.press("Escape");
+        await expect.poll(async () => (await currentCell(page)).text).toBe(before);
+      });
+    }
+    await expect(grid).toBeHidden();
+  });
+
   test("changes a checkbox again while the first change saves", async ({ page }) => {
     const grid = await openTable(page, 50);
     await page.getByRole("button", { name: "Slow saves" }).click();

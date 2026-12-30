@@ -2488,6 +2488,8 @@
       "notSaved": "保存できませんでした: {{column}}",
       "readOnlyFile": "{{column}} はファイルの情報です。ここでは変更できません。",
       "readOnlyFormula": "{{column}} は数式です。数式が使用するプロパティを変更してください。",
+      "invalidNumber": "{{column}} には数値が必要です。数値を入力するか、フィールドを空にしてください。",
+      "invalidDate": "{{column}} の日付が不完全です。日付のすべての部分を入力するか、フィールドを空にしてください。",
       "noNote": "この名前のノートはありません"
     },
     "group": {

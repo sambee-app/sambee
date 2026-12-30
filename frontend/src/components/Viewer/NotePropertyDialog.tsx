@@ -48,8 +48,11 @@ interface FormProps {
   index: NoteIndexState;
   /** The dialog has its final position, so a list can open below a field. */
   settled: boolean;
-  /** Returns a message if the change is not possible. */
-  onSubmit: (edit: PropertyEdit, messages: { exists: string }) => string | null;
+  /**
+   * Returns a message if the change is not possible. `createEdit` gets the text at this moment, because another program
+   * can change the file while the dialog is open.
+   */
+  onSubmit: (createEdit: (currentSource: string) => PropertyEdit, messages: { exists: string }) => string | null;
 }
 
 function tagError(t: TFunction, tag: string): string | null {
@@ -76,9 +79,8 @@ function TagForm({ id, source, index, settled, onSubmit }: FormProps) {
   const noteTags = useMemo(() => parseNote(source).tags, [source]);
   const submit = (value: string) => {
     const tag = normalizeTag(value);
-    setError(
-      tagError(t, tag) ?? onSubmit(addTag(source, toKnownSpelling(index.tags, tag)), { exists: t("viewer.properties.errors.tagExists") })
-    );
+    const createEdit = (currentSource: string) => addTag(currentSource, toKnownSpelling(index.tags, tag));
+    setError(tagError(t, tag) ?? onSubmit(createEdit, { exists: t("viewer.properties.errors.tagExists") }));
   };
   return (
     <form
@@ -107,7 +109,7 @@ function TagForm({ id, source, index, settled, onSubmit }: FormProps) {
   );
 }
 
-function AliasForm({ id, source, onSubmit }: FormProps) {
+function AliasForm({ id, onSubmit }: FormProps) {
   const { t } = useTranslation();
   const [text, setText] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -116,7 +118,7 @@ function AliasForm({ id, source, onSubmit }: FormProps) {
     const alias = text.trim();
     setError(
       alias
-        ? onSubmit(addAlias(source, alias), { exists: t("viewer.properties.errors.aliasExists") })
+        ? onSubmit((currentSource) => addAlias(currentSource, alias), { exists: t("viewer.properties.errors.aliasExists") })
         : t("viewer.properties.errors.aliasRequired")
     );
   };
@@ -152,7 +154,7 @@ function toPropertyValue(type: PropertyType, text: string, checked: boolean, ite
   }
 }
 
-function PropertyForm({ id, source, onSubmit }: FormProps) {
+function PropertyForm({ id, onSubmit }: FormProps) {
   const { t } = useTranslation();
   const [name, setName] = useState("");
   const [selectedType, setSelectedType] = useState<PropertyType>("text");
@@ -181,7 +183,7 @@ function PropertyForm({ id, source, onSubmit }: FormProps) {
       setError({ field: "value", message: invalidTag ?? t("viewer.properties.errors.numberInvalid") });
       return;
     }
-    const message = onSubmit(addProperty(source, name, value), {
+    const message = onSubmit((currentSource) => addProperty(currentSource, name, value), {
       exists: t("viewer.properties.errors.nameExists", { name: name.trim() }),
     });
     setError(message ? { field: "name", message } : null);
@@ -286,15 +288,17 @@ const FORMS = { "add-property": PropertyForm, "add-tag": TagForm, "add-alias": A
 
 interface NotePropertyDialogProps {
   command: NoteCommandId | null;
-  /** The text of the open draft. */
+  /** The text of the draft when the dialog opened. */
   source: string;
+  /** The text of the draft at this moment. */
+  getSource: () => string;
   index?: NoteIndexState;
   onApply: (change: TextChange) => void;
   onClose: () => void;
 }
 
 /** Adds a property, a tag, or an alias to the YAML block of the draft. It never changes other lines. */
-export function NotePropertyDialog({ command, source, index = EMPTY_NOTE_INDEX, onApply, onClose }: NotePropertyDialogProps) {
+export function NotePropertyDialog({ command, source, getSource, index = EMPTY_NOTE_INDEX, onApply, onClose }: NotePropertyDialogProps) {
   const { t } = useTranslation();
   const formId = useId();
   const [blocked, setBlocked] = useState<string | null>(null);
@@ -306,7 +310,8 @@ export function NotePropertyDialog({ command, source, index = EMPTY_NOTE_INDEX, 
   const invalid = properties?.status === "invalid" ? describeInvalidProperties(t, properties) : null;
   const Form = shown ? FORMS[shown] : null;
 
-  const handleSubmit: FormProps["onSubmit"] = (edit, messages) => {
+  const handleSubmit: FormProps["onSubmit"] = (createEdit, messages) => {
+    const edit = createEdit(getSource());
     switch (edit.status) {
       case "changed":
         onApply(edit.change);

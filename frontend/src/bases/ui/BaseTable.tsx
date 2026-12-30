@@ -101,6 +101,7 @@ export interface BaseTableProps {
 
 export const isEditableColumn = (column: BaseColumn): boolean => column.source === "note";
 
+const NO_ITEM = -1;
 const EXPAND_PATH = "M7 10l5 5 5-5z";
 const SORT_PATH = "M4 12l1.41 1.41L11 7.83V20h2V7.83l5.58 5.59L20 12l-8-8z";
 
@@ -126,7 +127,10 @@ function useColumnSlots(widths: readonly number[], virtualColumns: readonly Virt
   }, [virtualColumns, widths]);
 }
 
-interface EditingState extends CellPosition {
+/** New results can move the row during an edit, so the position is not enough. */
+interface EditingState {
+  rowId: string;
+  column: number;
   suggestions: CellSuggestions;
 }
 
@@ -309,6 +313,18 @@ export const BaseTable = forwardRef<BaseTableHandle, BaseTableProps>(function Ba
   const hasSummaries = Object.keys(summaries).length > 0;
   const summaryHeight = hasSummaries ? headerHeight : 0;
 
+  const editedRowId = editing?.rowId;
+  const editedItem = useMemo(
+    () => (editedRowId === undefined ? NO_ITEM : items.findIndex((value) => !isGroupItem(value) && rows[value]?.id === editedRowId)),
+    [editedRowId, items, rows]
+  );
+  useLayoutEffect(() => {
+    if (editedRowId === undefined || editedItem !== NO_ITEM) return;
+    // New results do not contain this row, so its editor is gone. The grid must accept keys again.
+    setEditing(null);
+    gridRef.current?.focus({ preventScroll: true });
+  }, [editedRowId, editedItem]);
+
   const stickyGroupRef = useRef<number | null>(null);
   const rowVirtualizer = useVirtualizer({
     count: items.length,
@@ -321,13 +337,13 @@ export const BaseTable = forwardRef<BaseTableHandle, BaseTableProps>(function Ba
     rangeExtractor: useCallback(
       (range: Range) => {
         stickyGroupRef.current = groupPositionFor(groupPositions, range.startIndex);
-        // Keep the current cell in the page, because the focused grid refers to it.
-        const extra = [stickyGroupRef.current, active.item].filter(
+        // Keep the current cell in the page, because the focused grid refers to it. Also keep the editor with its text.
+        const extra = [stickyGroupRef.current, active.item, editedItem].filter(
           (item): item is number => item !== null && item >= 0 && item < range.count
         );
         return [...new Set([...extra, ...defaultRangeExtractor(range)])].sort((left, right) => left - right);
       },
-      [groupPositions, active.item]
+      [groupPositions, active.item, editedItem]
     ),
   });
   const columnVirtualizer = useVirtualizer({
@@ -402,18 +418,18 @@ export const BaseTable = forwardRef<BaseTableHandle, BaseTableProps>(function Ba
     }
     props.onActiveChange(position);
     scrollToCell(position);
-    setEditing({ ...position, suggestions: cellSuggestions(rows, position.column, editedType(column, value)) });
+    setEditing({ rowId: row.id, column: position.column, suggestions: cellSuggestions(rows, position.column, editedType(column, value)) });
   };
 
   const commitEdit = (value: CellValue, after: AfterEdit) => {
     if (!editing) return;
-    const row = rowAt(editing.item);
+    const row = rowAt(editedItem);
     setEditing(null);
     gridRef.current?.focus({ preventScroll: true });
     if (row) props.onEdit(row, editing.column, value);
     if (after === "next") {
       const isLast = editing.column === columns.length - 1;
-      moveTo(isLast ? editing.item + 1 : editing.item, isLast ? 0 : editing.column + 1);
+      moveTo(isLast ? editedItem + 1 : editedItem, isLast ? 0 : editing.column + 1);
     }
   };
   const cancelEdit = () => {
@@ -507,7 +523,7 @@ export const BaseTable = forwardRef<BaseTableHandle, BaseTableProps>(function Ba
 
   const handleClick = (event: MouseEvent<HTMLDivElement>) => {
     const position = closestCell(event.target);
-    if (!position || (editing && editing.item === position.item && editing.column === position.column)) return;
+    if (!position || (editing && editedItem === position.item && editing.column === position.column)) return;
     if (position.item === HEADER_ITEM) {
       const column = columns[position.column];
       props.onActiveChange(position);
@@ -707,7 +723,7 @@ export const BaseTable = forwardRef<BaseTableHandle, BaseTableProps>(function Ba
               slots={slots}
               widths={widths}
               activeColumn={active.item === item ? active.column : null}
-              editing={editing?.item === item ? editing : null}
+              editing={editedItem === item ? editing : null}
               failedCells={failedCells}
               search={search}
               format={format}

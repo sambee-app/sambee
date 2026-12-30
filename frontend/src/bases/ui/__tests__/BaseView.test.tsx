@@ -426,6 +426,65 @@ describe("BaseView", () => {
       expect(current()).toHaveAttribute("aria-colindex", "5");
     });
 
+    it("stays in the same note if new results move the rows", async () => {
+      const { user, source, current, names } = open();
+      await user.click(screen.getByRole("columnheader", { name: "Name" }));
+      await user.keyboard("{ArrowDown}{ArrowRight}{F2}{Control>}a{/Control}Wait");
+      const input = screen.getByRole("combobox", { name: "Edit Status" });
+      source.answer({ order: Uint32Array.from([2, 1, 0]) }, null);
+      expect(names()).toEqual(["Gamma", "Beta", "Alpha"]);
+      expect(screen.getByRole("combobox", { name: "Edit Status" })).toBe(input);
+      expect(within(screen.getAllByRole("row").at(-1)!).getByRole("combobox")).toBe(input);
+      expect(input).toHaveFocus();
+      await user.keyboard("ing{Tab}");
+      expect(source.last("edit-cell")).toMatchObject({ rowId: "Alpha.md", value: text("Waiting") });
+      expect(current()).toHaveAttribute("aria-colindex", "3");
+      expect(current()?.closest("[role=row]")).toHaveTextContent("Alpha");
+    });
+
+    it("closes the editor if new results do not contain the note", async () => {
+      const { user, source, grid, current } = open();
+      await user.click(screen.getByRole("columnheader", { name: "Name" }));
+      await user.keyboard("{ArrowDown}{ArrowRight}{F2}Wait");
+      source.answer({ order: Uint32Array.from([2, 1]) }, null);
+      expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
+      expect(source.requests.some(({ type }) => type === "edit-cell")).toBe(false);
+      expect(grid).toHaveFocus();
+      await user.keyboard("{ArrowDown}");
+      expect(current()?.closest("[role=row]")).toHaveTextContent("Beta");
+    });
+
+    it.each([
+      ["date", { type: "date", value: "2026-08-09" }, "Due is not complete. Enter all parts of the date, or clear the field."],
+      ["number", { type: "number", value: 12 }, "Due needs a number. Enter a number, or clear the field."],
+    ] satisfies [string, CellValue, string][])("keeps the stored value if a %s is not complete", async (type, value, message) => {
+      const columns = [COLUMNS[0], { id: "note.due", label: "Due", type, source: "note" }] as BaseColumn[];
+      const rows: BaseRow[] = [{ id: "Alpha.md", cells: [ROWS[0]!.cells[0]!, value] }];
+      const { user, source, grid } = open({
+        data: { revision: 1, settings: { columns, rowHeight: "short", total: 1 }, rows },
+        order: Uint32Array.from([0]),
+      });
+      const edit = async () => {
+        await user.keyboard("{F2}");
+        const input = screen.getByLabelText<HTMLInputElement>("Edit Due");
+        // The browser does this for an incomplete text. The test environment does not.
+        fireEvent.change(input, { target: { value: "" } });
+        Object.defineProperty(input, "validity", { configurable: true, value: { badInput: true } });
+        return input;
+      };
+      await user.keyboard("{ArrowRight}");
+      const input = await edit();
+      await user.keyboard("{Enter}");
+      expect(screen.getByRole("alert")).toHaveTextContent(message);
+      expect(input).toHaveAccessibleDescription(message);
+      expect(input).toBeInvalid();
+      await user.keyboard("{Escape}");
+      expect(grid).toHaveFocus();
+      fireEvent.blur(await edit());
+      expect(screen.queryByLabelText("Edit Due")).not.toBeInTheDocument();
+      expect(source.requests.some((request) => request.type === "edit-cell")).toBe(false);
+    });
+
     it("explains why a formula is read-only", async () => {
       const { user, source, current } = open();
       await user.keyboard("{End}{F2}");

@@ -10,7 +10,7 @@ import {
   readProperties,
   TAGS_PROPERTY,
 } from "./properties";
-import { normalizeTag, readTagsProperty, tagKey } from "./tags";
+import { normalizeTag, splitTagsProperty, tagKey } from "./tags";
 
 /** Replaces the text between two offsets of the original document. */
 export interface TextChange {
@@ -83,8 +83,8 @@ function keyEnd(yaml: string, pair: Pair): number | null {
   return colon < 0 ? null : colon + 1;
 }
 
-/** The change that turns a missing or single value into a list and adds an item. */
-function convertToList(yaml: string, pair: Pair, item: string, splitText: (text: string) => readonly string[]): TextChange | null {
+/** The change that turns a missing or single value into a list and adds an item. `parts` are the items of a text. */
+function convertToList(yaml: string, pair: Pair, item: string, parts: readonly string[] | null): TextChange | null {
   const afterKey = keyEnd(yaml, pair);
   if (afterKey === null) return null;
   const lineBreak = lineBreakOf(yaml);
@@ -98,10 +98,14 @@ function convertToList(yaml: string, pair: Pair, item: string, splitText: (text:
     return { from, to, insert: listItem(item) };
   }
   if (!isScalar(value) || !value.range) return null;
-  const texts = splitText(String(value.value));
+  const [start, end] = value.range;
   // Keep the original text of a single value, for example its quotes.
-  const existing = texts.length === 1 ? [yaml.slice(value.range[0], value.range[1])] : texts.map(toYaml);
-  return { from: afterKey, to: value.range[1], insert: [...existing, item].map(listItem).join("") };
+  const existing = parts?.map(toYaml) ?? [yaml.slice(start, end)];
+  const lineEnd = endOfLine(yaml, end);
+  const rest = yaml.slice(end, lineEnd);
+  // A comment describes the property, so it stays behind the key.
+  const comment = /^[ \t]+#/.test(rest) ? rest : "";
+  return { from: afterKey, to: comment ? lineEnd : end, insert: comment + [...existing, item].map(listItem).join("") };
 }
 
 /** Compares everything except the edited property. */
@@ -159,14 +163,19 @@ function addListItem(source: string, { name, splitText, isSame }: ListProperty, 
   const { value } = pair;
   if (isMap(value)) return { status: "unsupported" };
   const list = isSeq(value) ? (value.toJS(document) as unknown[]) : null;
-  const text = isScalar(value) && value.value !== null ? String(value.value) : "";
-  const current = list ?? (text ? splitText(text) : []);
+  const single = isScalar(value) && value.value !== null ? value.value : null;
+  const text = single === null ? "" : String(single);
+  const parts = splitText(text);
+  // A single value stays as it is. It can be a number, for example a year.
+  const isUnchanged = parts.length === 1 && parts[0] === text;
+  const current = list ?? (isUnchanged ? [single] : parts);
   if (current.some((existing) => isSame(String(existing), item))) return { status: "exists" };
   const yamlItem = toYaml(item);
-  const change = isSeq(value) ? appendToList(block.yaml, value, yamlItem) : convertToList(block.yaml, pair, yamlItem, splitText);
+  const change = isSeq(value)
+    ? appendToList(block.yaml, value, yamlItem)
+    : convertToList(block.yaml, pair, yamlItem, isUnchanged ? null : parts);
   if (!change) return { status: "unsupported" };
-  const single = isScalar(value) && current.length === 1 ? [value.value] : current;
-  return verifyEdit(source, { ...change, from: change.from + block.from, to: change.to + block.from }, name, [...single, item]);
+  return verifyEdit(source, { ...change, from: change.from + block.from, to: change.to + block.from }, name, [...current, item]);
 }
 
 export const addTag = (source: string, tag: string): PropertyEdit =>
@@ -174,7 +183,7 @@ export const addTag = (source: string, tag: string): PropertyEdit =>
     source,
     {
       name: TAGS_PROPERTY,
-      splitText: readTagsProperty,
+      splitText: splitTagsProperty,
       isSame: (left, right) => tagKey(normalizeTag(left)) === tagKey(normalizeTag(right)),
     },
     tag

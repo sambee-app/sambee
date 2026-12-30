@@ -106,6 +106,7 @@ Edit locks don't stop programs outside Sambee. A **file revision** identifies th
 - When an edit starts, the viewer reads the text again only if the lock returns a different revision.
 - `saveUnlessChanged.ts` compares the text after a conflict. If only the time is different, it saves again. Otherwise, the user chooses a version.
 - `useOutsideFileChanges.ts` checks the revision after a change in the folder, and when the user returns to the window. `FileBrowser.tsx` subscribes to the folder of an open document, also if no pane shows it. Unsaved text is never replaced.
+- The server can save a file but fail to report the new revision. Then, `saveUnlessChanged.ts` compares the text of the file before the next save.
 - An older Companion doesn't report revisions. Then, `storageBackends.ts` uses the file details, and compares them before each save.
 
 Read-only disables typing, Save, and Replace, not Find, selection, copying, wrapping, download, or sharing. Recovery is resolved before automatic activation. Keep regressions for late acquisition, Strict Mode, read-only and conflict states, history navigation, and Markdown's separate lifecycle when changing this shared path.

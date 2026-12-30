@@ -22,7 +22,9 @@ const INDEX = {
 function renderDialog(command: NoteCommandId, source = SOURCE) {
   const onApply = vi.fn();
   const onClose = vi.fn();
-  renderWithStyles(<NotePropertyDialog command={command} source={source} index={INDEX} onApply={onApply} onClose={onClose} />);
+  renderWithStyles(
+    <NotePropertyDialog command={command} source={source} getSource={() => source} index={INDEX} onApply={onApply} onClose={onClose} />
+  );
   return { onApply, onClose, user: userEvent.setup() };
 }
 

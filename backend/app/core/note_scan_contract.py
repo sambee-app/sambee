@@ -87,9 +87,9 @@ class NoteReadRequest(_Request):
     def validate_paths(cls, value: list[str]) -> list[str]:
         for path in value:
             validate_directory_path(path)
-            *folders, name = path.split("/")
-            if not is_note(name) or any(folder.startswith(".") for folder in folders):
-                raise ValueError("Only Markdown files outside hidden folders can be read as notes.")
+            # Hidden folders are permitted, because a vault can be in one. The listing decides what belongs to a vault.
+            if not is_note(path):
+                raise ValueError("Only Markdown files can be read as notes.")
         if len(set(value)) != len(value):
             raise ValueError("Each note can be in a request only one time.")
         return value

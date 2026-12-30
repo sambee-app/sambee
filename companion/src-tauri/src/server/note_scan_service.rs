@@ -579,7 +579,10 @@ mod tests {
         assert_eq!(records.pop().unwrap()["reason"], "complete");
         let expected = shared["read"]["notes"].as_object().unwrap();
         assert_eq!(records.len(), expected.len());
-        let files = listed_files(&fixture.list().await);
+        let mut files = Vec::new();
+        for case in shared["lists"].as_array().unwrap() {
+            files.extend(listed_files(&fixture.records("note-list", &case["request"]).await));
+        }
         for record in records {
             let note = &expected[record["path"].as_str().unwrap()];
             assert_eq!(record.get("text"), note.get("text"));

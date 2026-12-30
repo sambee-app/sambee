@@ -8,12 +8,13 @@ import type { MarkdownRichEditorHandle } from "../MarkdownRichEditor";
 import { useNoteCommands } from "../useNoteCommands";
 
 const applyTextChange = vi.fn();
+const getSource = vi.fn();
 const enterEdit = vi.fn();
 const onStart = vi.fn();
 
 function Viewer({ available = true, initialCommand }: { available?: boolean; initialCommand?: NoteCommandId }) {
   const [isEditing, setIsEditing] = useState(false);
-  const editorRef = useRef({ getSource: () => "# Note\n", applyTextChange } as unknown as MarkdownRichEditorHandle);
+  const editorRef = useRef({ getSource, applyTextChange } as unknown as MarkdownRichEditorHandle);
   const { commands, dialog } = useNoteCommands({
     editorRef,
     available,
@@ -43,6 +44,7 @@ function Viewer({ available = true, initialCommand }: { available?: boolean; ini
 beforeEach(() => {
   vi.clearAllMocks();
   enterEdit.mockResolvedValue(true);
+  getSource.mockReturnValue("# Note\n");
 });
 
 it("opens the editor before it changes a note from the preview", async () => {
@@ -55,6 +57,22 @@ it("opens the editor before it changes a note from the preview", async () => {
   expect(onStart).toHaveBeenCalledWith("add-alias");
   await waitFor(() => expect(applyTextChange).toHaveBeenCalledOnce());
   expect(applyTextChange.mock.calls[0]?.[0].insert).toBe("---\naliases:\n  - Sugo\n---\n");
+});
+
+it.each([
+  ["Add alias", "Alias", "aliases:\n  - Sugo\n"],
+  ["Add tag", "Tag", "tags:\n  - Sugo\n"],
+  ["Add property", "Name", "Sugo:\n"],
+])("%s uses the current text if another program changed the file while the dialog was open", async (command, field, insert) => {
+  const user = userEvent.setup();
+  render(<Viewer />);
+  await user.click(screen.getByRole("button", { name: command }));
+  await user.type(await screen.findByLabelText(field), "Sugo");
+  const changed = "---\nauthor: Someone Else\n---\n# Note\n";
+  getSource.mockReturnValue(changed);
+  await user.click(screen.getByRole("button", { name: "Add" }));
+  const end = changed.indexOf("---\n# Note");
+  await waitFor(() => expect(applyTextChange).toHaveBeenCalledWith({ from: end, to: end, insert }));
 });
 
 it("opens no dialog if another session locks the file", async () => {

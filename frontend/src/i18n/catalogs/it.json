@@ -2566,6 +2566,8 @@
       "notSaved": "Non salvato: {{column}}",
       "readOnlyFile": "{{column}} proviene dal file. Non è possibile modificare il valore qui.",
       "readOnlyFormula": "{{column}} è una formula. Modificare le proprietà che utilizza.",
+      "invalidNumber": "{{column}} richiede un numero. Inserire un numero o svuotare il campo.",
+      "invalidDate": "{{column}}: data incompleta. Inserire tutte le parti della data o svuotare il campo.",
       "noNote": "Nessuna nota con questo nome"
     },
     "group": {

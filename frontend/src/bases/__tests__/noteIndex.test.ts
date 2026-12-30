@@ -3,7 +3,7 @@ import { IDBFactory } from "fake-indexeddb";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import contract from "../../../../shared/note-scan/contract.json";
 import { NoteCache, UNUSED_SCOPE_DAYS } from "../noteCache";
-import { NoteIndex } from "../noteIndex";
+import { LIST_REUSE_MS, NoteIndex, SUGGESTION_LIST_MAX_AGE_MS } from "../noteIndex";
 import type { NoteIndexState } from "../noteIndexState";
 
 const CONNECTION = "smb-1";
@@ -243,13 +243,84 @@ describe("NoteIndex", () => {
     expect(await known("B")).toBeNull();
     await index.findLinked({ ...NOTE, target: "B" });
     expect(await known("deep/B")).toEqual(["Vault/deep/B.md"]);
-    expect(await known("B", "Vault/deep/B.md")).toEqual(["Vault/deep/B.md"]);
+    // A path from the root of the vault goes before the folder of the document, as in Obsidian.
+    expect(await known("B", "Vault/deep/B.md")).toEqual(["Vault/B.md"]);
+    server.write("Vault/other/C.md", "");
+    server.write("Vault/deep/C.md", "");
+    now += LIST_REUSE_MS + 1;
+    await index.findLinked({ ...NOTE, target: "C" });
+    expect(await known("C", "Vault/deep/C.md")).toEqual(["Vault/deep/C.md"]);
+    expect(await known("C")).toHaveLength(2);
     expect(await known(null, "Vault/deep/B.md")).toEqual(["Vault/deep/B.md"]);
     expect(await known("missing")).toBeNull();
-    expect(server.requests).toHaveLength(1);
-
-    expect(await index.findLinked({ ...NOTE, target: "deep/B", missing: "Vault/deep/B.md" })).toMatchObject({ status: "found" });
     expect(server.requests).toHaveLength(2);
+
+    server.files.delete("Vault/deep/B.md");
+    server.write("Vault/moved/deep/B.md", "");
+    const moved = { ...NOTE, target: "deep/B", missing: "Vault/deep/B.md" };
+    expect(await index.findLinked(moved)).toEqual({ status: "found", paths: ["Vault/moved/deep/B.md"] });
+    expect(await index.findLinked(moved)).toEqual({ status: "found", paths: ["Vault/moved/deep/B.md"] });
+    expect(server.requests).toHaveLength(3);
+  });
+
+  it("finds a file that another program created after the last listing", async () => {
+    const { index } = createIndex();
+    await index.watch(1, NOTE);
+    server.requests.length = 0;
+    const find = () => index.findLinked({ ...NOTE, target: "Later" });
+    const suggest = () => index.suggestFiles({ ...NOTE, text: "Later" });
+    expect(await find()).toEqual({ status: "none", vault: true });
+    expect(server.requests).toHaveLength(0);
+
+    server.write("Vault/Later.md", "");
+    now += LIST_REUSE_MS + 1;
+    expect(await suggest()).toEqual([]);
+    expect(server.requests).toHaveLength(0);
+    expect(await find()).toEqual({ status: "found", paths: ["Vault/Later.md"] });
+
+    server.write("Vault/Later 2.md", "");
+    now += SUGGESTION_LIST_MAX_AGE_MS + 1;
+    // The answer does not wait for the new list.
+    expect(await suggest()).toHaveLength(1);
+    await vi.waitFor(async () => expect(await suggest()).toHaveLength(2));
+    expect(server.requests.map(({ route }) => route)).toEqual(["list", "list"]);
+  });
+
+  it.each([
+    ["complete", "missing", { status: "none", vault: true }],
+    ["partial", "missing", { status: "failed", problem: "connection" }],
+  ])("shares one %s listing between parallel questions", async (end, target, answer) => {
+    server.listEnd = end;
+    const { index } = createIndex();
+    const find = () => index.findLinked({ ...NOTE, target });
+    expect(await Promise.all([find(), find(), find(), find()])).toEqual(Array(4).fill(answer));
+    expect(await find()).toEqual(answer);
+    expect(server.requests).toHaveLength(1);
+  });
+
+  it("loads the stored data of a vault one time for parallel questions", async () => {
+    await createIndex().index.watch(1, NOTE);
+    const load = vi.spyOn(NoteCache.prototype, "load");
+    const { index } = createIndex();
+    const known = () => index.findKnown({ ...NOTE, target: "B", candidates: [] });
+    expect(await Promise.all([known(), known(), known()])).toEqual(Array(3).fill(["Vault/B.md"]));
+    expect(load).toHaveBeenCalledOnce();
+    load.mockRestore();
+  });
+
+  it("ignores saved notes in hidden folders of the vault, but not in a vault in a hidden folder", async () => {
+    server.vault = ".notes/Vault";
+    server.files.clear();
+    server.write(".notes/Vault/A.md", "#web");
+    const { index, tags } = createIndex();
+    const location = { ...NOTE, path: ".notes/Vault/A.md" };
+    await index.watch(1, location);
+    server.write(".notes/Vault/.trash/B.md", "#old");
+    await index.noteSaved({ ...NOTE, path: ".notes/Vault/.trash/B.md" });
+    server.write(".notes/Vault/A.md", "#new", "later");
+    await index.noteSaved(location);
+    expect(server.readPaths).toEqual([[".notes/Vault/A.md"], [".notes/Vault/A.md"]]);
+    expect(tags()).toEqual(["new:1"]);
   });
 });
 

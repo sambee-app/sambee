@@ -23,7 +23,9 @@ Properties, tag suggestions, and links between documents use the same facts abou
 
 `editProperties.ts` returns one `TextChange` for the affected lines. The dialog sends it to the open editor draft. Thus, Undo, Save, and edit locks work as for typed text.
 
+- Calculate the change when the user submits the dialog, from the text of the editor at that moment. Another program can change the file while the dialog is open, and then old positions damage the text.
 - Don't serialize the complete YAML block. This changes comments, quotes, and line ends that the user didn't edit.
+- Keep all parts of an existing value, also if a part isn't a valid tag.
 - After the edit, the module parses the new text and compares it with the expected values. If they differ, it reports `unsupported` and changes nothing.
 - Parse Markdown only with `remarkMarkdownSyntax`. It recognizes a frontmatter block only if the block has a closing line. The CodeMirror equivalent is `codeMirrorFrontmatter.ts`.
 
@@ -38,12 +40,13 @@ An update lists all files and then reads only new or changed notes.
 
 Both return NDJSON. The last record says if the result is complete, or why not. A stream without this record was interrupted. **A partial result must never look complete.**
 
-- The scan skips folders that start with a dot, and doesn't follow links or reparse points.
+- The scan doesn't follow links or reparse points. It skips folders that start with a dot, but only below the vault, because the vault itself can be in such a folder.
+- A read request accepts each `.md` file, also in a hidden folder. The browser names only listed notes, and doesn't read a saved note in a hidden folder of the vault.
 - A read request does the same path and link checks as the list.
 - A note that can't be read is a result with an error. It doesn't stop the request.
 - A subfolder that denies access is named, and the list can still be complete. Other folder errors make it partial.
 - One request runs for each account and connection, and eight in total. Others wait and receive a `waiting` record, so that the client can show progress.
-- The server checks the authorization each second during a stream.
+- The server checks the authorization before the first record and then at least each second, because a request can wait a long time for its place.
 - On macOS, Companion returns `platform_unsupported`.
 
 The SMB service uses the compound reads from [Live File-System Search](../../backend-architecture/smb-change-notification-and-directory-freshness/#live-file-system-search). `smb_source_worker.py` contains the shared lifetime of the worker, the pool lease, and the timeout. Change the contract, both servers, and the fixtures together.
@@ -73,6 +76,10 @@ After a save in Sambee, the worker reads this one note again.
 
 Increase `NOTE_PARSER_VERSION` for each change that gives a different result for the same note.
 
+If the worker stops because of an error, the next use starts a new one. The page then sends all open documents to it again.
+
+Requests for the same vault share one index, also while it loads from the disk.
+
 The worker can't use the page session. It asks the page to prepare each request through `api.prepareNoteScanRequest`. Don't import modules that use `window` into the worker.
 
 ## Tag Suggestions
@@ -83,11 +90,17 @@ The worker can't use the page session. It asks the page to prepare each request 
 
 `documentLinks.ts` changes an address to candidate paths. It rejects addresses with a protocol, and paths above the root of the connection. The viewer finds the file in this order, so that most links need no search:
 
-1. Ask the worker for a match in the stored list of the vault (`find-known`). This sends no request to the server.
+1. Ask the worker for a match in the stored list of the vault (`find-known`). This sends no request to the server. A path from the root of the vault goes before the folder of the document, as in Obsidian: `[[Sauce]]` opens `Sauce.md` in the root, also from a folder with its own `Sauce.md`.
 1. Test all candidates at the same time.
 1. For `[[name]]`, list the files of the vault (`find-linked`). This doesn't read notes.
 
-The stored list can be old. The viewer loads the document before it opens it. If the file is missing, it continues with the next step.
+The stored list can be old, because other programs create and move files at any time:
+
+- The viewer loads the document before it opens it. If the file is missing, it continues with the next step.
+- If a list has no match, `find-linked` requests a new one. Questions within a few seconds share one list, for example for all images of a document. See `LIST_REUSE_MS`.
+- Suggestions after `[[` never wait for the server. If the list is older than `SUGGESTION_LIST_MAX_AGE_MS`, they request a new one in the background.
+
+If the browser has no list of the vault yet, the second step finds a file in the folder of the document first. A complete list only for this rare case would make the first link slow.
 
 `openLinkedFile` in `useWorkspaceNavigation.ts` adds a history entry, so that Back returns to the previous document. The heading of a link is in the history state, not in the address. Leave guards for unsaved changes stay active.
 
@@ -99,6 +112,7 @@ The stored list can be old. The viewer loads the document before it opens it. If
 
 | Change | Tests |
 |---|---|
+| Start and restart of the worker | `frontend/src/bases/__tests__/noteIndexClient.test.ts` |
 | Contract or limits | `backend/tests/test_note_scan.py`, `cargo test note_scan`, and `frontend/src/bases/__tests__/noteIndex.test.ts` |
 | Parser, properties, or tags | Tests in `frontend/src/bases/notes/` |
 | Links and images | `frontend/src/components/Viewer/__tests__/documentLinks.test.tsx` |

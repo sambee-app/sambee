@@ -776,6 +776,7 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
         writingTarget = true;
         const outcome = await saveUnlessChanged({
           session: editSession,
+          path,
           text: savedContent,
           known: { text: content, revision: fileRevision.current },
           read: () => readText(),

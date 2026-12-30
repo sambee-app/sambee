@@ -1448,6 +1448,7 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
         writingTarget = true;
         const outcome = await saveUnlessChanged({
           session: editSession,
+          path,
           text: savedContent,
           mimeType: "text/markdown;charset=utf-8",
           known: { text: content, revision: fileRevision.current },

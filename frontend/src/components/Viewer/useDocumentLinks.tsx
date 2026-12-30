@@ -233,7 +233,12 @@ export function useDocumentLinks({ connectionId, path, virtualSource, navigation
     return (target: DocumentTarget, signal: AbortSignal) =>
       limit(async () => {
         signal.throwIfAborted();
-        for (const candidate of target.candidates) {
+        // An image with a relative path has only one meaning. A name can be anywhere in the vault.
+        const name = virtualSource ? null : target.name;
+        const known = name
+          ? (await noteIndexClient.query("find-known", { connectionId, path, target: name, candidates: target.candidates }))?.[0]
+          : undefined;
+        for (const candidate of new Set(known ? [known, ...target.candidates] : target.candidates)) {
           // A note with the name of the image is not the image.
           if (!getFileTypeByExtension(candidate)?.mimeTypes[0]?.startsWith("image/")) continue;
           try {
@@ -242,8 +247,7 @@ export function useDocumentLinks({ connectionId, path, virtualSource, navigation
             if (signal.aborted || virtualSource || classifyFileFailure(error, candidate).kind !== "missing") throw error;
           }
         }
-        const linked =
-          target.name && !virtualSource ? await noteIndexClient.query("find-linked", { connectionId, path, target: target.name }) : null;
+        const linked = name ? await noteIndexClient.query("find-linked", { connectionId, path, target: name, missing: known }) : null;
         const found = linked?.status === "found" ? linked.paths[0] : undefined;
         if (!found) throw new Error("The image does not exist");
         return read(found, signal);

@@ -43,11 +43,17 @@ export function findTagBeforeCursor(textBeforeCursor: string): string | null {
   return TAG_BEFORE_CURSOR.exec(textBeforeCursor)?.[1] ?? null;
 }
 
+const splitTagText = (text: string): string[] => text.split(TAG_LIST_SEPARATOR).filter(Boolean);
+const readTag = (text: string): string | null => toKnownTag(normalizeTag(text));
+
 /** The tags of the `tags` property. A text can contain several tags. Invalid tags are not included. */
 export function readTagsProperty(value: unknown): string[] {
-  const items = Array.isArray(value) ? value : typeof value === "string" ? value.split(TAG_LIST_SEPARATOR) : [value];
+  const items = Array.isArray(value) ? value : typeof value === "string" ? splitTagText(value) : [value];
   return items
     .filter((item) => typeof item === "string" || typeof item === "number")
-    .map((item) => toKnownTag(normalizeTag(String(item))))
+    .map((item) => readTag(String(item)))
     .filter((tag) => tag !== null);
 }
+
+/** The parts of a text with several tags. An edit must keep all of them, so invalid tags are included without a change. */
+export const splitTagsProperty = (text: string): string[] => splitTagText(text).map((part) => readTag(part) ?? part);

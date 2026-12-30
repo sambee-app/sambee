@@ -1,5 +1,5 @@
 import type { NoteCache, NoteRecord, ScopeIdentity } from "./noteCache";
-import { findLinkedFiles, parentFolder, suggestFiles } from "./noteFiles";
+import { findLinkedFiles, isInHiddenFolder, parentFolder, pathInScope, suggestFiles } from "./noteFiles";
 import type { LinkedFiles, NoteIndexQueries, NoteLocation } from "./noteIndexProtocol";
 import { EMPTY_NOTE_INDEX, type NoteIndexProblem, type NoteIndexState } from "./noteIndexState";
 import {
@@ -17,6 +17,10 @@ import { TagCounter } from "./tagSuggestions";
 
 const MAX_INDEXES_IN_MEMORY = 3;
 const MILLISECONDS = 1_000;
+/** Questions about links that arrive together, for example for all images of a document, share one listing. */
+export const LIST_REUSE_MS = 5 * MILLISECONDS;
+/** Other programs add and rename files. Suggestions request a new list in the background if the last one is older. */
+export const SUGGESTION_LIST_MAX_AGE_MS = 60 * MILLISECONDS;
 
 /** Why the result of a listing is not complete. */
 const LIST_PROBLEMS: Readonly<Record<NoteListEnd, NoteIndexProblem | null>> = {
@@ -61,6 +65,11 @@ class RequestQueue {
   }
 }
 
+interface Listing {
+  index: ScopeIndex | null;
+  problem: NoteIndexProblem | null;
+}
+
 /** The notes and files of one vault or folder in memory. */
 class ScopeIndex {
   readonly records = new Map<string, NoteRecord>();
@@ -68,14 +77,18 @@ class ScopeIndex {
   readonly tags = new TagCounter();
   files: ReadonlyMap<string, FileFacts> = new Map();
   storedId: number | null = null;
-  /** The list of files is from this session and complete. */
-  filesCurrent = false;
+  /** The end of the last listing in this session, and why it was not complete. */
+  listed: { at: number; problem: NoteIndexProblem | null } | null = null;
   /** The last update of this session was complete. */
   current = false;
   updating = false;
   state: NoteIndexState = EMPTY_NOTE_INDEX;
 
   constructor(readonly identity: ScopeIdentity) {}
+
+  wasListedAfter(time: number): boolean {
+    return this.listed !== null && this.listed.at >= time;
+  }
 
   covers(account: string, connectionId: string, path: string): boolean {
     const { identity } = this;
@@ -113,6 +126,8 @@ export class NoteIndex {
   private readonly indexes: ScopeIndex[] = [];
   private readonly watched = new Map<number, NoteLocation>();
   private readonly queues = new Map<string, RequestQueue>();
+  /** Requests for the same vault share one index, also while it loads. */
+  private readonly loading = new Map<string, Promise<ScopeIndex>>();
   private readonly stop = new AbortController();
   /** Two requests for the same new vault must not start two updates. */
   private discovery: Promise<unknown> = Promise.resolve();
@@ -150,7 +165,10 @@ export class NoteIndex {
       const stored = await this.options.cache.findScope(account, connectionId, path);
       if (stored) await this.load({ account, connectionId, path: stored.path }, stored.vault, { touch: false });
     }
-    const indexes = this.indexes.filter((index) => index.covers(account, connectionId, path));
+    // A listing skips hidden folders, for example the trash of a vault.
+    const indexes = this.indexes.filter(
+      (index) => index.covers(account, connectionId, path) && !isInHiddenFolder(pathInScope(path, index.identity.path))
+    );
     if (indexes.length === 0) return;
     try {
       await this.queue(connectionId).run(() => this.readInto(indexes, connectionId, [path]), { urgent: true });
@@ -169,28 +187,20 @@ export class NoteIndex {
   }: NoteIndexQueries["find-known"]["request"]): Promise<NoteIndexQueries["find-known"]["answer"]> {
     const known = await this.knownIndex(connectionId, path);
     if (!known) return null;
+    const paths = target === null ? [] : findLinkedFiles(known.files.keys(), known.identity.path, target);
+    // A path from the root of the vault goes before the folder of the document, as in Obsidian.
+    if (paths.length === 1) return paths;
     const exact = candidates.find((candidate) => known.files.has(candidate));
     if (exact) return [exact];
-    const paths = target === null ? [] : findLinkedFiles(known.files.keys(), known.identity.path, target);
     return paths.length > 0 ? paths : null;
   }
 
   async findLinked({ connectionId, path, target, missing }: NoteIndexQueries["find-linked"]["request"]): Promise<LinkedFiles> {
     const known = missing === undefined ? await this.knownIndex(connectionId, path) : null;
-    if (known) {
-      const paths = findLinkedFiles(known.files.keys(), known.identity.path, target);
-      if (paths.length > 0) return { status: "found", paths };
-      if (known.filesCurrent) return { status: "none", vault: true };
-    }
-    let index: ScopeIndex | null;
-    let problem: NoteIndexProblem | null;
-    try {
-      ({ index, problem } = await this.queue(connectionId).run(() => this.list(connectionId, path)));
-    } catch (error) {
-      if (!(error instanceof NoteScanError)) throw error;
-      if (error.failure === "access-lost") await this.forgetConnection(connectionId);
-      return { status: "failed", problem: error.failure };
-    }
+    const knownPaths = known ? findLinkedFiles(known.files.keys(), known.identity.path, target) : [];
+    if (knownPaths.length > 0) return { status: "found", paths: knownPaths };
+    // Another program can create or move files at any time, so an old list cannot prove that a file does not exist.
+    const { index, problem } = await this.listAgain(connectionId, path, { maximumAge: LIST_REUSE_MS, missing });
     if (problem === "no-vault") return { status: "none", vault: false };
     const paths = index ? findLinkedFiles(index.files.keys(), index.identity.path, target) : [];
     if (paths.length > 0) return { status: "found", paths };
@@ -203,7 +213,41 @@ export class NoteIndex {
     text,
   }: NoteIndexQueries["suggest-files"]["request"]): Promise<NoteIndexQueries["suggest-files"]["answer"]> {
     const index = await this.knownIndex(connectionId, path);
-    return index && index.files.size > 0 ? suggestFiles(index.files.keys(), index.identity.path, text, parentFolder(path)) : null;
+    if (!index) return null;
+    if (!index.updating && !index.wasListedAfter(this.now() - SUGGESTION_LIST_MAX_AGE_MS)) {
+      // Suggestions never wait for the server. The next character or the next link uses the new list.
+      this.listAgain(connectionId, path, { maximumAge: SUGGESTION_LIST_MAX_AGE_MS }).catch((error: unknown) =>
+        this.options.onError("The files of a vault could not be listed again.", error)
+      );
+    }
+    return index.files.size > 0 ? suggestFiles(index.files.keys(), index.identity.path, text, parentFolder(path)) : null;
+  }
+
+  /**
+   * Lists the vault around `path`, but uses the result of a listing that ended a short time ago. `missing` is a file that
+   * does not exist now, so a list with this file is too old.
+   */
+  private async listAgain(
+    connectionId: string,
+    path: string,
+    { maximumAge, missing }: { maximumAge: number; missing?: string }
+  ): Promise<Listing> {
+    const recent = (): Listing | null => {
+      const index = this.findIndex(connectionId, path);
+      if (!index?.listed || !index.wasListedAfter(this.now() - maximumAge)) return null;
+      return missing !== undefined && index.files.has(missing) ? null : { index, problem: index.listed.problem };
+    };
+    try {
+      // A listing can end while this request waits.
+      return recent() ?? (await this.queue(connectionId).run(async () => recent() ?? (await this.list(connectionId, path))));
+    } catch (error) {
+      if (!(error instanceof NoteScanError)) throw error;
+      const problem = error.failure;
+      if (problem === "access-lost") await this.forgetConnection(connectionId);
+      const index = this.findIndex(connectionId, path);
+      if (index) index.listed = { at: this.now(), problem };
+      return { index: null, problem };
+    }
   }
 
   private queue(connectionId: string): RequestQueue {
@@ -276,7 +320,7 @@ export class NoteIndex {
       );
       index = listed.index;
       problem = listed.problem;
-      if (index) problem = (await this.readChanges(index, deadline)) ?? problem;
+      if (index) problem = (await this.readChanges(index, deadline, problem === null)) ?? problem;
     } catch (error) {
       if (this.stop.signal.aborted) return;
       problem = error instanceof NoteScanError ? error.failure : "connection";
@@ -300,11 +344,7 @@ export class NoteIndex {
   }
 
   /** Lists all files of the vault around `path`. It reads no notes. */
-  private async list(
-    connectionId: string,
-    path: string,
-    onFound?: (index: ScopeIndex) => void
-  ): Promise<{ index: ScopeIndex | null; problem: NoteIndexProblem | null }> {
+  private async list(connectionId: string, path: string, onFound?: (index: ScopeIndex) => void): Promise<Listing> {
     const { account, cache } = this.options;
     const files = new Map<string, FileFacts>();
     let index: ScopeIndex | null = null;
@@ -320,7 +360,7 @@ export class NoteIndex {
           const deletedNotes = problem ? [] : Array.from(index.records.keys()).filter((note) => !files.has(note));
           // An incomplete listing removes nothing.
           index.files = problem ? new Map([...index.files, ...files]) : files;
-          index.filesCurrent = problem === null;
+          index.listed = { at: this.now(), problem };
           for (const note of deletedNotes) index.remove(note);
           if (index.storedId !== null) await cache.saveFiles(index.storedId, index.files, { deletedNotes, complete: false });
         }
@@ -331,7 +371,7 @@ export class NoteIndex {
   }
 
   /** Reads the new and changed notes. Returns the reason if it did not read all of them. */
-  private async readChanges(index: ScopeIndex, deadline: number): Promise<NoteIndexProblem | null> {
+  private async readChanges(index: ScopeIndex, deadline: number, listComplete: boolean): Promise<NoteIndexProblem | null> {
     const changed = Array.from(index.files)
       .filter(([path, facts]) => {
         const known = index.records.get(path);
@@ -346,7 +386,7 @@ export class NoteIndex {
       const complete = await this.queue(connectionId).run(() => this.readInto([index], connectionId, paths));
       if (!complete) return "connection";
     }
-    if (index.storedId !== null && index.filesCurrent) {
+    if (index.storedId !== null && listComplete) {
       await this.options.cache.saveFiles(index.storedId, index.files, { deletedNotes: [], complete: true });
     }
     return null;
@@ -384,16 +424,25 @@ export class NoteIndex {
   }
 
   private async load(identity: ScopeIdentity, vault: boolean, { touch }: { touch: boolean }): Promise<ScopeIndex> {
-    const { cache } = this.options;
-    const known = this.indexes.find(
-      (index) => index.identity.connectionId === identity.connectionId && index.identity.path === identity.path
+    const key = JSON.stringify([identity.connectionId, identity.path]);
+    let index = this.indexes.find(
+      (known) => known.identity.connectionId === identity.connectionId && known.identity.path === identity.path
     );
-    if (known) {
-      if (touch) known.storedId = await cache.touch(identity, vault, this.now());
-      return known;
+    if (!index) {
+      let loading = this.loading.get(key);
+      if (!loading) {
+        loading = this.loadStored(identity).finally(() => this.loading.delete(key));
+        this.loading.set(key, loading);
+      }
+      index = await loading;
     }
+    if (touch) index.storedId = await this.options.cache.touch(identity, vault, this.now());
+    return index;
+  }
+
+  private async loadStored(identity: ScopeIdentity): Promise<ScopeIndex> {
     const index = new ScopeIndex(identity);
-    const cached = await cache.load(identity);
+    const cached = await this.options.cache.load(identity);
     if (cached) {
       index.storedId = cached.scope.id;
       index.files = cached.files;
@@ -401,7 +450,6 @@ export class NoteIndex {
         index.set({ path, size, created, modified, note, error });
       }
     }
-    if (touch) index.storedId = await cache.touch(identity, vault, this.now());
     index.state = { ...EMPTY_NOTE_INDEX, tags: index.tags.list() };
     this.indexes.push(index);
     // Keep the vaults that a page uses now.

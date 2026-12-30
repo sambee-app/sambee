@@ -2527,6 +2527,8 @@
       "notSaved": "Niet opgeslagen: {{column}}",
       "readOnlyFile": "{{column}} komt uit het bestand. U kunt de waarde hier niet wijzigen.",
       "readOnlyFormula": "{{column}} is een formule. Wijzig de eigenschappen die de formule gebruikt.",
+      "invalidNumber": "{{column}} vereist een getal. Voer een getal in of maak het veld leeg.",
+      "invalidDate": "{{column}} is niet volledig. Voer alle delen van de datum in of maak het veld leeg.",
       "noNote": "Geen notitie met deze naam"
     },
     "group": {

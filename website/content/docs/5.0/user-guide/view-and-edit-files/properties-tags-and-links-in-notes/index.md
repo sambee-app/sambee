@@ -43,7 +43,7 @@ The preview opens links to other files on the same connection in Sambee. Use the
 
 Images of the same connection appear in the text, also in the form `![[photo.png]]`.
 
-For a name in double brackets, Sambee looks in the folder of the note, and then in the complete vault. If several files have this name, you choose one. Outside a vault, Sambee looks only in the folder of the note.
+Sambee finds a name in double brackets as Obsidian does: first at the top level of the vault, then in the folder of the note, and then in all other folders. If several other folders contain a file with this name, you choose one. Outside a vault, Sambee looks only in the folder of the note.
 
 To insert a link in the editor, type `[[` and choose a file.
 

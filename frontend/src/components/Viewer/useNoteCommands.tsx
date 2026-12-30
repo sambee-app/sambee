@@ -62,6 +62,7 @@ export function useNoteCommands({
       <NotePropertyDialog
         command={opened?.command ?? null}
         source={opened?.source ?? ""}
+        getSource={() => editorRef.current?.getSource() ?? opened?.source ?? ""}
         index={index}
         onApply={(change) => editorRef.current?.applyTextChange(change)}
         onClose={() => setOpened(null)}

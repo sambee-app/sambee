@@ -17,6 +17,10 @@ export const linkedFileNames = (target: string): string[] => (target ? [`${targe
 
 /** The path relative to the vault or folder. */
 export const pathInScope = (path: string, scope: string): string => (scope ? path.slice(scope.length + 1) : path);
+export const isInHiddenFolder = (path: string): boolean =>
+  parentFolder(path)
+    .split("/")
+    .some((folder) => folder.startsWith("."));
 
 /**
  * Finds the files for a name or a part of a path in double brackets. A path from the root of the vault is a unique

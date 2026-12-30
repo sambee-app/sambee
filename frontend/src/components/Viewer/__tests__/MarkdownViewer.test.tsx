@@ -2225,6 +2225,21 @@ describe("MarkdownViewer", () => {
       expect(write.mock.lastCall?.[4]).toMatchObject({ expectedRevision: "revision-2" });
     });
 
+    it("finds a change after a save for which the server could not report the version", async () => {
+      const editor = await edit();
+      const write = vi.spyOn(apiService, "writeTextWithEditLock").mockResolvedValue({ revision: null });
+      fireEvent.change(editor, { target: { value: "# Mine\n" } });
+      save();
+      await waitFor(() => expect(write).toHaveBeenCalledOnce());
+      await waitFor(() => expect(screen.queryByRole("status", { name: "You have unsaved changes" })).not.toBeInTheDocument());
+
+      changeFileOutside("# Theirs\n");
+      fireEvent.change(editor, { target: { value: "# Mine again\n" } });
+      save();
+      expect(await screen.findByRole("dialog", { name: "File changed" })).toBeInTheDocument();
+      expect(write).toHaveBeenCalledOnce();
+    });
+
     it("saves without a question if only the time of the file is different", async () => {
       const editor = await edit();
       fireEvent.change(editor, { target: { value: "# Mine\n" } });

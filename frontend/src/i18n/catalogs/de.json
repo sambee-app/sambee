@@ -2527,6 +2527,8 @@
       "notSaved": "Nicht gespeichert: {{column}}",
       "readOnlyFile": "{{column}} stammt aus der Datei. Sie können den Wert hier nicht ändern.",
       "readOnlyFormula": "{{column}} ist eine Formel. Ändern Sie die Eigenschaften, die sie verwendet.",
+      "invalidNumber": "{{column}} erfordert eine Zahl. Geben Sie eine Zahl ein oder leeren Sie das Feld.",
+      "invalidDate": "{{column}} ist unvollständig. Geben Sie alle Teile des Datums ein oder leeren Sie das Feld.",
       "noNote": "Keine Notiz mit diesem Namen"
     },
     "group": {

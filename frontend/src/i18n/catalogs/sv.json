@@ -2527,6 +2527,8 @@
       "notSaved": "Inte sparat: {{column}}",
       "readOnlyFile": "{{column}} kommer från filen. Du kan inte ändra värdet här.",
       "readOnlyFormula": "{{column}} är en formel. Ändra egenskaperna som den använder.",
+      "invalidNumber": "{{column}} kräver ett tal. Ange ett tal eller töm fältet.",
+      "invalidDate": "{{column}} är inte fullständigt. Ange alla delar av datumet eller töm fältet.",
       "noNote": "Ingen anteckning med det här namnet"
     },
     "group": {

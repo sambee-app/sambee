@@ -11,7 +11,7 @@ from collections import defaultdict
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from datetime import datetime
-from math import ceil
+from math import ceil, inf
 from typing import Any, NamedTuple
 
 from smbprotocol.exceptions import SMBException, SMBOSError, SMBResponseException
@@ -149,7 +149,8 @@ class _NoteScanWorker(SmbSourceWorker[_Record]):
             pass
 
     async def records(self) -> AsyncIterator[bytes]:
-        checked = time.monotonic()
+        # A request can wait a long time for its place, so check the access before the first record.
+        checked = -inf
         while True:
             now = time.monotonic()
             if now >= self.deadline:

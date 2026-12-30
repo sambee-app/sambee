@@ -10,6 +10,9 @@
     "Team/Vault/Notes/deep/Note.md": "deep",
     "Team/Vault/Notes/deep/picture.png": "png",
     "Team/Vault/empty.md": "",
+    "Team/.notes/Vault/.obsidian/app.json": "{}",
+    "Team/.notes/Vault/.trash/old.md": "old",
+    "Team/.notes/Vault/Start.md": "in a hidden folder",
     "Team/Plain/Note.md": "plain",
     "Team/Plain/sub/Other.md": "other"
   },
@@ -26,6 +29,13 @@
         "Team/Vault/UPPER.MD",
         "Team/Vault/empty.md"
       ],
+      "reason": "complete"
+    },
+    {
+      "name": "skips hidden folders in the vault, but not above it",
+      "request": { "version": 1, "path": "Team/.notes/Vault/Start.md", "require_vault": true },
+      "scope": { "path": "Team/.notes/Vault", "vault": true },
+      "files": ["Team/.notes/Vault/Start.md"],
       "reason": "complete"
     },
     {
@@ -59,6 +69,7 @@
         "Team/Vault/UPPER.MD",
         "Team/Vault/Notes/Ä b.md",
         "Team/Vault/empty.md",
+        "Team/.notes/Vault/Start.md",
         "Team/Vault/missing.md",
         "Team/Missing/note.md"
       ]
@@ -68,13 +79,13 @@
       "Team/Vault/UPPER.MD": { "text": "upper" },
       "Team/Vault/Notes/Ä b.md": { "text": "text ä" },
       "Team/Vault/empty.md": { "text": "" },
+      "Team/.notes/Vault/Start.md": { "text": "in a hidden folder" },
       "Team/Vault/missing.md": { "error": "not_found" },
       "Team/Missing/note.md": { "error": "not_found" }
     }
   },
   "invalid_read_paths": [
     "Team/Vault/Notes/deep/picture.png",
-    "Team/Vault/.obsidian/hidden.md",
     "Team/Vault/.obsidian/app.json",
     "../outside.md",
     "Team/Vault/../outside.md",

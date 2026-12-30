@@ -218,6 +218,23 @@ describe("links and images in the Markdown viewer", () => {
     expect(URL.revokeObjectURL).toHaveBeenCalledTimes(2);
   });
 
+  it("shows the image that the stored list finds, and looks again if it moved", async () => {
+    existing.add("Vault/a.png").add("Vault/Notes/a.png").add("Vault/Moved/b.png");
+    query.mockImplementation(async (type, request) => {
+      const name = "target" in request ? request.target : null;
+      if (type === "find-known") return [`Vault/${name}`] as never;
+      return { status: "found", paths: [`Vault/Moved/${name}`] } as never;
+    });
+    await open("Start ![[a.png]] ![[b.png]]");
+    expect(await screen.findByAltText("a.png")).toHaveAttribute("src", "blob:image");
+    expect(await screen.findByAltText("b.png")).toHaveAttribute("src", "blob:image");
+    const requested = vi.mocked(apiService.getImageBlob).mock.calls.map(([, path]) => path);
+    expect(requested).toContain("Vault/a.png");
+    expect(requested).not.toContain("Vault/Notes/a.png");
+    expect(requested.filter((path) => path.endsWith("b.png"))).toEqual(["Vault/b.png", "Vault/Notes/b.png", "Vault/Moved/b.png"]);
+    expect(query).toHaveBeenLastCalledWith("find-linked", expect.objectContaining({ target: "b.png", missing: "Vault/b.png" }));
+  });
+
   it("shows a placeholder for a missing image", async () => {
     await open("Start ![plan](missing.png)");
     expect(await screen.findByRole("img", { name: "The image plan could not be loaded." })).toHaveTextContent("plan");

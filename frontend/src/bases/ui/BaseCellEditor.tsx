@@ -1,6 +1,6 @@
 import CheckIcon from "@mui/icons-material/Check";
 import { Autocomplete, Box, createFilterOptions, InputBase, type InputBaseProps, Typography } from "@mui/material";
-import { type KeyboardEvent, useRef, useState } from "react";
+import { type KeyboardEvent, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { CompactBadge } from "../../components/CompactBadge";
 import { viewerFullscreenContainer } from "../../components/Viewer/viewerSurfaces";
@@ -253,21 +253,64 @@ function ListField({
   );
 }
 
-function PlainField({ type, label, initial, onKeyDown, onCommit }: EditorFieldProps & { type: CellType }) {
+interface PlainFieldProps extends EditorFieldProps {
+  type: CellType;
+  /** Explains a text that is not a complete value of this type. */
+  invalidMessage: string;
+  onCancel: () => void;
+}
+
+/** A number, a date, or a date with a time. */
+function PlainField({ type, label, invalidMessage, initial, onKeyDown, onCommit, onCancel }: PlainFieldProps) {
   const [initialText] = useState(() => toInputText(initial));
   const [text, setText] = useState(initialText);
-  const commit = (after: AfterEdit) => onCommit(text === initialText ? initial : fromInputText(type, text), after);
+  const [refused, setRefused] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+  const messageId = useId();
+  // For an incomplete date or a wrong number, the browser reports an empty text, as if the user cleared the field.
+  const isInvalid = () => input.current?.validity.badInput === true;
+  const save = (after: AfterEdit) => onCommit(text === initialText ? initial : fromInputText(type, text), after);
   return (
-    <InputBase
-      autoFocus
-      fullWidth
-      type={INPUT_TYPES[type] ?? "text"}
-      value={text}
-      onChange={(event) => setText(event.target.value)}
-      onBlur={() => commit("stay")}
-      onKeyDown={(event) => onKeyDown(event, commit)}
-      inputProps={{ "aria-label": label, step: type === "number" ? "any" : undefined }}
-    />
+    <>
+      <InputBase
+        autoFocus
+        fullWidth
+        inputRef={input}
+        type={INPUT_TYPES[type] ?? "text"}
+        value={text}
+        onChange={(event) => {
+          setText(event.target.value);
+          setRefused(false);
+        }}
+        // Without a complete value, the stored value stays.
+        onBlur={() => (isInvalid() ? onCancel() : save("stay"))}
+        onKeyDown={(event) => onKeyDown(event, (after) => (isInvalid() ? setRefused(true) : save(after)))}
+        inputProps={{
+          "aria-label": label,
+          "aria-invalid": refused || undefined,
+          "aria-describedby": refused ? messageId : undefined,
+          step: type === "number" ? "any" : undefined,
+        }}
+      />
+      {refused && (
+        <Typography
+          id={messageId}
+          role="alert"
+          variant="caption"
+          sx={{
+            display: "block",
+            width: "max-content",
+            maxWidth: BASE_TABLE.SUGGESTIONS_MIN_WIDTH_PX,
+            px: `${BASE_TABLE.CELL_PADDING_PX}px`,
+            pb: 0.5,
+            color: "error.main",
+            whiteSpace: "normal",
+          }}
+        >
+          {invalidMessage}
+        </Typography>
+      )}
+    </>
   );
 }
 
@@ -307,6 +350,13 @@ export function BaseCellEditor({ column, value, suggestions, onCommit, onCancel 
     case "link":
       return <LinkField {...field} links={suggestions.links} />;
     default:
-      return <PlainField {...field} type={type} />;
+      return (
+        <PlainField
+          {...field}
+          type={type}
+          invalidMessage={t(type === "number" ? "bases.edit.invalidNumber" : "bases.edit.invalidDate", { column: column.label })}
+          onCancel={() => finish(onCancel)}
+        />
+      );
   }
 }

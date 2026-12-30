@@ -1844,6 +1844,8 @@
   "bases.cell.errorDetails": "677fe5ff77bd93302cb70b19ef9623dfc0fd8128932dae386dc8c6df5dea93f4",
   "bases.cell.missingLink": "f4eacc334deb33d7fd029e0f118f17744170dcbb9463fa840aaf1e530d14e2a5",
   "bases.cell.empty": "49935a75c5458b2e833e683d6b657945c5d51973a2475e180ba0269bc2a2e7d4",
+  "bases.edit.invalidDate": "aba4d83991491e79faa1148b8a7f455a2083b4f3dcebb6bb49a7eb67ee436507",
+  "bases.edit.invalidNumber": "1e645696b63816ed0018daf475d5bb7636dd3b2f9b3ce99a790e2598dfc3a51d",
   "bases.edit.label": "b65f5dc235a7a8ad3e283c0353d4a51a445328e47b11696a16b50a1ae38670e0",
   "bases.edit.saving": "42c17472ef8f85ad3f29c460810dfa57326e5540b44ac68ad56f436d05f2c5d1",
   "bases.edit.saved": "cac863cb7cfb57b151e1084eea68113114b263a9c067cedba1be0195bca89a87",

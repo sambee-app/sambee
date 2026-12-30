@@ -2566,6 +2566,8 @@
       "notSaved": "Non enregistré : {{column}}",
       "readOnlyFile": "{{column}} provient du fichier. Vous ne pouvez pas modifier cette valeur ici.",
       "readOnlyFormula": "{{column}} est une formule. Modifiez les propriétés qu’elle utilise.",
+      "invalidNumber": "{{column}} attend un nombre. Saisissez un nombre ou videz le champ.",
+      "invalidDate": "{{column}} : date incomplète. Saisissez toutes les parties de la date ou videz le champ.",
       "noNote": "Aucune note ne porte ce nom"
     },
     "group": {

@@ -15,7 +15,8 @@ export type LinkedFiles =
 export interface NoteIndexQueries {
   /**
    * Finds the files for a link in the stored list of the vault, without a request to the server. The candidates are exact
-   * paths in the order of the search. `null` if the list has no match.
+   * paths in the order of the search. If `target` is a path from the root of the vault, this file goes before them.
+   * `null` if the list has no match.
    */
   "find-known": {
     request: NoteLocation & { target: string | null; candidates: readonly string[] };
@@ -23,7 +24,7 @@ export interface NoteIndexQueries {
   };
   /**
    * Finds the files for a link in double brackets. It lists the vault again if the stored list has no match, or if a file
-   * from this list is missing now.
+   * from this list is missing now. Requests that arrive together share one listing.
    */
   "find-linked": { request: NoteLocation & { target: string; missing?: string }; answer: LinkedFiles };
   /** `null` if there is no vault. */

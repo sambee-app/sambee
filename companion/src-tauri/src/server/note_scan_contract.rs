@@ -77,9 +77,9 @@ impl ReadRequest {
         }
         for path in &self.paths {
             validate_path(path)?;
-            let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
-            if !is_note(path) || folder.split('/').any(|component| component.starts_with('.')) {
-                return Err("Only Markdown files outside hidden folders can be read as notes.");
+            // Hidden folders are permitted, because a vault can be in one. The listing decides what belongs to a vault.
+            if !is_note(path) {
+                return Err("Only Markdown files can be read as notes.");
             }
         }
         let distinct: std::collections::HashSet<_> = self.paths.iter().collect();
