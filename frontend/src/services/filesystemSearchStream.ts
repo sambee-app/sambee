@@ -6,6 +6,7 @@ import type {
   FilesystemSearchRecord,
   FilesystemSearchSkipReason,
 } from "./filesystemSearchContract";
+import { NdjsonError, readNdjson } from "./ndjson";
 
 type SearchTerminal = Extract<FilesystemSearchRecord, { type: "terminal" }>;
 
@@ -190,76 +191,34 @@ export async function consumeFilesystemSearchStream(
   body: ReadableStream<Uint8Array>,
   onRecord: (record: FilesystemSearchRecord) => void | Promise<void>
 ): Promise<SearchTerminal> {
-  const reader = body.getReader();
-  const decoder = new TextDecoder("utf-8", { fatal: true });
-  let buffer = new Uint8Array(0);
-  let recordBytes = 0;
   let started = false;
   let terminal: SearchTerminal | undefined;
   let maximumResults = 0;
   let receivedResults = 0;
 
-  const append = (fragment: Uint8Array) => {
-    const nextSize = recordBytes + fragment.byteLength;
-    if (nextSize > contract.limits.stream_record_bytes) {
-      throw new SearchStreamError("response_too_large", "A search response is too large. Check the source and start a new search.");
-    }
-    if (nextSize > buffer.byteLength) {
-      const enlarged = new Uint8Array(Math.min(contract.limits.stream_record_bytes, Math.max(buffer.byteLength * 2, nextSize)));
-      enlarged.set(buffer.subarray(0, recordBytes));
-      buffer = enlarged;
-    }
-    buffer.set(fragment, recordBytes);
-    recordBytes = nextSize;
-  };
-
-  const publish = async () => {
-    if (recordBytes === 0) return invalidStream();
-    let value: unknown;
-    try {
-      value = JSON.parse(decoder.decode(buffer.subarray(0, recordBytes)));
-    } catch (error) {
-      throw new SearchStreamError("invalid_data", INVALID_DATA_MESSAGE, { cause: error });
-    }
-    recordBytes = 0;
-    const record = parseRecord(value);
-    if (terminal || (record.type === "start") === started) return invalidStream();
-    if (record.type === "start") {
-      started = true;
-      maximumResults = record.limits.max_results;
-    } else if (record.type === "batch") {
-      receivedResults += record.results.length;
-      if (receivedResults > maximumResults) return invalidStream();
-    } else {
-      if (record.counts.matches !== receivedResults) return invalidStream();
-      terminal = record;
-    }
-    await onRecord(record);
-  };
-
   try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      let start = 0;
-      for (let position = 0; position < value.length; position += 1) {
-        if (value[position] !== 10) continue;
-        append(value.subarray(start, position));
-        await publish();
-        start = position + 1;
+    for await (const value of readNdjson(body, contract.limits.stream_record_bytes)) {
+      const record = parseRecord(value);
+      if (terminal || (record.type === "start") === started) return invalidStream();
+      if (record.type === "start") {
+        started = true;
+        maximumResults = record.limits.max_results;
+      } else if (record.type === "batch") {
+        receivedResults += record.results.length;
+        if (receivedResults > maximumResults) return invalidStream();
+      } else {
+        if (record.counts.matches !== receivedResults) return invalidStream();
+        terminal = record;
       }
-      append(value.subarray(start));
+      await onRecord(record);
     }
-    if (recordBytes > 0) await publish();
-    if (!terminal) {
-      throw new SearchStreamError("incomplete", "Search was interrupted before it finished. Start a new search to try again.");
-    }
-    return terminal;
   } catch (error) {
-    // An errored stream rejects cancel() with its stored error. Report the original failure.
-    await reader.cancel().catch(() => undefined);
-    throw error;
-  } finally {
-    reader.releaseLock();
+    if (!(error instanceof NdjsonError)) throw error;
+    if (error.code === "invalid") throw new SearchStreamError("invalid_data", INVALID_DATA_MESSAGE, { cause: error });
+    throw new SearchStreamError("response_too_large", "A search response is too large. Check the source and start a new search.");
   }
+  if (!terminal) {
+    throw new SearchStreamError("incomplete", "Search was interrupted before it finished. Start a new search to try again.");
+  }
+  return terminal;
 }

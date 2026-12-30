@@ -46,6 +46,7 @@ import { KeyboardShortcutsHelp } from "../KeyboardShortcutsHelp";
 import { settingsUtilityButtonSx } from "../Settings/settingsButtonStyles";
 import { getMobilePdfPixelRatio, type PdfZoomMode, usePdfPinchZoom } from "./usePdfPinchZoom";
 import { useViewerDeleteAction } from "./useViewerDeleteAction";
+import { ViewerCommandPalette } from "./ViewerCommandPalette";
 import { type SearchState, ViewerControls, ViewerFilenameBadge } from "./ViewerControls";
 import { ViewerProgressOverlay } from "./ViewerProgressOverlay";
 import { downloadViewerBlob } from "./viewerContent";
@@ -183,6 +184,7 @@ interface PdfInternalLinkTarget {
  */
 const PDFViewer: React.FC<ViewerComponentProps> = ({
   isTransitioning = false,
+  isReplacement = false,
   connectionId,
   path,
   onClose,
@@ -248,6 +250,7 @@ const PDFViewer: React.FC<ViewerComponentProps> = ({
   const [searchPanelOpen, setSearchPanelOpen] = useState(false);
   const [searchProgressDelayElapsed, setSearchProgressDelayElapsed] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
+  const [showCommands, setShowCommands] = useState(false);
   const [renderedTextLayerPage, setRenderedTextLayerPage] = useState<number | null>(null);
   const [isSwipeTransitioning, setIsSwipeTransitioning] = useState(false);
   const [{ carouselX }, carouselApi] = useSpring(() => ({ carouselX: 0 }));
@@ -1485,6 +1488,7 @@ const PDFViewer: React.FC<ViewerComponentProps> = ({
         ...COMMON_SHORTCUTS.CLOSE,
         handler: handleEscape,
       },
+      { ...VIEWER_SHORTCUTS.COMMAND_PALETTE, handler: () => setShowCommands(true) },
       // Show help
       {
         ...BROWSER_SHORTCUTS.SHOW_HELP,
@@ -1549,6 +1553,7 @@ const PDFViewer: React.FC<ViewerComponentProps> = ({
     <Dialog
       aria-busy={isTransitioning}
       open
+      transitionDuration={isReplacement ? 0 : undefined}
       onClose={handleDialogClose}
       maxWidth={false}
       fullScreen
@@ -1919,6 +1924,7 @@ const PDFViewer: React.FC<ViewerComponentProps> = ({
           )}
         </Box>
       </Box>
+      <ViewerCommandPalette open={showCommands} onClose={() => setShowCommands(false)} shortcuts={pdfShortcuts} />
       <KeyboardShortcutsHelp
         open={showHelp}
         container={viewerFullscreenContainer}

@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "vault_folder": ".obsidian",
+  "note_extension": ".md",
+  "limits": {
+    "entries": 100000,
+    "notes": 20000,
+    "read_notes": 200,
+    "note_bytes": 1048576,
+    "list_batch_files": 64,
+    "named_folders": 100,
+    "concurrent_requests": 8,
+    "update_seconds": 600,
+    "stream_record_bytes": 8388608
+  }
+}

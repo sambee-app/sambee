@@ -24,11 +24,13 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from threading import Event, get_ident
+from types import SimpleNamespace
 from unittest.mock import ANY, AsyncMock, MagicMock, call, patch
 
 import pytest
 import smbclient
 import smbclient.path
+from smbclient._io import SMBFileIO
 from smbclient._os import FileAttributes
 from smbprotocol.exceptions import AccessDenied, DeletePending, SMBOSError
 from smbprotocol.file_info import FileDispositionInformation, InfoType
@@ -36,6 +38,7 @@ from smbprotocol.header import NtStatus
 from smbprotocol.open import CreateOptions, FileInformationClass, FilePipePrinterAccessMask, SMB2SetInfoResponse
 from smbprotocol.structure import DateTimeField
 
+from app.core.file_revision import file_revision
 from app.models.file import DirectoryListing, FileInfo, FileType
 from app.services.archive.creation import normalize_archive_creation_source_modified_at
 from app.services.archive.extraction import extract_archive_to_new_paths
@@ -49,11 +52,13 @@ from app.storage.smb import (
     _resolve_native_edit_rename_destination,
 )
 from app.storage.smb_errors import (
+    FileChangedError,
     SMBMutationUncertain,
     SMBNativeEditPublicationRejected,
     SMBNativeEditPublicationUnsupported,
     SMBNativeEditTargetUnverified,
 )
+from app.storage.smb_pool import SMB_CREDIT_BYTES
 
 _LIVE_SMB_ENVIRONMENT_VARIABLES = ("TEST_SMB_HOST", "TEST_SMB_SHARE", "TEST_SMB_USERNAME", "TEST_SMB_PASSWORD")
 _LIVE_SMB_ENABLED = all(os.environ.get(name) for name in _LIVE_SMB_ENVIRONMENT_VARIABLES)
@@ -156,6 +161,36 @@ async def test_write_recreates_missing_target_and_truncates_existing_content(tmp
         target.write_bytes(b"old content longer than draft")
         assert await backend.write_file("draft.txt", io.BytesIO(b"draft")) == 5
     assert target.read_bytes() == b"draft"
+
+
+@pytest.mark.asyncio
+async def test_write_with_expected_revision_keeps_changes_of_other_programs(tmp_path) -> None:
+    target = tmp_path / "draft.txt"
+    backend = SMBBackend(host="server", share_name="share", username="user", password="pass")
+
+    async def revision() -> str | None:
+        info = await backend.get_file_info("draft.txt")
+        return file_revision(info.modified_at, info.size)
+
+    with (
+        patch("app.storage.smb.smbclient.open_file", side_effect=lambda _path, *, mode, **_kwargs: target.open(mode)),
+        patch("app.storage.smb.smbclient.stat", side_effect=lambda _path, **_kwargs: target.stat()),
+    ):
+        target.write_bytes(b"old content longer than draft")
+        loaded = await revision()
+        assert await backend.write_file("draft.txt", io.BytesIO(b"draft"), expected_revision=loaded) == 5
+        assert target.read_bytes() == b"draft"
+
+        # An older time is a change, too. This occurs after a restore from a backup.
+        loaded = await revision()
+        os.utime(target, (1_000_000_000, 1_000_000_000))
+        with pytest.raises(FileChangedError):
+            await backend.write_file("draft.txt", io.BytesIO(b"mine"), expected_revision=loaded)
+        assert target.read_bytes() == b"draft"
+
+        target.unlink()
+        assert await backend.write_file("draft.txt", io.BytesIO(b"again"), expected_revision=loaded) == 5
+        assert target.read_bytes() == b"again"
 
 
 @pytest.mark.asyncio
@@ -1269,6 +1304,35 @@ class TestFileReading:
 
         assert chunks == [b"chunk1", b"chunk2", b"chunk3"]
         mock_file.close.assert_called_once()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("reader", ["read_file", "open_download_stream"])
+    @patch("app.storage.smb.smbclient.open_file")
+    async def test_reads_do_not_reserve_more_credits_than_the_file_needs(self, mock_open, reader):
+        """A small file must not reserve the credits of a complete read chunk."""
+        size = 5 * 1024 * 1024 + 1
+        raw = MagicMock(spec=SMBFileIO)
+        raw.fd = SimpleNamespace(end_of_file=size)
+        requested = []
+
+        class File(io.BytesIO):
+            def read(self, length):
+                requested.append(length)
+                return super().read(length)
+
+        file = File(b"x" * size)
+        file.raw = raw
+        mock_open.return_value = file
+        backend = SMBBackend(host="server.local", share_name="share", username="user", password="pass")
+        with (
+            patch("app.storage.smb.get_integer_setting_value", return_value=4 * 1024 * 1024),
+            patch("app.storage.smb._SMBRandomAccessReader.get_source_fingerprint_and_size", return_value=("fingerprint", size)),
+        ):
+            stream = backend.read_file("file.md") if reader == "read_file" else (await backend.open_download_stream("file.md"))[0]
+            data = b"".join([chunk async for chunk in stream])
+
+        assert len(data) == size
+        assert requested == [4 * 1024 * 1024, 1024 * 1024 + SMB_CREDIT_BYTES, SMB_CREDIT_BYTES]
 
     @pytest.mark.asyncio
     @patch("app.storage.smb.smbclient.open_file")

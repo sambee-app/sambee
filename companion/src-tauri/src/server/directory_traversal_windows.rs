@@ -488,6 +488,17 @@ fn visit(
     }
 }
 
+/// Converts a FILETIME to seconds and nanoseconds from the Unix epoch.
+fn unix_time(filetime: i64) -> (i64, u32) {
+    let ticks = filetime - FILETIME_UNIX_EPOCH_TICKS;
+    // The remainder is below ten million, so it always fits.
+    let fraction = ticks.rem_euclid(FILETIME_TICKS_PER_SECOND) as u32;
+    (
+        ticks.div_euclid(FILETIME_TICKS_PER_SECOND),
+        fraction * FILETIME_NANOSECONDS_PER_TICK,
+    )
+}
+
 pub struct NativeRoot {
     path: PathBuf,
     binding: PathBuf,
@@ -515,7 +526,8 @@ impl NativeParent<'_> {
         let expected = native_path(parent)?.join(name);
         let file = OpenOptions::new()
             .read(true)
-            .share_mode(FILE_SHARE_READ.0)
+            // Other programs can save, rename, or delete the file while it is open here.
+            .share_mode(SCAN_SHARE_MODE.0)
             .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT.0)
             .open(self.root.parent_path(&self.relative)?.join(name))?;
         let info = attributes(&file)?;
@@ -934,17 +946,14 @@ impl NativeRoot {
                     receive(Err(TraversalIssue::ScanFailed))?;
                     return Ok(true);
                 }
-                let ticks = record.LastWriteTime - FILETIME_UNIX_EPOCH_TICKS;
-                let seconds = ticks.div_euclid(FILETIME_TICKS_PER_SECOND);
-                let nanoseconds = u32::try_from(ticks.rem_euclid(FILETIME_TICKS_PER_SECOND))
-                    .map_err(|_| IndexError::Invalid("File modification time is invalid. Retry the search."))?
-                    * FILETIME_NANOSECONDS_PER_TICK;
+                let (modified_seconds, modified_nanoseconds) = unix_time(record.LastWriteTime);
                 receive(Ok(Some(NativeSearchChild::File(
                     name,
                     NativeFileMetadata {
                         size,
-                        modified_seconds: seconds,
-                        modified_nanoseconds: nanoseconds,
+                        modified_seconds,
+                        modified_nanoseconds,
+                        created: (record.CreationTime > 0).then(|| unix_time(record.CreationTime)),
                     },
                 ))))?;
             }
@@ -980,6 +989,25 @@ mod tests {
             .iter()
             .any(|entry| matches!(entry, NativeSearchChild::File(name, metadata) if name == "match.txt" && metadata.size == 7)));
         assert_eq!(rows.len(), 2);
+    }
+
+    #[test]
+    fn other_programs_can_change_a_file_while_the_reader_has_it_open() {
+        use std::io::Read;
+
+        let temporary = tempfile::tempdir().unwrap();
+        let path = temporary.path().join("note.md");
+        std::fs::write(&path, b"old").unwrap();
+        let root = NativeRoot::open(temporary.path()).unwrap();
+        let mut file = root.open_parent("").unwrap().open_search_file("note.md").unwrap();
+
+        std::fs::write(&path, b"new").unwrap();
+        let moved = temporary.path().join("moved.md");
+        std::fs::rename(&path, &moved).unwrap();
+        std::fs::remove_file(&moved).unwrap();
+        let mut text = String::new();
+        file.read_to_string(&mut text).unwrap();
+        assert_eq!(text, "new");
     }
 
     #[test]

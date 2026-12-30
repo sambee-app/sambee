@@ -1,6 +1,9 @@
 import { type EditLockInfo, isApiError } from "../types";
+import { classifyFileFailure } from "../utils/apiErrors";
 import api, { ExpiredEditLockError } from "./api";
 import { claimEditLockRecovery, EditLockUnavailableError } from "./editLockRecovery";
+import { FileChangedError, type FileRevision, getFileRevision } from "./fileRevision";
+import { logger } from "./logger";
 import { assertLocalPreviewSupported } from "./previewPolicy";
 import type {
   ArchiveCreationOperations,
@@ -24,8 +27,13 @@ import type {
   StorageReadRequest,
   StorageRequestOptions,
   StorageTarget,
+  StorageTextWriteOptions,
+  StorageTextWriteResult,
   WriteFileRequest,
 } from "./storageContracts";
+
+/** If the server does not answer, a new session continues and shows that the file is locked. */
+const RELEASE_WAIT_LIMIT_MS = 5_000;
 
 const ARCHIVE_RECOVERY_TTL_MS = 24 * 60 * 60_000;
 
@@ -97,6 +105,8 @@ function requireEditLockContext(lockInfo: EditLockInfo): Required<Pick<EditLockI
 
 abstract class ApiStorageBackend implements StorageBackend {
   abstract readonly kind: StorageTarget["kind"];
+  /** Editors close before the server released their lock. A new session for the same file waits for this. */
+  private readonly pendingReleases = new Map<string, Promise<void>>();
 
   getCapabilities(target: ResolvedStorageTarget): StorageBackendCapabilities {
     const local = target.target.kind === "local";
@@ -130,7 +140,7 @@ abstract class ApiStorageBackend implements StorageBackend {
     const id = connectionId(location.target);
     if (location.target.kind === "local") assertLocalPreviewSupported(location.path, request, options);
     if (options?.download || request.kind === "raw") return api.getOriginalFileBlob(id, location.path, options);
-    if (request.kind === "text") return new Blob([await api.getFileContent(id, location.path)], { type: "text/plain" });
+    if (request.kind === "text") return new Blob([await api.getFileContent(id, location.path, options)], { type: "text/plain" });
     if (request.kind === "image")
       return api.getImageBlob(id, location.path, {
         ...options,
@@ -261,6 +271,9 @@ abstract class ApiStorageBackend implements StorageBackend {
       assertOwned(this.kind, item.resolvedTarget);
       if (!this.getCapabilities(item.resolvedTarget).canEditText) return { kind: "read-only" };
       const id = connectionId(item.target);
+      const releaseKey = JSON.stringify([id, item.path]);
+      const pendingRelease = this.pendingReleases.get(releaseKey);
+      if (pendingRelease) await Promise.race([pendingRelease, new Promise((resolve) => setTimeout(resolve, RELEASE_WAIT_LIMIT_MS))]);
       let recovery: Awaited<ReturnType<typeof claimEditLockRecovery>>;
       try {
         recovery = await claimEditLockRecovery(id, item.path);
@@ -293,31 +306,71 @@ abstract class ApiStorageBackend implements StorageBackend {
       }
       let lockContext = requireEditLockContext(lockInfo);
       let released = false;
+
+      let serverChecksRevision = Boolean(lockInfo.revision);
+      /** For a lock from before a reload, and for an older Companion. */
+      const readRevision = async (): Promise<FileRevision | null> => {
+        const info = await api.getFileInfo(id, item.path);
+        serverChecksRevision = Boolean(info.revision);
+        return getFileRevision(info);
+      };
+      const revision =
+        lockInfo.revision ??
+        (await readRevision().catch((error: unknown) => {
+          logger.warn("The version of the file is unknown. The editor reads the file again.", { error, connectionId: id }, "storage");
+          return null;
+        }));
+
+      const write = async (content: string, options?: StorageTextWriteOptions): Promise<StorageTextWriteResult> => {
+        const { mimeType, expectedRevision } = options ?? {};
+        if (expectedRevision && !serverChecksRevision) {
+          const current = await readRevision().catch((error: unknown) => {
+            // A save creates a deleted file again.
+            if (classifyFileFailure(error, item.path).kind === "missing") return null;
+            throw error;
+          });
+          if (current !== null && current !== expectedRevision) throw new FileChangedError(current);
+        }
+        const saved = await api.writeTextWithEditLock(id, item.path, content, lockContext, {
+          mimeType,
+          ...(expectedRevision && serverChecksRevision ? { expectedRevision } : {}),
+        });
+        return { revision: saved?.revision ?? (serverChecksRevision ? null : await readRevision().catch(() => null)) };
+      };
       return {
         kind: "acquired",
         session: {
+          revision,
           heartbeat: () => api.heartbeatEditLock(id, item.path, lockInfo),
           writeText: async (content, options) => {
             try {
-              await api.writeTextWithEditLock(id, item.path, content, lockContext, { mimeType: options?.mimeType });
+              return await write(content, options);
             } catch (error) {
               if (!(error instanceof ExpiredEditLockError) || options?.reacquireExpiredLock === false) throw error;
 
               lockInfo = await api.acquireEditLock(id, item.path);
               lockContext = requireEditLockContext(lockInfo);
               recovery.save(lockInfo);
-              await api.writeTextWithEditLock(id, item.path, content, lockContext, { mimeType: options?.mimeType });
+              return write(content, options);
             }
           },
           release: async () => {
             if (released) return;
-            try {
-              await api.releaseEditLock(id, item.path, lockInfo);
-              recovery.clear();
-              released = true;
-            } finally {
-              await recovery.release();
-            }
+            const release = (async () => {
+              try {
+                await api.releaseEditLock(id, item.path, lockInfo);
+                recovery.clear();
+                released = true;
+              } finally {
+                await recovery.release();
+              }
+            })();
+            const settled = release.catch(() => undefined);
+            this.pendingReleases.set(releaseKey, settled);
+            void settled.then(() => {
+              if (this.pendingReleases.get(releaseKey) === settled) this.pendingReleases.delete(releaseKey);
+            });
+            return release;
           },
         },
       };

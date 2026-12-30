@@ -255,6 +255,9 @@ export function WorkspaceViewer({
               mode: route.viewer?.mode ?? "view",
               onModeChange: workspace.changeMode,
               onGuardChange,
+              heading: workspace.viewerHeading,
+              onOpenFile: workspace.openLinkedFile,
+              onOpenFolder: workspace.openLinkedFolder,
             }}
             onClose={workspace.closeViewer}
             onIndexChange={(index) => workspace.changeImage(left.viewInfo ? "left" : "right", index)}

@@ -8,6 +8,19 @@ import { getCodeMirrorHorizontalInset } from "./getCodeMirrorHorizontalInset";
 import type { SourceTextEditorHandle, SourceTextEditorProps } from "./sourceTextEditorTypes";
 
 const EXTERNAL_SYNC_ANNOTATION = Annotation.define<boolean>();
+
+/** The smallest single change that makes the new text from the current one. */
+export function getChangedRange(current: string, next: string): { from: number; to: number; insert: string } {
+  // The document always uses one character for a line break.
+  const text = next.replace(/\r\n?/g, "\n");
+  const shorter = Math.min(current.length, text.length);
+  let start = 0;
+  while (start < shorter && current[start] === text[start]) start += 1;
+  let end = 0;
+  while (end < shorter - start && current[current.length - 1 - end] === text[text.length - 1 - end]) end += 1;
+  return { from: start, to: current.length - end, insert: text.slice(start, text.length - end) };
+}
+
 export const SOURCE_EDITOR_MEASURES = {
   serialize: "sambee:source-editor:serialize",
   publish: "sambee:source-editor:publish",
@@ -235,13 +248,18 @@ export const SourceTextEditor = forwardRef<SourceTextEditorHandle, SourceTextEdi
       }
 
       publishedValueRef.current = value;
-      const currentSelection = view.state.selection.main;
-      const nextAnchor = Math.min(currentSelection.anchor, value.length);
-      const nextHead = Math.min(currentSelection.head, value.length);
+
+      // A small change keeps the cursor and the scroll position at the same text.
+      const changes = getChangedRange(view.state.doc.toString(), value);
+      const movePosition = (position: number) =>
+        position >= changes.to
+          ? position + changes.insert.length - (changes.to - changes.from)
+          : Math.min(position, changes.from + changes.insert.length);
+      const { anchor, head } = view.state.selection.main;
 
       view.dispatch({
-        changes: { from: 0, to: view.state.doc.length, insert: value },
-        selection: { anchor: nextAnchor, head: nextHead },
+        changes,
+        selection: { anchor: movePosition(anchor), head: movePosition(head) },
         annotations: [EXTERNAL_SYNC_ANNOTATION.of(true), Transaction.addToHistory.of(false)],
       });
     }, [value]);

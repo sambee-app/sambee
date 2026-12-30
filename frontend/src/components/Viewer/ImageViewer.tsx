@@ -32,6 +32,7 @@ import { blurActiveToolbarControl } from "../../utils/keyboardUtils";
 import { createDisplayedShareFile, supportsNativeShare } from "../../utils/nativeShare";
 import { KeyboardShortcutsHelp } from "../KeyboardShortcutsHelp";
 import { useViewerDeleteAction } from "./useViewerDeleteAction";
+import { ViewerCommandPalette } from "./ViewerCommandPalette";
 import { ViewerControls, ViewerFilenameBadge } from "./ViewerControls";
 import { ViewerProgress } from "./ViewerNotifications";
 import { downloadViewerBlob } from "./viewerContent";
@@ -128,6 +129,7 @@ const ImageViewer: React.FC<ViewerComponentProps> = ({
   canDelete = Boolean(onDeleteRequest),
   isReadOnly = false,
   isTransitioning = false,
+  isReplacement = false,
   navigation,
   virtualSource,
   hasMoreItems = false,
@@ -146,6 +148,7 @@ const ImageViewer: React.FC<ViewerComponentProps> = ({
   const [hideControls, setHideControls] = useState(false);
   const [zoomed, setZoomed] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
+  const [showCommands, setShowCommands] = useState(false);
   const zoomRef = useRef<ZoomRef | null>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
@@ -749,6 +752,7 @@ const ImageViewer: React.FC<ViewerComponentProps> = ({
         ...COMMON_SHORTCUTS.CLOSE,
         handler: handleEscape,
       },
+      { ...VIEWER_SHORTCUTS.COMMAND_PALETTE, handler: () => setShowCommands(true) },
       {
         ...BROWSER_SHORTCUTS.SHOW_HELP,
         handler: handleShowHelp,
@@ -799,6 +803,7 @@ const ImageViewer: React.FC<ViewerComponentProps> = ({
         ref={dialogRef}
         aria-busy={isTransitioning}
         open
+        transitionDuration={isReplacement ? 0 : undefined}
         onClose={handleDialogClose}
         maxWidth={false}
         fullScreen
@@ -1072,6 +1077,7 @@ const ImageViewer: React.FC<ViewerComponentProps> = ({
         </Box>
       </Dialog>
 
+      <ViewerCommandPalette open={showCommands} onClose={() => setShowCommands(false)} shortcuts={imageShortcuts} />
       <KeyboardShortcutsHelp
         open={showHelp}
         container={viewerFullscreenContainer}

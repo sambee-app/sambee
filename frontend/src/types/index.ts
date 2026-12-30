@@ -529,6 +529,8 @@ export interface FileInfo {
   archive_entry_state?: ArchiveEntryState;
   /** Companion-only source link classification. Absent for normal and remote entries. */
   link_kind?: LocalLinkKind;
+  /** The version of the file. Only the details of a single file contain it. */
+  revision?: string | null;
   /** Client-side enrichment returned by Companion's deferred local link metadata request. */
   link_target?: LocalLinkTargetResolution;
 }
@@ -701,6 +703,8 @@ export interface EditLockInfo {
   file_path: string;
   locked_by: string;
   locked_at: string;
+  /** The version of the file. An older Companion does not send it. */
+  revision?: string | null;
 }
 
 export interface EditLockStatus {

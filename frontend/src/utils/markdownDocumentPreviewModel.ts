@@ -1,6 +1,4 @@
 import type { Element, ElementContent, Root } from "hast";
-import remarkGfm from "remark-gfm";
-import remarkParse from "remark-parse";
 import remarkRehype from "remark-rehype";
 import { unified } from "unified";
 import {
@@ -8,6 +6,7 @@ import {
   remarkRenderMarkdownTableCellLineBreaks,
 } from "../components/Viewer/markdownTableCellLineBreaks";
 import { createCodePreviewModel } from "./markdownCodePreviewModel";
+import { remarkMarkdownSyntax } from "./remarkMarkdownSyntax";
 import type { CodeBlockRequest, SyntaxRange } from "./syntaxHighlighting";
 
 export const DOCUMENT_RECORD_BATCH_ITEMS = 64;
@@ -76,8 +75,7 @@ export async function createMarkdownDocumentModel(
 ): Promise<MarkdownDocumentModel> {
   const normalizedSource = options.normalizeSource ? normalizeMarkdownTableCellLineBreaks(source) : source;
   const processor = unified()
-    .use(remarkParse)
-    .use(remarkGfm)
+    .use(remarkMarkdownSyntax)
     .use(remarkRenderMarkdownTableCellLineBreaks)
     .use(remarkRehype, { allowDangerousHtml: true });
   const tree = (await processor.run(processor.parse(normalizedSource))) as Root;

@@ -8,7 +8,6 @@ import uuid
 from collections import Counter
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
-from concurrent.futures import TimeoutError as FutureTimeout
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -42,11 +41,11 @@ from app.services.filesystem_search_admission import SearchLease
 from app.services.filesystem_search_archive import ArchiveSearchTooLarge, iter_archive_matches, read_search_entries
 from app.services.filesystem_search_matching import NameMatcher
 from app.services.filesystem_search_physical import PhysicalSearchEvent, PhysicalSearchOptions, PhysicalSearchSummary, search_physical
+from app.services.smb_source_worker import SmbSourceWorker, WorkerStopped
 from app.storage.smb import SMBBackend
 from app.utils.file_type_registry import get_mime_type
 
 logger = logging.getLogger(__name__)
-QUEUE_WAIT_SECONDS = 0.1
 AUTHORIZATION_CHECK_SECONDS = 1.0
 MAX_SEARCH_WORKERS = 16
 _search_executor = ThreadPoolExecutor(max_workers=MAX_SEARCH_WORKERS, thread_name_prefix="smb-search")
@@ -72,10 +71,6 @@ def _wire_size(size: int | None) -> int | None:
     return size if size is not None and 0 <= size <= MAX_WIRE_INTEGER else None
 
 
-class _Stopped(Exception):
-    pass
-
-
 class _ResultLimit(Exception):
     pass
 
@@ -84,7 +79,7 @@ class SearchCapacityError(RuntimeError):
     """The process cannot admit another source worker."""
 
 
-class SmbSearchWorker:
+class SmbSearchWorker(SmbSourceWorker[SearchItem | TerminalReason]):
     """Keep the admission lease until the storage worker and cleanup have finished."""
 
     def __init__(
@@ -95,23 +90,17 @@ class SmbSearchWorker:
         backend: SMBBackend,
         authorize: Callable[[], Awaitable[bool]],
     ) -> None:
+        super().__init__(backend, authorize, _search_executor, max_seconds=policy.max_seconds, queue_size=LIMITS["queued_batches"])
         self.request = request
         self.policy = policy
         self.lease = lease
-        self.backend = backend
-        self.authorize = authorize
         self.id = uuid.uuid4()
-        self.deadline = time.monotonic() + policy.max_seconds
-        self._stop = threading.Event()
         self._stop_handle = lease.stop_handle()
-        self._loop = asyncio.get_running_loop()
-        self._queue: asyncio.Queue[SearchItem | TerminalReason] = asyncio.Queue(maxsize=LIMITS["queued_batches"])
         self._summary = PhysicalSearchSummary()
         self._skips: Counter[SkipReason] = Counter()
         self._matches = 0
         self._seen: set[tuple[str, ...]] = set()
         self._matcher = NameMatcher(request.query, case_sensitive=request.case_sensitive)
-        self._task: asyncio.Future[None] | None = None
         self._source: SmbDirectoryRoot | None = None
         self._session: Mapping[str, Any] = {}
         self._capacity: threading.BoundedSemaphore | None = None
@@ -131,26 +120,8 @@ class SmbSearchWorker:
             raise
 
     def stop(self) -> None:
-        self._stop.set()
+        super().stop()
         self._stop_handle.stopping()
-
-    def _check(self) -> None:
-        if self._stop.is_set() or time.monotonic() >= self.deadline:
-            raise _Stopped()
-
-    def _put(self, item: SearchItem | TerminalReason) -> None:
-        self._check()
-        pending = asyncio.run_coroutine_threadsafe(self._queue.put(item), self._loop)
-        try:
-            while True:
-                try:
-                    pending.result(timeout=QUEUE_WAIT_SECONDS)
-                    return
-                except FutureTimeout:
-                    self._check()
-        except BaseException:
-            pending.cancel()
-            raise
 
     def _emit(self, item: SearchItem) -> None:
         target = item.target
@@ -253,26 +224,15 @@ class SmbSearchWorker:
                 )
             )
 
-    async def _execute(self) -> None:
+    def _failure(self) -> TerminalReason:
+        return "source_failure"
+
+    def _release(self) -> None:
         try:
-            async with self.backend.directory_search_context() as (source_path, session):
-                future = self._loop.run_in_executor(_search_executor, self._run, source_path, session)
-                try:
-                    await asyncio.shield(future)
-                except asyncio.CancelledError:
-                    self.stop()
-                    await asyncio.shield(future)
-                    raise
-        except Exception as error:
-            logger.error("SMB search connection failed (%s). Check source access and retry.", type(error).__name__)
-            if not self._stop.is_set():
-                await self._queue.put("source_failure")
+            self.lease.release()
         finally:
-            try:
-                self.lease.release()
-            finally:
-                if self._capacity is not None:
-                    self._capacity.release()
+            if self._capacity is not None:
+                self._capacity.release()
 
     def _run(self, source_path: str, session: Mapping[str, Any]) -> None:
         reason: TerminalReason = "complete"
@@ -304,7 +264,7 @@ class SmbSearchWorker:
                     reason = "partial_coverage"
         except _ResultLimit:
             reason = "result_limit"
-        except _Stopped:
+        except WorkerStopped:
             return
         except ArchiveSearchTooLarge:
             self._skips["archive_too_large"] += 1
@@ -333,7 +293,7 @@ class SmbSearchWorker:
                 reason = "source_failure"
         try:
             self._put(reason)
-        except _Stopped:
+        except WorkerStopped:
             pass
 
     async def _authorize_before_deadline(self) -> bool:

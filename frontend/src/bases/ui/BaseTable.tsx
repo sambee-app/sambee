@@ -1,0 +1,775 @@
+// biome-ignore-all lint/a11y/useSemanticElements: A virtualized grid positions its rows, which table elements do not support.
+// biome-ignore-all lint/a11y/useAriaPropsSupportedByRole: The rule does not evaluate the role of cells that depends on the column.
+// biome-ignore-all lint/a11y/useFocusableInteractive: The grid keeps the focus and refers to the current cell with aria-activedescendant.
+import { Box, useTheme } from "@mui/material";
+import { visuallyHidden } from "@mui/utils";
+import { defaultRangeExtractor, type Range, useVirtualizer, type VirtualItem } from "@tanstack/react-virtual";
+import {
+  type ClipboardEvent,
+  type CSSProperties,
+  forwardRef,
+  type KeyboardEvent,
+  type MouseEvent,
+  memo,
+  type PointerEvent,
+  useCallback,
+  useId,
+  useImperativeHandle,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { useTranslation } from "react-i18next";
+import { BASE_TABLE_SHORTCUTS } from "../../config/keyboardShortcuts";
+import { matchesKeyboardShortcut } from "../../hooks/useKeyboardShortcuts";
+import { useSambeeTheme } from "../../theme";
+import { formatLocalizedNumber } from "../../utils/localeFormatting";
+import { type BaseColumn, type BaseGroup, type BaseRow, type BaseSummaries, cellKey, type SortKey } from "../protocol";
+import type { CellFormatter, CellValue } from "../values";
+import { BaseCellContent, CELL_ACTION_ATTRIBUTE, type CellAction } from "./BaseCell";
+import { type AfterEdit, BaseCellEditor, editedType, toggledCheckbox } from "./BaseCellEditor";
+import { BASE_TABLE } from "./tableConstants";
+import {
+  type CellSuggestions,
+  cellSuggestions,
+  clampColumnWidth,
+  groupIndexOfItem,
+  groupKey,
+  groupPositionFor,
+  HEADER_ITEM,
+  isGroupItem,
+  type TableItems,
+  type TextMeasurer,
+} from "./tableModel";
+import { getBaseTableStyles } from "./tableStyles";
+
+export interface CellPosition {
+  /** Position in the table items, or `HEADER_ITEM`. */
+  item: number;
+  column: number;
+}
+
+export interface TableMenuRequest {
+  position: CellPosition;
+  anchor: { left: number; top: number };
+}
+
+export interface BaseTableHandle {
+  focus: () => void;
+  scrollToTop: () => void;
+  startEditing: (position: CellPosition) => void;
+}
+
+export interface BaseTableProps {
+  label: string;
+  columns: readonly BaseColumn[];
+  rows: readonly BaseRow[];
+  items: TableItems;
+  /** Number of notes, also in collapsed groups. */
+  resultCount: number;
+  groupPositions: readonly number[];
+  groups: readonly BaseGroup[] | null;
+  collapsedGroups: ReadonlySet<string>;
+  summaries: BaseSummaries;
+  sort: readonly SortKey[];
+  widths: readonly number[];
+  rowHeight: number;
+  headerHeight: number;
+  lines: number;
+  search: string;
+  format: CellFormatter;
+  measure: TextMeasurer;
+  /** Keys of cells with a failed save. See `cellKey`. */
+  failedCells: ReadonlyMap<string, unknown>;
+  active: CellPosition;
+  /** Tapping a row opens its details instead of selecting a cell. */
+  opensRowOnTap: boolean;
+  onActiveChange: (position: CellPosition) => void;
+  onSort: (columnId: string, add: boolean) => void;
+  onToggleGroup: (key: string) => void;
+  onOpenRow: (row: BaseRow) => void;
+  onShowRow: (row: BaseRow) => void;
+  onFollowLink: (target: string) => void;
+  onEdit: (row: BaseRow, column: number, value: CellValue) => void;
+  onEditRefused: (column: BaseColumn) => void;
+  onUndo: () => void;
+  onResize: (columnId: string, width: number) => void;
+  onFitColumn: (columnId: string) => void;
+  onMenu: (request: TableMenuRequest) => void;
+}
+
+export const isEditableColumn = (column: BaseColumn): boolean => column.source === "note";
+
+const EXPAND_PATH = "M7 10l5 5 5-5z";
+const SORT_PATH = "M4 12l1.41 1.41L11 7.83V20h2V7.83l5.58 5.59L20 12l-8-8z";
+
+const cellClass = (column: BaseColumn, index: number, ...states: (string | false)[]) =>
+  ["base-cell", `base-cell-${index === 0 ? "name" : column.type}`, index === 0 && "base-cell-sticky", ...states].filter(Boolean).join(" ");
+
+/** The first column is always visible. The other columns come from the virtualizer, which starts after the first column. */
+interface ColumnSlot {
+  index: number;
+  style: CSSProperties;
+}
+
+function useColumnSlots(widths: readonly number[], virtualColumns: readonly VirtualItem[]): readonly ColumnSlot[] {
+  return useMemo(() => {
+    const nameWidth = widths[0] ?? 0;
+    return [
+      { index: 0, style: { width: nameWidth } },
+      ...virtualColumns.map(({ index, start, size }) => ({
+        index: index + 1,
+        style: { width: size, insetInlineStart: nameWidth + start },
+      })),
+    ];
+  }, [virtualColumns, widths]);
+}
+
+interface EditingState extends CellPosition {
+  suggestions: CellSuggestions;
+}
+
+interface BodyRowProps {
+  id: string;
+  row: BaseRow;
+  item: number;
+  rowIndex: number;
+  level: number | undefined;
+  top: number;
+  height: number;
+  lines: number;
+  columns: readonly BaseColumn[];
+  slots: readonly ColumnSlot[];
+  widths: readonly number[];
+  activeColumn: number | null;
+  editing: EditingState | null;
+  failedCells: ReadonlyMap<string, unknown>;
+  search: string;
+  format: CellFormatter;
+  measure: TextMeasurer;
+  onCommit: (value: CellValue, after: AfterEdit) => void;
+  onCancel: () => void;
+}
+
+const BodyRow = memo(function BodyRow({
+  id,
+  row,
+  item,
+  rowIndex,
+  level,
+  top,
+  height,
+  lines,
+  columns,
+  slots,
+  widths,
+  activeColumn,
+  editing,
+  failedCells,
+  search,
+  format,
+  measure,
+  onCommit,
+  onCancel,
+}: BodyRowProps) {
+  return (
+    <div
+      role="row"
+      aria-rowindex={rowIndex}
+      aria-level={level}
+      className={["base-row", activeColumn !== null && "base-row-active", editing && "base-row-editing", lines > 1 && "base-tall"]
+        .filter(Boolean)
+        .join(" ")}
+      style={{ top, height, width: "100%" }}
+    >
+      {slots.map(({ index, style }) => {
+        const column = columns[index];
+        if (!column) return null;
+        const value = row.cells[index] ?? null;
+        const isActive = activeColumn === index;
+        const isEditing = editing?.column === index;
+        const isFailed = failedCells.size > 0 && failedCells.has(cellKey(row.id, column.id));
+        const editable = isEditableColumn(column);
+        return (
+          <div
+            key={column.id}
+            id={`${id}-${item}-${index}`}
+            role={index === 0 ? "rowheader" : "gridcell"}
+            aria-colindex={index + 1}
+            aria-readonly={!editable}
+            aria-invalid={isFailed || undefined}
+            data-item={item}
+            data-column={index}
+            className={cellClass(
+              column,
+              index,
+              isActive && "base-cell-active",
+              isEditing && "base-cell-editing",
+              isFailed && "base-cell-failed"
+            )}
+            style={style}
+          >
+            {isEditing ? (
+              <div className="base-editor" style={{ minHeight: height }}>
+                <BaseCellEditor column={column} value={value} suggestions={editing.suggestions} onCommit={onCommit} onCancel={onCancel} />
+              </div>
+            ) : (
+              <BaseCellContent
+                value={value}
+                isName={index === 0}
+                width={widths[index] ?? 0}
+                lines={lines}
+                search={search}
+                format={format}
+                measure={measure}
+              />
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+});
+
+/** Group titles show only the value, because the summaries of the complete table show the label in the same column. */
+function SummaryValue({
+  summaries,
+  column,
+  format,
+  hideLabel = false,
+}: {
+  summaries: BaseSummaries;
+  column: BaseColumn;
+  format: CellFormatter;
+  hideLabel?: boolean;
+}) {
+  const { t } = useTranslation();
+  const summary = summaries[column.id];
+  if (!summary) return null;
+  const label = t(`bases.summary.${summary.kind}`);
+  const value = format(summary.value);
+  return (
+    <>
+      {hideLabel ? <span style={visuallyHidden}>{label}</span> : <span className="base-text base-summary-label">{label}</span>}
+      <span className="base-text base-summary-value" title={`${label} ${value}`}>
+        {value}
+      </span>
+    </>
+  );
+}
+
+function closestCell(target: EventTarget | null): CellPosition | null {
+  const cell = target instanceof Element ? target.closest<HTMLElement>("[data-item][data-column]") : null;
+  if (!cell) return null;
+  return { item: Number(cell.dataset["item"]), column: Number(cell.dataset["column"]) };
+}
+
+const clickedAction = (target: EventTarget | null): CellAction | null =>
+  target instanceof Element
+    ? ((target.closest(`[${CELL_ACTION_ATTRIBUTE}]`)?.getAttribute(CELL_ACTION_ATTRIBUTE) as CellAction | undefined) ?? null)
+    : null;
+
+/**
+ * The table follows the ARIA grid pattern. The focus stays on the grid, and `aria-activedescendant`
+ * points to the current cell. Thus, scrolling can remove rows from the page without losing the focus.
+ */
+export const BaseTable = forwardRef<BaseTableHandle, BaseTableProps>(function BaseTable(props, ref) {
+  const {
+    label,
+    columns,
+    rows,
+    items,
+    resultCount,
+    groupPositions,
+    groups,
+    collapsedGroups,
+    summaries,
+    sort,
+    widths,
+    rowHeight,
+    headerHeight,
+    lines,
+    search,
+    format,
+    measure,
+    failedCells,
+    active,
+    opensRowOnTap,
+  } = props;
+  const { t, i18n } = useTranslation();
+  const theme = useTheme();
+  const { currentTheme } = useSambeeTheme();
+  const id = useId();
+  const gridRef = useRef<HTMLDivElement>(null);
+  const [editing, setEditing] = useState<EditingState | null>(null);
+  const styles = useMemo(() => getBaseTableStyles(theme, currentTheme), [theme, currentTheme]);
+  const isRtl = i18n.dir() === "rtl";
+  const nameWidth = widths[0] ?? 0;
+  const hasSummaries = Object.keys(summaries).length > 0;
+  const summaryHeight = hasSummaries ? headerHeight : 0;
+
+  const stickyGroupRef = useRef<number | null>(null);
+  const rowVirtualizer = useVirtualizer({
+    count: items.length,
+    getScrollElement: () => gridRef.current,
+    estimateSize: () => rowHeight,
+    overscan: BASE_TABLE.ROW_OVERSCAN,
+    // The header and the summaries cover the edges of the scroll area.
+    scrollPaddingStart: groups ? rowHeight : 0,
+    scrollPaddingEnd: headerHeight + summaryHeight,
+    rangeExtractor: useCallback(
+      (range: Range) => {
+        stickyGroupRef.current = groupPositionFor(groupPositions, range.startIndex);
+        // Keep the current cell in the page, because the focused grid refers to it.
+        const extra = [stickyGroupRef.current, active.item].filter(
+          (item): item is number => item !== null && item >= 0 && item < range.count
+        );
+        return [...new Set([...extra, ...defaultRangeExtractor(range)])].sort((left, right) => left - right);
+      },
+      [groupPositions, active.item]
+    ),
+  });
+  const columnVirtualizer = useVirtualizer({
+    horizontal: true,
+    isRtl,
+    count: Math.max(columns.length - 1, 0),
+    getScrollElement: () => gridRef.current,
+    estimateSize: (index) => widths[index + 1] ?? BASE_TABLE.MIN_COLUMN_WIDTH_PX,
+    overscan: BASE_TABLE.COLUMN_OVERSCAN,
+    scrollPaddingEnd: nameWidth,
+    rangeExtractor: useCallback(
+      (range: Range) => {
+        const current = active.column - 1;
+        const visible = defaultRangeExtractor(range);
+        return current < 0 || current >= range.count || visible.includes(current)
+          ? visible
+          : [...visible, current].sort((left, right) => left - right);
+      },
+      [active.column]
+    ),
+  });
+  // biome-ignore lint/correctness/useExhaustiveDependencies: The virtualizers keep old sizes until they measure again.
+  useLayoutEffect(() => {
+    rowVirtualizer.measure();
+  }, [rowHeight, rowVirtualizer]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: The virtualizers keep old sizes until they measure again.
+  useLayoutEffect(() => {
+    columnVirtualizer.measure();
+  }, [widths, columnVirtualizer]);
+
+  const slots = useColumnSlots(widths, columnVirtualizer.getVirtualItems());
+  const totalWidth = nameWidth + columnVirtualizer.getTotalSize();
+
+  const scrollToCell = useCallback(
+    ({ item, column }: CellPosition) => {
+      if (item >= 0) rowVirtualizer.scrollToIndex(item, { align: "auto" });
+      if (column > 0) columnVirtualizer.scrollToIndex(column - 1, { align: "auto" });
+    },
+    [rowVirtualizer, columnVirtualizer]
+  );
+
+  const rowAt = useCallback(
+    (item: number): BaseRow | null => {
+      const value = items[item];
+      return value === undefined || isGroupItem(value) ? null : (rows[value] ?? null);
+    },
+    [items, rows]
+  );
+
+  const moveTo = (item: number, column: number) => {
+    const next = {
+      item: Math.min(Math.max(item, HEADER_ITEM), items.length - 1),
+      column: Math.min(Math.max(column, 0), columns.length - 1),
+    };
+    props.onActiveChange(next);
+    scrollToCell(next);
+  };
+
+  const startEditing = (position: CellPosition) => {
+    const row = rowAt(position.item);
+    const column = columns[position.column];
+    if (!row || !column) return;
+    if (!isEditableColumn(column)) {
+      props.onEditRefused(column);
+      return;
+    }
+    const value = row.cells[position.column] ?? null;
+    const toggled = toggledCheckbox(column, value);
+    if (toggled) {
+      props.onEdit(row, position.column, toggled);
+      return;
+    }
+    props.onActiveChange(position);
+    scrollToCell(position);
+    setEditing({ ...position, suggestions: cellSuggestions(rows, position.column, editedType(column, value)) });
+  };
+
+  const commitEdit = (value: CellValue, after: AfterEdit) => {
+    if (!editing) return;
+    const row = rowAt(editing.item);
+    setEditing(null);
+    gridRef.current?.focus({ preventScroll: true });
+    if (row) props.onEdit(row, editing.column, value);
+    if (after === "next") {
+      const isLast = editing.column === columns.length - 1;
+      moveTo(isLast ? editing.item + 1 : editing.item, isLast ? 0 : editing.column + 1);
+    }
+  };
+  const cancelEdit = () => {
+    setEditing(null);
+    gridRef.current?.focus({ preventScroll: true });
+  };
+
+  // Stable callbacks let the rows skip a render while the user scrolls.
+  const latest = useRef({ commitEdit, cancelEdit });
+  latest.current = { commitEdit, cancelEdit };
+  const handleCommit = useCallback((value: CellValue, after: AfterEdit) => latest.current.commitEdit(value, after), []);
+  const handleCancel = useCallback(() => latest.current.cancelEdit(), []);
+
+  useImperativeHandle(ref, () => ({
+    focus: () => gridRef.current?.focus({ preventScroll: true }),
+    scrollToTop: () => rowVirtualizer.scrollToOffset(0),
+    startEditing,
+  }));
+
+  const toggleGroup = (item: number) => {
+    const group = groups?.[groupIndexOfItem(items[item] ?? 0)];
+    if (group) props.onToggleGroup(groupKey(group.value));
+  };
+  const isCollapsed = (item: number) => {
+    const group = groups?.[groupIndexOfItem(items[item] ?? 0)];
+    return group !== undefined && collapsedGroups.has(groupKey(group.value));
+  };
+  const isGroupAt = (item: number) => item >= 0 && isGroupItem(items[item] ?? 0);
+
+  const activate = (position: CellPosition) => {
+    if (position.item === HEADER_ITEM) {
+      const column = columns[position.column];
+      if (column) props.onSort(column.id, false);
+      return;
+    }
+    if (isGroupAt(position.item)) return toggleGroup(position.item);
+    const row = rowAt(position.item);
+    if (!row) return;
+    const value = row.cells[position.column] ?? null;
+    if (position.column === 0) props.onOpenRow(row);
+    else if (value?.type === "link" && value.target !== null) props.onFollowLink(value.target);
+    else startEditing(position);
+  };
+
+  const openMenuAtCell = (position: CellPosition) => {
+    const cell = document.getElementById(position.item === HEADER_ITEM ? `${id}-header-${position.column}` : cellId(position));
+    const rect = cell?.getBoundingClientRect();
+    if (rect) props.onMenu({ position, anchor: { left: isRtl ? rect.right : rect.left, top: rect.bottom } });
+  };
+  const cellId = ({ item, column }: CellPosition) => (isGroupAt(item) ? `${id}-${item}` : `${id}-${item}-${column}`);
+
+  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (editing || event.target !== event.currentTarget) return;
+    const { item, column } = active;
+    const pageItems = Math.max(
+      1,
+      Math.floor((event.currentTarget.clientHeight - headerHeight - summaryHeight) / rowHeight) - (groups ? 2 : 1)
+    );
+    const native = event.nativeEvent;
+    const forward = isRtl ? -1 : 1;
+    const keys = BASE_TABLE_SHORTCUTS;
+    const moveSideways = (step: number) => {
+      if (!isGroupAt(item)) return moveTo(item, column + step);
+      if (isCollapsed(item) === step > 0) toggleGroup(item);
+    };
+    const actions: readonly [Parameters<typeof matchesKeyboardShortcut>[1], () => void][] = [
+      [keys.NEXT_ROW, () => moveTo(item + 1, column)],
+      [keys.PREVIOUS_ROW, () => moveTo(item - 1, column)],
+      [keys.RIGHT_CELL, () => moveSideways(forward)],
+      [keys.LEFT_CELL, () => moveSideways(-forward)],
+      [keys.FIRST_CELL, () => moveTo(item, 0)],
+      [keys.LAST_CELL, () => moveTo(item, columns.length - 1)],
+      [keys.FIRST_ROW, () => moveTo(0, column)],
+      [keys.LAST_ROW, () => moveTo(items.length - 1, column)],
+      [keys.PAGE_DOWN, () => moveTo(item + pageItems, column)],
+      [keys.PAGE_UP, () => moveTo(Math.max(item - pageItems, 0), column)],
+      [keys.OPEN, () => activate(active)],
+      [keys.ADD_SORT, () => item === HEADER_ITEM && columns[column] && props.onSort(columns[column].id, true)],
+      [keys.EDIT_CELL, () => startEditing(active)],
+      [keys.TOGGLE_CHECKBOX, () => (isGroupAt(item) ? toggleGroup(item) : columns[column]?.type === "checkbox" && startEditing(active))],
+      [keys.UNDO_EDIT, props.onUndo],
+      [keys.OPEN_MENU, () => openMenuAtCell(active)],
+      [keys.OPEN_MENU_KEY, () => openMenuAtCell(active)],
+    ];
+    const action = actions.find(([shortcut]) => matchesKeyboardShortcut(native, shortcut));
+    if (!action) return;
+    event.preventDefault();
+    event.stopPropagation();
+    action[1]();
+  };
+
+  const handleClick = (event: MouseEvent<HTMLDivElement>) => {
+    const position = closestCell(event.target);
+    if (!position || (editing && editing.item === position.item && editing.column === position.column)) return;
+    if (position.item === HEADER_ITEM) {
+      const column = columns[position.column];
+      props.onActiveChange(position);
+      if (column) props.onSort(column.id, event.shiftKey);
+      return;
+    }
+    if (isGroupAt(position.item)) {
+      props.onActiveChange(position);
+      toggleGroup(position.item);
+      return;
+    }
+    const row = rowAt(position.item);
+    if (!row) return;
+    props.onActiveChange(position);
+    if (opensRowOnTap) return props.onShowRow(row);
+    switch (clickedAction(event.target)) {
+      case "open":
+        return props.onOpenRow(row);
+      case "follow":
+        return activate(position);
+      case "toggle":
+        return startEditing(position);
+    }
+  };
+
+  const handleDoubleClick = (event: MouseEvent<HTMLDivElement>) => {
+    const position = closestCell(event.target);
+    if (editing || opensRowOnTap || !position || position.item === HEADER_ITEM || isGroupAt(position.item) || clickedAction(event.target)) {
+      return;
+    }
+    startEditing(position);
+  };
+
+  const handleContextMenu = (event: MouseEvent<HTMLDivElement>) => {
+    const position = closestCell(event.target);
+    if (editing || !position || isGroupAt(position.item)) return;
+    event.preventDefault();
+    props.onActiveChange(position);
+    props.onMenu({ position, anchor: { left: event.clientX, top: event.clientY } });
+  };
+
+  const handleCopy = (event: ClipboardEvent<HTMLDivElement>) => {
+    const value = rowAt(active.item)?.cells[active.column];
+    if (editing || value === undefined) return;
+    event.preventDefault();
+    event.clipboardData.setData("text/plain", format(value));
+  };
+
+  /** The full text is in a tooltip only if the cell cuts it. */
+  const handlePointerOver = (event: PointerEvent<HTMLDivElement>) => {
+    const text = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-cut-text]") : null;
+    if (!text || (text.title && !text.dataset["cutTitle"])) return;
+    const isCut = text.scrollWidth > text.clientWidth || text.scrollHeight > text.clientHeight + 1;
+    text.title = isCut ? (text.textContent ?? "") : "";
+    text.dataset["cutTitle"] = "true";
+  };
+
+  const resize = useColumnResize(isRtl, props.onResize);
+
+  const rowCount = items.length + 1 + (hasSummaries ? 1 : 0);
+  const virtualRows = rowVirtualizer.getVirtualItems();
+  const stickyGroup = stickyGroupRef.current;
+
+  return (
+    <Box
+      ref={gridRef}
+      role={groups ? "treegrid" : "grid"}
+      tabIndex={0}
+      dir={i18n.dir()}
+      aria-label={label}
+      aria-rowcount={rowCount}
+      aria-colcount={columns.length}
+      aria-activedescendant={active.item === HEADER_ITEM ? `${id}-header-${active.column}` : items.length > 0 ? cellId(active) : undefined}
+      className={opensRowOnTap ? "base-compact" : undefined}
+      sx={styles}
+      style={{ "--base-lines": lines } as CSSProperties}
+      onKeyDown={handleKeyDown}
+      onClick={handleClick}
+      onDoubleClick={handleDoubleClick}
+      onContextMenu={handleContextMenu}
+      onCopy={handleCopy}
+      onPointerOver={handlePointerOver}
+    >
+      <div className="base-header" role="row" aria-rowindex={1} style={{ height: headerHeight, width: totalWidth }}>
+        {slots.map(({ index, style }) => {
+          const column = columns[index];
+          if (!column) return null;
+          const sortIndex = sort.findIndex((key) => key.columnId === column.id);
+          const sortKey = sort[sortIndex];
+          return (
+            <div
+              key={column.id}
+              id={`${id}-header-${index}`}
+              role="columnheader"
+              aria-colindex={index + 1}
+              aria-sort={sortKey ? (sortKey.descending ? "descending" : "ascending") : undefined}
+              data-item={HEADER_ITEM}
+              data-column={index}
+              className={cellClass(column, index, active.item === HEADER_ITEM && active.column === index && "base-cell-active")}
+              style={style}
+            >
+              <span className="base-text" data-cut-text>
+                {column.label}
+              </span>
+              {sortKey && (
+                <svg className={sortKey.descending ? "base-sort base-sort-descending" : "base-sort"} viewBox="0 0 24 24" aria-hidden="true">
+                  <path d={SORT_PATH} />
+                </svg>
+              )}
+              {sortKey && sort.length > 1 && (
+                <span className="base-sort-order" aria-hidden="true">
+                  {sortIndex + 1}
+                </span>
+              )}
+              <span
+                className={resize.columnId === column.id ? "base-resize base-resizing" : "base-resize"}
+                aria-hidden="true"
+                onPointerDown={(event) => resize.start(event, column.id, widths[index] ?? 0)}
+                onClick={(event) => event.stopPropagation()}
+                onDoubleClick={(event) => {
+                  event.stopPropagation();
+                  props.onFitColumn(column.id);
+                }}
+              />
+            </div>
+          );
+        })}
+      </div>
+
+      <div className="base-body" role="rowgroup" style={{ height: rowVirtualizer.getTotalSize(), width: totalWidth }}>
+        {virtualRows.map(({ index: item, start }) => {
+          const value = items[item];
+          if (value === undefined) return null;
+          if (isGroupItem(value)) {
+            const group = groups?.[groupIndexOfItem(value)];
+            if (!group) return null;
+            const collapsed = collapsedGroups.has(groupKey(group.value));
+            const isSticky = item === stickyGroup;
+            const isActive = active.item === item;
+            return (
+              <div
+                key={`group-${groupKey(group.value)}`}
+                id={`${id}-${item}`}
+                role="row"
+                aria-rowindex={item + 2}
+                aria-level={1}
+                aria-expanded={!collapsed}
+                data-item={item}
+                data-column={0}
+                className={isSticky ? "base-row base-group base-group-sticky" : "base-row base-group"}
+                style={{ top: isSticky ? headerHeight : start, height: rowHeight, width: "100%" }}
+              >
+                {slots.map(({ index, style }) => {
+                  const column = columns[index];
+                  if (!column) return null;
+                  return (
+                    <div
+                      key={column.id}
+                      role={index === 0 ? "rowheader" : "gridcell"}
+                      aria-colindex={index + 1}
+                      className={cellClass(column, index, isActive && index === 0 && "base-cell-active")}
+                      style={style}
+                    >
+                      {index === 0 ? (
+                        <span className={collapsed ? "base-group-title base-group-collapsed" : "base-group-title"}>
+                          <svg viewBox="0 0 24 24" aria-hidden="true">
+                            <path d={EXPAND_PATH} />
+                          </svg>
+                          <span className="base-text" data-cut-text>
+                            {format(group.value) || t("bases.group.empty")}
+                          </span>
+                          <span className="base-group-count">{formatLocalizedNumber(group.count)}</span>
+                        </span>
+                      ) : (
+                        <SummaryValue summaries={group.summaries} column={column} format={format} hideLabel />
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            );
+          }
+          const row = rows[value];
+          if (!row) return null;
+          return (
+            <BodyRow
+              key={row.id}
+              id={id}
+              row={row}
+              item={item}
+              rowIndex={item + 2}
+              level={groups ? 2 : undefined}
+              top={start}
+              height={rowHeight}
+              lines={lines}
+              columns={columns}
+              slots={slots}
+              widths={widths}
+              activeColumn={active.item === item ? active.column : null}
+              editing={editing?.item === item ? editing : null}
+              failedCells={failedCells}
+              search={search}
+              format={format}
+              measure={measure}
+              onCommit={handleCommit}
+              onCancel={handleCancel}
+            />
+          );
+        })}
+      </div>
+
+      {hasSummaries && (
+        <div className="base-summaries" role="row" aria-rowindex={rowCount} style={{ height: summaryHeight, width: totalWidth }}>
+          {slots.map(({ index, style }) => {
+            const column = columns[index];
+            return column ? (
+              <div
+                key={column.id}
+                role={index === 0 ? "rowheader" : "gridcell"}
+                aria-colindex={index + 1}
+                className={cellClass(column, index)}
+                style={style}
+              >
+                {index === 0 ? (
+                  <span className="base-text">
+                    {t("bases.notes", { count: resultCount, countText: formatLocalizedNumber(resultCount) })}
+                  </span>
+                ) : (
+                  <SummaryValue summaries={summaries} column={column} format={format} />
+                )}
+              </div>
+            ) : null;
+          })}
+        </div>
+      )}
+    </Box>
+  );
+});
+
+function useColumnResize(isRtl: boolean, onResize: (columnId: string, width: number) => void) {
+  const [columnId, setColumnId] = useState<string | null>(null);
+  const start = (event: PointerEvent<HTMLElement>, id: string, startWidth: number) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const handle = event.currentTarget;
+    const startX = event.clientX;
+    handle.setPointerCapture(event.pointerId);
+    setColumnId(id);
+    const move = (moved: globalThis.PointerEvent) => {
+      const distance = (moved.clientX - startX) * (isRtl ? -1 : 1);
+      onResize(id, clampColumnWidth(startWidth + distance));
+    };
+    const stop = () => {
+      handle.removeEventListener("pointermove", move);
+      handle.removeEventListener("pointerup", stop);
+      handle.removeEventListener("pointercancel", stop);
+      setColumnId(null);
+    };
+    handle.addEventListener("pointermove", move);
+    handle.addEventListener("pointerup", stop);
+    handle.addEventListener("pointercancel", stop);
+  };
+  return { columnId, start };
+}

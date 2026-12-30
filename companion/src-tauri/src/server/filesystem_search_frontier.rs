@@ -16,13 +16,27 @@ pub struct PendingDirectory {
     cost: usize,
 }
 
-#[derive(Default)]
 pub struct SearchFrontier {
     pending: VecDeque<PendingDirectory>,
     bytes: usize,
+    maximum_bytes: usize,
+}
+
+impl Default for SearchFrontier {
+    fn default() -> Self {
+        Self::with_maximum(limits().pending_directory_bytes)
+    }
 }
 
 impl SearchFrontier {
+    pub fn with_maximum(maximum_bytes: usize) -> Self {
+        Self {
+            pending: VecDeque::new(),
+            bytes: 0,
+            maximum_bytes,
+        }
+    }
+
     pub fn enqueue(&mut self, path: String, expected_id: Option<Vec<u8>>) -> Result<(), FrontierError> {
         if !path.is_empty() && super::directory_index::validate_directory_path(&path).is_err() {
             return Err(FrontierError::InvalidPath);
@@ -32,7 +46,7 @@ impl SearchFrontier {
             .checked_add(expected_id.as_ref().map_or(0, Vec::len))
             .and_then(|bytes| bytes.checked_add(limits().pending_directory_entry_bytes))
             .ok_or(FrontierError::Full)?;
-        if cost > limits().pending_directory_bytes.saturating_sub(self.bytes) {
+        if cost > self.maximum_bytes.saturating_sub(self.bytes) {
             return Err(FrontierError::Full);
         }
         self.pending.push_back(PendingDirectory { path, expected_id, cost });

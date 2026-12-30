@@ -1,4 +1,5 @@
 import axios, { type AxiosError, type AxiosInstance, type AxiosRequestConfig } from "axios";
+import type { NoteScanRoute } from "../bases/noteScan";
 import type { ThemeConfig } from "../theme/types";
 import type {
   AboutSettings,
@@ -116,6 +117,7 @@ import {
   VERIFIED_DELETE_UNCERTAIN_CODES,
 } from "./crossBackendTransferContract";
 import { snapshotRegisteredDrafts } from "./draftRecovery";
+import { FILE_CHANGED_CODE, FILE_REVISION_HEADER, FileChangedError, type FileRevision } from "./fileRevision";
 import { COMPANION_SEARCH_UPDATE_REQUIRED, type FilesystemSearchRecord, type FilesystemSearchRequest } from "./filesystemSearchContract";
 import { consumeFilesystemSearchStream } from "./filesystemSearchStream";
 import { logger } from "./logger";
@@ -132,6 +134,8 @@ import {
   type ContentTransferResult,
   ExpiredEditLockError,
   type StorageDispatchOptions,
+  type StorageRequestOptions,
+  type StorageTextWriteResult,
   type TargetResolutionPolicy,
 } from "./storageContracts";
 
@@ -404,14 +408,17 @@ class TransferTiming {
 
 const EXPIRED_EDIT_LOCK_CODE = "edit_lock_lost";
 
-function isExpiredEditLockResponse(status: number | undefined, body: string): boolean {
-  if (status !== 404 && status !== 403) return false;
+function hasErrorCode(body: string, code: string): boolean {
   try {
     const response = JSON.parse(body) as { code?: unknown; detail?: { code?: unknown } };
-    return response.code === EXPIRED_EDIT_LOCK_CODE || response.detail?.code === EXPIRED_EDIT_LOCK_CODE;
+    return response.code === code || response.detail?.code === code;
   } catch {
     return false;
   }
+}
+
+function isExpiredEditLockResponse(status: number | undefined, body: string): boolean {
+  return (status === 404 || status === 403) && hasErrorCode(body, EXPIRED_EDIT_LOCK_CODE);
 }
 
 const CONNECTIONS_API_BASE = "/connections";
@@ -3455,6 +3462,20 @@ class ApiService {
     return token ? { Authorization: `Bearer ${token}` } : {};
   }
 
+  /** The address and headers for a request that a worker sends, because only this class can sign requests. */
+  async prepareNoteScanRequest(connectionId: string, route: NoteScanRoute): Promise<{ url: string; headers: Record<string, string> }> {
+    const url = `${getBaseUrl(connectionId)}/browse/${encodeURIComponent(getBrowseSegment(connectionId))}/${route}/v1`;
+    let headers: Record<string, string>;
+    if (isLocalDrive(connectionId)) {
+      headers = await this.buildCompanionHeaders("POST", url);
+    } else {
+      const credentials = await getRequestCredentials(authSession.getIdentity().epoch);
+      if (!credentials) throw new Error("The session ended. Sign in again to read notes.");
+      headers = this.getCredentialHeaders(credentials);
+    }
+    return { url: new URL(url, window.location.href).href, headers };
+  }
+
   async startFilesystemSearch(
     request: FilesystemSearchRequest,
     signal: AbortSignal,
@@ -3553,7 +3574,7 @@ class ApiService {
     blob: Blob,
     filename: string,
     params?: Record<string, string>
-  ): Promise<void> {
+  ): Promise<Response> {
     const baseUrl = getBaseUrl(connectionId);
     const segment = getBrowseSegment(connectionId);
     const url = `${baseUrl}/browse/${segment}/upload?path=${encodeURIComponent(destPath)}`;
@@ -3581,6 +3602,7 @@ class ApiService {
       if (isExpiredEditLockResponse(response.status, text)) {
         throw new ExpiredEditLockError();
       }
+      if (hasErrorCode(text, FILE_CHANGED_CODE)) throw new FileChangedError();
       if (params?.["editor_operation_id"]) {
         const { normalizePhysicalFileFailure } = await import("../utils/apiErrors");
         throw await normalizePhysicalFileFailure(
@@ -3596,6 +3618,7 @@ class ApiService {
       }
       throw new Error(`Upload failed (${response.status}): ${text}`);
     }
+    return response;
   }
 
   async writeFile(connectionId: string, destinationPath: string, content: Blob, filename: string): Promise<void> {
@@ -3790,14 +3813,21 @@ class ApiService {
     setTimeout(() => URL.revokeObjectURL(blobUrl), 0);
   }
 
-  async getFileContent(connectionId: string, path: string): Promise<string> {
+  async getFileContent(
+    connectionId: string,
+    path: string,
+    options: Pick<StorageRequestOptions, "signal" | "onRevision"> = {}
+  ): Promise<string> {
     const segment = getBrowseSegment(connectionId);
     const { client, extraConfig } = await this.getClientConfig(connectionId);
     const response = await client.get(`/viewer/${segment}/file`, {
       ...extraConfig,
       params: { path },
       responseType: "text",
+      ...(options.signal ? { signal: options.signal } : {}),
     });
+    const revision: unknown = response.headers?.[FILE_REVISION_HEADER];
+    if (typeof revision === "string" && revision) options.onRevision?.(revision);
     return response.data;
   }
 
@@ -3818,15 +3848,23 @@ class ApiService {
     path: string,
     content: string,
     lockInfo: Required<Pick<EditLockInfo, "lock_id" | "lock_capability" | "operation_id">>,
-    options: { filename?: string; mimeType?: string } = {}
-  ): Promise<void> {
+    options: { filename?: string; mimeType?: string; expectedRevision?: FileRevision | null } = {}
+  ): Promise<StorageTextWriteResult> {
     const filename = options.filename ?? path.split("/").pop() ?? path;
     const mimeType = options.mimeType ?? "text/plain;charset=utf-8";
-    await this.uploadFileBlob(connectionId, path, new Blob([content], { type: mimeType }), filename, {
+    const response = await this.uploadFileBlob(connectionId, path, new Blob([content], { type: mimeType }), filename, {
       editor_lock_id: lockInfo.lock_id,
       editor_lock_capability: lockInfo.lock_capability,
       editor_operation_id: lockInfo.operation_id,
+      ...(options.expectedRevision ? { expected_revision: options.expectedRevision } : {}),
     });
+    try {
+      const saved = (await response.json()) as { revision?: unknown };
+      return { revision: typeof saved.revision === "string" ? saved.revision : null };
+    } catch (error) {
+      logger.warn("The file is saved, but its new version is unknown.", { error }, "api");
+      return { revision: null };
+    }
   }
 
   async acquireEditLock(connectionId: string, path: string, _sessionId?: string): Promise<EditLockInfo> {

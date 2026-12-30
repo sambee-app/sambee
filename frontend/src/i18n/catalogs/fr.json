@@ -154,6 +154,7 @@
       },
       "conflictTitle": "Fichier modifié",
       "conflictDescription": "Le fichier enregistré diffère de la version sur laquelle repose votre brouillon. Choisissez le contenu à conserver dans l’éditeur. Si vous conservez le brouillon, il ne sera enregistré que lorsque vous choisirez « Enregistrer ».",
+      "changedOutside": "Un autre programme a modifié ce fichier. Lors de l’enregistrement, vous pourrez choisir la version à conserver.",
       "useSavedFile": "Utiliser le fichier enregistré",
       "keepDraft": "Conserver mon brouillon",
       "limitDraftMessage": "Le fichier enregistré est trop volumineux pour être modifié. Copiez votre brouillon avant de fermer l’éditeur ou réessayez lorsque le fichier sera plus petit.",
@@ -171,7 +172,6 @@
       "editorLabel": "Éditeur Markdown",
       "editorLoadTitle": "Impossible de charger l’éditeur",
       "openingEditor": "Ouverture de l’éditeur…",
-      "closingEditor": "Fermeture de l’éditeur…",
       "editorLoadMessage": "Impossible de charger l’éditeur Markdown. Votre brouillon reste en mémoire. Réessayez de charger l’éditeur ou revenez à l’aperçu en lecture seule.",
       "editorLoadFailedReason": "Impossible de charger le code de l’éditeur.",
       "editorCrashTitle": "Éditeur indisponible",
@@ -227,6 +227,91 @@
       "removeUnderline": "Retirer le soulignement",
       "undo": "Annuler",
       "redo": "Rétablir"
+    },
+    "commands": {
+      "title": "Commandes",
+      "search": "Rechercher des commandes",
+      "noResults": "Aucune commande ne correspond à « {{query}} »."
+    },
+    "links": {
+      "searching": "Recherche de « {{name}} »...",
+      "opening": "Ouverture du fichier…",
+      "missing": "« {{name}} » n’existe pas. Le fichier a été déplacé ou supprimé, ou le lien est incorrect.",
+      "notInVault": "Aucun fichier de ce coffre ne porte le nom « {{name}} ».",
+      "noVault": "« {{name}} » ne se trouve pas dans le dossier de ce fichier. Sambee trouve les fichiers d’autres dossiers uniquement dans les coffres Obsidian.",
+      "noHeading": "Ce fichier ne contient aucun titre « {{name}} ».",
+      "noViewer": "Sambee n’a pas de visionneuse pour « {{name}} ». Ouvrez le fichier depuis son dossier.",
+      "searchFailed": "Sambee n’a pas pu rechercher « {{name}} ». Vérifiez la connexion, puis réessayez.",
+      "platformUnsupported": "« {{name}} » ne se trouve pas dans le dossier de ce fichier. Sur un Mac, Sambee ne peut pas rechercher dans les autres dossiers des lecteurs locaux.",
+      "companionUpdate": "« {{name}} » ne se trouve pas dans le dossier de ce fichier. Mettez à jour Sambee Companion pour trouver des fichiers dans d’autres dossiers.",
+      "chooseTitle": "Sélectionner un fichier",
+      "chooseDescription": "Plusieurs fichiers portent le nom « {{name}} »."
+    },
+    "images": {
+      "loading": "Chargement de l’image {{name}}",
+      "failed": "Impossible de charger l’image {{name}}."
+    },
+    "tags": {
+      "create": "Créer « {{tag}} »",
+      "listing": "Recherche de notes...",
+      "reading": "Lecture des notes : {{read}} sur {{total}}",
+      "problems": {
+        "no-vault": "Sambee suggère des tags dans les coffres Obsidian. Ce fichier ne se trouve pas dans un coffre.",
+        "access-denied": "Sambee n’a pas accès à un dossier parent de ce fichier. Il ne peut donc pas suggérer de tags.",
+        "companion-update": "Mettez à jour Sambee Companion pour obtenir des suggestions de tags sur les lecteurs locaux.",
+        "platform-unsupported": "Les suggestions de tags ne sont pas disponibles pour les lecteurs locaux sur un Mac.",
+        "companion-unavailable": "Sambee Companion ne répond pas. Démarrez-le pour obtenir des suggestions de tags.",
+        "too-many-files": "Le coffre contient trop de fichiers. Certains tags manquent.",
+        "too-many-notes": "Le coffre contient trop de notes. Certains tags manquent.",
+        "time-limit": "La lecture des notes prend trop de temps. Certains tags manquent. Ouvrez de nouveau cette boîte de dialogue pour continuer.",
+        "connection": "Sambee n’a pas pu lire les notes du coffre. Il est possible que certains tags manquent.",
+        "access-lost": "Cette connexion n’est pas disponible pour vous actuellement. Sambee ne peut donc pas suggérer de tags.",
+        "not-found": "Sambee ne trouve pas le dossier de ce fichier. Actualisez le dossier et réessayez."
+      },
+      "noteCount_one": "{{count}} note",
+      "noteCount_many": "{{count}} notes",
+      "noteCount_other": "{{count}} notes"
+    },
+    "properties": {
+      "label": "Propriétés",
+      "invalidSyntax": "Les propriétés de ce fichier contiennent une erreur à la ligne {{line}}. Modifiez le fichier pour la corriger.",
+      "invalidDuplicate": "La propriété à la ligne {{line}} existe en double. Modifiez le fichier pour en supprimer une.",
+      "invalidStructure": "Le bloc au début de ce fichier ne contient pas de propriétés. Modifiez la ligne {{line}} pour le corriger.",
+      "unsupported": "Sambee ne peut pas modifier cette mise en forme YAML de manière sûre. Modifiez les propriétés dans le texte.",
+      "commands": {
+        "addProperty": "Ajouter une propriété",
+        "addTag": "Ajouter un tag",
+        "addAlias": "Ajouter un alias"
+      },
+      "add": "Ajouter",
+      "name": "Nom",
+      "value": "Valeur",
+      "type": "Type",
+      "listHint": "Appuyez sur Entrée après chaque valeur.",
+      "types": {
+        "text": "Texte",
+        "number": "Nombre",
+        "checkbox": "Case à cocher",
+        "date": "Date",
+        "datetime": "Date et heure",
+        "list": "Liste"
+      },
+      "tag": "Tag",
+      "alias": "Alias",
+      "errors": {
+        "nameRequired": "Saisissez un nom.",
+        "nameInvalid": "Ce nom n’est pas possible en YAML. Utilisez des lettres, des chiffres et des espaces.",
+        "nameExists": "Ce fichier contient déjà la propriété {{name}}. Modifiez sa valeur dans le texte.",
+        "numberInvalid": "Saisissez un nombre.",
+        "aliasRequired": "Saisissez un alias.",
+        "aliasExists": "Ce fichier contient déjà cet alias.",
+        "tagEmpty": "Saisissez un tag.",
+        "tagSpace": "Un tag ne peut pas contenir d’espaces. Utilisez - ou _ entre les mots.",
+        "tagCharacters": "Un tag peut contenir des lettres, des chiffres, -, _ et /.",
+        "tagNumeric": "Un tag ne peut pas contenir uniquement des chiffres. Ajoutez une lettre.",
+        "tagEmptyPart": "Saisissez du texte avant et après chaque /.",
+        "tagExists": "Ce fichier contient déjà ce tag."
+      }
     }
   },
   "systemHealth": {
@@ -480,7 +565,14 @@
       "thisBrowser": "Ce navigateur",
       "otherSessions": "Autres sessions",
       "otherSessionsFailed": "Impossible de charger les autres sessions.",
-      "identitySource": "Source de l’identité"
+      "identitySource": "Source de l’identité",
+      "noteData": {
+        "title": "Données de notes stockées",
+        "description": "Ce navigateur stocke les noms de fichiers, les propriétés, les tags et les liens de vos notes, même après votre déconnexion. Les suggestions et les liens fonctionnent ainsi immédiatement. Le texte de vos notes n’est pas stocké. Supprimez ces données sur un ordinateur partagé.",
+        "clear": "Supprimer les données de notes stockées",
+        "cleared": "Les données de notes stockées de votre compte ont été supprimées de ce navigateur.",
+        "failed": "Impossible de supprimer les données de notes stockées. Fermez tous les autres onglets Sambee et réessayez."
+      }
     },
     "userManagement": {
       "directory": {
@@ -2425,6 +2517,90 @@
       "save": "Enregistrer",
       "share": "Partager",
       "skip": "Ignorer"
+    }
+  },
+  "bases": {
+    "tableLabel": "Résultats de {{view}}",
+    "openView": "Vue : {{name}}",
+    "results_one": "{{countText}} résultat dans {{scope}}",
+    "results_many": "{{countText}} résultats dans {{scope}}",
+    "results_other": "{{countText}} résultats dans {{scope}}",
+    "notes_one": "{{countText}} note",
+    "notes_many": "{{countText}} notes",
+    "notes_other": "{{countText}} notes",
+    "reading": "Lecture des notes : {{read}} sur {{total}}",
+    "updating": "Mise à jour",
+    "opening": "Ouverture de la base",
+    "newResults": "Nouveaux résultats",
+    "update": "Mettre à jour",
+    "resetView": "Réinitialiser la vue",
+    "refresh": "Actualiser",
+    "searchLabel": "Rechercher dans cette vue",
+    "actions": {
+      "openNote": "Ouvrir la note",
+      "copyCell": "Copier la cellule",
+      "editCell": "Modifier la cellule",
+      "collapseGroups": "Réduire tous les groupes",
+      "expandGroups": "Développer tous les groupes"
+    },
+    "column": {
+      "sortAscending": "Tri croissant",
+      "sortDescending": "Tri décroissant",
+      "removeSort": "Supprimer le tri",
+      "fit": "Ajuster au contenu",
+      "wider": "Élargir",
+      "narrower": "Rétrécir"
+    },
+    "cell": {
+      "checked": "Oui",
+      "unchecked": "Non",
+      "error": "Erreur",
+      "errorDetails": "La formule {{formula}} contient une erreur : {{message}}",
+      "missingLink": "{{name}} n’existe pas.",
+      "empty": "Vide"
+    },
+    "edit": {
+      "label": "Modifier {{column}}",
+      "saving": "Enregistrement",
+      "saved": "Enregistré : {{column}}",
+      "notSaved": "Non enregistré : {{column}}",
+      "readOnlyFile": "{{column}} provient du fichier. Vous ne pouvez pas modifier cette valeur ici.",
+      "readOnlyFormula": "{{column}} est une formule. Modifiez les propriétés qu’elle utilise.",
+      "noNote": "Aucune note ne porte ce nom"
+    },
+    "group": {
+      "empty": "Aucune valeur"
+    },
+    "summary": {
+      "average": "Moyenne :",
+      "earliest": "Première :",
+      "latest": "Dernière :",
+      "sum": "Somme :",
+      "checked": "Cochées :"
+    },
+    "states": {
+      "openFailed": "Sambee n’a pas pu ouvrir cette base.",
+      "updateFailed": "Sambee n’a pas pu mettre à jour cette base. Les résultats sont peut-être obsolètes.",
+      "noMatches": "Aucun résultat pour {{search}}.",
+      "filtered": "Aucune note ne correspond aux filtres de cette vue."
+    },
+    "shortcuts": {
+      "nextRow": "Ligne suivante",
+      "previousRow": "Ligne précédente",
+      "leftCell": "Cellule de gauche",
+      "rightCell": "Cellule de droite",
+      "firstCell": "Première cellule de la ligne",
+      "lastCell": "Dernière cellule de la ligne",
+      "firstRow": "Première ligne",
+      "lastRow": "Dernière ligne",
+      "pageDown": "Écran suivant",
+      "pageUp": "Écran précédent",
+      "open": "Ouvrir la note, suivre le lien ou modifier la cellule",
+      "addSort": "Ajouter cette colonne au tri",
+      "editCell": "Modifier la cellule",
+      "toggleCheckbox": "Modifier la case à cocher",
+      "undoEdit": "Annuler la dernière modification de cellule",
+      "openMenu": "Ouvrir le menu"
     }
   }
 }

@@ -185,7 +185,7 @@ async def test_real_http_delivers_a_result_before_the_scan_finishes(session, reg
     backend = Mock(spec=SMBBackend)
     backend.directory_search_context.return_value = nullcontext(("source", {}))
     monkeypatch.setattr("app.api.filesystem_search.build_smb_backend", lambda _connection: backend)
-    monkeypatch.setattr("app.api.filesystem_search.get_current_browser_authentication_with_auth_check", authenticate)
+    monkeypatch.setattr("app.api._source_stream.get_current_browser_authentication_with_auth_check", authenticate)
     monkeypatch.setattr("app.services.filesystem_search_worker.SmbDirectoryRoot", Root)
     monkeypatch.setattr("app.services.filesystem_search_worker.search_physical", search)
     app = FastAPI()

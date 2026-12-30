@@ -76,7 +76,6 @@
       "editorLabel": "Markdown-redigerare",
       "editorLoadTitle": "Det gick inte att läsa in redigeraren",
       "openingEditor": "Öppnar redigeraren…",
-      "closingEditor": "Stänger redigeraren…",
       "editorLoadMessage": "Det gick inte att läsa in Markdown-redigeraren. Utkastet finns kvar i minnet. Försök öppna redigeraren igen eller gå tillbaka till den skrivskyddade förhandsvisningen.",
       "editorLoadFailedReason": "Det gick inte att läsa in redigerarens kod.",
       "editorCrashTitle": "Redigeraren är inte tillgänglig",
@@ -157,6 +156,7 @@
       },
       "conflictTitle": "Filen har ändrats",
       "conflictDescription": "Den sparade filen skiljer sig från utkastets ursprungliga version. Välj vilket innehåll som ska behållas i redigeraren. Om du behåller utkastet sparas det inte förrän du väljer Spara.",
+      "changedOutside": "Ett annat program har ändrat filen. När du sparar kan du välja vilken version du vill behålla.",
       "useSavedFile": "Använd sparad fil",
       "keepDraft": "Behåll mitt utkast",
       "limitMessage": "Filen är {{currentSizeMb}} MB, vilket överskrider textredigerarens gräns på {{maxSizeMb}} MB. Sambee öppnade filen i ett säkrare skrivskyddat läge i stället för i den fullständiga CodeMirror-redigeraren.",
@@ -209,6 +209,90 @@
       "rotateRight": "Rotera åt höger",
       "rotateLeft": "Rotera åt vänster",
       "toggleFullscreen": "Växla helskärmsläge"
+    },
+    "commands": {
+      "title": "Kommandon",
+      "search": "Sök kommandon",
+      "noResults": "Inget kommando matchar ”{{query}}”."
+    },
+    "links": {
+      "searching": "Letar efter ”{{name}}”...",
+      "opening": "Öppnar filen…",
+      "missing": "”{{name}}” finns inte. Filen har flyttats eller tagits bort, eller så är länken fel.",
+      "notInVault": "Det finns ingen fil med namnet ”{{name}}” i det här valvet.",
+      "noVault": "”{{name}}” finns inte i den här filens mapp. Sambee hittar filer i andra mappar endast i Obsidian-valv.",
+      "noHeading": "Den här filen har ingen rubrik ”{{name}}”.",
+      "noViewer": "Sambee har ingen visare för ”{{name}}”. Öppna filen från dess mapp.",
+      "searchFailed": "Sambee kunde inte leta efter ”{{name}}”. Kontrollera anslutningen och försök igen.",
+      "platformUnsupported": "”{{name}}” finns inte i den här filens mapp. På en Mac kan Sambee inte söka i andra mappar på lokala enheter.",
+      "companionUpdate": "”{{name}}” finns inte i den här filens mapp. Uppdatera Sambee Companion för att hitta filer i andra mappar.",
+      "chooseTitle": "Välj en fil",
+      "chooseDescription": "Flera filer har namnet ”{{name}}”."
+    },
+    "images": {
+      "loading": "Läser in bilden {{name}}",
+      "failed": "Det gick inte att läsa in bilden {{name}}."
+    },
+    "tags": {
+      "create": "Skapa ”{{tag}}”",
+      "listing": "Letar efter anteckningar...",
+      "reading": "Läser anteckningar: {{read}} av {{total}}",
+      "problems": {
+        "no-vault": "Sambee föreslår taggar i Obsidian-valv. Den här filen finns inte i ett valv.",
+        "access-denied": "Sambee har inte åtkomst till en mapp ovanför den här filen. Därför kan inga taggar föreslås.",
+        "companion-update": "Uppdatera Sambee Companion för att få taggförslag på lokala enheter.",
+        "platform-unsupported": "Taggförslag är inte tillgängliga för lokala enheter på en Mac.",
+        "companion-unavailable": "Sambee Companion svarar inte. Starta programmet för att få taggförslag.",
+        "too-many-files": "Valvet har för många filer. Vissa taggar saknas.",
+        "too-many-notes": "Valvet har för många anteckningar. Vissa taggar saknas.",
+        "time-limit": "Det tar för lång tid att läsa anteckningarna. Vissa taggar saknas. Öppna den här dialogrutan igen för att fortsätta.",
+        "connection": "Sambee kunde inte läsa anteckningarna i valvet. Vissa taggar kan saknas.",
+        "access-lost": "Anslutningen är inte tillgänglig för dig just nu. Därför kan Sambee inte föreslå taggar.",
+        "not-found": "Sambee hittar inte den här filens mapp. Uppdatera mappen och försök igen."
+      },
+      "noteCount_one": "{{count}} anteckning",
+      "noteCount_other": "{{count}} anteckningar"
+    },
+    "properties": {
+      "label": "Egenskaper",
+      "invalidSyntax": "Egenskaperna i den här filen innehåller ett fel på rad {{line}}. Redigera filen för att rätta till det.",
+      "invalidDuplicate": "Egenskapen på rad {{line}} finns två gånger. Redigera filen för att ta bort en av dem.",
+      "invalidStructure": "Blocket i början av den här filen innehåller inga egenskaper. Redigera rad {{line}} för att rätta till det.",
+      "unsupported": "Sambee kan inte ändra den här YAML-layouten på ett säkert sätt. Redigera egenskaperna i texten.",
+      "commands": {
+        "addProperty": "Lägg till egenskap",
+        "addTag": "Lägg till tagg",
+        "addAlias": "Lägg till alias"
+      },
+      "add": "Lägg till",
+      "name": "Namn",
+      "value": "Värde",
+      "type": "Typ",
+      "listHint": "Tryck på Retur efter varje värde.",
+      "types": {
+        "text": "Text",
+        "number": "Tal",
+        "checkbox": "Kryssruta",
+        "date": "Datum",
+        "datetime": "Datum och tid",
+        "list": "Lista"
+      },
+      "tag": "Tagg",
+      "alias": "Alias",
+      "errors": {
+        "nameRequired": "Ange ett namn.",
+        "nameInvalid": "Det här namnet är inte möjligt i YAML. Använd bokstäver, siffror och mellanslag.",
+        "nameExists": "Den här filen har redan egenskapen {{name}}. Ändra värdet i texten.",
+        "numberInvalid": "Ange ett tal.",
+        "aliasRequired": "Ange ett alias.",
+        "aliasExists": "Den här filen har redan detta alias.",
+        "tagEmpty": "Ange en tagg.",
+        "tagSpace": "En tagg får inte innehålla mellanslag. Använd - eller _ mellan ord.",
+        "tagCharacters": "En tagg kan innehålla bokstäver, siffror, -, _ och /.",
+        "tagNumeric": "En tagg får inte innehålla enbart siffror. Lägg till en bokstav.",
+        "tagEmptyPart": "Ange text före och efter varje /.",
+        "tagExists": "Den här filen har redan den här taggen."
+      }
     }
   },
   "app": {
@@ -309,7 +393,14 @@
       "thisBrowser": "Den här webbläsaren",
       "otherSessions": "Andra sessioner",
       "otherSessionsFailed": "Det gick inte att läsa in andra sessioner.",
-      "identitySource": "Identitetskälla"
+      "identitySource": "Identitetskälla",
+      "noteData": {
+        "title": "Lagrade anteckningsdata",
+        "description": "Webbläsaren lagrar filnamn, egenskaper, taggar och länkar från dina anteckningar, även efter att du har loggat ut. Förslag och länkar fungerar då direkt. Texten i dina anteckningar lagras inte. Ta bort dessa data på en delad dator.",
+        "clear": "Ta bort lagrade anteckningsdata",
+        "cleared": "Lagrade anteckningsdata för ditt konto har tagits bort från webbläsaren.",
+        "failed": "Det gick inte att ta bort lagrade anteckningsdata. Stäng alla andra Sambee-flikar och försök igen."
+      }
     },
     "appearancePage": {
       "localizationTitle": "Språk och region",
@@ -2389,6 +2480,88 @@
       "updateCompanion": "Uppdatera Companion för att visa lagringsutrymme för enheterna.",
       "pairingLost": "Companion kunde inte verifiera parkopplingen. Kontrollera Inställningar > Lokala enheter och parkoppla på nytt vid behov.",
       "localDriveAction": "Frigör utrymme eller välj en annan plats."
+    }
+  },
+  "bases": {
+    "tableLabel": "Resultat för {{view}}",
+    "openView": "Vy: {{name}}",
+    "results_one": "{{countText}} resultat i {{scope}}",
+    "results_other": "{{countText}} resultat i {{scope}}",
+    "notes_one": "{{countText}} anteckning",
+    "notes_other": "{{countText}} anteckningar",
+    "reading": "Läser anteckningar: {{read}} av {{total}}",
+    "updating": "Uppdaterar",
+    "opening": "Öppnar basen",
+    "newResults": "Nya resultat",
+    "update": "Uppdatera",
+    "resetView": "Återställ vyn",
+    "refresh": "Uppdatera",
+    "searchLabel": "Sök i den här vyn",
+    "actions": {
+      "openNote": "Öppna anteckning",
+      "copyCell": "Kopiera cell",
+      "editCell": "Redigera cell",
+      "collapseGroups": "Fäll ihop alla grupper",
+      "expandGroups": "Fäll ut alla grupper"
+    },
+    "column": {
+      "sortAscending": "Sortera stigande",
+      "sortDescending": "Sortera fallande",
+      "removeSort": "Ta bort sortering",
+      "fit": "Anpassa till innehållet",
+      "wider": "Gör bredare",
+      "narrower": "Gör smalare"
+    },
+    "cell": {
+      "checked": "Ja",
+      "unchecked": "Nej",
+      "error": "Fel",
+      "errorDetails": "Formeln {{formula}} innehåller ett fel: {{message}}",
+      "missingLink": "{{name}} finns inte.",
+      "empty": "Tom"
+    },
+    "edit": {
+      "label": "Redigera {{column}}",
+      "saving": "Sparar",
+      "saved": "Sparat: {{column}}",
+      "notSaved": "Inte sparat: {{column}}",
+      "readOnlyFile": "{{column}} kommer från filen. Du kan inte ändra värdet här.",
+      "readOnlyFormula": "{{column}} är en formel. Ändra egenskaperna som den använder.",
+      "noNote": "Ingen anteckning med det här namnet"
+    },
+    "group": {
+      "empty": "Inget värde"
+    },
+    "summary": {
+      "average": "Medelvärde:",
+      "earliest": "Första:",
+      "latest": "Sista:",
+      "sum": "Summa:",
+      "checked": "Markerade:"
+    },
+    "states": {
+      "openFailed": "Sambee kunde inte öppna den här basen.",
+      "updateFailed": "Sambee kunde inte uppdatera den här basen. Resultaten kan vara inaktuella.",
+      "noMatches": "Inga resultat för {{search}}.",
+      "filtered": "Inga anteckningar matchar filtren i den här vyn."
+    },
+    "shortcuts": {
+      "nextRow": "Nästa rad",
+      "previousRow": "Föregående rad",
+      "leftCell": "Cellen till vänster",
+      "rightCell": "Cellen till höger",
+      "firstCell": "Första cellen på raden",
+      "lastCell": "Sista cellen på raden",
+      "firstRow": "Första raden",
+      "lastRow": "Sista raden",
+      "pageDown": "Nästa skärm",
+      "pageUp": "Föregående skärm",
+      "open": "Öppna anteckningen, följ länken eller redigera cellen",
+      "addSort": "Lägg till kolumnen i sorteringen",
+      "editCell": "Redigera cellen",
+      "toggleCheckbox": "Ändra kryssrutan",
+      "undoEdit": "Ångra den senaste cellredigeringen",
+      "openMenu": "Öppna menyn"
     }
   }
 }

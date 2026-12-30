@@ -15,7 +15,7 @@ from uuid import UUID
 
 from smbclient._io import SMBFileIO, SMBFileTransaction, query_info
 from smbclient._pool import get_smb_tree
-from smbprotocol.exceptions import NoMoreFiles, NoSuchFile, SMBException, SMBResponseException
+from smbprotocol.exceptions import EndOfFile, NoMoreFiles, NoSuchFile, SMBException, SMBResponseException
 from smbprotocol.file_info import FileAllInformation, FileFsVolumeInformation, FileInformationClass, FileInternalInformation
 from smbprotocol.header import NtStatus
 from smbprotocol.open import (
@@ -31,18 +31,22 @@ from smbprotocol.open import (
     SMB2QueryDirectoryResponse,
     SMB2QueryInfoRequest,
     SMB2QueryInfoResponse,
+    SMB2ReadResponse,
 )
 
 from app.core.directory_index_contract import DIRECTORY_INDEX_CONTRACT
 from app.services.directory_index import validate_directory_path
+from app.storage.smb_pool import SMB_CREDIT_BYTES
 
 DIRECTORY_READ_BUFFER_BYTES = 64 * 1024
 SCAN_QUERY_BUFFER_MAX_BYTES = DIRECTORY_INDEX_CONTRACT.limits["scan_query_buffer_max_bytes"]
-SMB_CREDIT_BYTES = 64 * 1024
 COMPOUND_FIXED_CREDITS = 3
 COMPOUND_DIRECTORY_QUERIES = 2
 SCAN_PIPELINE_DEPTH = DIRECTORY_INDEX_CONTRACT.limits["scan_pipeline_depth"]
 SCAN_CREDIT_RESERVE = DIRECTORY_INDEX_CONTRACT.limits["scan_credit_reserve"]
+SMALL_READ_CHUNK_BYTES = 1024 * 1024
+# Credits for eight parallel reads of small files. Each one needs a credit for open, facts, data, and close.
+SMALL_READ_CREDIT_TARGET = 8 * 4
 MAX_SOURCE_DEPTH = DIRECTORY_INDEX_CONTRACT.limits["max_source_depth"]
 MAX_SOURCE_PATH_BYTES = DIRECTORY_INDEX_CONTRACT.limits["max_source_path_bytes"]
 SOURCE_BINDING_ERROR = "Directory source binding changed or is unsupported. Reconnect the source and retry verification."
@@ -56,6 +60,7 @@ OPTIONAL_INFORMATION_UNAVAILABLE = frozenset(
 )
 logger = logging.getLogger(__name__)
 DIRECTORY_NEXT_OFFSET = 0
+DIRECTORY_CREATION_TIME_OFFSET = 8
 DIRECTORY_LAST_WRITE_TIME_OFFSET = 24
 DIRECTORY_END_OF_FILE_OFFSET = 40
 DIRECTORY_ATTRIBUTES_OFFSET = 56
@@ -82,6 +87,10 @@ class DirectoryPipelineTimeout(TimeoutError):
 
 class DirectoryPipelineTransportError(ConnectionError):
     """A failed compound send can leave partially admitted requests on the connection."""
+
+
+class SmbFileTooLargeError(DirectoryTraversalError):
+    """The file is larger than the limit of the caller."""
 
 
 def _validate_traversal_path(path: str) -> None:
@@ -142,6 +151,17 @@ class SmbDirectoryEntry:
     file_id: bytes | None = None
     size: int | None = None
     modified_at: datetime | None = None
+    created_at: datetime | None = None
+
+
+@dataclass(frozen=True)
+class SmbFileContent:
+    """The complete content of a small file. The facts are from the same handle, and from before the read."""
+
+    data: bytes
+    size: int
+    created_at: datetime | None
+    modified_at: datetime | None
 
 
 @dataclass(frozen=True)
@@ -152,6 +172,14 @@ class SmbDirectoryBatch:
 
     def __iter__(self) -> Iterator[SmbDirectoryEntry]:
         return iter(self.entries)
+
+
+def _filetime(ticks: int) -> datetime | None:
+    """Convert times in one place, so that a listing and a file read give equal values for an unchanged file."""
+    try:
+        return FILETIME_EPOCH + timedelta(microseconds=ticks // FILETIME_TICKS_PER_MICROSECOND)
+    except OverflowError:
+        return None
 
 
 def parse_directory_records(data: bytes, *, include_files: bool = False) -> SmbDirectoryBatch:
@@ -194,16 +222,14 @@ def parse_directory_records(data: bytes, *, include_files: bool = False) -> SmbD
             expected_id = None if file_id in SMB_UNAVAILABLE_FILE_IDS else file_id.to_bytes(8, "little")
             size = None
             modified_at = None
+            created_at = None
             if not is_directory:
                 # Invalid optional metadata is reported as unknown so one entry cannot hide its siblings.
                 end_of_file = unpack_from("<q", view, offset + DIRECTORY_END_OF_FILE_OFFSET)[0]
                 size = end_of_file if end_of_file >= 0 else None
-                ticks = unpack_from("<Q", view, offset + DIRECTORY_LAST_WRITE_TIME_OFFSET)[0]
-                try:
-                    modified_at = FILETIME_EPOCH + timedelta(microseconds=ticks // FILETIME_TICKS_PER_MICROSECOND)
-                except OverflowError:
-                    modified_at = None
-            entries.append(SmbDirectoryEntry(name, SmbDirectoryEntryInformation(attributes), expected_id, size, modified_at))
+                modified_at = _filetime(unpack_from("<Q", view, offset + DIRECTORY_LAST_WRITE_TIME_OFFSET)[0])
+                created_at = _filetime(unpack_from("<Q", view, offset + DIRECTORY_CREATION_TIME_OFFSET)[0])
+            entries.append(SmbDirectoryEntry(name, SmbDirectoryEntryInformation(attributes), expected_id, size, modified_at, created_at))
         if not next_offset:
             break
         offset = end
@@ -506,18 +532,65 @@ class SmbDirectoryRead(Iterator[SmbDirectoryEntry]):
         )
         return compound.result()
 
-    def open_search_file(self, name: str, expected_id: bytes | None, *, timeout: float, **session: Any) -> SMBFileIO:
-        """Open a regular file without following redirects while its parent stays pinned."""
+    def _child_file(self, name: str) -> tuple[Any, str]:
         _component(name)
         if not self._include_files or not self._handles or not self._identities:
             raise DirectoryTraversalError("Search requires a pinned parent directory.")
-        self.verify()
-        parent = self._handles[-1]
-        tree = parent.fd.tree_connect
         native_parent = self._identities[-1].native_name.lstrip("\\")
-        native_path = f"{native_parent}\\{name}" if native_parent else name
+        return self._handles[-1].fd.tree_connect, f"{native_parent}\\{name}" if native_parent else name
+
+    def read_small_file(
+        self, name: str, expected_id: bytes | None, *, maximum: int, expected_size: int | None, timeout: float, **session: Any
+    ) -> SmbFileContent:
+        """Read a regular file of the pinned parent directory in one request, without following redirects.
+
+        The pinned handles deny delete access, so nobody can move the parent directory during the read. The server
+        also returns the path of the opened handle, which must be the expected path. Thus, the parent does not need
+        a check before and after each file.
+
+        After a timeout, the state of the connection is unknown. The caller must retire it, as for other SMB timeouts.
+        """
+        tree, native_path = self._child_file(name)
+        length = _small_read_length(expected_size, maximum)
+        while True:
+            self._check()
+            content = _read_file_compound(
+                tree, native_path, expected_id, length, io=self._handles[-1]._io, timeout=timeout
+            ) or self._read_file_sequential(name, expected_id, maximum=maximum, timeout=timeout, **session)
+            if content.size > maximum:
+                raise SmbFileTooLargeError("The file is too large to read here. Open it in a viewer.")
+            if content.size <= length or len(content.data) >= content.size:
+                return content
+            # The file is larger than in the directory listing. `length` grows in each pass, so the loop ends at the maximum.
+            length = _small_read_length(content.size, maximum)
+
+    def _read_file_sequential(
+        self, name: str, expected_id: bytes | None, *, maximum: int, timeout: float, **session: Any
+    ) -> SmbFileContent:
+        """Read with separate requests if the connection cannot send the compound now."""
+        raw = self.open_search_file(name, expected_id, timeout=timeout, **session)
+        try:
+            with SMBFileTransaction(raw) as transaction:
+                query_info(transaction, FileAllInformation, output_buffer_length=DIRECTORY_READ_BUFFER_BYTES)
+            (information,) = transaction.results
+            size = information["standard_information"]["end_of_file"].get_value()
+            data = bytearray()
+            while len(data) < min(size, maximum):
+                self._check()
+                chunk = raw.read(min(size - len(data), SMALL_READ_CHUNK_BYTES))
+                if not chunk:
+                    break
+                data += chunk
+            return _file_content(bytes(data), information)
+        finally:
+            raw.close()
+
+    def open_search_file(self, name: str, expected_id: bytes | None, *, timeout: float, **session: Any) -> SMBFileIO:
+        """Open a regular file without following redirects while its parent stays pinned."""
+        tree, native_path = self._child_file(name)
+        self.verify()
         path = str(PureWindowsPath(tree.share_name).joinpath(*native_path.split("\\")))
-        raw = SMBFileIO(path, mode="rb", share_access="rw", **session)
+        raw = SMBFileIO(path, mode="rb", share_access="rwd", **session)
         try:
             if raw.fd.tree_connect is not tree or raw.fd.file_name != native_path:
                 raise DirectoryTraversalError(SOURCE_BINDING_ERROR)
@@ -526,7 +599,7 @@ class SmbDirectoryRead(Iterator[SmbDirectoryEntry]):
                 ImpersonationLevel.Impersonation,
                 FilePipePrinterAccessMask.FILE_READ_DATA | FilePipePrinterAccessMask.FILE_READ_ATTRIBUTES,
                 FileAttributes.FILE_ATTRIBUTE_NORMAL,
-                ShareAccess.FILE_SHARE_READ | ShareAccess.FILE_SHARE_WRITE,
+                ShareAccess.FILE_SHARE_READ | ShareAccess.FILE_SHARE_WRITE | ShareAccess.FILE_SHARE_DELETE,
                 CreateDisposition.FILE_OPEN,
                 CreateOptions.FILE_NON_DIRECTORY_FILE | CreateOptions.FILE_OPEN_REPARSE_POINT,
             )
@@ -571,6 +644,31 @@ class SmbDirectoryRead(Iterator[SmbDirectoryEntry]):
             records.close()
         self.verify()
         return False
+
+    def levels_to_parent_with_directory(self, name: str, levels: int) -> int | None:
+        """Look for a directory in this one and in the pinned parents. Return the number of levels up, or None.
+
+        `levels` is the number of parents that belong to the source. A redirected directory does not count.
+        """
+        _component(name)
+        if levels >= len(self._handles):
+            raise DirectoryTraversalError(SOURCE_BINDING_ERROR)
+        for level in range(levels + 1):
+            records = self._handles[-1 - level].records(self._check, pattern=name)
+            try:
+                for record in records:
+                    attributes = record.smb_info.file_attributes
+                    if (
+                        record.name == name
+                        and attributes & FileAttributes.FILE_ATTRIBUTE_DIRECTORY
+                        and not attributes & FileAttributes.FILE_ATTRIBUTE_REPARSE_POINT
+                    ):
+                        self.verify()
+                        return level
+            finally:
+                records.close()
+        self.verify()
+        return None
 
     def close(self) -> None:
         self._records.close()
@@ -623,6 +721,126 @@ class _NoFollowConnection:
             raise
 
 
+def _small_read_length(size: int | None, maximum: int) -> int:
+    """Fill the last credit, because the server charges for it anyway. The file can grow a little after the listing."""
+    expected = min(max(size or 1, 1), maximum)
+    return min((expected + SMB_CREDIT_BYTES - 1) // SMB_CREDIT_BYTES * SMB_CREDIT_BYTES, max(maximum, 1))
+
+
+def _file_content(data: bytes, information: Any) -> SmbFileContent:
+    basic = information["basic_information"]
+    return SmbFileContent(
+        data,
+        information["standard_information"]["end_of_file"].get_value(),
+        _filetime(basic["creation_time"].get_value()),
+        _filetime(basic["last_write_time"].get_value()),
+    )
+
+
+def _check_opened_file(information: Any, native_path: str, expected_id: bytes | None) -> None:
+    """The handle must be the regular file at the expected path. A redirect or a replaced file fails here."""
+    attributes = information["basic_information"]["file_attributes"].get_value()
+    index_number = information["internal_information"]["index_number"].get_value()
+    if (
+        attributes & (FileAttributes.FILE_ATTRIBUTE_REPARSE_POINT | FileAttributes.FILE_ATTRIBUTE_DIRECTORY)
+        or information["standard_information"]["directory"].get_value()
+        or information["name_information"]["file_name"].get_value() != "\\" + native_path
+    ):
+        raise DirectoryTraversalError(SOURCE_BINDING_ERROR)
+    if expected_id is not None and index_number.to_bytes(8, "little") != expected_id:
+        raise DirectoryTraversalError("The file changed after the directory listing. Refresh the listing and try again.")
+
+
+def _read_file_compound(
+    tree: Any, native_path: str, expected_id: bytes | None, length: int, *, io: SmbDirectoryIo, timeout: float
+) -> SmbFileContent | None:
+    """Open, check, read, and close a file in one related compound. Return None if the connection cannot send it now."""
+    connection = tree.session.connection
+    send_scan_compound = getattr(connection, "send_scan_compound", None)
+    if not callable(send_scan_compound) or length > connection.max_read_size:
+        return None
+    descriptor = Open(tree, native_path)
+    descriptor.connection = _NoFollowConnection(connection, time.monotonic() + timeout)
+    query = SMB2QueryInfoRequest()
+    query["info_type"] = FileAllInformation.INFO_TYPE
+    query["file_info_class"] = FileAllInformation.INFO_CLASS
+    query["file_id"] = descriptor.file_id
+    query["output_buffer_length"] = DIRECTORY_READ_BUFFER_BYTES
+
+    def receive_information(request: Any) -> Any:
+        parsed = SMB2QueryInfoResponse()
+        parsed.unpack(descriptor.connection.receive(request)["data"].get_value())
+        return parsed.parse_buffer(FileAllInformation)
+
+    def receive_data(request: Any) -> bytes:
+        try:
+            response = SMB2ReadResponse()
+            response.unpack(descriptor.connection.receive(request)["data"].get_value())
+        except EndOfFile:
+            return b""
+        return bytes(response["buffer"].get_value())
+
+    read, _receive = descriptor.read(0, length, send=False)
+    actions = [
+        descriptor.create(
+            ImpersonationLevel.Impersonation,
+            FilePipePrinterAccessMask.FILE_READ_DATA | FilePipePrinterAccessMask.FILE_READ_ATTRIBUTES,
+            FileAttributes.FILE_ATTRIBUTE_NORMAL,
+            ShareAccess.FILE_SHARE_READ | ShareAccess.FILE_SHARE_WRITE | ShareAccess.FILE_SHARE_DELETE,
+            CreateDisposition.FILE_OPEN,
+            CreateOptions.FILE_NON_DIRECTORY_FILE | CreateOptions.FILE_OPEN_REPARSE_POINT,
+            send=False,
+        ),
+        (query, receive_information),
+        (read, receive_data),
+        descriptor.close(send=False),
+    ]
+    messages = [message for message, _receive in actions]
+    try:
+        requests = send_scan_compound(
+            messages,
+            session_id=tree.session.session_id,
+            tree_id=tree.tree_connect_id,
+            reserve=SCAN_CREDIT_RESERVE,
+            credit_target=SCAN_CREDIT_RESERVE + SMALL_READ_CREDIT_TARGET,
+        )
+    except Exception as error:
+        io.record_request()
+        raise DirectoryPipelineTransportError("The file request was not sent. Reconnect the source and try again.") from error
+    if requests is None:
+        return None
+    io.record_request()
+
+    results: list[Any] = []
+    failure: BaseException | None = None
+    # Receive each response, also after a failure. Otherwise, the connection keeps the open requests.
+    for (_message, receive), request in zip(actions, requests, strict=True):
+        try:
+            results.append(receive(request))
+        except (StructError, ValueError):
+            failure = failure or DirectoryTraversalError("The file response is invalid. Reconnect the source and try again.")
+        except BaseException as error:
+            if failure is None or isinstance(error, TimeoutError):
+                failure = error
+    if descriptor.connected and not isinstance(failure, TimeoutError):
+        _close_after_compound(descriptor, tree, io)
+    if failure is not None:
+        raise failure
+    _created, information, data, _closed = results
+    _check_opened_file(information, native_path, expected_id)
+    return _file_content(data, information)
+
+
+def _close_after_compound(descriptor: Any, tree: Any, io: SmbDirectoryIo) -> None:
+    """Close a handle that the compound opened but did not close."""
+    try:
+        close_message, receive_close = descriptor.close(send=False)
+        io.record_request()
+        receive_close(tree.session.connection.send(close_message, tree.session.session_id, tree.tree_connect_id))
+    except Exception as error:
+        logger.warning("Compound cleanup failed (%s).", type(error).__name__)
+
+
 class SmbCompoundDirectoryReader(SmbDirectoryRead):
     """Read and close a known directory in one related compound, or request fallback."""
 
@@ -640,6 +858,7 @@ class SmbCompoundDirectoryReader(SmbDirectoryRead):
         fallback: Callable[[], SmbDirectoryRead] | None = None,
         io: SmbDirectoryIo | None = None,
         include_files: bool = False,
+        check_path: bool = False,
     ) -> None:
         self._check = check
         self._io = io if io is not None else SmbDirectoryIo()
@@ -682,18 +901,23 @@ class SmbCompoundDirectoryReader(SmbDirectoryRead):
             CreateOptions.FILE_DIRECTORY_FILE | CreateOptions.FILE_OPEN_REPARSE_POINT,
             send=False,
         )
-        information = FileInternalInformation()
+        information_type = FileAllInformation if check_path else FileInternalInformation
         query = SMB2QueryInfoRequest()
-        query["info_type"] = information.INFO_TYPE
-        query["file_info_class"] = information.INFO_CLASS
+        query["info_type"] = information_type.INFO_TYPE
+        query["file_info_class"] = information_type.INFO_CLASS
         query["file_id"] = descriptor.file_id
-        query["output_buffer_length"] = len(information)
+        query["output_buffer_length"] = DIRECTORY_READ_BUFFER_BYTES if check_path else len(FileInternalInformation())
 
         def receive_identity(request: Any) -> Any:
             response = descriptor.connection.receive(request)
             parsed = SMB2QueryInfoResponse()
             parsed.unpack(response["data"].get_value())
-            return parsed.parse_buffer(FileInternalInformation)
+            information = parsed.parse_buffer(information_type)
+            if not check_path:
+                return information
+            if information["name_information"]["file_name"].get_value() != "\\" + native_path:
+                raise DirectoryTraversalError(SOURCE_BINDING_ERROR)
+            return information["internal_information"]
 
         def receive_directory(request: Any) -> SmbDirectoryBatch:
             if include_files:
@@ -1012,6 +1236,49 @@ class SmbDirectoryRoot:
             except Exception as error:
                 logger.warning("Directory handle cleanup failed (%s).", type(error).__name__)
             raise
+
+    def read_listed(
+        self, path: str, expected_id: bytes, check: Callable[[], None], *, timeout: float, **session: Any
+    ) -> SmbDirectoryRead | None:
+        """List a directory with its files in one request. Return None if this needs `read`.
+
+        `expected_id` must come from the verified listing of the parent directory. The server returns the ID and the
+        path of the opened handle. Thus, a directory that somebody replaced or redirected after the listing fails,
+        and it is not necessary to open all parent directories again.
+        """
+        _validate_traversal_path("/".join((*self._prefix, path)))
+        for component in path.split("/"):
+            _component(component)
+        if int.from_bytes(expected_id, "little") in SMB_UNAVAILABLE_FILE_IDS:
+            return None
+
+        def observed_check() -> None:
+            self._observed_binding(check)
+
+        tree, native_path = _directory_tree(str(self._path.joinpath(*path.split("/"))), **session)
+        with self._lock:
+            root = self._observed_binding(check)
+            if (
+                tree.session.session_id != root.session_id
+                or tree.tree_connect_id != root.tree_id
+                or tree.session.connection is not self._held_handles[-1].fd.tree_connect.session.connection
+            ):
+                raise DirectoryBindingChangedError(SOURCE_BINDING_ERROR)
+        reader = SmbCompoundDirectoryReader(
+            tree,
+            native_path,
+            expected_id,
+            observed_check,
+            credit_reserve=SCAN_CREDIT_RESERVE,
+            timeout=timeout,
+            io=self.io,
+            include_files=True,
+            check_path=True,
+        )
+        if reader.complete:
+            return reader
+        reader.close()
+        return None
 
     def _observed_binding(self, check: Callable[[], None]) -> SmbDirectoryIdentity:
         with self._lock:

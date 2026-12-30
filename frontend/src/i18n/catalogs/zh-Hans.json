@@ -141,7 +141,6 @@
       "editorLabel": "Markdown 编辑器",
       "editorLoadTitle": "无法加载编辑器",
       "openingEditor": "正在打开编辑器…",
-      "closingEditor": "正在关闭编辑器…",
       "editorLoadMessage": "无法加载 Markdown 编辑器。草稿仍保留在内存中。请重试加载编辑器，或返回只读预览。",
       "editorLoadFailedReason": "无法加载编辑器代码。",
       "editorCrashTitle": "编辑器不可用",
@@ -222,11 +221,95 @@
       },
       "conflictTitle": "文件已更改",
       "conflictDescription": "已保存的文件与草稿所基于的版本不同。请选择要在编辑器中保留的内容。选择保留草稿不会立即保存，只有选择“保存”后才会写入。",
+      "changedOutside": "其他程序更改了此文件。保存时，您可以选择要保留的版本。",
       "useSavedFile": "使用已保存的文件",
       "keepDraft": "保留我的草稿",
       "limitMessage": "此文件大小为 {{currentSizeMb}} MB，超过了文本编辑器的 {{maxSizeMb}} MB 上限。为安全起见，Sambee 已改用只读模式打开文件，而未使用完整的 CodeMirror 编辑器。",
       "limitDraftMessage": "已保存的文件太大，无法编辑。请在关闭编辑器前复制草稿，或在文件变小后重试。",
       "limitSearchUnavailable": "此文件以大文件只读模式显示时，无法搜索。"
+    },
+    "commands": {
+      "title": "命令",
+      "search": "搜索命令",
+      "noResults": "没有与“{{query}}”匹配的命令。"
+    },
+    "links": {
+      "searching": "正在查找“{{name}}”...",
+      "opening": "正在打开文件…",
+      "missing": "“{{name}}”不存在。文件已被移动或删除，或者链接有误。",
+      "notInVault": "此仓库中没有名为“{{name}}”的文件。",
+      "noVault": "“{{name}}”不在此文件所在的文件夹中。Sambee 只能在 Obsidian 仓库中查找其他文件夹中的文件。",
+      "noHeading": "此文件中没有标题“{{name}}”。",
+      "noViewer": "Sambee 没有适用于“{{name}}”的查看器。请从其所在文件夹打开该文件。",
+      "searchFailed": "Sambee 无法查找“{{name}}”。请检查连接后重试。",
+      "platformUnsupported": "“{{name}}”不在此文件所在的文件夹中。在 Mac 上，Sambee 无法搜索本地驱动器的其他文件夹。",
+      "companionUpdate": "“{{name}}”不在此文件所在的文件夹中。请更新 Sambee Companion，以便查找其他文件夹中的文件。",
+      "chooseTitle": "选择文件",
+      "chooseDescription": "有多个文件名为“{{name}}”。"
+    },
+    "images": {
+      "loading": "正在加载图片 {{name}}",
+      "failed": "无法加载图片 {{name}}。"
+    },
+    "tags": {
+      "create": "创建“{{tag}}”",
+      "listing": "正在查找笔记...",
+      "reading": "正在读取笔记：{{read}}/{{total}}",
+      "problems": {
+        "no-vault": "Sambee 在 Obsidian 仓库中提供标签建议。此文件不在仓库中。",
+        "access-denied": "Sambee 无权访问此文件的某个上级文件夹，因此无法提供标签建议。",
+        "companion-update": "请更新 Sambee Companion，以便在本地驱动器上获取标签建议。",
+        "platform-unsupported": "Mac 上的本地驱动器不支持标签建议。",
+        "companion-unavailable": "Sambee Companion 没有响应。请启动它以获取标签建议。",
+        "too-many-files": "仓库中的文件过多。缺少部分标签。",
+        "too-many-notes": "仓库中的笔记过多。缺少部分标签。",
+        "time-limit": "读取笔记耗时过长。缺少部分标签。请重新打开此对话框以继续。",
+        "connection": "Sambee 无法读取仓库中的笔记。可能缺少部分标签。",
+        "access-lost": "您目前无法使用此连接，因此 Sambee 无法提供标签建议。",
+        "not-found": "Sambee 找不到此文件所在的文件夹。请刷新文件夹后重试。"
+      },
+      "noteCount_other": "{{count}} 篇笔记"
+    },
+    "properties": {
+      "label": "属性",
+      "invalidSyntax": "此文件的属性在第 {{line}} 行有错误。请编辑文件进行更正。",
+      "invalidDuplicate": "第 {{line}} 行的属性重复出现。请编辑文件，删除其中一个。",
+      "invalidStructure": "此文件开头的区块不包含属性。请编辑第 {{line}} 行进行更正。",
+      "unsupported": "Sambee 无法安全地更改此 YAML 格式。请在文本中编辑属性。",
+      "commands": {
+        "addProperty": "添加属性",
+        "addTag": "添加标签",
+        "addAlias": "添加别名"
+      },
+      "add": "添加",
+      "name": "名称",
+      "value": "值",
+      "type": "类型",
+      "listHint": "输入每个值后按 Enter 键。",
+      "types": {
+        "text": "文本",
+        "number": "数字",
+        "checkbox": "复选框",
+        "date": "日期",
+        "datetime": "日期和时间",
+        "list": "列表"
+      },
+      "tag": "标签",
+      "alias": "别名",
+      "errors": {
+        "nameRequired": "请输入名称。",
+        "nameInvalid": "此名称不能用于 YAML。请使用字母、数字和空格。",
+        "nameExists": "此文件已有属性 {{name}}。请在文本中更改其值。",
+        "numberInvalid": "请输入数字。",
+        "aliasRequired": "请输入别名。",
+        "aliasExists": "此文件已有此别名。",
+        "tagEmpty": "请输入标签。",
+        "tagSpace": "标签不能包含空格。请在单词之间使用 - 或 _。",
+        "tagCharacters": "标签可以包含字母、数字、-、_ 和 /。",
+        "tagNumeric": "标签不能只包含数字。请添加一个字母。",
+        "tagEmptyPart": "请在每个 / 前后输入文本。",
+        "tagExists": "此文件已有此标签。"
+      }
     }
   },
   "systemHealth": {
@@ -474,7 +557,14 @@
       "thisBrowser": "此浏览器",
       "otherSessions": "其他会话",
       "otherSessionsFailed": "无法加载其他会话。",
-      "identitySource": "身份来源"
+      "identitySource": "身份来源",
+      "noteData": {
+        "title": "已存储的笔记数据",
+        "description": "此浏览器会存储笔记的文件名、属性、标签和链接，退出登录后也会保留。这样，建议和链接可以立即使用。笔记正文不会被存储。在共用电脑上，请删除这些数据。",
+        "clear": "清除已存储的笔记数据",
+        "cleared": "您帐户的已存储笔记数据已从此浏览器中删除。",
+        "failed": "无法删除已存储的笔记数据。请关闭所有其他 Sambee 标签页后重试。"
+      }
     },
     "userManagement": {
       "directory": {
@@ -2353,6 +2443,86 @@
       "save": "保存",
       "share": "分享",
       "skip": "跳过"
+    }
+  },
+  "bases": {
+    "tableLabel": "{{view}} 的结果",
+    "openView": "视图：{{name}}",
+    "results_other": "{{scope}} 中有 {{countText}} 条结果",
+    "notes_other": "{{countText}} 条笔记",
+    "reading": "正在读取笔记：{{read}}/{{total}}",
+    "updating": "正在更新",
+    "opening": "正在打开数据库",
+    "newResults": "有新结果",
+    "update": "更新",
+    "resetView": "重置视图",
+    "refresh": "刷新",
+    "searchLabel": "在此视图中搜索",
+    "actions": {
+      "openNote": "打开笔记",
+      "copyCell": "复制单元格",
+      "editCell": "编辑单元格",
+      "collapseGroups": "折叠所有分组",
+      "expandGroups": "展开所有分组"
+    },
+    "column": {
+      "sortAscending": "升序排序",
+      "sortDescending": "降序排序",
+      "removeSort": "取消排序",
+      "fit": "适应内容",
+      "wider": "加宽",
+      "narrower": "变窄"
+    },
+    "cell": {
+      "checked": "是",
+      "unchecked": "否",
+      "error": "错误",
+      "errorDetails": "公式 {{formula}} 有错误：{{message}}",
+      "missingLink": "{{name}} 不存在。",
+      "empty": "空"
+    },
+    "edit": {
+      "label": "编辑{{column}}",
+      "saving": "正在保存",
+      "saved": "已保存：{{column}}",
+      "notSaved": "未保存：{{column}}",
+      "readOnlyFile": "{{column}}来自文件，无法在此处更改。",
+      "readOnlyFormula": "{{column}}是公式。请更改它使用的属性。",
+      "noNote": "没有使用此名称的笔记"
+    },
+    "group": {
+      "empty": "无值"
+    },
+    "summary": {
+      "average": "平均值：",
+      "earliest": "最早：",
+      "latest": "最晚：",
+      "sum": "总和：",
+      "checked": "已勾选："
+    },
+    "states": {
+      "openFailed": "Sambee 无法打开此数据库。",
+      "updateFailed": "Sambee 无法更新此数据库。结果可能已过时。",
+      "noMatches": "没有与“{{search}}”匹配的结果。",
+      "filtered": "没有笔记符合此视图的筛选条件。"
+    },
+    "shortcuts": {
+      "nextRow": "下一行",
+      "previousRow": "上一行",
+      "leftCell": "左侧单元格",
+      "rightCell": "右侧单元格",
+      "firstCell": "行内第一个单元格",
+      "lastCell": "行内最后一个单元格",
+      "firstRow": "第一行",
+      "lastRow": "最后一行",
+      "pageDown": "下一屏",
+      "pageUp": "上一屏",
+      "open": "打开笔记、访问链接或编辑单元格",
+      "addSort": "将此列添加到排序",
+      "editCell": "编辑单元格",
+      "toggleCheckbox": "切换复选框",
+      "undoEdit": "撤销上次单元格编辑",
+      "openMenu": "打开菜单"
     }
   }
 }

@@ -1,6 +1,7 @@
 import { type CompletionSource, startCompletion } from "@codemirror/autocomplete";
 import { undo } from "@codemirror/commands";
 import { markdown } from "@codemirror/lang-markdown";
+import { ensureSyntaxTree } from "@codemirror/language";
 import { languages } from "@codemirror/language-data";
 import { EditorSelection, EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
@@ -18,8 +19,18 @@ import {
 import { buildMarkdownEditorExtensions } from "../buildMarkdownEditorExtensions";
 import type { MarkdownEditorThemeOptions } from "../buildMarkdownEditorTheme";
 import { buildTextEditorTheme, type TextEditorThemeOptions } from "../buildTextEditorTheme";
-import { SOURCE_EDITOR_MEASURES, SourceTextEditor } from "../SourceTextEditor";
+import { getChangedRange, SOURCE_EDITOR_MEASURES, SourceTextEditor } from "../SourceTextEditor";
 import type { SourceTextEditorHandle } from "../sourceTextEditorTypes";
+
+it.each([
+  ["status: one\ntext", "status: two\r\ntext", { from: 8, to: 11, insert: "two" }],
+  ["aa", "aaa", { from: 2, to: 2, insert: "a" }],
+  ["aaa", "aa", { from: 2, to: 3, insert: "" }],
+  ["a\n", "a\r\n\r\n", { from: 2, to: 2, insert: "\n" }],
+  ["", "new", { from: 0, to: 0, insert: "new" }],
+])("changes only the different part from %j to %j", (current, next, expected) => {
+  expect(getChangedRange(current, next)).toEqual(expected);
+});
 
 const TEST_MARKDOWN_THEME: MarkdownEditorThemeOptions = {
   currentSearchMatchBackground: "rgba(244, 196, 48, 0.32)",
@@ -77,7 +88,7 @@ describe("SourceTextEditor", () => {
     expect(editorRef.current?.getView()).toBe(view);
     expect(view.contentDOM).toBe(contentDOM);
     expect(view.state.readOnly).toBe(false);
-    expect(view.state.selection.main.anchor).toBe(3);
+    expect(view.state.selection.main.anchor).toBe(5);
     expect(view.state.doc.toString()).toBe("fresh baseline");
     expect(onChange).not.toHaveBeenCalled();
     expect(undo(view)).toBe(false);
@@ -584,6 +595,54 @@ describe("SourceTextEditor", () => {
       expect(screen.getByText(/3×3/)).toBeInTheDocument();
       expect(screen.queryByText(/^table$/i)).not.toBeInTheDocument();
     });
+  });
+
+  it.each([
+    ["with frontmatter", "---\nnote: |\n\n  |A|B|\n  |---|---|\n  |1|2|\n\nz: 1\n---\n"],
+    ["with empty frontmatter", "---\n---\n"],
+    ["with an unclosed first line", "---\n"],
+  ])("formats only document tables in a note %s", (_name, start) => {
+    const editorRef = createRef<SourceTextEditorHandle>();
+    render(
+      <SourceTextEditor
+        ref={editorRef}
+        value={`${start}\n|A|B|\n|---|---|\n|1|2|\n\ntext`}
+        extensions={buildMarkdownEditorExtensions(TEST_MARKDOWN_THEME)}
+        ariaLabel="Frontmatter editor"
+        onChange={() => {}}
+      />
+    );
+    const view = editorRef.current?.getView();
+    if (!view) throw new Error("Expected a mounted editor");
+
+    act(() => view.dispatch({ changes: { from: view.state.doc.length, insert: "!" } }));
+
+    expect(view.state.doc.toString()).toBe(`${start}\n| A | B |\n| - | - |\n| 1 | 2 |\n\ntext!`);
+  });
+
+  it("recognizes frontmatter when the closing line is added or removed later", () => {
+    const editorRef = createRef<SourceTextEditorHandle>();
+    const properties = "---\ntitle: a\n\nnote: |\n";
+    render(
+      <SourceTextEditor
+        ref={editorRef}
+        value={`${properties}\n# Heading\n\ntext`}
+        extensions={buildMarkdownEditorExtensions(TEST_MARKDOWN_THEME)}
+        ariaLabel="Incremental frontmatter editor"
+        onChange={() => {}}
+      />
+    );
+    const view = editorRef.current?.getView();
+    if (!view) throw new Error("Expected a mounted editor");
+    const firstNode = () => ensureSyntaxTree(view.state, view.state.doc.length)?.topNode.firstChild?.name;
+
+    expect(firstNode()).toBe("HorizontalRule");
+    act(() => view.dispatch({ changes: { from: properties.length, insert: "---\n" } }));
+    expect(firstNode()).toBe("Frontmatter");
+    act(() => view.dispatch({ changes: { from: properties.length, insert: "\n  |A|B|\n  |---|---|\n  |1|2|\n\n" } }));
+    expect(view.state.doc.toString()).toContain("\n  |A|B|\n  |---|---|\n  |1|2|\n\n---\n");
+    act(() => view.dispatch({ changes: { from: 0, to: 4 } }));
+    expect(firstNode()).not.toBe("Frontmatter");
   });
 
   it("uses inline selection decorations for Markdown", async () => {

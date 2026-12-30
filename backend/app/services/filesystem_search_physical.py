@@ -7,6 +7,7 @@ from smbprotocol.exceptions import SMBOSError, SMBResponseException
 from smbprotocol.header import NtStatus
 from smbprotocol.open import FileAttributes
 
+from app.core.filesystem_search_contract import LIMITS
 from app.services.directory_traversal import DirectoryBindingChangedError, DirectoryTraversalError, SmbDirectoryEntry, SmbDirectoryRoot
 from app.services.filesystem_search_frontier import SearchFrontier, SearchFrontierFull
 from app.services.filesystem_search_matching import NameMatcher
@@ -37,6 +38,8 @@ class PhysicalSearchOptions:
     item_type: Literal["all", "files", "directories"]
     search_archives: bool
     matcher: NameMatcher
+    skip_dot_directories: bool = False
+    maximum_pending_bytes: int = LIMITS["pending_directory_bytes"]
 
 
 def _archive_name(name: str) -> bool:
@@ -71,7 +74,7 @@ def search_physical(
     """Scan one authorized source; callers own the root and session cleanup."""
     if options.folder_depth not in ("current", "recursive") or options.item_type not in ("all", "files", "directories"):
         raise ValueError("Search options are invalid. Select the search options and try again.")
-    frontier = SearchFrontier()
+    frontier = SearchFrontier(options.maximum_pending_bytes)
     frontier.enqueue(options.root)
     if summary is None:
         summary = PhysicalSearchSummary()
@@ -89,7 +92,12 @@ def search_physical(
             return True
 
         try:
-            held_reader = source.read(pending.path, check, full_root_check=is_root, include_files=True, **session)
+            listed = (
+                source.read_listed(pending.path, pending.expected_id, check, timeout=SMB_LIST_DIRECTORY_TIMEOUT_SECONDS, **session)
+                if pending.expected_id is not None
+                else None
+            )
+            held_reader = listed or source.read(pending.path, check, full_root_check=is_root, include_files=True, **session)
         except (OSError, SMBOSError, SMBResponseException) as error:
             if not report_issue(error):
                 raise
@@ -97,9 +105,10 @@ def search_physical(
         reader = held_reader
         try:
             try:
-                if pending.expected_id is not None:
-                    held_reader.verify_file_id(pending.expected_id)
-                reader = held_reader.compound_for_search(timeout=SMB_LIST_DIRECTORY_TIMEOUT_SECONDS)
+                if listed is None:
+                    if pending.expected_id is not None:
+                        held_reader.verify_file_id(pending.expected_id)
+                    reader = held_reader.compound_for_search(timeout=SMB_LIST_DIRECTORY_TIMEOUT_SECONDS)
             except (OSError, SMBOSError, SMBResponseException) as error:
                 if not report_issue(error):
                     raise
@@ -125,6 +134,8 @@ def search_physical(
                     continue
                 path = f"{pending.path}/{entry.name}" if pending.path else entry.name
                 if attributes & FileAttributes.FILE_ATTRIBUTE_DIRECTORY:
+                    if options.skip_dot_directories and entry.name.startswith("."):
+                        continue
                     if options.item_type != "files" and options.matcher.matches(entry.name):
                         receive(PhysicalSearchEvent("directory", path, entry))
                     if options.folder_depth == "recursive":

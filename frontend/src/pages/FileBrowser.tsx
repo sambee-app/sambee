@@ -23,6 +23,8 @@ import { AppBar, Box, Button, Container, Divider, Menu, MenuItem, Toolbar, Typog
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import { type Location, type NavigateFunction, type NavigateOptions, type To, useLocation, useNavigate, useParams } from "react-router-dom";
+import { parentFolder } from "../bases/noteFiles";
+import { deleteObsoleteNoteData } from "../bases/noteIndexClient";
 import { ArchiveExtractDialog, type ArchiveExtractionScope } from "../components/FileBrowser/ArchiveExtractDialog";
 import { ArchiveOperationProgress } from "../components/FileBrowser/ArchiveOperationProgress";
 import type { CompactItemAction } from "../components/FileBrowser/CompactItemActionsMenu";
@@ -82,6 +84,7 @@ import {
   saveBrowserRecoverySnapshot,
 } from "../services/browserRecoverySnapshot";
 import { companionSession } from "../services/companionSession";
+import { publishDirectoryChange } from "../services/directoryChangeEvents";
 import {
   hasForegroundArchiveWork,
   loadForegroundArchiveOperation,
@@ -108,6 +111,7 @@ import { FileType, isApiError } from "../types";
 import { type ConnectionScope, type ConnectionSettingsChange, matchesConnectionScope } from "../types/connectionSettingsChange";
 import { getApiErrorMessage, getStorageErrorCode } from "../utils/apiErrors";
 import { openExternalUrl } from "../utils/externalLinks";
+import { isMarkdownFile } from "../utils/FileTypeRegistry";
 import { getFileRowIdentity } from "../utils/fileEntries";
 import { compareLocalizedStrings } from "../utils/localeFormatting";
 import { createShareFile, supportsNativeShare } from "../utils/nativeShare";
@@ -505,11 +509,13 @@ function diffDirectorySubscriptions(
 function collectDirectorySubscriptions({
   left,
   right,
+  viewed,
   isDualMode,
   includeLocalDrives,
 }: {
   left: DirectorySubscription;
   right: DirectorySubscription;
+  viewed: DirectorySubscription;
   isDualMode: boolean;
   includeLocalDrives: boolean;
 }): DirectorySubscription[] {
@@ -535,6 +541,8 @@ function collectDirectorySubscriptions({
   if (isDualMode) {
     maybeAdd(right);
   }
+
+  maybeAdd(viewed);
 
   return subscriptions;
 }
@@ -756,7 +764,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
   const uploadTriggerRef = React.useRef<HTMLElement | null>(null);
   const uploadMenuFocusRef = React.useRef<HTMLElement | null>(null);
   const uploadMenuOpenId = React.useRef(0);
-  const [uploadMenu, setUploadMenu] = useState<{ anchor: HTMLElement; paneId: PaneId; destination: PhysicalLocation } | null>(null);
+  const [uploadMenu, setUploadMenu] = useState<{ anchor: HTMLElement | null; paneId: PaneId; destination: PhysicalLocation } | null>(null);
   const backendAvailability = useBackendAvailability();
 
   // ── Companion detection & drive management ──────────────────────────────
@@ -1582,7 +1590,18 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
     },
     [getFileListShortcutAvailability, getUnavailableShortcutMessage, isActiveFileListKeyboardTarget]
   );
-  const hasVisibleLocalDrivePane =
+  const viewingPane = leftPane.viewInfo ? leftPane : rightPane;
+  const viewedFile = viewingPane.viewInfo;
+  const followsChanges = (viewedFile?.viewerId === "markdown" || viewedFile?.viewerId === "text") && !viewedFile.virtualSource;
+  const viewedConnectionId = followsChanges ? (viewedFile.connectionId ?? viewingPane.connectionId) : "";
+  const viewedFolderPath = followsChanges ? parentFolder(viewedFile.path) : "";
+  /** A link can open a file in a folder that no pane shows. */
+  const viewedFolder = useMemo(
+    () => ({ connectionId: viewedConnectionId, path: viewedFolderPath }),
+    [viewedConnectionId, viewedFolderPath]
+  );
+  const hasVisibleLocalDrive =
+    Boolean(viewedConnectionId && isLocalDrive(viewedConnectionId)) ||
     Boolean(leftPane.connectionId && isLocalDrive(leftPane.connectionId)) ||
     Boolean(isDualMode && rightPane.connectionId && isLocalDrive(rightPane.connectionId));
 
@@ -2279,6 +2298,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
         }
         confirmedConnectionsRef.current = data;
         setConnections(data);
+        void deleteObsoleteNoteData(data.map((connection) => connection.id));
 
         if (preserveVisibleUi) {
           return;
@@ -2531,6 +2551,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
   // ──────────────────────────────────────────────────────────────────────────
 
   const handleRealtimeDirectoryChange = (change: DirectoryChange) => {
+    publishDirectoryChange(change);
     const deferReload = deferDirectoryChange(change.connectionId, change.path);
     leftPane.handleDirectoryChanged(change, { invalidateOnly: deferReload });
     rightPane.handleDirectoryChanged(change, { invalidateOnly: deferReload });
@@ -2548,6 +2569,8 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
     window.clearTimeout(request.timeoutId);
     if (message.type === "subscribed") {
       acknowledgedSubscriptionsRef.current.set(key, ws);
+      // The folder could change before the subscription, for example while the connection was lost.
+      publishDirectoryChange(message.change);
       leftPaneRef.current.handleDirectorySubscribed?.(message.change);
       rightPaneRef.current.handleDirectorySubscribed?.(message.change);
       return;
@@ -2882,7 +2905,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
    */
   // biome-ignore lint/correctness/useExhaustiveDependencies: handleDirectoryChanged refs are stable; companion/local pane state drives connect/disconnect.
   useEffect(() => {
-    if (companion.status !== "paired" || !hasVisibleLocalDrivePane) return;
+    if (companion.status !== "paired" || !hasVisibleLocalDrive) return;
 
     let disposed = false;
     let activeWs: WebSocket | null = null;
@@ -3009,7 +3032,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
       companionAppliedSubscriptionsRef.current = new Map();
       setCompanionDirectoryWs(null);
     };
-  }, [companion.status, hasVisibleLocalDrivePane]);
+  }, [companion.status, hasVisibleLocalDrive]);
 
   useEffect(() => {
     if (!serverDirectoryWs) {
@@ -3038,6 +3061,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
     const desiredSubscriptions = collectDirectorySubscriptions({
       left: leftPane.monitoredLocation ?? { connectionId: "", path: "" },
       right: rightPane.monitoredLocation ?? { connectionId: "", path: "" },
+      viewed: viewedFolder,
       isDualMode,
       includeLocalDrives: false,
     });
@@ -3060,7 +3084,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
     }
 
     serverAppliedSubscriptionsRef.current = nextSubscriptions;
-  }, [leftPane.monitoredLocation, rightPane.monitoredLocation, isDualMode, serverDirectoryWs]);
+  }, [leftPane.monitoredLocation, rightPane.monitoredLocation, viewedFolder, isDualMode, serverDirectoryWs]);
 
   useEffect(() => {
     if (!companionDirectoryWs) {
@@ -3089,6 +3113,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
     const desiredSubscriptions = collectDirectorySubscriptions({
       left: leftPane.monitoredLocation ?? { connectionId: "", path: "" },
       right: rightPane.monitoredLocation ?? { connectionId: "", path: "" },
+      viewed: viewedFolder,
       isDualMode,
       includeLocalDrives: true,
     });
@@ -3111,7 +3136,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
     }
 
     companionAppliedSubscriptionsRef.current = nextSubscriptions;
-  }, [leftPane.monitoredLocation, rightPane.monitoredLocation, isDualMode, companionDirectoryWs]);
+  }, [leftPane.monitoredLocation, rightPane.monitoredLocation, viewedFolder, isDualMode, companionDirectoryWs]);
 
   // ──────────────────────────────────────────────────────────────────────────
   // Dual-Pane Handlers
@@ -4298,8 +4323,9 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
 
   const openUploadMenu = useCallback(
     (paneId: PaneId) => {
-      const anchor = uploadTriggerRef.current;
-      if (!anchor?.isConnected || uploadSessionActive) return;
+      if (uploadSessionActive) return;
+      // The narrow layout has no toolbar. The menu then opens in the center of the window.
+      const anchor = uploadTriggerRef.current?.isConnected ? uploadTriggerRef.current : null;
       const pane = getPaneForId(paneId);
       const destination = pane.currentLocation;
       if (
@@ -4605,6 +4631,12 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
   const quickBarCanCopyToOtherPane = canRunQuickBarAction("copy");
   const quickBarCanMoveToOtherPane = canRunQuickBarAction("move");
 
+  const canChangeFocusedNote =
+    quickBarFocusedItem?.handle.kind === "physical" &&
+    quickBarFocusedItem.entry.type === FileType.FILE &&
+    isMarkdownFile(quickBarFocusedItem.entry.name) &&
+    browserContentServices.providers.getCapabilities(quickBarFocusedItem.handle.location).mutate;
+
   const browserCommandContext = useMemo(
     () => ({
       isDualMode,
@@ -4663,6 +4695,8 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
       refresh: quickBarPane.handleRefresh,
       navigateUp: quickBarPane.handleNavigateUpDirectory,
       openFocusedItem: () => quickBarPane.handleOpenFile({ requireListFocus: false }),
+      canChangeNoteProperties: canChangeFocusedNote,
+      runNoteCommand: quickBarPane.runNoteCommand,
       openContainingFolder: () => {
         if (quickBarFocusedFile) quickBarPane.openContainingFolder(quickBarFocusedFile);
       },
@@ -4688,6 +4722,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
     }),
     [
       canOpenQuickBarLocationInNewTab,
+      canChangeFocusedNote,
       canMatchPaneLocations,
       browserOverlayOpen,
       canUndoCloseTab,
@@ -5375,6 +5410,7 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
       }));
       confirmedConnectionsRef.current = data;
       setConnections(data);
+      void deleteObsoleteNoteData(data.map((connection) => connection.id));
 
       const availableConnections = mergeConnections(data, confirmedDrivesRef.current);
       applyCatalogResolution(availableConnections, (connectionId) => handledIds.has(connectionId));
@@ -6317,7 +6353,19 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
           onResolve={handleConflictResolve}
           onCancel={handleConflictCancel}
         />
-        <Menu key={uploadMenuOpenId.current} anchorEl={uploadMenu?.anchor} open={Boolean(uploadMenu)} onClose={closeUploadMenu} autoFocus>
+        <Menu
+          key={uploadMenuOpenId.current}
+          anchorEl={uploadMenu?.anchor}
+          {...(uploadMenu &&
+            !uploadMenu.anchor && {
+              anchorReference: "anchorPosition" as const,
+              anchorPosition: { top: window.innerHeight / 2, left: window.innerWidth / 2 },
+              transformOrigin: { vertical: "center" as const, horizontal: "center" as const },
+            })}
+          open={Boolean(uploadMenu)}
+          onClose={closeUploadMenu}
+          autoFocus
+        >
           <MenuItem onClick={() => selectUploadChoice(false)}>{t("fileBrowser.toolbar.uploadChoiceFiles")}</MenuItem>
           <MenuItem onClick={() => selectUploadChoice(true)}>{t("fileBrowser.toolbar.uploadChoiceFolder")}</MenuItem>
         </Menu>
@@ -6361,6 +6409,8 @@ const BrowserWorkspace = React.memo(function BrowserWorkspace({ params, location
         />
         {nativeSharing.failureDialog}
         <OperationNotifications
+          // The notice can cover the buttons of the conflict dialog. The upload waits for the answer.
+          suppressed={uploadConflict !== null}
           notices={
             uploadProgress || uploadPreparing || showDownloadNotice || transferNotice
               ? [

@@ -14,6 +14,7 @@ These files define the keyboard and command model:
 |---|---|
 | `frontend/src/config/keyboardShortcuts.ts` | single source of truth for shortcut definitions and display labels |
 | `frontend/src/config/browserCommands.ts` | file-browser command registry for command-palette behavior |
+| `frontend/src/config/viewerCommands.ts` | commands in the palette of the viewers |
 | `frontend/src/hooks/useKeyboardShortcuts.ts` | shared hook, scope guard, and platform-aware modifier/label resolver |
 | `frontend/src/utils/platform.ts` | single startup Apple-platform detector (`userAgentData.platform` with `navigator.platform` fallback and test override) |
 | `frontend/src/pages/FileBrowser.tsx` | registers browser-level shortcuts and routes command actions |
@@ -134,6 +135,17 @@ Each browser command definition includes concepts such as:
 - `isEnabled(context)` for context-aware availability
 - `run(context)` for execution
 - `selectionFocusTarget` for post-selection focus behavior
+
+## Viewer Commands
+
+`Ctrl+P` opens `ViewerCommandPalette` in the Markdown, text, image, and PDF viewers. It also prevents the print dialog of the browser.
+
+- `getViewerCommands` creates the list from the shortcuts that the viewer already gives to `useKeyboardShortcuts`. To show a new shortcut there, add it to `COMMAND_SHORTCUTS`. Keys that only move, such as the arrow keys, aren't in this list.
+- Give actions without a shortcut in `commands`. `createNoteCommands` does this for the note commands, which are also in `browserCommands.ts` for a focused Markdown file.
+- A command runs after the palette closes and the focus is back in the document. Thus, it can open a dialog or use the editor selection.
+- On phones, add new commands to **More actions**, because there is no `Ctrl+P`.
+
+Both palettes use `filterCommands` from `commandSearch.ts`.
 
 ## Quick-Bar Modes
 

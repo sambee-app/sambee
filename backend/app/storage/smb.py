@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import PurePosixPath, PureWindowsPath
 from time import monotonic
-from typing import TYPE_CHECKING, Any, Awaitable, BinaryIO, TypeVar, cast
+from typing import TYPE_CHECKING, Any, Awaitable, BinaryIO, Literal, TypeVar, cast
 
 import smbclient
 from smbclient._io import SMBDirectoryIO, SMBFileIO, SMBFileTransaction, SMBRawIO, query_info, set_info
@@ -39,6 +39,7 @@ from smbprotocol.open import (
 from smbprotocol.structure import DateTimeField
 
 from app.core.cross_backend_transfer_contract import format_smb_source_fingerprint, parse_smb_source_fingerprint
+from app.core.file_revision import file_revision
 from app.core.native_edit_contract import NATIVE_EDIT_STREAM_CHUNK_BYTES, canonicalize_native_edit_target
 from app.core.system_setting_definitions import SystemSettingKey
 from app.models.file import DirectoryListing, FileInfo, FileType
@@ -48,6 +49,7 @@ from app.services.content_transfer import SourceDeleteError, SourceDeletionOutco
 from app.services.system_settings import get_integer_setting_value, get_smbclient_policy_kwargs
 from app.storage.base import ExclusiveWriter, MoveSourceReader, ProgressCallback, RandomAccessReader, StorageBackend
 from app.storage.smb_errors import (
+    FileChangedError,
     SMBConnectionRetired,
     SMBMutationUncertain,
     SMBNativeEditPublicationRejected,
@@ -59,7 +61,7 @@ from app.storage.smb_errors import (
     SMBTransferStageError,
     translate_smb_target_error,
 )
-from app.storage.smb_pool import get_connection_pool, get_smb_connection_cache
+from app.storage.smb_pool import SMB_CREDIT_BYTES, get_connection_pool, get_smb_connection_cache
 from app.utils.file_type_registry import get_mime_type
 from app.utils.worker_wait import wait_for_worker
 
@@ -92,6 +94,10 @@ class SMBVolumeCapacity:
 
 BlockingResultT = TypeVar("BlockingResultT")
 _MOVE_CLEANUP_TASKS: set[asyncio.Task[None]] = set()
+
+
+def _modified_at(stat_info: Any) -> datetime:
+    return datetime.fromtimestamp(stat_info.st_mtime, tz=timezone.utc)
 
 
 class _FileNormalizedNameInformation(FileNameInformation):  # type: ignore[misc]  # Untyped smbprotocol structure.
@@ -211,6 +217,22 @@ class _SMBRandomAccessReader:
                 return self._handle.read(length)
 
             return await self._operate(_read_at, SMB_READ_CHUNK_TIMEOUT_SECONDS)
+
+    async def read_next(self, maximum: int) -> bytes:
+        """Read the next part of the file. The result is empty at the end.
+
+        Do not ask for more than the rest of the file. The server reserves credits for the requested length, and
+        other operations on the same connection need these credits too.
+        """
+
+        def _read_next() -> bytes:
+            raw = getattr(self._handle, "raw", self._handle)
+            remaining = raw.fd.end_of_file - self._handle.tell() if isinstance(raw, SMBFileIO) else maximum
+            # Use complete credits. The buffered reader sends a second request for a part of a credit.
+            credits = max(-(-remaining // SMB_CREDIT_BYTES), 1)
+            return self._handle.read(min(maximum, credits * SMB_CREDIT_BYTES))
+
+        return await self._operate(_read_next, SMB_READ_CHUNK_TIMEOUT_SECONDS)
 
     async def get_source_fingerprint_and_size(self) -> tuple[str | None, int | None]:
         """Inspect the opened SMB handle once for exact size and source fingerprint."""
@@ -1058,7 +1080,7 @@ class SMBBackend(StorageBackend):
                     type=FileType.DIRECTORY if is_dir else FileType.FILE,
                     size=stat_info.st_size if not is_dir else None,
                     mime_type=None if is_dir else get_mime_type(filename),
-                    modified_at=datetime.fromtimestamp(stat_info.st_mtime, tz=timezone.utc),
+                    modified_at=_modified_at(stat_info),
                     created_at=datetime.fromtimestamp(stat_info.st_ctime, tz=timezone.utc),
                     stable_id=str(stat_info.st_ino) if getattr(stat_info, "st_ino", 0) else None,
                     is_hidden=filename.startswith("."),
@@ -1128,7 +1150,7 @@ class SMBBackend(StorageBackend):
                 try:
                     while True:
                         try:
-                            chunk = await file_handle._operate(lambda: file_handle._handle.read(chunk_size), SMB_READ_CHUNK_TIMEOUT_SECONDS)
+                            chunk = await file_handle.read_next(chunk_size)
                             if not chunk:
                                 break
                             yield chunk
@@ -1211,10 +1233,7 @@ class SMBBackend(StorageBackend):
         async def _stream() -> AsyncIterator[bytes]:
             try:
                 while True:
-                    chunk = await file_handle._operate(
-                        lambda: file_handle._handle.read(chunk_size),
-                        SMB_READ_CHUNK_TIMEOUT_SECONDS,
-                    )
+                    chunk = await file_handle.read_next(chunk_size)
                     if not chunk:
                         break
                     yield chunk
@@ -1439,7 +1458,7 @@ class SMBBackend(StorageBackend):
     #
     # write_file
     #
-    async def write_file(self, path: str, data: BinaryIO) -> int:
+    async def write_file(self, path: str, data: BinaryIO, *, expected_revision: str | None = None) -> int:
         """Write a file to the SMB share, overwriting if it exists.
 
         Reads from *data* in chunks and writes them to the remote path.
@@ -1448,11 +1467,13 @@ class SMBBackend(StorageBackend):
         Args:
             path: Relative path within the share.
             data: File-like object to read content from.
+            expected_revision: Do not write if the existing file has a different revision. A missing file is created.
 
         Returns:
             Number of bytes written.
 
         Raises:
+            FileChangedError: If the existing file does not have the expected revision.
             TimeoutError: If the operation takes longer than 120 seconds.
             OSError: If the SMB write operation fails.
         """
@@ -1473,21 +1494,34 @@ class SMBBackend(StorageBackend):
                 connection_cache=self._connection_cache,
             ):
 
-                def _write() -> int:
+                def _open(mode: Literal["wb", "r+b"]) -> BinaryIO:
+                    return cast(BinaryIO, smbclient.open_file(smb_path, mode=mode, share_access="r", **self._smb_auth_kwargs()))
+
+                def _copy_to(target: BinaryIO) -> int:
                     bytes_written = 0
-                    with smbclient.open_file(
-                        smb_path,
-                        mode="wb",
-                        share_access="r",
-                        **self._smb_auth_kwargs(),
-                    ) as f:
-                        while True:
-                            chunk = data.read(write_chunk_size)
-                            if not chunk:
-                                break
-                            f.write(chunk)
-                            bytes_written += len(chunk)
+                    while chunk := data.read(write_chunk_size):
+                        target.write(chunk)
+                        bytes_written += len(chunk)
                     return bytes_written
+
+                def _write() -> int:
+                    if expected_revision is not None:
+                        try:
+                            existing = _open("r+b")
+                        except OSError as error:
+                            if error.errno != errno.ENOENT:
+                                raise
+                        else:
+                            # While this handle is open, no other program can write between the check and the write.
+                            with existing:
+                                current = smbclient.stat(smb_path, **self._smb_auth_kwargs())
+                                if file_revision(_modified_at(current), current.st_size) != expected_revision:
+                                    raise FileChangedError(path)
+                                bytes_written = _copy_to(existing)
+                                existing.truncate(bytes_written)
+                            return bytes_written
+                    with _open("wb") as target:
+                        return _copy_to(target)
 
                 bytes_written = await self._run_blocking_smb_call(
                     "write_file",
@@ -1502,7 +1536,7 @@ class SMBBackend(StorageBackend):
         except TimeoutError:
             logger.error("SMB write timed out.", extra={"operation": "write_file"})
             raise TimeoutError(f"SMB operation timed out while writing: {path}")
-        except (FileNotFoundError, PermissionError, IsADirectoryError, NotADirectoryError):
+        except (FileChangedError, FileNotFoundError, PermissionError, IsADirectoryError, NotADirectoryError):
             raise
         except OSError as e:
             error_str = str(e)

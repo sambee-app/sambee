@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { requireTestValue } from "../test/helpers/assertions";
+import { FileType } from "../types";
 import api, { ExpiredEditLockError } from "./api";
 import { authSession } from "./authSession";
 import { clearEditLockRecovery } from "./editLockRecovery";
@@ -11,6 +12,7 @@ vi.mock("./api", () => ({
   default: {
     acquireEditLock: vi.fn(),
     getArchiveMember: vi.fn(),
+    getFileInfo: vi.fn(),
     getImageBlob: vi.fn(),
     getPdfBlob: vi.fn(),
     heartbeatEditLock: vi.fn(),
@@ -68,7 +70,7 @@ describe("edit-lock reload recovery", () => {
     vi.mocked(api.acquireEditLock).mockResolvedValue(lock);
     vi.mocked(api.heartbeatEditLock).mockResolvedValue();
     vi.mocked(api.releaseEditLock).mockResolvedValue();
-    vi.mocked(api.writeTextWithEditLock).mockResolvedValue();
+    vi.mocked(api.writeTextWithEditLock).mockResolvedValue({ revision: null });
   });
 
   afterEach(() => {
@@ -209,6 +211,43 @@ describe("edit-lock reload recovery", () => {
     await session.release();
   });
 
+  it("waits until the previous session of the file is released", async () => {
+    let finishRelease = () => {};
+    vi.mocked(api.releaseEditLock).mockReturnValueOnce(new Promise((resolve) => (finishRelease = resolve)));
+    const backend = new SambeeSmbBackend();
+    const first = await backend.editing.begin(source as never);
+    if (first.kind !== "acquired") throw new Error("Expected acquired session");
+    const release = first.session.release();
+    const second = backend.editing.begin(source as never);
+    await Promise.resolve();
+    expect(api.acquireEditLock).toHaveBeenCalledTimes(1);
+    finishRelease();
+    await release;
+    expect(await second).toMatchObject({ kind: "acquired" });
+    expect(api.acquireEditLock).toHaveBeenCalledTimes(2);
+  });
+
+  it("checks the version itself if the server cannot do this", async () => {
+    const info = { name: "readme.md", path: lock.file_path, type: "file", is_readable: true, is_hidden: false } as const;
+    const setFile = (size: number) =>
+      vi.mocked(api.getFileInfo).mockResolvedValue({ ...info, type: FileType.FILE, size, modified_at: "2026-10-19T12:00:00Z" });
+    setFile(10);
+    const session = await begin();
+    expect(session.revision).toBe("2026-10-19T12:00:00Z-10");
+
+    setFile(20);
+    await expect(session.writeText("mine", { expectedRevision: session.revision })).rejects.toMatchObject({
+      name: "FileChangedError",
+      revision: "2026-10-19T12:00:00Z-20",
+    });
+    expect(api.writeTextWithEditLock).not.toHaveBeenCalled();
+
+    await expect(session.writeText("mine", { expectedRevision: "2026-10-19T12:00:00Z-20" })).resolves.toEqual({
+      revision: "2026-10-19T12:00:00Z-20",
+    });
+    await session.release();
+  });
+
   it("discards malformed saved credentials", async () => {
     await begin();
     heldLocks.clear();
@@ -345,7 +384,7 @@ describe("SambeeSmbBackend archive reads", () => {
         locked_by: "alice",
         locked_at: "2026-03-23T12:05:00Z",
       });
-    vi.mocked(api.writeTextWithEditLock).mockRejectedValueOnce(new ExpiredEditLockError()).mockResolvedValueOnce(undefined);
+    vi.mocked(api.writeTextWithEditLock).mockRejectedValueOnce(new ExpiredEditLockError()).mockResolvedValueOnce({ revision: null });
 
     const session = await new SambeeSmbBackend().editing?.begin(source as never);
     if (session?.kind !== "acquired") throw new Error("Expected acquired edit session");
@@ -431,7 +470,7 @@ describe("SambeeSmbBackend archive reads", () => {
         locked_by: "alice",
         locked_at: "2026-03-23T12:05:00Z",
       });
-    vi.mocked(api.writeTextWithEditLock).mockRejectedValueOnce(new ExpiredEditLockError()).mockResolvedValueOnce(undefined);
+    vi.mocked(api.writeTextWithEditLock).mockRejectedValueOnce(new ExpiredEditLockError()).mockResolvedValueOnce({ revision: null });
 
     const session = await new CompanionLocalBackend().editing?.begin(source as never);
     if (session?.kind !== "acquired") throw new Error("Expected acquired edit session");

@@ -123,7 +123,12 @@ async function readUploadedFile(uploads: readonly { body: Buffer<ArrayBuffer>; c
   return onlyEntry([...form.values()].filter((value): value is File => typeof value !== "string"), "uploaded file").text();
 }
 
+/** Without an expiry time, the app never accepts the token and requests a new one again and again. */
+const MOCK_TOKEN_EXPIRY = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+
 async function mockMarkdownViewerApi(page: Page, options: MockMarkdownViewerApiOptions): Promise<void> {
+  // The mock token is not valid on the real server.
+  await page.routeWebSocket(/\/api\/ws/, () => {});
   const handler = createMarkdownViewerApiHandler(options);
   await page.route("**/api/**", async route => {
     const request = route.request();
@@ -268,7 +273,9 @@ function createMarkdownViewerApiHandler({ initialMarkdown, filePath = DEMO_PATH,
     }
 
     if (pathname === "/api/auth/oidc/refresh" && request.method() === "POST") {
-      await fulfillJson(route, { access_token: "ci-browser-token", token_type: "bearer", username: "demo-admin", user_id: "user-1", role: "admin" });
+      await fulfillJson(route, {
+        access_token: "ci-browser-token", access_token_expires_at: MOCK_TOKEN_EXPIRY, token_type: "bearer", username: "demo-admin", user_id: "user-1", role: "admin",
+      });
       return;
     }
 
@@ -426,6 +433,11 @@ function createMarkdownViewerApiHandler({ initialMarkdown, filePath = DEMO_PATH,
       return;
     }
 
+    if (pathname === `/api/browse/${DEMO_CONNECTION_ID}/note-list/v1`) {
+      await route.fulfill({ status: 200, contentType: "application/x-ndjson", body: `${JSON.stringify({ type: "end", reason: "no_vault" })}\n` });
+      return;
+    }
+
     if (pathname === `/api/viewer/${DEMO_CONNECTION_ID}/file`) {
       await route.fulfill({
         status: 200,
@@ -437,11 +449,6 @@ function createMarkdownViewerApiHandler({ initialMarkdown, filePath = DEMO_PATH,
 
     if (pathname === "/api/viewer/download-intents" && request.method() === "POST") {
       await fulfillJson(route, { url: "/api/viewer/download-intents/test-ticket" });
-      return;
-    }
-
-    if (pathname === "/api/viewer/download-intents/test-ticket") {
-      await route.fulfill({ status: 200, headers: { "Content-Disposition": 'attachment; filename="download.txt"' }, body: "download" });
       return;
     }
 
@@ -634,7 +641,13 @@ test.describe("desktop viewer toolbar stability", () => {
       await page.keyboard.press("ArrowDown");
       const scrollTop = () => content.evaluate((element) => element.scrollTop);
       await expect.poll(scrollTop).toBeGreaterThan(0);
-      const scrolled = await scrollTop();
+      // The browser can scroll smoothly. Wait until it stops.
+      let scrolled = 0;
+      await expect.poll(async () => {
+        const previous = scrolled;
+        scrolled = await scrollTop();
+        return scrolled === previous;
+      }).toBe(true);
       await page.keyboard.press("ArrowUp");
       await expect.poll(scrollTop).toBeLessThan(scrolled);
     });
@@ -654,7 +667,7 @@ test.describe("desktop viewer toolbar stability", () => {
     try {
       await openFile(page, filename);
       await expect(input).toBeDisabled();
-      await expect(input).toHaveValue("");
+      await expect(input).toHaveValue("1");
       await expect(remove).toBeDisabled();
       const before = await Promise.all(controls.map(position));
       const progress = page.getByTestId("pdf-loading-overlay");
@@ -792,7 +805,7 @@ test.describe("desktop viewer toolbar stability", () => {
     }
   });
 
-  test("Markdown keeps Save at full contrast while returning to the viewer", async ({ page }) => {
+  test("Markdown returns to the viewer without waiting for the lock release", async ({ page }) => {
     await mockMarkdownViewerApi(page, { initialMarkdown: "# Preview content" });
     const release = Promise.withResolvers<void>();
     await page.route((url) => url.pathname === `/api/browse/${DEMO_CONNECTION_ID}/lock`, async (route) => {
@@ -811,22 +824,22 @@ test.describe("desktop viewer toolbar stability", () => {
       const before = await position(save);
 
       await button(page, "Close").click();
-      await expect(save).toBeDisabled();
-      await expect(save).toHaveAttribute("aria-busy", "true");
-      await expect(save).toHaveCSS("color", saveColor);
-      await expect(save.getByTestId("SaveIcon")).toBeVisible();
-      await expect(edit).toHaveCount(0);
-      await expectStable([save], [before]);
-
-      release.resolve();
       await expect(edit).toBeEnabled();
       await expect(edit).toHaveCSS("color", saveColor);
       await expectStable([edit], [before]);
+
+      await edit.click();
+      await expect(save).toHaveCount(0);
+      release.resolve();
+      await expect(save).toBeEnabled();
     } finally {
       release.resolve();
     }
   });
 });
+
+/** The note index worker lives for the whole page session. All other workers must stop with their document. */
+const documentWorkers = (page: Page) => page.workers().filter(worker => !worker.url().includes("noteIndex.worker"));
 
 async function viewerCommand(page: Page, name: string): Promise<Locator> {
   const more = page.getByRole("button", { name: "More actions", exact: true });
@@ -1121,7 +1134,7 @@ test.describe("development settings focus", () => {
     await expect(page.getByRole("status", { name: /loading/i })).toHaveCount(0);
     await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
     await expect(page.getByRole("option", { name: "Appearance", exact: true })).toBeFocused();
-    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("ArrowUp");
     await expect(page.getByRole("heading", { name: "Your identity", exact: true })).toBeVisible();
     await expect(page.getByRole("option", { name: "Account", exact: true })).toBeFocused();
   });
@@ -1315,7 +1328,7 @@ test.describe("production unified text editor", () => {
       await expect(editor).toHaveCount(0);
     });
 
-    test(`Escape keeps Save at full contrast until the text editor closes at ${width}px`, async ({ page }) => {
+    test(`Escape closes the text editor without waiting for the lock release at ${width}px`, async ({ page }) => {
       await page.setViewportSize({ width, height: 900 });
       await serveProductionAssets(page);
       await mockMarkdownViewerApi(page, { initialMarkdown: "saved text", filePath: filename });
@@ -1333,17 +1346,8 @@ test.describe("production unified text editor", () => {
         const close = page.getByRole("button", { name: "Close", exact: true });
         await expect(save).toBeEnabled();
         await expect(page.locator(".sambee-text-editor .cm-content")).toBeFocused();
-        const saveColor = await save.evaluate(element => getComputedStyle(element).color);
-        const saveBounds = await save.boundingBox();
 
         await page.keyboard.press("Escape");
-        await expect(save).toBeDisabled();
-        await expect(save).toHaveCSS("color", saveColor);
-        await expect(save.locator("svg")).toBeVisible();
-        await expect(close).toBeVisible();
-        expect(await save.boundingBox()).toEqual(saveBounds);
-
-        release.resolve();
         await expect(save).toHaveCount(0);
         await expect(close).toHaveCount(0);
         await expect(page).toHaveURL("/browse/smb/demo");
@@ -1622,7 +1626,7 @@ if (typeof WorkerGlobalScope !== "undefined" && globalThis instanceof WorkerGlob
           const from = nested.indexOf(failed);
           if (phase === "pending-load") {
             await expect.poll(() => pendingLoad).toBe(true);
-            expect(page.workers()).toHaveLength(1);
+            expect(documentWorkers(page)).toHaveLength(1);
           } else {
             await expect.poll(tokens).toEqual(expect.arrayContaining([
               expect.objectContaining({ text: " Healthy heading", category: "heading" }),
@@ -1639,7 +1643,7 @@ if (typeof WorkerGlobalScope !== "undefined" && globalThis instanceof WorkerGlob
           await expect(page.getByRole("button", { name: "Next match", exact: true }).locator("..").getByText("1 / 1", { exact: true })).toBeVisible();
           await page.getByRole("button", { name: "Close", exact: true }).click();
           await expect(root).toHaveCount(0);
-          await expect.poll(() => page.workers().length).toBe(0);
+          await expect.poll(() => documentWorkers(page).length).toBe(0);
           await expect.poll(() => page.evaluate(() => [...CSS.highlights.keys()].filter(name => name.startsWith("markdown-syntax-")).length)).toBe(0);
           injectFailure = false;
           await open();
@@ -1647,7 +1651,7 @@ if (typeof WorkerGlobalScope !== "undefined" && globalThis instanceof WorkerGlob
           await expect.poll(tokens).toEqual(expect.arrayContaining([expect.objectContaining({ from, text: "def", category: "keyword" })]));
           await page.getByRole("button", { name: "Close", exact: true }).click();
           await expect(root).toHaveCount(0);
-          await expect.poll(() => page.workers().length).toBe(0);
+          await expect.poll(() => documentWorkers(page).length).toBe(0);
         });
       }
     }
@@ -1667,7 +1671,7 @@ if (typeof WorkerGlobalScope !== "undefined" && globalThis instanceof WorkerGlob
       expect(await code.first().evaluate(element => [...CSS.highlights.values()].some(highlight => [...highlight].some(range => element.contains(range.startContainer))))).toBe(false);
       await page.getByRole("button", { name: "Close", exact: true }).click();
       await expect(root).toHaveCount(0);
-      await expect.poll(() => page.workers().length).toBe(0);
+      await expect.poll(() => documentWorkers(page).length).toBe(0);
       await expect.poll(() => page.evaluate(() => [...CSS.highlights.keys()].filter(name => name.startsWith("markdown-syntax-")).length)).toBe(0);
     });
   }
@@ -1685,13 +1689,13 @@ test.describe("production shared syntax theme identity", () => {
       page.on("console", message => {
         if (message.text().startsWith(grammarGate)) pendingContexts.add(message.text().slice(grammarGate.length));
       });
-      await serveProductionAssets(page, source => source.replace(/\.then\((\w+)=>\1\.javascript\(\)\)/g, `.then(async grammar => {
+      await serveProductionAssets(page, source => source.replace(/\.then\((\w+)=>((?:\(\)=>)?)\1\.javascript\(\)\)/g, `.then(async grammar => {
         const gate = new BroadcastChannel(${JSON.stringify(grammarGate)});
         await new Promise(resolve => {
           gate.onmessage = () => { gate.close(); resolve(); };
           console.debug(${JSON.stringify(grammarGate)} + (typeof document === "undefined" ? "worker" : "window"));
         });
-        return grammar.javascript();
+        return $2grammar.javascript();
       })`));
       await page.addInitScript(() => {
         const OriginalWorker = window.Worker;
@@ -1949,7 +1953,7 @@ test.describe("production shared syntax theme identity", () => {
       await expect(page).toHaveURL("/browse/smb/demo");
       await expect(page.getByRole("button", { name: "Edit", exact: true })).toBeHidden();
       await expect(file).toBeVisible();
-      await expect.poll(() => page.workers().length).toBe(0);
+      await expect.poll(() => documentWorkers(page).length).toBe(0);
     });
     }
     }
@@ -2428,7 +2432,7 @@ test.describe("production CI correctness", () => {
           if (scenario === "cancel and reopen") {
             await expect.poll(async () => (await readCiProbe(page)).held).toBe(true);
             await page.getByRole("button", { name: "Close", exact: true }).click();
-            await expect.poll(async () => (await readCiProbe(page)).jobs.every(job => job.terminated)).toBe(true);
+            await expect.poll(() => documentWorkers(page).length).toBe(0);
             await page.evaluate(() => (window as typeof window & { ciWorkerProbe: CiWorkerProbe }).ciWorkerProbe.release());
             await expect(root).toHaveCount(0);
             await file.click();
@@ -2490,7 +2494,7 @@ test.describe("production CI correctness", () => {
 
           await page.getByRole("button", { name: "Close", exact: true }).click();
           await expect(root).toHaveCount(0);
-          await expect.poll(async () => (await readCiProbe(page)).jobs.every(job => job.terminated)).toBe(true);
+          await expect.poll(() => documentWorkers(page).length).toBe(0);
           expect((await readCiProbe(page)).errors).toEqual([]);
           expect(errors).toEqual([]);
           expect(proxy.errors).toEqual([]);
@@ -2733,7 +2737,7 @@ test.describe("production syntax readiness", () => {
       const page = cacheContext ? await cacheContext.newPage() : defaultPage;
       await page.setViewportSize({ width, height: 900 });
       if (!cacheProxy) await serveProductionAssets(page);
-      await page.addInitScript(({ line, text: expectedText, lines, blocks, longLine, filename }) => {
+      await page.addInitScript(({ line, text: expectedText, lines, blocks, longLine, filename, phone }) => {
         const metrics: Record<string, number> = {};
         const outcomes: { block: number; reason?: string }[] = [];
         const syntaxWorkerUrls: string[] = [];
@@ -2764,7 +2768,8 @@ test.describe("production syntax readiness", () => {
             const codes = root?.querySelectorAll("pre > code");
             const code = codes?.[0];
             const search = document.querySelector<HTMLButtonElement>('button[aria-label="Search"]');
-            if (code && codes?.length === blocks && [...codes].every(element => element.textContent === expectedText) && search && !search.disabled) {
+            const searchReady = phone || (search && !search.disabled);
+            if (code && codes?.length === blocks && [...codes].every(element => element.textContent === expectedText) && searchReady) {
               afterFrames("firstUsableText");
               if (!expected) {
                 expected = [];
@@ -2832,7 +2837,7 @@ test.describe("production syntax readiness", () => {
           }
         };
         Object.assign(window, { syntaxReadiness: () => ({ metrics, outcomes, syntaxWorkerUrls: [...syntaxWorkerUrls], expectedVisibleTokens: expected?.length ?? 0, workerFirstBlockMs: firstBlockPreparedAt === undefined || openedAt === undefined ? null : firstBlockPreparedAt - openedAt, workerResultsMs: preparedAt === undefined || openedAt === undefined ? null : preparedAt - openedAt }) });
-      }, { line, text, lines: fixture.lines, blocks: fixture.blocks, longLine, filename: DEMO_PATH });
+      }, { line, text, lines: fixture.lines, blocks: fixture.blocks, longLine, filename: DEMO_PATH, phone: width < 600 });
       if (!cacheProxy) await mockMarkdownViewerApi(page, { initialMarkdown: markdown });
       await page.goto("http://localhost:3000/browse/smb/demo");
       await page.getByRole("button", { name: "Later", exact: true }).click();
@@ -2865,7 +2870,7 @@ test.describe("production syntax readiness", () => {
       await testInfo.attach("syntax-readiness.json", { body: JSON.stringify({ fixture: fixture.name, width, engine: testInfo.project.name, trial: testInfo.repeatEachIndex, surface: "markdown-preview", cacheState: cacheProxy ? cycle === 0 ? "cold" : "warm-http-fresh-workers" : "routed-no-cache", ...report, budget, enforced: true, networkAssets, coldSyntaxRequests, cacheCondition: cacheProxy ? cycle === 0 ? "Fresh context and fresh syntax worker; ordinary HTTP with an initially empty browser cache, no preloading or request routing." : "Same page after close and zero live workers; fresh syntax worker with browser HTTP cache populated only by the measured first open." : "Fresh context and worker; routed assets disable normal HTTP caching. No cold/warm-cache acceptance claim.", scope: "Unheld file-open through exact text/control readiness and initial visible token coverage plus two frames. Functional selection/search follow timing, not hardware input/paint. Approved readiness limits enforced; no resource or full-rollout acceptance." }, null, 2), contentType: "application/json" });
       await page.getByRole("button", { name: "Close", exact: true }).click();
       await expect(root).toHaveCount(0);
-      await expect.poll(() => page.workers().length).toBe(0);
+      await expect.poll(() => documentWorkers(page).length).toBe(0);
       await expect.poll(() => page.evaluate(() => [...CSS.highlights.keys()].filter(name => name.startsWith("markdown-syntax-")).length)).toBe(0);
       expect.soft(budget.status, JSON.stringify({ cacheState: cacheProxy ? cycle === 0 ? "cold" : "warm-http-fresh-workers" : "routed-no-cache", failures: budget.metrics.filter(metric => metric.status !== "pass") })).toBe("pass");
       expect(report.syntaxWorkerUrls).toHaveLength(cycle + 1);
@@ -3015,6 +3020,8 @@ test.describe("production Markdown printing", () => {
           await serveProductionAssets(page);
           const markdown = `# Printed document\n\nPRINT_DOCUMENT_START\n\n![Printed image](/icons/icon-180.png)\n\n\`\`\`\`${fixture.fence}\n${fixture.code}\n\`\`\`\`\n\n| Printed column | Printed value |\n| --- | --- |\n| PRINT_TABLE_START | ${"LongTableCell".repeat(30)} |\n| PRINT_TABLE_END | Complete table |\n\n${Array.from({ length: lineCount }, (_, index) => `Printed paragraph ${index}.\n`).join("\n")}\n## Printed tail\n\nPRINT_DOCUMENT_END\n`;
           await mockMarkdownViewerApi(page, { initialMarkdown: markdown, themeId: () => `sambee-${mode}`, wordWrapEnabled: false });
+          const image = await readFile(new URL("../public/icons/icon-180.png", import.meta.url));
+          await page.route(url => url.pathname === `/api/viewer/${DEMO_CONNECTION_ID}/file` && url.searchParams.get("path") === "icons/icon-180.png", route => route.fulfill({ contentType: "image/png", body: image }));
           await page.goto("/browse/smb/demo");
           await page.getByRole("button", { name: "Later", exact: true }).click();
           await (width < 600 ? page.getByRole("button", { name: `File: ${DEMO_PATH}`, exact: true }) : page.getByRole("button").filter({ hasText: /^note\.md$/ })).click();
@@ -3093,7 +3100,7 @@ test.describe("production syntax publication", () => {
     await expect(root.getByRole("checkbox", { checked: false })).toBeDisabled();
     await expect(root.locator("pre code")).toHaveText("const contract = 1;\nconsole.log(contract);\n");
     await expect(root.getByRole("link", { name: "External", exact: true })).toHaveAttribute("href", "https://example.org/contract");
-    await expect(root.getByRole("link", { name: "Relative", exact: true })).toHaveAttribute("href", "http://localhost:3000/browse/smb/child.md");
+    await expect(root.getByRole("link", { name: "Relative", exact: true })).toHaveAttribute("href", "#");
     const expectedHeadingId = "sambee-markdown-tail";
     await expect(root.getByRole("heading", { name: "Tail", exact: true })).toHaveAttribute("id", expectedHeadingId);
     await expect(root.getByRole("link", { name: "Hash", exact: true })).toHaveAttribute("href", `#${expectedHeadingId}`);
@@ -3685,9 +3692,15 @@ for (const layout of ["desktop", "compact"] as const) {
     await page.goto("/browse/smb/demo");
     await page.getByTestId("file-list-container").press("ArrowDown");
     await expect(page.getByRole("button", { name: `File: ${DEMO_PATH}` })).toHaveAttribute("data-selected", "true");
-    const downloadRequest = page.waitForRequest((request) => new URL(request.url()).pathname === "/api/viewer/download-intents/test-ticket");
+    // The browser starts the download itself, so the test cannot intercept the request.
+    await page.evaluate(() => document.addEventListener("click", event => {
+      const link = event.target;
+      if (!(link instanceof HTMLAnchorElement) || !link.download) return;
+      event.preventDefault();
+      Object.assign(window, { nativeDownload: { path: new URL(link.href).pathname, filename: link.download } });
+    }));
     await page.keyboard.press("Control+d");
-    expect((await downloadRequest).method()).toBe("GET");
+    await expect.poll(() => page.evaluate(() => Reflect.get(window, "nativeDownload"))).toEqual({ path: "/api/viewer/download-intents/test-ticket", filename: DEMO_PATH });
   });
 
   test(`${layout} Ctrl+D downloads the current selection as a ZIP`, async ({ page }) => {
@@ -3829,7 +3842,7 @@ for (const layout of ["desktop", "compact"] as const) {
       await page.getByRole("button", { name: `Folder: ${DEMO_DIRECTORY}` }).click({ button: "right" });
       await page.getByRole("button", { name: "Download" }).click();
     }
-    await expect(page.getByText("Preparing download")).toBeVisible();
+    await expect(page.getByText("Preparing archive")).toBeVisible();
     releaseResponse();
     await expect(page.getByText("The selected ZIP exceeds the temporary download size limit.")).toBeVisible();
   });
@@ -3853,10 +3866,12 @@ for (const layout of ["desktop", "compact"] as const) {
       await page.getByRole("button", { name: `Folder: ${DEMO_DIRECTORY}` }).click({ button: "right" });
       await page.getByRole("button", { name: "Download" }).click();
     }
-    await expect(page.getByText("Preparing download")).toBeVisible();
+    await expect(page.getByText("Preparing archive")).toBeVisible();
+    // The tooltip of the Download button can cover the notice.
+    await page.mouse.move(0, 0);
     await page.getByRole("button", { name: "Cancel" }).click();
     releaseResponse();
-    await expect(page.getByText("Preparing download")).toBeHidden();
+    await expect(page.getByText("Preparing archive")).toBeHidden();
   });
 }
 
@@ -3873,6 +3888,7 @@ test(`${layout} Ctrl+U opens the upload picker for the active folder`, async ({ 
   await page.getByTestId("file-list-container").focus();
   const fileChooser = page.waitForEvent("filechooser");
   await page.keyboard.press("Control+u");
+  await page.getByRole("menuitem", { name: "Files", exact: true }).click();
   await (await fileChooser).setFiles({ name: "shortcut.txt", mimeType: "text/plain", buffer: Buffer.from("shortcut") });
   await expect(page.getByText("Uploaded 1 file")).toBeVisible();
 });
@@ -3893,9 +3909,10 @@ test(`${layout} upload picker publishes two files in order`, async ({ page }) =>
   const fileChooser = page.waitForEvent("filechooser");
   if (layout === "compact") {
     await page.getByRole("button", { name: "Create new item" }).click();
-    await page.getByRole("menuitem", { name: "Upload" }).click();
+    await page.getByRole("menuitem", { name: "Upload files", exact: true }).click();
   } else {
     await page.getByRole("button", { name: "Upload" }).click();
+    await page.getByRole("menuitem", { name: "Files", exact: true }).click();
   }
   await (await fileChooser).setFiles([
     { name: "first.txt", mimeType: "text/plain", buffer: Buffer.from("first") },
@@ -3903,6 +3920,8 @@ test(`${layout} upload picker publishes two files in order`, async ({ page }) =>
   ]);
   await expect(page.getByText("Uploaded 2 files")).toBeVisible();
   expect(uploadedPaths).toEqual(["first.txt", "second.txt"]);
+  // The notice stays open while the pointer is on it.
+  await page.mouse.move(0, 0);
   await expect(page.getByText("Uploaded 2 files")).toBeHidden({ timeout: 8_000 });
 });
 
@@ -3925,9 +3944,10 @@ test(`${layout} upload reports a failed file and continues the queue`, async ({ 
   const fileChooser = page.waitForEvent("filechooser");
   if (layout === "compact") {
     await page.getByRole("button", { name: "Create new item" }).click();
-    await page.getByRole("menuitem", { name: "Upload" }).click();
+    await page.getByRole("menuitem", { name: "Upload files", exact: true }).click();
   } else {
     await page.getByRole("button", { name: "Upload" }).click();
+    await page.getByRole("menuitem", { name: "Files", exact: true }).click();
   }
   await (await fileChooser).setFiles([
     { name: "first.txt", mimeType: "text/plain", buffer: Buffer.from("first") },
@@ -3959,9 +3979,10 @@ test(`${layout} upload resolves a conflict before publishing the next file`, asy
   const fileChooser = page.waitForEvent("filechooser");
   if (layout === "compact") {
     await page.getByRole("button", { name: "Create new item" }).click();
-    await page.getByRole("menuitem", { name: "Upload" }).click();
+    await page.getByRole("menuitem", { name: "Upload files", exact: true }).click();
   } else {
     await page.getByRole("button", { name: "Upload" }).click();
+    await page.getByRole("menuitem", { name: "Files", exact: true }).click();
   }
   await (await fileChooser).setFiles([
     { name: "first.txt", mimeType: "text/plain", buffer: Buffer.from("first") },
@@ -3993,16 +4014,17 @@ test(`${layout} upload cancellation stops the queue and reports an uncertain cur
   const fileChooser = page.waitForEvent("filechooser");
   if (layout === "compact") {
     await page.getByRole("button", { name: "Create new item" }).click();
-    await page.getByRole("menuitem", { name: "Upload" }).click();
+    await page.getByRole("menuitem", { name: "Upload files", exact: true }).click();
   } else {
     await page.getByRole("button", { name: "Upload" }).click();
+    await page.getByRole("menuitem", { name: "Files", exact: true }).click();
   }
   await (await fileChooser).setFiles([
     { name: "first.txt", mimeType: "text/plain", buffer: Buffer.from("first") },
     { name: "second.txt", mimeType: "text/plain", buffer: Buffer.from("second") },
   ]);
   await firstUpload;
-  await expect(page.getByText(/Uploading first\.txt \(1\/2\) · (?:0 B|5 B) \/ 5 B/)).toBeVisible();
+  await expect(page.getByText("Uploading first.txt (1/2) · Sending")).toBeVisible();
   await page.getByRole("button", { name: "Cancel" }).click();
   releaseResponse();
   await expect(page.getByText("Uploaded 0 files · 1 outcome uncertain, 1 cancelled")).toBeVisible();
@@ -4061,7 +4083,8 @@ for (const width of [1543, 390]) {
       const preview = page.locator('[data-markdown-search-root="true"]');
       expect(await preview.locator("p").count()).toBeLessThan(PROSE_ENVELOPE_PARAGRAPHS);
       for (const command of ["Search", "Edit", "Print"]) await expect(await viewerCommand(page, command)).toBeDisabled();
-      if (width < 600) await page.keyboard.press("Escape");
+      // The open menu hides the rest of the page from assistive technology.
+      await page.keyboard.press("Escape");
       await expect(page.getByRole("status", { name: "Loading...", exact: true })).toBeVisible();
       await expect(page.getByRole("status", { name: "Loading...", exact: true }).getByRole("progressbar")).toBeInViewport({ ratio: 1 });
       await testInfo.attach("progressive-loading", { body: await page.screenshot(), contentType: "image/png" });
@@ -4076,7 +4099,7 @@ for (const width of [1543, 390]) {
       await expect(page.locator('[data-markdown-publication="complete"]')).toBeVisible();
       await expect(preview.locator("p")).toHaveCount(PROSE_ENVELOPE_PARAGRAPHS);
       for (const command of ["Search", "Print"]) await expect(await viewerCommand(page, command)).toBeEnabled();
-      if (width < 600) await page.keyboard.press("Escape");
+      await page.keyboard.press("Escape");
       await expect(page.getByRole("status", { name: "Loading...", exact: true })).toHaveCount(0);
       await page.getByRole("button", { name: "Close", exact: true }).click();
       expect(proxy.errors).toEqual([]);
@@ -4398,7 +4421,7 @@ for (const width of [1543, 390]) {
         expect(await readUploadedFile(proxy.uploads)).toBe(expected.output);
         await page.getByRole("button", { name: "Close", exact: true }).click();
         await expect(page.getByRole("textbox", { name: "Markdown editor" })).toHaveCount(0);
-        await expect.poll(() => page.evaluate(() => (window as typeof window & { sourceParityJobs: { terminated: boolean }[] }).sourceParityJobs.filter(job => !job.terminated).length)).toBe(0);
+        await expect.poll(() => documentWorkers(page).length).toBe(0);
         const jobs = await page.evaluate(() => (window as typeof window & { sourceParityJobs: unknown[] }).sourceParityJobs);
         const replacements = (jobs as { changeChunks: number; continuedChunks: number; maximumChunkUnits: number; insertedUnits: number }[]).filter(job => job.changeChunks > 0);
         const replacement = onlyEntry(replacements, "replacement job");
@@ -4505,7 +4528,7 @@ for (const width of [1543, 390]) {
         expect(await readUploadedFile(proxy.uploads)).toBe(`${initialMarkdown}!`);
         await page.getByRole("button", { name: "Close", exact: true }).click();
         await expect(page.getByRole("textbox", { name: "Markdown editor" })).toHaveCount(0);
-        await expect.poll(() => page.evaluate(() => (window as typeof window & { sourceLifecycleProbe: { jobs: { terminated: boolean }[] } }).sourceLifecycleProbe.jobs.filter(job => !job.terminated).length)).toBe(0);
+        await expect.poll(() => documentWorkers(page).length).toBe(0);
         const evidence = await page.evaluate(() => {
           const probe = (window as typeof window & { sourceLifecycleProbe: { injected: number; deliveredChanges: number; jobs: { sourceSearch: boolean; terminated: boolean }[] } }).sourceLifecycleProbe;
           return { injected: probe.injected, deliveredChanges: probe.deliveredChanges, jobs: probe.jobs };
@@ -4780,7 +4803,7 @@ for (const width of [1543, 390]) {
         expect(await readUploadedFile(proxy.uploads)).toBe(expectedMarkdown);
         await page.getByRole("button", { name: "Close", exact: true }).click();
         await expect(page.getByRole("textbox", { name: "Markdown editor" })).toHaveCount(0);
-        await expect.poll(() => page.evaluate(() => (window as typeof window & { sourceResponsivenessProbe: SourceResponsivenessProbe }).sourceResponsivenessProbe.jobs.filter(job => !job.terminated).length)).toBe(0);
+        await expect.poll(() => documentWorkers(page).length).toBe(0);
         await sampleMemory("post-close");
         if (memorySession) {
           const loadedRendererHeapCeilingBytes = 64 * 1024 * 1024;
@@ -4958,7 +4981,7 @@ for (const width of [1543, 390]) {
         await page.getByRole("button", { name: "Close", exact: true }).click();
         recordStage("close-clicked");
         await expect(page.getByRole("textbox", { name: "Markdown editor" })).toHaveCount(0);
-        await expect.poll(() => page.workers().length).toBe(0);
+        await expect.poll(() => documentWorkers(page).length).toBe(0);
         recordStage("closed");
         await markPhase("closed");
         expect(pageErrors).toEqual([]);

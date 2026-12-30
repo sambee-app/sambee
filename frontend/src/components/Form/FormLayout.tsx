@@ -65,9 +65,6 @@ export const formOutlinedControlSx = {
   "& .MuiOutlinedInput-root": {
     bgcolor: (theme: Theme) => `var(${OVERLAY_SURFACE_CSS_VARIABLE}, ${theme.palette.background.default})`,
   },
-  '& input[type="date"], & input[type="datetime-local"], & input[type="month"], & input[type="time"], & input[type="week"]': {
-    colorScheme: (theme: Theme) => theme.palette.mode,
-  },
   "& .MuiInputLabel-root.MuiInputLabel-shrink": {
     bgcolor: (theme: Theme) => `var(${OVERLAY_SURFACE_CSS_VARIABLE}, ${theme.palette.background.default})`,
     px: 0.5,

@@ -70,6 +70,7 @@ items = [
   "view-images-and-read-documents",
   "view-and-edit-text-files",
   "edit-markdown",
+  "properties-tags-and-links-in-notes",
   "file-locking-and-conflict-resolution",
   "recover-unsaved-edits",
 ]
@@ -250,6 +251,7 @@ items = [
   "logging-and-localization",
   "localization-and-locale-behavior",
   "frontend-logging-and-tracing",
+  "markdown-notes-and-note-cache",
 ]
 
 [[sections.developer-guide.items]]

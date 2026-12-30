@@ -94,7 +94,6 @@
       "editorLabel": "Markdown-Editor",
       "editorLoadTitle": "Editor konnte nicht geladen werden",
       "openingEditor": "Editor wird geöffnet…",
-      "closingEditor": "Editor wird geschlossen…",
       "editorLoadMessage": "Der Markdown-Editor konnte nicht geladen werden. Ihr Entwurf bleibt im Arbeitsspeicher erhalten. Laden Sie den Editor erneut oder kehren Sie zur schreibgeschützten Vorschau zurück.",
       "editorLoadFailedReason": "Der Programmcode des Editors konnte nicht geladen werden.",
       "editorCrashTitle": "Editor nicht verfügbar",
@@ -175,6 +174,7 @@
       },
       "conflictTitle": "Datei geändert",
       "conflictDescription": "Die gespeicherte Datei unterscheidet sich von der Version, auf der Ihr Entwurf beruht. Wählen Sie, welcher Inhalt im Editor bleiben soll. Wenn Sie den Entwurf behalten, wird er erst gespeichert, wenn Sie „Speichern“ wählen.",
+      "changedOutside": "Ein anderes Programm hat diese Datei geändert. Beim Speichern können Sie wählen, welche Version Sie behalten.",
       "useSavedFile": "Gespeicherte Datei verwenden",
       "keepDraft": "Meinen Entwurf behalten",
       "limitDraftMessage": "Die gespeicherte Datei ist zu groß zum Bearbeiten. Kopiere deinen Entwurf, bevor du den Editor schließt, oder versuche es erneut, wenn die Datei kleiner ist.",
@@ -227,6 +227,90 @@
       "downloadSuggestion": "Laden Sie die Datei herunter und teilen Sie sie über die Dateiverwaltung Ihres Geräts.",
       "asFile": "Als Datei teilen",
       "asText": "Als Text teilen"
+    },
+    "commands": {
+      "title": "Befehle",
+      "search": "Befehle suchen",
+      "noResults": "Kein Befehl entspricht „{{query}}“."
+    },
+    "links": {
+      "searching": "„{{name}}“ wird gesucht …",
+      "opening": "Datei wird geöffnet …",
+      "missing": "„{{name}}“ existiert nicht. Die Datei wurde verschoben oder gelöscht, oder der Link ist falsch.",
+      "notInVault": "In diesem Vault gibt es keine Datei mit dem Namen „{{name}}“.",
+      "noVault": "„{{name}}“ ist nicht im Ordner dieser Datei. Sambee findet Dateien in anderen Ordnern nur in Obsidian-Vaults.",
+      "noHeading": "Diese Datei hat keine Überschrift „{{name}}“.",
+      "noViewer": "Sambee kann „{{name}}“ nicht anzeigen. Öffnen Sie die Datei in ihrem Ordner.",
+      "searchFailed": "Sambee konnte nicht nach „{{name}}“ suchen. Prüfen Sie die Verbindung und versuchen Sie es erneut.",
+      "platformUnsupported": "„{{name}}“ ist nicht im Ordner dieser Datei. Auf einem Mac kann Sambee andere Ordner lokaler Laufwerke nicht durchsuchen.",
+      "companionUpdate": "„{{name}}“ ist nicht im Ordner dieser Datei. Aktualisieren Sie Sambee Companion, um Dateien in anderen Ordnern zu finden.",
+      "chooseTitle": "Datei auswählen",
+      "chooseDescription": "Mehrere Dateien haben den Namen „{{name}}“."
+    },
+    "images": {
+      "loading": "Bild {{name}} wird geladen",
+      "failed": "Das Bild {{name}} konnte nicht geladen werden."
+    },
+    "tags": {
+      "create": "„{{tag}}“ erstellen",
+      "listing": "Notizen werden gesucht …",
+      "reading": "Notizen werden gelesen: {{read}} von {{total}}",
+      "problems": {
+        "no-vault": "Sambee schlägt Tags in Obsidian-Vaults vor. Diese Datei ist nicht in einem Vault.",
+        "access-denied": "Sambee hat keinen Zugriff auf einen übergeordneten Ordner dieser Datei. Deshalb sind keine Tag-Vorschläge möglich.",
+        "companion-update": "Aktualisieren Sie Sambee Companion, um Tag-Vorschläge auf lokalen Laufwerken zu erhalten.",
+        "platform-unsupported": "Tag-Vorschläge sind für lokale Laufwerke auf einem Mac nicht verfügbar.",
+        "companion-unavailable": "Sambee Companion antwortet nicht. Starten Sie es, um Tag-Vorschläge zu erhalten.",
+        "too-many-files": "Der Vault enthält zu viele Dateien. Einige Tags fehlen.",
+        "too-many-notes": "Der Vault enthält zu viele Notizen. Einige Tags fehlen.",
+        "time-limit": "Das Lesen der Notizen dauert zu lange. Einige Tags fehlen. Öffnen Sie diesen Dialog erneut, um fortzufahren.",
+        "connection": "Sambee konnte die Notizen des Vaults nicht lesen. Möglicherweise fehlen einige Tags.",
+        "access-lost": "Diese Verbindung ist für Sie derzeit nicht verfügbar. Deshalb sind keine Tag-Vorschläge möglich.",
+        "not-found": "Sambee findet den Ordner dieser Datei nicht. Aktualisieren Sie den Ordner und versuchen Sie es erneut."
+      },
+      "noteCount_one": "{{count}} Notiz",
+      "noteCount_other": "{{count}} Notizen"
+    },
+    "properties": {
+      "label": "Eigenschaften",
+      "invalidSyntax": "Die Eigenschaften dieser Datei enthalten einen Fehler in Zeile {{line}}. Bearbeiten Sie die Datei, um ihn zu beheben.",
+      "invalidDuplicate": "Die Eigenschaft in Zeile {{line}} ist doppelt vorhanden. Bearbeiten Sie die Datei, um eine davon zu entfernen.",
+      "invalidStructure": "Der Block am Anfang dieser Datei enthält keine Eigenschaften. Bearbeiten Sie Zeile {{line}}, um dies zu beheben.",
+      "unsupported": "Sambee kann dieses YAML-Layout nicht sicher ändern. Bearbeiten Sie die Eigenschaften im Text.",
+      "commands": {
+        "addProperty": "Eigenschaft hinzufügen",
+        "addTag": "Tag hinzufügen",
+        "addAlias": "Alias hinzufügen"
+      },
+      "add": "Hinzufügen",
+      "name": "Name",
+      "value": "Wert",
+      "type": "Typ",
+      "listHint": "Drücken Sie nach jedem Wert die Eingabetaste.",
+      "types": {
+        "text": "Text",
+        "number": "Zahl",
+        "checkbox": "Kontrollkästchen",
+        "date": "Datum",
+        "datetime": "Datum und Uhrzeit",
+        "list": "Liste"
+      },
+      "tag": "Tag",
+      "alias": "Alias",
+      "errors": {
+        "nameRequired": "Geben Sie einen Namen ein.",
+        "nameInvalid": "Dieser Name ist in YAML nicht möglich. Verwenden Sie Buchstaben, Zahlen und Leerzeichen.",
+        "nameExists": "Diese Datei hat bereits die Eigenschaft {{name}}. Ändern Sie den Wert im Text.",
+        "numberInvalid": "Geben Sie eine Zahl ein.",
+        "aliasRequired": "Geben Sie einen Alias ein.",
+        "aliasExists": "Diese Datei hat bereits diesen Alias.",
+        "tagEmpty": "Geben Sie ein Tag ein.",
+        "tagSpace": "Ein Tag darf keine Leerzeichen enthalten. Verwenden Sie - oder _ zwischen Wörtern.",
+        "tagCharacters": "Ein Tag darf Buchstaben, Zahlen, -, _ und / enthalten.",
+        "tagNumeric": "Ein Tag darf nicht nur aus Zahlen bestehen. Fügen Sie einen Buchstaben hinzu.",
+        "tagEmptyPart": "Geben Sie vor und nach jedem / Text ein.",
+        "tagExists": "Diese Datei hat bereits dieses Tag."
+      }
     }
   },
   "systemHealth": {
@@ -477,7 +561,14 @@
       "thisBrowser": "Dieser Browser",
       "otherSessions": "Andere Sitzungen",
       "otherSessionsFailed": "Andere Sitzungen konnten nicht geladen werden.",
-      "identitySource": "Identitätsquelle"
+      "identitySource": "Identitätsquelle",
+      "noteData": {
+        "title": "Gespeicherte Notizdaten",
+        "description": "Dieser Browser speichert die Dateinamen, Eigenschaften, Tags und Links Ihrer Notizen, auch nach der Abmeldung. Dadurch funktionieren Vorschläge und Links sofort. Der Text Ihrer Notizen wird nicht gespeichert. Löschen Sie diese Daten auf einem gemeinsam genutzten Computer.",
+        "clear": "Gespeicherte Notizdaten löschen",
+        "cleared": "Die gespeicherten Notizdaten Ihres Kontos wurden aus diesem Browser gelöscht.",
+        "failed": "Die gespeicherten Notizdaten konnten nicht gelöscht werden. Schließen Sie alle anderen Sambee-Tabs und versuchen Sie es erneut."
+      }
     },
     "userManagement": {
       "directory": {
@@ -2389,6 +2480,88 @@
       "save": "Speichern",
       "share": "Teilen",
       "skip": "Überspringen"
+    }
+  },
+  "bases": {
+    "tableLabel": "Ergebnisse von {{view}}",
+    "openView": "Ansicht: {{name}}",
+    "results_one": "{{countText}} Ergebnis in {{scope}}",
+    "results_other": "{{countText}} Ergebnisse in {{scope}}",
+    "notes_one": "{{countText}} Notiz",
+    "notes_other": "{{countText}} Notizen",
+    "reading": "Notizen werden gelesen: {{read}} von {{total}}",
+    "updating": "Wird aktualisiert",
+    "opening": "Die Base wird geöffnet",
+    "newResults": "Neue Ergebnisse",
+    "update": "Aktualisieren",
+    "resetView": "Ansicht zurücksetzen",
+    "refresh": "Aktualisieren",
+    "searchLabel": "In dieser Ansicht suchen",
+    "actions": {
+      "openNote": "Notiz öffnen",
+      "copyCell": "Zelle kopieren",
+      "editCell": "Zelle bearbeiten",
+      "collapseGroups": "Alle Gruppen einklappen",
+      "expandGroups": "Alle Gruppen ausklappen"
+    },
+    "column": {
+      "sortAscending": "Aufsteigend sortieren",
+      "sortDescending": "Absteigend sortieren",
+      "removeSort": "Sortierung entfernen",
+      "fit": "An Inhalt anpassen",
+      "wider": "Breiter machen",
+      "narrower": "Schmaler machen"
+    },
+    "cell": {
+      "checked": "Ja",
+      "unchecked": "Nein",
+      "error": "Fehler",
+      "errorDetails": "Die Formel {{formula}} enthält einen Fehler: {{message}}",
+      "missingLink": "{{name}} existiert nicht.",
+      "empty": "Leer"
+    },
+    "edit": {
+      "label": "{{column}} bearbeiten",
+      "saving": "Wird gespeichert",
+      "saved": "Gespeichert: {{column}}",
+      "notSaved": "Nicht gespeichert: {{column}}",
+      "readOnlyFile": "{{column}} stammt aus der Datei. Sie können den Wert hier nicht ändern.",
+      "readOnlyFormula": "{{column}} ist eine Formel. Ändern Sie die Eigenschaften, die sie verwendet.",
+      "noNote": "Keine Notiz mit diesem Namen"
+    },
+    "group": {
+      "empty": "Kein Wert"
+    },
+    "summary": {
+      "average": "Durchschnitt:",
+      "earliest": "Erstes:",
+      "latest": "Letztes:",
+      "sum": "Summe:",
+      "checked": "Ausgewählt:"
+    },
+    "states": {
+      "openFailed": "Sambee konnte diese Base nicht öffnen.",
+      "updateFailed": "Sambee konnte diese Base nicht aktualisieren. Die Ergebnisse sind möglicherweise veraltet.",
+      "noMatches": "Keine Ergebnisse für {{search}}.",
+      "filtered": "Keine Notiz entspricht den Filtern dieser Ansicht."
+    },
+    "shortcuts": {
+      "nextRow": "Nächste Zeile",
+      "previousRow": "Vorherige Zeile",
+      "leftCell": "Zelle links",
+      "rightCell": "Zelle rechts",
+      "firstCell": "Erste Zelle der Zeile",
+      "lastCell": "Letzte Zelle der Zeile",
+      "firstRow": "Erste Zeile",
+      "lastRow": "Letzte Zeile",
+      "pageDown": "Nächste Bildschirmseite",
+      "pageUp": "Vorherige Bildschirmseite",
+      "open": "Notiz öffnen, Link folgen oder Zelle bearbeiten",
+      "addSort": "Diese Spalte zur Sortierung hinzufügen",
+      "editCell": "Zelle bearbeiten",
+      "toggleCheckbox": "Kontrollkästchen ändern",
+      "undoEdit": "Letzte Zellenänderung rückgängig machen",
+      "openMenu": "Menü öffnen"
     }
   }
 }

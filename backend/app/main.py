@@ -32,6 +32,7 @@ from app.api import (
     filesystem_search,
     health_monitoring,
     logs,
+    note_scan,
     system_settings,
     themes,
     viewer,
@@ -42,6 +43,7 @@ from app.core.config import consume_unsupported_config_settings, settings, stati
 from app.core.cross_backend_transfer_contract import SOURCE_FINGERPRINT_HEADER
 from app.core.environment import DEV_CORS_ORIGINS, IS_DEVELOPMENT, IS_PRODUCTION
 from app.core.exceptions import ConfigurationError, SambeeError
+from app.core.file_revision import FILE_REVISION_HEADER
 from app.core.logging import (
     ExceptionDiagnosticFilter,
     RecoveryLogFormatter,
@@ -519,7 +521,7 @@ if IS_DEVELOPMENT:
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
-        expose_headers=[SOURCE_FINGERPRINT_HEADER],
+        expose_headers=[SOURCE_FINGERPRINT_HEADER, FILE_REVISION_HEADER],
     )
 else:
     logger.info("CORS disabled (production mode - frontend served from same origin)")
@@ -533,6 +535,7 @@ app.include_router(admin_auth.router, prefix="/api/admin", tags=["admin-auth"])
 app.include_router(system_settings.router, prefix="/api/admin", tags=["admin-settings"])
 app.include_router(browser.router, prefix="/api/browse", tags=["browse"])
 app.include_router(filesystem_search.router, prefix="/api/browse", tags=["browse"])
+app.include_router(note_scan.router, prefix="/api/browse", tags=["browse"])
 app.include_router(viewer.router, prefix="/api/viewer", tags=["viewer"])
 app.include_router(archive_operations.v2_router, prefix="/api/archive", tags=["archive"])
 app.include_router(companion.router, prefix="/api/companion", tags=["companion"])

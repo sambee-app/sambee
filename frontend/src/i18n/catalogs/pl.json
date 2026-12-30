@@ -76,7 +76,6 @@
       "editorLabel": "Edytor Markdown",
       "editorLoadTitle": "Nie udało się wczytać edytora",
       "openingEditor": "Otwieranie edytora…",
-      "closingEditor": "Zamykanie edytora…",
       "editorLoadMessage": "Nie udało się wczytać edytora Markdown. Wersja robocza nadal jest w pamięci. Spróbuj ponownie uruchomić edytor lub wróć do podglądu tylko do odczytu.",
       "editorLoadFailedReason": "Nie udało się wczytać kodu edytora.",
       "editorCrashTitle": "Edytor niedostępny",
@@ -157,6 +156,7 @@
       },
       "conflictTitle": "Plik został zmieniony",
       "conflictDescription": "Zapisany plik różni się od wersji, na której oparto wersję roboczą. Wybierz treść, którą chcesz zachować w edytorze. Jeśli zachowasz wersję roboczą, zostanie ona zapisana dopiero po wybraniu opcji Zapisz.",
+      "changedOutside": "Inny program zmienił ten plik. Podczas zapisywania możesz wybrać wersję, którą chcesz zachować.",
       "useSavedFile": "Użyj zapisanego pliku",
       "keepDraft": "Zachowaj moją wersję roboczą",
       "limitMessage": "Ten plik ma {{currentSizeMb}} MB, czyli przekracza limit edytora tekstu wynoszący {{maxSizeMb}} MB. Zamiast pełnego edytora CodeMirror Sambee otworzył plik w bezpieczniejszym trybie awaryjnym tylko do odczytu.",
@@ -209,6 +209,92 @@
       "rotateRight": "Obróć w prawo",
       "rotateLeft": "Obróć w lewo",
       "toggleFullscreen": "Przełącz tryb pełnoekranowy"
+    },
+    "commands": {
+      "title": "Polecenia",
+      "search": "Szukaj poleceń",
+      "noResults": "Żadne polecenie nie pasuje do „{{query}}”."
+    },
+    "links": {
+      "searching": "Szukanie „{{name}}”...",
+      "opening": "Otwieranie pliku…",
+      "missing": "„{{name}}” nie istnieje. Plik został przeniesiony lub usunięty albo link jest nieprawidłowy.",
+      "notInVault": "W tym sejfie nie ma pliku o nazwie „{{name}}”.",
+      "noVault": "„{{name}}” nie znajduje się w folderze tego pliku. Sambee znajduje pliki w innych folderach tylko w sejfach Obsidian.",
+      "noHeading": "Ten plik nie ma nagłówka „{{name}}”.",
+      "noViewer": "Sambee nie ma podglądu dla „{{name}}”. Otwórz plik z jego folderu.",
+      "searchFailed": "Sambee nie mógł wyszukać „{{name}}”. Sprawdź połączenie i spróbuj ponownie.",
+      "platformUnsupported": "„{{name}}” nie znajduje się w folderze tego pliku. Na Macu Sambee nie może przeszukiwać innych folderów na dyskach lokalnych.",
+      "companionUpdate": "„{{name}}” nie znajduje się w folderze tego pliku. Zaktualizuj Sambee Companion, aby znajdować pliki w innych folderach.",
+      "chooseTitle": "Wybierz plik",
+      "chooseDescription": "Kilka plików ma nazwę „{{name}}”."
+    },
+    "images": {
+      "loading": "Wczytywanie obrazu {{name}}",
+      "failed": "Nie można wczytać obrazu {{name}}."
+    },
+    "tags": {
+      "create": "Utwórz „{{tag}}”",
+      "listing": "Szukanie notatek...",
+      "reading": "Odczytywanie notatek: {{read}} z {{total}}",
+      "problems": {
+        "no-vault": "Sambee podpowiada tagi w sejfach Obsidian. Ten plik nie znajduje się w sejfie.",
+        "access-denied": "Sambee nie ma dostępu do folderu nadrzędnego tego pliku. Dlatego nie może podpowiadać tagów.",
+        "companion-update": "Zaktualizuj Sambee Companion, aby otrzymywać podpowiedzi tagów na dyskach lokalnych.",
+        "platform-unsupported": "Podpowiedzi tagów nie są dostępne dla dysków lokalnych na Macu.",
+        "companion-unavailable": "Sambee Companion nie odpowiada. Uruchom go, aby otrzymywać podpowiedzi tagów.",
+        "too-many-files": "Sejf zawiera zbyt wiele plików. Brakuje niektórych tagów.",
+        "too-many-notes": "Sejf zawiera zbyt wiele notatek. Brakuje niektórych tagów.",
+        "time-limit": "Odczytywanie notatek trwa zbyt długo. Brakuje niektórych tagów. Otwórz to okno ponownie, aby kontynuować.",
+        "connection": "Sambee nie mógł odczytać notatek z sejfu. Może brakować niektórych tagów.",
+        "access-lost": "To połączenie nie jest teraz dla Ciebie dostępne. Dlatego Sambee nie może podpowiadać tagów.",
+        "not-found": "Sambee nie może znaleźć folderu tego pliku. Odśwież folder i spróbuj ponownie."
+      },
+      "noteCount_one": "{{count}} notatka",
+      "noteCount_few": "{{count}} notatki",
+      "noteCount_many": "{{count}} notatek",
+      "noteCount_other": "{{count}} notatki"
+    },
+    "properties": {
+      "label": "Właściwości",
+      "invalidSyntax": "Właściwości tego pliku zawierają błąd w wierszu {{line}}. Edytuj plik, aby go poprawić.",
+      "invalidDuplicate": "Właściwość w wierszu {{line}} występuje dwa razy. Edytuj plik, aby usunąć jedną z nich.",
+      "invalidStructure": "Blok na początku tego pliku nie zawiera właściwości. Edytuj wiersz {{line}}, aby to poprawić.",
+      "unsupported": "Sambee nie może bezpiecznie zmienić tego układu YAML. Edytuj właściwości w tekście.",
+      "commands": {
+        "addProperty": "Dodaj właściwość",
+        "addTag": "Dodaj tag",
+        "addAlias": "Dodaj alias"
+      },
+      "add": "Dodaj",
+      "name": "Nazwa",
+      "value": "Wartość",
+      "type": "Typ",
+      "listHint": "Po każdej wartości naciśnij Enter.",
+      "types": {
+        "text": "Tekst",
+        "number": "Liczba",
+        "checkbox": "Pole wyboru",
+        "date": "Data",
+        "datetime": "Data i godzina",
+        "list": "Lista"
+      },
+      "tag": "Tag",
+      "alias": "Alias",
+      "errors": {
+        "nameRequired": "Wpisz nazwę.",
+        "nameInvalid": "Ta nazwa nie jest możliwa w YAML. Użyj liter, cyfr i spacji.",
+        "nameExists": "Ten plik ma już właściwość {{name}}. Zmień jej wartość w tekście.",
+        "numberInvalid": "Wpisz liczbę.",
+        "aliasRequired": "Wpisz alias.",
+        "aliasExists": "Ten plik ma już ten alias.",
+        "tagEmpty": "Wpisz tag.",
+        "tagSpace": "Tag nie może zawierać spacji. Między słowami użyj - lub _.",
+        "tagCharacters": "Tag może zawierać litery, cyfry, -, _ i /.",
+        "tagNumeric": "Tag nie może zawierać samych cyfr. Dodaj literę.",
+        "tagEmptyPart": "Wpisz tekst przed każdym znakiem / i po nim.",
+        "tagExists": "Ten plik ma już ten tag."
+      }
     }
   },
   "app": {
@@ -311,7 +397,14 @@
       "thisBrowser": "Ta przeglądarka",
       "otherSessions": "Inne sesje",
       "otherSessionsFailed": "Nie udało się wczytać innych sesji.",
-      "identitySource": "Źródło tożsamości"
+      "identitySource": "Źródło tożsamości",
+      "noteData": {
+        "title": "Zapisane dane notatek",
+        "description": "Ta przeglądarka przechowuje nazwy plików, właściwości, tagi i linki z Twoich notatek, także po wylogowaniu. Dzięki temu podpowiedzi i linki działają od razu. Treść notatek nie jest przechowywana. Na współdzielonym komputerze usuń te dane.",
+        "clear": "Usuń zapisane dane notatek",
+        "cleared": "Zapisane dane notatek Twojego konta zostały usunięte z tej przeglądarki.",
+        "failed": "Nie można usunąć zapisanych danych notatek. Zamknij wszystkie inne karty Sambee i spróbuj ponownie."
+      }
     },
     "appearancePage": {
       "localizationTitle": "Język i region",
@@ -2461,6 +2554,92 @@
       "updateCompanion": "Zaktualizuj Companion, aby wyświetlić miejsce na dysku.",
       "pairingLost": "Companion nie mógł zweryfikować parowania. Sprawdź Ustawienia > Dyski lokalne i w razie potrzeby sparuj ponownie.",
       "localDriveAction": "Zwolnij miejsce lub wybierz inną lokalizację."
+    }
+  },
+  "bases": {
+    "tableLabel": "Wyniki widoku {{view}}",
+    "openView": "Widok: {{name}}",
+    "results_one": "{{countText}} wynik w {{scope}}",
+    "results_few": "{{countText}} wyniki w {{scope}}",
+    "results_many": "{{countText}} wyników w {{scope}}",
+    "results_other": "{{countText}} wyniku w {{scope}}",
+    "notes_one": "{{countText}} notatka",
+    "notes_few": "{{countText}} notatki",
+    "notes_many": "{{countText}} notatek",
+    "notes_other": "{{countText}} notatki",
+    "reading": "Odczytywanie notatek: {{read}} z {{total}}",
+    "updating": "Aktualizowanie",
+    "opening": "Otwieranie bazy",
+    "newResults": "Nowe wyniki",
+    "update": "Aktualizuj",
+    "resetView": "Resetuj widok",
+    "refresh": "Odśwież",
+    "searchLabel": "Szukaj w tym widoku",
+    "actions": {
+      "openNote": "Otwórz notatkę",
+      "copyCell": "Kopiuj komórkę",
+      "editCell": "Edytuj komórkę",
+      "collapseGroups": "Zwiń wszystkie grupy",
+      "expandGroups": "Rozwiń wszystkie grupy"
+    },
+    "column": {
+      "sortAscending": "Sortuj rosnąco",
+      "sortDescending": "Sortuj malejąco",
+      "removeSort": "Usuń sortowanie",
+      "fit": "Dopasuj do zawartości",
+      "wider": "Poszerz",
+      "narrower": "Zwęź"
+    },
+    "cell": {
+      "checked": "Tak",
+      "unchecked": "Nie",
+      "error": "Błąd",
+      "errorDetails": "Formuła {{formula}} zawiera błąd: {{message}}",
+      "missingLink": "{{name}} nie istnieje.",
+      "empty": "Puste"
+    },
+    "edit": {
+      "label": "Edytuj: {{column}}",
+      "saving": "Zapisywanie",
+      "saved": "Zapisano: {{column}}",
+      "notSaved": "Nie zapisano: {{column}}",
+      "readOnlyFile": "{{column}} pochodzi z pliku. Nie można tego tutaj zmienić.",
+      "readOnlyFormula": "{{column}} to formuła. Zmień właściwości, których używa.",
+      "noNote": "Brak notatki o tej nazwie"
+    },
+    "group": {
+      "empty": "Brak wartości"
+    },
+    "summary": {
+      "average": "Średnia:",
+      "earliest": "Najwcześniejsza:",
+      "latest": "Najpóźniejsza:",
+      "sum": "Suma:",
+      "checked": "Zaznaczone:"
+    },
+    "states": {
+      "openFailed": "Sambee nie może otworzyć tej bazy.",
+      "updateFailed": "Sambee nie może zaktualizować tej bazy. Wyniki mogą być nieaktualne.",
+      "noMatches": "Brak wyników dla: {{search}}.",
+      "filtered": "Żadna notatka nie spełnia filtrów tego widoku."
+    },
+    "shortcuts": {
+      "nextRow": "Następny wiersz",
+      "previousRow": "Poprzedni wiersz",
+      "leftCell": "Komórka po lewej",
+      "rightCell": "Komórka po prawej",
+      "firstCell": "Pierwsza komórka w wierszu",
+      "lastCell": "Ostatnia komórka w wierszu",
+      "firstRow": "Pierwszy wiersz",
+      "lastRow": "Ostatni wiersz",
+      "pageDown": "Następny ekran",
+      "pageUp": "Poprzedni ekran",
+      "open": "Otwórz notatkę, przejdź do linku lub edytuj komórkę",
+      "addSort": "Dodaj tę kolumnę do sortowania",
+      "editCell": "Edytuj komórkę",
+      "toggleCheckbox": "Zmień pole wyboru",
+      "undoEdit": "Cofnij ostatnią edycję komórki",
+      "openMenu": "Otwórz menu"
     }
   }
 }

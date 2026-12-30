@@ -1,0 +1,154 @@
+import { Box, ToggleButton, ToggleButtonGroup, Typography } from "@mui/material";
+import { useEffect, useState } from "react";
+import { useSearchParams } from "react-router-dom";
+import { ThemeSelector } from "../../components/ThemeSelector";
+import { logger } from "../../services/logger";
+import type { BaseDataSource, BaseResponse } from "../protocol";
+import { BaseView } from "../ui/BaseView";
+import type { PreviewRequest, SaveMode } from "./generatedBase";
+import workerUrl from "./generatedBase.worker.ts?worker&url";
+
+const ROW_COUNTS = [0, 50, 5_000, 20_000];
+const DEFAULT_ROW_COUNT = 50;
+const SLOW_READING_SECONDS = 6;
+
+let previewCount = 0;
+
+interface PreviewSource extends BaseDataSource {
+  id: number;
+  change: () => void;
+  setSaveMode: (mode: SaveMode) => void;
+  dispose: () => void;
+}
+
+function createPreviewSource(rows: number, readingSeconds: number): PreviewSource {
+  const listeners = new Set<(response: BaseResponse) => void>();
+  const publish = (response: BaseResponse) => {
+    for (const listener of listeners) listener(response);
+  };
+  let starts = 0;
+  let saveMode: SaveMode = "normal";
+  const start = () => {
+    // The browser lets a request wait for an earlier one with the same address. If the first script request hangs, a
+    // restart needs another address.
+    const url = new URL(workerUrl, window.location.href);
+    if (starts > 0) url.searchParams.set("restart", String(starts));
+    starts += 1;
+    const started = new Worker(url, { type: "module" });
+    started.onmessage = ({ data }: MessageEvent<BaseResponse>) => publish(data);
+    started.onerror = (event) => {
+      logger.error("Preview: worker failed", { message: event.message }, "bases-preview");
+      publish({ type: "failed" });
+    };
+    started.postMessage({ type: "preview-options", rows, readingSeconds } satisfies PreviewRequest);
+    started.postMessage({ type: "preview-saves", mode: saveMode } satisfies PreviewRequest);
+    return started;
+  };
+  let worker = start();
+  const post = (request: PreviewRequest) => worker.postMessage(request);
+  previewCount += 1;
+  return {
+    id: previewCount,
+    post,
+    restart: () => {
+      worker.terminate();
+      worker = start();
+    },
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    change: () => post({ type: "preview-change" }),
+    setSaveMode: (mode) => {
+      saveMode = mode;
+      post({ type: "preview-saves", mode });
+    },
+    dispose: () => worker.terminate(),
+  };
+}
+
+/** Development page at `/dev/bases`. It shows the table with generated data, before the real worker exists. */
+export default function BaseTablePreview() {
+  const [params, setParams] = useSearchParams();
+  const rows = Number(params.get("rows") ?? DEFAULT_ROW_COUNT);
+  const slow = params.has("slow");
+  const [opened, setOpened] = useState("");
+  const [saveMode, setSaveMode] = useState<SaveMode>("normal");
+  const [source, setSource] = useState<PreviewSource | null>(null);
+  useEffect(() => {
+    // Strict mode runs each effect twice. Without the timer, it starts a second worker, which then waits for the
+    // script request of the first one.
+    let created: PreviewSource | null = null;
+    const timer = setTimeout(() => {
+      created = createPreviewSource(rows, slow ? SLOW_READING_SECONDS : 0);
+      setSource(created);
+    });
+    return () => {
+      clearTimeout(timer);
+      created?.dispose();
+    };
+  }, [rows, slow]);
+
+  useEffect(() => source?.setSaveMode(saveMode), [source, saveMode]);
+
+  const open = (path: string) => {
+    logger.info("Preview: open note", { path }, "bases-preview");
+    setOpened(path);
+  };
+
+  return (
+    <Box sx={{ height: "100dvh", display: "flex", flexDirection: "column" }}>
+      <Box
+        sx={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 1, px: 1, py: 0.5, borderBottom: 1, borderColor: "divider" }}
+      >
+        <Typography variant="caption">Preview</Typography>
+        <ToggleButtonGroup
+          size="small"
+          exclusive
+          value={rows}
+          onChange={(_event, value: number | null) => value !== null && setParams({ rows: String(value), ...(slow && { slow: "" }) })}
+        >
+          {ROW_COUNTS.map((count) => (
+            <ToggleButton key={count} value={count} sx={{ py: 0 }}>
+              {count}
+            </ToggleButton>
+          ))}
+        </ToggleButtonGroup>
+        <ToggleButton
+          size="small"
+          value="slow"
+          selected={slow}
+          sx={{ py: 0 }}
+          onChange={() => setParams({ rows: String(rows), ...(!slow && { slow: "" }) })}
+        >
+          Slow first reading
+        </ToggleButton>
+        <ToggleButton size="small" value="change" sx={{ py: 0 }} onChange={() => source?.change()}>
+          Change notes
+        </ToggleButton>
+        <ToggleButtonGroup
+          size="small"
+          exclusive
+          value={saveMode}
+          onChange={(_event, mode: SaveMode | null) => setSaveMode(mode ?? "normal")}
+        >
+          <ToggleButton value="slow" sx={{ py: 0 }}>
+            Slow saves
+          </ToggleButton>
+          <ToggleButton value="failing" sx={{ py: 0 }}>
+            Failing saves
+          </ToggleButton>
+        </ToggleButtonGroup>
+        <ThemeSelector />
+        <Typography variant="caption" noWrap data-testid="opened-note" sx={{ flex: 1, minWidth: 0 }}>
+          {opened && `Opened: ${opened}`}
+        </Typography>
+      </Box>
+      <Box sx={{ flex: 1, minHeight: 0 }}>
+        {source && (
+          <BaseView key={source.id} filename="Projects.base" source={source} onClose={() => setOpened("(closed)")} onOpenNote={open} />
+        )}
+      </Box>
+    </Box>
+  );
+}

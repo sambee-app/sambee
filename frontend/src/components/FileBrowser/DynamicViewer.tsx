@@ -3,6 +3,7 @@ import { Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, 
 import { memo, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { COMMON_SHORTCUTS } from "../../config/keyboardShortcuts";
+import type { NoteCommandId } from "../../config/viewerCommands";
 import { KeyboardShortcutScopeContext, useKeyboardShortcutScope, useKeyboardShortcuts } from "../../hooks/useKeyboardShortcuts";
 import type { ViewerNavigation } from "../../hooks/useRoutedViewerEditing";
 import { translate } from "../../i18n";
@@ -16,6 +17,7 @@ import { PhysicalFileRequestError } from "../../utils/apiErrors";
 import type { ViewerComponentLoadResult, ViewerComponent as ViewerComponentType } from "../../utils/FileTypeRegistry";
 import { getViewerComponentLoadResult, getViewerLoadErrorDiagnostics } from "../../utils/FileTypeRegistry";
 import { settingsSubduedIconButtonSx, settingsUtilityButtonSx } from "../Settings/settingsButtonStyles";
+import type { MarkdownDocument } from "../Viewer/markdownDocument";
 
 interface DynamicViewerProps {
   isPending?: boolean;
@@ -28,6 +30,8 @@ interface DynamicViewerProps {
     mimeType: string;
     viewerId?: "image" | "markdown" | "pdf" | "text";
     virtualSource?: VirtualItemHandle;
+    noteCommand?: NoteCommandId;
+    document?: MarkdownDocument;
     images?: string[];
     currentIndex?: number;
     sessionId: string;
@@ -132,6 +136,10 @@ export const DynamicViewer = memo(function DynamicViewer(props: DynamicViewerPro
   const presentation = useRef(props);
   const isTransitioning = isPending || (loadState.status === "loaded" && loadState.viewerKey !== viewerKey);
   const pendingShortcutScope = useKeyboardShortcutScope(isTransitioning);
+  const isReplacement = useRef(false);
+  useEffect(() => {
+    if (loadState.status === "loaded") isReplacement.current = true;
+  }, [loadState.status]);
 
   latestViewInfoRef.current = viewInfo;
 
@@ -255,6 +263,9 @@ export const DynamicViewer = memo(function DynamicViewer(props: DynamicViewerPro
         path={displayedInfo.path}
         fileSize={displayedInfo.fileSize}
         fileModifiedAt={displayedInfo.fileModifiedAt}
+        initialNoteCommand={displayedInfo.noteCommand}
+        initialDocument={displayedInfo.document}
+        isReplacement={isReplacement.current}
         onClose={onClose}
         onDeleteRequest={isTransitioning ? undefined : displayed.onDeleteRequest}
         canDelete={displayed.canDelete}

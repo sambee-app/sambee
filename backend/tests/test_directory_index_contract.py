@@ -3003,7 +3003,13 @@ def smb_directory_server(monkeypatch):
     from types import SimpleNamespace
     from uuid import UUID
 
-    from smbprotocol.file_info import FileFsVolumeInformation, FileIdFullDirectoryInformation, FileInternalInformation
+    from smbprotocol.file_info import (
+        FileAllInformation,
+        FileFsVolumeInformation,
+        FileIdFullDirectoryInformation,
+        FileInformationClass,
+        FileInternalInformation,
+    )
     from smbprotocol.header import Commands, SMB2HeaderRequest
     from smbprotocol.open import (
         Open as ProtocolOpen,
@@ -3013,13 +3019,15 @@ def smb_directory_server(monkeypatch):
         SMB2CreateResponse,
         SMB2QueryDirectoryResponse,
         SMB2QueryInfoResponse,
+        SMB2ReadResponse,
     )
 
-    from app.services.directory_traversal import SCAN_CREDIT_RESERVE, SMB_CREDIT_BYTES
-    from app.storage.smb_pool import ScanCreditConnection
+    from app.services.directory_traversal import SCAN_CREDIT_RESERVE
+    from app.storage.smb_pool import SMB_CREDIT_BYTES, ScanCreditConnection
 
     server = SimpleNamespace(
         directories={"": [("base", 16)], "base": [("parent", 16)], "base\\parent": [("Exact", 16), ("file", 0), ("redirect", 16 | 1024)]},
+        files={},
         identifiers={},
         volumes={},
         names={},
@@ -3051,6 +3059,7 @@ def smb_directory_server(monkeypatch):
             server_guid=UUID(int=1),
             dialect=0x0311,
             max_transact_size=1024 * 1024,
+            max_read_size=1024 * 1024,
             supports_multi_credit=True,
             sequence_lock=threading.RLock(),
             sequence_window={"low": 0, "high": 0},
@@ -3083,7 +3092,7 @@ def smb_directory_server(monkeypatch):
         def create(self, *args, send=True):
             if not send:
                 return super().create(*args, send=False)
-            if resolve(self.path) not in server.directories:
+            if resolve(self.path) not in server.directories and resolve(self.path) not in server.files:
                 raise FileNotFoundError("Injected missing directory.")
             self._connected = True
             self.file_id = (server.handles.index(self) + 1).to_bytes(16, "little")
@@ -3163,10 +3172,28 @@ def smb_directory_server(monkeypatch):
             response["file_id"] = (server.handles.index(descriptor) + 1).to_bytes(16, "little")
             response["file_attributes"] = server.attributes.get(descriptor.path, descriptor.file_attributes)
         elif message.COMMAND == Commands.SMB2_QUERY_INFO:
-            information = FileInternalInformation()
-            information["index_number"] = server.identifiers.setdefault(resolve(descriptor.path), len(server.identifiers) + 1)
+            index_number = server.identifiers.setdefault(resolve(descriptor.path), len(server.identifiers) + 1)
+            if message["file_info_class"].get_value() == FileInformationClass.FILE_ALL_INFORMATION:
+                content = server.files.get(resolve(descriptor.path))
+                information = FileAllInformation()
+                information["internal_information"].get_value()["index_number"] = index_number
+                information["name_information"].get_value()["file_name"] = server.names.get(descriptor.path, "\\" + descriptor.path)
+                information["standard_information"].get_value()["directory"] = content is None
+                information["standard_information"].get_value()["end_of_file"] = len(content or b"")
+                information["basic_information"].get_value()["file_attributes"] = server.attributes.get(
+                    descriptor.path, 16 if content is None else 0
+                )
+            else:
+                information = FileInternalInformation()
+                information["index_number"] = index_number
             response = SMB2QueryInfoResponse()
             response["buffer"] = information.pack()
+        elif message.COMMAND == Commands.SMB2_READ:
+            content = server.files[resolve(descriptor.path)]
+            if not content:
+                raise _smb_response_error(NtStatus.STATUS_END_OF_FILE)
+            response = SMB2ReadResponse()
+            response["buffer"] = content[: message["length"].get_value()]
         elif message.COMMAND == Commands.SMB2_QUERY_DIRECTORY:
             records = (
                 []
@@ -3831,6 +3858,168 @@ async def test_smb_live_search_and_index_scan_remain_independent(smb_pipeline_ca
     assert cache.index.search(parents[0]).total_matches == 1
 
 
+def _search_all(server, root=""):
+    from app.services.directory_traversal import SmbDirectoryRoot
+    from app.services.filesystem_search_matching import NameMatcher
+    from app.services.filesystem_search_physical import PhysicalSearchOptions, search_physical
+
+    source = SmbDirectoryRoot(r"\\host\share\base")
+    events = []
+    try:
+        options = PhysicalSearchOptions(root, "recursive", "files", False, NameMatcher("*", case_sensitive=False))
+        summary = search_physical(source, options, {}, lambda: None, events.append)
+        return [(event.kind, event.path, event.issue) for event in events], summary, source.io.round_trips
+    finally:
+        source.close()
+
+
+def _nested_directories(server, depth):
+    server.record_ids = True
+    server.connection.sequence_window["high"] = 128
+    path = "base"
+    for level in range(depth):
+        server.directories[path] = [(f"level{level}", 16), (f"{level}.txt", 0)]
+        path += f"\\level{level}"
+    server.directories[path] = [(f"{depth}.txt", 0)]
+    return path
+
+
+def test_smb_live_search_lists_each_folder_below_the_root_with_one_request(smb_directory_server):
+    _nested_directories(smb_directory_server, 3)
+    _events, _summary, shallow = _search_all(smb_directory_server)
+    _nested_directories(smb_directory_server, 8)
+    events, summary, deep = _search_all(smb_directory_server)
+
+    assert events == [("file", "/".join([*(f"level{parent}" for parent in range(level)), f"{level}.txt"]), None) for level in range(9)]
+    assert summary.scanned_directories == 9
+    assert deep - shallow == 8 - 3
+
+
+@pytest.mark.parametrize("change", ["replaced", "redirected", "reparse_point"])
+def test_smb_live_search_skips_a_folder_that_changed_after_the_listing(smb_directory_server, monkeypatch, change):
+    from app.services.directory_traversal import SmbDirectoryRoot
+
+    server = smb_directory_server
+    _nested_directories(server, 1)
+    changed = "base\\level0"
+    read_listed = SmbDirectoryRoot.read_listed
+
+    def change_before_read(self, *args, **kwargs):
+        if change == "replaced":
+            server.identifiers[changed] = 999
+        elif change == "redirected":
+            server.names[changed] = "\\private\\level0"
+        else:
+            server.attributes[changed] = 16 | 1024
+        return read_listed(self, *args, **kwargs)
+
+    monkeypatch.setattr(SmbDirectoryRoot, "read_listed", change_before_read)
+    events, summary, _requests = _search_all(server)
+
+    assert events == [("file", "0.txt", None), ("issue", "level0", "unreadable_directory")]
+    assert summary.scanned_directories == 1
+
+
+@pytest.mark.parametrize("reason", ["long_listing", "no_credits", "no_file_ids"])
+def test_smb_live_search_opens_the_folder_with_its_parents_if_one_request_is_not_enough(smb_directory_server, reason):
+    server = smb_directory_server
+    path = _nested_directories(server, 1)
+    names = [f"{number}.txt" for number in range(5 if reason == "long_listing" else 1)]
+    server.directories[path] = [(name, 0) for name in names]
+    if reason == "no_credits":
+        server.connection.sequence_window["high"] = 0
+    elif reason == "no_file_ids":
+        server.record_ids = False
+    events, summary, _requests = _search_all(server)
+
+    assert events == [("file", "0.txt", None), *(("file", f"level0/{name}", None) for name in names)]
+    assert summary.scanned_directories == 2
+
+
+@pytest.fixture
+def smb_parent_folder(smb_directory_server):
+    from app.services.directory_traversal import SmbDirectoryRoot
+
+    server = smb_directory_server
+    server.connection.sequence_window["high"] = 128
+    server.files["base\\note.md"] = b"# Note"
+    server.identifiers["base\\note.md"] = 42
+    source = SmbDirectoryRoot(r"\\host\share\base")
+    parent = source.read("", lambda: None, include_files=True)
+
+    def read(*, expected_id=42, expected_size=6, maximum=1024 * 1024):
+        identifier = None if expected_id is None else expected_id.to_bytes(8, "little")
+        return parent.read_small_file("note.md", identifier, maximum=maximum, expected_size=expected_size, timeout=5)
+
+    yield server, source, read
+    parent.close()
+    source.close()
+
+
+@pytest.mark.parametrize("content", [b"# Note", b""])
+def test_smb_small_file_needs_one_request(smb_parent_folder, content):
+    from smbprotocol.open import CreateOptions, ShareAccess
+
+    server, source, read = smb_parent_folder
+    server.files["base\\note.md"] = content
+    before = source.io.round_trips
+    result = read(expected_size=len(content))
+
+    assert (result.data, result.size) == (content, len(content))
+    assert source.io.round_trips - before == len(server.compounds) == 1
+    create = server.compounds[0][0]
+    assert create["create_options"].get_value() & CreateOptions.FILE_OPEN_REPARSE_POINT
+    assert create["share_access"].get_value() == ShareAccess.FILE_SHARE_READ | ShareAccess.FILE_SHARE_WRITE | ShareAccess.FILE_SHARE_DELETE
+
+
+@pytest.mark.parametrize("change", ["replaced", "redirected", "reparse_point", "directory"])
+def test_smb_small_file_refuses_a_file_that_is_not_the_listed_file(smb_parent_folder, change):
+    from app.services.directory_traversal import DirectoryTraversalError
+
+    server, _source, read = smb_parent_folder
+    if change == "replaced":
+        server.identifiers["base\\note.md"] = 43
+    elif change == "redirected":
+        server.names["base\\note.md"] = "\\private\\note.md"
+    else:
+        server.attributes["base\\note.md"] = 1024 if change == "reparse_point" else 16
+    with pytest.raises(DirectoryTraversalError):
+        read()
+
+
+def test_smb_small_file_that_grew_after_the_listing_is_complete_or_refused(smb_parent_folder):
+    from app.services.directory_traversal import SmbFileTooLargeError
+
+    server, _source, read = smb_parent_folder
+    server.files["base\\note.md"] = b"x" * 200_000
+    assert read(expected_size=6).data == b"x" * 200_000
+    assert len(server.compounds) == 2
+    with pytest.raises(SmbFileTooLargeError):
+        read(expected_size=6, maximum=100_000)
+
+
+@pytest.mark.parametrize("position", [0, 1, 2])
+def test_smb_small_file_reports_an_error_and_closes_its_handle(smb_parent_folder, position):
+    server, _source, read = smb_parent_folder
+    server.compound_errors[position] = NtStatus.STATUS_ACCESS_DENIED
+    with pytest.raises(SMBResponseException) as error:
+        read()
+    assert error.value.status == NtStatus.STATUS_ACCESS_DENIED
+    # The compound also contains the close request. The fixture checks that no handle stays open.
+    assert server.received == [0, 1, 2, 3]
+
+
+def test_smb_small_file_uses_separate_requests_without_credits(smb_parent_folder, monkeypatch):
+    from app.services.directory_traversal import SmbDirectoryRead, SmbFileContent
+
+    server, _source, read = smb_parent_folder
+    server.connection.sequence_window["high"] = 0
+    expected = SmbFileContent(b"# Note", 6, None, None)
+    monkeypatch.setattr(SmbDirectoryRead, "_read_file_sequential", lambda *_args, **_kwargs: expected)
+    assert read() is expected
+    assert not server.compounds
+
+
 @pytest.mark.parametrize("outcome", ["regular", "reparse", "replaced"])
 def test_smb_search_file_open_refuses_redirects_and_replacements(smb_directory_server, monkeypatch, outcome):
     from smbprotocol.file_info import FileInternalInformation
@@ -3846,7 +4035,7 @@ def test_smb_search_file_open_refuses_redirects_and_replacements(smb_directory_s
 
     class SearchFile:
         def __init__(self, path, *, mode, share_access, **session):
-            assert mode == "rb" and share_access == "rw"
+            assert mode == "rb" and share_access == "rwd"
             tree, native = traversal._directory_tree(path, **session)
             self.fd = traversal.Open(tree, native)
             self.fd.file_attributes = 1024 if outcome == "reparse" else 0

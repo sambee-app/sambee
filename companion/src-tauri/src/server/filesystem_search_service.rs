@@ -1,21 +1,15 @@
 //! Authenticated, bounded live search with response-owned cancellation.
 
 use std::cell::{Cell, RefCell};
-use std::io;
-use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
-use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
-use axum::body::Body;
 use axum::extract::{Path, State};
 use axum::http::{header, HeaderMap};
 use axum::response::Response;
 use axum::Json;
-use tokio::io::{AsyncRead, ReadBuf};
 use tokio::sync::{mpsc, oneshot};
-use tokio_util::io::ReaderStream;
 
 use super::archive::{local_directory_entry, EffectiveLocalArchiveProjection, LocalArchiveReader};
 use super::directory_index::IndexError;
@@ -30,6 +24,7 @@ use super::filesystem_search_contract::{
 use super::filesystem_search_matching::NameMatcher;
 use super::filesystem_search_physical::{search_physical, PhysicalSearchEvent, PhysicalSearchOptions};
 use super::models::{FileInfo, FileType};
+use super::record_stream::RecordReader;
 use super::timestamp::UtcTimestamp;
 use super::{auth, drives, AppState};
 
@@ -127,32 +122,6 @@ impl Drop for StopGuard {
         if let Err(error) = self.stop.stopping() {
             log::error!("Could not mark a file search as stopping: {error}");
         }
-    }
-}
-
-struct RecordReader {
-    receiver: mpsc::Receiver<Vec<u8>>,
-    current: Vec<u8>,
-    position: usize,
-    _guard: StopGuard,
-}
-
-impl AsyncRead for RecordReader {
-    fn poll_read(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &mut ReadBuf<'_>) -> Poll<io::Result<()>> {
-        if self.position == self.current.len() {
-            match self.receiver.poll_recv(cx) {
-                Poll::Ready(Some(bytes)) => {
-                    self.current = bytes;
-                    self.position = 0;
-                }
-                Poll::Ready(None) => return Poll::Ready(Ok(())),
-                Poll::Pending => return Poll::Pending,
-            }
-        }
-        let length = buf.remaining().min(self.current.len() - self.position);
-        buf.put_slice(&self.current[self.position..self.position + length]);
-        self.position += length;
-        Poll::Ready(Ok(()))
     }
 }
 
@@ -352,6 +321,8 @@ fn worker(
                 item_type: request.item_type,
                 search_archives: request.search_archives,
                 matcher: &matcher,
+                skip_dot_directories: false,
+                maximum_pending_bytes: limits().pending_directory_bytes,
             };
             let callback = RefCell::new(|event| -> Result<(), IndexError> {
                 match event {
@@ -411,7 +382,7 @@ fn worker(
                             }
                         }
                     }
-                    PhysicalSearchEvent::Issue(issue) => progress.issue(issue),
+                    PhysicalSearchEvent::Issue { issue, .. } => progress.issue(issue),
                     PhysicalSearchEvent::ScannedDirectory => {
                         progress.directories.fetch_add(1, Ordering::Relaxed);
                     }
@@ -510,15 +481,10 @@ pub(super) async fn start(
             ))
         }
     }
-    let reader = stream_records(receiver, guard, context);
-    Response::builder()
-        .header(header::CONTENT_TYPE, "application/x-ndjson")
-        .header(header::CACHE_CONTROL, "no-store")
-        .body(Body::from_stream(ReaderStream::new(reader)))
-        .map_err(|_| ApiError::Internal("The search response could not be created. Try again.".into()))
+    stream_records(receiver, guard, context).response()
 }
 
-fn stream_records(mut receiver: mpsc::Receiver<WorkerMessage>, guard: StopGuard, context: SearchContext) -> RecordReader {
+fn stream_records(mut receiver: mpsc::Receiver<WorkerMessage>, guard: StopGuard, context: SearchContext) -> RecordReader<StopGuard> {
     let SearchContext {
         policy,
         deadline,
@@ -529,12 +495,7 @@ fn stream_records(mut receiver: mpsc::Receiver<WorkerMessage>, guard: StopGuard,
     } = context;
     let (output, output_receiver) = mpsc::channel(limits().queued_batches.saturating_sub(1).max(1));
     let stop = guard.stop.clone();
-    let reader = RecordReader {
-        receiver: output_receiver,
-        current: Vec::new(),
-        position: 0,
-        _guard: guard,
-    };
+    let reader = RecordReader::new(output_receiver, guard);
     let request_id = uuid::Uuid::new_v4().to_string();
     tokio::spawn(async move {
         let start = Record::Start {
@@ -1188,12 +1149,7 @@ mod tests {
             stop: lease.stop_handle(),
         };
         let (_sender, receiver) = mpsc::channel(1);
-        let reader = RecordReader {
-            receiver,
-            current: Vec::new(),
-            position: 0,
-            _guard: guard,
-        };
+        let reader = RecordReader::new(receiver, guard);
         drop(reader);
         assert!(cancelled.load(Ordering::Acquire));
         assert!(matches!(

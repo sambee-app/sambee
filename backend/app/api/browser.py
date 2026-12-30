@@ -45,6 +45,7 @@ from app.core.cross_backend_transfer_contract import (
     parse_streaming_control_message,
 )
 from app.core.directory_index_contract import CONTRACT_VERSION
+from app.core.file_revision import file_revision
 from app.core.logging import get_logger, set_user
 from app.core.search_scope import parse_search_scope
 from app.core.security import (
@@ -71,6 +72,7 @@ from app.models.file import (
     DirectoryListing,
     DirectorySearchResult,
     DirectorySearchStatus,
+    FileDetails,
     FileInfo,
     FileType,
     RenameRequest,
@@ -158,6 +160,7 @@ from app.services.target_resolution import TargetResolutionDisposition, TargetRe
 from app.storage.smb import SMBBackend
 from app.storage.smb_errors import (
     SMB_RECOVERY_RETRY_SECONDS,
+    FileChangedError,
     SMBConnectionRetired,
     SMBMutationUncertain,
     SMBNotARegularFileError,
@@ -1048,7 +1051,7 @@ async def list_directory(
 #
 # get_file_info
 #
-@router.get("/{connection_id}/info", response_model=FileInfo)
+@router.get("/{connection_id}/info", response_model=FileDetails)
 async def get_file_info(
     connection_id: uuid.UUID,
     path: str = Query(..., description="Path to the file or directory"),
@@ -1057,7 +1060,7 @@ async def get_file_info(
     lock_capability: Optional[str] = Query(None, description="Active companion lock capability"),
     token: Optional[str] = Depends(oauth2_scheme_optional),
     session: Session = Depends(get_session),
-) -> FileInfo:
+) -> FileDetails:
     """Get information about a specific file or directory"""
 
     if operation_id or lock_id or lock_capability:
@@ -1111,7 +1114,7 @@ async def get_file_info(
                 context=f"file info request: connection_id={connection_id}, path='{path}'",
             )
 
-        return file_info
+        return FileDetails(**file_info.model_dump(), revision=file_revision(file_info.modified_at, file_info.size))
 
     except (FileNotFoundError, PermissionError, NotADirectoryError, TimeoutError) as error:
         raise file_target_http_error(error, requires_file=False) from error
@@ -1287,6 +1290,7 @@ class UploadResponse(BaseModel):
     path: str
     size: int
     last_modified: str | None
+    revision: str | None = None
 
 
 class BrowserEditLockResponse(BaseModel):
@@ -1298,6 +1302,8 @@ class BrowserEditLockResponse(BaseModel):
     file_path: str
     locked_by: str
     locked_at: str
+    # Set if the request checked the write access.
+    revision: str | None = None
 
 
 class BrowserEditLockControlRequest(BaseModel):
@@ -1358,11 +1364,14 @@ async def acquire_browser_edit_lock(
     connection = _get_connection_or_404(session, current_user, connection_id)
     require_connection_write_access(current_user, connection, action="acquire_browser_lock", path=path)
 
+    revision: str | None = None
     if check_write_access:
         backend = build_smb_backend(connection, backend_factory=SMBBackend)
         try:
             await backend.connect()
             await backend.check_write_access(path)
+            file_info = await backend.get_file_info(path)
+            revision = file_revision(file_info.modified_at, file_info.size)
         except (FileNotFoundError, PermissionError, NotADirectoryError, IsADirectoryError, TimeoutError) as error:
             raise file_target_http_error(error) from error
         except Exception as error:
@@ -1398,6 +1407,7 @@ async def acquire_browser_edit_lock(
                 file_path=replacement_lock.file_path,
                 locked_by=replacement_lock.locked_by,
                 locked_at=replacement_lock.locked_at.isoformat(),
+                revision=revision,
             )
 
         raise HTTPException(
@@ -1427,6 +1437,7 @@ async def acquire_browser_edit_lock(
         file_path=lock.file_path,
         locked_by=lock.locked_by,
         locked_at=lock.locked_at.isoformat(),
+        revision=revision,
     )
 
 
@@ -1523,6 +1534,7 @@ async def upload_file(
     editor_operation_id: Optional[str] = Query(None, description="Active browser editor operation ID"),
     editor_lock_id: Optional[str] = Query(None, description="Active browser editor lock ID"),
     editor_lock_capability: Optional[str] = Query(None, description="Active browser editor lock capability"),
+    expected_revision: Optional[str] = Query(None, description="Do not write if the existing file has a different revision"),
     operation_id: Optional[str] = Query(None, description="Active companion operation ID"),
     lock_id: Optional[str] = Query(None, description="Active companion lock ID"),
     lock_capability: Optional[str] = Query(None, description="Active companion lock capability"),
@@ -1600,15 +1612,17 @@ async def upload_file(
         try:
             if editor_operation_id:
                 try:
-                    bytes_written = await backend.write_file(path, file.file)
+                    bytes_written = await backend.write_file(path, file.file, expected_revision=expected_revision)
                 except Exception as error:
                     raise file_target_http_error(error) from error
             else:
-                bytes_written = await backend.write_file(path, file.file)
+                bytes_written = await backend.write_file(path, file.file, expected_revision=expected_revision)
 
             last_modified = None
+            revision = None
             try:
                 updated_info = await backend.get_file_info(path)
+                revision = file_revision(updated_info.modified_at, updated_info.size)
                 last_modified = updated_info.modified_at.isoformat() if updated_info.modified_at else None
             except Exception:
                 logger.warning("Upload completed, but updated file metadata is unavailable", exc_info=True)
@@ -1625,10 +1639,11 @@ async def upload_file(
             path=path,
             size=bytes_written,
             last_modified=last_modified,
+            revision=revision,
         )
     except HTTPException:
         raise
-    except SMBConnectionRetired as error:
+    except (FileChangedError, SMBConnectionRetired) as error:
         raise file_target_http_error(error) from error
     except TimeoutError:
         raise HTTPException(

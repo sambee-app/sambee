@@ -1,8 +1,7 @@
 import type { Break, Html, List, ListItem, Parent, PhrasingContent, Root, Table, TableCell } from "mdast";
-import remarkGfm from "remark-gfm";
-import remarkParse from "remark-parse";
 import { unified } from "unified";
 import { visit } from "unist-util-visit";
+import { remarkMarkdownSyntax } from "../../utils/remarkMarkdownSyntax";
 
 const BREAK_HTML_PATTERN = /^<\/?br\s*\/?>$/i;
 const NUMERIC_LINE_BREAK_ENTITY_PATTERN = /&#(?:0*10|x0*a);/gi;
@@ -11,7 +10,7 @@ function createMdastBreakNode(): Break {
   return { type: "break" };
 }
 
-const markdownParser = unified().use(remarkParse).use(remarkGfm);
+const markdownParser = unified().use(remarkMarkdownSyntax);
 
 interface MarkdownReplacement {
   startOffset: number;

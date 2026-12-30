@@ -52,6 +52,7 @@ import {
   type SyntaxWorkerRequest,
   type SyntaxWorkerResponse,
 } from "../markdownSyntaxWorkerProtocol";
+import { remarkMarkdownSyntax } from "../remarkMarkdownSyntax";
 import { TOKEN_COLOR_ROLES } from "../syntaxHighlighting";
 
 class PreparationWorker extends EventTarget {
@@ -150,23 +151,26 @@ describe("engine-neutral Markdown syntax adapter", () => {
     "# Heading\n\nPlain **strong** [safe](https://example.com).\n\n<script>unsafe()</script>\n",
     "* item\n\n| A | B |\n| - | - |\n| a\\&b | first<BR>second |\n\n```md\n* literal<BR>\n```\n",
     `[link][ref]\n\n[ref]: https://example.com "title"\n\n![alt](image.png)\n\n~~~js meta\n${"const rocket = '🚀';\n".repeat(200)}~~~\n`,
+    "---\ntitle: Note\nnote: |\n  * keep\n  3. keep\n\n  | A | B |\n  | - | - |\n  | a | b<BR>c |\n---\n\n* item\n\n---\n\nEnd\n",
   ])("reuses an equivalent canonical tree without changing ReactMarkdown output (%#)", (source) => {
     let tree: ReturnType<ReturnType<typeof createMarkdownTreeReceiver>["finish"]> | undefined;
     const canonical = normalizeMarkdownTableCellLineBreaks(source, (_text, parsed) => {
       tree = parsed;
     });
-    expect(tree).toEqual(unified().use(remarkParse).use(remarkGfm).parse(canonical));
+    expect(tree).toEqual(unified().use(remarkMarkdownSyntax).parse(canonical));
     const receiver = createMarkdownTreeReceiver();
     for (const record of markdownTreeRecords(tree!)) receiver.consume([record]);
     const restored = receiver.finish();
     expect(restored).toEqual(tree);
     const baseline = render(
-      <ReactMarkdown remarkPlugins={[remarkGfm, remarkRenderMarkdownTableCellLineBreaks]}>{canonical}</ReactMarkdown>
+      <ReactMarkdown remarkPlugins={[remarkMarkdownSyntax, remarkRenderMarkdownTableCellLineBreaks]}>{canonical}</ReactMarkdown>
     );
     const html = baseline.container.innerHTML;
     baseline.unmount();
     const prepared = render(
-      <ReactMarkdown remarkPlugins={[remarkGfm, [remarkPreparedMarkdownTree, restored], remarkRenderMarkdownTableCellLineBreaks]}>
+      <ReactMarkdown
+        remarkPlugins={[remarkMarkdownSyntax, [remarkPreparedMarkdownTree, restored], remarkRenderMarkdownTableCellLineBreaks]}
+      >
         {canonical}
       </ReactMarkdown>
     );

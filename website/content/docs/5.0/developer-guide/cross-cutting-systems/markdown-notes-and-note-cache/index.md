@@ -1,0 +1,109 @@
++++
+title = "Markdown Notes and the Note Cache"
++++
+
+Properties, tag suggestions, and links between documents use the same facts about Markdown notes. This page shows how the browser gets, stores, and uses them. SMB connections and local drives use the same contract.
+
+## Components
+
+| Path | Responsibility |
+|---|---|
+| `shared/note-scan/` | Contract, limits, and fixtures for the backend, Companion, and the browser |
+| `backend/app/api/note_scan.py`, `backend/app/services/note_scan*.py` | SMB requests |
+| `companion/src-tauri/src/server/note_scan_*.rs` | Local-drive requests |
+| `frontend/src/bases/notes/` | Parser and editor for properties, tags, and `[[links]]`. Pure functions without browser APIs. |
+| `frontend/src/bases/noteScan.ts` | Client for the two streams |
+| `frontend/src/bases/noteIndex.ts` | Update algorithm. Runs in `noteIndex.worker.ts`. |
+| `frontend/src/bases/noteCache.ts` | IndexedDB storage |
+| `frontend/src/bases/noteIndexClient.ts` | Page side of the worker, and the `useNoteIndex` hook |
+| `frontend/src/components/Viewer/useNoteCommands.tsx` | **Add property**, **Add tag**, and **Add alias** |
+| `frontend/src/components/Viewer/useDocumentLinks.tsx` | Links and images in the preview |
+
+## Change Properties
+
+`editProperties.ts` returns one `TextChange` for the affected lines. The dialog sends it to the open editor draft. Thus, Undo, Save, and edit locks work as for typed text.
+
+- Don't serialize the complete YAML block. This changes comments, quotes, and line ends that the user didn't edit.
+- After the edit, the module parses the new text and compares it with the expected values. If they differ, it reports `unsupported` and changes nothing.
+- Parse Markdown only with `remarkMarkdownSyntax`. It recognizes a frontmatter block only if the block has a closing line. The CodeMirror equivalent is `codeMirrorFrontmatter.ts`.
+
+## Scan Requests
+
+An update lists all files and then reads only new or changed notes.
+
+| Request | Result |
+|---|---|
+| `POST .../note-list/v1` | Finds the vault above a file and streams the size, created time, and modified time of each file. It doesn't open files. |
+| `POST .../note-read/v1` | Streams the text and the file facts of up to 200 named `.md` files |
+
+Both return NDJSON. The last record says if the result is complete, or why not. A stream without this record was interrupted. **A partial result must never look complete.**
+
+- The scan skips folders that start with a dot, and doesn't follow links or reparse points.
+- A read request does the same path and link checks as the list.
+- A note that can't be read is a result with an error. It doesn't stop the request.
+- A subfolder that denies access is named, and the list can still be complete. Other folder errors make it partial.
+- One request runs for each account and connection, and eight in total. Others wait and receive a `waiting` record, so that the client can show progress.
+- The server checks the authorization each second during a stream.
+- On macOS, Companion returns `platform_unsupported`.
+
+The SMB service uses the compound reads from [Live File-System Search](../../backend-architecture/smb-change-notification-and-directory-freshness/#live-file-system-search). `smb_source_worker.py` contains the shared lifetime of the worker, the pool lease, and the timeout. Change the contract, both servers, and the fixtures together.
+
+## Note Cache
+
+The `sambee-notes` database has one entry for each note, and one entry with the facts of all files. A record contains properties, tags, links, and errors, but not the text. The key contains the account, the connection, and the folder.
+
+An update does these steps:
+
+1. Request the list, and show the stored records after its first record confirms the access.
+1. Read a note if it's new, if its size or modified time changed, or if the last read failed.
+1. Save the records after each read request, so that a stopped update continues there.
+1. Remove the records of missing files, but only after a complete list.
+
+After a save in Sambee, the worker reads this one note again.
+
+| Event | Stored data |
+|---|---|
+| Sign-out | Stays on disk. The worker stops. |
+| Other account | Stays, but is never used for this account |
+| Connection removed, or access lost | Deleted for this connection |
+| Companion doesn't run | Stays, because this isn't a loss of access |
+| Not used for 30 days | Deleted when Sambee starts |
+| New `NOTE_PARSER_VERSION` or `RECORD_FORMAT` | Deleted completely |
+| IndexedDB is blocked or full | The index works in memory |
+
+Increase `NOTE_PARSER_VERSION` for each change that gives a different result for the same note.
+
+The worker can't use the page session. It asks the page to prepare each request through `api.prepareNoteScanRequest`. Don't import modules that use `window` into the worker.
+
+## Tag Suggestions
+
+`useNoteSuggestions` starts one update in each page session, when a user opens **Add tag** or the editor. Suggestions come from memory and never wait for the server. `tagSuggestions.ts` contains the order and the rules for spelling. Sambee never scans a folder that isn't in a vault only for suggestions, because it can be a complete share.
+
+## Links and Images
+
+`documentLinks.ts` changes an address to candidate paths. It rejects addresses with a protocol, and paths above the root of the connection. The viewer finds the file in this order, so that most links need no search:
+
+1. Ask the worker for a match in the stored list of the vault (`find-known`). This sends no request to the server.
+1. Test all candidates at the same time.
+1. For `[[name]]`, list the files of the vault (`find-linked`). This doesn't read notes.
+
+The stored list can be old. The viewer loads the document before it opens it. If the file is missing, it continues with the next step.
+
+`openLinkedFile` in `useWorkspaceNavigation.ts` adds a history entry, so that Back returns to the previous document. The heading of a link is in the history state, not in the address. Leave guards for unsaved changes stay active.
+
+`HeadingLink` handles links to a heading, a footnote, or the start of the same document (`#heading`, `#`). The browser must not follow such a link: its history entry has no Sambee state, so Sambee would reset the open tabs and load the document again.
+
+`DocumentImage` loads images with the session of the user, four at a time, and releases the object URL when it unmounts. External images load without sign-in data.
+
+## Validation
+
+| Change | Tests |
+|---|---|
+| Contract or limits | `backend/tests/test_note_scan.py`, `cargo test note_scan`, and `frontend/src/bases/__tests__/noteIndex.test.ts` |
+| Parser, properties, or tags | Tests in `frontend/src/bases/notes/` |
+| Links and images | `frontend/src/components/Viewer/__tests__/documentLinks.test.tsx` |
+
+## Where to Continue
+
+- [Keyboard Shortcuts and Command Model](../../frontend-architecture/keyboard-shortcuts-and-command-model/) explains the viewer commands.
+- [Viewer Architecture and Preview Contracts](../../frontend-architecture/viewer-architecture-and-preview-contracts/) explains the Markdown viewer and editor.

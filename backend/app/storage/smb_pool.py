@@ -34,6 +34,8 @@ from app.utils.worker_wait import wait_for_worker
 
 logger = logging.getLogger(__name__)
 
+# The server charges one credit for each part of this size.
+SMB_CREDIT_BYTES = 64 * 1024
 MAX_CONNECTION_GENERATIONS = 64
 MAX_SOURCE_GENERATIONS = 2
 MAX_CONNECTION_SETUPS = 8

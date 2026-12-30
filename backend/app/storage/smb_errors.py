@@ -65,6 +65,10 @@ class SMBSourceChangedError(OSError):
     """The source file changed after it was read and was not deleted."""
 
 
+class FileChangedError(Exception):
+    """Another program changed the file after the caller read it. Nothing was written."""
+
+
 class SMBNotARegularFileError(OSError):
     """The verified-delete target is a directory or reparse point, not a regular file."""
 

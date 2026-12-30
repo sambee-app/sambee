@@ -37,9 +37,15 @@ export function getViewerAssociationKeys(filename: string, mimeType: string): st
   return keys;
 }
 
-export async function getPreferredViewerId(filename: string, mimeType: string): Promise<ViewerId | null> {
-  await refreshCurrentUserSettings();
-  const associations = userSettingsStore.getValue("browser.viewer_associations").confirmedValue ?? {};
+/** `refresh: false` uses the settings that are already loaded. Then, opening a file does not wait for the server. */
+export async function getPreferredViewerId(
+  filename: string,
+  mimeType: string,
+  { refresh = true }: { refresh?: boolean } = {}
+): Promise<ViewerId | null> {
+  const getAssociations = () => userSettingsStore.getValue("browser.viewer_associations").confirmedValue;
+  if (refresh || !getAssociations()) await refreshCurrentUserSettings();
+  const associations = getAssociations() ?? {};
 
   for (const key of getViewerAssociationKeys(filename, mimeType)) {
     const viewerId = associations[key];
