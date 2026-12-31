@@ -232,4 +232,11 @@ describe("frontend dependency freshness", () => {
     expect(checkPosition).toBeGreaterThan(0);
     expect(checkPosition).toBeLessThan(runner.indexOf("SETUP: Generate Test Images"));
   });
+
+  it("checks the packages before each dev server start, but does not install them", () => {
+    const { scripts } = JSON.parse(readFileSync(join(FRONTEND_ROOT, "package.json"), "utf8"));
+    // Playwright starts these commands. An installation would replace the packages that Playwright uses.
+    expect(scripts.predev).toBe("npm run check:dependencies");
+    expect(scripts.prestart).toBe("npm run check:dependencies");
+  });
 });

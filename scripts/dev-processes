@@ -1,0 +1,48 @@
+#!/bin/bash
+# Shared functions to find and stop the dev servers. Source this file.
+# Each server runs under scripts/dev-supervisor.py. A server can also run without it, for example after `npm run dev`.
+
+DEV_STOP_WAIT_SECONDS=10
+
+# Print the process IDs of the supervisor for "backend" or "frontend".
+dev_supervisor_pids() {
+    pgrep -f "^[^ ]*python[^ ]* -I [^ ]*/scripts/dev-supervisor\.py $1\$"
+}
+
+# Print the process IDs of the "backend" or "frontend" server itself.
+dev_server_pids() {
+    case "$1" in
+        backend) pgrep -f "uvicorn.*app.main:app|/workspace/scripts/run-backend-dev.py" ;;
+        # The end of the pattern excludes Vitest. The path excludes the companion app.
+        frontend) pgrep -f "^[^ ]*node /workspace/frontend/node_modules/\.bin/vite( |\$)" ;;
+        *)
+            echo "Unknown dev server: $1. Use backend or frontend." >&2
+            return 2
+            ;;
+    esac
+}
+
+# Stop the processes that a function above finds. Wait, so that the caller can start a new server immediately.
+_stop_dev_processes() {
+    local find_pids="$1" service="$2" pids i
+    mapfile -t pids < <("$find_pids" "$service")
+    [ "${#pids[@]}" -gt 0 ] || return 0
+
+    kill -TERM "${pids[@]}" 2>/dev/null
+    for ((i = 0; i < DEV_STOP_WAIT_SECONDS * 4; i++)); do
+        "$find_pids" "$service" >/dev/null || return 0
+        sleep 0.25
+    done
+    mapfile -t pids < <("$find_pids" "$service")
+    [ "${#pids[@]}" -eq 0 ] || kill -KILL "${pids[@]}" 2>/dev/null
+}
+
+# Stop a dev server. Stop the supervisor first: it stops its own server or installation.
+stop_dev_server() {
+    _stop_dev_processes dev_supervisor_pids "$1"
+    _stop_dev_processes dev_server_pids "$1"
+}
+
+dev_server_active() {
+    dev_supervisor_pids "$1" >/dev/null || dev_server_pids "$1" >/dev/null
+}

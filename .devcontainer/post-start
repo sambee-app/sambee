@@ -26,42 +26,8 @@ if [ -z "$CURRENT_HOOKS_PATH" ] || [ "$CURRENT_HOOKS_PATH" = ".githooks" ]; then
 fi
 log "✅ Git configured"
 
-# Ensure backend dependencies exist
-if ! /workspace/backend/.venv/bin/python -c "import uvicorn" 2>/dev/null; then
-    log "⚠️  Backend dependencies not found"
-    log "📦 Installing Python dependencies..."
-    /workspace/scripts/setup-backend-venv 2>&1 | while IFS= read -r line; do
-        log "   | $line"
-    done
-    log "✅ Backend dependencies installed"
-else
-    log "✅ Backend dependencies exist"
-fi
-
-# Ensure frontend dependencies exist
-if [ ! -d "/workspace/frontend/node_modules" ] || [ -z "$(ls -A /workspace/frontend/node_modules 2>/dev/null)" ]; then
-    log "⚠️  Frontend dependencies not found or empty"
-
-    # Fix node_modules ownership if it exists and has permission issues
-    if [ -d "/workspace/frontend/node_modules" ]; then
-        NODE_MODULES_OWNER=$(stat -c %U /workspace/frontend/node_modules 2>/dev/null)
-        if [ "$NODE_MODULES_OWNER" = "root" ] || [ "$NODE_MODULES_OWNER" != "vscode" ]; then
-            log "🔧 Fixing node_modules permissions..."
-            sudo chown -R vscode:vscode /workspace/frontend/node_modules 2>/dev/null || true
-            sudo rm -rf /workspace/frontend/node_modules
-            log "✅ Removed problematic node_modules"
-        fi
-    fi
-
-    log "📦 Installing dependencies..."
-    cd /workspace/frontend
-    npm ci 2>&1 | while IFS= read -r line; do
-        log "   | $line"
-    done
-    log "✅ Dependencies installed"
-else
-    log "✅ Frontend dependencies exist"
-fi
+# The dev servers install their own packages (see scripts/dev-supervisor.py). Do not install them here:
+# VS Code can start the server tasks at the same time, and two installations would conflict.
 
 log "="
 log "✅ Post-Start Command Complete"
