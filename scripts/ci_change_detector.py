@@ -15,6 +15,7 @@ BACKEND_EXTRAS = frozenset(
         "Dockerfile",
         ".github/scripts/cleanup_actions_caches.py",
         ".github/workflows/cleanup-actions-caches.yml",
+        ".github/workflows/docker-image-preview-publish.yml",
         ".github/workflows/signal-closed-pr-cache-cleanup.yml",
         ".github/scripts/publish_companion_tauri_update.sh",
         ".github/workflows/update-companion-tauri.yml",
