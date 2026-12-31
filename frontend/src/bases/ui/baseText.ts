@@ -1,8 +1,8 @@
-import type { TFunction } from "i18next";
+import type { ParseKeys, TFunction } from "i18next";
 import { formatLocalizedNumber, formatLocalizedTime } from "../../utils/localeFormatting";
 import { fileName, withoutNoteExtension } from "../noteFiles";
 import { NOTE_SCAN_LIMITS } from "../noteScan";
-import type { BaseColumn, BaseProblem, BaseRow, BaseStatus, BaseSummary, CellSaveProblem } from "../protocol";
+import type { BaseColumn, BaseProblem, BaseRow, BaseStatus, BaseSummary, CellSaveProblem, SummaryKind } from "../protocol";
 import type { CellFormatter, CellValue } from "../values";
 import type { EditRefusal } from "./tableModel";
 import type { UnsavedEdit } from "./useBaseData";
@@ -54,8 +54,28 @@ export function cellText(t: TFunction, format: CellFormatter, value: CellValue):
 export const errorDetails = (t: TFunction, value: ErrorValue): string =>
   t("bases.cell.errorDetails", { formula: value.formula, message: formulaErrorMessage(t, value) });
 
-export const summaryLabel = (t: TFunction, summary: BaseSummary): string =>
-  summary.kind === "custom" ? t("bases.summary.custom", { name: summary.name }) : t(`bases.summary.${summary.kind}`);
+/** The other labels are short enough for each column in all languages. Columns with dates are never very narrow. */
+const SHORT_SUMMARY_LABELS = {
+  average: "bases.summaryShort.average",
+  min: "bases.summaryShort.min",
+  max: "bases.summaryShort.max",
+  median: "bases.summaryShort.median",
+  stddev: "bases.summaryShort.stddev",
+  range: "bases.summaryShort.range",
+  checked: "bases.cell.checked",
+  unchecked: "bases.cell.unchecked",
+  filled: "bases.summaryShort.filled",
+  unique: "bases.summaryShort.unique",
+} as const satisfies Partial<Record<SummaryKind, ParseKeys>>;
+
+const hasShortLabel = (kind: SummaryKind): kind is keyof typeof SHORT_SUMMARY_LABELS => Object.hasOwn(SHORT_SUMMARY_LABELS, kind);
+
+/** The name of a summary, and an abbreviation for a narrow column. The user chose the name of a custom summary. */
+export function summaryLabels(t: TFunction, summary: BaseSummary): { full: string; short: string } {
+  if (summary.kind === "custom") return { full: summary.name, short: summary.name };
+  const full = t(`bases.summary.${summary.kind}`);
+  return { full, short: hasShortLabel(summary.kind) ? t(SHORT_SUMMARY_LABELS[summary.kind]) : full };
+}
 
 export const scopeName = (t: TFunction, scope: string): string => scope || t("bases.connectionRoot");
 

@@ -59,6 +59,7 @@ const NO_HIDDEN_COLUMNS: ReadonlySet<string> = new Set();
 const NO_ORDER = new Uint32Array();
 const CELL_FONT = "14px";
 const HEADING_FONT = "600 13px";
+const SUMMARY_LABEL_FONT = `${BASE_TABLE.SUMMARY_LABEL_FONT_PX}px`;
 /** On phones, a long name becomes shorter. Otherwise, it would push the other items of the bar to a second line. */
 const COMPACT_VIEW_NAME_SX = { flex: "1 1 0", minWidth: 96, maxWidth: "max-content" };
 
@@ -185,7 +186,8 @@ export function BaseView({
   const format = useMemo(() => createCellFormatter(getCurrentRegionalLocale()), []);
   const measure = useMemo(() => {
     const { fontFamily } = theme.typography;
-    return { cell: createTextMeasurer(`${CELL_FONT} ${fontFamily}`), heading: createTextMeasurer(`${HEADING_FONT} ${fontFamily}`) };
+    const measureIn = (font: string) => createTextMeasurer(`${font} ${fontFamily}`);
+    return { cell: measureIn(CELL_FONT), heading: measureIn(HEADING_FONT), summaryLabel: measureIn(SUMMARY_LABEL_FONT) };
   }, [theme]);
   const { items, groupPositions } = useMemo(
     () => buildTableItems(result?.order ?? NO_ORDER, result?.groups ?? null, collapsedGroups),
@@ -624,6 +626,7 @@ export function BaseView({
             search={query?.search.toLowerCase() ?? ""}
             format={format}
             measure={measure.cell}
+            measureSummaryLabel={measure.summaryLabel}
             failedCells={failedCells}
             active={active}
             opensRowOnTap={isPhone}

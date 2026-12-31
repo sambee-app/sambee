@@ -28,7 +28,7 @@ A base is a `.base` file with filters, formulas, and views. Sambee shows the not
 The engine is a changed copy of an MIT-licensed package. `bases/engine/README.md` contains the source, the supported version of Obsidian, and all changes. Add each new change there.
 
 - The engine doesn't know files, the network, or the user interface. Keep it like this, so that a comparison with the original stays possible.
-- The fixtures contain results of Obsidian. If a result is different, correct the engine, not the fixture.
+- The fixtures contain results of Obsidian. If a result is different, correct the engine, not the fixture. If the difference is intended, add it to `DIVERGES` in `query.test.ts` and to the README.
 - Errors are codes with details. `bases.cell.errors` contains the texts.
 - `checkView` finds functions that Sambee doesn't support before a view opens. An empty column would look like a correct result.
 
@@ -52,6 +52,7 @@ Keep these rules:
 
 - A width from the base or the user always wins.
 - `measureColumn` ignores outliers, so that a few long texts don't make a column wide. It never cuts numbers, dates, or the values of summaries. `COLUMN_WIDTH_LIMITS_PX` contains the limits for the other types.
+- The label of a summary, such as "Average", never makes a column wider. If it doesn't fit, `BaseTable.tsx` shows the abbreviation from `bases.summaryShort`. Keep the abbreviations in every language as short as the existing ones. They must also fit into a column whose name has only three letters.
 - `shareWidth` shrinks columns only if the table then fits. Otherwise, the table would scroll and also be hard to read.
 - The widths depend on the constants in `tableConstants.ts` that `tableStyles.ts` also uses. If you change the padding, an icon, or the sort arrow, change the constant and not only the style. Otherwise, headers are cut.
 

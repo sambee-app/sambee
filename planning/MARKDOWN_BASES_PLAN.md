@@ -256,7 +256,8 @@ In the editor, use the existing completion in [buildMarkdownAutocomplete.ts](../
 | Price list             | In progress | 20 Jan 2027  | sales              |
 | > Planned  (30)                                                          |
 +------------------------+-------------+--------------+--------------------+
-|                        |             | First: 14 Jan|                    |
+|                        |             | Earliest     |                    |
+|                        |             | 14 Jan 2027  |                    |
 +--------------------------------------------------------------------------+
 ```
 
@@ -294,7 +295,7 @@ In the editor, use the existing completion in [buildMarkdownAutocomplete.ts](../
 
 A table that fits into the window is the goal. These rules apply to all columns without a width from the base or the user:
 
-1. A column is as wide as its cells, its header, and its summary need.
+1. A column is as wide as its cells, its header, and the value of its summary need. The label of the summary does not count.
 2. **A few very long texts do not make a column wider.** They are cut, and the tooltip shows them. As in a box plot, a text is an outlier if it is much longer than the middle half of the texts.
 3. Numbers, dates, and checkboxes are never cut, because a cut number looks like a different number.
 4. If the table is too wide, columns with texts, lists, tags, and links shrink to a minimum for their type. The name shrinks last. Columns shrink only if the table then fits. If not, they stay readable, and the table scrolls sideways.
@@ -307,6 +308,7 @@ A table that fits into the window is the goal. These rules apply to all columns 
 - Search filters the visible columns while the user types and highlights the matches.
 - Group titles show the value, the number of notes, and the summaries of the group in their columns, as in Obsidian. Users can collapse one group or all groups.
 - Summaries respect the filter and the search.
+- The summary row shows a small label above each value. If the label does not fit into the column, Sambee shows an abbreviation, for example "Avg.". The tooltip and screen readers always have the full label.
 - Outside **Edit view**, sorting, widths, hidden columns, and collapsed groups are temporary. **Reset view** restores the saved view.
 
 ### Select cells
@@ -783,6 +785,7 @@ These parts are different from the text above:
 | Formula with a syntax error | Same result as Obsidian | The cell shows the error. Obsidian shows an empty cell. | An empty cell looks like a correct result |
 | Sort or group by a formula that is not a column | Same result as Obsidian | Sambee uses the formula. Obsidian ignores it. | The file asks for this order |
 | Sort a column with different types, for example numbers, dates, and lists | Same result as Obsidian | The order can be different | The comparisons of Obsidian contradict each other |
+| Average in the summary row | Same result as Obsidian | Sambee ignores empty cells. Obsidian counts them as 0. Formulas with `mean()` are not changed. | 34 of 43 recipes have a rating. The average is 4.38, but Obsidian shows 3.47. |
 | Bases in ZIP archives | Not in scope | Open as text | Sambee cannot read the notes in an archive |
 | No results | - | The message has no action for the filter | **Edit view** comes in stage D |
 | List edits | Change only the affected lines | Also in an open editor, only the changed part of a list is replaced | The cursor stays in place |
@@ -801,6 +804,10 @@ These parts are different from the text above:
 | Headers of numbers and checkboxes had a different alignment, and moved when the sort arrow appeared. | All headers are aligned at the start and never move. |
 | After **Open as text**, `Esc` closed the base. | `Esc`, **Close**, and Back return to the same table. If the user saved the text, the table shows the changes. |
 | **Refresh** had its own button with the tooltip "Refresh file list". The difference to **Read all notes again** was not clear. | Both commands are in the More menu: **Refresh changed notes** and **Refresh all notes (slower)**. A base always updates when it opens, so a button is not necessary. |
+| The average contained empty cells, as in Obsidian. | The average ignores empty cells. |
+| Labels in the summary row were cut. | The label is above the value. It never makes a column wider, and Sambee shows an abbreviation if the column is too narrow. See [Sort, search, and groups](#sort-search-and-groups). |
+| "First" and "Last" were not clear for dates. | "Earliest" and "Latest" |
+| It was not clear why some columns have no summary. | The base defines the summaries, so this is correct. In stage D, users choose them in the column menu. |
 
 The user approved that stage D saves the selection of the columns in the base and adds other properties as columns. Until then, the selection is temporary.
 
@@ -814,6 +821,15 @@ For stage D, the engine reads `.base` files, but it cannot write them. The write
 
 - **Columns:** show, hide, move, resize, and rename. Use the **Columns** menu from stage C. In **Edit view**, it saves the selection in the base, and also lists the properties that are not in the view, with the most common ones first. A new name changes only the display name.
 - **Sort and group:** add, remove, and reorder.
+- **Summary:** the column menu contains **Summary**, with **None** and only the choices that fit the type of the column. Thus, a date column does not offer "Sum". The list also contains the custom summaries of the base. Users change their formulas with **Open as text**.
+
+  | Type | Choices |
+  |---|---|
+  | Number | Average, Median, Sum, Min, Max, Range, Standard deviation |
+  | Date, date and time | Earliest, Latest, Range |
+  | Checkbox | Checked, Not checked |
+  | All types | Empty, Not empty, Different |
+
 - **Filter:** see [Filters](#filters).
 - **Formulas:** see [Formulas](#formulas).
 - **Views:** add, rename, duplicate, reorder, and delete.

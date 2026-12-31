@@ -59,6 +59,7 @@ Filters, formulas, groups, sort order, and summaries follow the same rules as in
 
 - Sambee shows each view as a table, also cards, lists, and maps.
 - The name of the note is always the first column.
+- The summary **Average** ignores notes without a value. Obsidian counts them as 0, so it can show a different average.
 - Views that use `file.backlinks` don't open.
 - If a view is sorted or grouped by a formula that isn't a column, Sambee uses this formula. Obsidian ignores it.
 - Sambee doesn't show bases that are embedded in a note.

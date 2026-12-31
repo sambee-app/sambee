@@ -31,8 +31,8 @@ import type { TagCount } from "../tagSuggestions";
 import type { CellFormatter, CellType, CellValue } from "../values";
 import { BaseCellContent, CELL_ACTION_ATTRIBUTE, type CellAction } from "./BaseCell";
 import { type AfterEdit, BaseCellEditor } from "./BaseCellEditor";
-import { cellText, summaryLabel } from "./baseText";
-import { clampColumnWidth } from "./columnWidths";
+import { cellText, summaryLabels } from "./baseText";
+import { clampColumnWidth, innerWidth } from "./columnWidths";
 import { ColumnIcon } from "./propertyIcons";
 import { BASE_TABLE } from "./tableConstants";
 import {
@@ -95,6 +95,7 @@ export interface BaseTableProps {
   search: string;
   format: CellFormatter;
   measure: TextMeasurer;
+  measureSummaryLabel: TextMeasurer;
   /** Keys of cells with a failed save. See `cellKey`. */
   failedCells: ReadonlyMap<string, unknown>;
   active: CellPosition;
@@ -272,27 +273,37 @@ const BodyRow = memo(function BodyRow({
   );
 });
 
-/** Group titles show only the value, because the summaries of the complete table show the label in the same column. */
+/**
+ * The label is above the value, or its abbreviation if the column is too narrow. Group titles show only the value, because
+ * the summaries of the complete table show the label in the same column. The tooltip and screen readers get the full label.
+ */
 function SummaryValue({
   summaries,
   column,
   format,
-  hideLabel = false,
+  fitsLabel,
 }: {
   summaries: BaseSummaries;
   column: BaseColumn;
   format: CellFormatter;
-  hideLabel?: boolean;
+  /** Without it, the label is not visible. */
+  fitsLabel?: (label: string) => boolean;
 }) {
   const { t } = useTranslation();
   const summary = summaries[column.id];
   if (!summary) return null;
-  const label = summaryLabel(t, summary);
+  const { full, short } = summaryLabels(t, summary);
   const value = cellText(t, format, summary.value);
+  const title = `${full}\n${value}`;
   return (
     <>
-      {hideLabel ? <span style={visuallyHidden}>{label}</span> : <span className="base-text base-summary-label">{label}</span>}
-      <span className="base-text base-summary-value" title={`${label} ${value}`}>
+      <span style={visuallyHidden}>{full}</span>
+      {fitsLabel && (
+        <span className="base-text base-summary-label" title={title} aria-hidden="true">
+          {fitsLabel(full) ? full : short}
+        </span>
+      )}
+      <span className="base-text base-summary-value" title={title}>
         {value}
       </span>
     </>
@@ -332,6 +343,7 @@ export const BaseTable = forwardRef<BaseTableHandle, BaseTableProps>(function Ba
     search,
     format,
     measure,
+    measureSummaryLabel,
     failedCells,
     active,
     opensRowOnTap,
@@ -348,7 +360,7 @@ export const BaseTable = forwardRef<BaseTableHandle, BaseTableProps>(function Ba
   const isRtl = i18n.dir() === "rtl";
   const nameWidth = widths[0] ?? 0;
   const hasSummaries = Object.keys(summaries).length > 0;
-  const summaryHeight = hasSummaries ? headerHeight : 0;
+  const summaryHeight = hasSummaries ? Math.max(headerHeight, BASE_TABLE.SUMMARY_HEIGHT_PX) : 0;
 
   const editedRowId = editing?.rowId;
   const editedItem = useMemo(
@@ -758,7 +770,7 @@ export const BaseTable = forwardRef<BaseTableHandle, BaseTableProps>(function Ba
                           <span className="base-group-count">{formatLocalizedNumber(group.count)}</span>
                         </span>
                       ) : (
-                        <SummaryValue summaries={group.summaries} column={column} format={format} hideLabel />
+                        <SummaryValue summaries={group.summaries} column={column} format={format} />
                       )}
                     </div>
                   );
@@ -802,7 +814,12 @@ export const BaseTable = forwardRef<BaseTableHandle, BaseTableProps>(function Ba
             const column = columns[index];
             return column ? (
               <div key={column.id} role="gridcell" aria-colindex={index + 1} className={cellClass(column, index)} style={style}>
-                <SummaryValue summaries={summaries} column={column} format={format} />
+                <SummaryValue
+                  summaries={summaries}
+                  column={column}
+                  format={format}
+                  fitsLabel={(label) => measureSummaryLabel(label) <= innerWidth(widths[index] ?? 0)}
+                />
               </div>
             ) : null;
           })}

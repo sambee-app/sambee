@@ -165,9 +165,19 @@ export function getBaseTableStyles(theme: Theme, themeConfig: ThemeConfig): Syst
     "& .base-resizing::after": { backgroundColor: accent },
 
     "& .base-text": { minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" },
-    // If the column is too narrow, the label becomes shorter before the value does.
-    "& .base-summaries .base-cell": { gap: `${BASE_TABLE.SUMMARY_GAP_PX}px` },
-    "& .base-summary-label": { flexShrink: 1_000_000 },
+    "& .base-summaries .base-cell": {
+      flexDirection: "column",
+      alignItems: "flex-start",
+      justifyContent: "center",
+      gap: 0,
+      "& > .base-text": { maxWidth: "100%" },
+    },
+    "& .base-summaries .base-cell-number": { alignItems: "flex-end" },
+    "& .base-summaries .base-cell-checkbox": { alignItems: "center" },
+    "& .base-summary-label": {
+      fontSize: `${BASE_TABLE.SUMMARY_LABEL_FONT_PX}px`,
+      lineHeight: `${BASE_TABLE.SUMMARY_LABEL_LINE_PX}px`,
+    },
     "& .base-summary-value": { color: palette.text.primary, fontWeight: 600 },
     "& .base-tall .base-text, &.base-compact .base-row .base-cell-name .base-text": {
       whiteSpace: "normal",

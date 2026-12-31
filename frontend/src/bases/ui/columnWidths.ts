@@ -18,14 +18,8 @@ export interface WidthNeed {
 /** The fonts of the header and of the cells are different. */
 export interface TextMeasurers {
   cell: TextMeasurer;
-  /** For the header and the summaries. */
+  /** For the header and the values of the summaries. */
   heading: TextMeasurer;
-}
-
-/** The parts of the text below a column. */
-export interface SummaryText {
-  label: string;
-  value: string;
 }
 
 export const clampColumnWidth = (width: number): number =>
@@ -85,11 +79,15 @@ const limitsOf = (column: BaseColumn, index: number) => {
   return type in COLUMN_WIDTH_LIMITS_PX ? COLUMN_WIDTH_LIMITS_PX[type as keyof typeof COLUMN_WIDTH_LIMITS_PX] : null;
 };
 
+/** The width for the content of a cell. */
+export const innerWidth = (width: number): number => width - 2 * BASE_TABLE.CELL_PADDING_PX - BASE_TABLE.CELL_BORDER_PX;
+
+/** `summary` is the value below the column. Its label never makes a column wider, because it has an abbreviation. */
 export function measureColumn(
   column: BaseColumn,
   index: number,
   rows: readonly BaseRow[],
-  summary: SummaryText | null,
+  summary: string | null,
   format: CellFormatter,
   measure: TextMeasurers
 ): WidthNeed {
@@ -97,16 +95,9 @@ export function measureColumn(
   const limits = limitsOf(column, index);
   const content = limits ? widthWithoutOutliers(contents) : (contents.at(-1) ?? 0);
   const header = Math.min(headerWidth(column, measure.heading), BASE_TABLE.HEADER_MAX_WIDTH_PX);
-  // The label of a summary can be cut, because it is also in the tooltip. A cut value is wrong.
-  const summaryValue = summary ? withPadding(BASE_TABLE.SUMMARY_GAP_PX + measure.heading(summary.value)) : 0;
-  const summaryLabel = summary ? Math.ceil(measure.heading(summary.label)) : 0;
-  const atLeast = (width: number, limit = Number.POSITIVE_INFINITY) =>
-    clampColumnWidth(Math.max(header, summaryValue + width, Math.min(content, limit)));
-  return {
-    minimum: atLeast(0, limits?.minimum),
-    preferred: atLeast(summaryLabel, limits?.preferred),
-    maximum: atLeast(summaryLabel, limits?.maximum),
-  };
+  const required = Math.max(header, summary ? withPadding(measure.heading(summary)) : 0);
+  const upTo = (limit = Number.POSITIVE_INFINITY) => clampColumnWidth(Math.max(required, Math.min(content, limit)));
+  return { minimum: upTo(limits?.minimum), preferred: upTo(limits?.preferred), maximum: upTo(limits?.maximum) };
 }
 
 export const limitNeed = ({ minimum, preferred, maximum }: WidthNeed, limit: number): WidthNeed => ({

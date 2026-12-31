@@ -18,8 +18,10 @@ export const BASE_TABLE = {
   SORT_OVERLAP_PX: 7,
   /** The name of a property can be a complete sentence. */
   HEADER_MAX_WIDTH_PX: 240,
-  /** Between the label and the value. */
-  SUMMARY_GAP_PX: 5,
+  /** The label is above the value. On touch screens, the summaries are as high as the header. */
+  SUMMARY_HEIGHT_PX: 44,
+  SUMMARY_LABEL_FONT_PX: 11,
+  SUMMARY_LABEL_LINE_PX: 14,
   MIN_COLUMN_WIDTH_PX: 56,
   MAX_COLUMN_WIDTH_PX: 1200,
   RESIZE_HANDLE_PX: 9,

@@ -164,9 +164,9 @@ export function summarize(base: Base, context: EvaluationContext, rows: readonly
   const ifRows = (f: () => number) => (rows.length ? num(f()) : NULL);
   const sum = () => numbers.reduce((a, b) => a + b, 0);
   switch (summary) {
-    // Over every row, empty or not (Obsidian's), to two decimals.
+    // Only over the numbers, like all other number summaries, to two decimals. Obsidian counts an empty value as 0.
     case "Average":
-      return ifNumbers(() => round2(sum() / values.length));
+      return ifNumbers(() => round2(sum() / numbers.length));
     case "Sum":
       return ifNumbers(sum);
     case "Min":

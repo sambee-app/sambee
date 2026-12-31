@@ -15,7 +15,7 @@ const HEADER = 23 + PADDING;
 const column = (type: CellType, label = "A"): BaseColumn => ({ id: "note.a", label, type, source: "note" });
 const rowsOf = (values: readonly CellValue[]): BaseRow[] => values.map((value, index) => ({ id: String(index), cells: [null, value] }));
 const texts = (...lengths: number[]) => rowsOf(lengths.map((length) => ({ type: "text", value: "x".repeat(length) })));
-const measured = (type: CellType, rows: readonly BaseRow[], label?: string, summary: { label: string; value: string } | null = null) =>
+const measured = (type: CellType, rows: readonly BaseRow[], label?: string, summary: string | null = null) =>
   measureColumn(column(type, label), 1, rows, summary, format, measure);
 
 describe("widthWithoutOutliers", () => {
@@ -51,10 +51,9 @@ describe("measureColumn", () => {
     expect(measured("text", texts(1), "x".repeat(100)).minimum).toBe(240);
   });
 
-  it("can cut the label of a summary, but not its value", () => {
-    const need = measured("text", texts(1), "A", { label: "Average:", value: "12345678" });
-    expect(need.minimum).toBe(80 + 5 + PADDING);
-    expect(need.preferred).toBe(80 + 5 + 80 + PADDING);
+  it("never cuts the value of a summary", () => {
+    const width = 80 + PADDING;
+    expect(measured("text", texts(1), "A", "12345678")).toEqual({ minimum: width, preferred: width, maximum: width });
   });
 
   it("uses rows from the complete table", () => {

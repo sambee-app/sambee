@@ -98,10 +98,18 @@ describe("queries match Obsidian on probe notes", () => {
     const summaries = base("summaries");
     const { rows, context } = run(summaries, "T", files, probes.base);
     const subsets = { all: rows, ABC: rows.filter((r) => /\/[ABC]\.md$/.test(r.path)), none: [] };
-    it.each(probes.summaries.map((c) => [`${c.subset} ${c.prop} ${c.summary}`, c] as const))("%s", (_title, c) => {
+    // Obsidian counts empty values and texts as 0 in the average, but not in the median or the standard deviation. The
+    // average can then be lower than the lowest value. This engine uses only the numbers.
+    const DIVERGES = new Map([
+      ["all note.n Average", "15.44"],
+      ["all note.mixed Average", "5"],
+      ["all formula.half Average", "7.72"],
+      ["ABC note.mixed Average", "5"],
+    ]);
+    it.each(probes.summaries.map((c) => [`${c.subset} ${c.prop} ${c.summary}`, c] as const))("%s", (title, c) => {
       const value = summarize(summaries, context, subsets[c.subset as keyof typeof subsets], c.prop, c.summary);
       expect(value.type).toBe(c.type);
-      expect(toText(value)).toBe(c.string);
+      expect(toText(value)).toBe(DIVERGES.get(title) ?? c.string);
     });
   });
 });

@@ -311,7 +311,7 @@ describe("BaseView", () => {
   it("shows the number of results only above the table, and a summary in each column that has one", () => {
     const { source, grid } = open({
       summaries: {
-        "file.name": { kind: "unique", value: { type: "number", value: 2 } },
+        "file.name": { kind: "empty", value: { type: "number", value: 2 } },
         "formula.score": { kind: "sum", value: { type: "number", value: 6 } },
       },
     });
@@ -319,9 +319,28 @@ describe("BaseView", () => {
     expect(screen.getByTitle("3 results")).toHaveTextContent(/^3 results$/);
     expect(grid).not.toHaveTextContent("3 results");
     const summaries = within(within(grid).getAllByRole("row").at(-1) as HTMLElement).getAllByRole("gridcell");
-    expect(summaries[0]).toHaveTextContent("Different:2");
+    const visibleTexts = (cell: HTMLElement | undefined) =>
+      [...(cell?.querySelectorAll(".base-text") ?? [])].map((text) => text.textContent);
+    expect(visibleTexts(summaries[0])).toEqual(["Empty", "2"]);
     expect(summaries[1]).toBeEmptyDOMElement();
-    expect(summaries.at(-1)).toHaveTextContent("Sum:6");
+    expect(visibleTexts(summaries.at(-1))).toEqual(["Sum", "6"]);
+  });
+
+  it.each([
+    ["the full name of a summary if it fits", "stddev", 300, "Standard deviation"],
+    ["an abbreviation in a narrow column", "stddev", 80, "Std dev"],
+    ["the word for a value in a narrow column with checkboxes", "unchecked", 80, "No"],
+  ] as const)("shows %s", (_case, kind, width, label) => {
+    const columns = COLUMNS.map((column) => ({ ...column, width }));
+    const { grid } = open({
+      data: { revision: 1, settings: { columns, rowHeight: "short", total: ROWS.length }, rows: ROWS },
+      summaries: { "formula.score": { kind, value: { type: "number", value: 6 } } },
+    });
+    const full = { stddev: "Standard deviation", unchecked: "Not checked" }[kind];
+    expect(grid.querySelector(".base-summary-label")).toHaveTextContent(label);
+    // The tooltip and screen readers always get the full name.
+    expect(screen.getByRole("gridcell", { name: `${full} 6` })).toBeInTheDocument();
+    expect(within(grid).getByText("6")).toHaveAttribute("title", `${full}\n6`);
   });
 
   describe("hidden columns", () => {
@@ -437,7 +456,7 @@ describe("BaseView", () => {
     expect(names()).toEqual(["Open2", "No value1", "Beta"]);
     const title = within(grid).getAllByRole("row", { expanded: false });
     expect(title).toHaveLength(1);
-    expect(title[0]).toHaveTextContent("Sum:2");
+    expect(title[0]).toHaveTextContent("Sum2");
     await user.keyboard("{ArrowRight}");
     expect(names()).toContain("Gamma");
   });

@@ -2,7 +2,7 @@ import { type RefObject, useLayoutEffect, useMemo, useRef, useState } from "reac
 import { useTranslation } from "react-i18next";
 import type { BaseColumn, BaseRow } from "../protocol";
 import type { CellFormatter } from "../values";
-import { cellText, summaryLabel } from "./baseText";
+import { cellText } from "./baseText";
 import {
   clampColumnWidth,
   fittedColumnWidth,
@@ -72,8 +72,8 @@ export function useColumnWidths(options: ColumnWidthOptions) {
         return before;
       }
       const summary = view.result.summaries[column.id];
-      const text = summary ? { label: summaryLabel(t, summary), value: cellText(t, format, summary.value) } : null;
-      const need = measureColumn(column, index, view.rows, text, format, measure);
+      const summaryText = summary ? cellText(t, format, summary.value) : null;
+      const need = measureColumn(column, index, view.rows, summaryText, format, measure);
       const larger = before && isEarly ? largerNeed(before, need) : need;
       if (view.rows.length > 0) known[column.id] = larger;
       return larger;

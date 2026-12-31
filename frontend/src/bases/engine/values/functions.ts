@@ -328,7 +328,7 @@ const LIST: Record<string, Fn> = {
   }),
   isEmpty: fn([], (_, __, self) => bool(items(self).length === 0)),
   sum: fn([], (_, __, self) => aggregate(items(self), sum)),
-  // Over every item, numbers or not: `[5, "five", null].mean()` is 5 / 3, as in Obsidian (and its Average summary).
+  // Over every item, numbers or not: `[5, "five", null].mean()` is 5 / 3, as in Obsidian.
   mean: fn([], (_, __, self) => aggregate(items(self), (values) => sum(values) / items(self).length)),
   median: fn([], (_, __, self) =>
     aggregate(items(self), (values) => {

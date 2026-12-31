@@ -26,6 +26,7 @@ There is no automatic update. To take over a later change, compare that change w
 | Each expression runs for all rows before the next one starts, and reports its text first  | If an expression is too slow, Sambee can name it |
 | `dayjs` is used only for `format()`                                                       | Sambee formats the other dates                   |
 | An expression with a syntax error gives an error                                          | Obsidian shows an empty cell                     |
+| The summary `Average` ignores empty values. The function `mean()` is not changed.         | Obsidian counts them as 0                        |
 | Long texts from `repeat()` give an error                                                  | The browser cannot create a text of any length   |
 
 Not copied: the code that writes and edits `.base` files, the filter builder, and the search. Sambee searches in the text

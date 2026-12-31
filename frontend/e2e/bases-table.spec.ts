@@ -205,6 +205,25 @@ test.describe("Bases table", () => {
     }
   });
 
+  test("never cuts the label of a summary, also in a narrow column", async ({ page }) => {
+    await openTable(page, 200);
+    // Not a locator by role: the column menu stays open after a step, and hides the table from the accessibility tree.
+    const labels = () =>
+      page
+        .locator(".base-summary-label")
+        .evaluateAll((elements) =>
+          elements.map((element) => ({ text: element.textContent, isCut: element.scrollWidth > element.clientWidth }))
+        );
+    const texts = async () => (await labels()).map(({ text }) => text);
+    expect(await texts()).toEqual(["Earliest", "Checked", "Sum"]);
+    expect((await labels()).filter(({ isCut }) => isCut)).toEqual([]);
+
+    await page.getByRole("columnheader", { name: "Done" }).click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Make narrower" }).click();
+    await expect.poll(texts).toEqual(["Earliest", "Yes", "Sum"]);
+    expect((await labels()).filter(({ isCut }) => isCut)).toEqual([]);
+  });
+
   test("fits the window after the user hides columns", async ({ page }) => {
     await page.setViewportSize({ width: 900, height: 700 });
     const grid = await openTable(page, 200);
