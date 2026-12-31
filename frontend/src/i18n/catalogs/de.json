@@ -2659,6 +2659,7 @@
       "notSupported": "Diese Ansicht verwendet {{name}}. Sambee unterstützt das noch nicht.",
       "syntax": "Dieser Ausdruck enthält einen Fehler: {{expression}}",
       "slow": "Dieser Ausdruck dauert zu lange: {{expression}}",
+      "notStarted": "Der Browser hat den Hintergrundprozess für Bases nicht gestartet. Versuchen Sie es erneut oder laden Sie die Seite neu. Falls das nicht hilft, öffnen Sie Sambee in einem anderen Browser.",
       "stopped": "Die Base wurde vorzeitig beendet. Versuchen Sie es erneut.",
       "notes": {
         "no-vault": "Sambee kann den Ordner dieser Base nicht finden. Aktualisieren Sie den Ordner und versuchen Sie es erneut.",

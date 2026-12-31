@@ -2659,6 +2659,7 @@
       "notSupported": "Deze weergave gebruikt {{name}}. Sambee ondersteunt dit nog niet.",
       "syntax": "Deze expressie bevat een fout: {{expression}}",
       "slow": "Deze expressie duurt te lang: {{expression}}",
+      "notStarted": "De browser heeft het achtergrondproces voor bases niet gestart. Probeer het opnieuw of laad de pagina opnieuw. Als dit niet helpt, open Sambee dan in een andere browser.",
       "stopped": "De base is gestopt voordat deze volledig was. Probeer het opnieuw.",
       "notes": {
         "no-vault": "Sambee kan de map van deze base niet vinden. Vernieuw de map en probeer het opnieuw.",

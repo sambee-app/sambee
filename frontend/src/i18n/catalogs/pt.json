@@ -2700,6 +2700,7 @@
       "notSupported": "Esta visualização usa {{name}}. O Sambee ainda não oferece suporte a isso.",
       "syntax": "Esta expressão tem um erro: {{expression}}",
       "slow": "Esta expressão demora demais: {{expression}}",
+      "notStarted": "O navegador não iniciou o processo em segundo plano para as bases. Tente novamente ou recarregue a página. Se isso não ajudar, abra o Sambee em outro navegador.",
       "stopped": "A base parou antes de ser concluída. Tente novamente.",
       "notes": {
         "no-vault": "O Sambee não encontra a pasta desta base. Atualize a pasta e tente novamente.",

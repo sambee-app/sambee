@@ -10,6 +10,7 @@ type ProblemAction = "retry" | "open-as-text" | "update-companion";
 function actionsFor(problem: BaseProblem): readonly ProblemAction[] {
   switch (problem.kind) {
     case "file":
+    case "not-started":
     case "stopped":
       return ["retry"];
     case "invalid":

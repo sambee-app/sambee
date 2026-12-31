@@ -2634,6 +2634,8 @@ export const EN_TRANSLATIONS = {
       notSupported: "This view uses {{name}}. Sambee does not support it yet.",
       syntax: "This expression has an error: {{expression}}",
       slow: "This expression takes too long: {{expression}}",
+      notStarted:
+        "The browser did not start the background process for bases. Try again, or reload the page. If this does not help, open Sambee in a different browser.",
       stopped: "The base stopped before it was complete. Try again.",
       notes: {
         "no-vault": "Sambee cannot find the folder of this base. Refresh the folder and try again.",

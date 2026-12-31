@@ -2659,6 +2659,7 @@
       "notSupported": "Den här vyn använder {{name}}. Sambee stöder inte det än.",
       "syntax": "Det här uttrycket innehåller ett fel: {{expression}}",
       "slow": "Det här uttrycket tar för lång tid: {{expression}}",
+      "notStarted": "Webbläsaren startade inte bakgrundsprocessen för baser. Försök igen eller läs in sidan på nytt. Om det inte hjälper öppnar du Sambee i en annan webbläsare.",
       "stopped": "Basen stoppades innan den var klar. Försök igen.",
       "notes": {
         "no-vault": "Sambee kan inte hitta mappen för den här basen. Uppdatera mappen och försök igen.",

@@ -118,6 +118,8 @@ export type BaseProblem =
   | { kind: "slow"; expression: string }
   /** There are no notes. `path` is the folder without access. */
   | { kind: "notes"; problem: NoteIndexProblem; path: string | null }
+  /** The browser did not run the worker. */
+  | { kind: "not-started" }
   | { kind: "stopped" };
 
 /** A list that can be too long. `count` is the complete number. */

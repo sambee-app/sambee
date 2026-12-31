@@ -85,6 +85,7 @@ async function handle(request: NoteIndexRequest): Promise<void> {
       },
       onError: logError,
     });
+    send({ type: "ready" });
     return;
   }
   if (!index) throw new Error("The note index has not started.");

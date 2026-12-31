@@ -197,9 +197,9 @@ describe("BaseView", () => {
     expect(opened()).toBe(before + 1);
     expect(source.requests.some(({ type }) => type === "refresh")).toBe(false);
 
-    source.send({ type: "failed", requestId: null, problem: { kind: "stopped" } });
+    source.send({ type: "failed", requestId: null, problem: { kind: "not-started" } });
     expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
-    expect(screen.getByRole("alert")).toHaveTextContent("The base stopped before it was complete. Try again.");
+    expect(screen.getByRole("alert")).toHaveTextContent("The browser did not start the background process for bases.");
     await user.click(screen.getByRole("button", { name: "Retry" }));
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(source.restart).toHaveBeenCalledTimes(2);

@@ -104,6 +104,8 @@ export function describeProblem(t: TFunction, problem: BaseProblem): string {
       return t(`bases.problems.${problem.kind}`, { expression: problem.expression });
     case "notes":
       return t(`bases.problems.notes.${problem.problem}`, { folder: problem.path || t("bases.connectionRoot") });
+    case "not-started":
+      return t("bases.problems.notStarted");
     case "stopped":
       return t("bases.problems.stopped");
   }

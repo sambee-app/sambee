@@ -1,5 +1,5 @@
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { EXPRESSION_LIMIT_MS, noteIndexClient } from "../noteIndexClient";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { EXPRESSION_LIMIT_MS, LATE_MESSAGE_MS, noteIndexClient, START_LIMIT_MS } from "../noteIndexClient";
 import type { NoteIndexRequest, NoteIndexResponse } from "../noteIndexProtocol";
 
 class FakeWorker {
@@ -115,5 +115,76 @@ it("tells the base if the browser cannot start the worker", () => {
   vi.stubGlobal("Worker", function BrokenWorker() {
     throw new Error("not available");
   });
-  expect(openBase().onStopped).toHaveBeenCalledExactlyOnceWith({ kind: "stopped" });
+  expect(openBase().onStopped).toHaveBeenCalledExactlyOnceWith({ kind: "not-started" });
+});
+
+it("tells the base if the script of the worker cannot load", () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const base = openBase();
+  FakeWorker.started[0]?.onerror?.({ preventDefault: vi.fn(), message: "" });
+  expect(base.onStopped).toHaveBeenCalledExactlyOnceWith({ kind: "not-started" });
+});
+
+describe("a worker that never answers", () => {
+  const NOTE = { connectionId: "smb-1", path: "Vault/A.md" };
+  const findNote = () => noteIndexClient.query("find-known", { ...NOTE, target: "B", candidates: ["Vault/B.md"] });
+  const reachLimit = () => vi.advanceTimersByTime(START_LIMIT_MS + LATE_MESSAGE_MS);
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+  afterEach(() => {
+    // The next test must not start with a failure.
+    FakeWorker.started.at(-1)?.send({ type: "ready" });
+    vi.useRealTimers();
+  });
+
+  it("ends the wait of bases, questions, and tag suggestions", async () => {
+    const stopWatching = noteIndexClient.watch(NOTE, vi.fn());
+    const base = openBase();
+    const question = findNote();
+    vi.advanceTimersByTime(START_LIMIT_MS);
+    expect(base.onStopped).not.toHaveBeenCalled();
+
+    vi.advanceTimersByTime(LATE_MESSAGE_MS);
+    expect(base.onStopped).toHaveBeenCalledExactlyOnceWith({ kind: "not-started" });
+    await expect(question).resolves.toBeNull();
+    expect(noteIndexClient.getState(NOTE)).toMatchObject({ phase: "ready", problem: "connection" });
+    expect(FakeWorker.started[0]?.terminate).toHaveBeenCalled();
+    // A worker that does not run must not start again without a request of the user.
+    expect(FakeWorker.started).toHaveLength(1);
+
+    const other = { ...NOTE, path: "Vault/Other.md" };
+    const stopOther = noteIndexClient.watch(other, vi.fn());
+    expect(noteIndexClient.getState(other).problem).toBe("connection");
+    stopOther();
+    stopWatching();
+  });
+
+  it("answers the next questions immediately, and uses the index again as soon as a worker runs", async () => {
+    openBase();
+    reachLimit();
+    await expect(findNote()).resolves.toBeNull();
+    await expect(findNote()).resolves.toBeNull();
+    expect(FakeWorker.started).toHaveLength(2);
+
+    const worker = FakeWorker.started[1];
+    worker?.send({ type: "ready" });
+    const question = findNote();
+    const request = worker?.requests.at(-1);
+    if (request?.type !== "find-known") throw new Error("The question did not arrive.");
+    worker?.send({ type: "answer", requestId: request.requestId, answer: ["Vault/B.md"] });
+    await expect(question).resolves.toEqual(["Vault/B.md"]);
+  });
+
+  it("gives a base that opens again the complete time", () => {
+    openBase();
+    reachLimit();
+    const base = openBase();
+    vi.advanceTimersByTime(START_LIMIT_MS);
+    FakeWorker.started[1]?.send({ type: "ready" });
+    reachLimit();
+    expect(base.onStopped).not.toHaveBeenCalled();
+  });
 });

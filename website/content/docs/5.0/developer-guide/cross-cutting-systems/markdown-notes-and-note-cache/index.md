@@ -80,6 +80,14 @@ Increase `NOTE_PARSER_VERSION` for each change that gives a different result for
 
 If the worker stops because of an error, the next use starts a new one. The page then sends all open documents to it again.
 
+Some workers never start, and the browser reports no error. For example, the request for the script hangs, or a debugger or an agent that controls the browser pauses all new workers. Thus, the worker answers `start` with `ready`, and the page waits only `START_LIMIT_MS` for its first message:
+
+- An open base shows the error `not-started` with **Retry**, which starts a new worker.
+- Questions get the answer `null`, so links and images continue with the paths that they can test directly.
+- Until a worker answers, later questions also get `null` immediately. Each one starts a worker in the background if none is starting, so that the index works again as soon as the browser permits it.
+
+The page doesn't start a new worker by itself, because a browser that pauses one worker also pauses the next one.
+
 Requests for the same vault share one index, also while it loads from the disk.
 
 The worker can't use the page session. It asks the page to prepare each request through `api.prepareNoteScanRequest`. Don't import modules that use `window` into the worker.

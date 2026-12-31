@@ -2618,6 +2618,7 @@
       "notSupported": "此视图使用了 {{name}}。Sambee 尚不支持它。",
       "syntax": "此表达式有错误：{{expression}}",
       "slow": "此表达式耗时过长：{{expression}}",
+      "notStarted": "浏览器未启动数据库所需的后台进程。请重试或重新加载页面。如果仍无法解决，请在其他浏览器中打开 Sambee。",
       "stopped": "数据库在完成之前停止了。请重试。",
       "notes": {
         "no-vault": "Sambee 找不到此数据库所在的文件夹。请刷新文件夹，然后重试。",

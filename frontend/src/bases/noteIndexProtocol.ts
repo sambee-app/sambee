@@ -62,6 +62,8 @@ export type NoteIndexRequest =
   | NoteIndexQuery;
 
 export type NoteIndexResponse =
+  /** The answer to `start`. It shows that the browser runs the worker. */
+  | { type: "ready" }
   | { type: "state"; watchId: number; state: NoteIndexState }
   | { type: "base"; baseId: number; response: BaseSessionResponse }
   /** Only the page can sign requests. */

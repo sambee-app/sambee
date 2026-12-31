@@ -2741,6 +2741,7 @@
       "notSupported": "Ten widok używa {{name}}. Sambee jeszcze tego nie obsługuje.",
       "syntax": "To wyrażenie zawiera błąd: {{expression}}",
       "slow": "To wyrażenie trwa zbyt długo: {{expression}}",
+      "notStarted": "Przeglądarka nie uruchomiła procesu w tle dla baz. Spróbuj ponownie lub odśwież stronę. Jeśli to nie pomoże, otwórz Sambee w innej przeglądarce.",
       "stopped": "Działanie bazy zostało przerwane przed ukończeniem. Spróbuj ponownie.",
       "notes": {
         "no-vault": "Sambee nie może znaleźć folderu tej bazy. Odśwież folder i spróbuj ponownie.",
