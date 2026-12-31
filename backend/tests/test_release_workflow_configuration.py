@@ -159,6 +159,7 @@ def test_docker_release_reuses_only_verified_source_ci_jobs() -> None:
 
     backend_steps = (
         "Install backend system dependencies",
+        "Install backend test tools",
         "Install backend test dependencies",
         "Generate backend test images",
         "Run backend type checks",
@@ -178,6 +179,25 @@ def test_docker_release_reuses_only_verified_source_ci_jobs() -> None:
         for name in names:
             step = next(step for step in steps if step.get("name") == name)
             assert step["if"] == f"steps.source-ci.outputs.{component} != 'true'"
+
+
+def apt_packages(commands: str) -> set[str]:
+    """Return the packages from the only apt-get install command in the text."""
+    installs = re.findall(r"apt-get install ([^&\n]+)", commands)
+    assert len(installs) == 1, f"Expected one apt-get install command, found {len(installs)}"
+    return {argument for argument in installs[0].split() if not argument.startswith("-")}
+
+
+def test_release_validation_installs_the_backend_test_image_tools() -> None:
+    """Release validation runs the backend tests outside the backend-test image, so both need the same tools."""
+    dockerfile = (WORKSPACE / "Dockerfile").read_text(encoding="utf-8")
+    backend_test = dockerfile.split("FROM runtime-base AS backend-test", 1)[1].split("FROM runtime-base AS production", 1)[0]
+    steps = load_workflow("docker-image-preview-publish.yml")["jobs"]["validate-tests"]["steps"]
+    names = [step["name"] for step in steps]
+    tools = steps[names.index("Install backend test tools")]
+
+    assert apt_packages(tools["run"]) == apt_packages(backend_test)
+    assert names.index(tools["name"]) < names.index("Run backend tests (excluding performance)")
 
 
 def test_release_validation_leaves_the_runner_home_unchanged() -> None:

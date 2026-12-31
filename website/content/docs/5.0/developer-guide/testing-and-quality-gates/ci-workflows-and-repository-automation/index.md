@@ -189,6 +189,8 @@ Host runner choice doesn't replace production-runtime validation. Debian-family 
 
 The backend job builds the `backend-test` Docker target, which inherits the same runtime base as production. It runs mypy and the backend test suites inside that target, including when a Python image or other runtime input changes. The release validation job uses the pinned Debian-based Python container because `scripts/install-system-deps` requires distro-provided ImageMagick 7, while the default Ubuntu GitHub-hosted runner image still resolves `imagemagick` to ImageMagick 6.
 
+The release container doesn't include the command-line tools that the repository script tests need. The `Install backend test tools` step installs them when the release can't reuse the backend results from `CI: Test`. When you add a tool to the `backend-test` target, add it to this step too; a regression test checks that both lists match. Keep the package list in the workflow file: a release run can check out an older reserved build source, which wouldn't contain a new installation script.
+
 The release `validate-tests` job sets `HOME=/root` only on the Playwright installation and browser test commands. This gives Firefox a home that the container user owns and leaves the host Docker client on the runner's home. The job uploads browser reports after the browser checks pass or fail, but not if those checks were skipped.
 
 ## Shared Runtime Targets
