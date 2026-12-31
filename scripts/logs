@@ -85,19 +85,16 @@ if [ "$FOLLOW" = true ]; then
 else
     # Show current status
     echo -e "${GREEN}━━━ SERVER STATUS${NC}"
-    if pgrep -f "uvicorn.*app.main:app|/workspace/scripts/run-backend-dev.py" > /dev/null; then
-        BACKEND_PID=$(pgrep -f "uvicorn.*app.main:app|/workspace/scripts/run-backend-dev.py")
-        echo -e "${GREEN}✅ Backend running (PID: $BACKEND_PID)${NC}"
-    else
-        echo -e "${RED}❌ Backend not running${NC}"
-    fi
-    
-    if pgrep -f "vite" > /dev/null; then
-        FRONTEND_PID=$(pgrep -f "vite")
-        echo -e "${GREEN}✅ Frontend running (PID: $FRONTEND_PID)${NC}"
-    else
-        echo -e "${RED}❌ Frontend not running${NC}"
-    fi
+    source /workspace/scripts/dev-processes
+    for service in backend frontend; do
+        if dev_server_pids "$service" > /dev/null; then
+            echo -e "${GREEN}✅ The $service server is running (PID:" $(dev_server_pids "$service")")${NC}"
+        elif dev_supervisor_pids "$service" > /dev/null; then
+            echo -e "${YELLOW}⏳ The $service server is not running. Its supervisor installs packages or waits after an error. See the server output.${NC}"
+        else
+            echo -e "${RED}❌ The $service server is not running${NC}"
+        fi
+    done
     echo ""
     
     # Show logs

@@ -17,7 +17,9 @@ if [[ ! -f "$LOCKFILE" ]]; then
 fi
 
 LOCKFILE_HASH="$(sha256sum "$LOCKFILE" | awk '{print $1}')"
-PYTHON_VERSION="$(python -c 'import sys; print(sys.version)')"
+# `python` in PATH can be the one in $VENV_DIR, which this script deletes. Use the Python that it is based on.
+BASE_PYTHON="$(python -c 'import sys; print(sys.base_prefix)')/bin/python3"
+PYTHON_VERSION="$("$BASE_PYTHON" -c 'import sys; print(sys.version)')"
 
 if [[ -x "$VENV_DIR/bin/python" ]] \
     && [[ -f "$STAMP_FILE" ]] \
@@ -33,7 +35,7 @@ fi
 
 echo "Rebuilding backend virtual environment from pinned dependencies..."
 rm -rf "$VENV_DIR"
-python -m venv "$VENV_DIR"
+"$BASE_PYTHON" -m venv "$VENV_DIR"
 "$VENV_DIR/bin/python" -m pip install --upgrade pip
 "$VENV_DIR/bin/python" -m pip install --require-hashes -r "$LOCKFILE"
 printf '%s\n' "$LOCKFILE_HASH" > "$STAMP_FILE"

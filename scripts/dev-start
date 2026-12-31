@@ -1,8 +1,43 @@
 #!/bin/bash
 
+source /workspace/scripts/dev-processes
+
+# The first start can install packages.
+START_WAIT_SECONDS=120
+failed=0
+
 # Logging function
 log() {
     echo "[$(date '+%Y-%m-%d %H:%M:%S')] $1" | tee -a /tmp/dev-start.log
+}
+
+# Start "backend" or "frontend" in the background and wait until its server runs.
+start_server() {
+    local service="$1" log_file="/tmp/$1.log" start_pid i
+
+    if dev_server_active "$service"; then
+        log "⚠️  The $service server was already started. To see its state, run /workspace/scripts/logs"
+        return 0
+    fi
+
+    log "Starting the $service server..."
+    nohup "/workspace/scripts/start-$service" > "$log_file" 2>&1 &
+    start_pid=$!
+
+    for ((i = 0; i < START_WAIT_SECONDS * 2; i++)); do
+        if dev_server_pids "$service" > /dev/null; then
+            log "✅ The $service server started"
+            return 0
+        fi
+        kill -0 "$start_pid" 2>/dev/null || break
+        sleep 0.5
+    done
+
+    failed=1
+    log "❌ The $service server did not start. Last lines of $log_file:"
+    tail -20 "$log_file" | while IFS= read -r line; do
+        log "   | $line"
+    done
 }
 
 log "="
@@ -12,85 +47,13 @@ log "   PWD: $(pwd)"
 log "   User: $(whoami)"
 log "="
 
-# Check if backend is already running
-BACKEND_PATTERN="uvicorn.*app.main:app|/workspace/scripts/run-backend-dev.py"
-if pgrep -f "$BACKEND_PATTERN" > /dev/null; then
-    BACKEND_PID=$(pgrep -f "$BACKEND_PATTERN")
-    log "⚠️  Backend server is already running (PID: $BACKEND_PID)"
-else
-    log "Starting backend server..."
-    cd /workspace/backend
-    BACKEND_PYTHON="/workspace/backend/.venv/bin/python"
-    if ! "$BACKEND_PYTHON" -c "import uvicorn" >/dev/null 2>&1; then
-        log "Backend dependencies not found. Installing..."
-        /workspace/scripts/setup-backend-venv
-    fi
-    export PYTHONPATH="${PYTHONPATH:+${PYTHONPATH}:}/workspace/backend"
-    nohup "$BACKEND_PYTHON" /workspace/scripts/run-backend-dev.py > /tmp/backend.log 2>&1 &
-    BACKEND_PID=$!
-    log "   Backend process started (PID: $BACKEND_PID)"
+start_server backend
+start_server frontend
 
-    # Wait for backend to actually start (max 10 seconds)
-    for i in {1..20}; do
-        if pgrep -f "$BACKEND_PATTERN" > /dev/null; then
-            ACTUAL_PID=$(pgrep -f "$BACKEND_PATTERN")
-            log "✅ Backend started successfully (PID: $ACTUAL_PID)"
-            break
-        fi
-        if [ $i -eq 20 ]; then
-            log "❌ Backend failed to start after 10 seconds"
-            log "   Check logs: tail -50 /tmp/backend.log"
-            tail -20 /tmp/backend.log | while IFS= read -r line; do
-                log "   | $line"
-            done
-        fi
-        sleep 0.5
-    done
-fi
-
-# Check if frontend is already running
-if pgrep -f "vite" > /dev/null; then
-    FRONTEND_PID=$(pgrep -f "vite")
-    log "⚠️  Frontend server is already running (PID: $FRONTEND_PID)"
-else
-    log "Starting frontend server..."
-    cd /workspace/frontend
-
-    # Check node_modules
-    if [ ! -d "node_modules" ]; then
-        if [ -f "package-lock.json" ]; then
-            log "❌ node_modules not found! Running npm ci..."
-            npm ci 2>&1 | while IFS= read -r line; do
-                log "   | $line"
-            done
-        else
-            log "❌ node_modules not found and no lockfile present. Running npm install..."
-            npm install 2>&1 | while IFS= read -r line; do
-                log "   | $line"
-            done
-        fi
-    fi
-
-    nohup npm run dev > /tmp/frontend.log 2>&1 &
-    FRONTEND_PID=$!
-    log "   Frontend process started (PID: $FRONTEND_PID)"
-
-    # Wait for frontend to actually start (max 10 seconds)
-    for i in {1..20}; do
-        if pgrep -f "vite" > /dev/null; then
-            ACTUAL_PID=$(pgrep -f "vite")
-            log "✅ Frontend started successfully (PID: $ACTUAL_PID)"
-            break
-        fi
-        if [ $i -eq 20 ]; then
-            log "❌ Frontend failed to start after 10 seconds"
-            log "   Check logs: tail -50 /tmp/frontend.log"
-            tail -20 /tmp/frontend.log | while IFS= read -r line; do
-                log "   | $line"
-            done
-        fi
-        sleep 0.5
-    done
+if [ "$failed" -ne 0 ]; then
+    log ""
+    log "❌ Not all servers started. Correct the errors above, then run /workspace/scripts/dev-stop and /workspace/scripts/dev-start."
+    exit 1
 fi
 
 log ""
