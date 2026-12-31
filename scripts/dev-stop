@@ -2,29 +2,30 @@
 
 echo "🛑 Stopping Sambee development servers..."
 
-# Stop backend
-mapfile -t BACKEND_PIDS < <(pgrep -f "uvicorn.*app.main:app|/workspace/scripts/run-backend-dev.py")
-if [ "${#BACKEND_PIDS[@]}" -gt 0 ]; then
-    echo "Stopping backend server..."
-    kill -TERM "${BACKEND_PIDS[@]}"
-    echo "✅ Backend stopped"
-else
-    echo "⚠️  Backend server is not running"
-fi
+source /workspace/scripts/dev-processes
+failed=0
 
-# Stop frontend
-if pgrep -f "vite" > /dev/null; then
-    echo "Stopping frontend server..."
-    pkill -f "vite"
-    echo "✅ Frontend stopped"
-else
-    echo "⚠️  Frontend server is not running"
-fi
+for service in backend frontend; do
+    if ! dev_server_active "$service"; then
+        echo "⚠️  The $service server is not running"
+        continue
+    fi
+
+    echo "Stopping the $service server..."
+    stop_dev_server "$service"
+    if dev_server_active "$service"; then
+        failed=1
+        echo "❌ The $service server did not stop. Stop these process IDs manually:" $(dev_supervisor_pids "$service") $(dev_server_pids "$service")
+    else
+        echo "✅ The $service server stopped"
+    fi
+done
 
 # Stop website
 /workspace/scripts/stop-website
 
 echo ""
+[ "$failed" -eq 0 ] || exit 1
 echo "✅ All development servers stopped"
 echo ""
 echo "To start: ./scripts/dev-start"

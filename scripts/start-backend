@@ -3,22 +3,12 @@
 
 if [ -f "/.dockerenv" ] || [ -n "$REMOTE_CONTAINERS" ] || [ -n "$CODESPACES" ]; then
     # We're inside a container
-    cd /workspace/backend
-
-    # Kill any existing uvicorn processes and clean up port
+    # Stop an existing server
     echo "🔍 Checking for existing backend processes..."
-    BACKEND_PATTERN="uvicorn.*app.main:app|/workspace/scripts/run-backend-dev.py"
-    mapfile -t BACKEND_PIDS < <(pgrep -f "$BACKEND_PATTERN")
-    if [ "${#BACKEND_PIDS[@]}" -gt 0 ]; then
-        echo "⚠️  Found existing uvicorn process. Stopping it..."
-        kill -TERM "${BACKEND_PIDS[@]}"
-        sleep 2
-        # Force kill if still running
-        mapfile -t BACKEND_PIDS < <(pgrep -f "$BACKEND_PATTERN")
-        if [ "${#BACKEND_PIDS[@]}" -gt 0 ]; then
-            kill -KILL "${BACKEND_PIDS[@]}"
-            sleep 1
-        fi
+    source /workspace/scripts/dev-processes
+    if dev_server_active backend; then
+        echo "⚠️  Found an existing backend server. Stopping it..."
+        stop_dev_server backend
         echo "✅ Cleaned up existing processes"
     fi
 
@@ -41,17 +31,8 @@ if [ -f "/.dockerenv" ] || [ -n "$REMOTE_CONTAINERS" ] || [ -n "$CODESPACES" ]; 
     source /workspace/scripts/ensure-env
     ensure_config_file /workspace/config.toml
 
-    BACKEND_PYTHON="/workspace/backend/.venv/bin/python"
-    if ! "$BACKEND_PYTHON" -c "import uvicorn" &> /dev/null; then
-        echo "⚠️  Backend dependencies not installed. Installing..."
-        /workspace/scripts/setup-backend-venv
-        echo "✅ Backend dependencies installed"
-    fi
-
-    # Export PYTHONPATH for uvicorn's reload subprocess.
-    export PYTHONPATH="${PYTHONPATH:+${PYTHONPATH}:}/workspace/backend"
-
-    "$BACKEND_PYTHON" /workspace/scripts/run-backend-dev.py
+    # The supervisor installs the locked packages, also when a branch change replaces the lockfile later.
+    exec /workspace/scripts/dev-supervisor.py backend
 else
     echo "⚠️  Not in a devcontainer. Skipping backend start."
     echo "Please reopen in container: Ctrl+Shift+P → 'Dev Containers: Reopen in Container'"

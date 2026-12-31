@@ -15,6 +15,8 @@ Both tasks have:
 - `"isBackground": true` - Run as background processes
 - **Container detection** - Wrapper scripts check for `/.dockerenv` and skip if not in container
 
+Both tasks run their server under `scripts/dev-supervisor.py`. If a branch change replaces a lockfile, the supervisor stops the server, installs the locked packages, and starts the server again.
+
 **When it runs:** Every time you open the workspace folder in VS Code (inside container)
 **Reliability:** ⭐⭐⭐⭐⭐ Most reliable - always runs on folder open
 **Duplicate Prevention:** Uses dedicated panels to prevent multiple instances
@@ -28,7 +30,8 @@ bash .devcontainer/post-start
 
 **What it does:**
 - Configures git safe directory
-- Ensures frontend dependencies (node_modules) exist
+- Configures the Git hooks path
+- **Does NOT install packages** (the server tasks do this)
 - **Does NOT start servers** (leaves that to VS Code tasks)
 
 **When it runs:** Only when container is first created or explicitly started
@@ -145,7 +148,7 @@ The wrapper scripts detect this and show a friendly message instead of erroring.
 
 **The Solution:** Single, reliable method:
 1. ✅ **VS Code auto-run tasks** = Always runs on folder open, reuses terminals, prevents duplicates
-2. ✅ **postStartCommand** = Only handles environment setup (git, node_modules)
+2. ✅ **postStartCommand** = Only handles environment setup (git)
 3. ❌ **No postAttachCommand** = Removed to prevent duplicate starts
 
 This ensures exactly ONE instance of each server starts cleanly! 🎯

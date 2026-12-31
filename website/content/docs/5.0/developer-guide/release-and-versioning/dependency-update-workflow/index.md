@@ -21,7 +21,15 @@ doesn't match the current `frontend/package.json` and
 `frontend/package-lock.json`. It doesn't install dependencies automatically or
 require network access for the check.
 
-To restore the frontend environment, run this from the repository root:
+The dev server tasks and `./scripts/dev-start` do install stale packages, also when
+you change the branch while they're running. See
+[Branch Changes](../../local-development-workflow/set-up-the-development-environment/#branch-changes).
+
+`npm run dev` and `npm start` only run the check and stop if it fails. They don't
+install packages because Playwright also uses `npm run dev`, and an install would
+replace the packages of the running tests.
+
+To restore the frontend environment manually, run this from the repository root:
 
 ```bash
 cd frontend && npm ci
@@ -31,7 +39,7 @@ The install lifecycle clears any previous stamp before setup and writes a SHA-25
 hash to `frontend/node_modules/.dependencies.sha256` only after the existing
 postinstall setup succeeds. The stamp is local to the installed environment and
 isn't committed. If your stamp predates this change to the hash, run `npm ci`
-once before running the test suite. Installations using `--ignore-scripts`
+once before running the test suite or `npm run dev`. Installations using `--ignore-scripts`
 won't create the stamp.
 
 To check the environment separately, run:

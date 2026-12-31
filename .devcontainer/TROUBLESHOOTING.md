@@ -48,8 +48,7 @@ tail -50 /tmp/frontend.log
 3. **Reinstall dependencies:**
    ```bash
    cd /workspace/frontend
-   rm -rf node_modules
-   npm install
+   npm ci
    npm run dev
    ```
 
@@ -57,6 +56,16 @@ tail -50 /tmp/frontend.log
    - Press `Ctrl+Shift+P`
    - Type "Tasks: Run Task"
    - Select "Frontend: Start Dev Server"
+
+---
+
+### Issue: Vite reports "Failed to resolve import"
+
+**Cause:**
+- The installed packages don't match `frontend/package-lock.json`. The dev server task corrects this by itself, but a server that you start directly doesn't.
+
+**Solution:**
+- Restart the VS Code task "Frontend: Start Dev Server". It installs the locked packages before it starts the server.
 
 ---
 

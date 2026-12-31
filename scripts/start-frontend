@@ -3,24 +3,15 @@
 
 if [ -f "/.dockerenv" ] || [ -n "$REMOTE_CONTAINERS" ] || [ -n "$CODESPACES" ]; then
     # We're inside a container
-    cd /workspace/frontend
-    
-    # Kill any existing vite dev server processes
+    # Stop an existing server
     echo "🔍 Checking for existing frontend processes..."
-    if pgrep -f "vite" > /dev/null || pgrep -f "node.*frontend" > /dev/null; then
-        echo "⚠️  Found existing vite process. Stopping it..."
-        pkill -TERM -f "vite" 2>/dev/null || true
-        pkill -TERM -f "node.*frontend" 2>/dev/null || true
-        sleep 2
-        # Force kill if still running
-        if pgrep -f "vite" > /dev/null || pgrep -f "node.*frontend" > /dev/null; then
-            pkill -KILL -f "vite" 2>/dev/null || true
-            pkill -KILL -f "node.*frontend" 2>/dev/null || true
-            sleep 1
-        fi
+    source /workspace/scripts/dev-processes
+    if dev_server_active frontend; then
+        echo "⚠️  Found an existing frontend server. Stopping it..."
+        stop_dev_server frontend
         echo "✅ Cleaned up existing processes"
     fi
-    
+
     # Check if port 3000 is in use and wait for it to be free
     MAX_WAIT=10
     WAITED=0
@@ -35,8 +26,9 @@ if [ -f "/.dockerenv" ] || [ -n "$REMOTE_CONTAINERS" ] || [ -n "$CODESPACES" ]; 
         sleep 1
         WAITED=$((WAITED + 1))
     done
-    
-    npm run dev
+
+    # The supervisor installs the locked packages, also when a branch change replaces the lockfile later.
+    exec /workspace/scripts/dev-supervisor.py frontend
 else
     echo "⚠️  Not in a devcontainer. Skipping frontend start."
     echo "Please reopen in container: Ctrl+Shift+P → 'Dev Containers: Reopen in Container'"
