@@ -91,13 +91,13 @@ const messages = <Type extends BaseSessionResponse["type"]>(type: Type) =>
   sent.filter((message): message is Extract<BaseSessionResponse, { type: Type }> => message.type === type);
 const last = <Type extends BaseSessionResponse["type"]>(type: Type) => messages(type).at(-1);
 
-function open(base = BASE, options?: Partial<NoteScope>): void {
-  session = new BaseSession({ path: "Vault/Projects.base", locale: "en-US", send: (message) => sent.push(message), now: () => NOW });
+function open(base = BASE, options?: Partial<NoteScope>, id = 1): void {
+  session = new BaseSession({ id, path: "Vault/Projects.base", locale: "en-US", send: (message) => sent.push(message), now: () => NOW });
   session.setText(base);
   session.setNotes(READY, createScope(source.notes, options));
 }
 
-function query(viewId: string, change: Partial<BaseQuery> = {}, revision: number | null = null): BaseResult {
+function query(viewId: string, change: Partial<BaseQuery> = {}, revision: string | null = null): BaseResult {
   requestId += 1;
   session.handle({ type: "query", requestId, query: { viewId, sort: null, search: "", hiddenColumns: [], ...change }, revision });
   const result = last("result");
@@ -114,6 +114,20 @@ function edit(name: string, columnId: string, value: CellValue, previous: CellVa
   const answer = last("cell-changed");
   if (answer?.requestId !== requestId) throw new Error("The edit has no answer.");
   return answer;
+}
+
+/** `value` and `previous` are what the table showed before and after the undone edit. */
+function undo(name: string, columnId: string, undoOf: number, value: CellValue, previous: CellValue) {
+  requestId += 1;
+  session.handle({ type: "undo-cell", requestId, undoOf, rowId: `Vault/Projects/${name}.md`, columnId, value, previous });
+  const answer = last("cell-changed");
+  if (answer?.requestId !== requestId) throw new Error("The undo has no answer.");
+  return answer;
+}
+
+/** The page wrote the last edit into the note. The index did not read the note again yet. */
+function written(name: string, columnId: string, value: unknown, replaced: unknown): void {
+  session.handle({ type: "cell-written", requestIds: [requestId], rowId: `Vault/Projects/${name}.md`, columnId, value, replaced });
 }
 
 beforeEach(() => {
@@ -222,6 +236,36 @@ describe("BaseSession", () => {
     ]);
   });
 
+  it("sends all rows if the table still has the rows of an earlier session", () => {
+    open();
+    const { data } = query("Active");
+    open(BASE, undefined, 2);
+    expect(query("Active", {}, data?.revision).data?.rows).toHaveLength(4);
+  });
+
+  it("gives groups with the same visible value different IDs", () => {
+    const files = new Map(createScope(source.notes).files);
+    for (const [name, second] of [
+      ["Alpha", "01"],
+      ["Gamma", "02"],
+    ]) {
+      files.set(`Vault/Projects/${name}.md`, { size: 1, created: null, modified: `2026-12-01T10:00:${second}Z` });
+    }
+    open(BASE.replace("property: status", "property: file.mtime"), { files });
+    const groups = query("Active").groups ?? [];
+    expect(new Set(groups.map(({ value }) => JSON.stringify(value))).size).toBe(1);
+    expect(new Set(groups.map(({ id }) => id)).size).toBe(3);
+  });
+
+  it("reads several tags in one text, as the cell shows them", () => {
+    source.notes["Vault/Projects/Alpha.md"] = "---\ntags: web, design\n---\n#web";
+    open("filters: file.hasTag('web')\nviews:\n  - type: table\n    name: Tags\n    order: [tags, file.tags]\n");
+    const result = query("Tags");
+    expect(names(result)).toEqual(["Alpha.md", "Delta.md"]);
+    const tags = { type: "tags", items: ["web", "design"] };
+    expect(row(result, "Alpha")?.cells.slice(1)).toEqual([tags, tags]);
+  });
+
   it.each([
     ["Backlinks", { kind: "not-supported", name: "file.backlinks" }],
     ["Wrong", { kind: "syntax", expression: "status ==" }],
@@ -240,7 +284,7 @@ describe("BaseSession", () => {
   });
 
   it("reports why there are no notes", () => {
-    session = new BaseSession({ path: "X/a.base", locale: "en-US", send: (message) => sent.push(message) });
+    session = new BaseSession({ id: 1, path: "X/a.base", locale: "en-US", send: (message) => sent.push(message) });
     session.setText(BASE);
     session.setNotes({ ...EMPTY_NOTE_INDEX, phase: "waiting" }, null);
     expect(last("status")?.status).toMatchObject({ update: { phase: "waiting" }, complete: false });
@@ -318,7 +362,13 @@ describe("BaseSession updates", () => {
 
   it("sends early results during the first reading, but not for each group of notes", () => {
     let time = NOW;
-    session = new BaseSession({ path: "Vault/Projects.base", locale: "en-US", send: (message) => sent.push(message), now: () => time });
+    session = new BaseSession({
+      id: 1,
+      path: "Vault/Projects.base",
+      locale: "en-US",
+      send: (message) => sent.push(message),
+      now: () => time,
+    });
     session.setText(BASE);
     const incomplete = { updatedAt: null, records: new Map() };
     session.setNotes(READING, createScope(source.notes, incomplete));
@@ -389,16 +439,7 @@ describe("BaseSession edits", () => {
     const anna = { type: "link", text: "Anna", target: "Vault/People/Anna Berg.md" } as const;
     const changed = edit("Alpha", "note.owner", { type: "link", text: "Gamma", target: "Vault/Projects/Gamma.md" }, anna);
     expect(changed.save?.value).toBe("[[Gamma]]");
-    session.handle({
-      type: "undo-cell",
-      requestId: 50,
-      undoOf: requestId,
-      rowId: "Vault/Projects/Alpha.md",
-      columnId: "note.owner",
-      value: anna,
-    });
-    expect(last("cell-changed")).toMatchObject({
-      requestId: 50,
+    expect(undo("Alpha", "note.owner", requestId, anna, changed.value)).toMatchObject({
       value: anna,
       orderChanged: false,
       save: { value: "[[Anna Berg|Anna]]", previous: "[[Gamma]]" },
@@ -409,29 +450,47 @@ describe("BaseSession edits", () => {
     open();
     query("Active");
     expect(edit("Delta", "note.status", text("Open"), null).save).toEqual({ value: "Open", previous: undefined, outdated: false });
-    session.handle({
-      type: "undo-cell",
-      requestId: 50,
-      undoOf: requestId,
-      rowId: "Vault/Projects/Delta.md",
-      columnId: "note.status",
-      value: null,
+    const undoOf = requestId;
+    expect(undo("Delta", "note.status", undoOf, null, text("Open")).save).toEqual({
+      value: undefined,
+      previous: "Open",
+      outdated: false,
+      undoOf,
     });
-    expect(last("cell-changed")?.save).toEqual({ value: undefined, previous: "Open", outdated: false, undoOf: requestId });
   });
 
-  it("restores the value from the table if a restart lost the original value", () => {
+  it("uses the values from the table if a restart lost the original value", () => {
     open();
     query("Active");
-    session.handle({
-      type: "undo-cell",
-      requestId: 50,
-      undoOf: 7,
-      rowId: "Vault/Projects/Alpha.md",
-      columnId: "note.status",
-      value: text("Planned"),
-    });
-    expect(last("cell-changed")?.save).toEqual({ value: "Planned", previous: "Open", outdated: false, undoOf: 7 });
+    const save = { value: "Planned", previous: "Open", undoOf: 7 };
+    expect(undo("Alpha", "note.status", 7, text("Planned"), text("Open")).save).toEqual({ ...save, outdated: false });
+    expect(undo("Gamma", "note.status", 7, text("Planned"), text("Closed")).save).toEqual({ ...save, outdated: true });
+  });
+
+  it.each([
+    ["the edited value", "Closed", false],
+    ["the value of another program", "Waiting", true],
+    ["the original value again", "Open", false],
+  ])("asks before undo only if the user must decide: the note contains %s", (_name, stored, outdated) => {
+    open();
+    query("Active");
+    edit("Alpha", "note.status", text("Closed"), text("Open"));
+    written("Alpha", "note.status", "Closed", "Open");
+    session.setNotes(READY, createScope({ ...source.notes, "Vault/Projects/Alpha.md": `---\nstatus: ${stored}\n---\n` }));
+    session.noteRead("Vault/Projects/Alpha.md");
+    const answer = undo("Alpha", "note.status", requestId, text("Open"), text("Closed"));
+    expect(answer.save).toMatchObject({ value: "Open", previous: stored, outdated });
+  });
+
+  it("undoes several edits of a cell one after another", () => {
+    open();
+    query("Active");
+    const first = requestId + 1;
+    edit("Alpha", "note.status", text("Closed"), text("Open"));
+    edit("Alpha", "note.status", text("Later"), text("Closed"));
+    const second = undo("Alpha", "note.status", first + 1, text("Closed"), text("Later"));
+    expect(second.save).toMatchObject({ value: "Closed", previous: "Later", outdated: false });
+    expect(undo("Alpha", "note.status", first, text("Open"), text("Closed")).save).toMatchObject({ value: "Open", outdated: false });
   });
 
   it("finds the file for a typed link, and keeps a link to a missing note", () => {
@@ -452,6 +511,27 @@ describe("BaseSession edits", () => {
     expect(answer.save?.value).toEqual([1, "x", "2"]);
   });
 
+  it.each([
+    ["[2024, web, 'R&D']", ["web", "new"], [2024, "web", "R&D", "new"]],
+    ["[2024, web, 'R&D']", null, [2024, "R&D"]],
+    ["web, R&D", ["new"], ["new", "R&D"]],
+    ["2024", ["new"], [2024, "new"]],
+    ["[web, null]", ["web", "new"], ["web", "new"]],
+    ["[web]", null, null],
+  ])("keeps the parts of tags: %s that the cell does not show", (tags, items, expected) => {
+    source.notes["Vault/Projects/Alpha.md"] = `---\ntags: ${tags}\n---\n`;
+    open();
+    const shown = row(query("Active"), "Alpha")?.cells[5] ?? null;
+    const { save } = edit("Alpha", "note.tags", items && { type: "tags", items }, shown);
+    expect(save).toMatchObject({ value: expected, outdated: false });
+  });
+
+  it("does not ask if another program already wrote the value of the edit", () => {
+    open();
+    query("Active");
+    expect(edit("Alpha", "note.status", text("Open"), text("Planned")).save).toMatchObject({ value: "Open", outdated: false });
+  });
+
   it("marks an edit of a value that another program changed, but not a second edit of the same user", () => {
     open();
     query("Active");
@@ -470,19 +550,44 @@ describe("BaseSession edits", () => {
     session.setNotes(READY, createScope(source.notes));
     expect(row(query("Active"), "Alpha")?.cells[2]).toEqual(number(1_000));
 
-    session.handle({
-      type: "cell-written",
-      requestIds: [2],
-      rowId: "Vault/Projects/Alpha.md",
-      columnId: "note.budget",
-      value: 1_000,
-      replaced: 100,
-    });
+    written("Alpha", "note.budget", 1_000, 100);
     const notes = { ...source.notes, "Vault/Projects/Alpha.md": "---\nstatus: Open\nbudget: 1000\nspent: 5\n---\n" };
     session.setNotes(READY, createScope(notes));
     session.noteRead("Vault/Projects/Alpha.md");
     expect(last("rows-changed")).toMatchObject({ orderChanged: false });
     expect(last("rows-changed")?.rows[0]?.cells[3]).toEqual(number(995));
+  });
+
+  it("keeps a saved value until the index has a new version of the note, also if it could not read the note after the save", () => {
+    open();
+    query("Active");
+    edit("Alpha", "note.budget", number(1_000), number(100));
+    written("Alpha", "note.budget", 1_000, 100);
+    const update = () => {
+      session.setNotes(READING, createScope(source.notes));
+      session.setNotes(READY, createScope(source.notes));
+      return row(query("Active"), "Alpha")?.cells[2];
+    };
+    expect(update()).toEqual(number(1_000));
+    source.notes["Vault/Projects/Alpha.md"] = "---\nstatus: Open\nbudget: 7\n---\n";
+    expect(update()).toEqual(number(7));
+  });
+
+  it("keeps the other notes if the user saves a cell while Sambee reads all notes again", () => {
+    open();
+    query("Active");
+    edit("Alpha", "note.budget", number(1_000), number(100));
+    written("Alpha", "note.budget", 1_000, 100);
+    const alpha = "Vault/Projects/Alpha.md";
+    const saved = createScope({ ...source.notes, [alpha]: "---\nstatus: Open\nbudget: 1000\nspent: 5\n---\n" });
+    const record = saved.records.get(alpha) as NoteRecord;
+    session.setNotes(READING, { ...saved, records: new Map([[alpha, record]]) });
+    session.noteRead(alpha);
+    expect(last("rows-changed")?.rows.map(({ id }) => id)).toEqual([alpha]);
+    const result = query("Active");
+    expect(row(result, "Alpha")?.cells[3]).toEqual(number(995));
+    expect(row(result, "Gamma")).toMatchObject({ cells: expect.arrayContaining([number(300)]) });
+    expect(row(result, "Gamma")?.readOnly).toBeUndefined();
   });
 
   it("sends new results if another part of Sambee saved a note", () => {

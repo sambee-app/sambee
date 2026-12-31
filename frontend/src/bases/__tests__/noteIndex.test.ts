@@ -71,7 +71,7 @@ class FakeServer {
 let server: FakeServer;
 let now: number;
 
-function createIndex(account = "anna") {
+function createIndex(account = "anna", errors: unknown[] | null = null) {
   const states: NoteIndexState[] = [];
   const scopes: (NoteScope | null)[] = [];
   const index = new NoteIndex({
@@ -88,7 +88,8 @@ function createIndex(account = "anna") {
       scopes.push(scope);
     },
     onError: (_message, error) => {
-      throw error;
+      if (!errors) throw error;
+      errors.push(error);
     },
     now: () => now,
   });
@@ -165,7 +166,7 @@ describe("NoteIndex", () => {
   it("reads a saved note before the next notes of a running update", async () => {
     for (let number = 0; number <= contract.limits.read_notes; number += 1) server.write(`Vault/${number}.md`, "");
     const { index, tags } = createIndex();
-    let saved: Promise<void> | undefined;
+    let saved: Promise<boolean> | undefined;
     server.beforeRead = () => {
       if (saved) return;
       server.write("Vault/A.md", "#saved", "later");
@@ -489,6 +490,37 @@ describe("NoteIndex for bases", () => {
     const { index: next, scope: nextScope } = createIndex();
     await open(next);
     expect([...(nextScope()?.records.keys() ?? [])]).not.toContain("Projects/One.md");
+  });
+
+  it("tells if it could read a changed note", async () => {
+    const errors: unknown[] = [];
+    const { index, scope } = createIndex("anna", errors);
+    const location = { connectionId: CONNECTION, path: "Projects/One.md" };
+    expect(await index.noteChanged(location)).toBe(false);
+    await open(index);
+    server.write("Projects/One.md", "#saved", "later");
+    server.status = 503;
+    expect(await index.noteChanged(location)).toBe(false);
+    expect(errors).toHaveLength(1);
+    expect(scope()?.records.get("Projects/One.md")?.note?.tags).toEqual(["alpha"]);
+    server.status = 200;
+    expect(await index.noteChanged(location)).toBe(true);
+    expect(scope()?.records.get("Projects/One.md")?.note?.tags).toEqual(["saved"]);
+  });
+
+  it("sends a base only the notes of its new vault after another program created one around it", async () => {
+    server.write("Projects/Sub/List.base", "");
+    const { index, scope, states } = createIndex();
+    const base = { ...BASE, path: "Projects/Sub/List.base" };
+    await index.updateForBase(5, base, { rebuild: false });
+    expect(scope()?.identity.path).toBe("Projects/Sub");
+    server.vault = "Projects";
+    await index.updateForBase(5, base, { rebuild: false });
+    expect(scope()?.identity.path).toBe("Projects");
+    const count = states.length;
+    await index.noteChanged({ connectionId: CONNECTION, path: "Projects/Sub/Two.md" });
+    expect(states).toHaveLength(count + 1);
+    expect(scope()?.identity.path).toBe("Projects");
   });
 
   it("reads a saved note again for the vault and for a folder that is not in memory", async () => {

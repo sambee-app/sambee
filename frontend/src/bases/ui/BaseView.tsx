@@ -41,7 +41,6 @@ import {
   createTextMeasurer,
   type EditRefusal,
   firstRowItem,
-  groupKey,
   HEADER_ITEM,
   isGroupItem,
   itemIdentity,
@@ -299,11 +298,11 @@ export function BaseView({
     data.markUserWork();
     columnWidths.fit(columnId);
   };
-  const toggleGroup = (key: string) => {
+  const toggleGroup = (id: string) => {
     data.markUserWork();
     setCollapsedGroups((current) => {
       const next = new Set(current);
-      if (!next.delete(key)) next.add(key);
+      if (!next.delete(id)) next.add(id);
       return next;
     });
   };
@@ -314,12 +313,12 @@ export function BaseView({
     activeIdentity.current = itemIdentity(items[position.item], rows, result?.groups ?? null);
   };
 
-  const editCell = (row: BaseRow, column: BaseColumn | undefined, value: CellValue) => {
+  const editCell = (row: BaseRow, column: BaseColumn | undefined, value: CellValue, previous: CellValue) => {
     if (!column) return;
     data.markUserWork();
     // The same text again is not announced, for example for two edits in the same column.
     setSavedMessage("");
-    data.editCell(row.id, column.id, value);
+    data.editCell(row.id, column.id, value, previous);
   };
   const refuseEdit = (refusal: EditRefusal, column: BaseColumn, row: BaseRow) => setMessage(describeRefusal(t, refusal, column, row));
   const undoEdit = () => {
@@ -373,15 +372,15 @@ export function BaseView({
   ];
   useKeyboardShortcuts({ shortcuts, active: sheetRowId === null });
 
-  const groupKeys = result?.groups?.map((group) => groupKey(group.value)) ?? [];
+  const groupIds = result?.groups?.map(({ id }) => id) ?? [];
   const menuActions: ViewerToolbarAction[] = [
-    ...(groupKeys.length > 0
+    ...(groupIds.length > 0
       ? [
           {
             id: "collapse-groups",
             label: t("bases.actions.collapseGroups"),
             icon: <UnfoldLess />,
-            onClick: () => setCollapsedGroups(new Set(groupKeys)),
+            onClick: () => setCollapsedGroups(new Set(groupIds)),
           },
           {
             id: "expand-groups",
@@ -643,7 +642,7 @@ export function BaseView({
             onOpenRow={(row) => onOpenNote(row.id)}
             onShowRow={(row) => setSheetRowId(row.id)}
             onFollowLink={onOpenNote}
-            onEdit={(row, index, value) => editCell(row, columns[index], value)}
+            onEdit={(row, index, value, previous) => editCell(row, columns[index], value, previous)}
             onEditRefused={refuseEdit}
             onChooseType={setTypeMenu}
             onUndo={undoEdit}
@@ -717,7 +716,7 @@ export function BaseView({
           setSheetRowId(null);
           onOpenNote(path);
         }}
-        onEdit={(row, index, value) => editCell(row, allColumns[index], value)}
+        onEdit={(row, index, value, previous) => editCell(row, allColumns[index], value, previous)}
       />
       <ViewerCommandPalette open={showCommands} onClose={() => setShowCommands(false)} shortcuts={shortcuts} commands={commands} />
       <KeyboardShortcutsHelp

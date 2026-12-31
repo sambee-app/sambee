@@ -42,7 +42,6 @@ import {
   editedType,
   editRefusal,
   groupIndexOfItem,
-  groupKey,
   groupPositionFor,
   HEADER_ITEM,
   isGroupItem,
@@ -85,6 +84,7 @@ export interface BaseTableProps {
   items: TableItems;
   groupPositions: readonly number[];
   groups: readonly BaseGroup[] | null;
+  /** IDs of groups. */
   collapsedGroups: ReadonlySet<string>;
   summaries: BaseSummaries;
   sort: readonly SortKey[];
@@ -111,11 +111,12 @@ export interface BaseTableProps {
   onScroll: (position: ScrollPosition) => void;
   onActiveChange: (position: CellPosition) => void;
   onSort: (columnId: string, add: boolean) => void;
-  onToggleGroup: (key: string) => void;
+  onToggleGroup: (id: string) => void;
   onOpenRow: (row: BaseRow) => void;
   onShowRow: (row: BaseRow) => void;
   onFollowLink: (target: string) => void;
-  onEdit: (row: BaseRow, column: number, value: CellValue) => void;
+  /** `previous` is the value at the start of the edit. */
+  onEdit: (row: BaseRow, column: number, value: CellValue, previous: CellValue) => void;
   onEditRefused: (refusal: EditRefusal, column: BaseColumn, row: BaseRow) => void;
   /** The column has no values, so the user must choose the type of the new one. */
   onChooseType: (request: TableMenuRequest) => void;
@@ -160,6 +161,8 @@ interface EditingState {
   rowId: string;
   column: number;
   type: CellType;
+  /** The value at the start. The row can get a new one during the edit. */
+  value: CellValue;
   suggestions: CellSuggestions;
 }
 
@@ -249,7 +252,7 @@ const BodyRow = memo(function BodyRow({
                 <BaseCellEditor
                   column={column.label}
                   type={editing.type}
-                  value={value}
+                  value={editing.value}
                   suggestions={editing.suggestions}
                   onCommit={onCommit}
                   onCancel={onCancel}
@@ -470,14 +473,14 @@ export const BaseTable = forwardRef<BaseTableHandle, BaseTableProps>(function Ba
       return;
     }
     if (type === "checkbox") {
-      props.onEdit(row, position.column, toggledCheckbox(value));
+      props.onEdit(row, position.column, toggledCheckbox(value), value);
       return;
     }
     props.onActiveChange(position);
     scrollToCell(position);
     const findFiles = (text: string) => props.findFiles(row.id, text);
     const suggestions = cellSuggestions(rows, position.column, type, { tags: props.tags, findFiles });
-    setEditing({ rowId: row.id, column: position.column, type, suggestions });
+    setEditing({ rowId: row.id, column: position.column, type, value, suggestions });
   };
 
   const commitEdit = (value: CellValue, after: AfterEdit) => {
@@ -485,7 +488,7 @@ export const BaseTable = forwardRef<BaseTableHandle, BaseTableProps>(function Ba
     const row = rowAt(editedItem);
     setEditing(null);
     gridRef.current?.focus({ preventScroll: true });
-    if (row) props.onEdit(row, editing.column, value);
+    if (row) props.onEdit(row, editing.column, value, editing.value);
     if (after === "next") {
       const isLast = editing.column === columns.length - 1;
       moveTo(isLast ? editedItem + 1 : editedItem, isLast ? 0 : editing.column + 1);
@@ -511,11 +514,11 @@ export const BaseTable = forwardRef<BaseTableHandle, BaseTableProps>(function Ba
 
   const toggleGroup = (item: number) => {
     const group = groups?.[groupIndexOfItem(items[item] ?? 0)];
-    if (group) props.onToggleGroup(groupKey(group.value));
+    if (group) props.onToggleGroup(group.id);
   };
   const isCollapsed = (item: number) => {
     const group = groups?.[groupIndexOfItem(items[item] ?? 0)];
-    return group !== undefined && collapsedGroups.has(groupKey(group.value));
+    return group !== undefined && collapsedGroups.has(group.id);
   };
   const isGroupAt = (item: number) => item >= 0 && isGroupItem(items[item] ?? 0);
 
@@ -732,12 +735,12 @@ export const BaseTable = forwardRef<BaseTableHandle, BaseTableProps>(function Ba
           if (isGroupItem(value)) {
             const group = groups?.[groupIndexOfItem(value)];
             if (!group) return null;
-            const collapsed = collapsedGroups.has(groupKey(group.value));
+            const collapsed = collapsedGroups.has(group.id);
             const isSticky = item === stickyGroup;
             const isActive = active.item === item;
             return (
               <div
-                key={`group-${groupKey(group.value)}`}
+                key={`group-${group.id}`}
                 id={`${id}-${item}`}
                 role="row"
                 aria-rowindex={item + 2}

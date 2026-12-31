@@ -79,12 +79,17 @@ class FakeServer {
     return route.fulfill({ contentType: "application/x-ndjson", body: records.map((record) => `${JSON.stringify(record)}\n`).join("") });
   }
 
+  /** Another program can call this, too. */
+  changeFile(path: string, text: string): void {
+    this.files.set(path, text);
+    this.revisions.set(path, this.revision(path) + 1);
+  }
+
   private save(route: Route, path: string): Promise<void> {
     const body = route.request().postDataBuffer()?.toString("utf8") ?? "";
     // The form has one field. An empty line is between its headers and the text.
     const text = body.slice(body.indexOf("\r\n\r\n") + 4, body.lastIndexOf("\r\n--"));
-    this.files.set(path, text);
-    this.revisions.set(path, this.revision(path) + 1);
+    this.changeFile(path, text);
     this.uploads.push(path);
     return route.fulfill({ json: { path, revision: String(this.revision(path)) } });
   }
@@ -295,6 +300,30 @@ test.describe("Base viewer", () => {
     await expect.poll(() => server.files.get("Alpha.md")).toBe(ALPHA);
     expect(server.uploads).toEqual(["Alpha.md", "Alpha.md"]);
     expect(server.files.get("Beta.md")).toBe(BETA);
+  });
+
+  test("asks before undo replaces the value of another program", async ({ page }) => {
+    const server = await openBase(page);
+    const withStatus = (status: string) => ALPHA.replace("status: Open", `status: ${status}`);
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("F2");
+    await page.getByLabel("Edit status", { exact: true }).fill("Waiting");
+    await page.keyboard.press("Enter");
+    await expect.poll(() => server.files.get("Alpha.md")).toBe(withStatus("Waiting"));
+
+    server.changeFile("Alpha.md", withStatus("Closed"));
+    await page.keyboard.press("Control+r");
+    await page.getByRole("button", { name: "Update" }).click();
+    await expect(cell(page, "Alpha", STATUS)).toHaveText("Closed");
+    await page.keyboard.press("Control+z");
+    await expect(page.getByRole("alert")).toContainText("In Alpha, status is now Closed.");
+    await expect(cell(page, "Alpha", STATUS)).toHaveText("Open");
+    await page.getByRole("button", { name: "Use saved value" }).click();
+    await expect(cell(page, "Alpha", STATUS)).toHaveText("Closed");
+    await page.keyboard.press("Control+z");
+    await expect(cell(page, "Alpha", STATUS)).toHaveText("Closed");
+    expect(server.files.get("Alpha.md")).toBe(withStatus("Closed"));
+    expect(server.uploads).toEqual(["Alpha.md"]);
   });
 
   test("keeps a value that it cannot save, and asks before the table closes", async ({ page }) => {

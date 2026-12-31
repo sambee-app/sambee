@@ -1,24 +1,16 @@
 import { describe, expect, it } from "vitest";
 import type { BaseGroup } from "../../protocol";
 import type { CellValue } from "../../values";
-import {
-  buildTableItems,
-  columnSuggestions,
-  countFittingChips,
-  firstRowItem,
-  groupKey,
-  groupPositionFor,
-  withVisibleCells,
-} from "../tableModel";
+import { buildTableItems, columnSuggestions, countFittingChips, firstRowItem, groupPositionFor, withVisibleCells } from "../tableModel";
 
 const text = (value: string): CellValue => ({ type: "text", value });
-const group = (value: CellValue, count: number): BaseGroup => ({ value, count, summaries: {} });
+const group = (id: string, count: number): BaseGroup => ({ id, value: text(id), count, summaries: {} });
 /** Each character is 10 pixels wide. */
 const measure = (value: string) => value.length * 10;
 
 describe("table items", () => {
   const order = Uint32Array.from([4, 2, 0, 3]);
-  const groups = [group(text("A"), 1), group(text("B"), 2), group(null, 1)];
+  const groups = [group("A", 1), group("B", 2), group("C", 1)];
 
   it("puts group titles before their rows and hides the rows of collapsed groups", () => {
     expect([...buildTableItems(order, null, new Set()).items]).toEqual([4, 2, 0, 3]);
@@ -26,14 +18,14 @@ describe("table items", () => {
       items: Int32Array.from([-1, 4, -2, 2, 0, -3, 3]),
       groupPositions: [0, 2, 5],
     });
-    expect(buildTableItems(order, groups, new Set([groupKey(text("B")), groupKey(null)]))).toEqual({
+    expect(buildTableItems(order, groups, new Set(["B", "C"]))).toEqual({
       items: Int32Array.from([-1, 4, -2, -3]),
       groupPositions: [0, 2, 3],
     });
   });
 
   it("finds the group title of each item and the first note", () => {
-    const { items, groupPositions } = buildTableItems(order, groups, new Set([groupKey(text("A"))]));
+    const { items, groupPositions } = buildTableItems(order, groups, new Set(["A"]));
     expect([...items.keys()].map((item) => groupPositionFor(groupPositions, item))).toEqual([0, 1, 1, 1, 4, 4]);
     expect(groupPositionFor([], 3)).toBeNull();
     expect(firstRowItem(items)).toBe(2);

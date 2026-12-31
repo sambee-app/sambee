@@ -1,4 +1,4 @@
-import { findEntry, type RawValue, toRawValue, UnsavedProperties } from "./baseEdits";
+import { findEntry, type RawValue, sameRawValue, toRawValue, UnsavedProperties } from "./baseEdits";
 import { type ArrangedView, BaseEvaluation, toSortKeys, type ViewRows } from "./baseEvaluation";
 import { BaseFileError, parseBase } from "./engine/format/file";
 import type { Base, BaseView } from "./engine/query/base";
@@ -62,6 +62,8 @@ export interface UnsavedCell extends CellId {
 }
 
 interface BaseSessionOptions {
+  /** Different for each session of the page, also after a restart of the worker. */
+  id: number;
   /** Path of the base in the connection. */
   path: string;
   locale: string;
@@ -80,7 +82,7 @@ interface ViewData extends ViewRows {
   viewId: string;
   /** The rows are out of date as soon as the session uses another evaluation. */
   evaluation: BaseEvaluation;
-  revision: number;
+  revision: string;
 }
 
 /** The result that the table has. */
@@ -88,6 +90,12 @@ interface ShownResult {
   query: BaseQuery;
   data: ViewData;
   arranged: ArrangedView;
+}
+
+/** What an edit changed in the note. */
+interface PropertyChange {
+  value: RawValue;
+  previous: RawValue;
 }
 
 const isEditedProperty = (id: string): boolean => splitPropertyId(id).source === "note";
@@ -123,8 +131,8 @@ export class BaseSession {
   private complete = false;
   private earlyResults = { end: Number.NEGATIVE_INFINITY, duration: 0 };
   private readonly unsaved = new UnsavedProperties();
-  /** The value before each edit, by request ID. */
-  private readonly history = new Map<number, RawValue>();
+  /** By request ID. */
+  private readonly history = new Map<number, PropertyChange>();
   private readonly now: () => number;
 
   constructor(private readonly options: BaseSessionOptions) {
@@ -187,7 +195,7 @@ export class BaseSession {
     if (!scope || !isInScope(path, scope.identity.path)) return;
     const isOwnSave = this.unsaved.has(path);
     this.unsaved.deleteSaved(path);
-    this.takeNotes(scope);
+    this.takeNote(scope, path);
     // The user looks at the table while it saves cells, so the rows must not move.
     if (!isOwnSave) {
       this.refreshResults();
@@ -216,10 +224,12 @@ export class BaseSession {
           this.discard(request);
           break;
         case "cell-written": {
-          const [first] = request.requestIds;
+          const { requestIds, rowId, columnId, value, replaced } = request;
+          const { name } = splitPropertyId(columnId);
+          const first = this.history.get(requestIds[0] ?? 0);
           // Undo must restore the value that was really in the note.
-          if (first !== undefined) this.history.set(first, request.replaced);
-          this.unsaved.markSaved(request.rowId, splitPropertyId(request.columnId).name, request.value);
+          if (first) first.previous = replaced;
+          this.unsaved.markSaved(rowId, name, value, this.indexedValue(rowId, name));
         }
       }
     } finally {
@@ -245,6 +255,21 @@ export class BaseSession {
   private takeNotes({ identity, files, records }: NoteScope): void {
     const resolver = this.notes?.files === files ? this.notes.resolver : new LinkResolver(relativePaths(files, identity.path));
     this.notes = { scope: identity.path, files, records: new Map(records), resolver };
+    this.evaluation = null;
+    this.unsaved.deleteReplaced((path, name) => this.indexedValue(path, name));
+  }
+
+  /** Takes only one note. During an update, the index can miss other notes that it did not read again yet. */
+  private takeNote({ files, records }: NoteScope, path: string): void {
+    if (!this.notes) return;
+    const { scope, files: knownFiles, records: knownRecords, resolver } = this.notes;
+    const newFiles = withEntry(knownFiles, path, files.get(path));
+    this.notes = {
+      scope,
+      files: newFiles,
+      records: withEntry(knownRecords, path, records.get(path)),
+      resolver: newFiles.has(path) === knownFiles.has(path) ? resolver : new LinkResolver(relativePaths(newFiles, scope)),
+    };
     this.evaluation = null;
   }
 
@@ -293,7 +318,7 @@ export class BaseSession {
       settings: this.complete ? settings : { ...settings, early: true },
       viewId,
       evaluation,
-      revision: this.lastRevision,
+      revision: `${this.options.id}:${this.lastRevision}`,
     };
     return this.data;
   }
@@ -347,12 +372,16 @@ export class BaseSession {
     }
   }
 
+  /** The value of the note in memory. */
+  private indexedValue(path: string, name: string): RawValue {
+    const properties = this.notes?.records.get(path)?.note?.properties;
+    return properties?.status === "valid" ? findEntry(properties.entries, name)?.value : undefined;
+  }
+
   /** The value of the note in memory, or the value that is not saved yet. */
   private currentValue(path: string, name: string): RawValue {
     const unsaved = this.unsaved.find(path, name);
-    if (unsaved) return unsaved.value;
-    const properties = this.notes?.records.get(path)?.note?.properties;
-    return properties?.status === "valid" ? findEntry(properties.entries, name)?.value : undefined;
+    return unsaved ? unsaved.value : this.indexedValue(path, name);
   }
 
   private toCell(path: string, name: string, value: RawValue): CellValue {
@@ -369,17 +398,16 @@ export class BaseSession {
     }
     const { name } = splitPropertyId(columnId);
     const previous = this.currentValue(rowId, name);
-    // An unsaved value comes from the same user, so it is not a conflict.
+    // After a restart of the worker, the change is not known. Then the values from the table are the best ones.
+    const undone = request.type === "undo-cell" ? this.history.get(request.undoOf) : undefined;
+    const value = undone ? undone.previous : toRawValue(name, request.value, previous, notes);
     const isExpected =
-      request.type === "undo-cell" ||
+      // An unsaved value comes from the same user, so it is not a conflict.
       this.unsaved.find(rowId, name) !== undefined ||
-      cellValuesEqual(request.previous, this.toCell(rowId, name, previous));
-    // After a restart of the worker, the original value is not known. Then the value from the table is the best one.
-    const value =
-      request.type === "undo-cell" && this.history.has(request.undoOf)
-        ? this.history.get(request.undoOf)
-        : toRawValue(request.value, previous, notes);
-    this.history.set(requestId, previous);
+      // Another program wrote the same value.
+      sameRawValue(value, previous) ||
+      (undone ? sameRawValue(undone.value, previous) : cellValuesEqual(request.previous, this.toCell(rowId, name, previous)));
+    this.history.set(requestId, { value, previous });
     this.unsaved.set(rowId, name, value);
     this.sendCell(request, requestId, {
       value,
@@ -426,13 +454,13 @@ export class BaseSession {
     const freshPaths = Array.from(after.order, (index) => fresh.rows[index]?.id ?? "");
     let start = 0;
     const groups =
-      before.groups?.map(({ value, count }) => {
+      before.groups?.map(({ id, value, count }) => {
         const members = shownPaths.slice(start, start + count);
         start += count;
-        return { value, count, summaries: evaluation.summariesByPath(view, columns, members) };
+        return { id, value, count, summaries: evaluation.summariesByPath(view, columns, members) };
       }) ?? null;
     const summaries = evaluation.summariesByPath(view, columns, shownPaths);
-    const withoutSummaries = (result: ArrangedView) => result.groups?.map(({ value, count }) => [value, count]);
+    const withoutSummaries = (result: ArrangedView) => result.groups?.map(({ id, value, count }) => [id, value, count]);
     const orderChanged = !sameJson([freshPaths, withoutSummaries(after)], [shownPaths, withoutSummaries(before)]);
 
     // If only values changed, the table has the same rows. Then the next query must send only the order.
@@ -454,6 +482,13 @@ export class BaseSession {
     if (!state) return;
     this.options.send({ type: "status", status: toStatus(state, scope) });
   }
+}
+
+function withEntry<Value>(map: ReadonlyMap<string, Value>, key: string, value: Value | undefined): ReadonlyMap<string, Value> {
+  const result = new Map(map);
+  if (value === undefined) result.delete(key);
+  else result.set(key, value);
+  return result;
 }
 
 function* relativePaths(files: ReadonlyMap<string, unknown>, scope: string): Generator<string> {

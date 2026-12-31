@@ -231,7 +231,7 @@ export class GeneratedBase {
   }
 
   /** `knownRevision` is the data that the table already has. */
-  run(query: BaseQuery, knownRevision: number | null): BaseResult {
+  run(query: BaseQuery, knownRevision: string | null): BaseResult {
     const view = this.viewOf(query);
     const columnIndexes = this.columnIndexes(view);
     const sort = query.sort ?? view.sort;
@@ -252,13 +252,14 @@ export class GeneratedBase {
     this.movedRows.clear();
     const groups = view.groupBy ? this.groupRows(order, view) : null;
     if (this.sentViewId !== view.id) this.revision += 1;
+    const revision = String(this.revision);
     this.query = query;
     this.sentViewId = view.id;
     return {
       viewId: view.id,
-      ...(knownRevision !== this.revision && {
+      ...(knownRevision !== revision && {
         data: {
-          revision: this.revision,
+          revision,
           settings: {
             columns: columnIndexes.map((index) => COLUMNS[index] as BaseColumn),
             rowHeight: view.rowHeight,
@@ -419,7 +420,7 @@ export class GeneratedBase {
     return groups.map(({ value, count }) => {
       const members = order.slice(start, start + count);
       start += count;
-      return { value, count, summaries: this.summarize(members, view) };
+      return { id: JSON.stringify(comparable(value)), value, count, summaries: this.summarize(members, view) };
     });
   }
 

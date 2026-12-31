@@ -47,7 +47,7 @@ const ROWS = [row("Alpha", "Open"), row("Beta", "Done"), row("Gamma", "Open")];
 
 const result = (overrides: Partial<BaseResult> = {}, rows: readonly BaseRow[] | null = ROWS): BaseResult => ({
   viewId: "all",
-  ...(rows && { data: { revision: 1, settings: { columns: COLUMNS, rowHeight: "short", total: rows.length }, rows } }),
+  ...(rows && { data: { revision: "1", settings: { columns: COLUMNS, rowHeight: "short", total: rows.length }, rows } }),
   order: Uint32Array.from([0, 1, 2]),
   groups: null,
   summaries: {},
@@ -180,7 +180,7 @@ describe("BaseView", () => {
   it("makes a column wider only while the results are early", () => {
     const resultWith = (name: string, isEarly: boolean): Partial<BaseResult> => {
       const settings = { columns: COLUMNS, rowHeight: "short" as const, total: 1, ...(isEarly && { early: true }) };
-      return { data: { revision: 1, settings, rows: [row(name, "Open")] }, order: Uint32Array.from([0]) };
+      return { data: { revision: "1", settings, rows: [row(name, "Open")] }, order: Uint32Array.from([0]) };
     };
     const { source, grid } = open(resultWith("Alpha", true));
     const width = () => Number.parseFloat(within(grid).getByRole("columnheader", { name: "Name" }).style.width);
@@ -234,7 +234,7 @@ describe("BaseView", () => {
     const { user, source } = open();
     const header = () => screen.getByRole("columnheader", { name: /Status/ });
     await user.click(header());
-    expect(source.last("query")).toMatchObject({ query: { sort: [{ columnId: "note.status", descending: false }] }, revision: 1 });
+    expect(source.last("query")).toMatchObject({ query: { sort: [{ columnId: "note.status", descending: false }] }, revision: "1" });
     source.answer({ sort: [{ columnId: "note.status", descending: false }], order: Uint32Array.from([1, 0, 2]) }, null);
     expect(header()).toHaveAttribute("aria-sort", "ascending");
     fireEvent.click(screen.getByRole("columnheader", { name: /Score/ }), { shiftKey: true });
@@ -288,7 +288,7 @@ describe("BaseView", () => {
   it("fills empty cells during the first reading, but does not move the rows while the user works in the table", async () => {
     const send = (rows: BaseRow[], order: number[], isEarly: boolean) => {
       const settings = { columns: COLUMNS, rowHeight: "short" as const, total: rows.length, early: isEarly };
-      const data = { revision: 1, settings, rows };
+      const data = { revision: "1", settings, rows };
       source.send({ type: "result", requestId: null, result: result({ data, order: Uint32Array.from(order) }, null) });
     };
     const { user, source, grid, names } = open();
@@ -333,7 +333,7 @@ describe("BaseView", () => {
   ] as const)("shows %s", (_case, kind, width, label) => {
     const columns = COLUMNS.map((column) => ({ ...column, width }));
     const { grid } = open({
-      data: { revision: 1, settings: { columns, rowHeight: "short", total: ROWS.length }, rows: ROWS },
+      data: { revision: "1", settings: { columns, rowHeight: "short", total: ROWS.length }, rows: ROWS },
       summaries: { "formula.score": { kind, value: { type: "number", value: 6 } } },
     });
     const full = { stddev: "Standard deviation", unchecked: "Not checked" }[kind];
@@ -444,11 +444,12 @@ describe("BaseView", () => {
   it("collapses groups with the keyboard and keeps their summaries in the title", async () => {
     const groups: BaseGroup[] = [
       {
+        id: "open",
         value: text("Open"),
         count: 2,
         summaries: { "formula.score": { kind: "sum", value: { type: "number", value: 2 } } },
       },
-      { value: null, count: 1, summaries: {} },
+      { id: "empty", value: null, count: 1, summaries: {} },
     ];
     const { user, grid, current, names } = open({ groups, order: Uint32Array.from([0, 2, 1]) });
     expect(current()).toHaveTextContent("Alpha");
@@ -459,6 +460,16 @@ describe("BaseView", () => {
     expect(title[0]).toHaveTextContent("Sum2");
     await user.keyboard("{ArrowRight}");
     expect(names()).toContain("Gamma");
+  });
+
+  it("collapses only one of two groups that show the same value", async () => {
+    const minute: CellValue = { type: "datetime", value: "2026-12-30T12:32" };
+    const groups: BaseGroup[] = ["1", "2"].map((id) => ({ id, value: minute, count: id === "1" ? 2 : 1, summaries: {} }));
+    const { user, grid, names } = open({ groups, order: Uint32Array.from([0, 2, 1]) });
+    await user.keyboard("{ArrowUp}{ArrowLeft}");
+    expect(within(grid).getAllByRole("row", { expanded: false })).toHaveLength(1);
+    expect(names()).toContain("Beta");
+    expect(names()).not.toContain("Alpha");
   });
 
   describe("states", () => {
@@ -624,7 +635,7 @@ describe("BaseView", () => {
     expect(current()).toHaveTextContent("Score");
     const rows = ROWS.map(({ id, cells }) => ({ id, cells: cells.slice(0, 2) }));
     const settings = { columns: COLUMNS.slice(0, 2), rowHeight: "short", total: rows.length } as const;
-    source.answer({ data: { revision: 2, settings, rows } });
+    source.answer({ data: { revision: "2", settings, rows } });
     expect(headers()).toEqual(["Name", "Status"]);
     expect(current()).toHaveTextContent("Status");
   });
@@ -703,7 +714,7 @@ describe("BaseView", () => {
       await user.keyboard("{Control>}z{/Control}");
       const { requestId: undoOf } = source.last("edit-cell");
       const undo = source.last("undo-cell");
-      expect(undo).toMatchObject({ rowId: "Alpha.md", columnId: "note.status", undoOf });
+      expect(undo).toMatchObject({ rowId: "Alpha.md", columnId: "note.status", undoOf, value: text("Open"), previous: text("Waiting") });
       expect(current()).toHaveTextContent("Open");
       const answer = { rows: [row("Alpha", "Open")], groups: null, summaries: {}, orderChanged: false };
       source.send({ ...undo, type: "cell-changed", value: text("Open"), ...answer });
@@ -723,7 +734,7 @@ describe("BaseView", () => {
       expect(screen.getByText("New results")).toBeInTheDocument();
 
       const settings = { columns: COLUMNS.slice(1), rowHeight: "short" as const, total: 3 };
-      source.send({ type: "result", requestId: null, result: result({ data: { revision: 2, settings, rows: ROWS } }, null) });
+      source.send({ type: "result", requestId: null, result: result({ data: { revision: "2", settings, rows: ROWS } }, null) });
       source.send({ type: "rows-changed", rows: [withScore(43)], groups: null, summaries: {}, orderChanged: false });
       expect(within(grid).getByText("42")).toBeInTheDocument();
     });
@@ -813,6 +824,55 @@ describe("BaseView", () => {
       expect(source.last("discard-cell").rowId).toBe("Alpha.md");
     });
 
+    it("sends the value from the start of the edit if the row changes while the editor is open", async () => {
+      const { user, source } = open();
+      await user.keyboard("{ArrowRight}{F2}{Control>}a{/Control}Wait");
+      source.send({ type: "rows-changed", rows: [row("Alpha", "Done")], groups: null, summaries: {}, orderChanged: false });
+      await user.keyboard("ing{Enter}");
+      expect(source.last("edit-cell")).toMatchObject({ value: text("Waiting"), previous: text("Open") });
+    });
+
+    it("does not write the old value if the user did not change the text while the row got a new value", async () => {
+      const { user, source, current } = open();
+      await user.keyboard("{ArrowRight}{F2}");
+      source.send({ type: "rows-changed", rows: [row("Alpha", "Done")], groups: null, summaries: {}, orderChanged: false });
+      await user.keyboard("{Enter}");
+      expect(source.requests.some(({ type }) => type === "edit-cell")).toBe(false);
+      expect(current()).toHaveTextContent("Done");
+    });
+
+    it("skips an edit that the user gave up when it undoes the edits before it", async () => {
+      const { user, source } = open();
+      await user.keyboard("{ArrowRight}");
+      await editStatus(user, "Waiting");
+      const { requestId: first } = source.last("edit-cell");
+      saved(source);
+      for (const value of ["Paused", "Later"]) await editStatus(user, value);
+      source.send({
+        type: "cell-save-failed",
+        requestIds: [first + 1, first + 2],
+        problem: { kind: "changed", value: text("Done") },
+      });
+      await user.click(screen.getByRole("button", { name: "Use saved value" }));
+      await user.keyboard("{Control>}z{/Control}");
+      expect(source.last("undo-cell")).toMatchObject({ undoOf: first, value: text("Open"), previous: text("Waiting") });
+      expect(source.requests.filter(({ type }) => type === "undo-cell")).toHaveLength(1);
+      await user.keyboard("{Control>}z{/Control}");
+      expect(source.requests.filter(({ type }) => type === "undo-cell")).toHaveLength(1);
+    });
+
+    it("cannot undo an edit that the user gave up to open a note", async () => {
+      const memory = createRef<BaseViewMemory | null>();
+      const first = open({}, { memory });
+      await first.user.keyboard("{ArrowRight}");
+      await editStatus(first.user, "Waiting");
+      saved(first.source);
+      await editStatus(first.user, "Paused");
+      notSaved(first.source, { kind: "locked" });
+      first.unmount();
+      expect(memory.current?.data.undoStack).toMatchObject([{ value: text("Waiting") }]);
+    });
+
     it("saves all cells again that failed for the same reason", async () => {
       const { user, source } = open();
       await user.keyboard("{ArrowRight}");
@@ -868,7 +928,7 @@ describe("BaseView", () => {
         const rows = owners.map((owner, index) => linkRow(`Note ${index + 1}`, owner));
         const columns: BaseColumn[] = [COLUMNS[0] as BaseColumn, { id: "note.owner", label: "Owner", type: "link", source: "note" }];
         const opened = open({
-          data: { revision: 1, settings: { columns, rowHeight: "short", total: rows.length }, rows },
+          data: { revision: "1", settings: { columns, rowHeight: "short", total: rows.length }, rows },
           order: Uint32Array.from(rows.keys()),
         });
         opened.source.files = rows.map(({ id }) => linkToFile(id));
@@ -964,7 +1024,7 @@ describe("BaseView", () => {
       const columns = [COLUMNS[0], { id: "note.due", label: "Due", type, source: "note" }] as BaseColumn[];
       const rows: BaseRow[] = [{ id: "Alpha.md", cells: [ROWS[0]!.cells[0]!, value] }];
       const { user, source, grid } = open({
-        data: { revision: 1, settings: { columns, rowHeight: "short", total: 1 }, rows },
+        data: { revision: "1", settings: { columns, rowHeight: "short", total: 1 }, rows },
         order: Uint32Array.from([0]),
       });
       const edit = async () => {
@@ -995,7 +1055,7 @@ describe("BaseView", () => {
       const answer = (columns: BaseColumn[], cells: number[]) =>
         source.answer({
           data: {
-            revision: 2,
+            revision: "2",
             settings: { columns, rowHeight: "short", total: 3 },
             rows: ROWS.map(({ id, cells: all }) => ({ id, cells: cells.map((index) => all[index] ?? null) })),
           },
@@ -1015,7 +1075,7 @@ describe("BaseView", () => {
     it("asks for the type of the first value in a column", async () => {
       const columns: BaseColumn[] = [COLUMNS[0]!, { id: "note.rating", label: "Rating", type: null, source: "note" }];
       const rows: BaseRow[] = ROWS.map(({ id, cells }) => ({ id, cells: [cells[0]!, null] }));
-      const { user, source } = open({ data: { revision: 1, settings: { columns, rowHeight: "short", total: 3 }, rows } });
+      const { user, source } = open({ data: { revision: "1", settings: { columns, rowHeight: "short", total: 3 }, rows } });
       await user.keyboard("{ArrowRight}{F2}");
       await user.click(await screen.findByRole("menuitem", { name: "Number" }));
       const input = await screen.findByLabelText("Edit Rating");
@@ -1036,7 +1096,7 @@ describe("BaseView", () => {
       const columns = COLUMNS.slice(0, 2);
       const rows: BaseRow[] = [{ id: "Alpha.md", cells: [ROWS[0]!.cells[0]!, value], ...properties }];
       const { user, source, current } = open({
-        data: { revision: 1, settings: { columns, rowHeight: "short", total: 1 }, rows },
+        data: { revision: "1", settings: { columns, rowHeight: "short", total: 1 }, rows },
         order: Uint32Array.from([0]),
       });
       await user.keyboard("{ArrowRight}{F2}");

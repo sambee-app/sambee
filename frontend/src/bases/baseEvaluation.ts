@@ -3,14 +3,14 @@ import type { UnsavedProperties } from "./baseEdits";
 import { type BaseFile, type BaseHost, type EvaluationContext, type FileLink, RowScope } from "./engine/expr/evaluate";
 import type { Base, BaseView, PropertyOrder } from "./engine/query/base";
 import { arrangeRows, filterRows, type OnExpression, summarize } from "./engine/query/query";
-import { createCollate } from "./engine/values/value";
+import { createCollate, toText } from "./engine/values/value";
 import type { LinkResolver } from "./linkResolver";
 import type { NoteRecord } from "./noteCache";
 import { joinPath, pathInScope } from "./noteFiles";
 import { type FileFacts, isNotePath } from "./noteScan";
 import type { NoteLink, ParsedNote } from "./notes/noteParser";
-import { noteTags } from "./notes/properties";
-import { tagKey } from "./notes/tags";
+import { isSamePropertyName, type NoteProperty, noteTags, TAGS_PROPERTY } from "./notes/properties";
+import { splitTagsProperty, tagKey } from "./notes/tags";
 import { wikiLinkText } from "./notes/wikiLinks";
 import {
   type BaseColumn,
@@ -63,6 +63,12 @@ function bodyTags(note: ParsedNote): string[] {
   const inProperties = new Set(noteTags(note.properties).map(tagKey));
   return note.tags.filter((tag) => !inProperties.has(tagKey(tag))).map((tag) => `#${tag}`);
 }
+
+/** A text can contain several tags, but the engine expects a list. */
+const toFrontmatterEntry = ({ name, value }: NoteProperty): [string, unknown] => [
+  name,
+  typeof value === "string" && isSamePropertyName(name, TAGS_PROPERTY) ? splitTagsProperty(value) : value,
+];
 
 function readOnlyReason(path: string, record: NoteRecord | undefined): RowReadOnlyReason | undefined {
   if (!isNotePath(path)) return "not-a-note";
@@ -181,6 +187,8 @@ export class BaseEvaluation {
       // Without a search, the base can define groups that have no rows.
       .filter(({ members }) => !text || members.length > 0)
       .map(({ key, members }) => ({
+        // The engine groups by this text. The cell value can be less exact, for example without the seconds of a time.
+        id: JSON.stringify(key && toText(key)),
         value:
           key === null ? null : this.converter.value(key, view.groupBy ? splitPropertyId(fullPropertyId(view.groupBy.property)).name : ""),
         count: members.length,
@@ -234,7 +242,7 @@ export class BaseEvaluation {
       size: facts.size,
       ctime: isoToMs(facts.created),
       mtime: isoToMs(facts.modified),
-      frontmatter: Object.fromEntries(entries.map(({ name, value }) => [name, value])),
+      frontmatter: Object.fromEntries(entries.map(toFrontmatterEntry)),
       ...(note && { tags: bodyTags(note), links: [...note.links.map(toFileLink), ...embeds], embeds }),
     };
   }

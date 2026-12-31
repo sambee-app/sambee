@@ -17,7 +17,7 @@ import { type CellValue, cellValuesEqual } from "../values";
 
 export interface LoadedView {
   viewId: string;
-  revision: number;
+  revision: string;
   settings: BaseViewSettings;
   rows: readonly BaseRow[];
   result: BaseResult;
@@ -26,6 +26,7 @@ export interface LoadedView {
 interface CellEdit extends CellId {
   requestId: number;
   columnLabel: string;
+  value: CellValue;
   previous: CellValue;
 }
 
@@ -132,10 +133,7 @@ function hasSamePlaces(view: LoadedView, result: BaseResult, rows: readonly Base
     before.length === after.length &&
     before.every((id, index) => id === after[index]) &&
     groups.length === newGroups.length &&
-    groups.every(({ value, count }, index) => {
-      const group = newGroups[index];
-      return group !== undefined && count === group.count && cellValuesEqual(value, group.value);
-    })
+    groups.every(({ id, count }, index) => id === newGroups[index]?.id && count === newGroups[index]?.count)
   );
 }
 
@@ -273,7 +271,8 @@ export function useBaseData({ source, memory, onCellSaved }: BaseDataOptions) {
   const query = useRef<BaseQuery | null>(memory?.query ?? null);
   /** After this, new data must not move the rows. */
   const userWorksInTable = useRef(false);
-  const editedLabels = useRef(new Map<number, string>());
+  /** Column labels of the edits that are not in a note yet, by request ID. */
+  const unsavedLabels = useRef(new Map<number, string>());
   const undoStack = useRef<CellEdit[]>([...(memory?.undoStack ?? [])]);
   const shownView = useRef<LoadedView | null>(null);
   shownView.current = state.view;
@@ -314,12 +313,15 @@ export function useBaseData({ source, memory, onCellSaved }: BaseDataOptions) {
         if (isOutdated) return;
       }
       if (response.type === "failed" && response.requestId !== null && response.requestId !== latestQuery.current) return;
-      if (response.type === "cell-saved" || response.type === "cell-save-failed") {
-        const label = editedLabels.current.get(response.requestIds.at(-1) ?? 0);
-        if (label && response.type === "cell-saved") {
-          for (const id of response.requestIds) editedLabels.current.delete(id);
-          savedCallback.current(label);
-        }
+      if (response.type === "cell-changed") {
+        // Undo compares the note with the value that the source stored.
+        const edit = undoStack.current.find(({ requestId }) => requestId === response.requestId);
+        if (edit) edit.value = response.value;
+      }
+      if (response.type === "cell-saved") {
+        const label = unsavedLabels.current.get(response.requestIds.at(-1) ?? 0);
+        for (const id of response.requestIds) unsavedLabels.current.delete(id);
+        if (label) savedCallback.current(label);
       }
       dispatch({ type: "response", response, hold: userWorksInTable.current });
       if (response.type !== "base") return;
@@ -337,7 +339,7 @@ export function useBaseData({ source, memory, onCellSaved }: BaseDataOptions) {
   }, [source, runQuery, openBase]);
 
   const sendEdit = (edit: Omit<UnsavedEdit, "problem">) => {
-    editedLabels.current.set(edit.requestId, edit.columnLabel);
+    unsavedLabels.current.set(edit.requestId, edit.columnLabel);
     dispatch({ type: "edit", edit: { ...edit, problem: null } });
   };
 
@@ -345,8 +347,12 @@ export function useBaseData({ source, memory, onCellSaved }: BaseDataOptions) {
     ...state,
     rows,
     runQuery,
-    /** For the return from a note. */
-    remember: (): BaseDataMemory => ({ query: query.current, view: shownView.current, undoStack: undoStack.current }),
+    /** For the return from a note. If the user left with unsaved edits, the notes do not contain them. */
+    remember: (): BaseDataMemory => ({
+      query: query.current,
+      view: shownView.current,
+      undoStack: undoStack.current.filter(({ requestId }) => !unsavedLabels.current.has(requestId)),
+    }),
     markUserWork: () => {
       userWorksInTable.current = true;
     },
@@ -368,13 +374,10 @@ export function useBaseData({ source, memory, onCellSaved }: BaseDataOptions) {
       dispatch({ type: "refreshing" });
       source.post({ type: "rebuild" });
     },
-    editCell: (rowId: string, columnId: string, value: CellValue) => {
-      const row = rows.find(({ id }) => id === rowId);
-      const column = view?.settings.columns.findIndex(({ id }) => id === columnId) ?? -1;
-      const target = view?.settings.columns[column];
-      if (!row || !target) return;
-      const previous = row.cells[column] ?? null;
-      const { label: columnLabel } = target;
+    /** `previous` is the value at the start of the edit. The row can have a newer one now, which the user did not see. */
+    editCell: (rowId: string, columnId: string, value: CellValue, previous: CellValue) => {
+      const columnLabel = view?.settings.columns.find(({ id }) => id === columnId)?.label;
+      if (columnLabel === undefined) return;
       if (cellValuesEqual(previous, value)) {
         // The same value again is a new attempt to save it.
         if (unsaved.get(cellKey(rowId, columnId))?.problem) retry([{ rowId, columnId }], false);
@@ -382,23 +385,27 @@ export function useBaseData({ source, memory, onCellSaved }: BaseDataOptions) {
       }
       const edit = { requestId: nextRequestId(), rowId, columnId };
       sendEdit({ ...edit, columnLabel, value });
-      undoStack.current.push({ ...edit, columnLabel, previous });
+      undoStack.current.push({ ...edit, columnLabel, value, previous });
       source.post({ type: "edit-cell", ...edit, value, previous });
     },
     undoEdit: (): UndoResult | null => {
       const last = undoStack.current.at(-1);
       if (!last || !view) return null;
-      const { rowId, columnId, columnLabel, previous } = last;
+      const { rowId, columnId, columnLabel, value, previous } = last;
       if (!view.settings.columns.some(({ id }) => id === columnId)) return { status: "hidden-column", columnLabel };
       undoStack.current.pop();
       const requestId = nextRequestId();
       sendEdit({ requestId, rowId, columnId, columnLabel, value: previous });
-      source.post({ type: "undo-cell", requestId, undoOf: last.requestId, rowId, columnId, value: previous });
+      source.post({ type: "undo-cell", requestId, undoOf: last.requestId, rowId, columnId, value: previous, previous: value });
       return { status: "undone", rowId, columnId, columnLabel };
     },
     retry,
     discard: ({ rowId, columnId }: CellId) => {
       dispatch({ type: "discard", key: cellKey(rowId, columnId) });
+      // The note never got these values, so there is nothing to undo.
+      undoStack.current = undoStack.current.filter(
+        (edit) => edit.rowId !== rowId || edit.columnId !== columnId || !unsavedLabels.current.has(edit.requestId)
+      );
       source.post({ type: "discard-cell", rowId, columnId });
     },
   };

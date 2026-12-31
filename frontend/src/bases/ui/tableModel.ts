@@ -17,13 +17,10 @@ export type TableItems = Int32Array;
 export const isGroupItem = (item: number): boolean => item < 0;
 export const groupIndexOfItem = (item: number): number => -item - 1;
 
-export function groupKey(value: CellValue): string {
-  return JSON.stringify(value);
-}
-
 export function buildTableItems(
   order: Uint32Array,
   groups: readonly BaseGroup[] | null,
+  /** IDs of groups. */
   collapsed: ReadonlySet<string>
 ): { items: TableItems; groupPositions: readonly number[] } {
   if (!groups) return { items: Int32Array.from(order), groupPositions: [] };
@@ -33,7 +30,7 @@ export function buildTableItems(
   groups.forEach((group, index) => {
     groupPositions.push(items.length);
     items.push(-(index + 1));
-    if (!collapsed.has(groupKey(group.value))) {
+    if (!collapsed.has(group.id)) {
       for (let position = start; position < start + group.count; position += 1) items.push(order[position] ?? 0);
     }
     start += group.count;
@@ -63,7 +60,7 @@ export const withVisibleCells = (row: BaseRow, indexes: readonly number[]): Base
 export function itemIdentity(value: number | undefined, rows: readonly BaseRow[], groups: readonly BaseGroup[] | null): string | null {
   if (value === undefined) return null;
   if (!isGroupItem(value)) return `row:${rows[value]?.id}`;
-  return `group:${groupKey(groups?.[groupIndexOfItem(value)]?.value ?? null)}`;
+  return `group:${groups?.[groupIndexOfItem(value)]?.id}`;
 }
 
 /** The first note, because the user usually wants to open one. */

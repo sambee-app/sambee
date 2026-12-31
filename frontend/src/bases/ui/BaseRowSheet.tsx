@@ -25,6 +25,8 @@ interface BaseRowSheetProps
 interface SheetEditing {
   column: number;
   type: CellType;
+  /** The value at the start. The row can get a new one during the edit. */
+  value: CellValue;
   suggestions: CellSuggestions;
 }
 
@@ -62,10 +64,10 @@ export function BaseRowSheet(props: BaseRowSheetProps) {
     const value = current.cells[index] ?? null;
     const type = chosenType ?? editedType(column, index, value, rows);
     if (type === null) setTypeMenu({ column: index, anchor });
-    else if (type === "checkbox") onEdit(current, index, toggledCheckbox(value));
+    else if (type === "checkbox") onEdit(current, index, toggledCheckbox(value), value);
     else {
       const search = (text: string) => findFiles(current.id, text);
-      setEditing({ column: index, type, suggestions: cellSuggestions(rows, index, type, { tags, findFiles: search }) });
+      setEditing({ column: index, type, value, suggestions: cellSuggestions(rows, index, type, { tags, findFiles: search }) });
     }
   };
 
@@ -124,12 +126,12 @@ export function BaseRowSheet(props: BaseRowSheetProps) {
                       <BaseCellEditor
                         column={column.label}
                         type={editing.type}
-                        value={value}
+                        value={editing.value}
                         suggestions={editing.suggestions}
                         onCancel={() => setEditing(null)}
                         onCommit={(next) => {
                           setEditing(null);
-                          onEdit(current, index, next);
+                          onEdit(current, index, next, editing.value);
                         }}
                       />
                     </Box>

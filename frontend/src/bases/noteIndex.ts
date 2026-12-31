@@ -225,9 +225,12 @@ export class NoteIndex {
     if (indexes.every((index) => index.watchers.size === 0)) watch?.stop.abort();
   }
 
-  /** Reads one note again after a save or a deletion in Sambee, before the next notes of a running update. */
-  async noteChanged({ connectionId, path }: NoteLocation): Promise<void> {
-    if (!isNotePath(path)) return;
+  /**
+   * Reads one note again after a save or a deletion in Sambee, before the next notes of a running update. Returns false if
+   * the notes in memory still contain the old version.
+   */
+  async noteChanged({ connectionId, path }: NoteLocation): Promise<boolean> {
+    if (!isNotePath(path)) return false;
     const { account, cache } = this.options;
     // A listing skips hidden folders, for example the trash of a vault.
     const isListed = (scope: string) => !isInHiddenFolder(pathInScope(path, scope));
@@ -239,9 +242,10 @@ export class NoteIndex {
     }
     const indexes = this.indexes.filter((index) => index.covers(account, connectionId, path) && isListed(index.identity.path));
     const onlyStored = stored.filter(({ path: scope }) => !indexes.some((index) => index.identity.path === scope)).map(({ id }) => id);
-    if (indexes.length === 0 && onlyStored.length === 0) return;
+    if (indexes.length === 0 && onlyStored.length === 0) return false;
+    let isRead = false;
     try {
-      await this.queue(connectionId).run(
+      isRead = await this.queue(connectionId).run(
         () => this.readInto(indexes, connectionId, [path], { signal: this.stop.signal, alsoStoreIn: onlyStored }),
         { urgent: true }
       );
@@ -250,6 +254,7 @@ export class NoteIndex {
       this.options.onError("A changed note was not read again. The next update corrects it.", error);
     }
     for (const index of indexes) this.publish(index, {}, { tags: true });
+    return isRead;
   }
 
   async findKnown({
@@ -374,6 +379,13 @@ export class NoteIndex {
     if (this.watched.has(watchId)) this.options.onState(watchId, state, scope);
   }
 
+  /** The vault around a file can change at any time. Then the watch must not get the states of the old one anymore. */
+  private moveWatch(watchId: number, target: ScopeIndex): void {
+    if (!this.watched.has(watchId)) return;
+    for (const index of this.indexes) index.watchers.delete(watchId);
+    target.watchers.add(watchId);
+  }
+
   private indexOfWatch(watchId: number): ScopeIndex | undefined {
     return this.indexes.find((index) => index.watchers.has(watchId));
   }
@@ -383,7 +395,7 @@ export class NoteIndex {
     if (!this.watched.has(watchId)) return { found: null, finished: Promise.resolve() };
     const known = this.findVault(location.connectionId, location.path);
     if (known && (known.updating || known.current)) {
-      known.watchers.add(watchId);
+      this.moveWatch(watchId, known);
       this.publish(known, {});
       return { found: known, finished: Promise.resolve() };
     }
@@ -417,7 +429,7 @@ export class NoteIndex {
           onFound: (found) => {
             index = found;
             found.updates += 1;
-            if (this.watched.has(watchId)) found.watchers.add(watchId);
+            this.moveWatch(watchId, found);
             this.publish(found, start, { tags: true });
             onFound?.(found);
           },
@@ -449,7 +461,7 @@ export class NoteIndex {
     }
     // Without a vault, the notes of a base are the best source of tags.
     if (problem === "no-vault") problem = null;
-    if (this.watched.has(watchId)) result.watchers.add(watchId);
+    this.moveWatch(watchId, result);
     result.current = problem === null;
     this.finishUpdate(result, { phase: "ready", problem, problemPath }, { started: index !== null });
   }

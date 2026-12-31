@@ -30,7 +30,7 @@ If another program changes notes while the table is open, choose one of these co
 
 Double-click a cell, or press <kbd>F2</kbd>. A checkbox changes with one click or <kbd>Space</kbd>. On a phone, tap the row to see and change all its properties.
 
-**Sambee saves each cell immediately, there's no Save button.** Press <kbd>Ctrl</kbd> + <kbd>Z</kbd> to undo your last changes while the base is open.
+**Sambee saves each cell immediately, there's no Save button.** Press <kbd>Ctrl</kbd> + <kbd>Z</kbd> to undo your last changes while the base is open. If another program changed the same cell after you, Sambee asks before it restores your old value.
 
 - Sambee changes only this property. The rest of the note stays exactly as it is.
 - Text, lists, tags, and links suggest the values you already use.

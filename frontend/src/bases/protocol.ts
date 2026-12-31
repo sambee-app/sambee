@@ -65,6 +65,8 @@ export type BaseSummary = { kind: SummaryKind; value: CellValue } | { kind: "cus
 export type BaseSummaries = Readonly<Record<string, BaseSummary>>;
 
 export interface BaseGroup {
+  /** Different groups can show the same value. */
+  id: string;
   value: CellValue;
   /** The groups divide `order` into consecutive parts of this length. */
   count: number;
@@ -92,7 +94,7 @@ export interface BaseViewSettings {
 export interface BaseResult {
   viewId: string;
   /** Missing if the table already has this revision. Then sort and search send only a new order. */
-  data?: { revision: number; settings: BaseViewSettings; rows: readonly BaseRow[] };
+  data?: { revision: string; settings: BaseViewSettings; rows: readonly BaseRow[] };
   /** Indexes of the visible rows. */
   order: Uint32Array;
   groups: readonly BaseGroup[] | null;
@@ -176,14 +178,17 @@ export type BaseRequest =
    * `revision` is the data that the table shows now, or `null`. The table can skip outdated results, so
    * the source must not assume that the table has all data that it sent.
    */
-  | { type: "query"; requestId: number; query: BaseQuery; revision: number | null }
+  | { type: "query"; requestId: number; query: BaseQuery; revision: string | null }
   | { type: "refresh" }
   /** Deletes the stored notes and reads all of them again. */
   | { type: "rebuild" }
   /** `previous` is the value that the user saw. */
   | ({ type: "edit-cell"; requestId: number; value: CellValue; previous: CellValue } & CellId)
-  /** Restores the value before the edit with the number `undoOf`. `value` is what the table showed before this edit. */
-  | ({ type: "undo-cell"; requestId: number; undoOf: number; value: CellValue } & CellId)
+  /**
+   * Restores the value before the edit with the number `undoOf`. `value` is what the table showed before this edit, and
+   * `previous` is what it showed after this edit.
+   */
+  | ({ type: "undo-cell"; requestId: number; undoOf: number; value: CellValue; previous: CellValue } & CellId)
   /** Saves a failed value again. `replace` also replaces a value that another program wrote. */
   | ({ type: "retry-cell"; replace: boolean } & CellId)
   /** Gives up a failed value. */

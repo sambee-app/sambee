@@ -1,6 +1,7 @@
 import type { LinkResolver } from "./linkResolver";
 import { pathInScope } from "./noteFiles";
-import { isSamePropertyName, type NoteProperty } from "./notes/properties";
+import { isSamePropertyName, type NoteProperty, TAGS_PROPERTY } from "./notes/properties";
+import { readTagsProperty, splitTagsProperty } from "./notes/tags";
 import { parseWholeWikiLink } from "./notes/wikiLinks";
 import type { CellValue } from "./values";
 
@@ -10,8 +11,8 @@ export type RawValue = unknown;
 interface UnsavedProperty {
   name: string;
   value: RawValue;
-  /** The note has the value, but the index did not read the note again yet. */
-  saved: boolean;
+  /** Set after the save. `indexed` is the value that the index still has, because it did not read the note again yet. */
+  saved: { indexed: RawValue } | null;
 }
 
 export const sameRawValue = (left: RawValue, right: RawValue): boolean => JSON.stringify(left) === JSON.stringify(right);
@@ -33,7 +34,7 @@ export class UnsavedProperties {
 
   set(path: string, name: string, value: RawValue): void {
     this.delete(path, name);
-    this.byNote.set(path, [...(this.byNote.get(path) ?? []), { name, value, saved: false }]);
+    this.byNote.set(path, [...(this.byNote.get(path) ?? []), { name, value, saved: null }]);
   }
 
   delete(path: string, name: string): void {
@@ -43,14 +44,23 @@ export class UnsavedProperties {
   }
 
   /** The user can change the cell again while its save runs. Then the newer value is still not saved. */
-  markSaved(path: string, name: string, value: RawValue): void {
+  markSaved(path: string, name: string, value: RawValue, indexed: RawValue): void {
     const property = this.find(path, name);
-    if (property && sameRawValue(property.value, value)) property.saved = true;
+    if (property && sameRawValue(property.value, value)) property.saved = { indexed };
   }
 
   /** The index read the note again, so its record contains all saved values. */
   deleteSaved(path: string): void {
     for (const { name, saved } of this.byNote.get(path) ?? []) if (saved) this.delete(path, name);
+  }
+
+  /** If the index has a different value now, it read the note after the save. */
+  deleteReplaced(readIndexed: (path: string, name: string) => RawValue): void {
+    for (const [path, properties] of [...this.byNote]) {
+      for (const { name, saved } of properties) {
+        if (saved && !sameRawValue(readIndexed(path, name), saved.indexed)) this.delete(path, name);
+      }
+    }
   }
 
   /** The properties of a note with the unsaved values. */
@@ -90,14 +100,26 @@ function toListItems(items: readonly string[], previous: RawValue): unknown[] {
   return items.map((item) => known.find((original) => String(original) === item) ?? item);
 }
 
-/** The value that the note gets for an edited cell. */
-export function toRawValue(value: CellValue, previous: RawValue, links: LinkContext): RawValue {
+/** The cell does not show invalid tags. The user did not delete them, so they stay at their positions. */
+function toTagItems(items: readonly string[], previous: RawValue): unknown[] {
+  const known: readonly unknown[] = typeof previous === "string" ? splitTagsProperty(previous) : [previous].flat();
+  const result: unknown[] = [...items];
+  for (const [index, part] of known.filter((item) => item !== null && item !== undefined).entries()) {
+    if (readTagsProperty([part]).length === 0) result.splice(index, 0, part);
+  }
+  return result;
+}
+
+/** The value that the property `name` gets for an edited cell. */
+export function toRawValue(name: string, value: CellValue, previous: RawValue, links: LinkContext): RawValue {
+  if (value?.type === "tags" || (value === null && isSamePropertyName(name, TAGS_PROPERTY))) {
+    const items = toTagItems(value?.items ?? [], previous);
+    return items.length > 0 ? items : null;
+  }
   if (value === null || value.type === "error") return null;
   switch (value.type) {
     case "list":
       return toListItems(value.items, previous);
-    case "tags":
-      return [...value.items];
     case "link":
       return toLinkText(value, links);
     case "datetime":

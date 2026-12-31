@@ -62,7 +62,7 @@ function openBase(target: NoteIndex, { baseId, connectionId, path, text, locale,
   if (!base) {
     base = {
       connectionId,
-      session: new BaseSession({ path, locale, send: (response) => send({ type: "base", baseId, response }) }),
+      session: new BaseSession({ id: baseId, path, locale, send: (response) => send({ type: "base", baseId, response }) }),
     };
     bases.set(baseId, base);
     base.session.restoreUnsaved(unsaved);
@@ -95,7 +95,8 @@ async function handle(request: NoteIndexRequest): Promise<void> {
     case "unwatch":
       return index.unwatch(request.watchId);
     case "note-changed":
-      await index.noteChanged(request);
+      // Without the note, a base keeps the value that it saved. The next update corrects it.
+      if (!(await index.noteChanged(request))) return;
       for (const [baseId, { connectionId, session }] of bases) {
         if (connectionId === request.connectionId) runForBase(baseId, () => session.noteRead(request.path));
       }

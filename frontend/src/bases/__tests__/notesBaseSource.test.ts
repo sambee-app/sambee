@@ -124,11 +124,12 @@ it("shows the known table, and then reads the base again if the user changed its
 
 it("reads the base again if the worker could not show it, because the worker then ignores queries", async () => {
   await openBase();
-  listener().onResponse({ type: "failed", requestId: 7, problem: { kind: "stopped" } });
+  const problem = { kind: "syntax", expression: "a ==" } as const;
+  listener().onResponse({ type: "failed", requestId: 7, problem });
   source.post({ type: "open" });
   await nextTasks();
   expect(openedBases()).toHaveLength(1);
-  listener().onResponse({ type: "failed", requestId: null, problem: { kind: "stopped" } });
+  listener().onResponse({ type: "failed", requestId: null, problem });
   source.post({ type: "open" });
   await nextTasks();
   expect(openedBases()).toHaveLength(2);
@@ -236,6 +237,24 @@ it("sends an edit again if the worker stopped before its answer", async () => {
   answerEdit();
   expect(await isSettled()).toBe(false);
   await endSave(SAVED);
+  expect(source.hasUnsavedCells).toBe(false);
+});
+
+it("lets the user leave after an error in the worker, and starts again without the old session", async () => {
+  await openBase();
+  source.post(EDIT);
+  const waiting = isSettled();
+  listener().onResponse({ type: "failed", requestId: null, problem: { kind: "stopped" } });
+  expect(responses.at(-1)).toEqual({ type: "failed", requestId: null, problem: { kind: "stopped" } });
+  expect(worker.bases.size).toBe(0);
+  expect(await waiting).toBe(true);
+  expect(source.failedEdits).toBe(1);
+
+  await openBase();
+  expect(openedBases().map(({ baseId }) => baseId)).toEqual([1, 2]);
+  expect(requestTypes()).toEqual(["edit-cell", "edit-cell"]);
+  listener().onResponse({ type: "failed", requestId: null, problem: { kind: "stopped" } });
+  source.discardFailedEdits();
   expect(source.hasUnsavedCells).toBe(false);
 });
 

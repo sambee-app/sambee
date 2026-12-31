@@ -156,6 +156,12 @@ export class NotesBaseSource implements BaseDataSource {
     this.forgetWorker();
   }
 
+  /** The next request opens the base again. It then repeats the edits that have no answer. */
+  private stopped(problem: BaseProblem): void {
+    this.forgetWorker();
+    this.publish({ type: "failed", requestId: null, problem });
+  }
+
   private forgetWorker(): void {
     this.baseId = null;
     this.base = null;
@@ -192,10 +198,7 @@ export class NotesBaseSource implements BaseDataSource {
     this.isOutdated = false;
     this.baseId ??= noteIndexClient.addBase({
       onResponse: (response) => this.receive(response),
-      onStopped: (problem) => {
-        this.forgetWorker();
-        this.publish({ type: "failed", requestId: null, problem });
-      },
+      onStopped: (problem) => this.stopped(problem),
     });
     const { unsaved } = this.saves;
     noteIndexClient.openBase(this.baseId, { connectionId, path, text, locale: getCurrentRegionalLocale(), rebuild, unsaved });
@@ -204,6 +207,12 @@ export class NotesBaseSource implements BaseDataSource {
   private receive(response: WorkerResponse): void {
     if (response.type === "cell-changed") {
       this.receiveCell(response);
+      return;
+    }
+    if (response.type === "failed" && response.problem.kind === "stopped") {
+      // The worker runs, but an error stopped its work for this base. It never answers the request with the error.
+      if (this.baseId !== null) noteIndexClient.closeBase(this.baseId);
+      this.stopped(response.problem);
       return;
     }
     if (response.type === "status") this.status = response;

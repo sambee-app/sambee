@@ -37,14 +37,15 @@ The engine is a changed copy of an MIT-licensed package. `bases/engine/README.md
 1. The page reads the `.base` file and sends its text to the worker.
 1. The worker finds the scope: the vault, or the folder of the base if there's no vault. It shows stored notes immediately and starts an update.
 1. The table asks for a view with a sort order, a search text, and the hidden columns. The rows still contain the hidden columns, because the row sheet shows them. Only the search ignores them.
-1. The worker sends the rows with a `revision`. If the table already has this revision, a new sort order or search sends only the order of the rows.
+1. The worker sends the rows with a `revision`. If the table already has this revision, a new sort order or search sends only the order of the rows. Two sessions never use the same revision, because the table can still show rows from before a restart of the worker.
 
 Keep these rules:
 
 - **Rows move only if the user causes it.** After the first key press or click in the table, new results wait for **Update**.
 - During the first reading, results come early and are marked with `early`. The table then puts new values into the rows that it shows. Otherwise, a user who starts to work early would see empty cells.
 - An expression can run without an end. The worker reports each expression before it starts. If the answer takes too long, the page stops the worker, names the expression, and starts a new worker.
-- After a restart, `notesBaseSource.ts` opens the base again and sends all edits that aren't saved.
+- After a restart, `notesBaseSource.ts` opens the base again and sends all edits that aren't saved. It does the same if an error stops the work for one base, because this session never answers the request with the error.
+- Identify a group by its `id`, not by its value. Different groups can show the same value, for example two times in the same minute.
 
 ## Column Widths
 
@@ -60,16 +61,16 @@ Keep these rules:
 
 "Changed" and "saved" are separate. The worker changes its data and answers immediately. The page saves in the background.
 
-1. The table sends `edit-cell` with the old and the new value.
-1. The worker keeps the new value in `UnsavedProperties`, so that a later update can't hide it. It answers with all rows, groups, and summaries that changed.
+1. The table sends `edit-cell` with the new value and the value from the start of the edit. The row can get a value from another program while the editor is open, and the user doesn't see it.
+1. The worker compares the start value with the note in memory. If it's different, the user decides. The worker keeps the new value in `UnsavedProperties`, so that a later update can't hide it. It answers with all rows, groups, and summaries that changed.
 1. `CellSaves` runs one save after another. If the user changes a cell again while its save waits, only the last value is written.
 1. `writeNoteProperty.ts` gets the edit lock, reads the note, and compares the property with the expected value. If it's different, the user decides.
 1. It changes only the affected lines with `editProperties.ts`, and writes with the revision of the note. If another program changed the note in the meantime, it starts again with the read, three times at most.
-1. The worker reads the note again.
+1. The worker reads the note again. The session then takes only this note from the index, because the index misses other notes during **Refresh all notes**. If the read fails, the session keeps the saved value until the index has a new version of the note.
 
-Undo uses the same steps. `CellSaves` keeps the original text of the property, so that undo also restores quotes, comments, and the alias of a link.
+Undo uses the same steps, but compares the note with the value that the undone edit wrote. An edit that the user gave up was never in the note, so undo skips it. `CellSaves` keeps the original text of the property, so that undo also restores quotes, comments, and the alias of a link.
 
-**Never write a value that the user didn't edit.** A cell shows only a part of some values, for example the alias of a link. If the user saves the same text again, the note must stay as it is.
+**Never write a value that the user didn't edit.** A cell shows only a part of some values, for example the alias of a link. If the user saves the same text again, the note must stay as it is. A cell also doesn't show invalid tags. `toRawValue` keeps them when the user changes the other tags.
 
 ## Open a Note and Return
 
