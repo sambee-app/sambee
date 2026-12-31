@@ -12,14 +12,19 @@ Sambee fits the columns to your window if possible, and shortens a few very long
 
 Sorting, searching, hiding columns, and changing their widths never changes the base. **Reset view** brings back the saved view.
 
-When you open a note from the table and close it, you return to the same row. If you changed the note, the table shows the new values.
+When you open a note from the table and close it, you return to the same row. If you changed the note, the table shows the new values. The same applies if you change the base itself with **Open as text** in **More actions**.
 
 ### Which Notes a Base Contains
 
 - In an Obsidian vault, a base can use all notes of the vault. The filters of the base decide which ones you see.
 - Outside a vault, a base uses the notes in its own folder and in the folders below.
 
-When you open a base for the first time, Sambee reads all these notes. Rows appear while this continues. After that, the base opens immediately, and Sambee reads only new and changed notes. To see changes that other programs make while the table is open, press <kbd>Ctrl</kbd> + <kbd>R</kbd>.
+When you open a base for the first time, Sambee reads all these notes. Rows appear while this continues. After that, the base opens immediately, and Sambee reads only new and changed notes.
+
+If another program changes notes while the table is open, choose one of these commands in **More actions**:
+
+- **Refresh changed notes** (<kbd>Ctrl</kbd> + <kbd>R</kbd>) is quick and nearly always sufficient. Sambee finds changed notes by their size and modification time.
+- **Refresh all notes** takes longer, because Sambee reads every note again. Use it if the table still shows an old value. Some programs change a note but keep its modification time.
 
 ## Change Properties in the Table
 
@@ -57,7 +62,7 @@ Filters, formulas, groups, sort order, and summaries follow the same rules as in
 - Views that use `file.backlinks` don't open.
 - If a view is sorted or grouped by a formula that isn't a column, Sambee uses this formula. Obsidian ignores it.
 - Sambee doesn't show bases that are embedded in a note.
-- To change views, filters, or formulas, choose **Open as text** in **More actions**, or use Obsidian.
+- To change views, filters, or formulas, choose **Open as text**, or use Obsidian.
 
 ## Limits
 

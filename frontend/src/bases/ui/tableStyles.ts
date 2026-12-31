@@ -126,13 +126,13 @@ export function getBaseTableStyles(theme: Theme, themeConfig: ThemeConfig): Syst
       gap: `${BASE_TABLE.SORT_GAP_PX}px`,
       cursor: "pointer",
     },
-    // The name of a column has the same alignment as its cells. The sort arrow is always at the end.
+    // All headers start at the same position, also above numbers and checkboxes. Only then, the sort arrow at the end
+    // never moves the name of a column.
     "& .base-heading": {
       flex: 1,
       minWidth: 0,
       display: "flex",
       alignItems: "center",
-      justifyContent: "inherit",
       gap: `${BASE_TABLE.HEADER_ICON_GAP_PX}px`,
     },
     "& .base-column-icon": { flexShrink: 0, fontSize: BASE_TABLE.HEADER_ICON_PX, opacity: 0.8 },

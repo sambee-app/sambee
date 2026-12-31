@@ -59,6 +59,8 @@ const NO_HIDDEN_COLUMNS: ReadonlySet<string> = new Set();
 const NO_ORDER = new Uint32Array();
 const CELL_FONT = "14px";
 const HEADING_FONT = "600 13px";
+/** On phones, a long name becomes shorter. Otherwise, it would push the other items of the bar to a second line. */
+const COMPACT_VIEW_NAME_SX = { flex: "1 1 0", minWidth: 96, maxWidth: "max-content" };
 
 /** Everything that the user sees in the table. With it, the table looks the same when the user returns from a note. */
 export interface BaseViewMemory {
@@ -219,10 +221,13 @@ export function BaseView({
     if (hasTable) tableRef.current?.focus();
   }, [hasTable]);
 
-  // A new order can move the current line, or remove it. Then the nearest line becomes the current one.
+  // A new order can move the current line, or remove it. Then the nearest line becomes the current one. After a change of
+  // the base file, the same is true for the columns.
   // biome-ignore lint/correctness/useExhaustiveDependencies: Only a new order moves the current cell.
   useEffect(() => {
-    setActive((current) => {
+    setActive((position) => {
+      const lastColumn = columns.length > 0 ? columns.length - 1 : position.column;
+      const current = { ...position, column: Math.min(position.column, lastColumn) };
       if (current.item === HEADER_ITEM) return current;
       if (activeIdentity.current === null) return { ...current, item: firstRowItem(items) };
       const item = items.findIndex((value) => itemIdentity(value, rows, result?.groups ?? null) === activeIdentity.current);
@@ -350,9 +355,15 @@ export function BaseView({
     focusTable();
   };
 
+  const refreshShortcut: KeyboardShortcut = {
+    ...BROWSER_SHORTCUTS.REFRESH,
+    description: t("bases.actions.refresh"),
+    allowInInput: true,
+    handler: data.refresh,
+  };
   const shortcuts: KeyboardShortcut[] = [
     { ...COMMON_SHORTCUTS.SEARCH, handler: openSearch },
-    { ...BROWSER_SHORTCUTS.REFRESH, allowInInput: true, handler: data.refresh },
+    refreshShortcut,
     { ...VIEWER_SHORTCUTS.COMMAND_PALETTE, allowInInput: true, handler: () => setShowCommands(true) },
     { ...BROWSER_SHORTCUTS.SHOW_HELP, handler: () => setShowHelp(true) },
     { ...BROWSER_SHORTCUTS.SHOW_HELP_ALTERNATE, allowInInput: true, handler: () => setShowHelp(true) },
@@ -361,7 +372,6 @@ export function BaseView({
   useKeyboardShortcuts({ shortcuts, active: sheetRowId === null });
 
   const groupKeys = result?.groups?.map((group) => groupKey(group.value)) ?? [];
-  const refreshAction: ViewerToolbarAction = { id: "refresh", label: t("bases.refresh"), icon: <Refresh />, onClick: data.refresh };
   const menuActions: ViewerToolbarAction[] = [
     ...(groupKeys.length > 0
       ? [
@@ -379,7 +389,20 @@ export function BaseView({
           },
         ]
       : []),
-    { id: "rebuild", label: t("bases.actions.rebuild"), icon: <RestartAlt />, onClick: data.rebuild },
+    {
+      id: refreshShortcut.id,
+      label: refreshShortcut.description,
+      title: withShortcut(refreshShortcut),
+      icon: <Refresh />,
+      onClick: data.refresh,
+    },
+    {
+      id: "rebuild",
+      label: t("bases.actions.rebuild"),
+      title: t("bases.actions.rebuildHint"),
+      icon: <RestartAlt />,
+      onClick: data.rebuild,
+    },
     ...(onOpenAsText ? [{ id: "open-as-text", label: t("bases.actions.openAsText"), icon: <Article />, onClick: onOpenAsText }] : []),
   ];
   const helpLabel = t("fileBrowser.chrome.helpMenu.keyboardShortcuts");
@@ -450,30 +473,19 @@ export function BaseView({
         toolbarBackground={toolbarBg}
         toolbarText={toolbarText}
         toolbarAccessory={
-          <>
-            <IconButton
-              color="inherit"
-              onClick={() => (searchOpen ? closeSearch() : openSearch())}
-              aria-label={t("common.search.action")}
-              aria-expanded={searchOpen}
-              title={withShortcut(COMMON_SHORTCUTS.SEARCH)}
-            >
-              <Search />
-            </IconButton>
-            <IconButton
-              color="inherit"
-              onClick={data.refresh}
-              aria-label={t("bases.refresh")}
-              title={withShortcut(BROWSER_SHORTCUTS.REFRESH)}
-            >
-              <Refresh />
-            </IconButton>
-          </>
+          <IconButton
+            color="inherit"
+            onClick={() => (searchOpen ? closeSearch() : openSearch())}
+            aria-label={t("common.search.action")}
+            aria-expanded={searchOpen}
+            title={withShortcut(COMMON_SHORTCUTS.SEARCH)}
+          >
+            <Search />
+          </IconButton>
         }
         desktopActions={{ menu: [...menuActions, helpAction] }}
         phoneActions={[
           { id: "search", label: t("common.search.action"), icon: <Search />, onClick: openSearch, opens: "find" },
-          refreshAction,
           ...menuActions,
         ]}
       />
@@ -490,28 +502,43 @@ export function BaseView({
           flexShrink: 0,
         })}
       >
+        {/* The order is the same as in Obsidian: the view and its results at the start, and the controls at the end. */}
         {base && activeView && (
-          <BaseViewMenu
-            views={base.views}
-            activeId={activeViewId}
-            isPhone={isPhone}
-            isTouch={isTouch}
-            onChange={changeView}
-            onClosed={focusTable}
+          <Box sx={{ display: "flex", minWidth: 0, ...(isPhone && COMPACT_VIEW_NAME_SX) }}>
+            <BaseViewMenu
+              views={base.views}
+              activeId={activeViewId}
+              isPhone={isPhone}
+              isTouch={isTouch}
+              onChange={changeView}
+              onClosed={focusTable}
+            />
+          </Box>
+        )}
+        <Typography variant="body2" noWrap title={statusText} sx={{ flexShrink: 1, minWidth: 0, fontVariantNumeric: "tabular-nums" }}>
+          {statusText}
+        </Typography>
+        {showLoading && !progressText && (
+          <CircularProgress
+            size={16}
+            aria-label={t("bases.updating")}
+            sx={{ flexShrink: 0, "@media (prefers-reduced-motion: reduce)": { "&, & .MuiCircularProgress-circle": { animation: "none" } } }}
           />
         )}
-        {view && (
-          <BaseColumnMenu
-            columns={allColumns}
-            hidden={hiddenColumns}
-            open={columnMenuOpen}
-            isPhone={isPhone}
-            isTouch={isTouch}
-            onOpenChange={setColumnMenuOpen}
-            onChange={changeHiddenColumns}
-            onClosed={focusTable}
-          />
-        )}
+        {view && status && <BaseNotices status={status} otherLayout={view.settings.otherLayout} isPhone={isPhone} isTouch={isTouch} />}
+        <Typography
+          role="status"
+          variant="body2"
+          noWrap={!isPhone}
+          title={message}
+          sx={{
+            flex: 1,
+            minWidth: 0,
+            ...(isPhone && (message ? { order: 1, flex: "1 0 100%", pb: 0.5 } : showSaving ? {} : visuallyHidden)),
+          }}
+        >
+          {message || (showSaving ? t("bases.edit.saving") : "")}
+        </Typography>
         {message ? null : failedEdits.length > 0 ? (
           <BaseSaveNotice
             failed={failedEdits}
@@ -540,19 +567,22 @@ export function BaseView({
             isTouch={isTouch}
           />
         )}
-        <Typography
-          role="status"
-          variant="body2"
-          noWrap={!isPhone}
-          title={message}
-          sx={{
-            flex: 1,
-            minWidth: 0,
-            ...(isPhone && (message ? { order: 1, flex: "1 0 100%", pb: 0.5 } : showSaving ? {} : visuallyHidden)),
-          }}
-        >
-          {message || (showSaving ? t("bases.edit.saving") : "")}
-        </Typography>
+        {/* Reset view is first, so that the other controls stay in place when it appears. */}
+        <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexShrink: 0, marginInlineStart: "auto" }}>
+          {isChanged && view && <BaseResetButton isPhone={isPhone} isTouch={isTouch} onClick={resetView} />}
+          {view && (
+            <BaseColumnMenu
+              columns={allColumns}
+              hidden={hiddenColumns}
+              open={columnMenuOpen}
+              isPhone={isPhone}
+              isTouch={isTouch}
+              onOpenChange={setColumnMenuOpen}
+              onChange={changeHiddenColumns}
+              onClosed={focusTable}
+            />
+          )}
+        </Box>
         {searchOpen && (
           <BaseSearchField
             inputRef={searchRef}
@@ -564,18 +594,6 @@ export function BaseView({
             onLeave={focusTable}
           />
         )}
-        {isChanged && view && <BaseResetButton isPhone={isPhone} isTouch={isTouch} onClick={resetView} />}
-        {showLoading && !progressText && (
-          <CircularProgress
-            size={16}
-            aria-label={t("bases.updating")}
-            sx={{ flexShrink: 0, "@media (prefers-reduced-motion: reduce)": { "&, & .MuiCircularProgress-circle": { animation: "none" } } }}
-          />
-        )}
-        {view && status && <BaseNotices status={status} otherLayout={view.settings.otherLayout} isPhone={isPhone} isTouch={isTouch} />}
-        <Typography variant="body2" noWrap title={statusText} sx={{ flexShrink: 1, minWidth: 0, fontVariantNumeric: "tabular-nums" }}>
-          {statusText}
-        </Typography>
         {/* The table shows the new value, so a visible message for each save is not necessary. */}
         <Box role="status" sx={visuallyHidden}>
           {savedMessage}

@@ -64,7 +64,7 @@ An update does these steps:
 
 After a save or a deletion in Sambee, the worker reads this one note again (`noteIndexClient.noteChanged`). If the note doesn't exist now, it removes the record.
 
-A base can use a folder without a vault. Such a folder is a scope like a vault, with its own entries. **Read all notes again** in a base deletes its stored records, and then reads all notes.
+A base can use a folder without a vault. Such a folder is a scope like a vault, with its own entries. **Refresh all notes** in a base deletes its stored records, and then reads all notes. This is necessary only if a program changed a note but kept its size and modified time.
 
 | Event | Stored data |
 |---|---|

@@ -39,6 +39,8 @@ export class NotesBaseSource implements BaseDataSource {
   /** Edits by request ID. The worker did not answer them yet, so their saves do not exist yet. */
   private readonly unanswered = new Map<number, CellEdit>();
   private readonly waitingForAnswer: (() => void)[] = [];
+  /** The next table must read the base again: the user changed its text, or the worker could not show it. */
+  private isOutdated = false;
   private disposed = false;
 
   constructor(
@@ -90,6 +92,7 @@ export class NotesBaseSource implements BaseDataSource {
         // The table is visible again. The notes in memory are current.
         this.publish(this.base);
         if (this.status) this.publish(this.status);
+        if (this.isOutdated) void this.load({ rebuild: false });
         return;
       case "refresh":
         return void this.load({ rebuild: false });
@@ -113,6 +116,11 @@ export class NotesBaseSource implements BaseDataSource {
         // Until the base is open, the edit waits.
         if (this.base) this.postToWorker(request);
     }
+  }
+
+  /** The user changed the text of the base while no table was visible. */
+  fileChanged(): void {
+    this.isOutdated = true;
   }
 
   restart(): void {
@@ -181,6 +189,7 @@ export class NotesBaseSource implements BaseDataSource {
       return;
     }
     if (signal.aborted || this.disposed) return;
+    this.isOutdated = false;
     this.baseId ??= noteIndexClient.addBase({
       onResponse: (response) => this.receive(response),
       onStopped: (problem) => {
@@ -199,6 +208,8 @@ export class NotesBaseSource implements BaseDataSource {
     }
     if (response.type === "status") this.status = response;
     else if (response.type === "cell-save-failed") this.answered(response.requestIds);
+    // For example, the text of the base contains an error. Then the worker does not answer the queries of a new table.
+    else if (response.type === "failed" && response.requestId === null) this.isOutdated = true;
     const isOpened = response.type === "base" && this.base === null;
     if (response.type === "base") this.base = response;
     this.publish(response);

@@ -107,6 +107,33 @@ it("reads the base, and shows the same base again without a request after a retu
   expect(worker.readText).toHaveBeenCalledTimes(1);
 });
 
+it("shows the known table, and then reads the base again if the user changed its text", async () => {
+  await openBase();
+  source.fileChanged();
+  worker.readText.mockResolvedValue({ text: "views: [new]" });
+  responses.length = 0;
+  source.post({ type: "open" });
+  expect(responses.map(({ type }) => type)).toEqual(["base"]);
+  await nextTasks();
+  expect(openedBases().at(-1)).toMatchObject({ baseId: 1, base: { text: "views: [new]", rebuild: false } });
+
+  source.post({ type: "open" });
+  await nextTasks();
+  expect(openedBases()).toHaveLength(2);
+});
+
+it("reads the base again if the worker could not show it, because the worker then ignores queries", async () => {
+  await openBase();
+  listener().onResponse({ type: "failed", requestId: 7, problem: { kind: "stopped" } });
+  source.post({ type: "open" });
+  await nextTasks();
+  expect(openedBases()).toHaveLength(1);
+  listener().onResponse({ type: "failed", requestId: null, problem: { kind: "stopped" } });
+  source.post({ type: "open" });
+  await nextTasks();
+  expect(openedBases()).toHaveLength(2);
+});
+
 it("reads the base again with each refresh, because another program can change it", async () => {
   await openBase();
   worker.readText.mockResolvedValue({ text: "views: [new]" });

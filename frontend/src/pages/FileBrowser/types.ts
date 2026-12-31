@@ -73,7 +73,7 @@ export interface ViewerOrigin {
   isSearch: boolean;
   /** Set only if the file was opened from a result of this search. */
   searchSessionId?: string;
-  /** The base with the note or the link that opened this file. Close returns to it. Links from note to note keep it. */
+  /** The base that opened this file, or that the user sees as text now. Close returns to it. Links from note to note keep it. */
   base?: { connectionId: string; path: string };
 }
 

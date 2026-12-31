@@ -402,11 +402,13 @@ export function useWorkspaceNavigation({
     navigateRoute({ ...route, viewer: returnTarget ?? undefined }, { replace: options?.replace, flushSync: true });
   };
 
-  /** A file that a base opens gets the base as return target. All other files keep the origin of the current file. */
-  const originOfLinkedFile = (connectionId: string, path: string): ViewerOrigin | undefined => {
+  /**
+   * A file that a base opens gets the base as return target, also if it is the base itself as text. All other files keep
+   * the origin of the current file.
+   */
+  const originOfLinkedFile = (): ViewerOrigin | undefined => {
     const base = viewer?.viewerId === "base" ? resolveBrowseRouteTarget(viewer.file, connections) : null;
-    // Another viewer for the same file replaces the base.
-    if (!viewer || !base || (base.connectionId === connectionId && base.path === path)) return undefined;
+    if (!viewer || !base) return undefined;
     const pane = panes.current[viewer.paneId];
     const tabId = pane.selectedTabIdRef.current;
     // After a reload, the base has no origin.
@@ -491,7 +493,7 @@ export function useWorkspaceNavigation({
         document: loaded.document,
         ...panes.current[viewer.paneId].resolveViewerSource({ connectionId, path, viewerId }, viewerOrigin),
       };
-      const origin = originOfLinkedFile(connectionId, path);
+      const origin = originOfLinkedFile();
       if (info || origin) pendingViewer.current = { identity: getViewerIdentity(next), info, origin };
       navigateRoute({ ...route, viewer: next, settings: undefined }, { heading });
     },

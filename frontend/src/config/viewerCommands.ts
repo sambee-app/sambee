@@ -81,15 +81,13 @@ export function getViewerCommands(shortcuts: readonly KeyboardShortcut[], otherC
   const commands: ViewerCommand[] = [...otherCommands];
   for (const { id, keywords } of COMMAND_SHORTCUTS) {
     const shortcut = enabled.find((candidate) => candidate.id === id);
-    // Two keys can do the same, for example show the help.
-    if (!shortcut || commands.some((command) => command.title === shortcut.description)) continue;
-    commands.push({
-      id,
-      title: shortcut.description,
-      keywords,
-      shortcutLabel: formatShortcut(shortcut),
-      run: () => shortcut.handler(),
-    });
+    if (!shortcut) continue;
+    const shortcutLabel = formatShortcut(shortcut);
+    const known = commands.findIndex((command) => command.title === shortcut.description);
+    const command = commands[known];
+    if (!command) commands.push({ id, title: shortcut.description, keywords, shortcutLabel, run: () => shortcut.handler() });
+    // An action of the menu can also have a key. Two keys can do the same, for example show the help. Then the first one stays.
+    else if (!command.shortcutLabel) commands[known] = { keywords, ...command, shortcutLabel };
   }
   return commands;
 }

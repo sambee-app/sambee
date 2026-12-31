@@ -1,6 +1,6 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { keepBase } from "../../bases/keptBase";
+import { keepBase, textFileSaved } from "../../bases/keptBase";
 import type { NotesBaseSource } from "../../bases/notesBaseSource";
 import type { LinkedFile, ViewerNavigation } from "../../hooks/useRoutedViewerEditing";
 import api from "../../services/api";
@@ -12,7 +12,7 @@ import type { ViewerComponentProps } from "../../utils/FileTypeRegistry";
 import { mockDirectoryListing, renderBrowserAndFlush } from "./FileBrowser.test.utils";
 
 /** One entry for each source that a base viewer created. */
-const { sources } = vi.hoisted(() => ({ sources: [] as { dispose: () => void }[] }));
+const { sources } = vi.hoisted(() => ({ sources: [] as { dispose: () => void; fileChanged: () => void }[] }));
 
 vi.mock("../../services/api");
 vi.mock("@tanstack/react-virtual", () => import("../../__mocks__/@tanstack/react-virtual"));
@@ -52,7 +52,7 @@ vi.mock("../../components/Viewer/BaseViewer", () => {
   return {
     default: (props: ViewerComponentProps) => {
       keepBase({ connectionId: props.connectionId, path: props.path }, () => {
-        const source = { dispose: vi.fn() };
+        const source = { dispose: vi.fn(), fileChanged: vi.fn() };
         sources.push(source);
         return source as unknown as NotesBaseSource;
       });
@@ -162,14 +162,28 @@ describe("a note that a base opened", () => {
     expect(sources).toHaveLength(1);
   });
 
-  it("closes to the file list if the base shows its text, or after a direct link to the note", async () => {
-    const { router } = await renderBrowserAndFlush(DIRECTORY);
+  it("returns from the text of the base to the same table, and then to the file list", async () => {
+    await renderBrowserAndFlush(DIRECTORY);
     await click(/file: projects\.base/i);
     await click("Open Projects.base");
     await expectViewer("text", "Projects.base");
-    expect(sources[0]?.dispose).toHaveBeenCalledTimes(1);
+    // The table reads the base again only if the user saved this file.
+    textFileSaved({ connectionId: "conn-1", path: "Other.base" });
+    expect(sources[0]?.fileChanged).not.toHaveBeenCalled();
+    textFileSaved({ connectionId: "conn-1", path: "Projects.base" });
+    expect(sources[0]?.fileChanged).toHaveBeenCalledOnce();
+
+    await click("Close viewer");
+    await expectViewer("base", "Projects.base");
+    expect(sources).toHaveLength(1);
+    expect(sources[0]?.dispose).not.toHaveBeenCalled();
     await click("Close viewer");
     await expectFileList();
+    expect(sources[0]?.dispose).toHaveBeenCalledTimes(1);
+  });
+
+  it("closes to the file list after a direct link to the note", async () => {
+    const { router } = await renderBrowserAndFlush(DIRECTORY);
     await act(() => router.navigate("?file=smb%2Ftest-server-1%2FFirst.md&viewer=markdown"));
     await expectViewer("note", "First.md");
     await click("Close viewer");

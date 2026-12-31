@@ -76,6 +76,8 @@ Undo uses the same steps. `CellSaves` keeps the original text of the property, s
 
 If the viewer saves a note, call `noteIndexClient.noteChanged`. The table then shows the new values on return.
 
+**Open as text** works in the same way: the base is its own return target. After a save, `TextEditor` calls `textFileSaved`, so that `NotesBaseSource` reads the base again when the table returns. It also reads the base again if the worker reported an error, because the worker then doesn't answer queries.
+
 `useUnsavedCellsGuard.ts` blocks navigation while a save runs, and asks the user if a save failed.
 
 ## Where Bases Aren't Available

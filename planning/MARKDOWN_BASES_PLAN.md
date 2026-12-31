@@ -185,9 +185,9 @@ If an update stops, the saved records stay. The next update continues from there
 
 **After a save in Sambee:** when the Markdown or text editor saves a note, read this one note again and replace its record in each cached scope that contains it. It goes before the next read request of a running update. If this read fails, the next update corrects the record. Changes by other users, other programs, or another browser appear with the next update.
 
-**When an update starts:** when a base opens, with **Refresh**, and for [tag suggestions](#tag-suggestions). A return from a note does not start one. The worker keeps the records of the base in memory while the user reads a note from it.
+**When an update starts:** when a base opens, with **Refresh**, and for [tag suggestions](#tag-suggestions). A return from a note does not start one. A return from the text of the base starts one only if the user saved the text. The worker keeps the records of the base in memory while the user reads a note from it.
 
-**Rebuild:** a program can change a note and keep its size and modified time. This is rare. **Rebuild** in the More menu deletes the data of the scope and reads all notes again.
+**Rebuild:** a program can change a note and keep its size and modified time. This is rare. **Rebuild** in the More menu deletes the data of the scope and reads all notes again. The names in the menu explain the difference: **Refresh changed notes** and **Refresh all notes (slower)**.
 
 | Event | Cache |
 |---|---|
@@ -246,8 +246,8 @@ In the editor, use the existing completion in [buildMarkdownAutocomplete.ts](../
 
 ```text
 +--------------------------------------------------------------------------+
-| Projects                       [Search] [Refresh] [Edit view] [...] [X]  |
-| [View: Active v] [Columns v]                               42 results    |
+| Projects                                 [Search] [Edit view] [...] [X]  |
+| [View: Active v] 42 results                                [Columns v]   |
 +------------------------+-------------+--------------+--------------------+
 | Name                 ^ | Status      | Due          | Tags               |
 +------------------------+-------------+--------------+--------------------+
@@ -260,7 +260,7 @@ In the editor, use the existing completion in [buildMarkdownAutocomplete.ts](../
 +--------------------------------------------------------------------------+
 ```
 
-- The first bar is the shared viewer toolbar. The second bar has the view switcher, the **Columns** button, and the result count.
+- The first bar is the shared viewer toolbar. The second bar has the same order as in Obsidian: the view switcher and the result count at the start, and the controls at the end (**Columns**, then the search field). **Reset view** appears before **Columns**, so that **Columns** stays in place. Stage D adds **Sort**, **Group**, and **Filter** before **Columns**.
 - The view switcher shows the word "View:" (not on phones) and the name of the view. If the base has only one view, it is text and not a button. The commands (`Ctrl+P`) also contain the views and **Columns**.
 - **Edit view** changes the base, not the notes. During the change, **Save** replaces it, as in the Markdown viewer. The second bar then also shows **Sort**, **Group**, and **Filter**, and **Columns** changes the base.
 - The header, the group title, the first column, and the summary row stay visible during scrolling.
@@ -282,7 +282,8 @@ In the editor, use the existing completion in [buildMarkdownAutocomplete.ts](../
 | Formula error | Start | Short "Error" label. The details name the formula and the cause. |
 
 - Each header has an icon for the type, as in Obsidian: file, formula, text, number, date, checkbox, list, tags, or link. The properties list of the Markdown preview uses the same icons.
-- The sort arrow is a small chevron at the end of the header. If several columns are sorted, the arrow also has a number. The width of a column always includes the space for the arrow, so sorting never cuts the name of a column.
+- All headers are aligned at the start, also above numbers and checkboxes.
+- The sort arrow is a small chevron at the end of the header. If several columns are sorted, the arrow also has a number. The width of a column always includes the space for the arrow, so sorting never moves a column and never cuts its name. This costs only 4 px for each column, because most of the arrow is in the padding of the cell. In Obsidian, the column becomes wider when the user sorts it.
 - **Columns** shows and hides columns, also with **Hide column** in the column menu. The name is always visible, because it opens the note.
 - Use the width from the base. Otherwise use the [automatic widths](#automatic-column-widths), then keep them.
 - Drag the edge of a header to resize. Double-click the edge to fit the content.
@@ -796,6 +797,10 @@ These parts are different from the text above:
 | It was not clear that the button with the name of the view opens a list of views. | The button has a table icon and the word "View:". See [Layout](#layout). |
 | The table shows all columns of the view, as Obsidian does, and often scrolls sideways. | Two changes: the **Columns** button, and [automatic column widths](#automatic-column-widths). In the recipe vault, the view with 11 columns needs 1,425 px instead of 1,947 px. The other views fit into 1,280 px. |
 | The headers had no icons, and the sort arrow used much space. | Icons as in Obsidian, and a small chevron at the end of the header |
+| The order of the items above the table was different from Obsidian. | The same order as in Obsidian. See [Layout](#layout). |
+| Headers of numbers and checkboxes had a different alignment, and moved when the sort arrow appeared. | All headers are aligned at the start and never move. |
+| After **Open as text**, `Esc` closed the base. | `Esc`, **Close**, and Back return to the same table. If the user saved the text, the table shows the changes. |
+| **Refresh** had its own button with the tooltip "Refresh file list". The difference to **Read all notes again** was not clear. | Both commands are in the More menu: **Refresh changed notes** and **Refresh all notes (slower)**. A base always updates when it opens, so a button is not necessary. |
 
 The user approved that stage D saves the selection of the columns in the base and adds other properties as columns. Until then, the selection is temporary.
 

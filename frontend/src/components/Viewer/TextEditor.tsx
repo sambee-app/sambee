@@ -3,6 +3,7 @@ import { Alert, Box, Button, CircularProgress, Dialog, useMediaQuery, useTheme }
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { useTranslation } from "react-i18next";
+import { textFileSaved } from "../../bases/keptBase";
 import { noteIndexClient } from "../../bases/noteIndexClient";
 import { BROWSER_SHORTCUTS, CODEMIRROR_EDITOR_SHORTCUTS, COMMON_SHORTCUTS, VIEWER_SHORTCUTS } from "../../config/keyboardShortcuts";
 import { checkIsTransientError, getTransientErrorMessage, useApiRetry } from "../../hooks/useApiRetry";
@@ -791,6 +792,7 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
         }
         fileRevision.current = outcome.revision;
         noteIndexClient.noteChanged({ connectionId, path });
+        textFileSaved({ connectionId, path });
         const hasNewerEdits = getEditGeneration() !== saveGeneration && editor.getCanonicalText() !== savedContent;
         setContent(savedContent);
         setShareRevision((revision) => revision + 1);

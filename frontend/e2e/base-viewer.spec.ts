@@ -215,6 +215,60 @@ test.describe("Base viewer", () => {
     await expect(page.getByRole("button", { name: `File: ${BASE}`, exact: true })).toBeVisible();
   });
 
+  test("returns from the text of the base to the same view, and shows the changes of the user", async ({ page }) => {
+    const server = await openBase(page);
+    await page.getByRole("button", { name: "View: All" }).click();
+    await page.getByRole("menuitem", { name: "Open" }).click();
+    await expect(names(page)).toHaveText(["Alpha"]);
+    const editor = page.getByRole("textbox", { name: "Text editor", exact: true });
+    const openAsText = async () => {
+      await page.getByRole("button", { name: "More actions" }).click();
+      await page.getByRole("menuitem", { name: "Open as text" }).click();
+      await expect(editor).toContainText("views:");
+    };
+    /** Replaces the complete text in the editor, and returns to the table. */
+    const save = async (text: string) => {
+      await expect(editor).toHaveAttribute("contenteditable", "true");
+      await editor.fill(text);
+      await page.keyboard.press("Control+s");
+      await expect.poll(() => server.files.get(BASE)).toBe(text);
+      await expect(page.getByLabel("Unsaved changes")).toBeHidden();
+      await page.keyboard.press("Escape");
+      await expect(editor).toBeHidden();
+    };
+
+    await openAsText();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("grid")).toBeFocused();
+    await expect(page.getByRole("button", { name: "View: Open" })).toBeVisible();
+    await expect(names(page)).toHaveText(["Alpha"]);
+    await expect(page.getByRole("columnheader")).toHaveCount(2);
+
+    await openAsText();
+    const changed = BASE_TEXT.replace("order: [file.name, status]\n", "order: [file.name, status, budget]\n");
+    await save(changed);
+    await expect(page.getByRole("columnheader")).toHaveCount(3);
+    await expect(page.getByRole("button", { name: "View: Open" })).toBeVisible();
+
+    await openAsText();
+    await save(`${changed}views:\n`);
+    const problem = page.getByRole("alert");
+    await expect(problem).toBeVisible();
+    // Without a change, the return explains the error again.
+    await openAsText();
+    await page.keyboard.press("Escape");
+    await expect(editor).toBeHidden();
+    await expect(problem).toBeVisible();
+
+    await openAsText();
+    await save(BASE_TEXT);
+    await expect(page.getByRole("columnheader")).toHaveCount(2);
+    await expect(problem).toBeHidden();
+    await page.getByRole("grid").press("Escape");
+    await expect(page.getByRole("grid")).toBeHidden();
+    await expect(page).toHaveURL(new RegExp(`${FILE_LIST}$`));
+  });
+
   test("shows the values of the notes as soon as Sambee read them, also if the user already works in the table", async ({ page }) => {
     const server = await startBase(page);
     await page.keyboard.press("ArrowDown");

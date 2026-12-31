@@ -135,6 +135,12 @@ async function hideColumn(user: ReturnType<typeof userEvent.setup>, name: string
   await waitFor(() => expect(screen.queryByRole("menu")).not.toBeInTheDocument());
 }
 
+/** Chooses an action in the menu of the toolbar. */
+async function chooseAction(user: ReturnType<typeof userEvent.setup>, name: string) {
+  await user.click(screen.getByRole("button", { name: "More actions" }));
+  await user.click(await screen.findByRole("menuitem", { name }));
+}
+
 describe("BaseView", () => {
   beforeEach(() => {
     // jsdom has no layout, so it cannot scroll.
@@ -201,7 +207,7 @@ describe("BaseView", () => {
     const user = userEvent.setup();
     const opened = () => source.requests.filter(({ type }) => type === "open").length;
     const before = opened();
-    await user.click(screen.getByRole("button", { name: "Refresh" }));
+    await chooseAction(user, "Refresh changed notes");
     expect(source.restart).toHaveBeenCalledOnce();
     expect(opened()).toBe(before + 1);
     expect(source.requests.some(({ type }) => type === "refresh")).toBe(false);
@@ -216,7 +222,7 @@ describe("BaseView", () => {
 
   it("keeps the rows and stops the progress indicator if a refresh fails", async () => {
     const { user, source, names } = open();
-    await user.click(screen.getByRole("button", { name: "Refresh" }));
+    await chooseAction(user, "Refresh changed notes");
     expect(await screen.findByRole("progressbar")).toBeInTheDocument();
     source.send({ type: "failed", requestId: null, problem: { kind: "file", reason: "connection" } });
     expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
@@ -579,12 +585,29 @@ describe("BaseView", () => {
     const onOpenAsText = vi.fn();
     const { user, source } = open({}, { onOpenAsText });
     fireEvent.keyDown(document.body, { key: "p", ctrlKey: true });
-    await user.type(await screen.findByRole("combobox", { name: "Search commands" }), "read all{Enter}");
+    await user.type(await screen.findByRole("combobox", { name: "Search commands" }), "refresh");
+    // The names explain the difference, and the first command also shows its key.
+    expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual([
+      expect.stringMatching(/^Refresh changed notes.*R$/),
+      "Refresh all notes (slower)",
+    ]);
+    await user.keyboard("{ArrowDown}{Enter}");
     await waitFor(() => expect(source.last("rebuild")).toBeDefined());
     await waitFor(() => expect(screen.queryByRole("combobox")).not.toBeInTheDocument());
     fireEvent.keyDown(document.body, { key: "p", ctrlKey: true });
     await user.type(await screen.findByRole("combobox", { name: "Search commands" }), "as text{Enter}");
     await waitFor(() => expect(onOpenAsText).toHaveBeenCalledOnce());
+  });
+
+  it("moves the current cell to the last column if the base has fewer columns after a refresh", () => {
+    const { source, current } = open();
+    fireEvent.click(screen.getByRole("columnheader", { name: /Score/ }));
+    expect(current()).toHaveTextContent("Score");
+    const rows = ROWS.map(({ id, cells }) => ({ id, cells: cells.slice(0, 2) }));
+    const settings = { columns: COLUMNS.slice(0, 2), rowHeight: "short", total: rows.length } as const;
+    source.answer({ data: { revision: 2, settings, rows } });
+    expect(headers()).toEqual(["Name", "Status"]);
+    expect(current()).toHaveTextContent("Status");
   });
 
   it("looks the same when the user returns from a note", async () => {

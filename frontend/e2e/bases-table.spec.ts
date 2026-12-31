@@ -174,7 +174,7 @@ test.describe("Bases table", () => {
     await expect(checkbox).toHaveAttribute("aria-label", before ?? "");
   });
 
-  test("never cuts the name of a sorted column", async ({ page }) => {
+  test("never cuts or moves the name of a sorted column", async ({ page }) => {
     const grid = await openTable(page, 200);
     // The outer header cells of a wide table are not in the page, so check the visible ones.
     const headers = grid.getByRole("columnheader");
@@ -185,13 +185,22 @@ test.describe("Bases table", () => {
           .filter((text) => text.scrollWidth > text.clientWidth)
           .map((text) => text.textContent)
       );
-    const box = (index: number) => headers.nth(index).boundingBox();
+    /** The start of each header and of the name in it. */
+    const positions = () =>
+      headers.evaluateAll((cells) =>
+        cells.map((cell) => {
+          const { left } = cell.getBoundingClientRect();
+          return { left, name: (cell.querySelector(".base-text")?.getBoundingClientRect().left ?? 0) - left };
+        })
+      );
+    const before = await positions();
     expect(await cutNames()).toEqual([]);
-    for (const index of [0, 1, 2]) {
-      const before = await box(index);
+    // Numbers and checkboxes have a different alignment, but their headers do not.
+    for (const { name } of before) expect(name).toBeCloseTo(before[0]?.name ?? 0, 1);
+    for (let index = 0; index < before.length; index += 1) {
       await headers.nth(index).click();
-      await expect(headers.nth(index)).toHaveAttribute("aria-sort", "ascending");
-      expect(await box(index)).toEqual(before);
+      await expect(headers.nth(index)).toHaveAttribute("aria-sort", /ascending|descending/);
+      expect(await positions()).toEqual(before);
       expect(await cutNames()).toEqual([]);
     }
   });
