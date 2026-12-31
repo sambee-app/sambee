@@ -184,6 +184,18 @@ jobs:
       if: steps.source-ci.outputs.backend != 'true'
       run: bash scripts/install-system-deps
 
+    # The bare Python image lacks tools that the repository script tests need. Keep
+    # the package list equal to the backend-test target in the Dockerfile. Install
+    # them here, not in a repository script, because this job can check out older
+    # reserved build sources that do not contain the script.
+    - name: Install backend test tools
+      if: steps.source-ci.outputs.backend != 'true'
+      run: |
+        apt-get update
+        apt-get install -y --no-install-recommends git jq
+        git --version
+        jq --version
+
     - name: Install backend test dependencies
       if: steps.source-ci.outputs.backend != 'true'
       run: python -m pip install --require-hashes -r backend/requirements-dev.lock.txt
