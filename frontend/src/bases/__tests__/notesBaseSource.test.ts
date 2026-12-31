@@ -95,50 +95,26 @@ beforeEach(() => {
   source.subscribe((response) => responses.push(response));
 });
 
-it("reads the base, and shows the same base again without a request after a return from a note", async () => {
+it("shows the known base immediately after a return from a note, and then looks for changes", async () => {
   await openBase();
   listener().onResponse({ type: "status", status: { complete: true } as never });
   expect(openedBases()).toMatchObject([{ base: { ...LOCATION, text: "views: []", rebuild: false, unsaved: [] } }]);
 
+  // The user or another program can change the base while the table is not visible.
+  worker.readText.mockResolvedValue({ text: "views: [new]" });
   const next: BaseResponse[] = [];
   source.subscribe((response) => next.push(response));
   source.post({ type: "open" });
   expect(next.map(({ type }) => type)).toEqual(["base", "status"]);
-  expect(worker.readText).toHaveBeenCalledTimes(1);
-});
-
-it("shows the known table, and then reads the base again if the user changed its text", async () => {
-  await openBase();
-  source.fileChanged();
-  worker.readText.mockResolvedValue({ text: "views: [new]" });
-  responses.length = 0;
-  source.post({ type: "open" });
-  expect(responses.map(({ type }) => type)).toEqual(["base"]);
   await nextTasks();
+  expect(openedBases()).toHaveLength(2);
   expect(openedBases().at(-1)).toMatchObject({ baseId: 1, base: { text: "views: [new]", rebuild: false } });
-
-  source.post({ type: "open" });
-  await nextTasks();
-  expect(openedBases()).toHaveLength(2);
 });
 
-it("reads the base again if the worker could not show it, because the worker then ignores queries", async () => {
-  await openBase();
-  const problem = { kind: "syntax", expression: "a ==" } as const;
-  listener().onResponse({ type: "failed", requestId: 7, problem });
-  source.post({ type: "open" });
-  await nextTasks();
-  expect(openedBases()).toHaveLength(1);
-  listener().onResponse({ type: "failed", requestId: null, problem });
-  source.post({ type: "open" });
-  await nextTasks();
-  expect(openedBases()).toHaveLength(2);
-});
-
-it("reads the base again with each refresh, because another program can change it", async () => {
+it.each(["check", "refresh"] as const)("reads the base again with each %s, because another program can change it", async (type) => {
   await openBase();
   worker.readText.mockResolvedValue({ text: "views: [new]" });
-  source.post({ type: "refresh" });
+  source.post({ type });
   await nextTasks();
   source.post({ type: "rebuild" });
   await nextTasks();

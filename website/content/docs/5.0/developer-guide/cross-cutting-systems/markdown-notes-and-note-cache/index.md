@@ -64,6 +64,8 @@ An update does these steps:
 1. Save the records after each read request, so that a stopped update continues there.
 1. Remove the records of missing files, but only after a complete list.
 
+An open base repeats the update [to find changes by other programs](../obsidian-bases/#changes-by-other-programs). Thus, `noteIndex.ts` saves the facts of all files only if they changed.
+
 After a save or a deletion in Sambee, the worker reads this one note again (`noteIndexClient.noteChanged`). If the note doesn't exist now, it removes the record.
 
 A base can use a folder without a vault. Such a folder is a scope like a vault, with its own entries. **Refresh all notes** in a base deletes its stored records, and then reads all notes. This is necessary only if a program changed a note but kept its size and modified time.

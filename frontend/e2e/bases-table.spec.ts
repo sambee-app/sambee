@@ -208,20 +208,55 @@ test.describe("Bases table", () => {
   test("never cuts the label of a summary, also in a narrow column", async ({ page }) => {
     await openTable(page, 200);
     // Not a locator by role: the column menu stays open after a step, and hides the table from the accessibility tree.
-    const labels = () =>
+    const labels = (line: string) =>
       page
-        .locator(".base-summary-label")
+        .locator(`${line} .base-summary-label`)
         .evaluateAll((elements) =>
           elements.map((element) => ({ text: element.textContent, isCut: element.scrollWidth > element.clientWidth }))
         );
-    const texts = async () => (await labels()).map(({ text }) => text);
+    /** The labels below the table. The titles of the groups must show the same ones. */
+    const texts = async () => {
+      const [table, groups] = [await labels(".base-summaries"), await labels(".base-group")];
+      expect([...table, ...groups].filter(({ isCut }) => isCut)).toEqual([]);
+      const shown = table.map(({ text }) => text);
+      expect([...new Set(groups.map(({ text }) => text))].sort()).toEqual([...shown].sort());
+      return shown;
+    };
     expect(await texts()).toEqual(["Earliest", "Checked", "Sum"]);
-    expect((await labels()).filter(({ isCut }) => isCut)).toEqual([]);
 
     await page.getByRole("columnheader", { name: "Done" }).click({ button: "right" });
     await page.getByRole("menuitem", { name: "Make narrower" }).click();
     await expect.poll(texts).toEqual(["Earliest", "Yes", "Sum"]);
-    expect((await labels()).filter(({ isCut }) => isCut)).toEqual([]);
+  });
+
+  test("has no gaps between the higher titles of groups and the rows, also after a group closes", async ({ page }) => {
+    const grid = await openTable(page, 50);
+    /** Space between the lines, and the heights of the titles. */
+    const layout = () =>
+      grid.locator(".base-body").evaluate((body) => {
+        const lines = [...body.children]
+          // The first title can stay below the header, over the rows.
+          .filter((line) => !line.classList.contains("base-group-sticky"))
+          .map((line) => ({ isGroup: line.classList.contains("base-group"), box: line.getBoundingClientRect() }))
+          .sort((left, right) => left.box.top - right.box.top);
+        return {
+          gaps: lines.slice(1).filter(({ box }, index) => Math.abs(box.top - (lines[index]?.box.bottom ?? 0)) > 0.5).length,
+          titles: [...new Set(lines.filter(({ isGroup }) => isGroup).map(({ box }) => box.height))],
+          count: lines.length,
+        };
+      });
+    const open = await layout();
+    expect(open).toMatchObject({ gaps: 0 });
+    await page.keyboard.press("Control+Home");
+    await page.keyboard.press("ArrowLeft");
+    await expect.poll(async () => (await layout()).titles).toEqual([44]);
+    expect(await layout()).toMatchObject({ gaps: 0 });
+
+    // The current line stays visible with each page.
+    for (const key of ["PageDown", "PageDown", "PageUp"]) {
+      await page.keyboard.press(key);
+      await expect.poll(async () => (await currentCell(page)).visible).toBe(true);
+    }
   });
 
   test("fits the window after the user hides columns", async ({ page }) => {

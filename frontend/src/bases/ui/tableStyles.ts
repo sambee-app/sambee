@@ -165,15 +165,15 @@ export function getBaseTableStyles(theme: Theme, themeConfig: ThemeConfig): Syst
     "& .base-resizing::after": { backgroundColor: accent },
 
     "& .base-text": { minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" },
-    "& .base-summaries .base-cell": {
+    "& .base-cell.base-summary": {
       flexDirection: "column",
       alignItems: "flex-start",
       justifyContent: "center",
       gap: 0,
       "& > .base-text": { maxWidth: "100%" },
     },
-    "& .base-summaries .base-cell-number": { alignItems: "flex-end" },
-    "& .base-summaries .base-cell-checkbox": { alignItems: "center" },
+    "& .base-cell-number.base-summary": { alignItems: "flex-end" },
+    "& .base-cell-checkbox.base-summary": { alignItems: "center" },
     "& .base-summary-label": {
       fontSize: `${BASE_TABLE.SUMMARY_LABEL_FONT_PX}px`,
       lineHeight: `${BASE_TABLE.SUMMARY_LABEL_LINE_PX}px`,

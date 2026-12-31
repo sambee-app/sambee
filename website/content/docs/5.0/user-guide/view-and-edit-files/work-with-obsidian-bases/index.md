@@ -21,10 +21,16 @@ When you open a note from the table and close it, you return to the same row. If
 
 When you open a base for the first time, Sambee reads all these notes. Rows appear while this continues. After that, the base opens immediately, and Sambee reads only new and changed notes.
 
-If another program changes notes while the table is open, choose one of these commands in **More actions**:
+### Changes by Other Programs
 
-- **Refresh changed notes** (<kbd>Ctrl</kbd> + <kbd>R</kbd>) is quick and nearly always sufficient. Sambee finds changed notes by their size and modification time.
-- **Refresh all notes** takes longer, because Sambee reads every note again. Use it if the table still shows an old value. Some programs change a note but keep its modification time.
+The table stays up to date while you or others change notes in Obsidian or another app. Changes usually appear within a few seconds. With large folders or slow connections, this can take up to two minutes.
+
+If you don't want to wait, or if a value is missing, choose one of these commands in **More actions**:
+
+- **Refresh changed notes** (<kbd>Ctrl</kbd> + <kbd>R</kbd>) looks for changes immediately.
+- **Refresh all notes** takes longer, because Sambee reads every note again. Use it if the table still shows an old value. Some programs change a note but keep its size and modification time, so Sambee can't notice the change.
+
+While a base with thousands of files is open, these checks transfer data regularly. Close the base if you use a metered connection.
 
 ## Change Properties in the Table
 
@@ -34,7 +40,7 @@ Double-click a cell, or press <kbd>F2</kbd>. A checkbox changes with one click o
 
 - Sambee changes only this property. The rest of the note stays exactly as it is.
 - Text, lists, tags, and links suggest the values you already use.
-- If a changed note no longer matches the filter or the sort order, its row stays in place until you choose **Update**.
+- If your change moves a note to another place or out of the table, its row stays where it is until you choose **Update**.
 
 You can't change these cells in the table:
 

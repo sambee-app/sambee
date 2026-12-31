@@ -13,12 +13,11 @@ import { cellText, describeRefusal, errorDetails } from "./baseText";
 import { type CellSuggestions, cellSuggestions, type EditRefusal, editedType, editRefusal, toggledCheckbox } from "./tableModel";
 
 interface BaseRowSheetProps
-  extends Pick<
-    BaseTableProps,
-    "rows" | "columns" | "failedCells" | "readOnly" | "tags" | "findFiles" | "onOpenRow" | "onFollowLink" | "onEdit"
-  > {
+  extends Pick<BaseTableProps, "rows" | "columns" | "failedCells" | "readOnly" | "tags" | "findFiles" | "onEdit"> {
   row: BaseRow | null;
   format: CellFormatter;
+  /** Opens the note, or another file that a cell links to. */
+  onOpenFile: (path: string) => void;
   onClose: () => void;
 }
 
@@ -35,7 +34,7 @@ const isRowRefusal = ({ kind }: EditRefusal): boolean => kind === "row" || kind 
 
 /** All properties of a note, for screens that are too narrow for the complete table. */
 export function BaseRowSheet(props: BaseRowSheetProps) {
-  const { row, rows, columns, failedCells, readOnly, tags, findFiles, format, onClose, onOpenRow, onFollowLink, onEdit } = props;
+  const { row, rows, columns, failedCells, readOnly, tags, findFiles, format, onClose, onOpenFile, onEdit } = props;
   const { t, i18n } = useTranslation();
   const [editing, setEditing] = useState<SheetEditing | null>(null);
   const [typeMenu, setTypeMenu] = useState<{ column: number; anchor: TableMenuRequest["anchor"] } | null>(null);
@@ -94,7 +93,7 @@ export function BaseRowSheet(props: BaseRowSheetProps) {
           </Typography>
           <Button
             variant="contained"
-            onClick={() => current && onOpenRow(current)}
+            onClick={() => current && onOpenFile(current.id)}
             sx={{ minHeight: TOUCH_TARGET_MIN_SIZE_PX, flexShrink: 0 }}
           >
             {t(current && !isNoteRow(current) ? "bases.actions.openFile" : "bases.actions.openNote")}
@@ -180,7 +179,7 @@ export function BaseRowSheet(props: BaseRowSheetProps) {
                   )}
                   {target !== null && editing?.column !== index && (
                     <IconButton
-                      onClick={() => onFollowLink(target)}
+                      onClick={() => onOpenFile(target)}
                       aria-label={t("bases.actions.openLink", { name: text })}
                       sx={{ minWidth: TOUCH_TARGET_MIN_SIZE_PX, minHeight: TOUCH_TARGET_MIN_SIZE_PX }}
                     >

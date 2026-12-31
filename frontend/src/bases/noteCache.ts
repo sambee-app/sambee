@@ -141,23 +141,27 @@ export class NoteCache {
     });
   }
 
-  /** Saves the result of a listing. `deletedNotes` must be empty if the listing was not complete. */
+  /**
+   * Saves the result of a listing. `files` is `null` if the stored files are the same. `deletedNotes` must be empty if the
+   * listing was not complete. Returns true if the data is stored.
+   */
   saveFiles(
     scope: number,
-    files: ReadonlyMap<string, FileFacts>,
+    files: ReadonlyMap<string, FileFacts> | null,
     { deletedNotes = [], updatedAt }: { deletedNotes?: readonly string[]; updatedAt?: number }
-  ): Promise<void> {
-    return this.attempt(undefined, async (database) => {
+  ): Promise<boolean> {
+    return this.attempt(false, async (database) => {
       const transaction = database.transaction(Object.values(STORES), "readwrite");
       const done = committed(transaction);
       const scopes = transaction.objectStore(STORES.scopes);
       const stored: StoredScope | undefined = await completed(scopes.get(scope));
       if (stored) {
         if (updatedAt !== undefined) scopes.put({ ...stored, updatedAt });
-        transaction.objectStore(STORES.files).put(new Map(files), scope);
+        if (files) transaction.objectStore(STORES.files).put(new Map(files), scope);
         for (const path of deletedNotes) transaction.objectStore(STORES.notes).delete([scope, path]);
       }
       await done;
+      return stored !== undefined;
     });
   }
 

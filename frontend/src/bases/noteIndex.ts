@@ -42,6 +42,15 @@ const LIST_PROBLEMS: Readonly<Record<NoteListEnd, NoteIndexProblem | null>> = {
 
 const sameFacts = (left: FileFacts, right: FileFacts): boolean => left.size === right.size && left.modified === right.modified;
 
+function sameFiles(left: ReadonlyMap<string, FileFacts>, right: ReadonlyMap<string, FileFacts>): boolean {
+  if (left.size !== right.size) return false;
+  for (const [path, facts] of right) {
+    const known = left.get(path);
+    if (!known || !sameFacts(known, facts) || known.created !== facts.created) return false;
+  }
+  return true;
+}
+
 /** These notes stay unreadable until they change. After other errors, the next update tries again. */
 const isRetried = ({ error }: NoteRecord): boolean => error !== undefined && error !== "too_large" && error !== "not_utf8";
 
@@ -92,6 +101,8 @@ class ScopeIndex implements NoteScope {
   skipped = NOTHING_SKIPPED;
   updatedAt: number | null = null;
   storedId: number | null = null;
+  /** The last files that the cache got. The files are the same as the stored ones only if this is the same object. */
+  storedFiles: ReadonlyMap<string, FileFacts> | null = null;
   /** The end of the last listing in this session, and why it was not complete. */
   listed: { at: number; problem: NoteIndexProblem | null } | null = null;
   /** The last update of this session was complete. */
@@ -488,7 +499,7 @@ export class NoteIndex {
   /** Lists all files of the vault around `path`. It reads no notes. */
   private async list(connectionId: string, path: string, options: ListOptions): Promise<Listing> {
     const { requireVault, signal, onWaiting, onFound } = options;
-    const { account, cache } = this.options;
+    const { account } = this.options;
     const files = new Map<string, FileFacts>();
     let index: ScopeIndex | null = null;
     for await (const record of listNotes(this.options.createSource(connectionId), path, { requireVault, signal })) {
@@ -503,16 +514,26 @@ export class NoteIndex {
         if (index) {
           const deletedNotes = problem ? [] : Array.from(index.records.keys()).filter((note) => !files.has(note));
           // An incomplete listing removes nothing.
-          index.files = problem ? new Map([...index.files, ...files]) : files;
+          const listed = problem ? new Map([...index.files, ...files]) : files;
+          // An open base lists the files again and again. Usually, nothing changed, and then the browser stores nothing.
+          if (!sameFiles(index.files, listed)) index.files = listed;
           index.skipped = record.skipped;
           index.listed = { at: this.now(), problem };
           for (const note of deletedNotes) index.remove(note);
-          if (index.storedId !== null) await cache.saveFiles(index.storedId, index.files, { deletedNotes });
+          await this.storeFiles(index, { deletedNotes });
         }
         return { index, problem, problemPath: record.path };
       }
     }
     return { index, problem: "connection", problemPath: null };
+  }
+
+  private async storeFiles(index: ScopeIndex, change: { deletedNotes?: readonly string[]; updatedAt?: number }): Promise<void> {
+    const { storedId, files } = index;
+    const isStored = index.storedFiles === files;
+    if (storedId === null || (isStored && !change.deletedNotes?.length && change.updatedAt === undefined)) return;
+    const isSaved = await this.options.cache.saveFiles(storedId, isStored ? null : files, change);
+    index.storedFiles = isSaved ? files : null;
   }
 
   /** Deletes the stored and the known notes of a scope, so that the update reads all of them. */
@@ -522,7 +543,8 @@ export class NoteIndex {
     index.updatedAt = null;
     if (index.storedId !== null) await cache.deleteScope(index.storedId);
     index.storedId = await cache.touch(index.identity, index.vault, this.now());
-    if (index.storedId !== null) await cache.saveFiles(index.storedId, index.files, {});
+    index.storedFiles = null;
+    await this.storeFiles(index, {});
   }
 
   private readChangesInTurn(index: ScopeIndex, options: ReadOptions): Promise<NoteIndexProblem | null> {
@@ -551,7 +573,7 @@ export class NoteIndex {
     }
     if (!listComplete) return null;
     index.updatedAt = this.now();
-    if (index.storedId !== null) await this.options.cache.saveFiles(index.storedId, index.files, { updatedAt: index.updatedAt });
+    await this.storeFiles(index, { updatedAt: index.updatedAt });
     return null;
   }
 
@@ -617,7 +639,10 @@ export class NoteIndex {
     if (touch) {
       // The user can create or remove a vault at any time.
       index.vault = vault;
-      index.storedId = await this.options.cache.touch(identity, vault, this.now());
+      const storedId = await this.options.cache.touch(identity, vault, this.now());
+      // Another tab can delete the stored data. Then the new entry is empty.
+      if (storedId !== index.storedId) index.storedFiles = null;
+      index.storedId = storedId;
     }
     return index;
   }
@@ -629,6 +654,7 @@ export class NoteIndex {
       index.storedId = cached.scope.id;
       index.updatedAt = cached.scope.updatedAt;
       index.files = cached.files;
+      index.storedFiles = cached.files;
       for (const { path, size, created, modified, note, error } of cached.notes) {
         index.set({ path, size, created, modified, note, error });
       }

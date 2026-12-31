@@ -112,9 +112,11 @@ export interface BaseTableProps {
   onActiveChange: (position: CellPosition) => void;
   onSort: (columnId: string, add: boolean) => void;
   onToggleGroup: (id: string) => void;
-  onOpenRow: (row: BaseRow) => void;
+  /** A file takes the place of the table, so the current cell does not move to `position`. */
+  onOpenFile: (path: string, position: CellPosition) => void;
   onShowRow: (row: BaseRow) => void;
-  onFollowLink: (target: string) => void;
+  /** While the user edits a cell, new results must not move the rows. */
+  onEditingChange: (isEditing: boolean) => void;
   /** `previous` is the value at the start of the edit. */
   onEdit: (row: BaseRow, column: number, value: CellValue, previous: CellValue) => void;
   onEditRefused: (refusal: EditRefusal, column: BaseColumn, row: BaseRow) => void;
@@ -277,35 +279,36 @@ const BodyRow = memo(function BodyRow({
 });
 
 /**
- * The label is above the value, or its abbreviation if the column is too narrow. Group titles show only the value, because
- * the summaries of the complete table show the label in the same column. The tooltip and screen readers get the full label.
+ * The label is above the value, or its abbreviation if the column is too narrow. The tooltip and screen readers get the
+ * full label.
  */
 function SummaryValue({
   summaries,
   column,
   format,
   fitsLabel,
+  hideEmpty = false,
 }: {
   summaries: BaseSummaries;
   column: BaseColumn;
   format: CellFormatter;
-  /** Without it, the label is not visible. */
-  fitsLabel?: (label: string) => boolean;
+  fitsLabel: (label: string) => boolean;
+  /** Without a value, the label is not visible. */
+  hideEmpty?: boolean;
 }) {
   const { t } = useTranslation();
   const summary = summaries[column.id];
   if (!summary) return null;
   const { full, short } = summaryLabels(t, summary);
   const value = cellText(t, format, summary.value);
+  if (hideEmpty && value === "") return null;
   const title = `${full}\n${value}`;
   return (
     <>
       <span style={visuallyHidden}>{full}</span>
-      {fitsLabel && (
-        <span className="base-text base-summary-label" title={title} aria-hidden="true">
-          {fitsLabel(full) ? full : short}
-        </span>
-      )}
+      <span className="base-text base-summary-label" title={title} aria-hidden="true">
+        {fitsLabel(full) ? full : short}
+      </span>
       <span className="base-text base-summary-value" title={title}>
         {value}
       </span>
@@ -352,6 +355,7 @@ export const BaseTable = forwardRef<BaseTableHandle, BaseTableProps>(function Ba
     opensRowOnTap,
     readOnly,
     initialScroll,
+    onEditingChange,
   } = props;
   const { t, i18n } = useTranslation();
   const theme = useTheme();
@@ -364,6 +368,14 @@ export const BaseTable = forwardRef<BaseTableHandle, BaseTableProps>(function Ba
   const nameWidth = widths[0] ?? 0;
   const hasSummaries = Object.keys(summaries).length > 0;
   const summaryHeight = hasSummaries ? Math.max(headerHeight, BASE_TABLE.SUMMARY_HEIGHT_PX) : 0;
+  const groupHeight = hasSummaries ? Math.max(rowHeight, BASE_TABLE.SUMMARY_HEIGHT_PX) : rowHeight;
+  const fitsLabel = (index: number) => (text: string) => measureSummaryLabel(text) <= innerWidth(widths[index] ?? 0);
+
+  const isEditing = editing !== null;
+  useLayoutEffect(() => {
+    onEditingChange(isEditing);
+    return () => onEditingChange(false);
+  }, [isEditing, onEditingChange]);
 
   const editedRowId = editing?.rowId;
   const editedItem = useMemo(
@@ -381,11 +393,11 @@ export const BaseTable = forwardRef<BaseTableHandle, BaseTableProps>(function Ba
   const rowVirtualizer = useVirtualizer({
     count: items.length,
     getScrollElement: () => gridRef.current,
-    estimateSize: () => rowHeight,
+    estimateSize: (item) => (isGroupItem(items[item] ?? 0) ? groupHeight : rowHeight),
     overscan: BASE_TABLE.ROW_OVERSCAN,
     initialOffset: initialScroll.top,
     // The header and the summaries cover the edges of the scroll area.
-    scrollPaddingStart: groups ? rowHeight : 0,
+    scrollPaddingStart: groups ? groupHeight : 0,
     scrollPaddingEnd: headerHeight + summaryHeight,
     rangeExtractor: useCallback(
       (range: Range) => {
@@ -422,7 +434,7 @@ export const BaseTable = forwardRef<BaseTableHandle, BaseTableProps>(function Ba
   // biome-ignore lint/correctness/useExhaustiveDependencies: The virtualizers keep old sizes until they measure again.
   useLayoutEffect(() => {
     rowVirtualizer.measure();
-  }, [rowHeight, rowVirtualizer]);
+  }, [rowHeight, groupHeight, items, rowVirtualizer]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: The virtualizers keep old sizes until they measure again.
   useLayoutEffect(() => {
     columnVirtualizer.measure();
@@ -532,8 +544,8 @@ export const BaseTable = forwardRef<BaseTableHandle, BaseTableProps>(function Ba
     const row = rowAt(position.item);
     if (!row) return;
     const value = row.cells[position.column] ?? null;
-    if (position.column === 0) props.onOpenRow(row);
-    else if (value?.type === "link" && value.target !== null) props.onFollowLink(value.target);
+    if (position.column === 0) props.onOpenFile(row.id, position);
+    else if (value?.type === "link" && value.target !== null) props.onOpenFile(value.target, position);
     else startEditing(position);
   };
 
@@ -557,9 +569,11 @@ export const BaseTable = forwardRef<BaseTableHandle, BaseTableProps>(function Ba
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (editing || event.target !== event.currentTarget) return;
     const { item, column } = active;
+    // Group titles can be higher than rows. The page then has fewer lines, so that the user does not miss a line.
+    const lineHeight = groups ? groupHeight : rowHeight;
     const pageItems = Math.max(
       1,
-      Math.floor((event.currentTarget.clientHeight - headerHeight - summaryHeight) / rowHeight) - (groups ? 2 : 1)
+      Math.floor((event.currentTarget.clientHeight - headerHeight - summaryHeight) / lineHeight) - (groups ? 2 : 1)
     );
     const native = event.nativeEvent;
     const forward = isRtl ? -1 : 1;
@@ -610,16 +624,11 @@ export const BaseTable = forwardRef<BaseTableHandle, BaseTableProps>(function Ba
     }
     const row = rowAt(position.item);
     if (!row) return;
+    const action = clickedAction(event.target);
+    if (!opensRowOnTap && (action === "open" || action === "follow")) return activate(position);
     props.onActiveChange(position);
-    if (opensRowOnTap) return props.onShowRow(row);
-    switch (clickedAction(event.target)) {
-      case "open":
-        return props.onOpenRow(row);
-      case "follow":
-        return activate(position);
-      case "toggle":
-        return startEditing(position);
-    }
+    if (opensRowOnTap) props.onShowRow(row);
+    else if (action === "toggle") startEditing(position);
   };
 
   const handleDoubleClick = (event: MouseEvent<HTMLDivElement>) => {
@@ -749,7 +758,7 @@ export const BaseTable = forwardRef<BaseTableHandle, BaseTableProps>(function Ba
                 data-item={item}
                 data-column={0}
                 className={isSticky ? "base-row base-group base-group-sticky" : "base-row base-group"}
-                style={{ top: isSticky ? headerHeight : start, height: rowHeight, width: "100%" }}
+                style={{ top: isSticky ? headerHeight : start, height: groupHeight, width: "100%" }}
               >
                 {slots.map(({ index, style }) => {
                   const column = columns[index];
@@ -759,7 +768,7 @@ export const BaseTable = forwardRef<BaseTableHandle, BaseTableProps>(function Ba
                       key={column.id}
                       role={index === 0 ? "rowheader" : "gridcell"}
                       aria-colindex={index + 1}
-                      className={cellClass(column, index, isActive && index === 0 && "base-cell-active")}
+                      className={cellClass(column, index, index > 0 ? "base-summary" : isActive && "base-cell-active")}
                       style={style}
                     >
                       {index === 0 ? (
@@ -773,7 +782,7 @@ export const BaseTable = forwardRef<BaseTableHandle, BaseTableProps>(function Ba
                           <span className="base-group-count">{formatLocalizedNumber(group.count)}</span>
                         </span>
                       ) : (
-                        <SummaryValue summaries={group.summaries} column={column} format={format} />
+                        <SummaryValue summaries={group.summaries} column={column} format={format} fitsLabel={fitsLabel(index)} hideEmpty />
                       )}
                     </div>
                   );
@@ -816,13 +825,14 @@ export const BaseTable = forwardRef<BaseTableHandle, BaseTableProps>(function Ba
           {slots.map(({ index, style }) => {
             const column = columns[index];
             return column ? (
-              <div key={column.id} role="gridcell" aria-colindex={index + 1} className={cellClass(column, index)} style={style}>
-                <SummaryValue
-                  summaries={summaries}
-                  column={column}
-                  format={format}
-                  fitsLabel={(label) => measureSummaryLabel(label) <= innerWidth(widths[index] ?? 0)}
-                />
+              <div
+                key={column.id}
+                role="gridcell"
+                aria-colindex={index + 1}
+                className={cellClass(column, index, "base-summary")}
+                style={style}
+              >
+                <SummaryValue summaries={summaries} column={column} format={format} fitsLabel={fitsLabel(index)} />
               </div>
             ) : null;
           })}

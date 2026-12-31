@@ -179,7 +179,10 @@ export type BaseRequest =
    * the source must not assume that the table has all data that it sent.
    */
   | { type: "query"; requestId: number; query: BaseQuery; revision: string | null }
+  /** The user wants to see the changes of other programs now. */
   | { type: "refresh" }
+  /** The same as `refresh`, but the table sends it by itself. It must answer with a status, also if nothing changed. */
+  | { type: "check" }
   /** Deletes the stored notes and reads all of them again. */
   | { type: "rebuild" }
   /** `previous` is the value that the user saw. */

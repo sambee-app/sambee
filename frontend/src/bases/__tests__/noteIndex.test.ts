@@ -400,6 +400,33 @@ describe("NoteIndex for bases", () => {
     expect(server.readPaths).toEqual([["Projects/One.md", "Projects/Sub/Two.md"], ["Projects/One.md"]]);
   });
 
+  it("stores the list of files only if it changed, or if the stored data is gone", async () => {
+    const save = vi.spyOn(NoteCache.prototype, "saveFiles");
+    /** The numbers of files that the next update stores. */
+    const update = async (index: NoteIndex) => {
+      save.mockClear();
+      await open(index);
+      return save.mock.calls.flatMap(([, files]) => (files ? [files.size] : []));
+    };
+    const { index, scope } = createIndex();
+    await update(index);
+    now = 70;
+    expect(await update(index)).toEqual([]);
+    expect(scope()?.updatedAt).toBe(70);
+
+    server.write("Projects/Three.md", "#new");
+    expect(await update(index)).toEqual([4]);
+    server.files.delete("Projects/Three.md");
+    expect(await update(index)).toEqual([3]);
+    await new NoteCache(() => {}).deleteAccount("anna");
+    expect(await update(index)).toEqual([3]);
+    save.mockRestore();
+
+    const later = createIndex();
+    await open(later.index);
+    expect([...(later.scope()?.files.keys() ?? [])]).toEqual(["Projects/One.md", "Projects/Sub/Two.md", "Projects/List.base"]);
+  });
+
   it("uses the vault around the base, together with its tags", async () => {
     const { index, scope } = createIndex();
     await index.watch(1, NOTE);

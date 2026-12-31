@@ -52,11 +52,41 @@ A text in the `tags` property is one tag. Thus, `tags: a, b` is an invalid tag: 
 
 Keep these rules:
 
-- **Rows move only if the user causes it.** After the first key press or click in the table, new results wait for **Update**.
-- During the first reading, results come early and are marked with `early`. The table then puts new values into the rows that it shows. Otherwise, a user who starts to work early would see empty cells.
+- **Rows never move while the user works on them.** See [Changes by Other Programs](#changes-by-other-programs).
+- During the first reading, results come early and are marked with `early`. After the first key press or click in the table, new rows wait for **Update**, but the table puts new values into the rows that it shows. Otherwise, a user who starts to work early would see empty cells.
 - An expression can run without an end. The worker reports each expression before it starts. If the answer takes too long, the page stops the worker, names the expression, and starts a new worker.
 - After a restart, `notesBaseSource.ts` opens the base again and sends all edits that aren't saved. It does the same if an error stops the work for one base, because this session never answers the request with the error.
+- Without a sort order, and for equal values, the rows are in the order of their paths, as in Obsidian.
 - Identify a group by its `id`, not by its value. Different groups can show the same value, for example two times in the same minute.
+
+## Changes by Other Programs
+
+An open base shows the changes of other programs without an action of the user. `useAutomaticCheck.ts` sends `check` to the source again and again. The source reads the `.base` file, and the worker requests the list of all files and reads only changed notes.
+
+The base doesn't use change notifications, because they don't include subfolders, and some SMB servers don't send them. The repeated check works in the same way with SMB connections and local drives.
+
+`AUTOMATIC_CHECK` in `tableConstants.ts` contains the times:
+
+| Situation | Next check |
+|---|---|
+| Normal | After 5 seconds, or 20 times the duration of the last check if this is longer, but after 2 minutes at most. Thus, large folders don't overload a slow server. |
+| The last check failed | After 30 seconds or more |
+| The user returns to the window or to the table | Immediately |
+| The page is hidden, results wait, or the worker has a problem | None |
+
+`useBaseData.ts` decides when the table shows a new result:
+
+| Situation | Behavior |
+|---|---|
+| Normal | The table changes immediately. The current cell stays on its note. |
+| A cell editor, a menu, or the row sheet is open, a cell is being saved, or a note opens | The result waits without a message. The table shows it when this ends. |
+| The user changed a cell, and its row now belongs to another place | The row stays until the user chooses **Update**. |
+
+Keep these rules:
+
+- A check is silent until the worker reads changed notes. If a check fails, the table keeps its rows and shows a message until a later check succeeds.
+- A source must answer each `check` with a status, also if nothing changed. Otherwise, the next check never starts.
+- A check without changes must not change the page or write to the note cache.
 
 ## Column Widths
 
@@ -85,11 +115,11 @@ Undo uses the same steps, but compares the note with the value that the undone e
 
 ## Open a Note and Return
 
-`ViewerOrigin.base` contains the base that opened a note. Links from this note to other notes pass it on, and Close or a deletion returns to the base. `keptBase.ts` keeps one base with its worker data and the state of the table in memory, so the return needs no request. `WorkspaceViewer` releases it when no history entry on screen needs it anymore.
+`ViewerOrigin.base` contains the base that opened a note. Links from this note to other notes pass it on, and Close or a deletion returns to the base. `keptBase.ts` keeps one base with its worker data and the state of the table in memory, so the table appears immediately. A check then finds changes. `WorkspaceViewer` releases it when no history entry on screen needs it anymore.
 
 If the viewer saves a note, call `noteIndexClient.noteChanged`. The table then shows the new values on return.
 
-**Open as text** works in the same way: the base is its own return target. After a save, `TextEditor` calls `textFileSaved`, so that `NotesBaseSource` reads the base again when the table returns. It also reads the base again if the worker reported an error, because the worker then doesn't answer queries.
+**Open as text** works in the same way: the base is its own return target. When the table returns, `NotesBaseSource` reads the base again, so that it finds a changed text.
 
 `useUnsavedCellsGuard.ts` blocks navigation while a save runs, and asks the user if a save failed.
 

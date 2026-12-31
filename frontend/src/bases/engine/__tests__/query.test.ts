@@ -153,6 +153,29 @@ views:
   expect(result.expressions).toEqual(['file.inFolder("p")', "priority", "status", "status"]);
 });
 
+it("keeps the notes of a folder together if the sort of the view does not decide the order", () => {
+  const note = (cuisine: string): SnapshotFile => ({ ctime: 0, mtime: 0, size: 0, frontmatter: { cuisine }, tags: [] });
+  const files = {
+    "p/Soups/Bread soup.md": note("Italian"),
+    "p/Desserts/Tiramisu.md": note("Italian"),
+    "p/Desserts/Apple crumble.md": note("British"),
+    "p/Basics/Tomato sauce.md": note("Italian"),
+    "p/Untitled.md": note("Italian"),
+  };
+  const base = parseBase(
+    "views:\n  - {type: table, name: All}\n  - {type: table, name: Sorted, sort: [{property: cuisine, direction: DESC}]}\n"
+  );
+  // The comparison with a vault in Obsidian 1.15.1 gave this order. With file names, "Bread soup" would be the first note.
+  expect(names(run(base, "Sorted", files, "p/P.base").rows)).toEqual([
+    "Tomato sauce",
+    "Tiramisu",
+    "Bread soup",
+    "Untitled",
+    "Apple crumble",
+  ]);
+  expect(names(run(base, "All", files, "p/P.base").rows)).toEqual(["Tomato sauce", "Apple crumble", "Tiramisu", "Bread soup", "Untitled"]);
+});
+
 it("shows the groups of groupOrder in this order, also without rows, and hides the others", () => {
   const base = parseBase(
     'views:\n  - type: table\n    name: T\n    groupBy: {property: status, direction: ASC}\n    groupOrder: [todo, null, "done"]\n'

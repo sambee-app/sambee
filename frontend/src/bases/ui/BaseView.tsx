@@ -156,9 +156,14 @@ export function BaseView({
   const [initial] = useState(() => memory?.current ?? null);
   const [message, setMessage] = useState("");
   const [savedMessage, setSavedMessage] = useState("");
+  const [menu, setMenu] = useState<TableMenuRequest | null>(null);
+  const [typeMenu, setTypeMenu] = useState<TableMenuRequest | null>(null);
+  const [sheetRowId, setSheetRowId] = useState<string | null>(null);
+  const [isEditing, setIsEditing] = useState(false);
   const data = useBaseData({
     source,
     memory: initial?.data ?? null,
+    holdRows: busy || isEditing || menu !== null || typeMenu !== null || sheetRowId !== null,
     onCellSaved: (column) => setSavedMessage(t("bases.edit.saved", { column })),
   });
   const { view, base, status, unsaved, query } = data;
@@ -172,14 +177,16 @@ export function BaseView({
   const [searchOpen, setSearchOpen] = useState(initial?.searchOpen ?? false);
   const [active, setActive] = useState<CellPosition>(initial?.active ?? FIRST_CELL);
   const [collapsedGroups, setCollapsedGroups] = useState(initial?.collapsedGroups ?? NO_GROUPS);
-  const [menu, setMenu] = useState<TableMenuRequest | null>(null);
-  const [typeMenu, setTypeMenu] = useState<TableMenuRequest | null>(null);
-  const [sheetRowId, setSheetRowId] = useState<string | null>(null);
   const [columnMenuOpen, setColumnMenuOpen] = useState(false);
   const [showCommands, setShowCommands] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
   const scroll = useRef(initial?.scroll ?? START);
   const activeIdentity = useRef(initial?.activeIdentity ?? null);
+  /**
+   * The cell with the name or the link that the user selected to open a file. The current cell does not move there,
+   * because this would be visible only for a moment. But it is the current cell after the return from the file.
+   */
+  const openedFrom = useRef<{ position: CellPosition; identity: string | null } | null>(null);
 
   const findFiles = useCallback((rowId: string, text: string) => source.suggestFiles(rowId, text), [source]);
   const format = useMemo(() => createCellFormatter(getCurrentRegionalLocale()), []);
@@ -216,6 +223,14 @@ export function BaseView({
   useEffect(() => {
     if (openProblem) setMessage(openProblem.message);
   }, [openProblem]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: A file that cannot open has a new problem, or it ends the wait.
+  useEffect(() => {
+    if (busy || !openedFrom.current) return;
+    // The table stays visible, so the user must see which file did not open.
+    setActive(openedFrom.current.position);
+    activeIdentity.current = openedFrom.current.identity;
+    openedFrom.current = null;
+  }, [busy, openProblem]);
 
   const hasTable = view !== null;
   useEffect(() => {
@@ -241,8 +256,8 @@ export function BaseView({
     data: data.remember(),
     widths: columnWidths.remember(),
     searchOpen,
-    active,
-    activeIdentity: activeIdentity.current,
+    active: openedFrom.current?.position ?? active,
+    activeIdentity: openedFrom.current ? openedFrom.current.identity : activeIdentity.current,
     collapsedGroups,
     hiddenColumns,
     scroll: scroll.current,
@@ -306,11 +321,18 @@ export function BaseView({
       return next;
     });
   };
+  const identityAt = ({ item }: CellPosition) => itemIdentity(items[item], rows, result?.groups ?? null);
   const moveActive = (position: CellPosition) => {
     data.markUserWork();
     setMessage("");
     setActive(position);
-    activeIdentity.current = itemIdentity(items[position.item], rows, result?.groups ?? null);
+    activeIdentity.current = identityAt(position);
+    openedFrom.current = null;
+  };
+  const openFileFrom = (path: string, position: CellPosition) => {
+    setMessage("");
+    openedFrom.current = { position, identity: identityAt(position) };
+    onOpenNote(path);
   };
 
   const editCell = (row: BaseRow, column: BaseColumn | undefined, value: CellValue, previous: CellValue) => {
@@ -438,6 +460,11 @@ export function BaseView({
   const updateNotice = view ? describeUpdate() : null;
   const isEmpty = view !== null && resultCount === 0 && !data.loading && (status?.complete || !update);
   const sheetRow = data.rows.find(({ id }) => id === sheetRowId) ?? null;
+  // Without its row, the sheet is not visible. It must not hold new results anymore.
+  const hasLostRow = sheetRowId !== null && sheetRow === null;
+  useEffect(() => {
+    if (hasLostRow) setSheetRowId(null);
+  }, [hasLostRow]);
   const cellOf = (request: TableMenuRequest | null) => ({
     column: columns[request?.position.column ?? -1],
     row: rows[items[request?.position.item ?? -1] ?? -1],
@@ -559,7 +586,7 @@ export function BaseView({
             isTouch={isTouch}
           />
         ) : null}
-        {data.waiting && (
+        {data.needsUpdate && (
           <BaseBarNotice
             role="status"
             message={t("bases.newResults")}
@@ -639,9 +666,9 @@ export function BaseView({
             onActiveChange={moveActive}
             onSort={(columnId, add) => changeQuery({ sort: nextSort(shownSort, columnId, add) })}
             onToggleGroup={toggleGroup}
-            onOpenRow={(row) => onOpenNote(row.id)}
+            onOpenFile={openFileFrom}
             onShowRow={(row) => setSheetRowId(row.id)}
-            onFollowLink={onOpenNote}
+            onEditingChange={setIsEditing}
             onEdit={(row, index, value, previous) => editCell(row, columns[index], value, previous)}
             onEditRefused={refuseEdit}
             onChooseType={setTypeMenu}
@@ -708,11 +735,7 @@ export function BaseView({
         findFiles={findFiles}
         format={format}
         onClose={() => setSheetRowId(null)}
-        onOpenRow={(row) => {
-          setSheetRowId(null);
-          onOpenNote(row.id);
-        }}
-        onFollowLink={(path) => {
+        onOpenFile={(path) => {
           setSheetRowId(null);
           onOpenNote(path);
         }}

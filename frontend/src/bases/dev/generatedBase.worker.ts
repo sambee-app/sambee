@@ -63,6 +63,9 @@ async function handle(request: PreviewRequest): Promise<void> {
     case "query":
       if (base) send({ type: "result", requestId: request.requestId, result: base.run(request.query, request.revision) });
       return;
+    case "check":
+      send({ type: "status", status: createStatus(options.rows, options.rows, true) });
+      return;
     case "refresh":
     case "rebuild":
     case "preview-change": {

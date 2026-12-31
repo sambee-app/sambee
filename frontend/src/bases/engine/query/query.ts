@@ -64,9 +64,8 @@ export function arrangeRows(
   collate: Collate,
   onExpression: OnExpression
 ): ArrangedRows {
-  // Rows start in file-name order; sorts are stable on top of it.
-  const names = new Map(rows.map((row) => [row, toText(row.property("file.name"))]));
-  let sorted = [...rows].sort((a, b) => collate(names.get(a) ?? "", names.get(b) ?? "") || collate(a.path, b.path));
+  // Rows start in the order of their paths, so the notes of a folder stay together; sorts are stable on top of it.
+  let sorted = [...rows].sort((a, b) => collate(a.path, b.path));
   for (const key of [...(view.sort ?? [])].reverse()) {
     onExpression(key.property);
     const values = new Map(sorted.map((row) => [row, row.property(key.property)]));

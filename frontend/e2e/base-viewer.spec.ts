@@ -50,6 +50,8 @@ class FakeServer {
   readonly revisions = new Map<string, number>();
   readonly noteReads: string[] = [];
   readonly uploads: string[] = [];
+  /** Number of requests for the list of all files. */
+  lists = 0;
   /** The server sends the text of notes only after this. */
   readonly canRead = Promise.withResolvers<void>();
   /** Another person edits these notes. */
@@ -123,6 +125,7 @@ class FakeServer {
       case `GET ${browse}/info`:
         return route.fulfill({ json: this.entry(path) });
       case `POST ${browse}/note-list/v1`:
+        this.lists += 1;
         return this.records(route, [
           { type: "scope", version: noteScanContract.version, path: "", vault: true },
           { type: "files", files: [...this.files.keys()].map((name) => this.facts(name)) },
@@ -192,6 +195,10 @@ const cell = (page: Page, name: string, column: number) =>
     .nth(column - 2);
 const STATUS = 2;
 const DOUBLE = 4;
+/** The pause between two checks for changes is shorter than this. */
+const CHECK_PAUSE_MS = 10_000;
+/** A request that the table must not send would arrive in this time. */
+const NO_REQUEST_MS = 500;
 
 test.describe("Base viewer", () => {
   test.use({ viewport: DESKTOP });
@@ -283,6 +290,52 @@ test.describe("Base viewer", () => {
     await expect(page.getByText("New results")).toBeHidden();
   });
 
+  test("shows the changes of other programs without an action of the user", async ({ page }) => {
+    await page.clock.install();
+    const server = await openBase(page);
+    const update = page.getByRole("button", { name: "Update" });
+    await page.keyboard.press("ArrowDown");
+    server.changeFile("Beta.md", BETA.replace("status: Done", "status: Closed"));
+    server.changeFile("Aardvark.md", "---\nstatus: New\n---\n");
+    await page.clock.fastForward(CHECK_PAUSE_MS);
+    await expect(cell(page, "Beta", STATUS)).toHaveText("Closed");
+    await expect(names(page)).toHaveText(["Aardvark", "Alpha", "Beta"]);
+    await expect(row(page, "Beta")).toHaveClass(/base-row-active/);
+    await expect(update).toBeHidden();
+
+    // While the user edits a cell, the rows do not move. The changes appear as soon as the editor closes.
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("F2");
+    const editor = page.getByLabel("Edit status", { exact: true });
+    await expect(editor).toBeVisible();
+    server.files.delete("Aardvark.md");
+    server.changeFile(BASE, BASE_TEXT.replace("order: [file.name, status, budget, formula.double]", "order: [file.name, status]"));
+    const { lists } = server;
+    await page.clock.fastForward(CHECK_PAUSE_MS);
+    await page.waitForTimeout(NO_REQUEST_MS);
+    expect(server.lists).toBe(lists);
+    await expect(names(page)).toHaveCount(3);
+    await editor.press("Escape");
+    await expect(names(page)).toHaveText(["Alpha", "Beta"]);
+    await expect(page.getByRole("columnheader")).toHaveCount(2);
+
+    // The edit removes the note from the view, so the user decides when it disappears.
+    await page.getByRole("button", { name: "View: All" }).click();
+    await page.getByRole("menuitem", { name: "Open" }).click();
+    await expect(names(page)).toHaveText(["Alpha"]);
+    await expect(page.getByRole("grid")).toBeFocused();
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("F2");
+    await editor.fill("Closed");
+    await page.keyboard.press("Enter");
+    await expect(update).toBeVisible();
+    await page.clock.fastForward(CHECK_PAUSE_MS);
+    await page.waitForTimeout(NO_REQUEST_MS);
+    await expect(names(page)).toHaveText(["Alpha"]);
+    await update.click();
+    await expect(names(page)).toHaveCount(0);
+  });
+
   test("saves a cell in the note, and restores the original text", async ({ page }) => {
     const server = await openBase(page);
     await page.keyboard.press("ArrowRight");
@@ -313,7 +366,6 @@ test.describe("Base viewer", () => {
 
     server.changeFile("Alpha.md", withStatus("Closed"));
     await page.keyboard.press("Control+r");
-    await page.getByRole("button", { name: "Update" }).click();
     await expect(cell(page, "Alpha", STATUS)).toHaveText("Closed");
     await page.keyboard.press("Control+z");
     await expect(page.getByRole("alert")).toContainText("In Alpha, status is now Closed.");

@@ -14,6 +14,7 @@ import {
   cellKey,
 } from "../protocol";
 import { type CellValue, cellValuesEqual } from "../values";
+import { useAutomaticCheck } from "./useAutomaticCheck";
 
 export interface LoadedView {
   viewId: string;
@@ -48,15 +49,19 @@ interface BaseDataState {
   loading: boolean;
   /** The table waits for the first answer to a refresh. After this, the status shows the progress. */
   refreshing: boolean;
+  /** An automatic check for changes runs. The user sees it only if it reads notes. */
+  checking: boolean;
   /** Without a view, this is the reason. With a view, only the last refresh failed. */
   problem: BaseProblem | null;
   view: LoadedView | null;
   /**
-   * Why the shown results are out of date. They wait for the user, because new results can move the rows. The new data
-   * is not kept, because each edit would make it out of date again. After `new-columns`, new rows do not have the cells
-   * of this table.
+   * New results that the table does not show yet. Their data is not kept, because each edit would make it out of date
+   * again. After `new-columns`, new rows do not have the cells of this table. `early` results come from the first reading,
+   * and more of them follow.
    */
-  waiting: "new-data" | "new-columns" | "edit" | null;
+  waiting: "new-data" | "new-columns" | "early" | null;
+  /** The user changed a cell, and thus its row must move or disappear. This waits for the user. */
+  editMovesRows: boolean;
   /** By cell key. These values stay separate from the rows of the source, so that new data cannot hide them. */
   unsaved: ReadonlyMap<string, UnsavedEdit>;
 }
@@ -69,9 +74,11 @@ export interface BaseDataMemory {
 }
 
 type Action =
-  | { type: "response"; response: BaseResponse; hold: boolean }
+  /** `hold`: no row and no column can move now. `userWorks`: the same, but only during the first reading. */
+  | { type: "response"; response: BaseResponse; hold: boolean; userWorks: boolean }
   | { type: "query"; query: BaseQuery }
   | { type: "refreshing" }
+  | { type: "checking" }
   | { type: "clear-waiting" }
   | { type: "edit"; edit: UnsavedEdit }
   | { type: "retry"; keys: readonly string[] }
@@ -109,14 +116,15 @@ function withStoredValue(
 /** New values, for example of formulas. The rows stay at their positions. */
 function applyChange(state: BaseDataState, { rows, groups, summaries, orderChanged }: CellChange): BaseDataState {
   const { view, waiting, loading } = state;
-  if (!view || waiting === "new-columns") return state;
-  const changed = { ...view, rows: replaceRows(view.rows, rows) };
+  if (!view) return state;
+  const changed = waiting === "new-columns" ? view : { ...view, rows: replaceRows(view.rows, rows) };
   // The next result contains the groups. Until then, these groups can belong to another order.
-  if (loading || waiting === "new-data") return { ...state, view: changed };
+  if (loading) return { ...state, view: changed };
+  if (waiting) return { ...state, view: changed, editMovesRows: state.editMovesRows || orderChanged };
   return {
     ...state,
     // Undo can restore the order. Then there is nothing to update.
-    waiting: orderChanged ? "edit" : null,
+    editMovesRows: orderChanged,
     view: { ...changed, result: { ...view.result, groups, summaries } },
   };
 }
@@ -137,22 +145,40 @@ function hasSamePlaces(view: LoadedView, result: BaseResult, rows: readonly Base
   );
 }
 
-/** The user works in the table, so new results must not move its rows. */
+const showResult = (state: BaseDataState, result: BaseResult): BaseDataState => ({
+  ...state,
+  loading: false,
+  problem: null,
+  waiting: null,
+  editMovesRows: false,
+  view: applyResult(state.view, result),
+});
+
+/** New results must not move the rows now. */
 function holdResult(state: BaseDataState, view: LoadedView, result: BaseResult): BaseDataState {
   const { data } = result;
-  const { columns, early } = view.settings;
-  if (
-    data &&
-    !(data.settings.columns.length === columns.length && columns.every(({ id }, index) => id === data.settings.columns[index]?.id))
-  ) {
-    return { ...state, loading: false, waiting: "new-columns" };
-  }
   const held: BaseDataState = { ...state, loading: false, waiting: "new-data" };
-  if (!data || !early) return held;
+  if (!data) return held;
+  const { columns } = view.settings;
+  const newColumns = data.settings.columns;
+  if (newColumns.length !== columns.length || columns.some(({ id }, index) => id !== newColumns[index]?.id)) {
+    return { ...held, waiting: "new-columns" };
+  }
+  if (hasSamePlaces(view, result, data.rows)) return showResult(state, result);
+  if (!view.settings.early) return held;
   // During the first reading, many cells are empty because Sambee did not read their notes. They get their values now.
-  if (hasSamePlaces(view, result, data.rows)) return { ...held, problem: null, waiting: null, view: applyResult(view, result) };
-  const settings = { ...view.settings, early: data.settings.early ?? false };
-  return { ...held, view: { ...view, settings, rows: replaceRows(view.rows, data.rows) } };
+  const early = data.settings.early ?? false;
+  const filled = { ...view, settings: { ...view.settings, early }, rows: replaceRows(view.rows, data.rows) };
+  return { ...held, waiting: early ? "early" : "new-data", view: filled };
+}
+
+/** An automatic check stays invisible until it reads notes, or until it ends. */
+function takeStatus(state: BaseDataState, status: BaseStatus): BaseDataState {
+  const { checking, problem } = state;
+  if (!checking) return { ...state, status };
+  if (status.update) return state.status?.complete && status.update.phase !== "reading" ? state : { ...state, status };
+  // The check starts with the base file, so Sambee can read this file again.
+  return { ...state, status, checking: false, problem: problem?.kind === "file" ? null : problem };
 }
 
 function finishSave(state: BaseDataState, requestIds: readonly number[], problem: CellSaveProblem | null): BaseDataState {
@@ -175,22 +201,24 @@ function finishSave(state: BaseDataState, requestIds: readonly number[], problem
 const isEditResponse = ({ type }: BaseResponse): boolean =>
   type === "cell-changed" || type === "rows-changed" || type === "cell-saved" || type === "cell-save-failed";
 
-function reduceResponse(previous: BaseDataState, { response, hold }: Extract<Action, { type: "response" }>): BaseDataState {
+function reduceResponse(previous: BaseDataState, { response, hold, userWorks }: Extract<Action, { type: "response" }>): BaseDataState {
   const state = previous.refreshing && !isEditResponse(response) ? { ...previous, refreshing: false } : previous;
   switch (response.type) {
     case "base":
-      return { ...state, base: response };
+      return { ...state, base: response, waiting: hold && state.view ? "new-columns" : state.waiting };
     case "status":
-      return { ...state, status: response.status };
+      return takeStatus(state, response.status);
     case "failed": {
       const { problem } = response;
       // A base that cannot be read again now still has its last results.
-      const view = problem.kind === "file" ? state.view : null;
-      return { ...state, loading: false, problem, view, waiting: view ? state.waiting : null };
+      const failed: BaseDataState = { ...state, loading: false, checking: false, problem };
+      return problem.kind === "file" ? failed : { ...failed, view: null, waiting: null, editMovesRows: false };
     }
-    case "result":
-      if (response.requestId === null && hold && state.view) return holdResult(state, state.view, response.result);
-      return { ...state, loading: false, problem: null, waiting: null, view: applyResult(state.view, response.result) };
+    case "result": {
+      const { requestId, result } = response;
+      const isHeld = hold || state.editMovesRows || (userWorks && result.data?.settings.early);
+      return requestId === null && isHeld && state.view ? holdResult(state, state.view, result) : showResult(state, result);
+    }
     case "cell-changed":
       return applyChange({ ...state, unsaved: withStoredValue(state.unsaved, response) }, response);
     case "rows-changed":
@@ -210,9 +238,11 @@ function reduce(state: BaseDataState, action: Action): BaseDataState {
       return { ...state, query: action.query, loading: true, problem: null };
     case "refreshing":
       // Without rows, the user must see that something happens.
-      return { ...state, loading: state.view === null, refreshing: true, problem: null };
+      return { ...state, loading: state.view === null, refreshing: true, checking: false, problem: null };
+    case "checking":
+      return { ...state, checking: true };
     case "clear-waiting":
-      return { ...state, waiting: null };
+      return { ...state, waiting: null, editMovesRows: false };
     case "edit":
       return { ...state, unsaved: new Map(state.unsaved).set(cellKey(action.edit.rowId, action.edit.columnId), action.edit) };
     case "retry": {
@@ -231,6 +261,10 @@ function reduce(state: BaseDataState, action: Action): BaseDataState {
   }
 }
 
+/** After these problems, the base must open again. If the user does not change it, the same problem can come back. */
+const isWorkerProblem = (problem: BaseProblem | null): boolean =>
+  problem?.kind === "slow" || problem?.kind === "stopped" || problem?.kind === "not-started";
+
 /** The source keeps the edits by number, also while the table is not visible. So a new table must not use a number again. */
 let lastRequestId = 0;
 const nextRequestId = (): number => {
@@ -242,6 +276,8 @@ interface BaseDataOptions {
   source: BaseDataSource;
   /** The state of the same base before the user opened a note. */
   memory: BaseDataMemory | null;
+  /** The user uses something that belongs to one row or cell, for example a menu. */
+  holdRows: boolean;
   onCellSaved: (columnLabel: string) => void;
 }
 
@@ -250,8 +286,11 @@ export type UndoResult =
   /** The current view does not show the column of the last edit. */
   | { status: "hidden-column"; columnLabel: string };
 
-/** Keeps the data of the open base. The table shows the last result until the next one is ready. */
-export function useBaseData({ source, memory, onCellSaved }: BaseDataOptions) {
+/**
+ * Keeps the data of the open base. The table shows the last result until the next one is ready. Results that the user did
+ * not ask for, for example after a change by another program, appear as soon as they do not disturb the user.
+ */
+export function useBaseData({ source, memory, holdRows, onCellSaved }: BaseDataOptions) {
   const [state, dispatch] = useReducer(
     reduce,
     memory,
@@ -261,15 +300,17 @@ export function useBaseData({ source, memory, onCellSaved }: BaseDataOptions) {
       query: known?.query ?? null,
       loading: true,
       refreshing: false,
+      checking: false,
       problem: null,
       view: known?.view ?? null,
       waiting: null,
+      editMovesRows: false,
       unsaved: new Map(),
     })
   );
   const latestQuery = useRef(0);
   const query = useRef<BaseQuery | null>(memory?.query ?? null);
-  /** After this, new data must not move the rows. */
+  /** After this, early results must not move the rows. They come often, and they are not complete. */
   const userWorksInTable = useRef(false);
   /** Column labels of the edits that are not in a note yet, by request ID. */
   const unsavedLabels = useRef(new Map<number, string>());
@@ -278,7 +319,13 @@ export function useBaseData({ source, memory, onCellSaved }: BaseDataOptions) {
   shownView.current = state.view;
   const savedCallback = useRef(onCellSaved);
   savedCallback.current = onCellSaved;
-  const { view, unsaved } = state;
+  const { base, view, unsaved, waiting, editMovesRows } = state;
+  // The source can answer an edit later than the table gets other results. Only the answer tells if the row must move.
+  const isSaving = useMemo(() => [...unsaved.values()].some(({ problem }) => problem === null), [unsaved]);
+  const hold = holdRows || isSaving;
+  const latestHold = useRef(hold);
+  latestHold.current = hold;
+  const views = useRef<readonly { id: string }[]>([]);
   const rows = useMemo(
     () => (view ? [...unsaved.values()].reduce((current, edit) => setCellValue(view, current, edit), view.rows) : []),
     [view, unsaved]
@@ -299,6 +346,25 @@ export function useBaseData({ source, memory, onCellSaved }: BaseDataOptions) {
     },
     [source]
   );
+
+  /** Asks for the current view again, or for the first one if a change of the base file removed the current one. */
+  const runLatestQuery = useCallback(() => {
+    if (query.current && views.current.some(({ id }) => id === query.current?.viewId)) return runQuery(query.current);
+    const [first] = views.current;
+    if (!first) return;
+    const { search = "", hiddenColumns = [] } = query.current ?? {};
+    runQuery({ viewId: first.id, sort: null, search, hiddenColumns });
+  }, [runQuery]);
+
+  const showWaiting = useCallback(() => {
+    runLatestQuery();
+    dispatch({ type: "clear-waiting" });
+  }, [runLatestQuery]);
+
+  const canShowWaiting = (waiting === "new-data" || waiting === "new-columns") && !hold && !editMovesRows;
+  useEffect(() => {
+    if (canShowWaiting) showWaiting();
+  }, [canShowWaiting, showWaiting]);
 
   const openBase = useCallback(() => {
     dispatch({ type: "refreshing" });
@@ -323,29 +389,37 @@ export function useBaseData({ source, memory, onCellSaved }: BaseDataOptions) {
         for (const id of response.requestIds) unsavedLabels.current.delete(id);
         if (label) savedCallback.current(label);
       }
-      dispatch({ type: "response", response, hold: userWorksInTable.current });
+      const isHeld = latestHold.current && shownView.current !== null;
+      dispatch({ type: "response", response, hold: isHeld, userWorks: userWorksInTable.current });
       if (response.type !== "base") return;
-      // The view can be gone after a change of the base file.
-      const current = response.views.some(({ id }) => id === query.current?.viewId) ? query.current : null;
-      const [first] = response.views;
-      if (current) runQuery(current);
-      else if (first) {
-        const { search = "", hiddenColumns = [] } = query.current ?? {};
-        runQuery({ viewId: first.id, sort: null, search, hiddenColumns });
-      }
+      views.current = response.views;
+      if (!isHeld) runLatestQuery();
     });
     openBase();
     return unsubscribe;
-  }, [source, runQuery, openBase]);
+  }, [source, runLatestQuery, openBase]);
 
   const sendEdit = (edit: Omit<UnsavedEdit, "problem">) => {
     unsavedLabels.current.set(edit.requestId, edit.columnLabel);
     dispatch({ type: "edit", edit: { ...edit, problem: null } });
   };
 
+  const { status, problem } = state;
+  useAutomaticCheck({
+    paused: hold || waiting !== null || editMovesRows || base === null || isWorkerProblem(problem),
+    running: state.loading || state.refreshing || state.checking || (status !== null && status.update !== null),
+    failed: problem !== null || (status !== null && status.problem !== null),
+    check: () => {
+      dispatch({ type: "checking" });
+      source.post({ type: "check" });
+    },
+  });
+
   return {
     ...state,
     rows,
+    /** The user decides when the new results replace the shown ones. */
+    needsUpdate: editMovesRows || waiting === "early",
     runQuery,
     /** For the return from a note. If the user left with unsaved edits, the notes do not contain them. */
     remember: (): BaseDataMemory => ({
@@ -356,10 +430,7 @@ export function useBaseData({ source, memory, onCellSaved }: BaseDataOptions) {
     markUserWork: () => {
       userWorksInTable.current = true;
     },
-    showWaiting: () => {
-      if (query.current) runQuery(query.current);
-      dispatch({ type: "clear-waiting" });
-    },
+    showWaiting,
     refresh: () => {
       if (!state.base) {
         // Nothing is open yet. The source can be stuck, so a new request to it can wait forever.

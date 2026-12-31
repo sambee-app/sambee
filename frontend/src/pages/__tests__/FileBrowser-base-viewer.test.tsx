@@ -1,6 +1,6 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { keepBase, textFileSaved } from "../../bases/keptBase";
+import { keepBase } from "../../bases/keptBase";
 import type { NotesBaseSource } from "../../bases/notesBaseSource";
 import type { LinkedFile, ViewerNavigation } from "../../hooks/useRoutedViewerEditing";
 import api from "../../services/api";
@@ -12,7 +12,7 @@ import type { ViewerComponentProps } from "../../utils/FileTypeRegistry";
 import { mockDirectoryListing, renderBrowserAndFlush } from "./FileBrowser.test.utils";
 
 /** One entry for each source that a base viewer created. */
-const { sources } = vi.hoisted(() => ({ sources: [] as { dispose: () => void; fileChanged: () => void }[] }));
+const { sources } = vi.hoisted(() => ({ sources: [] as { dispose: () => void }[] }));
 
 vi.mock("../../services/api");
 vi.mock("@tanstack/react-virtual", () => import("../../__mocks__/@tanstack/react-virtual"));
@@ -52,7 +52,7 @@ vi.mock("../../components/Viewer/BaseViewer", () => {
   return {
     default: (props: ViewerComponentProps) => {
       keepBase({ connectionId: props.connectionId, path: props.path }, () => {
-        const source = { dispose: vi.fn(), fileChanged: vi.fn() };
+        const source = { dispose: vi.fn() };
         sources.push(source);
         return source as unknown as NotesBaseSource;
       });
@@ -167,12 +167,6 @@ describe("a note that a base opened", () => {
     await click(/file: projects\.base/i);
     await click("Open Projects.base");
     await expectViewer("text", "Projects.base");
-    // The table reads the base again only if the user saved this file.
-    textFileSaved({ connectionId: "conn-1", path: "Other.base" });
-    expect(sources[0]?.fileChanged).not.toHaveBeenCalled();
-    textFileSaved({ connectionId: "conn-1", path: "Projects.base" });
-    expect(sources[0]?.fileChanged).toHaveBeenCalledOnce();
-
     await click("Close viewer");
     await expectViewer("base", "Projects.base");
     expect(sources).toHaveLength(1);
