@@ -36,7 +36,7 @@ The engine is a changed copy of an MIT-licensed package. `bases/engine/README.md
 
 1. The page reads the `.base` file and sends its text to the worker.
 1. The worker finds the scope: the vault, or the folder of the base if there's no vault. It shows stored notes immediately and starts an update.
-1. The table asks for a view with a sort order and a search text.
+1. The table asks for a view with a sort order, a search text, and the hidden columns. The rows still contain the hidden columns, because the row sheet shows them. Only the search ignores them.
 1. The worker sends the rows with a `revision`. If the table already has this revision, a new sort order or search sends only the order of the rows.
 
 Keep these rules:
@@ -45,6 +45,15 @@ Keep these rules:
 - During the first reading, results come early and are marked with `early`. The table then puts new values into the rows that it shows. Otherwise, a user who starts to work early would see empty cells.
 - An expression can run without an end. The worker reports each expression before it starts. If the answer takes too long, the page stops the worker, names the expression, and starts a new worker.
 - After a restart, `notesBaseSource.ts` opens the base again and sends all edits that aren't saved.
+
+## Column Widths
+
+`columnWidths.ts` measures what each column needs, and divides the width of the table. `useColumnWidths.ts` keeps the result, so that new values never move a column.
+
+- A width from the base or the user always wins.
+- `measureColumn` ignores outliers, so that a few long texts don't make a column wide. It never cuts numbers, dates, or the values of summaries. `COLUMN_WIDTH_LIMITS_PX` contains the limits for the other types.
+- `shareWidth` shrinks columns only if the table then fits. Otherwise, the table would scroll and also be hard to read.
+- The widths depend on the constants in `tableConstants.ts` that `tableStyles.ts` also uses. If you change the padding, an icon, or the sort arrow, change the constant and not only the style. Otherwise, headers are cut.
 
 ## Save a Cell
 

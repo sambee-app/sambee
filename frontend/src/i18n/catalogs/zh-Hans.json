@@ -2450,7 +2450,9 @@
   "bases": {
     "tableLabel": "{{view}} 的结果",
     "openView": "视图：{{name}}",
-    "results_other": "{{scope}} 中有 {{countText}} 条结果",
+    "viewLabel": "视图：",
+    "columns": "列",
+    "showAllColumns": "显示所有列",
     "count_other": "{{countText}} 条结果",
     "connectionRoot": "整个连接",
     "listing": "正在查找笔记",
@@ -2482,6 +2484,7 @@
       "sortAscending": "升序排序",
       "sortDescending": "降序排序",
       "removeSort": "取消排序",
+      "hide": "隐藏列",
       "fit": "适应内容",
       "wider": "加宽",
       "narrower": "变窄"

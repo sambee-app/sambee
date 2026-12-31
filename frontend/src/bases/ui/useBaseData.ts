@@ -327,7 +327,10 @@ export function useBaseData({ source, memory, onCellSaved }: BaseDataOptions) {
       const current = response.views.some(({ id }) => id === query.current?.viewId) ? query.current : null;
       const [first] = response.views;
       if (current) runQuery(current);
-      else if (first) runQuery({ viewId: first.id, sort: null, search: query.current?.search ?? "" });
+      else if (first) {
+        const { search = "", hiddenColumns = [] } = query.current ?? {};
+        runQuery({ viewId: first.id, sort: null, search, hiddenColumns });
+      }
     });
     openBase();
     return unsubscribe;
@@ -365,12 +368,13 @@ export function useBaseData({ source, memory, onCellSaved }: BaseDataOptions) {
       dispatch({ type: "refreshing" });
       source.post({ type: "rebuild" });
     },
-    editCell: (rowId: string, column: number, value: CellValue) => {
+    editCell: (rowId: string, columnId: string, value: CellValue) => {
       const row = rows.find(({ id }) => id === rowId);
+      const column = view?.settings.columns.findIndex(({ id }) => id === columnId) ?? -1;
       const target = view?.settings.columns[column];
       if (!row || !target) return;
       const previous = row.cells[column] ?? null;
-      const { id: columnId, label: columnLabel } = target;
+      const { label: columnLabel } = target;
       if (cellValuesEqual(previous, value)) {
         // The same value again is a new attempt to save it.
         if (unsaved.get(cellKey(rowId, columnId))?.problem) retry([{ rowId, columnId }], false);

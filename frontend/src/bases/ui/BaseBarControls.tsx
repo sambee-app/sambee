@@ -1,76 +1,250 @@
-import { Clear, KeyboardArrowDown, Search } from "@mui/icons-material";
-import { Box, Button, IconButton, InputAdornment, InputBase, Menu, MenuItem } from "@mui/material";
-import { type KeyboardEvent, type RefObject, useRef, useState } from "react";
+import {
+  CheckBox,
+  CheckBoxOutlineBlank,
+  Clear,
+  GridOn,
+  KeyboardArrowDown,
+  RestartAlt,
+  Search,
+  ViewWeek,
+  Visibility,
+} from "@mui/icons-material";
+import { Box, Button, Divider, IconButton, InputAdornment, InputBase, ListItemIcon, ListItemText, Menu, MenuItem } from "@mui/material";
+import { type KeyboardEvent, type ReactNode, type RefObject, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { VIEWER_SEARCH_INPUT_ATTRIBUTE } from "../../components/Viewer/ViewerControls";
 import { viewerFullscreenContainer } from "../../components/Viewer/viewerSurfaces";
 import { KEYBOARD_SHORTCUT_SCOPE_ATTRIBUTE, useKeyboardShortcutScope } from "../../hooks/useKeyboardShortcuts";
 import { secondaryStripButtonSx, secondaryToolbarMenuPaperSx } from "../../theme/commonStyles";
+import type { BaseColumn } from "../protocol";
+import { ColumnIcon } from "./propertyIcons";
 
 const SEARCH_FIELD_WIDTH_PX = 280;
+const BUTTON_ICON_SIZE_PX = 18;
+
+interface BarMenuProps {
+  open: boolean;
+  onOpen: () => void;
+  onClose: () => void;
+  /** The menu is gone. Without this, the button gets the focus. */
+  onClosed?: () => void;
+  /** Accessible name of the button and of the menu. */
+  label: string;
+  icon: ReactNode;
+  /** The visible text. Without it, the button has only the icon. */
+  text?: ReactNode;
+  isTouch: boolean;
+  children: ReactNode;
+}
+
+/** A button in the bar above the table that opens a menu. */
+function BarMenu({ open, onOpen, onClose, onClosed, label, icon, text, isTouch, children }: BarMenuProps) {
+  const button = useRef<HTMLButtonElement>(null);
+  const scope = useKeyboardShortcutScope(open);
+  return (
+    <>
+      <Button
+        ref={button}
+        onClick={onOpen}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-label={label}
+        title={text ? undefined : label}
+        startIcon={icon}
+        endIcon={text ? <KeyboardArrowDown /> : undefined}
+        sx={[
+          secondaryStripButtonSx as object,
+          {
+            flexShrink: 1,
+            px: 1.5,
+            minHeight: isTouch ? 44 : 28,
+            "& .MuiButton-startIcon": { ml: 0, mr: text ? 0.75 : 0, "& > svg": { fontSize: BUTTON_ICON_SIZE_PX } },
+            "& .MuiButton-endIcon": { ml: 0.5, mr: -0.5 },
+          },
+        ]}
+      >
+        {text && (
+          <Box component="span" sx={{ overflow: "hidden", textOverflow: "ellipsis" }}>
+            {text}
+          </Box>
+        )}
+      </Button>
+      <Menu
+        open={open}
+        anchorEl={() => button.current}
+        container={viewerFullscreenContainer}
+        onClose={onClose}
+        onKeyDown={(event) => event.stopPropagation()}
+        slotProps={{
+          paper: { sx: secondaryToolbarMenuPaperSx },
+          list: { [KEYBOARD_SHORTCUT_SCOPE_ATTRIBUTE]: scope, "aria-label": label } as object,
+          transition: { onExited: onClosed },
+        }}
+      >
+        {children}
+      </Menu>
+    </>
+  );
+}
 
 interface BaseViewMenuProps {
   views: readonly { id: string; name: string }[];
   activeId: string;
+  isPhone: boolean;
   isTouch: boolean;
   onChange: (viewId: string) => void;
   /** The menu is closed, and the user chose a view. */
   onClosed: () => void;
 }
 
-/** The button with the name of the view. */
-export function BaseViewMenu({ views, activeId, isTouch, onChange, onClosed }: BaseViewMenuProps) {
+/** The name of the view. If the base has several views, it is a button that opens the list of them. */
+export function BaseViewMenu({ views, activeId, isPhone, isTouch, onChange, onClosed }: BaseViewMenuProps) {
   const { t } = useTranslation();
-  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
-  const scope = useKeyboardShortcutScope(anchor !== null);
+  const [open, setOpen] = useState(false);
   const changed = useRef(false);
   const name = views.find(({ id }) => id === activeId)?.name ?? "";
-  return (
+  const text = (
     <>
-      <Button
-        onClick={(event) => setAnchor(event.currentTarget)}
-        aria-haspopup="menu"
-        aria-expanded={anchor !== null}
-        aria-label={t("bases.openView", { name })}
-        endIcon={<KeyboardArrowDown />}
-        sx={[secondaryStripButtonSx as object, { flexShrink: 1, minHeight: isTouch ? 44 : 28, "& .MuiButton-endIcon": { ms: 0.5 } }]}
-      >
-        <Box component="span" sx={{ overflow: "hidden", textOverflow: "ellipsis" }}>
-          {name}
-        </Box>
-      </Button>
-      <Menu
-        open={anchor !== null}
-        anchorEl={anchor}
-        container={viewerFullscreenContainer}
-        onClose={() => setAnchor(null)}
-        onKeyDown={(event) => event.stopPropagation()}
-        slotProps={{
-          paper: { sx: secondaryToolbarMenuPaperSx },
-          list: { [KEYBOARD_SHORTCUT_SCOPE_ATTRIBUTE]: scope } as object,
-          transition: {
-            onExited: () => {
-              if (changed.current) onClosed();
-              changed.current = false;
-            },
-          },
-        }}
-      >
-        {views.map((view) => (
-          <MenuItem
-            key={view.id}
-            selected={view.id === activeId}
-            onClick={() => {
-              changed.current = true;
-              setAnchor(null);
-              onChange(view.id);
-            }}
-          >
-            {view.name}
-          </MenuItem>
-        ))}
-      </Menu>
+      {!isPhone && `${t("bases.viewLabel")} `}
+      <Box component="span" sx={{ fontWeight: 600 }}>
+        {name}
+      </Box>
     </>
+  );
+  if (views.length < 2) {
+    return (
+      <Box sx={{ display: "flex", alignItems: "center", gap: 0.75, minWidth: 0, fontSize: "0.875rem" }}>
+        <GridOn aria-hidden="true" sx={{ flexShrink: 0, fontSize: BUTTON_ICON_SIZE_PX }} />
+        <Box component="span" sx={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+          {text}
+        </Box>
+      </Box>
+    );
+  }
+  return (
+    <BarMenu
+      open={open}
+      onOpen={() => setOpen(true)}
+      onClose={() => setOpen(false)}
+      onClosed={() => {
+        if (changed.current) onClosed();
+        changed.current = false;
+      }}
+      label={t("bases.openView", { name })}
+      icon={<GridOn />}
+      text={text}
+      isTouch={isTouch}
+    >
+      {views.map((view) => (
+        <MenuItem
+          key={view.id}
+          selected={view.id === activeId}
+          onClick={() => {
+            changed.current = true;
+            setOpen(false);
+            onChange(view.id);
+          }}
+        >
+          {view.name}
+        </MenuItem>
+      ))}
+    </BarMenu>
+  );
+}
+
+interface BaseColumnMenuProps {
+  /** All columns of the view. */
+  columns: readonly BaseColumn[];
+  hidden: ReadonlySet<string>;
+  open: boolean;
+  isPhone: boolean;
+  isTouch: boolean;
+  onOpenChange: (open: boolean) => void;
+  onChange: (hidden: ReadonlySet<string>) => void;
+  onClosed: () => void;
+}
+
+/** Shows and hides columns. The menu stays open, because users often change several columns. */
+export function BaseColumnMenu({ columns, hidden, open, isPhone, isTouch, onOpenChange, onChange, onClosed }: BaseColumnMenuProps) {
+  const { t } = useTranslation();
+  const toggle = (columnId: string) => {
+    const next = new Set(hidden);
+    if (!next.delete(columnId)) next.add(columnId);
+    onChange(next);
+  };
+  // The name opens the note, so it is always visible.
+  const optional = columns.slice(1);
+  if (optional.length === 0) return null;
+  return (
+    <BarMenu
+      open={open}
+      onOpen={() => onOpenChange(true)}
+      onClose={() => onOpenChange(false)}
+      onClosed={onClosed}
+      label={t("bases.columns")}
+      icon={<ViewWeek />}
+      text={isPhone ? undefined : t("bases.columns")}
+      isTouch={isTouch}
+    >
+      {optional.map((column) => {
+        const isShown = !hidden.has(column.id);
+        return (
+          <MenuItem
+            key={column.id}
+            role="menuitemcheckbox"
+            aria-checked={isShown}
+            dense={!isTouch}
+            onClick={() => toggle(column.id)}
+            sx={{ color: isShown ? "text.primary" : "text.secondary" }}
+          >
+            <ListItemIcon>
+              {isShown ? <CheckBox fontSize="small" color="primary" /> : <CheckBoxOutlineBlank fontSize="small" />}
+            </ListItemIcon>
+            <Box component="span" sx={{ display: "flex", alignItems: "center", gap: 1, fontSize: BUTTON_ICON_SIZE_PX }}>
+              <ColumnIcon column={column} />
+              <ListItemText primary={column.label} />
+            </Box>
+          </MenuItem>
+        );
+      })}
+      <Divider />
+      <MenuItem
+        dense={!isTouch}
+        disabled={hidden.size === 0}
+        onClick={() => onChange(new Set())}
+        // The default color of the menu looks disabled next to the names of the visible columns.
+        sx={{ color: "text.primary" }}
+      >
+        <ListItemIcon>
+          <Visibility fontSize="small" />
+        </ListItemIcon>
+        <ListItemText primary={t("bases.showAllColumns")} />
+      </MenuItem>
+    </BarMenu>
+  );
+}
+
+interface BaseResetButtonProps {
+  isPhone: boolean;
+  isTouch: boolean;
+  onClick: () => void;
+}
+
+/** On phones, it is only an icon. The text would push the other contents of the bar to a second line and move the table. */
+export function BaseResetButton({ isPhone, isTouch, onClick }: BaseResetButtonProps) {
+  const { t } = useTranslation();
+  const label = t("bases.resetView");
+  if (isPhone) {
+    return (
+      <IconButton color="inherit" onClick={onClick} aria-label={label} title={label} sx={{ flexShrink: 0 }}>
+        <RestartAlt />
+      </IconButton>
+    );
+  }
+  return (
+    <Button size="small" color="inherit" onClick={onClick} sx={{ flexShrink: 0, minHeight: isTouch ? 44 : 28 }}>
+      {label}
+    </Button>
   );
 }
 

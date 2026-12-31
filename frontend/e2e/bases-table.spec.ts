@@ -174,6 +174,45 @@ test.describe("Bases table", () => {
     await expect(checkbox).toHaveAttribute("aria-label", before ?? "");
   });
 
+  test("never cuts the name of a sorted column", async ({ page }) => {
+    const grid = await openTable(page, 200);
+    // The outer header cells of a wide table are not in the page, so check the visible ones.
+    const headers = grid.getByRole("columnheader");
+    const cutNames = () =>
+      headers.evaluateAll((cells) =>
+        cells
+          .flatMap((cell) => [...cell.querySelectorAll<HTMLElement>(".base-text")])
+          .filter((text) => text.scrollWidth > text.clientWidth)
+          .map((text) => text.textContent)
+      );
+    const box = (index: number) => headers.nth(index).boundingBox();
+    expect(await cutNames()).toEqual([]);
+    for (const index of [0, 1, 2]) {
+      const before = await box(index);
+      await headers.nth(index).click();
+      await expect(headers.nth(index)).toHaveAttribute("aria-sort", "ascending");
+      expect(await box(index)).toEqual(before);
+      expect(await cutNames()).toEqual([]);
+    }
+  });
+
+  test("fits the window after the user hides columns", async ({ page }) => {
+    await page.setViewportSize({ width: 900, height: 700 });
+    const grid = await openTable(page, 200);
+    const hiddenWidth = () => grid.evaluate((element) => element.scrollWidth - element.clientWidth);
+    expect(await hiddenWidth()).toBeGreaterThan(0);
+    await page.getByRole("button", { name: "Columns" }).click();
+    const columns = page.getByRole("menuitemcheckbox");
+    const count = await columns.count();
+    for (let index = 3; index < count; index += 1) await columns.nth(index).click();
+    await page.keyboard.press("Escape");
+    await expect(grid).toHaveAttribute("aria-colcount", "4");
+    expect(await hiddenWidth()).toBe(0);
+
+    await page.getByRole("button", { name: "Reset view" }).click();
+    await expect(grid).toHaveAttribute("aria-colcount", String(count + 1));
+  });
+
   test("leaves space for other columns on a narrow screen and shows all properties of a row", async ({ page }) => {
     await page.setViewportSize({ width: 360, height: 640 });
     const grid = await openTable(page, 50);

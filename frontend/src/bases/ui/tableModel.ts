@@ -2,8 +2,8 @@ import { type LinkValue, linkToFile } from "../links";
 import { ALIASES_PROPERTY, isSamePropertyName, TAGS_PROPERTY } from "../notes/properties";
 import { type BaseColumn, type BaseGroup, type BaseRow, type RowReadOnlyReason, splitPropertyId } from "../protocol";
 import type { TagCount } from "../tagSuggestions";
-import { type CellFormatter, type CellType, type CellValue, type FixedValueReason, listItemText } from "../values";
-import { BASE_TABLE, INITIAL_WIDTH_PX } from "./tableConstants";
+import type { CellType, CellValue, FixedValueReason } from "../values";
+import { BASE_TABLE } from "./tableConstants";
 
 /** Index of the header in the vertical position of the current cell. */
 export const HEADER_ITEM = -1;
@@ -53,6 +53,12 @@ export function groupPositionFor(groupPositions: readonly number[], item: number
   return groupPositions[low - 1] ?? null;
 }
 
+/** Removes the cells of hidden columns. `indexes` are the positions of the visible columns. */
+export const withVisibleCells = (row: BaseRow, indexes: readonly number[]): BaseRow => ({
+  ...row,
+  cells: indexes.map((index) => row.cells[index] ?? null),
+});
+
 /** Identifies a line of the table. It stays the same when the order changes. */
 export function itemIdentity(value: number | undefined, rows: readonly BaseRow[], groups: readonly BaseGroup[] | null): string | null {
   if (value === undefined) return null;
@@ -88,7 +94,7 @@ export function createTextMeasurer(font: string): TextMeasurer {
 }
 
 const CHIP_BORDER_PX = 2;
-const chipWidth = (label: string, measure: TextMeasurer) => measure(label) + 2 * BASE_TABLE.CHIP_PADDING_PX + CHIP_BORDER_PX;
+export const chipWidth = (label: string, measure: TextMeasurer) => measure(label) + 2 * BASE_TABLE.CHIP_PADDING_PX + CHIP_BORDER_PX;
 
 /** Space for the `+3` label and the gap before it. */
 export const moreChipWidth = (count: number, measure: TextMeasurer): number =>
@@ -114,56 +120,6 @@ export function countFittingChips(labels: readonly string[], width: number, line
     if (used + reserve() > width) return Math.max(index, 1);
   }
   return labels.length;
-}
-
-function contentWidth(value: CellValue, isName: boolean, format: CellFormatter, measure: TextMeasurer): number {
-  if (value?.type === "list" || value?.type === "tags") {
-    return value.items.reduce((sum, item) => sum + chipWidth(listItemText(item), measure) + BASE_TABLE.CHIP_GAP_PX, 0);
-  }
-  return measure(format(value)) + (isName ? BASE_TABLE.ICON_PX + BASE_TABLE.ICON_GAP_PX : 0);
-}
-
-function widestCell(rows: readonly BaseRow[], column: number, sample: number, format: CellFormatter, measure: TextMeasurer): number {
-  let widest = 0;
-  for (let index = 0; index < Math.min(rows.length, sample); index += 1) {
-    widest = Math.max(widest, contentWidth(rows[index]?.cells[column] ?? null, column === 0, format, measure));
-  }
-  // One extra pixel, because text widths are not whole pixels.
-  return Math.ceil(widest) + 2 * BASE_TABLE.CELL_PADDING_PX + 1;
-}
-
-export const clampColumnWidth = (width: number): number =>
-  Math.round(Math.min(BASE_TABLE.MAX_COLUMN_WIDTH_PX, Math.max(BASE_TABLE.MIN_COLUMN_WIDTH_PX, width)));
-
-/** Summary values use bold text, which is wider than the measured text. */
-const SUMMARY_WIDTH_FACTOR = 1.15;
-
-const headerWidth = (column: BaseColumn, measure: TextMeasurer) =>
-  measure(column.label) + BASE_TABLE.HEADER_EXTRA_PX + 2 * BASE_TABLE.CELL_PADDING_PX;
-
-/** First width of a column that has no width in the base. `summary` is the text below the column. */
-export function initialColumnWidth(
-  column: BaseColumn,
-  index: number,
-  rows: readonly BaseRow[],
-  summary: string,
-  format: CellFormatter,
-  measure: TextMeasurer
-): number {
-  const [minimum, maximum] = INITIAL_WIDTH_PX[index === 0 ? "name" : shownType(column)];
-  const content = widestCell(rows, index, BASE_TABLE.WIDTH_SAMPLE_ROWS, format, measure);
-  const summaryWidth = summary ? measure(summary) * SUMMARY_WIDTH_FACTOR + 2 * BASE_TABLE.CELL_PADDING_PX : 0;
-  return clampColumnWidth(Math.max(summaryWidth, Math.min(maximum, Math.max(minimum, headerWidth(column, measure), content))));
-}
-
-export function fittedColumnWidth(
-  column: BaseColumn,
-  index: number,
-  rows: readonly BaseRow[],
-  format: CellFormatter,
-  measure: TextMeasurer
-): number {
-  return clampColumnWidth(Math.max(headerWidth(column, measure), widestCell(rows, index, BASE_TABLE.FIT_SAMPLE_ROWS, format, measure)));
 }
 
 function byFrequency(values: Iterable<string>): string[] {

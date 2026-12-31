@@ -1,6 +1,7 @@
 import { folderOfFile } from "./links";
 
 const NOTE_EXTENSION = ".md";
+const BASE_EXTENSION = ".base";
 const MAX_FILE_SUGGESTIONS = 50;
 
 /** macOS can return decomposed characters in file names, so that equal names have different code points. */
@@ -9,8 +10,11 @@ export const comparable = (text: string): string => text.normalize("NFC").toLowe
 export const joinPath = (folder: string, name: string): string => (folder ? `${folder}/${name}` : name);
 export const fileName = (path: string): string => path.slice(path.lastIndexOf("/") + 1);
 export const parentFolder = (path: string): string => path.slice(0, Math.max(path.lastIndexOf("/"), 0));
-export const withoutNoteExtension = (path: string): string =>
-  path.toLowerCase().endsWith(NOTE_EXTENSION) ? path.slice(0, -NOTE_EXTENSION.length) : path;
+const withoutExtension = (path: string, extension: string): string =>
+  path.toLowerCase().endsWith(extension) ? path.slice(0, -extension.length) : path;
+export const withoutNoteExtension = (path: string): string => withoutExtension(path, NOTE_EXTENSION);
+/** The name of a base as the user sees it. A file can also have only the extension as its name. */
+export const baseTitle = (path: string): string => withoutExtension(fileName(path), BASE_EXTENSION) || fileName(path);
 
 /** A link can omit the extension of a note. */
 export const linkedFileNames = (target: string): string[] => (target ? [`${target}${NOTE_EXTENSION}`, target] : []);

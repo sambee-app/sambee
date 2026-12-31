@@ -2450,7 +2450,9 @@
   "bases": {
     "tableLabel": "{{view}} 결과",
     "openView": "보기: {{name}}",
-    "results_other": "{{scope}}에서 결과 {{countText}}개",
+    "viewLabel": "보기:",
+    "columns": "열",
+    "showAllColumns": "모든 열 표시",
     "count_other": "결과 {{countText}}개",
     "connectionRoot": "연결 전체",
     "listing": "노트 찾는 중",
@@ -2482,6 +2484,7 @@
       "sortAscending": "오름차순 정렬",
       "sortDescending": "내림차순 정렬",
       "removeSort": "정렬 제거",
+      "hide": "열 숨기기",
       "fit": "내용에 맞춤",
       "wider": "넓게",
       "narrower": "좁게"

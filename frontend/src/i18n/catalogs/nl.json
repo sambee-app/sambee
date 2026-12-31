@@ -2487,8 +2487,9 @@
   "bases": {
     "tableLabel": "Resultaten van {{view}}",
     "openView": "Weergave: {{name}}",
-    "results_one": "{{countText}} resultaat in {{scope}}",
-    "results_other": "{{countText}} resultaten in {{scope}}",
+    "viewLabel": "Weergave:",
+    "columns": "Kolommen",
+    "showAllColumns": "Alle kolommen weergeven",
     "count_one": "{{countText}} resultaat",
     "count_other": "{{countText}} resultaten",
     "connectionRoot": "de volledige verbinding",
@@ -2521,6 +2522,7 @@
       "sortAscending": "Oplopend sorteren",
       "sortDescending": "Aflopend sorteren",
       "removeSort": "Sortering verwijderen",
+      "hide": "Kolom verbergen",
       "fit": "Aanpassen aan inhoud",
       "wider": "Breder maken",
       "narrower": "Smaller maken"

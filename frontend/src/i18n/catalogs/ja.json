@@ -2450,7 +2450,9 @@
   "bases": {
     "tableLabel": "{{view}}の結果",
     "openView": "ビュー: {{name}}",
-    "results_other": "{{scope}} に {{countText}} 件の結果",
+    "viewLabel": "ビュー:",
+    "columns": "列",
+    "showAllColumns": "すべての列を表示",
     "count_other": "{{countText}} 件の結果",
     "connectionRoot": "接続全体",
     "listing": "ノートを探しています",
@@ -2482,6 +2484,7 @@
       "sortAscending": "昇順で並べ替え",
       "sortDescending": "降順で並べ替え",
       "removeSort": "並べ替えを解除",
+      "hide": "列を非表示",
       "fit": "内容に合わせる",
       "wider": "幅を広げる",
       "narrower": "幅を狭める"

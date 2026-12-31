@@ -38,9 +38,9 @@ vi.mock("../../../pages/FileBrowser/viewerPreferences", async () => {
   return { findViewerId: async (name: string) => getCompatibleViewerIds(name, "")[0] };
 });
 vi.mock("../../../bases/ui/BaseView", () => ({
-  BaseView: ({ filename, readOnly, busy, openProblem, onOpenNote, onOpenAsText, onUpdateCompanion }: BaseViewProps) => (
+  BaseView: ({ title, readOnly, busy, openProblem, onOpenNote, onOpenAsText, onUpdateCompanion }: BaseViewProps) => (
     <div data-testid="view" data-read-only={readOnly} data-busy={busy}>
-      <h1>{filename}</h1>
+      <h1>{title}</h1>
       <p>{openProblem?.message}</p>
       <button type="button" onClick={() => onOpenNote("Vault/A.md")}>
         Note
@@ -108,6 +108,12 @@ it("opens notes and other files, and explains if there is no viewer", async () =
   expect(navigation.onOpenFile).toHaveBeenLastCalledWith({ connectionId: "smb-1", path: "Vault/Projects.base", viewerId: "text" });
   await user.click(screen.getByRole("button", { name: "Companion" }));
   expect(navigation.onOpenLocalDrivesSettings).toHaveBeenCalled();
+});
+
+it("shows the name of the base without its extension", () => {
+  open();
+  expect(screen.getByRole("dialog", { name: "Projects" })).toBeInTheDocument();
+  expect(document.title).toBe("Projects");
 });
 
 it("keeps the data of the base for the return from a note", () => {

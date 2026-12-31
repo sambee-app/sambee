@@ -218,7 +218,7 @@ it("gives a new worker the values that are not saved, and opens the base again f
   answerEdit();
   await endSave(LOCKED);
   listener().onStopped({ kind: "slow", expression: "x" });
-  source.post({ type: "query", requestId: 2, query: { viewId: "Table", sort: null, search: "" }, revision: null });
+  source.post({ type: "query", requestId: 2, query: { viewId: "Table", sort: null, search: "", hiddenColumns: [] }, revision: null });
   await nextTasks();
   expect(openedBases().at(-1)?.base.unsaved).toEqual([{ ...CELL, value: "Done" }]);
 });

@@ -123,7 +123,7 @@ Keep `dayjs` only for the `format()` function.
 
 ### Scan
 
-**Scope:** go up from the folder of the base to the first folder with an `.obsidian` folder. If there is none, use the folder of the base. Never go above the connection path or the drive root. The UI shows the scope.
+**Scope:** go up from the folder of the base to the first folder with an `.obsidian` folder. If there is none, use the folder of the base. Never go above the connection path or the drive root.
 
 **Two requests:** an update lists all files, then reads only the notes that are new or changed.
 
@@ -246,8 +246,8 @@ In the editor, use the existing completion in [buildMarkdownAutocomplete.ts](../
 
 ```text
 +--------------------------------------------------------------------------+
-| Projects.base                  [Search] [Refresh] [Edit view] [...] [X]  |
-| [Active v]                                     42 results in Projects    |
+| Projects                       [Search] [Refresh] [Edit view] [...] [X]  |
+| [View: Active v] [Columns v]                               42 results    |
 +------------------------+-------------+--------------+--------------------+
 | Name                 ^ | Status      | Due          | Tags               |
 +------------------------+-------------+--------------+--------------------+
@@ -256,12 +256,13 @@ In the editor, use the existing completion in [buildMarkdownAutocomplete.ts](../
 | Price list             | In progress | 20 Jan 2027  | sales              |
 | > Planned  (30)                                                          |
 +------------------------+-------------+--------------+--------------------+
-| 42 notes               |             | First: 14 Jan|                    |
+|                        |             | First: 14 Jan|                    |
 +--------------------------------------------------------------------------+
 ```
 
-- The first bar is the shared viewer toolbar. The second bar has the view switcher, the result count, and the scope.
-- **Edit view** changes the base, not the notes. During the change, **Save** replaces it, as in the Markdown viewer. The second bar then also shows **Columns**, **Sort**, **Group**, and **Filter**.
+- The first bar is the shared viewer toolbar. The second bar has the view switcher, the **Columns** button, and the result count.
+- The view switcher shows the word "View:" (not on phones) and the name of the view. If the base has only one view, it is text and not a button. The commands (`Ctrl+P`) also contain the views and **Columns**.
+- **Edit view** changes the base, not the notes. During the change, **Save** replaces it, as in the Markdown viewer. The second bar then also shows **Sort**, **Group**, and **Filter**, and **Columns** changes the base.
 - The header, the group title, the first column, and the summary row stay visible during scrolling.
 - The base opens as a full viewer, like PDF and Markdown files.
 
@@ -280,10 +281,24 @@ In the editor, use the existing completion in [buildMarkdownAutocomplete.ts](../
 | Empty | - | Nothing. Do not show "null" or a dash. |
 | Formula error | Start | Short "Error" label. The details name the formula and the cause. |
 
-- Use the width from the base. Otherwise choose a width from the type and the first results, then keep it.
+- Each header has an icon for the type, as in Obsidian: file, formula, text, number, date, checkbox, list, tags, or link. The properties list of the Markdown preview uses the same icons.
+- The sort arrow is a small chevron at the end of the header. If several columns are sorted, the arrow also has a number. The width of a column always includes the space for the arrow, so sorting never cuts the name of a column.
+- **Columns** shows and hides columns, also with **Hide column** in the column menu. The name is always visible, because it opens the note.
+- Use the width from the base. Otherwise use the [automatic widths](#automatic-column-widths), then keep them.
 - Drag the edge of a header to resize. Double-click the edge to fit the content.
 - In **Edit view**, drag a header to move the column, with a clear line at the target position.
 - Use Obsidian's row heights: short, medium, tall, and extra tall. Short is 32 px on desktop and 48 px on touch screens, as in the file list.
+
+#### Automatic column widths
+
+A table that fits into the window is the goal. These rules apply to all columns without a width from the base or the user:
+
+1. A column is as wide as its cells, its header, and its summary need.
+2. **A few very long texts do not make a column wider.** They are cut, and the tooltip shows them. As in a box plot, a text is an outlier if it is much longer than the middle half of the texts.
+3. Numbers, dates, and checkboxes are never cut, because a cut number looks like a different number.
+4. If the table is too wide, columns with texts, lists, tags, and links shrink to a minimum for their type. The name shrinks last. Columns shrink only if the table then fits. If not, they stay readable, and the table scrolls sideways.
+5. If there is free space, columns with many long cells grow. The other columns stay narrow, because a wide empty column makes a row more difficult to read.
+6. When the user changes one width, the other columns keep theirs.
 
 ### Sort, search, and groups
 
@@ -291,7 +306,7 @@ In the editor, use the existing completion in [buildMarkdownAutocomplete.ts](../
 - Search filters the visible columns while the user types and highlights the matches.
 - Group titles show the value, the number of notes, and the summaries of the group in their columns, as in Obsidian. Users can collapse one group or all groups.
 - Summaries respect the filter and the search.
-- Outside **Edit view**, sorting, widths, and collapsed groups are temporary. **Reset view** restores the saved view.
+- Outside **Edit view**, sorting, widths, hidden columns, and collapsed groups are temporary. **Reset view** restores the saved view.
 
 ### Select cells
 
@@ -771,6 +786,19 @@ These parts are different from the text above:
 | No results | - | The message has no action for the filter | **Edit view** comes in stage D |
 | List edits | Change only the affected lines | Also in an open editor, only the changed part of a list is replaced | The cursor stays in place |
 
+**Changes after the manual review of stage C:**
+
+| Finding | Now |
+|---|---|
+| The title contained the extension `.base`. | The toolbar and the browser tab show only the name. |
+| "43 results in Recipes" repeated the name of the folder. | "43 results" |
+| The summary row repeated the number of results. | It contains only summaries, also for the name column. The number of results hid this summary before. |
+| It was not clear that the button with the name of the view opens a list of views. | The button has a table icon and the word "View:". See [Layout](#layout). |
+| The table shows all columns of the view, as Obsidian does, and often scrolls sideways. | Two changes: the **Columns** button, and [automatic column widths](#automatic-column-widths). In the recipe vault, the view with 11 columns needs 1,425 px instead of 1,947 px. The other views fit into 1,280 px. |
+| The headers had no icons, and the sort arrow used much space. | Icons as in Obsidian, and a small chevron at the end of the header |
+
+The user approved that stage D saves the selection of the columns in the base and adds other properties as columns. Until then, the selection is temporary.
+
 For stage D, the engine reads `.base` files, but it cannot write them. The write code of the original package was not copied, because it writes the complete file again and loses all comments.
 
 ### Stage D: Create and change bases
@@ -779,7 +807,7 @@ For stage D, the engine reads `.base` files, but it cannot write them. The write
 
 **Edit view:** it works like the Markdown editor and uses the same code for the edit lock, the leave question (**Save**, **Discard**, **Cancel**), and the read-only and locked messages.
 
-- **Columns:** show, hide, move, resize, and rename. List the most common properties first. A new name changes only the display name.
+- **Columns:** show, hide, move, resize, and rename. Use the **Columns** menu from stage C. In **Edit view**, it saves the selection in the base, and also lists the properties that are not in the view, with the most common ones first. A new name changes only the display name.
 - **Sort and group:** add, remove, and reorder.
 - **Filter:** see [Filters](#filters).
 - **Formulas:** see [Formulas](#formulas).

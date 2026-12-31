@@ -99,7 +99,7 @@ function open(base = BASE, options?: Partial<NoteScope>): void {
 
 function query(viewId: string, change: Partial<BaseQuery> = {}, revision: number | null = null): BaseResult {
   requestId += 1;
-  session.handle({ type: "query", requestId, query: { viewId, sort: null, search: "", ...change }, revision });
+  session.handle({ type: "query", requestId, query: { viewId, sort: null, search: "", hiddenColumns: [], ...change }, revision });
   const result = last("result");
   if (result?.requestId !== requestId) throw new Error(`No result: ${JSON.stringify(sent.at(-2))}`);
   return result.result;
@@ -200,6 +200,15 @@ describe("BaseSession", () => {
     expect(names(query("Limited", { search: "300", sort: [{ columnId: "note.budget", descending: true }] }))).toEqual(["Gamma.md"]);
   });
 
+  it("does not search in hidden columns, and sends no rows for this", () => {
+    open();
+    const found = query("Limited", { search: "100" });
+    expect(names(found)).toEqual(["Alpha.md"]);
+    const hidden = query("Limited", { search: "100", hiddenColumns: ["note.budget"] }, found.data?.revision);
+    expect(hidden.data).toBeUndefined();
+    expect(hidden.order).toHaveLength(0);
+  });
+
   it("sends only the order if the table has the rows", () => {
     open();
     const { data } = query("Active");
@@ -218,7 +227,7 @@ describe("BaseSession", () => {
     ["Wrong", { kind: "syntax", expression: "status ==" }],
   ])("reports a view that it cannot show: %s", (viewId, problem) => {
     open();
-    session.handle({ type: "query", requestId: 9, query: { viewId, sort: null, search: "" }, revision: null });
+    session.handle({ type: "query", requestId: 9, query: { viewId, sort: null, search: "", hiddenColumns: [] }, revision: null });
     expect(last("failed")).toEqual({ type: "failed", requestId: 9, problem });
   });
 

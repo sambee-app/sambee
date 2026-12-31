@@ -1,74 +1,106 @@
-import { type RefObject, useEffect, useMemo, useRef, useState } from "react";
+import { type RefObject, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { BaseColumn, BaseRow } from "../protocol";
 import type { CellFormatter } from "../values";
 import { cellText, summaryLabel } from "./baseText";
+import {
+  clampColumnWidth,
+  fittedColumnWidth,
+  fixedWidth,
+  largerNeed,
+  limitNeed,
+  measureColumn,
+  shareWidth,
+  type TextMeasurers,
+  type WidthNeed,
+} from "./columnWidths";
 import { BASE_TABLE } from "./tableConstants";
-import { clampColumnWidth, fittedColumnWidth, initialColumnWidth, type TextMeasurer } from "./tableModel";
 import type { LoadedView } from "./useBaseData";
 
+/** Widths by column ID. */
 type Widths = Readonly<Record<string, number>>;
 
-/** Widths by column ID. */
-export interface ColumnWidthMemory {
+/** What the columns need, by column ID. */
+interface MeasuredNeeds {
   viewId: string;
-  /** Widths that depend on the first rows. */
-  first: Widths;
+  needs: Readonly<Record<string, WidthNeed>>;
+  /** The notes were not complete, so the columns must be measured again. */
+  early: boolean;
+}
+
+export interface ColumnWidthMemory {
+  measured: MeasuredNeeds;
   /** Widths that the user changed. */
   user: Widths;
 }
 
 const NO_WIDTHS: Widths = {};
+const NOT_MEASURED: MeasuredNeeds = { viewId: "", needs: {}, early: false };
 
 interface ColumnWidthOptions {
   view: LoadedView | null;
-  /** The columns with translated names. */
+  /** All columns of the view with translated names, also the hidden ones. */
   columns: readonly BaseColumn[];
+  hiddenColumns: ReadonlySet<string>;
   rows: readonly BaseRow[];
   memory: ColumnWidthMemory | null;
   /** On narrow screens, the first column must leave space for the others. */
   isPhone: boolean;
   surface: RefObject<HTMLElement | null>;
   format: CellFormatter;
-  measure: TextMeasurer;
+  measure: TextMeasurers;
 }
 
-export function useColumnWidths({ view, columns, rows, memory, isPhone, surface, format, measure }: ColumnWidthOptions) {
+/** The widths of the visible columns. Until the user changes a width, they depend on the content and the table width. */
+export function useColumnWidths(options: ColumnWidthOptions) {
+  const { view, columns, hiddenColumns, rows, memory, isPhone, surface, format, measure } = options;
   const { t } = useTranslation();
   const [user, setUser] = useState(memory?.user ?? NO_WIDTHS);
-  // The widths stay the same when values change. Only during the first reading of the notes, they grow with new values.
-  const first = useRef<{ viewId: string; widths: Record<string, number>; early: boolean }>({
-    viewId: memory?.viewId ?? "",
-    widths: { ...memory?.first },
-    early: false,
-  });
-  const surfaceWidth = useElementWidth(surface);
-  const widths = useMemo(() => {
-    if (!view) return [];
-    if (first.current.viewId !== view.viewId) first.current = { viewId: view.viewId, widths: {}, early: false };
-    const { widths: known, early } = first.current;
-    first.current.early = view.settings.early ?? false;
-    return columns.map((column, index) => {
-      const chosen = user[column.id] ?? column.width;
-      if (chosen !== undefined) return chosen;
-      if (view.rows.length === 0) return known[column.id] ?? BASE_TABLE.MIN_COLUMN_WIDTH_PX;
-      const summary = view.result.summaries[column.id];
-      const summaryText = summary ? `${summaryLabel(t, summary)} ${cellText(t, format, summary.value)}` : "";
-      const before = known[column.id];
-      if (before !== undefined && !early) return before;
-      const width = Math.max(before ?? 0, initialColumnWidth(column, index, view.rows, summaryText, format, measure));
-      known[column.id] = width;
-      return width;
-    });
-  }, [view, columns, user, format, measure, t]);
-  const shown = useMemo(() => {
-    const maximum = surfaceWidth * BASE_TABLE.NAME_MAX_SHARE_COMPACT;
-    return isPhone && maximum > 0 ? widths.map((width, index) => (index === 0 ? Math.min(width, Math.floor(maximum)) : width)) : widths;
-  }, [widths, isPhone, surfaceWidth]);
+  const measured = useRef(memory?.measured ?? NOT_MEASURED);
+  const tableWidth = useTableWidth(surface);
 
-  const resize = (columnId: string, width: number) => setUser((current) => ({ ...current, [columnId]: clampColumnWidth(width) }));
+  // The needs stay the same when values change, so that the columns do not move.
+  const needs = useMemo(() => {
+    if (!view) return [];
+    const last = measured.current.viewId === view.viewId ? measured.current : NOT_MEASURED;
+    const isEarly = view.settings.early ?? false;
+    const known: Record<string, WidthNeed> = {};
+    const result = columns.map((column, index) => {
+      const before = last.needs[column.id];
+      if (before && !last.early) {
+        known[column.id] = before;
+        return before;
+      }
+      const summary = view.result.summaries[column.id];
+      const text = summary ? { label: summaryLabel(t, summary), value: cellText(t, format, summary.value) } : null;
+      const need = measureColumn(column, index, view.rows, text, format, measure);
+      const larger = before && isEarly ? largerNeed(before, need) : need;
+      if (view.rows.length > 0) known[column.id] = larger;
+      return larger;
+    });
+    measured.current = { viewId: view.viewId, needs: known, early: isEarly };
+    return result;
+  }, [view, columns, format, measure, t]);
+
+  const widths = useMemo(() => {
+    const nameLimit = isPhone && tableWidth > 0 ? Math.floor(tableWidth * BASE_TABLE.NAME_MAX_SHARE_COMPACT) : Number.POSITIVE_INFINITY;
+    const visible = columns.flatMap((column, index) => {
+      if (hiddenColumns.has(column.id)) return [];
+      const chosen = user[column.id] ?? column.width;
+      const need = chosen === undefined ? (needs[index] ?? fixedWidth(BASE_TABLE.MIN_COLUMN_WIDTH_PX)) : fixedWidth(chosen);
+      return [index === 0 ? limitNeed(need, nameLimit) : need];
+    });
+    return shareWidth(visible, tableWidth);
+  }, [columns, hiddenColumns, needs, user, isPhone, tableWidth]);
+
+  // All other columns keep their widths from now on. Otherwise, they would move while the user drags one edge.
+  const resize = (columnId: string, width: number) => {
+    const visible = columns.filter(({ id }) => !hiddenColumns.has(id));
+    const shown = Object.fromEntries(visible.map(({ id }, index) => [id, widths[index] ?? BASE_TABLE.MIN_COLUMN_WIDTH_PX]));
+    setUser((current) => ({ ...shown, ...current, [columnId]: clampColumnWidth(width) }));
+  };
   return {
-    widths: shown,
+    widths,
     isChanged: user !== NO_WIDTHS,
     resize,
     fit: (columnId: string) => {
@@ -78,18 +110,36 @@ export function useColumnWidths({ view, columns, rows, memory, isPhone, surface,
     },
     reset: () => setUser(NO_WIDTHS),
     /** For the return from a note. */
-    remember: (): ColumnWidthMemory => ({ viewId: first.current.viewId, first: first.current.widths, user }),
+    remember: (): ColumnWidthMemory => ({ measured: measured.current, user }),
   };
 }
 
-function useElementWidth(ref: RefObject<HTMLElement | null>): number {
+/** Some systems draw scroll bars on top of the content. Then the width is 0. */
+function measureScrollbarWidth(parent: HTMLElement): number {
+  const probe = document.createElement("div");
+  probe.style.cssText = "position:absolute;visibility:hidden;overflow:scroll;width:100px;height:100px";
+  parent.append(probe);
+  const width = probe.offsetWidth - probe.clientWidth;
+  probe.remove();
+  return width;
+}
+
+/**
+ * The width for the columns, or 0 if it is not known. It never includes the vertical scroll bar. Otherwise, the columns
+ * would move when a search removes the scroll bar.
+ */
+function useTableWidth(surface: RefObject<HTMLElement | null>): number {
   const [width, setWidth] = useState(0);
-  useEffect(() => {
-    const element = ref.current;
-    if (!element || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(([entry]) => setWidth(entry?.contentRect.width ?? 0));
+  useLayoutEffect(() => {
+    const element = surface.current;
+    if (!element) return;
+    // The zoom of the browser changes both widths.
+    const update = () => setWidth(Math.max(0, element.clientWidth - measureScrollbarWidth(element)));
+    update();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(update);
     observer.observe(element);
     return () => observer.disconnect();
-  }, [ref]);
+  }, [surface]);
   return width;
 }

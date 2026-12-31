@@ -3,7 +3,7 @@ import type React from "react";
 import { useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { keepBase } from "../../bases/keptBase";
-import { fileName } from "../../bases/noteFiles";
+import { baseTitle, fileName } from "../../bases/noteFiles";
 import { NotesBaseSource } from "../../bases/notesBaseSource";
 import { BaseView } from "../../bases/ui/BaseView";
 import { useUnsavedCellsGuard } from "../../bases/ui/useUnsavedCellsGuard";
@@ -32,8 +32,8 @@ export default function BaseViewer({
     return keepBase(location, () => new NotesBaseSource(location, registry));
   });
   const [openProblem, setOpenProblem] = useState<{ message: string } | null>(null);
-  const filename = fileName(path);
-  useViewerDocumentTitle(filename);
+  const title = baseTitle(path);
+  useViewerDocumentTitle(fileName(path), title);
   const guard = useUnsavedCellsGuard(source, navigation?.onGuardChange);
 
   const openFile = async (file: string) => {
@@ -52,15 +52,16 @@ export default function BaseViewer({
     <Dialog
       open
       fullScreen
-      aria-label={filename}
       aria-busy={isTransitioning}
       transitionDuration={isReplacement ? 0 : undefined}
       // `onClose` is not necessary: the view handles Escape itself, because this key can also close the search field.
       disableRestoreFocus
-      slotProps={{ paper: { onKeyDownCapture: ignoreKeys, sx: { pointerEvents: isTransitioning ? "none" : undefined } } }}
+      slotProps={{
+        paper: { "aria-label": title, onKeyDownCapture: ignoreKeys, sx: { pointerEvents: isTransitioning ? "none" : undefined } },
+      }}
     >
       <BaseView
-        filename={filename}
+        title={title}
         source={source}
         readOnly={isReadOnly}
         memory={view}

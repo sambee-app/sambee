@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { findLinkedFiles, suggestFiles } from "../noteFiles";
+import { baseTitle, findLinkedFiles, suggestFiles } from "../noteFiles";
 
 const FILES = ["V/Anna.md", "V/People/Anna.md", "V/People/Ben.md", "V/a/b/Ben.md", "V/image.png", "V/v1.2.md"];
 
@@ -15,6 +15,15 @@ describe("findLinkedFiles", () => {
   ])("finds %j", (target, expected) => {
     expect(findLinkedFiles(FILES, "V", target)).toEqual(expected);
   });
+});
+
+it.each([
+  ["V/Recipes.base", "Recipes"],
+  ["V/Plan 1.5.BASE", "Plan 1.5"],
+  ["V/Recipes.txt", "Recipes.txt"],
+  ["V/.base", ".base"],
+])("shows the title of the base %j", (path, expected) => {
+  expect(baseTitle(path)).toBe(expected);
 });
 
 it("suggests files of the current folder first and uses the path only for equal names", () => {

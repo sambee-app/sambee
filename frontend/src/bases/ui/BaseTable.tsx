@@ -32,11 +32,12 @@ import type { CellFormatter, CellType, CellValue } from "../values";
 import { BaseCellContent, CELL_ACTION_ATTRIBUTE, type CellAction } from "./BaseCell";
 import { type AfterEdit, BaseCellEditor } from "./BaseCellEditor";
 import { cellText, summaryLabel } from "./baseText";
+import { clampColumnWidth } from "./columnWidths";
+import { ColumnIcon } from "./propertyIcons";
 import { BASE_TABLE } from "./tableConstants";
 import {
   type CellSuggestions,
   cellSuggestions,
-  clampColumnWidth,
   type EditRefusal,
   editedType,
   editRefusal,
@@ -82,8 +83,6 @@ export interface BaseTableProps {
   columns: readonly BaseColumn[];
   rows: readonly BaseRow[];
   items: TableItems;
-  /** Number of notes, also in collapsed groups. */
-  resultCount: number;
   groupPositions: readonly number[];
   groups: readonly BaseGroup[] | null;
   collapsedGroups: ReadonlySet<string>;
@@ -127,7 +126,9 @@ export interface BaseTableProps {
 
 const NO_ITEM = -1;
 const EXPAND_PATH = "M7 10l5 5 5-5z";
-const SORT_PATH = "M4 12l1.41 1.41L11 7.83V20h2V7.83l5.58 5.59L20 12l-8-8z";
+const SORT_PATH = "M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6z";
+/** Only the chevron, without the empty space around it. */
+const SORT_VIEW_BOX = "6 8 12 8.5";
 
 const cellClass = (column: BaseColumn, index: number, ...states: (string | false)[]) =>
   ["base-cell", `base-cell-${index === 0 ? "name" : shownType(column)}`, index === 0 && "base-cell-sticky", ...states]
@@ -319,7 +320,6 @@ export const BaseTable = forwardRef<BaseTableHandle, BaseTableProps>(function Ba
     columns,
     rows,
     items,
-    resultCount,
     groupPositions,
     groups,
     collapsedGroups,
@@ -684,17 +684,18 @@ export const BaseTable = forwardRef<BaseTableHandle, BaseTableProps>(function Ba
               className={cellClass(column, index, active.item === HEADER_ITEM && active.column === index && "base-cell-active")}
               style={style}
             >
-              <span className="base-text" data-cut-text>
-                {column.label}
+              <span className="base-heading">
+                <ColumnIcon column={column} />
+                <span className="base-text" data-cut-text>
+                  {column.label}
+                </span>
               </span>
               {sortKey && (
-                <svg className={sortKey.descending ? "base-sort base-sort-descending" : "base-sort"} viewBox="0 0 24 24" aria-hidden="true">
-                  <path d={SORT_PATH} />
-                </svg>
-              )}
-              {sortKey && sort.length > 1 && (
-                <span className="base-sort-order" aria-hidden="true">
-                  {sortIndex + 1}
+                <span className={sortKey.descending ? "base-sort base-sort-descending" : "base-sort"} aria-hidden="true">
+                  <svg viewBox={SORT_VIEW_BOX} aria-hidden="true">
+                    <path d={SORT_PATH} />
+                  </svg>
+                  {sort.length > 1 && <span>{sortIndex + 1}</span>}
                 </span>
               )}
               <span
@@ -800,20 +801,8 @@ export const BaseTable = forwardRef<BaseTableHandle, BaseTableProps>(function Ba
           {slots.map(({ index, style }) => {
             const column = columns[index];
             return column ? (
-              <div
-                key={column.id}
-                role={index === 0 ? "rowheader" : "gridcell"}
-                aria-colindex={index + 1}
-                className={cellClass(column, index)}
-                style={style}
-              >
-                {index === 0 ? (
-                  <span className="base-text">
-                    {t("bases.count", { count: resultCount, countText: formatLocalizedNumber(resultCount) })}
-                  </span>
-                ) : (
-                  <SummaryValue summaries={summaries} column={column} format={format} />
-                )}
+              <div key={column.id} role="gridcell" aria-colindex={index + 1} className={cellClass(column, index)} style={style}>
+                <SummaryValue summaries={summaries} column={column} format={format} />
               </div>
             ) : null;
           })}

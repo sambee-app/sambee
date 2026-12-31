@@ -5,20 +5,33 @@ export const BASE_TABLE = {
   HEADER_HEIGHT_TOUCH_PX: 48,
   LINE_HEIGHT_PX: 20,
   CELL_PADDING_PX: 10,
+  CELL_BORDER_PX: 1,
   CHIP_PADDING_PX: 7,
   CHIP_GAP_PX: 4,
   ICON_PX: 18,
   ICON_GAP_PX: 8,
-  /** Space for the sort arrow in the header. */
-  HEADER_EXTRA_PX: 34,
+  HEADER_ICON_PX: 14,
+  HEADER_ICON_GAP_PX: 5,
+  SORT_ARROW_PX: 9,
+  SORT_GAP_PX: 2,
+  /** The sort arrow uses a part of the padding, so that it needs less additional width. */
+  SORT_OVERLAP_PX: 7,
+  /** The name of a property can be a complete sentence. */
+  HEADER_MAX_WIDTH_PX: 240,
+  /** Between the label and the value. */
+  SUMMARY_GAP_PX: 5,
   MIN_COLUMN_WIDTH_PX: 56,
   MAX_COLUMN_WIDTH_PX: 1200,
   RESIZE_HANDLE_PX: 9,
   RESIZE_STEP_PX: 24,
   /** On narrow screens, the other columns need space too. */
   NAME_MAX_SHARE_COMPACT: 0.45,
-  /** Rows that decide the first width of a column. */
-  WIDTH_SAMPLE_ROWS: 50,
+  /** Rows that decide the automatic width of a column. */
+  WIDTH_SAMPLE_ROWS: 200,
+  /** The usual factor of a box plot. */
+  OUTLIER_RANGE_FACTOR: 1.5,
+  /** A long cell is an outlier only if the column becomes narrower by more than this. */
+  OUTLIER_MIN_SAVING_PX: 48,
   /** Rows that "Fit to content" measures. */
   FIT_SAMPLE_ROWS: 2_000,
   ROW_OVERSCAN: 8,
@@ -31,18 +44,17 @@ export const BASE_TABLE = {
 
 export const ROW_LINES: Readonly<Record<RowHeight, number>> = { short: 1, medium: 2, tall: 4, "extra-tall": 6 };
 
-/** Limits for the first width of a column, by type. */
-export const INITIAL_WIDTH_PX = {
-  name: [200, 380],
-  text: [96, 320],
-  number: [88, 140],
-  date: [112, 160],
-  datetime: [160, 220],
-  checkbox: [88, 120],
-  list: [140, 280],
-  tags: [140, 280],
-  link: [120, 260],
-} as const satisfies Record<string, readonly [number, number]>;
+/**
+ * Limits for the automatic width of columns whose cells can be cut. `minimum`: the column shrinks to this width if the
+ * table is too wide. `preferred`: the normal limit. `maximum`: the limit if the table has free space.
+ */
+export const COLUMN_WIDTH_LIMITS_PX = {
+  name: { minimum: 180, preferred: 380, maximum: 560 },
+  text: { minimum: 110, preferred: 320, maximum: 480 },
+  link: { minimum: 110, preferred: 260, maximum: 400 },
+  list: { minimum: 120, preferred: 260, maximum: 420 },
+  tags: { minimum: 120, preferred: 260, maximum: 420 },
+} as const satisfies Record<string, { minimum: number; preferred: number; maximum: number }>;
 
 /** Do not show that a save runs before this time. The new value is already visible. */
 export const SAVING_INDICATOR_DELAY_MS = 1_000;

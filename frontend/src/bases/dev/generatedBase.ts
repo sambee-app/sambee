@@ -238,8 +238,9 @@ export class GeneratedBase {
     const search = query.search.toLowerCase();
     let order = this.rows.map((_, index) => index);
     if (search) {
+      const searched = columnIndexes.filter((index) => !query.hiddenColumns.includes(COLUMNS[index]?.id ?? ""));
       order = order.filter((index) =>
-        columnIndexes.some((column) =>
+        searched.some((column) =>
           this.format(this.rows[index]?.[column] ?? null)
             .toLowerCase()
             .includes(search)

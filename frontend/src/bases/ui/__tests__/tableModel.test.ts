@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { BaseColumn, BaseGroup } from "../../protocol";
-import { type CellValue, createCellFormatter } from "../../values";
+import type { BaseGroup } from "../../protocol";
+import type { CellValue } from "../../values";
 import {
   buildTableItems,
   columnSuggestions,
@@ -8,7 +8,7 @@ import {
   firstRowItem,
   groupKey,
   groupPositionFor,
-  initialColumnWidth,
+  withVisibleCells,
 } from "../tableModel";
 
 const text = (value: string): CellValue => ({ type: "text", value });
@@ -58,16 +58,12 @@ describe("chips in a cell", () => {
 });
 
 describe("columns", () => {
-  const format = createCellFormatter("en-US");
-  const column: BaseColumn = { id: "note.status", label: "Status", type: "text", source: "note" };
   const rows = [text("Done"), text("Open"), null, text("Open")].map((cell, index) => ({ id: String(index), cells: [cell] }));
   const status = rows.map((row) => ({ ...row, cells: [null, ...row.cells] }));
 
-  it("chooses the first width from the content, the limits of the type, and the summary", () => {
-    const long = [{ id: "1", cells: [null, text("x".repeat(100))] }];
-    expect(initialColumnWidth(column, 1, status, "", format, measure)).toBe(114);
-    expect(initialColumnWidth(column, 1, long, "", format, measure)).toBe(320);
-    expect(initialColumnWidth(column, 1, status, "s".repeat(40), format, measure)).toBe(480);
+  it("removes the cells of hidden columns, and shows a missing cell as empty", () => {
+    const row = { id: "1", cells: [text("a"), text("b"), text("c")], readOnly: "unread" as const };
+    expect(withVisibleCells(row, [0, 2, 3])).toEqual({ id: "1", cells: [text("a"), text("c"), null], readOnly: "unread" });
   });
 
   it("suggests the most frequent values first", () => {

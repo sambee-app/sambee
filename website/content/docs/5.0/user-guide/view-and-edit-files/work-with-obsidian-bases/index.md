@@ -8,7 +8,9 @@ An Obsidian base (a `.base` file) shows your notes as a table, with a row for ea
 
 Select a `.base` file in the file list. If the base has several views, choose one at the top left.
 
-Sorting, searching, and changing column widths never changes the base. **Reset view** brings back the saved view.
+Sambee fits the columns to your window if possible, and shortens a few very long texts for this. Columns with a width that you set in Obsidian keep it. If a view has too many columns for your screen, hide some with **Columns**. The search then ignores them.
+
+Sorting, searching, hiding columns, and changing their widths never changes the base. **Reset view** brings back the saved view.
 
 When you open a note from the table and close it, you return to the same row. If you changed the note, the table shows the new values.
 

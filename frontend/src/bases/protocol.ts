@@ -105,6 +105,8 @@ export interface BaseQuery {
   /** `null` uses the sort order of the view. */
   sort: readonly SortKey[] | null;
   search: string;
+  /** IDs of the columns that the user does not see. The search ignores them, but the rows still contain their cells. */
+  hiddenColumns: readonly string[];
 }
 
 /** Why the base, or one view of it, cannot be shown. */

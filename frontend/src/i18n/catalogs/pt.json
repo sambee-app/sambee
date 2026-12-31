@@ -2524,9 +2524,9 @@
   "bases": {
     "tableLabel": "Resultados de {{view}}",
     "openView": "Visualização: {{name}}",
-    "results_one": "{{countText}} resultado em {{scope}}",
-    "results_many": "{{countText}} resultados em {{scope}}",
-    "results_other": "{{countText}} resultados em {{scope}}",
+    "viewLabel": "Visualização:",
+    "columns": "Colunas",
+    "showAllColumns": "Mostrar todas as colunas",
     "count_one": "{{countText}} resultado",
     "count_many": "{{countText}} resultados",
     "count_other": "{{countText}} resultados",
@@ -2560,6 +2560,7 @@
       "sortAscending": "Ordem crescente",
       "sortDescending": "Ordem decrescente",
       "removeSort": "Remover ordenação",
+      "hide": "Ocultar coluna",
       "fit": "Ajustar ao conteúdo",
       "wider": "Alargar",
       "narrower": "Estreitar"

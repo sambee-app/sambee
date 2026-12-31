@@ -166,7 +166,7 @@ export default function BaseTablePreview() {
         {source && (
           <BaseView
             key={source.id}
-            filename="Projects.base"
+            title="Projects"
             source={source}
             onClose={() => setOpened("(closed)")}
             onOpenNote={open}

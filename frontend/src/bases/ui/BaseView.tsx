@@ -1,5 +1,5 @@
 import { Article, Keyboard, Refresh, RestartAlt, Search, UnfoldLess, UnfoldMore } from "@mui/icons-material";
-import { Box, Button, CircularProgress, IconButton, Typography, useMediaQuery, useTheme } from "@mui/material";
+import { Box, CircularProgress, IconButton, Typography, useMediaQuery, useTheme } from "@mui/material";
 import { visuallyHidden } from "@mui/utils";
 import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -16,9 +16,9 @@ import { getSecondaryActionStripStyle } from "../../theme/commonStyles";
 import { FILE_BROWSER_ROW_HEIGHT } from "../../theme/constants";
 import { getViewerColors } from "../../theme/viewerStyles";
 import { formatLocalizedNumber } from "../../utils/localeFormatting";
-import type { BaseColumn, BaseDataSource, BaseRow, BaseStatus, SortKey } from "../protocol";
+import type { BaseColumn, BaseDataSource, BaseQuery, BaseRow, BaseStatus, SortKey } from "../protocol";
 import { type CellValue, createCellFormatter } from "../values";
-import { BaseSearchField, BaseViewMenu } from "./BaseBarControls";
+import { BaseColumnMenu, BaseResetButton, BaseSearchField, BaseViewMenu } from "./BaseBarControls";
 import { BaseBarNotice, BaseSaveNotice } from "./BaseBarNotice";
 import { BaseNotices } from "./BaseNotices";
 import { BaseProblemPanel, CenteredMessage } from "./BaseProblemPanel";
@@ -45,6 +45,7 @@ import {
   HEADER_ITEM,
   isGroupItem,
   itemIdentity,
+  withVisibleCells,
 } from "./tableModel";
 import { type BaseDataMemory, useBaseData } from "./useBaseData";
 import { type ColumnWidthMemory, useColumnWidths } from "./useColumnWidths";
@@ -54,8 +55,10 @@ const FIRST_CELL: CellPosition = { item: 0, column: 0 };
 const START: ScrollPosition = { left: 0, top: 0 };
 const NO_GROUPS: ReadonlySet<string> = new Set();
 const NO_COLUMNS: readonly BaseColumn[] = [];
+const NO_HIDDEN_COLUMNS: ReadonlySet<string> = new Set();
 const NO_ORDER = new Uint32Array();
-const TABLE_FONT_SIZE = "14px";
+const CELL_FONT = "14px";
+const HEADING_FONT = "600 13px";
 
 /** Everything that the user sees in the table. With it, the table looks the same when the user returns from a note. */
 export interface BaseViewMemory {
@@ -65,11 +68,13 @@ export interface BaseViewMemory {
   active: CellPosition;
   activeIdentity: string | null;
   collapsedGroups: ReadonlySet<string>;
+  hiddenColumns: ReadonlySet<string>;
   scroll: ScrollPosition;
 }
 
 export interface BaseViewProps {
-  filename: string;
+  /** The name of the base in the toolbar. */
+  title: string;
   source: BaseDataSource;
   /** The user cannot change files in this connection. */
   readOnly?: boolean;
@@ -95,6 +100,23 @@ function nextSort(sort: readonly SortKey[], columnId: string, add: boolean): rea
   return sort.flatMap((key) => (key.columnId === columnId ? (next ?? []) : key));
 }
 
+/** The columns and rows without the hidden columns. A row without changes stays the same object, so that it does not render again. */
+function useVisibleColumns(columns: readonly BaseColumn[], rows: readonly BaseRow[], hidden: ReadonlySet<string>) {
+  const visible = useMemo(() => {
+    const indexes = columns.flatMap(({ id }, index) => (hidden.has(id) ? [] : [index]));
+    return { indexes, columns: columns.filter(({ id }) => !hidden.has(id)), rows: new WeakMap<BaseRow, BaseRow>() };
+  }, [columns, hidden]);
+  const visibleRows = useMemo(() => {
+    if (visible.indexes.length === columns.length) return rows;
+    return rows.map((row) => {
+      const known = visible.rows.get(row) ?? withVisibleCells(row, visible.indexes);
+      visible.rows.set(row, known);
+      return known;
+    });
+  }, [visible, columns, rows]);
+  return { columns: visible.columns, rows: visibleRows };
+}
+
 /** True after a condition was true for some time, so that short waits stay invisible. */
 function useDelayed(condition: boolean, delay: number): boolean {
   const [passed, setPassed] = useState(false);
@@ -108,7 +130,7 @@ function useDelayed(condition: boolean, delay: number): boolean {
 
 /** The toolbar, the view bar, and the table of a base. The viewer shell and the preview page use it. */
 export function BaseView({
-  filename,
+  title,
   source,
   readOnly = false,
   memory,
@@ -137,9 +159,11 @@ export function BaseView({
     memory: initial?.data ?? null,
     onCellSaved: (column) => setSavedMessage(t("bases.edit.saved", { column })),
   });
-  const { view, base, status, rows, unsaved, query } = data;
+  const { view, base, status, unsaved, query } = data;
   const result = view?.result;
-  const columns = useMemo(() => view?.settings.columns.map((column) => withColumnLabel(t, column)) ?? NO_COLUMNS, [view, t]);
+  const [hiddenColumns, setHiddenColumns] = useState(initial?.hiddenColumns ?? NO_HIDDEN_COLUMNS);
+  const allColumns = useMemo(() => view?.settings.columns.map((column) => withColumnLabel(t, column)) ?? NO_COLUMNS, [view, t]);
+  const { columns, rows } = useVisibleColumns(allColumns, data.rows, hiddenColumns);
 
   /** The text in the field. The query has no spaces at its start and its end. */
   const [searchText, setSearchText] = useState(initial?.data.query?.search ?? "");
@@ -149,6 +173,7 @@ export function BaseView({
   const [menu, setMenu] = useState<TableMenuRequest | null>(null);
   const [typeMenu, setTypeMenu] = useState<TableMenuRequest | null>(null);
   const [sheetRowId, setSheetRowId] = useState<string | null>(null);
+  const [columnMenuOpen, setColumnMenuOpen] = useState(false);
   const [showCommands, setShowCommands] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
   const scroll = useRef(initial?.scroll ?? START);
@@ -156,15 +181,19 @@ export function BaseView({
 
   const findFiles = useCallback((rowId: string, text: string) => source.suggestFiles(rowId, text), [source]);
   const format = useMemo(() => createCellFormatter(getCurrentRegionalLocale()), []);
-  const measure = useMemo(() => createTextMeasurer(`${TABLE_FONT_SIZE} ${theme.typography.fontFamily}`), [theme]);
+  const measure = useMemo(() => {
+    const { fontFamily } = theme.typography;
+    return { cell: createTextMeasurer(`${CELL_FONT} ${fontFamily}`), heading: createTextMeasurer(`${HEADING_FONT} ${fontFamily}`) };
+  }, [theme]);
   const { items, groupPositions } = useMemo(
     () => buildTableItems(result?.order ?? NO_ORDER, result?.groups ?? null, collapsedGroups),
     [result?.order, result?.groups, collapsedGroups]
   );
   const columnWidths = useColumnWidths({
     view,
-    columns,
-    rows,
+    columns: allColumns,
+    hiddenColumns,
+    rows: data.rows,
     memory: initial?.widths ?? null,
     isPhone,
     surface: surfaceRef,
@@ -209,6 +238,7 @@ export function BaseView({
     active,
     activeIdentity: activeIdentity.current,
     collapsedGroups,
+    hiddenColumns,
     scroll: scroll.current,
   });
   useEffect(() => {
@@ -220,9 +250,10 @@ export function BaseView({
 
   const activeViewId = query?.viewId ?? base?.views[0]?.id ?? "";
   const activeView = base?.views.find(({ id }) => id === activeViewId);
-  const changeQuery = (change: { viewId?: string; sort?: readonly SortKey[] | null; search?: string }) => {
+  const changeQuery = (change: Partial<BaseQuery>) => {
     data.markUserWork();
-    data.runQuery({ viewId: activeViewId, sort: query?.sort ?? null, search: searchText.trim(), ...change });
+    const current = { viewId: activeViewId, sort: query?.sort ?? null, search: searchText.trim(), hiddenColumns: [...hiddenColumns] };
+    data.runQuery({ ...current, ...change });
     tableRef.current?.scrollToTop();
   };
   const changeSearch = (text: string) => {
@@ -232,10 +263,25 @@ export function BaseView({
   const changeView = (viewId: string) => {
     columnWidths.reset();
     setCollapsedGroups(NO_GROUPS);
+    setHiddenColumns(NO_HIDDEN_COLUMNS);
     setActive(FIRST_CELL);
     setMessage("");
     activeIdentity.current = null;
-    changeQuery({ viewId, sort: null });
+    changeQuery({ viewId, sort: null, hiddenColumns: [] });
+  };
+  const hideColumns = (hidden: ReadonlySet<string>) => {
+    data.markUserWork();
+    const currentId = columns[active.column]?.id;
+    const remaining = allColumns.filter(({ id }) => !hidden.has(id));
+    const position = remaining.findIndex(({ id }) => id === currentId);
+    // If the current column is hidden now, its neighbor takes its place.
+    setActive({ ...active, column: position >= 0 ? position : Math.max(0, Math.min(active.column, remaining.length - 1)) });
+    setHiddenColumns(hidden);
+  };
+  const changeHiddenColumns = (hidden: ReadonlySet<string>) => {
+    hideColumns(hidden);
+    // Without a search, the rows stay the same.
+    if (searchText.trim()) changeQuery({ hiddenColumns: [...hidden] });
   };
   const shownSort = result?.sort ?? [];
   const resizeColumn = (columnId: string, width: number) => {
@@ -261,11 +307,12 @@ export function BaseView({
     activeIdentity.current = itemIdentity(items[position.item], rows, result?.groups ?? null);
   };
 
-  const editCell = (row: BaseRow, index: number, value: CellValue) => {
+  const editCell = (row: BaseRow, column: BaseColumn | undefined, value: CellValue) => {
+    if (!column) return;
     data.markUserWork();
     // The same text again is not announced, for example for two edits in the same column.
     setSavedMessage("");
-    data.editCell(row.id, index, value);
+    data.editCell(row.id, column.id, value);
   };
   const refuseEdit = (refusal: EditRefusal, column: BaseColumn, row: BaseRow) => setMessage(describeRefusal(t, refusal, column, row));
   const undoEdit = () => {
@@ -278,9 +325,10 @@ export function BaseView({
       return;
     }
     const item = items.findIndex((value) => !isGroupItem(value) && rows[value]?.id === undone.rowId);
-    // The filters, the search, or a collapsed group can hide the note.
-    if (item < 0) setMessage(t("bases.edit.undone", { column: undone.columnLabel, name: noteName(undone.rowId) }));
-    else tableRef.current?.showCell({ item, column: columns.findIndex(({ id }) => id === undone.columnId) });
+    const column = columns.findIndex(({ id }) => id === undone.columnId);
+    // The filters, the search, or a collapsed group can hide the note. The user can also hide the column.
+    if (item < 0 || column < 0) setMessage(t("bases.edit.undone", { column: undone.columnLabel, name: noteName(undone.rowId) }));
+    else tableRef.current?.showCell({ item, column });
   };
 
   const openSearch = () => {
@@ -293,11 +341,12 @@ export function BaseView({
     if (searchText) changeSearch("");
     focusTable();
   };
-  const isChanged = (query?.sort ?? null) !== null || columnWidths.isChanged || collapsedGroups.size > 0;
+  const isChanged = (query?.sort ?? null) !== null || columnWidths.isChanged || collapsedGroups.size > 0 || hiddenColumns.size > 0;
   const resetView = () => {
     columnWidths.reset();
     setCollapsedGroups(NO_GROUPS);
-    changeQuery({ sort: null });
+    hideColumns(NO_HIDDEN_COLUMNS);
+    changeQuery({ sort: null, hiddenColumns: [] });
     focusTable();
   };
 
@@ -342,7 +391,16 @@ export function BaseView({
     onClick: () => setShowHelp(true),
     opens: "dialog",
   };
+  /** After an action in the bar, its button is gone. */
+  const inBar = (action: () => void) => () => {
+    action();
+    focusTable();
+  };
   const commands: ViewerCommand[] = [
+    ...(base?.views ?? [])
+      .filter(({ id }) => id !== activeViewId)
+      .map(({ id, name }) => ({ id: `view-${id}`, title: t("bases.openView", { name }), run: inBar(() => changeView(id)) })),
+    ...(allColumns.length > 1 ? [{ id: "columns", title: t("bases.columns"), run: () => setColumnMenuOpen(true) }] : []),
     ...menuActions.map(({ id, label, onClick }) => ({ id, title: label, run: onClick })),
     ...(isChanged ? [{ id: "reset-view", title: t("bases.resetView"), run: resetView }] : []),
   ];
@@ -350,15 +408,12 @@ export function BaseView({
   const { toolbarBg, toolbarText } = getViewerColors(currentTheme, "markdown");
   const resultCount = result?.order.length ?? 0;
   const progressText = status && update && !status.complete ? describeProgress(update) : "";
-  const resultText =
-    base && result
-      ? t("bases.results", { count: resultCount, countText: formatLocalizedNumber(resultCount), scope: scopeName(t, base.scope) })
-      : "";
+  const resultText = result ? t("bases.count", { count: resultCount, countText: formatLocalizedNumber(resultCount) }) : "";
   const statusText = (showLoading && progressText) || resultText || (showLoading ? t("bases.opening") : "");
   const failedEdits = [...failedCells.values()];
   const updateNotice = view ? describeUpdate() : null;
   const isEmpty = view !== null && resultCount === 0 && !data.loading && (status?.complete || !update);
-  const sheetRow = rows.find(({ id }) => id === sheetRowId) ?? null;
+  const sheetRow = data.rows.find(({ id }) => id === sheetRowId) ?? null;
   const cellOf = (request: TableMenuRequest | null) => ({
     column: columns[request?.position.column ?? -1],
     row: rows[items[request?.position.item ?? -1] ?? -1],
@@ -381,11 +436,6 @@ export function BaseView({
     if (status?.notes.total === 0) return t("bases.states.noNotes", { scope: scopeName(t, base?.scope ?? "") });
     return t("bases.states.filtered");
   }
-  /** After an action in the bar, its button is gone. */
-  const inBar = (action: () => void) => () => {
-    action();
-    focusTable();
-  };
 
   return (
     <Box
@@ -394,7 +444,7 @@ export function BaseView({
       sx={{ display: "flex", flexDirection: "column", height: "100%", minHeight: 0, bgcolor: "background.default", color: "text.primary" }}
     >
       <ViewerControls
-        filename={filename}
+        filename={title}
         config={{}}
         onClose={onClose}
         toolbarBackground={toolbarBg}
@@ -441,7 +491,26 @@ export function BaseView({
         })}
       >
         {base && activeView && (
-          <BaseViewMenu views={base.views} activeId={activeViewId} isTouch={isTouch} onChange={changeView} onClosed={focusTable} />
+          <BaseViewMenu
+            views={base.views}
+            activeId={activeViewId}
+            isPhone={isPhone}
+            isTouch={isTouch}
+            onChange={changeView}
+            onClosed={focusTable}
+          />
+        )}
+        {view && (
+          <BaseColumnMenu
+            columns={allColumns}
+            hidden={hiddenColumns}
+            open={columnMenuOpen}
+            isPhone={isPhone}
+            isTouch={isTouch}
+            onOpenChange={setColumnMenuOpen}
+            onChange={changeHiddenColumns}
+            onClosed={focusTable}
+          />
         )}
         {message ? null : failedEdits.length > 0 ? (
           <BaseSaveNotice
@@ -495,11 +564,7 @@ export function BaseView({
             onLeave={focusTable}
           />
         )}
-        {isChanged && view && (
-          <Button size="small" color="inherit" onClick={resetView} sx={{ flexShrink: 0, minHeight: isTouch ? 44 : 28 }}>
-            {t("bases.resetView")}
-          </Button>
-        )}
+        {isChanged && view && <BaseResetButton isPhone={isPhone} isTouch={isTouch} onClick={resetView} />}
         {showLoading && !progressText && (
           <CircularProgress
             size={16}
@@ -525,11 +590,10 @@ export function BaseView({
         {view && result && (
           <BaseTable
             ref={tableRef}
-            label={t("bases.tableLabel", { view: activeView?.name ?? filename })}
+            label={t("bases.tableLabel", { view: activeView?.name ?? title })}
             columns={columns}
             rows={rows}
             items={items}
-            resultCount={resultCount}
             groupPositions={groupPositions}
             groups={result.groups}
             collapsedGroups={collapsedGroups}
@@ -541,7 +605,7 @@ export function BaseView({
             lines={lines}
             search={query?.search.toLowerCase() ?? ""}
             format={format}
-            measure={measure}
+            measure={measure.cell}
             failedCells={failedCells}
             active={active}
             opensRowOnTap={isPhone}
@@ -558,7 +622,7 @@ export function BaseView({
             onOpenRow={(row) => onOpenNote(row.id)}
             onShowRow={(row) => setSheetRowId(row.id)}
             onFollowLink={onOpenNote}
-            onEdit={editCell}
+            onEdit={(row, index, value) => editCell(row, columns[index], value)}
             onEditRefused={refuseEdit}
             onChooseType={setTypeMenu}
             onUndo={undoEdit}
@@ -603,6 +667,7 @@ export function BaseView({
         onSort={(sort) => changeQuery({ sort })}
         onFit={fitColumn}
         onResize={resizeColumn}
+        onHide={(columnId) => changeHiddenColumns(new Set([...hiddenColumns, columnId]))}
         onOpenRow={(row) => onOpenNote(row.id)}
         onCopy={(row, index) => void navigator.clipboard?.writeText(cellText(t, format, row.cells[index] ?? null))}
         onEdit={(position) => tableRef.current?.startEditing(position)}
@@ -615,8 +680,8 @@ export function BaseView({
       />
       <BaseRowSheet
         row={sheetRow}
-        rows={rows}
-        columns={columns}
+        rows={data.rows}
+        columns={allColumns}
         failedCells={failedCells}
         readOnly={readOnly}
         tags={status?.tags ?? []}
@@ -631,7 +696,7 @@ export function BaseView({
           setSheetRowId(null);
           onOpenNote(path);
         }}
-        onEdit={editCell}
+        onEdit={(row, index, value) => editCell(row, allColumns[index], value)}
       />
       <ViewerCommandPalette open={showCommands} onClose={() => setShowCommands(false)} shortcuts={shortcuts} commands={commands} />
       <KeyboardShortcutsHelp

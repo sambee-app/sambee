@@ -2487,8 +2487,9 @@
   "bases": {
     "tableLabel": "Ergebnisse von {{view}}",
     "openView": "Ansicht: {{name}}",
-    "results_one": "{{countText}} Ergebnis in {{scope}}",
-    "results_other": "{{countText}} Ergebnisse in {{scope}}",
+    "viewLabel": "Ansicht:",
+    "columns": "Spalten",
+    "showAllColumns": "Alle Spalten anzeigen",
     "count_one": "{{countText}} Ergebnis",
     "count_other": "{{countText}} Ergebnisse",
     "connectionRoot": "der gesamten Verbindung",
@@ -2521,6 +2522,7 @@
       "sortAscending": "Aufsteigend sortieren",
       "sortDescending": "Absteigend sortieren",
       "removeSort": "Sortierung entfernen",
+      "hide": "Spalte ausblenden",
       "fit": "An Inhalt anpassen",
       "wider": "Breiter machen",
       "narrower": "Schmaler machen"

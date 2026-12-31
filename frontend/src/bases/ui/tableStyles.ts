@@ -20,8 +20,8 @@ const tint = (color: string) => `linear-gradient(${color}, ${color})`;
 export function getBaseTableStyles(theme: Theme, themeConfig: ThemeConfig): SystemStyleObject<Theme> {
   const { palette } = theme;
   const opacity = TINT_OPACITY[palette.mode];
-  const separator = `1px solid ${alpha(palette.text.primary, 0.12)}`;
-  const quietSeparator = `1px solid ${alpha(palette.text.primary, 0.12 * VERTICAL_BORDER_OPACITY)}`;
+  const separator = `${BASE_TABLE.CELL_BORDER_PX}px solid ${alpha(palette.text.primary, 0.12)}`;
+  const quietSeparator = `${BASE_TABLE.CELL_BORDER_PX}px solid ${alpha(palette.text.primary, 0.12 * VERTICAL_BORDER_OPACITY)}`;
   const accent = getFocusAccentColor(theme);
 
   return {
@@ -122,12 +122,37 @@ export function getBaseTableStyles(theme: Theme, themeConfig: ThemeConfig): Syst
       backgroundImage: tint(alpha(palette.error.main, 0.12)),
     },
 
-    "& .base-header .base-cell": { gap: "4px", cursor: "pointer" },
-    "& .base-header .base-cell-number": { flexDirection: "row-reverse", justifyContent: "flex-start" },
+    "& .base-header .base-cell": {
+      gap: `${BASE_TABLE.SORT_GAP_PX}px`,
+      cursor: "pointer",
+    },
+    // The name of a column has the same alignment as its cells. The sort arrow is always at the end.
+    "& .base-heading": {
+      flex: 1,
+      minWidth: 0,
+      display: "flex",
+      alignItems: "center",
+      justifyContent: "inherit",
+      gap: `${BASE_TABLE.HEADER_ICON_GAP_PX}px`,
+    },
+    "& .base-column-icon": { flexShrink: 0, fontSize: BASE_TABLE.HEADER_ICON_PX, opacity: 0.8 },
     "& .base-header .base-cell-sticky": { backgroundColor: palette.background.paper, backgroundImage: "none" },
-    "& .base-sort": { flexShrink: 0, width: 16, height: 16, color: accent, fill: "currentColor" },
-    "& .base-sort-descending": { transform: "rotate(180deg)" },
-    "& .base-sort-order": { fontSize: "0.6875rem", fontVariantNumeric: "tabular-nums" },
+    // With several sort keys, the number is below or above the arrow. Thus, it needs no additional width.
+    "& .base-sort": {
+      flexShrink: 0,
+      display: "flex",
+      flexDirection: "column",
+      alignItems: "center",
+      gap: "2px",
+      width: BASE_TABLE.SORT_ARROW_PX,
+      marginInlineEnd: `-${BASE_TABLE.SORT_OVERLAP_PX}px`,
+      color: accent,
+      fontSize: "0.625rem",
+      lineHeight: 1,
+      fontVariantNumeric: "tabular-nums",
+      "& > svg": { width: "100%", fill: "currentColor", transform: "rotate(180deg)" },
+    },
+    "& .base-sort-descending": { flexDirection: "column-reverse", "& > svg": { transform: "none" } },
     "& .base-resize": {
       position: "absolute",
       insetBlock: 0,
@@ -141,8 +166,8 @@ export function getBaseTableStyles(theme: Theme, themeConfig: ThemeConfig): Syst
 
     "& .base-text": { minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" },
     // If the column is too narrow, the label becomes shorter before the value does.
-    "& .base-summaries .base-cell": { gap: "5px" },
-    "& .base-summary-label": { flexShrink: 1000 },
+    "& .base-summaries .base-cell": { gap: `${BASE_TABLE.SUMMARY_GAP_PX}px` },
+    "& .base-summary-label": { flexShrink: 1_000_000 },
     "& .base-summary-value": { color: palette.text.primary, fontWeight: 600 },
     "& .base-tall .base-text, &.base-compact .base-row .base-cell-name .base-text": {
       whiteSpace: "normal",

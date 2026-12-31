@@ -2487,8 +2487,9 @@
   "bases": {
     "tableLabel": "Resultat för {{view}}",
     "openView": "Vy: {{name}}",
-    "results_one": "{{countText}} resultat i {{scope}}",
-    "results_other": "{{countText}} resultat i {{scope}}",
+    "viewLabel": "Vy:",
+    "columns": "Kolumner",
+    "showAllColumns": "Visa alla kolumner",
     "count_one": "{{countText}} resultat",
     "count_other": "{{countText}} resultat",
     "connectionRoot": "hela anslutningen",
@@ -2521,6 +2522,7 @@
       "sortAscending": "Sortera stigande",
       "sortDescending": "Sortera fallande",
       "removeSort": "Ta bort sortering",
+      "hide": "Dölj kolumn",
       "fit": "Anpassa till innehållet",
       "wider": "Gör bredare",
       "narrower": "Gör smalare"

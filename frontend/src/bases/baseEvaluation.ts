@@ -163,14 +163,18 @@ export class BaseEvaluation {
     };
   }
 
-  arrange(view: BaseView, { settings, rows, scopes }: ViewRows, { sort, search }: Pick<BaseQuery, "sort" | "search">): ArrangedView {
+  arrange(view: BaseView, { settings, rows, scopes }: ViewRows, { sort, search, hiddenColumns }: Omit<BaseQuery, "viewId">): ArrangedView {
     const { onExpression } = this.input;
     const order = sort ? sort.map(toPropertyOrder) : view.sort;
     const arranged = arrangeRows(scopes, { ...view, sort: order }, this.context.collate, onExpression);
     const indexes = new Map(scopes.map((scope, index) => [scope, index]));
     const text = search.toLowerCase();
+    // A result without a visible match would look like an error.
+    const searched = settings.columns.map(({ id }) => !hiddenColumns.includes(id));
     const isVisible = (scope: RowScope): boolean =>
-      !text || (rows[indexes.get(scope) ?? -1]?.cells.some((cell) => this.format(cell).toLowerCase().includes(text)) ?? false);
+      !text ||
+      (rows[indexes.get(scope) ?? -1]?.cells.some((cell, index) => searched[index] && this.format(cell).toLowerCase().includes(text)) ??
+        false);
     const visible = arranged.rows.filter(isVisible);
     const groups = arranged.groups
       ?.map(({ key, rows: members }) => ({ key, members: members.filter(isVisible) }))

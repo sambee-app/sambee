@@ -1,43 +1,16 @@
-import {
-  CalendarToday,
-  CheckBox,
-  CheckBoxOutlineBlank,
-  CheckBoxOutlined,
-  FormatListBulleted,
-  Link,
-  LocalOfferOutlined,
-  Notes,
-  Numbers,
-  Schedule,
-  Shortcut,
-  type SvgIconComponent,
-} from "@mui/icons-material";
+import { CheckBox, CheckBoxOutlineBlank } from "@mui/icons-material";
 import { Box, Typography } from "@mui/material";
 import { Fragment, memo, type ReactNode, useId, useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import { ALIASES_PROPERTY, isSamePropertyName, readProperties, toCellValue } from "../../bases/notes/properties";
+import { readProperties, toCellValue } from "../../bases/notes/properties";
 import { findWikiLinks, wikiLinkText } from "../../bases/notes/wikiLinks";
+import { propertyIcon } from "../../bases/ui/propertyIcons";
 import { type CellValue, createCellFormatter } from "../../bases/values";
 import { getCurrentRegionalLocale } from "../../i18n";
 import { DocumentLink } from "./DocumentLink";
 import { describeInvalidProperties } from "./NotePropertyDialog";
 
 const WEB_ADDRESS = /^https?:\/\/\S+$/i;
-
-const TYPE_ICONS: Readonly<Record<NonNullable<CellValue>["type"], SvgIconComponent>> = {
-  text: Notes,
-  number: Numbers,
-  date: CalendarToday,
-  datetime: Schedule,
-  checkbox: CheckBoxOutlined,
-  list: FormatListBulleted,
-  tags: LocalOfferOutlined,
-  link: Link,
-  error: Notes,
-};
-
-const getIcon = (name: string, value: CellValue): SvgIconComponent =>
-  isSamePropertyName(name, ALIASES_PROPERTY) ? Shortcut : TYPE_ICONS[value?.type ?? "text"];
 
 /** The document styles define this color for links. It fits the background in each theme. */
 const ACCENT_COLOR = "var(--sambee-syntax-link)";
@@ -154,7 +127,7 @@ export const NotePropertiesList = memo(function NotePropertiesList({ source }: {
           >
             {properties.entries.map(({ name, value }) => {
               const cell = toCellValue(name, value);
-              const Icon = getIcon(name, cell);
+              const Icon = propertyIcon(name, cell?.type ?? "text");
               return (
                 <Fragment key={name}>
                   <Box component="dt" sx={{ display: "flex", gap: 1, m: 0, fontWeight: 400, opacity: 0.75 }}>

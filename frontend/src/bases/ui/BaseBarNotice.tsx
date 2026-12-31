@@ -38,7 +38,7 @@ export function BaseBarNotice({ role, message, actions, isPhone, isTouch }: Base
         variant="body2"
         noWrap={!isPhone}
         title={isPhone ? undefined : message}
-        sx={{ minWidth: 0, overflowWrap: "anywhere", me: 0.5 }}
+        sx={{ minWidth: 0, overflowWrap: "anywhere", mr: 0.5 }}
       >
         {message}
       </Typography>

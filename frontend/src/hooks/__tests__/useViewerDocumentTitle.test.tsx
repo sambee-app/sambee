@@ -38,6 +38,17 @@ describe("viewer document titles", () => {
     expect(document.title).toBe("Sambee");
   });
 
+  it("keeps a title that is different from the filename, also during printing", () => {
+    const { unmount } = renderHook(() => useViewerDocumentTitle("Plan 1.5.base", "Plan 1.5"));
+    expect(document.title).toBe("Plan 1.5");
+    act(() => window.dispatchEvent(new Event("beforeprint")));
+    expect(document.title).toBe("Plan 1.5");
+    act(() => window.dispatchEvent(new Event("afterprint")));
+    expect(document.title).toBe("Plan 1.5");
+    unmount();
+    expect(document.title).toBe("Sambee");
+  });
+
   it("updates the title when the active file changes, including during print", () => {
     const { rerender, unmount } = renderHook(({ filename }) => useViewerDocumentTitle(filename), {
       initialProps: { filename: "first.png" },

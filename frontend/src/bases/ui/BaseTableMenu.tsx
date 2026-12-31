@@ -83,6 +83,7 @@ interface BaseTableMenuProps {
   onSort: (sort: readonly SortKey[]) => void;
   onFit: (columnId: string) => void;
   onResize: (columnId: string, width: number) => void;
+  onHide: (columnId: string) => void;
   onOpenRow: (row: BaseRow) => void;
   onCopy: (row: BaseRow, column: number) => void;
   onEdit: (position: CellPosition) => void;
@@ -118,6 +119,10 @@ export function BaseTableMenu(props: BaseTableMenuProps) {
         label: t("bases.column.removeSort"),
         action: () => props.onSort(sort.filter((key) => key !== sortKey)),
       });
+    }
+    // The name opens the note, so it is always visible.
+    if (position.column > 0) {
+      entries.push({ id: "hide", label: t("bases.column.hide"), action: () => props.onHide(id), separated: true });
     }
     entries.push(
       { id: "fit", label: t("bases.column.fit"), action: () => props.onFit(id), separated: true },
