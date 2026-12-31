@@ -33,8 +33,9 @@ export type NoteProperties = { status: "none" } | { status: "valid"; entries: re
 export type ParsedProperties =
   { status: "none" } | { status: "valid"; block: FrontmatterBlock; document: Document; map: YAMLMap | null } | InvalidProperties;
 
-/** Obsidian ignores upper and lower case in property names. */
-export const isSamePropertyName = (left: string, right: string): boolean => left.trim().toLowerCase() === right.trim().toLowerCase();
+/** Obsidian ignores upper and lower case in property names. If a note has several such names, it shows the first one. */
+export const isSamePropertyName = (left: string, right: string): boolean =>
+  left === right || left.trim().toLowerCase() === right.trim().toLowerCase();
 
 export const propertyPairName = (pair: Pair): string => (isScalar(pair.key) ? String(pair.key.value ?? "") : String(pair.key));
 
@@ -88,7 +89,9 @@ export function toCellValue(name: string, value: unknown): CellValue {
   if (value === null || value === undefined || value === "") return null;
   if (isSamePropertyName(name, TAGS_PROPERTY)) {
     const items = readTagsProperty(value);
-    return items.length > 0 ? { type: "tags", items } : null;
+    if (items.length > 0) return { type: "tags", items };
+    // A text without a valid tag must stay visible, so that the user can correct it.
+    if (typeof value !== "string") return null;
   }
   if (typeof value === "number") return { type: "number", value };
   if (typeof value === "boolean") return { type: "checkbox", value };

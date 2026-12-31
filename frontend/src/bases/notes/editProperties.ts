@@ -185,28 +185,53 @@ function smallestChange(source: string, { from, to, insert }: TextChange): TextC
   return { from: from + start, to: to - end, insert: insert.slice(start, insert.length - end) };
 }
 
-/** Compares everything except the edited property. */
-function otherProperties(source: string, name: string): string | null {
+/** One change for several parts of the text. `changes` are in the order of the text. */
+function combineChanges(source: string, changes: readonly TextChange[]): TextChange {
+  const from = changes[0]?.from ?? 0;
+  let to = from;
+  let insert = "";
+  for (const change of changes) {
+    insert += source.slice(to, change.from) + change.insert;
+    to = change.to;
+  }
+  return { from, to, insert };
+}
+
+/** Separates the values of the edited property from all other properties. */
+function splitProperties(source: string, name: string): { values: unknown[]; others: string } | null {
   const properties = readProperties(source);
   if (properties.status === "invalid") return null;
-  return JSON.stringify(properties.status === "none" ? [] : properties.entries.filter((entry) => !isSamePropertyName(entry.name, name)));
+  const entries = properties.status === "none" ? [] : properties.entries;
+  return {
+    values: entries.filter((entry) => isSamePropertyName(entry.name, name)).map(({ value }) => value),
+    others: JSON.stringify(entries.filter((entry) => !isSamePropertyName(entry.name, name))),
+  };
 }
 
 /**
  * YAML permits many layouts. Read the result again, so that an unexpected layout can never damage other properties
- * or store a different value.
+ * or store a different value. `expected` has one value for each place with this property.
  */
-function verifyEdit(source: string, change: TextChange, name: string, expected: unknown): PropertyEdit {
-  const result = applyTextChange(source, change);
-  const properties = readProperties(result);
-  const entry = properties.status === "valid" ? properties.entries.find((known) => isSamePropertyName(known.name, name)) : undefined;
-  const hasValue = entry ? JSON.stringify(entry.value ?? null) === JSON.stringify(expected) : expected === undefined;
-  const correct = hasValue && otherProperties(result, name) === otherProperties(source, name);
+function verifyEdit(source: string, change: TextChange, name: string, expected: readonly unknown[]): PropertyEdit {
+  const before = splitProperties(source, name);
+  const after = splitProperties(applyTextChange(source, change), name);
+  const correct =
+    after !== null &&
+    after.others === before?.others &&
+    after.values.length === expected.length &&
+    after.values.every((value, index) => JSON.stringify(value ?? null) === JSON.stringify(expected[index]));
   return correct ? { status: "changed", change: smallestChange(source, change) } : { status: "unsupported" };
 }
 
-function findPair(parsed: ParsedProperties, name: string): Pair | undefined {
-  return parsed.status === "valid" ? parsed.map?.items.find((pair) => isSamePropertyName(propertyPairName(pair), name)) : undefined;
+/** A note can have the same property several times, in different upper and lower case. */
+function findPairs(parsed: ParsedProperties, name: string): readonly Pair[] {
+  return parsed.status === "valid" ? (parsed.map?.items.filter((pair) => isSamePropertyName(propertyPairName(pair), name)) ?? []) : [];
+}
+
+/** `null` if one of the items is missing. */
+function allOrNull<Item>(items: readonly (Item | null)[]): readonly Item[] | null {
+  const known = items.filter((item) => item !== null);
+  return known.length === items.length ? known : null;
 }
 
 const offsetChange = ({ from, to, insert }: TextChange, offset: number): TextChange => ({ from: from + offset, to: to + offset, insert });
@@ -226,8 +251,8 @@ function propertyLines(yaml: string, pair: Pair): { from: number; to: number } |
 
 /** What a note contained for a property before an edit. */
 export interface PropertySource {
-  /** The original lines, or `null` if the note did not have the property. */
-  lines: string | null;
+  /** The original lines at each place with this property. Empty if the note did not have the property. */
+  places: readonly { lines: string; value: unknown }[];
   /** The note had a YAML block. */
   block: boolean;
 }
@@ -235,55 +260,74 @@ export interface PropertySource {
 /** Keep this before an edit, so that `restoreProperty` can give the same text again. */
 export function readPropertySource(source: string, name: string): PropertySource | null {
   const parsed = parseProperties(source);
-  if (parsed.status === "invalid") return null;
-  const pair = findPair(parsed, name);
-  if (parsed.status === "none" || !pair) return { lines: null, block: parsed.status === "valid" };
-  const range = propertyLines(parsed.block.yaml, pair);
-  return range && { lines: parsed.block.yaml.slice(range.from, range.to), block: true };
+  const values = splitProperties(source, name)?.values;
+  if (parsed.status === "invalid" || !values) return null;
+  if (parsed.status === "none") return { places: [], block: false };
+  const { yaml } = parsed.block;
+  const ranges = allOrNull(findPairs(parsed, name).map((pair) => propertyLines(yaml, pair)));
+  return ranges && { places: ranges.map(({ from, to }, index) => ({ lines: yaml.slice(from, to), value: values[index] })), block: true };
 }
 
-/** Changes only the lines of one property. It adds the property if the note does not have it. */
+/**
+ * Changes only the lines of one property. It adds the property if the note does not have it. Like Obsidian, it changes all
+ * places with this property. Otherwise, formulas could still use an old value from another place.
+ */
 export function setProperty(source: string, name: string, value: unknown): PropertyEdit {
   const parsed = parseProperties(source);
   if (parsed.status === "invalid") return parsed;
   if (parsed.status === "valid" && parsed.map?.flow) return { status: "unsupported" };
-  const pair = findPair(parsed, name);
-  if (parsed.status === "none" || !pair) {
-    return verifyEdit(source, insertProperty(source, parsed, toPropertyLines(name.trim(), value)), name, value);
+  const pairs = findPairs(parsed, name);
+  if (parsed.status === "none" || pairs.length === 0) {
+    return verifyEdit(source, insertProperty(source, parsed, toPropertyLines(name.trim(), value)), name, [value]);
   }
-  const change = replaceValue(parsed.block.yaml, pair, parsed.document, value);
-  return change ? verifyEdit(source, offsetChange(change, parsed.block.from), name, value) : { status: "unsupported" };
+  const { block, document } = parsed;
+  const changes = allOrNull(pairs.map((pair) => replaceValue(block.yaml, pair, document, value)));
+  if (!changes) return { status: "unsupported" };
+  return verifyEdit(
+    source,
+    offsetChange(combineChanges(block.yaml, changes), block.from),
+    name,
+    pairs.map(() => value)
+  );
 }
 
-/** Gives a property its text from before an edit. `value` is the value in this text. */
+/** Gives a property its text from before an edit. `value` is the first value in this text. */
 export function restoreProperty(source: string, name: string, original: PropertySource, value: unknown): PropertyEdit {
   const parsed = parseProperties(source);
   if (parsed.status === "invalid") return parsed;
-  const pair = findPair(parsed, name);
-  if (parsed.status === "none" || !pair) {
-    return original.lines === null
-      ? { status: "exists" }
-      : verifyEdit(source, insertProperty(source, parsed, original.lines.replaceAll("\r\n", "\n")), name, value);
+  const { places } = original;
+  const values = places.map((place) => place.value);
+  if (JSON.stringify(values[0]) !== JSON.stringify(value)) return { status: "unsupported" };
+  const pairs = findPairs(parsed, name);
+  if (parsed.status === "none" || pairs.length === 0) {
+    if (places.length === 0) return { status: "exists" };
+    const lines = places.map((place) => place.lines.replaceAll("\r\n", "\n")).join("\n");
+    return verifyEdit(source, insertProperty(source, parsed, lines), name, values);
   }
   const { block, map } = parsed;
-  const range = propertyLines(block.yaml, pair);
-  if (!range || map?.flow) return { status: "unsupported" };
-  if (original.lines !== null) return verifyEdit(source, offsetChange({ ...range, insert: original.lines }, block.from), name, value);
-  if (!original.block && map?.items.length === 1) {
+  const ranges = allOrNull(pairs.map((pair) => propertyLines(block.yaml, pair)));
+  // Another program can add or delete a place after the edit. An edit of a missing property creates one place.
+  if (!ranges || map?.flow || pairs.length !== Math.max(places.length, 1)) return { status: "unsupported" };
+  if (places.length === 0 && !original.block && map?.items.length === 1) {
     // The edit created the YAML block, so it goes away again.
-    return verifyEdit(source, { from: 0, to: block.end, insert: "" }, name, undefined);
+    return verifyEdit(source, { from: 0, to: block.end, insert: "" }, name, []);
   }
-  const lineBreak = /^\r?\n/.exec(block.yaml.slice(range.to))?.[0] ?? "";
-  return verifyEdit(source, offsetChange({ from: range.from, to: range.to + lineBreak.length, insert: "" }, block.from), name, undefined);
+  const changes = ranges.map(({ from, to }, index) => {
+    const place = places[index];
+    if (place) return { from, to, insert: place.lines };
+    const lineBreak = /^\r?\n/.exec(block.yaml.slice(to))?.[0] ?? "";
+    return { from, to: to + lineBreak.length, insert: "" };
+  });
+  return verifyEdit(source, offsetChange(combineChanges(block.yaml, changes), block.from), name, values);
 }
 
 export function addProperty(source: string, name: string, value: NewPropertyValue): PropertyEdit {
   const parsed = parseProperties(source);
   if (parsed.status === "invalid") return parsed;
   const key = name.trim();
-  if (findPair(parsed, key)) return { status: "exists" };
+  if (findPairs(parsed, key).length > 0) return { status: "exists" };
   if (parsed.status === "valid" && parsed.map?.flow) return { status: "unsupported" };
-  return verifyEdit(source, insertProperty(source, parsed, toPropertyLines(key, value)), key, value);
+  return verifyEdit(source, insertProperty(source, parsed, toPropertyLines(key, value)), key, [value]);
 }
 
 interface ListProperty {
@@ -297,8 +341,10 @@ function addListItem(source: string, { name, splitText, isSame }: ListProperty, 
   const parsed = parseProperties(source);
   if (parsed.status === "invalid") return parsed;
   if (parsed.status === "valid" && parsed.map?.flow) return { status: "unsupported" };
-  const pair = findPair(parsed, name);
+  const [pair, ...others] = findPairs(parsed, name);
   if (parsed.status === "none" || !pair) return setProperty(source, name, [item]);
+  // Each place can have different items, and an edit of all places would delete some of them.
+  if (others.length > 0) return { status: "unsupported" };
   const { value } = pair;
   if (isMap(value)) return { status: "unsupported" };
   const list = isSeq(value) ? (value.toJS(parsed.document) as unknown[]) : null;

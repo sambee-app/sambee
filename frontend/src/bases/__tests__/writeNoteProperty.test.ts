@@ -64,7 +64,7 @@ it("changes only the value, with the lock, and keeps the byte order mark and the
   expect(await write()).toEqual({
     status: "saved",
     replaced: "Open",
-    original: { lines: "status: Open # why", block: true },
+    original: { places: [{ lines: "status: Open # why", value: "Open" }], block: true },
   });
   expect(content()).toBe(NOTE.replace("Open", "Done"));
   expect(events).toEqual(["lock", "read", "write", "release"]);
@@ -76,6 +76,16 @@ it("restores the original text", async () => {
   expect(content()).toContain("status: # why");
   await write({ value: "Open", expected: null, restore: result.original });
   expect(content()).toBe(NOTE);
+});
+
+it("changes all places with the property, and restores them", async () => {
+  const note = "---\nStatus: 'first' # 1\nx: 1\nstatus: second\n---\n";
+  file = { bytes: encode(note), revision: "1" };
+  const result = await write({ expected: "first" });
+  if (result.status !== "saved") throw new Error("Not saved");
+  expect(content()).toBe("---\nStatus: Done # 1\nx: 1\nstatus: Done\n---\n");
+  await write({ value: result.replaced, expected: "Done", restore: result.original });
+  expect(content()).toBe(note);
 });
 
 it("does not replace a value that another program changed", async () => {

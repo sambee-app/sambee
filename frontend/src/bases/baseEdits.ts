@@ -1,7 +1,7 @@
 import type { LinkResolver } from "./linkResolver";
 import { pathInScope } from "./noteFiles";
 import { isSamePropertyName, type NoteProperty, TAGS_PROPERTY } from "./notes/properties";
-import { readTagsProperty, splitTagsProperty } from "./notes/tags";
+import { readTagsProperty } from "./notes/tags";
 import { parseWholeWikiLink } from "./notes/wikiLinks";
 import type { CellValue } from "./values";
 
@@ -67,14 +67,12 @@ export class UnsavedProperties {
   applyTo(path: string, entries: readonly NoteProperty[]): readonly NoteProperty[] {
     const unsaved = this.byNote.get(path);
     if (!unsaved) return entries;
-    const result = [...entries];
+    let result = entries;
     for (const { name, value } of unsaved) {
-      const index = result.findIndex((entry) => isSamePropertyName(entry.name, name));
-      const known = result[index];
-      if (value === undefined) {
-        if (known) result.splice(index, 1);
-      } else if (known) result[index] = { name: known.name, value };
-      else result.push({ name, value });
+      const isEdited = (entry: NoteProperty) => isSamePropertyName(entry.name, name);
+      if (value === undefined) result = result.filter((entry) => !isEdited(entry));
+      else if (result.some(isEdited)) result = result.map((entry) => (isEdited(entry) ? { name: entry.name, value } : entry));
+      else result = [...result, { name, value }];
     }
     return result;
   }
@@ -100,9 +98,9 @@ function toListItems(items: readonly string[], previous: RawValue): unknown[] {
   return items.map((item) => known.find((original) => String(original) === item) ?? item);
 }
 
-/** The cell does not show invalid tags. The user did not delete them, so they stay at their positions. */
+/** The cell does not show invalid tags of a list. The user did not delete them, so they stay at their positions. */
 function toTagItems(items: readonly string[], previous: RawValue): unknown[] {
-  const known: readonly unknown[] = typeof previous === "string" ? splitTagsProperty(previous) : [previous].flat();
+  const known: readonly unknown[] = typeof previous === "string" ? [] : [previous].flat();
   const result: unknown[] = [...items];
   for (const [index, part] of known.filter((item) => item !== null && item !== undefined).entries()) {
     if (readTagsProperty([part]).length === 0) result.splice(index, 0, part);

@@ -2,7 +2,7 @@ import { beforeEach, expect, it } from "vitest";
 import { type CellNotSaved, type CellSave, type CellSaved, CellSaves } from "../cellSaves";
 import type { PropertyWrite, PropertyWriteResult } from "../writeNoteProperty";
 
-const ORIGINAL = { lines: "status: 'Open'", block: true };
+const ORIGINAL = { places: [{ lines: "status: 'Open'", value: "Open" }], block: true };
 const SAVED: PropertyWriteResult = { status: "saved", replaced: "Open", original: ORIGINAL };
 const LOCKED: PropertyWriteResult = { status: "failed", problem: { kind: "locked" } };
 

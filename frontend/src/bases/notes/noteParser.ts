@@ -7,7 +7,7 @@ import { findTagsInText, tagKey } from "./tags";
 import { parseWholeWikiLink, type WikiLink, wikiLinksOfNode } from "./wikiLinks";
 
 /** Increase this number if the parser gives other results for the same text. The cache then reads all notes again. */
-export const NOTE_PARSER_VERSION = 2;
+export const NOTE_PARSER_VERSION = 3;
 
 export interface NoteLink {
   /** `name` follows the rules of Obsidian. `path` is relative to the folder of the note. */

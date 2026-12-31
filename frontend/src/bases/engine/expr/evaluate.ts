@@ -35,7 +35,7 @@ export interface BaseFile {
   size: number | null;
   /** The YAML frontmatter as JSON; null or absent for files without one. */
   frontmatter?: Record<string, unknown> | null;
-  /** Tags in the body, with `#`, in order (frontmatter `tags` are added from `frontmatter`). */
+  /** All valid tags with `#`, first those in the body, then those in the frontmatter. */
   tags?: string[];
   /** Every link, in Obsidian's order: frontmatter links, body links, then embeds. */
   links?: FileLink[];
@@ -65,6 +65,17 @@ export interface EvaluationContext {
 export const BACKLINKS_FIELD = "file.backlinks";
 
 type Vars = Record<string, Value>;
+
+/** The properties of a note. Like Obsidian, it finds the exact name first, and then a name in other upper or lower case. */
+class NoteValues extends Map<string, Value> {
+  override get(name: string): Value | undefined {
+    const exact = super.get(name);
+    if (exact) return exact;
+    const wanted = name.toLowerCase();
+    for (const [known, value] of this) if (known.toLowerCase() === wanted) return value;
+    return undefined;
+  }
+}
 
 /**
  * Evaluates expressions for one row (file). Formulas are evaluated on first use and kept; a formula that needs itself
@@ -213,14 +224,11 @@ export class RowScope {
 
   private properties(path: string): Value {
     const frontmatter = this.context.host.file(path)?.frontmatter ?? {};
-    return { type: "Object", entries: new Map(Object.entries(frontmatter).map(([k, v]) => [k, fromFrontmatter(v, path, k)])) };
+    return { type: "Object", entries: new NoteValues(Object.entries(frontmatter).map(([k, v]) => [k, fromFrontmatter(v, path, k)])) };
   }
 
   private fileTags(path: string): Value[] {
-    const file = this.context.host.file(path);
-    const frontmatter = file?.frontmatter && Object.entries(file.frontmatter).find(([k]) => k.toLowerCase() === "tags");
-    const fromFm = frontmatter ? (fromFrontmatter(frontmatter[1], path, "tags") as ValueOf<"List">).items : [];
-    return [...(file?.tags ?? []).map(tag), ...fromFm];
+    return (this.context.host.file(path)?.tags ?? []).map(tag);
   }
 
   private fileLinks(path: string, kind: "links" | "embeds" = "links"): Value[] {

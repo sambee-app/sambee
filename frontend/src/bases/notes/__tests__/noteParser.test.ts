@@ -27,6 +27,11 @@ describe("parseNote", () => {
     expect(parseNote("\uFEFF---\r\ntags:\r\n  - a\r\n---\r\n#b\r\n").tags).toEqual(["a", "b"]);
   });
 
+  it("reads a text as one tag, as in Obsidian", () => {
+    expect(parseNote("---\ntags: a\n---\n#b").tags).toEqual(["a", "b"]);
+    expect(parseNote("---\ntags: a, b\n---\n#a").tags).toEqual(["a"]);
+  });
+
   it("reads the text if the properties are invalid", () => {
     const note = parseNote("---\ntags: [a\n---\n#b [[Other]]");
     expect(note.properties.status).toBe("invalid");

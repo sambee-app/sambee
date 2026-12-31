@@ -146,6 +146,11 @@ describe("setProperty", () => {
     expect(apply(source, setProperty(source, "x", ["b", "c"]))).toBe("---\r\nx:\r\n  - b\r\n  - c\r\ny: 1\r\n---\r\nText\r\n");
   });
 
+  it("changes all places with the property, in different upper and lower case", () => {
+    const source = block("X: [ a ] # 1\ny: 1\nx: # 2\n  - b # 3");
+    expect(apply(source, setProperty(source, "x", ["b", "c"]))).toBe(block("X: [ b, c ] # 1\ny: 1\nx: # 2\n  - b # 3\n  - c"));
+  });
+
   it("adds a missing property, also without a YAML block", () => {
     expect(apply("Text\n", setProperty("Text\n", "status", "Open"))).toBe("---\nstatus: Open\n---\nText\n");
     expect(apply(block("x: 1"), setProperty(block("x: 1"), "y", null))).toBe(block("x: 1").replace("last: 1", "last: 1\ny:"));
@@ -167,14 +172,22 @@ describe("restoreProperty", () => {
     ["a missing property", "---\nx: 1 # one\n---\nText", "Ben"],
     ["a note without a block", "# Title\n\nText\n", "Ben"],
     ["an empty block", "---\n---\nText\n", "Ben"],
+    ["several places", "---\nOwner: 'Anna' # 1\nx: 1\nowner:\n  - b\n---\nText\n", "Ben"],
     ["Windows line breaks", "---\r\nowner:\r\n  - a\r\n  - b\r\nx: 1\r\n---\r\nText\r\n", "Ben"],
   ])("gives the same text again: %s", (_name, source, value) => {
     const original = readPropertySource(source, "owner");
     const before = readProperties(source);
-    const known = before.status === "valid" ? before.entries.find(({ name }) => name === "owner")?.value : undefined;
+    const known = before.status === "valid" ? before.entries.find(({ name }) => name.toLowerCase() === "owner")?.value : undefined;
     const edited = apply(source, setProperty(source, "owner", value));
     expect(edited).not.toBe(source);
     if (!original) throw new Error("The original text is missing.");
     expect(apply(edited, restoreProperty(edited, "owner", original, known))).toBe(source);
+  });
+
+  it("does not delete a place that another program added", () => {
+    const missing = { places: [], block: true };
+    expect(restoreProperty("---\nowner: Ben\nOwner: Eva\n---\n", "owner", missing, undefined).status).toBe("unsupported");
+    const known = { places: [{ lines: "owner: Anna", value: "Anna" }], block: true };
+    expect(restoreProperty("---\nowner: Ben\nOwner: Eva\n---\n", "owner", known, "Anna").status).toBe("unsupported");
   });
 });

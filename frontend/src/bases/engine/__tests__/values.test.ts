@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type BaseFile, type BaseHost, type EvaluationContext, RowScope } from "../expr/evaluate";
 import { createCollate, isTruthy, toText, type Value } from "../values/value";
+import { allTags } from "./capturedTags";
 import captured from "./fixtures/values.json";
 
 // Obsidian 1.15.1 evaluating ~1150 formulas over probe notes: each value's type, text and truthiness, with the files'
@@ -47,7 +48,7 @@ const host: BaseHost = {
       mtime: f.mtime,
       size: f.size,
       frontmatter: f.frontmatter,
-      tags: f.tags,
+      tags: allTags(f),
       links: [...f.frontmatterLinks, ...f.links, ...f.embeds].map(link),
       embeds: f.embeds.map(link),
     };
@@ -101,10 +102,24 @@ describe("formula values match Obsidian", () => {
   });
 });
 
-describe("differences from Obsidian", () => {
-  const evaluate = (expression: string, changes: Partial<EvaluationContext> = {}) =>
-    new RowScope({ ...contextFor(0, {}), ...changes }, "a.md").evaluate(expression);
+const evaluate = (expression: string, changes: Partial<EvaluationContext> = {}) =>
+  new RowScope({ ...contextFor(0, {}), ...changes }, "a.md").evaluate(expression);
 
+// A comparison with Obsidian 1.15.1 gave these results.
+it("finds a property in other upper or lower case, but prefers the exact name", () => {
+  const hostWith = (frontmatter: Record<string, unknown>): BaseHost => ({
+    file: (path) => ({ path, ctime: null, mtime: null, size: null, frontmatter }),
+    resolve: () => null,
+  });
+  const read = (frontmatter: Record<string, unknown>, expression: string) => toText(evaluate(expression, { host: hostWith(frontmatter) }));
+  for (const expression of ["status", "note.status", 'note["status"]', "file.properties.status"]) {
+    expect(read({ Status: "open" }, expression)).toBe("open");
+    expect(read({ Status: "first", status: "second" }, expression)).toBe("second");
+  }
+  expect(read({ Status: "open" }, 'file.hasProperty("status")')).toBe("false");
+});
+
+describe("differences from Obsidian", () => {
   it("has no times and no size if the file server does not report them", () => {
     const unknown: BaseHost = { file: (path) => ({ path, ctime: null, mtime: null, size: null }), resolve: () => null };
     for (const field of ["ctime", "mtime", "size"]) expect(evaluate(`file.${field}`, { host: unknown }).type).toBe("Null");

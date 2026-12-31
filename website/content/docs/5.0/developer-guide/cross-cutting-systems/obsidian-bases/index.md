@@ -32,6 +32,17 @@ The engine is a changed copy of an MIT-licensed package. `bases/engine/README.md
 - Errors are codes with details. `bases.cell.errors` contains the texts.
 - `checkView` finds functions that Sambee doesn't support before a view opens. An empty column would look like a correct result.
 
+Obsidian reads the names of properties in different ways, and Sambee does the same. For example, a note contains `Status: first` and `status: second`, and the base uses `status`:
+
+| Use | Rule | Result |
+|---|---|---|
+| Cell | The first property with this name. Upper and lower case doesn't matter. | `first` |
+| Filter, formula, group, or sort order | The exact name. If it's missing, upper and lower case doesn't matter. | `second` |
+| `file.hasProperty()` | Only the exact name | `true` |
+| Edit of the cell | All properties with this name. Upper and lower case doesn't matter, and the names stay as they are. | Both change |
+
+A text in the `tags` property is one tag. Thus, `tags: a, b` is an invalid tag: the cell shows it as text, and `file.tags` ignores it.
+
 ## Queries
 
 1. The page reads the `.base` file and sends its text to the worker.
@@ -70,7 +81,7 @@ Keep these rules:
 
 Undo uses the same steps, but compares the note with the value that the undone edit wrote. An edit that the user gave up was never in the note, so undo skips it. `CellSaves` keeps the original text of the property, so that undo also restores quotes, comments, and the alias of a link.
 
-**Never write a value that the user didn't edit.** A cell shows only a part of some values, for example the alias of a link. If the user saves the same text again, the note must stay as it is. A cell also doesn't show invalid tags. `toRawValue` keeps them when the user changes the other tags.
+**Never write a value that the user didn't edit.** A cell shows only a part of some values, for example the alias of a link. If the user saves the same text again, the note must stay as it is. A cell also doesn't show the invalid tags of a list. `toRawValue` keeps them when the user changes the other tags.
 
 ## Open a Note and Return
 

@@ -18,6 +18,8 @@ To add a property, tag, or alias, press <kbd>Ctrl</kbd> + <kbd>P</kbd> in the Ma
 
 **Add tag** suggests the tags of your vault, with the most used tags first. This helps you to avoid several spellings of the same tag. To add a tag that doesn't exist yet, choose **Create**.
 
+Obsidian needs a list in the `tags` property. It doesn't recognize the tags in a text such as `tags: recipes, baking`. If your note has such a text, **Add tag** changes it into a list and keeps all tags.
+
 The editor suggests tags, too: in the `tags` property, and in the text after `#` and one character.
 
 Suggestions come from all notes in the same Obsidian vault. This is the nearest folder above the note that contains an `.obsidian` folder. On the first use, Sambee reads the notes of the vault. You can enter a tag while this continues. Outside a vault, Sambee suggests the tags of a folder after you [opened a base](../work-with-obsidian-bases/) in it.

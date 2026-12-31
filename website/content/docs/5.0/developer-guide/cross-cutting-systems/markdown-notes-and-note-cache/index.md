@@ -26,6 +26,8 @@ Properties, tag suggestions, links between documents, and [Obsidian bases](../ob
 - Calculate the change when the user submits the dialog, from the text of the editor at that moment. Another program can change the file while the dialog is open, and then old positions damage the text.
 - Don't serialize the complete YAML block. This changes comments, quotes, and line ends that the user didn't edit.
 - Keep all parts of an existing value, also if a part isn't a valid tag.
+- Obsidian reads a text such as `tags: a, b` as one invalid tag, so Sambee does the same. **Add tag** changes the text into a list with all its parts.
+- If a note has the same property several times, in different upper and lower case, `setProperty` changes all of them. **Add tag** and **Add alias** refuse such a note, because each property can have different items.
 - After the edit, the module parses the new text and compares it with the expected values. If they differ, it reports `unsupported` and changes nothing.
 - Parse Markdown only with `remarkMarkdownSyntax`. It recognizes a frontmatter block only if the block has a closing line. The CodeMirror equivalent is `codeMirrorFrontmatter.ts`.
 

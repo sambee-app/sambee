@@ -1,5 +1,5 @@
 import { CellConverter } from "./baseCells";
-import type { UnsavedProperties } from "./baseEdits";
+import { findEntry, type UnsavedProperties } from "./baseEdits";
 import { type BaseFile, type BaseHost, type EvaluationContext, type FileLink, RowScope } from "./engine/expr/evaluate";
 import type { Base, BaseView, PropertyOrder } from "./engine/query/base";
 import { arrangeRows, filterRows, type OnExpression, summarize } from "./engine/query/query";
@@ -9,8 +9,8 @@ import type { NoteRecord } from "./noteCache";
 import { joinPath, pathInScope } from "./noteFiles";
 import { type FileFacts, isNotePath } from "./noteScan";
 import type { NoteLink, ParsedNote } from "./notes/noteParser";
-import { isSamePropertyName, type NoteProperty, noteTags, TAGS_PROPERTY } from "./notes/properties";
-import { splitTagsProperty, tagKey } from "./notes/tags";
+import { type NoteProperty, noteTags, TAGS_PROPERTY } from "./notes/properties";
+import { readTagsProperty, tagKey } from "./notes/tags";
 import { wikiLinkText } from "./notes/wikiLinks";
 import {
   type BaseColumn,
@@ -58,17 +58,15 @@ function toFileLink({ kind, target, heading, text }: NoteLink): FileLink {
   };
 }
 
-/** The index stores the tags of the properties and of the text in one list, but the engine adds the properties itself. */
-function bodyTags(note: ParsedNote): string[] {
+/**
+ * All valid tags, in the order of Obsidian: first the text, then the properties. The index stores both in one list, but only
+ * `entries` contains unsaved values.
+ */
+function fileTags(note: ParsedNote, entries: readonly NoteProperty[]): string[] {
   const inProperties = new Set(noteTags(note.properties).map(tagKey));
-  return note.tags.filter((tag) => !inProperties.has(tagKey(tag))).map((tag) => `#${tag}`);
+  const inText = note.tags.filter((tag) => !inProperties.has(tagKey(tag)));
+  return [...inText, ...readTagsProperty(findEntry(entries, TAGS_PROPERTY)?.value)].map((tag) => `#${tag}`);
 }
-
-/** A text can contain several tags, but the engine expects a list. */
-const toFrontmatterEntry = ({ name, value }: NoteProperty): [string, unknown] => [
-  name,
-  typeof value === "string" && isSamePropertyName(name, TAGS_PROPERTY) ? splitTagsProperty(value) : value,
-];
 
 function readOnlyReason(path: string, record: NoteRecord | undefined): RowReadOnlyReason | undefined {
   if (!isNotePath(path)) return "not-a-note";
@@ -229,21 +227,26 @@ export class BaseEvaluation {
     return scope;
   }
 
+  private propertiesOf(path: string): readonly NoteProperty[] {
+    const properties = this.input.records.get(path)?.note?.properties;
+    return this.input.unsaved.applyTo(path, properties?.status === "valid" ? properties.entries : []);
+  }
+
   private createFile(pathInVault: string): BaseFile | null {
-    const { scope, files, records, unsaved } = this.input;
+    const { scope, files, records } = this.input;
     const path = joinPath(scope, pathInVault);
     const facts = files.get(path);
     if (!facts) return null;
     const note = records.get(path)?.note;
-    const entries = unsaved.applyTo(path, note?.properties.status === "valid" ? note.properties.entries : []);
+    const entries = this.propertiesOf(path);
     const embeds = note?.embeds.map(toFileLink) ?? [];
     return {
       path: pathInVault,
       size: facts.size,
       ctime: isoToMs(facts.created),
       mtime: isoToMs(facts.modified),
-      frontmatter: Object.fromEntries(entries.map(toFrontmatterEntry)),
-      ...(note && { tags: bodyTags(note), links: [...note.links.map(toFileLink), ...embeds], embeds }),
+      frontmatter: Object.fromEntries(entries.map(({ name, value }) => [name, value])),
+      ...(note && { tags: fileTags(note, entries), links: [...note.links.map(toFileLink), ...embeds], embeds }),
     };
   }
 
@@ -280,7 +283,9 @@ export class BaseEvaluation {
       onExpression(source === "formula" ? (ownValue(base.formulas, name) ?? id) : id);
       if (id === NAME_COLUMN_ID) return scopes.map(({ path }) => this.converter.file(path));
       if (source === "note") {
-        return scopes.map(({ path }) => this.converter.property(name, ownValue(this.context.host.file(path)?.frontmatter, name), path));
+        return scopes.map(({ path }) =>
+          this.converter.property(name, findEntry(this.propertiesOf(joinPath(scope, path)), name)?.value, path)
+        );
       }
       return scopes.map((row) => this.converter.value(row.property(id), name));
     });

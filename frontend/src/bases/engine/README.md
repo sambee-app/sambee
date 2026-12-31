@@ -28,6 +28,8 @@ There is no automatic update. To take over a later change, compare that change w
 | An expression with a syntax error gives an error                                          | Obsidian shows an empty cell                     |
 | The summary `Average` ignores empty values. The function `mean()` is not changed.         | Obsidian counts them as 0                        |
 | Long texts from `repeat()` give an error                                                  | The browser cannot create a text of any length   |
+| Names of properties can differ in upper and lower case, but not in `file.hasProperty()`   | As in Obsidian. The exact name goes first        |
+| The host gives the tags of the properties, too, for `file.tags` and `file.hasTag()`       | Obsidian ignores invalid tags there              |
 
 Not copied: the code that writes and edits `.base` files, the filter builder, and the search. Sambee searches in the text
 that the table shows.

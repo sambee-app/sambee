@@ -257,13 +257,85 @@ describe("BaseSession", () => {
     expect(new Set(groups.map(({ id }) => id)).size).toBe(3);
   });
 
-  it("reads several tags in one text, as the cell shows them", () => {
-    source.notes["Vault/Projects/Alpha.md"] = "---\ntags: web, design\n---\n#web";
-    open("filters: file.hasTag('web')\nviews:\n  - type: table\n    name: Tags\n    order: [tags, file.tags]\n");
-    const result = query("Tags");
-    expect(names(result)).toEqual(["Alpha.md", "Delta.md"]);
-    const tags = { type: "tags", items: ["web", "design"] };
-    expect(row(result, "Alpha")?.cells.slice(1)).toEqual([tags, tags]);
+  /** These notes and views gave the expected results in Obsidian 1.15.1. */
+  describe("gives the same results as Obsidian", () => {
+    const CHECK = `
+filters: file.inFolder("CaseTest") && file.ext == "md"
+formulas:
+  bare: status
+  has: file.hasProperty("status")
+  tagA: file.hasTag("a")
+views:
+  - type: table
+    name: Read
+    filters: '!file.name.startsWith("Tags")'
+    order: [status, Status, formula.bare, formula.has]
+  - type: table
+    name: Filter
+    filters: status == "open"
+    order: [status]
+  - type: table
+    name: Group
+    filters: '!file.name.startsWith("Tags")'
+    groupBy:
+      property: status
+      direction: ASC
+    order: [status]
+  - type: table
+    name: Tags
+    filters: file.name.startsWith("Tags")
+    order: [tags, file.tags, formula.tagA]
+`;
+    const NAME = /^Vault\/CaseTest\/(.*)\.md$/;
+    const cellsOf = (viewId: string) =>
+      Object.fromEntries((query(viewId).data?.rows ?? []).map(({ id, cells }) => [NAME.exec(id)?.[1], cells.slice(1)]));
+    const checkbox = (value: boolean): CellValue => ({ type: "checkbox", value });
+    const tags = (...items: string[]): CellValue => ({ type: "tags", items });
+
+    beforeEach(() => {
+      source.notes = {
+        "Vault/CaseTest/Both.md": "---\nStatus: first\nstatus: second\n---\n",
+        "Vault/CaseTest/Capital.md": "---\nStatus: open\n---\n",
+        "Vault/CaseTest/Small.md": "---\nstatus: open\n---\n",
+        "Vault/CaseTest/Tags list.md": "---\ntags: [a, b]\n---\n",
+        "Vault/CaseTest/Tags text.md": "---\ntags: a, b\n---\n#a",
+      };
+      open(CHECK);
+    });
+
+    it("for upper and lower case in the names of properties", () => {
+      expect(cellsOf("Read")).toEqual({
+        // A cell shows the first property, but a formula prefers the exact name.
+        Both: [text("first"), text("first"), text("second"), checkbox(true)],
+        Capital: [text("open"), text("open"), text("open"), checkbox(false)],
+        Small: [text("open"), text("open"), text("open"), checkbox(true)],
+      });
+      expect(Object.keys(cellsOf("Filter"))).toEqual(["Capital", "Small"]);
+      expect(query("Group").groups?.map(({ value, count }) => [value, count])).toEqual([
+        [text("open"), 2],
+        [text("second"), 1],
+      ]);
+    });
+
+    it("for a text in the tags property", () => {
+      expect(cellsOf("Tags")).toEqual({
+        "Tags list": [tags("a", "b"), tags("a", "b"), checkbox(true)],
+        "Tags text": [text("a, b"), tags("a"), checkbox(true)],
+      });
+    });
+
+    it.each([
+      ["Capital", "open"],
+      ["Both", "first"],
+    ])("for an edit of a property in other upper or lower case: %s", (name, previous) => {
+      query("Read");
+      requestId += 1;
+      const rowId = `Vault/CaseTest/${name}.md`;
+      session.handle({ type: "edit-cell", requestId, rowId, columnId: "note.status", value: text("done"), previous: text(previous) });
+      const change = last("cell-changed");
+      expect(change?.save).toEqual({ value: "done", previous, outdated: false });
+      expect(change?.rows.map(({ cells }) => cells.slice(1, 4))).toEqual([[text("done"), text("done"), text("done")]]);
+    });
   });
 
   it.each([
@@ -514,11 +586,11 @@ describe("BaseSession edits", () => {
   it.each([
     ["[2024, web, 'R&D']", ["web", "new"], [2024, "web", "R&D", "new"]],
     ["[2024, web, 'R&D']", null, [2024, "R&D"]],
-    ["web, R&D", ["new"], ["new", "R&D"]],
+    ["web, R&D", null, null],
     ["2024", ["new"], [2024, "new"]],
     ["[web, null]", ["web", "new"], ["web", "new"]],
     ["[web]", null, null],
-  ])("keeps the parts of tags: %s that the cell does not show", (tags, items, expected) => {
+  ])("keeps only the parts of tags: %s that the cell does not show", (tags, items, expected) => {
     source.notes["Vault/Projects/Alpha.md"] = `---\ntags: ${tags}\n---\n`;
     open();
     const shown = row(query("Active"), "Alpha")?.cells[5] ?? null;

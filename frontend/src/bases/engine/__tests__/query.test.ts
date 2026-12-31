@@ -6,6 +6,7 @@ import { checkView } from "../query/check";
 import { arrangeRows, filterRows, summarize } from "../query/query";
 import { formulaErrorText } from "../values/errors";
 import { createCollate, toText } from "../values/value";
+import { allTags } from "./capturedTags";
 import probes from "./fixtures/query.json";
 
 interface SnapshotFile {
@@ -20,7 +21,7 @@ interface SnapshotFile {
 function hostOf(files: Record<string, SnapshotFile>): BaseHost {
   const paths = Object.keys(files);
   return {
-    file: (path): BaseFile | null => (files[path] ? { path, ...files[path] } : null),
+    file: (path): BaseFile | null => (files[path] ? { path, ...files[path], tags: allTags(files[path]) } : null),
     resolve: (link) => [link, `${link}.md`].find((p) => files[p]) ?? paths.find((p) => p.endsWith(`/${link}.md`)) ?? null,
   };
 }
