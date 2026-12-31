@@ -43,6 +43,7 @@ An update lists all files and then reads only new or changed notes.
 Both return NDJSON. The last record says if the result is complete, or why not. A stream without this record was interrupted. **A partial result must never look complete.**
 
 - The scan doesn't follow links or reparse points. It skips folders that start with a dot, but only below the vault, because the vault itself can be in such a folder.
+- The backend compresses the list with gzip, because an open base requests it again and again. It sends each record immediately, so that the stored rows don't wait. Companion doesn't compress, because its data stays on the same computer.
 - A read request accepts each `.md` file, also in a hidden folder. The browser names only listed notes, and doesn't read a saved note in a hidden folder of the vault.
 - A read request does the same path and link checks as the list.
 - A note that can't be read is a result with an error. It doesn't stop the request.

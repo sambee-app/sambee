@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import zlib
 from contextlib import nullcontext
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock
@@ -9,6 +10,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from pydantic import ValidationError
 
+from app.api._source_stream import GZIP_WINDOW_BITS, gzip_stream
 from app.core.note_scan_contract import LIMITS, NoteListRequest, NoteReadRequest
 from app.services import note_scan
 from app.services.note_scan import NoteListWorker, NoteReadWorker, stream_note_scan
@@ -19,6 +21,7 @@ from tests.test_directory_index_contract import smb_directory_server  # noqa: F4
 FIXTURES = json.loads((Path(__file__).parents[2] / "shared" / "note-scan" / "fixtures.json").read_text(encoding="utf-8"))
 SOURCE = r"\\host\share\base"
 DIRECTORY = 16
+FREE_PLACE_TIMEOUT_SECONDS = 5
 
 
 async def _allowed():
@@ -269,6 +272,38 @@ def test_admission_keeps_the_order_and_the_limits():
     release_second()
     third.leave()
     assert admission.enter("d").try_start() is not None
+
+
+def test_compressed_list_arrives_record_by_record_and_a_closed_one_frees_its_place(note_server, monkeypatch):
+    monkeypatch.setattr(note_scan, "_admission", NoteScanAdmission(1))
+    request = NoteListRequest(version=1, path="Team/Vault/Start.md", require_vault=True)
+
+    async def run():
+        def start():
+            return stream_note_scan(lambda release: NoteListWorker(request, _backend(), _allowed, release), "key")
+
+        stream, decompressor = gzip_stream(start()), zlib.decompressobj(wbits=GZIP_WINDOW_BITS)
+        # The table shows its stored rows after the first record, so this record must not wait for the others.
+        assert json.loads(decompressor.decompress(await anext(stream)))["type"] == "scope"
+        await stream.aclose()
+        async with asyncio.timeout(FREE_PLACE_TIMEOUT_SECONDS):
+            compressed = b"".join([chunk async for chunk in gzip_stream(start())])
+        lines = zlib.decompress(compressed, wbits=GZIP_WINDOW_BITS).splitlines()
+        return [json.loads(line)["type"] for line in lines]
+
+    # The worker of the closed request can need a moment to stop.
+    assert [kind for kind in asyncio.run(run()) if kind != "waiting"] == ["scope", "files", "end"]
+
+
+@pytest.mark.parametrize("encoding", ["gzip", "identity"])
+def test_list_is_compressed_if_the_client_accepts_it(client, auth_headers_user, test_connection, note_server, monkeypatch, encoding):
+    monkeypatch.setattr("app.api.note_scan.build_smb_backend", lambda _connection: _backend())
+    body = {"version": 1, "path": "Team/Vault/Start.md", "require_vault": True}
+    headers = {**auth_headers_user, "Accept-Encoding": encoding}
+    response = client.post(f"/api/browse/{test_connection.id}/note-list/v1", headers=headers, json=body)
+    assert response.headers.get("content-encoding", "identity") == encoding
+    assert response.headers["cache-control"] == "no-store"
+    assert [json.loads(line)["type"] for line in response.text.splitlines()] == ["scope", "files", "end"]
 
 
 def test_endpoints_check_the_connection(client, auth_headers_user, test_connection, other_private_connection, monkeypatch):

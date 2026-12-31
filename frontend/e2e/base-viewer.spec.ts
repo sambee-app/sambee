@@ -1,5 +1,7 @@
+import { setTimeout } from "node:timers/promises";
 import { expect, type Page, type Route, test } from "@playwright/test";
 import noteScanContract from "../../shared/note-scan/contract.json" with { type: "json" };
+import { AUTOMATIC_CHECK } from "../src/bases/checkPause";
 import { FILE_REVISION_HEADER } from "../src/services/fileRevision";
 
 /** Tests the complete path from the file list to a saved cell, with a server that keeps its files in memory. */
@@ -52,6 +54,8 @@ class FakeServer {
   readonly uploads: string[] = [];
   /** Number of requests for the list of all files. */
   lists = 0;
+  /** How long the server needs for a list. */
+  listMs = 0;
   /** The server sends the text of notes only after this. */
   readonly canRead = Promise.withResolvers<void>();
   /** Another person edits these notes. */
@@ -126,11 +130,13 @@ class FakeServer {
         return route.fulfill({ json: this.entry(path) });
       case `POST ${browse}/note-list/v1`:
         this.lists += 1;
-        return this.records(route, [
-          { type: "scope", version: noteScanContract.version, path: "", vault: true },
-          { type: "files", files: [...this.files.keys()].map((name) => this.facts(name)) },
-          { type: "end", reason: "complete" },
-        ]);
+        return setTimeout(this.listMs).then(() =>
+          this.records(route, [
+            { type: "scope", version: noteScanContract.version, path: "", vault: true },
+            { type: "files", files: [...this.files.keys()].map((name) => this.facts(name)) },
+            { type: "end", reason: "complete" },
+          ])
+        );
       case `POST ${browse}/note-read/v1`: {
         const { paths } = request.postDataJSON() as { paths: string[] };
         this.noteReads.push(...paths);
@@ -195,8 +201,8 @@ const cell = (page: Page, name: string, column: number) =>
     .nth(column - 2);
 const STATUS = 2;
 const DOUBLE = 4;
-/** The pause between two checks for changes is shorter than this. */
-const CHECK_PAUSE_MS = 10_000;
+/** The longest pause between two automatic checks for changes. */
+const CHECK_PAUSE_MS = AUTOMATIC_CHECK.SLOW_LISTING_MS * AUTOMATIC_CHECK.PAUSE_FACTOR;
 /** A request that the table must not send would arrive in this time. */
 const NO_REQUEST_MS = 500;
 
@@ -293,7 +299,7 @@ test.describe("Base viewer", () => {
   test("shows the changes of other programs without an action of the user", async ({ page }) => {
     await page.clock.install();
     const server = await openBase(page);
-    const update = page.getByRole("button", { name: "Update" });
+    const show = page.getByRole("button", { name: "Show" });
     await page.keyboard.press("ArrowDown");
     server.changeFile("Beta.md", BETA.replace("status: Done", "status: Closed"));
     server.changeFile("Aardvark.md", "---\nstatus: New\n---\n");
@@ -301,7 +307,7 @@ test.describe("Base viewer", () => {
     await expect(cell(page, "Beta", STATUS)).toHaveText("Closed");
     await expect(names(page)).toHaveText(["Aardvark", "Alpha", "Beta"]);
     await expect(row(page, "Beta")).toHaveClass(/base-row-active/);
-    await expect(update).toBeHidden();
+    await expect(show).toBeHidden();
 
     // While the user edits a cell, the rows do not move. The changes appear as soon as the editor closes.
     await page.keyboard.press("ArrowRight");
@@ -328,12 +334,45 @@ test.describe("Base viewer", () => {
     await page.keyboard.press("F2");
     await editor.fill("Closed");
     await page.keyboard.press("Enter");
-    await expect(update).toBeVisible();
+    await expect(show).toBeVisible();
     await page.clock.fastForward(CHECK_PAUSE_MS);
     await page.waitForTimeout(NO_REQUEST_MS);
     await expect(names(page)).toHaveText(["Alpha"]);
-    await update.click();
+    await show.click();
     await expect(names(page)).toHaveCount(0);
+  });
+
+  test("has a button for changes of other programs if the list of files is slow", async ({ page }) => {
+    await page.clock.install();
+    const refresh = page.getByRole("button", { name: "Refresh", exact: true });
+    const server = await openBase(page);
+    server.listMs = AUTOMATIC_CHECK.SLOW_LISTING_MS + 100;
+    // One slow list can be an accident, so the next one decides.
+    for (const lists of [2, 3]) {
+      await expect(refresh).toBeHidden();
+      const listed = page.waitForResponse(/note-list/);
+      await page.clock.fastForward(CHECK_PAUSE_MS);
+      await listed;
+      expect(server.lists).toBe(lists);
+    }
+    await expect(refresh).toBeEnabled();
+
+    server.changeFile("Beta.md", BETA.replace("status: Done", "status: Closed"));
+    await page.clock.fastForward(CHECK_PAUSE_MS);
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("grid")).toBeHidden();
+    await page.keyboard.press("Escape");
+    await expect(refresh).toBeEnabled();
+    await page.waitForTimeout(NO_REQUEST_MS);
+    expect(server.lists).toBe(3);
+    await expect(cell(page, "Beta", STATUS)).toHaveText("Done");
+
+    await refresh.click();
+    await expect(refresh).toBeDisabled();
+    await expect(cell(page, "Beta", STATUS)).toHaveText("Closed");
+    await expect(refresh).toBeEnabled();
+    await expect(page.getByRole("grid")).toBeFocused();
   });
 
   test("saves a cell in the note, and restores the original text", async ({ page }) => {

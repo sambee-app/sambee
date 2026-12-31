@@ -3,7 +3,9 @@
 import asyncio
 import logging
 import uuid
-from collections.abc import Awaitable, Callable
+import zlib
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
+from contextlib import aclosing
 from typing import Any
 
 from fastapi import HTTPException, status
@@ -19,6 +21,19 @@ from app.services.directory_traversal import DirectoryTraversalError, validate_s
 logger = logging.getLogger(__name__)
 NDJSON_MEDIA_TYPE = "application/x-ndjson"
 STREAM_HEADERS = {"Cache-Control": "no-store", "X-Accel-Buffering": "no"}
+GZIP_HEADERS = {"Content-Encoding": "gzip", "Vary": "Accept-Encoding"}
+GZIP_WINDOW_BITS = 16 + zlib.MAX_WBITS  # 16 selects the gzip format.
+
+
+async def gzip_stream(chunks: AsyncGenerator[bytes]) -> AsyncIterator[bytes]:
+    """Compress a stream. The client can read each chunk immediately, because the compressor keeps nothing back."""
+    # The fastest level needs a third of the time of the default level, and the result is only slightly larger.
+    compressor = zlib.compressobj(level=zlib.Z_BEST_SPEED, wbits=GZIP_WINDOW_BITS)
+    # If the client disconnects, the source must stop immediately.
+    async with aclosing(chunks):
+        async for chunk in chunks:
+            yield compressor.compress(chunk) + compressor.flush(zlib.Z_SYNC_FLUSH)
+    yield compressor.flush()
 
 
 def _source_revision(connection: Connection) -> tuple[object, ...]:

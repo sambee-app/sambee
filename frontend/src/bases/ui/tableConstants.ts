@@ -63,13 +63,3 @@ export const SAVING_INDICATOR_DELAY_MS = 1_000;
 
 /** Do not show a loading indicator for a shorter wait. */
 export const LOADING_INDICATOR_DELAY_MS = 200;
-
-/** The table looks for changes by other programs again and again. See `useAutomaticCheck`. */
-export const AUTOMATIC_CHECK = {
-  /** The time between the end of a check and the start of the next one. */
-  PAUSE_MS: 5_000,
-  /** The pause is this number of times as long as the last check, so that large folders do not overload a slow server. */
-  PAUSE_FACTOR: 20,
-  MAX_PAUSE_MS: 120_000,
-  PAUSE_AFTER_FAILURE_MS: 30_000,
-} as const;

@@ -21,6 +21,9 @@ class FakeServer {
   beforeRead: () => Promise<void> | void = () => {};
   vault = "Vault";
   cutRead = false;
+  /** The list has to wait for another request. */
+  waits = false;
+  beforeList: () => void = () => {};
   /** More fields of the last record of a list. */
   end: object = {};
 
@@ -34,6 +37,7 @@ class FakeServer {
     const route = String(url).includes("note-list") ? "list" : "read";
     this.requests.push({ route, paths: request.paths ?? [] });
     if (route === "read") await this.beforeRead();
+    else this.beforeList();
     const records = route === "list" ? this.list(request.path ?? "", request.require_vault ?? true) : this.read(request.paths ?? []);
     return new Response(records.map((record) => `${JSON.stringify(record)}\n`).join(""));
   };
@@ -53,6 +57,7 @@ class FakeServer {
     const scope = vault ? this.vault : path.slice(0, path.lastIndexOf("/"));
     const files = [...this.files.keys()].filter((file) => vault || file.startsWith(`${scope}/`));
     return [
+      ...(this.waits ? [{ type: "waiting" }] : []),
       { type: "scope", version: contract.version, path: scope, vault },
       { type: "files", files: files.map((file) => this.facts(file)) },
       { type: "end", reason: this.listEnd, ...this.end },
@@ -425,6 +430,24 @@ describe("NoteIndex for bases", () => {
     const later = createIndex();
     await open(later.index);
     expect([...(later.scope()?.files.keys() ?? [])]).toEqual(["Projects/One.md", "Projects/Sub/Two.md", "Projects/List.base"]);
+  });
+
+  it("measures how long the list needs, but not the wait and the notes", async () => {
+    server.beforeList = () => {
+      now += 400;
+    };
+    server.beforeRead = () => {
+      now += 9_000;
+    };
+    const { index, states } = createIndex();
+    await open(index);
+    expect(states.at(-1)).toMatchObject({ phase: "ready", listingMs: 400 });
+    server.waits = true;
+    await open(index);
+    expect(states.at(-1)).toMatchObject({ phase: "ready", listingMs: 0 });
+    server.status = 503;
+    await open(index);
+    expect(states.at(-1)).toMatchObject({ phase: "ready", problem: "connection", listingMs: null });
   });
 
   it("uses the vault around the base, together with its tags", async () => {

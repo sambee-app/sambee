@@ -1,10 +1,10 @@
 import { expect, type Page, test } from "@playwright/test";
 
 /** The table with generated data. The page exists only in development builds. */
-async function openTable(page: Page, rows: number) {
+async function openTable(page: Page, rows: number, { slow = false } = {}) {
   // The page needs no account. Without this, the test depends on a running backend.
   await page.route("**/api/**", (route) => route.abort());
-  await page.goto(`/dev/bases?rows=${rows}`);
+  await page.goto(`/dev/bases?rows=${rows}${slow ? "&slow" : ""}`);
   const grid = page.getByRole("treegrid");
   await expect(grid).toBeFocused({ timeout: 15_000 });
   return grid;
@@ -274,6 +274,18 @@ test.describe("Bases table", () => {
 
     await page.getByRole("button", { name: "Reset view" }).click();
     await expect(grid).toHaveAttribute("aria-colcount", String(count + 1));
+  });
+
+  test("does not move the table on a narrow screen when all buttons above it are visible", async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 640 });
+    const grid = await openTable(page, 50, { slow: true });
+    const refresh = page.getByRole("button", { name: "Refresh", exact: true });
+    await expect(refresh).toBeEnabled({ timeout: 10_000 });
+    const before = await grid.boundingBox();
+    await page.getByRole("columnheader", { name: /^Status/ }).click();
+    await expect(page.getByRole("button", { name: "Reset view" })).toBeVisible();
+    expect(await grid.boundingBox()).toEqual(before);
+    await expect(refresh).toBeInViewport({ ratio: 1 });
   });
 
   test("leaves space for other columns on a narrow screen and shows all properties of a row", async ({ page }) => {

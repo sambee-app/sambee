@@ -147,6 +147,11 @@ export interface BaseStatus {
   complete: boolean;
   /** The end of the last complete update, in milliseconds. */
   updatedAt: number | null;
+  /**
+   * The table looks for changes by itself after this number of milliseconds. `null`: this is too slow for the server or the
+   * connection, so only the user starts it.
+   */
+  checkPause: number | null;
   notes: { read: number; total: number };
   incompleteNotes: NamedItems<IncompleteNote>;
   deniedFolders: NamedItems<string>;

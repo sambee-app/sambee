@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef } from "react";
+import { AUTOMATIC_CHECK } from "../checkPause";
 import {
   type BaseDataSource,
   type BaseProblem,
@@ -405,10 +406,12 @@ export function useBaseData({ source, memory, holdRows, onCellSaved }: BaseDataO
   };
 
   const { status, problem } = state;
+  const checkPause = status?.checkPause ?? null;
+  const hasFailed = problem !== null || (status !== null && status.problem !== null);
   useAutomaticCheck({
     paused: hold || waiting !== null || editMovesRows || base === null || isWorkerProblem(problem),
     running: state.loading || state.refreshing || state.checking || (status !== null && status.update !== null),
-    failed: problem !== null || (status !== null && status.problem !== null),
+    pause: hasFailed && checkPause !== null ? Math.max(checkPause, AUTOMATIC_CHECK.PAUSE_AFTER_FAILURE_MS) : checkPause,
     check: () => {
       dispatch({ type: "checking" });
       source.post({ type: "check" });

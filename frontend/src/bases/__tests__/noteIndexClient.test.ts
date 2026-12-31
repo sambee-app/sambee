@@ -58,7 +58,7 @@ it("continues for all open documents after the worker stopped", () => {
   for (const stop of stopWatching) stop();
 });
 
-const BASE = { connectionId: "smb-1", path: "Vault/Projects.base", text: "", locale: "en", rebuild: false, unsaved: [] };
+const BASE = { connectionId: "smb-1", path: "Vault/Projects.base", text: "", locale: "en", update: "changed" as const, unsaved: [] };
 
 function openBase() {
   const listener = { onResponse: vi.fn(), onStopped: vi.fn() };

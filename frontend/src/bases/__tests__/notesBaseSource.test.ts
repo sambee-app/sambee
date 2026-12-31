@@ -98,7 +98,7 @@ beforeEach(() => {
 it("shows the known base immediately after a return from a note, and then looks for changes", async () => {
   await openBase();
   listener().onResponse({ type: "status", status: { complete: true } as never });
-  expect(openedBases()).toMatchObject([{ base: { ...LOCATION, text: "views: []", rebuild: false, unsaved: [] } }]);
+  expect(openedBases()).toMatchObject([{ base: { ...LOCATION, text: "views: []", update: "changed", unsaved: [] } }]);
 
   // The user or another program can change the base while the table is not visible.
   worker.readText.mockResolvedValue({ text: "views: [new]" });
@@ -108,7 +108,20 @@ it("shows the known base immediately after a return from a note, and then looks 
   expect(next.map(({ type }) => type)).toEqual(["base", "status"]);
   await nextTasks();
   expect(openedBases()).toHaveLength(2);
-  expect(openedBases().at(-1)).toMatchObject({ baseId: 1, base: { text: "views: [new]", rebuild: false } });
+  expect(openedBases().at(-1)).toMatchObject({ baseId: 1, base: { text: "views: [new]", update: "changed" } });
+});
+
+it.each([
+  ["only the base", "none", { checkPause: null, problem: null }],
+  ["the notes, too, after an error", "changed", { checkPause: null, problem: "connection" }],
+])("reads %s after a return if the list of files is slow", async (_case, update, status) => {
+  await openBase();
+  listener().onResponse({ type: "status", status: status as never });
+  source.post({ type: "open" });
+  await nextTasks();
+  source.post({ type: "refresh" });
+  await nextTasks();
+  expect(openedBases().map(({ base }) => base.update)).toEqual(["changed", update, "changed"]);
 });
 
 it.each(["check", "refresh"] as const)("reads the base again with each %s, because another program can change it", async (type) => {
@@ -118,10 +131,10 @@ it.each(["check", "refresh"] as const)("reads the base again with each %s, becau
   await nextTasks();
   source.post({ type: "rebuild" });
   await nextTasks();
-  expect(openedBases().map(({ baseId, base }) => [baseId, base.text, base.rebuild])).toEqual([
-    [1, "views: []", false],
-    [1, "views: [new]", false],
-    [1, "views: [new]", true],
+  expect(openedBases().map(({ baseId, base }) => [baseId, base.text, base.update])).toEqual([
+    [1, "views: []", "changed"],
+    [1, "views: [new]", "changed"],
+    [1, "views: [new]", "all"],
   ]);
 });
 

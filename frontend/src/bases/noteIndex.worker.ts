@@ -57,7 +57,7 @@ function runForBase(baseId: number, action: () => void): void {
   }
 }
 
-function openBase(target: NoteIndex, { baseId, connectionId, path, text, locale, rebuild, unsaved }: OpenBaseRequest): Promise<void> {
+function openBase(target: NoteIndex, { baseId, connectionId, path, text, locale, update, unsaved }: OpenBaseRequest): Promise<void> {
   let base = bases.get(baseId);
   if (!base) {
     base = {
@@ -69,7 +69,8 @@ function openBase(target: NoteIndex, { baseId, connectionId, path, text, locale,
   }
   const { session } = base;
   runForBase(baseId, () => session.setText(text));
-  return target.updateForBase(baseId, { connectionId, path }, { rebuild });
+  if (update === "none") return Promise.resolve();
+  return target.updateForBase(baseId, { connectionId, path }, { rebuild: update === "all" });
 }
 
 async function handle(request: NoteIndexRequest): Promise<void> {

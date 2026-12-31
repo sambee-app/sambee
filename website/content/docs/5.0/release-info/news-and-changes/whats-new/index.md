@@ -27,7 +27,7 @@ In a Markdown preview, links to other notes didn't work, `[[wiki links]]` were p
 
 When you changed an open file in Obsidian or another app, Sambee still showed the old text, and saving in Sambee could overwrite your change without a warning. Now you can keep files open in both apps:
 
-- **You see the current version:** Open Markdown and text files update shortly after the other app saves them. The table of an open base stays up to date, too, no matter which app changes your notes.
+- **You see the current version:** Open Markdown and text files update shortly after the other app saves them. The table of an open base stays up to date, too, no matter which app changes your notes. If the folder is too large for this, use the **Refresh** button above the table.
 - **You decide which version to keep:** If the other app changed the same file or table cell, Sambee asks you before it replaces anything.
 - **Sambee changes only what you edit:** Saving a note could change lists and tables inside its properties, or even make the properties unreadable for other apps. Now properties stay exactly as they are, unless you edit them.
 

@@ -1,4 +1,5 @@
 import { CellSaves } from "../cellSaves";
+import { AUTOMATIC_CHECK } from "../checkPause";
 import type { BaseProblem, BaseResponse } from "../protocol";
 import { createStatus, GeneratedBase, type PreviewRequest, type PreviewResponse, type SaveMode } from "./generatedBase";
 
@@ -15,6 +16,11 @@ let queue = Promise.resolve();
 
 const send = (response: PreviewResponse) => postMessage(response);
 const wait = (milliseconds: number) => new Promise<void>((resolve) => setTimeout(resolve, milliseconds));
+/** With a slow first reading, the preview also shows the button for slow folders. */
+const sendStatus = (read: number, complete: boolean) => {
+  const checkPause = options.readingSeconds > 0 ? null : AUTOMATIC_CHECK.MIN_PAUSE_MS;
+  send({ type: "status", status: createStatus(options.rows, read, complete, checkPause) });
+};
 
 const saves = new CellSaves({
   write: async ({ expected, replace }) => {
@@ -52,19 +58,19 @@ async function handle(request: PreviewRequest): Promise<void> {
     case "open":
       if (!base) {
         for (let step = 1; options.readingSeconds > 0 && step <= PROGRESS_STEPS; step += 1) {
-          send({ type: "status", status: createStatus(options.rows, Math.round((options.rows * step) / PROGRESS_STEPS), false) });
+          sendStatus(Math.round((options.rows * step) / PROGRESS_STEPS), false);
           await wait((options.readingSeconds * 1_000) / PROGRESS_STEPS);
         }
         base = new GeneratedBase(options.rows, options.locale);
       }
       send(base.base);
-      send({ type: "status", status: createStatus(options.rows, options.rows, true) });
+      sendStatus(options.rows, true);
       return;
     case "query":
       if (base) send({ type: "result", requestId: request.requestId, result: base.run(request.query, request.revision) });
       return;
     case "check":
-      send({ type: "status", status: createStatus(options.rows, options.rows, true) });
+      sendStatus(options.rows, true);
       return;
     case "refresh":
     case "rebuild":

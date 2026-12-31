@@ -1,14 +1,4 @@
-import {
-  CheckBox,
-  CheckBoxOutlineBlank,
-  Clear,
-  GridOn,
-  KeyboardArrowDown,
-  RestartAlt,
-  Search,
-  ViewWeek,
-  Visibility,
-} from "@mui/icons-material";
+import { CheckBox, CheckBoxOutlineBlank, Clear, GridOn, KeyboardArrowDown, Search, ViewWeek, Visibility } from "@mui/icons-material";
 import { Box, Button, Divider, IconButton, InputAdornment, InputBase, ListItemIcon, ListItemText, Menu, MenuItem } from "@mui/material";
 import { type KeyboardEvent, type ReactNode, type RefObject, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -224,25 +214,36 @@ export function BaseColumnMenu({ columns, hidden, open, isPhone, isTouch, onOpen
   );
 }
 
-interface BaseResetButtonProps {
+interface BaseBarButtonProps {
+  label: string;
+  /** The tooltip, for example with the keyboard shortcut. */
+  title?: string;
+  /** Visible only on phones. */
+  icon: ReactNode;
+  disabled?: boolean;
   isPhone: boolean;
   isTouch: boolean;
   onClick: () => void;
 }
 
 /** On phones, it is only an icon. The text would push the other contents of the bar to a second line and move the table. */
-export function BaseResetButton({ isPhone, isTouch, onClick }: BaseResetButtonProps) {
-  const { t } = useTranslation();
-  const label = t("bases.resetView");
+export function BaseBarButton({ label, title, icon, disabled, isPhone, isTouch, onClick }: BaseBarButtonProps) {
   if (isPhone) {
     return (
-      <IconButton color="inherit" onClick={onClick} aria-label={label} title={label} sx={{ flexShrink: 0 }}>
-        <RestartAlt />
+      <IconButton color="inherit" disabled={disabled} onClick={onClick} aria-label={label} title={title ?? label} sx={{ flexShrink: 0 }}>
+        {icon}
       </IconButton>
     );
   }
   return (
-    <Button size="small" color="inherit" onClick={onClick} sx={{ flexShrink: 0, minHeight: isTouch ? 44 : 28 }}>
+    <Button
+      size="small"
+      color="inherit"
+      disabled={disabled}
+      onClick={onClick}
+      title={title}
+      sx={{ flexShrink: 0, minHeight: isTouch ? 44 : 28 }}
+    >
       {label}
     </Button>
   );

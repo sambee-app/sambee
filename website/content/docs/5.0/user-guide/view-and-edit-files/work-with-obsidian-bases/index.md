@@ -23,14 +23,11 @@ When you open a base for the first time, Sambee reads all these notes. Rows appe
 
 ### Changes by Other Programs
 
-The table stays up to date while you or others change notes in Obsidian or another app. Changes usually appear within a few seconds. With large folders or slow connections, this can take up to two minutes.
+The table stays up to date while you or others change notes in Obsidian or another app. Changes usually appear within a few seconds.
 
-If you don't want to wait, or if a value is missing, choose one of these commands in **More actions**:
+If the folder is too large or the connection is too slow for this, a **Refresh** button appears next to **Columns**. The table then shows changes by other programs only when you choose **Refresh** or open the base again.
 
-- **Refresh changed notes** (<kbd>Ctrl</kbd> + <kbd>R</kbd>) looks for changes immediately.
-- **Refresh all notes** takes longer, because Sambee reads every note again. Use it if the table still shows an old value. Some programs change a note but keep its size and modification time, so Sambee can't notice the change.
-
-While a base with thousands of files is open, these checks transfer data regularly. Close the base if you use a metered connection.
+If the table still shows an old value, choose **Refresh all notes** in **More actions**. This takes longer, because Sambee reads every note again. It's necessary only if a program changed a note but kept its size and modification time.
 
 ## Change Properties in the Table
 
@@ -40,7 +37,7 @@ Double-click a cell, or press <kbd>F2</kbd>. A checkbox changes with one click o
 
 - Sambee changes only this property. The rest of the note stays exactly as it is.
 - Text, lists, tags, and links suggest the values you already use.
-- If your change moves a note to another place or out of the table, its row stays where it is until you choose **Update**.
+- If your change moves a note to another place or out of the table, its row stays where it is until you choose **Show**.
 
 You can't change these cells in the table:
 

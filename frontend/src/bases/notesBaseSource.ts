@@ -6,7 +6,7 @@ import type { BaseSessionResponse } from "./baseSession";
 import { type CellNotSaved, type CellSaved, CellSaves } from "./cellSaves";
 import type { LinkValue } from "./links";
 import { type BaseListener, noteIndexClient } from "./noteIndexClient";
-import type { NoteLocation } from "./noteIndexProtocol";
+import type { NoteLocation, NoteUpdate } from "./noteIndexProtocol";
 import { toCellValue } from "./notes/properties";
 import { type BaseDataSource, type BaseProblem, type BaseRequest, type BaseResponse, splitPropertyId } from "./protocol";
 import { createPropertyWriter, type WriteProperty } from "./writeNoteProperty";
@@ -86,15 +86,15 @@ export class NotesBaseSource implements BaseDataSource {
   post(request: BaseRequest): void {
     switch (request.type) {
       case "open":
-        // The table is visible again. It gets the known data immediately, and then the changes of the last minutes.
+        // The table can be visible again. Then it gets the known data immediately, and the changes of the last minutes later.
         if (this.base) this.publish(this.base);
         if (this.base && this.status) this.publish(this.status);
-        return void this.load({ rebuild: false });
+        return void this.load(this.isUpdatedByUser ? "none" : "changed");
       case "check":
       case "refresh":
-        return void this.load({ rebuild: false });
+        return void this.load("changed");
       case "rebuild":
-        return void this.load({ rebuild: true });
+        return void this.load("all");
       case "retry-cell":
         this.saves.retry(request, request);
         return;
@@ -105,7 +105,7 @@ export class NotesBaseSource implements BaseDataSource {
       case "query":
         // The worker can be gone, for example after an expression that took too long. Then the base opens again, and the
         // table repeats its query.
-        if (this.baseId === null) return void this.load({ rebuild: false });
+        if (this.baseId === null) return void this.load("changed");
         this.postToWorker(request);
         return;
       default:
@@ -170,8 +170,14 @@ export class NotesBaseSource implements BaseDataSource {
     this.stopWaiting();
   }
 
-  /** Reads the base file, because another program can change it, and then updates the notes. */
-  private async load({ rebuild }: { rebuild: boolean }): Promise<void> {
+  /** Listing the files is slow, so only the user starts it. After an error, a new try is necessary. */
+  private get isUpdatedByUser(): boolean {
+    const status = this.base && this.status?.status;
+    return status ? status.checkPause === null && status.problem === null : false;
+  }
+
+  /** Reads the base file, because another program or the user can change it, and then updates the notes. */
+  private async load(update: NoteUpdate): Promise<void> {
     const { connectionId, path } = this.location;
     this.loading?.abort();
     const loading = new AbortController();
@@ -192,7 +198,7 @@ export class NotesBaseSource implements BaseDataSource {
       onStopped: (problem) => this.stopped(problem),
     });
     const { unsaved } = this.saves;
-    noteIndexClient.openBase(this.baseId, { connectionId, path, text, locale: getCurrentRegionalLocale(), rebuild, unsaved });
+    noteIndexClient.openBase(this.baseId, { connectionId, path, text, locale: getCurrentRegionalLocale(), update, unsaved });
   }
 
   private receive(response: WorkerResponse): void {

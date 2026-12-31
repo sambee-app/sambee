@@ -185,9 +185,9 @@ If an update stops, the saved records stay. The next update continues from there
 
 **After a save in Sambee:** when the Markdown or text editor saves a note, read this one note again and replace its record in each cached scope that contains it. It goes before the next read request of a running update. If this read fails, the next update corrects the record. Changes by other users, other programs, or another browser appear with the next update.
 
-**When an update starts:** when a base opens, when the user returns to it, with **Refresh**, for [tag suggestions](#tag-suggestions), and [automatically while a base is open](#automatic-updates). The worker keeps the records of the base in memory while the user reads a note from it.
+**When an update starts:** when a base opens, with **Refresh**, for [tag suggestions](#tag-suggestions), and [automatically while a base is open](#automatic-updates). The worker keeps the records of the base in memory while the user reads a note from it.
 
-**Rebuild:** a program can change a note and keep its size and modified time. This is rare. **Rebuild** in the More menu deletes the data of the scope and reads all notes again. The names in the menu explain the difference: **Refresh changed notes** and **Refresh all notes (slower)**.
+**Rebuild:** a program can change a note and keep its size and modified time. This is rare. **Rebuild** in the More menu deletes the data of the scope and reads all notes again. The name in the menu is **Refresh all notes**, and the tooltip says that Sambee reads every note again.
 
 | Event | Cache |
 |---|---|
@@ -261,7 +261,7 @@ In the editor, use the existing completion in [buildMarkdownAutocomplete.ts](../
 +--------------------------------------------------------------------------+
 ```
 
-- The first bar is the shared viewer toolbar. The second bar has the same order as in Obsidian: the view switcher and the result count at the start, and the controls at the end (**Columns**, then the search field). **Reset view** appears before **Columns**, so that **Columns** stays in place. Stage D adds **Sort** and **Group** (D1) and **Filter** (D2) before **Columns**.
+- The first bar is the shared viewer toolbar. The second bar has the same order as in Obsidian: the view switcher and the result count at the start, and the controls at the end (**Columns**, then the search field). **Reset view** and **Refresh** appear before **Columns**, so that **Columns** stays in place. Stage D adds **Sort** and **Group** (D1) and **Filter** (D2) before **Columns**.
 - The view switcher shows the word "View:" (not on phones) and the name of the view. If the base has only one view, it is text and not a button. The commands (`Ctrl+P`) also contain the views and **Columns**.
 - **Edit view** changes the base, not the notes. During the change, **Save** replaces it, as in the Markdown viewer. The second bar then also shows **Sort**, **Group**, and **Filter**, and **Columns** changes the base.
 - The header, the group title, the first column, and the summary row stay visible during scrolling.
@@ -336,22 +336,23 @@ A table that fits into the window is the goal. These rules apply to all columns 
 | Update with rows from the cache | Show the rows immediately, with a small refresh indicator |
 | Update without changes | Remove the indicator. Do not change the table. |
 | First reading, and the user did not use the table yet | Update the table while Sambee reads |
-| First reading while the user works in the table | Do not move the rows. Fill in the new values, and show "New results" with **Update**. |
+| First reading while the user works in the table | Do not move the rows. Fill in the new values, and show "New results" with **Show**. |
 | New data at a later time | See [Automatic updates](#automatic-updates) |
 
 ### Automatic updates
 
 An open base shows the changes of other programs without an action of the user.
 
-- **Check:** the browser repeats the update that **Refresh changed notes** starts. This needs no change in the backend or in Companion, and it works in the same way with all servers and drives.
-- **Time between two checks:** 5 seconds, or 20 times the duration of the last check if this is longer, but 2 minutes at most. After an error, 30 seconds or more. A return to the window or to the table starts a check immediately. A hidden page does not check.
+- **Check:** the browser repeats the update that **Refresh** starts. This works in the same way with all servers and drives. The backend compresses the list of all files, so that a check for 5,000 files transfers about 0.2 MB, not 0.8 MB. Companion does not need this, because its data stays on the same computer.
+- **Time between two checks:** 20 times the duration of the last list, but 3 seconds at least. Thus, a list of 10 ms runs every 3 seconds, and a list of 1 second runs every 20 seconds. After an error, 30 seconds. A return to the window or to the table starts a check immediately. A hidden page does not check.
+- **Slow lists:** if two lists one after another need more than 1 second, there are no automatic checks. The table then shows **Refresh** next to **Columns** until the base closes. The next opening measures again. A return from a note reads only the base file.
 - **No signs of a check:** the table shows progress only while Sambee reads changed notes.
 - **New data:** the table changes immediately, and the current cell stays on its note. If a cell editor, a menu, or the row sheet is open, or while a cell is being saved or a note opens, the new data waits without a message until this ends.
-- **Update** is necessary only if the user changed a cell and its row must move or disappear, and during the first reading.
+- **Show** is necessary only if the user changed a cell and its row must move or disappear, and during the first reading.
 
-**Limits:** each check transfers the list of all files, approximately 160 bytes for each file. For 5,000 files, this is 0.8 MB. A program that keeps the size and the modified time of a note needs **Refresh all notes**.
+**Limits:** the measurements of stage A give an estimate of the number of files that Sambee can list in 1 second: 10,000 in a local network, 3,500 with a delay of 5 ms, and 1,400 with a delay of 20 ms. In larger folders, users need **Refresh**. A program that keeps the size and the modified time of a note needs **Refresh all notes**.
 
-**Possible later:** the server and Companion could watch the complete folder and report changes. Then, the checks could be less frequent. This needs changes in the backend, in Companion, and in the protocol. Do it only if the checks cause problems.
+**Possible later:** the server and Companion could watch the complete folder and report changes. Then, large folders would not need **Refresh**. This needs changes in the backend, in Companion, and in the protocol. Do it only if the checks cause problems.
 
 ### Empty and error states
 
@@ -765,7 +766,7 @@ Other keys do not start editing, so an accidental key press cannot change a note
 - Save one cell at a time, in the order of the edits. If the user changes a cell again while its save waits, write only the last value.
 - Keep values that are not saved yet separate from the rows of the worker, so that new data cannot hide them.
 - **The save state never moves or fades the content of a cell.** After 1 second, the view bar shows "Saving". A failed save marks the cell only with a color and an outline, and the view bar shows "Not saved" with the column name.
-- Values, formulas, and summaries change immediately. **Rows do not move or disappear.** If the order, group, or filter result changed, show "New results" with **Update**.
+- Values, formulas, and summaries change immediately. **Rows do not move or disappear.** If the order, group, or filter result changed, show "New results" with **Show**.
 - If a save fails, keep the input in the cell and show the cause with **Retry** and **Discard**. Closing the base waits for a running save, and asks the leave question if a save failed.
 - `Ctrl+Z` uses the same steps, also removes a property that the edit added, and works until the base closes. It restores the original text of the property, for example with the alias of a link.
 - Announce "saved" only to screen readers, because the table already shows the new value. Announce errors to screen readers, and mark read-only cells with `aria-readonly`.
@@ -821,13 +822,15 @@ These parts are different from the text above:
 | The order of the items above the table was different from Obsidian. | The same order as in Obsidian. See [Layout](#layout). |
 | Headers of numbers and checkboxes had a different alignment, and moved when the sort arrow appeared. | All headers are aligned at the start and never move. |
 | After **Open as text**, `Esc` closed the base. | `Esc`, **Close**, and Back return to the same table. If the user saved the text, the table shows the changes. |
-| **Refresh** had its own button with the tooltip "Refresh file list". The difference to **Read all notes again** was not clear. | Both commands are in the More menu: **Refresh changed notes** and **Refresh all notes (slower)**. A base always updates when it opens, so a button is not necessary. |
+| **Refresh** had its own button with the tooltip "Refresh file list". The difference to **Read all notes again** was not clear. | The table looks for changes automatically. If this is slow, it shows **Refresh**. The More menu contains only **Refresh all notes**. |
 | The average contained empty cells, as in Obsidian. | The average ignores empty cells. |
 | Labels in the summary row were cut. | The label is above the value. It never makes a column wider, and Sambee shows an abbreviation if the column is too narrow. See [Sort, search, and groups](#sort-search-and-groups). |
 | "First" and "Last" were not clear for dates. | "Earliest" and "Latest" |
 | Group titles showed the value of a summary, but not what it means. | They have the same label as the summary row, for example "Average". A group without a value has no label. |
 | Notes with equal values had a different order than in Obsidian. | The order of their paths, as in Obsidian. Sambee used only the file name before. |
 | Changes in Obsidian needed **Refresh changed notes** and then **Update**. | The table shows them automatically. See [Automatic updates](#automatic-updates). |
+| Automatic checks must not run if they are slow or expensive. | Sambee measures each list of files. If it is slow, the table shows **Refresh** and does not check. |
+| "Update" and "Refresh" are the same word in German and other languages. | The button for "New results" is now **Show**. |
 | When the user selected a link, the highlight moved for a moment before the note opened. | The highlight does not move. After the return, the row of the opened note is highlighted. |
 | It was not clear why some columns have no summary. | The base defines the summaries, so this is correct. In stage D, users choose them in the column menu. |
 

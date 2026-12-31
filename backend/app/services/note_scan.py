@@ -8,7 +8,7 @@ import json
 import logging
 import time
 from collections import defaultdict
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Mapping
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from datetime import datetime
 from math import ceil, inf
@@ -357,7 +357,7 @@ class NoteReadWorker(_NoteScanWorker):
         return self._end("complete")
 
 
-async def stream_note_scan(create: Callable[[Callable[[], None]], _NoteScanWorker], key: object) -> AsyncIterator[bytes]:
+async def stream_note_scan(create: Callable[[Callable[[], None]], _NoteScanWorker], key: object) -> AsyncGenerator[bytes]:
     """Wait for a free place, run the worker, and stop it when the response ends."""
     ticket = _admission.enter(key)
     try:

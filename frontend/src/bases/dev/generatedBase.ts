@@ -451,12 +451,13 @@ function summarizeValues(kind: SummaryKind, values: readonly CellValue[]): CellV
 }
 
 /** `complete` is false while the first reading runs. */
-export function createStatus(total: number, read: number, complete: boolean): BaseStatus {
+export function createStatus(total: number, read: number, complete: boolean, checkPause: number | null): BaseStatus {
   return {
     update: complete ? null : { phase: "reading", read, total },
     problem: null,
     complete,
     updatedAt: complete ? Date.now() : null,
+    checkPause,
     notes: { read, total },
     incompleteNotes: { items: [], count: 0 },
     deniedFolders: { items: [], count: 0 },

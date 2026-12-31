@@ -13,6 +13,7 @@ A base is a `.base` file with filters, formulas, and views. Sambee shows the not
 | `bases/engine/` | Reads `.base` files, parses expressions, and runs filters, sorting, groups, and summaries | Worker |
 | `bases/baseEvaluation.ts` | Gives the notes to the engine, and turns the results into columns, rows, and cells | Worker |
 | `bases/baseSession.ts` | One open base: queries, edits, and early results | Worker |
+| `bases/checkPause.ts` | Decides how often the table looks for changes by other programs | Worker |
 | `bases/linkResolver.ts` | Finds the target of each link in the same order as Obsidian | Worker |
 | `bases/protocol.ts` | Messages between the table and its source | Both |
 | `bases/notesBaseSource.ts` | Reads the base, sends requests to the worker, and starts saves | Page |
@@ -53,7 +54,7 @@ A text in the `tags` property is one tag. Thus, `tags: a, b` is an invalid tag: 
 Keep these rules:
 
 - **Rows never move while the user works on them.** See [Changes by Other Programs](#changes-by-other-programs).
-- During the first reading, results come early and are marked with `early`. After the first key press or click in the table, new rows wait for **Update**, but the table puts new values into the rows that it shows. Otherwise, a user who starts to work early would see empty cells.
+- During the first reading, results come early and are marked with `early`. After the first key press or click in the table, new rows wait for **Show**, but the table puts new values into the rows that it shows. Otherwise, a user who starts to work early would see empty cells.
 - An expression can run without an end. The worker reports each expression before it starts. If the answer takes too long, the page stops the worker, names the expression, and starts a new worker.
 - After a restart, `notesBaseSource.ts` opens the base again and sends all edits that aren't saved. It does the same if an error stops the work for one base, because this session never answers the request with the error.
 - Without a sort order, and for equal values, the rows are in the order of their paths, as in Obsidian.
@@ -65,14 +66,19 @@ An open base shows the changes of other programs without an action of the user. 
 
 The base doesn't use change notifications, because they don't include subfolders, and some SMB servers don't send them. The repeated check works in the same way with SMB connections and local drives.
 
-`AUTOMATIC_CHECK` in `tableConstants.ts` contains the times:
+`noteIndex.ts` measures how long each list of files takes. This includes the server, the connection, and the size of the folder, but not the time in the queue of the server, and not the time to read notes. `CheckPause` in `checkPause.ts` contains the limits, and sends its decision as `checkPause` in the status:
 
 | Situation | Next check |
 |---|---|
-| Normal | After 5 seconds, or 20 times the duration of the last check if this is longer, but after 2 minutes at most. Thus, large folders don't overload a slow server. |
-| The last check failed | After 30 seconds or more |
-| The user returns to the window or to the table | Immediately |
+| Normal | After 20 times the duration of the last list, but after 3 seconds at least. Thus, a list of 10 ms runs every 3 seconds, and a list of 1 second runs every 20 seconds. |
+| Two lists one after another needed more than 1 second | None. `checkPause` is `null`, and the table shows **Refresh**. |
+| The last check failed | After 30 seconds |
+| The user returns to the window or to the table | Immediately, but not if `checkPause` is `null` |
 | The page is hidden, results wait, or the worker has a problem | None |
+
+After the table shows **Refresh**, this doesn't change until the base closes. Otherwise, the button could appear and disappear again and again. If the user returns to such a table from a note, Sambee reads only the `.base` file and doesn't list the files.
+
+To see the button without a slow server, open `/dev/bases?slow` in the development build.
 
 `useBaseData.ts` decides when the table shows a new result:
 
@@ -80,7 +86,7 @@ The base doesn't use change notifications, because they don't include subfolders
 |---|---|
 | Normal | The table changes immediately. The current cell stays on its note. |
 | A cell editor, a menu, or the row sheet is open, a cell is being saved, or a note opens | The result waits without a message. The table shows it when this ends. |
-| The user changed a cell, and its row now belongs to another place | The row stays until the user chooses **Update**. |
+| The user changed a cell, and its row now belongs to another place | The row stays until the user chooses **Show**. |
 
 Keep these rules:
 
@@ -115,7 +121,7 @@ Undo uses the same steps, but compares the note with the value that the undone e
 
 ## Open a Note and Return
 
-`ViewerOrigin.base` contains the base that opened a note. Links from this note to other notes pass it on, and Close or a deletion returns to the base. `keptBase.ts` keeps one base with its worker data and the state of the table in memory, so the table appears immediately. A check then finds changes. `WorkspaceViewer` releases it when no history entry on screen needs it anymore.
+`ViewerOrigin.base` contains the base that opened a note. Links from this note to other notes pass it on, and Close or a deletion returns to the base. `keptBase.ts` keeps one base with its worker data and the state of the table in memory, so the table appears immediately. A check then finds changes, unless the list of files is slow. `WorkspaceViewer` releases it when no history entry on screen needs it anymore.
 
 If the viewer saves a note, call `noteIndexClient.noteChanged`. The table then shows the new values on return.
 
@@ -133,7 +139,7 @@ If the viewer saves a note, call `noteIndexClient.noteChanged`. The table then s
 | Change | Tests |
 |---|---|
 | Engine | Tests in `frontend/src/bases/engine/` |
-| Queries and edits in the worker | `baseSession.test.ts`, `noteIndex.test.ts` in `frontend/src/bases/__tests__/` |
+| Queries and edits in the worker | `baseSession.test.ts`, `noteIndex.test.ts`, `checkPause.test.ts` in `frontend/src/bases/__tests__/` |
 | Saves | `cellSaves.test.ts`, `writeNoteProperty.test.ts`, `notesBaseSource.test.ts` in the same folder |
 | Table | `frontend/src/bases/ui/__tests__/`, and `frontend/e2e/bases-table.spec.ts` for layout and large tables |
 | Viewer and navigation | `BaseViewer.test.tsx`, `FileBrowser-base-viewer.test.tsx`, and `frontend/e2e/base-viewer.spec.ts` for the complete path to a saved note |

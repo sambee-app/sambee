@@ -1,4 +1,4 @@
-import { Article, Keyboard, Refresh, RestartAlt, Search, UnfoldLess, UnfoldMore } from "@mui/icons-material";
+import { Article, Keyboard, Refresh, RestartAlt, Search, Undo, UnfoldLess, UnfoldMore } from "@mui/icons-material";
 import { Box, CircularProgress, IconButton, Typography, useMediaQuery, useTheme } from "@mui/material";
 import { visuallyHidden } from "@mui/utils";
 import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -18,7 +18,7 @@ import { getViewerColors } from "../../theme/viewerStyles";
 import { formatLocalizedNumber } from "../../utils/localeFormatting";
 import type { BaseColumn, BaseDataSource, BaseQuery, BaseRow, BaseStatus, SortKey } from "../protocol";
 import { type CellValue, createCellFormatter } from "../values";
-import { BaseColumnMenu, BaseResetButton, BaseSearchField, BaseViewMenu } from "./BaseBarControls";
+import { BaseBarButton, BaseColumnMenu, BaseSearchField, BaseViewMenu } from "./BaseBarControls";
 import { BaseBarNotice, BaseSaveNotice } from "./BaseBarNotice";
 import { BaseNotices } from "./BaseNotices";
 import { BaseProblemPanel, CenteredMessage } from "./BaseProblemPanel";
@@ -59,8 +59,9 @@ const NO_ORDER = new Uint32Array();
 const CELL_FONT = "14px";
 const HEADING_FONT = "600 13px";
 const SUMMARY_LABEL_FONT = `${BASE_TABLE.SUMMARY_LABEL_FONT_PX}px`;
-/** On phones, a long name becomes shorter. Otherwise, it would push the other items of the bar to a second line. */
-const COMPACT_VIEW_NAME_SX = { flex: "1 1 0", minWidth: 96, maxWidth: "max-content" };
+/** On phones, long texts become shorter. Otherwise, they would push the other items of the bar to a second line. */
+const COMPACT_TEXT_SX = { flex: "1 1 0", maxWidth: "max-content" };
+const COMPACT_VIEW_NAME_SX = { ...COMPACT_TEXT_SX, minWidth: 96 };
 
 /** Everything that the user sees in the table. With it, the table looks the same when the user returns from a note. */
 export interface BaseViewMemory {
@@ -413,13 +414,6 @@ export function BaseView({
         ]
       : []),
     {
-      id: refreshShortcut.id,
-      label: refreshShortcut.description,
-      title: withShortcut(refreshShortcut),
-      icon: <Refresh />,
-      onClick: data.refresh,
-    },
-    {
       id: "rebuild",
       label: t("bases.actions.rebuild"),
       title: t("bases.actions.rebuildHint"),
@@ -442,11 +436,15 @@ export function BaseView({
     action();
     focusTable();
   };
+  /** If the table looks for changes by itself, the user does not need a button for this. */
+  const showRefresh = hasTable && status?.checkPause === null;
   const commands: ViewerCommand[] = [
     ...(base?.views ?? [])
       .filter(({ id }) => id !== activeViewId)
       .map(({ id, name }) => ({ id: `view-${id}`, title: t("bases.openView", { name }), run: inBar(() => changeView(id)) })),
     ...(allColumns.length > 1 ? [{ id: "columns", title: t("bases.columns"), run: () => setColumnMenuOpen(true) }] : []),
+    // The search for "refresh" must show the quick command first.
+    { id: refreshShortcut.id, title: refreshShortcut.description, run: data.refresh },
     ...menuActions.map(({ id, label, onClick }) => ({ id, title: label, run: onClick })),
     ...(isChanged ? [{ id: "reset-view", title: t("bases.resetView"), run: resetView }] : []),
   ];
@@ -543,7 +541,18 @@ export function BaseView({
             />
           </Box>
         )}
-        <Typography variant="body2" noWrap title={statusText} sx={{ flexShrink: 1, minWidth: 0, fontVariantNumeric: "tabular-nums" }}>
+        <Typography
+          variant="body2"
+          noWrap
+          title={statusText}
+          sx={{
+            flexShrink: 1,
+            minWidth: 0,
+            fontVariantNumeric: "tabular-nums",
+            // The progress of the first reading is more important than the height of the bar.
+            ...(isPhone && statusText === resultText && COMPACT_TEXT_SX),
+          }}
+        >
           {statusText}
         </Typography>
         {showLoading && !progressText && (
@@ -590,14 +599,27 @@ export function BaseView({
           <BaseBarNotice
             role="status"
             message={t("bases.newResults")}
-            actions={[{ id: "update", label: t("bases.update"), onClick: inBar(data.showWaiting) }]}
+            actions={[{ id: "show", label: t("bases.showResults"), onClick: inBar(data.showWaiting) }]}
             isPhone={isPhone}
             isTouch={isTouch}
           />
         )}
-        {/* Reset view is first, so that the other controls stay in place when it appears. */}
-        <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexShrink: 0, marginInlineStart: "auto" }}>
-          {isChanged && view && <BaseResetButton isPhone={isPhone} isTouch={isTouch} onClick={resetView} />}
+        {/* These buttons are before the menu, so that it stays in place when they appear. */}
+        <Box sx={{ display: "flex", alignItems: "center", gap: isPhone ? 0 : 1, flexShrink: 0, marginInlineStart: "auto" }}>
+          {isChanged && view && (
+            <BaseBarButton label={t("bases.resetView")} icon={<Undo />} isPhone={isPhone} isTouch={isTouch} onClick={resetView} />
+          )}
+          {showRefresh && (
+            <BaseBarButton
+              label={refreshShortcut.description}
+              title={withShortcut(refreshShortcut)}
+              icon={<Refresh />}
+              disabled={data.refreshing || update !== null}
+              isPhone={isPhone}
+              isTouch={isTouch}
+              onClick={inBar(data.refresh)}
+            />
+          )}
           {view && (
             <BaseColumnMenu
               columns={allColumns}

@@ -420,6 +420,17 @@ describe("BaseSession updates", () => {
     expect(query("Active", {}, data?.revision).data).toBeUndefined();
   });
 
+  it("tells the table how long to wait before the next check, and to stop if the list is slow", () => {
+    open();
+    const pauses = [100, 500, 2_000, 2_000, 10].map((listingMs) => {
+      const scope = createScope(source.notes);
+      session.setNotes(READING, scope);
+      session.setNotes({ ...READY, listingMs }, scope);
+      return last("status")?.status.checkPause;
+    });
+    expect(pauses).toEqual([3_000, 10_000, 3_000, null, null]);
+  });
+
   it("sends the new results only at the end of an update", () => {
     open();
     query("Active");

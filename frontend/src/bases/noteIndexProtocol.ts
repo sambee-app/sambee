@@ -38,11 +38,17 @@ export type NoteIndexQuery = {
   [Type in keyof NoteIndexQueries]: { type: Type; requestId: number } & NoteIndexQueries[Type]["request"];
 }[keyof NoteIndexQueries];
 
+/**
+ * `changed` lists all files, and reads new and changed notes. `all` reads all notes again. `none` uses the notes in memory,
+ * because only the text of the base can be different.
+ */
+export type NoteUpdate = "changed" | "all" | "none";
+
 /** `text` is the content of the `.base` file. */
 export interface OpenBase extends NoteLocation {
   text: string;
   locale: string;
-  rebuild: boolean;
+  update: NoteUpdate;
   /** Values from a worker that stopped before they were saved. */
   unsaved: readonly UnsavedCell[];
 }
@@ -54,7 +60,7 @@ export type NoteIndexRequest =
   | { type: "unwatch"; watchId: number }
   /** Sambee saved or deleted this note. */
   | ({ type: "note-changed" } & NoteLocation)
-  /** Opens a base, or updates an open one. Both start an update of the notes. */
+  /** Opens a base, or updates an open one. */
   | ({ type: "open-base"; baseId: number } & OpenBase)
   | { type: "base"; baseId: number; request: BaseSessionRequest }
   | { type: "close-base"; baseId: number }

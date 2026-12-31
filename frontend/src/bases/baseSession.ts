@@ -1,5 +1,6 @@
 import { findEntry, type RawValue, sameRawValue, toRawValue, UnsavedProperties } from "./baseEdits";
 import { type ArrangedView, BaseEvaluation, toSortKeys, type ViewRows } from "./baseEvaluation";
+import { CheckPause } from "./checkPause";
 import { BaseFileError, parseBase } from "./engine/format/file";
 import type { Base, BaseView } from "./engine/query/base";
 import { checkView } from "./engine/query/check";
@@ -130,6 +131,7 @@ export class BaseSession {
   /** False until the notes of the scope were read one time. Until then, the results come early. */
   private complete = false;
   private earlyResults = { end: Number.NEGATIVE_INFINITY, duration: 0 };
+  private readonly checkPause = new CheckPause();
   private readonly unsaved = new UnsavedProperties();
   /** By request ID. */
   private readonly history = new Map<number, PropertyChange>();
@@ -178,8 +180,9 @@ export class BaseSession {
       if (state.problem) this.fail({ kind: "notes", problem: state.problem, path: state.problemPath });
       return;
     }
-    this.sendStatus(scope);
     const ended = wasUpdating && !isUpdating(state);
+    if (ended) this.checkPause.listed(state.listingMs);
+    this.sendStatus(scope);
     const isFirst = this.notes?.scope !== scope.identity.path;
     if (isFirst || ended) this.complete = scope.updatedAt !== null || ended;
     if (isFirst || ended || (!this.complete && this.canShowEarlyResults())) {
@@ -480,7 +483,7 @@ export class BaseSession {
   private sendStatus(scope: NoteScope | null): void {
     const { state } = this;
     if (!state) return;
-    this.options.send({ type: "status", status: toStatus(state, scope) });
+    this.options.send({ type: "status", status: { ...toStatus(state, scope), checkPause: this.checkPause.value } });
   }
 }
 
@@ -521,7 +524,7 @@ function isSameResult(left: ShownResult, right: ShownResult): boolean {
   return sameJson(parts(left), parts(right));
 }
 
-function toStatus(state: NoteIndexState, scope: NoteScope | null): BaseStatus {
+function toStatus(state: NoteIndexState, scope: NoteScope | null): Omit<BaseStatus, "checkPause"> {
   const { phase, read, total, problem, tags } = state;
   const incomplete: IncompleteNote[] = [];
   let readNotes = 0;

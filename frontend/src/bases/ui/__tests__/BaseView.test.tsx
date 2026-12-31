@@ -4,6 +4,7 @@ import { type ComponentProps, createRef } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render } from "../../../test/utils/test-utils";
 import { SambeeThemeProvider } from "../../../theme";
+import { AUTOMATIC_CHECK } from "../../checkPause";
 import { type LinkValue, linkToFile } from "../../links";
 import type {
   BaseColumn,
@@ -20,7 +21,7 @@ import type {
 } from "../../protocol";
 import type { CellValue } from "../../values";
 import { BaseView, type BaseViewMemory } from "../BaseView";
-import { AUTOMATIC_CHECK, LOADING_INDICATOR_DELAY_MS } from "../tableConstants";
+import { LOADING_INDICATOR_DELAY_MS } from "../tableConstants";
 
 vi.mock("@tanstack/react-virtual", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@tanstack/react-virtual")>()),
@@ -93,6 +94,7 @@ const status = (overrides: Partial<BaseStatus> = {}): BaseStatus => ({
   problem: null,
   complete: true,
   updatedAt: Date.UTC(2026, 11, 30, 12, 32),
+  checkPause: AUTOMATIC_CHECK.MIN_PAUSE_MS,
   notes: { read: 3, total: 3 },
   incompleteNotes: { items: [], count: 0 },
   deniedFolders: { items: [], count: 0 },
@@ -209,7 +211,7 @@ describe("BaseView", () => {
     const user = userEvent.setup();
     const opened = () => source.requests.filter(({ type }) => type === "open").length;
     const before = opened();
-    await chooseAction(user, "Refresh changed notes");
+    await user.keyboard("{Control>}r{/Control}");
     expect(source.restart).toHaveBeenCalledOnce();
     expect(opened()).toBe(before + 1);
     expect(source.requests.some(({ type }) => type === "refresh")).toBe(false);
@@ -224,7 +226,7 @@ describe("BaseView", () => {
 
   it("keeps the rows and stops the progress indicator if a refresh fails", async () => {
     const { user, source, names } = open();
-    await chooseAction(user, "Refresh changed notes");
+    await chooseAction(user, "Refresh all notes");
     expect(await screen.findByRole("progressbar")).toBeInTheDocument();
     source.send({ type: "failed", requestId: null, problem: { kind: "file", reason: "connection" } });
     expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
@@ -329,6 +331,7 @@ describe("BaseView", () => {
     });
     const wait = (milliseconds: number) => act(() => vi.advanceTimersByTime(milliseconds));
     const checks = (source: TestSource) => source.requests.filter(({ type }) => type === "check").length;
+    const LONG_MS = 60_000;
     const listing: BaseStatus["update"] = { phase: "listing", read: 0, total: 0 };
 
     it("looks for changes again and again, and shows nothing if nothing changed", () => {
@@ -336,7 +339,7 @@ describe("BaseView", () => {
       source.send({ type: "status", status: status() });
       const before = document.body.innerHTML;
       for (const count of [1, 2, 3]) {
-        wait(AUTOMATIC_CHECK.MAX_PAUSE_MS);
+        wait(LONG_MS);
         expect(checks(source)).toBe(count);
         source.send({ type: "status", status: status({ update: listing }) });
         wait(LOADING_INDICATOR_DELAY_MS * 2);
@@ -349,7 +352,7 @@ describe("BaseView", () => {
     it("shows that it reads changed notes", () => {
       const { source } = open();
       source.send({ type: "status", status: status() });
-      wait(AUTOMATIC_CHECK.PAUSE_MS);
+      wait(AUTOMATIC_CHECK.MIN_PAUSE_MS);
       source.send({ type: "status", status: status({ update: { phase: "reading", read: 0, total: 200 } }) });
       wait(LOADING_INDICATOR_DELAY_MS);
       expect(screen.getByRole("progressbar", { name: "Updating" })).toBeInTheDocument();
@@ -360,7 +363,7 @@ describe("BaseView", () => {
     it("says that it cannot read the base, and removes the message after the next successful check", () => {
       const { source, names } = open();
       source.send({ type: "status", status: status() });
-      wait(AUTOMATIC_CHECK.PAUSE_MS);
+      wait(AUTOMATIC_CHECK.MIN_PAUSE_MS);
       source.send({ type: "failed", requestId: null, problem: { kind: "file", reason: "connection" } });
       expect(screen.getByRole("alert")).toHaveTextContent("Sambee could not read this base.");
       wait(AUTOMATIC_CHECK.PAUSE_AFTER_FAILURE_MS - 1);
@@ -379,15 +382,34 @@ describe("BaseView", () => {
       source.send({ type: "status", status: status() });
       fireEvent.keyDown(grid, { key: "ArrowRight" });
       fireEvent.keyDown(grid, { key: "F2" });
-      wait(AUTOMATIC_CHECK.MAX_PAUSE_MS);
+      wait(LONG_MS);
       expect(checks(source)).toBe(0);
       fireEvent.keyDown(screen.getByRole("combobox"), { key: "Escape" });
       wait(0);
       expect(checks(source)).toBe(1);
       source.send({ type: "failed", requestId: null, problem: { kind: "slow", expression: "a" } });
-      wait(AUTOMATIC_CHECK.MAX_PAUSE_MS);
+      wait(LONG_MS);
       expect(checks(source)).toBe(1);
     });
+  });
+
+  it("has a button to look for changes if this is slow, and then never does it by itself", async () => {
+    const { user, source, grid } = open();
+    const button = () => screen.queryByRole("button", { name: "Refresh" });
+    source.send({ type: "status", status: status() });
+    expect(button()).not.toBeInTheDocument();
+    source.send({ type: "status", status: status({ checkPause: null }) });
+    window.dispatchEvent(new Event("focus"));
+    expect(source.requests.some(({ type }) => type === "check")).toBe(false);
+
+    await user.click(button() as HTMLElement);
+    expect(source.requests.filter(({ type }) => type === "refresh")).toHaveLength(1);
+    expect(grid).toHaveFocus();
+    expect(button()).toBeDisabled();
+    source.send({ type: "status", status: status({ checkPause: null, update: { phase: "listing", read: 0, total: 0 } }) });
+    expect(button()).toBeDisabled();
+    source.send({ type: "status", status: status({ checkPause: null }) });
+    expect(button()).toBeEnabled();
   });
 
   it("fills empty cells during the first reading, but does not move the rows while the user works in the table", async () => {
@@ -729,10 +751,9 @@ describe("BaseView", () => {
     const { user, source } = open({}, { onOpenAsText });
     fireEvent.keyDown(document.body, { key: "p", ctrlKey: true });
     await user.type(await screen.findByRole("combobox", { name: "Search commands" }), "refresh");
-    // The names explain the difference, and the first command also shows its key.
     expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual([
-      expect.stringMatching(/^Refresh changed notes.*R$/),
-      "Refresh all notes (slower)",
+      expect.stringMatching(/^Refresh.*R$/),
+      "Refresh all notes",
     ]);
     await user.keyboard("{ArrowDown}{Enter}");
     await waitFor(() => expect(source.last("rebuild")).toBeDefined());
@@ -919,7 +940,7 @@ describe("BaseView", () => {
       saved(source);
       sendNewResults(source, [2, 1]);
       expect(names()).toEqual(["Alpha", "Beta", "Gamma"]);
-      await user.click(screen.getByRole("button", { name: "Update" }));
+      await user.click(screen.getByRole("button", { name: "Show" }));
       source.answer({ order: Uint32Array.from([2, 1]) });
       expect(names()).toEqual(["Gamma", "Beta"]);
       expect(screen.queryByText("New results")).not.toBeInTheDocument();

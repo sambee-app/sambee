@@ -80,6 +80,8 @@ interface Listing {
   index: ScopeIndex | null;
   problem: NoteIndexProblem | null;
   problemPath: string | null;
+  /** The duration in milliseconds, without the time in the queue of the server. `null` if it is not known. */
+  listingMs: number | null;
 }
 
 /** The notes and files of one vault or folder, as a base sees them. */
@@ -324,7 +326,9 @@ export class NoteIndex {
     const recent = (): Listing | null => {
       const index = this.findVault(connectionId, path);
       if (!index?.listed || !index.wasListedAfter(this.now() - maximumAge)) return null;
-      return missing !== undefined && index.files.has(missing) ? null : { index, problem: index.listed.problem, problemPath: null };
+      return missing !== undefined && index.files.has(missing)
+        ? null
+        : { index, problem: index.listed.problem, problemPath: null, listingMs: null };
     };
     try {
       // A listing can end while this request waits.
@@ -340,7 +344,7 @@ export class NoteIndex {
       if (problem === "access-lost") await this.forgetConnection(connectionId);
       const index = this.findVault(connectionId, path);
       if (index) index.listed = { at: this.now(), problem };
-      return { index: null, problem, problemPath: null };
+      return { index: null, problem, problemPath: null, listingMs: null };
     }
   }
 
@@ -431,6 +435,7 @@ export class NoteIndex {
     let index: ScopeIndex | null = null;
     let problem: NoteIndexProblem | null;
     let problemPath: string | null = null;
+    let listingMs: number | null = null;
     try {
       const listed = await this.queue(connectionId).run(() =>
         this.list(connectionId, path, {
@@ -446,7 +451,7 @@ export class NoteIndex {
           },
         })
       );
-      ({ index, problem, problemPath } = listed);
+      ({ index, problem, problemPath, listingMs } = listed);
       if (index) {
         const listComplete = problem === null;
         if (rebuild && listComplete) await this.clear(index);
@@ -455,7 +460,7 @@ export class NoteIndex {
     } catch (error) {
       if (this.stop.signal.aborted) return;
       if (signal.aborted) {
-        this.finishUpdate(index, { phase: "idle" });
+        this.finishUpdate(index, { phase: "idle", listingMs: null });
         return;
       }
       problem = error instanceof NoteScanError ? error.failure : "connection";
@@ -474,7 +479,7 @@ export class NoteIndex {
     if (problem === "no-vault") problem = null;
     this.moveWatch(watchId, result);
     result.current = problem === null;
-    this.finishUpdate(result, { phase: "ready", problem, problemPath }, { started: index !== null });
+    this.finishUpdate(result, { phase: "ready", problem, problemPath, listingMs }, { started: index !== null });
   }
 
   /** Stored notes that are still useful, although the server did not give a result. */
@@ -502,9 +507,14 @@ export class NoteIndex {
     const { account } = this.options;
     const files = new Map<string, FileFacts>();
     let index: ScopeIndex | null = null;
+    let start: number | null = this.now();
     for await (const record of listNotes(this.options.createSource(connectionId), path, { requireVault, signal })) {
-      if (record.type === "waiting") onWaiting?.();
-      else if (record.type === "scope") {
+      if (record.type === "waiting") {
+        // The server sends no record when the wait ends. The scope is the first record after it.
+        start = null;
+        onWaiting?.();
+      } else if (record.type === "scope") {
+        start ??= this.now();
         index = await this.load({ account, connectionId, path: record.path }, record.vault, { touch: true });
         onFound?.(index);
       } else if (record.type === "files") {
@@ -522,10 +532,10 @@ export class NoteIndex {
           for (const note of deletedNotes) index.remove(note);
           await this.storeFiles(index, { deletedNotes });
         }
-        return { index, problem, problemPath: record.path };
+        return { index, problem, problemPath: record.path, listingMs: start === null ? null : this.now() - start };
       }
     }
-    return { index, problem: "connection", problemPath: null };
+    return { index, problem: "connection", problemPath: null, listingMs: null };
   }
 
   private async storeFiles(index: ScopeIndex, change: { deletedNotes?: readonly string[]; updatedAt?: number }): Promise<void> {
