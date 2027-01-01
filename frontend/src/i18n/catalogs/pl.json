@@ -2602,7 +2602,11 @@
       "hide": "Ukryj kolumnę",
       "fit": "Dopasuj do zawartości",
       "wider": "Poszerz",
-      "narrower": "Zwęź"
+      "narrower": "Zwęź",
+      "rename": "Zmień nazwę kolumny",
+      "summary": "Podsumowanie: {{name}}",
+      "moveLeft": "Przenieś w lewo",
+      "moveRight": "Przenieś w prawo"
     },
     "cell": {
       "checked": "Tak",
@@ -2675,7 +2679,8 @@
       },
       "invalidNumber": "{{column}} wymaga liczby. Wpisz liczbę lub wyczyść pole.",
       "invalidDate": "{{column}}: data jest niepełna. Wpisz wszystkie części daty lub wyczyść pole.",
-      "noNote": "Brak notatki o tej nazwie"
+      "noNote": "Brak notatki o tej nazwie",
+      "readOnlyEditView": "„Edytuj widok” zmienia bazę, a nie notatki. Zakończ „Edytuj widok”, aby zmienić komórkę."
     },
     "leave": {
       "title": "Odrzucić zmiany?",
@@ -2818,6 +2823,48 @@
       "toggleCheckbox": "Zmień pole wyboru",
       "undoEdit": "Cofnij ostatnią edycję komórki",
       "openMenu": "Otwórz menu"
+    },
+    "editView": {
+      "start": "Edytuj widok",
+      "leave": "Zakończ „Edytuj widok”",
+      "sort": "Sortuj",
+      "group": "Grupuj",
+      "sheetTitle": "Sortowanie, grupy i kolumny",
+      "property": "Właściwość {{position}}",
+      "groupProperty": "Grupuj według",
+      "direction": "Kierunek: {{name}}",
+      "ascending": "Rosnąco",
+      "descending": "Malejąco",
+      "addSort": "Dodaj właściwość",
+      "noGroup": "Bez grup",
+      "moveUp": "Przenieś w górę: {{name}}",
+      "moveDown": "Przenieś w dół: {{name}}",
+      "remove": "Usuń: {{name}}",
+      "noSummary": "Brak",
+      "chooseSummary": "Podsumowanie kolumny {{column}}",
+      "position": "{{name}}: pozycja {{position}} z {{count}}",
+      "columnName": "Nazwa kolumny",
+      "columnNameHint": "Ta nazwa dotyczy tylko tej bazy. Jest taka sama we wszystkich widokach. Notatki się nie zmienią. Jeśli pole jest puste, kolumna ma nazwę {{name}}.",
+      "notUtf8": "Ta baza nie używa kodowania UTF-8. Zmień kodowanie w innym programie, a następnie spróbuj ponownie.",
+      "invalidFile": "Tekst tej bazy zawiera błąd. Wybierz „Otwórz jako tekst”, aby go poprawić.",
+      "unsavedCells": "Niektóre komórki nie są zapisane. Najpierw rozwiąż te problemy, a następnie ponownie wybierz „Edytuj widok”.",
+      "layout": "Sambee nie może wprowadzić tej zmiany bez zmiany innych części pliku. Zapisz pozostałe zmiany, wybierz „Otwórz jako tekst” i zmień plik ręcznie.",
+      "locked": "Ta baza jest edytowana w innym miejscu. Zamknij ją tam, a następnie ponownie wybierz „Edytuj widok”.",
+      "saveFailed": "Baza nie została zapisana.",
+      "views": {
+        "add": "Dodaj widok",
+        "rename": "Zmień nazwę widoku",
+        "duplicate": "Duplikuj widok",
+        "moveUp": "Przenieś widok w górę",
+        "moveDown": "Przenieś widok w dół",
+        "delete": "Usuń widok",
+        "name": "Nazwa widoku",
+        "defaultName": "Widok",
+        "nameEmpty": "Wpisz nazwę widoku.",
+        "nameExists": "Inny widok ma nazwę {{name}}. Wpisz inną nazwę.",
+        "deleteTitle": "Usunąć widok {{name}}?",
+        "deleteDescription": "Widok zostanie usunięty z bazy. Notatki się nie zmienią."
+      }
     }
   }
 }

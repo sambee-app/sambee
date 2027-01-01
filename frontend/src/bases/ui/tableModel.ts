@@ -200,18 +200,22 @@ export const toggledCheckbox = (value: CellValue): CellValue => ({
   value: !(value?.type === "checkbox" && value.value),
 });
 
+/** Why the user cannot change any cell. `edit-view`: in **Edit view**, the user changes the base and not the notes. */
+export type TableReadOnlyReason = "connection" | "edit-view";
+
 /** Why the user cannot change a cell. */
 export type EditRefusal =
-  | { kind: "connection" }
+  | { kind: TableReadOnlyReason }
   | { kind: "file" }
   | { kind: "formula" }
   | { kind: "row"; reason: RowReadOnlyReason }
   | { kind: "value"; reason: FixedValueReason };
 
-/** `null` means that the user can change the cell. `readOnly` means that the user cannot write to the connection. */
-export function editRefusal(column: BaseColumn, row: BaseRow, value: CellValue, readOnly: boolean): EditRefusal | null {
+/** `null` means that the user can change the cell. `readOnly` is the reason if this is true for the complete table. */
+export function editRefusal(column: BaseColumn, row: BaseRow, value: CellValue, readOnly: TableReadOnlyReason | null): EditRefusal | null {
+  if (readOnly === "edit-view") return { kind: readOnly };
   if (column.source !== "note") return { kind: column.source };
-  if (readOnly) return { kind: "connection" };
+  if (readOnly) return { kind: readOnly };
   if (row.readOnly) return { kind: "row", reason: row.readOnly };
   return (value?.type === "text" || value?.type === "list") && value.fixed ? { kind: "value", reason: value.fixed } : null;
 }

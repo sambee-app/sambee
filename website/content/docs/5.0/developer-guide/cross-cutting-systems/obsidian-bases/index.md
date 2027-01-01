@@ -2,7 +2,7 @@
 title = "Obsidian Bases"
 +++
 
-A base is a `.base` file with filters, formulas, and views. Sambee shows the notes of its vault or folder as a table, and writes changed cells into the notes. The browser does all of this. The backend and Companion only list, read, and write files, so there's no server code for bases.
+A base is a `.base` file with filters, formulas, and views. Sambee shows the notes of its vault or folder as a table, and writes changed cells into the notes. In **Edit view**, the user changes the base itself. The browser does all of this. The backend and Companion only list, read, and write files, so there's no server code for bases.
 
 [Markdown Notes and the Note Cache](../markdown-notes-and-note-cache/) explains how the facts about the notes get into the browser. This page starts there.
 
@@ -18,6 +18,9 @@ A base is a `.base` file with filters, formulas, and views. Sambee shows the not
 | `bases/protocol.ts` | Messages between the table and its source | Both |
 | `bases/notesBaseSource.ts` | Reads the base, sends requests to the worker, and starts saves | Page |
 | `bases/cellSaves.ts`, `bases/writeNoteProperty.ts` | Order of the saves, and the write of one property | Page |
+| `bases/editBase.ts` | Changes one setting in the text of a base | Page |
+| `bases/updateYaml.ts`, `bases/yamlText.ts` | Write a changed value into a YAML text, and keep all other lines. Notes and bases use the same code. | Page |
+| `bases/ui/useBaseEditing.ts` | Edit lock, unsaved base, and save in **Edit view** | Page |
 | `bases/keptBase.ts` | Keeps the open base while the user reads a note | Page |
 | `bases/ui/` | Table, cell editors, row sheet, and messages | Page |
 | `components/Viewer/BaseViewer.tsx` | Connects the table with the workspace | Page |
@@ -119,6 +122,52 @@ Undo uses the same steps, but compares the note with the value that the undone e
 
 **Never write a value that the user didn't edit.** A cell shows only a part of some values, for example the alias of a link. If the user saves the same text again, the note must stay as it is. A cell also doesn't show the invalid tags of a list. `toRawValue` keeps them when the user changes the other tags.
 
+## Edit View
+
+**Edit view** changes the base, and a cell changes a note. The two never mix: in **Edit view**, all cells are read-only, and the table says why. Outside of **Edit view**, the sort order, the widths, and the hidden columns are temporary and never change a file.
+
+**Edit view** can't change filters and formulas yet. Therefore, `BASE_EDIT_VIEW_ENABLED` in `bases/editView.ts` shows it only in the development build.
+
+### From a Control to the Table
+
+The text of the base is the only state. There's no second model that could be different from the file.
+
+1. A control calls `change` in `useBaseEditing.ts` with a `BaseEdit`, for example `{ type: "hide-column", view: 0, columnId: "note.status" }`.
+1. `editBase` returns the new text of the complete base.
+1. The controls show the new text immediately. `showDraft` of `NotesBaseSource` sends it to the worker, and the rows follow. Until `endDraft`, the source doesn't read the file.
+1. **Save** writes the text. Leaving without a save shows the saved text again.
+
+`useViewEdits.ts` gives the controls the view, its columns, and all properties that the user can add. The worker counts the names of the properties, and the most common ones come first.
+
+### Change the Text of a Base
+
+`editBase` reads the YAML, changes the values, and calls `updateYaml`. This compares the old values with the new ones, and replaces only the lines that are different. Comments, unknown settings, the order of the settings, and the text of all expressions stay as they are.
+
+Keep these rules:
+
+- **Never write the complete YAML again.** A YAML library would lose comments and quotes, and change expressions.
+- `editBase` returns `null` if it can't make the change without a change to other lines, for example if the setting uses an anchor. The user then gets a message and can use **Open as text**. Don't write a result that's almost correct.
+- `editBase` reads its result again before it returns it. Thus, Sambee can't write a base that it can't open.
+- Write the same form as Obsidian. `order`, `sort`, `groupBy`, and `summaries` contain short names, for example `status`. `columnSize` and new names of columns contain `note.status`. If the file already uses the other form, keep it.
+- Identify a view by its position in the file, because two views can have the same name.
+- If the group changes, remove `groupOrder`. It contains the values of the old property.
+
+### Save a Base
+
+**Edit view** uses the same code as the Text and Markdown editors for the lock, the leave question, and changes by other programs. See [Changes by Other Programs](../../frontend-architecture/viewer-architecture-and-preview-contracts/#changes-by-other-programs) in the viewer architecture.
+
+| Situation | Behavior |
+|---|---|
+| Start | Sambee waits for running saves of cells, gets the lock, and then reads the file. It doesn't start if a cell isn't saved, if the file has an error, or if it isn't UTF-8. |
+| The file is different before the save | The user chooses **Use saved file** or **Keep my draft**. Sambee doesn't merge. The draft is written with the next **Save**. |
+| Another program changes the file, and there are no unsaved changes | The table shows the new base. |
+| The lock expires | Sambee tries one time to get it again and keeps the unsaved changes. If this fails, **Edit view** becomes read-only, and the user can try again. |
+| A save runs | All controls are blocked. `canChangeNow` also stops a handler from before the save, for example the end of a drag. |
+
+`BaseViewer.tsx` has only one leave guard. `useUnsavedCellsGuard.ts` owns it and asks the guard of **Edit view** first.
+
+There's no recovery draft for a base. If the browser closes, unsaved changes are lost, but the browser warns the user before.
+
 ## Open a Note and Return
 
 `ViewerOrigin.base` contains the base that opened a note. Links from this note to other notes pass it on, and Close or a deletion returns to the base. `keptBase.ts` keeps one base with its worker data and the state of the table in memory, so the table appears immediately. A check then finds changes, unless the list of files is slow. `WorkspaceViewer` releases it when no history entry on screen needs it anymore.
@@ -141,7 +190,9 @@ If the viewer saves a note, call `noteIndexClient.noteChanged`. The table then s
 | Engine | Tests in `frontend/src/bases/engine/` |
 | Queries and edits in the worker | `baseSession.test.ts`, `noteIndex.test.ts`, `checkPause.test.ts` in `frontend/src/bases/__tests__/` |
 | Saves | `cellSaves.test.ts`, `writeNoteProperty.test.ts`, `notesBaseSource.test.ts` in the same folder |
+| Changes to the text of a base | `editBase.test.ts` and `editProperties.test.ts` |
+| **Edit view** | `BaseEditView.test.tsx` for the controls with the real engine, and `BaseViewer.editing.test.tsx` for the lock, conflicts, and the leave question |
 | Table | `frontend/src/bases/ui/__tests__/`, and `frontend/e2e/bases-table.spec.ts` for layout and large tables |
-| Viewer and navigation | `BaseViewer.test.tsx`, `FileBrowser-base-viewer.test.tsx`, and `frontend/e2e/base-viewer.spec.ts` for the complete path to a saved note |
+| Viewer and navigation | `BaseViewer.test.tsx`, `FileBrowser-base-viewer.test.tsx`, and `frontend/e2e/base-viewer.spec.ts` for the complete path to a saved note or base |
 
-Compare the complete note in a test that writes. A test that checks only the new value doesn't find damaged lines.
+Compare the complete file in a test that writes. A test that checks only the new value doesn't find damaged lines.

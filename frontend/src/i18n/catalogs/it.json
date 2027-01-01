@@ -2564,7 +2564,11 @@
       "hide": "Nascondi colonna",
       "fit": "Adatta al contenuto",
       "wider": "Allarga",
-      "narrower": "Restringi"
+      "narrower": "Restringi",
+      "rename": "Rinomina colonna",
+      "summary": "Riepilogo: {{name}}",
+      "moveLeft": "Sposta a sinistra",
+      "moveRight": "Sposta a destra"
     },
     "cell": {
       "checked": "Sì",
@@ -2636,7 +2640,8 @@
       },
       "invalidNumber": "{{column}} richiede un numero. Inserire un numero o svuotare il campo.",
       "invalidDate": "{{column}}: data incompleta. Inserire tutte le parti della data o svuotare il campo.",
-      "noNote": "Nessuna nota con questo nome"
+      "noNote": "Nessuna nota con questo nome",
+      "readOnlyEditView": "«Modifica vista» cambia la base e non le note. Uscire da «Modifica vista» per modificare una cella."
     },
     "leave": {
       "title": "Eliminare le modifiche?",
@@ -2774,6 +2779,48 @@
       "toggleCheckbox": "Cambia la casella di controllo",
       "undoEdit": "Annulla l’ultima modifica di una cella",
       "openMenu": "Apri il menu"
+    },
+    "editView": {
+      "start": "Modifica vista",
+      "leave": "Esci da «Modifica vista»",
+      "sort": "Ordina",
+      "group": "Raggruppa",
+      "sheetTitle": "Ordinamento, gruppi e colonne",
+      "property": "Proprietà {{position}}",
+      "groupProperty": "Raggruppa per",
+      "direction": "Direzione di {{name}}",
+      "ascending": "Crescente",
+      "descending": "Decrescente",
+      "addSort": "Aggiungi proprietà",
+      "noGroup": "Nessun gruppo",
+      "moveUp": "Sposta {{name}} in alto",
+      "moveDown": "Sposta {{name}} in basso",
+      "remove": "Rimuovi {{name}}",
+      "noSummary": "Nessuno",
+      "chooseSummary": "Riepilogo di {{column}}",
+      "position": "{{name}}: posizione {{position}} di {{count}}",
+      "columnName": "Nome della colonna",
+      "columnNameHint": "Questo nome vale solo per questa base. È lo stesso in tutte le viste. Le note non cambiano. Se il campo è vuoto, la colonna si chiama {{name}}.",
+      "notUtf8": "Questa base non utilizza la codifica UTF-8. Modificare la codifica in un altro programma, quindi riprovare.",
+      "invalidFile": "Il testo di questa base contiene un errore. Selezionare «Apri come testo» per correggerlo.",
+      "unsavedCells": "Alcune celle non sono salvate. Risolvere prima questi problemi, quindi selezionare di nuovo «Modifica vista».",
+      "layout": "Sambee non può apportare questa modifica senza cambiare altre parti del file. Salvare le altre modifiche, selezionare «Apri come testo» e modificare il file a mano.",
+      "locked": "Questa base è in fase di modifica in un altro punto. Chiuderla in quel punto, quindi selezionare di nuovo «Modifica vista».",
+      "saveFailed": "La base non è salvata.",
+      "views": {
+        "add": "Aggiungi vista",
+        "rename": "Rinomina vista",
+        "duplicate": "Duplica vista",
+        "moveUp": "Sposta vista in alto",
+        "moveDown": "Sposta vista in basso",
+        "delete": "Elimina vista",
+        "name": "Nome della vista",
+        "defaultName": "Vista",
+        "nameEmpty": "Inserire un nome per la vista.",
+        "nameExists": "Un’altra vista ha il nome {{name}}. Inserire un nome diverso.",
+        "deleteTitle": "Eliminare la vista {{name}}?",
+        "deleteDescription": "La vista viene rimossa dalla base. Le note non cambiano."
+      }
     }
   }
 }

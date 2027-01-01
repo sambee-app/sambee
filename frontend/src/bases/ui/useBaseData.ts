@@ -327,6 +327,8 @@ export function useBaseData({ source, memory, holdRows, onCellSaved }: BaseDataO
   const latestHold = useRef(hold);
   latestHold.current = hold;
   const views = useRef<readonly { id: string }[]>([]);
+  /** The last known position of the current view. */
+  const viewIndex = useRef(0);
   const rows = useMemo(
     () => (view ? [...unsaved.values()].reduce((current, edit) => setCellValue(view, current, edit), view.rows) : []),
     [view, unsaved]
@@ -348,13 +350,16 @@ export function useBaseData({ source, memory, holdRows, onCellSaved }: BaseDataO
     [source]
   );
 
-  /** Asks for the current view again, or for the first one if a change of the base file removed the current one. */
+  /**
+   * Asks for the current view again. If a change of the base removed the current view, the view at its position takes its
+   * place, because this can be the same view with a new name.
+   */
   const runLatestQuery = useCallback(() => {
     if (query.current && views.current.some(({ id }) => id === query.current?.viewId)) return runQuery(query.current);
-    const [first] = views.current;
-    if (!first) return;
+    const next = views.current[Math.min(viewIndex.current, views.current.length - 1)];
+    if (!next) return;
     const { search = "", hiddenColumns = [] } = query.current ?? {};
-    runQuery({ viewId: first.id, sort: null, search, hiddenColumns });
+    runQuery({ viewId: next.id, sort: null, search, hiddenColumns });
   }, [runQuery]);
 
   const showWaiting = useCallback(() => {
@@ -393,6 +398,8 @@ export function useBaseData({ source, memory, holdRows, onCellSaved }: BaseDataO
       const isHeld = latestHold.current && shownView.current !== null;
       dispatch({ type: "response", response, hold: isHeld, userWorks: userWorksInTable.current });
       if (response.type !== "base") return;
+      const index = views.current.findIndex(({ id }) => id === query.current?.viewId);
+      if (index >= 0) viewIndex.current = index;
       views.current = response.views;
       if (!isHeld) runLatestQuery();
     });

@@ -2,7 +2,8 @@ import { setTimeout } from "node:timers/promises";
 import { expect, type Page, type Route, test } from "@playwright/test";
 import noteScanContract from "../../shared/note-scan/contract.json" with { type: "json" };
 import { AUTOMATIC_CHECK } from "../src/bases/checkPause";
-import { FILE_REVISION_HEADER } from "../src/services/fileRevision";
+import { FILE_CHANGED_CODE, FILE_REVISION_HEADER } from "../src/services/fileRevision";
+import { TOUCH_TARGET_MIN_SIZE_PX } from "../src/theme/constants";
 
 /** Tests the complete path from the file list to a saved cell, with a server that keeps its files in memory. */
 
@@ -25,6 +26,34 @@ views:
     order: [file.name, status]
 formulas:
   double: budget * 2
+`;
+/** Sambee must keep the comments, the nested group, and the settings that it does not know. */
+const TEAM_TEXT = `# The team uses this base
+filters:
+  and:
+    - file.ext == "md"
+    - or: # One of these
+        - budget > 10
+        - not: [status == "Closed"]
+formulas:
+  double:   budget*2 # in euros
+views:
+  - type: table
+    name: All # for everybody
+    order:
+      - file.name
+      - status
+      - budget
+      - formula.double
+    sort:
+      - property: file.name
+        direction: ASC
+    rowColor: { by: status }
+  - type: cards
+    name: Board
+    cardSize: 200
+pluginData:
+    state: "{}"
 `;
 const USER_SETTINGS = {
   appearance: { theme_id: "sambee-light", custom_themes: [] },
@@ -91,7 +120,10 @@ class FakeServer {
     this.revisions.set(path, this.revision(path) + 1);
   }
 
-  private save(route: Route, path: string): Promise<void> {
+  private save(route: Route, path: string, expectedRevision: string | null): Promise<void> {
+    if (expectedRevision !== null && expectedRevision !== String(this.revision(path))) {
+      return route.fulfill({ status: 409, json: { detail: { code: FILE_CHANGED_CODE } } });
+    }
     const body = route.request().postDataBuffer()?.toString("utf8") ?? "";
     // The form has one field. An empty line is between its headers and the text.
     const text = body.slice(body.indexOf("\r\n\r\n") + 4, body.lastIndexOf("\r\n--"));
@@ -168,15 +200,16 @@ class FakeServer {
       case `DELETE ${browse}/lock`:
         return route.fulfill({ status: 204, body: "" });
       case `POST ${browse}/upload`:
-        return this.save(route, path);
+        return this.save(route, path, url.searchParams.get("expected_revision"));
       default:
         return route.fulfill({ status: 404, json: { detail: "Not available in this test." } });
     }
   }
 }
 
-async function startBase(page: Page): Promise<FakeServer> {
+async function startBase(page: Page, text = BASE_TEXT): Promise<FakeServer> {
   const server = new FakeServer();
+  server.files.set(BASE, text);
   await server.start(page);
   await page.goto(FILE_LIST);
   await page.getByRole("button", { name: `File: ${BASE}`, exact: true }).click();
@@ -186,8 +219,8 @@ async function startBase(page: Page): Promise<FakeServer> {
 }
 
 /** Opens the base and waits until Sambee read all notes. */
-async function openBase(page: Page): Promise<FakeServer> {
-  const server = await startBase(page);
+async function openBase(page: Page, text?: string): Promise<FakeServer> {
+  const server = await startBase(page, text);
   server.canRead.resolve();
   await expect(cell(page, "Beta", STATUS)).toHaveText("Done");
   return server;
@@ -481,5 +514,182 @@ test.describe("Base viewer on a phone", () => {
     await expect(page.getByRole("heading", { name: "Beta", exact: true })).toBeVisible();
     await page.goBack();
     await expect(cell(page, "Beta", STATUS)).toHaveText("Open");
+  });
+});
+
+/** Opens the base in **Edit view**. */
+async function editBase(page: Page): Promise<FakeServer> {
+  const server = await openBase(page, TEAM_TEXT);
+  await page.keyboard.press("e");
+  await expect(saveButton(page)).toBeVisible();
+  return server;
+}
+
+const saveButton = (page: Page) => page.getByRole("button", { name: "Save", exact: true });
+const unsaved = (page: Page) => page.getByLabel("Unsaved changes", { exact: true });
+const header = (page: Page, name: string) => page.getByRole("columnheader", { name });
+const headers = (page: Page) => page.getByRole("columnheader");
+
+/** Hides the column through its menu. */
+async function hideBudget(page: Page): Promise<void> {
+  await header(page, "budget").click();
+  await page.getByRole("menuitem", { name: "Hide column" }).click();
+  await expect(header(page, "budget")).toBeHidden();
+}
+
+/** Selects an option of a field in a panel or sheet. */
+async function choose(page: Page, field: string, option: string): Promise<void> {
+  await page.getByRole("combobox", { name: field }).click();
+  await page.getByRole("option", { name: option, exact: true }).click();
+}
+
+/** Moves the mouse in several steps, as a user does. */
+async function drag(page: Page, from: { x: number; y: number }, x: number): Promise<void> {
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(x, from.y, { steps: 5 });
+}
+
+async function boxOf(page: Page, name: string) {
+  const box = await header(page, name).boundingBox();
+  if (!box) throw new Error(`Expected the header ${name}`);
+  return { ...box, right: box.x + box.width, middle: { x: box.x + box.width / 2, y: box.y + box.height / 2 } };
+}
+
+/** The development build only, until **Edit view** is complete. */
+test.describe("Edit view of a base", () => {
+  test.use({ viewport: DESKTOP });
+
+  test("changes the view, and keeps all other parts of the file", async ({ page }) => {
+    const server = await editBase(page);
+    await page.getByRole("button", { name: "Sort", exact: true }).click();
+    await choose(page, "Direction of Name", "Descending");
+    await page.keyboard.press("Escape");
+    await expect(names(page)).toHaveText(["Beta", "Alpha"]);
+    await page.getByRole("button", { name: "Group", exact: true }).click();
+    await choose(page, "Group by", "status");
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("treegrid")).toBeFocused();
+    await expect(names(page)).toHaveText([/^Done/, "Beta", /^Open/, "Alpha"]);
+    await header(page, "budget").click();
+    await page.getByRole("menuitem", { name: /^Summary/ }).click();
+    await page.getByRole("menuitemradio", { name: "Sum", exact: true }).click();
+
+    // Budget goes before Status.
+    const budget = await boxOf(page, "budget");
+    const status = await boxOf(page, "status");
+    await drag(page, budget.middle, status.x + 4);
+    await expect(page.locator(".base-move-target")).toBeVisible();
+    await page.mouse.up();
+    await expect(headers(page)).toHaveText([/Name/, /budget/, /status/, /double/]);
+    const moved = await boxOf(page, "status");
+    await drag(page, { x: moved.right - 2, y: moved.middle.y }, moved.right + 48);
+    await page.mouse.up();
+    const { width } = await boxOf(page, "status");
+    expect(width - moved.width).toBe(50);
+    await expect(unsaved(page)).toBeVisible();
+    expect(server.files.get(BASE)).toBe(TEAM_TEXT);
+
+    await page.keyboard.press("Control+s");
+    await expect(unsaved(page)).toBeHidden();
+    const changed = TEAM_TEXT.replace("    order:\n", "    groupBy:\n      property: status\n      direction: ASC\n    order:\n")
+      .replace("      - status\n      - budget\n", "      - budget\n      - status\n")
+      .replace(
+        "direction: ASC\n    rowColor",
+        `direction: DESC\n    summaries:\n      budget: Sum\n    columnSize:\n      note.status: ${width}\n    rowColor`
+      );
+    expect(server.files.get(BASE)).toBe(changed);
+
+    // Without unsaved changes, the user leaves without a question, and the table shows the saved base.
+    await page.keyboard.press("Escape");
+    await expect(saveButton(page)).toBeHidden();
+    await expect(headers(page)).toHaveText([/Name/, /budget/, /status/, /double/]);
+    expect(server.uploads).toEqual([BASE]);
+  });
+
+  test("asks about unsaved changes before a note opens", async ({ page }) => {
+    const server = await editBase(page);
+    const question = page.getByRole("dialog", { name: "Unsaved changes" });
+    const note = page.getByRole("heading", { name: "Alpha", exact: true });
+    await hideBudget(page);
+    await row(page, "Alpha").getByText("Alpha", { exact: true }).click();
+    await question.getByRole("button", { name: "Cancel" }).click();
+    await expect(question).toBeHidden();
+    await expect(headers(page)).toHaveCount(3);
+    await expect(unsaved(page)).toBeVisible();
+
+    await row(page, "Alpha").getByText("Alpha", { exact: true }).click();
+    await question.getByRole("button", { name: "Discard" }).click();
+    await expect(note).toBeVisible();
+    expect(server.files.get(BASE)).toBe(TEAM_TEXT);
+    await page.goBack();
+    await expect(page.getByRole("grid")).toBeFocused();
+    // Back returns to Edit view with the saved base.
+    await expect(headers(page)).toHaveCount(4);
+
+    await expect(saveButton(page)).toBeVisible();
+    await hideBudget(page);
+    await row(page, "Alpha").getByText("Alpha", { exact: true }).click();
+    await question.getByRole("button", { name: "Save" }).click();
+    await expect(note).toBeVisible();
+    expect(server.files.get(BASE)).toBe(TEAM_TEXT.replace("      - budget\n", ""));
+  });
+
+  test("asks before it replaces the changes of another program", async ({ page }) => {
+    const server = await openBase(page, TEAM_TEXT);
+    server.locked.add(BASE);
+    await page.keyboard.press("e");
+    await expect(page.getByText("This base is open for editing in another place.")).toBeVisible();
+    await expect(saveButton(page)).toBeHidden();
+    server.locked.clear();
+    await page.getByRole("button", { name: "Edit view", exact: true }).click();
+    await expect(saveButton(page)).toBeVisible();
+
+    const theirs = TEAM_TEXT.replace("name: Board", "name: Cards");
+    const conflict = page.getByRole("dialog", { name: "File changed" });
+    await hideBudget(page);
+    server.changeFile(BASE, theirs);
+    await page.keyboard.press("Control+s");
+    await conflict.getByRole("button", { name: "Use saved file" }).click();
+    await expect(headers(page)).toHaveCount(4);
+    await expect(unsaved(page)).toBeHidden();
+
+    await hideBudget(page);
+    server.changeFile(BASE, TEAM_TEXT);
+    await page.keyboard.press("Control+s");
+    await conflict.getByRole("button", { name: "Keep my draft" }).click();
+    await expect(headers(page)).toHaveCount(3);
+    expect(server.files.get(BASE)).toBe(TEAM_TEXT);
+    await page.keyboard.press("Control+s");
+    await expect(unsaved(page)).toBeHidden();
+    expect(server.files.get(BASE)).toBe(theirs.replace("      - budget\n", ""));
+  });
+});
+
+test.describe("Edit view of a base on a phone", () => {
+  test.use({ viewport: PHONE, hasTouch: true });
+
+  test("changes the sort order, the group, and the columns in one sheet", async ({ page }) => {
+    const server = await openBase(page, TEAM_TEXT);
+    await page.getByRole("button", { name: "More actions" }).tap();
+    await page.getByRole("menuitem", { name: "Edit view", exact: true }).tap();
+    await page.getByRole("button", { name: "Sort, group, and columns" }).tap();
+    const sheet = page.getByRole("dialog", { name: "Sort, group, and columns" });
+    await choose(page, "Direction of Name", "Descending");
+    await choose(page, "Group by", "status");
+    await sheet.getByRole("menuitemcheckbox", { name: "budget" }).tap();
+    for (const control of await sheet.getByRole("button").all()) {
+      const box = await control.boundingBox();
+      expect(Math.min(box?.width ?? 0, box?.height ?? 0)).toBeGreaterThanOrEqual(TOUCH_TARGET_MIN_SIZE_PX);
+    }
+    await sheet.getByRole("button", { name: "Close" }).tap();
+    await expect(names(page)).toHaveText([/^Done/, "Beta", /^Open/, "Alpha"]);
+    await saveButton(page).tap();
+    await expect(unsaved(page)).toBeHidden();
+    expect(server.files.get(BASE)).toBe(
+      TEAM_TEXT.replace("    order:\n", "    groupBy:\n      property: status\n      direction: ASC\n    order:\n")
+        .replace("      - budget\n", "")
+        .replace("direction: ASC\n    rowColor", "direction: DESC\n    rowColor")
+    );
   });
 });

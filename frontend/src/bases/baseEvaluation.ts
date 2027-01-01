@@ -1,5 +1,6 @@
 import { CellConverter } from "./baseCells";
 import { findEntry, type UnsavedProperties } from "./baseEdits";
+import { fullPropertyId, NAME_COLUMN_ID, ownValue, propertyLabel, SUMMARY_KIND_BY_NAME, viewColumnIds } from "./baseProperties";
 import { type BaseFile, type BaseHost, type EvaluationContext, type FileLink, RowScope } from "./engine/expr/evaluate";
 import type { Base, BaseView, PropertyOrder } from "./engine/query/base";
 import { arrangeRows, filterRows, type OnExpression, summarize } from "./engine/query/query";
@@ -20,30 +21,17 @@ import {
   type BaseSummaries,
   type BaseSummary,
   type BaseViewSettings,
-  type ColumnSource,
   type RowHeight,
   type RowReadOnlyReason,
   type SortKey,
-  SUMMARY_KINDS,
-  type SummaryKind,
   splitPropertyId,
 } from "./protocol";
 import { type CellFormatter, type CellType, type CellValue, createCellFormatter } from "./values";
 
-export const NAME_COLUMN_ID = "file.name";
 const TABLE_LAYOUT = "table";
-const COLUMN_SOURCES: ReadonlySet<string> = new Set<ColumnSource>(["note", "file", "formula"]);
 const ROW_HEIGHTS: ReadonlySet<string> = new Set<RowHeight>(["short", "medium", "tall"]);
 const EXTRA_TALL_PREFIX = "extra";
 const HIDDEN_FILE = /(^|\/)\.[^/]*$/;
-
-/** `status` and `note.status` are the same property. The table always uses the long form. */
-export const fullPropertyId = (id: string): string =>
-  COLUMN_SOURCES.has(id.split(".", 1)[0] ?? "") && id.includes(".") ? id : `note.${id}`;
-
-/** Users choose the names, so a name can also be a member of every object, for example `constructor`. */
-const ownValue = <Item>(record: Readonly<Record<string, Item>> | null | undefined, name: string): Item | undefined =>
-  record && Object.hasOwn(record, name) ? record[name] : undefined;
 
 const isoToMs = (text: string | null): number | null => {
   const ms = text === null ? Number.NaN : Date.parse(text);
@@ -250,26 +238,21 @@ export class BaseEvaluation {
     };
   }
 
-  private columnsOf({ order = [], columnSize }: BaseView): BaseColumn[] {
-    const { properties } = this.input.base;
+  private columnsOf(view: BaseView): BaseColumn[] {
+    const { columnSize } = view;
     const widths = new Map(
       Object.entries(columnSize !== null && typeof columnSize === "object" ? columnSize : {}).map(([id, width]) => [
         fullPropertyId(id),
         width,
       ])
     );
-    // The name is always the first column, because it opens the note.
-    const ids = new Set([NAME_COLUMN_ID, ...order.map(fullPropertyId)]);
-    return [...ids].map((id) => {
-      const { source, name } = splitPropertyId(id);
-      const displayName = (ownValue(properties, id) ?? (source === "note" ? ownValue(properties, name) : undefined))?.["displayName"];
+    return viewColumnIds(view).map((id) => {
       const width: unknown = widths.get(id);
       return {
         id,
-        // The page translates the names of file facts.
-        label: typeof displayName === "string" && displayName ? displayName : source === "file" ? "" : name,
+        label: propertyLabel(this.input.base, id),
         type: null,
-        source,
+        source: splitPropertyId(id).source,
         ...(typeof width === "number" && width > 0 && { width }),
       };
     });
@@ -314,11 +297,6 @@ export class BaseEvaluation {
   }
 }
 
-/** The names of the summaries in the file, for example `Average`. */
-const SUMMARY_KIND_BY_NAME: ReadonlyMap<string, SummaryKind> = new Map(
-  SUMMARY_KINDS.map((kind) => [kind.charAt(0).toUpperCase() + kind.slice(1), kind])
-);
-
 function toRowHeight(value: unknown): RowHeight {
   if (typeof value !== "string") return "short";
   if (value.startsWith(EXTRA_TALL_PREFIX)) return "extra-tall";
@@ -329,9 +307,6 @@ const toPropertyOrder = ({ columnId, descending }: SortKey): PropertyOrder => ({
   property: columnId,
   direction: descending ? "DESC" : "ASC",
 });
-
-export const toSortKeys = (sort: readonly PropertyOrder[] | undefined): SortKey[] =>
-  (sort ?? []).map(({ property, direction }) => ({ columnId: fullPropertyId(property), descending: direction === "DESC" }));
 
 function mostFrequentType(rows: readonly BaseRow[], column: number): CellType | null {
   const counts = new Map<CellType, number>();

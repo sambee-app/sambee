@@ -2,15 +2,16 @@ import {
   beginViewerTextEdit,
   type ContentEditSession,
   type ContentProviderRegistry,
-  readViewerContent,
+  readExactViewerText,
 } from "../pages/FileBrowser/contentProviders";
-import { FileChangedError, type FileRevision } from "../services/fileRevision";
+import { FileChangedError } from "../services/fileRevision";
 import { logger } from "../services/logger";
 import { classifyFileFailure } from "../utils/apiErrors";
 import { type RawValue, sameRawValue } from "./baseEdits";
-import { applyTextChange, type PropertySource, readPropertySource, restoreProperty, setProperty } from "./notes/editProperties";
+import { type PropertySource, readPropertySource, restoreProperty, setProperty } from "./notes/editProperties";
 import { findProperty, readProperties } from "./notes/properties";
 import type { CellSaveProblem } from "./protocol";
+import { applyTextChange } from "./yamlText";
 
 const LOG_COMPONENT = "bases";
 const MARKDOWN_MIME_TYPE = "text/markdown;charset=utf-8";
@@ -55,27 +56,12 @@ function toProblem(error: unknown, path: string): PropertyWriteProblem {
 
 /** Writes one property of one note, and changes only its lines. The edit lock is held only during the write. */
 export function createPropertyWriter(connectionId: string, registry: ContentProviderRegistry): WriteProperty {
-  /** Keeps a byte order mark. `null` if the note is not UTF-8, because a write would damage it. */
-  const readNote = async (path: string): Promise<{ text: string | null; revision: FileRevision | null }> => {
-    let revision: FileRevision | null = null;
-    const onRevision = (value: FileRevision) => {
-      revision = value;
-    };
-    const blob = await readViewerContent(connectionId, path, { kind: "text" }, { onRevision }, registry);
-    const bytes = await blob.arrayBuffer();
-    try {
-      return { text: new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes), revision };
-    } catch {
-      return { text: null, revision };
-    }
-  };
-
   const writeWithLock = async (
     session: ContentEditSession,
     { path, name, value, expected, replace, restore }: PropertyWrite
   ): Promise<PropertyWriteResult> => {
     for (let attempt = 1; ; attempt += 1) {
-      const { text, revision } = await readNote(path);
+      const { text, revision } = await readExactViewerText(connectionId, path, {}, registry);
       if (text === null) return failed({ kind: "layout" });
       const mark = text.startsWith(BYTE_ORDER_MARK) ? BYTE_ORDER_MARK : "";
       const source = text.slice(mark.length);

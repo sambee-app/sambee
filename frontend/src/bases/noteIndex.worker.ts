@@ -43,6 +43,8 @@ function answer(target: NoteIndex, query: NoteIndexQuery): Promise<unknown> {
       return target.suggestFiles(query);
     case "suggest-base-files":
       return Promise.resolve(bases.get(query.baseId)?.session.suggestFiles(query.rowId, query.text) ?? null);
+    case "base-property-names":
+      return Promise.resolve(bases.get(query.baseId)?.session.propertyNames() ?? null);
   }
 }
 

@@ -103,10 +103,11 @@ export function useColumnWidths(options: ColumnWidthOptions) {
     widths,
     isChanged: user !== NO_WIDTHS,
     resize,
-    fit: (columnId: string) => {
+    /** The width at which all content of the column fits. */
+    fittedWidth: (columnId: string): number | null => {
       const index = columns.findIndex(({ id }) => id === columnId);
       const column = columns[index];
-      if (column) resize(columnId, fittedColumnWidth(column, index, rows, format, measure));
+      return column ? fittedColumnWidth(column, index, rows, format, measure) : null;
     },
     reset: () => setUser(NO_WIDTHS),
     /** For the return from a note. */

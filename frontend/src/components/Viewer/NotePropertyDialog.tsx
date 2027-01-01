@@ -10,7 +10,6 @@ import {
   isValidPropertyName,
   type NewPropertyValue,
   type PropertyEdit,
-  type TextChange,
 } from "../../bases/notes/editProperties";
 import { parseNote } from "../../bases/notes/noteParser";
 import { ALIASES_PROPERTY, type InvalidProperties, isSamePropertyName, parseProperties, TAGS_PROPERTY } from "../../bases/notes/properties";
@@ -18,6 +17,7 @@ import { normalizeTag } from "../../bases/notes/tags";
 import { toKnownSpelling } from "../../bases/tagSuggestions";
 import { TagField, TagIndexStatus } from "../../bases/ui/TagField";
 import { tagError } from "../../bases/ui/tagError";
+import type { TextChange } from "../../bases/yamlText";
 import type { NoteCommandId } from "../../config/viewerCommands";
 import { NOTE_COMMANDS } from "../../config/viewerCommands";
 import { DialogNotice } from "../Dialog/DialogNotice";

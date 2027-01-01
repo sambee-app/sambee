@@ -1,4 +1,5 @@
 import { matchPath } from "react-router-dom";
+import { BASE_EDIT_VIEW_ENABLED } from "../../bases/editView";
 import { SETTINGS_CATEGORY_ORDER, type SettingsCategory } from "../../components/Settings/settingsCategories";
 import type { MobileSettingsView } from "../../components/Settings/settingsNavigation";
 import { extractDriveId, isLocalDrive, LOCAL_DRIVE_PREFIX } from "../../services/backendRouter";
@@ -214,6 +215,9 @@ export const parseBrowseRoute = ({ targetType, targetId, path, searchParams }: P
   };
 };
 
+const hasEditMode = (viewerId: ViewerId): boolean =>
+  viewerId === "text" || viewerId === "markdown" || (viewerId === "base" && BASE_EDIT_VIEW_ENABLED);
+
 export function parseViewerRoute(searchParams: URLSearchParams, hasRightPane: boolean): ViewerRoute | undefined {
   const file = searchParams.get("file");
   const viewerId = searchParams.get("viewer");
@@ -221,7 +225,7 @@ export function parseViewerRoute(searchParams: URLSearchParams, hasRightPane: bo
   const pane = searchParams.get("pane") ?? "1";
   if (!file || !isViewerId(viewerId) || !["view", "edit"].includes(mode)) return;
   if (!["1", "2"].includes(pane) || (pane === "2" && !hasRightPane)) return;
-  if (mode === "edit" && viewerId !== "text" && viewerId !== "markdown") return;
+  if (mode === "edit" && !hasEditMode(viewerId)) return;
   const [kind, targetId, ...segments] = file.split("/");
   const target = parseRouteTarget(kind, targetId, segments.join("/"));
   if (!target?.path) return;

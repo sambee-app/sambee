@@ -485,6 +485,17 @@ describe("BaseSession updates", () => {
     session.setText(BASE.replace("name: Limited", "name: Cheap").replace("limit: 2", "limit: 1"));
     expect(messages("base")).toHaveLength(2);
   });
+
+  it("names the properties of all notes, and starts with the ones that most notes of the view have", () => {
+    source.notes["Vault/People/Ben.md"] = "---\nCITY: Bonn\nstatus: Away\n---\n";
+    open();
+    query("Active");
+    const properties = session.propertyNames();
+    expect(properties.slice(0, 4)).toEqual(["status", "budget", "spent", "owner"]);
+    // No note of the view has a city. A different spelling is the same property.
+    expect(properties.at(-1)).toBe("city");
+    expect(properties).toHaveLength(10);
+  });
 });
 
 describe("BaseSession edits", () => {

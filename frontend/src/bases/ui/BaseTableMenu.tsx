@@ -1,4 +1,5 @@
-import { Divider, ListItemText, Menu, MenuItem } from "@mui/material";
+import { Check } from "@mui/icons-material";
+import { Divider, ListItemIcon, ListItemText, Menu, MenuItem } from "@mui/material";
 import { useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { viewerFullscreenContainer } from "../../components/Viewer/viewerSurfaces";
@@ -8,7 +9,7 @@ import { type BaseColumn, type BaseRow, isNoteRow, type SortKey } from "../proto
 import type { CellType } from "../values";
 import type { CellPosition, TableMenuRequest } from "./BaseTable";
 import { BASE_TABLE } from "./tableConstants";
-import { editRefusal, HEADER_ITEM } from "./tableModel";
+import { editRefusal, HEADER_ITEM, type TableReadOnlyReason } from "./tableModel";
 
 /** The types that the user can choose for the first value in a column, in the same order as for **Add property**. */
 const NEW_VALUE_TYPES = ["text", "number", "checkbox", "date", "datetime", "list"] as const satisfies readonly CellType[];
@@ -20,6 +21,9 @@ interface MenuEntry {
   /** The user can select the entry several times. */
   keepOpen?: boolean;
   selected?: boolean;
+  /** The entries are choices, and the user can select one of them. */
+  checked?: boolean;
+  disabled?: boolean;
   separated?: boolean;
 }
 
@@ -33,7 +37,8 @@ interface EntryMenuProps {
 
 function EntryMenu({ anchor, open, label, entries, onClose }: EntryMenuProps) {
   const { i18n } = useTranslation();
-  const scope = useKeyboardShortcutScope(open);
+  const isOpen = open && entries.length > 0;
+  const scope = useKeyboardShortcutScope(isOpen);
   // The menu returns the focus to the table when it closes. An action can move the focus only after that.
   const pendingAction = useRef<(() => void) | null>(null);
   const run = (action: () => void) => () => {
@@ -42,7 +47,7 @@ function EntryMenu({ anchor, open, label, entries, onClose }: EntryMenuProps) {
   };
   return (
     <Menu
-      open={open && entries.length > 0}
+      open={isOpen}
       onClose={onClose}
       container={viewerFullscreenContainer}
       dir={i18n.dir()}
@@ -62,9 +67,16 @@ function EntryMenu({ anchor, open, label, entries, onClose }: EntryMenuProps) {
         },
       }}
     >
-      {entries.flatMap(({ id, label: text, action, keepOpen, selected, separated }) => [
+      {entries.flatMap(({ id, label: text, action, keepOpen, selected, checked, disabled, separated }) => [
         ...(separated ? [<Divider key={`${id}-separator`} />] : []),
-        <MenuItem key={id} selected={selected} onClick={keepOpen ? action : run(action)}>
+        <MenuItem
+          key={id}
+          selected={selected ?? checked}
+          disabled={disabled}
+          {...(checked !== undefined && { role: "menuitemradio", "aria-checked": checked })}
+          onClick={keepOpen ? action : run(action)}
+        >
+          {checked !== undefined && <ListItemIcon>{checked && <Check fontSize="small" />}</ListItemIcon>}
           <ListItemText primary={text} />
         </MenuItem>,
       ])}
@@ -72,13 +84,28 @@ function EntryMenu({ anchor, open, label, entries, onClose }: EntryMenuProps) {
   );
 }
 
+/** The additional entries of a header in **Edit view**. */
+export interface HeaderEdits {
+  isLocked: boolean;
+  /** The name of the current summary. */
+  summary: string;
+  canMoveLeft: boolean;
+  canMoveRight: boolean;
+  onRename: () => void;
+  onSummary: () => void;
+  onMove: (direction: "left" | "right") => void;
+}
+
 interface BaseTableMenuProps {
   request: TableMenuRequest | null;
+  /** The name opens the note, so it is always visible. */
+  isNameColumn: boolean;
   column: BaseColumn | undefined;
   row: BaseRow | undefined;
   sort: readonly SortKey[];
   width: number;
-  readOnly: boolean;
+  readOnly: TableReadOnlyReason | null;
+  edits?: HeaderEdits;
   onClose: () => void;
   onSort: (sort: readonly SortKey[]) => void;
   onFit: (columnId: string) => void;
@@ -91,7 +118,7 @@ interface BaseTableMenuProps {
 
 /** The menu of a column header or of a row. */
 export function BaseTableMenu(props: BaseTableMenuProps) {
-  const { request, column, row, sort, width, readOnly, onClose } = props;
+  const { request, isNameColumn, column, row, sort, width, readOnly, edits, onClose } = props;
   const { t } = useTranslation();
   const position = request?.position;
   const sortKey = sort.find((key) => key.columnId === column?.id);
@@ -120,9 +147,31 @@ export function BaseTableMenu(props: BaseTableMenuProps) {
         action: () => props.onSort(sort.filter((key) => key !== sortKey)),
       });
     }
-    // The name opens the note, so it is always visible.
-    if (position.column > 0) {
-      entries.push({ id: "hide", label: t("bases.column.hide"), action: () => props.onHide(id), separated: true });
+    if (edits) {
+      entries.push(
+        { id: "rename", label: t("bases.column.rename"), action: edits.onRename, separated: true },
+        { id: "summary", label: t("bases.column.summary", { name: edits.summary }), action: edits.onSummary }
+      );
+    }
+    if (!isNameColumn) entries.push({ id: "hide", label: t("bases.column.hide"), action: () => props.onHide(id), separated: !edits });
+    if (!isNameColumn && edits) {
+      entries.push(
+        {
+          id: "left",
+          label: t("bases.column.moveLeft"),
+          action: () => edits.onMove("left"),
+          keepOpen: true,
+          disabled: !edits.canMoveLeft,
+          separated: true,
+        },
+        {
+          id: "right",
+          label: t("bases.column.moveRight"),
+          action: () => edits.onMove("right"),
+          keepOpen: true,
+          disabled: !edits.canMoveRight,
+        }
+      );
     }
     entries.push(
       { id: "fit", label: t("bases.column.fit"), action: () => props.onFit(id), separated: true },
@@ -138,7 +187,40 @@ export function BaseTableMenu(props: BaseTableMenuProps) {
       entries.push({ id: "edit", label: t("bases.actions.editCell"), action: () => props.onEdit(position) });
     }
   }
-  return <EntryMenu open={request !== null} anchor={request?.anchor} entries={entries} onClose={onClose} />;
+  const isLocked = position?.item === HEADER_ITEM && edits?.isLocked;
+  const shownEntries = isLocked ? entries.map((entry) => ({ ...entry, disabled: true })) : entries;
+  return <EntryMenu open={request !== null} anchor={request?.anchor} entries={shownEntries} onClose={onClose} />;
+}
+
+interface SummaryMenuProps {
+  anchor: TableMenuRequest["anchor"] | undefined;
+  /** Name of the column. */
+  column: string;
+  /** The names in the file, and the names for the user. */
+  choices: readonly { name: string; label: string }[];
+  current: string | null;
+  onClose: () => void;
+  onChoose: (name: string | null) => void;
+}
+
+/** The summary below a column, in **Edit view**. */
+export function SummaryMenu({ anchor, column, choices, current, onClose, onChoose }: SummaryMenuProps) {
+  const { t } = useTranslation();
+  const entry = (name: string | null, label: string): MenuEntry => ({
+    id: name ?? "",
+    label,
+    action: () => onChoose(name),
+    checked: name === current,
+  });
+  return (
+    <EntryMenu
+      open={anchor !== undefined}
+      anchor={anchor}
+      label={t("bases.editView.chooseSummary", { column })}
+      entries={[entry(null, t("bases.editView.noSummary")), ...choices.map(({ name, label }) => entry(name, label))]}
+      onClose={onClose}
+    />
+  );
 }
 
 interface CellTypeMenuProps {

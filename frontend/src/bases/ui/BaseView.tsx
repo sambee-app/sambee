@@ -1,30 +1,37 @@
-import { Article, Keyboard, Refresh, RestartAlt, Search, Undo, UnfoldLess, UnfoldMore } from "@mui/icons-material";
+import { Article, Edit, Keyboard, Logout, Refresh, RestartAlt, Search, Undo, UnfoldLess, UnfoldMore } from "@mui/icons-material";
 import { Box, CircularProgress, IconButton, Typography, useMediaQuery, useTheme } from "@mui/material";
 import { visuallyHidden } from "@mui/utils";
-import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, type RefObject, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { KeyboardShortcutsHelp } from "../../components/KeyboardShortcutsHelp";
 import { ViewerCommandPalette } from "../../components/Viewer/ViewerCommandPalette";
-import { ViewerControls, type ViewerToolbarAction } from "../../components/Viewer/ViewerControls";
+import { ViewerControls, ViewerFilenameBadge, type ViewerToolbarAction } from "../../components/Viewer/ViewerControls";
+import { UnsavedChangesDot } from "../../components/Viewer/ViewerEditDialogs";
+import { ViewerProgress } from "../../components/Viewer/ViewerNotifications";
 import { viewerFullscreenContainer } from "../../components/Viewer/viewerSurfaces";
+import { createSaveToolbarAction } from "../../components/Viewer/viewerToolbarActions";
 import { BASE_TABLE_SHORTCUTS, BROWSER_SHORTCUTS, COMMON_SHORTCUTS, VIEWER_SHORTCUTS } from "../../config/keyboardShortcuts";
 import type { ViewerCommand } from "../../config/viewerCommands";
-import { type KeyboardShortcut, useKeyboardShortcuts, withShortcut } from "../../hooks/useKeyboardShortcuts";
+import { type KeyboardShortcut, type ShortcutHelpGroup, useKeyboardShortcuts, withShortcut } from "../../hooks/useKeyboardShortcuts";
 import { getCurrentRegionalLocale } from "../../i18n";
 import { useSambeeTheme } from "../../theme";
 import { getSecondaryActionStripStyle } from "../../theme/commonStyles";
 import { FILE_BROWSER_ROW_HEIGHT } from "../../theme/constants";
 import { getViewerColors } from "../../theme/viewerStyles";
 import { formatLocalizedNumber } from "../../utils/localeFormatting";
+import { NAME_COLUMN_ID, viewColumnIds, viewIds } from "../baseProperties";
+import type { ViewEdit } from "../editBase";
 import type { BaseColumn, BaseDataSource, BaseQuery, BaseRow, BaseStatus, SortKey } from "../protocol";
 import { type CellValue, createCellFormatter } from "../values";
-import { BaseBarButton, BaseColumnMenu, BaseSearchField, BaseViewMenu } from "./BaseBarControls";
+import { BaseBarButton, BaseColumnMenu, BaseSearchField, BaseViewMenu, type ColumnChoices, type ViewMenuAction } from "./BaseBarControls";
 import { BaseBarNotice, BaseSaveNotice } from "./BaseBarNotice";
+import { BaseEditControls, type EditPanel } from "./BaseEditControls";
+import { BaseEditDialogs, type EditQuestion } from "./BaseEditDialogs";
 import { BaseNotices } from "./BaseNotices";
 import { BaseProblemPanel, CenteredMessage } from "./BaseProblemPanel";
 import { BaseRowSheet } from "./BaseRowSheet";
 import { BaseTable, type BaseTableHandle, type CellPosition, type ScrollPosition, type TableMenuRequest } from "./BaseTable";
-import { BaseTableMenu, CellTypeMenu } from "./BaseTableMenu";
+import { BaseTableMenu, CellTypeMenu, type HeaderEdits, SummaryMenu } from "./BaseTableMenu";
 import {
   cellText,
   describeProblem,
@@ -35,6 +42,7 @@ import {
   scopeName,
   withColumnLabel,
 } from "./baseText";
+import { clampColumnWidth } from "./columnWidths";
 import { BASE_TABLE, LOADING_INDICATOR_DELAY_MS, ROW_LINES, SAVING_INDICATOR_DELAY_MS } from "./tableConstants";
 import {
   buildTableItems,
@@ -44,10 +52,14 @@ import {
   HEADER_ITEM,
   isGroupItem,
   itemIdentity,
+  type TableReadOnlyReason,
   withVisibleCells,
 } from "./tableModel";
 import { type BaseDataMemory, useBaseData } from "./useBaseData";
+import type { BaseEditing } from "./useBaseEditing";
 import { type ColumnWidthMemory, useColumnWidths } from "./useColumnWidths";
+import { useViewEdits } from "./useViewEdits";
+import { summaryChoices, summaryLabel, summaryOf } from "./viewOptions";
 
 const TOUCH_MEDIA = "(pointer: coarse)";
 const FIRST_CELL: CellPosition = { item: 0, column: 0 };
@@ -81,6 +93,8 @@ export interface BaseViewProps {
   source: BaseDataSource;
   /** The user cannot change files in this connection. */
   readOnly?: boolean;
+  /** Without this, there is no **Edit view**. */
+  editing?: BaseEditing;
   /** The table starts with this state, and writes its last state here when it disappears. */
   memory?: RefObject<BaseViewMemory | null>;
   /** A note opens now, and takes the place of the table when it is ready. */
@@ -101,6 +115,13 @@ function nextSort(sort: readonly SortKey[], columnId: string, add: boolean): rea
   if (!add) return next ? [next] : [];
   if (!current) return next ? [...sort, next] : sort;
   return sort.flatMap((key) => (key.columnId === columnId ? (next ?? []) : key));
+}
+
+/** Removes an item, or adds it if it is missing. */
+function toggled(items: ReadonlySet<string>, item: string): ReadonlySet<string> {
+  const next = new Set(items);
+  if (!next.delete(item)) next.add(item);
+  return next;
 }
 
 /** The columns and rows without the hidden columns. A row without changes stays the same object, so that it does not render again. */
@@ -136,6 +157,7 @@ export function BaseView({
   title,
   source,
   readOnly = false,
+  editing,
   memory,
   busy = false,
   openProblem = null,
@@ -156,22 +178,31 @@ export function BaseView({
 
   const [initial] = useState(() => memory?.current ?? null);
   const [message, setMessage] = useState("");
-  const [savedMessage, setSavedMessage] = useState("");
-  const [menu, setMenu] = useState<TableMenuRequest | null>(null);
+  /** Only for screen readers. */
+  const [announcement, setAnnouncement] = useState("");
+  /** In **Edit view**, a column can get another position while its menu is open. */
+  const [menu, setMenu] = useState<(TableMenuRequest & { columnId: string | undefined }) | null>(null);
   const [typeMenu, setTypeMenu] = useState<TableMenuRequest | null>(null);
   const [sheetRowId, setSheetRowId] = useState<string | null>(null);
   const [isEditing, setIsEditing] = useState(false);
+  const isEditView = Boolean(editing?.base);
+  // In **Edit view**, the table shows each change immediately, also while the menu of the column is open.
+  const menuHoldsRows = menu !== null && !(isEditView && menu.position.item === HEADER_ITEM);
   const data = useBaseData({
     source,
     memory: initial?.data ?? null,
-    holdRows: busy || isEditing || menu !== null || typeMenu !== null || sheetRowId !== null,
-    onCellSaved: (column) => setSavedMessage(t("bases.edit.saved", { column })),
+    holdRows: busy || isEditing || menuHoldsRows || typeMenu !== null || sheetRowId !== null,
+    onCellSaved: (column) => setAnnouncement(t("bases.edit.saved", { column })),
   });
   const { view, base, status, unsaved, query } = data;
   const result = view?.result;
   const [hiddenColumns, setHiddenColumns] = useState(initial?.hiddenColumns ?? NO_HIDDEN_COLUMNS);
   const allColumns = useMemo(() => view?.settings.columns.map((column) => withColumnLabel(t, column)) ?? NO_COLUMNS, [view, t]);
   const { columns, rows } = useVisibleColumns(allColumns, data.rows, hiddenColumns);
+  const activeViewId = query?.viewId ?? base?.views[0]?.id ?? "";
+  const viewEdits = useViewEdits({ editing, viewId: activeViewId, shown: allColumns, notesVersion: status?.updatedAt ?? null });
+  const views = viewEdits?.views ?? base?.views ?? [];
+  const activeView = views.find(({ id }) => id === activeViewId);
 
   /** The text in the field. The query has no spaces at its start and its end. */
   const [searchText, setSearchText] = useState(initial?.data.query?.search ?? "");
@@ -179,6 +210,11 @@ export function BaseView({
   const [active, setActive] = useState<CellPosition>(initial?.active ?? FIRST_CELL);
   const [collapsedGroups, setCollapsedGroups] = useState(initial?.collapsedGroups ?? NO_GROUPS);
   const [columnMenuOpen, setColumnMenuOpen] = useState(false);
+  const [editPanel, setEditPanel] = useState<EditPanel | null>(null);
+  /** These columns come first in the list of all properties. The order must not change while the list is open. */
+  const [listedColumns, setListedColumns] = useState<readonly string[]>([]);
+  const [summaryMenu, setSummaryMenu] = useState<{ columnId: string; anchor: TableMenuRequest["anchor"] } | null>(null);
+  const [question, setQuestion] = useState<EditQuestion | null>(null);
   const [showCommands, setShowCommands] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
   const scroll = useRef(initial?.scroll ?? START);
@@ -239,18 +275,24 @@ export function BaseView({
   }, [hasTable]);
 
   // A new order can move the current line, or remove it. Then the nearest line becomes the current one. After a change of
-  // the base file, the same is true for the columns.
+  // the base, the same is true for the columns.
+  const previousColumns = useRef(columns);
   // biome-ignore lint/correctness/useExhaustiveDependencies: Only a new order moves the current cell.
   useEffect(() => {
+    const before = previousColumns.current;
     setActive((position) => {
       const lastColumn = columns.length > 0 ? columns.length - 1 : position.column;
-      const current = { ...position, column: Math.min(position.column, lastColumn) };
+      const column = columns.findIndex(({ id }) => id === before[position.column]?.id);
+      const current = { ...position, column: column >= 0 ? column : Math.min(position.column, lastColumn) };
       if (current.item === HEADER_ITEM) return current;
       if (activeIdentity.current === null) return { ...current, item: firstRowItem(items) };
       const item = items.findIndex((value) => itemIdentity(value, rows, result?.groups ?? null) === activeIdentity.current);
       return { ...current, item: item >= 0 ? item : Math.max(0, Math.min(current.item, items.length - 1)) };
     });
   }, [items]);
+  useEffect(() => {
+    previousColumns.current = columns;
+  }, [columns]);
 
   const takeSnapshot = useRef<() => BaseViewMemory>(null);
   takeSnapshot.current = () => ({
@@ -270,8 +312,6 @@ export function BaseView({
     };
   }, [memory]);
 
-  const activeViewId = query?.viewId ?? base?.views[0]?.id ?? "";
-  const activeView = base?.views.find(({ id }) => id === activeViewId);
   const changeQuery = (change: Partial<BaseQuery>) => {
     data.markUserWork();
     const current = { viewId: activeViewId, sort: query?.sort ?? null, search: searchText.trim(), hiddenColumns: [...hiddenColumns] };
@@ -300,27 +340,89 @@ export function BaseView({
     setActive({ ...active, column: position >= 0 ? position : Math.max(0, Math.min(active.column, remaining.length - 1)) });
     setHiddenColumns(hidden);
   };
-  const changeHiddenColumns = (hidden: ReadonlySet<string>) => {
+  const showColumns = (hidden: ReadonlySet<string>) => {
     hideColumns(hidden);
     // Without a search, the rows stay the same.
     if (searchText.trim()) changeQuery({ hiddenColumns: [...hidden] });
   };
-  const shownSort = result?.sort ?? [];
+  // In **Edit view**, the same controls change the base.
+  const shownSort = viewEdits?.sort ?? result?.sort ?? [];
+  const changeSort = (sort: readonly SortKey[]) => {
+    if (!viewEdits) changeQuery({ sort });
+    else if (viewEdits.change({ type: "sort", sort })) tableRef.current?.scrollToTop();
+  };
+  const changeGroup = (group: SortKey | null) => {
+    if (!viewEdits?.change({ type: "group", group })) return;
+    setCollapsedGroups(NO_GROUPS);
+    tableRef.current?.scrollToTop();
+  };
+  const hideColumn = (columnId: string) => {
+    if (viewEdits) viewEdits.change({ type: "hide-column", columnId });
+    else showColumns(new Set([...hiddenColumns, columnId]));
+  };
   const resizeColumn = (columnId: string, width: number) => {
+    if (viewEdits?.isLocked) return;
     data.markUserWork();
     columnWidths.resize(columnId, width);
   };
-  const fitColumn = (columnId: string) => {
-    data.markUserWork();
-    columnWidths.fit(columnId);
+  const saveWidth = (columnId: string, width: number) => {
+    viewEdits?.change({ type: "resize-column", columnId, width });
+  };
+  const setColumnWidth = (columnId: string, width: number | null) => {
+    if (width === null) return;
+    resizeColumn(columnId, width);
+    saveWidth(columnId, clampColumnWidth(width));
+  };
+  const fitColumn = (columnId: string) => setColumnWidth(columnId, columnWidths.fittedWidth(columnId));
+  /** The user can see the new position, but a screen reader does not know it. */
+  const announcePosition = (name: string, position: number, count: number) =>
+    setAnnouncement(t("bases.editView.position", { name, position, count }));
+  const moveColumn = (columnId: string, before: string | null) => {
+    if (!viewEdits) return;
+    const changed = viewEdits.change({ type: "move-column", columnId, before })?.views?.[viewEdits.index];
+    if (!changed) return;
+    const ids = viewColumnIds(changed);
+    const name = viewEdits.columns.find(({ id }) => id === columnId)?.label ?? "";
+    announcePosition(name, ids.indexOf(columnId) + 1, ids.length);
+  };
+  /** Changes the list of views, and then shows the view at the position `index`. */
+  const changeViews = (edit: ViewEdit, index: number, isSameView: boolean) => {
+    const changed = viewEdits?.change(edit)?.views ?? [];
+    const viewId = viewIds(changed)[index];
+    if (viewId === undefined) return;
+    // The ID of a view contains its name.
+    if (!isSameView) changeView(viewId);
+    else data.runQuery({ viewId, sort: null, search: searchText.trim(), hiddenColumns: [] });
+  };
+  const moveView = (step: number) => {
+    if (!viewEdits) return;
+    const to = viewEdits.index + step;
+    changeViews({ type: "move-view", to }, to, true);
+    announcePosition(viewEdits.view.name, to + 1, viewEdits.views.length);
+  };
+  const answerQuestion = (asked: EditQuestion, name: string) => {
+    if (!viewEdits || !editing) return;
+    const { index } = viewEdits;
+    switch (asked.type) {
+      case "rename-column":
+        editing.change({ type: asked.type, columnId: asked.columnId, name });
+        return;
+      case "add-view": {
+        const added = viewIds(editing.change({ type: asked.type, name })?.views ?? []).at(-1);
+        if (added !== undefined) changeView(added);
+        return;
+      }
+      case "rename-view":
+        return changeViews({ type: asked.type, name }, index, true);
+      case "duplicate-view":
+        return changeViews({ type: asked.type, name }, index + 1, false);
+      case "delete-view":
+        return changeViews({ type: asked.type }, Math.min(index, viewEdits.views.length - 2), false);
+    }
   };
   const toggleGroup = (id: string) => {
     data.markUserWork();
-    setCollapsedGroups((current) => {
-      const next = new Set(current);
-      if (!next.delete(id)) next.add(id);
-      return next;
-    });
+    setCollapsedGroups((current) => toggled(current, id));
   };
   const identityAt = ({ item }: CellPosition) => itemIdentity(items[item], rows, result?.groups ?? null);
   const moveActive = (position: CellPosition) => {
@@ -340,7 +442,7 @@ export function BaseView({
     if (!column) return;
     data.markUserWork();
     // The same text again is not announced, for example for two edits in the same column.
-    setSavedMessage("");
+    setAnnouncement("");
     data.editCell(row.id, column.id, value, previous);
   };
   const refuseEdit = (refusal: EditRefusal, column: BaseColumn, row: BaseRow) => setMessage(describeRefusal(t, refusal, column, row));
@@ -348,7 +450,7 @@ export function BaseView({
     const undone = data.undoEdit();
     if (!undone) return;
     data.markUserWork();
-    setSavedMessage("");
+    setAnnouncement("");
     if (undone.status === "hidden-column") {
       setMessage(t("bases.edit.undoHidden", { column: undone.columnLabel }));
       return;
@@ -370,7 +472,9 @@ export function BaseView({
     if (searchText) changeSearch("");
     focusTable();
   };
-  const isChanged = (query?.sort ?? null) !== null || columnWidths.isChanged || collapsedGroups.size > 0 || hiddenColumns.size > 0;
+  /** In **Edit view**, the changes are in the base. */
+  const isChanged =
+    !isEditView && ((query?.sort ?? null) !== null || columnWidths.isChanged || collapsedGroups.size > 0 || hiddenColumns.size > 0);
   const resetView = () => {
     columnWidths.reset();
     setCollapsedGroups(NO_GROUPS);
@@ -378,25 +482,89 @@ export function BaseView({
     changeQuery({ sort: null, hiddenColumns: [] });
     focusTable();
   };
+  const startEditView = useEffectEvent(() => {
+    // The user must see the settings of the base, and not temporary changes of them.
+    columnWidths.reset();
+    hideColumns(NO_HIDDEN_COLUMNS);
+    if (base) data.runQuery({ viewId: activeViewId, sort: null, search: searchText.trim(), hiddenColumns: [] });
+    setMessage("");
+    focusTable();
+  });
+  const endEditView = useEffectEvent(() => {
+    columnWidths.reset();
+    setEditPanel(null);
+    setColumnMenuOpen(false);
+    setSummaryMenu(null);
+    setQuestion(null);
+    setMessage("");
+    focusTable();
+  });
+  useEffect(() => {
+    if (!isEditView) return;
+    startEditView();
+    return () => endEditView();
+  }, [isEditView]);
 
   const refreshShortcut: KeyboardShortcut = {
     ...BROWSER_SHORTCUTS.REFRESH,
     description: t("bases.actions.refresh"),
     allowInInput: true,
+    // The same key gets a missing edit lock again.
+    enabled: !editing?.canRetry,
     handler: data.refresh,
+  };
+  const editShortcut: KeyboardShortcut = {
+    ...COMMON_SHORTCUTS.EDIT,
+    description: t("bases.editView.start"),
+    enabled: editing?.canStart ?? false,
+    handler: () => editing?.start(),
+  };
+  const retryShortcut: KeyboardShortcut = {
+    ...COMMON_SHORTCUTS.RETRY_EDITING,
+    enabled: editing?.canRetry ?? false,
+    handler: () => editing?.start(),
+  };
+  const leaveShortcut: KeyboardShortcut = {
+    ...COMMON_SHORTCUTS.CLOSE,
+    description: t("bases.editView.leave"),
+    handler: () => (searchOpen ? closeSearch() : editing?.leave()),
   };
   const shortcuts: KeyboardShortcut[] = [
     { ...COMMON_SHORTCUTS.SEARCH, handler: openSearch },
     refreshShortcut,
+    ...(editing && !isEditView ? [editShortcut] : []),
+    ...(editing && isEditView ? [{ ...COMMON_SHORTCUTS.SAVE, allowInInput: true, handler: editing.save }, retryShortcut] : []),
     { ...VIEWER_SHORTCUTS.COMMAND_PALETTE, allowInInput: true, handler: () => setShowCommands(true) },
     { ...BROWSER_SHORTCUTS.SHOW_HELP, handler: () => setShowHelp(true) },
     { ...BROWSER_SHORTCUTS.SHOW_HELP_ALTERNATE, allowInInput: true, handler: () => setShowHelp(true) },
-    { ...COMMON_SHORTCUTS.CLOSE, handler: () => (searchOpen ? closeSearch() : onClose()) },
+    isEditView ? leaveShortcut : { ...COMMON_SHORTCUTS.CLOSE, handler: () => (searchOpen ? closeSearch() : onClose()) },
   ];
   useKeyboardShortcuts({ shortcuts, active: sheetRowId === null });
 
   const groupIds = result?.groups?.map(({ id }) => id) ?? [];
+  const toAction = (shortcut: KeyboardShortcut, icon: ReactNode): ViewerToolbarAction => ({
+    id: shortcut.id,
+    kind: "icon",
+    label: shortcut.description,
+    title: withShortcut(shortcut),
+    icon,
+    disabled: shortcut.enabled === false,
+    onClick: () => shortcut.handler(),
+  });
+  // As in the Markdown viewer, **Save** takes the place of the button that starts the edit.
+  const editAction = editing && !isEditView ? toAction(editShortcut, <Edit />) : null;
+  const saveAction =
+    editing && isEditView
+      ? createSaveToolbarAction({
+          onClick: editing.save,
+          isMobile: isPhone,
+          disabled: !editing.canChange || !editing.isDirty,
+          busy: editing.isSaving,
+        })
+      : null;
   const menuActions: ViewerToolbarAction[] = [
+    ...(editing?.canRetry ? [toAction(retryShortcut, <Refresh />)] : []),
+    ...(isEditView ? [toAction(leaveShortcut, <Logout />)] : []),
     ...(groupIds.length > 0
       ? [
           {
@@ -438,11 +606,81 @@ export function BaseView({
   };
   /** If the table looks for changes by itself, the user does not need a button for this. */
   const showRefresh = hasTable && status?.checkPause === null;
+  const openColumnMenu = (isOpen: boolean) => {
+    if (isOpen && viewEdits) setListedColumns(viewEdits.columns.map(({ id }) => id));
+    setColumnMenuOpen(isOpen);
+  };
+  const openEditPanel = (panel: EditPanel | null) => {
+    if (panel && viewEdits) setListedColumns(viewEdits.columns.map(({ id }) => id));
+    setEditPanel(panel);
+  };
+  const isLocked = viewEdits?.isLocked ?? false;
+  const viewActions: ViewMenuAction[] = viewEdits
+    ? [
+        { id: "add", label: t("bases.editView.views.add"), disabled: isLocked, onClick: () => setQuestion({ type: "add-view" }) },
+        { id: "rename", label: t("bases.editView.views.rename"), disabled: isLocked, onClick: () => setQuestion({ type: "rename-view" }) },
+        {
+          id: "duplicate",
+          label: t("bases.editView.views.duplicate"),
+          disabled: isLocked,
+          onClick: () => setQuestion({ type: "duplicate-view" }),
+        },
+        {
+          id: "up",
+          label: t("bases.editView.views.moveUp"),
+          disabled: isLocked || viewEdits.index === 0,
+          keepOpen: true,
+          onClick: () => moveView(-1),
+        },
+        {
+          id: "down",
+          label: t("bases.editView.views.moveDown"),
+          disabled: isLocked || viewEdits.index === views.length - 1,
+          keepOpen: true,
+          onClick: () => moveView(1),
+        },
+        {
+          id: "delete",
+          label: t("bases.editView.views.delete"),
+          // A base always has a view.
+          disabled: isLocked || views.length === 1,
+          onClick: () => setQuestion({ type: "delete-view" }),
+        },
+      ]
+    : [];
+  const editCommands: ViewerCommand[] = viewEdits
+    ? [
+        ...viewActions
+          .filter(({ disabled }) => !disabled)
+          .map(({ id, label, onClick }) => ({ id: `view-${id}`, title: label, run: onClick })),
+        { id: "sort", title: t("bases.editView.sort"), run: () => openEditPanel("sort") },
+        { id: "group", title: t("bases.editView.group"), run: () => openEditPanel("group") },
+      ]
+    : [];
+  const shownColumnIds = new Set(viewEdits?.columns.map(({ id }) => id));
+  const columnChoices: ColumnChoices = viewEdits
+    ? {
+        columns: viewEdits.options(listedColumns).filter(({ id }) => id !== NAME_COLUMN_ID),
+        isShown: (columnId) => shownColumnIds.has(columnId),
+        disabled: isLocked,
+        onToggle: (columnId) => viewEdits.change({ type: shownColumnIds.has(columnId) ? "hide-column" : "show-column", columnId }),
+      }
+    : {
+        columns: allColumns.slice(1),
+        isShown: (columnId) => !hiddenColumns.has(columnId),
+        onToggle: (columnId) => showColumns(toggled(hiddenColumns, columnId)),
+      };
+  const openColumns = () => (viewEdits && isPhone ? openEditPanel("sort") : openColumnMenu(true));
   const commands: ViewerCommand[] = [
-    ...(base?.views ?? [])
+    ...[editAction, saveAction]
+      .filter((action) => action !== null)
+      .filter(({ disabled }) => !disabled)
+      .map(({ id, label, onClick }) => ({ id, title: label, run: onClick })),
+    ...views
       .filter(({ id }) => id !== activeViewId)
       .map(({ id, name }) => ({ id: `view-${id}`, title: t("bases.openView", { name }), run: inBar(() => changeView(id)) })),
-    ...(allColumns.length > 1 ? [{ id: "columns", title: t("bases.columns"), run: () => setColumnMenuOpen(true) }] : []),
+    ...editCommands,
+    ...(columnChoices.columns.length > 0 ? [{ id: "columns", title: t("bases.columns"), run: openColumns }] : []),
     // The search for "refresh" must show the quick command first.
     { id: refreshShortcut.id, title: refreshShortcut.description, run: data.refresh },
     ...menuActions.map(({ id, label, onClick }) => ({ id, title: label, run: onClick })),
@@ -463,11 +701,32 @@ export function BaseView({
   useEffect(() => {
     if (hasLostRow) setSheetRowId(null);
   }, [hasLostRow]);
-  const cellOf = (request: TableMenuRequest | null) => ({
-    column: columns[request?.position.column ?? -1],
-    row: rows[items[request?.position.item ?? -1] ?? -1],
-  });
+  const rowOf = (request: TableMenuRequest | null) => rows[items[request?.position.item ?? -1] ?? -1];
+  const menuColumnIndex = menu ? columns.findIndex(({ id }) => id === menu.columnId) : -1;
+  const menuColumn = columns[menuColumnIndex];
+  const summaryColumn = viewEdits?.columns.find(({ id }) => id === summaryMenu?.columnId);
+  const currentSummary = viewEdits && summaryColumn ? summaryOf(viewEdits.view, summaryColumn.id) : null;
+  const cellsReadOnly: TableReadOnlyReason | null = isEditView || editing?.isStarting ? "edit-view" : readOnly ? "connection" : null;
+  const isReadOnly = readOnly || Boolean(editing?.isReadOnly);
 
+  function headerEdits({ id, label }: BaseColumn): HeaderEdits | undefined {
+    if (!viewEdits) return;
+    const { columns: viewColumns, view: editedView } = viewEdits;
+    const index = viewColumns.findIndex((column) => column.id === id);
+    const summary = summaryOf(editedView, id);
+    const step = (direction: "left" | "right") => ((direction === "right") === (i18n.dir() === "ltr") ? 1 : -1);
+    const canMove = (direction: "left" | "right") => index + step(direction) > 0 && index + step(direction) < viewColumns.length;
+    return {
+      isLocked: viewEdits.isLocked,
+      summary: summary === null ? t("bases.editView.noSummary") : summaryLabel(t, summary),
+      canMoveLeft: canMove("left"),
+      canMoveRight: canMove("right"),
+      onRename: () => setQuestion({ type: "rename-column", columnId: id, name: label }),
+      onSummary: () => menu && setSummaryMenu({ columnId: id, anchor: menu.anchor }),
+      // The next column after the move. To the end, this is the second one after the current position.
+      onMove: (direction) => moveColumn(id, viewColumns[step(direction) > 0 ? index + 2 : index - 1]?.id ?? null),
+    };
+  }
   function describeProgress({ phase, read, total }: NonNullable<BaseStatus["update"]>): string {
     if (phase !== "reading") return t(`bases.${phase}`);
     return t("bases.reading", { read: formatLocalizedNumber(read), total: formatLocalizedNumber(total) });
@@ -494,6 +753,16 @@ export function BaseView({
     >
       <ViewerControls
         filename={title}
+        filenameAdornment={
+          <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+            {editing?.isDirty && <UnsavedChangesDot color={toolbarText} isMobile={isPhone} />}
+            {isReadOnly && (
+              <ViewerFilenameBadge label={t("settings.connectionDialog.accessMode.readOnlyLabel")} toolbarText={toolbarText} />
+            )}
+          </Box>
+        }
+        phoneStatus={{ readOnly: isReadOnly, unsaved: editing?.isDirty }}
+        reserveSave={editing !== undefined}
         config={{}}
         onClose={onClose}
         toolbarBackground={toolbarBg}
@@ -509,9 +778,15 @@ export function BaseView({
             <Search />
           </IconButton>
         }
-        desktopActions={{ menu: [...menuActions, helpAction] }}
+        desktopActions={{
+          primary: saveAction ?? editAction ?? undefined,
+          // The button keeps the focus after a save.
+          keepPrimaryFocusable: true,
+          menu: [...menuActions, helpAction],
+        }}
         phoneActions={[
           { id: "search", label: t("common.search.action"), icon: <Search />, onClick: openSearch, opens: "find" },
+          ...[editAction, saveAction].filter((action) => action !== null),
           ...menuActions,
         ]}
       />
@@ -532,8 +807,9 @@ export function BaseView({
         {base && activeView && (
           <Box sx={{ display: "flex", minWidth: 0, ...(isPhone && COMPACT_VIEW_NAME_SX) }}>
             <BaseViewMenu
-              views={base.views}
+              views={views}
               activeId={activeViewId}
+              actions={viewActions}
               isPhone={isPhone}
               isTouch={isTouch}
               onChange={changeView}
@@ -620,15 +896,28 @@ export function BaseView({
               onClick={inBar(data.refresh)}
             />
           )}
-          {view && (
+          {viewEdits && (
+            <BaseEditControls
+              edits={viewEdits}
+              open={editPanel}
+              columnChoices={columnChoices}
+              isPhone={isPhone}
+              isTouch={isTouch}
+              onOpenChange={openEditPanel}
+              onClosed={focusTable}
+              onSort={changeSort}
+              onGroup={changeGroup}
+              onMoved={announcePosition}
+            />
+          )}
+          {(viewEdits ? !isPhone : view) && (
             <BaseColumnMenu
-              columns={allColumns}
-              hidden={hiddenColumns}
+              choices={columnChoices}
               open={columnMenuOpen}
               isPhone={isPhone}
               isTouch={isTouch}
-              onOpenChange={setColumnMenuOpen}
-              onChange={changeHiddenColumns}
+              onOpenChange={openColumnMenu}
+              onShowAll={viewEdits ? undefined : () => showColumns(NO_HIDDEN_COLUMNS)}
               onClosed={focusTable}
             />
           )}
@@ -646,7 +935,7 @@ export function BaseView({
         )}
         {/* The table shows the new value, so a visible message for each save is not necessary. */}
         <Box role="status" sx={visuallyHidden}>
-          {savedMessage}
+          {announcement}
         </Box>
         {/* Progress steps are too many to announce. */}
         <Box role="status" sx={visuallyHidden}>
@@ -655,6 +944,7 @@ export function BaseView({
       </Box>
 
       <Box sx={{ position: "relative", flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
+        <ViewerProgress variant="line" message={editing?.isStarting ? t("viewer.text.acquiring") : null} />
         {view && result && (
           <BaseTable
             ref={tableRef}
@@ -678,7 +968,8 @@ export function BaseView({
             failedCells={failedCells}
             active={active}
             opensRowOnTap={isPhone}
-            readOnly={readOnly}
+            readOnly={cellsReadOnly}
+            editsView={viewEdits !== null}
             tags={status?.tags ?? []}
             findFiles={findFiles}
             initialScroll={initial?.scroll ?? START}
@@ -686,7 +977,7 @@ export function BaseView({
               scroll.current = position;
             }}
             onActiveChange={moveActive}
-            onSort={(columnId, add) => changeQuery({ sort: nextSort(shownSort, columnId, add) })}
+            onSort={(columnId, add) => changeSort(nextSort(shownSort, columnId, add))}
             onToggleGroup={toggleGroup}
             onOpenFile={openFileFrom}
             onShowRow={(row) => setSheetRowId(row.id)}
@@ -694,10 +985,12 @@ export function BaseView({
             onEdit={(row, index, value, previous) => editCell(row, columns[index], value, previous)}
             onEditRefused={refuseEdit}
             onChooseType={setTypeMenu}
-            onUndo={undoEdit}
+            onUndo={isEditView ? () => setMessage(t("bases.edit.readOnlyEditView")) : undoEdit}
             onResize={resizeColumn}
+            onResizeEnd={saveWidth}
+            onMoveColumn={moveColumn}
             onFitColumn={fitColumn}
-            onMenu={setMenu}
+            onMenu={(request) => setMenu({ ...request, columnId: columns[request.position.column]?.id })}
           />
         )}
         {!view && data.problem && (
@@ -728,31 +1021,56 @@ export function BaseView({
 
       <BaseTableMenu
         request={menu}
-        {...cellOf(menu)}
+        isNameColumn={menuColumnIndex === 0}
+        column={menuColumn}
+        row={rowOf(menu)}
         sort={shownSort}
-        width={widths[menu?.position.column ?? -1] ?? 0}
-        readOnly={readOnly}
+        width={widths[menuColumnIndex] ?? 0}
+        readOnly={cellsReadOnly}
+        edits={menuColumn && headerEdits(menuColumn)}
         onClose={() => setMenu(null)}
-        onSort={(sort) => changeQuery({ sort })}
+        onSort={changeSort}
         onFit={fitColumn}
-        onResize={resizeColumn}
-        onHide={(columnId) => changeHiddenColumns(new Set([...hiddenColumns, columnId]))}
+        onResize={setColumnWidth}
+        onHide={hideColumn}
         onOpenRow={(row) => onOpenNote(row.id)}
         onCopy={(row, index) => void navigator.clipboard?.writeText(cellText(t, format, row.cells[index] ?? null))}
         onEdit={(position) => tableRef.current?.startEditing(position)}
       />
       <CellTypeMenu
         anchor={typeMenu?.anchor}
-        column={cellOf(typeMenu).column?.label ?? ""}
+        column={columns[typeMenu?.position.column ?? -1]?.label ?? ""}
         onClose={() => setTypeMenu(null)}
         onChoose={(type) => typeMenu && tableRef.current?.startEditing(typeMenu.position, type)}
       />
+      {viewEdits && (
+        <>
+          <SummaryMenu
+            anchor={summaryColumn && summaryMenu?.anchor}
+            column={summaryColumn?.label ?? ""}
+            choices={summaryChoices(viewEdits.base, summaryColumn?.type ?? null, currentSummary).map((name) => ({
+              name,
+              label: summaryLabel(t, name),
+            }))}
+            current={currentSummary}
+            onClose={() => setSummaryMenu(null)}
+            onChoose={(summary) => summaryColumn && viewEdits.change({ type: "summary", columnId: summaryColumn.id, summary })}
+          />
+          <BaseEditDialogs
+            question={question}
+            edits={viewEdits}
+            onClose={() => setQuestion(null)}
+            onClosed={focusTable}
+            onAnswer={answerQuestion}
+          />
+        </>
+      )}
       <BaseRowSheet
         row={sheetRow}
         rows={data.rows}
         columns={allColumns}
         failedCells={failedCells}
-        readOnly={readOnly}
+        readOnly={cellsReadOnly}
         tags={status?.tags ?? []}
         findFiles={findFiles}
         format={format}
@@ -767,7 +1085,7 @@ export function BaseView({
       <KeyboardShortcutsHelp
         open={showHelp}
         onClose={() => setShowHelp(false)}
-        shortcuts={[...shortcuts, ...HELP_SHORTCUTS]}
+        shortcuts={[...shortcuts, ...HELP_SHORTCUTS.filter(({ helpGroup }) => !isEditView || helpGroup !== CELL_EDITING)]}
         title={t("keyboardShortcutsHelp.titles.baseViewer")}
         container={viewerFullscreenContainer}
       />
@@ -775,6 +1093,8 @@ export function BaseView({
   );
 }
 
+/** These keys do nothing in **Edit view**. */
+const CELL_EDITING: ShortcutHelpGroup = "editing";
 /** The table handles these keys itself. */
 const HELP_SHORTCUTS: readonly KeyboardShortcut[] = Object.values(BASE_TABLE_SHORTCUTS).map((shortcut) => ({
   ...shortcut,

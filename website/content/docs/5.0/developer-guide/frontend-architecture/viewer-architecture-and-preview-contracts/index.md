@@ -85,6 +85,17 @@ Acquisition uses an activation generation to release obsolete results. Confirmed
 
 Text and Markdown saves pass `reacquireExpiredLock: false`; they must not silently reacquire an expired lock and overwrite a changed file. Save acknowledges only the captured revision, preserving newer edits as dirty. The routed leave guard protects dirty navigation and pending operations. Text Close goes directly to the file list, and Discard commits a clean state before navigation so the guard doesn't prompt twice.
 
+The Text editor, the Markdown editor, and **Edit view** of a base share this code:
+
+| Path in `frontend/src/` | Responsibility |
+|---|---|
+| `components/Viewer/useViewerEditLock.ts` | Keeps and releases the lock, reports why the file is read-only, and tries one time to get an expired lock again |
+| `components/Viewer/ViewerEditDialogs.tsx` | Questions about unsaved changes and about a changed file, and the dot for unsaved changes |
+| `components/Viewer/saveUnlessChanged.ts`, `components/Viewer/useOutsideFileChanges.ts` | See [Changes by Other Programs](#changes-by-other-programs) |
+| `hooks/useRoutedViewerEditing.ts` | Connects the edit mode with the address, and blocks navigation |
+
+Each editor gets the lock itself, because it must read its text at the same time. If you change the rules for locks or saves, change them in this shared code, and run the tests of all three. [Obsidian Bases](../../cross-cutting-systems/obsidian-bases/#edit-view) describes what is different for a base.
+
 Save from a valid active session can recreate a file deleted at the original path. Failed writes retain the draft. The dynamic host mounts one viewer, not a hidden candidate alongside the current document. Each viewer owns its load and error state; the image gallery reuses only its own local cache.
 
 A Markdown document from a link, or from Back and Forward, is loaded before the viewer changes. `useWorkspaceNavigation.ts` passes it as `initialDocument`. Thus, the previous document stays visible until the new one is complete. If this load fails, the new viewer loads the text again and owns the error.

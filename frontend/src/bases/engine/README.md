@@ -34,7 +34,8 @@ There is no automatic update. To take over a later change, compare that change w
 | Names of properties can differ in upper and lower case, but not in `file.hasProperty()`   | As in Obsidian. The exact name goes first        |
 | The host gives the tags of the properties, too, for `file.tags` and `file.hasTag()`       | Obsidian ignores invalid tags there              |
 
-Not copied: the code that writes and edits `.base` files, the filter builder, and the search. Sambee searches in the text
+Not copied: the code that writes and edits `.base` files, the filter builder, and the search. The original writes the
+complete file again and loses all comments, so Sambee has its own code in `bases/editBase.ts`. It searches in the text
 that the table shows.
 
 The fixtures do not contain the vault of the original author.

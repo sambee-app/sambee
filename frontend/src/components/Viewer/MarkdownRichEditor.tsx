@@ -3,7 +3,7 @@ import { EditorSelection, type EditorState } from "@codemirror/state";
 import { EditorView, type ViewUpdate } from "@codemirror/view";
 import { insertEmptyMarkdownTable } from "codemirror-markdown-tables";
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { TextChange } from "../../bases/notes/editProperties";
+import type { TextChange } from "../../bases/yamlText";
 import { DRAFT_TRANSITION_FLUSH_MS } from "../../services/draftCheckpoint";
 import { error as logError } from "../../services/logger";
 import { createMarkdownEditNormalization } from "../../utils/markdownCodePreparation";

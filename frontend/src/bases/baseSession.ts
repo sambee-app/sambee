@@ -1,5 +1,6 @@
 import { findEntry, type RawValue, sameRawValue, toRawValue, UnsavedProperties } from "./baseEdits";
-import { type ArrangedView, BaseEvaluation, toSortKeys, type ViewRows } from "./baseEvaluation";
+import { type ArrangedView, BaseEvaluation, type ViewRows } from "./baseEvaluation";
+import { namedViews, toSortKeys, viewIds } from "./baseProperties";
 import { CheckPause } from "./checkPause";
 import { BaseFileError, parseBase } from "./engine/format/file";
 import type { Base, BaseView } from "./engine/query/base";
@@ -103,16 +104,6 @@ const isEditedProperty = (id: string): boolean => splitPropertyId(id).source ===
 const isUpdating = ({ phase }: NoteIndexState): boolean => phase === "waiting" || phase === "listing" || phase === "reading";
 const sameJson = (left: unknown, right: unknown): boolean => JSON.stringify(left) === JSON.stringify(right);
 
-/** Views can have the same name, and their position can change. */
-function viewIds(views: readonly BaseView[]): string[] {
-  const counts = new Map<string, number>();
-  return views.map(({ name }) => {
-    const count = (counts.get(name) ?? 0) + 1;
-    counts.set(name, count);
-    return count === 1 ? name : `${name}\n${count}`;
-  });
-}
-
 /** One open base in the worker. It answers queries from the notes in memory, and it never reads or writes files. */
 export class BaseSession {
   private base: Base | null = null;
@@ -212,6 +203,25 @@ export class BaseSession {
     return this.notes ? suggestFiles(this.notes.files.keys(), this.notes.scope, text, parentFolder(rowId)) : [];
   }
 
+  /** The names of all note properties. The ones that most notes of the shown view have come first. */
+  propertyNames(): readonly string[] {
+    const shown = new Set(this.shown?.data.rows.map(({ id }) => id));
+    const names = new Map<string, { name: string; shown: number; all: number }>();
+    for (const [path, { note }] of this.notes?.records ?? []) {
+      if (note?.properties.status !== "valid") continue;
+      for (const { name } of note.properties.entries) {
+        const key = name.toLowerCase();
+        const entry = names.get(key) ?? { name, shown: 0, all: 0 };
+        entry.all += 1;
+        if (shown.has(path)) entry.shown += 1;
+        names.set(key, entry);
+      }
+    }
+    return [...names.values()]
+      .sort((left, right) => right.shown - left.shown || right.all - left.all || left.name.localeCompare(right.name))
+      .map(({ name }) => name);
+  }
+
   handle(request: BaseSessionRequest): void {
     try {
       switch (request.type) {
@@ -277,9 +287,7 @@ export class BaseSession {
 
   private sendBase(): void {
     if (!this.base || !this.notes) return;
-    const views = this.base.views ?? [];
-    const ids = viewIds(views);
-    const message = { scope: this.notes.scope, views: views.map(({ name }, index) => ({ id: ids[index] ?? name, name })) };
+    const message = { scope: this.notes.scope, views: namedViews(this.base) };
     const sent = JSON.stringify(message);
     if (sent !== this.sentBase) {
       this.sentBase = sent;

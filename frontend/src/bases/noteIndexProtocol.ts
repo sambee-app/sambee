@@ -32,6 +32,8 @@ export interface NoteIndexQueries {
   "suggest-files": { request: NoteLocation & { text: string }; answer: readonly FileSuggestion[] | null };
   /** Files for a link in a cell. The base can also belong to a folder without a vault. */
   "suggest-base-files": { request: { baseId: number; rowId: string; text: string }; answer: readonly FileSuggestion[] | null };
+  /** The names of the properties that a base can show, with the most common ones first. */
+  "base-property-names": { request: { baseId: number }; answer: readonly string[] | null };
 }
 
 export type NoteIndexQuery = {

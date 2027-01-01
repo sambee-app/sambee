@@ -1,14 +1,20 @@
-import { useEffect, useRef, useState } from "react";
-import type { BlockedTransition, ViewerNavigation } from "../../hooks/useRoutedViewerEditing";
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { BlockedTransition, ViewerLeaveGuard, ViewerNavigation } from "../../hooks/useRoutedViewerEditing";
 import type { NotesBaseSource } from "../notesBaseSource";
 
 /**
  * Leaves the base only after all saves ended, because a value that is not in a note would be lost. If a save failed, the
  * user must decide. `failedCount` is the number of these cells, or 0 if there is no question.
+ *
+ * The viewer can have only one guard. So **Edit view** adds its guard with `onEditGuardChange`, and this one asks it first.
  */
 export function useUnsavedCellsGuard(source: NotesBaseSource, onGuardChange: ViewerNavigation["onGuardChange"] | undefined) {
   const [failedCount, setFailedCount] = useState(0);
   const transition = useRef<BlockedTransition | null>(null);
+  const editGuard = useRef<ViewerLeaveGuard | null>(null);
+  const onEditGuardChange = useCallback((guard: ViewerLeaveGuard | null) => {
+    editGuard.current = guard;
+  }, []);
 
   useEffect(() => {
     if (!onGuardChange) return;
@@ -24,7 +30,14 @@ export function useUnsavedCellsGuard(source: NotesBaseSource, onGuardChange: Vie
       transition.current = null;
       requested.proceed();
     };
-    onGuardChange({ shouldBlock: () => source.hasUnsavedCells, requestLeave: (requested) => void leave(requested) });
+    onGuardChange({
+      shouldBlock: () => Boolean(editGuard.current?.shouldBlock()) || source.hasUnsavedCells,
+      requestLeave: (requested) => {
+        const leaveCells = () => void leave(requested);
+        if (editGuard.current?.shouldBlock()) editGuard.current.requestLeave({ proceed: leaveCells, reset: requested.reset });
+        else leaveCells();
+      },
+    });
     return () => {
       transition.current = null;
       onGuardChange(null);
@@ -46,6 +59,7 @@ export function useUnsavedCellsGuard(source: NotesBaseSource, onGuardChange: Vie
   };
   return {
     failedCount,
+    onEditGuardChange,
     stay: answer(({ reset }) => reset()),
     discardAndLeave: answer(({ proceed }) => {
       source.discardFailedEdits();

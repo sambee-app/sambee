@@ -36,6 +36,10 @@ export class NotesBaseSource implements BaseDataSource {
   private loading: AbortController | null = null;
   private base: BaseMessage | null = null;
   private status: StatusMessage | null = null;
+  /** The text that the table shows. */
+  private text: string | null = null;
+  /** The user changes the base now, so `text` is not in the file yet. */
+  private isDraft = false;
   /** Edits by request ID. The worker did not answer them yet, so their saves do not exist yet. */
   private readonly unanswered = new Map<number, CellEdit>();
   private readonly waitingForAnswer: (() => void)[] = [];
@@ -115,6 +119,24 @@ export class NotesBaseSource implements BaseDataSource {
     }
   }
 
+  /** Shows a base that is not saved yet. Until `endDraft`, the file is not read. */
+  showDraft(text: string): void {
+    this.isDraft = true;
+    this.showText(text);
+  }
+
+  /** `saved` is the content of the file. */
+  endDraft(saved: string): void {
+    this.isDraft = false;
+    this.showText(saved);
+  }
+
+  /** The names of the properties in the notes, with the most common ones first. */
+  async propertyNames(): Promise<readonly string[]> {
+    if (this.baseId === null) return [];
+    return (await noteIndexClient.query("base-property-names", { baseId: this.baseId })) ?? [];
+  }
+
   restart(): void {
     this.close();
     noteIndexClient.restartIfSilent();
@@ -176,6 +198,17 @@ export class NotesBaseSource implements BaseDataSource {
     return status ? status.checkPause === null && status.problem === null : false;
   }
 
+  private showText(text: string): void {
+    if (this.text === text) return;
+    this.text = text;
+    if (this.baseId !== null) this.openBase(this.baseId, text, "none");
+  }
+
+  private openBase(baseId: number, text: string, update: NoteUpdate): void {
+    const { unsaved } = this.saves;
+    noteIndexClient.openBase(baseId, { ...this.location, text, locale: getCurrentRegionalLocale(), update, unsaved });
+  }
+
   /** Reads the base file, because another program or the user can change it, and then updates the notes. */
   private async load(update: NoteUpdate): Promise<void> {
     const { connectionId, path } = this.location;
@@ -183,22 +216,27 @@ export class NotesBaseSource implements BaseDataSource {
     const loading = new AbortController();
     this.loading = loading;
     const { signal } = loading;
-    let text: string;
-    try {
-      ({ text } = await readViewerText(connectionId, path, { signal }, this.registry));
-    } catch (error) {
-      if (signal.aborted) return;
-      logger.warn("A base could not be read.", { error }, LOG_COMPONENT);
-      this.publish({ type: "failed", requestId: null, problem: toFileProblem(error, path) });
-      return;
+    const before = this.text;
+    let text = before;
+    if (!this.isDraft) {
+      try {
+        ({ text } = await readViewerText(connectionId, path, { signal }, this.registry));
+      } catch (error) {
+        if (signal.aborted) return;
+        logger.warn("A base could not be read.", { error }, LOG_COMPONENT);
+        this.publish({ type: "failed", requestId: null, problem: toFileProblem(error, path) });
+        return;
+      }
+      if (signal.aborted || this.disposed) return;
+      // The user changed or saved the base in the meantime, so this text is newer than the one from the file.
+      if (this.text !== before) ({ text } = this);
     }
-    if (signal.aborted || this.disposed) return;
+    this.text = text;
     this.baseId ??= noteIndexClient.addBase({
       onResponse: (response) => this.receive(response),
       onStopped: (problem) => this.stopped(problem),
     });
-    const { unsaved } = this.saves;
-    noteIndexClient.openBase(this.baseId, { connectionId, path, text, locale: getCurrentRegionalLocale(), update, unsaved });
+    this.openBase(this.baseId, text ?? "", update);
   }
 
   private receive(response: WorkerResponse): void {

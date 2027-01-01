@@ -8,6 +8,7 @@ import { BASE_TABLE } from "./tableConstants";
 
 const LAYER = { STICKY_COLUMN: 1, EDITOR: 2, STICKY_GROUP: 3, STICKY_ROW: 4, HEADER: 5 } as const;
 const ACTIVE_OUTLINE_PX = 2;
+const MOVE_TARGET_PX = 4;
 const TINT_OPACITY = { light: { hover: 0.04, active: 0.07 }, dark: { hover: 0.06, active: 0.1 } } as const;
 const VERTICAL_BORDER_OPACITY = 0.4;
 /** Paints a transparent color on the opaque background. Sticky cells must hide the cells below them. */
@@ -163,6 +164,17 @@ export function getBaseTableStyles(theme: Theme, themeConfig: ThemeConfig): Syst
       "&::after": { content: '""', position: "absolute", insetBlock: 6, insetInlineEnd: 0, width: 2 },
     },
     "& .base-resizing::after": { backgroundColor: accent },
+    "&.base-moving, &.base-moving .base-header .base-cell": { cursor: "grabbing" },
+    "& .base-cell-moving": { opacity: 0.5 },
+    // The border is also visible with forced colors.
+    "& .base-move-target": {
+      position: "absolute",
+      top: 0,
+      zIndex: LAYER.STICKY_COLUMN + 1,
+      borderInlineStart: `${MOVE_TARGET_PX}px solid ${accent}`,
+      marginInlineStart: `-${MOVE_TARGET_PX / 2}px`,
+      pointerEvents: "none",
+    },
 
     "& .base-text": { minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" },
     "& .base-cell.base-summary": {

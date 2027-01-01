@@ -1,14 +1,6 @@
 import { describe, expect, it } from "vitest";
-import {
-  addAlias,
-  addProperty,
-  addTag,
-  applyTextChange,
-  type PropertyEdit,
-  readPropertySource,
-  restoreProperty,
-  setProperty,
-} from "../editProperties";
+import { applyTextChange } from "../../yamlText";
+import { addAlias, addProperty, addTag, type PropertyEdit, readPropertySource, restoreProperty, setProperty } from "../editProperties";
 import { readProperties } from "../properties";
 
 function apply(source: string, edit: PropertyEdit): string {

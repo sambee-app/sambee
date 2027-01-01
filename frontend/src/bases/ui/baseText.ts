@@ -9,7 +9,7 @@ import type { UnsavedEdit } from "./useBaseData";
 
 /** Texts of the table. All of them name the note, the column, or the setting, so that the user knows what to do. */
 
-const FACT_COLUMNS = [
+export const FACT_COLUMNS = [
   "name",
   "file",
   "basename",
@@ -83,6 +83,8 @@ export function describeRefusal(t: TFunction, refusal: EditRefusal, column: Base
   switch (refusal.kind) {
     case "connection":
       return t("bases.edit.readOnlyConnection");
+    case "edit-view":
+      return t("bases.edit.readOnlyEditView");
     case "formula":
       return t("bases.edit.readOnlyFormula", { column: column.label });
     case "file":

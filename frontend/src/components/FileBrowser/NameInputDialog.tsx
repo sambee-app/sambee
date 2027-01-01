@@ -6,8 +6,8 @@
  * Name Input Dialog
  * =================
  *
- * Shared modal dialog for entering a file or directory name.
- * Used as the base for both the Rename dialog and the Create Item dialog.
+ * Shared modal dialog for entering a name. By default, this is the name of a file or directory.
+ * Used as the base for the Rename dialog, the Create Item dialog, and the names in a base.
  *
  * Features:
  * - Text field with optional initial value and auto-select range
@@ -46,13 +46,13 @@ interface NameInputDialogProps {
   /** Label for the submit button (e.g. "Rename", "Create") */
   submitLabel: string;
   /** Label for the submit button while in progress (e.g. "Renaming…", "Creating…") */
-  submittingLabel: string;
+  submittingLabel?: string;
   /** Optional content that replaces the form during an active operation. */
   submittingContent?: React.ReactNode;
   /** Read-only operation context shown above the editable field. */
   operationContext?: React.ReactNode;
   /** Whether an operation is in progress */
-  isSubmitting: boolean;
+  isSubmitting?: boolean;
   /** Whether cancellation of an active operation is in progress. */
   isCancelling?: boolean;
   /** Called when the user cancels */
@@ -65,8 +65,14 @@ interface NameInputDialogProps {
   onConfirm: (name: string) => void;
   /** Error message from the API */
   apiError?: string | null;
+  /** Text below the field. An error message replaces it. */
+  helperText?: string;
+  /** Changes the text before the validation. The default is for the names of files. */
+  normalize?: (value: string) => string;
+  /** Returns an error message, or null if the name is valid. The default is for the names of files. */
+  validate?: (name: string) => string | null;
   /**
-   * Custom validation function. Receives the trimmed name and returns
+   * Custom validation function. Receives the normalized name and returns
    * an error message string or null if valid. Called in addition to
    * the base validation (empty, invalid chars, etc.).
    */
@@ -80,6 +86,8 @@ interface NameInputDialogProps {
   disableRestoreFocus?: boolean;
   /** Called after the dialog's close transition completes. */
   onTransitionExited?: () => void;
+  /** Parent element, for example for the full-screen mode of a viewer. */
+  container?: React.ComponentProps<typeof ResponsiveDialogShell>["container"];
 }
 
 // ============================================================================
@@ -96,17 +104,21 @@ const NameInputDialog: React.FC<NameInputDialogProps> = ({
   submittingLabel,
   submittingContent,
   operationContext,
-  isSubmitting,
+  isSubmitting = false,
   isCancelling = false,
   onClose,
   onCancelSubmitting,
   cancelSubmittingLabel,
   onConfirm,
   apiError,
+  helperText,
+  normalize = canonicalizeItemName,
+  validate = validateItemName,
   extraValidate,
   autoSelectRange,
   disableRestoreFocus,
   onTransitionExited,
+  container,
 }) => {
   const inputRef = useRef<HTMLInputElement>(null);
   const cancelSubmittingRef = useRef<HTMLButtonElement>(null);
@@ -176,10 +188,10 @@ const NameInputDialog: React.FC<NameInputDialogProps> = ({
   // handleSubmit
   //
   const handleSubmit = useCallback(() => {
-    const canonicalName = canonicalizeItemName(value);
+    const canonicalName = normalize(value);
 
     // Run base validation
-    const baseError = validateItemName(canonicalName);
+    const baseError = validate(canonicalName);
     if (baseError) {
       setValidationError(baseError);
       return;
@@ -195,7 +207,7 @@ const NameInputDialog: React.FC<NameInputDialogProps> = ({
     }
 
     onConfirm(canonicalName);
-  }, [value, extraValidate, onConfirm]);
+  }, [value, normalize, validate, extraValidate, onConfirm]);
 
   //
   // handleKeyDown
@@ -228,7 +240,7 @@ const NameInputDialog: React.FC<NameInputDialogProps> = ({
               onKeyDown={handleKeyDown}
               disabled={isSubmitting}
               error={hasError}
-              helperText={validationError}
+              helperText={validationError ?? helperText}
               variant="outlined"
               {...FILENAME_FIELD_PROPS}
               slotProps={{ htmlInput: FILENAME_INPUT_PROPS }}
@@ -248,6 +260,7 @@ const NameInputDialog: React.FC<NameInputDialogProps> = ({
       disableRestoreFocus={disableRestoreFocus}
       onEscape={isSubmitting && onCancelSubmitting ? onCancelSubmitting : undefined}
       onTransitionExited={onTransitionExited}
+      container={container}
       title={title}
       description={description}
       actionNotice={<DialogNotice message={showApiError ? apiError : null} testId="name-input-api-error" />}

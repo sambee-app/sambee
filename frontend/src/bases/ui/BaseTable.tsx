@@ -47,10 +47,12 @@ import {
   isGroupItem,
   shownType,
   type TableItems,
+  type TableReadOnlyReason,
   type TextMeasurer,
   toggledCheckbox,
 } from "./tableModel";
 import { getBaseTableStyles } from "./tableStyles";
+import { useColumnMove } from "./useColumnMove";
 
 export interface CellPosition {
   /** Position in the table items, or `HEADER_ITEM`. */
@@ -101,8 +103,10 @@ export interface BaseTableProps {
   active: CellPosition;
   /** Tapping a row opens its details instead of selecting a cell. */
   opensRowOnTap: boolean;
-  /** The user cannot write to the connection. */
-  readOnly: boolean;
+  /** Why the user cannot change the cells. */
+  readOnly: TableReadOnlyReason | null;
+  /** **Edit view**: a click on a header opens its menu, and the user can drag it to another position. */
+  editsView: boolean;
   /** For suggestions in cells. */
   tags: readonly TagCount[];
   findFiles: (rowId: string, text: string) => Promise<readonly LinkValue[]>;
@@ -124,6 +128,10 @@ export interface BaseTableProps {
   onChooseType: (request: TableMenuRequest) => void;
   onUndo: () => void;
   onResize: (columnId: string, width: number) => void;
+  /** The user released the edge of the column. */
+  onResizeEnd: (columnId: string, width: number) => void;
+  /** `before` is the next column after the move. `null` moves the column to the end. */
+  onMoveColumn: (columnId: string, before: string | null) => void;
   onFitColumn: (columnId: string) => void;
   onMenu: (request: TableMenuRequest) => void;
 }
@@ -183,7 +191,7 @@ interface BodyRowProps {
   activeColumn: number | null;
   editing: EditingState | null;
   failedCells: ReadonlyMap<string, unknown>;
-  readOnly: boolean;
+  readOnly: TableReadOnlyReason | null;
   search: string;
   format: CellFormatter;
   measure: TextMeasurer;
@@ -354,6 +362,7 @@ export const BaseTable = forwardRef<BaseTableHandle, BaseTableProps>(function Ba
     active,
     opensRowOnTap,
     readOnly,
+    editsView,
     initialScroll,
     onEditingChange,
   } = props;
@@ -534,12 +543,15 @@ export const BaseTable = forwardRef<BaseTableHandle, BaseTableProps>(function Ba
   };
   const isGroupAt = (item: number) => item >= 0 && isGroupItem(items[item] ?? 0);
 
+  /** `add` keeps the other sort keys. */
+  const activateHeader = (position: CellPosition, add: boolean) => {
+    const column = columns[position.column];
+    if (editsView && !add) openMenuAtCell(position);
+    else if (column) props.onSort(column.id, add);
+  };
+
   const activate = (position: CellPosition) => {
-    if (position.item === HEADER_ITEM) {
-      const column = columns[position.column];
-      if (column) props.onSort(column.id, false);
-      return;
-    }
+    if (position.item === HEADER_ITEM) return activateHeader(position, false);
     if (isGroupAt(position.item)) return toggleGroup(position.item);
     const row = rowAt(position.item);
     if (!row) return;
@@ -594,7 +606,7 @@ export const BaseTable = forwardRef<BaseTableHandle, BaseTableProps>(function Ba
       [keys.PAGE_DOWN, () => moveTo(item + pageItems, column)],
       [keys.PAGE_UP, () => moveTo(Math.max(item - pageItems, 0), column)],
       [keys.OPEN, () => activate(active)],
-      [keys.ADD_SORT, () => item === HEADER_ITEM && columns[column] && props.onSort(columns[column].id, true)],
+      [keys.ADD_SORT, () => item === HEADER_ITEM && activateHeader(active, true)],
       [keys.EDIT_CELL, () => startEditing(active)],
       [keys.TOGGLE_CHECKBOX, () => (isGroupAt(item) ? toggleGroup(item) : isCheckboxAt(active) && startEditing(active))],
       [keys.UNDO_EDIT, props.onUndo],
@@ -612,9 +624,8 @@ export const BaseTable = forwardRef<BaseTableHandle, BaseTableProps>(function Ba
     const position = closestCell(event.target);
     if (!position || (editing && editedItem === position.item && editing.column === position.column)) return;
     if (position.item === HEADER_ITEM) {
-      const column = columns[position.column];
       props.onActiveChange(position);
-      if (column) props.onSort(column.id, event.shiftKey);
+      activateHeader(position, event.shiftKey);
       return;
     }
     if (isGroupAt(position.item)) {
@@ -663,7 +674,15 @@ export const BaseTable = forwardRef<BaseTableHandle, BaseTableProps>(function Ba
     text.dataset["cutTitle"] = "true";
   };
 
-  const resize = useColumnResize(isRtl, props.onResize);
+  const resize = useColumnResize(isRtl, props.onResize, props.onResizeEnd);
+  const { move, start: startMove } = useColumnMove({
+    enabled: editsView,
+    isRtl,
+    grid: gridRef,
+    columns,
+    widths,
+    onMove: props.onMoveColumn,
+  });
 
   const rowCount = items.length + 1 + (hasSummaries ? 1 : 0);
   const virtualRows = rowVirtualizer.getVirtualItems();
@@ -679,7 +698,7 @@ export const BaseTable = forwardRef<BaseTableHandle, BaseTableProps>(function Ba
       aria-rowcount={rowCount}
       aria-colcount={columns.length}
       aria-activedescendant={active.item === HEADER_ITEM ? `${id}-header-${active.column}` : items.length > 0 ? cellId(active) : undefined}
-      className={opensRowOnTap ? "base-compact" : undefined}
+      className={[opensRowOnTap && "base-compact", move && "base-moving"].filter(Boolean).join(" ") || undefined}
       sx={styles}
       style={{ "--base-lines": lines } as CSSProperties}
       onKeyDown={handleKeyDown}
@@ -703,10 +722,17 @@ export const BaseTable = forwardRef<BaseTableHandle, BaseTableProps>(function Ba
               role="columnheader"
               aria-colindex={index + 1}
               aria-sort={sortKey ? (sortKey.descending ? "descending" : "ascending") : undefined}
+              aria-haspopup={editsView ? "menu" : undefined}
               data-item={HEADER_ITEM}
               data-column={index}
-              className={cellClass(column, index, active.item === HEADER_ITEM && active.column === index && "base-cell-active")}
+              className={cellClass(
+                column,
+                index,
+                active.item === HEADER_ITEM && active.column === index && "base-cell-active",
+                move?.columnId === column.id && "base-cell-moving"
+              )}
               style={style}
+              onPointerDown={(event) => startMove(event, index)}
             >
               <span className="base-heading">
                 <ColumnIcon column={column} />
@@ -735,6 +761,13 @@ export const BaseTable = forwardRef<BaseTableHandle, BaseTableProps>(function Ba
             </div>
           );
         })}
+        {move && (
+          <div
+            className="base-move-target"
+            style={{ insetInlineStart: move.target, height: gridRef.current?.clientHeight }}
+            aria-hidden="true"
+          />
+        )}
       </div>
 
       <div className="base-body" role="rowgroup" style={{ height: rowVirtualizer.getTotalSize(), width: totalWidth }}>
@@ -842,7 +875,7 @@ export const BaseTable = forwardRef<BaseTableHandle, BaseTableProps>(function Ba
   );
 });
 
-function useColumnResize(isRtl: boolean, onResize: (columnId: string, width: number) => void) {
+function useColumnResize(isRtl: boolean, onResize: BaseTableProps["onResize"], onEnd: BaseTableProps["onResizeEnd"]) {
   const [columnId, setColumnId] = useState<string | null>(null);
   const start = (event: PointerEvent<HTMLElement>, id: string, startWidth: number) => {
     if (event.button !== 0) return;
@@ -852,15 +885,18 @@ function useColumnResize(isRtl: boolean, onResize: (columnId: string, width: num
     const startX = event.clientX;
     handle.setPointerCapture(event.pointerId);
     setColumnId(id);
+    let width: number | null = null;
     const move = (moved: globalThis.PointerEvent) => {
       const distance = (moved.clientX - startX) * (isRtl ? -1 : 1);
-      onResize(id, clampColumnWidth(startWidth + distance));
+      width = clampColumnWidth(startWidth + distance);
+      onResize(id, width);
     };
     const stop = () => {
       handle.removeEventListener("pointermove", move);
       handle.removeEventListener("pointerup", stop);
       handle.removeEventListener("pointercancel", stop);
       setColumnId(null);
+      if (width !== null) onEnd(id, width);
     };
     handle.addEventListener("pointermove", move);
     handle.addEventListener("pointerup", stop);

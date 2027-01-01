@@ -258,6 +258,39 @@ it("gives a new worker the values that are not saved, and opens the base again f
   expect(openedBases().at(-1)?.base.unsaved).toEqual([{ ...CELL, value: "Done" }]);
 });
 
+it("shows the unsaved base until the user saves it or gives it up, and does not read the file again", async () => {
+  await openBase();
+  const shown = () => openedBases().at(-1)?.base;
+  source.showDraft("views: [draft]");
+  expect(shown()).toMatchObject({ text: "views: [draft]", update: "none" });
+
+  worker.readText.mockClear();
+  source.post({ type: "check" });
+  await nextTasks();
+  expect(shown()).toMatchObject({ text: "views: [draft]", update: "changed" });
+  expect(worker.readText).not.toHaveBeenCalled();
+
+  source.endDraft("views: []");
+  expect(shown()).toMatchObject({ text: "views: []", update: "none" });
+  source.post({ type: "check" });
+  await nextTasks();
+  expect(worker.readText).toHaveBeenCalledOnce();
+});
+
+it("does not show an older text of the file if the user saved the base while it was read", async () => {
+  await openBase();
+  source.showDraft("views: [saved]");
+  source.endDraft("views: [saved]");
+  let endRead = (_file: { text: string }) => {};
+  worker.readText.mockReturnValue(new Promise((resolve) => (endRead = resolve)));
+  source.post({ type: "check" });
+  source.showDraft("views: [newer]");
+  source.endDraft("views: [newer]");
+  endRead({ text: "views: [saved]" });
+  await nextTasks();
+  expect(openedBases().at(-1)?.base).toMatchObject({ text: "views: [newer]", update: "changed" });
+});
+
 it("suggests files as links", async () => {
   await openBase();
   expect(await source.suggestFiles("Vault/A.md", "b")).toEqual([{ type: "link", text: "B", target: "Vault/B.md" }]);

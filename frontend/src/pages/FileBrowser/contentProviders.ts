@@ -444,19 +444,46 @@ export async function readViewerContent(
   }
 }
 
-/** The text, and the version of the file that it belongs to. The version is `null` in archives and with an older Companion. */
-export async function readViewerText(
-  connectionId: string,
-  path: string,
-  options: { signal?: AbortSignal; virtualSource?: VirtualItemHandle },
-  registry: ContentProviderRegistry
-): Promise<{ text: string; revision: FileRevision | null }> {
+type ViewerTextOptions = { signal?: AbortSignal; virtualSource?: VirtualItemHandle };
+
+/** `revision` is the version of the file that the text belongs to. It is `null` in archives and with an older Companion. */
+async function readViewerTextBlob(connectionId: string, path: string, options: ViewerTextOptions, registry: ContentProviderRegistry) {
   let revision: FileRevision | null = null;
   const onRevision = (value: FileRevision) => {
     revision = value;
   };
   const blob = await readViewerContent(connectionId, path, { kind: "text" }, { ...options, onRevision }, registry);
+  return { blob, revision: revision as FileRevision | null };
+}
+
+/** The text, and the version of the file that it belongs to. */
+export async function readViewerText(
+  connectionId: string,
+  path: string,
+  options: ViewerTextOptions,
+  registry: ContentProviderRegistry
+): Promise<{ text: string; revision: FileRevision | null }> {
+  const { blob, revision } = await readViewerTextBlob(connectionId, path, options, registry);
   return { text: await blob.text(), revision };
+}
+
+/**
+ * The text for a change of single parts of the file. It keeps a byte order mark, and it is `null` if the file is not UTF-8,
+ * because a write would damage the file.
+ */
+export async function readExactViewerText(
+  connectionId: string,
+  path: string,
+  options: ViewerTextOptions,
+  registry: ContentProviderRegistry
+): Promise<{ text: string | null; revision: FileRevision | null }> {
+  const { blob, revision } = await readViewerTextBlob(connectionId, path, options, registry);
+  const bytes = await blob.arrayBuffer();
+  try {
+    return { text: new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes), revision };
+  } catch {
+    return { text: null, revision };
+  }
 }
 
 export async function beginViewerTextEdit(

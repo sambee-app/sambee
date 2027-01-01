@@ -12,7 +12,7 @@ The table UI is the most important part. Its quality decides if the feature is a
 
 **Simplicity is a requirement.** Reuse what Sambee already has. Do not add a special case, a cache rule, or an optimization before a measurement or a user shows the need.
 
-Status: the bug fix and stages A, B, and C are implemented. Stage C waits for the review of the user. After that, stage D starts with D1. Stage D has three parts, with a review after each one.
+Status: the bug fix, stages A, B, and C, and part D1 of stage D are implemented. D1 waits for the review of the user. After that, D2 starts. Stage D has three parts, with a review after each one.
 
 ## Decisions
 
@@ -901,6 +901,33 @@ Read the file again before writing. If it is different from the version at the s
 - Comments, plugin settings, nested groups, and expressions stay in the file without a change.
 - If another program changed the base in the meantime, Sambee asks before it replaces anything.
 
+#### Results of stage D1
+
+All steps are implemented for SMB connections and local drives. The backend and Companion did not change. **Edit view** is visible only in the development build.
+
+`editBase.ts` changes one setting and replaces only the lines of this setting. The tests compare the complete file, with comments, unknown settings, and nested groups. The agent also changed and saved `Recipes.base` on the demo connection. Only the changed settings were different in the file. After the test, the agent restored the file.
+
+All unit tests pass (6,965), and all browser tests pass in Chromium and Firefox (512 functional tests and 100 speed tests). The browser tests of D1 run with a simulated server. They change and save a base, and they also test a locked base, a base that another program changed, the leave question, and a phone. The agent also checked the dark theme and forced colors.
+
+**Not tested**, because the agent cannot run them: Obsidian, and a real local drive with Companion. Thus, the first condition of the exit is open.
+
+These parts are different from the text above:
+
+| Part | Plan | Now | Reason |
+|---|---|---|---|
+| Click on a header | Not decided | In **Edit view**, it opens the column menu. `Shift` and a click still adds a sort key. | A click must not change the base by accident. The menu contains all changes of the column. |
+| Temporary changes | Not decided | The start of **Edit view** removes the temporary sort order, widths, and hidden columns | The user sees what is in the base |
+| Another program changed the base | **Use saved file** or **Keep mine** | **Use saved file** or **Keep my draft**. The next **Save** writes the draft. | The same dialog as in the Markdown editor |
+| Names of the summaries | "Min" and "Max" | "Lowest" and "Highest" | Stage C already uses these names in the table |
+| Changes that are not possible | Not decided | If the layout of the file is unusual, for example with anchors, Sambee does not change the file. The message suggests **Open as text**. | A change could damage other parts of the file |
+| Names of views | Not decided | A new name must be different from the names of the other views. Equal names that are already in the file stay. | The user cannot distinguish two views with the same name |
+| Duplicated view | Not decided | It contains all settings, but not the comments | The comments belong to the original view |
+| Undo, and recovery after a crash | Not decided | Not available. The browser warns before it closes the page with unsaved changes. | **Discard** restores the saved base, and a base needs only a few changes |
+| Phones | Sort, group, and columns in one sheet | Also a **Close** button in this sheet | The sheet covers almost the complete screen |
+| "Read only" in the toolbar | Only for a missing edit lock | Also for a base on a read-only connection | The user sees why there is no **Edit view** |
+
+Sambee saves only the widths of columns that the user changed. The other columns keep their automatic widths, so they can change a little when **Edit view** ends.
+
 #### D2. Filters and formulas
 
 ##### Expression field
@@ -1042,10 +1069,10 @@ Use the `docs-update` skill. Put the text in the version that first includes the
 
 ## Next Step
 
-1. The user reviews stage C in the `Recipes` vault:
-   - Compare all views of `Recipes.base` with Obsidian: rows, order, groups, and summaries.
-   - Change a status, a date, and a tag with the keyboard only. Check in Obsidian that the new values are correct, and that nothing else in the recipes changed.
-   - Open a note from the table, change it, and return.
-   - Keep a base open in Sambee, and change a recipe in Obsidian. The table must show the change after a few seconds.
+1. The user reviews D1 with `Recipes.base` in the development build. To start, use **Edit view** in the toolbar or press `E`:
+   - Change the columns, the sort order, a group, a summary, and a view. Save, and open the base in Obsidian. It must show the same result.
+   - Compare the file with its earlier version. Only the changed settings must be different.
+   - Change the base in Obsidian while Sambee has unsaved changes. Sambee must ask before it replaces anything.
+   - Open a recipe while there are unsaved changes. Sambee must ask first.
 2. If possible, the user also tests a vault on a local drive on Windows.
-3. Start [D1](#d1-edit-view-and-saving). The user reviews it before D2 starts.
+3. Start [D2](#d2-filters-and-formulas). The user reviews it before D3 starts.
