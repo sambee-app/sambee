@@ -1,5 +1,6 @@
 import type { ParseKeys, TFunction } from "i18next";
 import { formatLocalizedNumber, formatLocalizedTime } from "../../utils/localeFormatting";
+import type { BaseSaveProblem } from "../baseFile";
 import { fileName, withoutNoteExtension } from "../noteFiles";
 import { NOTE_SCAN_LIMITS } from "../noteScan";
 import type { BaseColumn, BaseProblem, BaseRow, BaseStatus, BaseSummary, CellSaveProblem, SummaryKind } from "../protocol";
@@ -83,8 +84,6 @@ export function describeRefusal(t: TFunction, refusal: EditRefusal, column: Base
   switch (refusal.kind) {
     case "connection":
       return t("bases.edit.readOnlyConnection");
-    case "edit-view":
-      return t("bases.edit.readOnlyEditView");
     case "formula":
       return t("bases.edit.readOnlyFormula", { column: column.label });
     case "file":
@@ -109,6 +108,10 @@ export function describeSaveProblem(
     ? t("bases.edit.problems.changed", { name, column: columnLabel, value })
     : t("bases.edit.problems.changedEmpty", { name, column: columnLabel });
 }
+
+/** Why a base with unsaved changes was not saved. */
+export const describeBaseSaveProblem = (t: TFunction, problem: BaseSaveProblem): string =>
+  problem.kind === "failed" ? t("bases.draft.problems.failed", { message: problem.message }) : t(`bases.draft.problems.${problem.kind}`);
 
 export function describeProblem(t: TFunction, problem: BaseProblem): string {
   switch (problem.kind) {

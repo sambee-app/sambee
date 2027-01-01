@@ -4,6 +4,8 @@ import { type ComponentProps, createRef } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render } from "../../../test/utils/test-utils";
 import { SambeeThemeProvider } from "../../../theme";
+import { BaseDraft } from "../../baseDraft";
+import { viewColumnIds } from "../../baseProperties";
 import { AUTOMATIC_CHECK } from "../../checkPause";
 import { type LinkValue, linkToFile } from "../../links";
 import type {
@@ -35,6 +37,23 @@ const COLUMNS: BaseColumn[] = [
   { id: "note.tags", label: "Tags", type: "tags", source: "note" },
   { id: "formula.score", label: "Score", type: "number", source: "formula" },
 ];
+/** The base file with these columns. */
+const BASE = `properties:
+  status: { displayName: Status }
+  done: { displayName: Done }
+  tags: { displayName: Tags }
+  formula.score: { displayName: Score }
+formulas:
+  score: "1"
+views:
+  - type: table
+    name: All
+    order: [file.name, status, done, tags, formula.score]
+  - type: table
+    name: Open
+    order: [file.name, status, done, tags, formula.score]
+`;
+const VIEWS = ["All", "Open"].map((name) => ({ id: name, name }));
 const text = (value: string): CellValue => ({ type: "text", value });
 const row = (name: string, status: string): BaseRow => ({
   id: `${name}.md`,
@@ -49,12 +68,11 @@ const row = (name: string, status: string): BaseRow => ({
 const ROWS = [row("Alpha", "Open"), row("Beta", "Done"), row("Gamma", "Open")];
 
 const result = (overrides: Partial<BaseResult> = {}, rows: readonly BaseRow[] | null = ROWS): BaseResult => ({
-  viewId: "all",
+  viewId: "All",
   ...(rows && { data: { revision: "1", settings: { columns: COLUMNS, rowHeight: "short", total: rows.length }, rows } }),
   order: Uint32Array.from([0, 1, 2]),
   groups: null,
   summaries: {},
-  sort: [],
   ...overrides,
 });
 
@@ -64,6 +82,11 @@ class TestSource implements BaseDataSource {
   files: LinkValue[] = [];
   private listeners = new Set<(response: BaseResponse) => void>();
   restart = vi.fn();
+  /** These tests use only the properties of the view, so the names of the others never arrive. */
+  propertyNames = () => new Promise<readonly string[]>(() => {});
+  constructor(readonly draft = new BaseDraft({ save: vi.fn(), show: vi.fn() })) {
+    draft.fileRead({ text: BASE, revision: "1", isUtf8: true }, draft.file);
+  }
   suggestFiles = vi.fn((_rowId: string, text: string) =>
     Promise.resolve(this.files.filter((file) => file.text.toLowerCase().includes(text.toLowerCase())))
   );
@@ -86,6 +109,16 @@ class TestSource implements BaseDataSource {
   }
   answer(overrides?: Partial<BaseResult>, rows?: readonly BaseRow[] | null) {
     this.send({ type: "result", requestId: this.last("query").requestId, result: result(overrides, rows) });
+  }
+  /** Answers with the columns that the user chose. */
+  answerColumns(overrides?: Partial<BaseResult>) {
+    const { viewId } = this.last("query").query;
+    const view = this.draft.getState().base?.views?.find(({ name }) => name === viewId);
+    const ids = view ? viewColumnIds(view) : [];
+    const columns = COLUMNS.filter(({ id }) => ids.includes(id));
+    const rows = ROWS.map(({ id, cells }) => ({ id, cells: columns.map((column) => cells[COLUMNS.indexOf(column)] ?? null) }));
+    const settings = { columns, rowHeight: "short", total: rows.length } as const;
+    this.answer({ viewId, data: { revision: ids.join(), settings, rows }, ...overrides });
   }
 }
 
@@ -112,14 +145,7 @@ function open(overrides?: Partial<BaseResult>, props: Partial<ComponentProps<typ
       <BaseView title="Projects" source={source} onClose={onClose} onOpenNote={onOpenNote} {...props} />
     </SambeeThemeProvider>
   );
-  source.send({
-    type: "base",
-    scope: "Projects",
-    views: [
-      { id: "all", name: "All" },
-      { id: "open", name: "Open" },
-    ],
-  });
+  source.send({ type: "base", scope: "Projects", views: VIEWS });
   source.answer(overrides);
   const grid = screen.getByRole(overrides?.groups ? "treegrid" : "grid");
   const current = () => document.getElementById(grid.getAttribute("aria-activedescendant") ?? "");
@@ -132,9 +158,10 @@ function open(overrides?: Partial<BaseResult>, props: Partial<ComponentProps<typ
 
 const headers = () => screen.getAllByRole("columnheader").map((header) => header.textContent);
 /** The menu stays open for the next column, so this closes it. */
-async function hideColumn(user: ReturnType<typeof userEvent.setup>, name: string) {
+async function hideColumn(user: ReturnType<typeof userEvent.setup>, source: TestSource, name: string) {
   await user.click(screen.getByRole("button", { name: "Columns" }));
   await user.click(await screen.findByRole("menuitemcheckbox", { name }));
+  source.answerColumns();
   await user.keyboard("{Escape}");
   await waitFor(() => expect(screen.queryByRole("menu")).not.toBeInTheDocument());
 }
@@ -170,7 +197,7 @@ describe("BaseView", () => {
         <BaseView title="Projects" source={source} onClose={vi.fn()} onOpenNote={vi.fn()} />
       </SambeeThemeProvider>
     );
-    const base: BaseResponse = { type: "base", scope: "Projects", views: [{ id: "all", name: "All" }] };
+    const base: BaseResponse = { type: "base", scope: "Projects", views: VIEWS };
     source.send(base);
     const skipped = source.last("query").requestId;
     source.send(base);
@@ -236,19 +263,24 @@ describe("BaseView", () => {
 
   it("cycles the sort of a header, and Shift adds a second column", async () => {
     const { user, source } = open();
-    const header = () => screen.getByRole("columnheader", { name: /Status/ });
-    await user.click(header());
-    expect(source.last("query")).toMatchObject({ query: { sort: [{ columnId: "note.status", descending: false }] }, revision: "1" });
-    source.answer({ sort: [{ columnId: "note.status", descending: false }], order: Uint32Array.from([1, 0, 2]) }, null);
-    expect(header()).toHaveAttribute("aria-sort", "ascending");
-    fireEvent.click(screen.getByRole("columnheader", { name: /Score/ }), { shiftKey: true });
-    expect(source.last("query").query.sort).toEqual([
-      { columnId: "note.status", descending: false },
-      { columnId: "formula.score", descending: false },
+    const header = (name: string) => screen.getByRole("columnheader", { name: new RegExp(name) });
+    const sort = () => source.draft.getState().base?.views?.[0]?.sort;
+    await user.click(header("Status"));
+    expect(sort()).toEqual([{ property: "status", direction: "ASC" }]);
+    // The arrow does not wait for the results.
+    expect(header("Status")).toHaveAttribute("aria-sort", "ascending");
+    expect(source.last("query")).toMatchObject({ query: { viewId: "All", search: "" }, revision: "1" });
+    source.answer({ order: Uint32Array.from([1, 0, 2]) }, null);
+    fireEvent.click(header("Score"), { shiftKey: true });
+    expect(sort()).toEqual([
+      { property: "status", direction: "ASC" },
+      { property: "formula.score", direction: "ASC" },
     ]);
-    source.answer({ sort: [{ columnId: "note.status", descending: true }] }, null);
-    await user.click(header());
-    expect(source.last("query").query.sort).toEqual([]);
+    await user.click(header("Status"));
+    expect(sort()).toEqual([{ property: "status", direction: "DESC" }]);
+    await user.click(header("Status"));
+    expect(sort()).toBeUndefined();
+    expect(source.draft.getState().changes).toBeNull();
   });
 
   it("keeps the same note as the current row in a new order", async () => {
@@ -315,11 +347,11 @@ describe("BaseView", () => {
     const { user, source, names } = open();
     await user.keyboard("{ArrowRight}{F2}");
     const before = source.last("query").requestId;
-    source.send({ type: "base", scope: "Projects", views: [{ id: "new", name: "New" }] });
+    source.send({ type: "base", scope: "Projects", views: [{ id: "New", name: "New" }] });
     expect(source.last("query").requestId).toBe(before);
     expect(names()).toEqual(["Alpha", "Beta", "Gamma"]);
     await user.keyboard("{Escape}");
-    expect(source.last("query").query.viewId).toBe("new");
+    expect(source.last("query").query.viewId).toBe("New");
   });
 
   describe("automatic checks", () => {
@@ -472,20 +504,18 @@ describe("BaseView", () => {
   });
 
   describe("hidden columns", () => {
-    it("shows and hides columns without a new query, and keeps the current column", async () => {
+    it("shows and hides columns, and keeps the current column", async () => {
       const { user, source, current } = open();
       await user.keyboard("{End}");
-      const queries = source.requests.length;
       await user.click(screen.getByRole("button", { name: "Columns" }));
       const menu = await screen.findByRole("menu", { name: "Columns" });
       expect(within(menu).queryByRole("menuitemcheckbox", { name: "Name" })).not.toBeInTheDocument();
-      const showAll = within(menu).getByRole("menuitem", { name: "Show all columns" });
-      expect(showAll).toHaveAttribute("aria-disabled", "true");
       const status = within(menu).getByRole("menuitemcheckbox", { name: "Status" });
       await user.click(status);
+      source.answerColumns();
       await user.click(within(menu).getByRole("menuitemcheckbox", { name: "Tags" }));
+      source.answerColumns();
       expect(status).toHaveAttribute("aria-checked", "false");
-      expect(source.requests).toHaveLength(queries);
       await user.keyboard("{Escape}");
       await waitFor(() => expect(menu).not.toBeInTheDocument());
       expect(headers()).toEqual(["Name", "Done", "Score"]);
@@ -493,13 +523,14 @@ describe("BaseView", () => {
       expect(current()).toHaveTextContent("1");
 
       await user.click(screen.getByRole("button", { name: "Reset view" }));
+      source.answerColumns();
       expect(headers()).toEqual(["Name", "Status", "Done", "Tags", "Score"]);
       expect(current()).toHaveAttribute("aria-colindex", "5");
       expect(screen.queryByRole("button", { name: "Reset view" })).not.toBeInTheDocument();
     });
 
     it("hides a column from the menu of its header, but never the name", async () => {
-      const { user, grid, current } = open();
+      const { user, source, grid, current } = open();
       fireEvent.contextMenu(screen.getByRole("columnheader", { name: "Name" }));
       expect(await screen.findByRole("menuitem", { name: "Sort ascending" })).toBeInTheDocument();
       expect(screen.queryByRole("menuitem", { name: "Hide column" })).not.toBeInTheDocument();
@@ -507,48 +538,23 @@ describe("BaseView", () => {
       await waitFor(() => expect(screen.queryByRole("menu")).not.toBeInTheDocument());
       fireEvent.contextMenu(screen.getByRole("columnheader", { name: "Score" }));
       await user.click(await screen.findByRole("menuitem", { name: "Hide column" }));
+      source.answerColumns();
       await waitFor(() => expect(headers()).toEqual(["Name", "Status", "Done", "Tags"]));
       expect(current()).toHaveTextContent("Tags");
       expect(grid).toHaveAttribute("aria-colcount", "4");
     });
 
-    it("searches only in visible columns", async () => {
-      const { user, source } = open();
-      await hideColumn(user, "Tags");
-      fireEvent.keyDown(document.body, { key: "f", ctrlKey: true });
-      await user.type(await screen.findByRole("textbox", { name: "Search in this view" }), "w");
-      expect(source.last("query").query).toMatchObject({ search: "w", hiddenColumns: ["note.tags"] });
-      source.answer({ order: new Uint32Array() }, null);
-      await hideColumn(user, "Tags");
-      expect(source.last("query").query).toMatchObject({ search: "w", hiddenColumns: [] });
-    });
-
-    it("edits the correct property, and says what undo restored in a hidden column", async () => {
+    it("edits the correct property", async () => {
       const { user, source, current } = open();
-      await hideColumn(user, "Status");
-      await user.click(screen.getByRole("columnheader", { name: "Done" }));
-      source.answer({}, null);
-      await user.keyboard("{ArrowDown} ");
+      await hideColumn(user, source, "Status");
+      screen.getByRole("grid").focus();
+      await user.keyboard("{ArrowRight} ");
       expect(source.last("edit-cell")).toMatchObject({
         rowId: "Alpha.md",
         columnId: "note.done",
         value: { type: "checkbox", value: true },
       });
       expect(within(current()!).getByRole("img", { name: "Yes" })).toBeInTheDocument();
-      await hideColumn(user, "Done");
-      screen.getByRole("grid").focus();
-      await user.keyboard("{Control>}z{/Control}");
-      expect(source.last("undo-cell")).toMatchObject({ columnId: "note.done" });
-      expect(screen.getByText("Done of Alpha has its previous value again.")).toBeInTheDocument();
-    });
-
-    it("shows all columns again in another view", async () => {
-      const { user, source } = open();
-      await hideColumn(user, "Status");
-      await user.click(screen.getByRole("button", { name: "View: All" }));
-      await user.click(await screen.findByRole("menuitem", { name: "Open" }));
-      expect(source.last("query").query).toMatchObject({ viewId: "open", hiddenColumns: [] });
-      expect(headers()).toContain("Status");
     });
   });
 
@@ -558,15 +564,7 @@ describe("BaseView", () => {
     const search = await screen.findByRole("combobox", { name: "Search commands" });
     expect(screen.queryByRole("option", { name: /View: All/ })).not.toBeInTheDocument();
     await user.type(search, "view: open{Enter}");
-    await waitFor(() => expect(source.last("query").query.viewId).toBe("open"));
-  });
-
-  it("shows the name of a single view as text", () => {
-    const { source } = open();
-    expect(screen.getByRole("button", { name: "View: All" })).toBeInTheDocument();
-    source.send({ type: "base", scope: "Projects", views: [{ id: "all", name: "All" }] });
-    expect(screen.queryByRole("button", { name: "View: All" })).not.toBeInTheDocument();
-    expect(screen.getByText("All")).toBeInTheDocument();
+    await waitFor(() => expect(source.last("query").query.viewId).toBe("Open"));
   });
 
   it("collapses groups with the keyboard, and shows their summaries with a label in the title", async () => {
@@ -657,7 +655,7 @@ describe("BaseView", () => {
       await user.click(screen.getByRole("button", { name: "View: All" }));
       await user.click(screen.getByRole("menuitem", { name: "Open" }));
       const { requestId, query } = source.last("query");
-      expect(query.viewId).toBe("open");
+      expect(query.viewId).toBe("Open");
       await waitFor(() => expect(grid).toHaveFocus());
       source.send({ type: "failed", requestId, problem: { kind: "not-supported", name: "file.backlinks" } });
       expect(screen.queryByRole("grid")).not.toBeInTheDocument();
@@ -780,15 +778,15 @@ describe("BaseView", () => {
     fireEvent.keyDown(document.body, { key: "f", ctrlKey: true });
     await first.user.type(await screen.findByRole("textbox", { name: "Search in this view" }), "a");
     await first.user.click(screen.getByRole("columnheader", { name: /Status/ }));
-    first.source.answer({ order: Uint32Array.from([2, 1, 0]), sort: [{ columnId: "note.status", descending: false }] }, null);
-    await hideColumn(first.user, "Done");
-    first.source.answer({ order: Uint32Array.from([2, 1, 0]), sort: [{ columnId: "note.status", descending: false }] }, null);
+    first.source.answer({ order: Uint32Array.from([2, 1, 0]) }, null);
+    await hideColumn(first.user, first.source, "Done");
     first.grid.focus();
     await first.user.keyboard("{ArrowDown}{ArrowDown}");
     expect(first.current()).toHaveTextContent("Done");
     first.unmount();
 
-    const source = new TestSource();
+    // The source and its unsaved changes stay in memory.
+    const source = new TestSource(first.source.draft);
     render(
       <SambeeThemeProvider>
         <BaseView title="Projects" source={source} onClose={vi.fn()} onOpenNote={vi.fn()} memory={memory} />
@@ -799,14 +797,11 @@ describe("BaseView", () => {
     expect(grid).toHaveFocus();
     expect(current()).toHaveTextContent("Done");
     expect(screen.getByRole("textbox", { name: "Search in this view" })).toHaveValue("a");
-    source.send({ type: "base", scope: "Projects", views: [{ id: "all", name: "All" }] });
-    expect(source.last("query").query).toEqual({
-      viewId: "all",
-      sort: [{ columnId: "note.status", descending: false }],
-      search: "a",
-      hiddenColumns: ["note.done"],
-    });
+    source.send({ type: "base", scope: "Projects", views: VIEWS });
+    expect(source.last("query").query).toEqual({ viewId: "All", search: "a" });
     expect(headers()).toEqual(["Name", "Status", "Tags", "Score"]);
+    expect(screen.getByRole("columnheader", { name: "Status" })).toHaveAttribute("aria-sort", "ascending");
+    expect(screen.getByRole("button", { name: "Save view" })).toBeInTheDocument();
     // The user saved the note, and now it is at another position.
     source.answer({ order: Uint32Array.from([1, 2, 0]) }, [row("Alpha", "Open"), row("Beta", "Finished"), row("Gamma", "Open")]);
     expect(current()).toHaveTextContent("Finished");
@@ -821,7 +816,7 @@ describe("BaseView", () => {
       </SambeeThemeProvider>
     );
     const { rerender, unmount } = render(view());
-    props.source.send({ type: "base", scope: "Projects", views: [{ id: "all", name: "All" }] });
+    props.source.send({ type: "base", scope: "Projects", views: VIEWS });
     props.source.answer();
     const current = () => document.getElementById(screen.getByRole("grid").getAttribute("aria-activedescendant") ?? "");
 

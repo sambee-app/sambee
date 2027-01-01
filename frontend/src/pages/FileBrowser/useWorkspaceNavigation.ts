@@ -2,7 +2,7 @@ import { startTransition, useCallback, useEffect, useEffectEvent, useLayoutEffec
 import { flushSync } from "react-dom";
 import { type createBrowserRouter, type Location, NavigationType, useLocation, useNavigate, useNavigationType } from "react-router-dom";
 import type { MobileSettingsView } from "../../components/Settings/settingsNavigation";
-import type { LinkedFile } from "../../hooks/useRoutedViewerEditing";
+import type { LinkedFile, NextEntry } from "../../hooks/useRoutedViewerEditing";
 import type { BrowserContentServices } from "../../services/browserContentServices";
 import { publishMissingPhysicalFile } from "../../services/fileRecoveryEvents";
 import type { Connection } from "../../types";
@@ -22,6 +22,14 @@ import {
 import type { PaneId, UseFileBrowserPaneReturn, ViewerDeletionTarget, ViewerOrigin, ViewerOrigins, ViewInfo } from "./types";
 import { type PaneTabHistoryMetadata, readPaneTabHistoryState, withPaneTabHistoryState } from "./workspaceTabStorage";
 
+interface FileLocation {
+  connectionId: string;
+  path: string;
+}
+
+const isSameFile = (first: FileLocation | null | undefined, second: FileLocation | null | undefined): boolean =>
+  first?.connectionId === second?.connectionId && first?.path === second?.path;
+
 /** Folders and searches can contain the same file. An open viewer continues only for an entry with an equal origin. */
 function isSameViewerOrigin(first: ViewerOrigin | undefined, second: ViewerOrigin | undefined): boolean {
   return (
@@ -29,8 +37,7 @@ function isSameViewerOrigin(first: ViewerOrigin | undefined, second: ViewerOrigi
     first?.tabId === second?.tabId &&
     first?.isSearch === second?.isSearch &&
     first?.searchSessionId === second?.searchSessionId &&
-    first?.base?.connectionId === second?.base?.connectionId &&
-    first?.base?.path === second?.base?.path
+    isSameFile(first?.base, second?.base)
   );
 }
 
@@ -95,10 +102,22 @@ export function useWorkspaceNavigation({
   const resolvedRetry = useRef(0);
   const viewer = route.viewer;
   const viewerIdentity = viewer ? getViewerIdentity(viewer) : "";
+  /** What the next entry is opened over. */
+  const originOfNext = ({ location: next, action: nextAction }: NextEntry): ViewerOrigin | undefined => {
+    if (nextAction === NavigationType.Pop) return viewerOrigins.get(next.key);
+    const nextViewer = parseBrowseLocation(next).viewer;
+    if (!nextViewer) return undefined;
+    const pending = pendingViewer.current;
+    const opened = pending?.identity === getViewerIdentity(nextViewer) ? pending.origin : undefined;
+    // Image changes, mode changes, settings, and replacements (for example after a deletion) continue the same viewer.
+    const origin = opened ?? viewerOrigins.get(entries.current.current);
+    return origin?.paneId === nextViewer.paneId ? origin : undefined;
+  };
   const trackEntry = useEffectEvent((entry: Location, entryAction: NavigationType) => {
     const history = entries.current;
     const previousKey = history.current;
     if (previousKey === entry.key) return;
+    const origin = originOfNext({ location: entry, action: entryAction });
     let droppedKeys: string[] = [];
     if (entryAction === NavigationType.Push) {
       droppedKeys = history.keys.splice(history.index + 1);
@@ -117,14 +136,7 @@ export function useWorkspaceNavigation({
     }
     history.current = entry.key;
 
-    const entryViewer = parseBrowseLocation(entry).viewer;
-    if (entryViewer && entryAction !== NavigationType.Pop) {
-      const pending = pendingViewer.current;
-      const opened = pending?.identity === getViewerIdentity(entryViewer) ? pending.origin : undefined;
-      // Image changes, mode changes, settings, and replacements (for example after a deletion) continue the same viewer.
-      const origin = opened ?? viewerOrigins.get(previousKey);
-      if (origin?.paneId === entryViewer.paneId) viewerOrigins.set(entry.key, origin);
-    }
+    if (origin) viewerOrigins.set(entry.key, origin);
     for (const key of droppedKeys) viewerOrigins.delete(key);
   });
   // React can skip an entry if the next navigation starts before it renders. The router reports each entry.
@@ -425,8 +437,17 @@ export function useWorkspaceNavigation({
     });
   };
 
+  /** True if the user can return from the next entry to this base, or if the next entry is the base. */
+  const keepsBase = (base: FileLocation, next: NextEntry): boolean => {
+    const nextViewer = parseBrowseLocation(next.location).viewer;
+    if (!nextViewer) return false;
+    const shown = nextViewer.viewerId === "base" ? resolveBrowseRouteTarget(nextViewer.file, connections) : originOfNext(next)?.base;
+    return isSameFile(shown, base);
+  };
+
   return {
     navigateRoute,
+    keepsBase,
     openViewer,
     closeViewer,
     closeFailedViewer: () => {

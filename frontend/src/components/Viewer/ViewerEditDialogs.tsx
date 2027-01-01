@@ -35,6 +35,8 @@ export function UnsavedChangesDot({ color, isMobile }: { color: string; isMobile
 interface UnsavedChangesDialogProps
   extends Pick<ComponentProps<typeof ResponsiveDialogShell>, "onKeyDown" | "onTransitionEntered" | "onTransitionExited"> {
   open: boolean;
+  /** Without this, the text is about the edit mode of a viewer. */
+  description?: string;
   isSaving: boolean;
   /** False if the lock is missing. */
   canSave: boolean;
@@ -47,9 +49,10 @@ interface UnsavedChangesDialogProps
   onSave: () => void;
 }
 
-/** Asks what to do with the unsaved changes before the user leaves the editor. */
+/** Asks what to do with the unsaved changes before they get lost. */
 export function UnsavedChangesDialog({
   open,
+  description,
   isSaving,
   canSave,
   error,
@@ -68,7 +71,7 @@ export function UnsavedChangesDialog({
       open={open}
       onClose={onCancel}
       title={t("viewer.edit.unsavedChangesTitle")}
-      description={t("viewer.edit.unsavedChangesExitMessage")}
+      description={description ?? t("viewer.edit.unsavedChangesExitMessage")}
       actionNotice={
         error || lockNotice ? (
           <Alert severity={error ? "error" : "info"} role={error ? "alert" : "status"}>
@@ -99,23 +102,26 @@ export function UnsavedChangesDialog({
   );
 }
 
-interface FileConflictDialogProps {
+interface FileConflictDialogProps extends Pick<ComponentProps<typeof ResponsiveDialogShell>, "onTransitionExited"> {
   open: boolean;
+  /** Without this, the text is about the draft in an editor. */
+  description?: string;
   onUseSavedFile: () => void;
   onKeepDraft: () => void;
 }
 
 /** Another program changed the file, so the user must choose one of the two versions. */
-export function FileConflictDialog({ open, onUseSavedFile, onKeepDraft }: FileConflictDialogProps) {
+export function FileConflictDialog({ open, description, onUseSavedFile, onKeepDraft, ...shellProps }: FileConflictDialogProps) {
   const { t } = useTranslation();
   return (
     <ResponsiveDialogShell
+      {...shellProps}
       container={viewerFullscreenContainer}
       open={open}
       onClose={() => {}}
       disableClose
       title={t("viewer.text.conflictTitle")}
-      description={t("viewer.text.conflictDescription")}
+      description={description ?? t("viewer.text.conflictDescription")}
       maxWidth="xs"
       actions={
         open ? (

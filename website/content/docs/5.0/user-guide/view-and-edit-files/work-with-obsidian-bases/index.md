@@ -10,7 +10,7 @@ Select a `.base` file in the file list. If the base has several views, choose on
 
 Sambee fits the columns to your window if possible, and shortens a few very long texts for this. Columns with a width that you set in Obsidian keep it. If a view has too many columns for your screen, hide some with **Columns**. The search then ignores them.
 
-Sorting, searching, hiding columns, and changing their widths never changes the base. **Reset view** brings back the saved view.
+You can sort, group, and hide columns without changing the base for others. Your changes stay in your browser until you choose **Save view**. **Reset view** brings back the saved view.
 
 When you open a note from the table and close it, you return to the same row. If you changed the note, the table shows the new values. The same applies if you change the base itself with **Open as text** in **More actions**.
 
@@ -31,7 +31,7 @@ If the table still shows an old value, choose **Refresh all notes** in **More ac
 
 ## Change Properties in the Table
 
-Double-click a cell, or press <kbd>F2</kbd>. A checkbox changes with one click or <kbd>Space</kbd>. On a phone, tap the row to see and change all its properties.
+Double-click a cell, or press <kbd>F2</kbd>. A checkbox changes with one click or <kbd>Space</kbd>. On a phone, tap the row to see and change all columns of the view.
 
 **Sambee saves each cell immediately, there's no Save button.** Press <kbd>Ctrl</kbd> + <kbd>Z</kbd> to undo your last changes while the base is open. If another program changed the same cell after you, Sambee asks before it restores your old value.
 
@@ -66,7 +66,7 @@ Filters, formulas, groups, sort order, and summaries follow the same rules as in
 - Views that use `file.backlinks` don't open.
 - If a view is sorted or grouped by a formula that isn't a column, Sambee uses this formula. Obsidian ignores it.
 - Sambee doesn't show bases that are embedded in a note.
-- To change views, filters, or formulas, choose **Open as text**, or use Obsidian.
+- To change filters or formulas, choose **Open as text**, or use Obsidian.
 
 ## Limits
 

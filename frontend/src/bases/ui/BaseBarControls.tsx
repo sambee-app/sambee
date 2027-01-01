@@ -1,4 +1,4 @@
-import { CheckBox, CheckBoxOutlineBlank, Clear, GridOn, KeyboardArrowDown, Search, ViewWeek, Visibility } from "@mui/icons-material";
+import { CheckBox, CheckBoxOutlineBlank, Clear, GridOn, KeyboardArrowDown, Search, ViewWeek } from "@mui/icons-material";
 import {
   Box,
   Button,
@@ -32,6 +32,7 @@ import { ColumnIcon } from "./propertyIcons";
 const SEARCH_FIELD_WIDTH_PX = 280;
 const MENU_ICON_SIZE_PX = 18;
 const PANEL_WIDTH_PX = 480;
+const CHANGED_DOT_SIZE_PX = 8;
 /**
  * The ellipsis also cuts everything outside of the line. So the line must be high enough for letters such as "g". With the
  * height of the icon, the text is at the same position as in the file browser.
@@ -40,6 +41,11 @@ const BUTTON_TEXT_LINE_HEIGHT = "1.25rem";
 
 /** All controls of the bar have the same height as in the file browser. Thus, the table does not move when one appears. */
 export const barControlHeight = (isTouch: boolean): number => (isTouch ? TOUCH_TARGET_MIN_SIZE_PX : SECONDARY_STRIP_CONTROL_HEIGHT_PX);
+/** The default size is higher than the bar. */
+const MOUSE_ICON_BUTTON_SX = {
+  p: `${(SECONDARY_STRIP_CONTROL_HEIGHT_PX - MENU_ICON_SIZE_PX) / 2}px`,
+  "& > svg": { fontSize: MENU_ICON_SIZE_PX },
+};
 /** For a button without a border. */
 export const barTextButtonSx = (isTouch: boolean) => ({ py: 0, minHeight: barControlHeight(isTouch) });
 
@@ -146,9 +152,11 @@ export interface ViewMenuAction {
 
 interface BaseViewMenuProps {
   views: readonly { id: string; name: string }[];
+  /** IDs of the views with unsaved changes. */
+  changedIds?: ReadonlySet<string>;
   activeId: string;
-  /** Changes of the views in **Edit view**. */
-  actions?: readonly ViewMenuAction[];
+  /** Changes of the views. */
+  actions: readonly ViewMenuAction[];
   isPhone: boolean;
   isTouch: boolean;
   onChange: (viewId: string) => void;
@@ -156,8 +164,8 @@ interface BaseViewMenuProps {
   onClosed: () => void;
 }
 
-/** The name of the view. If the base has several views, or the user can change them, it is a button that opens a list. */
-export function BaseViewMenu({ views, activeId, actions = [], isPhone, isTouch, onChange, onClosed }: BaseViewMenuProps) {
+/** The name of the view. It opens a list of all views. */
+export function BaseViewMenu({ views, changedIds, activeId, actions, isPhone, isTouch, onChange, onClosed }: BaseViewMenuProps) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   /** A dialog can get the focus only after the menu returned it. */
@@ -175,16 +183,6 @@ export function BaseViewMenu({ views, activeId, actions = [], isPhone, isTouch, 
       </Box>
     </>
   );
-  if (views.length < 2 && actions.length === 0) {
-    return (
-      <Box sx={{ display: "flex", alignItems: "center", gap: 0.75, minWidth: 0, fontSize: "0.875rem" }}>
-        <GridOn aria-hidden="true" sx={[secondaryStripButtonIconSx as object, { flexShrink: 0 }]} />
-        <Box component="span" sx={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-          {text}
-        </Box>
-      </Box>
-    );
-  }
   return (
     <BarMenu
       open={open}
@@ -210,6 +208,22 @@ export function BaseViewMenu({ views, activeId, actions = [], isPhone, isTouch, 
           }}
         >
           {view.name}
+          {changedIds?.has(view.id) && (
+            <Box
+              component="span"
+              role="img"
+              aria-label={t("viewer.edit.unsavedIndicator")}
+              title={t("viewer.edit.unsavedIndicator")}
+              sx={{
+                width: CHANGED_DOT_SIZE_PX,
+                height: CHANGED_DOT_SIZE_PX,
+                ml: "auto",
+                borderRadius: "50%",
+                bgcolor: "currentColor",
+                flexShrink: 0,
+              }}
+            />
+          )}
         </MenuItem>
       ))}
       {actions.length > 0 && <Divider />}
@@ -256,18 +270,16 @@ export const columnItems = ({ columns, isShown, disabled, onToggle }: ColumnChoi
 interface BaseColumnMenuProps {
   choices: ColumnChoices;
   open: boolean;
-  isPhone: boolean;
+  /** There is no space for the text of the button. */
+  iconOnly: boolean;
   isTouch: boolean;
   onOpenChange: (open: boolean) => void;
-  /** Without this, the menu has no such entry. */
-  onShowAll?: () => void;
   onClosed: () => void;
 }
 
 /** Shows and hides columns. The menu stays open, because users often change several columns. */
-export function BaseColumnMenu({ choices, open, isPhone, isTouch, onOpenChange, onShowAll, onClosed }: BaseColumnMenuProps) {
+export function BaseColumnMenu({ choices, open, iconOnly, isTouch, onOpenChange, onClosed }: BaseColumnMenuProps) {
   const { t } = useTranslation();
-  if (choices.columns.length === 0) return null;
   return (
     <BarMenu
       open={open}
@@ -276,25 +288,10 @@ export function BaseColumnMenu({ choices, open, isPhone, isTouch, onOpenChange, 
       onClosed={onClosed}
       label={t("bases.columns")}
       icon={<ViewWeek />}
-      text={isPhone ? undefined : t("bases.columns")}
+      text={iconOnly ? undefined : t("bases.columns")}
       isTouch={isTouch}
     >
       {columnItems(choices, isTouch)}
-      {onShowAll && <Divider />}
-      {onShowAll && (
-        <MenuItem
-          dense={!isTouch}
-          disabled={choices.columns.every(({ id }) => choices.isShown(id))}
-          onClick={onShowAll}
-          // The default color of the menu looks disabled next to the names of the visible columns.
-          sx={{ color: "text.primary" }}
-        >
-          <ListItemIcon>
-            <Visibility fontSize="small" />
-          </ListItemIcon>
-          <ListItemText primary={t("bases.showAllColumns")} />
-        </MenuItem>
-      )}
     </BarMenu>
   );
 }
@@ -303,19 +300,26 @@ interface BaseBarButtonProps {
   label: string;
   /** The tooltip, for example with the keyboard shortcut. */
   title?: string;
-  /** Visible only on phones. */
   icon: ReactNode;
   disabled?: boolean;
-  isPhone: boolean;
+  /** Shows the icon in the place of the text. */
+  iconOnly: boolean;
   isTouch: boolean;
   onClick: () => void;
 }
 
-/** On phones, it is only an icon. The text would push the other contents of the bar to a second line and move the table. */
-export function BaseBarButton({ label, title, icon, disabled, isPhone, isTouch, onClick }: BaseBarButtonProps) {
-  if (isPhone) {
+/** An action without a menu. Its text has no border, because the controls of the view are more important. */
+export function BaseBarButton({ label, title, icon, disabled, iconOnly, isTouch, onClick }: BaseBarButtonProps) {
+  if (iconOnly) {
     return (
-      <IconButton color="inherit" disabled={disabled} onClick={onClick} aria-label={label} title={title ?? label} sx={{ flexShrink: 0 }}>
+      <IconButton
+        color="inherit"
+        disabled={disabled}
+        onClick={onClick}
+        aria-label={label}
+        title={title ?? label}
+        sx={{ flexShrink: 0, ...(!isTouch && MOUSE_ICON_BUTTON_SX) }}
+      >
         {icon}
       </IconButton>
     );

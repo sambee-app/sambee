@@ -306,16 +306,10 @@ describe("FileBrowser — URL Routing (Phase 3)", () => {
       "file=smb%2Fdemo%2Ffile.txt&viewer=unknown",
       "file=smb%2Fdemo%2Ffile.txt&viewer=text&pane=2",
       "file=smb%2Fdemo%2Fimage.png&viewer=image&mode=edit",
+      "file=smb%2Fdemo%2FProjects.base&viewer=base&mode=edit",
       "file=smb%2Fdemo%2F%25broken&viewer=text&virtual=invalid",
     ])("ignores invalid workspace descriptors: %s", (search) => {
       expect(parseBrowseRoute({ searchParams: new URLSearchParams(search) }).viewer).toBeUndefined();
-    });
-
-    it("opens a base in Edit view", () => {
-      const searchParams = new URLSearchParams("file=smb%2Fdemo%2FProjects.base&viewer=base&mode=edit");
-      const route = parseBrowseRoute({ targetType: "smb", targetId: "demo", searchParams });
-      expect(route.viewer).toMatchObject({ viewerId: "base", mode: "edit" });
-      expect(new URL(serializeBrowseRoute(route), "http://localhost").searchParams.get("mode")).toBe("edit");
     });
 
     it("opens a base from an archive only as text", () => {

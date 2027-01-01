@@ -265,9 +265,13 @@ test.describe("Bases table", () => {
     const hiddenWidth = () => grid.evaluate((element) => element.scrollWidth - element.clientWidth);
     expect(await hiddenWidth()).toBeGreaterThan(0);
     await page.getByRole("button", { name: "Columns" }).click();
-    const columns = page.getByRole("menuitemcheckbox");
-    const count = await columns.count();
-    for (let index = 3; index < count; index += 1) await columns.nth(index).click();
+    // After them, the list contains the properties that the view does not show.
+    const shown = page.getByRole("menuitemcheckbox", { checked: true });
+    const count = await shown.count();
+    for (let left = count; left > 3; left -= 1) {
+      await shown.nth(3).click();
+      await expect(shown).toHaveCount(left - 1);
+    }
     await page.keyboard.press("Escape");
     await expect(grid).toHaveAttribute("aria-colcount", "4");
     expect(await hiddenWidth()).toBe(0);

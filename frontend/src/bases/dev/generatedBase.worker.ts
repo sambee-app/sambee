@@ -1,7 +1,7 @@
 import { CellSaves } from "../cellSaves";
 import { AUTOMATIC_CHECK } from "../checkPause";
 import type { BaseProblem, BaseResponse } from "../protocol";
-import { createStatus, GeneratedBase, type PreviewRequest, type PreviewResponse, type SaveMode } from "./generatedBase";
+import { createStatus, GeneratedBase, PREVIEW_BASE, type PreviewRequest, type PreviewResponse, type SaveMode } from "./generatedBase";
 
 /** A save on the demo share takes about 30 ms. */
 const SAVE_MS = { normal: 30, slow: 1_500, locked: 300, changed: 300 } as const satisfies Record<SaveMode, number>;
@@ -10,6 +10,7 @@ const STOPPED: BaseProblem = { kind: "stopped" };
 
 let options = { rows: 0, readingSeconds: 0, locale: "en" };
 let base: GeneratedBase | null = null;
+let baseText = PREVIEW_BASE;
 let saveMode: SaveMode = "normal";
 /** Requests run one after another. They only need the memory, so they do not wait for saves. */
 let queue = Promise.resolve();
@@ -62,9 +63,15 @@ async function handle(request: PreviewRequest): Promise<void> {
           await wait((options.readingSeconds * 1_000) / PROGRESS_STEPS);
         }
         base = new GeneratedBase(options.rows, options.locale);
+        base.setText(baseText);
       }
       send(base.base);
       sendStatus(options.rows, true);
+      return;
+    case "show-draft":
+      baseText = request.text;
+      base?.setText(baseText);
+      if (base) send(base.base);
       return;
     case "query":
       if (base) send({ type: "result", requestId: request.requestId, result: base.run(request.query, request.revision) });

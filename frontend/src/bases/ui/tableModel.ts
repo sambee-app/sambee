@@ -50,12 +50,6 @@ export function groupPositionFor(groupPositions: readonly number[], item: number
   return groupPositions[low - 1] ?? null;
 }
 
-/** Removes the cells of hidden columns. `indexes` are the positions of the visible columns. */
-export const withVisibleCells = (row: BaseRow, indexes: readonly number[]): BaseRow => ({
-  ...row,
-  cells: indexes.map((index) => row.cells[index] ?? null),
-});
-
 /** Identifies a line of the table. It stays the same when the order changes. */
 export function itemIdentity(value: number | undefined, rows: readonly BaseRow[], groups: readonly BaseGroup[] | null): string | null {
   if (value === undefined) return null;
@@ -200,22 +194,19 @@ export const toggledCheckbox = (value: CellValue): CellValue => ({
   value: !(value?.type === "checkbox" && value.value),
 });
 
-/** Why the user cannot change any cell. `edit-view`: in **Edit view**, the user changes the base and not the notes. */
-export type TableReadOnlyReason = "connection" | "edit-view";
-
 /** Why the user cannot change a cell. */
 export type EditRefusal =
-  | { kind: TableReadOnlyReason }
+  /** The user cannot change files in this connection. */
+  | { kind: "connection" }
   | { kind: "file" }
   | { kind: "formula" }
   | { kind: "row"; reason: RowReadOnlyReason }
   | { kind: "value"; reason: FixedValueReason };
 
-/** `null` means that the user can change the cell. `readOnly` is the reason if this is true for the complete table. */
-export function editRefusal(column: BaseColumn, row: BaseRow, value: CellValue, readOnly: TableReadOnlyReason | null): EditRefusal | null {
-  if (readOnly === "edit-view") return { kind: readOnly };
+/** `null` means that the user can change the cell. `readOnly` applies to the complete connection. */
+export function editRefusal(column: BaseColumn, row: BaseRow, value: CellValue, readOnly: boolean): EditRefusal | null {
   if (column.source !== "note") return { kind: column.source };
-  if (readOnly) return { kind: readOnly };
+  if (readOnly) return { kind: "connection" };
   if (row.readOnly) return { kind: "row", reason: row.readOnly };
   return (value?.type === "text" || value?.type === "list") && value.fixed ? { kind: "value", reason: value.fixed } : null;
 }

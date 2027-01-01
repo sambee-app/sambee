@@ -2489,7 +2489,6 @@
     "openView": "Weergave: {{name}}",
     "viewLabel": "Weergave:",
     "columns": "Kolommen",
-    "showAllColumns": "Alle kolommen weergeven",
     "count_one": "{{countText}} resultaat",
     "count_other": "{{countText}} resultaten",
     "connectionRoot": "de volledige verbinding",
@@ -2500,7 +2499,6 @@
     "opening": "De base wordt geopend",
     "newResults": "Nieuwe resultaten",
     "showResults": "Tonen",
-    "resetView": "Weergave herstellen",
     "searchLabel": "Zoeken in deze weergave",
     "actions": {
       "openNote": "Notitie openen",
@@ -2532,9 +2530,30 @@
       "moveLeft": "Naar links verplaatsen",
       "moveRight": "Naar rechts verplaatsen"
     },
-    "editView": {
-      "start": "Weergave bewerken",
-      "leave": "‘Weergave bewerken’ verlaten",
+    "draft": {
+      "save": "Weergave opslaan",
+      "saveAll": "Alle weergaven opslaan",
+      "reset": "Weergave herstellen",
+      "resetAll": "Alle weergaven herstellen",
+      "saved": "De base is opgeslagen.",
+      "question": "Wilt u uw wijzigingen in de base {{name}} opslaan?",
+      "conflict": "Een ander programma heeft de base {{name}} gewijzigd nadat u met uw wijzigingen was begonnen. Gebruik het opgeslagen bestand om de nieuwe versie te zien en uw wijzigingen te verwijderen. Of behoud uw concept. Dan vervangt u de nieuwe versie wanneer u weer opslaat.",
+      "changedOutsideTitle": "Nieuwe versie van deze base",
+      "changedOutside": "Een ander programma heeft deze base gewijzigd. De tabel toont nog steeds uw wijzigingen. Kies ‘{{reset}}’ om ze te verwijderen en de nieuwe versie te zien.",
+      "obstacleTitle": "Wijzigingen kunnen niet worden opgeslagen",
+      "obstacles": {
+        "layout": "Sambee kan deze wijzigingen niet opslaan zonder andere delen van het bestand te wijzigen. Kies ‘Openen als tekst’ en wijzig het bestand handmatig om ze te behouden.",
+        "not-utf8": "Sambee kan deze wijzigingen niet opslaan, omdat deze base niet de codering UTF-8 gebruikt. Wijzig de codering in een ander programma en open de base opnieuw."
+      },
+      "problems": {
+        "locked": "De base is niet opgeslagen. De base wordt op een andere plaats bewerkt. Sluit de base daar en sla daarna opnieuw op.",
+        "access-denied": "De base is niet opgeslagen. U hebt geen toestemming om dit bestand te wijzigen.",
+        "connection": "De base is niet opgeslagen. Controleer de verbinding en sla daarna opnieuw op.",
+        "not-utf8": "De base is niet opgeslagen. Een ander programma heeft de codering gewijzigd. Wijzig de codering in UTF-8 en sla daarna opnieuw op.",
+        "failed": "De base is niet opgeslagen. {{message}}"
+      }
+    },
+    "viewSettings": {
       "sort": "Sorteren",
       "group": "Groeperen",
       "sheetTitle": "Sortering, groepen en kolommen",
@@ -2553,12 +2572,6 @@
       "position": "{{name}}: positie {{position}} van {{count}}",
       "columnName": "Naam van de kolom",
       "columnNameHint": "Deze naam geldt alleen in deze base. De naam is in alle weergaven gelijk. De notities veranderen niet. Als het veld leeg is, heet de kolom {{name}}.",
-      "notUtf8": "Deze base gebruikt niet de codering UTF-8. Wijzig de codering in een ander programma en probeer het opnieuw.",
-      "invalidFile": "De tekst van deze base bevat een fout. Kies ‘Openen als tekst’ om de fout te corrigeren.",
-      "unsavedCells": "Sommige cellen zijn niet opgeslagen. Los eerst deze problemen op en kies daarna opnieuw ‘Weergave bewerken’.",
-      "layout": "Sambee kan deze wijziging niet uitvoeren zonder andere delen van het bestand te wijzigen. Sla uw andere wijzigingen op, kies ‘Openen als tekst’ en wijzig het bestand handmatig.",
-      "locked": "Deze base wordt op een andere plaats bewerkt. Sluit de base daar en kies daarna opnieuw ‘Weergave bewerken’.",
-      "saveFailed": "De base is niet opgeslagen.",
       "views": {
         "add": "Weergave toevoegen",
         "rename": "Naam van weergave wijzigen",
@@ -2612,7 +2625,6 @@
       "readOnlyFile": "{{column}} komt uit het bestand. U kunt de waarde hier niet wijzigen.",
       "readOnlyFormula": "{{column}} is een formule. Wijzig de eigenschappen die de formule gebruikt.",
       "readOnlyConnection": "U hebt geen toestemming om hier bestanden te wijzigen.",
-      "readOnlyEditView": "‘Weergave bewerken’ wijzigt de base en niet de notities. Verlaat ‘Weergave bewerken’ om een cel te wijzigen.",
       "readOnlyValue": {
         "nested": "{{column}} bevat geneste waarden. Open de notitie om ze te wijzigen.",
         "lines": "{{column}} bevat meerdere regels. Open de notitie om ze te wijzigen."

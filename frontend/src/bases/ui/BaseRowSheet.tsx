@@ -30,9 +30,9 @@ interface SheetEditing {
 }
 
 /** These reasons apply to all cells of the row. */
-const isRowRefusal = ({ kind }: EditRefusal): boolean => kind === "row" || kind === "connection" || kind === "edit-view";
+const isRowRefusal = ({ kind }: EditRefusal): boolean => kind === "row" || kind === "connection";
 
-/** All properties of a note, for screens that are too narrow for the complete table. */
+/** All columns of a row, for screens that are too narrow for the complete table. */
 export function BaseRowSheet(props: BaseRowSheetProps) {
   const { row, rows, columns, failedCells, readOnly, tags, findFiles, format, onClose, onOpenFile, onEdit } = props;
   const { t } = useTranslation();

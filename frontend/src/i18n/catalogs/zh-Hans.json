@@ -2452,7 +2452,6 @@
     "openView": "视图：{{name}}",
     "viewLabel": "视图：",
     "columns": "列",
-    "showAllColumns": "显示所有列",
     "count_other": "{{countText}} 条结果",
     "connectionRoot": "整个连接",
     "listing": "正在查找笔记",
@@ -2462,7 +2461,6 @@
     "opening": "正在打开数据库",
     "newResults": "有新结果",
     "showResults": "显示",
-    "resetView": "重置视图",
     "searchLabel": "在此视图中搜索",
     "actions": {
       "openNote": "打开笔记",
@@ -2494,9 +2492,30 @@
       "moveLeft": "向左移动",
       "moveRight": "向右移动"
     },
-    "editView": {
-      "start": "编辑视图",
-      "leave": "退出“编辑视图”",
+    "draft": {
+      "save": "保存视图",
+      "saveAll": "保存所有视图",
+      "reset": "重置视图",
+      "resetAll": "重置所有视图",
+      "saved": "数据库已保存。",
+      "question": "要保存对数据库 {{name}} 的更改吗？",
+      "conflict": "在您开始更改后，其他程序更改了数据库 {{name}}。使用已保存的文件可查看新版本，并移除您的更改。您也可以保留草稿，下次保存时将替换新版本。",
+      "changedOutsideTitle": "此数据库有新版本",
+      "changedOutside": "其他程序更改了此数据库。表格仍显示您的更改。要移除这些更改并查看新版本，请选择“{{reset}}”。",
+      "obstacleTitle": "无法保存更改",
+      "obstacles": {
+        "layout": "Sambee 无法在不更改文件其他部分的情况下保存这些更改。要保留这些更改，请选择“以文本方式打开”并手动更改文件。",
+        "not-utf8": "Sambee 无法保存这些更改，因为此数据库未使用 UTF-8 编码。请在其他程序中更改编码，然后重新打开数据库。"
+      },
+      "problems": {
+        "locked": "数据库未保存。它正在其他位置编辑。请在那里将其关闭，然后重新保存。",
+        "access-denied": "数据库未保存。您无权更改此文件。",
+        "connection": "数据库未保存。请检查连接，然后重新保存。",
+        "not-utf8": "数据库未保存。其他程序更改了编码。请将其更改为 UTF-8，然后重新保存。",
+        "failed": "数据库未保存。{{message}}"
+      }
+    },
+    "viewSettings": {
       "sort": "排序",
       "group": "分组",
       "sheetTitle": "排序、分组和列",
@@ -2515,12 +2534,6 @@
       "position": "{{name}}：第 {{position}} 项，共 {{count}} 项",
       "columnName": "列的名称",
       "columnNameHint": "此名称仅用于此数据库，并且在所有视图中相同。笔记不会更改。如果此字段为空，该列的名称为 {{name}}。",
-      "notUtf8": "此数据库未使用 UTF-8 编码。请在其他程序中更改编码，然后重试。",
-      "invalidFile": "此数据库的文本有错误。请选择“以文本方式打开”进行更正。",
-      "unsavedCells": "有些单元格未保存。请先解决这些问题，然后重新选择“编辑视图”。",
-      "layout": "Sambee 无法在不更改文件其他部分的情况下进行此更改。请先保存其他更改，然后选择“以文本方式打开”并手动更改文件。",
-      "locked": "此数据库正在其他位置编辑。请在那里将其关闭，然后重新选择“编辑视图”。",
-      "saveFailed": "数据库未保存。",
       "views": {
         "add": "添加视图",
         "rename": "重命名视图",
@@ -2574,7 +2587,6 @@
       "readOnlyFile": "{{column}}来自文件，无法在此处更改。",
       "readOnlyFormula": "{{column}}是公式。请更改它使用的属性。",
       "readOnlyConnection": "您无权更改此处的文件。",
-      "readOnlyEditView": "“编辑视图”更改的是数据库，而不是笔记。要更改单元格，请退出“编辑视图”。",
       "readOnlyValue": {
         "nested": "{{column}}包含嵌套的值。请打开笔记进行更改。",
         "lines": "{{column}}包含多行内容。请打开笔记进行更改。"

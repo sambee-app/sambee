@@ -61,6 +61,8 @@ views:
     filters: status ==
 `;
 
+const SORTED_BY_NAME = BASE.replace("property: budget\n        direction: DESC", "property: file.name\n        direction: DESC");
+
 function createScope(notes: Record<string, string>, options: Partial<NoteScope> = {}): NoteScope {
   const files = new Map<string, FileFacts>();
   const records = new Map<string, NoteRecord>();
@@ -99,11 +101,14 @@ function open(base = BASE, options?: Partial<NoteScope>, id = 1): void {
 
 function query(viewId: string, change: Partial<BaseQuery> = {}, revision: string | null = null): BaseResult {
   requestId += 1;
-  session.handle({ type: "query", requestId, query: { viewId, sort: null, search: "", hiddenColumns: [], ...change }, revision });
+  session.handle({ type: "query", requestId, query: { viewId, search: "", ...change }, revision });
   const result = last("result");
   if (result?.requestId !== requestId) throw new Error(`No result: ${JSON.stringify(sent.at(-2))}`);
   return result.result;
 }
+
+/** The user changed the base, but did not save it. */
+const show = (base: string) => session.handle({ type: "show-draft", text: base });
 
 const names = ({ data, order }: BaseResult) => Array.from(order, (index) => data?.rows[index]?.id.replace("Vault/Projects/", ""));
 const row = (result: BaseResult, name: string) => result.data?.rows.find(({ id }) => id === `Vault/Projects/${name}.md`);
@@ -169,7 +174,6 @@ describe("BaseSession", () => {
       "note.status": { kind: "filled", value: number(2) },
       "formula.left": { kind: "custom", name: "double", value: number(740) },
     });
-    expect(result.sort).toEqual([{ columnId: "note.budget", descending: true }]);
     expect(result.data?.settings).toMatchObject({ rowHeight: "extra-tall", total: 4 });
     expect(result.data?.settings.columns.map(({ id, label, type, width }) => [id, label, type, width])).toEqual([
       ["file.name", "", "link", undefined],
@@ -211,22 +215,22 @@ describe("BaseSession", () => {
     open();
     expect(names(query("Limited"))).toEqual(["Beta.md", "Alpha.md"]);
     expect(names(query("Limited", { search: "300" }))).toEqual([]);
-    expect(names(query("Limited", { search: "300", sort: [{ columnId: "note.budget", descending: true }] }))).toEqual(["Gamma.md"]);
+    show(BASE.replace("direction: ASC\n    limit", "direction: DESC\n    limit"));
+    expect(names(query("Limited", { search: "300" }))).toEqual(["Gamma.md"]);
   });
 
-  it("does not search in hidden columns, and sends no rows for this", () => {
+  it("does not search in columns that the user hid", () => {
     open();
-    const found = query("Limited", { search: "100" });
-    expect(names(found)).toEqual(["Alpha.md"]);
-    const hidden = query("Limited", { search: "100", hiddenColumns: ["note.budget"] }, found.data?.revision);
-    expect(hidden.data).toBeUndefined();
-    expect(hidden.order).toHaveLength(0);
+    expect(names(query("Limited", { search: "100" }))).toEqual(["Alpha.md"]);
+    show(BASE.replace("order: [budget]", "order: []"));
+    expect(names(query("Limited", { search: "100" }))).toEqual([]);
   });
 
-  it("sends only the order if the table has the rows", () => {
+  it("sends only the order for an unsaved sort order, because the table has the rows", () => {
     open();
     const { data } = query("Active");
-    const sorted = query("Active", { sort: [{ columnId: "file.name", descending: true }] }, data?.revision);
+    show(SORTED_BY_NAME);
+    const sorted = query("Active", {}, data?.revision);
     expect(sorted.data).toBeUndefined();
     expect(Array.from(sorted.order, (index) => data?.rows[index]?.cells[0])).toMatchObject([
       { text: "Gamma" },
@@ -234,6 +238,28 @@ describe("BaseSession", () => {
       { text: "plan.pdf" },
       { text: "Delta" },
     ]);
+  });
+
+  it("does not send results for an unsaved base by itself, because the table asks for them", () => {
+    open();
+    query("Active");
+    show(SORTED_BY_NAME);
+    expect(messages("result")).toHaveLength(1);
+    expect(messages("base")).toHaveLength(1);
+    show(BASE.replace("name: Limited", "name: Cheap"));
+    expect(messages("result")).toHaveLength(1);
+    expect(last("base")?.views[2]).toEqual({ id: "Cheap", name: "Cheap" });
+  });
+
+  it("uses an unsaved base for the notes that it reads later", () => {
+    open();
+    query("Active");
+    show(SORTED_BY_NAME);
+    query("Active");
+    source.notes["Vault/Projects/Zeta.md"] = "---\nstatus: Open\nbudget: 1\n---\n";
+    session.setNotes(READING, createScope(source.notes));
+    session.setNotes(READY, createScope(source.notes));
+    expect(names(last("result")?.result as BaseResult)[0]).toBe("Zeta.md");
   });
 
   it("sends all rows if the table still has the rows of an earlier session", () => {
@@ -343,7 +369,7 @@ views:
     ["Wrong", { kind: "syntax", expression: "status ==" }],
   ])("reports a view that it cannot show: %s", (viewId, problem) => {
     open();
-    session.handle({ type: "query", requestId: 9, query: { viewId, sort: null, search: "", hiddenColumns: [] }, revision: null });
+    session.handle({ type: "query", requestId: 9, query: { viewId, search: "" }, revision: null });
     expect(last("failed")).toEqual({ type: "failed", requestId: 9, problem });
   });
 

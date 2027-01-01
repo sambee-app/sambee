@@ -9,7 +9,6 @@ const SCROLL_STEP_PX = 12;
 const MOUSE_BUTTON_MAIN = 0;
 
 interface ColumnMoveOptions {
-  enabled: boolean;
   isRtl: boolean;
   /** The element that scrolls. */
   grid: RefObject<HTMLElement | null>;
@@ -26,7 +25,7 @@ interface ColumnMove {
 }
 
 /** Moves a column when the user drags its header with a mouse or a pen. Touch scrolls the table, so it uses the column menu. */
-export function useColumnMove({ enabled, isRtl, grid, columns, widths, onMove }: ColumnMoveOptions) {
+export function useColumnMove({ isRtl, grid, columns, widths, onMove }: ColumnMoveOptions) {
   const [move, setMove] = useState<ColumnMove | null>(null);
   const cancel = useRef<(() => void) | null>(null);
   useEffect(() => () => cancel.current?.(), []);
@@ -35,7 +34,7 @@ export function useColumnMove({ enabled, isRtl, grid, columns, widths, onMove }:
     const column = columns[index];
     const table = grid.current;
     // The first column is always the name.
-    if (!enabled || !table || !column || index === 0) return;
+    if (!table || !column || index === 0) return;
     if (event.button !== MOUSE_BUTTON_MAIN || event.pointerType === "touch") return;
     const { pointerId, clientX: startX } = event;
     const nameWidth = widths[0] ?? 0;
@@ -92,7 +91,7 @@ export function useColumnMove({ enabled, isRtl, grid, columns, widths, onMove }:
       const hasMoved = frame !== null;
       end();
       if (!hasMoved) return;
-      // The browser also sends a click, which would open the menu of a column.
+      // The browser also sends a click, which would sort the table.
       const ignore = (click: Event) => click.stopPropagation();
       window.addEventListener("click", ignore, { capture: true, once: true });
       setTimeout(() => window.removeEventListener("click", ignore, { capture: true }));

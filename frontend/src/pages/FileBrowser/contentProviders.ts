@@ -467,22 +467,28 @@ export async function readViewerText(
   return { text: await blob.text(), revision };
 }
 
-/**
- * The text for a change of single parts of the file. It keeps a byte order mark, and it is `null` if the file is not UTF-8,
- * because a write would damage the file.
- */
+export interface ExactViewerText {
+  /** `null` if the file is not UTF-8, because a write would damage the file. */
+  text: string | null;
+  /** Only for the display: it replaces each part that is not UTF-8. */
+  displayText: string;
+  revision: FileRevision | null;
+}
+
+/** The text for a change of single parts of the file. It keeps a byte order mark. */
 export async function readExactViewerText(
   connectionId: string,
   path: string,
   options: ViewerTextOptions,
   registry: ContentProviderRegistry
-): Promise<{ text: string | null; revision: FileRevision | null }> {
+): Promise<ExactViewerText> {
   const { blob, revision } = await readViewerTextBlob(connectionId, path, options, registry);
   const bytes = await blob.arrayBuffer();
   try {
-    return { text: new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes), revision };
+    const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+    return { text, displayText: text, revision };
   } catch {
-    return { text: null, revision };
+    return { text: null, displayText: new TextDecoder("utf-8").decode(bytes), revision };
   }
 }
 

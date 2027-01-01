@@ -4,15 +4,17 @@ import { useSearchParams } from "react-router-dom";
 import { ThemeSelector } from "../../components/ThemeSelector";
 import { getCurrentRegionalLocale } from "../../i18n";
 import { logger } from "../../services/logger";
+import { BaseDraft } from "../baseDraft";
 import type { LinkValue } from "../links";
 import type { BaseDataSource, BaseResponse } from "../protocol";
 import { BaseView } from "../ui/BaseView";
-import type { PreviewRequest, PreviewResponse, SaveMode } from "./generatedBase";
+import { PREVIEW_BASE, PREVIEW_PROPERTIES, type PreviewRequest, type PreviewResponse, type SaveMode } from "./generatedBase";
 import workerUrl from "./generatedBase.worker.ts?worker&url";
 
 const ROW_COUNTS = [0, 50, 5_000, 20_000];
 const DEFAULT_ROW_COUNT = 50;
 const SLOW_READING_SECONDS = 6;
+const BASE_SAVE_MS = 300;
 
 let previewCount = 0;
 
@@ -51,13 +53,25 @@ function createPreviewSource(rows: number, readingSeconds: number): PreviewSourc
     const locale = getCurrentRegionalLocale();
     started.postMessage({ type: "preview-options", rows, readingSeconds, locale } satisfies PreviewRequest);
     started.postMessage({ type: "preview-saves", mode: saveMode } satisfies PreviewRequest);
+    started.postMessage({ type: "show-draft", text: draft.text } satisfies PreviewRequest);
     return started;
   };
+  const draft: BaseDraft = new BaseDraft({
+    show: (text) => post({ type: "show-draft", text }),
+    // Nothing is stored, so a reload of the page shows the original base again.
+    save: async () => {
+      await new Promise((resolve) => setTimeout(resolve, BASE_SAVE_MS));
+      return saveMode === "locked" ? { status: "failed", problem: { kind: "locked" } } : { status: "saved", revision: null };
+    },
+  });
+  draft.fileRead({ text: PREVIEW_BASE, revision: null, isUtf8: true }, null);
   let worker = start();
   const post = (request: PreviewRequest) => worker.postMessage(request);
   previewCount += 1;
   return {
     id: previewCount,
+    draft,
+    propertyNames: async () => PREVIEW_PROPERTIES,
     post,
     restart: () => {
       worker.terminate();

@@ -27,7 +27,7 @@ function sheet(shown: BaseRow | null) {
         rows={ROWS}
         columns={COLUMNS}
         failedCells={new Map()}
-        readOnly={null}
+        readOnly={false}
         tags={[]}
         findFiles={async () => []}
         format={format}

@@ -1,13 +1,9 @@
-import {
-  beginViewerTextEdit,
-  type ContentEditSession,
-  type ContentProviderRegistry,
-  readExactViewerText,
-} from "../pages/FileBrowser/contentProviders";
+import { type ContentEditSession, type ContentProviderRegistry, readExactViewerText } from "../pages/FileBrowser/contentProviders";
 import { FileChangedError } from "../services/fileRevision";
 import { logger } from "../services/logger";
 import { classifyFileFailure } from "../utils/apiErrors";
 import { type RawValue, sameRawValue } from "./baseEdits";
+import { EditLockError, withEditLock } from "./editLock";
 import { type PropertySource, readPropertySource, restoreProperty, setProperty } from "./notes/editProperties";
 import { findProperty, readProperties } from "./notes/properties";
 import type { CellSaveProblem } from "./protocol";
@@ -91,26 +87,9 @@ export function createPropertyWriter(connectionId: string, registry: ContentProv
   return async (write) => {
     const { path } = write;
     try {
-      const start = await beginViewerTextEdit(connectionId, path, registry);
-      switch (start.kind) {
-        case "locked":
-          return failed({ kind: "locked" });
-        case "read-only":
-        case "permission-denied":
-        case "unsupported":
-          return failed({ kind: "access-denied" });
-        case "unavailable":
-          return failed({ kind: "connection" });
-      }
-      try {
-        return await writeWithLock(start.session, write);
-      } finally {
-        await start.session.release().catch((error: unknown) => {
-          // The server releases an unused lock after a short time.
-          logger.warn("The edit lock of a note was not released.", { error }, LOG_COMPONENT);
-        });
-      }
+      return await withEditLock({ connectionId, path }, registry, (session) => writeWithLock(session, write));
     } catch (error) {
+      if (error instanceof EditLockError) return failed({ kind: error.problem });
       logger.warn("A cell was not saved.", { error }, LOG_COMPONENT);
       return failed(toProblem(error, path));
     }

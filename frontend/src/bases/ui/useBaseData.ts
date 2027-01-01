@@ -358,8 +358,7 @@ export function useBaseData({ source, memory, holdRows, onCellSaved }: BaseDataO
     if (query.current && views.current.some(({ id }) => id === query.current?.viewId)) return runQuery(query.current);
     const next = views.current[Math.min(viewIndex.current, views.current.length - 1)];
     if (!next) return;
-    const { search = "", hiddenColumns = [] } = query.current ?? {};
-    runQuery({ viewId: next.id, sort: null, search, hiddenColumns });
+    runQuery({ viewId: next.id, search: query.current?.search ?? "" });
   }, [runQuery]);
 
   const showWaiting = useCallback(() => {

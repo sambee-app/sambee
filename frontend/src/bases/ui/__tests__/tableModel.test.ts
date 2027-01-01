@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { BaseGroup } from "../../protocol";
 import type { CellValue } from "../../values";
-import { buildTableItems, columnSuggestions, countFittingChips, firstRowItem, groupPositionFor, withVisibleCells } from "../tableModel";
+import { buildTableItems, columnSuggestions, countFittingChips, firstRowItem, groupPositionFor } from "../tableModel";
 
 const text = (value: string): CellValue => ({ type: "text", value });
 const group = (id: string, count: number): BaseGroup => ({ id, value: text(id), count, summaries: {} });
@@ -52,11 +52,6 @@ describe("chips in a cell", () => {
 describe("columns", () => {
   const rows = [text("Done"), text("Open"), null, text("Open")].map((cell, index) => ({ id: String(index), cells: [cell] }));
   const status = rows.map((row) => ({ ...row, cells: [null, ...row.cells] }));
-
-  it("removes the cells of hidden columns, and shows a missing cell as empty", () => {
-    const row = { id: "1", cells: [text("a"), text("b"), text("c")], readOnly: "unread" as const };
-    expect(withVisibleCells(row, [0, 2, 3])).toEqual({ id: "1", cells: [text("a"), text("c"), null], readOnly: "unread" });
-  });
 
   it("suggests the most frequent values first", () => {
     expect(columnSuggestions(status, 1)).toEqual(["Open", "Done"]);

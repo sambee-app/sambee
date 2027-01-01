@@ -7,9 +7,21 @@ import { ResponsiveDialogShell } from "../../components/Dialog/ResponsiveDialogS
 import { settingsUtilityButtonSx } from "../../components/Settings/settingsButtonStyles";
 import { viewerFullscreenContainer } from "../../components/Viewer/viewerSurfaces";
 import { formatLocalizedNumber } from "../../utils/localeFormatting";
+import type { DraftObstacle } from "../baseDraft";
 import type { BaseStatus } from "../protocol";
 import { barTextButtonSx } from "./BaseBarControls";
 import { describeLimit, isLimitProblem } from "./baseText";
+
+interface NoticeSources {
+  status: BaseStatus;
+  otherLayout: string | undefined;
+  /** Why the user cannot save their changes of the base. */
+  obstacle: DraftObstacle | null;
+  /** Another program changed the base, but the table still shows the changes of the user. */
+  changedOutside: boolean;
+  /** Name of the action that shows the new version. */
+  resetLabel: string;
+}
 
 interface ResultNotice {
   id: string;
@@ -22,8 +34,17 @@ interface ResultNotice {
   more?: number;
 }
 
-function listNotices(t: TFunction, status: BaseStatus, otherLayout: string | undefined): readonly ResultNotice[] {
+function listNotices(t: TFunction, { status, otherLayout, obstacle, changedOutside, resetLabel }: NoticeSources): readonly ResultNotice[] {
   const notices: ResultNotice[] = [];
+  if (obstacle) notices.push({ id: "obstacle", title: t("bases.draft.obstacleTitle"), text: t(`bases.draft.obstacles.${obstacle}`) });
+  if (changedOutside) {
+    notices.push({
+      id: "changed-outside",
+      title: t("bases.draft.changedOutsideTitle"),
+      text: t("bases.draft.changedOutside", { reset: resetLabel }),
+      isInfo: true,
+    });
+  }
   const { problem, incompleteNotes, deniedFolders, unsafeNames } = status;
   const counted = (count: number) => ({ count, countText: formatLocalizedNumber(count) });
   if (isLimitProblem(problem)) notices.push({ id: "limit", title: t("bases.notices.limitTitle"), text: describeLimit(t, problem) });
@@ -62,19 +83,17 @@ function listNotices(t: TFunction, status: BaseStatus, otherLayout: string | und
   return notices;
 }
 
-interface BaseNoticesProps {
-  status: BaseStatus;
-  otherLayout: string | undefined;
+interface BaseNoticesProps extends NoticeSources {
   /** Shows only the symbol. */
   isPhone: boolean;
   isTouch: boolean;
 }
 
-/** One button above the table for everything that is missing or different in the results, with the details in a dialog. */
-export function BaseNotices({ status, otherLayout, isPhone, isTouch }: BaseNoticesProps) {
+/** One button above the table for everything that is missing or different, with the details in a dialog. */
+export function BaseNotices({ isPhone, isTouch, ...sources }: BaseNoticesProps) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
-  const notices = listNotices(t, status, otherLayout);
+  const notices = listNotices(t, sources);
   const [first] = notices;
   if (!first) return null;
   return (

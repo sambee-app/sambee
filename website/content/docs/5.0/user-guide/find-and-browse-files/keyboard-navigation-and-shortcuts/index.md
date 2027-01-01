@@ -148,6 +148,7 @@ In an [Obsidian base](../../view-and-edit-files/work-with-obsidian-bases/), you 
 | <kbd>Ctrl</kbd> + <kbd>Z</kbd> | Undo the last change of a cell |
 | <kbd>Ctrl</kbd> + <kbd>C</kbd> | Copy the text of a cell |
 | <kbd>Ctrl</kbd> + <kbd>F</kbd> | Search in the current view |
+| <kbd>Ctrl</kbd> + <kbd>S</kbd> | Save your changes to the view |
 | <kbd>Ctrl</kbd> + <kbd>R</kbd> | Refresh new and changed notes |
 | <kbd>Shift</kbd> + <kbd>F10</kbd> or the menu key | Open the menu of the row or column |
 | <kbd>Esc</kbd> | Clear the search, then close the base |

@@ -2489,7 +2489,6 @@
     "openView": "Vy: {{name}}",
     "viewLabel": "Vy:",
     "columns": "Kolumner",
-    "showAllColumns": "Visa alla kolumner",
     "count_one": "{{countText}} resultat",
     "count_other": "{{countText}} resultat",
     "connectionRoot": "hela anslutningen",
@@ -2500,7 +2499,6 @@
     "opening": "Öppnar basen",
     "newResults": "Nya resultat",
     "showResults": "Visa",
-    "resetView": "Återställ vyn",
     "searchLabel": "Sök i den här vyn",
     "actions": {
       "openNote": "Öppna anteckning",
@@ -2532,9 +2530,30 @@
       "moveLeft": "Flytta åt vänster",
       "moveRight": "Flytta åt höger"
     },
-    "editView": {
-      "start": "Redigera vy",
-      "leave": "Avsluta ”Redigera vy”",
+    "draft": {
+      "save": "Spara vyn",
+      "saveAll": "Spara alla vyer",
+      "reset": "Återställ vyn",
+      "resetAll": "Återställ alla vyer",
+      "saved": "Basen är sparad.",
+      "question": "Vill du spara dina ändringar i basen {{name}}?",
+      "conflict": "Ett annat program ändrade basen {{name}} efter att du började med dina ändringar. Använd den sparade filen om du vill se den nya versionen och ta bort dina ändringar. Eller behåll ditt utkast. Då ersätts den nya versionen nästa gång du sparar.",
+      "changedOutsideTitle": "Ny version av den här basen",
+      "changedOutside": "Ett annat program ändrade den här basen. Tabellen visar fortfarande dina ändringar. Välj ”{{reset}}” om du vill ta bort dem och se den nya versionen.",
+      "obstacleTitle": "Ändringarna kan inte sparas",
+      "obstacles": {
+        "layout": "Sambee kan inte spara de här ändringarna utan att ändra andra delar av filen. Om du vill behålla dem väljer du ”Öppna som text” och ändrar filen för hand.",
+        "not-utf8": "Sambee kan inte spara de här ändringarna eftersom basen inte använder kodningen UTF-8. Ändra kodningen i ett annat program och öppna sedan basen igen."
+      },
+      "problems": {
+        "locked": "Basen är inte sparad. Den redigeras på en annan plats. Stäng den där och spara sedan igen.",
+        "access-denied": "Basen är inte sparad. Du har inte behörighet att ändra den här filen.",
+        "connection": "Basen är inte sparad. Kontrollera anslutningen och spara sedan igen.",
+        "not-utf8": "Basen är inte sparad. Ett annat program ändrade kodningen. Ändra den till UTF-8 och spara sedan igen.",
+        "failed": "Basen är inte sparad. {{message}}"
+      }
+    },
+    "viewSettings": {
       "sort": "Sortera",
       "group": "Gruppera",
       "sheetTitle": "Sortering, grupper och kolumner",
@@ -2553,12 +2572,6 @@
       "position": "{{name}}: position {{position}} av {{count}}",
       "columnName": "Kolumnens namn",
       "columnNameHint": "Det här namnet gäller bara i den här basen. Det är samma i alla vyer. Anteckningarna ändras inte. Om fältet är tomt heter kolumnen {{name}}.",
-      "notUtf8": "Den här basen använder inte kodningen UTF-8. Ändra kodningen i ett annat program och försök igen.",
-      "invalidFile": "Texten i den här basen innehåller ett fel. Välj ”Öppna som text” för att rätta det.",
-      "unsavedCells": "Några celler är inte sparade. Lös först de här problemen och välj sedan ”Redigera vy” igen.",
-      "layout": "Sambee kan inte göra den här ändringen utan att ändra andra delar av filen. Spara dina andra ändringar, välj ”Öppna som text” och ändra filen för hand.",
-      "locked": "Den här basen redigeras på en annan plats. Stäng den där och välj sedan ”Redigera vy” igen.",
-      "saveFailed": "Basen är inte sparad.",
       "views": {
         "add": "Lägg till vy",
         "rename": "Byt namn på vyn",
@@ -2612,7 +2625,6 @@
       "readOnlyFile": "{{column}} kommer från filen. Du kan inte ändra värdet här.",
       "readOnlyFormula": "{{column}} är en formel. Ändra egenskaperna som den använder.",
       "readOnlyConnection": "Du har inte behörighet att ändra filer här.",
-      "readOnlyEditView": "”Redigera vy” ändrar basen och inte anteckningarna. Avsluta ”Redigera vy” för att ändra en cell.",
       "readOnlyValue": {
         "nested": "{{column}} innehåller kapslade värden. Öppna anteckningen för att ändra dem.",
         "lines": "{{column}} innehåller flera rader. Öppna anteckningen för att ändra dem."

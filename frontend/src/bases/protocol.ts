@@ -1,3 +1,4 @@
+import type { BaseDraft } from "./baseDraft";
 import type { BaseFileProblem } from "./engine/format/file";
 import type { LinkValue } from "./links";
 import type { NoteIndexProblem } from "./noteIndexState";
@@ -93,22 +94,18 @@ export interface BaseViewSettings {
 
 export interface BaseResult {
   viewId: string;
-  /** Missing if the table already has this revision. Then sort and search send only a new order. */
+  /** Missing if the table already has this revision. Then a new sort order or a search sends only the order. */
   data?: { revision: string; settings: BaseViewSettings; rows: readonly BaseRow[] };
   /** Indexes of the visible rows. */
   order: Uint32Array;
   groups: readonly BaseGroup[] | null;
   summaries: BaseSummaries;
-  sort: readonly SortKey[];
 }
 
+/** All other settings of the view are in the text of the base. */
 export interface BaseQuery {
   viewId: string;
-  /** `null` uses the sort order of the view. */
-  sort: readonly SortKey[] | null;
   search: string;
-  /** IDs of the columns that the user does not see. The search ignores them, but the rows still contain their cells. */
-  hiddenColumns: readonly string[];
 }
 
 /** Why the base, or one view of it, cannot be shown. */
@@ -236,6 +233,8 @@ export type BaseResponse =
 export const cellKey = (rowId: string, columnId: string): string => `${columnId}\n${rowId}`;
 
 export interface BaseDataSource {
+  /** The base with the unsaved changes of the user. After a change, the table sends a new `query`. */
+  readonly draft: BaseDraft;
   post(request: BaseRequest): void;
   /** Stops all work and starts again without data. The subscriptions stay. The next request must be `open`. */
   restart(): void;
@@ -243,4 +242,6 @@ export interface BaseDataSource {
   subscribe(listener: (response: BaseResponse) => void): () => void;
   /** Files of the vault or folder whose name contains the text, for a link in the row. */
   suggestFiles(rowId: string, text: string): Promise<readonly LinkValue[]>;
+  /** The names of the properties in the notes, with the most common ones first. */
+  propertyNames(): Promise<readonly string[]>;
 }

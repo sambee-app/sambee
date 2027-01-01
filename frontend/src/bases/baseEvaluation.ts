@@ -2,7 +2,7 @@ import { CellConverter } from "./baseCells";
 import { findEntry, type UnsavedProperties } from "./baseEdits";
 import { fullPropertyId, NAME_COLUMN_ID, ownValue, propertyLabel, SUMMARY_KIND_BY_NAME, viewColumnIds } from "./baseProperties";
 import { type BaseFile, type BaseHost, type EvaluationContext, type FileLink, RowScope } from "./engine/expr/evaluate";
-import type { Base, BaseView, PropertyOrder } from "./engine/query/base";
+import type { Base, BaseView } from "./engine/query/base";
 import { arrangeRows, filterRows, type OnExpression, summarize } from "./engine/query/query";
 import { createCollate, toText } from "./engine/values/value";
 import type { LinkResolver } from "./linkResolver";
@@ -16,14 +16,12 @@ import { wikiLinkText } from "./notes/wikiLinks";
 import {
   type BaseColumn,
   type BaseGroup,
-  type BaseQuery,
   type BaseRow,
   type BaseSummaries,
   type BaseSummary,
   type BaseViewSettings,
   type RowHeight,
   type RowReadOnlyReason,
-  type SortKey,
   splitPropertyId,
 } from "./protocol";
 import { type CellFormatter, type CellType, type CellValue, createCellFormatter } from "./values";
@@ -155,18 +153,13 @@ export class BaseEvaluation {
     };
   }
 
-  arrange(view: BaseView, { settings, rows, scopes }: ViewRows, { sort, search, hiddenColumns }: Omit<BaseQuery, "viewId">): ArrangedView {
-    const { onExpression } = this.input;
-    const order = sort ? sort.map(toPropertyOrder) : view.sort;
-    const arranged = arrangeRows(scopes, { ...view, sort: order }, this.context.collate, onExpression);
+  arrange(view: BaseView, { settings, rows, scopes }: ViewRows, search: string): ArrangedView {
+    const arranged = arrangeRows(scopes, view, this.context.collate, this.input.onExpression);
     const indexes = new Map(scopes.map((scope, index) => [scope, index]));
     const text = search.toLowerCase();
-    // A result without a visible match would look like an error.
-    const searched = settings.columns.map(({ id }) => !hiddenColumns.includes(id));
+    // The rows contain only the visible columns. A result without a visible match would look like an error.
     const isVisible = (scope: RowScope): boolean =>
-      !text ||
-      (rows[indexes.get(scope) ?? -1]?.cells.some((cell, index) => searched[index] && this.format(cell).toLowerCase().includes(text)) ??
-        false);
+      !text || (rows[indexes.get(scope) ?? -1]?.cells.some((cell) => this.format(cell).toLowerCase().includes(text)) ?? false);
     const visible = arranged.rows.filter(isVisible);
     const groups = arranged.groups
       ?.map(({ key, rows: members }) => ({ key, members: members.filter(isVisible) }))
@@ -302,11 +295,6 @@ function toRowHeight(value: unknown): RowHeight {
   if (value.startsWith(EXTRA_TALL_PREFIX)) return "extra-tall";
   return ROW_HEIGHTS.has(value) ? (value as RowHeight) : "short";
 }
-
-const toPropertyOrder = ({ columnId, descending }: SortKey): PropertyOrder => ({
-  property: columnId,
-  direction: descending ? "DESC" : "ASC",
-});
 
 function mostFrequentType(rows: readonly BaseRow[], column: number): CellType | null {
   const counts = new Map<CellType, number>();

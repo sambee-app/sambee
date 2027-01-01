@@ -1,5 +1,5 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react";
-import { useBlocker } from "react-router-dom";
+import { type Location, type NavigationType, useBlocker } from "react-router-dom";
 import type { MarkdownDocument } from "../components/Viewer/markdownDocument";
 import { parseViewerRoute } from "../pages/FileBrowser/routing";
 import type { ViewerId } from "../utils/FileTypeRegistry";
@@ -8,9 +8,15 @@ export interface BlockedTransition {
   proceed: () => void;
   reset: () => void;
 }
+/** The history entry that the user goes to. */
+export interface NextEntry {
+  location: Location;
+  action: NavigationType;
+}
+/** `next` is missing if the page reloads. */
 export interface ViewerLeaveGuard {
-  shouldBlock: () => boolean;
-  requestLeave: (transition: BlockedTransition) => void;
+  shouldBlock: (next?: NextEntry) => boolean;
+  requestLeave: (transition: BlockedTransition, next?: NextEntry) => void;
 }
 export interface LinkedFile {
   connectionId: string;
@@ -37,8 +43,10 @@ export interface ViewerNavigation {
 }
 
 export function WorkspaceNavigationGuard({ guard }: { guard: ViewerLeaveGuard }) {
-  const blocker = useBlocker(({ currentLocation, nextLocation }) => {
-    if (!guard.shouldBlock()) return false;
+  const nextEntry = useRef<NextEntry | undefined>(undefined);
+  const blocker = useBlocker(({ currentLocation, nextLocation, historyAction }) => {
+    nextEntry.current = { location: nextLocation, action: historyAction };
+    if (!guard.shouldBlock(nextEntry.current)) return false;
     const current = parseViewerRoute(new URLSearchParams(currentLocation.search), true);
     const next = parseViewerRoute(new URLSearchParams(nextLocation.search), true);
     return (
@@ -58,7 +66,7 @@ export function WorkspaceNavigationGuard({ guard }: { guard: ViewerLeaveGuard })
     }
     if (requested.current === blocker.location.key) return;
     requested.current = blocker.location.key;
-    guard.requestLeave({ proceed: blocker.proceed, reset: blocker.reset });
+    guard.requestLeave({ proceed: blocker.proceed, reset: blocker.reset }, nextEntry.current);
   }, [blocker, guard]);
   return null;
 }

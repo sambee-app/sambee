@@ -39,9 +39,8 @@ const NOT_MEASURED: MeasuredNeeds = { viewId: "", needs: {}, early: false };
 
 interface ColumnWidthOptions {
   view: LoadedView | null;
-  /** All columns of the view with translated names, also the hidden ones. */
+  /** With translated names. */
   columns: readonly BaseColumn[];
-  hiddenColumns: ReadonlySet<string>;
   rows: readonly BaseRow[];
   memory: ColumnWidthMemory | null;
   /** On narrow screens, the first column must leave space for the others. */
@@ -51,9 +50,9 @@ interface ColumnWidthOptions {
   measure: TextMeasurers;
 }
 
-/** The widths of the visible columns. Until the user changes a width, they depend on the content and the table width. */
+/** The widths of the columns. Until the user changes a width, they depend on the content and the table width. */
 export function useColumnWidths(options: ColumnWidthOptions) {
-  const { view, columns, hiddenColumns, rows, memory, isPhone, surface, format, measure } = options;
+  const { view, columns, rows, memory, isPhone, surface, format, measure } = options;
   const { t } = useTranslation();
   const [user, setUser] = useState(memory?.user ?? NO_WIDTHS);
   const measured = useRef(memory?.measured ?? NOT_MEASURED);
@@ -84,24 +83,21 @@ export function useColumnWidths(options: ColumnWidthOptions) {
 
   const widths = useMemo(() => {
     const nameLimit = isPhone && tableWidth > 0 ? Math.floor(tableWidth * BASE_TABLE.NAME_MAX_SHARE_COMPACT) : Number.POSITIVE_INFINITY;
-    const visible = columns.flatMap((column, index) => {
-      if (hiddenColumns.has(column.id)) return [];
+    const limited = columns.map((column, index) => {
       const chosen = user[column.id] ?? column.width;
       const need = chosen === undefined ? (needs[index] ?? fixedWidth(BASE_TABLE.MIN_COLUMN_WIDTH_PX)) : fixedWidth(chosen);
-      return [index === 0 ? limitNeed(need, nameLimit) : need];
+      return index === 0 ? limitNeed(need, nameLimit) : need;
     });
-    return shareWidth(visible, tableWidth);
-  }, [columns, hiddenColumns, needs, user, isPhone, tableWidth]);
+    return shareWidth(limited, tableWidth);
+  }, [columns, needs, user, isPhone, tableWidth]);
 
   // All other columns keep their widths from now on. Otherwise, they would move while the user drags one edge.
   const resize = (columnId: string, width: number) => {
-    const visible = columns.filter(({ id }) => !hiddenColumns.has(id));
-    const shown = Object.fromEntries(visible.map(({ id }, index) => [id, widths[index] ?? BASE_TABLE.MIN_COLUMN_WIDTH_PX]));
+    const shown = Object.fromEntries(columns.map(({ id }, index) => [id, widths[index] ?? BASE_TABLE.MIN_COLUMN_WIDTH_PX]));
     setUser((current) => ({ ...shown, ...current, [columnId]: clampColumnWidth(width) }));
   };
   return {
     widths,
-    isChanged: user !== NO_WIDTHS,
     resize,
     /** The width at which all content of the column fits. */
     fittedWidth: (columnId: string): number | null => {

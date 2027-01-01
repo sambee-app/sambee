@@ -6,7 +6,6 @@ import { keepBase } from "../../bases/keptBase";
 import { baseTitle, fileName } from "../../bases/noteFiles";
 import { NotesBaseSource } from "../../bases/notesBaseSource";
 import { BaseView } from "../../bases/ui/BaseView";
-import { useBaseEditing } from "../../bases/ui/useBaseEditing";
 import { useUnsavedCellsGuard } from "../../bases/ui/useUnsavedCellsGuard";
 import { useViewerDocumentTitle } from "../../hooks/useViewerDocumentTitle";
 import { useContentProviderRegistry } from "../../pages/FileBrowser/contentProviders";
@@ -14,8 +13,6 @@ import { findViewerId } from "../../pages/FileBrowser/viewerPreferences";
 import type { ViewerComponentProps } from "../../utils/FileTypeRegistry";
 import { ResponsiveDialogShell } from "../Dialog/ResponsiveDialogShell";
 import { settingsUtilityButtonSx } from "../Settings/settingsButtonStyles";
-import { FileConflictDialog, UnsavedChangesDialog } from "./ViewerEditDialogs";
-import { ViewerNotifications } from "./ViewerNotifications";
 import { viewerFullscreenContainer } from "./viewerSurfaces";
 
 /** Shows a `.base` file as a table. The parent must create a new viewer for another file. */
@@ -30,7 +27,7 @@ export default function BaseViewer({
 }: ViewerComponentProps) {
   const { t } = useTranslation();
   const registry = useContentProviderRegistry();
-  const [{ location, source, view }] = useState(() => {
+  const [{ source, view }] = useState(() => {
     const opened = { connectionId, path };
     return keepBase(opened, () => new NotesBaseSource(opened, registry));
   });
@@ -38,14 +35,6 @@ export default function BaseViewer({
   const title = baseTitle(path);
   useViewerDocumentTitle(fileName(path), title);
   const guard = useUnsavedCellsGuard(source, navigation?.onGuardChange);
-  const { editing, notices, question, conflict } = useBaseEditing({
-    location,
-    source,
-    readOnly: isReadOnly ?? false,
-    navigation,
-    onGuardChange: guard.onEditGuardChange,
-    busy: isTransitioning,
-  });
 
   const openFile = async (file: string) => {
     const viewerId = await findViewerId(file);
@@ -75,13 +64,13 @@ export default function BaseViewer({
         title={title}
         source={source}
         readOnly={isReadOnly}
-        editing={editing}
         memory={view}
         busy={isTransitioning}
         openProblem={openProblem}
         onClose={onClose}
         onOpenNote={(file) => void openFile(file)}
-        onOpenAsText={() => navigation?.onOpenFile?.({ connectionId, path, viewerId: "text" })}
+        // The text editor shows the file. After a change there, the unsaved changes of the view would not fit anymore.
+        onOpenAsText={() => source.draft.end(() => navigation?.onOpenFile?.({ connectionId, path, viewerId: "text" }))}
         onUpdateCompanion={navigation?.onOpenLocalDrivesSettings}
       />
       <ResponsiveDialogShell
@@ -104,9 +93,6 @@ export default function BaseViewer({
       >
         {null}
       </ResponsiveDialogShell>
-      <ViewerNotifications notices={notices} suppressed={question.open || conflict.open} />
-      <UnsavedChangesDialog {...question} />
-      <FileConflictDialog {...conflict} />
     </Dialog>
   );
 }

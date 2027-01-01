@@ -2526,7 +2526,6 @@
     "openView": "Vista: {{name}}",
     "viewLabel": "Vista:",
     "columns": "Columnas",
-    "showAllColumns": "Mostrar todas las columnas",
     "count_one": "{{countText}} resultado",
     "count_many": "{{countText}} resultados",
     "count_other": "{{countText}} resultados",
@@ -2538,7 +2537,6 @@
     "opening": "Abriendo la base",
     "newResults": "Resultados nuevos",
     "showResults": "Mostrar",
-    "resetView": "Restablecer vista",
     "searchLabel": "Buscar en esta vista",
     "actions": {
       "openNote": "Abrir nota",
@@ -2640,8 +2638,7 @@
       },
       "invalidNumber": "{{column}} requiere un número. Introduzca un número o vacíe el campo.",
       "invalidDate": "{{column}} está incompleto. Introduzca todas las partes de la fecha o vacíe el campo.",
-      "noNote": "No hay ninguna nota con este nombre",
-      "readOnlyEditView": "«Editar vista» cambia la base y no las notas. Salga de «Editar vista» para cambiar una celda."
+      "noNote": "No hay ninguna nota con este nombre"
     },
     "leave": {
       "title": "¿Descartar los cambios?",
@@ -2780,9 +2777,30 @@
       "undoEdit": "Deshacer la última edición de celda",
       "openMenu": "Abrir el menú"
     },
-    "editView": {
-      "start": "Editar vista",
-      "leave": "Salir de «Editar vista»",
+    "draft": {
+      "save": "Guardar vista",
+      "saveAll": "Guardar todas las vistas",
+      "reset": "Restablecer vista",
+      "resetAll": "Restablecer todas las vistas",
+      "saved": "La base está guardada.",
+      "question": "¿Desea guardar los cambios de la base {{name}}?",
+      "conflict": "Otro programa modificó la base {{name}} después de que usted empezara a hacer cambios. Use el archivo guardado para ver la versión nueva y eliminar sus cambios. O conserve su borrador. En ese caso, la próxima vez que guarde se reemplazará la versión nueva.",
+      "changedOutsideTitle": "Versión nueva de esta base",
+      "changedOutside": "Otro programa modificó esta base. La tabla todavía muestra sus cambios. Para eliminarlos y ver la versión nueva, seleccione «{{reset}}».",
+      "obstacleTitle": "No se pueden guardar los cambios",
+      "obstacles": {
+        "layout": "Sambee no puede guardar estos cambios sin modificar otras partes del archivo. Para conservarlos, seleccione «Abrir como texto» y cambie el archivo manualmente.",
+        "not-utf8": "Sambee no puede guardar estos cambios porque esta base no utiliza la codificación UTF-8. Cambie la codificación en otro programa y vuelva a abrir la base."
+      },
+      "problems": {
+        "locked": "La base no está guardada. Se está editando en otro lugar. Ciérrela allí y vuelva a guardar.",
+        "access-denied": "La base no está guardada. No tiene permiso para cambiar este archivo.",
+        "connection": "La base no está guardada. Compruebe la conexión y vuelva a guardar.",
+        "not-utf8": "La base no está guardada. Otro programa cambió la codificación. Cámbiela a UTF-8 y vuelva a guardar.",
+        "failed": "La base no está guardada. {{message}}"
+      }
+    },
+    "viewSettings": {
       "sort": "Ordenar",
       "group": "Agrupar",
       "sheetTitle": "Orden, grupos y columnas",
@@ -2801,12 +2819,6 @@
       "position": "{{name}}: posición {{position}} de {{count}}",
       "columnName": "Nombre de la columna",
       "columnNameHint": "Este nombre solo se usa en esta base. Es el mismo en todas las vistas. Las notas no cambian. Si el campo está vacío, la columna se llama {{name}}.",
-      "notUtf8": "Esta base no utiliza la codificación UTF-8. Cambie la codificación en otro programa y vuelva a intentarlo.",
-      "invalidFile": "El texto de esta base contiene un error. Seleccione «Abrir como texto» para corregirlo.",
-      "unsavedCells": "Algunas celdas no están guardadas. Resuelva primero estos problemas y vuelva a seleccionar «Editar vista».",
-      "layout": "Sambee no puede hacer este cambio sin modificar otras partes del archivo. Guarde los demás cambios, seleccione «Abrir como texto» y cambie el archivo manualmente.",
-      "locked": "Esta base se está editando en otro lugar. Ciérrela allí y vuelva a seleccionar «Editar vista».",
-      "saveFailed": "La base no está guardada.",
       "views": {
         "add": "Añadir vista",
         "rename": "Cambiar nombre de la vista",

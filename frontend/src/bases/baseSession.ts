@@ -1,6 +1,6 @@
 import { findEntry, type RawValue, sameRawValue, toRawValue, UnsavedProperties } from "./baseEdits";
 import { type ArrangedView, BaseEvaluation, type ViewRows } from "./baseEvaluation";
-import { namedViews, toSortKeys, viewIds } from "./baseProperties";
+import { namedViews, viewIds } from "./baseProperties";
 import { CheckPause } from "./checkPause";
 import { BaseFileError, parseBase } from "./engine/format/file";
 import type { Base, BaseView } from "./engine/query/base";
@@ -46,6 +46,8 @@ type Edit = Extract<BaseRequest, { type: "edit-cell" | "undo-cell" }>;
 export type BaseSessionRequest =
   | Extract<BaseRequest, { type: "query" | "edit-cell" | "undo-cell" }>
   | ({ type: "discard-cell" } & CellId)
+  /** The user changed the base, but did not save it. The table asks for the results itself. */
+  | { type: "show-draft"; text: string }
   /** The note contains `value` now. Before the write, it contained `replaced`. */
   | ({ type: "cell-written"; requestIds: readonly number[]; value: RawValue; replaced: RawValue } & CellId);
 
@@ -82,6 +84,8 @@ interface Notes {
 
 interface ViewData extends ViewRows {
   viewId: string;
+  /** The settings that the rows depend on. */
+  rowSettings: unknown;
   /** The rows are out of date as soon as the session uses another evaluation. */
   evaluation: BaseEvaluation;
   revision: string;
@@ -132,10 +136,16 @@ export class BaseSession {
     this.now = options.now ?? Date.now;
   }
 
-  /** Reads the text of the base file. The notes stay, because the user can also change only the base. */
+  /** Takes the text of the base file. The notes stay, because another program can also change only the base. */
   setText(text: string): void {
-    if (this.text === text && this.base) return;
+    if (this.takeText(text)) this.refreshResults();
+  }
+
+  /** Returns false if there is nothing new to show. */
+  private takeText(text: string): boolean {
+    if (this.text === text && this.base) return false;
     this.text = text;
+    const before = this.base;
     try {
       this.base = parseBase(text);
     } catch (error) {
@@ -143,10 +153,12 @@ export class BaseSession {
       this.base = null;
       this.sentBase = "";
       this.fail({ kind: "invalid", problem: error.problem, line: error.line, setting: error.setting });
-      return;
+      return false;
     }
-    this.evaluation = null;
+    // The values of the notes do not depend on the views. So a new sort order does not have to calculate them again.
+    if (!before || !sameJson({ ...before, views: [] }, { ...this.base, views: [] })) this.evaluation = null;
     this.sendBase();
+    return true;
   }
 
   /** Values that the page did not save yet, after a restart of the worker. */
@@ -178,7 +190,7 @@ export class BaseSession {
     if (isFirst || ended || (!this.complete && this.canShowEarlyResults())) {
       this.takeNotes(scope);
       if (isFirst) this.sendBase();
-      else this.refreshResults();
+      this.refreshResults();
     }
   }
 
@@ -234,6 +246,9 @@ export class BaseSession {
           break;
         case "discard-cell":
           this.discard(request);
+          break;
+        case "show-draft":
+          this.takeText(request.text);
           break;
         case "cell-written": {
           const { requestIds, rowId, columnId, value, replaced } = request;
@@ -293,7 +308,6 @@ export class BaseSession {
       this.sentBase = sent;
       this.options.send({ type: "base", ...message });
     }
-    this.refreshResults();
   }
 
   private findView(viewId: string): BaseView | undefined {
@@ -320,11 +334,14 @@ export class BaseSession {
   }
 
   private viewData(evaluation: BaseEvaluation, view: BaseView, viewId: string): ViewData {
-    if (this.data?.viewId === viewId && this.data.evaluation === evaluation) return this.data;
+    const { data } = this;
+    const rowSettings = rowSettingsOf(view);
+    if (data?.viewId === viewId && data.evaluation === evaluation && sameJson(data.rowSettings, rowSettings)) return data;
     this.lastRevision += 1;
-    const { settings, ...data } = evaluation.viewRows(view);
+    const { settings, ...rows } = evaluation.viewRows(view);
     this.data = {
-      ...data,
+      ...rows,
+      rowSettings,
       settings: this.complete ? settings : { ...settings, early: true },
       viewId,
       evaluation,
@@ -345,9 +362,9 @@ export class BaseSession {
       return;
     }
     const data = this.viewData(evaluation, view, query.viewId);
-    const arranged = evaluation.arrange(view, data, query);
+    const arranged = evaluation.arrange(view, data, query.search);
     this.shown = { query, data, arranged };
-    this.options.send({ type: "result", requestId, result: toResult(view, this.shown, revision !== data.revision) });
+    this.options.send({ type: "result", requestId, result: toResult(this.shown, revision !== data.revision) });
   }
 
   /** Runs the last query with new notes, a new base, or a new time. */
@@ -355,7 +372,6 @@ export class BaseSession {
     const { query, shown, base } = this;
     if (!query || !base) return;
     const start = this.now();
-    this.evaluation = null;
     const view = this.findView(query.viewId);
     const evaluation = this.evaluate();
     if (!view || !evaluation) return;
@@ -368,14 +384,14 @@ export class BaseSession {
         return;
       }
       const data = this.viewData(evaluation, view, query.viewId);
-      const arranged = evaluation.arrange(view, data, query);
+      const arranged = evaluation.arrange(view, data, query.search);
       if (shown && isSameResult(shown, { query, data, arranged })) {
         this.data = { ...data, revision: shown.data.revision };
         this.shown = { query, data: this.data, arranged };
         return;
       }
       this.shown = { query, data, arranged };
-      this.options.send({ type: "result", requestId: null, result: toResult(view, this.shown, true) });
+      this.options.send({ type: "result", requestId: null, result: toResult(this.shown, true) });
     } finally {
       this.endEvaluation();
       this.earlyResults = { end: this.now(), duration: this.now() - start };
@@ -451,7 +467,7 @@ export class BaseSession {
     if (!shown || !view || !evaluation) return null;
     const { query, data: old, arranged: before } = shown;
     const fresh = this.viewData(evaluation, view, query.viewId);
-    const after = evaluation.arrange(view, fresh, query);
+    const after = evaluation.arrange(view, fresh, query.search);
 
     const { columns } = old.settings;
     const freshRows = new Map(fresh.rows.map((row) => [row.id, row]));
@@ -505,7 +521,19 @@ function* relativePaths(files: ReadonlyMap<string, unknown>, scope: string): Gen
   for (const path of files.keys()) yield pathInScope(path, scope);
 }
 
-function toResult(view: BaseView, { query, data, arranged }: ShownResult, withData: boolean): BaseResult {
+/** All settings that do not only change the order, the groups, or the summaries. */
+function rowSettingsOf({
+  sort: _sort,
+  limit: _limit,
+  groupBy: _groupBy,
+  groupOrder: _groupOrder,
+  summaries: _summaries,
+  ...settings
+}: BaseView): unknown {
+  return settings;
+}
+
+function toResult({ query, data, arranged }: ShownResult, withData: boolean): BaseResult {
   const { revision, settings, rows } = data;
   const { total, order, groups, summaries } = arranged;
   return {
@@ -514,7 +542,6 @@ function toResult(view: BaseView, { query, data, arranged }: ShownResult, withDa
     order,
     groups,
     summaries,
-    sort: query.sort ?? toSortKeys(view.sort),
   };
 }
 

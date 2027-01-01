@@ -2464,7 +2464,6 @@ export const EN_TRANSLATIONS = {
     openView: "View: {{name}}",
     viewLabel: "View:",
     columns: "Columns",
-    showAllColumns: "Show all columns",
     count_one: "{{countText}} result",
     count_other: "{{countText}} results",
     connectionRoot: "the complete connection",
@@ -2475,7 +2474,6 @@ export const EN_TRANSLATIONS = {
     opening: "Opening the base",
     newResults: "New results",
     showResults: "Show",
-    resetView: "Reset view",
     searchLabel: "Search in this view",
     actions: {
       openNote: "Open note",
@@ -2507,10 +2505,36 @@ export const EN_TRANSLATIONS = {
       moveLeft: "Move left",
       moveRight: "Move right",
     },
-    /** **Edit view** changes the base file, not the notes. */
-    editView: {
-      start: "Edit view",
-      leave: "Leave Edit view",
+    /** Changes of the base file that are not saved yet. */
+    draft: {
+      save: "Save view",
+      saveAll: "Save all views",
+      reset: "Reset view",
+      resetAll: "Reset all views",
+      saved: "The base is saved.",
+      question: "Do you want to save your changes to the base {{name}}?",
+      conflict:
+        "Another program changed the base {{name}} after you started your changes. Use the saved file to see the new version and remove your changes. Or keep your draft. Then the next save replaces the new version.",
+      changedOutsideTitle: "New version of this base",
+      changedOutside:
+        "Another program changed this base. The table still shows your changes. To remove them and see the new version, select {{reset}}.",
+      obstacleTitle: "Changes cannot be saved",
+      obstacles: {
+        layout:
+          "Sambee cannot save these changes without a change to other parts of the file. To keep them, select Open as text and change the file by hand.",
+        "not-utf8":
+          "Sambee cannot save these changes, because this base does not use the encoding UTF-8. Change the encoding in another program, then open the base again.",
+      },
+      problems: {
+        locked: "The base is not saved. It is open for editing in another place. Close it there, then save again.",
+        "access-denied": "The base is not saved. You have no permission to change this file.",
+        connection: "The base is not saved. Check the connection, then save again.",
+        "not-utf8": "The base is not saved. Another program changed the encoding. Change it to UTF-8, then save again.",
+        failed: "The base is not saved. {{message}}",
+      },
+    },
+    /** The settings of a view. They are in the base file, not in the notes. */
+    viewSettings: {
       sort: "Sort",
       group: "Group",
       sheetTitle: "Sort, group, and columns",
@@ -2530,13 +2554,6 @@ export const EN_TRANSLATIONS = {
       columnName: "Name of the column",
       columnNameHint:
         "This name is only for this base. It is the same in all views. The notes do not change. If the field is empty, the column has the name {{name}}.",
-      notUtf8: "This base does not use the encoding UTF-8. Change the encoding in another program, then try again.",
-      invalidFile: "The text of this base has an error. Select Open as text to correct it.",
-      unsavedCells: "Some cells are not saved. Solve these problems first, then select Edit view again.",
-      layout:
-        "Sambee cannot make this change without a change to other parts of the file. Save your other changes, then select Open as text and change the file by hand.",
-      locked: "This base is open for editing in another place. Close it there, then select Edit view again.",
-      saveFailed: "The base is not saved.",
       views: {
         add: "Add view",
         rename: "Rename view",
@@ -2590,7 +2607,6 @@ export const EN_TRANSLATIONS = {
       readOnlyFile: "{{column}} comes from the file. You cannot change it here.",
       readOnlyFormula: "{{column}} is a formula. Change the properties that it uses.",
       readOnlyConnection: "You have no permission to change files here.",
-      readOnlyEditView: "Edit view changes the base and not the notes. Leave Edit view to change a cell.",
       readOnlyValue: {
         nested: "{{column}} contains nested values. Open the note to change it.",
         lines: "{{column}} contains several lines. Open the note to change it.",

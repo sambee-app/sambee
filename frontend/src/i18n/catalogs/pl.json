@@ -2563,7 +2563,6 @@
     "openView": "Widok: {{name}}",
     "viewLabel": "Widok:",
     "columns": "Kolumny",
-    "showAllColumns": "Pokaż wszystkie kolumny",
     "count_one": "{{countText}} wynik",
     "count_few": "{{countText}} wyniki",
     "count_many": "{{countText}} wyników",
@@ -2576,7 +2575,6 @@
     "opening": "Otwieranie bazy",
     "newResults": "Nowe wyniki",
     "showResults": "Pokaż",
-    "resetView": "Resetuj widok",
     "searchLabel": "Szukaj w tym widoku",
     "actions": {
       "openNote": "Otwórz notatkę",
@@ -2679,8 +2677,7 @@
       },
       "invalidNumber": "{{column}} wymaga liczby. Wpisz liczbę lub wyczyść pole.",
       "invalidDate": "{{column}}: data jest niepełna. Wpisz wszystkie części daty lub wyczyść pole.",
-      "noNote": "Brak notatki o tej nazwie",
-      "readOnlyEditView": "„Edytuj widok” zmienia bazę, a nie notatki. Zakończ „Edytuj widok”, aby zmienić komórkę."
+      "noNote": "Brak notatki o tej nazwie"
     },
     "leave": {
       "title": "Odrzucić zmiany?",
@@ -2824,9 +2821,30 @@
       "undoEdit": "Cofnij ostatnią edycję komórki",
       "openMenu": "Otwórz menu"
     },
-    "editView": {
-      "start": "Edytuj widok",
-      "leave": "Zakończ „Edytuj widok”",
+    "draft": {
+      "save": "Zapisz widok",
+      "saveAll": "Zapisz wszystkie widoki",
+      "reset": "Resetuj widok",
+      "resetAll": "Resetuj wszystkie widoki",
+      "saved": "Baza została zapisana.",
+      "question": "Czy chcesz zapisać zmiany w bazie {{name}}?",
+      "conflict": "Inny program zmienił bazę {{name}} po rozpoczęciu wprowadzania zmian. Użyj zapisanego pliku, aby zobaczyć nową wersję i usunąć swoje zmiany. Możesz też zachować swoją wersję roboczą. Wtedy następny zapis zastąpi nową wersję.",
+      "changedOutsideTitle": "Nowa wersja tej bazy",
+      "changedOutside": "Inny program zmienił tę bazę. Tabela nadal pokazuje Twoje zmiany. Aby je usunąć i zobaczyć nową wersję, wybierz „{{reset}}”.",
+      "obstacleTitle": "Nie można zapisać zmian",
+      "obstacles": {
+        "layout": "Sambee nie może zapisać tych zmian bez zmiany innych części pliku. Aby je zachować, wybierz „Otwórz jako tekst” i zmień plik ręcznie.",
+        "not-utf8": "Sambee nie może zapisać tych zmian, ponieważ ta baza nie używa kodowania UTF-8. Zmień kodowanie w innym programie, a następnie ponownie otwórz bazę."
+      },
+      "problems": {
+        "locked": "Baza nie została zapisana. Jest edytowana w innym miejscu. Zamknij ją tam, a następnie zapisz ponownie.",
+        "access-denied": "Baza nie została zapisana. Nie masz uprawnień do zmiany tego pliku.",
+        "connection": "Baza nie została zapisana. Sprawdź połączenie, a następnie zapisz ponownie.",
+        "not-utf8": "Baza nie została zapisana. Inny program zmienił kodowanie. Zmień je na UTF-8, a następnie zapisz ponownie.",
+        "failed": "Baza nie została zapisana. {{message}}"
+      }
+    },
+    "viewSettings": {
       "sort": "Sortuj",
       "group": "Grupuj",
       "sheetTitle": "Sortowanie, grupy i kolumny",
@@ -2845,12 +2863,6 @@
       "position": "{{name}}: pozycja {{position}} z {{count}}",
       "columnName": "Nazwa kolumny",
       "columnNameHint": "Ta nazwa dotyczy tylko tej bazy. Jest taka sama we wszystkich widokach. Notatki się nie zmienią. Jeśli pole jest puste, kolumna ma nazwę {{name}}.",
-      "notUtf8": "Ta baza nie używa kodowania UTF-8. Zmień kodowanie w innym programie, a następnie spróbuj ponownie.",
-      "invalidFile": "Tekst tej bazy zawiera błąd. Wybierz „Otwórz jako tekst”, aby go poprawić.",
-      "unsavedCells": "Niektóre komórki nie są zapisane. Najpierw rozwiąż te problemy, a następnie ponownie wybierz „Edytuj widok”.",
-      "layout": "Sambee nie może wprowadzić tej zmiany bez zmiany innych części pliku. Zapisz pozostałe zmiany, wybierz „Otwórz jako tekst” i zmień plik ręcznie.",
-      "locked": "Ta baza jest edytowana w innym miejscu. Zamknij ją tam, a następnie ponownie wybierz „Edytuj widok”.",
-      "saveFailed": "Baza nie została zapisana.",
       "views": {
         "add": "Dodaj widok",
         "rename": "Zmień nazwę widoku",

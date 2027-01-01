@@ -10,7 +10,7 @@ import { BaseSheet } from "./BaseSheet";
 import { ColumnIcon } from "./propertyIcons";
 import type { ViewEdits } from "./useViewEdits";
 
-/** The controls of **Edit view** for the sort order and the group. They are in panels. On phones, one sheet contains all of them. */
+/** The controls for the sort order and the group. They are in panels. On phones, one sheet contains all of them. */
 
 const ROW_BUTTON_SIZE_PX = 32;
 const DISABLED_OPACITY = 0.38;
@@ -82,15 +82,15 @@ function DirectionField({ sortKey, name, disabled, isTouch, onChange }: Directio
   const { t } = useTranslation();
   return (
     <ChoiceField
-      label={t("bases.editView.direction", { name })}
+      label={t("bases.viewSettings.direction", { name })}
       value={sortKey.descending ? DESCENDING : ASCENDING}
       disabled={disabled}
       isTouch={isTouch}
       width={isTouch ? DIRECTION_WIDTH_PX.touch : DIRECTION_WIDTH_PX.mouse}
       onChange={(value) => onChange({ ...sortKey, descending: value === DESCENDING })}
     >
-      <MenuItem value={ASCENDING}>{t("bases.editView.ascending")}</MenuItem>
-      <MenuItem value={DESCENDING}>{t("bases.editView.descending")}</MenuItem>
+      <MenuItem value={ASCENDING}>{t("bases.viewSettings.ascending")}</MenuItem>
+      <MenuItem value={DESCENDING}>{t("bases.viewSettings.descending")}</MenuItem>
     </ChoiceField>
   );
 }
@@ -155,7 +155,7 @@ function SortEditor({ edits, isTouch, onSort, onMoved }: SortEditorProps) {
           <Box key={key.columnId} sx={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 1 }}>
             <ChoiceField
               {...shared}
-              label={t("bases.editView.property", { position: index + 1 })}
+              label={t("bases.viewSettings.property", { position: index + 1 })}
               value={key.columnId}
               onChange={(columnId) => change({ ...key, columnId })}
             >
@@ -164,21 +164,21 @@ function SortEditor({ edits, isTouch, onSort, onMoved }: SortEditorProps) {
             <DirectionField {...shared} sortKey={key} name={name} onChange={change} />
             <Box sx={{ display: "flex" }}>
               <RowButton
-                label={t("bases.editView.moveUp", { name })}
+                label={t("bases.viewSettings.moveUp", { name })}
                 icon={<ArrowUpward fontSize="small" />}
                 disabled={isLocked || index === 0}
                 isTouch={isTouch}
                 onClick={() => moveTo(index - 1)}
               />
               <RowButton
-                label={t("bases.editView.moveDown", { name })}
+                label={t("bases.viewSettings.moveDown", { name })}
                 icon={<ArrowDownward fontSize="small" />}
                 disabled={isLocked || index === sort.length - 1}
                 isTouch={isTouch}
                 onClick={() => moveTo(index + 1)}
               />
               <RowButton
-                label={t("bases.editView.remove", { name })}
+                label={t("bases.viewSettings.remove", { name })}
                 icon={<Clear fontSize="small" />}
                 disabled={isLocked}
                 isTouch={isTouch}
@@ -194,7 +194,7 @@ function SortEditor({ edits, isTouch, onSort, onMoved }: SortEditorProps) {
       <Box sx={{ display: "flex" }}>
         <ChoiceField
           {...shared}
-          label={t("bases.editView.addSort")}
+          label={t("bases.viewSettings.addSort")}
           showLabel
           value=""
           inputRef={addField}
@@ -220,11 +220,11 @@ function GroupEditor({ edits, isTouch, onGroup }: GroupEditorProps) {
     <Box sx={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 1 }}>
       <ChoiceField
         {...shared}
-        label={t("bases.editView.groupProperty")}
+        label={t("bases.viewSettings.groupProperty")}
         value={group?.columnId ?? ""}
         onChange={(columnId) => onGroup(columnId ? { columnId, descending: group?.descending ?? false } : null)}
       >
-        <MenuItem value="">{t("bases.editView.noGroup")}</MenuItem>
+        <MenuItem value="">{t("bases.viewSettings.noGroup")}</MenuItem>
         {properties.map(columnOption)}
       </ChoiceField>
       {group && (
@@ -239,29 +239,38 @@ function GroupEditor({ edits, isTouch, onGroup }: GroupEditorProps) {
   );
 }
 
-/** A panel of **Edit view**. On phones, each of them opens the same sheet. */
+/** On phones, each of them opens the same sheet. */
 export type EditPanel = "sort" | "group";
 
 interface BaseEditControlsProps extends SortEditorProps, GroupEditorProps {
   open: EditPanel | null;
   columnChoices: ColumnChoices;
   isPhone: boolean;
+  /** There is no space for the texts of the buttons. */
+  iconOnly: boolean;
   onOpenChange: (open: EditPanel | null) => void;
   onClosed: () => void;
 }
 
 /** The buttons **Sort** and **Group**. On phones, one button opens a sheet that also contains the columns. */
-export function BaseEditControls({ open, columnChoices, isPhone, onOpenChange, onClosed, ...editors }: BaseEditControlsProps) {
+export function BaseEditControls({ open, columnChoices, isPhone, iconOnly, onOpenChange, onClosed, ...editors }: BaseEditControlsProps) {
   const { t } = useTranslation();
   const columnsTitle = useId();
-  const sortLabel = t("bases.editView.sort");
-  const groupLabel = t("bases.editView.group");
+  const sortLabel = t("bases.viewSettings.sort");
+  const groupLabel = t("bases.viewSettings.group");
   const close = () => onOpenChange(null);
   if (!isPhone) {
     const panel = { isTouch: editors.isTouch, onClose: close, onClosed };
     return (
       <>
-        <BarPanel {...panel} open={open === "sort"} onOpen={() => onOpenChange("sort")} label={sortLabel} icon={<Sort />} text={sortLabel}>
+        <BarPanel
+          {...panel}
+          open={open === "sort"}
+          onOpen={() => onOpenChange("sort")}
+          label={sortLabel}
+          icon={<Sort />}
+          text={iconOnly ? undefined : sortLabel}
+        >
           <SortEditor {...editors} />
         </BarPanel>
         <BarPanel
@@ -270,14 +279,14 @@ export function BaseEditControls({ open, columnChoices, isPhone, onOpenChange, o
           onOpen={() => onOpenChange("group")}
           label={groupLabel}
           icon={<ViewAgendaOutlined />}
-          text={groupLabel}
+          text={iconOnly ? undefined : groupLabel}
         >
           <GroupEditor {...editors} />
         </BarPanel>
       </>
     );
   }
-  const sheetTitle = t("bases.editView.sheetTitle");
+  const sheetTitle = t("bases.viewSettings.sheetTitle");
   const heading = (text: string, id?: string) => (
     <Typography id={id} component="h3" sx={{ mb: 1.5, fontSize: 14, fontWeight: 600, color: "text.secondary" }}>
       {text}
@@ -285,7 +294,7 @@ export function BaseEditControls({ open, columnChoices, isPhone, onOpenChange, o
   );
   return (
     <>
-      <BaseBarButton label={sheetTitle} icon={<Tune />} isPhone isTouch onClick={() => onOpenChange("sort")} />
+      <BaseBarButton label={sheetTitle} icon={<Tune />} iconOnly isTouch onClick={() => onOpenChange("sort")} />
       <BaseSheet
         open={open !== null}
         title={sheetTitle}

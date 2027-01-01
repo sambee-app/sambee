@@ -2526,7 +2526,6 @@
     "openView": "Vue : {{name}}",
     "viewLabel": "Vue :",
     "columns": "Colonnes",
-    "showAllColumns": "Afficher toutes les colonnes",
     "count_one": "{{countText}} résultat",
     "count_many": "{{countText}} résultats",
     "count_other": "{{countText}} résultats",
@@ -2538,7 +2537,6 @@
     "opening": "Ouverture de la base",
     "newResults": "Nouveaux résultats",
     "showResults": "Afficher",
-    "resetView": "Réinitialiser la vue",
     "searchLabel": "Rechercher dans cette vue",
     "actions": {
       "openNote": "Ouvrir la note",
@@ -2640,8 +2638,7 @@
       },
       "invalidNumber": "{{column}} attend un nombre. Saisissez un nombre ou videz le champ.",
       "invalidDate": "{{column}} : date incomplète. Saisissez toutes les parties de la date ou videz le champ.",
-      "noNote": "Aucune note ne porte ce nom",
-      "readOnlyEditView": "« Modifier la vue » change la base et non les notes. Quittez « Modifier la vue » pour modifier une cellule."
+      "noNote": "Aucune note ne porte ce nom"
     },
     "leave": {
       "title": "Ignorer les modifications ?",
@@ -2780,9 +2777,30 @@
       "undoEdit": "Annuler la dernière modification de cellule",
       "openMenu": "Ouvrir le menu"
     },
-    "editView": {
-      "start": "Modifier la vue",
-      "leave": "Quitter « Modifier la vue »",
+    "draft": {
+      "save": "Enregistrer la vue",
+      "saveAll": "Enregistrer toutes les vues",
+      "reset": "Réinitialiser la vue",
+      "resetAll": "Réinitialiser toutes les vues",
+      "saved": "La base est enregistrée.",
+      "question": "Voulez-vous enregistrer vos modifications de la base {{name}} ?",
+      "conflict": "Un autre programme a modifié la base {{name}} après le début de vos modifications. Utilisez le fichier enregistré pour voir la nouvelle version et supprimer vos modifications. Ou conservez votre brouillon. Dans ce cas, le prochain enregistrement remplacera la nouvelle version.",
+      "changedOutsideTitle": "Nouvelle version de cette base",
+      "changedOutside": "Un autre programme a modifié cette base. Le tableau affiche toujours vos modifications. Pour les supprimer et voir la nouvelle version, sélectionnez « {{reset}} ».",
+      "obstacleTitle": "Modifications impossibles à enregistrer",
+      "obstacles": {
+        "layout": "Sambee ne peut pas enregistrer ces modifications sans changer d’autres parties du fichier. Pour les conserver, sélectionnez « Ouvrir comme texte », puis modifiez le fichier à la main.",
+        "not-utf8": "Sambee ne peut pas enregistrer ces modifications, car cette base n’utilise pas l’encodage UTF-8. Modifiez l’encodage dans un autre programme, puis ouvrez à nouveau la base."
+      },
+      "problems": {
+        "locked": "La base n’est pas enregistrée. Elle est en cours de modification à un autre endroit. Fermez-la à cet endroit, puis enregistrez à nouveau.",
+        "access-denied": "La base n’est pas enregistrée. Vous n’êtes pas autorisé à modifier ce fichier.",
+        "connection": "La base n’est pas enregistrée. Vérifiez la connexion, puis enregistrez à nouveau.",
+        "not-utf8": "La base n’est pas enregistrée. Un autre programme a modifié l’encodage. Choisissez l’encodage UTF-8, puis enregistrez à nouveau.",
+        "failed": "La base n’est pas enregistrée. {{message}}"
+      }
+    },
+    "viewSettings": {
       "sort": "Trier",
       "group": "Grouper",
       "sheetTitle": "Tri, groupes et colonnes",
@@ -2801,12 +2819,6 @@
       "position": "{{name}} : position {{position}} sur {{count}}",
       "columnName": "Nom de la colonne",
       "columnNameHint": "Ce nom ne concerne que cette base. Il est le même dans toutes les vues. Les notes ne changent pas. Si le champ est vide, la colonne s’appelle {{name}}.",
-      "notUtf8": "Cette base n’utilise pas l’encodage UTF-8. Modifiez l’encodage dans un autre programme, puis réessayez.",
-      "invalidFile": "Le texte de cette base contient une erreur. Sélectionnez « Ouvrir comme texte » pour la corriger.",
-      "unsavedCells": "Certaines cellules ne sont pas enregistrées. Résolvez d’abord ces problèmes, puis sélectionnez à nouveau « Modifier la vue ».",
-      "layout": "Sambee ne peut pas effectuer cette modification sans changer d’autres parties du fichier. Enregistrez vos autres modifications, sélectionnez « Ouvrir comme texte », puis modifiez le fichier à la main.",
-      "locked": "Cette base est en cours de modification à un autre endroit. Fermez-la à cet endroit, puis sélectionnez à nouveau « Modifier la vue ».",
-      "saveFailed": "La base n’est pas enregistrée.",
       "views": {
         "add": "Ajouter une vue",
         "rename": "Renommer la vue",

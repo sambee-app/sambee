@@ -1,6 +1,8 @@
-import { beforeEach, expect, it, vi } from "vitest";
-import type { ContentProviderRegistry } from "../../pages/FileBrowser/contentProviders";
+import { beforeEach, expect, it, type Mock, vi } from "vitest";
+import type { ContentProviderRegistry, ExactViewerText } from "../../pages/FileBrowser/contentProviders";
+import type { BaseSaveResult, SaveBase } from "../baseFile";
 import type { BaseSessionRequest } from "../baseSession";
+import type { BaseEdit } from "../editBase";
 import type { BaseListener } from "../noteIndexClient";
 import type { OpenBase } from "../noteIndexProtocol";
 import { NotesBaseSource } from "../notesBaseSource";
@@ -30,7 +32,7 @@ vi.mock("../noteIndexClient", () => ({
     query: async () => [{ path: "Vault/B.md", name: "B", folder: "" }],
   },
 }));
-vi.mock("../../pages/FileBrowser/contentProviders", () => ({ readViewerText: worker.readText }));
+vi.mock("../../pages/FileBrowser/contentProviders", () => ({ readExactViewerText: worker.readText }));
 
 const LOCATION = { connectionId: "smb-1", path: "Vault/Projects.base" };
 const CELL = { rowId: "Vault/A.md", columnId: "note.status" };
@@ -41,10 +43,18 @@ const EDIT = {
   value: { type: "text", value: "Done" },
   previous: { type: "text", value: "Open" },
 } satisfies BaseRequest;
+const view = (name: string, settings = "") => `views:\n  - type: table\n    name: ${name}\n${settings}`;
+const SAVED_BASE = view("Table");
+/** {@link SAVED_BASE} after the user sorted it. */
+const SORTED_BASE = view("Table", "    sort:\n      - property: status\n        direction: ASC\n");
+const NEW = view("New");
+const SORT: BaseEdit = { type: "sort", view: 0, sort: [{ columnId: "note.status", descending: false }] };
+const file = (text: string): ExactViewerText => ({ text, displayText: text, revision: "1" });
 const NO_CHANGE = { rows: [], groups: null, summaries: {}, orderChanged: false };
 
 let source: NotesBaseSource;
 let responses: BaseResponse[];
+let saveBase: Mock<SaveBase>;
 let writes: { write: PropertyWrite; end: (result: PropertyWriteResult) => void }[];
 
 const nextTasks = () => new Promise((resolve) => setTimeout(resolve));
@@ -88,27 +98,33 @@ beforeEach(() => {
   worker.opened.length = 0;
   worker.requests.length = 0;
   worker.changedNotes.length = 0;
-  worker.readText.mockReset().mockResolvedValue({ text: "views: []" });
+  worker.readText.mockReset().mockResolvedValue(file(SAVED_BASE));
   responses = [];
   writes = [];
-  source = new NotesBaseSource(LOCATION, {} as ContentProviderRegistry, (write) => new Promise((end) => writes.push({ write, end })));
+  saveBase = vi.fn<SaveBase>().mockResolvedValue({ status: "saved", revision: "2" });
+  source = new NotesBaseSource(
+    LOCATION,
+    {} as ContentProviderRegistry,
+    (write) => new Promise((end) => writes.push({ write, end })),
+    saveBase
+  );
   source.subscribe((response) => responses.push(response));
 });
 
 it("shows the known base immediately after a return from a note, and then looks for changes", async () => {
   await openBase();
   listener().onResponse({ type: "status", status: { complete: true } as never });
-  expect(openedBases()).toMatchObject([{ base: { ...LOCATION, text: "views: []", update: "changed", unsaved: [] } }]);
+  expect(openedBases()).toMatchObject([{ base: { ...LOCATION, text: SAVED_BASE, update: "changed", unsaved: [] } }]);
 
   // The user or another program can change the base while the table is not visible.
-  worker.readText.mockResolvedValue({ text: "views: [new]" });
+  worker.readText.mockResolvedValue(file(NEW));
   const next: BaseResponse[] = [];
   source.subscribe((response) => next.push(response));
   source.post({ type: "open" });
   expect(next.map(({ type }) => type)).toEqual(["base", "status"]);
   await nextTasks();
   expect(openedBases()).toHaveLength(2);
-  expect(openedBases().at(-1)).toMatchObject({ baseId: 1, base: { text: "views: [new]", update: "changed" } });
+  expect(openedBases().at(-1)).toMatchObject({ baseId: 1, base: { text: NEW, update: "changed" } });
 });
 
 it.each([
@@ -126,15 +142,15 @@ it.each([
 
 it.each(["check", "refresh"] as const)("reads the base again with each %s, because another program can change it", async (type) => {
   await openBase();
-  worker.readText.mockResolvedValue({ text: "views: [new]" });
+  worker.readText.mockResolvedValue(file(NEW));
   source.post({ type });
   await nextTasks();
   source.post({ type: "rebuild" });
   await nextTasks();
   expect(openedBases().map(({ baseId, base }) => [baseId, base.text, base.update])).toEqual([
-    [1, "views: []", "changed"],
-    [1, "views: [new]", "changed"],
-    [1, "views: [new]", "all"],
+    [1, SAVED_BASE, "changed"],
+    [1, NEW, "changed"],
+    [1, NEW, "all"],
   ]);
 });
 
@@ -253,42 +269,94 @@ it("gives a new worker the values that are not saved, and opens the base again f
   answerEdit();
   await endSave(LOCKED);
   listener().onStopped({ kind: "slow", expression: "x" });
-  source.post({ type: "query", requestId: 2, query: { viewId: "Table", sort: null, search: "", hiddenColumns: [] }, revision: null });
+  source.post({ type: "query", requestId: 2, query: { viewId: "Table", search: "" }, revision: null });
   await nextTasks();
   expect(openedBases().at(-1)?.base.unsaved).toEqual([{ ...CELL, value: "Done" }]);
 });
 
-it("shows the unsaved base until the user saves it or gives it up, and does not read the file again", async () => {
+/** What the worker got last: a text with {@link OpenBase} or an unsaved base. */
+const lastDraft = () => (worker.requests as BaseSessionRequest[]).findLast((request) => request.type === "show-draft")?.text;
+const check = async () => {
+  source.post({ type: "check" });
+  await nextTasks();
+};
+
+it("shows the unsaved base until the user saves it, also if the base opens again", async () => {
   await openBase();
-  const shown = () => openedBases().at(-1)?.base;
-  source.showDraft("views: [draft]");
-  expect(shown()).toMatchObject({ text: "views: [draft]", update: "none" });
+  source.draft.change(SORT);
+  expect(lastDraft()).toBe(SORTED_BASE);
+  expect(openedBases()).toHaveLength(1);
 
-  worker.readText.mockClear();
-  source.post({ type: "check" });
-  await nextTasks();
-  expect(shown()).toMatchObject({ text: "views: [draft]", update: "changed" });
-  expect(worker.readText).not.toHaveBeenCalled();
+  await check();
+  expect(openedBases().at(-1)?.base).toMatchObject({ text: SORTED_BASE, update: "changed" });
+  listener().onStopped({ kind: "stopped" });
+  await openBase();
+  expect(openedBases().at(-1)?.base.text).toBe(SORTED_BASE);
+  expect(saveBase).not.toHaveBeenCalled();
 
-  source.endDraft("views: []");
-  expect(shown()).toMatchObject({ text: "views: []", update: "none" });
-  source.post({ type: "check" });
-  await nextTasks();
-  expect(worker.readText).toHaveBeenCalledOnce();
+  expect(await source.draft.save()).toBe(true);
+  expect(saveBase).toHaveBeenCalledExactlyOnceWith(SORTED_BASE, expect.objectContaining({ text: SAVED_BASE, revision: "1" }));
+  worker.readText.mockResolvedValue(file(NEW));
+  await check();
+  expect(openedBases().at(-1)?.base.text).toBe(NEW);
+});
+
+it("keeps the unsaved base if another program changes the file, until the user resets it", async () => {
+  await openBase();
+  source.draft.change(SORT);
+  worker.readText.mockResolvedValue(file(NEW));
+  await check();
+  expect(openedBases().at(-1)?.base.text).toBe(SORTED_BASE);
+  expect(source.draft.getState()).toMatchObject({ changedOutside: true });
+  source.draft.reset();
+  expect(lastDraft()).toBe(NEW);
+  await check();
+  expect(openedBases().at(-1)?.base.text).toBe(NEW);
 });
 
 it("does not show an older text of the file if the user saved the base while it was read", async () => {
   await openBase();
-  source.showDraft("views: [saved]");
-  source.endDraft("views: [saved]");
-  let endRead = (_file: { text: string }) => {};
+  let endRead = (_file: ExactViewerText) => {};
   worker.readText.mockReturnValue(new Promise((resolve) => (endRead = resolve)));
   source.post({ type: "check" });
-  source.showDraft("views: [newer]");
-  source.endDraft("views: [newer]");
-  endRead({ text: "views: [saved]" });
+  source.draft.change(SORT);
+  await source.draft.save();
+  endRead(file(SAVED_BASE));
   await nextTasks();
-  expect(openedBases().at(-1)?.base).toMatchObject({ text: "views: [newer]", update: "changed" });
+  expect(openedBases().at(-1)?.base).toMatchObject({ text: SORTED_BASE, update: "changed" });
+});
+
+it("saves cells and the base independently of each other", async () => {
+  await openBase();
+  source.post(EDIT);
+  answerEdit();
+  source.draft.change(SORT);
+  let endSaveOfBase = (_result: BaseSaveResult) => {};
+  saveBase.mockReturnValue(new Promise((resolve) => (endSaveOfBase = resolve)));
+  const saved = source.draft.save();
+  await endSave(LOCKED);
+  expect(source.failedEdits).toBe(1);
+  expect(source.draft.getState()).toMatchObject({ isSaving: true, changes: { areLarge: false } });
+  endSaveOfBase({ status: "failed", problem: { kind: "connection" } });
+  expect(await saved).toBe(false);
+  expect(source.draft.text).toBe(SORTED_BASE);
+  // The next worker gets both.
+  await check();
+  expect(openedBases().at(-1)?.base).toMatchObject({ text: SORTED_BASE, unsaved: [{ ...CELL, value: "Done" }] });
+  source.post({ type: "retry-cell", ...CELL, replace: false });
+  await endSave(SAVED);
+  expect(source.hasUnsavedCells).toBe(false);
+  expect(source.draft.getState().changes).not.toBeNull();
+});
+
+it("shows a base that is not UTF-8, but never writes it", async () => {
+  worker.readText.mockResolvedValue({ text: null, displayText: SAVED_BASE, revision: "1" });
+  await openBase();
+  expect(openedBases().at(-1)?.base.text).toBe(SAVED_BASE);
+  source.draft.change(SORT);
+  expect(source.draft.getState()).toMatchObject({ obstacle: "not-utf8", canSave: false });
+  await source.draft.save();
+  expect(saveBase).not.toHaveBeenCalled();
 });
 
 it("suggests files as links", async () => {

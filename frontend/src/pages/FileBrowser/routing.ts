@@ -1,5 +1,4 @@
 import { matchPath } from "react-router-dom";
-import { BASE_EDIT_VIEW_ENABLED } from "../../bases/editView";
 import { SETTINGS_CATEGORY_ORDER, type SettingsCategory } from "../../components/Settings/settingsCategories";
 import type { MobileSettingsView } from "../../components/Settings/settingsNavigation";
 import { extractDriveId, isLocalDrive, LOCAL_DRIVE_PREFIX } from "../../services/backendRouter";
@@ -215,8 +214,7 @@ export const parseBrowseRoute = ({ targetType, targetId, path, searchParams }: P
   };
 };
 
-const hasEditMode = (viewerId: ViewerId): boolean =>
-  viewerId === "text" || viewerId === "markdown" || (viewerId === "base" && BASE_EDIT_VIEW_ENABLED);
+const hasEditMode = (viewerId: ViewerId): boolean => viewerId === "text" || viewerId === "markdown";
 
 export function parseViewerRoute(searchParams: URLSearchParams, hasRightPane: boolean): ViewerRoute | undefined {
   const file = searchParams.get("file");

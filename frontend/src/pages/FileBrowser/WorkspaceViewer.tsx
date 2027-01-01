@@ -1,7 +1,19 @@
-import { type Ref, useContext, useEffect, useEffectEvent, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  lazy,
+  type Ref,
+  Suspense,
+  useContext,
+  useEffect,
+  useEffectEvent,
+  useImperativeHandle,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { UNSAFE_DataRouterContext, useLocation, useNavigation, useParams } from "react-router-dom";
-import { releaseBase } from "../../bases/keptBase";
+import { keptBase, releaseBase, useKeptBaseGuard } from "../../bases/keptBase";
 import { noteIndexClient } from "../../bases/noteIndexClient";
 import ConfirmDeleteDialog from "../../components/FileBrowser/ConfirmDeleteDialog";
 import { DynamicViewer, ViewerFallbackDialog } from "../../components/FileBrowser/DynamicViewer";
@@ -16,6 +28,8 @@ import { physicalItemHandle } from "./contentProviders";
 import { getBrowseParentPath, parseBrowseRoute, resolveBrowseRouteTarget } from "./routing";
 import type { UseFileBrowserPaneReturn, ViewerDeletionTarget, ViewerOrigins } from "./types";
 import { useWorkspaceNavigation } from "./useWorkspaceNavigation";
+
+const KeptBaseQuestion = lazy(() => import("../../bases/ui/KeptBaseQuestion"));
 
 export type WorkspaceViewerHandle = Pick<
   ReturnType<typeof useWorkspaceNavigation>,
@@ -119,6 +133,9 @@ export function WorkspaceViewer({
       : info;
   const needsBase = info?.viewerId === "base" || info?.origin?.base !== undefined;
   useEffect(() => (needsBase ? releaseBase : undefined), [needsBase]);
+  const onViewerGuardChange = useKeptBaseGuard({ isNeeded: needsBase, keepsBase: workspace.keepsBase, onGuardChange });
+  // The base asks the question itself while it is visible.
+  const baseOfNote = needsBase && info?.viewerId !== "base" ? keptBase() : null;
   const connectionId = info?.connectionId ?? pane.connectionId;
   const connection = connections.find((candidate) => candidate.id === connectionId);
   const [confirmation, setConfirmation] = useState<{ target: DeleteTarget; error?: DeleteFailure } | null>(null);
@@ -259,7 +276,7 @@ export function WorkspaceViewer({
               selectionKey: workspace.viewerSelectionKey,
               mode: route.viewer?.mode ?? "view",
               onModeChange: workspace.changeMode,
-              onGuardChange,
+              onGuardChange: onViewerGuardChange,
               heading: workspace.viewerHeading,
               onOpenFile: workspace.openLinkedFile,
               onOpenFolder: workspace.openLinkedFolder,
@@ -274,6 +291,11 @@ export function WorkspaceViewer({
             contentProviders={services.providers}
           />
         </ViewerDeleteConfirmationContext.Provider>
+      )}
+      {baseOfNote && (
+        <Suspense fallback={null}>
+          <KeptBaseQuestion base={baseOfNote} />
+        </Suspense>
       )}
       {shownConfirmation && (
         <ConfirmDeleteDialog

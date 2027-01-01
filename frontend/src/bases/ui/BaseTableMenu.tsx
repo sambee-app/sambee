@@ -9,7 +9,7 @@ import { type BaseColumn, type BaseRow, isNoteRow, type SortKey } from "../proto
 import type { CellType } from "../values";
 import type { CellPosition, TableMenuRequest } from "./BaseTable";
 import { BASE_TABLE } from "./tableConstants";
-import { editRefusal, HEADER_ITEM, type TableReadOnlyReason } from "./tableModel";
+import { editRefusal, HEADER_ITEM } from "./tableModel";
 
 /** The types that the user can choose for the first value in a column, in the same order as for **Add property**. */
 const NEW_VALUE_TYPES = ["text", "number", "checkbox", "date", "datetime", "list"] as const satisfies readonly CellType[];
@@ -84,7 +84,7 @@ function EntryMenu({ anchor, open, label, entries, onClose }: EntryMenuProps) {
   );
 }
 
-/** The additional entries of a header in **Edit view**. */
+/** The entries of a header that change more than the sort order and the width. */
 export interface HeaderEdits {
   isLocked: boolean;
   /** The name of the current summary. */
@@ -104,7 +104,8 @@ interface BaseTableMenuProps {
   row: BaseRow | undefined;
   sort: readonly SortKey[];
   width: number;
-  readOnly: TableReadOnlyReason | null;
+  readOnly: boolean;
+  /** Missing for a moment if another program removed the view. */
   edits?: HeaderEdits;
   onClose: () => void;
   onSort: (sort: readonly SortKey[]) => void;
@@ -203,7 +204,7 @@ interface SummaryMenuProps {
   onChoose: (name: string | null) => void;
 }
 
-/** The summary below a column, in **Edit view**. */
+/** The choices for the summary below a column. */
 export function SummaryMenu({ anchor, column, choices, current, onClose, onChoose }: SummaryMenuProps) {
   const { t } = useTranslation();
   const entry = (name: string | null, label: string): MenuEntry => ({
@@ -216,8 +217,8 @@ export function SummaryMenu({ anchor, column, choices, current, onClose, onChoos
     <EntryMenu
       open={anchor !== undefined}
       anchor={anchor}
-      label={t("bases.editView.chooseSummary", { column })}
-      entries={[entry(null, t("bases.editView.noSummary")), ...choices.map(({ name, label }) => entry(name, label))]}
+      label={t("bases.viewSettings.chooseSummary", { column })}
+      entries={[entry(null, t("bases.viewSettings.noSummary")), ...choices.map(({ name, label }) => entry(name, label))]}
       onClose={onClose}
     />
   );

@@ -1,5 +1,6 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { BaseDraft } from "../../bases/baseDraft";
 import { keepBase } from "../../bases/keptBase";
 import type { NotesBaseSource } from "../../bases/notesBaseSource";
 import type { LinkedFile, ViewerNavigation } from "../../hooks/useRoutedViewerEditing";
@@ -12,7 +13,10 @@ import type { ViewerComponentProps } from "../../utils/FileTypeRegistry";
 import { mockDirectoryListing, renderBrowserAndFlush } from "./FileBrowser.test.utils";
 
 /** One entry for each source that a base viewer created. */
-const { sources } = vi.hoisted(() => ({ sources: [] as { dispose: () => void }[] }));
+const { sources, saveBase } = vi.hoisted(() => ({
+  sources: [] as { dispose: () => void; draft: BaseDraft }[],
+  saveBase: vi.fn(),
+}));
 
 vi.mock("../../services/api");
 vi.mock("@tanstack/react-virtual", () => import("../../__mocks__/@tanstack/react-virtual"));
@@ -41,10 +45,14 @@ const viewerMock = (testId: string, files: FileButton[]) => (props: ViewerCompon
 );
 
 vi.mock("../../components/Viewer/MarkdownViewer", () => ({
-  default: viewerMock("note", [{ path: "Second.md", viewerId: "markdown" }]),
+  default: viewerMock("note", [
+    { path: "Second.md", viewerId: "markdown" },
+    { path: "Other.base", viewerId: "base" },
+  ]),
 }));
 vi.mock("../../components/Viewer/TextEditor", () => ({ default: viewerMock("text", []) }));
-vi.mock("../../components/Viewer/BaseViewer", () => {
+vi.mock("../../components/Viewer/BaseViewer", async () => {
+  const { BaseDraft } = await import("../../bases/baseDraft");
   const Viewer = viewerMock("base", [
     { path: "First.md", viewerId: "markdown" },
     { path: "Projects.base", viewerId: "text" },
@@ -52,7 +60,9 @@ vi.mock("../../components/Viewer/BaseViewer", () => {
   return {
     default: (props: ViewerComponentProps) => {
       keepBase({ connectionId: props.connectionId, path: props.path }, () => {
-        const source = { dispose: vi.fn() };
+        const draft = new BaseDraft({ save: saveBase, show: () => {} });
+        draft.fileRead({ text: BASE, revision: "1", isUtf8: true }, draft.file);
+        const source = { dispose: vi.fn(), draft };
         sources.push(source);
         return source as unknown as NotesBaseSource;
       });
@@ -61,6 +71,7 @@ vi.mock("../../components/Viewer/BaseViewer", () => {
   };
 });
 
+const BASE = "views:\n  - type: table\n    name: All\n";
 const file = (name: string, mime_type?: string): FileEntry => ({
   name,
   path: name,
@@ -174,6 +185,106 @@ describe("a note that a base opened", () => {
     await click("Close viewer");
     await expectFileList();
     expect(sources[0]?.dispose).toHaveBeenCalledTimes(1);
+  });
+
+  describe("with unsaved changes of the view", () => {
+    const draft = () => sources[0]?.draft as BaseDraft;
+    const changeView = () => act(() => void draft().change({ type: "rename-view", view: 0, name: "Mine" }));
+    const sortView = () => act(() => void draft().change({ type: "sort", view: 0, sort: [{ columnId: "file.name", descending: false }] }));
+    const question = () => screen.findByRole("dialog", { name: "Unsaved changes" });
+    const isAsked = () => screen.queryByRole("dialog", { name: "Unsaved changes" }) !== null;
+    const answer = async (name: string) => {
+      const dialog = await question();
+      await act(async () => {
+        fireEvent.click(within(dialog).getByRole("button", { name }));
+      });
+      await waitFor(() => expect(isAsked()).toBe(false));
+    };
+    /** Asks the browser like a closed tab. Returns true if the browser warns the user. */
+    const closeTab = () => !window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
+
+    beforeEach(() => {
+      saveBase.mockResolvedValue({ status: "saved", revision: "2" });
+    });
+
+    it("keeps them while the user reads notes, and returns without a question", async () => {
+      const router = await openNote();
+      changeView();
+      await click("Open Second.md");
+      await expectViewer("note", "Second.md");
+      await act(() => router.navigate(-2));
+      await expectViewer("base", "Projects.base");
+      await act(() => router.navigate(1));
+      await expectViewer("note", "First.md");
+      await click("Close viewer");
+      await expectViewer("base", "Projects.base");
+      expect(isAsked()).toBe(false);
+      expect(draft().getState().changes).not.toBeNull();
+      expect(sources).toHaveLength(1);
+      expect(sources[0]?.dispose).not.toHaveBeenCalled();
+    });
+
+    it("asks before the user goes from a note to a folder", async () => {
+      const router = await openNote();
+      changeView();
+      await act(() => router.navigate(DIRECTORY));
+      expect(await question()).toHaveTextContent("Do you want to save your changes to the base Projects?");
+      await answer("Cancel");
+      await expectViewer("note", "First.md");
+      expect(draft().getState().changes).not.toBeNull();
+
+      await act(() => router.navigate(DIRECTORY));
+      await answer("Save");
+      await expectFileList();
+      expect(saveBase).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("name: Mine"), expect.objectContaining({ text: BASE }));
+      expect(sources[0]?.dispose).toHaveBeenCalledOnce();
+    });
+
+    it("asks before a link in a note opens another base, because only one base stays in memory", async () => {
+      await openNote();
+      changeView();
+      await click("Open Other.base");
+      await answer("Discard");
+      await expectViewer("base", "Other.base");
+      expect(saveBase).not.toHaveBeenCalled();
+      expect(sources).toHaveLength(2);
+    });
+
+    it("asks before the base closes", async () => {
+      await renderBrowserAndFlush(DIRECTORY);
+      await click(/file: projects\.base/i);
+      await expectViewer("base", "Projects.base");
+      changeView();
+      await click("Close viewer");
+      // The table of the base shows the question, and this test has no table.
+      expect(draft().getState().isAsking).toBe(true);
+      await expectViewer("base", "Projects.base");
+      await act(async () => draft().discard());
+      await expectFileList();
+    });
+
+    it("lets the browser warn before the tab closes, also in a note", async () => {
+      await openNote();
+      expect(closeTab()).toBe(false);
+      changeView();
+      expect(closeTab()).toBe(true);
+      await click("Close viewer");
+      await expectViewer("base", "Projects.base");
+      expect(closeTab()).toBe(true);
+      act(() => draft().reset());
+      await click("Close viewer");
+      await expectFileList();
+      expect(closeTab()).toBe(false);
+    });
+
+    it("loses a new sort order without a question", async () => {
+      const router = await openNote();
+      sortView();
+      expect(closeTab()).toBe(false);
+      await act(() => router.navigate(DIRECTORY));
+      await expectFileList();
+      expect(saveBase).not.toHaveBeenCalled();
+    });
   });
 
   it("closes to the file list after a direct link to the note", async () => {

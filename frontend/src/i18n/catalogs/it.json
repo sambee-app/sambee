@@ -2526,7 +2526,6 @@
     "openView": "Vista: {{name}}",
     "viewLabel": "Vista:",
     "columns": "Colonne",
-    "showAllColumns": "Mostra tutte le colonne",
     "count_one": "{{countText}} risultato",
     "count_many": "{{countText}} risultati",
     "count_other": "{{countText}} risultati",
@@ -2538,7 +2537,6 @@
     "opening": "Apertura della base",
     "newResults": "Nuovi risultati",
     "showResults": "Mostra",
-    "resetView": "Ripristina vista",
     "searchLabel": "Cerca in questa vista",
     "actions": {
       "openNote": "Apri nota",
@@ -2640,8 +2638,7 @@
       },
       "invalidNumber": "{{column}} richiede un numero. Inserire un numero o svuotare il campo.",
       "invalidDate": "{{column}}: data incompleta. Inserire tutte le parti della data o svuotare il campo.",
-      "noNote": "Nessuna nota con questo nome",
-      "readOnlyEditView": "«Modifica vista» cambia la base e non le note. Uscire da «Modifica vista» per modificare una cella."
+      "noNote": "Nessuna nota con questo nome"
     },
     "leave": {
       "title": "Eliminare le modifiche?",
@@ -2780,9 +2777,30 @@
       "undoEdit": "Annulla l’ultima modifica di una cella",
       "openMenu": "Apri il menu"
     },
-    "editView": {
-      "start": "Modifica vista",
-      "leave": "Esci da «Modifica vista»",
+    "draft": {
+      "save": "Salva vista",
+      "saveAll": "Salva tutte le viste",
+      "reset": "Ripristina vista",
+      "resetAll": "Ripristina tutte le viste",
+      "saved": "La base è salvata.",
+      "question": "Salvare le modifiche alla base {{name}}?",
+      "conflict": "Un altro programma ha modificato la base {{name}} dopo l’inizio delle modifiche. Usare il file salvato per vedere la nuova versione e rimuovere le proprie modifiche. Oppure mantenere la bozza. In questo caso, il prossimo salvataggio sostituisce la nuova versione.",
+      "changedOutsideTitle": "Nuova versione di questa base",
+      "changedOutside": "Un altro programma ha modificato questa base. La tabella mostra ancora le proprie modifiche. Per rimuoverle e vedere la nuova versione, selezionare «{{reset}}».",
+      "obstacleTitle": "Impossibile salvare le modifiche",
+      "obstacles": {
+        "layout": "Sambee non può salvare queste modifiche senza cambiare altre parti del file. Per mantenerle, selezionare «Apri come testo» e modificare il file a mano.",
+        "not-utf8": "Sambee non può salvare queste modifiche perché questa base non utilizza la codifica UTF-8. Modificare la codifica in un altro programma, quindi riaprire la base."
+      },
+      "problems": {
+        "locked": "La base non è salvata. È in fase di modifica in un altro punto. Chiuderla in quel punto, quindi salvare di nuovo.",
+        "access-denied": "La base non è salvata. Non si dispone dell’autorizzazione per modificare questo file.",
+        "connection": "La base non è salvata. Controllare la connessione, quindi salvare di nuovo.",
+        "not-utf8": "La base non è salvata. Un altro programma ha modificato la codifica. Impostarla su UTF-8, quindi salvare di nuovo.",
+        "failed": "La base non è salvata. {{message}}"
+      }
+    },
+    "viewSettings": {
       "sort": "Ordina",
       "group": "Raggruppa",
       "sheetTitle": "Ordinamento, gruppi e colonne",
@@ -2801,12 +2819,6 @@
       "position": "{{name}}: posizione {{position}} di {{count}}",
       "columnName": "Nome della colonna",
       "columnNameHint": "Questo nome vale solo per questa base. È lo stesso in tutte le viste. Le note non cambiano. Se il campo è vuoto, la colonna si chiama {{name}}.",
-      "notUtf8": "Questa base non utilizza la codifica UTF-8. Modificare la codifica in un altro programma, quindi riprovare.",
-      "invalidFile": "Il testo di questa base contiene un errore. Selezionare «Apri come testo» per correggerlo.",
-      "unsavedCells": "Alcune celle non sono salvate. Risolvere prima questi problemi, quindi selezionare di nuovo «Modifica vista».",
-      "layout": "Sambee non può apportare questa modifica senza cambiare altre parti del file. Salvare le altre modifiche, selezionare «Apri come testo» e modificare il file a mano.",
-      "locked": "Questa base è in fase di modifica in un altro punto. Chiuderla in quel punto, quindi selezionare di nuovo «Modifica vista».",
-      "saveFailed": "La base non è salvata.",
       "views": {
         "add": "Aggiungi vista",
         "rename": "Rinomina vista",

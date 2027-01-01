@@ -5,7 +5,7 @@ import { type BaseColumn, type SummaryKind, splitPropertyId } from "../protocol"
 import type { CellType } from "../values";
 import { FACT_COLUMNS, summaryLabels, withColumnLabel } from "./baseText";
 
-/** What the user can choose in **Edit view**. */
+/** What the user can choose for a view. */
 
 /** The known types of columns, by column ID. Only the results of a view contain them. */
 type ColumnTypes = ReadonlyMap<string, CellType | null>;

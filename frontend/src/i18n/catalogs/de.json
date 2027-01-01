@@ -2489,7 +2489,6 @@
     "openView": "Ansicht: {{name}}",
     "viewLabel": "Ansicht:",
     "columns": "Spalten",
-    "showAllColumns": "Alle Spalten anzeigen",
     "count_one": "{{countText}} Ergebnis",
     "count_other": "{{countText}} Ergebnisse",
     "connectionRoot": "der gesamten Verbindung",
@@ -2500,7 +2499,6 @@
     "opening": "Die Base wird geöffnet",
     "newResults": "Neue Ergebnisse",
     "showResults": "Anzeigen",
-    "resetView": "Ansicht zurücksetzen",
     "searchLabel": "In dieser Ansicht suchen",
     "actions": {
       "openNote": "Notiz öffnen",
@@ -2532,9 +2530,30 @@
       "moveLeft": "Nach links verschieben",
       "moveRight": "Nach rechts verschieben"
     },
-    "editView": {
-      "start": "Ansicht bearbeiten",
-      "leave": "„Ansicht bearbeiten“ beenden",
+    "draft": {
+      "save": "Ansicht speichern",
+      "saveAll": "Alle Ansichten speichern",
+      "reset": "Ansicht zurücksetzen",
+      "resetAll": "Alle Ansichten zurücksetzen",
+      "saved": "Die Base ist gespeichert.",
+      "question": "Möchten Sie Ihre Änderungen an der Base {{name}} speichern?",
+      "conflict": "Ein anderes Programm hat die Base {{name}} geändert, nachdem Sie mit Ihren Änderungen begonnen haben. Verwenden Sie die gespeicherte Datei, um die neue Version zu sehen und Ihre Änderungen zu entfernen. Oder behalten Sie Ihren Entwurf. Dann ersetzt das nächste Speichern die neue Version.",
+      "changedOutsideTitle": "Neue Version dieser Base",
+      "changedOutside": "Ein anderes Programm hat diese Base geändert. Die Tabelle zeigt weiterhin Ihre Änderungen. Um sie zu entfernen und die neue Version zu sehen, wählen Sie „{{reset}}“.",
+      "obstacleTitle": "Änderungen können nicht gespeichert werden",
+      "obstacles": {
+        "layout": "Sambee kann diese Änderungen nicht speichern, ohne andere Teile der Datei zu ändern. Um sie zu behalten, wählen Sie „Als Text öffnen“, und ändern Sie die Datei von Hand.",
+        "not-utf8": "Sambee kann diese Änderungen nicht speichern, weil diese Base nicht die Kodierung UTF-8 verwendet. Ändern Sie die Kodierung in einem anderen Programm, und öffnen Sie die Base dann erneut."
+      },
+      "problems": {
+        "locked": "Die Base ist nicht gespeichert. Sie wird gerade an einer anderen Stelle bearbeitet. Schließen Sie sie dort, und speichern Sie dann erneut.",
+        "access-denied": "Die Base ist nicht gespeichert. Sie sind nicht berechtigt, diese Datei zu ändern.",
+        "connection": "Die Base ist nicht gespeichert. Prüfen Sie die Verbindung, und speichern Sie dann erneut.",
+        "not-utf8": "Die Base ist nicht gespeichert. Ein anderes Programm hat die Kodierung geändert. Ändern Sie sie in UTF-8, und speichern Sie dann erneut.",
+        "failed": "Die Base ist nicht gespeichert. {{message}}"
+      }
+    },
+    "viewSettings": {
       "sort": "Sortieren",
       "group": "Gruppieren",
       "sheetTitle": "Sortierung, Gruppen und Spalten",
@@ -2553,12 +2572,6 @@
       "position": "{{name}}: Position {{position}} von {{count}}",
       "columnName": "Name der Spalte",
       "columnNameHint": "Dieser Name gilt nur in dieser Base. Er ist in allen Ansichten gleich. Die Notizen ändern sich nicht. Wenn das Feld leer ist, heißt die Spalte {{name}}.",
-      "notUtf8": "Diese Base verwendet nicht die Kodierung UTF-8. Ändern Sie die Kodierung in einem anderen Programm, und versuchen Sie es dann erneut.",
-      "invalidFile": "Der Text dieser Base enthält einen Fehler. Wählen Sie „Als Text öffnen“, um ihn zu korrigieren.",
-      "unsavedCells": "Einige Zellen sind nicht gespeichert. Beheben Sie zuerst diese Probleme, und wählen Sie dann erneut „Ansicht bearbeiten“.",
-      "layout": "Sambee kann diese Änderung nicht vornehmen, ohne andere Teile der Datei zu ändern. Speichern Sie Ihre anderen Änderungen, wählen Sie dann „Als Text öffnen“, und ändern Sie die Datei von Hand.",
-      "locked": "Diese Base wird gerade an einer anderen Stelle bearbeitet. Schließen Sie sie dort, und wählen Sie dann erneut „Ansicht bearbeiten“.",
-      "saveFailed": "Die Base ist nicht gespeichert.",
       "views": {
         "add": "Ansicht hinzufügen",
         "rename": "Ansicht umbenennen",
@@ -2612,7 +2625,6 @@
       "readOnlyFile": "{{column}} stammt aus der Datei. Sie können den Wert hier nicht ändern.",
       "readOnlyFormula": "{{column}} ist eine Formel. Ändern Sie die Eigenschaften, die sie verwendet.",
       "readOnlyConnection": "Sie sind nicht berechtigt, Dateien hier zu ändern.",
-      "readOnlyEditView": "„Ansicht bearbeiten“ ändert die Base und nicht die Notizen. Beenden Sie „Ansicht bearbeiten“, um eine Zelle zu ändern.",
       "readOnlyValue": {
         "nested": "{{column}} enthält verschachtelte Werte. Öffnen Sie die Notiz, um sie zu ändern.",
         "lines": "{{column}} enthält mehrere Zeilen. Öffnen Sie die Notiz, um sie zu ändern."

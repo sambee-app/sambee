@@ -2526,7 +2526,6 @@
     "openView": "Visualização: {{name}}",
     "viewLabel": "Visualização:",
     "columns": "Colunas",
-    "showAllColumns": "Mostrar todas as colunas",
     "count_one": "{{countText}} resultado",
     "count_many": "{{countText}} resultados",
     "count_other": "{{countText}} resultados",
@@ -2538,7 +2537,6 @@
     "opening": "Abrindo a base",
     "newResults": "Novos resultados",
     "showResults": "Mostrar",
-    "resetView": "Redefinir visualização",
     "searchLabel": "Pesquisar nesta visualização",
     "actions": {
       "openNote": "Abrir nota",
@@ -2640,8 +2638,7 @@
       },
       "invalidNumber": "{{column}} requer um número. Digite um número ou limpe o campo.",
       "invalidDate": "{{column}}: data incompleta. Digite todas as partes da data ou limpe o campo.",
-      "noNote": "Nenhuma nota com este nome",
-      "readOnlyEditView": "“Editar visualização” altera a base, e não as notas. Saia de “Editar visualização” para alterar uma célula."
+      "noNote": "Nenhuma nota com este nome"
     },
     "leave": {
       "title": "Descartar alterações?",
@@ -2780,9 +2777,30 @@
       "undoEdit": "Desfazer a última edição de célula",
       "openMenu": "Abrir o menu"
     },
-    "editView": {
-      "start": "Editar visualização",
-      "leave": "Sair de “Editar visualização”",
+    "draft": {
+      "save": "Salvar visualização",
+      "saveAll": "Salvar todas as visualizações",
+      "reset": "Redefinir visualização",
+      "resetAll": "Redefinir todas as visualizações",
+      "saved": "A base está salva.",
+      "question": "Deseja salvar as suas alterações na base {{name}}?",
+      "conflict": "Outro programa alterou a base {{name}} depois que você começou as suas alterações. Use o arquivo salvo para ver a nova versão e remover as suas alterações. Ou mantenha o seu rascunho. Nesse caso, quando salvar novamente, a nova versão será substituída.",
+      "changedOutsideTitle": "Nova versão desta base",
+      "changedOutside": "Outro programa alterou esta base. A tabela ainda mostra as suas alterações. Para removê-las e ver a nova versão, selecione “{{reset}}”.",
+      "obstacleTitle": "Não é possível salvar as alterações",
+      "obstacles": {
+        "layout": "O Sambee não pode salvar estas alterações sem mudar outras partes do arquivo. Para mantê-las, selecione “Abrir como texto” e altere o arquivo manualmente.",
+        "not-utf8": "O Sambee não pode salvar estas alterações porque esta base não usa a codificação UTF-8. Altere a codificação em outro programa e abra a base novamente."
+      },
+      "problems": {
+        "locked": "A base não está salva. Ela está sendo editada em outro lugar. Feche-a lá e salve novamente.",
+        "access-denied": "A base não está salva. Você não tem permissão para alterar este arquivo.",
+        "connection": "A base não está salva. Verifique a conexão e salve novamente.",
+        "not-utf8": "A base não está salva. Outro programa alterou a codificação. Altere-a para UTF-8 e salve novamente.",
+        "failed": "A base não está salva. {{message}}"
+      }
+    },
+    "viewSettings": {
       "sort": "Ordenar",
       "group": "Agrupar",
       "sheetTitle": "Ordenação, grupos e colunas",
@@ -2801,12 +2819,6 @@
       "position": "{{name}}: posição {{position}} de {{count}}",
       "columnName": "Nome da coluna",
       "columnNameHint": "Este nome vale apenas para esta base. Ele é o mesmo em todas as visualizações. As notas não mudam. Se o campo estiver vazio, a coluna terá o nome {{name}}.",
-      "notUtf8": "Esta base não usa a codificação UTF-8. Altere a codificação em outro programa e tente novamente.",
-      "invalidFile": "O texto desta base contém um erro. Selecione “Abrir como texto” para corrigi-lo.",
-      "unsavedCells": "Algumas células não estão salvas. Resolva primeiro esses problemas e selecione “Editar visualização” novamente.",
-      "layout": "O Sambee não pode fazer esta alteração sem mudar outras partes do arquivo. Salve as outras alterações, selecione “Abrir como texto” e altere o arquivo manualmente.",
-      "locked": "Esta base está sendo editada em outro lugar. Feche-a lá e selecione “Editar visualização” novamente.",
-      "saveFailed": "A base não está salva.",
       "views": {
         "add": "Adicionar visualização",
         "rename": "Renomear visualização",

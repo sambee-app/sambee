@@ -9,7 +9,7 @@ import { unusedViewName } from "../editBase";
 import type { ViewEdits } from "./useViewEdits";
 import { propertyColumn } from "./viewOptions";
 
-/** What **Edit view** asks in a dialog. */
+/** A change of the base that needs a name or a confirmation. */
 export type EditQuestion =
   | { type: "add-view" | "duplicate-view" | "rename-view" | "delete-view" }
   /** `name` is the current name. */
@@ -53,8 +53,8 @@ export function BaseEditDialogs({ question, edits, onClose, onClosed, onAnswer }
     return (
       <ResponsiveDialogShell
         {...shared}
-        title={t("bases.editView.views.deleteTitle", { name: view.name })}
-        description={t("bases.editView.views.deleteDescription")}
+        title={t("bases.viewSettings.views.deleteTitle", { name: view.name })}
+        description={t("bases.viewSettings.views.deleteDescription")}
         maxWidth="xs"
         actions={
           <>
@@ -79,8 +79,8 @@ export function BaseEditDialogs({ question, edits, onClose, onClosed, onAnswer }
       <NameInputDialog
         {...nameDialog}
         title={t("bases.column.rename")}
-        inputLabel={t("bases.editView.columnName")}
-        helperText={t("bases.editView.columnNameHint", { name: originalName })}
+        inputLabel={t("bases.viewSettings.columnName")}
+        helperText={t("bases.viewSettings.columnNameHint", { name: originalName })}
         initialValue={asked.name}
         submitLabel={t("common.actions.rename")}
         validate={() => null}
@@ -90,25 +90,25 @@ export function BaseEditDialogs({ question, edits, onClose, onClosed, onAnswer }
   }
   const isRename = asked.type === "rename-view";
   const validate = (name: string) => {
-    if (!name) return t("bases.editView.views.nameEmpty");
+    if (!name) return t("bases.viewSettings.views.nameEmpty");
     const isUsed = base.views?.some((other) => other.name === name && !(isRename && other === view));
-    return isUsed ? t("bases.editView.views.nameExists", { name }) : null;
+    return isUsed ? t("bases.viewSettings.views.nameExists", { name }) : null;
   };
   const initialNames = {
     "rename-view": view.name,
     "duplicate-view": unusedViewName(base, view.name),
-    "add-view": unusedViewName(base, t("bases.editView.views.defaultName")),
+    "add-view": unusedViewName(base, t("bases.viewSettings.views.defaultName")),
   };
   const titles = {
-    "rename-view": t("bases.editView.views.rename"),
-    "duplicate-view": t("bases.editView.views.duplicate"),
-    "add-view": t("bases.editView.views.add"),
+    "rename-view": t("bases.viewSettings.views.rename"),
+    "duplicate-view": t("bases.viewSettings.views.duplicate"),
+    "add-view": t("bases.viewSettings.views.add"),
   };
   return (
     <NameInputDialog
       {...nameDialog}
       title={titles[asked.type]}
-      inputLabel={t("bases.editView.views.name")}
+      inputLabel={t("bases.viewSettings.views.name")}
       initialValue={initialNames[asked.type]}
       submitLabel={t(isRename ? "common.actions.rename" : "common.actions.create")}
       validate={validate}

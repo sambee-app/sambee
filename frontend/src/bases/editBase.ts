@@ -4,7 +4,7 @@ import { readYaml, YamlSyntaxError } from "./engine/format/yaml";
 import type { Base } from "./engine/query/base";
 import type { SortKey } from "./protocol";
 import { updateYaml } from "./updateYaml";
-import { sameValue } from "./yamlText";
+import { sameValue, toYaml } from "./yamlText";
 
 /** A change of one view. `view` is its position in the file, because views can have the same name. */
 export type ViewEdit =
@@ -180,6 +180,12 @@ export function editBase(text: string, edit: BaseEdit): string | null {
     throw error;
   }
 }
+
+/**
+ * The same change for a base that Sambee can only show. The result loses the comments and the layout of the file, so nobody
+ * must write it into the file.
+ */
+export const editShownBase = (text: string, edit: BaseEdit): string => toYaml(editSettings(toRaw(readYaml(text).value), edit));
 
 /** A name that no view has yet, for example `View 2`. */
 export function unusedViewName(base: Base, name: string): string {

@@ -1,3 +1,16 @@
+import {
+  fullPropertyId,
+  namedViews,
+  ownValue,
+  propertyLabel,
+  SUMMARY_KIND_BY_NAME,
+  toSortKeys,
+  viewColumnIds,
+  viewIds,
+} from "../baseProperties";
+import type { BaseSessionRequest } from "../baseSession";
+import { parseBase } from "../engine/format/file";
+import type { Base } from "../engine/query/base";
 import { isSameFileName, type LinkValue, linkToFile } from "../links";
 import {
   type BaseColumn,
@@ -16,11 +29,9 @@ import {
   type SummaryKind,
 } from "../protocol";
 import { type CellFormatter, type CellValue, createCellFormatter } from "../values";
+import { toYaml } from "../yamlText";
 
-/**
- * Generated data for the table preview. It uses the same messages as the bases worker, but it has no
- * notes, no files, and no `.base` format.
- */
+/** Generated data for the table preview. It uses the same messages as the bases worker, but it has no notes and no files. */
 
 const SEED = 20_261_229;
 const DAY_MS = 86_400_000;
@@ -96,45 +107,70 @@ const MAX_FILES = 100;
 
 type CellChanged = Extract<BaseResponse, { type: "cell-changed" }>;
 
+/** The names of the properties in the notes. */
+export const PREVIEW_PROPERTIES: readonly string[] = COLUMNS.filter(({ source }) => source === "note").map(({ label }) => label);
+
+/** The unsaved changes of the preview start with this text. */
+export const PREVIEW_BASE = toYaml({
+  // The page translates the names of the facts about the file.
+  properties: Object.fromEntries(COLUMNS.filter(({ source }) => source !== "file").map(({ id, label }) => [id, { displayName: label }])),
+  views: [
+    {
+      type: "table",
+      name: "Active",
+      groupBy: { property: "note.status", direction: "ASC" },
+      order: ["file.name", "note.status", "note.due", "note.done", "note.tags", "note.budget", "note.owner", "note.summary"],
+      sort: [{ property: "note.due", direction: "ASC" }],
+      summaries: { "note.due": "Earliest", "note.budget": "Sum", "note.done": "Checked" },
+    },
+    {
+      type: "table",
+      name: "All columns",
+      order: COLUMNS.map(({ id }) => id),
+      sort: [{ property: "file.name", direction: "ASC" }],
+      summaries: { "note.budget": "Average", "note.due": "Latest" },
+    },
+    {
+      type: "table",
+      name: "Details with high rows",
+      order: ["file.name", "note.summary", "note.team", "note.tags", "note.status"],
+      sort: [{ property: "file.name", direction: "ASC" }],
+      rowHeight: "tall",
+    },
+  ],
+});
+
+/** The settings of a view that the preview supports. */
 interface ViewDefinition {
   id: string;
-  name: string;
   rowHeight: RowHeight;
-  columnIds: readonly string[] | null;
-  groupBy: string | null;
+  columns: readonly BaseColumn[];
+  group: SortKey | null;
   sort: readonly SortKey[];
-  summaries: Readonly<Record<string, SummaryKind>>;
+  summaries: readonly [columnId: string, kind: SummaryKind][];
 }
 
-const VIEWS: readonly ViewDefinition[] = [
-  {
-    id: "active",
-    name: "Active",
-    rowHeight: "short",
-    columnIds: ["file.name", "note.status", "note.due", "note.done", "note.tags", "note.budget", "note.owner", "note.summary"],
-    groupBy: "note.status",
-    sort: [{ columnId: "note.due", descending: false }],
-    summaries: { "note.due": "earliest", "note.budget": "sum", "note.done": "checked" },
-  },
-  {
-    id: "all",
-    name: "All columns",
-    rowHeight: "short",
-    columnIds: null,
-    groupBy: null,
-    sort: [{ columnId: "file.name", descending: false }],
-    summaries: { "note.budget": "average", "note.due": "latest" },
-  },
-  {
-    id: "details",
-    name: "Details with high rows",
-    rowHeight: "tall",
-    columnIds: ["file.name", "note.summary", "note.team", "note.tags", "note.status"],
-    groupBy: null,
-    sort: [{ columnId: "file.name", descending: false }],
-    summaries: {},
-  },
-];
+function toDefinition(base: Base, viewId: string): ViewDefinition {
+  const views = base.views ?? [];
+  const view = views[viewIds(views).indexOf(viewId)];
+  if (!view) throw new Error(`The preview has no view with the ID ${viewId}.`);
+  const sizes = view["columnSize"] as Record<string, number> | undefined;
+  return {
+    id: viewId,
+    rowHeight: view["rowHeight"] === "tall" ? "tall" : "short",
+    columns: viewColumnIds(view).flatMap((id) => {
+      const column = COLUMNS.find((known) => known.id === id);
+      const width = ownValue(sizes, id);
+      return column ? { ...column, label: propertyLabel(base, id), ...(width !== undefined && { width }) } : [];
+    }),
+    group: toSortKeys(view.groupBy && [view.groupBy])[0] ?? null,
+    sort: toSortKeys(view.sort),
+    summaries: Object.entries(view.summaries ?? {}).flatMap(([id, name]): [string, SummaryKind][] => {
+      const kind = SUMMARY_KIND_BY_NAME.get(name);
+      return kind ? [[fullPropertyId(id), kind]] : [];
+    }),
+  };
+}
 
 const isoDate = (day: number) => new Date(FIRST_DAY + day * DAY_MS).toISOString().slice(0, 10);
 
@@ -207,7 +243,9 @@ export class GeneratedBase {
   private readonly format: CellFormatter;
   private query: BaseQuery | null = null;
   private revision = 1;
-  private sentViewId = "";
+  private definition: Base = parseBase(PREVIEW_BASE);
+  /** The view and the columns of the last result. */
+  private sentRows = "";
   private shownRows: { row: number; keys: string }[] = [];
   /** Rows that an edit gave another position than the table shows. */
   private readonly movedRows = new Set<number>();
@@ -227,51 +265,51 @@ export class GeneratedBase {
   }
 
   get base(): BaseResponse {
-    return { type: "base", scope: "Projects", views: VIEWS.map(({ id, name }) => ({ id, name })) };
+    return { type: "base", scope: "Projects", views: namedViews(this.definition) };
+  }
+
+  /** The preview cannot show a text with an error. */
+  setText(text: string): void {
+    this.definition = parseBase(text);
   }
 
   /** `knownRevision` is the data that the table already has. */
   run(query: BaseQuery, knownRevision: string | null): BaseResult {
-    const view = this.viewOf(query);
+    const view = toDefinition(this.definition, query.viewId);
     const columnIndexes = this.columnIndexes(view);
-    const sort = query.sort ?? view.sort;
     const search = query.search.toLowerCase();
     let order = this.rows.map((_, index) => index);
     if (search) {
-      const searched = columnIndexes.filter((index) => !query.hiddenColumns.includes(COLUMNS[index]?.id ?? ""));
       order = order.filter((index) =>
-        searched.some((column) =>
+        columnIndexes.some((column) =>
           this.format(this.rows[index]?.[column] ?? null)
             .toLowerCase()
             .includes(search)
         )
       );
     }
-    this.sortRows(order, view, sort);
-    this.shownRows = order.map((row) => ({ row, keys: this.sortKeys(row, view, sort) }));
+    this.sortRows(order, view);
+    this.shownRows = order.map((row) => ({ row, keys: this.sortKeys(row, view) }));
     this.movedRows.clear();
-    const groups = view.groupBy ? this.groupRows(order, view) : null;
-    if (this.sentViewId !== view.id) this.revision += 1;
+    const groups = view.group ? this.groupRows(order, view) : null;
+    const settings = { columns: view.columns, rowHeight: view.rowHeight };
+    const rowSettings = JSON.stringify([view.id, settings]);
+    if (this.sentRows !== rowSettings) this.revision += 1;
     const revision = String(this.revision);
     this.query = query;
-    this.sentViewId = view.id;
+    this.sentRows = rowSettings;
     return {
       viewId: view.id,
       ...(knownRevision !== revision && {
         data: {
           revision,
-          settings: {
-            columns: columnIndexes.map((index) => COLUMNS[index] as BaseColumn),
-            rowHeight: view.rowHeight,
-            total: this.rows.length,
-          },
+          settings: { ...settings, total: this.rows.length },
           rows: this.rows.map((_, index) => this.toRow(index, columnIndexes)),
         },
       }),
       order: Uint32Array.from(order),
       groups,
       summaries: this.summarize(order, view),
-      sort,
     };
   }
 
@@ -308,14 +346,13 @@ export class GeneratedBase {
     const spent = this.numberAt(cells, "note.spent");
     cells[COLUMNS.findIndex(({ id }) => id === "formula.remaining")] = { type: "number", value: budget - spent };
 
-    const view = this.viewOf(this.query);
-    const sort = this.query.sort ?? view.sort;
+    const view = toDefinition(this.definition, this.query.viewId);
     const shown = this.shownRows.find(({ row }) => row === index);
-    if (shown && shown.keys !== this.sortKeys(index, view, sort)) this.movedRows.add(index);
+    if (shown && shown.keys !== this.sortKeys(index, view)) this.movedRows.add(index);
     else this.movedRows.delete(index);
     const order = this.shownRows.map(({ row }) => row);
     // The rows stay in their groups until the user updates the results.
-    const groups = view.groupBy && this.lastGroups ? this.summarizeGroups(order, this.lastGroups, view) : null;
+    const groups = view.group && this.lastGroups ? this.summarizeGroups(order, this.lastGroups, view) : null;
     return {
       type: "cell-changed",
       requestId,
@@ -358,9 +395,8 @@ export class GeneratedBase {
   private lastGroups: readonly BaseGroup[] | null = null;
 
   private readonly rowId = (cells: readonly CellValue[]) => (cells[0]?.type === "link" ? (cells[0].target ?? "") : "");
-  private readonly viewOf = (query: BaseQuery) => VIEWS.find(({ id }) => id === query.viewId) ?? (VIEWS[0] as ViewDefinition);
-  private readonly columnIndexes = (view: ViewDefinition) =>
-    view.columnIds ? view.columnIds.map((id) => COLUMNS.findIndex((column) => column.id === id)) : COLUMNS.map((_, index) => index);
+  private readonly columnIndexes = ({ columns }: ViewDefinition) =>
+    columns.map(({ id }) => COLUMNS.findIndex((column) => column.id === id));
 
   private toRow(index: number, columns: readonly number[]): BaseRow {
     const cells = this.rows[index] ?? [];
@@ -372,13 +408,13 @@ export class GeneratedBase {
     return value?.type === "number" ? value.value : 0;
   }
 
-  private sortKeys(row: number, view: ViewDefinition, sort: readonly SortKey[]): string {
-    const ids = [...(view.groupBy ? [view.groupBy] : []), ...sort.map(({ columnId }) => columnId)];
+  private sortKeys(row: number, { group, sort }: ViewDefinition): string {
+    const ids = [...(group ? [group] : []), ...sort].map(({ columnId }) => columnId);
     return JSON.stringify(ids.map((id) => comparable(this.rows[row]?.[COLUMNS.findIndex((column) => column.id === id)] ?? null)));
   }
 
-  private sortRows(order: number[], view: ViewDefinition, sort: readonly SortKey[]): void {
-    const keys = [...(view.groupBy ? [{ columnId: view.groupBy, descending: false }] : []), ...sort].map(({ columnId, descending }) => {
+  private sortRows(order: number[], { group, sort }: ViewDefinition): void {
+    const keys = [...(group ? [group] : []), ...sort].map(({ columnId, descending }) => {
       const column = COLUMNS.findIndex(({ id }) => id === columnId);
       return { direction: descending ? -1 : 1, values: this.rows.map((cells) => comparable(cells[column] ?? null)) };
     });
@@ -399,7 +435,7 @@ export class GeneratedBase {
   }
 
   private groupRows(order: readonly number[], view: ViewDefinition): readonly BaseGroup[] {
-    const column = COLUMNS.findIndex(({ id }) => id === view.groupBy);
+    const column = COLUMNS.findIndex(({ id }) => id === view.group?.columnId);
     const groups: { value: CellValue; count: number }[] = [];
     for (const index of order) {
       const value = this.rows[index]?.[column] ?? null;
@@ -426,7 +462,7 @@ export class GeneratedBase {
 
   private summarize(order: readonly number[], view: ViewDefinition): BaseSummaries {
     return Object.fromEntries(
-      Object.entries(view.summaries).map(([columnId, kind]) => {
+      view.summaries.map(([columnId, kind]) => {
         const column = COLUMNS.findIndex(({ id }) => id === columnId);
         const values = order.flatMap((index) => this.rows[index]?.[column] ?? []);
         return [columnId, { kind, value: summarizeValues(kind, values) }];
@@ -435,6 +471,7 @@ export class GeneratedBase {
   }
 }
 
+/** The preview calculates only the summaries that its views need. All others stay empty. */
 function summarizeValues(kind: SummaryKind, values: readonly CellValue[]): CellValue {
   if (kind === "checked") {
     return { type: "number", value: values.filter((value) => value?.type === "checkbox" && value.value).length };
@@ -444,6 +481,7 @@ function summarizeValues(kind: SummaryKind, values: readonly CellValue[]): CellV
     const date = kind === "earliest" ? dates[0] : dates.at(-1);
     return date ? { type: "date", value: date } : null;
   }
+  if (kind !== "sum" && kind !== "average") return null;
   const numbers = values.flatMap((value) => (value?.type === "number" ? value.value : []));
   const sum = numbers.reduce((total, number) => total + number, 0);
   if (numbers.length === 0) return null;
@@ -472,6 +510,7 @@ export type SaveMode = "normal" | "slow" | "locked" | "changed";
 /** Additional messages that only the preview page sends. */
 export type PreviewRequest =
   | BaseRequest
+  | Extract<BaseSessionRequest, { type: "show-draft" }>
   | { type: "preview-options"; rows: number; readingSeconds: number; locale: string }
   | { type: "preview-saves"; mode: SaveMode }
   | { type: "preview-files"; searchId: number; text: string }

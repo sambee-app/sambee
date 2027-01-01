@@ -47,7 +47,6 @@ import {
   isGroupItem,
   shownType,
   type TableItems,
-  type TableReadOnlyReason,
   type TextMeasurer,
   toggledCheckbox,
 } from "./tableModel";
@@ -103,10 +102,8 @@ export interface BaseTableProps {
   active: CellPosition;
   /** Tapping a row opens its details instead of selecting a cell. */
   opensRowOnTap: boolean;
-  /** Why the user cannot change the cells. */
-  readOnly: TableReadOnlyReason | null;
-  /** **Edit view**: a click on a header opens its menu, and the user can drag it to another position. */
-  editsView: boolean;
+  /** The user cannot change the cells. */
+  readOnly: boolean;
   /** For suggestions in cells. */
   tags: readonly TagCount[];
   findFiles: (rowId: string, text: string) => Promise<readonly LinkValue[]>;
@@ -191,7 +188,7 @@ interface BodyRowProps {
   activeColumn: number | null;
   editing: EditingState | null;
   failedCells: ReadonlyMap<string, unknown>;
-  readOnly: TableReadOnlyReason | null;
+  readOnly: boolean;
   search: string;
   format: CellFormatter;
   measure: TextMeasurer;
@@ -362,7 +359,6 @@ export const BaseTable = forwardRef<BaseTableHandle, BaseTableProps>(function Ba
     active,
     opensRowOnTap,
     readOnly,
-    editsView,
     initialScroll,
     onEditingChange,
   } = props;
@@ -546,8 +542,7 @@ export const BaseTable = forwardRef<BaseTableHandle, BaseTableProps>(function Ba
   /** `add` keeps the other sort keys. */
   const activateHeader = (position: CellPosition, add: boolean) => {
     const column = columns[position.column];
-    if (editsView && !add) openMenuAtCell(position);
-    else if (column) props.onSort(column.id, add);
+    if (column) props.onSort(column.id, add);
   };
 
   const activate = (position: CellPosition) => {
@@ -676,7 +671,6 @@ export const BaseTable = forwardRef<BaseTableHandle, BaseTableProps>(function Ba
 
   const resize = useColumnResize(isRtl, props.onResize, props.onResizeEnd);
   const { move, start: startMove } = useColumnMove({
-    enabled: editsView,
     isRtl,
     grid: gridRef,
     columns,
@@ -722,7 +716,6 @@ export const BaseTable = forwardRef<BaseTableHandle, BaseTableProps>(function Ba
               role="columnheader"
               aria-colindex={index + 1}
               aria-sort={sortKey ? (sortKey.descending ? "descending" : "ascending") : undefined}
-              aria-haspopup={editsView ? "menu" : undefined}
               data-item={HEADER_ITEM}
               data-column={index}
               className={cellClass(

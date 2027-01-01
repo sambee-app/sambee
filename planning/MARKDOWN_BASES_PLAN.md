@@ -12,7 +12,7 @@ The table UI is the most important part. Its quality decides if the feature is a
 
 **Simplicity is a requirement.** Reuse what Sambee already has. Do not add a special case, a cache rule, or an optimization before a measurement or a user shows the need.
 
-Status: the bug fix, stages A, B, and C, and part D1 of stage D are implemented. After D1, the user decided that a base has no separate **Edit view**. Part D1b makes this change. It is not started, because the user reviews this plan first. Stage D has four parts, with a review after each one.
+Status: the bug fix, stages A, B, and C, and the parts D1 and D1b of stage D are implemented. D1b removed the separate **Edit view** of D1. Stage D has four parts, with a review after each one. The user now reviews D1b.
 
 ## Decisions
 
@@ -265,7 +265,8 @@ In the editor, use the existing completion in [buildMarkdownAutocomplete.ts](../
 ```
 
 - The first bar is the shared viewer toolbar. The second bar has the same order as in Obsidian: the view switcher and the result count at the start, and the controls at the end (**Columns**, then the search field). **Sort**, **Group**, **Filter** (D2), and **Columns** are always visible and stay in place. **Reset view**, **Save view**, and **Refresh** appear before them only when they are necessary.
-- The view switcher shows the word "View:" (not on phones) and the name of the view. If the base has only one view, it is text and not a button. The commands (`Ctrl+P`) also contain the views and **Columns**.
+- In windows that are too narrow, the buttons show only their icons, so that the name of the view stays readable. First, this applies to **Reset view**, **Save view**, and **Refresh**, then also to the other controls.
+- The view switcher shows the word "View:" (not on phones) and the name of the view. It is always a button, because its menu also adds and changes views. The commands (`Ctrl+P`) also contain the views and **Columns**.
 - The buttons have the same height and position as the buttons in the file browser.
 - The header, the group title, the first column, and the summary row stay visible during scrolling.
 - The base opens as a full viewer, like PDF and Markdown files.
@@ -334,7 +335,8 @@ A base has no separate mode for changes. All controls are always available, and 
 | Another program changed the file | The user chooses **Use saved file** or **Keep my draft**. The next **Save view** writes the draft. Sambee does not merge. |
 | The base is open for editing in another place, for example in the text editor of Sambee | Say this. The changes stay, and the user can save again later. |
 | The save fails | Say why. The changes stay. |
-| The layout of the file does not permit the change, for example because of an anchor, or the file is not UTF-8 | The table shows the change, but **Save view** is not available. The message says why and suggests **Open as text**. |
+| The layout of the file does not permit the change, for example because of an anchor | The table shows the change, but **Save view** is not available. The message says why and suggests **Open as text**. |
+| The file is not UTF-8 | The same, but the message suggests to change the encoding in another program. The text editor of Sambee cannot do this. |
 
 **When another program changes the base:** without unsaved changes, the table shows the new base. With unsaved changes, the table stays as it is, and a message says that the file is different now.
 
@@ -992,6 +994,32 @@ D1 copied **Edit view** from the Markdown editor. The purpose was that nobody ch
 - If another program changed the base in the meantime, Sambee asks before it replaces anything.
 - On a read-only connection, the user can sort and group, and there is no **Save view**.
 
+#### Results of stage D1b
+
+All steps are implemented for SMB connections and local drives. The backend and Companion did not change. There is no new package. All users now see the controls, because the switch for the development build is gone.
+
+The new file `baseDraft.ts` contains the unsaved changes and all questions about them. It does not belong to the table, so the changes, a running save, and a question also survive while a note is open. `baseChanges.ts` decides which changes are small, and `baseFile.ts` saves the base. The save of a cell and the save of a base use the same code for the lock.
+
+The agent tested the exit on the demo connection with a copy of `Recipes.base` and of one note, and then removed both copies. Without a save, the file did not change, and another browser showed no difference. After the save, only the changed settings were different. A change by another program gave a quiet message, and the dialog appeared only after **Save view**. A cell and the view were saved one after the other, and `Ctrl+Z` restored the note exactly. Only the automated tests check a read-only connection.
+
+All unit tests pass (7,029), and all browser tests pass in Chromium and Firefox (516 functional tests and 100 speed tests). The browser tests of D1b run with a simulated server.
+
+**Not tested**, because the agent cannot run them: Obsidian, and a real local drive with Companion. The automated tests run the save for both backends, but with a simulated server.
+
+These parts are different from the text above, or the text did not decide them:
+
+| Part | Now | Reason |
+|---|---|---|
+| File that is not UTF-8 | The message suggests to change the encoding in another program, not **Open as text** | The text editor of Sambee cannot save such a file |
+| Link from a note of one base to another base | Asks about large changes | Only one base stays in memory |
+| Undo of a cell in a column that the user hid | A message names the column. The note does not change. | A change that the user cannot see would be a surprise |
+| Changes that the user takes back | **Save view** disappears | Sambee compares the base with the file, and there is no difference anymore |
+| While a save of the base runs | The controls of the view are blocked, and cells stay editable. Leaving waits for the save. | A change during the save could get lost |
+| Changed widths | The base gets only the width of the changed column, as in D1 | The other columns keep their automatic widths |
+| Narrow windows | The buttons show only icons | **Save view** and **Reset view** left no space for the name of the view |
+| Address with `mode=edit` for a base | Not valid. Sambee opens the file list. | D1 was never in a release |
+| User guide | Two sentences and one shortcut are corrected now | They were wrong after D1b. The description of the new controls follows in D3. |
+
 #### D2. Filters and formulas
 
 ##### Expression field
@@ -1136,12 +1164,10 @@ Use the `docs-update` skill. Put the text in the version that first includes the
 
 ## Next Step
 
-1. The user reviews [D1b](#d1b-one-mode-for-a-base) and [Change a view](#change-a-view) in this plan.
-2. The agent implements D1b. The user reviews it with `Recipes.base`:
+1. The user reviews and commits [D1b](#d1b-one-mode-for-a-base) with `Recipes.base`:
    - Change the columns, the sort order, a group, a summary, and a view. Save, and open the base in Obsidian. It must show the same result.
    - Compare the file with its earlier version. Only the changed settings must be different.
    - Change the base in Obsidian while Sambee has unsaved changes. Sambee must ask before it replaces anything.
-3. If possible, the user also tests a vault on a local drive on Windows.
-4. Start [D2](#d2-filters-and-formulas). The user reviews it before D3 starts.
-
-The part of this test that compares the file and the result in Obsidian is also possible now with D1, because D1b does not change the code that writes a base.
+   - Decide if the difference between a cell (saves immediately) and the view (**Save view**) is clear.
+2. If possible, the user also tests a vault on a local drive on Windows.
+3. Start [D2](#d2-filters-and-formulas). The user reviews it before D3 starts.
