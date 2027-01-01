@@ -112,7 +112,7 @@ Keep these rules:
 1. The worker compares the start value with the note in memory. If it's different, the user decides. The worker keeps the new value in `UnsavedProperties`, so that a later update can't hide it. It answers with all rows, groups, and summaries that changed.
 1. `CellSaves` runs one save after another. If the user changes a cell again while its save waits, only the last value is written.
 1. `writeNoteProperty.ts` gets the edit lock, reads the note, and compares the property with the expected value. If it's different, the user decides.
-1. It changes only the affected lines with `editProperties.ts`, and writes with the revision of the note. If another program changed the note in the meantime, it starts again with the read, three times at most.
+1. It changes only the affected lines with `editProperties.ts`, and writes with the revision of the note. If another program changed the note in the meantime, it starts again with the read. After three attempts, it stops with the problem `conflict`, and the user can try again later.
 1. The worker reads the note again. The session then takes only this note from the index, because the index misses other notes during **Refresh all notes**. If the read fails, the session keeps the saved value until the index has a new version of the note.
 
 Undo uses the same steps, but compares the note with the value that the undone edit wrote. An edit that the user gave up was never in the note, so undo skips it. `CellSaves` keeps the original text of the property, so that undo also restores quotes, comments, and the alias of a link.

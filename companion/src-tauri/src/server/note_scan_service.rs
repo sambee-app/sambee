@@ -345,6 +345,7 @@ fn read(source: &NativeRoot, request: ReadRequest, output: &Output) -> Result<Re
         match source.open_parent_for_scan(&folder) {
             Ok(parent) => {
                 for path in group {
+                    output.check()?;
                     output.send(&read_note(&parent, path)?)?;
                 }
             }
@@ -367,10 +368,16 @@ enum Work {
 }
 
 fn run(base: &std::path::Path, work: Work, output: &Output) {
-    let end = NativeRoot::open_with_io(base, Arc::new(NativeIo::default())).and_then(|source| match work {
-        Work::List(request) => list(&source, &request, output),
-        Work::Read(request) => read(&source, request, output),
-    });
+    // The request can wait a long time for its place, so check the pairing before the first access to the drive.
+    let end = output
+        .check()
+        .and_then(|()| NativeRoot::open_with_io(base, Arc::new(NativeIo::default())))
+        .and_then(|source| match work {
+            Work::List(request) => list(&source, &request, output),
+            Work::Read(request) => read(&source, request, output),
+        })
+        // The last record can name a folder, so it also needs the pairing.
+        .and_then(|end| output.check().map(|()| end));
     let end = match (end, output.stopped.get()) {
         (_, Some(reason)) => Record::end(reason),
         (Ok(end), None) => end,
@@ -661,9 +668,38 @@ mod tests {
             admission: NoteScanAdmission::default(),
         });
         let fixture = Fixture { router, ..fixture };
-        let records = fixture.list().await;
-        assert_eq!(records.len(), 1);
-        assert_eq!(records[0]["reason"], "access_lost");
+        #[cfg(target_os = "linux")]
+        let closed = {
+            use std::os::unix::fs::PermissionsExt;
+            let closed = fixture.path("Team/Vault/Notes");
+            std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o000)).unwrap();
+            closed
+        };
+        let list = |path: &str| ("note-list", json!({"version": 1, "path": path, "require_vault": true}));
+        let requests = [
+            list("Team/Vault/Start.md"),
+            list("Team/Missing/Note.md"),
+            list("Team/Vault/Notes/deep/Note.md"),
+            list("Team/Plain/Note.md"),
+            (
+                "note-read",
+                json!({"version": 1, "paths": ["Team/Vault/Start.md", "Team/Missing/Note.md"]}),
+            ),
+        ];
+        let mut results = Vec::new();
+        for (route, body) in &requests {
+            results.push((body, fixture.records(route, body).await));
+        }
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(closed, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        // The answer does not show if the file exists.
+        let refused = serde_json::to_value(Record::end(EndReason::AccessLost)).unwrap();
+        for (body, records) in results {
+            assert_eq!(records, std::slice::from_ref(&refused), "{body}");
+        }
     }
 
     #[cfg(target_os = "linux")]

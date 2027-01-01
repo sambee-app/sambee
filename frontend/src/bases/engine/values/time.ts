@@ -99,7 +99,9 @@ const ISO = /^P(?:(\d+)Y)?(?:(\d+)M)?(?:(\d+)W)?(?:(\d+)D)?T(?:(\d+)H)?(?:(\d+)M
 export function parseDuration(text: string, anchor: number): Duration | null {
   const simple = SIMPLE.exec(text);
   if (simple) {
-    const unit = UNITS[simple[3]!];
+    const name = simple[3]!;
+    // Each object also has names such as `toString`.
+    const unit = Object.hasOwn(UNITS, name) ? UNITS[name] : undefined;
     if (!unit) return null;
     const duration: Duration = { months: 0, days: 0, ms: 0, anchor };
     duration[unit[0]] = (simple[1] ? -1 : 1) * Number(simple[2]) * unit[1];

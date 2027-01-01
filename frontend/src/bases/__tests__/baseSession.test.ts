@@ -368,6 +368,15 @@ views:
     });
   });
 
+  it("tells an open table that the update ended if its notes are gone", () => {
+    open();
+    session.setNotes({ ...READY, phase: "reading" }, createScope(source.notes));
+    expect(last("status")?.status.update).toMatchObject({ phase: "reading" });
+    session.setNotes({ ...READY, problem: "access-lost" }, null);
+    expect(last("status")?.status.update).toBeNull();
+    expect(last("failed")?.problem).toMatchObject({ kind: "notes", problem: "access-lost" });
+  });
+
   it("names the current expression before it runs", () => {
     open();
     query("Active");

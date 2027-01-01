@@ -1,4 +1,4 @@
-import { beforeEach, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ContentEditStartResult, ContentProviderRegistry } from "../../pages/FileBrowser/contentProviders";
 import { FileChangedError } from "../../services/fileRevision";
 import { createPropertyWriter, type PropertyWrite } from "../writeNoteProperty";
@@ -112,6 +112,34 @@ it("finds a change of the same property between reading and writing", async () =
     file = { bytes: encode(NOTE.replace("Open", "Later")), revision: "2" };
   };
   expect(await write()).toEqual({ status: "failed", problem: { kind: "changed", value: "Later" } });
+});
+
+describe("if another program changes the note before each attempt", () => {
+  /** Changes the note again and again. `last` describes the change before the third attempt. */
+  function changeAgainAndAgain(last: (text: string) => string) {
+    let number = 0;
+    const change = () => {
+      number += 1;
+      const text = NOTE.replace("Text", `Text ${number}`);
+      file = { bytes: encode(number < 3 ? text : last(text)), revision: `other ${number}` };
+      queueMicrotask(() => {
+        beforeWrite = change;
+      });
+    };
+    beforeWrite = change;
+  }
+
+  it("asks the user to try again later", async () => {
+    changeAgainAndAgain((text) => text);
+    expect(await write()).toEqual({ status: "failed", problem: { kind: "conflict" } });
+    expect(content()).toBe(NOTE.replace("Text", "Text 3"));
+    expect(events).toEqual(["lock", "read", "read", "read", "read", "release"]);
+  });
+
+  it("reports the last change if it concerns the same property", async () => {
+    changeAgainAndAgain((text) => text.replace("Open", "Later"));
+    expect(await write()).toEqual({ status: "failed", problem: { kind: "changed", value: "Later" } });
+  });
 });
 
 it.each([

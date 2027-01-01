@@ -2553,6 +2553,7 @@
         "missing": "{{name}} 已不在此文件夹中。",
         "access-denied": "您无权更改 {{name}}。",
         "connection": "对 {{name}} 的更改未保存。连接已断开。",
+        "conflict": "另一个程序正在反复更改 {{name}}。请稍候，然后重试。",
         "layout": "Sambee 无法安全地更改 {{name}} 的属性。请打开笔记进行编辑。"
       },
       "invalidNumber": "{{column}}需要数字。请输入数字，或清空该字段。",

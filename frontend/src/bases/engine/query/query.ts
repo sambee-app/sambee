@@ -201,7 +201,7 @@ export function summarize(base: Base, context: EvaluationContext, rows: readonly
     case "Unique":
       return ifRows(() => countDistinct(values, context));
   }
-  const formula = base.summaries?.[summary];
+  const formula = base.summaries && Object.hasOwn(base.summaries, summary) ? base.summaries[summary] : undefined;
   if (formula === undefined) return NULL;
   return new RowScope(context, context.thisPath).evaluate(formula, { values: list(values) });
 }

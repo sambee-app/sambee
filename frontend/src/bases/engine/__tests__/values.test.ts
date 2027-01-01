@@ -138,3 +138,7 @@ describe("differences from Obsidian", () => {
     expect(sorted("sv")).toBe("b, z, ä");
   });
 });
+
+it("does not use a name that each object has as the unit of a duration", () => {
+  for (const name of ["toString", "constructor"]) expect(evaluate(`duration("1 ${name}")`)).toEqual(evaluate('duration("1 unknown")'));
+});

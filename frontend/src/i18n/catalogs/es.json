@@ -2631,6 +2631,7 @@
         "missing": "{{name}} ya no existe en esta carpeta.",
         "access-denied": "No tiene permiso para cambiar {{name}}.",
         "connection": "El cambio en {{name}} no está guardado. Se perdió la conexión.",
+        "conflict": "Otro programa cambia {{name}} una y otra vez. Espere un momento y vuelva a intentarlo.",
         "layout": "Sambee no puede cambiar las propiedades de {{name}} de forma segura. Abra la nota para editarla."
       },
       "invalidNumber": "{{column}} requiere un número. Introduzca un número o vacíe el campo.",

@@ -34,8 +34,6 @@ const LIST_PROBLEMS: Readonly<Record<NoteListEnd, NoteIndexProblem | null>> = {
   time_limit: "time-limit",
   access_denied: "access-denied",
   not_found: "not-found",
-  // The next request tells if the session ended or if the connection is gone.
-  access_lost: "connection",
   source_failure: "connection",
   platform_unsupported: "platform-unsupported",
 };
@@ -176,6 +174,8 @@ interface ReadOptions {
   /** The time when the update must stop. */
   deadline: number;
   listComplete: boolean;
+  /** Deletes the known notes first, so that all of them are read again. An incomplete list deletes nothing. */
+  rebuild: boolean;
   signal: AbortSignal;
 }
 
@@ -340,8 +340,7 @@ export class NoteIndex {
       );
     } catch (error) {
       if (!(error instanceof NoteScanError)) throw error;
-      const problem = error.failure;
-      if (problem === "access-lost") await this.forgetConnection(connectionId);
+      const problem = await this.takeFailure(connectionId, error);
       const index = this.findVault(connectionId, path);
       if (index) index.listed = { at: this.now(), problem };
       return { index: null, problem, problemPath: null, listingMs: null };
@@ -454,8 +453,7 @@ export class NoteIndex {
       ({ index, problem, problemPath, listingMs } = listed);
       if (index) {
         const listComplete = problem === null;
-        if (rebuild && listComplete) await this.clear(index);
-        problem = (await this.readChangesInTurn(index, { deadline, listComplete, signal })) ?? problem;
+        problem = (await this.readChangesInTurn(index, { deadline, listComplete, rebuild, signal })) ?? problem;
       }
     } catch (error) {
       if (this.stop.signal.aborted) return;
@@ -463,12 +461,9 @@ export class NoteIndex {
         this.finishUpdate(index, { phase: "idle", listingMs: null });
         return;
       }
-      problem = error instanceof NoteScanError ? error.failure : "connection";
+      problem = error instanceof NoteScanError ? await this.takeFailure(connectionId, error) : "connection";
       if (!(error instanceof NoteScanError)) this.options.onError("Reading the notes of a vault failed.", error);
-      if (problem === "access-lost") {
-        await this.forgetConnection(connectionId);
-        index = null;
-      }
+      if (problem === "access-lost") index = null;
     }
     const result = index ?? (await this.knownAfterProblem(connectionId, path, problem, requireVault));
     if (!result) {
@@ -564,14 +559,21 @@ export class NoteIndex {
   }
 
   /** Reads the new and changed notes. Returns the reason if it did not read all of them. */
-  private async readChanges(index: ScopeIndex, { deadline, listComplete, signal }: ReadOptions): Promise<NoteIndexProblem | null> {
+  private async readChanges(index: ScopeIndex, { deadline, listComplete, rebuild, signal }: ReadOptions): Promise<NoteIndexProblem | null> {
+    const { connectionId } = index.identity;
+    if (rebuild && listComplete) {
+      // The update can wait a long time for an earlier one. Then it must not delete notes that it cannot read anymore.
+      signal.throwIfAborted();
+      if (this.now() >= deadline) return "time-limit";
+      // A note that is saved now must not get lost between the old and the new data.
+      await this.queue(connectionId).run(() => this.clear(index));
+    }
     const changed = Array.from(index.files)
       .filter(([path, facts]) => {
         const known = index.records.get(path);
         return isNotePath(path) && (!known || !sameFacts(known, facts) || isRetried(known));
       })
       .map(([path]) => path);
-    const { connectionId } = index.identity;
     for (let position = 0; position < changed.length; position += NOTE_SCAN_LIMITS.read_notes) {
       this.publish(index, { phase: "reading", read: position, total: changed.length }, { tags: position > 0 });
       if (this.now() >= deadline) return "time-limit";
@@ -601,7 +603,7 @@ export class NoteIndex {
     try {
       for await (const record of readNotes(this.options.createSource(connectionId), paths, { signal })) {
         if (record.type === "waiting") onWaiting?.();
-        else if (record.type === "note") records.push({ path: record.path, ...record.facts, note: parseNote(record.text) });
+        else if (record.type === "note") records.push({ path: record.path, ...record.facts, ...this.parse(record.text) });
         else if (record.type === "end") complete = record.complete;
         else if (record.error === "not_found") deleted.push(record.path);
         else {
@@ -631,6 +633,16 @@ export class NoteIndex {
       for (const id of [...storedIds, ...alsoStoreIn]) await this.options.cache.saveNotes(id, records, deleted);
     }
     return complete;
+  }
+
+  /** An error in one note must not stop the update of all other notes. */
+  private parse(text: string): Pick<NoteRecord, "note" | "error"> {
+    try {
+      return { note: parseNote(text) };
+    } catch (error) {
+      this.options.onError("A note could not be parsed. Bases list it as a note that Sambee could not read.", error);
+      return { error: "unreadable" };
+    }
   }
 
   private async load(identity: ScopeIdentity, vault: boolean, { touch }: { touch: boolean }): Promise<ScopeIndex> {
@@ -677,11 +689,13 @@ export class NoteIndex {
     return index;
   }
 
-  private async forgetConnection(connectionId: string): Promise<void> {
-    const { account, cache } = this.options;
+  /** Why a request failed. Without access, the notes of the connection must not stay in memory. */
+  private async takeFailure(connectionId: string, { failure }: NoteScanError): Promise<NoteIndexProblem> {
+    if (failure !== "access-lost" && failure !== "access-refused") return failure;
     for (const index of this.indexes.filter((candidate) => candidate.identity.connectionId === connectionId)) {
       this.indexes.splice(this.indexes.indexOf(index), 1);
     }
-    await cache.deleteConnection(account, connectionId);
+    if (failure === "access-lost") await this.options.cache.deleteConnection(this.options.account, connectionId);
+    return "access-lost";
   }
 }

@@ -2,6 +2,8 @@
 
 import asyncio
 import json
+import threading
+import time
 import zlib
 from contextlib import nullcontext
 from pathlib import Path
@@ -13,6 +15,7 @@ from pydantic import ValidationError
 from app.api._source_stream import GZIP_WINDOW_BITS, gzip_stream
 from app.core.note_scan_contract import LIMITS, NoteListRequest, NoteReadRequest
 from app.services import note_scan
+from app.services.directory_traversal import SmbDirectoryRoot
 from app.services.note_scan import NoteListWorker, NoteReadWorker, stream_note_scan
 from app.services.note_scan_admission import NoteScanAdmission
 from app.storage.smb import SMBBackend
@@ -173,6 +176,36 @@ def test_read_retires_the_connection_after_a_timeout(note_server):
     _notes, end = _read("Team/Vault/Start.md", backend=backend)
     assert end["reason"] == "source_failure"
     backend._invalidate_pooled_connection.assert_awaited_once()
+
+
+def test_read_stops_all_threads_after_a_source_failure(monkeypatch):
+    monkeypatch.setattr(note_scan, "READ_WORKERS", 2)
+    good = [f"Good/{number}.md" for number in range(100)]
+    other_thread_reads = threading.Event()
+    read = []
+
+    def read_small_file(name, *_args, **_options):
+        if name == "Bad.md":
+            other_thread_reads.wait(FREE_PLACE_TIMEOUT_SECONDS)
+            raise ConnectionError
+        read.append(name)
+        other_thread_reads.set()
+        time.sleep(0.01)
+        return Mock(size=0, created_at=None, modified_at=None, data=b"")
+
+    root = Mock(spec=SmbDirectoryRoot)
+    root.read.return_value.read_small_file.side_effect = read_small_file
+
+    async def run():
+        request = NoteReadRequest(version=1, paths=["Bad/Bad.md", *good])
+        worker = NoteReadWorker(request, _backend(), _allowed, Mock())
+        worker._put = Mock()
+        await asyncio.to_thread(worker._scan, root, {})
+
+    with pytest.raises(ConnectionError):
+        asyncio.run(run())
+    # Without the stop, the other thread reads its complete part, which is one half of the notes.
+    assert 0 < len(read) < len(good) // 4
 
 
 def test_read_opens_a_folder_one_time(note_server):

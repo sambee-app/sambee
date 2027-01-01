@@ -39,6 +39,13 @@ describe("parseNote", () => {
     expect(note.links).toEqual([{ kind: "name", target: "Other" }]);
   });
 
+  it("refuses a property that contains itself, and still reads the text", () => {
+    const note = parseNote("---\na: &a [1]\nb: *a\nc: &c\n  - x: *c\n---\n#b");
+    expect(note.properties).toEqual({ status: "invalid", reason: "syntax", line: 5 });
+    expect(note.tags).toEqual(["b"]);
+    expect(parseNote("---\na: &a [1]\nb: *a\n---\n").properties.status).toBe("valid");
+  });
+
   it("separates links and embedded files", () => {
     const note = parseNote(
       '---\nbase: "[[Stock]]"\nabout: "see [[no]] here"\n---\n[a *b*](../My%20file.md#x) [b](https://x.test) [c](#here) ![[Images/a.png|300]] ![d](b.png) `[[no]]` \\[[no]]\n\n| [[A\\|B]] |\n|---|\n'

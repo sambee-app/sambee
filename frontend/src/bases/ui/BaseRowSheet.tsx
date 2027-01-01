@@ -1,6 +1,6 @@
 import { ChevronRight } from "@mui/icons-material";
 import { Box, Button, Drawer, IconButton, Typography } from "@mui/material";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { KEYBOARD_SHORTCUT_SCOPE_ATTRIBUTE, useKeyboardShortcutScope } from "../../hooks/useKeyboardShortcuts";
 import { TOUCH_TARGET_MIN_SIZE_PX } from "../../theme/constants";
@@ -38,15 +38,18 @@ export function BaseRowSheet(props: BaseRowSheetProps) {
   const { t, i18n } = useTranslation();
   const [editing, setEditing] = useState<SheetEditing | null>(null);
   const [typeMenu, setTypeMenu] = useState<{ column: number; anchor: TableMenuRequest["anchor"] } | null>(null);
-  const scope = useKeyboardShortcutScope(row !== null);
+  const isOpen = row !== null;
+  const scope = useKeyboardShortcutScope(isOpen);
+  // The sheet can also close because its row is gone or a file opens. The next row must not start with an old editor.
+  useEffect(() => {
+    if (isOpen) return;
+    setEditing(null);
+    setTypeMenu(null);
+  }, [isOpen]);
   // Keep the content while the sheet closes.
   const shown = useRef<BaseRow | null>(null);
   if (row) shown.current = row;
   const current = shown.current;
-  const close = () => {
-    setEditing(null);
-    onClose();
-  };
   const name = format(current?.cells[0] ?? null);
 
   const displayText = (value: CellValue) =>
@@ -73,8 +76,8 @@ export function BaseRowSheet(props: BaseRowSheetProps) {
   return (
     <Drawer
       anchor="bottom"
-      open={row !== null}
-      onClose={close}
+      open={isOpen}
+      onClose={onClose}
       dir={i18n.dir()}
       // The viewer around the table is a dialog, which is normally above a drawer.
       sx={{ zIndex: ({ zIndex }) => zIndex.modal }}

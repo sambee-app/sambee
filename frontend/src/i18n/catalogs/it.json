@@ -2631,6 +2631,7 @@
         "missing": "{{name}} non esiste più in questa cartella.",
         "access-denied": "Non si dispone dell’autorizzazione per modificare {{name}}.",
         "connection": "La modifica a {{name}} non è salvata. La connessione è stata interrotta.",
+        "conflict": "Un altro programma modifica {{name}} di continuo. Attendere un momento, quindi riprovare.",
         "layout": "Sambee non può modificare le proprietà di {{name}} in modo sicuro. Aprire la nota per modificarla."
       },
       "invalidNumber": "{{column}} richiede un numero. Inserire un numero o svuotare il campo.",

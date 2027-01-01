@@ -1,14 +1,12 @@
-import { type Document, isMap, isScalar, LineCounter, type Pair, parseDocument, type YAMLMap } from "yaml";
+import { type Document, isMap, isScalar, type Pair, type YAMLMap } from "yaml";
 import { type FrontmatterBlock, findFrontmatter } from "../../utils/frontmatter";
+import { MAX_YAML_ALIASES, parseYaml, YamlSyntaxError } from "../engine/format/yaml";
 import type { CellValue } from "../values";
 import { readTagsProperty } from "./tags";
 
 export const TAGS_PROPERTY = "tags";
 export const ALIASES_PROPERTY = "aliases";
-/** The number of alias references that `yaml` resolves. It protects against a file that expands without limit. */
-const MAX_YAML_ALIASES = 100;
 const FRONTMATTER_FIRST_LINE = 2;
-const DUPLICATE_KEY_CODE = "DUPLICATE_KEY";
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const DATETIME_PATTERN = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})(?::\d{2}(?:\.\d+)?)?$/;
 const WIKI_LINK_ONLY = /^\[\[[^[\]]+\]\]$/;
@@ -42,12 +40,12 @@ export const propertyPairName = (pair: Pair): string => (isScalar(pair.key) ? St
 export function parseProperties(source: string): ParsedProperties {
   const block = findFrontmatter(source);
   if (!block) return { status: "none" };
-  const lines = new LineCounter();
-  const document = parseDocument(block.yaml, { lineCounter: lines, prettyErrors: false });
-  const [error] = document.errors;
-  if (error) {
-    const line = lines.linePos(error.pos[0]).line + FRONTMATTER_FIRST_LINE - 1;
-    return { status: "invalid", reason: error.code === DUPLICATE_KEY_CODE ? "duplicate" : "syntax", line };
+  let document: Document;
+  try {
+    ({ document } = parseYaml(block.yaml));
+  } catch (error) {
+    if (!(error instanceof YamlSyntaxError)) throw error;
+    return { status: "invalid", reason: error.duplicate ? "duplicate" : "syntax", line: error.line + FRONTMATTER_FIRST_LINE - 1 };
   }
   const { contents } = document;
   if (contents === null || (isScalar(contents) && contents.value === null)) return { status: "valid", block, document, map: null };

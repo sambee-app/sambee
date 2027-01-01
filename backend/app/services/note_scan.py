@@ -6,10 +6,11 @@ The browser parses the notes. This module sends only file facts and text. A resu
 import asyncio
 import json
 import logging
+import threading
 import time
 from collections import defaultdict
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Mapping
-from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from datetime import datetime
 from math import ceil, inf
 from typing import Any, NamedTuple
@@ -314,9 +315,11 @@ class NoteReadWorker(_NoteScanWorker):
                 raise
             return _record("note_error", path=path, error=code)
 
-    def _read_folder(self, root: SmbDirectoryRoot, folder: str, paths: list[str], session: Mapping[str, Any]) -> None:
+    def _read_folder(
+        self, root: SmbDirectoryRoot, folder: str, paths: list[str], session: Mapping[str, Any], check: Callable[[], None]
+    ) -> None:
         try:
-            parent = root.read(folder, self._check, full_root_check=False, include_files=True, **session)
+            parent = root.read(folder, check, full_root_check=False, include_files=True, **session)
         except SOURCE_ERRORS as error:
             code = _error_code(error)
             if code is None:
@@ -326,7 +329,7 @@ class NoteReadWorker(_NoteScanWorker):
             return
         try:
             for path in paths:
-                self._check()
+                check()
                 self._put(self._read_note(parent, path, session))
         finally:
             parent.close()
@@ -341,17 +344,27 @@ class NoteReadWorker(_NoteScanWorker):
         size = max(1, ceil(len(self.request.paths) / READ_WORKERS))
         parts = [(folder, paths[start : start + size]) for folder, paths in folders.items() for start in range(0, len(paths), size)]
         queue = iter(parts)
-        active = {
-            _read_executor.submit(self._read_folder, root, folder, paths, session)
-            for _worker, (folder, paths) in zip(range(READ_WORKERS), queue)
-        }
+        source_failed = threading.Event()
+
+        def check() -> None:
+            self._check()
+            if source_failed.is_set():
+                raise WorkerStopped()
+
+        def submit(places: int) -> set[Future[None]]:
+            next_parts = zip(range(places), queue)
+            return {_read_executor.submit(self._read_folder, root, folder, paths, session, check) for _place, (folder, paths) in next_parts}
+
+        active = submit(READ_WORKERS)
         failure: BaseException | None = None
         while active:
             finished, active = wait(active, return_when=FIRST_COMPLETED)
             failure = failure or next((error for future in finished if (error := future.exception()) is not None), None)
             if failure is None:
-                for _place, (folder, paths) in zip(range(len(finished)), queue):
-                    active.add(_read_executor.submit(self._read_folder, root, folder, paths, session))
+                active |= submit(len(finished))
+            else:
+                # The other threads must not read the rest of their notes from a source that failed.
+                source_failed.set()
         if failure is not None:
             raise failure
         return self._end("complete")

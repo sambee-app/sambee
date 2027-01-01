@@ -149,6 +149,7 @@ views:
   const sum = (rows: readonly RowScope[]) => toText(summarize(base, result.context, rows, "priority", "Sum"));
   expect(result.groups?.map((g) => sum(g.rows))).toEqual(["5", "2"]);
   expect(sum(result.rows)).toBe("7");
+  expect(summarize({ ...base, summaries: {} }, result.context, result.rows, "priority", "toString")).toEqual({ type: "Null" });
   expect(result.total).toBe(3);
   expect(result.expressions).toEqual(['file.inFolder("p")', "priority", "status", "status"]);
 });

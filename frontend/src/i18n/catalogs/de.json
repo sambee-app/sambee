@@ -2592,6 +2592,7 @@
         "missing": "{{name}} existiert in diesem Ordner nicht mehr.",
         "access-denied": "Sie sind nicht berechtigt, {{name}} zu ändern.",
         "connection": "Die Änderung an {{name}} ist nicht gespeichert. Die Verbindung wurde unterbrochen.",
+        "conflict": "Ein anderes Programm ändert {{name}} immer wieder. Warten Sie einen Moment und versuchen Sie es dann erneut.",
         "layout": "Sambee kann die Eigenschaften von {{name}} nicht sicher ändern. Öffnen Sie die Notiz, um sie zu bearbeiten."
       },
       "invalidNumber": "{{column}} erfordert eine Zahl. Geben Sie eine Zahl ein oder leeren Sie das Feld.",

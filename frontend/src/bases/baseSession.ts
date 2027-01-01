@@ -169,10 +169,9 @@ export class BaseSession {
     this.state = state;
     this.current = scope;
     if (!scope) {
-      if (isUpdating(state)) {
-        this.sendStatus(null);
-        return;
-      }
+      // Also after a problem. Otherwise, the table would wait for the end of the update.
+      this.sendStatus(null);
+      if (isUpdating(state)) return;
       this.notes = null;
       this.evaluation = null;
       this.shown = null;

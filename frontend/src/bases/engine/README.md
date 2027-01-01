@@ -28,6 +28,8 @@ There is no automatic update. To take over a later change, compare that change w
 | An expression with a syntax error gives an error                                          | Obsidian shows an empty cell                     |
 | The summary `Average` ignores empty values. The function `mean()` is not changed.         | Obsidian counts them as 0                        |
 | Long texts from `repeat()` give an error                                                  | The browser cannot create a text of any length   |
+| A YAML value that contains itself through an alias gives an error                         | The code that reads a base would never end       |
+| A setting or a property with the name `__proto__` is ignored                              | It would replace values without any check        |
 | Notes without another order are in the order of their paths, not of their file names      | As in Obsidian 1.15.1                            |
 | Names of properties can differ in upper and lower case, but not in `file.hasProperty()`   | As in Obsidian. The exact name goes first        |
 | The host gives the tags of the properties, too, for `file.tags` and `file.hasTag()`       | Obsidian ignores invalid tags there              |

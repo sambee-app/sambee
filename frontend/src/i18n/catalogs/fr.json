@@ -2631,6 +2631,7 @@
         "missing": "{{name}} n’existe plus dans ce dossier.",
         "access-denied": "Vous n’êtes pas autorisé à modifier {{name}}.",
         "connection": "La modification de {{name}} n’est pas enregistrée. La connexion a été perdue.",
+        "conflict": "Un autre programme modifie {{name}} sans cesse. Patientez un instant, puis réessayez.",
         "layout": "Sambee ne peut pas modifier les propriétés de {{name}} en toute sécurité. Ouvrez la note pour la modifier."
       },
       "invalidNumber": "{{column}} attend un nombre. Saisissez un nombre ou videz le champ.",

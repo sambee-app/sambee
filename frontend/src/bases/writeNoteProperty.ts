@@ -15,7 +15,7 @@ import type { CellSaveProblem } from "./protocol";
 const LOG_COMPONENT = "bases";
 const MARKDOWN_MIME_TYPE = "text/markdown;charset=utf-8";
 const BYTE_ORDER_MARK = "\uFEFF";
-/** Another program can change the note again and again. */
+/** Another program can change the note before each attempt. */
 const MAX_WRITE_ATTEMPTS = 3;
 
 export interface PropertyWrite {
@@ -85,6 +85,7 @@ export function createPropertyWriter(connectionId: string, registry: ContentProv
       const original = readPropertySource(source, name);
       if (sameRawValue(current, value)) return { status: "saved", replaced: current, original };
       if (!replace && !sameRawValue(current, expected)) return failed({ kind: "changed", value: current });
+      if (attempt > MAX_WRITE_ATTEMPTS) return failed({ kind: "conflict" });
       const restored = restore && restoreProperty(source, name, restore, value);
       const edit = restored?.status === "changed" ? restored : setProperty(source, name, value);
       if (edit.status !== "changed") return failed({ kind: "layout" });
@@ -96,7 +97,7 @@ export function createPropertyWriter(connectionId: string, registry: ContentProv
         });
         return { status: "saved", replaced: current, original };
       } catch (error) {
-        if (!(error instanceof FileChangedError) || attempt >= MAX_WRITE_ATTEMPTS) throw error;
+        if (!(error instanceof FileChangedError)) throw error;
       }
     }
   };

@@ -49,7 +49,8 @@ Both return NDJSON. The last record says if the result is complete, or why not. 
 - A note that can't be read is a result with an error. It doesn't stop the request.
 - A subfolder that denies access is named, and the list can still be complete. Other folder errors make it partial.
 - One request runs for each account and connection, and eight in total. Others wait and receive a `waiting` record, so that the client can show progress.
-- The server checks the authorization before the first record and then at least each second, because a request can wait a long time for its place.
+- The server checks the authorization before the first record and then at least each second, because a request can wait a long time for its place. Companion checks the pairing before it opens the drive.
+- If the access ends during a request, the last record has the reason `access_lost`. This also happens if an administrator changes the connection. Thus, `noteScan.ts` sends the same request again, and the status of the answer decides what happens to the stored data.
 - On macOS, Companion returns `platform_unsupported`.
 
 The SMB service uses the compound reads from [Live File-System Search](../../backend-architecture/smb-change-notification-and-directory-freshness/#live-file-system-search). `smb_source_worker.py` contains the shared lifetime of the worker, the pool lease, and the timeout. Change the contract, both servers, and the fixtures together.
@@ -61,7 +62,7 @@ The `sambee-notes` database has one entry for each note, and one entry with the 
 An update does these steps:
 
 1. Request the list, and show the stored records after its first record confirms the access.
-1. Read a note if it's new, if its size or modified time changed, or if the last read failed.
+1. Read a note if it's new, if its size or modified time changed, or if the last read failed. If the parser fails for a note, the note gets the error `unreadable`, and the update continues.
 1. Save the records after each read request, so that a stopped update continues there.
 1. Remove the records of missing files, but only after a complete list.
 
@@ -69,13 +70,14 @@ An open base repeats the update [to find changes by other programs](../obsidian-
 
 After a save or a deletion in Sambee, the worker reads this one note again (`noteIndexClient.noteChanged`). If the note doesn't exist now, it removes the record.
 
-A base can use a folder without a vault. Such a folder is a scope like a vault, with its own entries. **Refresh all notes** in a base deletes its stored records, and then reads all notes. This is necessary only if a program changed a note but kept its size and modified time.
+A base can use a folder without a vault. Such a folder is a scope like a vault, with its own entries. **Refresh all notes** in a base deletes its stored records, and then reads all notes. This is necessary only if a program changed a note but kept its size and modified time. Updates of the same scope read one after another, and the deletion is part of this order. Otherwise, an update that already runs could mark the remaining notes as complete.
 
 | Event | Stored data |
 |---|---|
 | Sign-out | Stays on disk. The worker stops. |
 | Other account | Stays, but is never used for this account |
-| Connection removed, or access lost | Deleted for this connection |
+| Connection removed, or access lost (`404`) | Deleted for this connection |
+| The server refuses the session or the pairing (`401`, `403`) | Stays on disk for the next sign-in, but isn't shown |
 | Companion doesn't run | Stays, because this isn't a loss of access |
 | Not used for 30 days | Deleted when Sambee starts |
 | New `NOTE_PARSER_VERSION` or `RECORD_FORMAT` | Deleted completely |

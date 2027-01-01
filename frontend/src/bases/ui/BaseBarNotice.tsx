@@ -83,6 +83,7 @@ export function BaseSaveNotice({ failed, format, isPhone, isTouch, onRetry, onDi
   switch (problem.kind) {
     case "locked":
     case "connection":
+    case "conflict":
       actions.push({ id: "retry", label: t("common.actions.retry"), onClick: () => onRetry(sameProblem, false) }, discard);
       break;
     case "changed":

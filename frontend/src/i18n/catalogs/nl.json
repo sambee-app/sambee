@@ -2592,6 +2592,7 @@
         "missing": "{{name}} bestaat niet meer in deze map.",
         "access-denied": "U hebt geen toestemming om {{name}} te wijzigen.",
         "connection": "De wijziging in {{name}} is niet opgeslagen. De verbinding is verbroken.",
+        "conflict": "Een ander programma wijzigt {{name}} steeds opnieuw. Wacht even en probeer het daarna opnieuw.",
         "layout": "Sambee kan de eigenschappen van {{name}} niet veilig wijzigen. Open de notitie om deze te bewerken."
       },
       "invalidNumber": "{{column}} vereist een getal. Voer een getal in of maak het veld leeg.",

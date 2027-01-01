@@ -9,12 +9,26 @@ import type { NoteIndexState } from "../noteIndexState";
 const CONNECTION = "smb-1";
 const NOTE = { connectionId: CONNECTION, path: "Vault/A.md" };
 const DAY_MS = 86_400_000;
+/** After this time, a rebuild has its list and waits for the other update. */
+const REBUILD_WAIT_MS = 50;
+/** The parser fails for a note with this text. */
+const BROKEN_TEXT = "#broken";
+
+vi.mock("../notes/noteParser", async (importOriginal) => {
+  const original = await importOriginal<typeof import("../notes/noteParser")>();
+  const parseNote = (text: string) => {
+    if (text === BROKEN_TEXT) throw new RangeError("Maximum call stack size exceeded");
+    return original.parseNote(text);
+  };
+  return { ...original, parseNote };
+});
 
 /** A server with one vault. It answers like the backend and records all requests. */
 class FakeServer {
   readonly files = new Map<string, { text: string; modified: string }>();
   readonly requests: { route: string; paths: string[] }[] = [];
   listEnd: string = "complete";
+  readEnd: string = "complete";
   readErrors = new Map<string, string>();
   status = 200;
   body: object = {};
@@ -69,7 +83,7 @@ class FakeServer {
       const error = this.readErrors.get(path) ?? (this.files.has(path) ? null : "not_found");
       return error ? { type: "note_error", path, error } : { type: "note", text: this.files.get(path)?.text, ...this.facts(path) };
     });
-    return this.cutRead ? records.slice(0, 1) : [...records, { type: "end", reason: "complete" }];
+    return this.cutRead ? records.slice(0, 1) : [...records, { type: "end", reason: this.readEnd }];
   }
 }
 
@@ -222,10 +236,22 @@ describe("NoteIndex", () => {
     expect(later.states.at(-1)?.tags).toEqual([]);
   });
 
+  it("hides the data, but does not delete it, if the session ended", async () => {
+    await createIndex().index.watch(1, NOTE);
+    server.status = 401;
+    const { index, states } = createIndex();
+    await index.watch(1, NOTE);
+    expect(states.at(-1)).toMatchObject({ problem: "access-lost", tags: [] });
+    server.status = 503;
+    const later = createIndex();
+    await later.index.watch(1, NOTE);
+    expect(later.tags()).toEqual(["Design:2", "web:1"]);
+  });
+
   it.each([
     [404, { detail: "Not Found" }, "companion-update"],
     [404, { code: "drive_unavailable" }, "connection"],
-    [403, {}, "companion-unavailable"],
+    [403, {}, "access-lost"],
   ])("explains the answer %j %j of Companion", async (status, body, problem) => {
     Object.assign(server, { status, body });
     const { index, states } = createIndex();
@@ -467,6 +493,57 @@ describe("NoteIndex for bases", () => {
     expect(scope()?.records.size).toBe(2);
   });
 
+  describe("with a rebuild during another update", () => {
+    /** The other update needs two read requests, and the rebuild starts during the first one. Returns what is stored after both. */
+    async function rebuildDuringUpdate(beforeTurn: (index: NoteIndex) => void) {
+      const { index } = createIndex();
+      await open(index);
+      for (let number = 0; number <= contract.limits.read_notes; number += 1) server.write(`Projects/${number}.md`, "");
+      let rebuild: Promise<void> | undefined;
+      server.beforeRead = async () => {
+        if (!rebuild) {
+          rebuild = index.updateForBase(6, BASE, { rebuild: true });
+          return;
+        }
+        await new Promise((resolve) => setTimeout(resolve, REBUILD_WAIT_MS));
+        beforeTurn(index);
+      };
+      await open(index);
+      await rebuild;
+      expect(server.requests.map(({ route }) => route)).toEqual(["list", "read", "list", "read", "list", "read"]);
+      server.status = 503;
+      const later = createIndex();
+      await open(later.index);
+      return { updatedAt: later.scope()?.updatedAt, notes: later.scope()?.records.size };
+    }
+
+    it("does not mark the stored notes as complete if the rebuild fails", async () => {
+      const stored = await rebuildDuringUpdate(() => {
+        server.status = 503;
+      });
+      expect(stored).toEqual({ updatedAt: null, notes: 0 });
+    });
+
+    it("keeps the notes if the base closes before the rebuild has its turn", async () => {
+      const stored = await rebuildDuringUpdate((index) => {
+        index.unwatch(5);
+        index.unwatch(6);
+      });
+      expect(stored).toEqual({ updatedAt: 0, notes: contract.limits.read_notes + 3 });
+    });
+  });
+
+  it("reads all other notes if the parser fails for one note", async () => {
+    server.write("Projects/Broken.md", BROKEN_TEXT);
+    const errors: unknown[] = [];
+    const { index, scope, states } = createIndex("anna", errors);
+    await open(index);
+    expect(states.at(-1)).toMatchObject({ phase: "ready", problem: null });
+    expect(scope()?.records.get("Projects/Broken.md")).toMatchObject({ error: "unreadable" });
+    expect(scope()?.records.size).toBe(3);
+    expect(errors).toHaveLength(1);
+  });
+
   it("does not delete the notes with a rebuild if the listing is not complete", async () => {
     const { index, scope, states } = createIndex();
     await open(index);
@@ -506,6 +583,45 @@ describe("NoteIndex for bases", () => {
     await open(index);
     expect(scope()).toBeNull();
     expect(states.at(-1)?.problem).toBe("access-lost");
+  });
+
+  describe.each(["list", "read"])("if the access ends during a %s", (route) => {
+    /** The server answers the next request with this status. */
+    async function loseAccess(connectionId: string, status: number) {
+      const base = { ...BASE, connectionId };
+      const update = (index: NoteIndex) => index.updateForBase(5, base, { rebuild: false });
+      const { index, scope, states } = createIndex();
+      await update(index);
+      server.write("Projects/One.md", "#new", "changed");
+      if (route === "list") server.listEnd = "access_lost";
+      else server.readEnd = "access_lost";
+      const stop = () => {
+        server.status = status;
+      };
+      if (route === "list") server.beforeList = stop;
+      else server.beforeRead = stop;
+      await update(index);
+      const result = { problem: states.at(-1)?.problem, records: scope()?.records.size };
+      server.status = 503;
+      const later = createIndex();
+      await update(later.index);
+      return { ...result, stored: later.scope()?.records.size };
+    }
+
+    it("deletes the notes if the connection is gone", async () => {
+      expect(await loseAccess(CONNECTION, 404)).toEqual({ problem: "access-lost", records: undefined, stored: undefined });
+    });
+
+    it.each([
+      ["session", CONNECTION, 401],
+      ["pairing", "local-drive:c", 403],
+    ])("hides the notes, but keeps them on the disk, if the %s ended", async (_name, connectionId, status) => {
+      expect(await loseAccess(connectionId, status)).toEqual({ problem: "access-lost", records: undefined, stored: 2 });
+    });
+
+    it("keeps the notes if the user still has access", async () => {
+      expect(await loseAccess(CONNECTION, 200)).toEqual({ problem: "connection", records: 2, stored: 2 });
+    });
   });
 
   it("reports skipped folders and the folder that stopped the listing", async () => {

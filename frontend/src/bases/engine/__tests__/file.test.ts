@@ -48,8 +48,14 @@ describe("the place of an error", () => {
     ["hello\n", "setting", 1, null],
     ["views: []\nviews: []\n", "duplicate", 2, null],
     ["filters:\n  and: [\n", "syntax", 3, null],
+    ["filters: &all\n  and:\n    - a\n    - *all\n", "syntax", 4, null],
   ])("%j", (text, problem, line, setting) => {
     expect(errorOf(text)).toMatchObject({ problem, line, setting });
+  });
+
+  it("accepts references to other values, also if an anchor occurs two times", () => {
+    const { filters, formulas } = parseBase("formulas: &all\n  x: &a a\nfilters: &a\n  and: [&a b, *a]\n");
+    expect({ filters, formulas }).toEqual({ filters: { and: ["b", "b"] }, formulas: { x: "a" } });
   });
 
   it("stops references that expand without limit", () => {
@@ -59,4 +65,12 @@ describe("the place of an error", () => {
     }
     expect(errorOf(lines.join("\n")).problem).toBe("syntax");
   });
+});
+
+it("ignores a setting with the name of the prototype, because its values are not checked", () => {
+  const prototype = "__proto__: { sort: bad, filters: 5, displayName: 5 }";
+  const base = parseBase(`${prototype}\nproperties:\n  ${prototype}\nviews:\n  - type: table\n    name: A\n    ${prototype}\n`);
+  expect(base.filters).toBeUndefined();
+  expect(base.properties).toBeUndefined();
+  expect(base.views?.[0]?.sort).toBeUndefined();
 });

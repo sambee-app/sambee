@@ -2592,6 +2592,7 @@
         "missing": "{{name}} finns inte längre i den här mappen.",
         "access-denied": "Du har inte behörighet att ändra {{name}}.",
         "connection": "Ändringen i {{name}} är inte sparad. Anslutningen bröts.",
+        "conflict": "Ett annat program ändrar {{name}} om och om igen. Vänta en stund och försök sedan igen.",
         "layout": "Sambee kan inte ändra egenskaperna i {{name}} på ett säkert sätt. Öppna anteckningen för att redigera den."
       },
       "invalidNumber": "{{column}} kräver ett tal. Ange ett tal eller töm fältet.",

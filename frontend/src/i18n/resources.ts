@@ -2567,6 +2567,7 @@ export const EN_TRANSLATIONS = {
         missing: "{{name}} no longer exists in this folder.",
         "access-denied": "You have no permission to change {{name}}.",
         connection: "The change to {{name}} is not saved. The connection was lost.",
+        conflict: "Another program changes {{name}} again and again. Wait a moment, then try again.",
         layout: "Sambee cannot change the properties of {{name}} safely. Open the note to edit it.",
       },
       invalidNumber: "{{column}} needs a number. Enter a number, or clear the field.",

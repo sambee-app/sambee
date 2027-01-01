@@ -973,6 +973,18 @@ describe("BaseView", () => {
       expect(current()?.innerHTML).toBe(content);
     });
 
+    it("offers another attempt if other changes of the note prevented the save", async () => {
+      const { user, source } = open();
+      await user.keyboard("{ArrowRight}");
+      await editStatus(user, "Waiting");
+      notSaved(source, { kind: "conflict" });
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        "Not saved: Status. Another program changes Alpha again and again. Wait a moment, then try again."
+      );
+      await user.click(screen.getByRole("button", { name: "Retry" }));
+      expect(source.last("retry-cell")).toMatchObject({ rowId: "Alpha.md", columnId: "note.status", replace: false });
+    });
+
     it("marks a value that is not saved, says why, and saves it again on request", async () => {
       const { user, source, current, grid } = open();
       await user.keyboard("{ArrowRight}");
@@ -1325,12 +1337,28 @@ describe("BaseView", () => {
         }),
       });
       await user.keyboard("{ArrowRight}{ArrowRight}{ArrowRight}{F2}");
-      expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual(["Design"]);
-      await user.keyboard("two words{Enter}");
+      const options = () => screen.queryAllByRole("option").map((option) => option.textContent);
+      expect(options()).toEqual(["Design5 notes"]);
+      await user.keyboard("des");
+      expect(options()).toEqual(["Design5 notes", 'Create "des"']);
+      expect(screen.getByText("Des")).toHaveStyle({ fontWeight: 700 });
+      await user.keyboard("{Control>}a{/Control}two words");
+      expect(options()).toEqual([]);
+      await user.keyboard("{Enter}");
       expect(screen.getByRole("alert")).toHaveTextContent("A tag cannot contain spaces.");
       expect(screen.getByRole("combobox")).toBeInvalid();
       await user.keyboard("{Control>}a{/Control}#design{Enter}{Enter}");
       expect(source.last("edit-cell").value).toEqual({ type: "tags", items: ["web", "Design"] });
+    });
+
+    it("adds a new tag from the list", async () => {
+      const { user, source } = open();
+      source.send({ type: "status", status: status({ tags: [{ tag: "design", count: 5 }] }) });
+      await user.keyboard("{ArrowRight}{ArrowRight}{ArrowRight}{F2}");
+      await user.keyboard("Design/new");
+      await user.click(screen.getByRole("option", { name: 'Create "design/new"' }));
+      await user.keyboard("{Enter}");
+      expect(source.last("edit-cell").value).toEqual({ type: "tags", items: ["web", "design/new"] });
     });
 
     it("explains why a formula is read-only", async () => {

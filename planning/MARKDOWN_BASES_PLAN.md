@@ -194,6 +194,7 @@ If an update stops, the saved records stay. The next update continues from there
 | Session expires, or the user signs out | Keep on disk. Stop the worker and clear the memory. |
 | Another account signs in | Keep, but never show it. Each account sees only its own data. |
 | SMB connection is deleted, or the user loses access to it | Delete the data of this connection when Sambee detects it |
+| Companion refuses the site, because the pairing ended | Keep on disk, but do not show it |
 | Local drive is missing, or Companion does not run | Keep. This is not a loss of access. |
 | A scope is not used for 30 days | Delete the next time Sambee runs |
 | New version of the parser or the record format | Delete everything, and read again |
@@ -780,6 +781,7 @@ Other keys do not start editing, so an accidental key press cannot change a note
 | Note deleted or moved | "*Price list* no longer exists in this folder." | Discard |
 | No write access | "You have no permission to change *Price list*." | Discard |
 | Connection lost | "The change to *Price list* is not saved. The connection was lost." | Retry, discard |
+| Another program changes other parts of the note before each of three attempts | "Another program changes *Price list* again and again. Wait a moment, then try again." | Retry, discard |
 
 **Exit of stage C**, with `Recipes.base`:
 
@@ -833,6 +835,20 @@ These parts are different from the text above:
 | "Update" and "Refresh" are the same word in German and other languages. | The button for "New results" is now **Show**. |
 | When the user selected a link, the highlight moved for a moment before the note opened. | The highlight does not move. After the return, the row of the opened note is highlighted. |
 | It was not clear why some columns have no summary. | The base defines the summaries, so this is correct. In stage D, users choose them in the column menu. |
+
+**Changes after the code review of stage C:**
+
+| Finding | Now |
+|---|---|
+| **Refresh all notes** during another update of the same folder could mark incomplete data as complete. | The two updates run one after another. |
+| A property that contains itself through a YAML alias stopped the index of the complete vault. | The properties of this note, or this base, are invalid. Sambee shows the line. If the parser fails for a note for any other reason, only this note is missing. |
+| A `.base` file with the name `__proto__` could skip the check of the settings. | Sambee ignores this name. |
+| If the access ended during a request, the table kept its rows. | Sambee hides the rows, and sends the request again to find the reason. It deletes the stored data only if the connection is not available anymore. |
+| Companion opened the drive for a site whose pairing ended while the request waited. | Companion checks the pairing first. |
+| After an error of the file server, the other threads of the backend read the rest of their notes. | All threads stop. |
+| If another program changed a note again and again, the message was "The connection was lost". | A message that gives the correct reason |
+| The editor for tags in the table did not show the number of notes, the matching text, and **Create**. | The same list as in **Add tag** |
+| On a phone, an editor or a menu could stay open for the next note. | The next note always starts without them. |
 
 The user approved that stage D saves the selection of the columns in the base and adds other properties as columns. Until then, the selection is temporary.
 

@@ -2670,6 +2670,7 @@
         "missing": "{{name}} nie istnieje już w tym folderze.",
         "access-denied": "Nie masz uprawnień do zmiany {{name}}.",
         "connection": "Zmiana w {{name}} nie została zapisana. Utracono połączenie.",
+        "conflict": "Inny program ciągle zmienia {{name}}. Poczekaj chwilę, a następnie spróbuj ponownie.",
         "layout": "Sambee nie może bezpiecznie zmienić właściwości {{name}}. Otwórz notatkę, aby ją edytować."
       },
       "invalidNumber": "{{column}} wymaga liczby. Wpisz liczbę lub wyczyść pole.",

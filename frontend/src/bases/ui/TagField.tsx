@@ -23,11 +23,42 @@ interface TagFieldProps {
   error?: string | null;
 }
 
-function createOptions(tags: readonly TagCount[], text: string, exclude: readonly string[]): TagOption[] {
+/** The tags that fit the entered text. If the text is a new tag, the last option creates it. */
+export function createTagOptions(tags: readonly TagCount[], text: string, exclude: readonly string[]): TagOption[] {
   const tag = normalizeTag(text);
   const options: TagOption[] = suggestTags(tags, tag, exclude);
   const isNew = validateTag(tag) === null && !isKnownTag(tags, tag) && !exclude.some((item) => item.toLowerCase() === tag.toLowerCase());
   return isNew ? [...options, { tag: toKnownSpelling(tags, tag), create: true }] : options;
+}
+
+/** Shows how often a tag is in use, and that a new tag is new. */
+export function TagOptionContent({ option }: { option: TagOption }) {
+  const { t } = useTranslation();
+  if ("create" in option) {
+    return (
+      <Box sx={{ display: "flex", alignItems: "center", gap: 1, minWidth: 0 }}>
+        <AddIcon fontSize="small" sx={{ color: "text.secondary" }} />
+        <Box component="span" sx={{ overflowWrap: "anywhere" }}>
+          {t("viewer.tags.create", { tag: option.tag })}
+        </Box>
+      </Box>
+    );
+  }
+  const { tag, count, match } = option;
+  return (
+    <>
+      <Box component="span" sx={{ flex: 1, minWidth: 0, overflowWrap: "anywhere" }}>
+        {tag.slice(0, match.from)}
+        <Box component="span" sx={{ fontWeight: 700 }}>
+          {tag.slice(match.from, match.to)}
+        </Box>
+        {tag.slice(match.to)}
+      </Box>
+      <Typography component="span" variant="caption" sx={{ ml: 2, flexShrink: 0, color: "text.secondary" }}>
+        {t("viewer.tags.noteCount", { count })}
+      </Typography>
+    </>
+  );
 }
 
 /** One line about the source of the suggestions. The field also works without them. */
@@ -48,10 +79,9 @@ export function TagIndexStatus({ index }: { index: NoteIndexState }) {
 
 /** A text field that suggests the tags of the vault. A new tag is always a clear choice at the end of the list. */
 export function TagField({ label, value, onChange, onSelect, canOpen, index, exclude, error }: TagFieldProps) {
-  const { t } = useTranslation();
   const [open, setOpen] = useState(true);
   const [highlighted, setHighlighted] = useState<TagOption | null>(null);
-  const options = useMemo(() => createOptions(index.tags, value, exclude), [index.tags, value, exclude]);
+  const options = useMemo(() => createTagOptions(index.tags, value, exclude), [index.tags, value, exclude]);
 
   const handleKeyDown = (event: KeyboardEvent) => {
     // Tab takes the suggestion without adding it, so that the user can continue with a tag below it.
@@ -89,27 +119,7 @@ export function TagField({ label, value, onChange, onSelect, canOpen, index, exc
       slotProps={{ listbox: { sx: { maxHeight: "min(40dvh, 320px)" } } }}
       renderOption={({ key, ...optionProps }, option) => (
         <li key={key} {...optionProps}>
-          {"create" in option ? (
-            <Box sx={{ display: "flex", alignItems: "center", gap: 1, minWidth: 0 }}>
-              <AddIcon fontSize="small" sx={{ color: "text.secondary" }} />
-              <Box component="span" sx={{ overflowWrap: "anywhere" }}>
-                {t("viewer.tags.create", { tag: option.tag })}
-              </Box>
-            </Box>
-          ) : (
-            <>
-              <Box component="span" sx={{ flex: 1, minWidth: 0, overflowWrap: "anywhere" }}>
-                {option.tag.slice(0, option.match.from)}
-                <Box component="span" sx={{ fontWeight: 700 }}>
-                  {option.tag.slice(option.match.from, option.match.to)}
-                </Box>
-                {option.tag.slice(option.match.to)}
-              </Box>
-              <Typography component="span" variant="caption" sx={{ ml: 2, color: "text.secondary" }}>
-                {t("viewer.tags.noteCount", { count: option.count })}
-              </Typography>
-            </>
-          )}
+          <TagOptionContent option={option} />
         </li>
       )}
       renderInput={(params) => (

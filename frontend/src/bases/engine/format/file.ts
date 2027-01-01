@@ -35,6 +35,11 @@ const asRecord = (value: unknown): Raw | null =>
   Array.isArray(value) ? Object.fromEntries(value.map((v, i) => [String(i), v])) : isObject(value) ? value : null;
 /** Views keep property ids without `note.` in `order`, `sort`, `groupBy` and `summaries` (not in `columnSize`). */
 export const shortId = (id: string) => (id.startsWith("note.") ? id.slice(5) : id);
+/**
+ * The settings of an object, without `__proto__`. To assign this name would replace the prototype of the result, and the
+ * values in it would get past all checks.
+ */
+const settingsOf = (value: Raw): [string, unknown][] => Object.entries(value).filter(([key]) => key !== "__proto__");
 const DIRECTIONS = new Set(["ASC", "DESC"]);
 const KNOWN_KEYS = ["filters", "formulas", "summaries", "properties", "views"];
 
@@ -63,7 +68,7 @@ function readBase(raw: unknown): Base {
   const top = raw === null || raw === undefined ? {} : asRecord(raw);
   if (!top) throw new Invalid("Query is an invalid format. It should be a YAML object.", []);
   const base: Base = {};
-  for (const [key, value] of Object.entries(top)) {
+  for (const [key, value] of settingsOf(top)) {
     if (value === null || value === undefined) {
       if (!KNOWN_KEYS.includes(key)) base[key] = value;
       continue;
@@ -103,7 +108,7 @@ function strings(value: unknown, what: string): Record<string, string> {
 function readPropertySettings(value: unknown): Base["properties"] | undefined {
   if (!isObject(value)) throw new Invalid("Invalid properties configuration.", ["properties"]);
   const out: NonNullable<Base["properties"]> = {};
-  for (const [id, config] of Object.entries(value)) {
+  for (const [id, config] of settingsOf(value)) {
     if (!isObject(config)) throw new Invalid("Invalid properties configuration.", ["properties", id]);
     const { displayName, ...rest } = config;
     // A display name that isn't text drops the property's whole config, as Obsidian does; otherwise it's written last.
@@ -128,7 +133,7 @@ function readView(raw: unknown, i: number): BaseView {
   if (type === undefined || type === null) throw new Invalid(`"type" is required in view "${name}"`, [...path, "type"]);
   if (typeof type !== "string") throw new Invalid(`"type" must be a string in view "${name}"`, [...path, "type"]);
   const view: BaseView = { type, name };
-  for (const [key, v] of Object.entries(raw)) {
+  for (const [key, v] of settingsOf(raw)) {
     if (key === "type" || key === "name") continue;
     const at = [...path, key];
     switch (key) {

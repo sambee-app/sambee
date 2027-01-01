@@ -169,6 +169,8 @@ export type CellSaveProblem =
   | { kind: "missing" }
   | { kind: "access-denied" }
   | { kind: "connection" }
+  /** Another program changed other parts of the note before each attempt to write. */
+  | { kind: "conflict" }
   /** The properties of the note are invalid now, or their layout does not permit a change of single lines. */
   | { kind: "layout" };
 

@@ -1,13 +1,14 @@
 import CheckIcon from "@mui/icons-material/Check";
 import { Autocomplete, Box, createFilterOptions, InputBase, type InputBaseProps, Typography } from "@mui/material";
-import { type KeyboardEvent, useEffect, useId, useMemo, useRef, useState } from "react";
+import { type KeyboardEvent, type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { CompactBadge } from "../../components/CompactBadge";
 import { viewerFullscreenContainer } from "../../components/Viewer/viewerSurfaces";
 import { folderOfFile, isSameFileName, type LinkValue } from "../links";
 import { normalizeTag, tagKey } from "../notes/tags";
-import { suggestTags, type TagCount, toKnownSpelling } from "../tagSuggestions";
+import { type TagCount, toKnownSpelling } from "../tagSuggestions";
 import { type CellType, type CellValue, cellValuesEqual, listItemText } from "../values";
+import { createTagOptions, TagOptionContent } from "./TagField";
 import { BASE_TABLE } from "./tableConstants";
 import type { CellSuggestions, FindFiles } from "./tableModel";
 import { tagError } from "./tagError";
@@ -260,7 +261,8 @@ function LinkField({ links, findFiles, ...props }: EditorFieldProps & Pick<CellS
 
 interface ItemsFieldProps extends EditorFieldProps {
   type: "list" | "tags";
-  suggest: (text: string, items: readonly string[]) => readonly string[];
+  /** The suggested items, and what the list shows for each of them. */
+  suggest: (text: string, items: readonly string[]) => ReadonlyMap<string, ReactNode>;
   /** The item as the note stores it, or a message if this text is not possible. */
   read: (text: string) => { item: string } | { error: string };
   /** Two items with the same key are the same item. */
@@ -297,7 +299,7 @@ function ItemsField({ type, label, initial, suggest, read, keyOf, onKeyDown, onC
     const next = withText(text);
     if (next) save(next, after);
   };
-  const options = suggest(text, items);
+  const suggestions = suggest(text, items);
   return (
     <>
       <Autocomplete
@@ -305,7 +307,7 @@ function ItemsField({ type, label, initial, suggest, read, keyOf, onKeyDown, onC
         freeSolo
         openOnFocus
         disableClearable
-        options={options}
+        options={[...suggestions.keys()]}
         filterOptions={(all) => all}
         getOptionLabel={listItemText}
         getOptionKey={(option) => option}
@@ -323,6 +325,11 @@ function ItemsField({ type, label, initial, suggest, read, keyOf, onKeyDown, onC
         // Enter adds the text or the active suggestion. If there is nothing to add, it saves.
         onKeyDown={(event) => onKeyDown(event, commit, text.trim() === "" && !hasChosenSuggestion(event))}
         slotProps={suggestionPopupProps}
+        renderOption={({ key, ...optionProps }, option) => (
+          <li key={key} {...optionProps}>
+            {suggestions.get(option)}
+          </li>
+        )}
         renderValue={(selected, getItemProps) =>
           selected.map((item, index) => {
             const { key, ...itemProps } = getItemProps({ index });
@@ -355,26 +362,26 @@ function ListField({ texts, ...props }: EditorFieldProps & { texts: readonly str
     <ItemsField
       {...props}
       type="list"
-      suggest={(inputValue, items) =>
-        filterItems(
-          texts.filter((text) => !items.includes(text)),
-          { inputValue, getOptionLabel: listItemText }
-        )
-      }
+      suggest={(inputValue, items) => {
+        const unused = texts.filter((text) => !items.includes(text));
+        return new Map(filterItems(unused, { inputValue, getOptionLabel: listItemText }).map((item) => [item, listItemText(item)]));
+      }}
       read={(text) => ({ item: text.trim() })}
       keyOf={(item) => item}
     />
   );
 }
 
-/** The same rules as for **Add tag**. */
+/** The same suggestions and rules as for **Add tag**. */
 function TagsField({ tags, ...props }: EditorFieldProps & { tags: readonly TagCount[] }) {
   const { t } = useTranslation();
   return (
     <ItemsField
       {...props}
       type="tags"
-      suggest={(text, items) => suggestTags(tags, normalizeTag(text), items).map(({ tag }) => tag)}
+      suggest={(text, items) =>
+        new Map(createTagOptions(tags, text, items).map((option) => [option.tag, <TagOptionContent key={option.tag} option={option} />]))
+      }
       read={(text) => {
         const tag = normalizeTag(text);
         const error = tagError(t, tag);

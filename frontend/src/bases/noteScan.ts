@@ -4,6 +4,10 @@ import { NdjsonError, readNdjson } from "../services/ndjson";
 export type NoteScanRoute = "note-list" | "note-read";
 export const NOTE_SCAN_LIMITS = contract.limits;
 const NOTE_EXTENSION = contract.note_extension;
+/** The last record of a stream has this reason if the user, or the site, lost the access while the server worked. */
+const ACCESS_LOST = "access_lost";
+/** The server answers, but refuses the session or the pairing. */
+const REFUSED_STATUSES: ReadonlySet<number> = new Set([401, 403]);
 
 /** The size and the modified time decide if a file changed. The created time is only a value for bases. */
 export interface FileFacts {
@@ -23,7 +27,6 @@ export type NoteListEnd =
   | "time_limit"
   | "access_denied"
   | "not_found"
-  | "access_lost"
   | "source_failure"
   | "platform_unsupported";
 
@@ -49,8 +52,11 @@ export type NoteReadRecord =
   | { type: "note_error"; path: string; error: NoteReadError }
   | { type: "end"; complete: boolean };
 
-/** `access-lost`: the connection does not exist for this user. The stored data must go away. */
-export type NoteScanFailure = "access-lost" | "companion-update" | "companion-unavailable" | "connection";
+/**
+ * `access-lost`: the connection does not exist for this user. The stored data must go away. `access-refused`: the session
+ * or the pairing ended. The stored data stays for the next sign-in, but must not be visible.
+ */
+export type NoteScanFailure = "access-lost" | "access-refused" | "companion-update" | "companion-unavailable" | "connection";
 
 export class NoteScanError extends Error {
   constructor(
@@ -83,7 +89,6 @@ const LIST_ENDS: ReadonlySet<unknown> = new Set<NoteListEnd>([
   "time_limit",
   "access_denied",
   "not_found",
-  "access_lost",
   "source_failure",
   "platform_unsupported",
 ]);
@@ -110,8 +115,7 @@ function parseFacts(value: JsonObject): FileFacts {
   return { size, created: asOptionalText(value["created_at"]), modified: asOptionalText(value["modified_at"]) };
 }
 
-function parseListRecord(value: unknown): NoteListRecord {
-  const record = asObject(value);
+function parseListRecord(record: JsonObject): NoteListRecord {
   switch (record["type"]) {
     case "waiting":
       return { type: "waiting" };
@@ -148,8 +152,7 @@ function parseListRecord(value: unknown): NoteListRecord {
   }
 }
 
-function parseReadRecord(value: unknown): NoteReadRecord {
-  const record = asObject(value);
+function parseReadRecord(record: JsonObject): NoteReadRecord {
   switch (record["type"]) {
     case "waiting":
       return { type: "waiting" };
@@ -166,22 +169,35 @@ function parseReadRecord(value: unknown): NoteReadRecord {
 }
 
 async function startFailure(response: Response, local: boolean): Promise<NoteScanFailure> {
-  if (response.status !== 404) return local && response.status === 403 ? "companion-unavailable" : "connection";
+  if (REFUSED_STATUSES.has(response.status)) return "access-refused";
+  if (response.status !== 404) return "connection";
   if (!local) return "access-lost";
   // An older Companion does not know the address. Its own errors have a code.
   const body: unknown = await response.json().catch(() => null);
   return body !== null && typeof body === "object" && "code" in body ? "connection" : "companion-update";
 }
 
+/**
+ * The server stopped a stream because of the access. This also happens if somebody changed the settings of the connection.
+ * The same request again tells immediately what happened.
+ */
+async function findAccessFailure(send: () => Promise<ReadableStream>): Promise<NoteScanFailure> {
+  try {
+    await (await send()).cancel();
+    return "connection";
+  } catch (error) {
+    return error instanceof NoteScanError && error.failure === "access-lost" ? "access-lost" : "access-refused";
+  }
+}
+
 async function* request<Item extends { type: string }>(
   source: NoteSource,
   route: NoteScanRoute,
   body: object,
-  parse: (value: unknown) => Item,
+  parse: (record: JsonObject) => Item,
   signal: AbortSignal
 ): AsyncGenerator<Item, void, void> {
-  let ended = false;
-  try {
+  const send = async () => {
     const { url, headers } = await source.prepare(route);
     signal.throwIfAborted();
     const response = await fetch(url, {
@@ -191,8 +207,14 @@ async function* request<Item extends { type: string }>(
       signal,
     });
     if (!response.ok || !response.body) throw new NoteScanError(await startFailure(response, source.local));
-    for await (const value of readNdjson(response.body, contract.limits.stream_record_bytes)) {
-      const record = parse(value);
+    return response.body;
+  };
+  let ended = false;
+  try {
+    for await (const value of readNdjson(await send(), contract.limits.stream_record_bytes)) {
+      const fields = asObject(value);
+      if (fields["type"] === "end" && fields["reason"] === ACCESS_LOST) throw new NoteScanError(await findAccessFailure(send));
+      const record = parse(fields);
       if (ended) invalid();
       ended = record.type === "end";
       yield record;
