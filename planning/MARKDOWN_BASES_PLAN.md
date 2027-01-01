@@ -194,7 +194,7 @@ If an update stops, the saved records stay. The next update continues from there
 | Session expires, or the user signs out | Keep on disk. Stop the worker and clear the memory. |
 | Another account signs in | Keep, but never show it. Each account sees only its own data. |
 | SMB connection is deleted, or the user loses access to it | Delete the data of this connection when Sambee detects it |
-| Companion refuses the site, because the pairing ended | Keep on disk, but do not show it |
+| Companion refuses the site, because the pairing ended | Keep on disk, but do not show it until Companion permits the access again |
 | Local drive is missing, or Companion does not run | Keep. This is not a loss of access. |
 | A scope is not used for 30 days | Delete the next time Sambee runs |
 | New version of the parser or the record format | Delete everything, and read again |
@@ -844,6 +844,8 @@ These parts are different from the text above:
 | A property that contains itself through a YAML alias stopped the index of the complete vault. | The properties of this note, or this base, are invalid. Sambee shows the line. If the parser fails for a note for any other reason, only this note is missing. |
 | A `.base` file with the name `__proto__` could skip the check of the settings. | Sambee ignores this name. |
 | If the access ended during a request, the table kept its rows. | Sambee hides the rows, and sends the request again to find the reason. It deletes the stored data only if the connection is not available anymore. |
+| After the access ended, suggestions and links still used the stored file names. Other open documents and bases kept their data. | Sambee hides the data of the connection in all places until the server permits the access again. |
+| **Refresh all notes** could delete the stored notes after the base closed, after the time limit, or after the access ended. | Sambee checks this immediately before it deletes the notes. |
 | Companion opened the drive for a site whose pairing ended while the request waited. | Companion checks the pairing first. |
 | After an error of the file server, the other threads of the backend read the rest of their notes. | All threads stop. |
 | If another program changed a note again and again, the message was "The connection was lost". | A message that gives the correct reason |

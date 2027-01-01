@@ -4,15 +4,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import contract from "../../../../shared/note-scan/contract.json";
 import { NoteCache, UNUSED_SCOPE_DAYS } from "../noteCache";
 import { LIST_REUSE_MS, NoteIndex, type NoteScope, SUGGESTION_LIST_MAX_AGE_MS } from "../noteIndex";
-import type { NoteIndexState } from "../noteIndexState";
+import type { NoteIndexProblem, NoteIndexState } from "../noteIndexState";
 
 const CONNECTION = "smb-1";
 const NOTE = { connectionId: CONNECTION, path: "Vault/A.md" };
 const DAY_MS = 86_400_000;
-/** After this time, a rebuild has its list and waits for the other update. */
+/** After this time, a rebuild has its list and waits for the other request. */
 const REBUILD_WAIT_MS = 50;
 /** The parser fails for a note with this text. */
 const BROKEN_TEXT = "#broken";
+/** What a document or a base shows without access. */
+const HIDDEN = { problem: "access-lost", tags: 0, notes: null };
 
 vi.mock("../notes/noteParser", async (importOriginal) => {
   const original = await importOriginal<typeof import("../notes/noteParser")>();
@@ -93,6 +95,8 @@ let now: number;
 function createIndex(account = "anna", errors: unknown[] | null = null) {
   const states: NoteIndexState[] = [];
   const scopes: (NoteScope | null)[] = [];
+  /** What each watch got last. */
+  const shown = new Map<number, { problem: NoteIndexProblem | null; tags: number; notes: number | null }>();
   const index = new NoteIndex({
     account,
     cache: new NoteCache((error) => {
@@ -102,9 +106,10 @@ function createIndex(account = "anna", errors: unknown[] | null = null) {
       local: connectionId.startsWith("local-drive:"),
       prepare: async (route) => ({ url: `https://test/${route}`, headers: {} }),
     }),
-    onState: (_watchId, state, scope) => {
+    onState: (watchId, state, scope) => {
       states.push(state);
       scopes.push(scope);
+      shown.set(watchId, { problem: state.problem, tags: state.tags.length, notes: scope?.records.size ?? null });
     },
     onError: (_message, error) => {
       if (!errors) throw error;
@@ -112,7 +117,8 @@ function createIndex(account = "anna", errors: unknown[] | null = null) {
     },
     now: () => now,
   });
-  return { index, states, scope: () => scopes.at(-1) ?? null, tags: () => states.at(-1)?.tags.map(({ tag, count }) => `${tag}:${count}`) };
+  const tags = () => states.at(-1)?.tags.map(({ tag, count }) => `${tag}:${count}`);
+  return { index, states, shown, scope: () => scopes.at(-1) ?? null, tags };
 }
 
 beforeEach(() => {
@@ -125,7 +131,10 @@ beforeEach(() => {
   vi.stubGlobal("fetch", vi.fn(server.fetch));
 });
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 
 describe("NoteIndex", () => {
   it("reads all notes one time, and then only new and changed notes, also in a later session", async () => {
@@ -246,6 +255,82 @@ describe("NoteIndex", () => {
     const later = createIndex();
     await later.index.watch(1, NOTE);
     expect(later.tags()).toEqual(["Design:2", "web:1"]);
+  });
+
+  describe.each([401, 403, 404])("after the server answered %i", (status) => {
+    const known = (index: NoteIndex) => index.findKnown({ ...NOTE, target: "B", candidates: [] });
+    const suggest = (index: NoteIndex) => index.suggestFiles({ ...NOTE, text: "B" });
+    const findAgain = (index: NoteIndex) => index.findLinked({ ...NOTE, target: "B", missing: "Vault/B.md" });
+
+    it("gives no stored file names until the server permits the access again", async () => {
+      await createIndex().index.watch(1, NOTE);
+      const { index, shown } = createIndex();
+      server.status = status;
+      await index.watch(1, NOTE);
+      expect(await known(index)).toBeNull();
+      expect(await suggest(index)).toBeNull();
+      expect(await index.findLinked({ ...NOTE, target: "B" })).toEqual({ status: "failed", problem: "access-lost" });
+      // Another problem does not show that the user has access.
+      server.status = 503;
+      await index.watch(1, NOTE);
+      expect(shown.get(1)).toEqual({ problem: "connection", tags: 0, notes: null });
+      expect(await known(index)).toBeNull();
+
+      server.status = 200;
+      expect(await index.findLinked({ ...NOTE, target: "B" })).toEqual({ status: "found", paths: ["Vault/B.md"] });
+      expect(await known(index)).toEqual(["Vault/B.md"]);
+      expect(await suggest(index)).toHaveLength(1);
+    });
+
+    it("gives no file names that the browser loads at the same time", async () => {
+      await createIndex().index.watch(1, NOTE);
+      const { index } = createIndex();
+      server.status = status;
+      const { load } = NoteCache.prototype;
+      let refused: Promise<void> | undefined;
+      const slowLoad = vi.spyOn(NoteCache.prototype, "load").mockImplementation(async function (this: NoteCache, identity) {
+        const stored = await load.call(this, identity);
+        refused ??= index.watch(1, NOTE);
+        await refused;
+        return stored;
+      });
+      expect(await known(index)).toBeNull();
+      expect(slowLoad).toHaveBeenCalledOnce();
+      expect(await known(index)).toBeNull();
+    });
+
+    it.each([
+      ["a question about a link", findAgain],
+      ["a saved note", (index: NoteIndex) => index.noteChanged(NOTE)],
+      ["an update", (index: NoteIndex) => index.updateForBase(5, { ...NOTE, path: "Vault/List.base" }, { rebuild: false })],
+    ])("to %s, hides the notes of all documents and bases", async (_name, ask) => {
+      const { index, shown } = createIndex("anna", []);
+      await index.watch(1, NOTE);
+      await index.watch(2, { ...NOTE, path: "Vault/B.md" });
+      await index.updateForBase(5, { ...NOTE, path: "Vault/List.base" }, { rebuild: false });
+      expect(shown.get(2)).toEqual({ problem: null, tags: 2, notes: 2 });
+      server.status = status;
+      await ask(index);
+      expect(Object.fromEntries(shown)).toEqual({ 1: HIDDEN, 2: HIDDEN, 5: HIDDEN });
+      expect(await known(index)).toBeNull();
+
+      server.status = 200;
+      await index.watch(1, NOTE);
+      expect(shown.get(1)).toEqual({ problem: null, tags: 2, notes: 2 });
+    });
+  });
+
+  it("shows the new tags of a saved note after the access came back", async () => {
+    const { index, tags } = createIndex();
+    await index.watch(1, NOTE);
+    server.status = 401;
+    await index.findLinked({ ...NOTE, target: "missing", missing: "Vault/A.md" });
+    server.status = 200;
+    server.write("Vault/A.md", "#saved", "later");
+    expect(await index.noteChanged(NOTE)).toBe(true);
+    await index.watch(1, NOTE);
+    expect(tags()).toEqual(["Design:1", "saved:1"]);
+    expect(server.readPaths).toHaveLength(2);
   });
 
   it.each([
@@ -493,44 +578,91 @@ describe("NoteIndex for bases", () => {
     expect(scope()?.records.size).toBe(2);
   });
 
-  describe("with a rebuild during another update", () => {
-    /** The other update needs two read requests, and the rebuild starts during the first one. Returns what is stored after both. */
-    async function rebuildDuringUpdate(beforeTurn: (index: NoteIndex) => void) {
-      const { index } = createIndex();
+  describe("with an update that waits for another one", () => {
+    /** The first update needs two read requests, and the second one starts during the first request. */
+    async function updateDuringUpdate(beforeTurn: (index: NoteIndex) => void, { rebuild }: { rebuild: boolean }) {
+      const { index, shown } = createIndex();
       await open(index);
       for (let number = 0; number <= contract.limits.read_notes; number += 1) server.write(`Projects/${number}.md`, "");
-      let rebuild: Promise<void> | undefined;
+      let second: Promise<void> | undefined;
       server.beforeRead = async () => {
-        if (!rebuild) {
-          rebuild = index.updateForBase(6, BASE, { rebuild: true });
+        if (!second) {
+          second = index.updateForBase(6, BASE, { rebuild });
           return;
         }
         await new Promise((resolve) => setTimeout(resolve, REBUILD_WAIT_MS));
         beforeTurn(index);
       };
       await open(index);
-      await rebuild;
+      await second;
       expect(server.requests.map(({ route }) => route)).toEqual(["list", "read", "list", "read", "list", "read"]);
       server.status = 503;
       const later = createIndex();
       await open(later.index);
-      return { updatedAt: later.scope()?.updatedAt, notes: later.scope()?.records.size };
+      const stored = { updatedAt: later.scope()?.updatedAt, notes: later.scope()?.records.size };
+      return { stored, shown: [shown.get(5), shown.get(6)] };
     }
 
     it("does not mark the stored notes as complete if the rebuild fails", async () => {
-      const stored = await rebuildDuringUpdate(() => {
+      const beforeTurn = () => {
         server.status = 503;
-      });
+      };
+      const { stored } = await updateDuringUpdate(beforeTurn, { rebuild: true });
       expect(stored).toEqual({ updatedAt: null, notes: 0 });
     });
 
+    describe.each([
+      ["keeps the stored notes", 401, { updatedAt: 0, notes: contract.limits.read_notes + 3 }],
+      ["stores nothing again", 404, { updatedAt: undefined, notes: undefined }],
+    ])("hides the notes of both bases and %s after the answer %i", (_name, status, expected) => {
+      it.each([{ rebuild: true }, { rebuild: false }])("with %j", async (options) => {
+        const beforeTurn = () => {
+          server.readEnd = "access_lost";
+          vi.mocked(fetch).mockImplementationOnce(async () => Response.json({}, { status }));
+          // The answer to the second update must not hide what it did before its request.
+          server.status = 503;
+        };
+        expect(await updateDuringUpdate(beforeTurn, options)).toEqual({ stored: expected, shown: [HIDDEN, HIDDEN] });
+      });
+    });
+
     it("keeps the notes if the base closes before the rebuild has its turn", async () => {
-      const stored = await rebuildDuringUpdate((index) => {
+      const beforeTurn = (index: NoteIndex) => {
         index.unwatch(5);
         index.unwatch(6);
-      });
+      };
+      const { stored } = await updateDuringUpdate(beforeTurn, { rebuild: true });
       expect(stored).toEqual({ updatedAt: 0, notes: contract.limits.read_notes + 3 });
     });
+  });
+
+  it.each([
+    ["the base closes", (index: NoteIndex) => index.unwatch(5)],
+    [
+      "the time ends",
+      () => {
+        now += contract.limits.update_seconds * 1_000;
+      },
+    ],
+  ])("keeps the notes if %s while a rebuild waits for another request", async (_name, stop) => {
+    const { index } = createIndex();
+    await open(index);
+    let saved: Promise<boolean> | undefined;
+    server.beforeList = () => {
+      saved = index.noteChanged({ ...BASE, path: "Projects/One.md" });
+    };
+    server.beforeRead = async () => {
+      await new Promise((resolve) => setTimeout(resolve, REBUILD_WAIT_MS));
+      stop(index);
+    };
+    await index.updateForBase(5, BASE, { rebuild: true });
+    expect(await saved).toBe(true);
+    expect(server.readPaths.slice(1)).toEqual([["Projects/One.md"]]);
+    server.status = 503;
+    const later = createIndex();
+    await open(later.index);
+    expect(later.scope()).toMatchObject({ updatedAt: 0 });
+    expect(later.scope()?.records.size).toBe(2);
   });
 
   it("reads all other notes if the parser fails for one note", async () => {

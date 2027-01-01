@@ -72,16 +72,26 @@ After a save or a deletion in Sambee, the worker reads this one note again (`not
 
 A base can use a folder without a vault. Such a folder is a scope like a vault, with its own entries. **Refresh all notes** in a base deletes its stored records, and then reads all notes. This is necessary only if a program changed a note but kept its size and modified time. Updates of the same scope read one after another, and the deletion is part of this order. Otherwise, an update that already runs could mark the remaining notes as complete.
 
+An update can wait a long time for other requests of the same connection. Thus, `readChanges` checks again immediately before it deletes or reads notes: the base must still be open, the time limit must not be over, and the user must still have access.
+
 | Event | Stored data |
 |---|---|
 | Sign-out | Stays on disk. The worker stops. |
 | Other account | Stays, but is never used for this account |
 | Connection removed, or access lost (`404`) | Deleted for this connection |
-| The server refuses the session or the pairing (`401`, `403`) | Stays on disk for the next sign-in, but isn't shown |
+| The server refuses the session or the pairing (`401`, `403`) | Stays on disk for the next sign-in, but is hidden |
 | Companion doesn't run | Stays, because this isn't a loss of access |
 | Not used for 30 days | Deleted when Sambee starts |
 | New `NOTE_PARSER_VERSION` or `RECORD_FORMAT` | Deleted completely |
 | IndexedDB is blocked or full | The index works in memory |
+
+If any request shows that the access ended, `checkAccess` in `noteIndex.ts` hides the connection before the next request starts:
+
+- It removes the notes from memory, and sends the problem `access-lost` to all documents and bases that show them.
+- Questions about links and files get no stored names, and nothing loads the notes from the disk.
+- Only a request that the server accepts ends this state. Another problem, for example a lost connection, doesn't show the notes again.
+
+Send all note requests through `checkAccess`.
 
 Increase `NOTE_PARSER_VERSION` for each change that gives a different result for the same note.
 

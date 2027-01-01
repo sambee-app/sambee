@@ -38,6 +38,12 @@ const LIST_PROBLEMS: Readonly<Record<NoteListEnd, NoteIndexProblem | null>> = {
   platform_unsupported: "platform-unsupported",
 };
 
+/** What a document or a base gets after the user lost the access. */
+const ACCESS_LOST_STATE: NoteIndexState = { ...EMPTY_NOTE_INDEX, phase: "ready", problem: "access-lost" };
+
+/** For the user, it makes no difference if the connection is gone, or if the server refuses the session or the pairing. */
+const problemOf = ({ failure }: NoteScanError): NoteIndexProblem => (failure === "access-refused" ? "access-lost" : failure);
+
 const sameFacts = (left: FileFacts, right: FileFacts): boolean => left.size === right.size && left.modified === right.modified;
 
 function sameFiles(left: ReadonlyMap<string, FileFacts>, right: ReadonlyMap<string, FileFacts>): boolean {
@@ -109,6 +115,8 @@ class ScopeIndex implements NoteScope {
   current = false;
   /** Number of updates that run now. A base can start one while the tags are updated. */
   updates = 0;
+  /** The user lost the access. This index is not in memory anymore, but an update can still wait with it. */
+  accessEnded = false;
   /** Updates read the notes one after another. The next one then reads only the rest. */
   reading: Promise<unknown> = Promise.resolve();
   state: NoteIndexState = EMPTY_NOTE_INDEX;
@@ -196,6 +204,8 @@ export class NoteIndex {
   private readonly queues = new Map<string, RequestQueue>();
   /** Requests for the same vault share one index, also while it loads. */
   private readonly loading = new Map<string, Promise<ScopeIndex>>();
+  /** Connections that the server refused. Their stored notes stay hidden until the server permits a request again. */
+  private readonly withoutAccess = new Set<string>();
   private readonly stop = new AbortController();
   /** Two requests for the same new vault must not start two updates. */
   private discovery: Promise<unknown> = Promise.resolve();
@@ -340,7 +350,7 @@ export class NoteIndex {
       );
     } catch (error) {
       if (!(error instanceof NoteScanError)) throw error;
-      const problem = await this.takeFailure(connectionId, error);
+      const problem = problemOf(error);
       const index = this.findVault(connectionId, path);
       if (index) index.listed = { at: this.now(), problem };
       return { index: null, problem, problemPath: null, listingMs: null };
@@ -379,9 +389,12 @@ export class NoteIndex {
     path: string,
     fits: (scope: { path: string; vault: boolean }) => boolean
   ): Promise<ScopeIndex | null> {
+    // `loadStored` also checks this, but reading the notes of a large vault from the disk takes time.
+    if (this.withoutAccess.has(connectionId)) return null;
     const { account, cache } = this.options;
     const stored = (await cache.findScopes(account, connectionId, path)).find(fits);
-    return stored ? this.load({ account, connectionId, path: stored.path }, stored.vault, { touch: false }) : null;
+    const index = stored ? await this.load({ account, connectionId, path: stored.path }, stored.vault, { touch: false }) : null;
+    return index?.accessEnded ? null : index;
   }
 
   private publish(index: ScopeIndex, change: Partial<NoteIndexState>, { tags = false } = {}): void {
@@ -427,9 +440,12 @@ export class NoteIndex {
     { connectionId, path }: NoteLocation,
     { requireVault, rebuild = false, signal, onFound }: UpdateOptions
   ): Promise<void> {
-    const known = this.indexOfWatch(watchId) ?? (requireVault ? this.findVault(connectionId, path) : undefined);
-    const start: Partial<NoteIndexState> = { phase: "listing", read: 0, total: 0, problem: null, problemPath: null };
-    this.publishTo(watchId, { ...(known?.state ?? EMPTY_NOTE_INDEX), ...start }, known ?? null);
+    const start = { phase: "listing", read: 0, total: 0, problem: null, problemPath: null } satisfies Partial<NoteIndexState>;
+    const publishStart = (phase: "listing" | "waiting") => {
+      const known = this.indexOfWatch(watchId) ?? (requireVault ? this.findVault(connectionId, path) : undefined);
+      this.publishTo(watchId, { ...(known?.state ?? EMPTY_NOTE_INDEX), ...start, phase }, known ?? null);
+    };
+    publishStart("listing");
     const deadline = this.now() + NOTE_SCAN_LIMITS.update_seconds * MILLISECONDS;
     let index: ScopeIndex | null = null;
     let problem: NoteIndexProblem | null;
@@ -440,7 +456,7 @@ export class NoteIndex {
         this.list(connectionId, path, {
           requireVault,
           signal,
-          onWaiting: () => this.publishTo(watchId, { ...(known?.state ?? EMPTY_NOTE_INDEX), ...start, phase: "waiting" }, known ?? null),
+          onWaiting: () => publishStart("waiting"),
           onFound: (found) => {
             index = found;
             found.updates += 1;
@@ -461,10 +477,12 @@ export class NoteIndex {
         this.finishUpdate(index, { phase: "idle", listingMs: null });
         return;
       }
-      problem = error instanceof NoteScanError ? await this.takeFailure(connectionId, error) : "connection";
+      problem = error instanceof NoteScanError ? problemOf(error) : "connection";
       if (!(error instanceof NoteScanError)) this.options.onError("Reading the notes of a vault failed.", error);
-      if (problem === "access-lost") index = null;
     }
+    // Another request can also find that the access ended while this update waits. Then the notes must not be visible again.
+    if (index?.accessEnded) problem = "access-lost";
+    if (problem === "access-lost") index = null;
     const result = index ?? (await this.knownAfterProblem(connectionId, path, problem, requireVault));
     if (!result) {
       this.publishTo(watchId, { ...EMPTY_NOTE_INDEX, phase: "ready", problem, problemPath }, null);
@@ -503,7 +521,8 @@ export class NoteIndex {
     const files = new Map<string, FileFacts>();
     let index: ScopeIndex | null = null;
     let start: number | null = this.now();
-    for await (const record of listNotes(this.options.createSource(connectionId), path, { requireVault, signal })) {
+    const records = listNotes(this.options.createSource(connectionId), path, { requireVault, signal });
+    for await (const record of this.checkAccess(connectionId, records)) {
       if (record.type === "waiting") {
         // The server sends no record when the wait ends. The scope is the first record after it.
         start = null;
@@ -561,12 +580,20 @@ export class NoteIndex {
   /** Reads the new and changed notes. Returns the reason if it did not read all of them. */
   private async readChanges(index: ScopeIndex, { deadline, listComplete, rebuild, signal }: ReadOptions): Promise<NoteIndexProblem | null> {
     const { connectionId } = index.identity;
+    // The update can wait a long time for other requests. It must not delete or read notes if it cannot continue after that.
+    const runStep = (step: () => Promise<NoteIndexProblem | null>): Promise<NoteIndexProblem | null> =>
+      this.queue(connectionId).run(async () => {
+        signal.throwIfAborted();
+        if (index.accessEnded) return "access-lost";
+        return this.now() >= deadline ? "time-limit" : step();
+      });
     if (rebuild && listComplete) {
-      // The update can wait a long time for an earlier one. Then it must not delete notes that it cannot read anymore.
-      signal.throwIfAborted();
-      if (this.now() >= deadline) return "time-limit";
-      // A note that is saved now must not get lost between the old and the new data.
-      await this.queue(connectionId).run(() => this.clear(index));
+      // A note that is saved now must not get lost between the old and the new data, so this step is also in the queue.
+      const problem = await runStep(async () => {
+        await this.clear(index);
+        return null;
+      });
+      if (problem) return problem;
     }
     const changed = Array.from(index.files)
       .filter(([path, facts]) => {
@@ -576,12 +603,12 @@ export class NoteIndex {
       .map(([path]) => path);
     for (let position = 0; position < changed.length; position += NOTE_SCAN_LIMITS.read_notes) {
       this.publish(index, { phase: "reading", read: position, total: changed.length }, { tags: position > 0 });
-      if (this.now() >= deadline) return "time-limit";
       const paths = changed.slice(position, position + NOTE_SCAN_LIMITS.read_notes);
-      const complete = await this.queue(connectionId).run(() =>
-        this.readInto([index], connectionId, paths, { signal, onWaiting: () => this.publish(index, { phase: "waiting" }) })
+      const onWaiting = () => this.publish(index, { phase: "waiting" });
+      const problem = await runStep(async () =>
+        (await this.readInto([index], connectionId, paths, { signal, onWaiting })) ? null : "connection"
       );
-      if (!complete) return "connection";
+      if (problem) return problem;
     }
     if (!listComplete) return null;
     index.updatedAt = this.now();
@@ -601,7 +628,8 @@ export class NoteIndex {
     const deleted: string[] = [];
     let complete = false;
     try {
-      for await (const record of readNotes(this.options.createSource(connectionId), paths, { signal })) {
+      const answers = readNotes(this.options.createSource(connectionId), paths, { signal });
+      for await (const record of this.checkAccess(connectionId, answers)) {
         if (record.type === "waiting") onWaiting?.();
         else if (record.type === "note") records.push({ path: record.path, ...record.facts, ...this.parse(record.text) });
         else if (record.type === "end") complete = record.complete;
@@ -672,6 +700,11 @@ export class NoteIndex {
   private async loadStored(identity: ScopeIdentity, vault: boolean): Promise<ScopeIndex> {
     const index = new ScopeIndex(identity, vault);
     const cached = await this.options.cache.load(identity);
+    if (this.withoutAccess.has(identity.connectionId)) {
+      // The access ended before this, or while the browser read the data. Then the notes must not get into memory.
+      index.accessEnded = true;
+      return index;
+    }
     if (cached) {
       index.storedId = cached.scope.id;
       index.updatedAt = cached.scope.updatedAt;
@@ -689,13 +722,35 @@ export class NoteIndex {
     return index;
   }
 
-  /** Why a request failed. Without access, the notes of the connection must not stay in memory. */
-  private async takeFailure(connectionId: string, { failure }: NoteScanError): Promise<NoteIndexProblem> {
-    if (failure !== "access-lost" && failure !== "access-refused") return failure;
-    for (const index of this.indexes.filter((candidate) => candidate.identity.connectionId === connectionId)) {
-      this.indexes.splice(this.indexes.indexOf(index), 1);
+  /**
+   * Passes the records of a request on, and finds out if the user still has access. This is a part of the request, so the
+   * next request of the connection starts only after the notes are gone.
+   */
+  private async *checkAccess<Item>(connectionId: string, records: AsyncGenerator<Item, void, void>): AsyncGenerator<Item, void, void> {
+    try {
+      for await (const record of records) {
+        this.withoutAccess.delete(connectionId);
+        yield record;
+      }
+    } catch (error) {
+      if (error instanceof NoteScanError && problemOf(error) === "access-lost") {
+        this.hideConnection(connectionId);
+        // After a refused session or pairing, the stored notes stay for the next sign-in.
+        if (error.failure === "access-lost") await this.options.cache.deleteConnection(this.options.account, connectionId);
+      }
+      throw error;
     }
-    if (failure === "access-lost") await this.options.cache.deleteConnection(this.options.account, connectionId);
-    return "access-lost";
+  }
+
+  /** Removes the notes of a connection from memory, and from all documents and bases that show them. */
+  private hideConnection(connectionId: string): void {
+    this.withoutAccess.add(connectionId);
+    for (const index of this.indexes.filter(({ identity }) => identity.connectionId === connectionId)) {
+      this.indexes.splice(this.indexes.indexOf(index), 1);
+      index.accessEnded = true;
+      const watchers = [...index.watchers];
+      index.watchers.clear();
+      for (const watchId of watchers) this.publishTo(watchId, ACCESS_LOST_STATE, null);
+    }
   }
 }
