@@ -12,7 +12,7 @@ The table UI is the most important part. Its quality decides if the feature is a
 
 **Simplicity is a requirement.** Reuse what Sambee already has. Do not add a special case, a cache rule, or an optimization before a measurement or a user shows the need.
 
-Status: the bug fix, stages A, B, and C, and part D1 of stage D are implemented. D1 waits for the review of the user. After that, D2 starts. Stage D has three parts, with a review after each one.
+Status: the bug fix, stages A, B, and C, and part D1 of stage D are implemented. After D1, the user decided that a base has no separate **Edit view**. Part D1b makes this change. It is not started, because the user reviews this plan first. Stage D has four parts, with a review after each one.
 
 ## Decisions
 
@@ -29,7 +29,8 @@ Status: the bug fix, stages A, B, and C, and part D1 of stage D are implemented.
 | Notes in the table | Users edit single cells. File facts and formulas are read-only. |
 | Interaction | Cells, as in a spreadsheet. The focus starts in the name column. |
 | Changes by other programs | An open base looks for changes again and again, and shows them automatically. Obsidian does not do this, and Sambee does not copy this limit. |
-| Changing a base | With **Edit view**, and with the same rules as the Markdown editor |
+| Changing a base | Always possible, without a separate mode. Changes are visible only to the user until **Save view**. See [Change a view](#change-a-view). |
+| Why not as in Obsidian | Obsidian has no mode and no **Save**. As far as we know, it writes each change immediately. In Sambee, several people can have the same base open, and open bases update automatically. If each change went into the file immediately, one user would change the table of all others. |
 | Filters and formulas | One text field with suggestions for both. It contains the expression as Obsidian stores it. |
 | Commands | Add property, tag, and alias through `Ctrl+P`. There is no `Ctrl+;` shortcut. |
 | macOS | Local drives on a Mac are not supported. SMB shares work on a Mac. |
@@ -41,7 +42,6 @@ Status: the bug fix, stages A, B, and C, and part D1 of stage D are implemented.
 - Paste into several cells, fill-down, and renaming files in the table
 - A form for the properties of an open document
 - Renaming a tag in all notes, and a tag browser
-- Temporary filters
 - A filter editor with a separate field for property, operator, and value, or with chips
 - Changing the structure of nested filter groups, and custom summaries. Users change them with **Open as text**.
 - Bases embedded in notes, `file.backlinks`, and link updates after a rename
@@ -49,6 +49,8 @@ Status: the bug fix, stages A, B, and C, and part D1 of stage D are implemented.
 - Encryption of the cache, and an administrator setting for it
 - A marker for the root of a collection without an `.obsidian` folder
 - Merging two versions of a base
+- Undo for single changes of a base. **Reset view** restores the saved base.
+- Personal views that Sambee stores for one user
 - Bases and notes inside ZIP archives
 - Adding properties to several files at the same time
 - Line endings: the editor changes CRLF to LF today. Property values stay the same. This is a separate task.
@@ -64,7 +66,7 @@ Status: the bug fix, stages A, B, and C, and part D1 of stage D are implemented.
 | This traversal returns the size and modified time of each file without opening it. It does not return the created time. | Find changed notes from the listing. Add the created time. |
 | The directory index of Sambee tracks folders only. | It cannot find changed notes. |
 | Viewer content uses `no-store`, and sign-out deletes saved tabs and drafts. | The cache is the first note data on disk. It needs its own rules and documentation. |
-| The Markdown editor has edit mode, edit locks with heartbeats, a leave question, and a choice for a changed file, for SMB and local drives. | Reuse all of this for bases. |
+| The Markdown editor has edit mode, edit locks with heartbeats, a leave question, and a choice for a changed file, for SMB and local drives. | Reuse the leave question and the choice for a changed file. A base needs the lock only during a save, as a cell does. |
 | The viewer has one slot. A note replaces the base, and Close goes to the file list. | A note from a base needs a return target. |
 | Settings can open on top of a viewer through the browser history. Sign-out then ends the session without a question about unsaved changes. | Settings must not open on top of a viewer. |
 | Companion can be older than the web app. | Use a new route, and show "Update Sambee Companion" if it is missing. |
@@ -238,7 +240,7 @@ In the editor, use the existing completion in [buildMarkdownAutocomplete.ts](../
 
 1. **Fast to read.** Data comes first. Borders, icons, and colors stay quiet.
 2. **Stable.** Rows, columns, and controls do not move unless the user causes it.
-3. **Safe to explore.** Sorting, searching, and resizing never change a file outside **Edit view**. A cell changes only after a clear action to edit it.
+3. **Safe to explore.** Sorting, grouping, filtering, and resizing never change a file. Only **Save view** writes the base. A cell changes only after a clear action to edit it.
 4. **Honest.** Loading, partial, old, and failed states are always clear.
 5. **Complete with the keyboard.** Every action works without a mouse.
 6. **Native to Sambee.** Use the existing toolbar, themes, menus, dialogs, and row sizes.
@@ -247,8 +249,8 @@ In the editor, use the existing completion in [buildMarkdownAutocomplete.ts](../
 
 ```text
 +--------------------------------------------------------------------------+
-| Projects                                 [Search] [Edit view] [...] [X]  |
-| [View: Active v] 42 results                                [Columns v]   |
+| Projects                                              [Search] [...] [X] |
+| [View: Active v] 42 results   [Sort v] [Group v] [Filter v] [Columns v]  |
 +------------------------+-------------+--------------+--------------------+
 | Name                 ^ | Status      | Due          | Tags               |
 +------------------------+-------------+--------------+--------------------+
@@ -262,9 +264,9 @@ In the editor, use the existing completion in [buildMarkdownAutocomplete.ts](../
 +--------------------------------------------------------------------------+
 ```
 
-- The first bar is the shared viewer toolbar. The second bar has the same order as in Obsidian: the view switcher and the result count at the start, and the controls at the end (**Columns**, then the search field). **Reset view** and **Refresh** appear before **Columns**, so that **Columns** stays in place. Stage D adds **Sort** and **Group** (D1) and **Filter** (D2) before **Columns**.
+- The first bar is the shared viewer toolbar. The second bar has the same order as in Obsidian: the view switcher and the result count at the start, and the controls at the end (**Columns**, then the search field). **Sort**, **Group**, **Filter** (D2), and **Columns** are always visible and stay in place. **Reset view**, **Save view**, and **Refresh** appear before them only when they are necessary.
 - The view switcher shows the word "View:" (not on phones) and the name of the view. If the base has only one view, it is text and not a button. The commands (`Ctrl+P`) also contain the views and **Columns**.
-- **Edit view** changes the base, not the notes. During the change, **Save** replaces it, as in the Markdown viewer. The second bar then also shows **Sort**, **Group**, and **Filter**, and **Columns** changes the base.
+- The buttons have the same height and position as the buttons in the file browser.
 - The header, the group title, the first column, and the summary row stay visible during scrolling.
 - The base opens as a full viewer, like PDF and Markdown files.
 
@@ -286,10 +288,10 @@ In the editor, use the existing completion in [buildMarkdownAutocomplete.ts](../
 - Each header has an icon for the type, as in Obsidian: file, formula, text, number, date, checkbox, list, tags, or link. The properties list of the Markdown preview uses the same icons.
 - All headers are aligned at the start, also above numbers and checkboxes.
 - The sort arrow is a small chevron at the end of the header. If several columns are sorted, the arrow also has a number. The width of a column always includes the space for the arrow, so sorting never moves a column and never cuts its name. This costs only 4 px for each column, because most of the arrow is in the padding of the cell. In Obsidian, the column becomes wider when the user sorts it.
-- **Columns** shows and hides columns, also with **Hide column** in the column menu. The name is always visible, because it opens the note.
+- **Columns** shows and hides columns, also with **Hide column** in the column menu. It also lists the properties that are not in the view. The name is always visible, because it opens the note.
 - Use the width from the base. Otherwise use the [automatic widths](#automatic-column-widths), then keep them.
 - Drag the edge of a header to resize. Double-click the edge to fit the content.
-- In **Edit view**, drag a header to move the column, with a clear line at the target position.
+- Drag a header to move the column, with a clear line at the target position.
 - Use Obsidian's row heights: short, medium, tall, and extra tall. Short is 32 px on desktop and 48 px on touch screens, as in the file list.
 
 #### Automatic column widths
@@ -311,7 +313,30 @@ A table that fits into the window is the goal. These rules apply to all columns 
 - Summaries respect the filter and the search.
 - Without a sort order, and for equal values, the rows are in the order of their paths, as in Obsidian.
 - The summary row and the group titles show a small label above each value. If the label does not fit into the column, Sambee shows an abbreviation, for example "Avg.". The tooltip and screen readers always have the full label.
-- Outside **Edit view**, sorting, widths, hidden columns, and collapsed groups are temporary. **Reset view** restores the saved view.
+- Search and collapsed groups are temporary. They are never part of the base.
+
+### Change a view
+
+A base has no separate mode for changes. All controls are always available, and the table shows each change immediately.
+
+- **Unsaved changes** are visible only to the user who made them. They stay when the user changes to another view, and when the user opens a note and returns. A reload removes them.
+- **Save view** writes the base. **Reset view** restores the saved base. Both appear only if there are unsaved changes, and both apply to all changes. If another view also has changes, the buttons are **Save all views** and **Reset all views**. A dot in the list of the views marks each changed view.
+- **Cells are different:** a cell belongs to a note and saves immediately, also while the base has unsaved changes. For this reason, the button has the name **Save view** and not **Save**, and it is next to the controls of the view.
+- **Small changes** are the sort order, the group, the selection and the order of the columns, and the widths. Sambee never asks before it discards them, because a question after each quick sort would be annoying.
+- **Large changes** are all others: summaries, names of columns, and new, renamed, moved, or deleted views. In D2, also filters and formulas. Before these get lost, Sambee asks: **Save**, **Discard**, or **Cancel**. This also applies to **Reset view**.
+- **If the user cannot save**, for example on a read-only connection, all controls work, but there is no **Save view** and no question. The user can thus sort, group, and filter for themselves.
+
+**When the user saves:**
+
+| Situation | Behavior |
+|---|---|
+| The file did not change | Lock the base, write it, and release the lock. The lock is held only during the save, as for a cell. |
+| Another program changed the file | The user chooses **Use saved file** or **Keep my draft**. The next **Save view** writes the draft. Sambee does not merge. |
+| The base is open for editing in another place, for example in the text editor of Sambee | Say this. The changes stay, and the user can save again later. |
+| The save fails | Say why. The changes stay. |
+| The layout of the file does not permit the change, for example because of an anchor, or the file is not UTF-8 | The table shows the change, but **Save view** is not available. The message says why and suggests **Open as text**. |
+
+**When another program changes the base:** without unsaved changes, the table shows the new base. With unsaved changes, the table stays as it is, and a message says that the file is different now.
 
 ### Select cells
 
@@ -362,7 +387,7 @@ Each state says what happened and what the user can do.
 | State | Message | Action |
 |---|---|---|
 | No notes | "There are no notes in *Projects*." | - |
-| Filters remove all notes | "No notes match the filters of this view." | Edit view |
+| Filters remove all notes | "No notes match the filters of this view." | Open **Filter** (D2) |
 | Search finds nothing | "No results for *invoice*." | Clear search |
 | Invalid file | "This base has an error in line 12: ..." | Open as text |
 | Function not supported | "This view uses `file.backlinks`. Sambee does not support it yet." | Open as text |
@@ -393,17 +418,18 @@ Each state says what happened and what the user can do.
 | `Shift+F10` or menu key | Open the row or column menu |
 | `Ctrl+C` | Copy the cell text |
 | `Ctrl+F` | Search |
+| `Ctrl+S` | **Save view** |
 | `Ctrl+P` | Commands |
 | `Ctrl+R` | Refresh |
 | `Esc` | Clear the search, then close the base |
 
-Resize columns with the keyboard through the column menu. In **Edit view**, the menu also moves them. Define all keys in [keyboardShortcuts.ts](../frontend/src/config/keyboardShortcuts.ts).
+Move and resize columns with the keyboard through the column menu. Define all keys in [keyboardShortcuts.ts](../frontend/src/config/keyboardShortcuts.ts).
 
 ### Phone and narrow windows
 
 - Keep the table. The name column stays visible, uses 45% of the width at most, and the other columns scroll sideways.
 - Tap a row to open a sheet with all its properties and an **Open note** button.
-- In **Edit view**, put sort, group, filter, and columns in one sheet. Use the existing phone toolbar.
+- Put sort, group, filter, and columns in one sheet. Use the existing phone toolbar.
 - Touch targets are at least 44 px.
 
 ### Accessibility
@@ -434,7 +460,8 @@ Use `@tanstack/react-virtual`, which is already in the project. Do not add a dat
 | [A. Checks](#stage-a-checks) | Test data, table with generated data, measurements | The table is approved, and the read method is chosen |
 | [B. Notes](#stage-b-notes) | Properties, commands, note cache, tag suggestions, links | The cache works in real use |
 | [C. Bases](#stage-c-bases) | Table with real data, and cell editing | Reading and writing notes is safe |
-| [D1. Edit view](#d1-edit-view-and-saving) | Safe saving of a base, columns, sort, groups, summaries, and views | A base keeps everything that the user did not change |
+| [D1. Save a base](#d1-edit-view-and-saving) | Safe saving of a base, columns, sort, groups, summaries, and views | A base keeps everything that the user did not change |
+| [D1b. One mode](#d1b-one-mode-for-a-base) | Remove the separate **Edit view** | Changing a view is as simple as in Obsidian, and the file stays safe |
 | [D2. Filters and formulas](#d2-filters-and-formulas) | Field with suggestions, filters, and formulas | Beginners can use it without YAML |
 | [D3. New base](#d3-new-base-and-completion) | Create a base, settings on top of a viewer, and the user documentation | The feature is complete |
 
@@ -713,7 +740,7 @@ A cell edit changes one property of one note. It saves immediately, without a **
 - File facts such as `file.name` and `file.tags`, and formulas
 - Nested values and text with several lines
 - Notes with invalid YAML, or that are not UTF-8
-- All cells during **Edit view**, or if the user cannot write to the connection
+- All cells, if the user cannot write to the connection
 
 The current cell shows no edit symbol, because `F2`, `Enter`, a double-click, and **Edit cell** in the menu are sufficient. If the user tries to edit a read-only cell, Sambee says why.
 
@@ -808,7 +835,7 @@ These parts are different from the text above:
 | Sort a column with different types, for example numbers, dates, and lists | Same result as Obsidian | The order can be different | The comparisons of Obsidian contradict each other |
 | Average in the summary row | Same result as Obsidian | Sambee ignores empty cells. Obsidian counts them as 0. Formulas with `mean()` are not changed. | 34 of 43 recipes have a rating. The average is 4.38, but Obsidian shows 3.47. |
 | Bases in ZIP archives | Not in scope | Open as text | Sambee cannot read the notes in an archive |
-| No results | - | The message has no action for the filter | **Edit view** comes in stage D |
+| No results | - | The message has no action for the filter | **Filter** comes in stage D |
 | List edits | Change only the affected lines | Also in an open editor, only the changed part of a list is replaced | The cursor stays in place |
 
 **Changes after the manual review of stage C:**
@@ -858,18 +885,21 @@ For stage D, the engine reads `.base` files, but it cannot write them. The write
 
 ### Stage D: Create and change bases
 
-Stage D has three parts. The user tests, reviews, and commits after each part, because the review of a large stage is difficult.
+Stage D has four parts. The user tests, reviews, and commits after each part, because the review of a large stage is difficult.
 
 | Part | Content | Main risk |
 |---|---|---|
 | D1 | **Edit view**, safe saving, columns, sort, groups, summaries, and views | Sambee changes parts of a `.base` file for the first time. Users could lose comments, unknown settings, or nested groups. |
+| D1b | One mode: no separate **Edit view**. Changes stay unsaved until **Save view**. | Users edit cells while the base has unsaved changes. D1 prevented this. |
 | D2 | Expression field, filters, formulas, and **Only show** in the cell menu | Suggestions at the cursor in incomplete text need their own code. This is the largest part. |
 | D3 | **New base**, settings on top of a viewer, and the user documentation | The rule for settings applies to all viewers |
 
-- **Users see Edit view only when D2 is complete.** Until then, it is visible only in the development build, so that the user can review D1.
+- **All users see the controls of D1 when D1b is complete.** The switch for the development build goes away, because two different ways to sort would double the code and the tests. If there is a release before D2, users can change everything but filters and formulas. If there is a release before D3, move the user guide and What's New for these controls to this release.
 - Update the developer guide in each part. The user guide and What's New follow in D3.
 
 #### D1. Edit view and saving
+
+> D1 is implemented with a separate **Edit view**. [D1b](#d1b-one-mode-for-a-base) replaces this mode. The text of D1 stays here as a record. For the target, see [Change a view](#change-a-view).
 
 Start with the code that writes a base, and test it before the user interface uses it. See [Save a base](#save-a-base).
 
@@ -928,6 +958,40 @@ These parts are different from the text above:
 
 Sambee saves only the widths of columns that the user changed. The other columns keep their automatic widths, so they can change a little when **Edit view** ends.
 
+#### D1b. One mode for a base
+
+D1 copied **Edit view** from the Markdown editor. The purpose was that nobody changes the file by accident. An explicit **Save view** is sufficient for this, so the mode only adds a step, and the same control behaves differently in each mode. [Change a view](#change-a-view) describes the target.
+
+**What stays from D1:** the code that changes the text of a base (`editBase.ts`, `updateYaml.ts`), the evaluation of an unsaved base in the worker, the panels, the column and view menus, the dialogs, and most translations.
+
+**Steps:**
+
+1. **Unsaved base without a lock:** the first change starts from the text that the table shows, and keeps its version for the check before the save. Nothing is locked, and the base does not have to load again.
+2. **One way to change the table:** the sort order, the hidden columns, and the widths use the unsaved base. Remove their temporary copies in the table and in the requests to the worker. Search and collapsed groups stay as they are.
+3. **Changes that Sambee cannot write:** `editBase` returns no text for an unusual layout. Today, such a base can still be sorted, and this must stay possible. Give the worker a version of the base that is only for the display, and do not permit **Save view**.
+4. **Save:** get the lock, compare, write, and release, as in [writeNoteProperty.ts](../frontend/src/bases/writeNoteProperty.ts). Heartbeats, the repair of a lost lock, and "Read only" because of a missing lock are not necessary for a base anymore. The Text and Markdown editors still need them.
+5. **Cells and unsaved changes together:** cells are editable at all times. `Ctrl+Z` changes only cells. A base with a cell that is not saved can still be saved, and the reverse.
+6. **Leave and return:** compare the unsaved base with the saved one to find out if there are large changes. Opening a note keeps the unsaved base in memory and does not ask. **Open as text** ends the unsaved changes, so it asks if there are large changes.
+7. **Header:** a click sorts, and `Shift` and a click adds a sort key, as in stage C. The menu of the header contains all changes of the column, with a right-click or `Shift+F10`.
+8. **Remove Edit view:** the button, the key `E`, `mode=edit` in the address of a base, the switch for the development build, and the texts that nobody uses anymore, in all languages. Update the developer guide.
+
+**Parts that are difficult or have a risk:**
+
+| Part | Why | Response |
+|---|---|---|
+| Cells and an unsaved base | After a cell edit, the row can move or disappear because of a sort order that is not saved. A save of the base and saves of cells can run at the same time. | The worker already uses the unsaved base for all results. Add tests for each combination: save, failed save, undo, conflict, and a return from a note. |
+| Unsaved changes while a note is open | The base is not in the page at this time. If the user closes the browser tab, large changes would get lost without a warning. | The warning of the browser must also work while a note from the base is open. |
+| Another user saves the base while a user only sorted the table | The user sees a message about a file that they did not want to change. | Keep the message quiet, without a dialog. **Reset view** shows the new base. Only **Save view** opens the dialog. |
+| Two users change the same base | Without a lock for the complete time, both can work. The second one gets the dialog when saving. | The check of the file version is the same as in D1. Nothing is overwritten without a question. |
+
+**Exit of D1b**, in the recipe vault:
+
+- A user sorts, groups, and hides a column without a save. The file does not change, and another browser shows no difference.
+- A user changes the view and a cell, and saves the view. Both files are correct, and Obsidian shows the same result.
+- A user changes a summary, opens a recipe, returns, and still sees the change. Closing the base asks first. After only a sort, it does not ask.
+- If another program changed the base in the meantime, Sambee asks before it replaces anything.
+- On a read-only connection, the user can sort and group, and there is no **Save view**.
+
 #### D2. Filters and formulas
 
 ##### Expression field
@@ -948,7 +1012,7 @@ The list shows only what fits at the cursor. It shows plain words and inserts th
 - Show a short, translated description for each function.
 - The parser of the engine stops at incomplete text. The suggestions need their own small code that finds the part at the cursor. The parser stays the only source for errors.
 - Update the table after a short pause in typing.
-- **Syntax error:** mark the position, and show the cause below the field. The table keeps the last valid result. **Save** is not possible while a line that the user changed has an error, and Sambee says which line.
+- **Syntax error:** mark the position, and show the cause below the field. The table keeps the last valid result. **Save view** is not possible while a line that the user changed has an error, and Sambee says which line.
 - **Unknown property:** show a hint, but permit it. The property can be missing in all notes until now.
 - `Esc` closes the list first. Connect the field with its label and its error for screen readers.
 - On phones, turn off automatic correction and typographic quotes.
@@ -961,7 +1025,7 @@ The list shows only what fits at the cursor. It shows plain words and inserts th
 - Show existing nested groups, also "None", as indented lines below their title. Users can change the text of these lines, but not the structure. Do not convert a group to one line.
 - If the file has only one condition or a "None" group at the top, the first new line puts both into an **All** group.
 
-**From the table:** the cell menu contains **Only show *In progress***. On phones, it is in the sheet of the row. It adds a line to **This view**, so that beginners do not have to type. Outside **Edit view**, it first starts **Edit view**, so that nothing changes without **Save**.
+**From the table:** the cell menu contains **Only show *In progress***. On phones, it is in the sheet of the row. It adds a line to **This view**, so that beginners do not have to type. As all changes of a view, it stays unsaved until **Save view**. Thus, it is also a quick temporary filter.
 
 - The command must always reduce the results. If the section uses **Any**, put the existing group and the new line into an **All** group.
 - For lists and tags, show one command for each value. For an empty cell, show **Only show empty values**. Do not show the command for errors and nested values.
@@ -973,11 +1037,12 @@ The list shows only what fits at the cursor. It shows plain words and inserts th
 - If a formula uses itself, also through other formulas, show an error that names the formulas.
 - Do not delete a formula that a filter, a sort, a group, or another formula uses. Name the places.
 
-##### Connection to Edit view
+##### Connection to the table
 
-- Add **Filter** to **Edit view**, and **Add formula** to **Columns**.
-- If the filters remove all notes, the message in the table offers **Edit view**.
-- Make **Edit view** visible for all users as the last step of D2.
+- Add **Filter** to the bar and to the sheet on phones, and **Add formula** to **Columns**.
+- If the filters remove all notes, the message in the table opens **Filter**.
+- Filters and formulas are large changes. Sambee asks before they get lost.
+- On a read-only connection, filters and formulas work, but the user cannot save them.
 
 **Exit of D2**, in the recipe vault:
 
@@ -987,7 +1052,7 @@ The list shows only what fits at the cursor. It shows plain words and inserts th
 
 #### D3. New base and completion
 
-**Create:** add **New base** to the command palette and the create menus. Ask only for a name. The new base has one table with the notes of the current folder and its subfolders. This filter is in **All views**, so that new views keep it. The base opens in **Edit view**.
+**Create:** add **New base** to the command palette and the create menus. Ask only for a name. The new base has one table with the notes of the current folder and its subfolders. This filter is in **All views**, so that new views keep it. The base then opens, and the user can change it immediately.
 
 ##### Settings and viewers
 
@@ -1012,6 +1077,7 @@ The user tests local drives on Windows. The agent corrects the errors that the u
 | B | **Large** | Medium | Note cache, two backends, different link rules, and authenticated images |
 | C | **Large** | Medium | The same results as Obsidian, and writes to user files |
 | D1 | Medium | Medium | Changes to a base without loss of comments or settings |
+| D1b | Medium | Medium | Cells and unsaved changes of the base at the same time |
 | D2 | Medium | Medium | Suggestions at the cursor in incomplete text |
 | D3 | Small | Low to medium | The rule for settings on top of a viewer changes all viewers |
 
@@ -1022,13 +1088,12 @@ The user tests local drives on Windows. The agent corrects the errors that the u
 | The cache shows wrong data | Each update compares all files. **Rebuild** reads everything again. Old rows always show the refresh indicator or their time. |
 | Note data stays on a shared computer | Separate data for each account, **Clear stored note data**, and clear documentation |
 | The table is not good enough | The user approves it in stage A, before it gets real data |
-| Large stages are difficult to review | A list of changes grouped by topic, and tests with the recipe collection. Stage D has a review after each of its three parts. |
+| Large stages are difficult to review | A list of changes grouped by topic, and tests with the recipe collection. Stage D has a review after each of its four parts. |
 | Errors on Windows drives appear late | Automated tests for Windows run in CI. The user tests Windows drives after stage D. |
 | A faster read weakens the link and path checks | Keep the existing safety tests, and run them for the old and the new method |
 | A cell edit damages a note | Change only the affected lines. Stop if the value changed. Tests compare the complete file. |
-| Users confuse editing a cell with editing the base | The separate name **Edit view**, and no cell editing during it |
+| Users confuse editing a cell with editing the base | A cell saves immediately and needs no button. **Save view** names what it saves, and appears next to the controls of the view. The user tests this in D1b. |
 | Filters look like code to beginners | Plain words in the list, and **Only show** in the cell menu. The user tests this in D2. Add a filter editor with separate fields only if users ask for it. |
-| Users want a temporary filter | Collect feedback after stage D |
 | Obsidian changes the format | Record the supported version. Keep unknown settings. Its help now also describes `groupOrder`, which sets the order and the visibility of groups. Stage C must read it. |
 | We own about 2,500 lines of engine code | Keep it separate, with its tests |
 
@@ -1043,7 +1108,8 @@ The user tests local drives on Windows. The agent corrects the errors that the u
 | Viewer | Return from a note, new results while the user works, connection lost, sign-out |
 | Tag suggestions | Order of matches, spelling, nested tags, new tags, tags already in the note. No list in headings, code, or addresses. No scan without a vault. Keyboard. |
 | Edit cells | Each type, empty and missing properties, CRLF, byte order mark, comments, quotes, and aliases. Only the expected lines change. Lock held, value changed, failed save, undo, and rows that no longer match. SMB and local drives. |
-| Edit view (D1) | Lock held, file changed by another program, failed save, leave question. Compare the complete file: comments, unknown settings, and nested groups stay the same. |
+| Save a base (D1) | Lock held, file changed by another program, failed save, leave question. Compare the complete file: comments, unknown settings, and nested groups stay the same. |
+| One mode (D1b) | No write before **Save view**. Small and large changes, for leave, reset, and a closed browser tab. Cells and unsaved changes in each combination. Return from a note. Read-only connection, unusual layout, and a file that is not UTF-8. SMB and local drives. |
 | Expression field (D2) | Suggestions for each type, in the middle of a line, in incomplete text, and in nested parentheses. Names with spaces, and quotes in values. Position of errors. Keyboard, screen reader, and phone. |
 | Filters and formulas (D2) | Both sections, one condition without a group, nested groups, and "None". **Only show** with **All** and **Any**. A formula that uses itself, and deleting a formula in use. Text that the user did not edit stays the same. |
 | New base and settings (D3) | The first view and its folder filter, a name that exists, and a folder without write access. Settings in the address, for all viewers. |
@@ -1063,16 +1129,19 @@ Use the `docs-update` skill. Put the text in the version that first includes the
 | B | User guide: properties and commands, links between documents, tag suggestions, where the tags come from, which data stays in the browser, and how to delete it. Developer guide: viewer commands, scan, and note cache. |
 | C | New user guide page for bases, with limits, supported systems, differences from Obsidian, and cell editing. Developer guide: engine, queries, and the steps to save a cell. |
 | D1 | Developer guide: how Sambee changes and saves a base |
+| D1b | Developer guide: remove **Edit view**, and describe the unsaved base and the save |
 | D2 | Developer guide: expression field, filters, and formulas |
 | D3 | User guide: create and change bases, with examples for filters and formulas |
 | B, C, D3 | What's New, with a focus on the benefit for the user |
 
 ## Next Step
 
-1. The user reviews D1 with `Recipes.base` in the development build. To start, use **Edit view** in the toolbar or press `E`:
+1. The user reviews [D1b](#d1b-one-mode-for-a-base) and [Change a view](#change-a-view) in this plan.
+2. The agent implements D1b. The user reviews it with `Recipes.base`:
    - Change the columns, the sort order, a group, a summary, and a view. Save, and open the base in Obsidian. It must show the same result.
    - Compare the file with its earlier version. Only the changed settings must be different.
    - Change the base in Obsidian while Sambee has unsaved changes. Sambee must ask before it replaces anything.
-   - Open a recipe while there are unsaved changes. Sambee must ask first.
-2. If possible, the user also tests a vault on a local drive on Windows.
-3. Start [D2](#d2-filters-and-formulas). The user reviews it before D3 starts.
+3. If possible, the user also tests a vault on a local drive on Windows.
+4. Start [D2](#d2-filters-and-formulas). The user reviews it before D3 starts.
+
+The part of this test that compares the file and the result in Obsidian is also possible now with D1, because D1b does not change the code that writes a base.

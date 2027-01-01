@@ -17,13 +17,31 @@ import { useTranslation } from "react-i18next";
 import { VIEWER_SEARCH_INPUT_ATTRIBUTE } from "../../components/Viewer/ViewerControls";
 import { viewerFullscreenContainer } from "../../components/Viewer/viewerSurfaces";
 import { KEYBOARD_SHORTCUT_SCOPE_ATTRIBUTE, useKeyboardShortcutScope } from "../../hooks/useKeyboardShortcuts";
-import { secondaryStripButtonSx, secondaryToolbarMenuPaperSx } from "../../theme/commonStyles";
+import {
+  SECONDARY_STRIP_CONTROL_HEIGHT_PX,
+  secondaryStripButtonContentSx,
+  secondaryStripButtonIconSx,
+  secondaryStripButtonLabelSx,
+  secondaryStripButtonSx,
+  secondaryToolbarMenuPaperSx,
+} from "../../theme/commonStyles";
+import { TOUCH_TARGET_MIN_SIZE_PX } from "../../theme/constants";
 import type { BaseColumn } from "../protocol";
 import { ColumnIcon } from "./propertyIcons";
 
 const SEARCH_FIELD_WIDTH_PX = 280;
-const BUTTON_ICON_SIZE_PX = 18;
+const MENU_ICON_SIZE_PX = 18;
 const PANEL_WIDTH_PX = 480;
+/**
+ * The ellipsis also cuts everything outside of the line. So the line must be high enough for letters such as "g". With the
+ * height of the icon, the text is at the same position as in the file browser.
+ */
+const BUTTON_TEXT_LINE_HEIGHT = "1.25rem";
+
+/** All controls of the bar have the same height as in the file browser. Thus, the table does not move when one appears. */
+export const barControlHeight = (isTouch: boolean): number => (isTouch ? TOUCH_TARGET_MIN_SIZE_PX : SECONDARY_STRIP_CONTROL_HEIGHT_PX);
+/** For a button without a border. */
+export const barTextButtonSx = (isTouch: boolean) => ({ py: 0, minHeight: barControlHeight(isTouch) });
 
 interface BarPopupProps {
   open: boolean;
@@ -73,24 +91,26 @@ function BarPopup({
         aria-expanded={open}
         aria-label={label}
         title={text ? undefined : label}
-        startIcon={icon}
-        endIcon={text ? <KeyboardArrowDown /> : undefined}
-        sx={[
-          secondaryStripButtonSx as object,
-          {
-            flexShrink: 1,
-            px: 1.5,
-            minHeight: isTouch ? 44 : 28,
-            "& .MuiButton-startIcon": { ml: 0, mr: text ? 0.75 : 0, "& > svg": { fontSize: BUTTON_ICON_SIZE_PX } },
-            "& .MuiButton-endIcon": { ml: 0.5, mr: -0.5 },
-          },
-        ]}
+        size="small"
+        sx={[secondaryStripButtonSx as object, { flexShrink: 1, minHeight: barControlHeight(isTouch) }, isTouch && { px: 1.5 }]}
       >
-        {text && (
-          <Box component="span" sx={{ overflow: "hidden", textOverflow: "ellipsis" }}>
-            {text}
-          </Box>
-        )}
+        <Box component="span" sx={[secondaryStripButtonContentSx as object, { minWidth: 0, "& > svg": secondaryStripButtonIconSx }]}>
+          {icon}
+          {text && (
+            <>
+              <Box
+                component="span"
+                sx={[
+                  secondaryStripButtonLabelSx as object,
+                  { overflow: "hidden", textOverflow: "ellipsis", lineHeight: BUTTON_TEXT_LINE_HEIGHT },
+                ]}
+              >
+                {text}
+              </Box>
+              <KeyboardArrowDown sx={{ mr: -0.5 }} />
+            </>
+          )}
+        </Box>
       </Button>
       {type === "menu" ? (
         <Menu {...shared} slotProps={{ paper: { sx: secondaryToolbarMenuPaperSx }, list: scopeProps, transition }}>
@@ -158,7 +178,7 @@ export function BaseViewMenu({ views, activeId, actions = [], isPhone, isTouch, 
   if (views.length < 2 && actions.length === 0) {
     return (
       <Box sx={{ display: "flex", alignItems: "center", gap: 0.75, minWidth: 0, fontSize: "0.875rem" }}>
-        <GridOn aria-hidden="true" sx={{ flexShrink: 0, fontSize: BUTTON_ICON_SIZE_PX }} />
+        <GridOn aria-hidden="true" sx={[secondaryStripButtonIconSx as object, { flexShrink: 0 }]} />
         <Box component="span" sx={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
           {text}
         </Box>
@@ -225,7 +245,7 @@ export const columnItems = ({ columns, isShown, disabled, onToggle }: ColumnChoi
         sx={{ color: shown ? "text.primary" : "text.secondary" }}
       >
         <ListItemIcon>{shown ? <CheckBox fontSize="small" color="primary" /> : <CheckBoxOutlineBlank fontSize="small" />}</ListItemIcon>
-        <Box component="span" sx={{ display: "flex", alignItems: "center", gap: 1, fontSize: BUTTON_ICON_SIZE_PX }}>
+        <Box component="span" sx={{ display: "flex", alignItems: "center", gap: 1, fontSize: MENU_ICON_SIZE_PX }}>
           <ColumnIcon column={column} />
           <ListItemText primary={column.label} />
         </Box>
@@ -307,7 +327,7 @@ export function BaseBarButton({ label, title, icon, disabled, isPhone, isTouch, 
       disabled={disabled}
       onClick={onClick}
       title={title}
-      sx={{ flexShrink: 0, minHeight: isTouch ? 44 : 28 }}
+      sx={{ flexShrink: 0, ...barTextButtonSx(isTouch) }}
     >
       {label}
     </Button>
@@ -349,14 +369,17 @@ export function BaseSearchField({ inputRef, value, isPhone, isTouch, onChange, o
         </InputAdornment>
       }
       endAdornment={
-        <IconButton size="small" onClick={onClose} aria-label={t("common.search.clear")}>
+        // The default button is higher than the field.
+        <IconButton size="small" onClick={onClose} aria-label={t("common.search.clear")} sx={isTouch ? undefined : { p: 0.25 }}>
           <Clear fontSize="small" />
         </IconButton>
       }
       sx={{
         order: isPhone ? 1 : 0,
         flex: isPhone ? "1 0 100%" : `0 1 ${SEARCH_FIELD_WIDTH_PX}px`,
-        minHeight: isTouch ? 44 : 28,
+        minHeight: barControlHeight(isTouch),
+        boxSizing: "border-box",
+        "& .MuiInputBase-input": { py: 0 },
         px: 1,
         border: 1,
         borderColor: "divider",

@@ -163,9 +163,12 @@ export const pillButtonStyle: SxProps<Theme> = {
   },
 };
 
+/** Height of a button in a secondary strip: the icon (20 px), the padding, and the border. Other controls in the strip also use it. */
+export const SECONDARY_STRIP_CONTROL_HEIGHT_PX = 30;
+
 export const secondaryStripButtonSx: SxProps<Theme> = {
   ...pillButtonStyle,
-  minHeight: 28,
+  minHeight: SECONDARY_STRIP_CONTROL_HEIGHT_PX,
   minWidth: 0,
   px: 2,
   py: 0.5,

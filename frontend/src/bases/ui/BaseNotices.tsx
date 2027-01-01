@@ -8,6 +8,7 @@ import { settingsUtilityButtonSx } from "../../components/Settings/settingsButto
 import { viewerFullscreenContainer } from "../../components/Viewer/viewerSurfaces";
 import { formatLocalizedNumber } from "../../utils/localeFormatting";
 import type { BaseStatus } from "../protocol";
+import { barTextButtonSx } from "./BaseBarControls";
 import { describeLimit, isLimitProblem } from "./baseText";
 
 interface ResultNotice {
@@ -89,7 +90,7 @@ export function BaseNotices({ status, otherLayout, isPhone, isTouch }: BaseNotic
         sx={{
           flexShrink: 1,
           minWidth: isTouch ? 44 : 32,
-          minHeight: isTouch ? 44 : 28,
+          ...barTextButtonSx(isTouch),
           ...(isPhone && { "& .MuiButton-startIcon": { m: 0 } }),
         }}
       >

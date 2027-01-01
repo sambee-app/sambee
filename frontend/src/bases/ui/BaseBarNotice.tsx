@@ -2,6 +2,7 @@ import { Box, Button, Typography } from "@mui/material";
 import { useTranslation } from "react-i18next";
 import type { CellId } from "../protocol";
 import type { CellFormatter } from "../values";
+import { barTextButtonSx } from "./BaseBarControls";
 import { describeSaveProblem } from "./baseText";
 import type { UnsavedEdit } from "./useBaseData";
 
@@ -49,7 +50,7 @@ export function BaseBarNotice({ role, message, actions, isPhone, isTouch }: Base
           color="inherit"
           variant="outlined"
           onClick={onClick}
-          sx={{ flexShrink: 0, minHeight: isTouch ? 44 : 28 }}
+          sx={{ flexShrink: 0, ...barTextButtonSx(isTouch) }}
         >
           {label}
         </Button>

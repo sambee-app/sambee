@@ -23,7 +23,15 @@ import { NAME_COLUMN_ID, viewColumnIds, viewIds } from "../baseProperties";
 import type { ViewEdit } from "../editBase";
 import type { BaseColumn, BaseDataSource, BaseQuery, BaseRow, BaseStatus, SortKey } from "../protocol";
 import { type CellValue, createCellFormatter } from "../values";
-import { BaseBarButton, BaseColumnMenu, BaseSearchField, BaseViewMenu, type ColumnChoices, type ViewMenuAction } from "./BaseBarControls";
+import {
+  BaseBarButton,
+  BaseColumnMenu,
+  BaseSearchField,
+  BaseViewMenu,
+  barControlHeight,
+  type ColumnChoices,
+  type ViewMenuAction,
+} from "./BaseBarControls";
 import { BaseBarNotice, BaseSaveNotice } from "./BaseBarNotice";
 import { BaseEditControls, type EditPanel } from "./BaseEditControls";
 import { BaseEditDialogs, type EditQuestion } from "./BaseEditDialogs";
@@ -798,8 +806,9 @@ export function BaseView({
           alignItems: "center",
           flexWrap: isPhone ? "wrap" : "nowrap",
           gap: 1,
-          minHeight: isTouch ? 48 : 40,
-          boxSizing: "border-box",
+          // Without the padding. So the bar has its full height also before the first control appears.
+          boxSizing: "content-box",
+          minHeight: barControlHeight(isTouch),
           flexShrink: 0,
         })}
       >

@@ -1,5 +1,5 @@
 import { setTimeout } from "node:timers/promises";
-import { expect, type Page, type Route, test } from "@playwright/test";
+import { expect, type Locator, type Page, type Route, test } from "@playwright/test";
 import noteScanContract from "../../shared/note-scan/contract.json" with { type: "json" };
 import { AUTOMATIC_CHECK } from "../src/bases/checkPause";
 import { FILE_CHANGED_CODE, FILE_REVISION_HEADER } from "../src/services/fileRevision";
@@ -264,6 +264,35 @@ test.describe("Base viewer", () => {
     await expect(page.getByRole("grid")).toBeHidden();
     await expect(page).toHaveURL(new RegExp(`${FILE_LIST}$`));
     await expect(page.getByRole("button", { name: `File: ${BASE}`, exact: true })).toBeVisible();
+  });
+
+  test("has the buttons at the same height as the file browser, and keeps the table in place", async ({ page }) => {
+    /** The vertical place of a button, and of the text in it. */
+    const placeOf = (button: Locator, text: string) =>
+      button.evaluate((element, text) => {
+        const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+        while (walker.nextNode() && !walker.currentNode.textContent?.includes(text));
+        const range = document.createRange();
+        range.selectNodeContents(walker.currentNode);
+        const [box, line] = [element.getBoundingClientRect(), range.getBoundingClientRect()];
+        return { top: box.top, height: box.height, textMiddle: Math.round(line.top + line.height / 2) };
+      }, text);
+    const button = (name: string) => page.getByRole("button", { name, exact: true });
+    await openBase(page);
+    const places = [await placeOf(button("View: All"), "All"), await placeOf(button("Columns"), "Columns")];
+
+    const table = await page.getByRole("grid").boundingBox();
+    await header(page, "status").click();
+    await expect(button("Reset view")).toBeVisible();
+    await page.keyboard.press("Control+f");
+    const search = page.getByRole("textbox", { name: "Search in this view" });
+    await expect(search).toBeVisible();
+    expect(await page.getByRole("grid").boundingBox()).toEqual(table);
+
+    await search.press("Escape");
+    await button("Close").click();
+    const panes = await placeOf(button("Toggle dual-pane view"), "Panes");
+    expect(places).toEqual([panes, panes]);
   });
 
   test("returns from the text of the base to the same view, and shows the changes of the user", async ({ page }) => {
