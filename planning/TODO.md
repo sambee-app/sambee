@@ -1,5 +1,21 @@
 # TODO
 
+## Web demo
+
+- Create a stateless web demo that doesn't require a backend so that users can try Sambee on our website without any prior registration, security checks, throttling, etc.
+- We'd have to emulate/fake/mock the backend and, ideally, Companion, too. The main work might therefore be to find and implement a viable and long-term maintainable solution for such an emulation.
+- Potential additional benefit: better or additional testing capabilities!?
+- Also see: `DEMO_ENVIRONMENT_PLAN.md`
+
+## Sambee as a desktop app
+
+- It should be possible to bundle Sambee as a desktop app that doesn't require a Docker container.
+- We'd combine the frontend and Companion into one app.
+- The frontend and Companion would be auto-paired.
+- Our current backend wouldn't be necessary. The desktop app would support all drive types Companion already supports today.
+- Optionally, we could offer pairing the desktop app with our existing Sambee backend.
+- In that scenario, the new desktop app would be able to replace today's Companion.
+
 ## Auditing
 
 - Add an auditing feature for changes (but not for read access), comprised of:
